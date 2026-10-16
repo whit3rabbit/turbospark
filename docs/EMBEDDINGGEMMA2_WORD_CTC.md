@@ -49,6 +49,12 @@ What the TurboSpark port measured, with every caveat in Section 8:
 
 - The checked-in reference clip transcribes exactly. Three synthetic clips
   totaling 60.6 s gave 2 wrong words out of 195.
+- On all of LibriSpeech, word error rate is 5.17% on test-clean and 11.65%
+  on test-other, against 2.57% and 5.06% for a Parakeet Redux baseline run
+  the same way. EG2 makes 2.0 to 2.3 times the baseline's errors and drops
+  far more words. Scored the way the Open ASR Leaderboard scores, EG2 gets
+  4.74% and 11.12%, and the baseline matches its own model card (1.95% and
+  4.34%).
 - The Core ML (FP16) and portable CPU (f32) shortlists made identical
   decisions on 1,527 frames, and both kept every emitted word's block.
 - Word spikes trail the spoken word by 0.04 to 0.32 s. Without trailing
@@ -57,8 +63,8 @@ What the TurboSpark port measured, with every caveat in Section 8:
   reading, not a benchmark.
 
 What remains open: the training recipe, whether the audio encoder was
-fine-tuned (the app's NOTICE and its website disagree), WER on real
-recordings, and redistribution terms for the assets.
+fine-tuned (the app's NOTICE and its website disagree), WER beyond read
+audiobook speech, and redistribution terms for the assets.
 
 ## 1. Scope, sources, and evidence
 
@@ -73,7 +79,8 @@ Out of scope, and stated now so nobody discovers it later:
 - Training. The developer has not released code, data, or loss. Nothing here
   reproduces the reader's training.
 - Punctuation and casing. Described from the program, not ported.
-- WER on real recordings. Only synthetic and checked-in clips were measured.
+- WER beyond LibriSpeech. Read audiobook speech (test-clean and test-other)
+  was scored. Noisy, far-field, and spontaneous speech were not.
 - Licensing. The assets are modified derivatives of an Apache-2.0 model with
   a prohibited-use policy attached. Redistribution was not cleared, so no
   asset is committed and no catalog entry exists.
@@ -554,6 +561,7 @@ All on the M4 Max above, release builds, every program on `all`.
 
 That is 2 errors in 195 words. One synthetic voice on clean audio is not a
 WER claim, and nothing here should be compared with the developer's 5%.
+Section 8.6 has the LibriSpeech word error rates.
 
 ### 8.2 Shortlist recall
 
@@ -582,6 +590,19 @@ shifted an earlier frame, a lost "that" turned "that `<rep>`" into
 Across the four transcripts, no head-block id (0 to 319) was emitted.
 Duplicated strings (`a`, `with`, `for`, and others) always came from their
 main-list id, and no adjacent pair alternated between two ids of one string.
+
+All of LibriSpeech test-clean and test-other (5,559 utterances, 103,707
+emitted words) says the same. No head-block id was emitted, no string came
+from two ids, and no adjacent pair of different ids for one string touched.
+Collapsing by string instead of by id would change no transcript there.
+`<rep>` was emitted 23 times, and 22 of those sit in utterances whose
+reference repeats that word back to back.
+
+Separately, 85 times the same id
+was emitted twice with blanks between. 32 of those match a doubled word in
+the reference, and the rest read as one word emitted twice (`and and` in
+8555-284447-0002 is id 6,628 at frames 152 and 163). No collapse rule
+merges a blank-separated repeat, so these are decoding errors either way.
 
 ### 8.4 Spike timing and the end of the audio
 
@@ -619,6 +640,78 @@ The developer reports 288x on an 8 GB M3 MacBook Air. These numbers come
 from different hardware and audio, so they neither confirm nor contradict
 that figure.
 
+### 8.6 Word error rate on LibriSpeech
+
+**Measured.** Every utterance of LibriSpeech test-clean and test-other,
+scored with `crates/audio/scripts/librispeech_wer.py` against Parakeet
+Redux (`moondream/parakeet-redux` at `2bf12860`, the ternary checkpoint
+through TurboSpark's CPU decoder) as the baseline.
+
+| Split | Utterances | Speakers | Reference words | Audio |
+|---|---:|---:|---:|---:|
+| test-clean | 2,620 | 40 | 52,576 | 5.40 h |
+| test-other | 2,939 | 33 | 52,343 | 5.34 h |
+
+Both tarballs match OpenSLR's published md5. Every digest, binary hash,
+and command is in the family README.
+
+Three scorings. The plain normalizer lowercases, deletes apostrophes, and
+breaks words at every other non-alphanumeric character. The Whisper one is
+`EnglishTextNormalizer` from transformers 5.17.0 with Whisper's
+`english.json` (contractions, titles, numbers to digits, British
+spellings). The leaderboard pipeline is the Open ASR Leaderboard's English
+scoring at commit `7ce09ca6` (25 September 2026): its own normalizer, which
+adds acronym, name, spelling, and compound tables to Whisper's rules, then
+kaldialign 0.12.0 with `merge_compounds`, where adjacent words on either
+side match one word on the other at zero cost. Intervals are 95%
+utterance-level bootstraps (2,000 resamples).
+
+| Split | Recognizer | Plain WER | 95% interval | Whisper-normalized | Leaderboard pipeline |
+|---|---|---:|---|---:|---:|
+| test-clean | EG2 word CTC | 5.17% | 4.94 to 5.42% | 5.23% | 4.74% |
+| test-clean | Parakeet Redux | 2.57% | 2.40 to 2.75% | 2.39% | 1.95% |
+| test-other | EG2 word CTC | 11.65% | 11.24 to 12.05% | 11.60% | 11.12% |
+| test-other | Parakeet Redux | 5.06% | 4.79 to 5.31% | 4.81% | 4.34% |
+
+EG2 trails the baseline on both splits, and no interval overlaps. It makes
+2.0 times the baseline's errors on test-clean and 2.3 times on test-other.
+Deletions show the gap most: 531 against 107 on test-clean, 1,366 against
+178 on test-other. Its most frequent edits are function words (`and` and
+`in` confused 71 and 93 times, `a`, `the`, and `to` dropped), then names.
+
+The closed vocabulary is a small part of it. 0.23% of test-clean reference
+tokens and 0.36% of test-other's have no row, and every one became an
+error. That is a floor of a quarter to a third of a point, against 5 to 12
+points of total error.
+
+Utterances longer than one window (over 19.5 s after padding) scored within
+half a point of the rest: EG2 5.61% against 5.12% on test-clean and 11.32%
+against 11.67% on test-other, with the baseline moving the same way. 104
+and 51 utterances are too few to bound a seam effect.
+
+The baseline reproduces its model card once it is scored the same way. The
+card uses the leaderboard pipeline "as of September 2026" and runs Redux in
+Photon on a GPU: 1.96% on test-clean and 4.34% on test-other. This port's
+CPU transcripts give 1.95% and 4.34% under that pipeline. The Whisper
+normalizer's 2.39%, whose interval excludes 1.96%, was a scoring gap, not a
+decoding one.
+
+The leaderboard normalizer alone moves little (2.38%). Compound merging
+removes the rest: 223 errors on test-clean and 253 on test-other. Most
+merges are spelling joins (`anyone` and `any one`, `today` and `to day`,
+`everyone` and `every one`). 15 of 107 merged regions on test-clean, and 13
+of 114 on test-other, pair a possessive with a plural, because the
+normalizer turns `robin's` into `robin s`, which then merges with `robins`.
+
+Merging forgives EG2 too (5.20% to 4.74% on test-clean), so it favors
+neither recognizer. Matching aggregates do not prove that the port and
+Photon emit identical transcripts.
+
+Limits: read audiobook English only, one host, one build. The Core ML and
+CPU scorers were compared on a 200-utterance subset (identical
+transcripts), not on the full splits. The runs shared a loaded host, so
+they say nothing about speed.
+
 ## 9. Corrections to the earlier analysis
 
 | Earlier claim | Finding | Evidence |
@@ -641,7 +734,7 @@ Each was quoted at its source on 14 October 2026. None was reproduced here.
 | Claim | Source | Status |
 |---|---|---|
 | 288x real time, 1 hour in 12.6 s, base M3 MacBook Air 8 GB | Site | Not reproduced. Different hardware here |
-| Word error rate "about 5% right now, against 2-3% for leading speech models" | Site | Not reproduced. No test set named |
+| Word error rate "about 5% right now, against 2-3% for leading speech models" | Site | No test set named, so not reproducible. Measured here: 5.17% on LibriSpeech test-clean and 11.65% on test-other, against 2.57% and 5.06% for Parakeet Redux, or 4.74% and 11.12% under the leaderboard pipeline (Section 8.6) |
 | Only the reader is trained, "under two hours on 8xH100, on openly licensed English speech" | Site | Not reproducible without code or data |
 | The audio encoder "stays exactly as it is" | Site | Contradicted by the app's own NOTICE |
 | Letter-level CTC: 7.0 vs 8.2 WER on clean audiobooks, 16.5 vs 10.8 on a lecture | Hacker News | An earlier model iteration. Two informal points |
@@ -717,9 +810,9 @@ separately.
 
 In rough priority order:
 
-1. **WER on real recordings.** A pinned LibriSpeech test-clean subset first,
-   then harder audio, with an existing TurboSpark recognizer as baseline.
-   Report the normalization used.
+1. **WER beyond read speech.** LibriSpeech test-clean and test-other are
+   done (Section 8.6). Next is noisy, accented, and spontaneous audio, with
+   the same baseline, scored both plain and with the leaderboard pipeline.
 2. **Was the encoder fine-tuned?** Dequantize the palettized encoder weights
    and compare them with the stock `google/embeddinggemma-2` audio tower.
    This settles the NOTICE-versus-site contradiction.
@@ -746,8 +839,10 @@ In rough priority order:
 
 - One machine, one OS build, and one Core ML compiler. Placement and timing
   can differ on other chips and OS versions.
-- Four short clips, three of them one synthetic voice. No noise, accents,
-  overlap, numbers, or names were tested.
+- Four short clips, three of them one synthetic voice, then LibriSpeech
+  test-clean and test-other: read English audiobooks. No noisy, overlapped,
+  far-field, or spontaneous speech was tested, and LibriSpeech spells out
+  its numbers.
 - The training procedure is unobservable from inference artifacts. Every
   statement about training is reported or unknown.
 - The app binary was read statically at selected addresses. Run-time
@@ -788,7 +883,8 @@ say -v Samantha -o clip.wav --data-format=LEF32@16000 -f clip.txt
 
 The family README,
 `crates/audio/src/stt/embeddinggemma2/README.md`, carries the per-file
-hashes and the gate table.
+hashes, the gate table, and the LibriSpeech commands, tarball digests, and
+hypothesis-file hashes behind Section 8.6.
 
 ## Appendix B. Key hashes
 
