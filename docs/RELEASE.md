@@ -27,7 +27,7 @@ on purpose:
 
 - **Release Frequency**: The macOS app iterates quickly with UI improvements,
   dialog refinements, localization updates, and bugfixes. Bumping and publishing
-  17 Rust crates to crates.io for a Swift-only change creates excessive version
+  20 Rust crates to crates.io for a Swift-only change creates excessive version
   churn on the registry.
 - **Permanent Registry State**: Crates cannot be deleted from crates.io once
   published (they can only be yanked). Publishing on demand preserves clean,
@@ -540,9 +540,9 @@ cargo test --workspace
 cargo fmt --check
 cargo clippy --workspace --tests
 
-# Per-crate metadata/build check, in the order above. Requires the
-# PREVIOUS release to already be on the registry (see the dry-run caveat
-# above) -- this is a sanity check on your working tree, not a substitute
+# Packaging check for the whole workspace. It resolves sibling crates from
+# the local tree, so it runs before the new version is on crates.io (it did
+# for 0.11.0). It is a sanity check on your working tree, not a substitute
 # for watching the real `publish-crates` job.
 cargo publish --workspace --dry-run --allow-dirty
 
@@ -562,7 +562,7 @@ everything (the changelog move, the version bump) before tagging.
 - **Tag already pushed, `check-version` failed**: delete the tag
   (`git push --delete origin vX.Y.Z && git tag -d vX.Y.Z`), fix the
   problem, re-tag. Nothing downstream ran, so this is fully reversible.
-- **Crate publish partially failed** (say, crate 6 of 17 failed for a
+- **Crate publish partially failed** (say, crate 6 of 20 failed for a
   transient registry reason): fix the cause, then re-run the
   `publish-crates.yml` workflow dispatch. The per-crate loop treats every
   already-published crate as a no-op and continues, so a re-run correctly
