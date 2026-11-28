@@ -81,6 +81,9 @@ when this file gets updated relative to the version bump and the tag.
   on chat completion and completion responses, and `turbospark_text_*` series on
   `GET /v1/metrics`, which every server now serves behind the usual auth.
 - Tool calling on Inkling 2 installs.
+- Opt-in DSpark verify-width cut for Inkling 2 (`TURBOSPARK_INKLING2_VERIFY_CUT`,
+  off by default). It showed no measured speed gain, so the default is
+  unchanged. See `docs/INKLING2_PHASE0.md`.
 - tslab: a teacher-forced decode quality gate, golden-answer, tool-call and
   long-context checks, server bench and soak, and the other items in
   `docs/TSLAB_IMPROVE.md`.

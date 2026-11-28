@@ -31,8 +31,8 @@ In Mixture-of-Experts (MoE) models, total parameter counts frequently exceed ava
 - `read_pool.rs`: Global pool of parked reader threads (`run_batch`) providing wide parallel I/O for single and batch expert cache misses.
 - `rdadvice.rs`: Platform-gated kernel readahead advice wrapper (macOS `F_RDADVISE` `fcntl`, Linux `posix_fadvise(WILLNEED)`; documented no-op on other operating systems).
 - `mapped_experts.rs`: `MappedExpertLayer`, enabling routed experts to be read directly in place from an `mmap` per layer instead of `pread`-copied into pinned slots.
-- `aligned_slot.rs`: Page-aligned buffer allocations required for unbuffered direct disk I/O.
-- `disk_io.rs`: Physical hardware read accounting (`ExpertIoStats`) and the `F_NOCACHE` profiling seam.
+- `aligned_slot.rs`: Page-aligned buffer allocations required for unbuffered direct disk I/O, plus `wire_limit_bytes` (the `vm.user_wire_limit` ceiling the runtime checks before asking for a wired cache).
+- `disk_io.rs`: Physical hardware read accounting (`ExpertIoStats`) the `F_NOCACHE` profiling seam, and the macOS-only `evict_file_pages` (page-cache eviction for cold-read measurements).
 - `stream_layout.rs`: Expert blob offset, stride, and byte layout calculation helpers.
 - `linux_uring.rs`: Linux `io_uring` submission/completion queue implementation (the cgroup memory probe lives in `crates/model-io/src/cgroup.rs`).
 
@@ -48,6 +48,7 @@ cargo test -p turbospark-streaming
 - `tests/expert_cache.rs`: Validates cache hit/miss accounting, LRU/LFU eviction order, decaying-versus-cumulative LFU behavior on a drifting hot set, and capacity limits without requiring large disk files.
 - `tests/mapped_experts.rs`: Verifies memory-mapped in-place expert reading and slice safety.
 - `tests/pread_streamer.rs`: Tests file-backed pread streaming, chunk parallel reads, and readahead advice triggers.
+- `tests/offset_overflow.rs`: Verifies the streamer chain refuses wrapped offset arithmetic (release builds have no overflow checks) instead of reading valid-but-wrong bytes.
 - `tests/expert_prefetch.rs`: Validates that streamed and mapped bounded prefetch reads touch real ranges without changing slot-cache ownership or residency.
 - `tests/mapped_page_preparation.rs`: Verifies demand-selected page preparation (touch and advice modes) is bounded, validated before touching pages, and read-only.
 

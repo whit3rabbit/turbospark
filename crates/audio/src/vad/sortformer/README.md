@@ -16,14 +16,14 @@ Sortformer takes 16 kHz audio and produces frame-level speaker activity probabil
 
 ```text
 PCM Audio (16 kHz) -> 80-bin Slaney Log-Mel Filterbank
-                              │
-                              ▼
+                              |
+                              v
 FastConformer Encoder (Depthwise striding subsampling + Conformer relative-attention blocks)
-                              │
-                              ▼
+                              |
+                              v
 BART-style Post-LN Transformer Encoder (Learned positional encodings)
-                              │
-                              ▼
+                              |
+                              v
 Sortformer Output Projection Modules -> Per-speaker Sigmoid Probabilities `[frames, 4]`
 ```
 

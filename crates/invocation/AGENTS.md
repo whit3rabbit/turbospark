@@ -6,7 +6,6 @@ Pure command-line invocation parsing; the server surface restates these rules ra
 
 - [Detailed module guide](../../.claude/docs/modules/invocation.md)
 - [CLI reference](../../docs/CLI.md)
-- [Server reference](../../docs/TOOL_CALLING.md)
 - [Testing rules](../../docs/TESTING.md)
 
 ## Rules

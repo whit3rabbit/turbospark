@@ -8,7 +8,7 @@ Downstream workspace crates import this package via the `turbospark_image` libra
 
 ```toml
 [dependencies]
-turbospark-image = { path = "../image", version = "0.8.0" }
+turbospark-image = { path = "../image", version = "0.10.2" }
 ```
 
 ## Purpose & Role
@@ -29,6 +29,7 @@ In the macOS app, these families execute through the app's Swift MLX sessions (t
 - `install.rs`: Image model manifest schema, receipt verification, and per-family resource envelope constants.
 - `builder.rs` / `builder_files.rs` / `builder_manifest.rs`: Offline install builder for assembling packed `.gturbo` image directories.
 - `packed.rs`: Packed component store reader (`index.json` + `tensors.bin`) supporting the legacy affine INT4 group-64 layout and MLX affine U32 weights at 2, 3, 4, 5, 6, or 8 bits with F16/BF16 scale-bias companions.
+- `fixtures.rs`: `.npy`/`.npz` readers for the checked-in parity fixtures.
 - `conditioning.rs`: Prompt framing, tokenizer loading, and padded token ID preparation.
 - `text_encoder.rs`: Qwen3 text encoder forward pass and sharded safetensors reader.
 - `transformer.rs`: Dense diffusion transformer blocks and attention calculations.

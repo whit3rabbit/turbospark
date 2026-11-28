@@ -218,4 +218,33 @@ TURBOSPARK_DSV2_INSTALL_DIR=~/.turbospark/models/dsv2lite-16b.gturbo \
   cargo test -p turbospark-bench --test dsv2_memory_oracle --release -- --ignored --nocapture
 TURBOSPARK_DSV2_INSTALL_DIR=~/.turbospark/models/dsv2lite-16b.gturbo \
   cargo test -p turbospark-bench --test dsv2_quality_gate --release -- --ignored --nocapture
+
+# Memory oracles and quality gates added with later families. Each target
+# lives in `crates/bench/tests/` and carries its own protocol row and caveats in
+# its header comment; read that before quoting a number, and take frozen
+# results from docs/BENCHMARKS.md only. This page records that the gate exists.
+# `gemma2`, `phi3` and `qwen3next` have a memory oracle but no quality gate.
+TURBOSPARK_GEMMA2_INSTALL_DIR=~/.turbospark/models/text/gemma2-2b-q4km.gturbo \
+  cargo test -p turbospark-bench --test gemma2_memory_oracle --release -- --ignored --nocapture
+TURBOSPARK_PHI3_INSTALL_DIR=~/.turbospark/models/text/phi35-q4km.gturbo \
+  cargo test -p turbospark-bench --test phi3_memory_oracle --release -- --ignored --nocapture
+TURBOSPARK_QWEN3NEXT_INSTALL_DIR=~/.turbospark/models/text/qwen3next-tq1.gturbo \
+  cargo test -p turbospark-bench --test qwen3next_memory_oracle --release -- --ignored --nocapture
+# `lfm3` (dense, so no constrained expert-cache arm): MLX 4-bit gates, plus
+# `lfm3_q8_memory_oracle` and `lfm3_q8_quality_gate` keyed on
+# TURBOSPARK_LFM3_Q8_INSTALL_DIR.
+TURBOSPARK_LFM3_INSTALL_DIR=~/models/lfm3-1.7b-mlx-4bit \
+  cargo test -p turbospark-bench --test lfm3_memory_oracle --release -- --ignored --nocapture
+TURBOSPARK_LFM3_INSTALL_DIR=~/models/lfm3-1.7b-mlx-4bit \
+  cargo test -p turbospark-bench --test lfm3_quality_gate --release -- --ignored --nocapture
+# `inkling2`: one target per install, because each holds its own peak. Streamed
+# at 16 slots, never `auto` residency. Variant targets (each with its own
+# install variable): inkling2_gguf_memory_oracle (..._GGUF_INSTALL_DIR),
+# inkling2_lamq54_{memory_oracle,quality_gate} (..._LAMQ54_INSTALL_DIR),
+# inkling2_mlx4_{memory_oracle,quality_gate} (..._MLX4_INSTALL_DIR),
+# inkling2_ud_q4kxl_{memory_oracle,quality_gate} (..._UD_Q4KXL_INSTALL_DIR).
+TURBOSPARK_INKLING2_INSTALL_DIR=<inkling2-mini install> \
+  cargo test -p turbospark-bench --test inkling2_memory_oracle --release -- --ignored --nocapture
+TURBOSPARK_INKLING2_INSTALL_DIR=<inkling2-mini install> \
+  cargo test -p turbospark-bench --test inkling2_quality_gate --release -- --ignored --nocapture
 ```

@@ -8,6 +8,8 @@ Checkpoint intake and `.gturbo` writing.
 - [GTurbo format](../../docs/GTURBO.md)
 - [Catalog contract](../../docs/MODELS.md)
 - [Flint intake](../../docs/FLINT.md)
+- [LoRA merge at install](../../docs/LORA_MERGE.md)
+- [Inkling 2 facts](../../docs/INKLING2_PHASE0.md)
 - [Diagnostics](../../.claude/docs/diagnostics.md)
 
 ## Rules
@@ -25,7 +27,7 @@ Checkpoint intake and `.gturbo` writing.
   headless install can compile and still be invalid for the advertised model.
 - MLX mxfp4 and GGUF MXFP4 hold the same values in a different nibble order.
   MLX packs adjacent elements per byte; GGUF pairs element `j` with `j + 16`
-  and folds the exponent into a 17-byte block. `mlx_mxfp4.rs` re-blocks.
+  and folds the exponent into a 17-byte block. `gemma4_checkpoint/mlx_mxfp4.rs` re-blocks.
   Reading one as the other gives a correctly scaled permutation that
   correlates well and is wrong. Exponent byte 255 is NaN in MLX and finite
   in ggml, so it is refused rather than copied.
@@ -66,6 +68,11 @@ Checkpoint intake and `.gturbo` writing.
   both layouts, so `canonicalize_for_family` must not run the qwen35 prefix
   map on it (it would rename a bare `lm_head.` and the later
   `canonicalize_qwen2_header` refuses the file as mixed).
+- LoRA merge (`lora_merge.rs`) is a source layer like quantize-on-install and
+  must be stacked BEFORE `quantize_on_install_shards`, so the quantizer sees
+  merged weights. Anything it cannot merge exactly (DoRA, rank or alpha
+  patterns, trained bias, extra saved modules) is refused by name, never
+  partially merged.
 - Gemma 3 GGUF (`gemma3`, 1B only) is installed by VALUE conventions, read off
   real bytes (`tests/gemma3_gguf_network.rs`): llama.cpp adds 1 to EVERY
   `*norm.weight` (per-layer, q/k and the final norm), so the walk subtracts it

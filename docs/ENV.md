@@ -139,6 +139,17 @@ These variables configure runtime diagnostics, kernel execution seams, and profi
 | `TURBOSPARK_WHISPER_DEVICE` | Whisper speech path (`runtime`) | Set to `cpu` to force the CPU reference execution path. On any other value (or unset) the runner builds the Metal engine when a device initializes and falls back to CPU on any engine error. See [WHISPER](WHISPER.md). | unset (Metal when available) |
 | `TURBOSPARK_WHISPER_PROFILE` | Whisper speech path (`runtime`) | Set to `1` to print per-window phase timings (mel, encode, cross caches, decode) and per-step pass wall/GPU-busy lines to stderr. With `TURBOSPARK_DISPATCH_PROFILE=1` also prints the per-kernel ranking at the end of the run. Attribution only, never a benchmark row. | unset |
 | `TS_STT_TEST_MODEL` | Whisper tests (`runtime`, `ffi`) | Names an installed speech model directory for the real-model, cross-device, and FFI surface tests. Unset skips those tests. | unset |
+| `TURBOSPARK_INKLING2_DSPARK` | Inkling 2 (`runtime`) | Directory holding the DSpark drafter (`mtp.safetensors`, `config.json`); overrides `<install>/dspark/`. | unset (install's `dspark/`) |
+| `TURBOSPARK_INKLING2_DFLASH2` | Inkling 2 (`runtime`) | Directory holding the DFlash2 block drafter (`model.safetensors`, `config.json`); overrides `<install>/dflash2/`. See [`docs/DFLASH2.md`](DFLASH2.md). | unset (install's `dflash2/`) |
+| `TURBOSPARK_INKLING2_VERIFY_CUT` | Inkling 2 DSpark (`runtime`, `gpu`) | Probability threshold (for example `0.6`): verify only the leading draft proposals whose running probability product stays at or above it. Lossless, the round is only shorter. Read once. A value outside the open interval (0, 1) or not a number warns and leaves the cut off; DSpark only (DFlash2 has no cut). | unset (off) |
+| `TURBOSPARK_INKLING2_CHUNKED_PREFILL` | Inkling 2 (`runtime`) | `0` restores the per-token prefill loop instead of chunked prefill (resident native-expert installs). | unset (chunked) |
+| `TURBOSPARK_INKLING2_PREFILL_MMA` | Inkling 2 (`runtime`, `gpu`) | `0` selects the bit-exact scalar expert pair in chunked prefill instead of the matrix-unit form. | unset (matrix units) |
+| `TURBOSPARK_INKLING2_FUSED` | Inkling 2 (`runtime`) | `0` restores the separate (unfused) decode kernels. | unset (fused) |
+| `TURBOSPARK_INKLING2_PREWARM` | Inkling 2 (`runtime`) | `0` skips the open-time GPU touch of the resident buffers. | unset (on) |
+| `TURBOSPARK_INKLING2_TRACE` | Inkling 2 (`runtime`) | `1` prints one per-token timing split line to stderr. | unset |
+| `TURBOSPARK_SPEC_PROMPT_COPY` | speculative decoding (`runtime`) | `0` turns off greedy prompt-copy drafting rounds. | unset (on) |
+| `TURBOSPARK_MTP_CHUNKED_PREFILL` | dense qwen MTP (`runtime`) | `0` primes the MTP head with the per-token walk instead of chunked prefill. | unset (chunked) |
+| `TURBOSPARK_VOICE_ISOLATOR_DEVICE` | voice isolator (`runtime`, `turbospark-enhance`) | `cpu` keeps the voice isolator on the CPU. | unset (Metal) |
 
 ---
 
@@ -217,7 +228,7 @@ The integration tests and benchmark oracle suites (`turbospark-bench`, `turbospa
 - `TURBOSPARK_FOREIGN_CONTROL_VECTOR`: Path to control vector from a foreign architecture to test refusal.
 
 ### Audio and Embedding Fixtures
-Variables for the runtime's opt-in (`#[ignore]`d) audio and embedding tests; every test skips when its variable is unset.
+Variables for the runtime's opt-in (`#[ignore]`d) audio and embedding tests; every test skips when its variable is unset. Embedding tests that use the shared `model_dir` helper fall back to `~/models/embeddings/<name>` first and skip only when that directory is also missing.
 
 - `TURBOSPARK_TEST_OMNIVOICE`: Local OmniVoice install directory (`mlx-community/OmniVoice-8bit`). Gates the OmniVoice encode-parity test and the reference-transcript A/B.
 - `TURBOSPARK_TEST_OMNIVOICE_REF`: Directory holding `reference_24k.npy` and `reference_codes.npy` from the tools run against the Python reference tokenizer, for the cross-engine encode parity test.
@@ -238,3 +249,360 @@ Variables for the runtime's opt-in (`#[ignore]`d) audio and embedding tests; eve
 - `TURBOSPARK_LLAMACPP_NGL`: Number of GPU layers offloaded in `llama.cpp` comparisons.
 - `TURBOSPARK_LLAMA_ROPE_PATCH`: Set to test Llama RoPE frequency patching.
 - `TURBOSPARK_QWEN_PATCH`: Set to test Qwen weight repacking adjustments.
+
+---
+
+## 7. Additional Variables (Test, Bench, Lab, Diagnostics)
+
+These variables were missing from the sections above. Most are read only by
+tests, benches, examples, tools or scripts, and each row says so. Variables
+that only exist as a prefix, or that nothing reads, are not listed.
+
+| Variable | Affected Components | Description | Default |
+| --- | --- | --- | --- |
+| `TURBOSPARK_ACE_STEP15_DIT` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Path to the `acestep-v15-turbo` DiT checkpoint directory read by the ignored real-checkpoint DiT, silence-latent and Metal tests. | unset (test panics) |
+| `TURBOSPARK_ACE_STEP15_DIT_REF` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Directory of reference DiT tensors the real-checkpoint DiT tests compare against. | unset (test panics) |
+| `TURBOSPARK_ACE_STEP15_E2E_DCW_REF` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Reference output for the end-to-end text2music test run with DCW enabled. | unset (test panics) |
+| `TURBOSPARK_ACE_STEP15_E2E_REF` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Reference output for the end-to-end text2music test without DCW. | unset (test panics) |
+| `TURBOSPARK_ACE_STEP15_ROOT` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Root of a full ACE-Step 1.5 checkpoint used by the end-to-end, Metal and session tests. | unset (test panics) |
+| `TURBOSPARK_ACE_STEP15_TEXT` | `audio` tests (ACE-Step 1.5) | Test only. Text-encoder checkpoint directory for the prompt and text tests. | unset (test panics) |
+| `TURBOSPARK_ACE_STEP15_TEXT_REF` | `audio` tests (ACE-Step 1.5) | Test only. Reference tensors the text-encoder test compares against. | unset (test panics) |
+| `TURBOSPARK_ACE_STEP15_VAE` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. VAE checkpoint directory for the real-checkpoint VAE parity and timing tests. | unset (test panics) |
+| `TURBOSPARK_ACE_STEP15_VAE_REF` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Reference VAE fixtures (see `crates/audio/tools/gen_ace_step15_vae_fixtures.py`). | unset (test panics) |
+| `TURBOSPARK_ACP_SMOKE_MODEL` | `cli` tests (ACP agent) | Test only. Installed chat model name used by the ignored ACP smoke tests that need a Metal device. | unset (test panics) |
+| `TURBOSPARK_ALIGNER_GOLDEN` | `audio` tests (MegaTTS3) | Test only. Golden file for the MegaTTS3 aligner test. Both this and `TURBOSPARK_ALIGNER_MODEL` must be set or the test skips. | unset (test skips) |
+| `TURBOSPARK_ALIGNER_MODEL` | `audio` tests (MegaTTS3) | Test only. Aligner model directory for the MegaTTS3 aligner golden test. | unset (test skips) |
+| `TURBOSPARK_ARCTIC_L_DIR` | `embeddings` tests | Test only. Local `snowflake-arctic-embed-l` checkpoint directory for the real-model BERT tests. | `~/models/embeddings/` (test skips if absent) |
+| `TURBOSPARK_ARCTIC_L_V2_DIR` | `embeddings` tests | Test only. Local checkpoint directory for the Arctic Embed L v2 real-model test. | `~/models/embeddings/` (test skips if absent) |
+| `TURBOSPARK_ARCTIC_M_DIR` | `embeddings` tests | Test only. Local `snowflake-arctic-embed-m` checkpoint directory for the real-model BERT tests. | `~/models/embeddings/` (test skips if absent) |
+| `TURBOSPARK_ARCTIC_M_V15_DIR` | `embeddings` tests | Test only. Local checkpoint directory for the Arctic Embed M v1.5 real-model test. | `~/models/embeddings/` (test skips if absent) |
+| `TURBOSPARK_ARCTIC_S_DIR` | `embeddings` tests | Test only. Local `snowflake-arctic-embed-s` checkpoint directory for the real-model BERT tests. | `~/models/embeddings/` (test skips if absent) |
+| `TURBOSPARK_ARCTIC_XS_DIR` | `embeddings` tests | Test only. Local checkpoint directory for the Arctic Embed XS real-model test. | `~/models/embeddings/` (test skips if absent) |
+| `TURBOSPARK_ATTENTION_BENCH_ARM` | `gpu` bench (`attention_chunk_bench`), `scripts/attention_batch_pairs.py` | Bench only. Selects the attention arm to time: exactly `batched` or `serial`. Any other value is an error. The pairing script sets it per child run. | unset (bench refuses to run) |
+| `TURBOSPARK_ATTENTION_BENCH_M` | `gpu` bench (`attention_chunk_bench`), `scripts/attention_batch_pairs.py` | Bench only. Number of live query rows in the attention chunk bench. | 16 |
+| `TURBOSPARK_ATTENTION_BENCH_REPETITIONS` | `gpu` bench (`attention_chunk_bench`), `scripts/attention_batch_pairs.py` | Bench only. Timed repetitions per run; values above 100 are rejected. | 7 |
+| `TURBOSPARK_AUDIO_CHECKPOINTS` | `catalog` tests | Test only. Path to a JSON map of exact cache directories for the ignored real-checkpoint audio catalog test. | unset (test panics) |
+| `TURBOSPARK_AUDIO_KOKORO_DIR` | `runtime` tests (native audio) | Test only. Kokoro checkpoint directory for the ignored native TTS test. | unset (test panics) |
+| `TURBOSPARK_AUDIO_QWEN_DIR` | `runtime` tests (native audio) | Test only. Qwen audio checkpoint directory for the ignored native transcription test (also needs `TURBOSPARK_AUDIO_WAV`). | unset (test panics) |
+| `TURBOSPARK_AUDIO_WAV` | `runtime` tests (native audio) | Test only. Input WAV file for the ignored Whisper and Qwen native transcription tests. | unset (test panics) |
+| `TURBOSPARK_AUDIO_WHISPER_DIR` | `runtime` tests (native audio) | Test only. Whisper checkpoint directory for the ignored native transcription test (also needs `TURBOSPARK_AUDIO_WAV`). | unset (test panics) |
+| `TURBOSPARK_BENCH_Q4K_MANIFEST` | `gpu` bench tests (GGUF pricing) | Bench only. Path to a Q4_K tensor manifest read by the GGUF real-bytes and stage-B pricing tests. | unset |
+| `TURBOSPARK_BENCH_Q8_MANIFEST` | `gpu` bench tests (GGUF pricing) | Bench only. Path to a Q8_0 tensor manifest read by the GGUF Q8 wide and real-bytes pricing tests. | unset |
+| `TURBOSPARK_BIGVGAN_MODEL` | `audio` tests (BigVGAN codec) | Test only. BigVGAN checkpoint directory for the real-model test. | unset (test skips) |
+| `TURBOSPARK_CANARY_MODEL_DIR` | `audio` tests (Canary STT) | Test only. Pinned local Canary checkpoint snapshot for the ignored real-checkpoint test. | unset (test panics) |
+| `TURBOSPARK_CB1_TRACE` | `runtime` (qwen4exp), `tslab` knob `cb1_trace` | Diagnostic. Path of a file to which the Qwen4 expert-streaming decode writes per-layer `cb1` timing rows (commit, wait, GPU busy, idle, expert IO, PLE encode, in ns). Read when the session opens. | unset (no trace) |
+| `TURBOSPARK_CHATTERBOX_MODEL_DIR` | `audio` tests (Chatterbox TTS) | Test only. Chatterbox checkpoint directory for the ignored real-checkpoint test. | unset (test skips) |
+| `TURBOSPARK_CLAP_DIR` | `embeddings` tests (CLAP) | Test only. Local `clap-htsat-unfused` checkpoint directory for the real-model test. | `~/models/embeddings/` (test skips if absent) |
+| `TURBOSPARK_COREML_ALLOW_QUANTIZED_GPU` | `runtime` Core ML (Parakeet, Parakeet unified, diarization) | Set to `1` to let a subprocess probe place an unverified quantized encoder or the diarization embedding program on the GPU. Otherwise such a placement is refused at open, because a bad GPU placement aborts the process. | unset (refused) |
+| `TURBOSPARK_DACVAE_MODEL` | `audio` tests (DAC-VAE codec) | Test only. DAC-VAE checkpoint directory for the real-model test. | unset (test skips) |
+| `TURBOSPARK_DAC_MODEL` | `audio` tests (Descript DAC codec) | Test only. Descript DAC checkpoint directory for the real-model test. | unset (test skips) |
+| `TURBOSPARK_DEBUG_CONV` | `audio` (Chatterbox S3Gen) | Debug. When set to any value, each 1-D convolution forward in the Chatterbox S3Gen vocoder prints its channel, kernel, stride, padding and input length to stderr. | unset (silent) |
+| `TURBOSPARK_DEBUG_PROMPT_IDS` | `turbospark` CLI generate path | Debug. When set to any value, prints the prompt token count and ids to stderr just before generation. Used to confirm the chat template was applied. | unset |
+| `TURBOSPARK_DFLASH_INSTALL_DIR` | `bench` tests (DFlash2 generation gate) | Test only. Real DFlash2 install directory for the ignored generation gate. | unset (test skips or panics) |
+| `TURBOSPARK_DIARIZATION_COREML_EMBEDDING_UNITS` | `runtime` Core ML diarization | Compute units for the diarization embedding program: `cpu`, `cpu_gpu`, `cpu_ane` or `all`. An unknown value is an error, and a GPU choice is refused unless `TURBOSPARK_COREML_ALLOW_QUANTIZED_GPU=1`. | `cpu_ane` (CPU and Neural Engine) |
+| `TURBOSPARK_DIARIZATION_COREML_MODEL` | `runtime` tests, Swift app tests (`AudioSpeakerLabelsTests`) | Test only. Directory of the speaker-diarization Core ML model. The runtime test falls back to `~/models/coreml/speaker-diarization-coreml`; the Swift tests skip when unset. | `~/models/coreml/speaker-diarization-coreml` (runtime test), else unset |
+| `TURBOSPARK_DISABLE_DOWNLOAD_CACHE` | `catalog` streaming download | Set to exactly `1` to turn off the immutable download cache for model file downloads. Any other value leaves it on. | unset (cache on) |
+| `TURBOSPARK_DIT_GOLDEN` | `audio` tests (MegaTTS3 DiT) | Test only. Golden file for the MegaTTS3 DiT test. Needs `TURBOSPARK_DIT_MODEL` too. | unset (test skips) |
+| `TURBOSPARK_DIT_MODEL` | `audio` tests (MegaTTS3 DiT) | Test only. MegaTTS3 DiT model directory for the golden test. | unset (test skips) |
+| `TURBOSPARK_DIT_TOL` | `audio` tests (MegaTTS3 DiT) | Test only. Maximum allowed deviation from the DiT golden file. | `2e-4` |
+| `TURBOSPARK_DRAMA3_GATE_GUARD` | `bench` tests (Drama 3 pause-trap gate) | Test only. `on` or `off` selects whether the guard is enabled in the pause-trap gate; any other value panics. | `on` |
+| `TURBOSPARK_DRAMA3_GATE_RECIPE` | `bench` tests (Drama 3 pause-trap gate) | Test only. Sampling recipe for the gate: `fish` or `reference`; any other value panics. | `fish` |
+| `TURBOSPARK_DRAMA3_SERIAL` | `runtime` example `fish_drama3_say` | Example only. Set to `1` to run the backbone step after the whole tower frame instead of beside its tail, for A/B timing. | unset (overlapped) |
+| `TURBOSPARK_DSOCR_INSTALL_DIR` | `runtime` tests (DeepSeek-OCR tower) | Test only. Install directory for the real DeepSeek-OCR tower test. | unset (test panics) |
+| `TURBOSPARK_DSOCR_REF_DIR` | `runtime` tests (DeepSeek-OCR tower) | Test only. Reference tensor directory the tower test compares against. | unset (test panics) |
+| `TURBOSPARK_DSOCR_SIDECAR_DIR` | `runtime` tests (DeepSeek-OCR tower) | Test only. Vision sidecar directory for the tower test. | unset (test panics) |
+| `TURBOSPARK_DSVL2_IDS` | `runtime` tests (DeepSeek-VL2 trunk) | Test only. File of prompt token ids read by the real trunk test. | unset (test panics) |
+| `TURBOSPARK_DSVL2_IMAGE` | `runtime` tests (DeepSeek-VL2 tower) | Test only. Input image decoded by the real tower test. | unset (test panics) |
+| `TURBOSPARK_DSVL2_INSTALL_DIR` | `runtime` tests (DeepSeek-VL2) | Test only. Install directory for the real tower and trunk tests. | unset (test panics) |
+| `TURBOSPARK_DSVL2_NO_CROP` | `runtime` tests (DeepSeek-VL2 tower) | Test only. When set to any value, disables image cropping in the tower test. | unset (crop on) |
+| `TURBOSPARK_DSVL2_OUT` | `runtime` tests (DeepSeek-VL2) | Test only. Output path the tower and trunk tests write results to. | unset (test panics) |
+| `TURBOSPARK_DSVL2_SIDECAR_DIR` | `runtime` tests (DeepSeek-VL2 tower) | Test only. Vision sidecar directory for the tower test. | unset (test panics) |
+| `TURBOSPARK_DSVL2_TOKENIZER_DIR` | `tokenizer` tests (DeepSeek-VL2 image render) | Test only. DeepSeek-VL2 tokenizer directory for the ignored image-render tests. | unset (test skips) |
+| `TURBOSPARK_DUR_GOLDEN` | `audio` tests (MegaTTS3 duration LM) | Test only. Golden file for the duration LM test. Needs `TURBOSPARK_DUR_MODEL` too. | unset (test skips) |
+| `TURBOSPARK_DUR_MODEL` | `audio` tests (MegaTTS3 duration LM) | Test only. Duration LM model directory for the golden test. | unset (test skips) |
+| `TURBOSPARK_DUR_TOL` | `audio` tests (MegaTTS3 duration LM) | Test only. Maximum allowed deviation from the duration golden file. | `3e-4` |
+| `TURBOSPARK_EG2_ASSET_DIR` | `audio`, `runtime` tests (EmbeddingGemma2 CTC) | Test only. Directory of the pinned eg2demo v5 assets for the ignored real-asset tests. | unset (test panics) |
+| `TURBOSPARK_EG2_CTC_ENCODER_UNITS` | `runtime` Core ML EmbeddingGemma2 CTC | Compute units for the encoder program: `cpu`, `cpu_gpu`, `cpu_ane` or `all`. An unknown value is an error. | `all` |
+| `TURBOSPARK_EG2_CTC_READER_UNITS` | `runtime` Core ML EmbeddingGemma2 CTC | Compute units for the reader program: `cpu`, `cpu_gpu`, `cpu_ane` or `all`. An unknown value is an error. | `all` |
+| `TURBOSPARK_EG2_CTC_SCORER_UNITS` | `runtime` Core ML EmbeddingGemma2 CTC | Compute units for the scorer program: `cpu`, `cpu_gpu`, `cpu_ane` or `all`. An unknown value is an error. | `all` |
+| `TURBOSPARK_EMBEDDINGGEMMA2_COREML_INT8_MODEL` | `runtime` tests (Core ML EmbeddingGemma2) | Test only. Path of the int8 Core ML model used by the int8 comparison test. | unset (test skips) |
+| `TURBOSPARK_EMBEDDINGGEMMA2_COREML_UNITS` | `runtime` Core ML EmbeddingGemma2 | Compute units for the text functions: `cpu`, `cpu_gpu`, `cpu_ane` or `all`. Audio and vision towers keep their own placement (CPU and GPU). | `cpu_ane` (CPU and Neural Engine) |
+| `TURBOSPARK_EMBEDDINGGEMMA_DIR` | `embeddings` tests | Test only. Local `embeddinggemma-300m` checkpoint directory for the real-model tests. | `~/models/embeddings/` (test skips if absent) |
+| `TURBOSPARK_EMBEDDINGGEMMA_MLX_4BIT_DIR` | `embeddings` tests | Test only. Local EmbeddingGemma MLX 4-bit checkpoint directory. | `~/models/embeddings/` (test skips if absent) |
+| `TURBOSPARK_EMBEDDINGGEMMA_MLX_8BIT_DIR` | `embeddings` tests | Test only. Local EmbeddingGemma MLX 8-bit checkpoint directory. | `~/models/embeddings/` (test skips if absent) |
+| `TURBOSPARK_EMBEDDINGGEMMA_MLX_BF16_DIR` | `embeddings` tests | Test only. Local EmbeddingGemma MLX bf16 checkpoint directory. | `~/models/embeddings/` (test skips if absent) |
+| `TURBOSPARK_EMBEDDINGGEMMA_QAT_Q4_DIR` | `embeddings` tests | Test only. Local EmbeddingGemma QAT Q4 checkpoint directory. | `~/models/embeddings/` (test skips if absent) |
+| `TURBOSPARK_EMBEDDINGGEMMA_QAT_Q8_DIR` | `embeddings` tests | Test only. Local EmbeddingGemma QAT Q8 checkpoint directory. | `~/models/embeddings/` (test skips if absent) |
+| `TURBOSPARK_ENCODEC_MODEL` | `audio` tests (EnCodec codec) | Test only. EnCodec checkpoint directory for the real-model test. | unset (test skips) |
+
+### Runtime and CLI (read by non-test code)
+
+| Variable | Affected Components | Description | Default |
+| --- | --- | --- | --- |
+| `TURBOSPARK_HIDE_RESOLVED_REQUEST` | CLI (`turbospark`, `turbospark-check`) | When set to `1`, `turbospark-check` skips printing the resolved request settings. The front door sets it on every `turbospark-check` it launches so `run` shows only the answer. | unset (resolved request printed) |
+| `TURBOSPARK_INKLING2_BATCHED_AFFINE` | `turbospark-runtime` (Inkling 2 multi-row verify) | Set to `0` to turn off the batched affine path in the multi-row pass. Any other value keeps it on. | on |
+| `TURBOSPARK_INKLING2_GEMV2` | `turbospark-runtime` (Inkling 2) | Set to `0` to turn off the GEMV2 kernel path. Any other value keeps it on. | on |
+| `TURBOSPARK_INKLING2_GGUF_NATIVE_NVFP4` | `turbospark-runtime` (Inkling 2 GGUF installs) | Set to `0` to stop opening NVFP4 GGUF tensors as the native kind. Any other value keeps the native kind. | on |
+| `TURBOSPARK_INKLING2_GROUPED_MIN_ROWS` | `turbospark-runtime` (Inkling 2 multi-row verify) | Minimum rows from which an exact multi-row pass uses the expert-grouped kernel pair instead of the per-pair one. Both give the same bits, so only time changes. Parsed as an integer and clamped to 2..=128. | `2` |
+| `TURBOSPARK_INKLING2_GROUPED_MOE` | `turbospark-runtime` (Inkling 2 prefill panels) | Set to `0` to turn off the expert-grouped MoE path. Any other value keeps it on. | on |
+| `TURBOSPARK_INKLING2_PREFILL_ATTN` | `turbospark-runtime` (Inkling 2 prefill) | Set to `0` to turn off the matrix-unit prefill attention arm. Any other value keeps it on. | on |
+| `TURBOSPARK_INKLING2_PANEL_ROWS` | `turbospark-runtime` (Inkling 2 chunked prefill) | Rows per prefill pass, clamped to 1..=`PANEL_MAX_ROWS`. A throughput choice only; results do not depend on it. An unparsable value falls back to the maximum. | `PANEL_MAX_ROWS` |
+| `TURBOSPARK_INKLING2_TAPS` | `turbospark-runtime` (Inkling 2 state) | When exactly `1` at open, allocates the tap buffer used by the DSpark acceptance example for capturing intermediate activations. | unset (no tap buffer) |
+| `TURBOSPARK_INKLING2_LOOPCD` | `turbospark-runtime` (Inkling 2 looped core) | Experimental LoopCD mode, `hidden` or `adaptive`, read at open. Single-token decode only; multi-row forwards are refused while it is on. An invalid value is refused, not ignored. | unset (off) |
+| `TURBOSPARK_INKLING2_LOOPCD_OMEGA` | `turbospark-runtime` (Inkling 2 LoopCD) | The weight `w` that scales the difference between the final and reference core-pass state. Only read when `TURBOSPARK_INKLING2_LOOPCD` is set. | see `loopcd.rs` (no default documented in code comments) |
+| `TURBOSPARK_INKLING2_LOOPCD_PASS` | `turbospark-runtime` (Inkling 2 LoopCD) | 1-based core pass whose state is the reference. Setting it to the last pass makes LoopCD a no-op, which is the plumbing gate. Only read when `TURBOSPARK_INKLING2_LOOPCD` is set. | `1` |
+
+### Lab (tslab) probes
+
+| Variable | Affected Components | Description | Default |
+| --- | --- | --- | --- |
+| `TURBOSPARK_LAB_IDLE_PRESTEP` | `tslab` (`crates/lab` idle-gap probe) | Action run between each idle sleep and the timed first decode step: `none`, `wake`, `touch`, `prewarm` or `touch-all`. Any other value is an error. `prewarm` applies to Inkling 2 resident installs only. | `none` |
+| `TURBOSPARK_LAB_IDLE_KEEPWARM` | `tslab` (idle-gap probe) | Keep-warm action repeated during each idle gap: `wake`, `touch`, `prewarm` or `touch-all`. Must be set together with `TURBOSPARK_LAB_IDLE_KEEPWARM_MS`, or neither. | unset (no keep-warm) |
+| `TURBOSPARK_LAB_IDLE_KEEPWARM_MS` | `tslab` (idle-gap probe) | Keep-warm period in milliseconds, accepted range 50..=5000. Must be set together with `TURBOSPARK_LAB_IDLE_KEEPWARM`, or neither. | unset (no keep-warm) |
+
+### Test, bench and diagnostic inputs
+
+These are read only by `#[ignore]`d or env-gated tests, examples, scripts or `tslab` helpers. Tests that read them skip (or panic with a "set ..." message) when the variable is unset.
+
+| Variable | Affected Components | Description | Default |
+| --- | --- | --- | --- |
+| `TURBOSPARK_ENCODER_TEST_MODEL` | `turbospark-ffi` test `c_surface`, Swift `MemoryFeatureTests` | Path to a local encoder model directory used by the embedding encoder cache measurement tests. | unset (test returns or skips) |
+| `TURBOSPARK_FAKE_TPS` | `tslab` test `sweep_orchestration` | Tokens per second the fake worker script reports. Test-only. | `100` |
+| `TURBOSPARK_FAKE_ENGAGED` | `tslab` test `sweep_orchestration` | Comma-separated engaged-feature names the fake worker prints to stderr. Test-only. | unset |
+| `TURBOSPARK_FAKE_REFUSE` | `tslab` test `sweep_orchestration` | When set, the fake worker writes a `refused` status with this text as the refusal. Test-only. | unset |
+| `TURBOSPARK_FIREREDASR2_DIR` | `turbospark-audio` FireRedASR2 tests, `generate_fireredasr2_fixture.py` | Directory of the pinned FireRedASR2 snapshot for the real-checkpoint test and the fixture generator. | unset (ignored test panics, script KeyErrors) |
+| `TURBOSPARK_FISH_DRAMA3_MODEL` | `turbospark-audio` prompt tests, `turbospark-runtime` test `fish_drama3_codec` | Path to a Fish Drama 3 install for real-model tests. | unset (tests skip) |
+| `TURBOSPARK_FISH_S1_DAC_MODEL` | `turbospark-audio` Fish S1 DAC tests | Checkpoint directory for the real-checkpoint gate. | unset (test skips) |
+| `TURBOSPARK_FLINT_INSTALL_DIR` | `turbospark-bench` test `logit_dump`, `tslab xengine-kl`, `scripts/kld_flint_mlx_vlm.py` | Flint install the logit dump reads. `tslab xengine-kl` picks this variable for Flint installs. | unset |
+| `TURBOSPARK_FLUID_SPEECH_COREML_MODEL` | `turbospark-runtime` test `coreml_fluid_speech` | Directory of the Fluid Speech Pro Core ML export. | `~/models/fluid-speech-pro-coreml` |
+| `TURBOSPARK_FORCE_PARAVIRTUAL` | `turbospark-runtime` test `vision_inject_synthetic` | When set (any value), treats the Metal device as paravirtual so the test applies its paravirtual-device handling. | unset |
+| `TURBOSPARK_FUN_ASR_NANO_DIR` | `turbospark-audio` Fun-ASR-Nano tests | Directory of the pinned Fun-ASR-Nano snapshot for the ignored real-checkpoint test. | unset (test panics) |
+| `TURBOSPARK_G2P_DIR` | `turbospark-audio` MegaTTS3 `tests_g2p` | Directory of the converted `g2p/` checkpoint. Must be set together with `TURBOSPARK_G2P_GOLDEN`. | unset (test skips) |
+| `TURBOSPARK_G2P_GOLDEN` | `turbospark-audio` MegaTTS3 `tests_g2p` | Path to the `g2p_real.json` golden file. Must be set together with `TURBOSPARK_G2P_DIR`. | unset (test skips) |
+| `TURBOSPARK_GEMMA2_INSTALL_DIR` | `turbospark-bench` tests `gemma2_memory_oracle`, `logit_dump` | Gemma 2 install used by the memory oracle and the logit dump. | unset (tests skip) |
+| `TURBOSPARK_GEMMA4_SOURCE_DIR` | `turbospark-repack` test `gemma4_checkpoint_network` | Local download of the pinned Gemma 4 source checkpoint. | unset (test panics) |
+| `TURBOSPARK_GEMMA4_TRUNK_DUMP` | `turbospark-runtime` test `gemma4_vision_real_trunk` | Directory holding the reference trunk dump. | unset (test fails) |
+| `TURBOSPARK_GEMMA4_VISION_DUMP` | `turbospark-runtime` Gemma 4 vision test, `scripts/gemma4_vision_real_dump.py` | Output directory of the real vision dump script and input of the ignored vision test. | unset (test panics) |
+| `TURBOSPARK_GEMMA4_VISION_INSTALL_DIR` | `turbospark-ffi` test `gemma4_vision_real`, `turbospark-repack` test `gemma4_checkpoint_network`, `turbospark-runtime` test `gemma4_vision_real_trunk` | Gemma 4 vision install used by the real-install tests (and the repack test's output directory). | unset (tests skip or panic) |
+| `TURBOSPARK_GEMMA4_VISION_PAGE` | `turbospark-ffi` test `gemma4_vision_real`, `turbospark-server` test `real_backend` | Path to the page image fed to the Gemma 4 vision real-install tests. | unset (tests skip) |
+| `TURBOSPARK_GGUF_TOK_DIR` | `turbospark-tokenizer` test `gguf_tokenizer_encode_equality` | Directory holding the GGUF-derived tokenizer files. Pair with `TURBOSPARK_HF_TOK_DIR`. | unset (test skips) |
+| `TURBOSPARK_HF_TOK_DIR` | `turbospark-tokenizer` test `gguf_tokenizer_encode_equality` | Directory holding the Hugging Face `tokenizer.json` and `tokenizer_config.json` to compare against. | unset (test skips) |
+| `TURBOSPARK_GRANITE_SPEECH_MODEL_DIR` | `turbospark-audio` Granite Speech tests | Pinned Granite Speech checkpoint directory. | unset (ignored test panics) |
+| `TURBOSPARK_GRANITE_SPEECH_NAR_MODEL_DIR` | `turbospark-audio` Granite Speech NAR tests | Pinned Granite Speech NAR checkpoint directory. | unset (test skips) |
+| `TURBOSPARK_GTE_DIR` | `turbospark-embeddings` GTE tests | Directory of the GTE (snowflake-arctic-embed-m-v2.0) model for real-model tests. | `~/models/embeddings/snowflake-arctic-embed-m-v2.0` |
+| `TURBOSPARK_HIGGS_AUDIO_3_MODEL_DIR` | `turbospark-audio` Higgs Audio 3 STT tests | Pinned Higgs Audio v3 checkpoint directory. | unset (ignored test panics) |
+| `TURBOSPARK_HIGGS_AUDIO_MODEL` | `turbospark-audio` Higgs Audio codec tests | Checkpoint directory for the real-checkpoint gate. | unset (test skips) |
+| `TURBOSPARK_IMAGE_RESIDENCY` | `turbospark-image` Metal component (`#[cfg(test)]` only) | Set to `streamed` (case-insensitive) to open the test component with streamed weights. | resident |
+| `TURBOSPARK_IMAGE_STREAM_PROGRESS` | `turbospark-image` Metal streaming, test `metal_parity` | When set (any value), prints one stderr line per streamed block. | unset |
+| `TURBOSPARK_IMAGE_TRACE_DIR` | `turbospark-image` test `metal_parity` | Directory of reference trace files for the parity test. | unset |
+| `TURBOSPARK_IMAGE_REFERENCE_INTRA_TRACE` | `turbospark-image` test `metal_parity` | Path to an intra-step reference trace to compare against. | unset |
+| `TURBOSPARK_IMAGE_MAX_ALLOCATIONS` | `turbospark-image` test `metal_parity` | Upper bound on Metal allocation count asserted by the resource test. | unset (no check) |
+| `TURBOSPARK_IMAGE_MAX_PHYS_FOOTPRINT` | `turbospark-image` test `metal_parity` | Upper bound on physical memory footprint asserted by the resource test. | unset (no check) |
+| `TURBOSPARK_IMAGE_MAX_PNG_REL_L2` | `turbospark-image` test `metal_parity` | Upper bound on the relative L2 difference of the output PNG against the reference. | unset (no check) |
+| `TURBOSPARK_IMAGE_MAX_REPEAT_IDLE_GROWTH` | `turbospark-image` test `metal_parity` | Maximum allowed idle memory growth across repeated runs, in bytes. | `268435456` (256 MiB) |
+| `TURBOSPARK_IMAGE_RESOURCE_REPEATS` | `turbospark-image` test `metal_parity` | Number of repeated runs in the resource test. | see test (unset uses the built-in count) |
+| `TURBOSPARK_IMAGE_RESOURCE_DENOISE_REPEATS` | `turbospark-image` test `metal_parity` | Number of repeated denoise runs in the resource test. | see test (unset uses the built-in count) |
+| `TURBOSPARK_IMAGE_RESOURCE_WARM_ONLY` | `turbospark-image` test `metal_parity` | When set (any value), the resource test runs only the warm arm. | unset (all arms) |
+| `TURBOSPARK_INKLING2_GGUF_INSTALL_DIR` | `turbospark-bench` test `inkling2_gguf_memory_oracle` | Inkling 2 GGUF `.gturbo` install for the memory oracle. | unset (test skips) |
+| `TURBOSPARK_INKLING2_INSTALL_DIR` | `turbospark-bench` tests `inkling2_memory_oracle`, `inkling2_prefill_quality`, `logit_dump` | Inkling 2 `.gturbo` install for oracle, quality and logit-dump tests. `tslab xengine-kl` uses it for the Inkling 2 loop family. | unset (tests skip) |
+| `TURBOSPARK_INKLING2_LAMQ54_INSTALL_DIR` | `turbospark-bench` Inkling 2 LAMQ54 oracle and quality gate | Inkling 2 mini LAMQ54 install. | unset (tests skip) |
+| `TURBOSPARK_INKLING2_MLX4_INSTALL_DIR` | `turbospark-bench` Inkling 2 MLX4 oracle and quality gate | Inkling 2 mini MLX 4-bit install. | unset (tests skip) |
+| `TURBOSPARK_INKLING2_UD_Q4KXL_INSTALL_DIR` | `turbospark-bench` Inkling 2 UD Q4_K_XL oracle and quality gate | Inkling 2 mini UD Q4_K_XL install. | unset (tests skip) |
+| `TURBOSPARK_INKLING2_IMAGE` | `turbospark-runtime` Inkling 2 vision test | Path to the raw RGB reference page image. | unset (test fails) |
+| `TURBOSPARK_INKLING2_IMAGE_HW` | `turbospark-runtime` Inkling 2 vision test | Image height and width as `"H W"`, for example `"83 121"`. | unset (test fails) |
+| `TURBOSPARK_INKLING2_SCRATCH` | `turbospark-runtime` Inkling 2 vision test | Scratch directory for the test run. | unset (test fails) |
+| `TURBOSPARK_INKLING2_SIDECAR_DIR` | `turbospark-runtime` Inkling 2 vision test | Path to the Inkling 2 vision sidecar. | unset (test fails) |
+| `TURBOSPARK_INKLING2_VISION_SAFETENSORS` | `turbospark-repack` test `inkling2_vision_reader`, Inkling 2 vision test | Path to the fetched `vision.safetensors` (about 636 MB). | unset (ignored test panics) |
+| `TURBOSPARK_KOKORO_DIR` | `turbospark-runtime` test `kokoro_metal` | Exact pinned Kokoro checkpoint directory. | unset (test panics) |
+| `TURBOSPARK_KOKORO_REFERENCE` | `turbospark-runtime` test `kokoro_metal` | Reference JSON the Metal output is compared against. | unset (test fails) |
+| `TURBOSPARK_KOKORO_OUTPUT` | `turbospark-runtime` test `kokoro_metal` | When set, writes the first synthesized PCM to this path as a WAV. | unset |
+| `TURBOSPARK_KOKORO_REPLAY` | `turbospark-runtime` test `kokoro_metal` | When set, writes vocoder replay diagnostics as JSON to this path. | unset |
+| `TURBOSPARK_KOKORO_TRACE` | `turbospark-runtime` test `kokoro_metal` | When set, writes the stage trace and PCM as JSON to this path. | unset |
+| `TURBOSPARK_LASR_CTC_MODEL_DIR` | `turbospark-audio` LASR CTC (MedASR) tests | Pinned MedASR MLX fp32 checkpoint directory. | unset (tests skip) |
+| `TURBOSPARK_LFM3_INSTALL_DIR` | `turbospark-bench` LFM3 tests (`lfm3_common`, memory oracle, prefill arm probe) | Pinned LFM3-1.7B MLX 4-bit install. | unset (tests skip) |
+| `TURBOSPARK_LFM3_Q8_INSTALL_DIR` | `turbospark-bench` LFM3 Q8 tests | Pinned LFM3-1.7B GGUF Q8_0 install. | unset (tests skip) |
+| `TURBOSPARK_LFM3_VL_DUMP_DIR` | `turbospark-runtime` test `lfm3_vl_vision_real` | Directory of the LFM3-VL vision reference dump. | unset (test fails) |
+
+
+Most of these are test, bench or lab only. Rows marked "test-only" are read in `#[test]`/`#[ignore]` code, `tests/`, `examples/` or `scripts/`.
+
+| Variable | Affected Components | Description | Default |
+| --- | --- | --- | --- |
+| `TURBOSPARK_LFM3_VL_INSTALL_DIR` | `turbospark-runtime` (`tests/lfm3_vl_vision_real.rs`, test-only) | Path to the LFM3-VL `.gturbo` install used by the ignored real-vision test. | unset (test panics) |
+| `TURBOSPARK_LFM3_VL_PAGE` | `turbospark-runtime` (`tests/lfm3_vl_vision_real.rs`, test-only) | Path to the page image fed to the LFM3-VL real-vision test. | unset (test panics) |
+| `TURBOSPARK_LINUX_IO` | `turbospark-streaming` (`linux_uring.rs`) | Selects the Linux streamer read source: `auto`, `pread` (both mean `pread`) or `uring`. An unknown value is an error. Parsed by `Mode::from_env`, but no production code calls it today, so setting it changes nothing. | `auto` |
+| `TURBOSPARK_LLAMACPP_PREFIX` | `scripts/kld_llamacpp.py`, `tslab` (`crates/lab/src/xengine.rs` sets it) | Path to a cmake-built llama.cpp source checkout (`include/`, `ggml/include/`, `build/bin/libllama.dylib`) that the cross-engine KL harness links instead of Homebrew's libllama. Needed for models the Homebrew bottle predates. | unset (links Homebrew `libllama`) |
+| `TURBOSPARK_LLAMA_FLOW_INSTALL_DIR` | `turbospark-runtime` (`tests/real_forward_qwen2.rs`, test-only) | Path to the Qwen2.5 `.gturbo` install used by the ignored real-forward test. | unset (test panics) |
+| `TURBOSPARK_LLAVA_DUMP_DIR` | `turbospark-runtime` (`tests/clip_vision_parity.rs`, test-only) | Directory of reference dumps compared by the LLaVA CLIP vision parity test. | unset (test skips) |
+| `TURBOSPARK_LLAVA_SIDECAR_DIR` | `turbospark-runtime` (`tests/clip_vision_parity.rs`, test-only) | Path to the `llava15-vision-tower.gturbo-vision` sidecar for the CLIP parity test. | unset (test skips) |
+| `TURBOSPARK_LLAVA_TRUNK_INSTALL_DIR` | `turbospark-runtime` (`tests/clip_vision_parity.rs`, test-only) | Path to the `llava15-7b.gturbo` trunk install for the CLIP parity test. | unset (test skips) |
+| `TURBOSPARK_LOCALIZE_RUST_SYMBOLS` | `scripts/swift-lib.sh` (set to `1` by `make swift-lib` and `scripts/make-app-bundle.sh`) | When `1`, hides `_rust_eh_personality` in the built `libturbospark_ffi.a` so the app can link Syntext's second Rust archive. Leave unset for the Swift binding package, which links only this archive. | `0` |
+| `TURBOSPARK_LOGIT_DUMP_IDS` | `turbospark-bench` (`tests/logit_dump.rs`, bench-only) | Path to a JSON file `{"prompt_ids": [...], "ids": [...]}` that replaces the quality corpus, so logits are dumped along another engine's token trajectory. | unset (built-in corpus) |
+| `TURBOSPARK_MEGATTS3_DIR` | `turbospark-runtime`, `turbospark-audio` (MegaTTS3 ignored tests, test-only) | Converted MegaTTS3 model directory (`aligner_lm/`, `diffusion_transformer/`, and so on) for the real-checkpoint tests. | unset (tests skip or panic) |
+| `TURBOSPARK_MEGATTS3_E2E_GOLDEN` | `turbospark-audio` (`tts/megatts3/tests_facade.rs`, test-only) | Path to the end-to-end golden output the MegaTTS3 facade test compares against. | unset (test skips) |
+| `TURBOSPARK_MEGATTS3_FRAMES` | `turbospark-runtime` (`megatts3.rs` ignored test, test-only) | Latent frame count for the Metal-versus-CPU diffusion transformer comparison. | `250` |
+| `TURBOSPARK_MEGATTS3_METAL_WAV` | `turbospark-runtime` (`megatts3.rs` ignored test, test-only) | If set, the Metal pipeline test writes its 24 kHz output WAV to this path. | unset (no file written) |
+| `TURBOSPARK_MEGATTS3_REFERENCE` | `turbospark-runtime` (`megatts3.rs`, `native_audio.rs` ignored tests, test-only) | Path to the reference WAV used as the voice prompt in the MegaTTS3 tests. | unset (test panics) |
+| `TURBOSPARK_MEGATTS3_STEPS` | `turbospark-runtime` (`megatts3.rs` ignored test, test-only) | Diffusion step count for the MegaTTS3 CPU-versus-Metal pipeline test. Not a runtime switch. | `8` |
+| `TURBOSPARK_MEGATTS3_TOL` | `turbospark-audio` (`tts/megatts3/tests_facade.rs`, test-only) | Numeric tolerance for the facade golden comparison. | `1e-3` |
+| `TURBOSPARK_MEGA_ASR_MODEL_DIR` | `turbospark-audio` (`stt/mega_asr`, test-only) | Pinned Mega-ASR checkpoint directory for the ignored real-model test. | unset (test panics) |
+| `TURBOSPARK_MEL_ROFORMER_MODEL` | `turbospark-audio` (`sts/mel_roformer/tests.rs`, test-only) | Directory of the Mel-Roformer checkpoint for the real-checkpoint gate. | unset (test skips) |
+| `TURBOSPARK_METAL_PRECOMPILE_STRICT` | `turbospark-gpu` (`build.rs`) | Build-time switch: when `1`, a missing Metal compiler toolchain fails the build instead of warning and falling back to runtime source compilation. Changing it re-runs the build script. | unset (warn and fall back) |
+| `TURBOSPARK_MIMI_MODEL` | `turbospark-audio` (`codec/mimi/tests.rs`, test-only) | Path to the Mimi checkpoint for the real-checkpoint gate. | unset (test skips) |
+| `TURBOSPARK_MIMO_AUDIO_TOKENIZER_MODEL` | `turbospark-audio` (`codec/mimo_audio_tokenizer/tests.rs`, test-only) | Directory of the MiMo audio tokenizer checkpoint for the real-checkpoint gate. | unset (test skips) |
+| `TURBOSPARK_MINICPM_IMAGE` | `turbospark-runtime` (`vision/minicpm.rs` ignored test, test-only) | Image fed to the MiniCPM vision tower against the numpy reference. | unset (test panics) |
+| `TURBOSPARK_MINICPM_INSTALL_DIR` | `turbospark-runtime` (`vision/minicpm.rs` ignored test, test-only) | MiniCPM combined `.gturbo` install for the tower-versus-numpy test. | unset (test panics) |
+| `TURBOSPARK_MINICPM_MODEL_DIR` | `turbospark-runtime` (`vision/minicpm.rs` ignored test, test-only) | Hugging Face snapshot directory holding the MiniCPM shards used by the numpy reference. | unset (test panics) |
+| `TURBOSPARK_MINICPM_SCRATCH` | `turbospark-runtime` (`vision/minicpm.rs` ignored test, test-only) | Scratch directory for the test's reference dumps. | unset (test panics) |
+| `TURBOSPARK_MINICPM_V47_INSTALL_DIR` | `turbospark-bench` (`tests/minicpm_v47_memory_oracle.rs`, `minicpm_v47_quality_gate.rs`, bench-only) | MiniCPM-V 4.7 mxfp4 `.gturbo` install (about 21 GB) for the memory oracle and quality gate. | unset (tests skip) |
+| `TURBOSPARK_MINIMAX_CEILING_MIB` | `turbospark-bench` (`tests/minimax_memory_oracle.rs`, bench-only) | Explicit provisional memory ceiling in MiB for the MiniMax-M2 memory oracle. Required; the test panics without it. | unset (test panics) |
+| `TURBOSPARK_MMS_DIR` | `turbospark-audio` (`stt/mms/mod.rs`, test-only) | Directory inside the pinned MMS Hugging Face snapshot for the ignored real-model test. | unset (test panics) |
+| `TURBOSPARK_MOONSHINE_PROFILE` | `turbospark-runtime` (`moonshine.rs`), `tslab` knob `moonshine_profile` | When `1`, the Moonshine encoder runs frontend, transformer and cross-cache build as three separately committed GPU passes so each can be timed. Output is bit-exact with the single-pass path. | unset (one fused pass) |
+| `TURBOSPARK_MOONSHINE_TEST_MODEL` | `turbospark-runtime` (`moonshine.rs` ignored test, test-only) | Pinned Moonshine Tiny checkpoint directory for the CPU/Metal parity test. | unset (test panics) |
+| `TURBOSPARK_MOONSHINE_TEST_WAV` | `turbospark-runtime` (`moonshine.rs` ignored test, test-only) | Known 16 kHz WAV for the same parity test. | unset (test panics) |
+| `TURBOSPARK_MOSSFORMER2_SE_MODEL` | `turbospark-audio` (`sts/mossformer2_se/tests.rs`, test-only) | MossFormer2 speech-enhancement checkpoint directory for the real-checkpoint gate. | unset (test skips) |
+| `TURBOSPARK_MOSS_AUDIO_TOKENIZER_MODEL` | `turbospark-audio` (`codec/moss_audio_tokenizer/tests.rs`, test-only) | MOSS audio tokenizer checkpoint directory for the real-checkpoint gate. | unset (test skips) |
+| `TURBOSPARK_MOSS_MUSIC_MODEL_DIR` | `turbospark-audio` (`stt/moss_music/mod.rs`, test-only) | Pinned MOSS Music checkpoint for the ignored test, which needs more than 36 GiB resident. | unset (test skips) |
+| `TURBOSPARK_MOSS_TRANSCRIBE_MODEL_DIR` | `turbospark-audio` (`stt/moss_transcribe_diarize/mod.rs`, test-only) | Pinned MOSS transcribe-and-diarize checkpoint for the ignored real-model test. | unset (test panics) |
+| `TURBOSPARK_MUSE_IMAGE` | `turbospark-runtime` (`vision/muse.rs` ignored test, test-only) | Image fed to the Muse-Glimmer vision tower reference test. | unset (test panics) |
+| `TURBOSPARK_MUSE_INSTALL_DIR` | `turbospark-tokenizer` (`tests/vision_markers_muse.rs`, test-only) | Muse-Glimmer vision `.gturbo` install for the tokenizer marker test. | unset (test panics) |
+| `TURBOSPARK_MUSE_MODEL_DIR` | `turbospark-runtime` (`vision/muse.rs` ignored test, test-only) | Hugging Face snapshot of the Muse-Glimmer model for the reference test. | unset (test panics) |
+| `TURBOSPARK_MUSE_SCRATCH` | `turbospark-runtime` (`vision/muse.rs` ignored test, test-only) | Scratch directory for the reference dumps. | unset (test panics) |
+| `TURBOSPARK_MUSE_SIDECAR_DIR` | `turbospark-runtime` (`vision/muse.rs` ignored test, test-only) | Path to the `muse-glimmer.gturbo-vision` sidecar. | unset (test panics) |
+| `TURBOSPARK_MUSIC3_AR_ONLY` | `turbospark-runtime` (`examples/music3_backend_probe.rs`, lab-only) | If set to any value, the Music 3 probe stops after the autoregressive stage and prints frame count, precision and elapsed time. | unset (full pipeline) |
+| `TURBOSPARK_MUSIC3_BENCH_TREES` | `turbospark-audio` (`music/minimax_music3/timing.rs`, bench-only) | Parent directory of the generated reduced-size Music 3 bench trees for the ignored timing reports. | unset (tests skip) |
+| `TURBOSPARK_MUSIC3_INSTALL_DIR` | `turbospark-runtime` (`tests/music3_metal.rs`, `scripts/verify-music3.sh`, test-only) | Pinned Music 3 checkpoint directory for the Metal-versus-reference tests. | unset (test panics) |
+| `TURBOSPARK_MUSIC3_MLX_DIR` | `scripts/verify-music3.sh` | Working directory for the MLX reference environment and dumps. | `$HOME/.cache/turbospark/music3-mlx` |
+| `TURBOSPARK_MUSIC3_ORACLE_ANY_DEVICE` | `turbospark-gpu`, `turbospark-runtime` (Music 3 oracle tests, test-only) | If set to any value, the device-specific affine-grid and sequence goldens are compared on any GPU instead of only the device that produced them. | unset (compare only on `Apple M4 Max`) |
+| `TURBOSPARK_MUSIC3_ORACLE_DEVICE` | `turbospark-gpu` (`tests/music3_oracle.rs`, test-only) | Overrides the device name used to decide whether the affine golden applies. | the Metal device's own name |
+| `TURBOSPARK_MUSIC3_REFERENCE_DIR` | `turbospark-runtime` (`tests/music3_metal.rs`, `scripts/verify-music3.sh`, test-only) | Directory of MLX reference dumps the Metal tests compare against. | unset (test panics) |
+| `TURBOSPARK_MUSIC3_TRACE` | `turbospark-runtime` (`examples/music3_backend_probe.rs`, lab-only) | If set to any value, the probe writes every stage's tensor as `.f32` plus `.json` metadata under `<output>/stages`. | unset (no trace) |
+| `TURBOSPARK_MUSIC3_TRACE_MAX_CALLS` | `turbospark-runtime` (`examples/music3_backend_probe.rs`, lab-only) | Per-stage cap on traced calls when tracing is on; `0` means no cap. | `0` |
+| `TURBOSPARK_MUSIC3_TURBO_DIR` | `turbospark-runtime` (`native_audio.rs` ignored test, test-only) | Music 3 `.gturbo` install for the native-audio test. | unset (test panics) |
+| `TURBOSPARK_MUSIC3_TURBO_INSTALL_DIR` | `turbospark-runtime` (`tests/music3_metal.rs`, test-only) | Merged Music 3 `.gturbo` checkpoint for the Metal tests. | unset (test panics) |
+| `TURBOSPARK_NEMOTRON_VOICECHAT_MODEL` | `turbospark-audio` (`codec/nemotron_voicechat/tests.rs`, test-only) | Nemotron VoiceChat codec checkpoint directory for the real-checkpoint gate. | unset (test skips) |
+| `TURBOSPARK_NOMIC_BERT_DIR` | `turbospark-embeddings` (`nomic_bert/tests.rs`, test-only) | Directory of the `snowflake-arctic-embed-m-long` checkpoint for the real-model tests. | `$HOME/models/embeddings/snowflake-arctic-embed-m-long` |
+| `TURBOSPARK_OV_DUMP_DIR` | `turbospark-runtime` (`tests/onevision_vision_parity.rs`, test-only) | Reference dump directory for the LLaVA-OneVision vision parity test. | unset (test skips) |
+| `TURBOSPARK_OV_IMAGE` | `turbospark-runtime` (`tests/onevision_vision_parity.rs`, test-only) | Image used by the same parity test. | unset (test skips) |
+| `TURBOSPARK_OV_SIDECAR_DIR` | `turbospark-runtime` (`tests/onevision_vision_parity.rs`, test-only) | Vision sidecar directory for the same test. | unset (test skips) |
+| `TURBOSPARK_OV_TRUNK_INSTALL_DIR` | `turbospark-runtime` (`tests/onevision_vision_parity.rs`, test-only) | `llavaov-7b.gturbo` trunk install for the same test. | unset (test skips) |
+| `TURBOSPARK_PARAKEET_COREML_ENCODER_UNITS` | `turbospark-runtime` (`coreml/parakeet.rs`, `examples/parakeet_coreml_transcribe.rs`) | Overrides Core ML compute units for the Parakeet encoder: `cpu`, `cpu_gpu`, `cpu_ane` or `all`. An unknown value is an error, and a GPU choice for an unverified weight format is refused at open. | unset (chosen from the export's declared encoder weight format; Neural Engine unless the format is GPU-verified) |
+| `TURBOSPARK_PARAKEET_COREML_MODEL` | `turbospark-runtime` (`tests/coreml_parakeet*.rs`, test-only) | Parakeet Core ML export directory for the real-model gates. | `~/models/coreml/parakeet-redux-coreml` (batch gate); `~/models/coreml/parakeet-ultra-coreml` (unified gate comparison) |
+| `TURBOSPARK_PARAKEET_UNIFIED_ENCODER_UNITS` | `turbospark-runtime` (`coreml/parakeet_unified.rs`) | Overrides Core ML compute units for the Parakeet Unified streaming encoder (`cpu`, `cpu_gpu`, `cpu_ane`, `all`). A GPU choice for the int8 encoder is refused unless the probe flag allows it. | unset (`cpu_ane`) |
+| `TURBOSPARK_PARAKEET_UNIFIED_MODEL` | `turbospark-runtime` (`tests/coreml_parakeet_unified.rs`, test-only) | Parakeet Unified EN Core ML export directory for the live-transcription gates. | `~/models/coreml/parakeet-unified-en-coreml` |
+| `TURBOSPARK_PHI3_INSTALL_DIR` | `turbospark-bench` (`tests/logit_dump.rs`, `phi3_memory_oracle.rs`, bench-only) | Phi-3.5 `.gturbo` install for the logit dump and memory oracle. | unset (tests skip) |
+| `TURBOSPARK_PHONON_MODEL_DIR` | `turbospark-audio` (`stt/phonon/mod.rs`, test-only) | Materialized Phonon-1 checkpoint directory for the ignored real-model test. | unset (test panics) |
+| `TURBOSPARK_PINNED_RETRY_TEST_ENDPOINT` | `turbospark-catalog` (`tests/hub_transfer.rs`, test-only) | Hub endpoint URL the pinned-download restart worker subprocess uses. Set by the parent test, not by hand. | unset (worker panics) |
+| `TURBOSPARK_PINNED_RETRY_TEST_PHASE` | `turbospark-catalog` (`tests/hub_transfer.rs`, test-only) | `interrupt` for the first worker process, anything else for the resumed one. Set by the parent test. | unset (worker panics) |
+| `TURBOSPARK_PINNED_RETRY_TEST_ROOT` | `turbospark-catalog` (`tests/hub_transfer.rs`, test-only) | Root directory for the restart worker; when unset the worker test returns immediately. Set by the parent test. | unset (worker is a no-op) |
+| `TURBOSPARK_PIXTRAL_IMAGE` | `turbospark-runtime` (`vision/pixtral.rs` ignored test, test-only) | Image for the Pixtral vision tower reference test. | unset (test panics) |
+| `TURBOSPARK_PIXTRAL_MODEL_DIR` | `turbospark-runtime` (`vision/pixtral.rs` ignored test, test-only) | Hugging Face snapshot of Pixtral 12B for the reference test. | unset (test panics) |
+| `TURBOSPARK_PIXTRAL_SCRATCH` | `turbospark-runtime` (`vision/pixtral.rs` ignored test, test-only) | Scratch directory for the reference dumps. | unset (test panics) |
+| `TURBOSPARK_PIXTRAL_SIDECAR_DIR` | `turbospark-runtime` (`vision/pixtral.rs` ignored test, test-only) | Path to the `pixtral12b.gturbo-vision` sidecar. | unset (test panics) |
+
+
+Nearly every row is test, bench or lab only. Only `TURBOSPARK_QSA_FORCE_DENSE`, the `TURBOSPARK_QWEN4_*_CAPTURE*` diagnostics, `TURBOSPARK_QWEN3_ASR_PROFILE`, `TURBOSPARK_VOICE_ISOLATOR_DEVICE_MIN_MACS`, `TURBOSPARK_VISION_MMA`, `TURBOSPARK_VISION_ATTN_MMA`, `TURBOSPARK_UPDATE_FEED_URL` and `TURBOSPARK_UPDATE_SILENT` are read by non-test code.
+
+### Runtime, GPU, audio and app switches
+
+| Variable | Affected Components | Description | Default |
+| --- | --- | --- | --- |
+| `TURBOSPARK_QSA_FORCE_DENSE` | `turbospark-runtime` (Qwen4Exp family), `tslab` knob | Diagnostic: set to `1` at open to attend densely above the sparse indexer's block budget as if the indexer selected everything. Used to measure KL between the sparse and dense arms. | unset (sparse selection) |
+| `TURBOSPARK_QWEN4_GDN_NORM_CAPTURE` | `turbospark-runtime` (Qwen4Exp family) | Diagnostic: path of a JSON file that receives the Q/K/V tensors before and after the first GDN layer's normalization at one position. Capture is off when unset. | unset |
+| `TURBOSPARK_QWEN4_GDN_NORM_CAPTURE_POSITION` | `turbospark-runtime` (Qwen4Exp family) | Token position to capture for `TURBOSPARK_QWEN4_GDN_NORM_CAPTURE`. An unparsable value disables the capture with a stderr message. | unset (runner chooses the position) |
+| `TURBOSPARK_QWEN4_LAYER_CAPTURE` | `turbospark-runtime` (Qwen4Exp family) | Diagnostic: path of a JSON file that receives layer-boundary activations for the first layers at one position. Capture is off when unset. | unset |
+| `TURBOSPARK_QWEN4_LAYER_CAPTURE_LAYERS` | `turbospark-runtime` (Qwen4Exp family) | Number of leading layers to capture for `TURBOSPARK_QWEN4_LAYER_CAPTURE`. Must be in `1..=num_layers`, otherwise the capture is disabled with a stderr message. | `2` (or the layer count if smaller) |
+| `TURBOSPARK_QWEN4_LAYER_CAPTURE_POSITION` | `turbospark-runtime` (Qwen4Exp family) | Token position to capture for `TURBOSPARK_QWEN4_LAYER_CAPTURE`. An unparsable value disables the capture. | unset (runner chooses the position) |
+| `TURBOSPARK_QWEN4_ATTENTION_CAPTURE` | `turbospark-runtime` (Qwen4Exp family) | Diagnostic: path of a file that receives attention-stage tensors for one layer at one position. Capture is off when unset. | unset |
+| `TURBOSPARK_QWEN4_ATTENTION_CAPTURE_LAYER` | `turbospark-runtime` (Qwen4Exp family) | Zero-based layer to capture for `TURBOSPARK_QWEN4_ATTENTION_CAPTURE`. A value at or above the layer count, or unparsable, disables the capture. | `0` |
+| `TURBOSPARK_QWEN4_ATTENTION_CAPTURE_POSITION` | `turbospark-runtime` (Qwen4Exp family) | Token position to capture for `TURBOSPARK_QWEN4_ATTENTION_CAPTURE`. An unparsable value disables the capture. | unset (runner chooses the position) |
+| `TURBOSPARK_QWEN3_ASR_PROFILE` | `turbospark-audio` (Qwen3-ASR) | Set to `1` to print per-phase wall times (features, encoder, decode) to stderr during transcription. | unset (off) |
+| `TURBOSPARK_VOICE_ISOLATOR_DEVICE_MIN_MACS` | `turbospark-audio` (voice isolator) | Smallest projection, in multiply-adds, that is sent to the device. Smaller projections run on the host. Read once per process, for measurement. | `16777216` (`1 << 24`) |
+| `TURBOSPARK_VISION_MMA` | `turbospark-gpu` (vision tower) | Set to `0` to use the scalar vision projection kernel instead of the 64x64 `simdgroup_matrix` FP16 GEMM. Read once per process, for A/B runs and parity checks. | unset (matrix-unit GEMM) |
+| `TURBOSPARK_VISION_ATTN_MMA` | `turbospark-gpu` (vision tower) | Set to `0` to use the scalar vision attention kernel instead of the matrix-unit one. Read once per process, for A/B runs and parity checks. | unset (matrix-unit attention) |
+| `TURBOSPARK_UPDATE_FEED_URL` | macOS app (Sparkle updater) | Overrides the Sparkle appcast feed URL (`SUFeedURL`), for the local two-version update smoke against a localhost server. EdDSA still enforces feed trust. | unset (bundled feed URL) |
+| `TURBOSPARK_UPDATE_SILENT` | macOS app (Sparkle updater) | Set to `1`, together with `TURBOSPARK_UPDATE_FEED_URL`, to run the updater unattended (download, verify, install, relaunch) for the update smoke. Ignored without the feed override. | unset (standard update dialogs) |
+
+### Test, bench and lab inputs
+
+These are read only by `#[ignore]`d or env-gated tests, benches, probes, scripts or Swift tests. Most skip when unset.
+
+| Variable | Affected Components | Description | Default |
+| --- | --- | --- | --- |
+| `TURBOSPARK_PRINT_FROZEN` | `turbospark-runtime` test `real_forward_qwen_mxfp4` | When set to any value, the MXFP4 frozen-arithmetic test prints the greedy tokens, head hash and logits so a row can be re-frozen. | unset |
+| `TURBOSPARK_PROBE_ARM` | `turbospark-bench` test `qwen2_prefill_arm_probe` | Selects the Qwen2 prefill arm to measure: `per-token`, `exact` or `matrix`. One arm per process. | required (test panics if unset) |
+| `TURBOSPARK_PROBE_MAP_EXPERTS` | `turbospark-bench` test `mapped_residency_cycle_probe` | Maps only each layer's first `k` experts, so the same layer count is walked with fewer bytes. | unset (all experts) |
+| `TURBOSPARK_PROBE_PRESSURE_GIB` | `turbospark-bench` test `mapped_residency_cycle_probe` | Holds this many GiB of dirty anonymous memory for the whole walk, to simulate page-cache pressure from other processes. | `0` |
+| `TURBOSPARK_PROBE_WITH_RESIDENT` | `turbospark-bench` test `mapped_residency_cycle_probe` | Set to `1` to also map the install's `model_weights.bin` as one no-copy buffer and read from it in every submission. | unset (off) |
+| `TURBOSPARK_QWEN25VL_SIDECAR_DIR` | `turbospark-runtime` test (Qwen2.5-VL vision) | Path to the Qwen2.5-VL vision sidecar for the real-checkpoint gate. | required for the gate |
+| `TURBOSPARK_QWEN25VL_MODEL_DIR` | `turbospark-runtime` test (Qwen2.5-VL vision) | Path to the Qwen2.5-VL source model directory for the gate. | required for the gate |
+| `TURBOSPARK_QWEN25VL_IMAGE` | `turbospark-runtime` test (Qwen2.5-VL vision) | Path to the input image for the gate. | required for the gate |
+| `TURBOSPARK_QWEN25VL_SCRATCH` | `turbospark-runtime` test (Qwen2.5-VL vision) | Scratch directory with reference dumps and outputs for the gate. | required for the gate |
+| `TURBOSPARK_QWEN2_AUDIO_MODEL_DIR` | `turbospark-audio` test (Qwen2-Audio) | Pinned Qwen2-Audio checkpoint directory for the ignored checkpoint test. | unset (test skips) |
+| `TURBOSPARK_QWEN3NEXT_INSTALL_DIR` | `turbospark-bench` test `qwen3next_memory_oracle` | Qwen3-Next `.gturbo` install directory for the memory oracle. | unset (test skips) |
+| `TURBOSPARK_QWEN3VL_VISION_PAGE` | `turbospark-runtime` test `qwen3vl_vision` | Path to the deterministic page image for the Qwen3-VL vision test. A leading `~/` is expanded. | unset (test refuses with a message) |
+| `TURBOSPARK_QWEN3_DENSE_CEILING_MIB` | `turbospark-bench` test `qwen3_dense_memory_oracle` | Provisional memory ceiling in MiB for the Qwen3 dense oracle. | required (test panics if unset) |
+| `TURBOSPARK_QWEN3_FORCED_ALIGNER_DIR` | `turbospark-audio` fixture script and ignored test (Qwen3 forced aligner) | Pinned forced-aligner model directory. The fixture script uses it as the default for its model-dir argument. | unset (script requires the argument) |
+| `TURBOSPARK_QWEN4EXP_DISABLE_SOURCE_CACHE` | `turbospark-repack` test `qwen4exp_gguf_install_network` | Set to `1` to skip keeping the downloaded GGUF source cache, for disk-constrained hosts. | unset (cache kept beside the install) |
+| `TURBOSPARK_QWEN4EXP_GGUF_INSTALL_DIR` | `turbospark-repack` tests (Qwen4Exp GGUF install and PLE fidelity) | Output directory for the Q2_0 GGUF install, or the install to check for PLE fidelity. | required for the tests |
+| `TURBOSPARK_QWEN4EXP_IQ2_XS_INSTALL_DIR` | `turbospark-repack` and `turbospark-bench` tests (Qwen4Exp IQ2_XS) | Output or existing directory of the IQ2_XS install used by the install, QSA probe and quality gates. | required for the tests |
+| `TURBOSPARK_QWEN4EXP_IQ2_XS_SHARD_DIR` | `turbospark-repack` test `qwen4exp_gguf_install_network` | Directory holding the already assembled pinned IQ2_XS GGUF shards for the local-shard install test. | required for that test |
+| `TURBOSPARK_QWEN4EXP_SOURCE_CACHE_DIR` | `turbospark-repack` tests (Qwen4Exp GGUF) | Directory of the cached GGUF source used by the tokenizer-sidecar and PLE fidelity tests. | required for the tests |
+| `TURBOSPARK_RESIDENCY_INSTALL` | `turbospark-ffi` test `models::capabilities` | MoE install directory for the ignored real-resolver residency test. | required for the test |
+| `TURBOSPARK_S3_MODEL_DIR` | `turbospark-audio` tests (S3 tokenizer, Chatterbox) | Real S3 tokenizer checkpoint directory. The Chatterbox test loads it only when set. | unset (test skips) |
+| `TURBOSPARK_SENSEVOICE_MODEL_DIR` | `turbospark-audio` test (SenseVoice) | Pinned SenseVoiceSmall snapshot for the ignored checkpoint test. | required for the test |
+| `TURBOSPARK_SIGLIP2_DIR` | `turbospark-embeddings` tests (SigLIP2) | SigLIP2 checkpoint directory. | `~/models/embeddings/siglip2-base-patch16-naflex` (skips if missing) |
+| `TURBOSPARK_SNAC_MODEL` | `turbospark-audio` test (SNAC codec) | SNAC checkpoint directory. | newest `mlx-community--snac_24khz` snapshot in the Hugging Face cache |
+| `TURBOSPARK_SOUND_RECALL_CLIPS` | `turbospark-runtime` test `coreml_sound_recall` and `fetch_sound_recall_clips.py` | Directory of sound-recall clips (with `converted.json`) read by the test and written by the fetch script. | `~/models/sound-recall-clips` |
+| `TURBOSPARK_SOUND_RECALL_TASK` | `turbospark-runtime` test `coreml_sound_recall` | Swaps the audio query task prefix to compare prompts (`none` for no prefix). | `search_query` |
+| `TURBOSPARK_STEPAUDIO2_MODEL` | `turbospark-audio` test (Step-Audio 2 codec) | Step-Audio-2 token2wav checkpoint directory for the smoke gate. | unset (test skips) |
+| `TURBOSPARK_TEST_FREE_BYTES` | `turbospark` CLI (`model_cmd` transfer), debug builds only | Stands in for `df` free-space measurement in tests. Ignored by release builds. An empty value counts as unset. | unset (measures real free space) |
+| `TURBOSPARK_TEST_HOME_DEVICE` | `turbospark-catalog` library mount table, debug builds only | Overrides the device number of the home folder. A non-numeric value is an error. Ignored by release builds. | unset |
+| `TURBOSPARK_TEST_MOUNT_TABLE` | `turbospark-catalog` library mount table, debug builds only | Path of a file of mount-table text that replaces the system mount table. Ignored by release builds. | unset |
+| `TURBOSPARK_TEST_VOLUMES_ROOT` | `turbospark-catalog` library mount table, debug builds only | Replaces `/Volumes` as the volumes root. Ignored by release builds. | unset |
+| `TURBOSPARK_TEST_IMAGE_MODEL` | Swift test `RealImageModelTests` (via `make` swift test target) | Path to a verified `.image.gturbo` install for the real image-model test. | unset (test skips) |
+| `TURBOSPARK_TEST_MAPPED_VALIDATION_CHILD` | `turbospark-streaming` test `mapped_page_preparation` | Internal marker set when the test re-executes itself as a child process to isolate a protected mapping. Not for manual use. | unset |
+| `TURBOSPARK_TEST_MEGATTS3` | Swift test `AudioTests` (MegaTTS3) | Converted or installed MegaTTS3 model folder for the real clone gate. | unset (test skips) |
+| `TURBOSPARK_TEST_MEGATTS3_EXPECTED` | Swift test `AudioTests` (MegaTTS3) | Optional WAV produced by the CLI, compared against the binding's output. | unset (no comparison) |
+| `TURBOSPARK_TEST_VOICE_REFERENCE` | Swift tests `AudioTests` and `AudioVoiceCloneTests` | Reference WAV for the real voice-clone gates. | unset (test skips) |
+| `TURBOSPARK_TEST_NETWORK` | Swift test `SurfaceTests` | Set to `1` to run the Hugging Face token validation step that needs the network. | unset (step skipped) |
+| `TURBOSPARK_TEST_OMNIVOICE_OUT` | `turbospark-runtime` test `native_audio` (OmniVoice) | Path where the gate writes its generated WAV for transcription checks. | unset (no dump) |
+| `TURBOSPARK_TTFT_DOC_TOKENS` | `turbospark-bench` test `turn_snapshot_ttft_probe` | Maximum number of document tokens used as the probe prompt. | `6000` |
+| `TURBOSPARK_UNDERDOG_WOOF_NPZ` | `turbospark-audio` test (Underdog Woof) | Path to `woof_int8.npz` for the frozen-hash witness gate. | falls back to `~/models/underdog-woof/woof_int8.npz`, then `~/models/woof_int8.npz` |
+| `TURBOSPARK_UOCR2_CHECKPOINT` | `turbospark-repack` test `unlimited_ocr2_local` | Source Unlimited-OCR-2 checkpoint directory. | required for the test |
+| `TURBOSPARK_UOCR2_INSTALL_DIR` | `turbospark-repack` and `turbospark-runtime` tests (Unlimited-OCR-2) | Output directory of the repack, or the existing install used by the real runtime tests. | required for the tests |
+| `TURBOSPARK_UOCR2_DUMP` | `turbospark-runtime` tests `unlimited_ocr2_real` and `unlimited_ocr2_tower_real` | Directory of reference dumps compared by the real tests. | required for the tests |
+| `TURBOSPARK_VIBEVOICE_ASR_MODEL_DIR` | `turbospark-audio` test (VibeVoice ASR) | Pinned VibeVoice-ASR checkpoint directory. | unset (test skips) |
+| `TURBOSPARK_VISION_SIDECAR_DIR` | `turbospark-bench` test `vision_sidecar_memory_oracle`, `turbospark-runtime` test `vision_tower_parity` | Standalone vision sidecar directory (for example `qwen38-vision-tower.gturbo-vision`). | unset (tests skip) |
+| `TURBOSPARK_VOCOS_MODEL` | `turbospark-audio` test (Vocos codec) | Vocos checkpoint directory for the real gate. | unset (test skips) |
+| `TURBOSPARK_VOICE_ISOLATOR_MODEL` | `turbospark-audio` and `turbospark-runtime` tests (voice isolator) | Directory of the released voice-isolator checkpoint files. Tests never download. | unset (test skips) |
+| `TURBOSPARK_VOICE_ISOLATOR_COREML` | `turbospark-runtime` test `voice_isolator_live` | Directory of the exported Core ML step program for the live-session parity test. | required for that test |
+| `TURBOSPARK_VOXTRAL_MODEL_DIR` | `turbospark-audio` test (Voxtral) | Pinned Voxtral snapshot for the ignored checkpoint test. | unset (test skips) |
+| `TURBOSPARK_VOXTRAL_REALTIME_MODEL_DIR` | `turbospark-audio` test (Voxtral Realtime) | Pinned Voxtral Realtime checkpoint directory. | unset (test skips) |
+| `TURBOSPARK_WAV2VEC_MODEL_DIR` | `turbospark-audio` tests (Wav2Vec2) | Pinned Wav2Vec2 checkpoint directory. | unset (test skips) |
+| `TURBOSPARK_WAVVAE_MODEL` | `turbospark-audio` test (WavVAE) | Directory with `model.safetensors` for the real-checkpoint gate. Needs `TURBOSPARK_WAVVAE_GOLDEN` too. | unset (test skips) |
+| `TURBOSPARK_WAVVAE_GOLDEN` | `turbospark-audio` test (WavVAE) | Directory with the `r_*.npy` reference traces for the gate. | unset (test skips) |
+| `TURBOSPARK_WAVVAE_TOL` | `turbospark-audio` test (WavVAE) | Maximum allowed absolute drift for encoder and decoder outputs in the real gate. | `5e-3` |
+| `TURBOSPARK_WHISTLE_REFERENCE` | `turbospark-audio` test (Whistle) | Directory holding `whistle.cact` and the reference audio for the ignored checkpoint test. | required for the test |
+| `TURBOSPARK_ZIMAGE_MLX_VARIANT` | `turbospark` CLI test `zimage_mlx_install_network` | Selects one published Z-Image MLX source (`2bit`, `4bit`, `8bit`, `fp16`, `q4`, `q8`) for the full-install gate. | unset (test skips) |
+
+
+### Set for plugin hooks (not read as settings)
+
+The macOS app exports `TURBOSPARK_PLUGIN_ROOT` and `TURBOSPARK_PLUGIN_DATA`
+into the environment of plugin hook commands (`AppHookCommandRunner.swift`).
+Nothing reads them as settings, so setting them by hand has no effect.
+
+### Scripts and app settings found in the last pass
+
+| Variable | Affected Components | Description | Default |
+| --- | --- | --- | --- |
+| `TURBOSPARK_MODEL` | `scripts/bench_api_drive.sh` | The `.gturbo` install used for the `ts-*` benchmark arms. Bench only. | `~/models/qwen38-27b-mtp.gturbo` |
+| `TURBOSPARK_SERVER` | `scripts/bench_api_drive.sh` | Path to the `turbospark-server` binary the bench script starts. Bench only. | `target/release/turbospark-server` under the repo |
+| `TURBOSPARK_PROFILE` | macOS app (`UserProfile.swift`) | Pins the app to a profile id without editing the registry. A launch argument `-TurboSparkProfile <id>` wins over it, and the persisted active profile is used when neither is set. | unset (persisted active profile) |
+| `TURBOSPARK_TTFT_DOC` | `crates/bench/tests/turn_snapshot_ttft_probe.rs` | Document file used as the long first turn of the time-to-first-token probe. Bench only. | `docs/MTP.md` |
+| `TURBOSPARK_TTFT_DOC_TOKENS` | `crates/bench/tests/turn_snapshot_ttft_probe.rs` | Maximum tokens of the document used by the TTFT probe. Bench only. | `6000` |
+
+The macOS app also sets `TURBOSPARK_APP=1` in the environment of shell commands
+it runs for its own Terminal tool (`ShellOutputFormatting.swift`). It is an
+output marker, not a setting.

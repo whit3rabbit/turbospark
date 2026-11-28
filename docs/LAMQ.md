@@ -194,7 +194,11 @@ and controller planes in BF16, so LAMQ tuned them in F32. The intake keeps
 them F32 rather than narrowing, and the runtime decides per kernel; any
 rounding there is explicit and measured, not done silently at intake.
 
-## `lamq-1` (not yet checked against a file)
+## `lamq-1` (from upstream notes; no parser or file here)
+
+Checked against the source tree and local installs: no code under `crates/` reads `lamq-1` or `lamq.json`, and no
+`lamq.json` exists under `~/models` or `~/.turbospark/models` on this host. The
+field list below is unverified against any file.
 
 `model.safetensors` + `lamq.json` (`"format": "lamq-1"`). Per matrix:
 `<name>.codes` (u32 stream stored as I32), `<name>.scales` (F16),
@@ -203,7 +207,14 @@ rounding there is explicit and measured, not done silently at intake.
 `<name>.b<k>.dense` (BF16) when uncoded. Shared `trellis.k<k>` (F32, 4096).
 Everything else keeps its own name in BF16.
 
-## `opgraph-packed-1` (not yet checked against a file)
+## `opgraph-packed-1` (from upstream notes; no parser or file here)
+
+Checked against the source tree and local installs: no code under `crates/` parses `artifact.json` or
+`weights.bin`, and none exists on this host. The only reference is the
+catalog test `a_manifest_with_another_format_is_not_this_route`
+(`crates/catalog/tests/inkling2_repo.rs`), which shows an Inkling 2 repo whose
+`manifest.json` says `opgraph-packed-1` is refused as not the Inkling 2 LAMQ
+route. The field list below is unverified against any file.
 
 `artifact.json` (`format`, `blob`, `blob_bytes`, `tensors`, each with
 `dtype`, `shape`, `nbytes`, `offset` and a sha256) plus `weights.bin`. Per row

@@ -18,17 +18,17 @@ DeepFilterNet processes audio in the STFT domain, dividing frequencies into low-
 
 ```text
 Full-Band Audio (48 kHz) -> STFT (960 FFT, 480 hop, Vorbis Window)
-                                    │
-                                    ▼
+                                    |
+                                    v
        ERB Filterbank + Deep Filter (DF) Feature Extraction
-                                    │
-                                    ▼
+                                    |
+                                    v
                  Convolutional + GRU Encoder Backbone
-                                    │
-                                    ├──> ERB Mask Decoder (High Bins)
-                                    └──> Complex Filter Decoder (Low Bins)
-                                    │
-                                    ▼
+                                    |
+                                    |--> ERB Mask Decoder (High Bins)
+                                    '--> Complex Filter Decoder (Low Bins)
+                                    |
+                                    v
          Combined Filtered Spectrum -> Inverse STFT (iSTFT) -> Enhanced 48 kHz Audio
 ```
 

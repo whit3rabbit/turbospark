@@ -32,10 +32,10 @@ cargo test -p turbospark-window-fit
 
 ## Tests
 
-- `tests/fit_rules.rs`: Validates turn eviction ordering, budget boundaries, and minimum turn constraints.
+- `tests/fit_rules.rs`: Validates turn eviction ordering, the strict under-bound rule, empty and single-turn conversations, and the `u64::MAX` fail-closed sentinel.
 - `tests/outcome_contract.rs`: Verifies outcome metadata structure, the measurement and room-for-generation contracts, and determinism.
 
 ## Crate Gotchas
 
 1. **Pinned Turns Guarantee**: The leading instruction turn (turn 0, only when the caller marks it) and the newest turn are pinned by contract and will never be removed by window fitting, even if the budget is exceeded.
-2. **Stateless Logic**: Performs no I/O, does not invoke tokenization directly, and holds no persistent state between calls. Token counts are caller-supplied measurements.
+2. **Stateless Logic**: Performs no I/O, does not invoke tokenization directly, and holds no persistent state between calls. Token counts are caller-supplied measurements of the whole remaining conversation, never of a single turn. A measurement at or over `bound` triggers removal, and `u64::MAX` fails closed.

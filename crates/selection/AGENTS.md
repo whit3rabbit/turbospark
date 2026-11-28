@@ -4,7 +4,7 @@ Host-side sampling and token selection.
 
 ## Read first
 
-- [Detailed module guide](../../.claude/docs/modules/selection.md)
+- [Archived module guide](../../.claude/docs/modules/selection.md)
 - [Testing rules](../../docs/TESTING.md)
 
 ## Rules

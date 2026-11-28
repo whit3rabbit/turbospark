@@ -35,8 +35,8 @@ source from runnable native integrations and qualification.
 ### 3. Models Organized by Role
 | Role | Modality | Key Families & Documentation |
 |---|---|---|
-| `music` | Music Generation | [MiniMax Music 3](audio/music.md) (`minimax_music3`) |
-| `stt` | Speech-to-Text & Alignment | [Whisper, Qwen3 ASR, Whistle, Moonshine, Parakeet, Granite, MMS, Nemotron, SenseVoice, FireRedASR2, Voxtral](audio/stt.md) |
+| `music` | Music Generation | [MiniMax Music 3, ACE-Step 1.5 Turbo](audio/music.md) (`minimax_music3`, `ace_step15`) |
+| `stt` | Speech-to-Text & Alignment | [Whisper, Qwen3 ASR, Whistle, Moonshine, Parakeet (including Fluid Speech Pro), Granite, MMS, Nemotron, SenseVoice, FireRedASR2, Voxtral](audio/stt.md) |
 | `tts` | Text-to-Speech | [Kokoro 82M, MegaTTS3, Bark, Confucius4, Dia, EchoTTS, OmniVoice, MeloTTS, Longcat AudioDiT, etc.](audio/tts.md) |
 | `vad` | VAD & Diarization | [Silero VAD, Sortformer, Nemotron Diarization](audio/vad.md) |
 | `sts` | Speech Enhancement & Separation | [Voice Isolator, MossFormer2 SE, Mel-Band RoFormer, DeepFilterNet 1/2/3](audio/sts.md) |

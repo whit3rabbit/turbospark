@@ -1945,6 +1945,48 @@ compilation is paid once per machine. The threshold was taken back out. Time
 short prompts with a warm page cache, and check `vm.swapusage` before trusting
 a cold number.
 
+## Qwen2 on the llama flow: a 16-row exact arm and a 64-row INT4 arm
+
+`families/llama/prefill.rs` (the dense llama-flow driver) used to multiply
+every projection once per prompt token. `families/llama/prefill_batched.rs`
+adds two batched arms. Measurements and the cause are in
+[SPEEDUP_PLAYBOOK.md](SPEEDUP_PLAYBOOK.md), "Qwen2 prefill on the llama flow";
+frozen numbers go through [BENCHMARKS.md](BENCHMARKS.md). This section records
+the routing, as read from the code.
+
+- **Exact arm, 16 rows** (`MAX_PREFILL_BATCH`): every projection runs once per
+  micro-batch with the M-row kernels that speculative verify already holds
+  equal to their GEMVs. Bit-identical to the per-token loop. Biases, q/k norm,
+  RoPE, attention (the one-row decode kernel, row by row), steering and
+  capture stay the per-token arm's code.
+- **Matrix arm, 64 rows** (`QWEN_STEEL_PREFILL_BATCH`): Steel INT4 GEMMs and
+  the multi-row GQA attention partial. It rounds and reduces in another
+  order, so it is held to a distribution bound
+  (`crates/bench/tests/qwen2_prefill_arm_probe.rs`), never to equality.
+
+Which arm runs, and the switches that decide it (all read once at open in
+`real_forward_open.rs`):
+
+| Switch | Effect on this driver |
+|---|---|
+| `TURBOSPARK_BATCHED_GEMV` unset | auto: the batched arm for `Qwen2Dense` only (`batched_by_default`), when the install has no refusal |
+| `TURBOSPARK_BATCHED_GEMV=1` | forces the batched arm for any family on this flow; an install that cannot serve it is refused by name, so the per-token loop is never timed under the batched label |
+| `TURBOSPARK_BATCHED_GEMV` set to anything else (`0`) | per-token loop, byte-identical to before |
+| `TURBOSPARK_PREFILL_STEEL` | `0` drops the matrix arm back to the exact arm. Default on |
+| `TURBOSPARK_PREFILL_ROWS_ATTN` | `0` keeps one-row attention inside the matrix arm. Default on |
+
+The matrix arm needs, in addition to the above: family `Qwen2Dense`
+(`matrix_by_default`) and every one of the seven projections of every layer
+INT4 (dtype 4). Another family needs its own distribution, quality, memory and
+timing gates before it joins either default list.
+
+The batched arms refuse (by name when forced, a quiet fallback in auto):
+`ModelFamily::Llama` itself (it keeps its own batch-attention route),
+`TURBOSPARK_INT4_MMA8=verify`, a layer whose KV is quantized or a ring, a
+projection that is not resident, and a projection dtype with no M-row kernel
+(Q3_K, Q2_K, IQ). The accepted dtypes are BF16, Q8_0, Q4_K, Q6_K, INT4, INT8,
+Q5_K and the 1 and 2 bit affine types.
+
 ## The 48-row GDN a/b projections leave the scalar slices (2026-10-27)
 
 Qwen3.8's `linear_attn.in_proj_a` and `in_proj_b` are 48 rows x 5120, one pair

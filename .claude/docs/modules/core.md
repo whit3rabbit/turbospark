@@ -23,6 +23,8 @@ crates/core/
 |   +-- runtime_config.rs   # Allowed numeric sets, documented defaults, const assertions
 |   +-- chunk_sizing.rs     # Automatic chunk-size resolution algorithm
 |   +-- prefill.rs          # Prefill chunking primitives and iterator logic
+|   +-- engagement.rs       # engaged! lane markers (TURBOSPARK_ENGAGEMENT=1)
+|   +-- humanizer.rs        # Humanizer prompt wrapper, sampling recipe, post-generation audit
 |   \-- steering.rs         # SteeringMode: the directional-steering edit's four modes
 \-- tests/
     +-- chunk_sizing.rs     # Unit tests for chunk-size resolution
@@ -35,6 +37,8 @@ crates/core/
 - `runtime_config.rs`: Allowed numeric sets and documented defaults (`ALLOWED_CACHE_SLOTS = [8, 16, 24, 32, 48, 64, 96, 128]`, `ALLOWED_CHUNK_SIZES = [32, 64, 128, 256, 512, 1024, 2048, 4096]`), plus `const fn` helpers and `const _: () = assert!(...)` blocks that pin each default inside its own set and each set sorted ascending, at compile time.
 - `chunk_sizing.rs`: Implements 3-state resolution rule turning input prompt lengths into allowed chunk sizes.
 - `prefill.rs`: Handles splitting long input token sequences into executable prefill chunks; also the home of `MAX_CHUNK_TOKENS`, derived from `ALLOWED_CHUNK_SIZES`'s own maximum.
+- `engagement.rs`: `engaged!("NAME")` prints `[engaged] NAME` to stderr once per call site per process, only when `TURBOSPARK_ENGAGEMENT=1` (`enabled()` reads the variable once; `line()` builds the text the lab matches). An A/B arm uses it to prove its opt-in lane ran (`crates/lab/src/knobs.rs`). This is the one place in the crate that touches the environment and stderr; the rest is pure.
+- `humanizer.rs`: Pure humanizer rewrite flow (prompt wrapper bytes, sampling constants, audit). No I/O.
 - `steering.rs`: `SteeringMode` (`Ablate` / `Add` / `Clamp` / `Renorm`), the
   four edits
   the directional-steering kernel applies to a residual stream row. **`Renorm`

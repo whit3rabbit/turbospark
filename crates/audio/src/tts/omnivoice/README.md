@@ -36,7 +36,7 @@ HiggsAudioV2 codebooks (vocab 1025 including the mask token at 1024,
     reveal of the k best-scoring still-masked cells with
     `k = ceil(total_mask * dt)` (the last step reveals everything);
   - `generate`: assemble, unmask, then decode through the shared
-    [`codec::higgs_audio`](../../../codec/higgs_audio) port; the load
+    [`codec::higgs_audio`](../../codec/higgs_audio) port; the load
     path accepts both the converted fixture layout (`backbone.` prefix,
     per-codebook tables) and the released k2-fsa layout (the fused
     `audio_embeddings.weight`/`audio_heads.weight` tables split into

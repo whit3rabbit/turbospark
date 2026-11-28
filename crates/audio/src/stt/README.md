@@ -8,7 +8,7 @@ The [central inventory](../../MODELS.md#stt) tracks upstream source families, ch
 
 - **[Whisper & Distil-Whisper](whisper/README.md)**: OpenAI Whisper encoder-decoder architecture with 80/128-band Slaney log-mel frontend and autoregressive greedy decoding.
 - **[Moonshine](moonshine/README.md)**: Useful Sensors Moonshine encoder-decoder architecture optimized for resource-constrained edge transcription.
-- **[Parakeet TDT](parakeet/README.md)**: FastConformer transducer with Token-and-Duration Transducer (TDT) decoding, supporting v2, v3, and Redux ternary quantization.
+- **[Parakeet TDT](parakeet/README.md)**: FastConformer transducer with Token-and-Duration Transducer (TDT) decoding, supporting v2, v3, Redux ternary quantization, and the Fluid Speech Pro profile (verbatim and clean transcript styles).
 - **[SenseVoice Small](sensevoice/README.md)**: 50-block SANM CTC recognizer with language, emotion, and event tags.
 - **[FireRedASR2-AED](fireredasr2/README.md)**: 16-block Conformer encoder and Transformer beam-search decoder for English ASR.
 - **[Fun-ASR-Nano-2512](fun_asr_nano/README.md)**: SANM speech encoder and audio adaptor with a tied Qwen3 0.6B decoder.

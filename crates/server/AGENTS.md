@@ -28,6 +28,11 @@ OpenAI, Anthropic, Ollama-compatible, and scripted server surfaces.
   true, `crates/ffi/src/open.rs`), so an FFI host that serves several clients
   must pass `prefixReuse: false` in `ServerOptions`. Whether the FFI open
   default should match this one is an open question, not a settled rule.
+- Fields the server cannot honor (`n` > 1, strict `json_schema`) are refused
+  with a 400 and a stable message, never dropped. Neutral values stay accepted.
+  Add a test in `tests/chat_completions.rs` or `handler/tests.rs` with any new refusal.
+- Image generation exists only when the embedding host attaches an
+  `ImageProvider`; `/v1/images/edits` and `/v1/audio/translations` are 501.
 - Keep scripted and real backends separate. Scripted tests do not establish
   real model behavior.
 - Tool guardrails buffer tool-bearing requests when a whole-turn verdict is
@@ -39,6 +44,12 @@ OpenAI, Anthropic, Ollama-compatible, and scripted server surfaces.
   paths.
 - Validate server model aliases through the same catalog resolution contract as
   the CLI.
+
+## Tests
+
+Integration suites live in `tests/` (one per protocol surface, plus
+`text_metrics.rs` for `/v1/metrics` and `server_api_contract.rs` for the
+OpenAPI contract). Unit tests sit beside the modules (`handler/tests.rs`).
 
 ## Checks
 

@@ -33,6 +33,10 @@ The C ABI used by the Swift package and macOS app.
   paths share. A JSON `null` leaves the session's open-time decision alone; a
   wrong-typed value is refused by `ts_server_start` (`tests/c_surface.rs`),
   never dropped.
+- Enum-valued options (`speculativeDrafter`: auto, mtp, dflash, dflash2; `kvBits`; `anePrefill`) are validated in `open.rs` and mirrored in the header comments and `swift/TurboSpark` `Options.swift` and `SessionTypes.swift`. Change all four together.
+- Streams (`ts_stt_stream_*`, `ts_audio_stream_*`, `ts_audio_enhance_stream_*`) take no heavy-work permit. Hosts that run audio jobs, generation or MLX work share `ts_heavy_work_try_acquire`/`ts_heavy_work_release`.
+- `ts_hf_token_get` and `ts_hf_token_info_json` return the raw token. Never log them, and never store the token anywhere except through `ts_hf_token_set`.
+- `include/turbospark.h` is canonical. `swift/TurboSpark/Sources/CTurboSpark/turbospark.h` is a copy made by `scripts/swift-lib.sh` and must stay byte-identical.
 - `make swift-lib` stages the static library and canonical header before
   SwiftPM tests.
 

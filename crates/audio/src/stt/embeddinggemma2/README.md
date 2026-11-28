@@ -1,6 +1,7 @@
 # EmbeddingGemma 2 word CTC (experiment)
 
-Status: experiment on branch `experiment/embeddinggemma2-ctc`. The portable
+Status: experiment, in the main tree (built on branch
+`experiment/embeddinggemma2-ctc`). The portable
 half of the pipeline is implemented and tested here; a macOS Core ML backend
 for the encoder, reader, and scorer lives in `turbospark-runtime`
 (`coreml::embeddinggemma2_ctc`). Real-audio transcripts have been checked on
@@ -74,7 +75,7 @@ catalog or download integration.
 
 ## Evidence
 
-Checked in this branch against the pinned files:
+Checked against the pinned files:
 
 | Finding | Evidence |
 |---|---|

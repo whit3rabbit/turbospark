@@ -24,6 +24,7 @@ measure, so a convenient approximation is still a broken row.
   must validate the published file list, byte count, and GGUF headers without
   downloading the payload.
 - Keep `download_bytes` as the fingerprint for main-pinned artifacts.
+- Only a `verified` row may set `featured_rank` (the app's Featured list).
 - Row status is evidence: `verified` has a frozen quality-gate or
   memory-oracle row, `runs` is installed and generated here without one, and
   `caveat` runs with a stated disqualification. Never upgrade a status without
@@ -56,5 +57,5 @@ cargo test -p turbospark-catalog --test audio_catalog_network --release -- --ign
 cargo test -p turbospark-catalog --test music_catalog_network --release -- --ignored --nocapture
 ```
 
-Run the network target after changing a catalog row. Record durable facts in
+Run the network target (`make catalog-guard`) after changing a catalog row. Record durable facts in
 `docs/MODELS.md`, not in this file.

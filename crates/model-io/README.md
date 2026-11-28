@@ -15,15 +15,19 @@ model_io = { package = "turbospark-model-io", path = "../model-io" }
 
 ## Safety
 
-- Contains `unsafe` code strictly isolated to the documented narrow boundary: memory mapping (`mmap`) in `resident_buffer.rs` and `safetensors.rs`, plus the single `statvfs` free-space call in `disk_space.rs`.
+- Contains `unsafe` code strictly isolated to the documented narrow boundary: memory mapping (`mmap`) in `resident_buffer.rs` and `safetensors.rs`, the `sysconf(_SC_PAGESIZE)` query in `resident_buffer.rs`, and the single `statvfs` free-space call in `disk_space.rs`.
 - All other modules enforce safe Rust.
 
 ## Key Modules
 
-- `manifest/`: Decodes and validates `manifest.json`, ensuring supported quantization schemes (`validate_quant`) and required tensor presence.
+- `manifest/`: Decodes and validates `manifest.json`, ensuring supported quantization schemes (`validate_quant`: INT4/INT8 affine, the GGUF block types in `EXECUTABLE_GGUF_TYPES`, and the LAMQ and Inkling 2 routed schemes) and required tensor presence.
 - `arch_config/`: Architecture configuration structures (`ArchConfig`, `ModelFamily`) and field resolution logic.
 - `arch_baselines/`: Per-family baseline specifications defining tensor layouts, hyper-parameters, and layer conventions:
   - `gemma.rs`: Gemma 4 family.
+  - `gemma2.rs`, `gemma3.rs`: Gemma 2 and Gemma 3 text baselines (GGUF intake).
+  - `inkling2.rs`: Inkling 2 Mini baseline (`Inkling2Loop`); extra values live in the `inkling2.json` sidecar.
+  - `lfm3.rs`: LFM3 1.7B (gated short-convolution hybrid).
+  - `unlimited_ocr2.rs`: Unlimited-OCR-2 (12 layers).
   - `qwen.rs`: Qwen 3.5, 3.6, 3.8 GDN hybrids, Qwen 2.5, Qwen 3 dense, Qwen3-MoE, Qwen3-VL, and `qwen4_exp`.
   - `deepseek.rs`: DeepSeek-V4-Flash.
   - `deepseek2.rs`: DeepSeek-V2-Lite latent-attention MoE (the `deepseek2` architecture).
@@ -33,6 +37,10 @@ model_io = { package = "turbospark-model-io", path = "../model-io" }
   - `muse_glimmer.rs`: Muse Glimmer architecture.
   - `spark.rs`: Spark-X2.5-4B architecture.
   - `minimax.rs`: MiniMax-M2 split-GGUF and sigmoid routing architecture.
+- `inkling2_config.rs`: The `inkling2.json` sidecar (`Inkling2Config`) holding Inkling 2 values that have no `ArchConfig` field; every field is required.
+- `mtp_verify.rs`: Projection names and dtype tags the speculative (MTP) batched verify dispatches, shared by the runtime gate and repack's GGUF probe.
+- `cgroup.rs`: Pure-file Linux cgroup memory-limit probe.
+- `bounded_read.rs`: Size-capped metadata file reads.
 - `dash_config.rs`: The DASH router constants (`sparse_attention_config`) an `unlimited_ocr2` install carries beside its manifest, written at repack and read back at open.
 - `arch_validation.rs`: Structural validation of parsed configurations against family constraints.
 - `context_policy.rs`: Context-window bounding (`MaxContext`) and KV cache memory estimation.
@@ -69,6 +77,7 @@ cargo test -p turbospark-model-io
 - `tests/packed_experts_layout.rs`: Verifies MoE expert layout parsing, blob byte offsets, and companion bias shapes.
 - `tests/resident_index.rs`: Tests binary tensor index parsing and lookup.
 - `tests/resident_buffer.rs` & `tests/safetensors.rs`: Tests memory-mapped buffer loading and slice slicing.
+- `tests/metadata_read_bounds.rs` & `tests/metadata_size_caps.rs`: Verify size caps on metadata reads.
 - `tests/vision_sidecar.rs`: Verifies vision tower sidecar metadata verification.
 - `tests/sha256.rs` & `tests/install_receipt.rs`: Tests cryptographic install receipt generation and validation.
 

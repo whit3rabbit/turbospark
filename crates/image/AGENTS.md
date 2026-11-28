@@ -6,14 +6,14 @@ Native image generation pipeline with a portable CPU core and a macOS Metal exec
 
 - [Detailed module guide](../../.claude/docs/modules/image.md)
 - [Image model guide](../../docs/ZIMAGE_TURBO.md)
-- [Vision pipeline](../../docs/VISION.md)
+- [Image generation design record](../../docs/IMAGE_GENERATION.md)
 - [Testing rules](../../docs/TESTING.md)
 
 ## Rules
 
-- Keep preprocessing portable and keep Metal-specific code behind its target
-  gate.
-- Preserve image dimensions, channel order, normalization, and position-table
+- Keep the CPU core portable and keep Metal-specific code (`metal.rs`,
+  `metal_ops.rs`) behind `cfg(target_os = "macos")`.
+- Preserve image dimensions, channel order, scheduler math, and RoPE position
   contracts exactly. A visual smoke is not a tensor parity check.
 - Real image claims require the pinned resource and quality gates. Synthetic
   fixtures establish structure only.

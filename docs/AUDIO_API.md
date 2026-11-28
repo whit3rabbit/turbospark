@@ -59,8 +59,8 @@ Send binary frames of 16 kHz mono PCM (`s16le`, or `f32le` with
 `{"type":"complete","segment_id":0,"text":"...","segments":[...]}`.
 
 This is utterance-level. The client decides where an utterance ends, there is
-no server-side endpointing, and there is no partial text. Closing the socket
-discards uncommitted audio. Limits: 300 s buffered per socket, 1 MiB per
+no server-side endpointing, and there is no partial text. `{"type":"reset"}`
+or closing the socket discards uncommitted audio. Limits: 300 s buffered per socket, 1 MiB per
 frame, 60 s idle, 8 sockets.
 
 Authentication is the ordinary header on the upgrade request, so browsers
@@ -159,11 +159,19 @@ curl http://127.0.0.1:8080/v1/audio/generate \
 
 MiniMax Music 3 needs macOS and Metal. A full-size request takes minutes or
 longer, so use `async`. `lyrics` defaults to `[instrumental]`. `audio_length`
-is 0 to 360 s and `num_inference_steps` is 1 to 30. Fields the model has no
+is above 0 and at most 360 s (default 60), `num_inference_steps` is 1 to 30,
+and `seed`, `max_frames` and `context_size` are also accepted. `response_format`
+is `wav` only. Fields the model has no
 control for (`audio_start`, `guidance_scale`, ...) are refused.
 
 Output is 44.1 kHz stereo 16-bit WAV. The repository records only short smoke
 runs of this model, so treat output quality as unqualified.
+
+ACE-Step 1.5 Turbo (`ace-step15-turbo`, 48 kHz stereo) is a second music
+family, but the request fields above (`audio_length` up to 360 s, steps up to
+30, 44.1 kHz output) describe MiniMax Music 3. ACE-Step is run through
+`turbospark-music generate` and native audio sessions. Serving it on this route
+is not confirmed here, so use the CLI.
 
 ## Jobs
 

@@ -19,6 +19,8 @@ All rows install with `turbospark-model pull-audio <ALIAS>` and generate 44.1 kH
 | `minimax-music3-8bit` / `minimax-music3-6bit` | - | Intermediate quantizations. |
 | `minimax-music3-mxfp8` / `minimax-music3-mxfp4` / `minimax-music3-nvfp4` | - | MXFP8, MXFP4 and NVFP4 formats. |
 
+`ace-step15-turbo` (ACE-Step 1.5 Turbo, 5.9 GiB, 48 kHz stereo on Metal) also installs with `pull-audio` and runs through `turbospark-music generate` only. `--duration` is required (up to 600 s), `--language` sets the vocal language code (default `en`), and the schedule is fixed at 8 steps. The Music 3 options `--precision`, `--flow-*` and `--steps` other than 8 are refused for it. The desktop Music page and `POST /v1/audio/generate` are documented for MiniMax Music 3 only.
+
 Tracks support instrumental output or vocals following structured lyrics tags, and generate locally with no cloud fees.
 
 ---
@@ -117,7 +119,7 @@ Response (`202 Accepted`):
 }
 ```
 
-Request fields: `model` and `prompt` are required; `lyrics` is optional (`[instrumental]` when omitted); `audio_length` is the target duration in seconds (default 60); `max_frames` sets the duration in frames instead; `num_inference_steps`, `seed` and `response_format` (`wav` or `pcm`) pass through to the runner.
+Request fields: `model` and `prompt` are required; `lyrics` is optional (`[instrumental]` when omitted); `audio_length` is the target duration in seconds (default 60); `max_frames` sets the duration in frames instead; `num_inference_steps`, `seed` and `context_size` pass through to the runner. `response_format` is `wav` only.
 
 Poll job status until complete:
 

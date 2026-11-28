@@ -19,18 +19,19 @@ crates/streaming/
 +-- src/
 |   +-- lib.rs              # Library root
 |   +-- pread_streamer.rs   # PreadExpertStreamer for on-demand expert weight reading
-|   +-- aligned_slot.rs     # AlignedSlot page-aligned buffer for slot streaming
+|   +-- aligned_slot.rs     # AlignedSlot page-aligned buffer; wire_limit_bytes (RLIMIT_MEMLOCK / vm.user_wire_limit ceiling)
 |   +-- expert_cache.rs     # ExpertCache implementing pure LFU/LRU eviction policy
 |   +-- mapped_experts.rs   # MappedExpertLayer: the experts read in place from an mmap
 |   +-- read_pool.rs        # Process-wide pool of parked reader threads for parallel pread
 |   +-- rdadvice.rs         # macOS F_RDADVISE kernel hint wrapper (unsafe)
-|   +-- disk_io.rs          # physical-disk-read probe + F_NOCACHE seam, ExpertIoStats (unsafe)
+|   +-- disk_io.rs          # physical-disk-read probe + F_NOCACHE seam, ExpertIoStats, macOS evict_file_pages (unsafe)
 |   +-- linux_uring.rs      # Linux io_uring + O_DIRECT read source (ring proven, not wired)
 |   +-- stream_layout.rs    # Expert blob offset and byte layout calculation helpers
 |   \-- error.rs            # StreamingError enum definition
 \-- tests/
     +-- expert_cache.rs     # Pure LFU/LRU eviction policy unit tests
     +-- mapped_experts.rs   # MappedExpertLayer vs the streamer's copy, byte for byte
+    +-- offset_overflow.rs  # Streamer offset arithmetic refuses a wrap instead of reading wrong bytes
     \-- pread_streamer.rs   # PreadExpertStreamer file reading & caching integration tests
 ```
 
@@ -41,6 +42,8 @@ crates/streaming/
 - `read_pool.rs`: Process-wide pool of parked reader threads (`run_batch`) for parallel pread of expert weight chunks.
 - `rdadvice.rs`: Platform-gated `F_RDADVISE` kernel hint wrapper (macOS `fcntl`; documented no-op on other OSes).
 - `mapped_experts.rs`: `MappedExpertLayer`, the routed experts read IN PLACE out of one `mmap` per layer instead of `pread`-copied into a pinned slot. The streamer's sibling, not its replacement (Gotcha 8).
+- `aligned_slot.rs`: `AlignedSlot`, plus `wire_limit_bytes()`: the smaller of finite `RLIMIT_MEMLOCK` and macOS `vm.user_wire_limit`, or `None` when neither is readable. A ceiling, not a promise: `mlock` can still fail.
+- `disk_io.rs`: also `evict_file_pages(path)` (macOS only): map read-only, `msync(MS_INVALIDATE)`, unmap, for cold-read A/Bs (tslab LAB-14). Never call it on a file backing live `bytesNoCopy` Metal buffers.
 - `stream_layout.rs`: Expert blob offset and byte layout helpers.
 
 ## Development & Test Commands

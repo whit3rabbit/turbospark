@@ -15,17 +15,17 @@ Silero VAD operates on streaming audio chunks or entire files, producing speech 
 
 ```text
 PCM Audio (16 kHz / 8 kHz)
-         │
-         ▼
+         |
+         v
 Learned STFT Convolution (kernel=filter_len, stride=hop)
-         │
-         ▼
+         |
+         v
 Magnitude Compression & 4x ReLU Downsampling Convolutions
-         │
-         ▼
+         |
+         v
 Streaming LSTM (hidden_size = 128)
-         │
-         ▼
+         |
+         v
 1x1 Convolution + Sigmoid -> Speech Probability -> Hysteresis State Machine -> Speech Timestamps
 ```
 

@@ -8,9 +8,9 @@ The binaries are:
 
 - `turbospark` -- the one command most people need: `run`, `pull`, `ls`, `search`, `show`, `rm`, `doctor`, the server (`serve`, `start`, `stop`, `restart`, `status`, `ps`), agents (`launch`), media (`image`, `music`, `speak`, `clone`, `enhance`, `ocr`), and `model` for everything advanced. It calls the binaries below; they keep their own command lines and output.
 - `turbospark-check` -- run generation once against an install: a raw prompt, a rendered chat conversation, or an interactive REPL. See [`crates/cli/AGENTS.md`](../crates/cli/AGENTS.md).
-- `turbospark-model` -- find, inspect, and install text models into `~/.turbospark/models/text`, image models into `~/.turbospark/models/image`, and pinned MiniMax Music 3 profiles into `~/.turbospark/models/audio`, or into a model library on an external drive. See [`docs/MODELS.md`](MODELS.md) and [Model libraries](#model-libraries).
+- `turbospark-model` -- find, inspect, and install text models into `~/.turbospark/models/text`, image models into `~/.turbospark/models/image`, and pinned music profiles (MiniMax Music 3, ACE-Step 1.5 Turbo) into `~/.turbospark/models/audio`, or into a model library on an external drive. See [`docs/MODELS.md`](MODELS.md) and [Model libraries](#model-libraries).
 - `turbospark-image` -- pack a local Diffusers image export or generate one PNG. See [`docs/IMAGE_GENERATION.md`](IMAGE_GENERATION.md).
-- `turbospark-music` -- generate MiniMax Music 3 WAV files from an installed profile or local model directory. Full-size converted profiles use the Metal runner on macOS; tiny fixtures also support the portable CPU reference path.
+- `turbospark-music` -- generate WAV files with MiniMax Music 3 or ACE-Step 1.5 Turbo from an installed profile or local model directory (the family is detected from the directory). Full-size converted profiles use the Metal runner on macOS; tiny Music 3 fixtures also support the portable CPU reference path.
 - `turbospark-clone` -- clone a voice from a short reference recording and speak new English text with MegaTTS3 (Metal on macOS), from the installed `megatts3-f32` profile (install it in the app) or a local converted model directory. See [`crates/audio/src/tts/megatts3/README.md`](../crates/audio/src/tts/megatts3/README.md).
 - `turbospark-speak` -- speak text with Fish Audio Drama 3 (Metal on macOS, 44.1 kHz), optionally in a cloned voice, from a Drama 3 install directory. See [`docs/FISH_DRAMA3.md`](FISH_DRAMA3.md).
 - `turbospark-enhance` -- clean speech in a WAV recording (voice isolation, noise suppression), mono 48 kHz out, optionally writing the removed background too, from an installed enhancement profile (`voice-isolator-v1` and `voice-isolator-v1-realtime`, inworld Voice Isolator on Metal; `mossformer2-se-48k-fp16`, MossFormer2 SE on the CPU; `turbospark model pull-audio <alias>`) or a model directory. `--task separate` separates the vocals from music instead (stereo 44.1 kHz out, `--background` writes the instrumental) with the `mel-roformer-vocals-v1` profile (CPU). See [`crates/audio/src/sts/voice_isolator/README.md`](../crates/audio/src/sts/voice_isolator/README.md) and [`crates/audio/src/sts/mel_roformer/README.md`](../crates/audio/src/sts/mel_roformer/README.md).
@@ -149,6 +149,17 @@ Metal execution is implemented; profile-specific quality and real-time
 performance qualification remain separate. See the [Music 3 verification
 notes](../crates/audio/src/music/minimax_music3/README.md).
 
+### ACE-Step 1.5 Turbo
+
+`ace-step15-turbo` (`turbospark-model pull-audio ace-step15-turbo`) is a second
+music family that `turbospark-music generate` runs on Metal, 48 kHz stereo. It
+needs `--duration` (up to 600 s) and takes `--language CODE` (default `en`). The
+schedule is fixed at 8 steps, so `--precision`, `--flow-*` and `--steps` other
+than 8 are refused. Cover, repaint, and bpm/key/time-signature fields are not
+implemented. The standalone server's `/v1/audio/generate` route is documented for
+MiniMax Music 3 only, so ACE-Step is `turbospark-music` only as far as the docs
+confirm. See the [module README](../crates/audio/src/music/ace_step15/README.md).
+
 ### Voice cloning
 
 `turbospark-clone speak` clones the voice in a short reference recording and
@@ -177,6 +188,36 @@ On macOS the diffusion transformer and the WavVAE decoder run on the GPU by
 default. `--cpu` runs the portable CPU reference path, which takes minutes for a
 few seconds of speech. The same seed draws the same random values on both, and
 the audio differs only by rounding.
+
+### Fish Audio Drama 3 speech (`turbospark-speak`)
+
+`turbospark-speak --model MODEL (--text TEXT | --text-file PATH) --output WAV`
+speaks with Drama 3 (mono 44.1 kHz, Metal only). `--model` is an installed audio
+alias or a directory made by `turbospark-model pull-drama3`. Text is 1 through
+32,768 bytes. Delivery cues go inline in the text (for example `[whispers]`);
+there is no speed flag.
+
+- `--reference WAV` clones a voice (1 through 30 s, any rate). It needs
+  `--reference-text`, the exact words spoken in the recording, and `--consent`.
+  Either of `--reference` and `--reference-text` alone is refused.
+- `--max-frames N` bounds one chunk's generation (default and most 1024; a
+  frame is 46.4 ms).
+- `--seed N` repeats a run; without it each run draws a seed and prints it.
+  `--temperature` (default 1.0), `--top-p` (0.9) and `--top-k` (30) override
+  Fish Audio's sampler recipe.
+- `--wav-format pcm16|float32` picks the output encoding.
+
+### Enhancement and separation (`turbospark-enhance`)
+
+`turbospark-enhance --model MODEL --input WAV --output WAV` takes `--task
+enhance` (default) or `--task separate`, and `--wav-format pcm16|float32`.
+`--background WAV` writes what was removed and must differ from `--output`.
+`--speed` is not a flag and is refused as an unknown option. Enhance mixes the
+input to mono and writes 48 kHz mono (at most 661 s of input). Separate writes
+the vocals as 44.1 kHz stereo, with `--background` holding the instrumental
+(about 326 s of stereo input at most). The voice isolator runs on Metal
+(`TURBOSPARK_VOICE_ISOLATOR_DEVICE=cpu` keeps it on the CPU); MossFormer2 SE
+and Mel-RoFormer run on the CPU.
 
 ### oMLX compatibility
 
@@ -474,7 +515,7 @@ turbospark-model <command> [flags...]
 | `info` | `<alias>` | none | prints one catalog row in full, including its gate targets |
 | `probe` | `<repo>[@rev]` | `--file NAME.gguf`, `--sidecar-repo REPO[@rev]` | reads a Hugging Face repo's headers only, no download; reports whether this engine would run it |
 | `recommend` | none | `--context N`, `--budget BYTES`, `--load-guard TIER`, `--probe`, `--discover [N]` | ranks models by whether they fit this machine and how much is known about them; `--load-guard` MUST match what the session will open with, since the ranking and the loader's refusal share one memory budget; `--budget` accepts bare bytes or suffixes (`36G`, `36GB`, `36GiB`); `--context` defaults to `4096`; `--probe` reads every curated row's header for exact numbers, `--discover` also ranks the N most-downloaded GGUF repos on Hugging Face (default `20`) through the same probe |
-| `pull` | `<alias>`, or `--repo REPO[@rev] --alias NAME` | `--out DIR`, `--library NAME`, `--file NAME.gguf`, `--sidecar-repo REPO[@rev]`, `--force` | installs a curated model, or any repository the probe accepts; `--out` overrides install destination and is refused when `DIR` holds files TurboSpark did not write (an install can replace the folder whole); `--library` installs into a [model library](#model-libraries) instead (not with `--out`); `--force` installs past a probe refusal |
+| `pull` | `<alias>`, or `--repo REPO[@rev] --alias NAME` | `--out DIR`, `--library NAME`, `--file NAME.gguf`, `--sidecar-repo REPO[@rev]`, `--quantize 2\|4\|8`, `--reuse-trunk-from ALIAS`, `--force` | installs a curated model, or any repository the probe accepts; `--quantize` quantizes an unquantized (BF16/FP16) `--repo` checkpoint on install to that MLX affine width (default 4, refused on an already-quantized checkpoint); `--reuse-trunk-from` reads an installed alias's trunk off disk for a row that names an mtp source (refused unless repo and revision match); `--out` overrides install destination and is refused when `DIR` holds files TurboSpark did not write (an install can replace the folder whole); `--library` installs into a [model library](#model-libraries) instead (not with `--out`); `--force` installs past a probe refusal |
 | `pull-local` | `<PATH> --alias NAME` | `--tokenizer-from DIR`, `--out DIR`, `--library NAME` | installs Inkling 2 Mini from files on disk: a LookAtMyQuant release folder or an Inkling 2 GGUF. A GGUF carries no tokenizer, so it needs `--tokenizer-from`, a folder holding `tokenizer.json` (an HF install, or a download of `thinkingmachines/Inkling-2-Mini`). `pull --repo` of such a repository downloads the files whole and runs the same intake, taking the tokenizer from `thinkingmachines/Inkling-2-Mini` unless `--sidecar-repo` names another. See [`docs/LAMQ.md`](LAMQ.md) |
 | `pull-audio` | `<alias>` | `--accept ID` (repeatable), `--library NAME` | installs one pinned audio model into `<root>/models/audio/<alias>.gturbo`, the place the app reads, or into a [model library](#model-libraries) with `--library`. A model with terms prints them and refuses until each id is passed with `--accept`. Rows marked `app only` (FluidAudio Core ML) install here but run only in the TurboSpark app. `fish-drama3-4bit` converts on install: use `pull-drama3` |
 | `pull-image` | `--alias NAME`, or `--repo REPO[@rev]` | `--source DIR`, `--model-id ID`, `--model-revision REV`, `--library NAME` | downloads and installs a pinned image model export |
@@ -600,6 +641,7 @@ Serves OpenAI `/v1/chat/completions`, OpenAI's legacy raw-prompt
 time (one runner per process). `/health` takes no lock and answers even
 while a generation is in flight. `/v1/responses` is stateless: it refuses
 `previous_response_id` rather than faking continuity across requests.
+A chat request with `n` above 1, or with a strict `json_schema` response format, is refused with a 400 rather than answered with one choice or unconstrained text.
 
 For Claude Code gateway discovery, each generative backend appears twice in
 `GET /v1/models`: its canonical install id and the deterministic

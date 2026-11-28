@@ -234,7 +234,7 @@ the slot arithmetic in [`docs/MODEL_FAMILY.md`](docs/MODEL_FAMILY.md) and use
 Inkling 2 Mini (`thinkingmachines/Inkling-2-Mini`, a 24-layer MoE looped to
 48 layer applications) is in the catalog at status `verified`, as
 `inkling2-mini` (the original checkpoint), `inkling2-mini-mlx4` and
-`inkling2-mini-lamq54`; the MLX row is featured in the app. `turbospark-model pull <alias>` downloads the whole
+`inkling2-mini-lamq54` and the GGUF row `inkling2-mini-ud-q4kxl`; the MLX row is featured in the app. `turbospark-model pull <alias>` downloads the whole
 repository at its pinned revision, then converts it on this Mac, so it
 needs about the download plus the install free while both exist. A GGUF
 installs with `turbospark model pull-local` or `pull --repo`.
@@ -253,8 +253,9 @@ is faster and takes about 17.7 GiB:
 The streamed columns are the frozen oracle rows (`crates/bench/tests/
 inkling2*_memory_oracle.rs`, two sessions each, AC); `recommend --context
 8192` fits these rows from them. The resident column is an indicative tslab
-reading with about 11 GB of swap in use, not a frozen row. Inkling prefill
-is sequential, so a 3,252-token prompt takes about 3 minutes streamed. The
+reading with about 11 GB of swap in use, not a frozen row. Streamed Inkling
+prefill is sequential, so a 3,252-token prompt takes about 3 minutes streamed;
+resident installs use chunked prefill by default. The
 LookAtMyQuant release loses quality against the original (about 80%
 next-token agreement, mean KL 0.25 on an English window), and on the long
 protocol case it reasons past the 4,096-token budget, so its oracle drives
@@ -390,12 +391,13 @@ The desktop app integrates [FluidAudio](https://github.com/FluidInference/FluidA
 
 | Task | Catalog models | Runs in |
 | --- | --- | --- |
-| Speech to text | Whisper (tiny, base, and small, including MLX 8-bit and 4-bit builds), Qwen3-ASR 0.6B, Parakeet TDT Japanese (ANE), Paraformer Mandarin (ANE) | app, `turbospark-server` (Whisper, Qwen3) |
+| Speech to text | Whisper (tiny, base, and small, including MLX 8-bit and 4-bit builds), Qwen3-ASR 0.6B, Parakeet TDT Japanese (ANE), Paraformer Mandarin (ANE), Fluid Speech Pro (Core ML and MLX 8-bit rows), Apple Speech (built-in, no download) | app, `turbospark-server` (Whisper, Qwen3) |
 | Voice activity detection | Silero VAD Core ML | app |
 | Text to speech | Kokoro 82M (Metal and ANE Core ML), PocketTTS (Core ML) | app, `turbospark-server` (Kokoro Metal) |
-| Text to speech, voice design, and voice cloning | Qwen3-TTS 0.6B and 1.7B (CustomVoice, VoiceDesign, and Base) | app only, through Swift MLX |
+| Text to speech, voice design, and voice cloning | Qwen3-TTS 0.6B and 1.7B (CustomVoice, VoiceDesign, and Base), Breeze TTS 2 (MLX 4-bit), macOS system voices (no download) | app only, through Swift MLX or AVFoundation |
+| Speech enhancement and separation | inworld Voice Isolator v1 (Metal; offline and realtime), MossFormer2 SE (CPU), Mel-RoFormer vocals (CPU) | app, `turbospark-enhance` |
 | Voice cloning | MegaTTS3 | app, `turbospark-clone`, `turbospark-server` |
-| Music | MiniMax Music 3 (4-bit, 6-bit, 8-bit, bf16, mxfp8), MiniMax Music 3 Turbo 8-step LoRA | app, `turbospark-music`, `turbospark-server` |
+| Music | MiniMax Music 3 (4-bit, 6-bit, 8-bit, bf16, mxfp8), MiniMax Music 3 Turbo 8-step LoRA, ACE-Step 1.5 Turbo (8-step, 48 kHz stereo) | app, `turbospark-server` (Music 3); `turbospark-music` (Music 3 and ACE-Step, which has no app Music page or server route yet) |
 
 The app's audio model manager installs these. `crates/audio` also carries ports of more TTS, speech-to-text, speech-to-speech, and codec families that are not in the install catalog yet, including Bark, Dia, MeloTTS, Canary, and Granite Speech. [`crates/audio/MODELS.md`](crates/audio/MODELS.md) records what each one has been verified to do.
 

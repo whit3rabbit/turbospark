@@ -39,6 +39,8 @@ runtime = { package = "turbospark-runtime", path = "../runtime" }
   - `flint/`: Recursive Flint flow: learned attention sinks, per-head QK norm before RoPE, NoPE by layer mask, an INT8 sigmoid router, an ungated shared expert, a dense lead, and top-6 routed experts streamed through the slot cache.
   - `gemma4/`: Gemma 4 attention, MoE routing, and layer norms.
   - `gptoss/`: GPT-OSS architecture, served through the Harmony chat dialect.
+  - `inkling2/`: Inkling 2 looped-core Metal flow: resident-expert fused decode, chunked matrix-unit prefill, multi-row speculative verify, LookAtMyQuant and GGUF installs, and the DSpark and DFlash2 block drafters.
+  - `lfm3/`: LFM3 hybrid of gated short-convolution and GQA layers, with an INT4 chunked prefill.
   - `llama/`: Plain-GQA flow shared by Llama 2/3, Mistral, Mixtral MoE, Qwen 2/2.5, Qwen3 dense, Qwen3-MoE, Qwen3-VL, and MiniMax-M2.
   - `museglimmer/`: Muse Glimmer architecture.
   - `qwen/`: Qwen GDN hybrid families: `qwenGdnMoe` (Qwen 3.6) and the dense `qwen35` GDN (checkpoints named 3.5, 3.6, and 3.8).
@@ -46,7 +48,7 @@ runtime = { package = "turbospark-runtime", path = "../runtime" }
   - `spark/`: Spark-X2.5-4B fused QKV and headwise gated architecture.
   - `synthetic/`: Synthetic fallback flow for headless unit tests.
 - `steering.rs`: Multi-vector composed directional steering applied directly to residual streams during forward passes.
-- `speculative.rs` & `speculation_policy.rs`: Speculative decoding drivers supporting DFlash block drafting and MTP multi-token prediction heads.
+- `speculative.rs`, `speculative_adaptive.rs` & `speculation_policy.rs`: Speculative decoding drivers supporting DFlash block drafting and MTP multi-token prediction heads, adaptive draft depth, and the draft policy. `prompt_copy.rs` drafts by copying earlier prompt spans, and `dflash_tree.rs` holds the host half of DFlash2 tree verify.
 - `whisper/`: Whisper speech-to-text runner (`WhisperRunner`), audio mel frontend windowing, encoder dispatches, cross-attention cache, and greedy decode.
 - `moonshine.rs`: Moonshine speech encoder and frontend runner.
 - `session_pool.rs`: Thread-safe session pooling for concurrent or reused model runners.
@@ -68,12 +70,12 @@ cargo test -p turbospark-runtime --test real_forward_gemma4
 
 ## Tests
 
-This crate contains 105 integration test suites in `tests/`, including:
+This crate contains 130 integration test suites in `tests/`, including:
 - Model family forward passes: `real_forward_flint.rs`, `real_forward_gemma4.rs`, `real_forward_gptoss.rs`, `real_forward_llama.rs`, `real_forward_llama_dense.rs`, `real_forward_minimax.rs`, `real_forward_muse.rs`, `real_forward_qwen.rs`, `real_forward_qwen2.rs`, `real_forward_qwen35.rs`, `real_forward_qwen3moe.rs`, `real_forward_qwen4.rs`, `real_forward_spark.rs`.
 - Chunked prefill & prefix reuse: `chunked_prefill.rs`, `chunked_prefill_refusal.rs`, `prefix_reuse_real.rs`, `real_forward_flint_prefill.rs`, `real_forward_gemma4_chunked.rs`, `real_forward_qwen35_chunked.rs`, `real_forward_qwen_moe_chunked.rs`.
 - Quantized KV cache forward tests: `real_forward_gemma4_kv_quant.rs`, `real_forward_gptoss_kv_quant.rs`, `real_forward_llama_kv_quant.rs`, `real_forward_qwen35_kv_quant.rs`, `real_forward_spark_kv_quant.rs`.
 - Directional steering: `real_forward_gemma4_steered.rs`, `real_forward_gptoss_steered.rs`, `real_forward_llama_steered.rs`, `real_forward_museglimmer_steered.rs`, `real_forward_qwen35_steered_batched.rs`.
-- Speculative decoding & drafting: `real_forward_qwen35_dflash.rs`, `real_forward_qwen35_mtp.rs`, `speculative.rs`.
+- Speculative decoding & drafting: `real_forward_qwen35_dflash.rs`, `real_forward_qwen35_mtp.rs`, `real_forward_inkling2_speculative.rs`, `speculative.rs`.
 - Vision tower integration: `vision_tower_parity.rs`, `vision_tower_synthetic.rs`, `vision_inject_synthetic.rs`, `vision_chunked_synthetic.rs`, `vision_sidecar_synthetic.rs`.
 - Memory residency & eviction: `mapped_expert_residency.rs`, `mapped_vision_residency.rs`.
 

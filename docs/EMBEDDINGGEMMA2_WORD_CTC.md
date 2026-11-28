@@ -683,6 +683,17 @@ contrasts (`can`, `can't`) depend on the reader's context, not on the
 geometry. The 300 adjusted function-word rows hint that someone hit this and
 moved rows by hand or by training. How they were moved is unknown.
 
+**An int8 text profile exists, and this experiment does not use it.** The
+embedding catalog also lists `embeddinggemma-2-coreml-int8` (repository
+`lorelaiassistant/embeddinggemma-2-coreml-int8`, revision
+`45446c9c1bac44874191b6311dd4c26e0af313aa`, text and image, no audio tower,
+status `runs`), pinned in `crates/catalog/src/embedding_models.json` and
+opened by `crates/runtime/src/coreml/embedding_gemma2.rs` (int8 token table
+with one fp16 scale per row). Its vectors are close to the fp16 pin's but not
+equal, so they must not be used to mint or compare vocabulary rows against the
+fp16-derived table here. Provenance, placement, and parity numbers are in
+`docs/COREML.md`.
+
 **Greedy decisions.** Each frame compares one candidate with blank. There is
 no beam, no lexicon constraint, and no language model. A sequence-level
 search over the top few candidates per frame is a cheap experiment that keeps

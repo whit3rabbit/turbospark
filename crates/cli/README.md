@@ -7,13 +7,16 @@ Command-line binaries for [turbospark](https://github.com/whit3rabbit/turbospark
 - `turbospark-model`: Finds, inspects, and installs models.
 - `turbospark-check`: Generates text and runs interactive chat.
 - `turbospark-image`: Generates native diffusion images via Z-Image-Turbo.
-- `turbospark-music`: Generates music audio via MiniMax Music 3 (autoregressive backbone, flow-matching DiT, and vocoder).
+- `turbospark-music`: Generates music audio via MiniMax Music 3 (autoregressive backbone, flow-matching DiT, and vocoder) or ACE-Step 1.5 Turbo, chosen by the model directory.
 - `turbospark-clone`: Zero-shot voice cloning and speech synthesis via MegaTTS3.
 - `turbospark-speak`: Speech synthesis with Fish Audio Drama 3, optionally in a cloned voice.
 - `turbospark-enhance`: Speech enhancement of a WAV file (inworld Voice Isolator, MossFormer2 SE), or vocal separation with `--task separate` (Mel-Band RoFormer).
 - `turbospark-steer`: Trait steering: extracts a behavior direction from a model's own activations and checks it (`docs/STEERING_TRAITS.md`).
 - `turbospark-ocr`: Document OCR with Unlimited-OCR-2 on Metal, or the Core ML Unlimited OCR export (macOS 15+).
+- `turbospark-acp-agent`: The local engine behind `turbospark acp` (Agent Client Protocol on stdio, `docs/ACP.md`).
 - `turbospark`: Unified front end over all subcommands, the HTTP server, and external coding agents.
+
+The full command reference is [docs/CLI.md](../../docs/CLI.md).
 
 Generation is macOS-only and requires a Metal-capable Apple Silicon device. On other platforms, the binaries parse arguments and validate configuration.
 
@@ -93,7 +96,7 @@ turbospark-image generate --model ~/models/z-image-turbo \
 
 ### 4. `turbospark-music`
 
-Native music generation via MiniMax Music 3 (autoregressive backbone, flow-matching DiT, and vocoder):
+Native music generation via MiniMax Music 3 (autoregressive backbone, flow-matching DiT, and vocoder) or ACE-Step 1.5 Turbo (`ace-step15-turbo`, requires `--duration`):
 
 ```sh
 turbospark-music generate --model minimax-music3-mxfp8 \
@@ -145,12 +148,16 @@ turbospark serve                              # Launches turbospark-server
 turbospark serve --stt-model whisper-base-en  # Serves STT alongside chat or standalone
 turbospark start                              # Starts background server daemon
 turbospark stop / restart / status            # Manages daemon lifecycle
-turbospark start claude                       # Configures Claude Code to use local server
-turbospark list / pull / info / probe / auth   # Subcommands routed to turbospark-model
+turbospark launch claude                      # Starts a coding agent on a local model (also: turbospark start claude)
+turbospark humanize MODEL draft.txt           # Rewrites a draft with the humanizer model
+turbospark acp --model M                      # Agent Client Protocol on stdio, for an editor
+turbospark ls / search / show / rm / doctor   # Installed models, catalog, details, machine fit
+turbospark pull NAME                          # Download a model (text, vision, image, audio, or owner/repo)
+turbospark model ...                          # Advanced turbospark-model verbs (probe, path, auth, library, move)
 turbospark bench                              # Runs turbospark-bench
 ```
 
-The `start <agent>` subcommand connects external coding agents (`claude`, `codex`, `opencode`, `grok`, `gemini`, `hermes`, `openclaw`, `dsh`) directly to the local server via `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL`.
+The `launch <agent>` (or `start <agent>`) subcommand connects external coding agents (`claude`, `codex`, `opencode`, `grok`, `gemini`, `hermes`, `openclaw`, `dsh`) directly to the local server via `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL`.
 
 `turbospark start --api-key KEY` hands the key to the daemon through the `TURBOSPARK_API_KEY` environment variable, so it does not appear in the daemon's argv. `turbospark run <model>` downloads a missing catalog model without asking when `--yes` is set or stdin or stderr is not a terminal (it prints the size first).
 
@@ -187,6 +194,10 @@ MoE expert weights stream from NVMe storage on demand. Setting the cache slot co
 - `bin/speak.rs`: Entry point for `turbospark-speak`.
 - `bin/steer.rs`: Entry point for `turbospark-steer` (verbs in `bin/steer_cmd/`, trait packs in `bin/steer_data/`).
 - `bin/ocr.rs`: Entry point for `turbospark-ocr`.
+- `bin/enhance.rs`: Entry point for `turbospark-enhance`.
+- `bin/acp.rs`, `acp_engine.rs`: Entry point and engine for `turbospark-acp-agent`.
+- `front/`: `turbospark` model-tag handling and server argument forwarding.
+- `ui/`: Terminal styling for the `turbospark` front door.
 
 ## Development & Test Commands
 
@@ -205,6 +216,9 @@ cargo test -p turbospark-cli --test real_generation --release -- --nocapture
 - `tests/image_cli.rs`: CLI tests for `turbospark-image` argument validation and output paths.
 - `tests/turbospark_cli.rs`: Tests unified front-end command routing.
 - `tests/mference_check.rs`: Black-box tests of `turbospark-check` exit codes and stream routing, including the `--chat` `--image` refusal.
+- `tests/model_library_cli.rs`, `tests/library_lifecycle.rs`: Model library commands.
+- `tests/daemon_root.rs`: Background daemon state.
+- `tests/acp_agent.rs`, `tests/acp_scripted_real.rs`: `turbospark-acp-agent`.
 - `tests/zimage_mlx_install_network.rs`: Opt-in, ignored network gate that installs one pinned Z-Image MLX variant.
 
 ## Crate Gotchas

@@ -1,6 +1,6 @@
 # turbospark-core
 
-Shared primitives, error types, runtime configuration, allowed numeric parameter sets, automatic chunk-size resolution, prefill chunking primitives, directional steering mode definitions, and the humanizer rewrite prompt and audit primitives for the turbospark workspace.
+Shared primitives, error types, runtime configuration, allowed numeric parameter sets, automatic chunk-size resolution, prefill chunking primitives, directional steering mode definitions, the humanizer rewrite prompt and audit primitives, and opt-in engagement lines for the turbospark workspace.
 
 Downstream workspace crates import this package via the `foundation` alias:
 
@@ -16,7 +16,7 @@ foundation = { package = "turbospark-core", path = "../core" }
 ## Safety
 
 - `#![forbid(unsafe_code)]` is enforced in `lib.rs`.
-- Pure, deterministic logic with no filesystem or network I/O.
+- Deterministic logic with no filesystem or network I/O. The one side effect is `engagement.rs`, which reads `TURBOSPARK_ENGAGEMENT` and prints to stderr.
 
 ## Key Modules
 
@@ -34,6 +34,7 @@ foundation = { package = "turbospark-core", path = "../core" }
 - `chunk_sizing.rs`: Pure 3-state chunk-size resolution algorithm mapping a known-or-unknown input length to an allowed chunk size: the smallest allowed size that covers it, the largest allowed size when it exceeds the set, or the fixed default when the length is unknown.
 - `prefill.rs`: Prefill chunk span planning (`prefill_chunk_spans`, `PrefillChunkSpan`) and chunked-runner commit-state tracking (`PrefillChunkCommitState`, `PrefillError`) for partitioning long prompt token sequences; defines `MAX_CHUNK_TOKENS = 4096`.
 - `steering.rs`: `SteeringMode` enum (`Ablate`, `Add`, `Clamp`, `Renorm`), the directional steering edit modes shared between CPU reference kernels (`turbospark_compute::steering`) and Metal dispatch (`turbospark_gpu::encode_steer_direction`).
+- `engagement.rs`: `engaged!("NAME")` macro, `enabled()` and `line()`. With `TURBOSPARK_ENGAGEMENT=1` each call site prints `[engaged] NAME` to stderr once per process, so an A/B arm can prove its opt-in lane ran (the lab checks for the line).
 - `humanizer.rs`: Pure primitives for the humanizer rewrite flow: the byte-exact completion prompt wrapper (`build_humanize_prompt`, fingerprint-checked), the publisher's sampling recipe constants, and the rewrite audit (`audit_rewrite`, `RewriteAudit`).
 
 ## Development & Test Commands

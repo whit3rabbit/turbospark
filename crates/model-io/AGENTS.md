@@ -14,7 +14,8 @@ Checkpoint manifests, tensor metadata, mappings, and resident buffers.
 - Keep `unsafe` restricted to the documented narrow boundary: the mmap calls
   in resident buffers and safetensors intake, plus the single `statvfs`
   free-space call in `disk_space`.
-- Decode family validation is structural. Resolve the family before applying
+- Decode flow is selected by `ArchConfig.family`, never by tensor names.
+  Family validation is structural. Resolve the family before applying
   family defaults, and reject missing or mismatched manifest fields. One
   known exception: a manifest with no `arch.family` is read as Gemma4
   (`peek_family`, `validate_arch`) because installs written before the field

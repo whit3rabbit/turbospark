@@ -9,6 +9,7 @@ Model installation layout, `manifest.json` parsing and architecture validation (
 ## Safety
 
 - Contains `unsafe` code restricted to memory-mapping (`mmap`): `resident_buffer.rs` (the resident weight mapping and a `sysconf` page-size read) and `safetensors.rs` (`SafetensorsFile::open`'s `Mmap::map`).
+- Also holds the one `libc::statvfs` call, in `disk_space.rs`, so that `crates/catalog` (`forbid(unsafe_code)`) and the CLI need no `unsafe` to read free disk space.
 
 ## Directory & File Structure
 
@@ -26,17 +27,24 @@ crates/model-io/
 |   |   +-- config.rs           # ArchConfig struct definition
 |   |   +-- family.rs           # ModelFamily enum & family resolution
 |   |   \-- sub_configs.rs      # LinearAttentionConfig, RopeScalingConfig, etc.
-|   +-- arch_baselines/         # Canonical baselines (Gemma 4, Qwen 3.6, DeepSeek, Spark, MiniMax)
+|   +-- arch_baselines/         # Canonical baselines (Gemma 4, Gemma 2/3, Qwen 3.6, DeepSeek, Spark, MiniMax, Inkling 2, LFM3, UnlimitedOCR2)
 |   |   +-- mod.rs              # known_architecture/all_known_architectures & re-exports
 |   |   +-- deepseek.rs         # DeepSeek-V4 baseline
 |   |   +-- deepseek2.rs        # DeepSeek-V2 MLA baselines
+|   |   +-- flint.rs            # Flint baseline
 |   |   +-- gemma.rs            # Gemma 4 baseline
+|   |   +-- gemma2.rs           # Gemma 2 baseline
+|   |   +-- gemma3.rs           # Gemma 3 baseline
 |   |   +-- gpt_oss.rs          # gpt-oss baseline
+|   |   +-- inkling2.rs         # Inkling 2 baseline
+|   |   +-- lfm3.rs             # LFM3 baseline
 |   |   +-- llama.rs            # Llama/Mixtral baseline
 |   |   +-- minimax.rs          # MiniMax-M2 split-GGUF baseline
 |   |   +-- muse_glimmer.rs     # Muse Glimmer 30B dense baseline
 |   |   +-- qwen.rs             # Qwen dense/MoE, qwen3moe & qwen4_exp baselines
-|   |   \-- spark.rs            # Spark-X2.5-4B baseline
+|   |   +-- spark.rs            # Spark-X2.5-4B baseline
+|   |   \-- unlimited_ocr2.rs   # UnlimitedOCR2 baseline
+|   +-- disk_space.rs           # Free-space probe (the statvfs call)
 |   +-- arch_validation.rs      # Structural validation rules for architecture configs
 |   +-- cgroup.rs               # Linux cgroup memory limit probe (scaffolding)
 |   +-- encoder_config.rs       # BERT/XLM-RoBERTa encoder config.json schema

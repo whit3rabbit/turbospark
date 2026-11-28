@@ -50,6 +50,14 @@ target/release/tslab serve --open
 | `project` | Price a kernel mode from bench curves before any model run (no GPU work). |
 | `calibrate` | Join a projection to the verdict that followed; `--all` lists every miss and the bias. |
 | `tree-replay` | Tree-verify acceptance replay for the MTP and DFlash drafters. |
+| `hybrid-replay` | Offline prompt-lookup plus MTP hybrid draft replay over a `chain-capture` stream. |
+| `xengine-kl` | This port against llama.cpp on the same GGUF bytes (needs the checkout, `uv`, and for new families a llama.cpp build). |
+| `sanity` | Golden answers through the chat template; `--tools` and `--needle` add the functional grid, `--candidate` the paired functional gate. |
+| `noise`, `floor`, `type1` | The null checks: same arm in K fresh processes, a gate of an arm against itself, and the pair rule's false WIN and LOSS rates. |
+| `quant-ab`, `anchor`, `release-gate` | Quality and regression checks: candidate installs against a reference, greedy digests on fixed prompts, a released worker against this build. |
+| `launch-count`, `idle-gap`, `spec-rounds` | Dispatches per decoded token, the stall after idle gaps, and the speculative loop under the runtime's probe. |
+| `image-stage` | Teacher-forced image denoise stage gate against reference latents. |
+| `serve-bench`, `soak` | Load and long-run tests over a loopback HTTP/SSE server. |
 | `ane-plan` | Core ML compute-plan placement from an `.mlpackage` or manifest directory. |
 | `expert-census` | MoE router capture: how experts repeat within batches and the union per batch against slot counts. |
 | `chain-capture` | Record an MTP chain's per-position match length once. |
@@ -72,11 +80,13 @@ target/release/tslab serve --open
 - Whole-model runs, one fresh worker per arm. Metrics an `ab` or `sweep`
   judges (`Metric` in `src/workload.rs`): `prefill_tok_s` (the default),
   `decode_tok_s`, `prefill_s`, `peak_bytes`, `followup_ttft_s`,
-  `audio_run_s`, `rtf`, and the modeled-energy pair `prefill_j`, `decode_j`
-  (IOReport, whole machine, comparable within one experiment only). Pass
+  `audio_run_s`, `rtf`, `expert_hit_rate` (a guard for streamed MoE), and
+  the modeled-energy pair `prefill_j`, `decode_j` (IOReport, whole machine,
+  comparable within one experiment only). Pass
   `--metric` every time.
 - Kernel benches at the install's own shapes (`tslab kernel --list`):
-  `int4_matmul`, `int8_matmul`, `attn_decode`, `gdn_delta`, `rows_attn`,
+  `int4_matmul`, `int8_matmul`, `attn_decode`, `attn_decode_gemma4`,
+  `gdn_delta`, `gdn_trajectory`, `rows_attn`,
   `moe_routed`, `qkv_concurrent`, `verify_ladder`, `music3_grid`,
   `whisper_linear`, `vision_encode` (the vision tower per stage on three
   synthetic pages, `--vision-sidecar DIR` for a tower-only sidecar), and, with `--features ane-prefill`, `ane_matmul` (Steel

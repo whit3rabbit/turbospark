@@ -15,6 +15,11 @@ threadgroup shape, or normalization convention on the device.
 - [Decode and memory guardrails](../../.claude/docs/engineering-gotchas.md)
 - [Kernel modes](../../docs/KERNEL_MODES.md): read before adding an
   alternative kernel path behind a switch.
+- [LAMQ](../../docs/LAMQ.md): read before changing `lamq.rs` or the Inkling 2
+  coded kernels.
+- [Kernel experiments](../../docs/MLX_KERNELS.md) and
+  [Kapitsa kernels](../../docs/KAPITSA_KERNELS.md): read before reusing an
+  MLX kernel or retrying a declined kernel idea.
 
 ## Rules
 
@@ -24,6 +29,20 @@ threadgroup shape, or normalization convention on the device.
 - Include dispatch-shape and specialization constants in the pipeline cache key.
   A ring capacity or layer shape silently reusing the wrong pipeline is a
   correctness bug.
+- A dispatch asking for more threads per threadgroup than the compiled
+  pipeline allows is skipped by Metal without an error, which reads as fluent
+  garbage. `PassEncoder` records it: `commit_and_wait_checked` and
+  `commit_checked` return `GpuError::InvalidInput` without committing, the
+  other commits panic. `lamq.rs`
+  entry points also refuse out-of-contract shapes rather than dispatch.
+- The Q4_K and Q8_0 wide GEMV and their batched verify GEMM are selected
+  together (`q4_k_wide_selected`, `q8_0_wide_selected`) so speculation stays
+  bit-exact against plain decode. Both are the default;
+  `TURBOSPARK_GGUF_KERNEL=wide|current` forces the pair. Never switch the GEMV
+  and the GEMM independently.
+- `KeepWarm` (`keep_warm.rs`) is opt-in and runs on its own thread and queue.
+  It may only read buffers, and the caller must not pass mapped or streamed
+  expert buffers whose pages the system is meant to drop.
 - Gated GDN normalization uses exactly 128 threads per threadgroup. Preserve
   the kernel's layout contract.
 - Music 3 kernels (`music3.metal`, `music3.rs`) carry an MLX bit-exactness

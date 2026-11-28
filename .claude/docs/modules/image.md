@@ -44,7 +44,7 @@ crates/image/
 |   |                        # cancellation, the generate() driver both backends share
 |   +-- reference.rs         # CpuReferenceBackend: layout/cancel/metadata oracle
 |   +-- fixtures.rs          # NPY/NPZ readers for reference fixtures
-|   +-- metal.rs             # MetalImageBackend: stage driving over metal_ops kernels
+|   +-- metal.rs             # MetalImageBackend: stage driving over metal_ops kernels; denoise_one_step runs one scheduler step from a caller-supplied latent (teacher-forced, for the tslab image-stage gate)
 |   +-- metal_ops.rs         # image-specific Metal kernel wrappers + FunctionConstantValues
 |   \-- shaders/
 |       \-- image.metal      # the one shader source, include_str!'d by metal_ops.rs

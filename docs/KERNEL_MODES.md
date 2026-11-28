@@ -151,6 +151,46 @@ until one exists.
 baked pipeline is chosen, so an arm with `=0` that still ran the baked build is
 ineligible.
 
+## GGUF kernel pair: `TURBOSPARK_GGUF_KERNEL`
+
+Not a lab lane (`crates/lab/src/knobs.rs` has no row for it). The Q4_K and
+Q8_0 GGUF projections each have a wide-load GEMV for decode and a batched GEMM
+for speculative verify (`dequant_kquant_gemm_batch.rs`). The wide pair is the
+default for both formats (`Q4_K_WIDE_BY_DEFAULT` and `Q8_0_WIDE_BY_DEFAULT` in
+`crates/gpu/src/dequant_q4_k_gemv.rs`). The switch is read once per process:
+
+| Value | Effect |
+|---|---|
+| unset or empty | each format keeps its default (wide for both) |
+| `wide` | forces the wide pair for every format that has one |
+| `current` | forces the previous Q4_K and Q8_0 kernels |
+| anything else | warns on stderr and acts as unset |
+
+A GEMV and its verify GEMM switch together, never one without the other,
+because they must keep one accumulation order or speculation stops being
+bit-exact against plain decode. Measured gains are not repeated here: see
+[BENCHMARKS.md](BENCHMARKS.md) and `docs/designs/speedup-kern.md` (KERN-04).
+Parity tests: `crates/gpu/tests/dequant_q4_k_wide_parity.rs` and
+`dequant_q8_0_wide_pair_parity.rs`.
+
+## Threadgroup size limits
+
+Metal does not report a dispatch whose threadgroup is larger than the
+compiled pipeline's `maxTotalThreadsPerThreadgroup`. It skips the dispatch, the
+destination keeps its old contents and output turns into fluent garbage. The
+limit is per chip and per compiled kernel, so only a run-time check sees it
+(`crates/gpu/src/context/pass.rs`, `threadgroup_violation`).
+
+- A `PassEncoder` records the first over-limit dispatch and skips encoding it.
+- `commit_and_wait_checked()` and `commit_checked()` return
+  `Err(GpuError::InvalidInput)` naming the kernel, the request and the device
+  limit, and commit nothing, so the pass's outputs keep their old contents.
+- Unchecked `commit()` and `commit_and_wait()` panic on a recorded violation.
+  So do the standalone dispatch helpers, through `assert_threadgroup_fits`.
+- Non-test runtime forward and prefill passes commit through the checked form,
+  so a violation surfaces as an `Err` from the forward path. Test modules and
+  `crates/image` stay unchecked.
+
 ## Where a new mode starts
 
 1. Write the hypothesis as a bucket: which block, which shapes, which row

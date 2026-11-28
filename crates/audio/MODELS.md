@@ -272,6 +272,7 @@ falcon_h1/ssm are still upstream-only (spec tasks 80 and 81).
 | `dia` | README | 31 | Default task-qualified family | [Family port](src/tts/dia/README.md) over the [Descript DAC codec port](src/codec/descript/README.md) |
 | `dramabox` | Source | 69 | Alias `dramabox-tts` | [Family port](src/tts/dramabox/README.md) over the shared [lm engine](src/lm/README.md); ends at the mel latents (the in-checkpoint AudioVAE decoder and vocoder are the open porting item) and caller-owned Gemma text conditioning (the text encoder is a separate download) |
 | `echo_tts` | Source | 70 | Default task-qualified family | [Family port](src/tts/echo_tts/README.md) over the [Fish S1 DAC codec port](src/codec/fish_s1_dac/README.md) |
+| (not in pinned mlx-audio) `fish_drama3` | Source | None | Fish Audio Drama 3, mlx-audio PR 1018 at `dad2087f`; catalog and runtime run the Metal trunk, tower and codec | [Family port](src/tts/fish_drama3/README.md) over the [Fish S1 DAC codec port](src/codec/fish_s1_dac/README.md) |
 | `fish_qwen3_omni` | Source | 71 | Default task-qualified family | [Family port](src/tts/fish_qwen3_omni/README.md) over the [Fish S1 DAC codec port](src/codec/fish_s1_dac/README.md) |
 | `higgs_audio` | README | 34 | Default task-qualified family | [Family port](src/tts/higgs_audio/README.md) over the [codec port](src/codec/higgs_audio/README.md) |
 | `higgs_audio_v3` | README | 45 | Alias `higgs_multimodal_qwen3` | [Family port](src/tts/higgs_audio_v3/README.md) over the [codec port](src/codec/higgs_audio/README.md) |
@@ -298,6 +299,7 @@ falcon_h1/ssm are still upstream-only (spec tasks 80 and 81).
 | `soprano` | README | 26 | Default task-qualified family | [Family port](src/tts/soprano/README.md) |
 | `spark` | README | 28 | Default task-qualified family; waveform decode through the [BiCodec codec port](src/codec/spark_bicodec/README.md) | [Family port](src/tts/spark/README.md) |
 | `tada` | Source | 75 | Default task-qualified family | [Family port](src/tts/tada/README.md) over the shared [lm llama backbone](src/lm/README.md); ends at the de-normalized acoustic features and gray-code durations (the tada-codec decoder is a separate download), caller-owned tokenization |
+| (not in mlx-audio) `underdog_woof` | Source | None | Underdog Woof, two fixed English voices; checkpoint reader and tensor hash gate only, no forward pass and not registered in runtime or catalog | [First slice](src/tts/underdog_woof/README.md) |
 | `vibevoice` | Source | 76 | Alias `vibevoice_streaming` | [Family port](src/tts/vibevoice/README.md) over the shared [lm qwen2 backbone](src/lm/README.md) (split lower/upper halves) with the deterministic DPM-Solver++, voice-cache conditioning, and the VAE acoustic decoder; non-streaming single batch, caller-owned tokenization |
 | `voxcpm` | Source | 77 | Alias `voxcpm1.5` | [Family port](src/tts/voxcpm/README.md) over the family-local MiniCPM backbone with the LongRoPE factor tables, the CLS patch encoder, the CFG zero-star flow DiT, and the causal-conv AudioVAE; single batch, caller-owned tokenization |
 | `voxcpm2` | README | 37 | Default task-qualified family | [Family port](src/tts/voxcpm2/README.md) over the shared [voxcpm modules](src/tts/voxcpm/README.md) (fusion-concat conditioning, two-token mu DiT, reference/continuation prompts with warmup and decode trim, SR-conditioned 48 kHz AudioVAE with the scipy Fourier resample); `use_noise_block` checkpoints refused |
@@ -449,6 +451,7 @@ Music generation. [Pinned source directory](https://github.com/Blaizzy/mlx-audio
 | Source directory | Class | Local task(s) | Identity / profile notes | Current Rust path |
 |---|---|---|---|---|
 | `minimax_music3` | [Family port](src/music/minimax_music3/mod.rs) | 53 | Song generation; precision profiles qualify separately | Yes |
+| (not in mlx-audio) `ace_step15` | Source | None | ACE-Step 1.5 turbo text2music; catalog `ace-step15-turbo`, runtime session and `turbospark-music generate`; cover and repaint not wired | [Family port](src/music/ace_step15/README.md) |
 
 ## CODEC
 

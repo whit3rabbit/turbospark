@@ -106,7 +106,8 @@ policy.
   `qwen38_prefill_arm_probe` and the greedy md5 are the check. A split
   micro-batch redoes on Steel from a GDN snapshot after any failure. Anything
   new it mutates in place must be undone there too. It widens the micro-batch
-  to 2048 only while no MTP head or DFlash2 drafter is open. See
+  to 2048 only while no MTP head is open, and while no DFlash2 drafter is open
+  unless `TURBOSPARK_ANE_PREFILL_DFLASH=1`. See
   `docs/SPEEDUP_PLAYBOOK.md`.
 - Qwen batched prefill, speculative verify, and MTP priming encode their small
   per-row operations (q/gate split, q/k norm, RoPE, output gate, FFN
@@ -115,12 +116,34 @@ policy.
   `TURBOSPARK_QWEN_BATCHED_ROW_OPS=0` restores the per-row form.
 - The dense qwen chunked prefill primes an open drafter only through
   `prefill_chunk_priming_drafter`: the MTP head per row, the DFlash2 drafter
-  from aux captures (`Priming::Dflash` in `families/qwen/prefill.rs`). The
+  from aux captures (`Priming::Dflash` in `families/qwen/prefill.rs`);
+  Inkling 2 has its own (`families/inkling2/prefill.rs`). The
   DFlash2 variant must end in the token walk's state: cursor and
   `capture_base` on the last prompt row, `capture_rows = 1`, that row at
   capture row 0. Its context write is sliced at 16 rows because
   `encode_gemm_any` caps the batch there. `TURBOSPARK_DFLASH_CHUNKED_PREFILL=0`
   keeps the walk. `real_forward_qwen35_dflash_chunked.rs` is the check.
+- Inkling 2 (`ModelFamily::Inkling2Loop`, `families/inkling2/`) is a looped
+  core (the core layers run three times per token, later passes mixing the
+  previous pass's messages), so the llama or qwen flow would decode fluently
+  and wrongly. Resident experts give one command buffer per token. Streamed
+  experts have no multi-row form: chunked prefill and speculative verify refuse
+  there by name. Prefill, speculative verify and their kernels default on and
+  each has a `=0` kill switch, read once: `TURBOSPARK_INKLING2_FUSED` (decode),
+  `TURBOSPARK_INKLING2_CHUNKED_PREFILL`, `TURBOSPARK_INKLING2_PREFILL_MMA`
+  (matrix-unit prefill GEMM, KL-bounded against sequential decode, never used
+  by decode or verify), `TURBOSPARK_INKLING2_PREWARM`. Opt-in:
+  `TURBOSPARK_INKLING2_KEEPWARM_MS` (bounded keep-warm while idle) and
+  `TURBOSPARK_INKLING2_VERIFY_CUT` (DSpark only, shortens a round, never
+  changes output). The block drafters (DSpark, DFlash2; directories from
+  `TURBOSPARK_INKLING2_DSPARK` / `_DFLASH2`) only propose, so a drafter bug
+  costs acceptance, not output. They prime from the chunked prefill when
+  `inkling2_chunked_drafter_prefill` holds (no image prompt, no loop-CD);
+  `TURBOSPARK_DFLASH_CHUNKED_PREFILL=0` keeps the token walk. Conventions:
+  `docs/INKLING2_PHASE0.md`.
+- Metal silently skips a dispatch over the pipeline's thread limit, so the gpu
+  crate panics on one. A non-test runtime pass commits through
+  `commit_checked` and maps that to `Err`. Keep new forward paths on it.
 - Greedy fixed-depth DFlash2 rounds verify a tree by default
   (`TURBOSPARK_DFLASH_TREE=0` keeps the chain). The tree spec rides
   `BatchedScratch::tree` for one `dflash_verify_tree` call and is read only

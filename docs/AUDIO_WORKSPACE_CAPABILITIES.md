@@ -1,6 +1,6 @@
 # Native Audio capability audit
 
-This inventory covers 60 families, including local Mel-RoFormer,
+This inventory covers 62 families, including local Mel-RoFormer,
 MossFormer2, SAM-Audio, and DialogueSidon additions. A declared portable method
 is not a qualified Metal workflow. `audio_families.json` carries the same discovery
 records returned by `ts_audio_capabilities_json`; pinned installation profiles
@@ -47,6 +47,7 @@ use the same native service without changing their public result shape.
 | [stt/parakeet](../crates/audio/src/stt/parakeet/mod.rs) | `transcribe`, `decode` | No native runtime, admission, cancellation and Swift adapter has been qualified for this family |
 | [stt/parakeet_coreml](../crates/runtime/src/coreml/parakeet.rs) | `transcribe` | Core ML on macOS 15+, family `parakeet_tdt`: catalog rows `parakeet-ultra-coreml` (the app's default batch transcriber) and `parakeet-redux-coreml`; LibriSpeech test-clean subset WER 0.0226 (Ultra) and 0.0275 (Redux) in [Core ML models](COREML.md) |
 | [stt/parakeet_unified_coreml](../crates/runtime/src/coreml/parakeet_unified.rs) | `stream_transcribe` | Core ML on macOS 15+, family `parakeet_unified`, English only: catalog row `parakeet-unified-en-coreml`; live text through `ts_audio_stream_*` only (no heavy-work permit), and batch opens refuse it |
+| [stt/fluid_speech_pro](../crates/runtime/src/fluid_speech.rs) | `transcribe` | Native session on the portable CPU port in `audio::stt::parakeet` (catalog row `fluid-speech-pro-mlx-8bit`), 15 s windows, verbatim or clean `transcript_style` (other models refuse the field); the Core ML row `fluid-speech-pro-coreml` runs under `stt/parakeet_coreml` and has no clean style. See [FluidAudio](FLUIDAUDIO.md) and the parakeet README |
 | [stt/phonon](../crates/audio/src/stt/phonon/mod.rs) | `transcribe`, `transcribe_with_options` | No native runtime, admission, cancellation and Swift adapter has been qualified for this family |
 | [stt/qwen2_audio](../crates/audio/src/stt/qwen2_audio/mod.rs) | `transcribe`, `encode` | No native runtime, admission, cancellation and Swift adapter has been qualified for this family |
 | [stt/qwen3_asr](../crates/audio/src/stt/qwen3_asr/mod.rs) | `transcribe`, `transcribe_with_options`, `transcribe_with_details`, `forward` | Packed Metal text decoder is explicit opt-in; audio encoder remains CPU; portable execution is a separate opt-in |
@@ -58,10 +59,12 @@ use the same native service without changing their public result shape.
 | [stt/wav2vec](../crates/audio/src/stt/wav2vec/mod.rs) | `transcribe` | No native runtime, admission, cancellation and Swift adapter has been qualified for this family |
 | [stt/whisper](../crates/audio/src/stt/whisper/mod.rs) | `transcribe`, `encode` | Implemented, checkpoint/quality unqualified |
 | [tts/kokoro](../crates/audio/src/tts/kokoro/mod.rs) | `synthesize` | Portable synthesis is callable only with explicit diagnostic opt-in; Metal synthesis is not implemented |
-| [Qwen3-TTS](QWEN3_TTS.md) | Swift MLX `synthesize` | Base cloning, CustomVoice, and VoiceDesign in the app; Rust session and HTTP execution remain unavailable |
+| [Qwen3-TTS](QWEN3_TTS.md) | Swift MLX `synthesize` | Base cloning, CustomVoice, and VoiceDesign in the app; Rust session execution remains unavailable; only the app's embedded server serves it, through a Swift speech bridge |
+| [tts/fish_drama3](../crates/runtime/src/fish_drama3.rs) | `synthesize`, `voice_clone` | Native session on Metal and `POST /v1/audio/speech`; see [Fish Audio Drama 3](FISH_DRAMA3.md) |
 | [tts/megatts3](../crates/audio/src/tts/megatts3/README.md) | `synthesize`, `voice_clone` | Native session (Metal by default, portable CPU fallback only with the opt-in) and `POST /v1/audio/speech`; consent required; catalog row `megatts3-f32` (install terms required); 8-speaker WER and speaker-similarity study, no listening test |
 | [tts/omnivoice](../crates/audio/src/tts/omnivoice/README.md) | `synthesize`, `voice_clone` | Native session (Metal by default, portable CPU fallback) and `POST /v1/audio/speech` with optional reference; consent required for cloning; catalog rows `omnivoice-8bit` (default) and `omnivoice-bf16` (install terms required) |
 | [music/minimax_music3](../crates/audio/src/music/minimax_music3/mod.rs) | `generate_text` | Implemented, checkpoint/quality unqualified |
+| [music/ace_step15](../crates/audio/src/music/ace_step15/README.md) | `text2music` | Native music session on Metal (runtime `ace_step15`), catalog row `ace-step15-turbo`, `turbospark-music generate` (`--duration` required), 48 kHz stereo; no Swift Music page, and `POST /v1/audio/generate` is documented for MiniMax Music 3 only (ACE-Step HTTP routing not confirmed) |
 | [sts/deepfilternet](../crates/audio/src/sts/deepfilternet/mod.rs) | `enhance` | No native runtime, admission, cancellation and Swift adapter has been qualified for this family |
 | [sts/dialogue_sidon](../crates/audio/src/sts/dialogue_sidon/mod.rs) | `extract_features`, `normalize_chunk`, `conditioning`, `sample_latents`, `decode_latents` | Concurrent source in progress; no complete separation entry point, native adapter or checkpoint qualification |
 | [sts/mel_roformer](../crates/audio/src/sts/mel_roformer/README.md) | `forward`, `separate` | Native `separation` task (portable CPU, cancel between chunks), catalog row `mel-roformer-vocals-v1`, Clean Up "Separate stems", `turbospark enhance --task separate`; reference parity only, SDR not measured |

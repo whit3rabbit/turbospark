@@ -5,7 +5,7 @@ icon: volume-high
 
 # Text to Speech and Voice Cloning
 
-TurboSpark provides fast local speech synthesis and zero-shot voice cloning. Several families run in the Rust engine (CLI, HTTP server and the app), and two run only inside the desktop app.
+TurboSpark provides fast local speech synthesis and zero-shot voice cloning. Several families run in the Rust engine (CLI, HTTP server and the app), and some run only inside the desktop app.
 
 ## Supported Models
 
@@ -18,6 +18,7 @@ Run `turbospark-model list-audio` for the current table; the `RUNS IN` column sa
 | **MegaTTS3** | `megatts3-f32` (4.1 GiB) | Rust (Metal, `--cpu` fallback) | English | Yes, with consent (always needs a reference) |
 | **Kokoro-82M** | `kokoro-82m-bf16` (312 MiB) | Rust, portable CPU path | 24 kHz mono, voice `af_heart` | No |
 | **Qwen3-TTS** 0.6B and 1.7B | `qwen3-tts-12hz-*-8bit` (Base, CustomVoice, VoiceDesign) | App only (Swift MLX) | Voice design and expressive TTS | Base rows clone; CustomVoice uses preset voices; VoiceDesign describes a voice in words |
+| **Breeze TTS 2** (3B, English and Chinese) | `breeze-tts-2-mxfp4` (2.8 GiB) | App only (Swift MLX) | 24 kHz mono, speakers `S0` to `S9` | Yes, with the reference's exact transcript and consent. Non-commercial license, accepted with `--accept breezeblue_noncommercial_license`; see [Breeze TTS 2](../../docs/BREEZE_TTS.md) |
 | **Kokoro on the Neural Engine** | `kokoro-82m-ane-coreml` (92 MiB) | Installs only; no adapter yet | 24 kHz | No |
 | **PocketTTS** | `pocket-tts-coreml` (493 MiB) | Installs only; no adapter yet | Small on-device TTS | No |
 
@@ -26,7 +27,7 @@ Notes on the rows:
 * **Fish Audio Drama 3** runs its Qwen3.5-MoE text backbone as a headless trunk with routed experts streamed from disk, so a job peaks near 5.6 GB instead of the 26 GB the reference implementation needs. It takes delivery cues inline in the text, such as `[whispers]` or `[pause]`, has no speed control, and picks its own voice when no reference is sent. Its license requires the "Built with Fish Audio" notice the app shows.
 * **OmniVoice** clones only when a reference is sent; without one it is a multilingual TTS voice. The catalog installs it with the Boson Higgs tokenizer's community-license acknowledgment.
 * **Kokoro-82M**'s Metal runtime is pending. The standalone server and CLI run it on the portable CPU reference path.
-* The Qwen3-TTS rows install from the CLI like any other row, but only the app's Swift MLX provider executes them; the Rust session API and the HTTP server do not.
+* The Qwen3-TTS rows install from the CLI like any other row, but only the app's Swift MLX provider executes them. The Rust session API and the standalone HTTP server do not; the app's embedded server hands Qwen3-TTS speech requests to that provider. Breeze TTS 2 has no server bridge.
 * `kokoro-82m-ane-coreml` and `pocket-tts-coreml` are pinned FluidAudio Core ML exports that install and verify like any audio row, so a script can put the bytes in place, but no adapter runs them yet in the app or the Rust engine. PocketTTS leaves out the `cosette` and `jean` voices, whose license is non-commercial.
 
 ### Installing
@@ -37,7 +38,7 @@ turbospark-model pull-audio omnivoice-8bit --accept omnivoice_higgs_tokenizer
 turbospark-model pull-audio megatts3-f32 --accept megatts3_community_encoder
 
 # Drama 3 converts the upstream checkpoint on install and has its own command.
-# It streams the 20 GB source by range read, so it is never stored whole.
+# It streams the 22 GB source by range read, so it is never stored whole.
 turbospark-model pull-drama3 --out ~/models/drama3 --accept-fish-license
 ```
 
@@ -137,9 +138,9 @@ Start the server with one or more `--tts-model` rows, then call `POST /v1/audio/
 | `voice` | Kokoro | Voice name; default `af_heart`. |
 | `speed` | families with a speed control | 0.5 to 2.0. Drama 3 has none and refuses it. |
 | `response_format` | all | `wav` (default) or `pcm`. |
-| `language`, `instruction` | OmniVoice | Language hint and a style instruction. Drama 3 refuses `instruction`: it takes delivery cues inline. |
+| `language`, `instruction` | OmniVoice (`instruction` also Qwen3-TTS) | Language hint and a voice instruction. MegaTTS3 and Drama 3 refuse `instruction`: Drama 3 takes delivery cues inline. |
 | `reference_audio` | MegaTTS3, OmniVoice, Drama 3 | Base64 WAV of the voice to clone (up to about 24 MB encoded). Its presence makes the request a clone. |
-| `reference_text` | Drama 3 | The exact words spoken in the reference. Required for a Drama 3 clone. |
+| `reference_text` | Drama 3, OmniVoice, Qwen3-TTS | The exact words spoken in the reference. Required for a Drama 3 clone, optional for the others. MegaTTS3 refuses it. |
 | `consent` | cloning requests | Must be `true` whenever `reference_audio` is sent. |
 | `steps`, `p_w`, `t_w` | MegaTTS3 | Diffusion steps and the intelligibility and similarity weights. |
 | `seed` | all | Repeatable synthesis. A Drama 3 request without one draws a fresh seed, and the response names it in the `x-turbospark-seed` header. |

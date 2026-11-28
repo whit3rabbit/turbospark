@@ -123,6 +123,19 @@ Window length is per adapter (`maxWindowSamples`):
 Each adapter gave the same text for the same window twice, offline, on this
 M4 Max (`FluidAudioASRRealModelTests`).
 
+Fluid Speech Pro is not a FluidAudio family despite the name. It is
+FluidVoice-Labs' fine-tune of Parakeet Ultra (CC-BY-4.0), and Rust runs both
+rows. `fluid-speech-pro-coreml` uses the Core ML Parakeet runner (verbatim
+style only). `fluid-speech-pro-mlx-8bit` (`FluidVoice-Labs/fluid-speech-pro-mlx`
+at `aeb1d4e43487586b15d86c0a1dd4511e1cf6b7a0`) runs the portable CPU port in
+`audio::stt::parakeet` (`fluid.rs`), which also accepts the fp32 file and
+offers `TranscriptStyle` verbatim or clean (`--clean` in the
+`parakeet_transcribe` example, `transcript_style` on the wire,
+`AudioRequest.transcriptStyle` in Swift, set by the app only for the CPU
+row). Other models refuse the field. See [COREML.md](COREML.md),
+[AUDIO_WORKSPACE.md](AUDIO_WORKSPACE.md) and
+`crates/audio/src/stt/parakeet/README.md`.
+
 ### In the workspace
 
 Both families run on the Transcribe page and refine finished recordings on

@@ -120,3 +120,12 @@ curl -X POST http://127.0.0.1:8080/v1/audio/models \
   -H "Authorization: Bearer $KEY" \
   -d '{"model": "omnivoice-8bit"}'
 ```
+
+---
+
+## Refused and Unavailable Requests
+
+* `POST /v1/chat/completions` refuses `n` greater than 1 and a `json_schema` response format with `strict: true` with a `400`, because the reply cannot carry either. Other unsupported fields (such as `logprobs`) are accepted and named in the `x-anyllm-degradation` response header.
+* `POST /v1/completions` refuses `suffix` and `n` greater than 1 with a `400`.
+* `POST /v1/images/edits` and `POST /v1/audio/translations` always return `501 Not Implemented`. Use `/v1/images/generations` and `/v1/audio/transcriptions`.
+* `POST /v1/images/generations` returns `503` when the server has no image provider attached or no image model is attached.

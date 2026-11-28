@@ -40,7 +40,7 @@ turbospark-model pull-audio paraformer-zh-coreml --accept funasr_model_license
 
 ## Audio Format Requirements
 
-* **Supported Input**: WAV files only (PCM signed 8/16/24/32-bit integer or float32). Sample rates from 8 kHz to 48 kHz (automatically resampled to 16 kHz mono).
+* **Supported Input**: WAV files only (PCM signed 8/16/24/32-bit integer or float32). Any sample rate and channel count (the server downmixes and resamples to 16 kHz mono).
 * **Unsupported Formats**: Compressed files (MP3, OGG, FLAC, AAC) are refused by the server with `415 Unsupported Media Type`. Convert them first with `ffmpeg -i input.mp3 -ar 16000 -ac 1 output.wav`.
 * **Limits**: Up to 128 MiB or 30 minutes per request.
 

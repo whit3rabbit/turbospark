@@ -173,8 +173,9 @@ naming schemes genuinely differ and none is derivable from another: Qwen 3.6 is
     `gemma3_text` safetensors path is refused by name). Its own family on the
     Gemma 4 flow's dense arm: the flow selects by family, and Gemma 4's V
     norm, layer scalar, plain norms and attention scale of 1.0 are all wrong
-    for Gemma 3. 4B and up are refused (linear rope scaling), as is any file
-    whose `key_length` is not 256 (the 27B). The Q4_K_M's Q5_0 matrices become
+    for Gemma 3. 4B and 12B (linear rope scaling) were wired later and are
+    unverified (see the Gemma 3 row below); a file whose `key_length` is not
+    256 (the 27B) is refused. The Q4_K_M's Q5_0 matrices become
     BF16 at repack. [Details](GEMMA3_PHASE0.md#implementation-1b-gguf).
   - Granite 4.x GGUFs (`granite`, 2026-11-14, read off
     `ibm-granite/granite-4.2-3b-GGUF`) resolve to the `Llama` family with
@@ -327,7 +328,7 @@ GGUF-witnessed group below is row-eligible, not merely plausible.
 | Running HERE, ABSENT from mlx-lm | `qwen4_exp` (running here) and `deepseek4` (scaffolded here): no model file and no remap entry in mlx-lm on 2026-09-08. The other direction is format-level, not a family: this port reads GGUF natively, mlx-lm reads MLX safetensors only |
 | Implemented here, real-checkpoint gates pending | `minimax` (GGUF `minimax-m2`; HF `minimax_m2` intake deferred; [record](MINIMAX_M2_PHASE0.md)), `deepseek2` (GGUF `deepseek2`, V2-Lite witness; HF `deepseek_v2` intake deferred; [record](DEEPSEEK2_PHASE0.md)) |
 | Registered, planned here; running there | `phi3` (the row's string also covers Phi-4, witnessed), `llama4` / `llama4_text`, `deepseek2` (mlx-lm's `deepseek_v2` / `deepseek_v3`; the audit's highest-leverage unlock -- one MLA bring-up covers Kimi K2.5/K2.6, GLM-4.7-Flash and Mistral-Large-3, and mlx-lm's own `kimi_k2 -> deepseek_v3` remap corroborates the shape), `kimi_k25` (mlx-lm ships a native file; here it reports the witnessed `deepseek2` string and is unported) |
-| GGUF-witnessed, unregistered here (Unsloth audit) | `qwen2_moe` (the MoE line remains out of scope), `gemma3` / `gemma3_text` / `gemma2` / `gemma3n`, `qwen3_next` (`qwen3next`, 512 top-10 GDN -- its OWN string despite sharing `qwen36`'s layer graph), `glm4_moe` (`glm4moe`), `glm_moe_dsa` (`glm-dsa`, the GLM-5 DSA line), `nemotron_h` (`nemotron_h_moe`, 128 top-6 up to 512 top-22), `hunyuan` / `hunyuan_v1_dense` (`hunyuan-moe`), `ernie4_5` / `ernie4_5_moe` (`ernie4_5-moe`), `mistral3` / `ministral3` (`mistral3` -- dense, and a separate string from `llama`, so Devstral Small 2 needs its own row despite the name) |
+| GGUF-witnessed, unregistered here (Unsloth audit) | `qwen2_moe` (the MoE line remains out of scope), `gemma3_text` / `gemma3n`, `glm4_moe` (`glm4moe`), `glm_moe_dsa` (`glm-dsa`, the GLM-5 DSA line), `nemotron_h` (`nemotron_h_moe`, 128 top-6 up to 512 top-22), `hunyuan` / `hunyuan_v1_dense` (`hunyuan-moe`), `ernie4_5` / `ernie4_5_moe` (`ernie4_5-moe`), `mistral3` / `ministral3` (`mistral3` -- dense, and a separate string from `llama`, so Devstral Small 2 needs its own row despite the name) |
 | Audit-noted model_type, no GGUF witness here | `deepseek_v32` (DeepSeek V3.2 -- rides omlx's `glm_moe_dsa` patch; needs MLA latent KV plus a token-level sparse indexer, where `qwen4_exp`'s QSA indexes blocks), `bailing_moe` / `bailing_moe_linear` / `bailing_moe_v3` (the Ling line; omlx audits `bailing_hybrid`, Ling 3.0 Flash -- MLA and KDA in one model), `laguna`, `longcat_flash` / `longcat_flash_ngram`, `mimo` / `mimo_v2_flash`, `step3p5` (omlx notes `step3p7`, the same vendor line) |
 | Refused by measurement, not by absence | `kimi_k3`: witnessed `kimi-k3` -- 896 experts top-16, about 727M parameters per expert, roughly 7x Mixtral's blob -- so Gotcha 36's header arithmetic says unstreamable here at any legal slot count; recorded so nobody re-derives it after a download |
 | In mlx-lm, no witness here, unregistered (refused as unknown) | `Klear`, `afm7`, `afmoe`, `apertus`, `baichuan_m1`, `bitnet`, `cohere` (Command-R), `cohere2`, `dbrx`, `deepseek` (V1), `dots1`, `exaone` / `exaone4` / `exaone_moe`, `falcon_h1`, `gear`, `glm` / `glm4` / `glm4_moe_lite`, `gpt2`, `gpt_bigcode`, `gpt_neox`, `gptj`, `granite` / `granitemoe` / `granitemoehybrid`, `helium`, `internlm2` / `internlm3`, `iquestloopcoder`, `jamba`, `kimi_linear`, `lfm2` / `lfm2_moe` / `lfm2-vl`, `lille-130m`, `mamba` / `mamba2`, `mellum`, `minicpm` / `minicpm3`, `nanbeige`, `nanochat`, `nemotron` / `nemotron-nas`, `olmo` / `olmo2` / `olmo3` / `olmoe`, `openelm`, `phi` / `phi3small` / `phimoe` / `phixtral`, `plamo` / `plamo2` / `plamo3`, `qwen` (Qwen 1), `recurrent_gemma`, `rwkv7`, `seed_oss`, `smollm3`, `solar_open`, `stablelm`, `starcoder2`, `talkie`, `telechat3`, `youtu_llm` |
@@ -363,8 +364,8 @@ Two structural readings fall out of the census:
   the pinned official Q3_K_M GGUF (perplexity 12.2878 over its Q3_K
   projections, stable digests, memory oracle at 650 MiB peak), and a
   single-file Q4_K_M GGUF. Larger Qwen2 checkpoints and derivatives
-  (Qwen2-MoE, Qwen2-VL, split GGUF) are separate validations. Dense Gemma
-  (`gemma3`/`gemma2`/`gemma3n`) remains unported here, and `deepseek2`'s
+  (Qwen2-MoE, Qwen2-VL, split GGUF) are separate validations. Gemma 3n
+  (`gemma3n`) remains unported here, and `deepseek2`'s
   MLA is now implemented (V2-Lite witness; the Kimi/GLM checkpoints remain
   future witnesses with their own slot arithmetic per AGENTS.md Gotcha 36).
   MiniMax-M2's top-8-of-256 structure motivated its streaming bring-up;

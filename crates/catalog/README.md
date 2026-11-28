@@ -24,6 +24,7 @@ catalog = { package = "turbospark-catalog", path = "../catalog" }
 
 - `entry.rs`: `CatalogEntry` representing one curated model row (`EntryKind`, `Source`, `Sidecars`, `SourceKind`, `Status`, `MtpSource`, `Measured`). Enforces structural invariants at load time.
 - `catalog.rs`: `Catalog` managing the embedded table (`models.json`, via `include_str!`) merged with an optional `$TURBOSPARK_HOME/models.json` local override table.
+- `check.rs`: `check_repo`, a never-throwing single-repository compatibility check that wraps the probe's gates for a search UI (`CheckState`, `RepoCheck`).
 - `hf.rs`: Lightweight Hugging Face API client handling file listings, small config JSON fetches, and content-length queries without downloading model weights.
 - `auth.rs`: Hugging Face authentication token resolution (CLI argument, environment variable, store file, cache file) and validation against `whoami-v2`.
 - `hub.rs`: `HubClient` search and trending over Hugging Face, composed with the bundled catalog, plus GGUF variant enumeration and pinned-source planning.
@@ -46,6 +47,8 @@ catalog = { package = "turbospark-catalog", path = "../catalog" }
 - `embedding.rs`: Pinned embedding-model profiles (`embedding_models.json`) and their install path.
 - `ocr.rs`: Pinned OCR-model profiles (`ocr_models.json`) and their install path.
 - `pinned_dir.rs`: Install machinery shared by pinned directory profiles (embedding and OCR): SHA-256 pinned files, verified transfer, rename publication, and receipt.
+- `inkling2_repo.rs`, `inkling2_local.rs`: Whole-file installs of Inkling 2 Mini sources (LookAtMyQuant releases, GGUF, original and MLX checkpoints) from Hugging Face or from disk, including the DFlash2 drafter.
+- `library/`: Model libraries on connected drives (registry, marker, locate, transfer, delete), apart from the TurboSpark home.
 - `drama3_install.rs`: Drama 3 audio installs by conversion from the upstream MLX checkpoint rather than file copy.
 - `gguf_source.rs`: Handles split multi-file GGUF shard discovery and URL construction.
 - `quant.rs`: Filename-derived GGUF quantization labels and logical file-set grouping.
@@ -53,13 +56,18 @@ catalog = { package = "turbospark-catalog", path = "../catalog" }
 - `stream.rs`: GGUF and MLX streaming and shard-writing helpers driven by `install.rs`, including shard discovery for repos that ship no `model.safetensors.index.json` and the flint safetensors intake (which calls `write_flint_install_streamed`, defined in `crates/repack/src/gemma4_checkpoint/mod.rs`).
 - `store.rs`: `Store` managing `~/.turbospark` layout, `installed.json`, and alias/path resolution (`resolve_model_arg`).
 
+## Catalog row
+
+A `CatalogEntry` (`entry.rs`) holds: `alias`, `kind`, `name`, `family` (the `.gturbo` manifest family string), `source`, `sidecars`, `include_vision`, `download_bytes`, `install_bytes`, `status`, `gates`, `measured`, `notes`, and the optional `mtp`, `dflash2` and `featured_rank`. `status` is evidence: `verified` (frozen row in `docs/BENCHMARKS.md`), `runs` (generated here, no frozen row), or `caveat` (runs, with a stated disqualification). Only a `verified` row may carry `featured_rank`. Rows live in `src/models.json`; field semantics and the add-a-row procedure are in `docs/MODELS.md` and `docs/NEW_MODEL.md`. Do not copy rows or measured numbers into docs.
+
 ## Development & Test Commands
 
 ```sh
 # Run offline catalog, store, and probe tests
 cargo test -p turbospark-catalog
 
-# Run network rot-guard test (verifies all curated catalog URLs still exist; ~26s, downloads no weights)
+# Run network rot-guard test (verifies all curated catalog URLs still exist; ~26s, downloads no weights).
+# `make catalog-guard` runs the same command. Run it after editing models.json.
 cargo test -p turbospark-catalog --test catalog_network --release -- --ignored --nocapture
 
 # Opt-in rot guards for the audio, music, and pinned embedding/OCR profile pins
@@ -74,8 +82,10 @@ cargo test -p turbospark-catalog --test pinned_dir_catalog_network --release -- 
 - `tests/probe.rs`: Tests header-only probe logic against synthetic GGUF and Safetensors headers.
 - `tests/store.rs`: Verifies local model installation bookkeeping, path lookups, and deletion.
 - `tests/hub_*.rs`: Offline fixture tests for hub search composition, GGUF variants, resumable transfers, metadata validation, and source identity.
+- `tests/check_repo.rs`, `tests/inkling2_repo.rs`, `tests/library_install.rs`, `tests/store_relocation_libraries.rs`, `tests/llava_next_sidecar.rs`: Offline tests for the single-repo check, Inkling 2 installs, model libraries, store relocation, and the LLaVA-NeXT sidecar.
 - `tests/quant_taxonomy.rs`: Quantization label taxonomy and file-set grouping.
 - `tests/catalog_network.rs`: Opt-in rot guard verifying that remote Hugging Face repos and filenames in `models.json` remain active.
+- `tests/hub_search_network.rs`, `tests/hub_search_vlm_network.rs`: Opt-in live Hub search checks.
 - `tests/audio_catalog_network.rs`, `tests/music_catalog_network.rs`, `tests/pinned_dir_catalog_network.rs`: Opt-in rot guards verifying the pinned audio, music, and embedding/OCR profile sources (LFS metadata or byte hashes; no checkpoint payloads).
 
 ## Usage

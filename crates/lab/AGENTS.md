@@ -77,14 +77,19 @@ loop's `run-experiment`. Text and audio installs of every family.
   `judge_decode`). A prefill number says nothing about the decode path.
 - `src/checks.rs`: the one-model commands beside the A/B (`sanity` over
   `src/golden.rs` and `src/functional.rs`, `noise`, `floor`, `quant-ab`,
-  `launch-count`, `idle-gap`, `anchor`,
+  `launch-count`, `idle-gap`, `spec-rounds`, `anchor`,
   `release-gate`, `type1`). `src/report_md.rs`: `report --md`.
 - `src/serve_bench/`: `serve-bench` and `soak` over a loopback HTTP/SSE
   server, with their own methodology strings.
+- `src/xengine.rs`: `tslab xengine-kl`, the cross-engine KL flow of
+  `.claude/docs/cross-engine-kl.md` as one command. `src/image_stage.rs`:
+  `tslab image-stage`, the teacher-forced image denoise gate (no quality bound
+  until a reference-against-reference floor exists).
 - `src/workload.rs`: prompts, arms, metrics, slots, residency, and
   speculation: the vocabulary the CLI, spec, and worker share.
 - `src/kernel/`: microbenches behind `KernelBench` (`kernel/mod.rs` holds
-  the registry). `src/ane.rs`: compute-plan placement. `kernel/ane_matmul.rs`
+  the registry; `routes.rs` supplies `moe_routed`'s routes, `tile_pin.rs` the
+  no-harm-per-bucket pin rule). `src/ane.rs`: compute-plan placement. `kernel/ane_matmul.rs`
   (feature `ane-prefill`): Steel against the Neural Engine per shape, with
   the row split, placement and joules, over programs from
   `crates/coreml/tools/gen_ane_sweep_programs.py` (random baked weights) or
@@ -121,6 +126,8 @@ loop's `run-experiment`. Text and audio installs of every family.
 - `src/tree_replay.rs`: the tree-verify acceptance replay. Its lattice
   recorders and replay math live in `crates/bench` (`tree_replay*.rs`), shared
   with `kflash_tree_replay_probe.rs`.
+- `src/hybrid_replay.rs`: `tslab hybrid-replay`, prompt lookup plus the MTP
+  head priced offline over a `chain-capture` stream.
 - `src/depth_replay.rs`: offline tuning for adaptive speculation depth.
   `chain-capture` records an MTP chain's per-position match length once;
   `depth-replay` walks the runtime's own controller over that capture and a

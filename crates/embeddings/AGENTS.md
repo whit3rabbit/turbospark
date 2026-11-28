@@ -6,6 +6,7 @@ they share: pooling, L2 and Matryoshka normalization, cosine and ColVision
 
 ## Read first
 
+- [README](README.md): public surface and commands
 - [Model inventory and pins](MODELS.md)
 - Family docs: [EmbeddingGemma](src/embeddinggemma/README.md),
   [SigLIP2 NaFlex](src/siglip2/README.md), [CLAP](src/clap/README.md),
@@ -25,6 +26,12 @@ they share: pooling, L2 and Matryoshka normalization, cosine and ColVision
 - Every checkpoint is pinned to a full commit in `src/pins.rs`, and every
   MLX conversion names the upstream checkpoint it came from. Add the pin
   before adding a loader path for a new checkpoint.
+- `pins.rs` unit tests enforce full lowercase 40-hex revisions, a pinned
+  upstream for every conversion, an upstream pin per family, and unique
+  repos. Keep `MODELS.md` in step with the table.
+- EmbeddingGemma 2 (Gemma4 multimodal) is not a family here, and its Core
+  ML int8 profile lives in `crates/runtime/src/coreml/`, not this crate
+  (see `MODELS.md` and `docs/COREML.md`).
 - Never load a pickle (`pytorch_model.bin`). CLAP is pinned to the HF
   safetensors-conversion revision for this reason.
 

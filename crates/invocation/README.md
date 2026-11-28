@@ -1,6 +1,6 @@
 # turbospark-invocation
 
-Pure CLI argument parsing, command-line request assembly (`InvocationRequest`), option definitions (`OPTIONS`), exit-status and stream-routing diagnostics, typed failures (`ParseFailure`), and usage rendering.
+Pure CLI argument parsing, command-line request assembly (`InvocationRequest`), option definitions (`OPTIONS`), exit-status and stream-routing diagnostics, typed failures (`ParseFailure`), and usage and version rendering. `parse` returns one `ParseOutcome`: `Success`, `Help`, `Version`, or `Failure`.
 
 Performs no filesystem, environment, or process I/O.
 
@@ -24,7 +24,7 @@ invocation = { package = "turbospark-invocation", path = "../invocation" }
 
 - `options.rs`: Master declaration table of all supported command-line flags and options (`OPTIONS`).
 - `parser.rs`: Pure flag parser. One left-to-right token scan converts values into validated data types, then fixed-order whole-invocation checks run.
-- `request.rs`: Fully assembled `InvocationRequest` struct holding validated configuration (model path, sampling options, steering vectors, cache sizing, vision sidecar paths).
+- `request.rs`: Fully assembled `InvocationRequest` struct holding validated configuration (model path, mode, sampling options, steering vectors, cache sizing, speculation, vision sidecar path).
 - `failure.rs`: `ParseFailure` enum for typed parse errors, missing arguments, and usage violations.
 - `diagnostics.rs`: Maps a parse outcome to a process exit status (success, or a distinct invalid-invocation status) and a stream routing decision (primary vs diagnostic stream).
 - `usage.rs`: Generates formatted help and option usage documentation.

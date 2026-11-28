@@ -14,6 +14,7 @@ portable single-batch f32 with no runtime or Metal dependency.
 | `rope.rs` | `lm/models/rope_utils.py` | default/linear/llama3/yarn/longrope/proportional/mrope; custom-freqs types use the denominator convention (`angle = position / freqs`), verified empirically against `mx.fast.rope` |
 | `cache.rs` | `lm/models/cache.py` | `KVCache` and `RotatingKVCache` (ring buffer with the reference trim/rotate semantics) behind the `LayerKv` trait plus the `PromptCache` mix; `BatchKVCache`/`ArraysCache`/`CacheList` wait for a family that needs them |
 | `engine.rs` | shared math of `llama.py`/`qwen2.py`/`qwen3.py` | RMSNorm blocks, GQA attention (causal or sliding-window masks, optional rope), SwiGLU MLP, tied/untied head, `forward_hidden` for audio adapters; the `Attention`/`Mlp` parts are shared with the sibling backbones; additive `load_with_embed_table` + `embed_table` for families that rename or reuse the text table |
+| `execution.rs` | (none, crate-local) | `pub(crate)` seam that offloads linear projections and non-causal attention to an optional `ComputeBackend`; host CPU when none is supplied |
 | `llama.rs` | `lm/models/llama.py` | llama defaults (no biases, kv heads default to query heads, optional head_dim, layer_types) |
 | `qwen2.rs` | `lm/models/qwen2.py` | forced q/k/v biases, `head_dim = hidden / heads`, no q/k norms |
 | `qwen3.rs` | `lm/models/qwen3.py` | per-head q/k RMSNorm, all dataclass fields required |

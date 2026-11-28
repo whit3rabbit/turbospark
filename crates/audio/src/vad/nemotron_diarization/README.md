@@ -15,14 +15,14 @@ Nemotron 3 Diarization replaces convolutional subsampling with a linear feature-
 
 ```text
 PCM Audio (16 kHz) -> 80-bin Mel Spectrogram (Pre-emphasis + Centered STFT)
-                              │
-                              ▼
+                              |
+                              v
 Feature-Stacking Subsampling (8 x 10 ms mel frames = 80 ms per token)
-                              │
-                              ▼
+                              |
+                              v
 31-Layer RoPE Transformer Backbone
-                              │
-                              ▼
+                              |
+                              v
 Speaker Prediction Head (Subpixel Upsampling Conv + Sigmoid) -> `[frames, 8]`
 ```
 

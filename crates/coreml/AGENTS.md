@@ -5,9 +5,9 @@ Generic Apple Core ML runner: load `.mlmodelc` (compiling `.mlpackage` or
 description, marshal dense row-major tensors to and from `MLMultiArray`, and
 run stateless or stateful (`MLState`) predictions.
 
-Model pipelines (Parakeet, EmbeddingGemma2, Unlimited OCR, and the eg2demo
-word-CTC experiment) are NOT here.
-They live in `crates/runtime/src/coreml/`, because they need the tokenizer
+Model pipelines (Parakeet and Parakeet Unified, EmbeddingGemma 2 and its CTC
+experiment, speaker diarization, Unlimited OCR) are NOT here.
+They live in `crates/runtime/src/coreml/` (see `docs/COREML.md`), because they need the tokenizer
 (onig_sys), which would drop this crate from the portable cross-target check.
 
 ## Rules
@@ -46,7 +46,9 @@ They live in `crates/runtime/src/coreml/`, because they need the tokenizer
 - The `ane-prefill` cargo feature compiles low-level IOSurface plane sharing
   (`SharedF16Plane`, `predict_shared`) for weightless Core ML prefill splits.
   Programs are generated via `tools/gen_ane_prefill_programs.py` and validated
-  against `manifest.json`.
+  against `manifest.json`. `tools/bake_ane_prefill_programs.py`,
+  `bake_ane_vision_programs.py` and `gen_ane_sweep_programs.py` write the
+  baked-weight, vision-tower and `tslab` sweep programs.
 
 ## Tests
 

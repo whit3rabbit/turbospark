@@ -1,6 +1,6 @@
 # turbospark-tokenizer
 
-Tokenizer wrapper around Hugging Face `tokenizers` (`MfTokenizer`), chat dialect resolution (Gemma 4, ChatML/Qwen, DeepSeek-V4 and V2, Mistral, Harmony/gpt-oss, Muse Glimmer, Llama-3, Spark, MiniMax, GLM, Flint, Kimi), chat template rendering (text-only and `minijinja` + `pycompat`), streaming detokenization (`MfDetokenizer`), stop condition matching (`StreamingStopMatcher`), tool call DSL parsers, reasoning effort controls, and streaming structured decoder (`StructuredAssistantDecoder`).
+Tokenizer wrapper around Hugging Face `tokenizers` (`MfTokenizer`), chat dialect resolution (Gemma 4, Gemma 3, Phi-3, ChatML/Qwen, DeepSeek-V4 and V2, Mistral, Harmony/gpt-oss, Muse Glimmer, Llama-3, Spark, MiniMax, GLM, Flint, Kimi, Inkling 2), chat template rendering (text-only and `minijinja` + `pycompat`), streaming detokenization (`MfDetokenizer`), stop condition matching (`StreamingStopMatcher`), tool call DSL parsers, reasoning effort controls, and streaming structured decoder (`StructuredAssistantDecoder`).
 
 Downstream workspace crates import this package via the `tokenizer` alias:
 
@@ -31,7 +31,7 @@ tokenizer = { package = "turbospark-tokenizer", path = "../tokenizer" }
 - `reasoning.rs`: Reasoning effort configuration (`off`, `low`, `medium`, `high`, `xhigh`) and reasoning token formatting.
 - `detokenizer.rs`: `MfDetokenizer` for incremental UTF-8 token decoding without garbled multibyte characters.
 - `stop_matcher.rs`: `StreamingStopMatcher` for incremental stop-string matching across streaming text chunks, so a stop string split across chunks is still caught.
-- `structured_decoder/`: `StructuredAssistantDecoder` for splitting streamed output into visible content, reasoning traces, and parsed tool calls per dialect.
+- `structured_decoder/`: `StructuredAssistantDecoder` for splitting streamed output into visible content, reasoning traces, and parsed tool calls per dialect (including Inkling 2 in `inkling2.rs`).
 - `tool_call/`: Dialect-specific tool call DSL parsers (Gemma DSL, Qwen ChatML, DeepSeek DSML, Mistral `[TOOL_CALLS]`, GLM XML, Kimi section markers).
 
 ## Development & Test Commands
@@ -43,11 +43,11 @@ cargo test -p turbospark-tokenizer
 
 ## Tests
 
-This crate includes 25 comprehensive test suites in `tests/`:
-- Dialect parity: `chatml_dialect.rs`, `deepseek_dialect.rs`, `flint_dialect.rs`, `glm_dialect.rs`, `harmony_dialect.rs`, `kimi_dialect.rs`, `llama3_dialect.rs`, `minimax_dialect.rs`.
+This crate has 32 test files in `tests/` (a few are `#[ignore]`d and env-gated, such as `gguf_tokenizer_encode_equality.rs` and `regex_backend_hostile_pattern.rs`). Main groups:
+- Dialect parity: `chatml_dialect.rs`, `deepseek_dialect.rs`, `flint_dialect.rs`, `gemma3_dialect.rs`, `glm_dialect.rs`, `harmony_dialect.rs`, `inkling2_dialect.rs`, `kimi_dialect.rs`, `llama3_dialect.rs`, `minimax_dialect.rs`, `phi3_dialect.rs`.
 - Chat templates: `installed_template.rs`, `jinja_chat_template.rs`.
 - Streaming and stop conditions: `generation_config_eos.rs`, `harmony_channels.rs`, `vision_markers.rs`.
-- Structured decoding and tool calling: `mistral_tool_calls.rs`, `structured_decoder.rs`, `tool_call_support.rs`, `tool_calls.rs`.
+- Structured decoding and tool calling: `inkling2_tool_calls.rs`, `mistral_tool_calls.rs`, `structured_decoder.rs`, `tool_call_support.rs`, `tool_calls.rs`.
 - Reasoning traces: `reasoning_effort.rs`.
 
 ## Crate Gotchas

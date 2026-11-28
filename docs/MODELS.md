@@ -363,6 +363,15 @@ the sidecars have to come from the checkpoint the GGUF was converted from.
 Nothing about the weights repo says which one that is, which is why every GGUF
 row in the catalog names it explicitly.
 
+**Unquantized (BF16/FP16) `--repo` pulls** are quantized on install to MLX
+affine 4-bit by default (`--quantize 2|4|8` picks the width) for the families
+`family_admits_quantize_on_install` admits: Qwen GDN dense and MoE, Qwen2,
+Qwen3, Qwen3-VL, the dense Gemma 4 text trunk, and Muse Glimmer. Gemma 4
+variants with per-layer embeddings, shared KV layers, an MoE block or a
+`gemma4_unified` root are refused. A PEFT LoRA adapter repo is probed through
+its base and merged into the BF16 base while the walk streams
+(`repack::lora_merge`).
+
 ### What `pull` does, in order
 
 The order is the design, and it inverts how the `crates/repack/tests/*_network.rs`
@@ -393,7 +402,7 @@ No Inkling 2 Mini source has a streamed walk: the LookAtMyQuant intake reads
 npz members, the GGUF intake reads the file end to end, and the checkpoint
 and MLX intakes read every expert of a layer to write its blobs. So an
 `inkling2_loop` row (`inkling2-mini`, `inkling2-mini-mlx4`,
-`inkling2-mini-lamq54`) skips the steps above:
+`inkling2-mini-lamq54`, `inkling2-mini-ud-q4kxl`) skips the steps above:
 `catalog::install_inkling2_row` resolves the repository at the row's pinned
 commit (refusing a Hub answer for any other), downloads its files into a
 hidden folder beside the install's staging, converts, verifies, records the
@@ -409,6 +418,13 @@ it and lands in `<install>/dspark/` beside the `config.json` whose
 `inkling2-mini-mlx4` row names the original as its `mtp` source and the row
 route fetches the two files from there; for these rows `mtp` means "where
 the DSpark drafter comes from", not the MTP head the walk reads for Qwen.
+
+A row may also set `dflash2` (a repository, as `mtp` does), which fetches the
+DFlash2 block drafter into `<install>/dflash2/` (see
+[`DFLASH2.md`](DFLASH2.md)). Inkling 2 images go through a separate
+tower-only sidecar row, `inkling2-mini-vision-tower` (kind `vision-tower`,
+installed with `turbospark-model pull-vision inkling2-mini-vision-tower`);
+see [`VISION.md`](VISION.md).
 
 ### A row can pull a second repository for a drafter head
 

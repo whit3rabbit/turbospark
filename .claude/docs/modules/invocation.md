@@ -4,7 +4,7 @@ This is the detailed module guide moved from `crates/invocation/AGENTS.md`. The 
 
 # turbospark-invocation
 
-Pure CLI argument parsing, command-line request assembly (`InvocationRequest`), options definition (`OPTIONS`), diagnostics, typed failures (`ParseFailure`), usage rendering, and outcome routing decisions.
+Pure CLI argument parsing, command-line request assembly (`InvocationRequest`), options definition (`OPTIONS`), exit-status and stream routing, typed failures (`ParseFailure`), usage rendering, and outcome routing decisions.
 
 Performs no filesystem, environment, or process I/O.
 
@@ -19,11 +19,11 @@ crates/invocation/
 |   +-- parser.rs           # Pure command-line flag parser and value translator
 |   +-- request.rs          # InvocationRequest struct holding validated parameters
 |   +-- failure.rs          # ParseFailure enum for typed parse/usage errors
-|   +-- diagnostics.rs      # Diagnostic error message formatter
+|   +-- diagnostics.rs      # Outcome to exit status (exit_status) and stream routing (stream_routing)
 |   \-- usage.rs            # Command-line usage renderer
 \-- tests/
     +-- parse_failures.rs   # Unit tests for invalid flag combinations and syntax failures
-    +-- parse_ordering.rs   # Unit tests verifying flag ordering independence
+    +-- parse_ordering.rs   # Unit tests for ordering, precedence and purity (option-looking values, missing values, required-option check order, `--help` short-circuit)
     +-- parse_outcomes.rs   # Unit tests verifying parsed options to InvocationRequest
     +-- request_defaults.rs # Unit tests checking default value assignments
     \-- usage_and_status.rs # Tests asserting option-count consistency & exit status codes
@@ -42,7 +42,7 @@ crates/invocation/
   duplicate to be tidied away: deleting it would mean depending on
   `turbospark-model-io`, which is what keeps this crate pure.
 - `failure.rs`: `ParseFailure` enum for typed parse or usage errors.
-- `diagnostics.rs`: Formats diagnostic and error messages.
+- `diagnostics.rs`: Maps a `ParseOutcome` to an `ExitStatus` (`exit_status`) and to a `StreamRouting` (`stream_routing`: which stream gets which text).
 - `usage.rs`: Renders command-line usage text.
 
 ## Development & Test Commands

@@ -112,8 +112,7 @@ retain its id.
 ## Verification evidence
 
 All numbers from the pinned profile and the shared smoke WAV
-`crates/audio/testdata/qwen2_audio_reference.wav` (actually
-`qwen3_forced_aligner_reference.wav`, SHA-256
+`crates/audio/testdata/qwen3_forced_aligner_reference.wav` (the shared smoke WAV, SHA-256
 `ea38d350100b5d532fbc3e3517499dbd9915b9b0890d9e819bae384fa1384bcb`).
 
 Python reference (venv, mlx-audio at the pinned commit):

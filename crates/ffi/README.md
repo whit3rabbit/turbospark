@@ -27,12 +27,16 @@ Downstream Swift code links this crate's `staticlib` directly; nothing in this w
 - `stt_session.rs`: Opaque speech-to-text session handle (`TsSttModel`, `TsSttStream`) wrapping the family-dispatched speech runtime (Whisper, Qwen3 ASR, Parakeet on Core ML), buffering PCM audio, and emitting timestamped transcription segments.
 - `telemetry.rs`: Hardware performance counters, phase durations, and peak physical footprint telemetry.
 - `vision.rs`: Multimodal image data URL parsing and patch token preparation.
+- `heavy.rs`: Re-export of the process-wide heavy-work guard that serializes audio jobs, chat generation and host-owned GPU work (`ts_heavy_work_try_acquire`, `ts_heavy_work_release`).
+- `embedding_probe.rs`: Embedding install probe.
 - `testing.rs`: Scripted mock engine harness for deterministic FFI testing.
 - `api/`: C entry points organized by domain:
   - `core.rs`: Versioning, error string inspection, memory deallocation, and system metrics.
   - `session.rs`: Session open, close, and model info queries.
   - `generate.rs`: Token generation, streaming callbacks, and generation cancellation.
-  - `models.rs`: Catalog querying, probe, chip capability check (`ts_chip_supports_ane_prefill`), download, and installation.
+  - `models.rs`: Catalog querying, Hub search, probe, chip capability check (`ts_chip_supports_ane_prefill`), download, installation, and the Hugging Face token and endpoint entry points (`ts_hf_*`).
+  - `libraries.rs`: Model libraries: list, add, remove, default, move and delete installs, and moved-store import.
+  - `quantize.rs`: GGUF quantizer: run, cancel, recipe readback, producible types (`ts_quantize_types_json`) and update checks (`ts_quantize_*`). `quantize_unsupported.rs` and `stt_unsupported.rs` keep the same ABI off macOS.
   - `server.rs`: In-process HTTP server start, stop, and status.
   - `daemon.rs`: External daemon process lifecycle controls.
   - `embedding.rs`: Text embedding generation via Post-LN encoder models.
@@ -62,7 +66,8 @@ make swift-test-real MODEL=~/models/gemma4.gturbo
 ## Tests
 
 - `tests/c_surface.rs`: Model-free integration test driving the entry points through the Rust `rlib` face: pointer safety, error slot clearing, JSON serialization, and cancellation observed from a second thread.
-- Domain surface tests beside it: `audio_surface.rs`, `ocr_surface.rs`, `humanize_surface.rs`, `embedding_request.rs`, and the `pinned_coreml_*` network gates.
+- Domain surface tests beside it: `audio_surface.rs`, `ocr_surface.rs`, `humanize_surface.rs`, `embedding_request.rs`, `quantize_surface.rs`, the `library_*.rs` and `libraries_surface.rs` suites, the `*_vision_*.rs` vision fixtures, and the `pinned_coreml_*` network gates.
+- Ownership: the header is copied to `swift/TurboSpark/Sources/CTurboSpark/turbospark.h` by `scripts/swift-lib.sh` (`make swift-lib`). Never edit the copy. ABI reference: [EGM.md](EGM.md).
 
 ## Crate Gotchas
 

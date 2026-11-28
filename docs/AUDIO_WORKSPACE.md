@@ -62,8 +62,9 @@ Speaker intelligence assists naming with one-click suggestion chips:
   audio channels during active speech turns to detect when you are speaking.
 - **Cross-meeting recognition**: Extracts 64-band log-mel voiceprint vectors via
   Accelerate vDSP on clean speech turns and matches them against saved profiles
-  in `speaker_profiles.json` using cosine similarity (threshold >= 0.78),
-  displaying suggested names with match confidence percentages.
+  in `speaker_profiles.json` using cosine similarity (a suggestion chip appears
+  from 0.55, and 0.72 or more counts as high confidence), displaying suggested
+  names with match confidence percentages.
 - **Merges**: Offers Merge Into choices, and naming a voice updates the profile
   store so the voice is recognized in future meetings.
 
@@ -263,6 +264,9 @@ modules and internal codecs are not presented as runnable jobs.
   native BF16 parity remains unresolved. Earlier controlled f32 parity evidence
   is separate and was not rerun for this workspace. A callable runner does not
   establish task quality or sustained memory and performance bounds.
+- ACE-Step 1.5 Turbo (`ace-step15-turbo`, 48 kHz stereo, text2music) has a
+  native Metal session and `turbospark-music generate`, but no Swift source
+  references it: the Music page does not offer it.
 - Kokoro's Metal runtime is absent. Its portable synthesis is available only as
   an explicit Advanced experiment.
 - OmniVoice provides native Metal acceleration for synthesis and consent-gated
@@ -274,7 +278,9 @@ modules and internal codecs are not presented as runnable jobs.
 - Qwen3-ASR supports local checkpoints in Advanced. Packed Metal is an explicit
   experimental option; its audio encoder still runs on the CPU.
 - Qwen3-TTS runs Base, CustomVoice, and VoiceDesign MLX checkpoints in Swift.
-  The Rust session and HTTP Audio API do not execute this family.
+  The Rust session does not execute this family, and the standalone
+  `turbospark serve` cannot serve it. The app's embedded server hands
+  `/v1/audio/speech` requests for it to the Swift provider.
 - Breeze TTS 2 runs in Swift MLX on Voice Cloning (clone and direction, with
   the exact reference transcript and consent), Voice Design, and
   Text-to-Speech (speakers S0 to S9). Its license is non-commercial. The Rust

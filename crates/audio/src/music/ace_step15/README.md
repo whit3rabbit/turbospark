@@ -5,7 +5,7 @@ Second music family: flow-matching DiT over 25 Hz Oobleck VAE latents,
 ("cover", for example rap to classical) and repaint, which MiniMax
 Music 3 cannot do.
 
-Status: **phase 2 of 6 in progress, not runnable.** CPU f32: VAE,
+Status: **text2music runs through the runtime, catalog and CLI; cover, repaint, FFI, server and Swift are not wired.** CPU f32: VAE,
 Qwen3-Embedding text encoder, condition encoder, DiT and the turbo
 text2music sampler match the reference on tiny fixtures and on the real
 checkpoint, and so do the FSQ tokenizer, detokenizer and the cover
@@ -27,9 +27,8 @@ DiT, sampler and FSQ path run with projections resident on
 `gpu::Music3Device` and pass the same real-checkpoint gate (test-local
 backend in `crates/runtime/tests/ace_step15_metal.rs`), and so does the
 VAE (device convolutions, tiled decode). The text encoder is still CPU
-only. Nothing is
-wired into runtime, FFI, catalog, CLI, server or Swift, and the
-persisted family string is not registered anywhere yet.
+only. FFI, server and Swift
+do not reference the family yet.
 
 ## Pinned references
 

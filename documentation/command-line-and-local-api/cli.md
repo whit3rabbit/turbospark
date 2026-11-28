@@ -20,6 +20,7 @@ Installing `turbospark-cli` or the Homebrew cask provides these utilities on you
 | `turbospark-music` | Generates 44.1 kHz stereo music tracks with MiniMax Music 3. |
 | `turbospark-image` | Native Metal image diffusion generator for Z-Image-Turbo. |
 | `turbospark-ocr` | Reads page images to text with the Core ML Unlimited OCR pipeline (macOS 15+). |
+| `turbospark-acp-agent` | The local engine behind `turbospark acp`: Agent Client Protocol over stdio, with a model loaded on the first prompt (`--model` required, `--allow-root DIR` restricts session workspaces). |
 
 ---
 

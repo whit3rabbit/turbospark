@@ -36,7 +36,11 @@ gpu = { package = "turbospark-gpu", path = "../gpu" }
 - `dequant_int4_fused.rs`, `dequant_int4_steel.rs`, `dequant_int4_mma8.rs`: fused INT4 FFN chains (gate/up plus activation, down plus residual epilogue), the vendored MLX Steel qmm (prefill only), and the small-M INT4 matrix-unit GEMM for 1 to 8 token rows, wired behind the opt-in `TURBOSPARK_INT4_MMA8` runtime flag (see `docs/INT4_SMALL_M_MMA.md`).
 - `dequant_1bit_gemv.rs`, `dequant_1bit_gemm_batch.rs`, `dequant_2bit_gemv.rs`, `dequant_2bit_gemm_batch.rs`: 1-bit and 2-bit affine GEMV and speculative verification batch GEMM dispatches.
 - `dequant_iq_gemv.rs` & `dequant_q2_k_gemv.rs`: GGUF importance-quantized (IQ) codebook and Q2_K dispatches.
-- `dequant_q3_k_gemv.rs`, `dequant_q4_k_gemv.rs`, `dequant_q5_k_gemv.rs`, `dequant_q6_k_gemv.rs`, `dequant_q8_0_gemv.rs`: Standard GGUF k-quant dispatches.
+- `dequant_q3_k_gemv.rs`, `dequant_q4_k_gemv.rs`, `dequant_q5_k_gemv.rs`, `dequant_q6_k_gemv.rs`, `dequant_q8_0_gemv.rs`: Standard GGUF k-quant dispatches. Q4_K and Q8_0 each have a wide-load GEMV paired with a batched verify GEMM (`dequant_kquant_gemm_batch.rs`); the pair is the default and `TURBOSPARK_GGUF_KERNEL=current` restores the previous kernels (see Environment switches).
+- `dequant_ext_gemv.rs` & `dequant_legacy_gemv.rs`: further GGUF block-type GEMV dispatches.
+- `lamq.rs`, `moe_inkling2.rs`, `moe_inkling2_lamq.rs`, `inkling2_*.rs`: LookAtMyQuant (`docs/LAMQ.md`) coded GEMVs and the Inkling 2 routed-expert, batched, DSpark drafter, and layer-op dispatches.
+- `keep_warm.rs`: opt-in bounded `KeepWarm` thread that re-names resident buffers so macOS keeps their GPU mappings (default off, started by the caller).
+- `submit_probe.rs`, `touch.rs`, `launch_count.rs`, `dispatch_profile.rs`, `power_state.rs`: lab and diagnostic probes (command-buffer start delay, idle-stall probes, launch counting, per-dispatch timing) and thermal/low-power state reads. None changes decode output.
 - `dflash_conv.rs`: DFlash block drafter grouped dynamic depthwise convolution dispatches.
 - `qsa_indexer.rs` & `qsa_indexer_state.rs`: QSA sparse attention indexer dispatches.
 - `ple.rs`: Per-layer n-gram embedding table dispatches.
@@ -47,7 +51,22 @@ gpu = { package = "turbospark-gpu", path = "../gpu" }
 - `conformer_stream.rs` & `nemotron_diar.rs`: cache-aware streaming Conformer kernels for the Multitalker Parakeet encoder and the Nemotron-3 diarization kernel beyond the whisper f32 set.
 - `ane_split.rs` (cargo feature `ane-prefill`, off by default): the Metal half of the ANE+Steel dense prefill split, wrapping Core ML F16 IOSurface planes as resident buffers.
 - `resident_metal.rs`: `ResidentGpuWeights` zero-copy `MTLBuffer` creation over memory-mapped weight slices (`newBufferWithBytesNoCopy`).
-- `shaders/`: Metal Shading Language source files containing compute kernels across 51 `.metal` files.
+- `shaders/`: Metal Shading Language sources (`.metal`), one or more per kernel module. `build.rs` compiles them with `-ffast-math`.
+
+## Environment switches
+
+Read once per process unless noted. See `docs/KERNEL_MODES.md` before adding one.
+
+| Variable | Effect |
+| --- | --- |
+| `TURBOSPARK_GGUF_KERNEL` | `wide` or `current` forces the Q4_K and Q8_0 GEMV and verify GEMM pair together. Unset keeps each format's default (wide for both). Other values warn and act as unset. |
+| `TURBOSPARK_ATTN_DECODE_KERNEL` | `barrier` or `gqa` overrides the split-KV decode attention kernel. |
+| `TURBOSPARK_GDN_DK128` | `0` restores the runtime-Dk GDN delta kernels. |
+| `TURBOSPARK_VISION_MMA`, `TURBOSPARK_VISION_ATTN_MMA` | `0` restores the scalar vision kernels. |
+| `TURBOSPARK_METAL_PRECOMPILED` | `1` loads precompiled libraries. |
+| `TURBOSPARK_METAL_PRECISE_MATH` | Any value (even `0`) compiles without fast math. |
+| `TURBOSPARK_METAL_PIPELINE_CACHE`, `TURBOSPARK_METAL_CACHE_DIR` | `1` enables on-disk pipeline archives (macOS 15+); the directory must not be writable by other users. |
+| `TURBOSPARK_DISPATCH_PROFILE`, `TURBOSPARK_LAUNCH_COUNT` | `1` enables per-dispatch timing and launch counting. |
 
 ## Development & Test Commands
 
@@ -61,8 +80,8 @@ cargo test -p turbospark-gpu --test rms_norm_parity -- --nocapture
 
 ## Tests
 
-This crate contains 112 integration test suites in `tests/`, the parity ones comparing GPU kernel outputs against CPU reference calculations in `crates/compute`:
-- Quantization parity: `dequant_1bit_gemv_parity.rs`, `dequant_1bit_gemm_parity.rs`, `dequant_2bit_gemv_parity.rs`, `dequant_2bit_gemm_parity.rs`, `dequant_int4_gemv_parity.rs`, `dequant_int4_gemm_parity.rs`, `dequant_int4_fused_parity.rs`, `dequant_int4_mma_parity.rs`, `dequant_int4_mma8_parity.rs`, `dequant_int4_steel_parity.rs`, `dequant_int8_gemv_parity.rs`, `dequant_int8_gemm_parity.rs`, `dequant_iq_gemv_parity.rs`, `dequant_q3_k_gemv_parity.rs`, `dequant_q4_k_gemv_parity.rs`, `dequant_q5_k_gemv_parity.rs`, `dequant_q6_k_gemv_parity.rs`, `dequant_q8_0_gemv_parity.rs`.
+This crate keeps its integration test suites in `tests/`, the parity ones comparing GPU kernel outputs against CPU reference calculations in `crates/compute`:
+- Quantization parity: `dequant_1bit_gemv_parity.rs`, `dequant_1bit_gemm_parity.rs`, `dequant_2bit_gemv_parity.rs`, `dequant_2bit_gemm_parity.rs`, `dequant_int4_gemv_parity.rs`, `dequant_int4_gemm_parity.rs`, `dequant_int4_fused_parity.rs`, `dequant_int4_mma_parity.rs`, `dequant_int4_mma8_parity.rs`, `dequant_int4_steel_parity.rs`, `dequant_int8_gemv_parity.rs`, `dequant_int8_gemm_parity.rs`, `dequant_iq_gemv_parity.rs`, `dequant_q3_k_gemv_parity.rs`, `dequant_q4_k_gemv_parity.rs`, `dequant_q5_k_gemv_parity.rs`, `dequant_q6_k_gemv_parity.rs`, `dequant_q8_0_gemv_parity.rs`, `dequant_q4_k_wide_parity.rs`, `dequant_q8_0_wide_parity.rs`, `dequant_q8_0_wide_pair_parity.rs`, `lamq_parity.rs`.
 - Attention and KV cache: `attention_decode_parity.rs`, `attention_indexed_parity.rs`, `attention_tq_parity.rs`, `attention_sinks.rs`, `attention_swa.rs`, `kv_cache.rs`, `kv_cache_quant.rs`, `kv_quantize_parity.rs`.
 - Normalization and activations: `rms_norm_parity.rs`, `rms_norm_grouped_parity.rs`, `rms_norm_rows_as_heads.rs`, `scaled_norm_and_embed.rs`, `unary_activation_parity.rs`, `logit_softmax_parity.rs`.
 - Linear attention and MoE: `gdn_parity.rs`, `gdn_conv_dilated_parity.rs`, `gdn_gated_norm_sigmoid_parity.rs`, `gdn_lazy_fold.rs`, `moe_decode.rs`, `moe_gguf_parity.rs`, `moe_prefill_batch_parity.rs`, `moe_prefill_batch_gguf_parity.rs`.
@@ -74,6 +93,7 @@ The bench-style suites are `#[ignore]`d and report rather than assert; run them 
 
 ## Crate Gotchas
 
-1. **Address-Keyed Pipeline Cache**: `MetalContext::pipeline` keys its function and pipeline caches on static shader string memory address (`&'static str`), NOT string contents. Callers must pass identical `include_str!` static constants.
+1. **Address-Keyed Pipeline Cache**: `MetalContext::pipeline` keys its function and pipeline caches on the static shader string's memory address (`&'static str`, not its contents) plus the function name, and then on a `constants_key` byte fingerprint of the function constants. Callers must pass identical `include_str!` static constants, and every function constant a kernel specializes on must be in `constants_key`.
 2. **Autorelease Pool Wrapping**: Metal command buffer and encoder allocations create autoreleased objects (~6 KiB per buffer). Tight decode loops must wrap dispatches inside `gpu::autorelease_pool` to avoid memory accumulation.
-3. **MoE Phase 2 Reduction Top-K**: `moe_phase2_down_reduce_k8` dynamically dispatches up to runtime `top_k` slots (supporting architectures like `qwen4_exp` with `top_k=10`), while standard GGUF MoE kernels require exactly matching slot buffers.
+3. **Threadgroup Limit**: a dispatch asking for more threads per threadgroup than the compiled pipeline allows on this chip is refused. `PassEncoder::commit_and_wait_checked` and `commit_checked` return `GpuError::InvalidInput` without committing; the plain commits panic.
+4. **MoE Phase 2 Reduction Top-K**: `moe_phase2_down_reduce_k8` dynamically dispatches up to runtime `top_k` slots (supporting architectures like `qwen4_exp` with `top_k=10`), while standard GGUF MoE kernels require exactly matching slot buffers.

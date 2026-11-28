@@ -30,6 +30,7 @@ swift/
     |   +-- BrowserAutomation/       # Agent-driven browser automation, DOMSnapshotTypes, and DOMSnapshotScript
     |   +-- Chrome/                  # Window chrome, top bar, navigation rail, status bar, fan readout
     |   +-- Components/              # Settings panes (Appearance, MCP, Plugins, Models, Soul Prompt)
+    |   +-- ComputerUse/             # Computer use for local vision models (talks to the helper app)
     |   +-- Diagnostics/             # Inspector, telemetry, sampling, runner diagnostics, usage dashboard
     |   +-- Files/                   # AttachmentImporter, FilePreviewView, FilesSectionView
     |   +-- Generation/              # Chat sidebar, message row, streaming row, prompt composer, context ring
@@ -37,12 +38,18 @@ swift/
     |   +-- Images/                  # Image generation UI: composer, gallery, styles
     |   +-- Import/                  # Chrome bookmark importer, MarkdownFrontmatterParser
     |   +-- Installation/            # Model catalog downloader, ModelDetailPaneView, probe
+    |   +-- Networking/              # Remote provider clients (Anthropic, OpenAI-compatible), SSE, redaction
+    |   +-- Plugins/                 # Plugin UI
     |   +-- Presentation/            # Markdown rendering, document text extraction (PDF/Word/Excel)
     |   +-- Server/                  # Text/Image server and TypeSafe playground UI
     |   +-- State/                   # AppModel coordinator, ProfileDatabase (+Workflows/+Assets), ProfileRepository, vault
     |   +-- Theme/                  # Typography, colors, appearance tokens, dock icon, accessibility
     |   +-- Tools/                   # Agent tools, MCP client, Syntext search, sandbox, command gate
+    |   +-- Whiteboard/              # Whiteboard canvas
     |   \-- Workflows/               # Workflow run engine, WorkflowAST, WorkflowLexer, and journal
+    +-- Sources/ComputerUseKit/      # Computer use wire protocol shared with the helper
+    +-- Sources/TurboSparkComputerUse/  # Helper app that owns the Accessibility and Screen Recording grants
+    +-- Vendor/                      # Vendored Swift packages (QwenImage, VoiceIsolatorMLX, Qwen3TTS, ZImage)
     +-- Sources/TurboSparkAppResources/
     |   \-- Resources/               # Bundled prompts, logos, fonts, icons, permission-gate weights, compiled .lproj
     \-- Tests/TurboSparkAppTests/    # 100+ app unit and integration tests
@@ -114,14 +121,14 @@ make swift-demo
 
 ### 5. Run Tests
 
-- **C ABI & Surface Tests** (no downloaded model required, ~1 second):
+- **C ABI & Surface Tests** (`swift/TurboSpark` only, no downloaded model required):
   ```sh
   make swift-test
   ```
 
 - **App Unit Tests** (covers state, tools, MCP, permissions, localization, git worktrees):
   ```sh
-  cd swift/TurboSparkApp && swift test
+  make swift-test-app
   ```
 
 - **End-to-End Real Model Tests** (requires a `.gturbo` model directory):

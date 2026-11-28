@@ -568,6 +568,16 @@ attention) so it cannot rot silently; only the timings are advisory.
 | `TURBOSPARK_MAPPED_DEMAND_PREP=advice` / `touch` | Qwen GDN MoE mapped residency | Default-off selected-page preparation. `mapped_page_preparation` checks validation before access, unique page budgeting, explicit offsets, duplicates, zero budget, and mapping shifts; `qwen_expert_schedule` checks synthetic Metal parity and effective counters. |
 | `TURBOSPARK_ROUTED_PIPELINE=0` | `RealForwardRunner` | Reverts a layer's routed-expert command buffer to rolling uncommitted into the next layer's first buffer instead of committing at the end of the layer (the one-layer pipeline). |
 
+### Test-only knobs
+
+These two are read only by tests, so they are deliberately absent from
+[ENV.md](ENV.md). Setting them in a real run does nothing.
+
+| Variable | Read by | Effect |
+| --- | --- | --- |
+| `TURBOSPARK_LIVE_NOISE_COREML` | `testRealLiveLatencyUnderTheCapturePipeline` in `swift/TurboSparkApp/Tests/TurboSparkAppTests/VoiceIsolatorMLXLiveTests.swift` | A folder (a leading `~` is expanded) holding the voice isolator Core ML step. When set and non-empty, the live latency test also opens the Rust Core ML stream (`AudioEnhanceStream`, `.auto`) and times it through the same capture pipeline, interleaved with the MLX stream. Unset, the test times MLX only. |
+| `TURBOSPARK_IMAGE_RESIDENCY` | `streamed_requested` in `crates/image/src/metal_ops.rs`, compiled under `#[cfg(test)]` only | `streamed` (case-insensitive) makes the test-only `Component::open` use streamed residency instead of resident weights. Any other value, or unset, keeps resident. Production code never reads it. |
+
 ## Test-writing notes
 
 - **Never hardcode a token id from fixture JSON.** The vendored tokenizer

@@ -4,7 +4,7 @@ User-facing model, generation, image, music, voice cloning, and server command e
 - `turbospark-check`: Text generation and interactive chat.
 - `turbospark-model`: Model discovery, probing, and local installation.
 - `turbospark-image`: Diffusion image generation.
-- `turbospark-music`: Music generation via MiniMax Music 3.
+- `turbospark-music`: Music generation via MiniMax Music 3 or ACE-Step 1.5 Turbo.
 - `turbospark-clone`: Zero-shot voice cloning and speech synthesis via MegaTTS3.
 - `turbospark-speak`: Speech with Fish Audio Drama 3, optionally in a cloned voice.
 - `turbospark-enhance`: Speech enhancement of a WAV file (task `enhancement`),
@@ -12,7 +12,8 @@ User-facing model, generation, image, music, voice cloning, and server command e
 - `turbospark-steer`: Trait steering: extract a behavior direction from a
   model's own activations against a built-in prompt contrast, then check it
   (`docs/STEERING_TRAITS.md`).
-- `turbospark-ocr`: Document OCR via Core ML (macOS 15+).
+- `turbospark-ocr`: Document OCR: Unlimited-OCR-2 on Metal, or the Core ML
+  export (macOS 15+).
 - `turbospark-acp-agent`: the local engine behind `turbospark acp` (OC-12,
   `docs/ACP.md`). Offers the four ACP file tools to the model; execution and the
   permission gate live in `crates/acp`. stdout is the protocol channel: never print to it, and do

@@ -7,6 +7,14 @@ fit on a Mac. It is a coverage map, not a support claim: a row counts as
 recorded in [MODEL_FAMILY.md](MODEL_FAMILY.md) and [GGUF.md](GGUF.md). No row
 here was re-gated on hardware for this snapshot.
 
+Changes after the snapshot (the tables below are not re-counted): Gemma 2
+and Phi-3 GGUF, Gemma 3 4B/12B linear rope (wired, unverified) and Qwen3-Next
+GGUF landed (see [MODEL_FAMILY.md](MODEL_FAMILY.md)); unquantized Qwen GDN
+dense and MoE, Gemma 4 dense and Muse Glimmer checkpoints quantize on install
+(see [MODELS.md](MODELS.md)); Inkling 2 Mini installs as `inkling2_loop`
+(original, MLX, LookAtMyQuant and GGUF intakes) and is not in the Hugging Face
+lists counted here.
+
 ## How the snapshot was taken
 
 Lists (top 100 each, `pipeline_tag=text-generation`):
