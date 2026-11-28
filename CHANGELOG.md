@@ -13,6 +13,8 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-11-28
+
 ### Added
 - Inkling 2 Mini oQ4e MLX checkpoints install with `turbospark model
   pull-local`. The drafter still has to be copied into `dspark/` by hand. See
