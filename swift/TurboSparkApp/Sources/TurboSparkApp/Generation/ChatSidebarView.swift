@@ -490,6 +490,7 @@ struct ChatSidebarView: View {
                     chatPendingDeletion: $chatPendingDeletion,
                     chatForSystemPrompt: $chatForSystemPrompt
                 )
+                .lazyRowIdentity(in: "pinned", id: chat.id)
             }
             ForEach(layout.groups, id: \.bucket) { group in
                 Text(LocalizedStringKey(group.bucket.label), bundle: .module)
@@ -509,6 +510,7 @@ struct ChatSidebarView: View {
                         chatPendingDeletion: $chatPendingDeletion,
                         chatForSystemPrompt: $chatForSystemPrompt
                     )
+                    .lazyRowIdentity(in: "\(group.bucket)", id: chat.id)
                 }
             }
         } else {
@@ -521,6 +523,7 @@ struct ChatSidebarView: View {
                     chatPendingDeletion: $chatPendingDeletion,
                     chatForSystemPrompt: $chatForSystemPrompt
                 )
+                .lazyRowIdentity(in: "search", id: chat.id)
             }
         }
     }

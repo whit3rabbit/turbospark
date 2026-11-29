@@ -185,6 +185,10 @@ struct ModelHubView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 8)
         }
+        // Grouped and flat are different `ForEach`s over the same aliases, and
+        // `LazyVStack` carries a row across them without redrawing it, so the
+        // row keeps its old highlight. A new identity drops those rows.
+        .id(recommendedSections != nil)
     }
 
     private var recommendedHeaderCard: some View {
