@@ -138,6 +138,13 @@ the app taking access, and macOS shows each prompt only once.
   are the references.
 - Each permission row shows status as glyph plus text and offers one next
   step: Allow while macOS can still prompt, Open System Settings after.
+- System audio through a process tap (macOS 14.2+) is the exception: macOS
+  offers no request or status call and prompts when the recording starts, and
+  a refusal records silence. Show `SystemAudioSteps` and the reason before
+  the first take (Continue, which requests nothing), never claim Allowed or
+  Off, and warn while a take has heard no system audio
+  (`SystemAudioSilenceHint`). Never check screen recording for it: that
+  reported Off to a user who had turned the right grant on.
 - Declining is a supported path. Offer to continue with the allowed sources
   (Record microphone only), keep Not now one click away, and say what still
   works without access. Import, transcription, and editing need none.

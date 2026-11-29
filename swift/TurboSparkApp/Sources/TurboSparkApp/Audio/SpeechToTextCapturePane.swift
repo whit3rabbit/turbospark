@@ -89,7 +89,8 @@ struct SpeechToTextCapturePane: View {
     }
 
     private func recordBar(_ layout: AudioRecordBar<AudioCaptureSourcePickers>.Layout) -> some View {
-        AudioRecordBar(controller: controller, layout: layout) {
+        AudioRecordBar(controller: controller, layout: layout,
+                       afterStart: AnyView(SpeechToTextModelButton(model: model, controller: controller, mode: mode))) {
             AudioCaptureSourcePickers(controller: controller, style: .menus, showsAccessWarning: layout == .inline)
         }
     }

@@ -8,6 +8,7 @@ Capture and recording
 - `AudioCapture` (start, pause, resume, stop, stopAcceptingAndDrain), `AudioCaptureTimeline`, `AudioCaptureBudget` [AudioCapture.swift:AudioCapture]
 - `RecordingPermissions.shared`, `RecordingPermission`, `RecordingPermissionDependencies` [RecordingPermissions.swift:RecordingPermissions]
 - `RecordingAccessSheet`, `View.recordingAccessGate(_:permissions:)` [RecordingAccessSheet.swift:recordingAccessGate]
+- `SystemAudioSteps`, `SystemAudioAccessNote`, `SystemAudioSilenceHint` [SystemAudioGuide.swift:SystemAudioSteps]
 - Recording lifecycle: `prepareRecording`, `startRecording`, `stopRecording`, `addMarker`, `AudioRecordingSetupDependencies` [AudioWorkspaceRecording.swift:AudioRecordingSetupDependencies]
 - `AudioRecordBar`, `AudioCaptureSourcePickers`, `AudioLiveLevels` [AudioRecordBar.swift:AudioRecordBar]; `AudioRecordingPanel` [AudioRecordingPanel.swift:AudioRecordingPanel]
 - Presets and tags: `AudioRecordingPreset`, `AudioLibraryOrganizer` [AudioLibraryOrganization.swift:AudioLibraryOrganizer]; `AudioRecordingPresetPicker`, `AudioLibraryFilterBar`, `AudioTagEditor` [AudioLibraryFilterBar.swift:AudioLibraryFilterBar]
@@ -52,7 +53,7 @@ Models and catalog
 
 Speech-to-text surface
 - `SpeechToTextMode`, `SpeechToTextLibrary` [SpeechToTextMode.swift:SpeechToTextMode]; `SpeechToTextJob`, `SpeechToTextModels` [SpeechToTextModels.swift:SpeechToTextModels]
-- `SpeechToTextWorkspaceView` [SpeechToTextWorkspaceView.swift:SpeechToTextWorkspaceView]; panes [SpeechToTextCapturePane.swift:SpeechToTextCapturePane] [SpeechToTextAnyAudioPane.swift:SpeechToTextAnyAudioPane]; `SpeechToTextModelPanel` [SpeechToTextModelPanel.swift:SpeechToTextModelPanel]
+- `SpeechToTextWorkspaceView` [SpeechToTextWorkspaceView.swift:SpeechToTextWorkspaceView]; panes [SpeechToTextCapturePane.swift:SpeechToTextCapturePane] [SpeechToTextAnyAudioPane.swift:SpeechToTextAnyAudioPane]; `SpeechToTextModelButton`, `SpeechToTextModelPanel` [SpeechToTextModelPanel.swift:SpeechToTextModelPanel]
 - `AudioTranscriptEditorView` [AudioTranscriptEditorView.swift:AudioTranscriptEditorView]
 
 Speech, cloning, music

@@ -8,6 +8,7 @@ struct SpeechToTextAnyAudioPane: View {
     @Environment(\.appTheme) private var theme
     @ObservedObject var model: AppModel
     @ObservedObject var controller: AudioWorkspaceController
+    @ObservedObject private var permissions = RecordingPermissions.shared
 
     private var items: [AudioLibraryItem] {
         SpeechToTextLibrary.items(for: .anyAudio, in: controller.items, collections: controller.preferences.presetCollections)
@@ -18,12 +19,16 @@ struct SpeechToTextAnyAudioPane: View {
         let selection = SpeechToTextLibrary.listSelection(controller.selectedID, in: controller.items)
         let live = controller.liveItem(for: .anyAudio)
         VStack(spacing: 0) {
-            intake.padding(.horizontal, 24).padding(.vertical, 12)
+            intake(items).padding(.horizontal, 24).padding(.vertical, 12)
             Divider()
             if items.isEmpty && live == nil {
-                AppEmptyState(systemImage: SpeechToTextMode.anyAudio.symbol,
-                              title: Text("No audio yet", bundle: .module),
-                              message: Text("Import a file or capture audio from another app, then transcribe it.", bundle: .module))
+                GeometryReader { geometry in
+                    ScrollView {
+                        emptyState(title: Text("No audio yet", bundle: .module),
+                                   message: Text("Import a file or capture audio from another app, then transcribe it.", bundle: .module))
+                            .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+                    }
+                }
             } else {
                 SpeechToTextSplit(selectionID: live?.id ?? items.first { $0.id == selection }?.id) {
                     AudioLibraryList(controller: controller, items: items, selectedID: selection)
@@ -42,27 +47,49 @@ struct SpeechToTextAnyAudioPane: View {
 
     // A menu, not a chip per app: ScreenCaptureKit lists every running app
     // (Dock, Spotlight, agents), which flooded the row as chips.
-    private var intake: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if controller.hasRecordingActivity {
-                importButton
-            } else {
-                AudioRecordBar(controller: controller, layout: .intake) {
-                    importButton
+    private func intake(_ items: [AudioLibraryItem]) -> some View {
+        VStack(spacing: 8) {
+            importButton.frame(maxWidth: .infinity, alignment: .leading)
+            if !controller.hasRecordingActivity {
+                AudioRecordBar(controller: controller, layout: .intake,
+                               startRole: showsTranscribeCard(items) ? .secondary : .primary,
+                               afterStart: AnyView(SpeechToTextModelButton(model: model, controller: controller, mode: .anyAudio))) {
                     AudioCaptureSourcePickers(controller: controller, style: .menus)
                 }
             }
             Text("TurboSpark playback is excluded. Only audio is saved.", bundle: .module)
                 .themedFont(.small).foregroundStyle(.appSecondary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity)
+    }
+
+    /// An empty area with the system audio note under it. It lives in the
+    /// scrolling content, not the intake, so the picture never squeezes the
+    /// list or clips on a short window.
+    private func emptyState(title: Text, message: Text) -> some View {
+        VStack(spacing: 0) {
+            AppEmptyState(systemImage: SpeechToTextMode.anyAudio.symbol, title: title, message: message)
+                .fixedSize(horizontal: false, vertical: true)
+            if permissions.usesProcessTap && !controller.hasRecordingActivity {
+                SystemAudioAccessNote(permissions: permissions)
+                    .padding(.horizontal, 24).padding(.bottom, 24)
+            }
+        }
+    }
+
+    /// Whether the detail pane shows Transcribe, which is then the one primary
+    /// action. Mirrors the branch order of `detail`.
+    private func showsTranscribeCard(_ items: [AudioLibraryItem]) -> Bool {
+        guard controller.liveItem(for: .anyAudio) == nil, let source = controller.selectedItem,
+              source.kind != .transcription, items.contains(where: { $0.id == source.id }) else { return false }
+        return SpeechToTextLibrary.transcriptItem(for: source, in: controller.items) == nil
     }
 
     private var importButton: some View {
         Button { controller.importAudio() } label: {
             Label { Text("Import audio", bundle: .module) } icon: { Image(systemName: "square.and.arrow.down") }
         }
-        .appAction(items.isEmpty ? .primary : .quiet, size: .small)
+        .appAction(.quiet, size: .small)
         .disabled(controller.isBusy || controller.hasRecordingActivity)
         .help(
             (controller.isBusy || controller.hasRecordingActivity)
@@ -86,9 +113,8 @@ struct SpeechToTextAnyAudioPane: View {
                 }
             }
         } else {
-            AppEmptyState(systemImage: SpeechToTextMode.anyAudio.symbol,
-                          title: Text("Choose a recording or take", bundle: .module),
-                          message: Text("Audio and edits are saved in your encrypted profile.", bundle: .module))
+            emptyState(title: Text("Choose a recording or take", bundle: .module),
+                       message: Text("Audio and edits are saved in your encrypted profile.", bundle: .module))
         }
     }
 

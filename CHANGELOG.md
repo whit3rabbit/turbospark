@@ -13,6 +13,18 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Changed
+- Speech-to-Text centers Start recording on Voice Notes, Meeting and Any
+  Audio, and moves the model button beside it, labeled "Model:".
+- Any Audio and the recording access sheet explain system audio in plain words,
+  with a picture of where to allow it in System Settings.
+
+### Fixed
+- System audio recording on macOS 14.2+ no longer asks for Screen Recording.
+  The app reported "Off in System Settings" after TurboSpark was allowed under
+  System Audio Recording Only. macOS cannot report that grant, so a take that
+  hears no system audio now says so. Not yet run against a real grant.
+
 ## [0.11.0] - 2026-11-28
 
 ### Added

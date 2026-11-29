@@ -6,7 +6,6 @@ import SwiftUI
 struct SpeechToTextWorkspaceView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var controller: AudioWorkspaceController
-    @State private var showingModels = false
     @State private var showingVocabulary = false
 
     private var mode: SpeechToTextMode { controller.speechToTextMode }
@@ -16,10 +15,7 @@ struct SpeechToTextWorkspaceView: View {
             AppAdaptiveHeader {
                 modePicker
             } actions: {
-                HStack(spacing: 8) {
-                    vocabularyButton
-                    modelButton
-                }
+                vocabularyButton
             }
             .padding(.horizontal, 24).padding(.vertical, 12)
             Divider()
@@ -75,21 +71,6 @@ struct SpeechToTextWorkspaceView: View {
         }
         .appAction(.quiet, size: .small)
         .help(Text("Custom vocabulary & jargon", bundle: .module))
-    }
-
-    private var modelButton: some View {
-        Button { showingModels.toggle() } label: {
-            Label {
-                if let profile = controller.selectedProfile { Text(verbatim: profile.displayName) }
-                else { Text("Choose a model", bundle: .module) }
-            } icon: { Image(systemName: "cpu") }
-            .lineLimit(1)
-        }
-        .appAction(.quiet, size: .small)
-        .help(Text("Audio model", bundle: .module))
-        .popover(isPresented: $showingModels, arrowEdge: .bottom) {
-            SpeechToTextModelPanel(model: model, controller: controller, mode: mode)
-        }
     }
 }
 

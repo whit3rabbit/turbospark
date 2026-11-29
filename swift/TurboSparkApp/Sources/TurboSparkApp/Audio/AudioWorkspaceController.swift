@@ -58,6 +58,9 @@ final class AudioWorkspaceController: ObservableObject {
     @Published var recordingSeconds: Double = 0
     @Published var recordingLevels: [AudioCapture.InputSource: Float] = [:]
     var inputLevel: Float { recordingLevels.values.max() ?? 0 }
+    /// Whether this take has heard anything from the system source. A refused
+    /// tap delivers silence, which is the only sign of the refusal.
+    @Published var heardSystemAudio = false
     @Published var status = AppStrings.localized("Saved in this profile")
     @Published var error: String?
     @Published var progress: Double?

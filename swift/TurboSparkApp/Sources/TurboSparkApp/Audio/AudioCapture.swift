@@ -122,6 +122,14 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         CGPreflightScreenCaptureAccess()
     }
 
+    /// What to report when the ScreenCaptureKit fallback has no access. On
+    /// 14.2 and later it is reached only because the tap failed, and asking
+    /// for screen recording there would send the user to the wrong grant.
+    private static var tapFallbackError: CaptureError {
+        if #available(macOS 14.2, *) { return .unavailable }
+        return .systemAudioPermission
+    }
+
     static func applications() async throws -> [Application] {
         if #available(macOS 14.2, *) {
             let apps = NSWorkspace.shared.runningApplications
@@ -181,7 +189,7 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
                 if #available(macOS 14.2, *), let tap = try? makeSystemAudioTap(source: configuration.systemSource) {
                     newSysTap = tap
                 } else {
-                    guard Self.systemAudioAccessAllowed() else { throw CaptureError.systemAudioPermission }
+                    guard Self.systemAudioAccessAllowed() else { throw Self.tapFallbackError }
                     let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
                     guard let display = content.displays.first else { throw CaptureError.unavailable }
                     let filter: SCContentFilter

@@ -1,7 +1,40 @@
 import SwiftUI
 import TurboSpark
 
-/// The Speech-to-Text header button's popover: one slot per job the mode
+/// Names the model that will transcribe and opens the panel that changes or
+/// downloads it. It sits beside Start, labeled, so it reads as the model.
+@MainActor
+struct SpeechToTextModelButton: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var controller: AudioWorkspaceController
+    let mode: SpeechToTextMode
+    @State private var showingModels = false
+
+    var body: some View {
+        Button { showingModels.toggle() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "cpu").accessibilityHidden(true)
+                Group {
+                    if let profile = controller.selectedProfile {
+                        Text("Model: \(profile.displayName)", bundle: .module)
+                    } else {
+                        Text("Choose a model", bundle: .module)
+                    }
+                }
+                .lineLimit(1)
+                .truncationMode(.middle)
+                Image(systemName: "chevron.down").themedFont(.tiny).accessibilityHidden(true)
+            }
+        }
+        .appAction(.secondary)
+        .help(Text("Choose or download an audio model", bundle: .module))
+        .popover(isPresented: $showingModels, arrowEdge: .bottom) {
+            SpeechToTextModelPanel(model: model, controller: controller, mode: mode)
+        }
+    }
+}
+
+/// The model button's popover: one slot per job the mode
 /// runs (live text, the final transcript, and a meeting's speakers), each
 /// with its model's state, the one action that state allows, and the pinned
 /// catalog models that can do the job.

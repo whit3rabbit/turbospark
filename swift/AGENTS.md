@@ -180,6 +180,11 @@ staging files changed.
   `.recordingAccessGate` (DESIGN.md, Asking for macOS access). A declined
   permission must leave import, transcription, and the other source usable.
   `RecordingPermissionsTests` scans `Sources/` for the prompt APIs.
+- On macOS 14.2+ system audio is a process tap, governed by System Audio
+  Recording Only, which has no public status or request API (do not add the
+  private TCC preflight without asking). `RecordingPermissions` reports
+  `.checkedByMacOS` once the explanation was seen and never reads screen
+  recording on that path. macOS prompts when the tap first starts.
 - Computer use's Accessibility and Screen Recording grants belong to the
   separate helper app (`Sources/TurboSparkComputerUse`), never to TurboSpark,
   whose ad-hoc identity changes every update. The app never calls
@@ -301,8 +306,9 @@ staging files changed.
   14.2+ uses native CoreAudio process tapping (`CATapDescription`) with
   `NSAudioCaptureUsageDescription` to isolate conference apps without
   triggering Screen Recording prompts or displaying system recording
-  overlays. ScreenCaptureKit is reserved as fallback for older macOS
-  versions or full-system capture.
+  overlays. ScreenCaptureKit is the fallback for macOS 14.0-14.1 and a
+  failed tap, and still needs the screen recording grant. A failed tap on
+  14.2+ without that grant reports the source as unavailable.
 - Speaker intelligence and voiceprints: Cross-meeting speaker recognition
   extracts 64-band log-mel voiceprints using Accelerate vDSP without
   external neural dependencies. Cosine similarity thresholding (>= 0.78)

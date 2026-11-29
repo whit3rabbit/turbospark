@@ -144,6 +144,7 @@ extension AudioWorkspaceController {
                     if !self.isPaused, let input = AudioCapture.InputSource(rawValue: source),
                        let previous = self.recordingLevels[input], previous != value {
                         self.recordingLevels[input] = value
+                        if input == .system, value > 0 { self.heardSystemAudio = true }
                     }
                 case .failure(let message), .interruption(let message):
                     self.error = message
@@ -159,6 +160,7 @@ extension AudioWorkspaceController {
         recordingSetupAttempt = attempt
         recordingSeconds = 0; isPaused = false
         recordingLevels = [:]
+        heardSystemAudio = false
         if capturesMicrophone { recordingLevels[.microphone] = 0 }
         if capturesSystemAudio { recordingLevels[.system] = 0 }
         showRecordingSetup(config.capturesMicrophone ? microphoneSetupMessage : systemSetupMessage)
