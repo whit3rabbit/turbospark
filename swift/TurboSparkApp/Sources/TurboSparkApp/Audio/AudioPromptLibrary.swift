@@ -21,7 +21,7 @@ extension AudioWorkspaceController {
     @discardableResult func savePrompt(name: String) -> Bool {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSavePrompt, !name.isEmpty else { return false }
-        var savedRecipe = recipe
+        var savedRecipe = recipe.droppingUnusedRestyle(for: task)
         savedRecipe.task = task.rawValue
         return persistPresets(preferences.presets + [AudioPreset(name: name, recipe: savedRecipe)])
     }

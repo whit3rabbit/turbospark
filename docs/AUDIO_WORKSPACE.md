@@ -258,6 +258,14 @@ MiniMax Music 3 Turbo (`minimax-music3-turbo-4bit-8step`):
 - Both have an Instrumental switch that keeps the lyrics draft, and buttons
   that add the model's section tags. The prompt generator uses the selected
   model's tags, layouts, and tips.
+- A **Styles** menu beside the description has ten styles (Synthwave, Lo-fi
+  hip hop, Solo piano waltz, Acoustic folk ballad, Pop anthem, Indie rock,
+  Cinematic orchestra, Jazz trio, Deep house, Heavy metal) and four complete
+  examples (Night drive, Porch light, Better days, Paper boats). A style sets
+  the description and the Instrumental switch and keeps the lyrics draft. An
+  example also replaces the lyrics, and asks first if you wrote some. ACE-Step
+  gets BPM, key and time signature as settings; MiniMax gets only the BPM,
+  appended to the description.
 
 MiniMax keeps its frame, context, seed, and step settings. ACE-Step differs:
 
@@ -275,8 +283,31 @@ MiniMax keeps its frame, context, seed, and step settings. ACE-Step differs:
 - If the model cut the caption or lyrics to its token limit, the page says so
   after saving the take.
 
-Cover, repaint, reference audio, upstream's 5 Hz LM "Simple mode", and batch
-takes are not offered.
+With ACE-Step selected, a **Create** / **Restyle** switch sits above the
+description. Restyle renders an existing song again in the described style:
+
+- The source is dropped on its card, imported (it also lands in the library),
+  or picked from the library (finished items with audio, favorites first, then
+  newest, at most 20 listed). It is 6 to 300 s, is read at 48 kHz stereo, and
+  sets the take's length, so the duration controls are hidden.
+- **Keep structure** (default 50%) is `cover_strength`. **Start from the
+  original** (default 0%) is `cover_noise_strength`.
+- The lyrics editor opens. Typed words keep the song sung. Empty lyrics, or
+  the Instrumental switch, give an instrumental version.
+- The recipe holds its own references to the source audio, so presets, takes
+  and Run again keep working after the source item is deleted.
+- The mode stays saved while another model is picked; only ACE-Step acts on
+  it.
+- Memory admission mirrors the runtime: 9.5 GiB plus 8 MiB per source second
+  on top of the open model. By that arithmetic (computed, not measured) a
+  24 GB Mac is refused and a 32 GB Mac takes 300 s. The app unloads the model
+  after a restyle, because what stays resident would count against the next
+  run.
+
+Restyle follows melody, rhythm and arrangement. It is not voice conversion,
+and nothing promises that the singer's voice survives. It has had no listening
+test. Repaint, reference-audio timbre, flow edit, upstream's 5 Hz LM "Simple
+mode", and batch takes are not offered.
 
 Presets and Duplicate with changes make experiments repeatable.
 
@@ -296,9 +327,10 @@ modules and internal codecs are not presented as runnable jobs.
   native BF16 parity remains unresolved. Earlier controlled f32 parity evidence
   is separate and was not rerun for this workspace. A callable runner does not
   establish task quality or sustained memory and performance bounds.
-- ACE-Step 1.5 Turbo (`ace-step15-turbo`, 48 kHz stereo, text2music) has a
-  native Metal session, used by the Music page, and `turbospark-music
-  generate`. Its quality and long-take memory bounds are unqualified.
+- ACE-Step 1.5 Turbo (`ace-step15-turbo`, 48 kHz stereo, text2music and
+  restyle) has a native Metal session, used by the Music page, and
+  `turbospark-music generate`. Its quality and long-take memory bounds are
+  unqualified.
 - Kokoro's Metal runtime is absent. Its portable synthesis is available only as
   an explicit Advanced experiment.
 - OmniVoice provides native Metal acceleration for synthesis and consent-gated

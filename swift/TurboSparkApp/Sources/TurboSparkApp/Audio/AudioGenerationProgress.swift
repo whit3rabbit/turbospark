@@ -66,8 +66,8 @@ struct AudioGenerationProgress {
                     : AppStrings.localized("Decoding")
                 detail = "\(label): \(max(0, min(count, event.completed))) / \(count)"
             }
-        // ACE-Step: text, condition, dit_step (steps already done), decode.
-        case "text", "condition":
+        // ACE-Step: source (restyle), text, condition, dit_step (steps done), decode.
+        case "source", "text", "condition":
             guard phase == .preparing else { return }
         case "dit_step":
             guard phase.rawValue <= Phase.composing.rawValue else { return }

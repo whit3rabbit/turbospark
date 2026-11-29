@@ -62,7 +62,8 @@ final class AudioWorkspaceController: ObservableObject {
     @Published var error: String?
     @Published var progress: Double?
     @Published var generationProgress: AudioGenerationProgress?
-    @Published var activeGeneration: AudioLibraryItem?
+    /// The run in progress, not saved yet: its assets must not be collected.
+    @Published var activeGeneration: AudioLibraryItem? { didSet { refreshPendingPins() } }
     /// Stages of the active speech run, for the Voice Cloning progress card.
     @Published var speechRun: AudioSpeechRunProgress?
     var activeRunID: UUID?
@@ -354,6 +355,7 @@ final class AudioWorkspaceController: ObservableObject {
         case .music:
             return !recipe.caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && musicValidationMessage == nil
+                && (!isRestyling || recipe.restyle?.source != nil)
                 && (musicDescriptor.isAceStep
                     || recipe.effectiveMusicStepsOverride.map { (1...30).contains($0) } ?? true)
         }
@@ -380,7 +382,11 @@ final class AudioWorkspaceController: ObservableObject {
     }
     var musicValidationMessage: String? {
         guard task == .music else { return nil }
-        return MusicMemoryAdvisor.validate(recipe: recipe, profile: selectedProfile)
+        guard isRestyling else { return MusicMemoryAdvisor.validate(recipe: recipe, profile: selectedProfile) }
+        // A restyle is as long as its source; without one there is nothing to size yet.
+        guard let source = recipe.restyle?.source else { return nil }
+        return MusicMemoryAdvisor.validateRestyle(
+            recipe: recipe, duration: source.duration, profile: selectedProfile)
     }
     func setMusicContextToMaxIfSupported() {
         let advice = musicMemoryAdvice
@@ -624,7 +630,8 @@ final class AudioWorkspaceController: ObservableObject {
         if !isBusy { status = AppStrings.localized("Saved in this profile") }
     }
     func refreshPendingPins() {
-        ManagedAssetPins.set(Set(pendingSaves.values.flatMap(\.assetReferences).compactMap(ManagedAssetStore.assetID(from:))), owner: pendingAssetOwner)
+        let references = pendingSaves.values.flatMap(\.assetReferences) + (activeGeneration?.assetReferences ?? [])
+        ManagedAssetPins.set(Set(references.compactMap(ManagedAssetStore.assetID(from:))), owner: pendingAssetOwner)
     }
     func save(_ item: AudioLibraryItem) throws {
         do {
@@ -697,13 +704,13 @@ final class AudioWorkspaceController: ObservableObject {
     func duplicateSelected() {
         guard var copy = selectedItem else { return }
         copy.sourceID = copy.id; copy.id = UUID(); copy.createdAt = Date(); copy.updatedAt = Date()
-        copy.title += AppStrings.localized(" copy"); copy.recipe = recipe
+        copy.title += AppStrings.localized(" copy"); copy.recipe = recipe.droppingUnusedRestyle(for: task)
         copy.status = .draft; copy.failure = nil
         do { try save(copy); select(copy) } catch { fail(error) }
     }
     func saveDraft() {
         var draft = AudioLibraryItem(title: AppStrings.localized("Untitled audio project"), kind: kind)
-        draft.status = .draft; draft.recipe = recipe; draft.sourceID = runSource?.id
+        draft.status = .draft; draft.recipe = recipe.droppingUnusedRestyle(for: task); draft.sourceID = runSource?.id
         do { try save(draft); select(draft) } catch { fail(error) }
     }
     var kind: AudioLibraryItem.Kind {
@@ -762,7 +769,7 @@ final class AudioWorkspaceController: ObservableObject {
     }
     func savePreset(name: String) {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        preferences.presets.append(AudioPreset(name: name, recipe: recipe)); flushPreferences()
+        preferences.presets.append(AudioPreset(name: name, recipe: recipe.droppingUnusedRestyle(for: task))); flushPreferences()
     }
     func applyPreset(_ preset: AudioPreset) {
         restoreRecipe(preset.recipe)
@@ -783,9 +790,15 @@ final class AudioWorkspaceController: ObservableObject {
                     preferences.selectedModels[Self.musicSelectionKey] = alias
                 }
                 restoreModelSelection()
-                // A restored recipe keeps its own duration.
-                recipe.durationSeconds = value.durationSeconds
-                musicDurationAlias = recipe.modelID
+                if value.restyling == true {
+                    // Its length is the source's, not a choice to remember.
+                    musicDurationAlias = nil
+                    restoreModelSelection()
+                } else {
+                    // A restored recipe keeps its own duration.
+                    recipe.durationSeconds = value.durationSeconds
+                    musicDurationAlias = recipe.modelID
+                }
             }
         case .speechToText: page = .transcribe
         case .enhancement, .separation: page = .cleanup
@@ -1137,6 +1150,20 @@ final class AudioWorkspaceController: ObservableObject {
                 }
             }
         }
+    }
+
+    /// Closes the audio session and waits, so its memory is free for what
+    /// comes next. Recording does not use it.
+    func closeResidentSession() async {
+        idleTask?.cancel()
+        let old = session
+        let access = modelAccessURL
+        session = nil
+        sessionKey = nil
+        modelAccessURL = nil
+        if old != nil { loadedModelAlias = nil }
+        if let old { await Task.detached { old.close() }.value }
+        access?.stopAccessingSecurityScopedResource()
     }
 
     func unloadModel() {

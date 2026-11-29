@@ -101,4 +101,84 @@ final class AudioAceStepEndToEndTests: XCTestCase {
         XCTAssertEqual(try library.load().count, count)
         XCTAssertFalse(controller.isBusy)
     }
+
+    /// Restyle on the real checkpoint: a source imported from a file, two long
+    /// restyles back to back, a new song straight after, and an exact replay
+    /// after the source was deleted.
+    func testRestyleOnTheRealCheckpoint() async throws {
+        guard ProcessInfo.processInfo.environment["TURBOSPARK_ACE_STEP15_APP_E2E"] == "1" else {
+            throw XCTSkip("set TURBOSPARK_ACE_STEP15_APP_E2E=1 with ace-step15-turbo installed")
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let vault = ProfileVaultStore(rootProvider: { root.appendingPathComponent("vault") }, profileIDProvider: { "ace-restyle" }, migrateLegacyData: false)
+        _ = try vault.prepareForLaunch()
+        let assets = ManagedAssetStore(vault: vault)
+        let library = AudioLibraryStore(repository: ProfileRepository(store: vault))
+        let controller = AudioWorkspaceController(library: library, assets: assets)
+        defer { controller.shutdown() }
+        while controller.isRefreshingModels { try await Task.sleep(for: .milliseconds(20)) }
+        controller.selectPage(.music)
+
+        func generate(_ label: String) async throws -> AudioLibraryItem {
+            XCTAssertTrue(controller.canRun, "\(label): \(controller.musicValidationMessage ?? "blocked")")
+            let before = Set(try library.load().map(\.id))
+            let started = Date()
+            controller.run()
+            await controller.jobTask?.value
+            let take = try XCTUnwrap(library.load().first { !before.contains($0.id) }, "\(label): \(controller.error ?? "no take")")
+            print("E2E \(label): \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
+            return take
+        }
+
+        // A 60 second song to restyle, written to a file and imported back.
+        controller.recipe.caption = "A gentle classical piano ballad"
+        controller.recipe.durationSeconds = 60
+        let original = try await generate("create 60 s")
+        let file = root.appendingPathComponent("source.wav")
+        try AudioMediaIO.render(original.clips, store: assets, to: file, sampleRate: 44_100)
+        XCTAssertTrue(controller.importAudio(from: file, asRestyleSource: true))
+        await controller.importTask?.value
+        for _ in 0..<500 where controller.recipe.restyle?.source == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let source = try XCTUnwrap(controller.recipe.restyle?.source)
+        XCTAssertEqual(source.duration, 60, accuracy: 0.1)
+
+        controller.recipe.restyling = true
+        controller.recipe.caption = "Heavy metal with distorted guitars and double kick drums"
+        controller.recipe.lyrics = ""
+        controller.recipe.seed = 0
+        let first = try await generate("restyle 60 s")
+        XCTAssertNil(controller.error)
+        XCTAssertEqual(first.status, .completed)
+        XCTAssertEqual(first.sourceID, source.sourceID)
+        XCTAssertEqual(Double(try XCTUnwrap(first.clips.first).frameCount) / 48_000, 60, accuracy: 0.1)
+        XCTAssertNil(controller.session, "a restyle releases the model")
+        let firstAudio = try audioBytes(first, assets, root)
+
+        // A second one straight away, with other strengths.
+        controller.recipe.restyleSettings.strength = 0.75
+        controller.recipe.restyleSettings.noiseStrength = 0.3
+        let second = try await generate("restyle 60 s again")
+        XCTAssertNil(controller.error)
+        XCTAssertNotEqual(try audioBytes(second, assets, root), firstAudio)
+
+        // A new song straight after a restyle.
+        controller.recipe.restyling = nil
+        controller.recipe.durationSeconds = 60
+        _ = try await generate("create after restyle")
+        XCTAssertNil(controller.error)
+
+        // The source item is deleted and collected; the take still replays.
+        let imported = try XCTUnwrap(controller.items.first { $0.id == source.sourceID })
+        controller.delete(imported)
+        try library.collectUnusedAssets()
+        let before = Set(try library.load().map(\.id))
+        controller.runAgain(first)
+        await controller.jobTask?.value
+        XCTAssertNil(controller.error)
+        let replay = try XCTUnwrap(library.load().first { !before.contains($0.id) }, controller.error ?? "no replay")
+        XCTAssertEqual(replay.resolvedSeed, first.resolvedSeed)
+        XCTAssertEqual(try audioBytes(replay, assets, root), firstAudio)
+    }
 }

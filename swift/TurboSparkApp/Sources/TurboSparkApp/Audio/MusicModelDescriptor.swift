@@ -7,6 +7,9 @@ struct MusicModelDescriptor: Equatable, Sendable {
     /// MiniMax Music 3.
     static let aceStepFamily = "ace_step15"
 
+    /// Source lengths ACE-Step restyles, in seconds. Mirrors the runtime.
+    static let restyleDurations: ClosedRange<Double> = 6...300
+
     let isAceStep: Bool
     /// The lyric text that asks for no vocals. The two engines spell it differently.
     let instrumentalToken: String

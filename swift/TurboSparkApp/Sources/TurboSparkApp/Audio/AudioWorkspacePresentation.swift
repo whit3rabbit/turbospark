@@ -5,7 +5,7 @@ extension AudioWorkspaceController {
         switch task {
         case .speechToText: return "Transcribe"
         case .textToSpeech: return usesSystemVoice ? "Read aloud" : "Generate speech"
-        case .music: return "Generate music"
+        case .music: return isRestyling ? "Restyle song" : "Generate music"
         default: return "Run"
         }
     }

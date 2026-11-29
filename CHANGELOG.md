@@ -19,12 +19,25 @@ when this file gets updated relative to the version bump and the tag.
   ACE-Step has a vocal language, BPM, musical key, time signature, seed,
   timestep shift and DCW, and a duration of 10 to 600 s limited by memory
   (computed, not measured: roughly 4 minutes on a 36 GB Mac; 16 GB Macs do not
-  fit it). A notice appears when the model cuts the caption or lyrics. Cover,
-  repaint and reference audio are not included. Both models gain an
+  fit it). A notice appears when the model cuts the caption or lyrics. Repaint,
+  reference audio and flow edit are not included. Both models gain an
   Instrumental switch that keeps the lyrics draft, and section tag buttons.
 - The Music page has a Styles menu: ten styles that fill the description and,
   for ACE-Step, tempo, key and time signature, and four complete examples with
   lyrics. An example asks before replacing lyrics you wrote.
+- ACE-Step restyle (upstream "cover" / Remix): a source song plus a new
+  caption and lyrics renders a take that follows the source's melody, rhythm
+  and arrangement at the same length. `turbospark-music generate --source
+  <wav>` takes `--cover-strength` (default 0.5) and `--cover-noise-strength`
+  (default 0). Audio sessions (Rust, C ABI, Swift `AudioRequest`) take the
+  source as the job's PCM, 5.12 to 300 s, with `cover_strength` and
+  `cover_noise_strength`, and report a `source` progress stage.
+- The Music page has a Create / Restyle switch for ACE-Step. Restyle takes a
+  dropped, imported or library song of 6 to 300 s and two sliders, Keep
+  structure and Start from the original. Typed lyrics keep it sung; empty
+  lyrics give an instrumental. The model is released after a restyle, and
+  24 GB and smaller Macs are refused. No listening test yet, and no promise
+  that the singer's voice survives. The HTTP API has no restyle.
 - Audio sessions (Rust, C ABI, Swift `AudioRequest`) take ACE-Step-only `bpm`,
   `key_scale`, `time_signature`, `shift` and `dcw`, and results report
   `caption_truncated` and `lyrics_truncated`. The HTTP music API is unchanged.

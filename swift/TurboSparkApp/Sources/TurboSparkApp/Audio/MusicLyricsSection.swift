@@ -23,6 +23,11 @@ struct MusicLyricsSection: View {
                     set: { controller.recipe.instrumental = $0 ? true : nil }
                 )) { Text("Instrumental", bundle: .module) }
                     .toggleStyle(.checkbox)
+                if controller.isRestyling {
+                    Text("Type the song's words to keep them sung. Leave empty for an instrumental version.", bundle: .module)
+                        .themedFont(.small).foregroundStyle(.appSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 editor
                 tags
                 if descriptor.isAceStep { vocalLanguage }
@@ -37,9 +42,13 @@ struct MusicLyricsSection: View {
             }
             .themedFont(.small)
         }
-        .onAppear { showing = hasLyrics }
+        // A restyle drops the vocals unless the words are typed, so show where.
+        .onAppear { showing = hasLyrics || controller.isRestyling }
         .onChange(of: controller.recipe.lyrics) { _, _ in
             if hasLyrics { showing = true }
+        }
+        .onChange(of: controller.isRestyling) { _, restyling in
+            if restyling { showing = true }
         }
     }
 

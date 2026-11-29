@@ -52,6 +52,14 @@ extension AudioWorkspaceController {
         // Seed 0 is a new take each run, as on Voiceover. The take saves the
         // seed it used.
         if (request.seed ?? 0) == 0 { request.seed = freshSeed() }
+        if let restyle = recipe.restyleRun(family: family) {
+            // The source arrives as the job's PCM and sets the length.
+            request.durationSeconds = nil
+            request.inputSampleRate = 48_000
+            request.inputChannels = 2
+            request.coverStrength = restyle.strength
+            request.coverNoiseStrength = restyle.noiseStrength
+        }
         return request
     }
 
@@ -245,6 +253,12 @@ extension AudioWorkspaceController {
         result.recipe = inputs; result.recipe.task = task.rawValue
         if task == .music { result.recipe.lyrics = Self.musicLyrics(inputs, family: profile.family) }
         result.sourceID = selected?.id; result.status = .processing
+        let restyle = task == .music ? inputs.restyleRun(family: profile.family) : nil
+        if restyle == nil { result.recipe.restyling = nil; result.recipe.restyle = nil }
+        if let source = restyle?.source {
+            result.sourceID = source.sourceID
+            result.recipe.durationSeconds = source.duration
+        }
         result.localModelBookmark = preferences.localModels[profile.identity.alias]
         result.modelFamily = profile.family
         if result.localModelBookmark == nil { result.modelIdentity = try? JSONEncoder().encode(profile.identity) }
@@ -274,12 +288,16 @@ extension AudioWorkspaceController {
             defer {
                 if self.valid(token) {
                     self.isBusy = false; self.progress = nil; self.generationProgress = nil; self.speechRun = nil; self.activeRunID = nil
-                    self.scheduleUnload(); self.startNextDraft()
+                    if restyle == nil { self.scheduleUnload() }
+                    self.startNextDraft()
                 }
             }
             do {
                 guard admitted else { throw CancellationError() }
                 try Task.checkCancellation()
+                // A restyle's admission counts whatever is resident, so it
+                // starts without an earlier run's session.
+                if restyle != nil { await self.closeResidentSession() }
                 self.status = AppStrings.localized("Loading model")
                 self.speechRun?.enter(.loadingModel)
                 let provider = AudioRuntimeProvider(profile)
@@ -347,6 +365,10 @@ extension AudioWorkspaceController {
                         self.speechRun?.enter(.preparingReference)
                         let assets = self.assets; let lifetime = self.lifetime
                         pcm = try await Task.detached { try AudioMediaIO.readMono24k(reference.clips, store: assets, start: reference.start, duration: reference.duration, cancel: lifetime.check) }.value
+                    } else if let source = restyle?.source {
+                        let assets = self.assets; let lifetime = self.lifetime
+                        let limit = MusicModelDescriptor.restyleDurations.upperBound
+                        pcm = try await Task.detached { try AudioMediaIO.readStereoTake(source.clips, store: assets, sampleRate: 48_000, duration: source.duration, limit: limit, cancel: lifetime.check) }.value
                     } else { pcm = [] }
                     let report: @Sendable (AudioProgress) -> Void = { [weak self] update in
                         Task { @MainActor in self?.receiveProgress(update, runID: result.id, token: token) }
@@ -441,6 +463,9 @@ extension AudioWorkspaceController {
                 self.status = cancelled ? AppStrings.localized("Interrupted") : AppStrings.localized("Failed")
                 self.error = cancelled ? nil : error.localizedDescription
             }
+            // A restyle leaves 12 to 15 GiB resident, which the next run's
+            // admission would count against it.
+            if restyle != nil { await self.closeResidentSession() }
         }
     }
     static func librarySegments(_ transcript: AudioTranscript, offset: Double) -> [AudioLibrarySegment] {

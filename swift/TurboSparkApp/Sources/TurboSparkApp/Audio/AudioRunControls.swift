@@ -47,6 +47,9 @@ struct AudioRunControls<Actions: View>: View {
             }
             if let message = controller.speechValidationMessage { return Text(verbatim: message) }
         } else if controller.task == .music {
+            if controller.isRestyling && controller.recipe.restyle?.source == nil {
+                return Text("Choose a song to restyle.", bundle: .module)
+            }
             if let message = controller.musicValidationMessage { return Text(verbatim: message) }
             if controller.recipe.caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return Text("Describe a soundtrack and keep each take for comparison.", bundle: .module)

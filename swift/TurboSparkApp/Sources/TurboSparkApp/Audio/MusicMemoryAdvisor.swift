@@ -98,6 +98,43 @@ enum MusicMemoryAdvisor {
     }
 
     /// Evaluates system hardware memory against the active or given music model.
+    /// `ace_step15::restyle_run_bytes`: the source encode sets a high base,
+    /// and each source second adds little.
+    static let restyleBaseBytes: UInt64 = 19 * 512 * 1024 * 1024 // 9.5 GiB
+    static let restylePerSecondBytes: UInt64 = 8 * 1024 * 1024
+
+    /// The longest source this Mac restyles, or 0 when none fits.
+    static func restyleMaximumSeconds(physicalMemoryBytes: UInt64) -> Double {
+        let budget = admissionBudget(physicalMemoryBytes)
+        let fixed = aceStepOpenBytes + aceStepAppReserveBytes + restyleBaseBytes
+        guard budget > fixed else { return 0 }
+        let seconds = min(MusicModelDescriptor.restyleDurations.upperBound,
+                          Double((budget - fixed) / restylePerSecondBytes))
+        return seconds < MusicModelDescriptor.restyleDurations.lowerBound ? 0 : seconds
+    }
+
+    /// A restyle is sized by its source, not the recipe's duration.
+    static func validateRestyle(
+        recipe: AudioRecipe, duration: Double, profile: AudioProfile?,
+        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
+    ) -> String? {
+        let limit = restyleMaximumSeconds(physicalMemoryBytes: physicalMemoryBytes)
+        guard limit > 0 else {
+            return AppStrings.localized("Restyle needs more memory than this Mac has.")
+        }
+        let shortest = MusicModelDescriptor.restyleDurations.lowerBound
+        guard duration.isFinite, duration >= shortest else {
+            return String(format: AppStrings.localized("The source song must be at least %.0f seconds long."), shortest)
+        }
+        if duration > limit {
+            return String(format: AppStrings.localized("On this Mac the source song can be at most %.0f seconds long."), limit)
+        }
+        if let bpm = recipe.ace?.bpm, !AudioAceStepSettings.bpmRange.contains(bpm) {
+            return AppStrings.localized("BPM must be between 30 and 300.")
+        }
+        return nil
+    }
+
     static func evaluate(
         for audioProfile: AudioProfile?,
         physicalMemoryBytes physical: UInt64 = ProcessInfo.processInfo.physicalMemory

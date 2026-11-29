@@ -61,6 +61,12 @@ struct AudioMusicInputs: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            if controller.musicDescriptor.isAceStep && controller.selectedProfile != nil {
+                MusicModePicker(controller: controller)
+            }
+            if controller.isRestyling {
+                MusicRestyleSection(controller: controller)
+            }
             VStack(alignment: .leading, spacing: 8) {
                 AppAdaptiveHeader(
                     leading: {
@@ -95,7 +101,10 @@ struct AudioMusicInputs: View {
                 MusicLyricsSection(controller: controller)
             }
             let advice = controller.musicMemoryAdvice
-            if controller.page == .music {
+            if controller.isRestyling {
+                Text("The new take is as long as the source song.", bundle: .module)
+                    .themedFont(.small).foregroundStyle(.appSecondary)
+            } else if controller.page == .music {
                 durations(upTo: advice.maxSupportedSeconds)
             } else if controller.selectedProfile != nil {
                 durationField

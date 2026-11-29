@@ -367,6 +367,13 @@ public struct AudioRequest: Codable, Sendable, Equatable {
     public var shift: Double?
     /// The DCW sampler correction (nil: on).
     public var dcw: Bool?
+    /// ACE-Step restyle, whose source song is the job's PCM at
+    /// `inputSampleRate` and `inputChannels`: the share of steps that follow
+    /// the source's structure, 0 through 1 (nil: 0.5).
+    public var coverStrength: Double?
+    /// ACE-Step restyle: how much the song starts from the source instead of
+    /// noise, 0 through 1 (nil: 0).
+    public var coverNoiseStrength: Double?
 
     public init(task: AudioTask, language: String? = nil) {
         self.task = task

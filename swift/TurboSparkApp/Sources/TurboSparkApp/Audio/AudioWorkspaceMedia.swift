@@ -14,18 +14,18 @@ extension AudioWorkspaceController {
         scratchURLs.insert(url)
         return url
     }
-    func importAudio(asVoiceReference: Bool = false) {
+    func importAudio(asVoiceReference: Bool = false, asRestyleSource: Bool = false) {
         guard importTask == nil, !isShutDown, !hasRecordingActivity else { return }
         let token = epoch
         let panel = NSOpenPanel(); panel.allowedContentTypes = [.audio]; panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let source = panel.url, valid(token), !hasRecordingActivity else { return }
-        importAudio(from: source, asVoiceReference: asVoiceReference)
+        importAudio(from: source, asVoiceReference: asVoiceReference, asRestyleSource: asRestyleSource)
     }
     /// Imports `source` into the library, as the open panel does. Also the
     /// drop target of the voice reference card. False when nothing started.
     @discardableResult
-    func importAudio(from source: URL, asVoiceReference: Bool = false) -> Bool {
+    func importAudio(from source: URL, asVoiceReference: Bool = false, asRestyleSource: Bool = false) -> Bool {
         guard importTask == nil, !isShutDown, !hasRecordingActivity, source.isFileURL else { return false }
         let token = epoch
         // The import outlives the panel. A reference must land in the recipe
@@ -33,8 +33,10 @@ extension AudioWorkspaceController {
         let startPage = page
         var item = AudioLibraryItem(title: source.deletingPathExtension().lastPathComponent, kind: .imported)
         item.recipe = recipe; item.status = .processing
+        // The imported audio is not made from the song being restyled.
+        item.recipe.restyle = nil; item.recipe.restyling = nil
         do { try save(item) } catch { fail(error); return false }
-        if !asVoiceReference { selectedID = item.id }
+        if !asVoiceReference && !asRestyleSource { selectedID = item.id }
         let id = item.id; let assets = self.assets; let library = self.library; let lifetime = self.lifetime
         status = AppStrings.localized("Importing audio")
         importTask = Task { [weak self] in
@@ -56,6 +58,7 @@ extension AudioWorkspaceController {
             case .success(let saved):
                 self.publish(saved)
                 if asVoiceReference && self.page == startPage { self.setVoiceReference(saved) }
+                if asRestyleSource && self.page == startPage { self.setRestyleSource(saved) }
             case .failure(let error):
                 self.update(id) { $0.status = .interrupted; $0.failure = error.localizedDescription }
                 self.error = error.localizedDescription
