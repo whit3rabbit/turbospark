@@ -33,7 +33,16 @@ fn ace_requests_validate_and_refuse_foreign_settings() {
     };
     assert_eq!(validate_request(ACE_STEP15_FAMILY, &ok_steps, &[]), Ok(()));
     let refused = [
-        ("pcm", ace(), vec![0.0f32; 4]),
+        // PCM is a restyle source, which needs its rate and layout.
+        ("pcm without a rate", ace(), vec![0.0f32; 4]),
+        (
+            "strength without a source",
+            AudioRequest {
+                cover_strength: Some(0.5),
+                ..ace()
+            },
+            vec![],
+        ),
         (
             "steps",
             AudioRequest {
@@ -113,6 +122,16 @@ fn ace_requests_validate_and_refuse_foreign_settings() {
             "{name}: should be refused"
         );
     }
+    // A restyle: 6 s of stereo, and no duration.
+    let restyle = AudioRequest {
+        input_sample_rate: Some(48_000),
+        input_channels: Some(2),
+        duration_seconds: None,
+        ..ace()
+    };
+    let song = vec![0.1f32; 2 * 6 * 48_000];
+    assert_eq!(validate_request(ACE_STEP15_FAMILY, &restyle, &song), Ok(()));
+    assert!(validate_request(MUSIC3_FAMILY, &restyle, &song).is_err());
     // Music 3 keeps its own rules: steps 30 and a context size are fine.
     let music3 = AudioRequest {
         steps: Some(30),
@@ -133,6 +152,7 @@ fn real_session_renders_a_song() {
     let estimate = turbospark_runtime::ace_step15::open_bytes(&root).unwrap();
     let mut stages = Vec::new();
     let mut pcm = 0usize;
+    let mut rendered = Vec::new();
     let result = session
         .execute(
             ace(),
@@ -140,7 +160,10 @@ fn real_session_renders_a_song() {
             AudioCancel::default(),
             |event| match event {
                 AudioEvent::Progress(p) => stages.push((p.stage, p.completed, p.total)),
-                AudioEvent::Pcm(chunk) => pcm += chunk.len(),
+                AudioEvent::Pcm(chunk) => {
+                    pcm += chunk.len();
+                    rendered.extend(chunk);
+                }
             },
         )
         .unwrap();
@@ -170,6 +193,40 @@ fn real_session_renders_a_song() {
     want.extend((0..8).map(|i| ("dit_step".to_string(), i, Some(8))));
     want.push(("decode".to_string(), 0, None));
     assert_eq!(stages, want);
+    // A restyle on the same session: 6 s of that song as the source.
+    let source = rendered[..2 * 6 * 48_000].to_vec();
+    let mut restyle_stages = Vec::new();
+    let mut restyle_pcm = 0usize;
+    let request = AudioRequest {
+        input_sample_rate: Some(48_000),
+        input_channels: Some(2),
+        cover_noise_strength: Some(0.2),
+        ..ace()
+    };
+    let restyled = session
+        .execute(
+            request,
+            source,
+            AudioCancel::default(),
+            |event| match event {
+                AudioEvent::Progress(p) => restyle_stages.push((p.stage, p.completed, p.total)),
+                AudioEvent::Pcm(chunk) => restyle_pcm += chunk.len(),
+            },
+        )
+        .unwrap();
+    // 6 s is 150 latent frames; duration_seconds (10) is ignored. Noise
+    // strength 0.2 enters at the fourth of the eight timesteps.
+    assert_eq!(restyle_pcm, 2 * 150 * 1920);
+    assert_eq!(restyled.sample_count, restyle_pcm);
+    let mut want = vec![
+        ("running".to_string(), 0, None),
+        ("source".to_string(), 0, Some(1)),
+        ("text".to_string(), 0, None),
+        ("condition".to_string(), 0, None),
+    ];
+    want.extend((0..5).map(|i| ("dit_step".to_string(), i, Some(5))));
+    want.push(("decode".to_string(), 0, None));
+    assert_eq!(restyle_stages, want);
     // The estimate must not undercount what opening actually costs.
     assert!(
         estimate >= opened - before,

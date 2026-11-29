@@ -38,7 +38,7 @@ struct AudioRunControls<Actions: View>: View {
         if controller.usesSystemVoice { return Text("Write a script to generate speech.", bundle: .module) }
         if controller.isInstalling { return Text("Downloading audio model", bundle: .module) }
         if controller.selectedProfile == nil { return Text("Choose a model", bundle: .module) }
-        if controller.page == .music && controller.modelGate != nil { return Text("Download the music model", bundle: .module) }
+        if controller.page == .music && controller.modelGate != nil { return Text("Download a music model", bundle: .module) }
         if !controller.modelInstalled { return Text("Download this model or choose its checkpoint folder.", bundle: .module) }
         if !controller.selectedProfileIsRunnable { return Text("Runtime unavailable", bundle: .module) }
         if controller.task == .textToSpeech {
@@ -47,6 +47,9 @@ struct AudioRunControls<Actions: View>: View {
             }
             if let message = controller.speechValidationMessage { return Text(verbatim: message) }
         } else if controller.task == .music {
+            if controller.isRestyling && controller.recipe.restyle?.source == nil {
+                return Text("Choose a song to restyle.", bundle: .module)
+            }
             if let message = controller.musicValidationMessage { return Text(verbatim: message) }
             if controller.recipe.caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return Text("Describe a soundtrack and keep each take for comparison.", bundle: .module)

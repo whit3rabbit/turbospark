@@ -153,12 +153,31 @@ notes](../crates/audio/src/music/minimax_music3/README.md).
 
 `ace-step15-turbo` (`turbospark-model pull-audio ace-step15-turbo`) is a second
 music family that `turbospark-music generate` runs on Metal, 48 kHz stereo. It
-needs `--duration` (up to 600 s) and takes `--language CODE` (default `en`). The
-schedule is fixed at 8 steps, so `--precision`, `--flow-*` and `--steps` other
-than 8 are refused. Cover, repaint, and bpm/key/time-signature fields are not
-implemented. The standalone server's `/v1/audio/generate` route is documented for
-MiniMax Music 3 only, so ACE-Step is `turbospark-music` only as far as the docs
-confirm. See the [module README](../crates/audio/src/music/ace_step15/README.md).
+needs `--duration` (up to 600 s) unless `--source` is given, and takes
+`--language CODE` (default `en`). The schedule is fixed at 8 steps, so
+`--precision`, `--flow-*` and `--steps` other than 8 are refused. Repaint is not
+implemented. The CLI has no flags
+for BPM, key, time signature, shift or DCW: it runs shift 3 with DCW on (the
+app's Music page and audio sessions take them). The standalone server's
+`/v1/audio/generate` route is documented for MiniMax Music 3 only. See the [module README](../crates/audio/src/music/ace_step15/README.md).
+
+`--source <wav>` restyles a song (upstream "cover"): the take follows the
+source's melody, rhythm and arrangement under the new caption and lyrics, at the
+source's length, so `--duration` is refused. The source is 5.12 to 300 s. Mono
+is duplicated, the first two channels are kept, and other rates are resampled to
+48 kHz. `--cover-strength S` (0 to 1, default 0.5) is the share of the steps
+that follow the source. `--cover-noise-strength S` (0 to 1, default 0) starts
+nearer the source's sound and runs fewer steps. Both need `--source`, and
+MiniMax Music 3 refuses all three flags.
+
+```sh
+turbospark-music generate \
+  --model ace-step15-turbo \
+  --source song.wav \
+  --caption "Late-night jazz trio with brushed drums" \
+  --lyrics-file lyrics.txt \
+  --output restyled.wav
+```
 
 ### Voice cloning
 

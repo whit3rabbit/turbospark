@@ -214,6 +214,17 @@ impl PromptTokenizer {
         encode(&self.caption, prompt)
     }
 
+    /// The Qwen3 tokenizer's pad token, `<|endoftext|>`.
+    pub fn pad_id(&self) -> Result<i32> {
+        self.caption
+            .token_to_id("<|endoftext|>")
+            .and_then(|id| i32::try_from(id).ok())
+            .ok_or_else(|| SpeechError::BadConfig {
+                field: "tokenizer.json".into(),
+                why: "no <|endoftext|> token".into(),
+            })
+    }
+
     /// Lyric prompt ids, truncated at 2048 as upstream does.
     pub fn lyrics(&self, prompt: &str) -> Result<Encoded> {
         encode(&self.lyrics, prompt)

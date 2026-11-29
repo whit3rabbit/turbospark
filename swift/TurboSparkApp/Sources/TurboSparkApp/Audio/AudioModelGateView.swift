@@ -53,7 +53,7 @@ struct AudioModelGateView: View {
     private var title: Text {
         switch gate.page {
         case .music:
-            return Text("Download the music model", bundle: .module)
+            return Text("Download a music model", bundle: .module)
         case .voiceDesign:
             return Text("Voice Design", bundle: .module)
         default:
@@ -64,7 +64,7 @@ struct AudioModelGateView: View {
     private var message: Text {
         switch gate.page {
         case .music:
-            return Text("Music generation needs its model on this Mac. Download it to continue.", bundle: .module)
+            return Text("Music generation needs one of these models on this Mac. Pick one to download.", bundle: .module)
         case .voiceDesign:
             return Text("Describe a voice and generate an audio clip. Reuse the clip as a cloning reference for a consistent voice.", bundle: .module)
         default:
@@ -79,7 +79,10 @@ struct AudioModelGateView: View {
             Text(LocalizedStringKey(AudioEngineLabel(profile).title), bundle: .module)
                 .themedFont(.small).foregroundStyle(.appSecondary)
             AudioModelFacts(profile: profile)
-            if profile.residentMemoryBytes > Self.memoryBudgetBytes {
+            if profile.residentMemoryBytes > Self.memoryBudgetBytes
+                || (profile.family == MusicModelDescriptor.aceStepFamily
+                    && MusicMemoryAdvisor.aceStepMaximumSeconds(
+                        physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory) <= 0) {
                 Label { Text("May not fit this Mac", bundle: .module) }
                     icon: { Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true) }
                     .themedFont(.small).foregroundStyle(AppAttention.color)

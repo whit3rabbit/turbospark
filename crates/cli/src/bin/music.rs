@@ -20,16 +20,24 @@ USAGE:
         [--duration SECONDS] [--steps N] [--seed N] [--precision checkpoint|float32] \\
         [--wav-format pcm16|float32] [--timings] [--language CODE] \\
         [--flow-profile fast|exact|turbo] [--flow-uncond-interval N] \\
-        [--flow-uncond-warmup N] [--flow-solver euler|ab2]
+        [--flow-uncond-warmup N] [--flow-solver euler|ab2] \\
+        [--source WAV [--cover-strength S] [--cover-noise-strength S]]
 
 The model must be a pinned music profile installed by
 `turbospark-model pull-audio` (minimax-music3-*, ace-step15-turbo), or a
 local model directory.
 
 ACE-Step 1.5 Turbo (48 kHz stereo, Metal): --duration is required (up to
-600 s), --language sets the vocal language code (default en), and the
-schedule is fixed at 8 steps with upstream's DCW correction. The Music 3
-options (--precision, --flow-*, --steps other than 8) are refused for it.
+600 s) unless --source is given, --language sets the vocal language code
+(default en), and the schedule is fixed at 8 steps with upstream's DCW
+correction. The Music 3 options (--precision, --flow-*, --steps other than
+8) are refused for it.
+--source restyles a song: the new take keeps its melody, rhythm, structure
+and length (so --duration is refused). The WAV is 5.12 to 300 s; mono is
+duplicated, the first two channels are kept, other rates are resampled to
+48 kHz. --cover-strength (0 to 1, default 0.5) is the share of the steps
+that follow the source; --cover-noise-strength (0 to 1, default 0) starts
+nearer the source's sound and runs fewer steps.
 The rest of this text describes MiniMax Music 3 (44.1 kHz stereo).
 Lyrics are required. Use `[instrumental]` explicitly for instrumental output.
 --wav-format pcm16 (default) rounds to 16-bit integers; float32 writes the
@@ -67,6 +75,10 @@ struct GenerateOptions {
     precision_explicit: bool,
     /// ACE-Step vocal language code; Music 3 refuses it.
     language: Option<String>,
+    /// ACE-Step restyle: the source song and its two strengths.
+    source: Option<PathBuf>,
+    cover_strength: Option<f32>,
+    cover_noise_strength: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +138,9 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
     let mut uncond_warmup = None;
     let mut flow_solver = None;
     let mut language = None;
+    let mut source = None;
+    let mut cover_strength = None;
+    let mut cover_noise_strength = None;
     let mut index = 1usize;
     while index < args.len() {
         let flag = args[index].as_str();
@@ -232,6 +247,22 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
             }
             "--output" => set_once(&mut output, PathBuf::from(value()?), flag)?,
             "--language" => set_once(&mut language, value()?.to_string(), flag)?,
+            "--source" => set_once(&mut source, PathBuf::from(value()?), flag)?,
+            "--cover-strength" | "--cover-noise-strength" => {
+                let text = value()?;
+                let parsed = text
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|v| (0.0..=1.0).contains(v))
+                    .ok_or_else(|| {
+                        Error::Usage(format!("{flag} {text:?} is not a number from 0 to 1"))
+                    })?;
+                if flag == "--cover-strength" {
+                    set_once(&mut cover_strength, parsed, flag)?;
+                } else {
+                    set_once(&mut cover_noise_strength, parsed, flag)?;
+                }
+            }
             "--help" | "-h" => return Err(Error::Usage(USAGE.to_string())),
             other if other.starts_with('-') => {
                 return Err(Error::Usage(format!("unknown option {other:?}")))
@@ -271,7 +302,22 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
         flow_solver,
         precision_explicit: precision.is_some(),
         language,
+        source,
+        cover_strength,
+        cover_noise_strength,
     };
+    if options.source.is_none()
+        && (options.cover_strength.is_some() || options.cover_noise_strength.is_some())
+    {
+        return Err(Error::Usage(
+            "--cover-strength and --cover-noise-strength need --source".to_string(),
+        ));
+    }
+    if options.source.is_some() && options.duration.is_some() {
+        return Err(Error::Usage(
+            "--duration does not apply with --source; the source sets the length".to_string(),
+        ));
+    }
     if options.flow_uncond_interval == Some(0) {
         return Err(Error::Usage(
             "--flow-uncond-interval must be at least 1".to_string(),
@@ -362,6 +408,11 @@ fn generate_to_file(store: &Store, options: &GenerateOptions) -> Result<(), Erro
             "--language is an ACE-Step setting; MiniMax Music 3 does not take it".to_string(),
         ));
     }
+    if options.source.is_some() {
+        return Err(Error::Usage(
+            "--source is an ACE-Step setting; MiniMax Music 3 does not take it".to_string(),
+        ));
+    }
     let request = text_request(options);
     request
         .validate()
@@ -435,9 +486,17 @@ fn ace_refusals(options: &GenerateOptions) -> Result<(), Error> {
 fn generate_ace(path: &Path, options: &GenerateOptions) -> Result<(), Error> {
     use audio::music::ace_step15::Stage;
     ace_refusals(options)?;
-    let duration = options
-        .duration
-        .ok_or_else(|| Error::Usage("ACE-Step needs --duration SECONDS (up to 600)".to_string()))?;
+    // Read and check the source before the long model load.
+    let source = options.source.as_deref().map(read_source).transpose()?;
+    let duration = match (&source, options.duration) {
+        (Some(_), _) => 0.0,
+        (None, Some(duration)) => duration,
+        (None, None) => {
+            return Err(Error::Usage(
+                "ACE-Step needs --duration SECONDS (up to 600)".to_string(),
+            ))
+        }
+    };
     if duration > audio::music::ace_step15::pipeline::MAX_DURATION_SECONDS {
         return Err(Error::Usage(format!(
             "--duration {duration} exceeds ACE-Step's {} s",
@@ -466,12 +525,35 @@ fn generate_ace(path: &Path, options: &GenerateOptions) -> Result<(), Error> {
         language,
         duration_seconds: duration,
         seed: options.seed.unwrap_or(0),
+        bpm: None,
+        key_scale: "",
+        time_signature: "",
+        shift: runtime::ace_step15::SHIFT,
+        dcw: true,
+        source: source.as_ref().map(|wave| runtime::ace_step15::Source {
+            pcm: &wave.samples,
+            sample_rate: wave.sample_rate,
+            channels: usize::from(wave.channels),
+            cover_strength: options
+                .cover_strength
+                .unwrap_or(runtime::ace_step15::COVER_STRENGTH),
+            noise_strength: options
+                .cover_noise_strength
+                .unwrap_or(runtime::ace_step15::COVER_NOISE_STRENGTH),
+            vae_noise: None,
+        }),
     };
     let started = std::time::Instant::now();
     let rendered = runner
         .generate(&request, |stage| {
-            if let Stage::Step { index, total } = stage {
-                eprintln!("[ace-step] step {}/{total}", index + 1);
+            match stage {
+                Stage::Source { index, total } => {
+                    eprintln!("[ace-step] source {}/{total}", index + 1);
+                }
+                Stage::Step { index, total } => {
+                    eprintln!("[ace-step] step {}/{total}", index + 1);
+                }
+                _ => {}
             }
             true
         })
@@ -512,6 +594,20 @@ fn generate_ace(path: &Path, options: &GenerateOptions) -> Result<(), Error> {
         options.output.display()
     );
     Ok(())
+}
+
+/// The restyle source: a WAV within ACE-Step's source limits.
+#[cfg(target_os = "macos")]
+fn read_source(path: &Path) -> Result<Waveform, Error> {
+    let wave = audio::read_wav_f32(path)
+        .map_err(|error| Error::Failed(format!("reading {}: {error}", path.display())))?;
+    audio::music::ace_step15::source::check_source(
+        wave.samples.len(),
+        wave.sample_rate,
+        usize::from(wave.channels),
+    )
+    .map_err(|error| Error::Usage(format!("--source: {error}")))?;
+    Ok(wave)
 }
 
 fn print_timings(timings: &StageTimings, samples: usize, sample_rate: u32) {
@@ -706,6 +802,48 @@ mod tests {
             let mut invalid = args.clone();
             invalid.extend(bad.map(String::from));
             assert!(parse_args(&invalid).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn restyle_flags_need_a_source_and_a_source_sets_the_length() {
+        let mut args = base_args("ace".to_string());
+        // base_args carries --duration, which a source replaces.
+        let at = args.iter().position(|a| a == "--duration").unwrap();
+        args.drain(at..at + 2);
+        let with = |extra: &[&str]| {
+            let mut all = args.clone();
+            all.extend(extra.iter().map(|s| s.to_string()));
+            parse_args(&all)
+        };
+        let parsed = with(&["--source", "in.wav"]).unwrap();
+        assert_eq!(parsed.source, Some(PathBuf::from("in.wav")));
+        assert_eq!(
+            (parsed.cover_strength, parsed.cover_noise_strength),
+            (None, None)
+        );
+        let parsed = with(&[
+            "--source",
+            "in.wav",
+            "--cover-strength",
+            "1",
+            "--cover-noise-strength",
+            "0.25",
+        ])
+        .unwrap();
+        assert_eq!(
+            (parsed.cover_strength, parsed.cover_noise_strength),
+            (Some(1.0), Some(0.25))
+        );
+        for bad in [
+            &["--cover-strength", "0.5"][..],
+            &["--cover-noise-strength", "0.5"],
+            &["--source", "in.wav", "--cover-strength", "1.5"],
+            &["--source", "in.wav", "--cover-noise-strength", "-0.1"],
+            &["--source", "in.wav", "--cover-strength", "nan"],
+            &["--source", "in.wav", "--duration", "10"],
+        ] {
+            assert!(with(bad).is_err(), "{bad:?}");
         }
     }
 

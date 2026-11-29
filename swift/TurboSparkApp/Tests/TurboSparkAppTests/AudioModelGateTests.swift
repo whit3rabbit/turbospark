@@ -6,7 +6,8 @@ import XCTest
 /// The model gate over Music and Voice Cloning, and the curated clone list it shows.
 @MainActor
 final class AudioModelGateTests: XCTestCase {
-    private let turbo = AudioWorkspaceController.defaultMusicProfileAlias
+    private let turbo = AudioWorkspaceController.miniMaxMusicAlias
+    private let ace = AudioWorkspaceController.aceStepMusicAlias
     private let curated = AudioWorkspaceController.curatedCloneAliases
 
     private func withController(
@@ -102,10 +103,10 @@ final class AudioModelGateTests: XCTestCase {
         }
     }
 
-    func testMusicGateHasTheTurboModelAndLiftsWhenItIsInstalled() async throws {
+    func testMusicGateHasBothModelsAndLiftsWhenOneIsInstalled() async throws {
         try await withController { controller in
             controller.selectPage(.music)
-            XCTAssertEqual(controller.modelGate?.entries.map(\.identity.alias), [turbo])
+            XCTAssertEqual(controller.modelGate?.entries.map(\.identity.alias), [ace, turbo])
         }
         try await withController(installed: "[\(record(turbo, family: "minimax_music3"))]") { controller in
             controller.selectPage(.music)

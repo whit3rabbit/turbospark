@@ -8,13 +8,21 @@ struct AudioWorkspaceModelPanel: View {
     @ObservedObject var controller: AudioWorkspaceController
 
     var body: some View {
-        Group {
+        VStack(alignment: .leading, spacing: 10) {
+            // Outside the disclosure: the other model must not be hidden behind
+            // the installed one.
+            if controller.page == .music, !controller.availableProfiles.isEmpty {
+                MusicModelMenu(controller: controller)
+            }
             if let profile = controller.selectedProfile, controller.modelInstalled {
                 DisclosureGroup {
                     picker.padding(.top, 8)
                 } label: {
                     Label {
-                        Text(verbatim: profile.displayName)
+                        // On Music the menu above already names the model.
+                        (controller.page == .music
+                            ? Text("Manage model", bundle: .module)
+                            : Text(verbatim: profile.displayName))
                             .fixedSize(horizontal: false, vertical: true)
                     } icon: {
                         Image(systemName: "cpu").foregroundStyle(.appAccentText)

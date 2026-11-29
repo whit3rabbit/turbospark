@@ -5,7 +5,7 @@ Second music family: flow-matching DiT over 25 Hz Oobleck VAE latents,
 ("cover", for example rap to classical) and repaint, which MiniMax
 Music 3 cannot do.
 
-Status: **text2music runs through the runtime, catalog and CLI; cover, repaint, FFI, server and Swift are not wired.** CPU f32: VAE,
+Status: **text2music and restyle (upstream "cover") run through the runtime, CLI, the C ABI and Swift audio sessions, and the macOS Music page, over the catalog install; flow-edit, repaint and ACE-Step request handling in the server are not wired.** CPU f32: VAE,
 Qwen3-Embedding text encoder, condition encoder, DiT and the turbo
 text2music sampler match the reference on tiny fixtures and on the real
 checkpoint, and so do the FSQ tokenizer, detokenizer and the cover
@@ -21,14 +21,17 @@ recipe (8 steps, shift 3, DCW). The catalog lists it as
 `ace-step15-turbo` (9 pinned files with sizes and SHA-256, 6.33 GB,
 `turbospark-model pull-audio ace-step15-turbo`), and `turbospark-music
 generate` runs it (`--duration` required, `--language`, fixed 8 steps).
-Not yet: Swift UI, request fields for bpm / key / time signature, source
-audio for cover, and repaint. Metal: the condition encoder,
+Audio session requests also take `bpm`, `key_scale`, `time_signature`,
+`shift` and `dcw`; the CLI has no flags for those. Restyle takes the
+source song as the job's PCM (`--source` on the CLI). Not yet: repaint and
+reference audio. Metal: the condition encoder,
 DiT, sampler and FSQ path run with projections resident on
 `gpu::Music3Device` and pass the same real-checkpoint gate (test-local
 backend in `crates/runtime/tests/ace_step15_metal.rs`), and so does the
 VAE (device convolutions, tiled decode). The text encoder is still CPU
-only. FFI, server and Swift
-do not reference the family yet.
+only. The C ABI and Swift
+reach the family through the generic audio session; the server has no
+ACE-Step-specific request handling.
 
 ## Pinned references
 
@@ -113,9 +116,11 @@ catalog row ships.
 3. Text2music end to end on Metal with the real checkpoint: parity,
    memory peak, timing, listening check. Only then can a catalog row
    become runnable.
-4. Cover, flow-edit and repaint; runtime request fields; FFI header;
-   CLI.
-5. Catalog and Swift Music page modes (Create, Restyle, Repaint).
+4. Cover (restyle), flow-edit and repaint, and their request fields. The
+   text2music and cover fields, FFI header and CLI are **done** (see
+   Restyle below); flow-edit and repaint are not started.
+5. Swift Music page Restyle and Repaint modes. The catalog row, the
+   text2music page and Restyle are **done**; Repaint is not started.
 6. Server text2music with per-family limits.
 
 Later: base checkpoint, the 5Hz LM planner (Qwen3), quantized DiT, XL.
@@ -164,22 +169,133 @@ that.
 Remaining gap against upstream's handler: the initial noise is our seeded
 generator, not torch's (same seed, different song).
 
+## Restyle (upstream "cover" / Remix)
+
+A source song plus a new caption and lyrics renders a take that keeps the
+source's melody, rhythm, structure and length. `Text2Music::source`
+(`pipeline.rs`) carries it; what it changes, from upstream's handler and
+the turbo modeling file's `generate_audio`:
+
+- Preparation (`source.rs`): mono duplicated, first two channels kept,
+  resampled to 48 kHz, clamped. 5.12 s (128 latent frames) through 300 s,
+  measured after resampling, 1 to 8 channels, 8 to 192 kHz. A silent
+  source (every sample under 1e-6) is not encoded: the silence latent
+  stands in, as upstream does.
+- Encode (`vae.rs`, `encode_tiled`): 30 s windows with 2 s overlap, then a
+  posterior *sample* (not the mean) from our seeded generator. Output
+  length is the latent length, so up to one 40 ms frame (two on an
+  unaligned tail, an upstream rounding quirk) shorter than the source.
+- Context: the 5 Hz FSQ round trip of the source latents plus the all-ones
+  chunk mask. The FSQ tokenizer and detokenizer load at the first restyle.
+- Text: the cover instruction, `duration` from the source. After the switch
+  step: silence context and the same caption under the default
+  instruction, whose token ids are padded with `<|endoftext|>` or cut to
+  the cover prompt's length (upstream's `_pad_sequences`; the DiT ignores
+  masks, so it attends to the padding).
+- `cover_strength` (upstream `audio_cover_strength`): the switch happens
+  after `int(steps * strength)` steps. Default 0.5 here; upstream's API
+  default is 1.0.
+- `cover_noise_strength`: above 0, start at the turbo timestep nearest
+  `1 - strength` from `t * noise + (1 - t) * source_latents` (the raw
+  sample, not the hints) and drop the earlier steps, which also moves the
+  switch. Upstream's MLX path never receives this value, so it is ported
+  from the PyTorch modeling file only.
+- Timbre reference: the silence latent, as upstream without reference
+  audio.
+
+Request fields: the source is the music job's PCM with
+`input_sample_rate` and `input_channels`; `cover_strength` and
+`cover_noise_strength` (0 to 1) are refused without it and by other
+families; `duration_seconds` is not read. Progress adds `source`
+(completed / total encode windows) before `text`.
+
+Parity (M4 Max, 2026-11-29, replayed posterior and diffusion noise,
+strength 0.5, 10 s source, DCW, upstream's turbo file; worst relative
+error):
+
+| Case, path | Source latents | Cover hints | Final latents | Audio |
+|---|---|---|---|---|
+| noise 0, CPU | 1.3e-5 | 1.0e-6 | 1.1e-4 | 9.4e-4 |
+| noise 0, Metal | 7.7e-6 | 1.0e-6 | 4.1e-5 | 8.5e-4 |
+| noise 0.2, CPU | 1.3e-5 | 1.0e-6 | 1.5e-4 | 6.8e-4 |
+| noise 0.2, Metal | 7.7e-6 | 1.0e-6 | 1.7e-4 | 4.4e-4 |
+
+Tiled encode, 33 s of real audio, two windows: means and sample 2.0e-5
+(CPU), 2.1e-5 (Metal), standard deviations 6e-8; torch's own f32 encode of
+the first window is 3.6e-5 from its f64 encode. Tiny fixtures: tiled encode
+within 3e-6, source preparation within 1.8e-7 except 44.1 kHz at 1.0e-5
+(torchaudio rounds each kernel phase offset through f32; the shared
+resampler does not).
+
+The final latent and audio gaps are larger than text2music's because this
+request amplifies: upstream's own PyTorch, with its text states jittered
+by 5e-6 (the text encoder gap), moves its latents 1.3e-3 without and
+9.7e-5 with the noise strength, and its decoder turns a 1e-4 latent change
+into up to 4.2e-3 of audio. Deliberate breaks (the second caption left on
+the cover instruction, no switch, the switch counted on the full schedule,
+renoise from the hints) give latent errors of 0.5 to 1.5.
+
+Source use, one run each on the release CLI (a 30 s piano source, a heavy
+metal caption), correlation between source and output of the 12-bin chroma
+and of the 100 ms loudness envelope:
+
+| Render | Chroma, seed 7 / 11 | Envelope, seed 7 / 11 |
+|---|---|---|
+| strength 1.0 | 0.64 / 0.32 | 0.70 / 0.36 |
+| strength 0.5 | 0.59 / 0.17 | 0.65 / 0.37 |
+| strength 0.0 | 0.25 / -0.07 | 0.52 / 0.36 |
+| strength 0.5, noise 0.5 | 0.92 / 0.91 | 0.99 / 0.96 |
+| text2music, no source | 0.23 / 0.00 | 0.52 / 0.36 |
+
+Chroma shows the source at strength 0.5 and 1.0 on both seeds; the envelope
+only on seed 7. Strength 0 is as unrelated as text2music. A noise strength
+keeps far more of the source. Two seeds and two coarse measures say nothing
+about how it sounds; nobody has listened yet.
+
 ## Runtime session (`crates/runtime/src/ace_step15.rs`)
 
 - Detection: a directory with `acestep-v15-turbo/` (config and weights),
-  `vae/` and `Qwen3-Embedding-0.6B/` (tokenizer). The silence latent must
-  already be converted (`silence_latent.safetensors`).
+  `vae/` and `Qwen3-Embedding-0.6B/` (tokenizer). Detection does not check
+  the silence latent. Loading reads `silence_latent.pt` (see above), or a
+  converted `silence_latent.safetensors`, and fails with neither.
 - Request mapping (`native_audio::ace_step15_request`): `caption`,
   `lyrics`, `language` (default `en`, a short code), `duration_seconds`
-  (required, (0, 600]), `seed`. `steps` must be unset or 8; `context_size`
-  and `max_frames` are refused, as are PCM and the Drama 3 sampler fields.
-- Progress stages: `running` (session), `text`, `condition`, `dit_step`
-  0..8 of 8, `decode`. Output: interleaved stereo f32 at 48 kHz.
+  (required, (0, 600]), `seed`. Optional, and refused by other families:
+  `bpm` (30 to 300), `key_scale` (non-blank, at most 32 bytes, no control
+  characters), `time_signature` (`2`, `3`, `4`, `6`), `shift` (1, 2 or 3;
+  default 3) and `dcw` (default on). `steps` must be unset or 8;
+  `context_size` and `max_frames` are refused, as are the Drama 3 sampler
+  fields. PCM means restyle (above).
+- Over-length caption or lyrics are truncated, as upstream does, and the
+  result reports `caption_truncated` / `lyrics_truncated`.
+- Progress stages: `running` (session), `source` (restyle only), `text`,
+  `condition`, `dit_step` 0..8 of 8 (fewer with a noise strength),
+  `decode`. Output: interleaved stereo f32 at 48 kHz, bounded by
+  its own limit (600 s of stereo) instead of the shared audio output limit.
 - Admission: `ace_step15::open_bytes` (DiT file + 2 x text encoder + 3 x
   VAE + 512 MiB) = 8.12 GiB against a measured 7.64 GiB open footprint
   on M4 Max; one 10 s song adds 2.45 GiB, inside the shared music run
-  estimate (2 GiB + 64 MiB per second) with little margin. Measure a long
-  request before widening the duration a host offers.
+  estimate (2 GiB + 64 MiB per second) with little margin.
+  Indicative whole-process peaks of one `turbospark-music generate` (M4 Max,
+  36 GB, 2026-11-29, load average about 4 to 8, one run each, not a frozen
+  row): 30 s 12.6 GiB, 60 s 13.4 GiB, 120 s 14.5 GiB. The slope is far under
+  the estimate's 64 MiB per second, so long requests are over-estimated,
+  while a 30 s request is about 1 GiB under the open footprint plus its run
+  estimate. The macOS app offers whatever its copy of the admission rule
+  allows up to 600 s; nothing past 120 s has been measured.
+- Restyle admission: `ace_step15::restyle_run_bytes`, 9.5 GiB + 8 MiB per
+  second of source on top of the resident footprint (the shared
+  duration-based music estimate is not used). Measured on M4 Max
+  (2026-11-29, one run each, not frozen rows), footprint above the 7.7 GiB
+  open session: 8.2 GiB at 30 s, 9.3 at 120 s (9.75 from the CLI's whole
+  process peak), 10.1 at 300 s; whole peaks 15.9, 17.0 and 17.9 GiB. The
+  30 s VAE encode windows set the peak at every length. About 12.7 to
+  14.5 GiB stays resident after a restyle and is reused, but admission
+  counts it as occupied, so on a 36 GB Mac a further long restyle in one
+  session has little headroom, and 24 GB Macs are refused. Wall time at
+  30 / 120 / 300 s, host load average 6 to 10: about 31 / 126 / 395 s, of
+  which encode 7 / 30 / 72 s, FSQ hints (one device call per 200 ms window
+  and layer) 5 / 15 / 35 s.
 - Tests: `crates/runtime/tests/ace_step15_session.rs` (validation by
   default, a real session ignored).
 - CLI, indicative: `turbospark-music generate` rendered 30 s in 19.2 s
@@ -204,22 +320,46 @@ generator, not torch's (same seed, different song).
 - Sliding layers use a symmetric window `|i - j| <= 128` over patch
   indices (2 latent frames per patch, so about 10 s each way).
 - `silence_latent.pt` is a torch pickle (`[1, 64, 15000]` f32). The
-  runtime must never unpickle it: convert it once at install with a
-  trusted tool and ship safetensors.
-- Upstream truncates captions at 256 and lyrics at 2048 tokens silently;
-  the port refuses over-length input so the caller chooses.
+  runtime must never unpickle it: `silence.rs` reads the pinned archive
+  structurally and refuses any other layout.
+- Upstream truncates captions at 256 and lyrics at 2048 tokens silently.
+  The pipeline truncates the same way but reports it
+  (`Encoded::truncated`). Only `TextEncoder` itself refuses over-length
+  ids.
 
 ## Not ported
 
 Gradio UI, the DJ chat (network keys), LoRA training, PMI scoring,
 vLLM paths, `torch.compile` toggles, the fork's RAM tiers (our memory
-admission decides), and the pipeline's chunked VAE windows until the
-Metal VAE exists (chunking is a device decision there).
+admission decides), `cover-nofsq`, precomputed audio codes, and
+per-device VAE window sizes (the windows are fixed here).
 
 ## Verification
 
 ```sh
 cargo test -p turbospark-audio --lib music::ace_step15
+```
+
+Restyle inputs (tiny fixtures in `crates/audio/testdata/ace_step15_cover/`;
+the second line needs a venv with torch and torchaudio):
+
+```sh
+../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_cover_fixtures.py --tiled ../ACE-Step-1.5
+<torchaudio venv>/bin/python -I crates/audio/tools/gen_ace_step15_cover_fixtures.py --source ../ACE-Step-1.5
+```
+
+Restyle on the real checkpoint (`<wav>`: any 48 kHz 16-bit stereo song of
+at least 34 s; references stay outside the repository):
+
+```sh
+../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_cover_fixtures.py \
+  --real-tiled ../ACE-Step-1.5 <ckpt>/vae <wav> <out>/tiled
+../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_e2e_reference.py \
+  ../ACE-Step-1.5 <ckpt> <out>/cover --cover <wav>
+export TURBOSPARK_ACE_STEP15_ROOT=<ckpt> TURBOSPARK_ACE_STEP15_VAE=<ckpt>/vae
+export TURBOSPARK_ACE_STEP15_COVER_REF=<out>/cover TURBOSPARK_ACE_STEP15_COVER_TILED_REF=<out>/tiled
+cargo test --release -p turbospark-audio --lib -- --ignored --test-threads=1 real_restyle real_tiled_encode
+cargo test --release -p turbospark-runtime --test ace_step15_metal -- --ignored --test-threads=1 restyle tiled_encode
 ```
 
 Tiny fixtures (`crates/audio/testdata/ace_step15_vae/`, `ace_step15_dit/`):

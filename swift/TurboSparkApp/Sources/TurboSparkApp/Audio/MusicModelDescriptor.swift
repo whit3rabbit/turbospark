@@ -1,0 +1,87 @@
+import Foundation
+
+/// What the music controls offer for one engine family. Views and request
+/// shaping read this, so neither compares catalog aliases.
+struct MusicModelDescriptor: Equatable, Sendable {
+    /// The catalog family of ACE-Step 1.5 Turbo. Every other music family is
+    /// MiniMax Music 3.
+    static let aceStepFamily = "ace_step15"
+
+    /// Source lengths ACE-Step restyles, in seconds. Mirrors the runtime.
+    static let restyleDurations: ClosedRange<Double> = 6...300
+
+    let isAceStep: Bool
+    /// The lyric text that asks for no vocals. The two engines spell it differently.
+    let instrumentalToken: String
+    /// Short choices beside the duration field, in seconds.
+    let durationPresets: [Double]
+    /// What a model that was never picked before starts at.
+    let defaultDuration: Double
+    /// Section tags the model reads. Literal tokens, so never localized.
+    let sectionTags: [String]
+    /// Common layouts as tag sequences.
+    let layouts: [[String]]
+
+    static let miniMax = MusicModelDescriptor(
+        isAceStep: false,
+        instrumentalToken: "[instrumental]",
+        durationPresets: [15, 30, 60],
+        defaultDuration: 30,
+        sectionTags: ["intro", "verse", "pre-chorus", "chorus", "post-chorus", "bridge", "instrumental", "solo", "outro"],
+        layouts: [
+            ["verse", "chorus", "verse", "chorus", "outro"],
+            ["intro", "verse", "pre-chorus", "chorus", "verse", "pre-chorus", "chorus", "bridge", "chorus", "outro"],
+            ["intro", "verse", "chorus", "verse", "chorus", "solo", "chorus", "outro"],
+            ["intro", "instrumental", "solo", "instrumental", "outro"]
+        ])
+
+    static let aceStep = MusicModelDescriptor(
+        isAceStep: true,
+        instrumentalToken: "[Instrumental]",
+        durationPresets: [30, 60, 120],
+        defaultDuration: 30,
+        sectionTags: ["Intro", "Verse", "Pre-Chorus", "Chorus", "Bridge", "Instrumental", "Guitar Solo", "Outro"],
+        layouts: [
+            ["Verse", "Chorus", "Verse", "Chorus", "Outro"],
+            ["Intro", "Verse", "Pre-Chorus", "Chorus", "Verse", "Pre-Chorus", "Chorus", "Bridge", "Chorus", "Outro"],
+            ["Intro", "Verse", "Chorus", "Verse", "Chorus", "Guitar Solo", "Chorus", "Outro"],
+            ["Intro", "Instrumental", "Guitar Solo", "Instrumental", "Outro"]
+        ])
+
+    static func of(_ family: String?) -> MusicModelDescriptor {
+        family == aceStepFamily ? aceStep : miniMax
+    }
+}
+
+/// ACE-Step's own request settings. Every member is optional: nil leaves the
+/// model's default, and recipes saved before a setting existed still decode.
+struct AudioAceStepSettings: Codable, Equatable, Sendable {
+    var bpm: Int? = nil
+    /// "C major", "F# minor". Written into the prompt as is.
+    var keyScale: String? = nil
+    /// Beats per bar: "2", "3", "4" or "6".
+    var timeSignature: String? = nil
+    /// Lyric language code. Nil is English, the model's default.
+    var vocalLanguage: String? = nil
+    /// Timestep shift: 1, 2 or 3. Nil is 3.
+    var shift: Int? = nil
+    /// The sampler correction upstream enables for turbo. Nil is on.
+    var dcw: Bool? = nil
+
+    static let bpmRange = 30...300
+    static let defaultShift = 3
+    static let shifts = [1, 2, 3]
+    static let timeSignatures = ["2", "3", "4", "6"]
+    static let keys: [String] = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
+        .flatMap { ["\($0) major", "\($0) minor"] }
+    static let defaultVocalLanguage = "en"
+    /// Upstream's `VALID_LANGUAGES`; "unknown" lets the model decide.
+    static let unknownVocalLanguage = "unknown"
+    static let vocalLanguages = [
+        "ar", "az", "bg", "bn", "ca", "cs", "da", "de", "el", "en",
+        "es", "fa", "fi", "fr", "he", "hi", "hr", "ht", "hu", "id",
+        "is", "it", "ja", "ko", "la", "lt", "ms", "ne", "nl", "no",
+        "pa", "pl", "pt", "ro", "ru", "sa", "sk", "sr", "sv", "sw",
+        "ta", "te", "th", "tl", "tr", "uk", "ur", "vi", "yue", "zh"
+    ]
+}

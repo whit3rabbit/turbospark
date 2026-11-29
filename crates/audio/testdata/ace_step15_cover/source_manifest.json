@@ -1,0 +1,37 @@
+{
+  "generator": "tools/gen_ace_step15_cover_fixtures.py",
+  "torch_version": "2.15.0",
+  "cases": {
+    "mono8k": {
+      "rate": 8000,
+      "channels": 1,
+      "frames": 2400
+    },
+    "three44k": {
+      "rate": 44100,
+      "channels": 3,
+      "frames": 1633
+    },
+    "stereo48k": {
+      "rate": 48000,
+      "channels": 2,
+      "frames": 256
+    },
+    "stereo96k": {
+      "rate": 96000,
+      "channels": 2,
+      "frames": 501
+    }
+  },
+  "torchaudio_version": "2.11.1",
+  "files": {
+    "mono8k_pcm.npy": "eee433bafc36dd50e87373f2de79f5e5fb4224e2ea6d8603a592fc7b0af49fff",
+    "mono8k_prepared.npy": "7cd461d5eccb92d5941f0453a3234f2ba4dfe12c82cc202bf2461d3c768a54f4",
+    "three44k_pcm.npy": "1fe84d2189d4b67b2dcee5603b56538fba7ccc4e6d755670683ba0f568ee51b9",
+    "three44k_prepared.npy": "380d5804476eb3f5dacb3ae5ab77e39aca68eee6237bae1ca7858a8f1b5064a3",
+    "stereo48k_pcm.npy": "013803195fc93fa09ea82f554bbb54aa35bda614a6632ea121dcffd6cf51594e",
+    "stereo48k_prepared.npy": "01350c5bc9eeaf7d4f719a34341ed8d26042082e8f4d9b1bce52bdea8adc09be",
+    "stereo96k_pcm.npy": "83ed7690b7f2be8a0948edc25ab59e5a2745cf383298f5abc627e599d34bfaf4",
+    "stereo96k_prepared.npy": "9e30bfb5c8975f4918536d9b70e8a55d5dc70c997a6f9ff7f4adc79a76492ee2"
+  }
+}

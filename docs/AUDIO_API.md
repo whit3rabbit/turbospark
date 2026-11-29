@@ -170,8 +170,14 @@ runs of this model, so treat output quality as unqualified.
 ACE-Step 1.5 Turbo (`ace-step15-turbo`, 48 kHz stereo) is a second music
 family, but the request fields above (`audio_length` up to 360 s, steps up to
 30, 44.1 kHz output) describe MiniMax Music 3. ACE-Step is run through
-`turbospark-music generate` and native audio sessions. Serving it on this route
-is not confirmed here, so use the CLI.
+`turbospark-music generate`, native audio sessions and the app's Music page.
+Serving it on this route is not confirmed here, so use one of those.
+
+The ACE-Step settings `bpm`, `key_scale`, `time_signature`, `shift`, `dcw`,
+`cover_strength` and `cover_noise_strength`, and the result flags
+`caption_truncated` and `lyrics_truncated`, belong to the in-process audio
+session (C ABI and Swift). They are not HTTP fields. Restyle, where the source
+song is the session job's PCM, has no HTTP route.
 
 ## Jobs
 

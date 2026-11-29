@@ -407,19 +407,46 @@ const SHIFT_3: [f64; 8] = [
 /// The turbo timestep schedule for `shift`, rounded to the nearest of
 /// the three trained shifts as the reference does.
 pub fn turbo_schedule(shift: f32) -> [f32; 8] {
+    // torch.tensor(list, dtype=float32)
+    shift_table(shift).map(|v| v as f32)
+}
+
+/// The f64 list the reference holds before it becomes a tensor.
+fn shift_table(shift: f32) -> [f64; 8] {
     let s = [1.0f32, 2.0, 3.0]
         .into_iter()
         .min_by(|a, b| (a - shift).abs().total_cmp(&(b - shift).abs()))
         .unwrap_or(3.0);
-    let table = if s == 1.0 {
+    if s == 1.0 {
         SHIFT_1
     } else if s == 2.0 {
         SHIFT_2
     } else {
         SHIFT_3
-    };
-    // torch.tensor(list, dtype=float32)
-    table.map(|v| v as f32)
+    }
+}
+
+/// `cover_noise_strength`: where a cover run enters the schedule. `None`
+/// at 0 (start from pure noise). Otherwise the index of the timestep
+/// nearest `1 - strength` (the first on a tie, as Python's `min`) and
+/// that timestep in f64: the run starts from
+/// [`renoise`]d source latents and drops the earlier steps.
+pub fn cover_noise_start(shift: f32, strength: f32) -> Option<(usize, f64)> {
+    if strength.is_nan() || strength <= 0.0 {
+        return None;
+    }
+    let level = 1.0 - f64::from(strength);
+    shift_table(shift)
+        .into_iter()
+        .enumerate()
+        .min_by(|a, b| (a.1 - level).abs().total_cmp(&(b.1 - level).abs()))
+}
+
+/// `renoise`: `t * noise + (1 - t) * x`, the coefficients computed in
+/// f64 before they meet the f32 tensors.
+pub fn renoise(x: &[f32], noise: &[f32], t: f64) -> Vec<f32> {
+    let (a, b) = (t as f32, (1.0 - t) as f32);
+    noise.iter().zip(x).map(|(n, v)| a * n + b * v).collect()
 }
 
 /// One sampling condition: context latents `[frames, 2 * acoustic]`

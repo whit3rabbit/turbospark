@@ -13,7 +13,8 @@
 //! `[latent, frames]` to `[audio_channels, frames * hop]`.
 //!
 //! Scope: the untiled encode / decode contract plus upstream's
-//! overlap-discard tiled decode ([`OobleckVae::decode_tiled`]). The
+//! overlap-discard tiled encode and decode
+//! ([`OobleckVae::encode_tiled`], [`OobleckVae::decode_tiled`]). The
 //! pipeline-level input clamp and output peak normalization live above
 //! this module.
 //!
@@ -784,6 +785,93 @@ impl OobleckVae {
             mean,
             std,
         })
+    }
+
+    /// Upstream's overlap-discard tiled encode (`tiled_encode` and
+    /// `_tiled_encode_offload_cpu` at the pinned commit): windows of
+    /// `chunk` samples that step by `chunk - 2 * overlap`, each encoded on
+    /// its own and trimmed back to its core, so one long song does not
+    /// need every encoder activation at once. Audio no longer than one
+    /// chunk encodes untiled. `chunk` and `overlap` are whole hops.
+    ///
+    /// The trim counts are `round(samples dropped / hop)`, ties to even,
+    /// as Python rounds them. Near the end of an unaligned input that can
+    /// drop one frame more than the untiled encode, as upstream does.
+    ///
+    /// `progress` sees each window before it runs, as `(index, total)`,
+    /// and cancels by returning false (`Ok(None)`).
+    pub fn encode_tiled(
+        &self,
+        audio: &[f32],
+        samples: usize,
+        chunk: usize,
+        overlap: usize,
+        mut progress: impl FnMut(usize, usize) -> bool,
+    ) -> Result<Option<Moments>> {
+        let ch = self.config.audio_channels;
+        let hop = self.config.hop_length();
+        let stride = chunk
+            .checked_sub(2 * overlap)
+            .filter(|&s| s > 0 && chunk % hop == 0 && overlap % hop == 0)
+            .ok_or_else(|| SpeechError::Input {
+                why: format!(
+                    "chunk {chunk} and overlap {overlap} must be whole hops of {hop} with \
+                     chunk above 2 x overlap"
+                ),
+            })?;
+        if samples == 0 || audio.len() != ch * samples {
+            return Err(SpeechError::Input {
+                why: format!(
+                    "expected {ch} x {samples} samples, got {} values",
+                    audio.len()
+                ),
+            });
+        }
+        if samples <= chunk {
+            if !progress(0, 1) {
+                return Ok(None);
+            }
+            return self.encode(audio, samples).map(Some);
+        }
+        let lc = self.config.latent_channels();
+        let total = samples.div_ceil(stride);
+        let mut mean: Vec<Vec<f32>> = vec![Vec::with_capacity(samples / hop); lc];
+        let mut std = mean.clone();
+        for i in 0..total {
+            if !progress(i, total) {
+                return Ok(None);
+            }
+            let core_start = i * stride;
+            let core_end = (core_start + stride).min(samples);
+            let win_start = core_start.saturating_sub(overlap);
+            let win_end = (core_end + overlap).min(samples);
+            let win = win_end - win_start;
+            // A last window shorter than one hop holds no latent frame.
+            if win < hop {
+                continue;
+            }
+            let mut part = Vec::with_capacity(ch * win);
+            for c in 0..ch {
+                part.extend_from_slice(&audio[c * samples + win_start..c * samples + win_end]);
+            }
+            let m = self.encode(&part, win)?;
+            let frames_of = |n: usize| (n as f64 / hop as f64).round_ties_even() as usize;
+            let from = frames_of(core_start - win_start).min(m.frames);
+            let to = m
+                .frames
+                .saturating_sub(frames_of(win_end - core_end))
+                .max(from);
+            for c in 0..lc {
+                mean[c].extend_from_slice(&m.mean[c * m.frames + from..c * m.frames + to]);
+                std[c].extend_from_slice(&m.std[c * m.frames + from..c * m.frames + to]);
+            }
+        }
+        let frames = mean[0].len();
+        Ok(Some(Moments {
+            frames,
+            mean: mean.concat(),
+            std: std.concat(),
+        }))
     }
 
     /// Decodes `[latent, frames]` (channel-major) to

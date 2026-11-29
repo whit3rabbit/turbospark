@@ -42,6 +42,9 @@ struct AudioMusicWorkspaceView<PromptActions: View>: View {
         let takes = controller.musicTakes
         return VStack(alignment: .leading, spacing: 16) {
             if let gate = controller.modelGate {
+                // The model menu stays above the download rows, so either
+                // model's settings can be seen before anything is installed.
+                MusicModelMenu(controller: controller).appCardSurface(padding: 12)
                 AudioModelGateView(model: model, controller: controller, gate: gate, inline: true)
             } else {
                 AudioWorkspaceModelPanel(model: model, controller: controller)
