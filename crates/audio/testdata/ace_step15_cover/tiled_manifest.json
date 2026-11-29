@@ -1,0 +1,51 @@
+{
+  "generator": "tools/gen_ace_step15_cover_fixtures.py",
+  "torch_version": "2.15.0",
+  "chunk": 480,
+  "overlap": 96,
+  "cases": {
+    "short": {
+      "samples": 341,
+      "frames": 7,
+      "windows": 1
+    },
+    "aligned": {
+      "samples": 1584,
+      "frames": 33,
+      "windows": 6
+    },
+    "half_even": {
+      "samples": 1176,
+      "frames": 24,
+      "windows": 5
+    },
+    "half_odd": {
+      "samples": 1224,
+      "frames": 24,
+      "windows": 5
+    }
+  },
+  "diffusers_version": "0.37.1",
+  "files": {
+    "short_audio.npy": "83d1e669acda39fc25917122d0faba19ce02420e535f93ecb23c9c1cc6e9062e",
+    "short_sample.npy": "234c5892b9b33966351dd7f4df0bfd256c0e309cff6d57d944bc08a159f29f71",
+    "short_mean.npy": "54a3cb365a464fb19ef7a4f5429b49ed67e2b4bce942276eae5e5c11acd3c329",
+    "short_std.npy": "34a3d7c17fc0f3fb7858bae65eac84f28fcb199ff1b8d44d0ce50b8010c6ba9a",
+    "short_noise.npy": "41f37ab22d5782bad287c62040838dc39872526d6814cc3e55d43b78a669dac5",
+    "aligned_audio.npy": "b828af7befa6c570ca4454da8f30fdea9aeeb923530746055aeed4cb388e200f",
+    "aligned_sample.npy": "6d86f2146023194bc8c73669fc57b3d933273966079e358272582033a928cea6",
+    "aligned_mean.npy": "fb9851040c7c1c055b665e8511f53c8658787683748738875d95ccbc17ec1496",
+    "aligned_std.npy": "66734cc71cb5fffcf76cae86883b3793d46892cf9916a6764b99dead19179314",
+    "aligned_noise.npy": "b2d8d423886f8d2842767b49368553cc86bc12a79480b2cbb9e58d5675780e15",
+    "half_even_audio.npy": "19caa325e7498163fcea796b54d4821d328c7a71f36cbf8c3f5a98047873c819",
+    "half_even_sample.npy": "f4bf878e931f611cace735b20520d4aae4168b3301d435884ae1b7480b3b1717",
+    "half_even_mean.npy": "dc89a45b3ada8258485e3754747555048c88d16242792fc9b02929690ea17481",
+    "half_even_std.npy": "fdde6ae0b7cc3823aa43ddcc45ea4afd8d70bf3b84b495ab03877a632844a95e",
+    "half_even_noise.npy": "99ab6009179947b8a742c9df2f3f2bf25c3a39b11bfcb2b16a1b4861a6340dcc",
+    "half_odd_audio.npy": "3133d76afc0ad10c21529e61f8b2bc3ff692dee6e67e5ff5e2a27bf3eedfc00c",
+    "half_odd_sample.npy": "7bb5a2be04d0266d174f8274485141dabdf7f3608d21480c732283c9a0c52841",
+    "half_odd_mean.npy": "bd1b52c49803235ba1f0de68103296fca82a230b44ffa3e0bbc2348e48bdf160",
+    "half_odd_std.npy": "002465de421107c95b01ca0ca3cb9bb4565f6017676f2a3df10f5a12282286ec",
+    "half_odd_noise.npy": "44619a9695ece6813cc1d7b30f1ed71b69534f122974cdac2cb1205d6cd57d76"
+  }
+}

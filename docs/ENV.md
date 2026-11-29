@@ -260,6 +260,9 @@ that only exist as a prefix, or that nothing reads, are not listed.
 
 | Variable | Affected Components | Description | Default |
 | --- | --- | --- | --- |
+| `TURBOSPARK_ACE_STEP15_APP_E2E` | `TurboSparkApp` tests (ACE-Step 1.5) | Test only. `1` runs the app's generate and restyle tests on the real checkpoint; also needs a `TURBOSPARK_HOME` with `ace-step15-turbo` installed. | unset (test skips) |
+| `TURBOSPARK_ACE_STEP15_COVER_REF` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Reference directory from `gen_ace_step15_e2e_reference.py --cover` for the real restyle tests. | unset (test panics) |
+| `TURBOSPARK_ACE_STEP15_COVER_TILED_REF` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Reference directory from `gen_ace_step15_cover_fixtures.py --real-tiled` for the tiled source encode tests. | unset (test panics) |
 | `TURBOSPARK_ACE_STEP15_DIT` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Path to the `acestep-v15-turbo` DiT checkpoint directory read by the ignored real-checkpoint DiT, silence-latent and Metal tests. | unset (test panics) |
 | `TURBOSPARK_ACE_STEP15_DIT_REF` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Directory of reference DiT tensors the real-checkpoint DiT tests compare against. | unset (test panics) |
 | `TURBOSPARK_ACE_STEP15_E2E_DCW_REF` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Reference output for the end-to-end text2music test run with DCW enabled. | unset (test panics) |

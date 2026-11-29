@@ -17,7 +17,7 @@ Installing `turbospark-cli` or the Homebrew cask provides these utilities on you
 | `turbospark-speak` | Speaks text with Fish Audio Drama 3: free-reference speech or consented cloning. |
 | `turbospark-enhance` | Cleans speech in a WAV recording (voice isolation, noise suppression), or separates vocals from music with `--task separate`. |
 | `turbospark-steer` | Trait steering: extracts a behavior direction (refusals, slop, humor, sycophancy, emotional tone) from a model's own activations and checks it. |
-| `turbospark-music` | Generates 44.1 kHz stereo music tracks with MiniMax Music 3. |
+| `turbospark-music` | Generates music with ACE-Step 1.5 Turbo (48 kHz stereo, including restyle) or MiniMax Music 3 (44.1 kHz stereo). |
 | `turbospark-image` | Native Metal image diffusion generator for Z-Image-Turbo. |
 | `turbospark-ocr` | Reads page images to text with the Core ML Unlimited OCR pipeline (macOS 15+). |
 | `turbospark-acp-agent` | The local engine behind `turbospark acp`: Agent Client Protocol over stdio, with a model loaded on the first prompt (`--model` required, `--allow-root DIR` restricts session workspaces). |

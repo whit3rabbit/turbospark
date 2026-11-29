@@ -26,6 +26,18 @@ DCW). With `--dcw` it is upstream's acestep/models/turbo file, which
 upstream's loader copies over the checkpoint's at load, run with its
 default DCW (double, 0.05 / 0.02, haar; needs pytorch-wavelets 1.3.0).
 No LM planner either way. Writes outside the repository.
+
+With `--cover <pcm16 48 kHz stereo wav>` it instead writes the restyle
+("cover") reference, always through upstream's turbo file with DCW (what
+upstream runs): the first 10 s (plus 1000 samples) of the wav through
+upstream's `_normalize_audio_to_stereo_48k` and `tiled_encode` (posterior
+noise saved for replay), upstream's `_prepare_text_conditioning_inputs`
+for the cover prompt and the resized non-cover prompt, and
+`generate_audio` with `is_covers=1`, once per entry of `COVER_CASES`
+(each in its own subdirectory):
+
+    ../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_e2e_reference.py \
+        ../ACE-Step-1.5 <checkpoint root> <out dir> --cover <wav>
 """
 
 from __future__ import annotations
@@ -51,6 +63,21 @@ REQUEST = dict(
     seed=1234,
     shift=3.0,
 )
+
+
+COVER_REQUEST = dict(
+    caption="heavy metal band, distorted electric guitars, pounding drums",
+    lyrics="[Instrumental]",
+    language="en",
+    bpm=None,
+    key_scale="",
+    time_signature="",
+    seed=4321,
+    shift=3.0,
+)
+# name -> (audio_cover_strength, cover_noise_strength)
+COVER_CASES = {"s50_n00": (0.5, 0.0), "s50_n20": (0.5, 0.2)}
+COVER_SAMPLES = 10 * 48000 + 1000
 
 
 def load(name: str, path: Path):
@@ -181,8 +208,167 @@ def main(upstream: Path, root: Path, out: Path, use_dcw: bool) -> None:
     print(f"frames {frames}, audio {tuple(arrays['audio'].shape)}, peak {float(peak.max()):.3f} -> {out}")
 
 
+def write_case(out: Path, arrays: dict, meta: dict) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    for k, v in arrays.items():
+        np.save(out / f"{k}.npy", np.ascontiguousarray(v))
+    files = {f"{k}.npy": hashlib.sha256((out / f"{k}.npy").read_bytes()).hexdigest() for k in arrays}
+    (out / "request.json").write_text(json.dumps(dict(meta, files=files), indent=2) + "\n")
+
+
+def cover(upstream: Path, root: Path, out: Path, wav_path: Path) -> None:
+    prompts = load("gen_prompt", HERE / "gen_ace_step15_prompt_fixtures.py")
+    prompts.stub_modules(upstream)
+    tiled = load("gen_cover", HERE / "gen_ace_step15_cover_fixtures.py")
+    encoder_cls = tiled.encoder_mixins(upstream)
+    # encoder_mixins stubs the package root; the prompt helpers need the
+    # real constants again.
+    prompts.stub_modules(upstream)
+    constants = sys.modules["acestep.constants"]
+    handler = upstream / "acestep" / "core" / "generation" / "handler"
+    sys.modules["soundfile"] = __import__("types").ModuleType("soundfile")
+    io_audio = load("ace_io_audio", handler / "io_audio.py")
+    # diffusers probes for soundfile by spec, which the stub does not have.
+    del sys.modules["soundfile"]
+    meta = load("ace_metadata_utils", handler / "metadata_utils.py")
+    prompt = load("ace_prompt_utils", handler / "prompt_utils.py")
+    conditioning = load("ace_conditioning_text", handler / "conditioning_text.py")
+    r = COVER_REQUEST
+
+    from diffusers import AutoencoderOobleck
+    from transformers import AutoModel, AutoTokenizer
+
+    pcm = tiled.read_pcm16(wav_path, COVER_SAMPLES)
+    prepared = io_audio.IoAudioMixin()._normalize_audio_to_stereo_48k(torch.from_numpy(pcm.T.copy()), 48000)
+    seconds = prepared.shape[-1] / 48000.0
+
+    vae = AutoencoderOobleck.from_pretrained(str(root / "vae"), torch_dtype=torch.float32).eval()
+    posterior, windows = tiled.tiled_posterior(encoder_cls, vae, prepared, 30 * 48000, 2 * 48000, 139)
+    src = posterior["sample"].transpose(0, 1)[None].contiguous()
+    frames = src.shape[1]
+    assert frames >= 128
+    del vae
+
+    text_dir = root / "Qwen3-Embedding-0.6B"
+
+    class Handler(conditioning.ConditioningTextMixin, meta.MetadataMixin, prompt.PromptMixin):
+        pass
+
+    h = Handler()
+    h.text_tokenizer = AutoTokenizer.from_pretrained(str(text_dir))
+    assert h.text_tokenizer.pad_token == "<|endoftext|>", h.text_tokenizer.pad_token
+    metas = h._parse_metas([h._build_metadata_dict(r["bpm"], r["key_scale"], r["time_signature"], seconds)])
+    prepared_text = h._prepare_text_conditioning_inputs(
+        1,
+        [constants.TASK_INSTRUCTIONS["cover"]],
+        [r["caption"]],
+        [r["lyrics"]],
+        metas,
+        [r["language"]],
+        0.5,
+    )
+    text_inputs, cap_ids, cap_mask, lyr_ids, lyr_mask, plain_ids, plain_mask = prepared_text
+    enc_model = AutoModel.from_pretrained(str(text_dir), torch_dtype=torch.float32).eval()
+    with torch.inference_mode():
+        text_hidden = enc_model(input_ids=cap_ids).last_hidden_state
+        plain_hidden = enc_model(input_ids=plain_ids).last_hidden_state
+        lyric_hidden = enc_model.embed_tokens(lyr_ids)
+    del enc_model
+
+    dit_mod = load("gen_dit", HERE / "gen_ace_step15_dit_fixtures.py")
+    dit_dir = root / "acestep-v15-turbo"
+    mod = upstream_turbo(upstream)
+    model = mod.AceStepConditionGenerationModel.from_pretrained(str(dit_dir), torch_dtype=torch.float32).eval()
+    dit_mod.check_reference(model)
+    silence = torch.load(dit_dir / "silence_latent.pt", map_location="cpu", weights_only=True).transpose(1, 2).float()
+    chunk = torch.ones(1, frames, src.shape[-1])
+    with torch.inference_mode():
+        noise = model.prepare_noise(torch.cat([src, chunk], dim=-1), r["seed"])
+        quantized, _, _ = model.tokenize(src, silence, torch.ones(1, frames))
+        hints = model.detokenize(quantized)[:, :frames, :]
+
+    results = {}
+    for name, (strength, noise_strength) in COVER_CASES.items():
+        with torch.inference_mode():
+            result = model.generate_audio(
+                text_hidden_states=text_hidden,
+                text_attention_mask=cap_mask.bool(),
+                lyric_hidden_states=lyric_hidden,
+                lyric_attention_mask=lyr_mask.bool(),
+                refer_audio_acoustic_hidden_states_packed=silence[:, :750, :],
+                refer_audio_order_mask=torch.zeros(1, dtype=torch.long),
+                src_latents=src,
+                chunk_masks=chunk,
+                is_covers=torch.ones(1, dtype=torch.long),
+                silence_latent=silence,
+                seed=r["seed"],
+                shift=r["shift"],
+                infer_method="ode",
+                audio_cover_strength=strength,
+                non_cover_text_hidden_states=plain_hidden,
+                non_cover_text_attention_mask=plain_mask,
+                cover_noise_strength=noise_strength,
+                dcw_enabled=True,
+                dcw_mode="double",
+                dcw_scaler=0.05,
+                dcw_high_scaler=0.02,
+                dcw_wavelet="haar",
+            )
+        results[name] = result["target_latents"]
+        print(f"{name}: sampled", flush=True)
+    del model
+
+    vae = AutoencoderOobleck.from_pretrained(str(root / "vae"), torch_dtype=torch.float32).eval()
+    for name, latents in results.items():
+        strength, noise_strength = COVER_CASES[name]
+        with torch.inference_mode():
+            wav = vae.decode(latents.transpose(1, 2).contiguous()).sample
+        peak = wav.abs().amax(dim=[1, 2], keepdim=True)
+        if torch.any(peak > 1.0):
+            wav = wav / peak.clamp(min=1.0)
+        write_case(
+            out / name,
+            {
+                # Interleaved [samples, 2], as a host sends it.
+                "source": pcm.astype(np.float32),
+                "vae_noise": posterior["noise"].numpy().astype(np.float32),
+                "source_latents": src[0].numpy().astype(np.float32),
+                "cover_hints": hints[0].numpy().astype(np.float32),
+                "caption_ids": cap_ids[0].numpy().astype(np.int32),
+                "plain_ids": plain_ids[0].numpy().astype(np.int32),
+                "noise": noise[0].numpy().astype(np.float32),
+                "latents": latents[0].numpy().astype(np.float32),
+                "audio": wav[0].numpy().astype(np.float32),
+            },
+            dict(
+                r,
+                cover_strength=strength,
+                cover_noise_strength=noise_strength,
+                frames=frames,
+                encode_windows=windows,
+                caption_prompt=text_inputs[0],
+                peak=float(peak.max()),
+                dcw=True,
+            ),
+        )
+        print(f"{name}: frames {frames}, peak {float(peak.max()):.3f} -> {out / name}")
+
+
 if __name__ == "__main__":
-    args = [a for a in sys.argv[1:] if a != "--dcw"]
+    args = sys.argv[1:]
+    wav = None
+    if "--cover" in args:
+        at = args.index("--cover")
+        wav = Path(args[at + 1])
+        del args[at : at + 2]
+    use_dcw = "--dcw" in args
+    args = [a for a in args if a != "--dcw"]
     if len(args) != 3:
-        sys.exit("usage: gen_ace_step15_e2e_reference.py <ACE-Step-1.5> <checkpoint root> <out dir> [--dcw]")
-    main(Path(args[0]).resolve(), Path(args[1]), Path(args[2]), "--dcw" in sys.argv)
+        sys.exit(
+            "usage: gen_ace_step15_e2e_reference.py <ACE-Step-1.5> <checkpoint root> <out dir> "
+            "[--dcw | --cover <wav>]"
+        )
+    if wav is not None:
+        cover(Path(args[0]).resolve(), Path(args[1]), Path(args[2]), wav)
+    else:
+        main(Path(args[0]).resolve(), Path(args[1]), Path(args[2]), use_dcw)

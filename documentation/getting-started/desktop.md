@@ -14,7 +14,7 @@ The application features dedicated workspaces accessible from the icon rail:
 * **Chat**: Multi-session conversational LLM interface with system instructions, parameter controls, tool calls, and conversation recall.
 * **Humanize**: Purpose-built text rewriting workspace powered by `humanizer-12b` with custom style rules and number slip audits.
 * **Images**: Prompt-to-image generation powered by Swift MLX (Z-Image Turbo and Qwen-Image 2.1 Turbo).
-* **Audio**: Recording and transcription in three modes with speaker naming and meeting notes, Voiceover, Voice Cloning, Voice Design, speech synthesis with Drama 3, OmniVoice, MegaTTS3 and Kokoro, and MiniMax music generation.
+* **Audio**: Recording and transcription in three modes with speaker naming and meeting notes, Voiceover, Voice Cloning, Voice Design, speech synthesis with Drama 3, OmniVoice, MegaTTS3 and Kokoro, and music generation with ACE-Step 1.5 Turbo or MiniMax Music 3.
 * **API & Decision Models**: Server configuration with an Embeddings tab, and the TypeSafe decision engine backed by the bundled OpenKind daemon.
 * **Model Hub**: Catalog exploration, hardware-fit recommendations, download progress, and disk management.
 
@@ -118,7 +118,7 @@ The Audio workspace provides recording, transcription, speech, and music. Each p
 
 * **Record & Transcribe**: Three modes picked from a pill switcher (Voice Notes, Meeting, Any Audio), each with its own takes and per-job models. Live text streams while recording, and finished takes support speaker naming, revision, and export to Text, SRT, WebVTT and JSON. Meeting takes gain a notes summary, timestamp jump chips, custom vocabulary, and cross-meeting speaker recognition. See [Speech to Text](../audio/speech-to-text.md).
 * **Voiceover**: Speaks a script without a reference; Drama 3 and OmniVoice pick the voice. **Voice Cloning**: Drama 3, OmniVoice, MegaTTS3 and Qwen3-TTS Base behind the consent gate, with Drama 3 asking for the reference's transcript. **Voice Design**: describe a voice in words. See [Text to Speech and Voice Cloning](../audio/text-to-speech.md).
-* **Music**: Generate tracks with MiniMax Music 3 using the built-in prompt builder and lyrics guide, including the experimental Turbo 8-step checkpoint. See [Music Generation](../audio/music-generation.md).
+* **Music**: Generate tracks with ACE-Step 1.5 Turbo (the default) or MiniMax Music 3, using styles and examples, the prompt builder and the lyrics guide. ACE-Step can also restyle an existing song. See [Music Generation](../audio/music-generation.md).
 
 Recording access is asked for only after the user allows it: starting a recording opens an access sheet that explains how audio is used and shows each permission's state, the macOS prompt appears only after **Allow**, and declining leaves import, transcription and editing usable.
 

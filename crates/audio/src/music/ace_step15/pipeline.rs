@@ -1,8 +1,8 @@
-//! ACE-Step 1.5 text2music, end to end: prompt, text encoder, condition
-//! encoder, turbo sampling, VAE decode.
+//! ACE-Step 1.5 text2music and restyle (upstream "cover"), end to end:
+//! prompt, text encoder, condition encoder, turbo sampling, VAE decode.
 //!
 //! Reference: upstream's handler at the pinned commit for the inputs it
-//! builds for one text2music request (`prepare_batch_data`,
+//! builds for one request (`prepare_batch_data`,
 //! `_prepare_text_conditioning_inputs`, `_build_chunk_masks_and_src_latents`,
 //! `infer_refer_latent`, `_prepare_target_latents_and_wavs`) and the
 //! decode post-processing (`generate_music_decode.py`):
@@ -15,6 +15,22 @@
 //! - the silence latent comes from the checkpoint's `silence_latent.pt`
 //!   through [`super::silence::read_pt`], which never unpickles;
 //! - the decoded waveform is divided by its peak when the peak exceeds 1.
+//!
+//! A restyle ([`Text2Music::source`]) differs as upstream's `cover` task
+//! does, with `generate_audio` of the turbo modeling file:
+//!
+//! - the source is prepared ([`super::source`]), tiled-encoded (30 s
+//!   windows, 2 s overlap) and *sampled* from the posterior; its latent
+//!   length is the output length and its duration goes into the metadata;
+//! - the context channels hold the 5 Hz FSQ round trip of those latents
+//!   and the caption carries the cover instruction;
+//! - after `int(steps * cover_strength)` steps the loop switches to the
+//!   silence context and the same caption under the default instruction,
+//!   padded or cut to the cover prompt's token count (the DiT attends to
+//!   that padding, so it matters);
+//! - `noise_strength` starts from the noised *raw* source latents and
+//!   drops the earlier steps, which also moves the switch step;
+//! - the timbre reference stays the silence latent.
 //!
 //! Not reproduced: torch's RNG (the initial noise comes from [`gaussian`]
 //! or the caller, so a seed does not give upstream's audio). Upstream's
@@ -29,10 +45,15 @@ use turbospark_model_io::safetensors::SafetensorsFile;
 
 use super::dcw::Dcw;
 use super::dit::{
-    sample_turbo, turbo_schedule, ConditionEncoder, Conditioning, Dit, StepCondition,
+    cover_noise_start, cover_switch_step, renoise, sample_turbo, turbo_schedule, ConditionEncoder,
+    Conditioning, Dit, StepCondition,
 };
-use super::prompt::{caption_prompt, lyric_prompt, Metas, PromptTokenizer, Task};
+use super::prompt::{
+    caption_prompt, lyric_prompt, Metas, PromptTokenizer, Task, DEFAULT_DIT_INSTRUCTION,
+};
+use super::source::{check_source, prepare_source};
 use super::text::TextEncoder;
+use super::tokenizer::{cover_hints, AudioDetokenizer, AudioTokenizer};
 use super::transformer::{AceConfig, Loader};
 use super::vae::{OobleckConfig, OobleckVae};
 use crate::backend::ComputeBackend;
@@ -51,8 +72,32 @@ const MIN_FRAMES: usize = 128;
 /// on the real checkpoint.
 const DECODE_CHUNK: usize = 512;
 const DECODE_OVERLAP: usize = 64;
+/// Tiled source encode, in samples: upstream's 30 s windows with 2 s of
+/// overlap on each side.
+const ENCODE_CHUNK: usize = 30 * SAMPLE_RATE as usize;
+const ENCODE_OVERLAP: usize = 2 * SAMPLE_RATE as usize;
+/// Separates the VAE posterior draw from the diffusion noise of one seed.
+const VAE_SEED: u64 = 0x5EED_50DA_7A1E_0001;
 
-/// One text2music request.
+/// The song a restyle keeps the melody, rhythm and structure of.
+#[derive(Debug, Clone, Copy)]
+pub struct Source<'a> {
+    /// Interleaved samples at `sample_rate`.
+    pub pcm: &'a [f32],
+    pub sample_rate: u32,
+    pub channels: usize,
+    /// Upstream `audio_cover_strength`, 0 through 1: the share of the
+    /// steps that follow the source hints.
+    pub cover_strength: f32,
+    /// Upstream `cover_noise_strength`, 0 through 1: 0 starts from noise,
+    /// higher starts nearer the source and runs fewer steps.
+    pub noise_strength: f32,
+    /// Standard-normal draw for the VAE posterior sample, channel-major
+    /// `[64, frames]`, replacing the seeded one (parity tests).
+    pub vae_noise: Option<&'a [f32]>,
+}
+
+/// One text2music or restyle request.
 #[derive(Debug, Clone)]
 pub struct Text2Music<'a> {
     pub caption: &'a str,
@@ -64,6 +109,7 @@ pub struct Text2Music<'a> {
     pub bpm: Option<u32>,
     pub key_scale: &'a str,
     pub time_signature: &'a str,
+    /// Ignored with a `source`, which sets the length.
     pub duration_seconds: f64,
     /// Turbo shift; rounded to the trained 1, 2 or 3.
     pub shift: f32,
@@ -74,14 +120,24 @@ pub struct Text2Music<'a> {
     /// Wavelet sampler correction; upstream's turbo default is
     /// [`Dcw::TURBO`], `None` reproduces the checkpoint's own sampler.
     pub dcw: Option<Dcw>,
+    /// Restyle this song instead of generating from noise alone.
+    pub source: Option<Source<'a>>,
 }
 
 /// Where a run is, for progress and cancellation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
+    /// Encoding window `index` of `total` of a restyle's source.
+    Source {
+        index: usize,
+        total: usize,
+    },
     Text,
     Condition,
-    Step { index: usize, total: usize },
+    Step {
+        index: usize,
+        total: usize,
+    },
     Decode,
 }
 
@@ -94,6 +150,10 @@ pub struct Generated {
     /// Time-major `[frames, 64]` latents before decode.
     pub latents: Vec<f32>,
     pub frames: usize,
+    /// A restyle's sampled source latents and their FSQ round trip,
+    /// time-major `[frames, 64]`; empty for text2music.
+    pub source_latents: Vec<f32>,
+    pub cover_hints: Vec<f32>,
     pub caption_truncated: bool,
     pub lyrics_truncated: bool,
     pub timings: Timings,
@@ -101,6 +161,8 @@ pub struct Generated {
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Timings {
+    /// Source preparation and VAE encode; zero for text2music.
+    pub source: Duration,
     pub text: Duration,
     pub condition: Duration,
     pub sampling: Duration,
@@ -144,6 +206,20 @@ pub struct AceStep15 {
     silence: Vec<f32>,
     silence_frames: usize,
     acoustic: usize,
+    /// FSQ tokenizer and detokenizer, loaded at the first restyle so a
+    /// text2music session does not pay for them.
+    codec: Option<(AudioTokenizer, AudioDetokenizer)>,
+    dit_weights: std::path::PathBuf,
+    config: AceConfig,
+    backend: Option<Rc<dyn ComputeBackend>>,
+}
+
+/// A restyle's encoded source.
+struct EncodedSource {
+    /// Time-major `[frames, 64]` posterior sample.
+    latents: Vec<f32>,
+    frames: usize,
+    seconds: f64,
 }
 
 impl AceStep15 {
@@ -250,7 +326,101 @@ impl AceStep15 {
             silence,
             silence_frames: frames,
             acoustic,
+            codec: None,
+            dit_weights: dit_dir.join("model.safetensors"),
+            config,
+            backend,
         })
+    }
+
+    /// Prepares and encodes a restyle's source; `Ok(None)` on cancel.
+    fn encode_source(
+        &self,
+        seed: u64,
+        source: &Source<'_>,
+        progress: &mut impl FnMut(Stage) -> bool,
+    ) -> Result<Option<EncodedSource>> {
+        let a = self.acoustic;
+        let (audio, samples) = prepare_source(source.pcm, source.sample_rate, source.channels)?;
+        let seconds = samples as f64 / f64::from(SAMPLE_RATE);
+        // Upstream does not encode silence; it substitutes the silence
+        // latent.
+        if audio.iter().all(|v| v.abs() < 1e-6) {
+            if !progress(Stage::Source { index: 0, total: 1 }) {
+                return Ok(None);
+            }
+            let frames = samples / self.vae.config().hop_length();
+            return Ok(Some(EncodedSource {
+                latents: self.silence_slice(frames),
+                frames,
+                seconds,
+            }));
+        }
+        let Some(moments) = self.vae.encode_tiled(
+            &audio,
+            samples,
+            ENCODE_CHUNK,
+            ENCODE_OVERLAP,
+            |index, total| progress(Stage::Source { index, total }),
+        )?
+        else {
+            return Ok(None);
+        };
+        let frames = moments.frames;
+        let sample = match source.vae_noise {
+            Some(noise) => moments.sample(noise)?,
+            None => moments.sample(&gaussian(seed ^ VAE_SEED, a * frames))?,
+        };
+        let mut latents = vec![0.0f32; frames * a];
+        for f in 0..frames {
+            for c in 0..a {
+                latents[f * a + c] = sample[c * frames + f];
+            }
+        }
+        Ok(Some(EncodedSource {
+            latents,
+            frames,
+            seconds,
+        }))
+    }
+
+    /// The 5 Hz FSQ round trip of the source latents (`prepare_condition`
+    /// with `is_covers`).
+    fn hints(&mut self, source: &EncodedSource) -> Result<Vec<f32>> {
+        if self.codec.is_none() {
+            let file = SafetensorsFile::open(&self.dit_weights)?;
+            let loader = match &self.backend {
+                Some(b) => Loader::with_backend(&file, b.clone()),
+                None => Loader::cpu(&file),
+            };
+            self.codec = Some((
+                AudioTokenizer::load(&loader, &self.config)?,
+                AudioDetokenizer::load(&loader, &self.config)?,
+            ));
+        }
+        let Some((tokenizer, detokenizer)) = &self.codec else {
+            return Err(SpeechError::Unsupported {
+                why: "the FSQ tokenizer did not load".into(),
+            });
+        };
+        cover_hints(
+            tokenizer,
+            detokenizer,
+            &source.latents,
+            source.frames,
+            &self.silence,
+        )
+    }
+
+    /// Context channels: `[frames, 64]` latents and an all-ones chunk mask.
+    fn context(&self, latents: &[f32]) -> Vec<f32> {
+        let a = self.acoustic;
+        let mut context = Vec::with_capacity(2 * latents.len());
+        for row in latents.chunks_exact(a) {
+            context.extend_from_slice(row);
+            context.extend(std::iter::repeat_n(1.0f32, a));
+        }
+        context
     }
 
     /// `_get_silence_latent_slice`: the first `len` frames, tiled when the
@@ -271,22 +441,54 @@ impl AceStep15 {
         (samples / 1920).max(MIN_FRAMES)
     }
 
-    /// Runs one request. `progress` sees each stage before it runs and
-    /// cancels the run by returning false (`Ok(None)`).
+    /// Runs one request, text2music or restyle. `progress` sees each stage
+    /// before it runs and cancels the run by returning false (`Ok(None)`).
     pub fn text2music(
         &mut self,
         req: &Text2Music<'_>,
         mut progress: impl FnMut(Stage) -> bool,
     ) -> Result<Option<Generated>> {
-        let d = req.duration_seconds;
-        if !(d.is_finite() && d > 0.0 && d <= MAX_DURATION_SECONDS) {
-            return Err(SpeechError::Input {
-                why: format!("duration {d} s outside (0, {MAX_DURATION_SECONDS}]"),
-            });
+        match &req.source {
+            None => {
+                let d = req.duration_seconds;
+                if !(d.is_finite() && d > 0.0 && d <= MAX_DURATION_SECONDS) {
+                    return Err(SpeechError::Input {
+                        why: format!("duration {d} s outside (0, {MAX_DURATION_SECONDS}]"),
+                    });
+                }
+            }
+            Some(source) => {
+                check_source(source.pcm.len(), source.sample_rate, source.channels)?;
+                let unit = 0.0..=1.0;
+                if !(unit.contains(&source.cover_strength) && unit.contains(&source.noise_strength))
+                {
+                    return Err(SpeechError::Input {
+                        why: format!(
+                            "cover strength {} and noise strength {} must be 0 through 1",
+                            source.cover_strength, source.noise_strength
+                        ),
+                    });
+                }
+            }
         }
         let mut timings = Timings::default();
         let a = self.acoustic;
-        let frames = Self::frames_for(d);
+
+        let started = Instant::now();
+        let encoded = match &req.source {
+            None => None,
+            Some(source) => {
+                let Some(encoded) = self.encode_source(req.seed, source, &mut progress)? else {
+                    return Ok(None);
+                };
+                timings.source = started.elapsed();
+                Some(encoded)
+            }
+        };
+        let (frames, duration) = match &encoded {
+            Some(e) => (e.frames, e.seconds),
+            None => (Self::frames_for(req.duration_seconds), req.duration_seconds),
+        };
 
         if !progress(Stage::Text) {
             return Ok(None);
@@ -296,40 +498,67 @@ impl AceStep15 {
             bpm: req.bpm,
             key_scale: req.key_scale.to_string(),
             time_signature: req.time_signature.to_string(),
-            duration_seconds: Some(d),
+            duration_seconds: Some(duration),
         };
-        let caption = self.tokenizer.caption(&caption_prompt(
-            Task::Text2Music.instruction(),
-            req.caption,
-            &metas,
-        ))?;
+        let task = if encoded.is_some() {
+            Task::Cover
+        } else {
+            Task::Text2Music
+        };
+        let caption =
+            self.tokenizer
+                .caption(&caption_prompt(task.instruction(), req.caption, &metas))?;
         let lyrics = self
             .tokenizer
             .lyrics(&lyric_prompt(req.lyrics, req.language))?;
         let text = self.text.encode_caption(&caption.ids)?;
         let lyric = self.text.embed_lyrics(&lyrics.ids)?;
+        let mut caption_truncated = caption.truncated;
+        // The caption for the steps after a restyle leaves the source:
+        // upstream resizes its ids to the cover prompt's length.
+        let plain_text = match &req.source {
+            Some(source) if source.cover_strength < 1.0 => {
+                let plain = self.tokenizer.caption(&caption_prompt(
+                    DEFAULT_DIT_INSTRUCTION,
+                    req.caption,
+                    &metas,
+                ))?;
+                caption_truncated |= plain.truncated;
+                let mut ids = plain.ids;
+                ids.resize(caption.ids.len(), self.tokenizer.pad_id()?);
+                Some(self.text.encode_caption(&ids)?)
+            }
+            _ => None,
+        };
         timings.text = started.elapsed();
 
         if !progress(Stage::Condition) {
             return Ok(None);
         }
         let started = Instant::now();
+        let hints = match &encoded {
+            Some(e) => self.hints(e)?,
+            None => Vec::new(),
+        };
+        let silence = self.silence_slice(frames);
+        let context = self.context(if encoded.is_some() { &hints } else { &silence });
         let refer = &self.silence[..REFERENCE_FRAMES * a];
-        let (enc, enc_seq) = self.cond.forward(&Conditioning {
-            text: &text,
-            text_len: caption.ids.len(),
-            lyric: &lyric,
-            lyric_len: lyrics.ids.len(),
-            refer,
-            refer_len: REFERENCE_FRAMES,
-        })?;
-        let enc = self.dit.embed_condition(&enc, enc_seq)?;
-        let src = self.silence_slice(frames);
-        let mut context = Vec::with_capacity(frames * 2 * a);
-        for f in 0..frames {
-            context.extend_from_slice(&src[f * a..(f + 1) * a]);
-            context.extend(std::iter::repeat_n(1.0f32, a));
-        }
+        let condition = |text: &[f32]| -> Result<(Vec<f32>, usize)> {
+            let (enc, enc_seq) = self.cond.forward(&Conditioning {
+                text,
+                text_len: caption.ids.len(),
+                lyric: &lyric,
+                lyric_len: lyrics.ids.len(),
+                refer,
+                refer_len: REFERENCE_FRAMES,
+            })?;
+            Ok((self.dit.embed_condition(&enc, enc_seq)?, enc_seq))
+        };
+        let (enc, enc_seq) = condition(&text)?;
+        let plain = match &plain_text {
+            Some(text) => Some((condition(text)?, self.context(&silence))),
+            None => None,
+        };
         let noise = match req.noise {
             Some(n) if n.len() == frames * a => n.to_vec(),
             Some(n) => {
@@ -339,23 +568,50 @@ impl AceStep15 {
             }
             None => gaussian(req.seed, frames * a),
         };
+        // A noise strength starts part way down the schedule, from the
+        // source latents themselves (not the FSQ hints).
+        let entry = req
+            .source
+            .as_ref()
+            .and_then(|s| cover_noise_start(req.shift, s.noise_strength));
+        let (noise, skip) = match (entry, &encoded) {
+            (Some((skip, t)), Some(e)) => (renoise(&e.latents, &noise, t), skip),
+            _ => (noise, 0),
+        };
         timings.condition = started.elapsed();
 
         let started = Instant::now();
         let schedule = turbo_schedule(req.shift);
+        let schedule = &schedule[skip..];
         let total = schedule.len();
+        // The switch step counts the steps that remain.
+        let switch = req
+            .source
+            .as_ref()
+            .and_then(|s| cover_switch_step(total, s.cover_strength));
+        let fallback = match (switch, &plain) {
+            (Some(at), Some(((enc, enc_seq), context))) => Some((
+                at,
+                StepCondition {
+                    context,
+                    enc,
+                    enc_seq: *enc_seq,
+                },
+            )),
+            _ => None,
+        };
         let mut cancelled = false;
         let latents = sample_turbo(
             &self.dit,
             &noise,
             frames,
-            &schedule,
+            schedule,
             StepCondition {
                 context: &context,
                 enc: &enc,
                 enc_seq,
             },
-            None,
+            fallback,
             req.dcw,
             |index| {
                 let go = progress(Stage::Step { index, total });
@@ -403,7 +659,9 @@ impl AceStep15 {
             samples,
             latents,
             frames,
-            caption_truncated: caption.truncated,
+            source_latents: encoded.map(|e| e.latents).unwrap_or_default(),
+            cover_hints: hints,
+            caption_truncated,
             lyrics_truncated: lyrics.truncated,
             timings,
         }))

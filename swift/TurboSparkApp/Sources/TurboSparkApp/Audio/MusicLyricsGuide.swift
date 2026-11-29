@@ -1,24 +1,11 @@
 import Foundation
 
-/// Lyrics-side reference for MiniMax Music: the section tags the model reads
-/// and helpers that add them to the lyrics field.
+/// Helpers that add a model's section tags to the lyrics field.
 ///
 /// The tag names are literal tokens the model reads, so they are not
 /// localized. The writing tips live in the view, where they are.
 enum MusicLyricsGuide {
-    /// Section tags from the model's prompting guide.
-    static let sectionTags = [
-        "intro", "verse", "pre-chorus", "chorus", "post-chorus", "bridge", "instrumental", "solo", "outro"
-    ]
-
-    /// Common layouts, as tag sequences. Shown by their sequence, so no
-    /// layout needs a name or a translation.
-    static let layouts: [[String]] = [
-        ["verse", "chorus", "verse", "chorus", "outro"],
-        ["intro", "verse", "pre-chorus", "chorus", "verse", "pre-chorus", "chorus", "bridge", "chorus", "outro"],
-        ["intro", "verse", "chorus", "verse", "chorus", "solo", "chorus", "outro"],
-        ["intro", "instrumental", "solo", "instrumental", "outro"]
-    ]
+    // The tags and layouts differ per model: see `MusicModelDescriptor`.
 
     static func line(for tag: String) -> String { "[\(tag)]" }
 
@@ -32,7 +19,7 @@ enum MusicLyricsGuide {
         guard !tags.isEmpty else { return lyrics }
         let existing = lyrics.trimmingCharacters(in: .whitespacesAndNewlines)
         let block = tags.map(line(for:)).joined(separator: "\n\n") + "\n"
-        if existing.isEmpty || existing == AudioWorkspaceController.instrumentalLyrics { return block }
+        if AudioWorkspaceController.isInstrumental(existing) { return block }
         return existing + "\n\n" + block
     }
 }

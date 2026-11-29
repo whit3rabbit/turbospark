@@ -68,6 +68,6 @@ final class AudioWorkspaceMusicLyricsTests: XCTestCase {
             .appendingPathComponent("crates/audio/tests/fixtures/minimax_music3_turbo_config.json")
         let data = try Data(contentsOf: fixture)
         XCTAssertEqual(AudioMusicSamplingRecommendation.fromConfig(data), .init(profile: "Turbo", steps: 8))
-        XCTAssertEqual(AudioWorkspaceController.defaultMusicProfileAlias, "minimax-music3-turbo-4bit-8step")
+        XCTAssertEqual(AudioWorkspaceController.miniMaxMusicAlias, "minimax-music3-turbo-4bit-8step")
     }
 }

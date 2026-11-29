@@ -58,6 +58,19 @@ struct AudioRecipe: Codable, Equatable, Sendable {
     var experimentalBackend: String? = nil
     var speech: AudioSpeechSettings? = nil
     var music: AudioMusicSettings? = nil
+    /// ACE-Step's settings. Optional so recipes saved before it still decode.
+    var ace: AudioAceStepSettings? = nil
+    /// Music: ask for no vocals and keep the lyrics draft.
+    var instrumental: Bool? = nil
+    /// Music: render a source song in a new style (ACE-Step). Optional, like
+    /// `restyle`, so recipes saved before it still decode.
+    var restyling: Bool? = nil
+    var restyle: AudioRestyleSettings? = nil
+
+    var aceSettings: AudioAceStepSettings {
+        get { ace ?? AudioAceStepSettings() }
+        set { ace = newValue == AudioAceStepSettings() ? nil : newValue }
+    }
 
     var musicSettings: AudioMusicSettings {
         get { music ?? AudioMusicSettings() }
@@ -68,9 +81,33 @@ struct AudioRecipe: Codable, Equatable, Sendable {
         musicStepsOverride ?? (steps == 30 ? nil : steps)
     }
 
+    /// Stored audio the recipe itself points at, which must outlive the item
+    /// it was taken from.
+    var assetReferences: [String] {
+        (speech?.reference?.clips.map(\.assetReference) ?? [])
+            + (restyle?.source?.clips.map(\.assetReference) ?? [])
+    }
+
     var musicFrames: Int {
         Int(exactly: (durationSeconds * musicSettings.frameRate).rounded()) ?? 0
     }
+}
+
+/// The song a restyle starts from: the audio of a library item, held by its
+/// own asset references so deleting that item keeps the takes made from it.
+struct AudioRestyleSource: Codable, Equatable, Sendable {
+    var sourceID: UUID
+    var title: String
+    var clips: [AudioLibraryClip]
+    var duration: Double { clips.map { $0.offset + $0.duration }.max() ?? 0 }
+}
+
+struct AudioRestyleSettings: Codable, Equatable, Sendable {
+    var source: AudioRestyleSource? = nil
+    /// Share of the sampler steps that follow the source's structure.
+    var strength: Double = 0.5
+    /// How much the song starts from the source's sound instead of noise.
+    var noiseStrength: Double = 0
 }
 
 struct AudioMusicSettings: Codable, Equatable, Sendable {
@@ -271,7 +308,7 @@ struct AudioLibraryItem: Codable, Equatable, Identifiable, Sendable {
     var isEmptyGeneratedAttempt: Bool {
         (kind == .music || kind == .voiceover) && status != .draft && !hasPlayableAudio && transcripts.isEmpty
     }
-    var assetReferences: [String] { clips.map(\.assetReference) + (recipe.speech?.reference?.clips.map(\.assetReference) ?? []) }
+    var assetReferences: [String] { clips.map(\.assetReference) + recipe.assetReferences }
     func validate() throws {
         guard schemaVersion == 1, clips.count <= 100_000,
               clips.allSatisfy({ clip in
@@ -349,6 +386,9 @@ struct AudioWorkspacePreferences: Codable, Sendable {
     /// Fluid Speech Pro (CPU) transcripts without fillers and repeated
     /// words. Optional so older profiles decode; nil is off.
     var cleanTranscripts: Bool? = nil
+    /// The Music page's last duration per model family, in seconds. Optional
+    /// so older profiles decode.
+    var musicDurations: [String: Double]? = nil
 }
 
 final class AudioLibraryStore: @unchecked Sendable {
@@ -428,7 +468,7 @@ final class AudioLibraryStore: @unchecked Sendable {
     func savePreferences(_ value: AudioWorkspacePreferences) throws {
         lock.lock(); defer { lock.unlock() }
         let recipes: [AudioRecipe] = [value.recipe] + value.presets.map(\.recipe)
-        var references: [String] = recipes.flatMap { $0.speech?.reference?.clips.map(\.assetReference) ?? [] }
+        var references: [String] = recipes.flatMap(\.assetReferences)
         for settings in value.speechModes?.values ?? Dictionary<String, AudioSpeechSettings>().values {
             references.append(contentsOf: settings.reference?.clips.map(\.assetReference) ?? [])
         }

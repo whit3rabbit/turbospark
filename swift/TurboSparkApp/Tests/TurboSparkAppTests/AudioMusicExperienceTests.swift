@@ -74,6 +74,9 @@ final class AudioMusicExperienceTests: XCTestCase {
         // The model menu lists installed models, and a page selects only one of those.
         controller.installedPaths = Dictionary(uniqueKeysWithValues: controller.profiles.map { ($0.identity.alias, "/test/\($0.identity.alias)") })
         controller.selectPage(.music)
+        // MiniMax: these lifecycle cases must not depend on this Mac's memory,
+        // which ACE-Step's limit does.
+        controller.selectModel(AudioWorkspaceController.miniMaxMusicAlias)
         try await body(controller, library)
     }
 

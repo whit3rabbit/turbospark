@@ -109,7 +109,7 @@ extension AudioWorkspaceController {
         var item = AudioLibraryItem(title: title, kind: .recording)
         // A preset files its takes into its collection; a custom take is unfiled.
         if let preset { item.recordingPreset = preset.rawValue; item.collection = collectionName(for: preset) }
-        item.status = .draft; item.recipe = recipe; item.recipe.task = AudioTask.speechToText.rawValue
+        item.status = .draft; item.recipe = recipe.droppingUnusedRestyle(for: .speechToText); item.recipe.task = AudioTask.speechToText.rawValue
         // A copied reference would pin the previous voice's audio to this clip.
         if asVoiceReference { item.recipe.speech = nil }
         if let profile = selectedProfile, profile.identity.task == .speechToText {

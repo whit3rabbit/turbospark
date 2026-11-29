@@ -214,7 +214,7 @@ final class MusicLyricsGuideTests: XCTestCase {
     }
 
     func testEveryTagSitsAloneOnItsLine() {
-        for layout in MusicLyricsGuide.layouts {
+        for layout in MusicModelDescriptor.miniMax.layouts {
             let lyrics = MusicLyricsGuide.appending(layout, to: "first words")
             let tagLines = lyrics.split(separator: "\n").filter { $0.hasPrefix("[") }
             XCTAssertEqual(tagLines.count, layout.count)
@@ -223,8 +223,8 @@ final class MusicLyricsGuideTests: XCTestCase {
     }
 
     func testLayoutsOnlyUseKnownSectionTags() {
-        let known = Set(MusicLyricsGuide.sectionTags)
-        for layout in MusicLyricsGuide.layouts {
+        let known = Set(MusicModelDescriptor.miniMax.sectionTags)
+        for layout in MusicModelDescriptor.miniMax.layouts {
             XCTAssertTrue(Set(layout).isSubset(of: known), "\(layout)")
         }
     }

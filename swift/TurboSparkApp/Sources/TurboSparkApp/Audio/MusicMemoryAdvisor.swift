@@ -19,6 +19,71 @@ enum MusicMemoryAdvisor {
     /// Typical MiniMax Music 3 resident weight footprint (~9.2 GiB).
     static let defaultModelWeightBytes: UInt64 = 9_865_000_000
 
+    /// ACE-Step's open estimate, `ace_step15::open_bytes` over the pinned
+    /// files: DiT + 2 x text encoder + 3 x VAE + 512 MiB.
+    static let aceStepOpenBytes: UInt64 = 8_720_163_512
+    /// Room for the app's own footprint, which Rust admission counts too.
+    static let aceStepAppReserveBytes: UInt64 = 512 * 1024 * 1024
+    static let aceStepMinimumDuration = 10.0
+    static let aceStepMaximumDuration = 600.0
+
+    /// What Rust admission allows the whole process: (physical - 2 GiB) x 3/4.
+    private static func admissionBudget(_ physicalMemoryBytes: UInt64) -> UInt64 {
+        let kept: UInt64 = 2 * 1024 * 1024 * 1024
+        return physicalMemoryBytes > kept ? (physicalMemoryBytes - kept) / 4 * 3 : 0
+    }
+
+    /// The longest ACE-Step take this Mac admits, or 0 when even the shortest
+    /// one does not fit. Mirrors `admit_memory` in the Rust runtime, which
+    /// stays the authority.
+    static func aceStepMaximumSeconds(physicalMemoryBytes: UInt64) -> Double {
+        let budget = admissionBudget(physicalMemoryBytes)
+        let fixed = aceStepOpenBytes + baseWorkingReserveBytes + aceStepAppReserveBytes
+        guard budget > fixed else { return 0 }
+        let seconds = Double((budget - fixed) / memoryPerSecondBytes)
+        return seconds < aceStepMinimumDuration ? 0 : min(aceStepMaximumDuration, seconds)
+    }
+
+    private static func aceStepProfile(physicalMemoryBytes physical: UInt64) -> Profile {
+        let seconds = aceStepMaximumSeconds(physicalMemoryBytes: physical)
+        let frames = Int(seconds * defaultFrameRate)
+        let physicalGib = Double(physical) / (1024 * 1024 * 1024)
+        let summary = seconds > 0
+            ? String(format: AppStrings.localized("%.0f GB Unified Memory - ACE-Step takes up to %.0f seconds"), physicalGib, seconds)
+            : String(format: AppStrings.localized("%.0f GB Unified Memory - not enough to run ACE-Step"), physicalGib)
+        return Profile(
+            physicalMemoryBytes: physical,
+            budgetBytes: admissionBudget(physical),
+            modelResidentBytes: aceStepOpenBytes,
+            maxModelContextTokens: 0,
+            maxModelFrames: Int(aceStepMaximumDuration * defaultFrameRate),
+            frameRate: defaultFrameRate,
+            maxSupportedFrames: frames,
+            maxSupportedSeconds: seconds,
+            canSupportMaxContext: seconds >= aceStepMaximumDuration,
+            tierSummary: summary
+        )
+    }
+
+    private static func validateAceStep(recipe: AudioRecipe, physicalMemoryBytes: UInt64) -> String? {
+        let duration = recipe.durationSeconds
+        let limit = aceStepMaximumSeconds(physicalMemoryBytes: physicalMemoryBytes)
+        guard limit > 0 else {
+            return AppStrings.localized("This Mac does not have enough memory to run ACE-Step.")
+        }
+        guard duration.isFinite, duration >= aceStepMinimumDuration else {
+            return AppStrings.localized("ACE-Step takes are at least 10 seconds.")
+        }
+        if duration > limit {
+            return String(
+                format: AppStrings.localized("ACE-Step takes on this Mac are at most %.0f seconds."), limit)
+        }
+        if let bpm = recipe.ace?.bpm, !AudioAceStepSettings.bpmRange.contains(bpm) {
+            return AppStrings.localized("BPM must be between 30 and 300.")
+        }
+        return nil
+    }
+
     struct Profile: Sendable, Equatable {
         let physicalMemoryBytes: UInt64
         let budgetBytes: UInt64
@@ -33,8 +98,50 @@ enum MusicMemoryAdvisor {
     }
 
     /// Evaluates system hardware memory against the active or given music model.
-    static func evaluate(for audioProfile: AudioProfile?) -> Profile {
-        let physical = ProcessInfo.processInfo.physicalMemory
+    /// `ace_step15::restyle_run_bytes`: the source encode sets a high base,
+    /// and each source second adds little.
+    static let restyleBaseBytes: UInt64 = 19 * 512 * 1024 * 1024 // 9.5 GiB
+    static let restylePerSecondBytes: UInt64 = 8 * 1024 * 1024
+
+    /// The longest source this Mac restyles, or 0 when none fits.
+    static func restyleMaximumSeconds(physicalMemoryBytes: UInt64) -> Double {
+        let budget = admissionBudget(physicalMemoryBytes)
+        let fixed = aceStepOpenBytes + aceStepAppReserveBytes + restyleBaseBytes
+        guard budget > fixed else { return 0 }
+        let seconds = min(MusicModelDescriptor.restyleDurations.upperBound,
+                          Double((budget - fixed) / restylePerSecondBytes))
+        return seconds < MusicModelDescriptor.restyleDurations.lowerBound ? 0 : seconds
+    }
+
+    /// A restyle is sized by its source, not the recipe's duration.
+    static func validateRestyle(
+        recipe: AudioRecipe, duration: Double, profile: AudioProfile?,
+        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
+    ) -> String? {
+        let limit = restyleMaximumSeconds(physicalMemoryBytes: physicalMemoryBytes)
+        guard limit > 0 else {
+            return AppStrings.localized("Restyle needs more memory than this Mac has.")
+        }
+        let shortest = MusicModelDescriptor.restyleDurations.lowerBound
+        guard duration.isFinite, duration >= shortest else {
+            return String(format: AppStrings.localized("The source song must be at least %.0f seconds long."), shortest)
+        }
+        if duration > limit {
+            return String(format: AppStrings.localized("On this Mac the source song can be at most %.0f seconds long."), limit)
+        }
+        if let bpm = recipe.ace?.bpm, !AudioAceStepSettings.bpmRange.contains(bpm) {
+            return AppStrings.localized("BPM must be between 30 and 300.")
+        }
+        return nil
+    }
+
+    static func evaluate(
+        for audioProfile: AudioProfile?,
+        physicalMemoryBytes physical: UInt64 = ProcessInfo.processInfo.physicalMemory
+    ) -> Profile {
+        if audioProfile?.family == MusicModelDescriptor.aceStepFamily {
+            return aceStepProfile(physicalMemoryBytes: physical)
+        }
         let metalDevice = MTLCreateSystemDefaultDevice()
         let workingSet = metalDevice?.recommendedMaxWorkingSetSize ?? (physical * 3 / 4)
         let budget = min(physical * 3 / 4, workingSet)
@@ -119,8 +226,14 @@ enum MusicMemoryAdvisor {
     }
 
     /// Validates a music recipe against the hardware memory profile and context constraints.
-    static func validate(recipe: AudioRecipe, profile: AudioProfile?) -> String? {
-        let mem = evaluate(for: profile)
+    static func validate(
+        recipe: AudioRecipe, profile: AudioProfile?,
+        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
+    ) -> String? {
+        if profile?.family == MusicModelDescriptor.aceStepFamily {
+            return validateAceStep(recipe: recipe, physicalMemoryBytes: physicalMemoryBytes)
+        }
+        let mem = evaluate(for: profile, physicalMemoryBytes: physicalMemoryBytes)
         let duration = recipe.durationSeconds
         guard duration.isFinite, duration > 0 else {
             return AppStrings.localized("Duration must be greater than 0 seconds.")

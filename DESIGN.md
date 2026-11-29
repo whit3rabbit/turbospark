@@ -260,6 +260,14 @@ Generate, and the take near its waveform and transcript.
   the model is installed. Offer short duration presets within the hardware
   estimate and an exact duration field. Fold lyrics, frames, context, and
   sampling settings into disclosures. Put comparison beside the take list.
+  Keep the Music model menu visible above the setup card, and outside the
+  installed model's disclosure, so the other model stays discoverable.
+  ACE-Step adds a "Musical settings" disclosure (BPM, key, time signature).
+  Starting points live in a Styles menu in the description header. With
+  ACE-Step, a Create / Restyle pill leads the composer. Restyle puts the
+  source song card (drop, import, library) and its two sliders above the
+  description, replaces the duration choices with a line saying the take is as
+  long as the source, opens the lyrics, and names the action "Restyle song".
 - Text-to-Speech, Voice Design, and Voice Cloning use a compact script editor
   and the same voice, language, and speed layout. Voice Cloning keeps the
   reference and consent visible beside the script.

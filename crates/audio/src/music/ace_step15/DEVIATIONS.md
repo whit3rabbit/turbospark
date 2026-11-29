@@ -16,8 +16,9 @@ bit for bit, and why that is accepted.
   Tests replay recorded noise; the runtime will own its RNG.
 - Decode tiling follows upstream's overlap-discard rule; the window is a
   caller choice (upstream picks it per device). At 512 / 64 it is
-  bit-identical to untiled on the real checkpoint. Encode is untiled
-  (upstream chunks 15 or 30 s with 2 s overlap).
+  bit-identical to untiled on the real checkpoint. The restyle encode
+  uses upstream's windows, fixed at 30 s with 2 s overlap (upstream drops
+  to 15 s on GPUs of 8 GB or less, and its MLX path chunks differently).
 - Device path: transposed convs run as `stride` kernel-2 phase convs.
   Same products as the direct form, different summation order.
 
@@ -55,6 +56,15 @@ bit for bit, and why that is accepted.
   bases are not supported. The transform is written per pair instead of
   as a filter bank (same products, rounding-level differences).
 - One request, no batching, no LM planner, no reference audio yet.
+- Restyle: the VAE posterior draw comes from the request seed through our
+  generator (upstream draws it from torch's global generator, unseeded by
+  the request).
+- Restyle sources under 128 latent frames (5.12 s) are refused; upstream
+  pads them with silence, so its output is longer than the source.
+- Source resampling agrees with torchaudio's `Resample` within 1.1e-5
+  (it rounds kernel phase offsets through f32; the shared resampler does
+  not).
+- `cover_strength` defaults to 0.5; upstream's API default is 1.0.
 
 ## Tokenizer and cover
 

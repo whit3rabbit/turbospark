@@ -397,7 +397,7 @@ The desktop app integrates [FluidAudio](https://github.com/FluidInference/FluidA
 | Text to speech, voice design, and voice cloning | Qwen3-TTS 0.6B and 1.7B (CustomVoice, VoiceDesign, and Base), Breeze TTS 2 (MLX 4-bit), macOS system voices (no download) | app only, through Swift MLX or AVFoundation |
 | Speech enhancement and separation | inworld Voice Isolator v1 (Metal; offline and realtime), MossFormer2 SE (CPU), Mel-RoFormer vocals (CPU) | app, `turbospark-enhance` |
 | Voice cloning | MegaTTS3 | app, `turbospark-clone`, `turbospark-server` |
-| Music | MiniMax Music 3 (4-bit, 6-bit, 8-bit, bf16, mxfp8), MiniMax Music 3 Turbo 8-step LoRA, ACE-Step 1.5 Turbo (8-step, 48 kHz stereo) | app, `turbospark-server` (Music 3); `turbospark-music` (Music 3 and ACE-Step, which has no app Music page or server route yet) |
+| Music | MiniMax Music 3 (4-bit, 6-bit, 8-bit, bf16, mxfp8), MiniMax Music 3 Turbo 8-step LoRA, ACE-Step 1.5 Turbo (8-step, 48 kHz stereo) | app and `turbospark-music` (Music 3 and ACE-Step), `turbospark-server` (Music 3) |
 
 The app's audio model manager installs these. `crates/audio` also carries ports of more TTS, speech-to-text, speech-to-speech, and codec families that are not in the install catalog yet, including Bark, Dia, MeloTTS, Canary, and Granite Speech. [`crates/audio/MODELS.md`](crates/audio/MODELS.md) records what each one has been verified to do.
 
@@ -441,7 +441,11 @@ Input audio is WAV only, and each model runs one request at a time. Served behav
 
 ## Music generation
 
-`turbospark-music`, the desktop app's Music Studio, and `turbospark-server` generate full-fidelity music tracks using MiniMax Music 3, accelerated natively on Apple Silicon Metal.
+`turbospark-music` and the desktop app's Music page generate music with MiniMax Music 3 or ACE-Step 1.5 Turbo, natively on Apple Silicon Metal. `turbospark-server`'s music route is documented for MiniMax Music 3. The Metal parity and Turbo LoRA sections below are about MiniMax.
+
+ACE-Step 1.5 Turbo (`ace-step15-turbo`, 48 kHz stereo) is the app's default when no choice is saved and neither of the page's two models is installed. It takes a duration, optional BPM, key and time signature, and a vocal language. Song length is limited by memory: computed, not measured, roughly 4 minutes on a 36 GB Mac, and 16 GB Macs do not fit it. See [`docs/audio/music.md`](docs/audio/music.md).
+
+ACE-Step can also restyle a song (upstream calls it "cover"): you give it a source song and a new description, and the take follows the source's melody, rhythm and arrangement at the same length. On the Music page switch to **Restyle** (source of 6 to 300 s, refused on 24 GB and smaller Macs); on the CLI pass `--source song.wav` (5.12 to 300 s). Type the words to keep it sung. There has been no listening test, and nothing promises that the singer's voice survives. Repaint, reference audio and flow edit are not implemented.
 
 ### Metal performance and MLX parity
 
@@ -474,7 +478,7 @@ turbospark-music generate \
   - `--flow-profile turbo`: 8 Euler flow steps (default for the Turbo LoRA checkpoint).
   - `--flow-profile fast`: 21 Adams-Bashforth 2 flow steps with reused guidance (default for standard checkpoints).
   - `--flow-profile exact`: Bit-for-bit parity with MLX 0.32.3 reference trajectories.
-- **Desktop Music Studio**: Includes an interactive prompt builder for genre, mood, tempo, instrumentation, vocal style, and structured lyric section tags (`[Verse]`, `[Chorus]`, `[Bridge]`, `[Outro]`).
+- **Desktop Music page**: A **Music model** menu offers ACE-Step 1.5 Turbo and MiniMax Music 3 Turbo. Both have an Instrumental switch, lyric section tag buttons, a **Styles** menu (ten styles and four examples with lyrics), and a prompt builder for genre, mood, tempo, instrumentation, vocal style and structure. With ACE-Step, a **Create** / **Restyle** switch chooses between a new song and a restyle of an existing one.
 
 ## Decision models
 
@@ -504,7 +508,7 @@ The benchmark times are client wall-clock numbers that include local HTTP and Sw
 | Image generation | Z-Image Turbo and Qwen-Image 2.1 Turbo in the app, about 1 to 2 minutes per 1024 x 1024 image on an M4 Max. See [Image generation](#image-generation) |
 | Humanize | Local rewrites with `humanizer-12b`, user rules applied outside the model, and an audit of dropped or invented numbers. See [Humanize](#humanize) |
 | Audio | Whisper, Qwen3-ASR, and FluidAudio Core ML / ANE speech to text, Kokoro (Metal and ANE) and Qwen3-TTS speech, Silero VAD, MegaTTS3 voice cloning (Metal on macOS), and meeting speaker intelligence. See [Audio](#audio) |
-| Music | MiniMax Music 3 native Metal generation (4-bit, 6-bit, 8-bit, bf16, mxfp8), experimental 8-step Turbo LoRA checkpoint, prompt builder, and HTTP API. See [Music generation](#music-generation) |
+| Music | MiniMax Music 3 native Metal generation (4-bit, 6-bit, 8-bit, bf16, mxfp8), experimental 8-step Turbo LoRA checkpoint, ACE-Step 1.5 Turbo (text to music and restyle), prompt builder, and HTTP API (MiniMax). See [Music generation](#music-generation) |
 | Decision models | Typed Noul, Choice, and Score answers through the bundled OpenKind daemon. See [Decision models](#decision-models) |
 | Performance controls | Context and load guards, expert-cache sizing, chunked prefill, KV-cache quantization, MTP and DFlash2 speculative decoding (tree verify by default), opt-in batched routed-expert prefill, and multi-turn prefix reuse |
 | Steering | Directional residual steering for supported model flows, without modifying model weights |

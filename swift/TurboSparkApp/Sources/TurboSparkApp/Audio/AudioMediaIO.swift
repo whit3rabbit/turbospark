@@ -132,14 +132,19 @@ enum AudioMediaIO {
     /// in 30 s windows like `readMono48kTake`. 44.1 kHz stereo is the engine's
     /// layout, so the runtime does not resample it; a mono take is upmixed.
     static func readStereo44kTake(_ clips: [AudioLibraryClip], store: ManagedAssetStore, duration: Double, limit: Double, cancel: () throws -> Void = {}) throws -> [Float] {
+        try readStereoTake(clips, store: store, sampleRate: 44_100, duration: duration, limit: limit, cancel: cancel)
+    }
+
+    /// The same, at `sampleRate`. Restyle reads its source at 48 kHz.
+    static func readStereoTake(_ clips: [AudioLibraryClip], store: ManagedAssetStore, sampleRate: Double, duration: Double, limit: Double, cancel: () throws -> Void = {}) throws -> [Float] {
         guard duration.isFinite, duration > 0, duration <= limit else { throw MediaError.tooLong }
         var output: [Float] = []
-        output.reserveCapacity(Int(ceil(duration * 44_100)) * 2)
+        output.reserveCapacity(Int(ceil(duration * sampleRate)) * 2)
         var read = 0.0
         while read < duration {
             try cancel()
             let window = min(30, duration - read)
-            try streamMix(clips, resolve: store.materializedURL(for:), sampleRate: 44_100, channels: 2, start: read, duration: window, cancel: cancel) {
+            try streamMix(clips, resolve: store.materializedURL(for:), sampleRate: sampleRate, channels: 2, start: read, duration: window, cancel: cancel) {
                 output.append(contentsOf: $0)
             }
             read += 30

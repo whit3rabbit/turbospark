@@ -29,7 +29,9 @@ final class AudioDiscoverCatalogTests: XCTestCase {
             profile("fluid-speech-pro-coreml", operations: ["transcribe"], downloadBytes: 250),
             profile("parakeet-redux-coreml", operations: ["transcribe"], downloadBytes: 200),
             profile("speaker-diarization-coreml", task: .diarization, family: "pyannote_community1", operations: ["diarize"]),
-            profile(AudioWorkspaceController.defaultMusicProfileAlias, task: .music, family: "minimax_music3",
+            profile(AudioWorkspaceController.aceStepMusicAlias, task: .music, family: "ace_step15",
+                    operations: ["generate_music"], backend: "metal", downloadBytes: 350),
+            profile(AudioWorkspaceController.miniMaxMusicAlias, task: .music, family: "minimax_music3",
                     operations: ["generate_music"], backend: "metal", downloadBytes: 400),
             profile("minimax-music3-4bit", task: .music, family: "minimax_music3", operations: ["generate_music"], backend: "metal"),
             profile("parakeet-ultra-unsupported", operations: ["transcribe"], canRun: false),
@@ -45,25 +47,27 @@ final class AudioDiscoverCatalogTests: XCTestCase {
             "fluid-speech-pro-coreml",
             "parakeet-redux-coreml",
             "speaker-diarization-coreml",
-            AudioWorkspaceController.defaultMusicProfileAlias,
+            AudioWorkspaceController.aceStepMusicAlias,
+            AudioWorkspaceController.miniMaxMusicAlias,
         ])
         XCTAssertEqual(AudioDiscoverCatalog.grouped(entries).map(\.group), [.liveText, .finalTranscript, .speakers, .music])
         XCTAssertEqual(AudioDiscoverCatalog.grouped(entries).map { $0.entries.map(\.id) }, [
             ["parakeet-unified-en-coreml"],
             ["parakeet-ultra-coreml", "fluid-speech-pro-coreml", "parakeet-redux-coreml"],
             ["speaker-diarization-coreml"],
-            [AudioWorkspaceController.defaultMusicProfileAlias],
+            AudioWorkspaceController.curatedMusicAliases,
         ])
         XCTAssertEqual(entries.first?.installedEntry.group, .available)
         XCTAssertEqual(entries.first?.installedEntry.profile?.identity.alias, "parakeet-unified-en-coreml")
     }
 
-    func testMusicSearchFindsOnlyTheTurboRecommendation() {
-        for query in ["Music", "MiniMax", "Turbo"] {
-            XCTAssertEqual(
-                AudioDiscoverCatalog.entries(profiles: profiles, searchText: query, canRun: \.capabilities.canRun).map(\.id),
-                [AudioWorkspaceController.defaultMusicProfileAlias], query)
+    func testMusicSearchFindsTheCuratedRecommendations() {
+        let found = { (query: String) in
+            AudioDiscoverCatalog.entries(profiles: self.profiles, searchText: query, canRun: \.capabilities.canRun).map(\.id)
         }
+        XCTAssertEqual(found("Music"), AudioWorkspaceController.curatedMusicAliases)
+        XCTAssertEqual(found("MiniMax"), [AudioWorkspaceController.miniMaxMusicAlias])
+        XCTAssertEqual(found("ace-step"), [AudioWorkspaceController.aceStepMusicAlias])
     }
 
     func testMusicRequiresTheMusicTaskOperationAndRunnableProvider() {
@@ -95,7 +99,8 @@ final class AudioDiscoverCatalogTests: XCTestCase {
             "parakeet-redux-coreml",
             "fluid-speech-pro-coreml",
             "parakeet-ultra-coreml",
-            AudioWorkspaceController.defaultMusicProfileAlias,
+            AudioWorkspaceController.aceStepMusicAlias,
+            AudioWorkspaceController.miniMaxMusicAlias,
         ])
     }
 }

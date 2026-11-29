@@ -17,7 +17,7 @@ final class AudioWorkflowTests: XCTestCase {
         let model = root.appendingPathComponent("crates/audio/testdata/minimax_music3/converted_plain")
         controller.profiles = try AudioCatalog.profiles()
         // A page selects only an installed model, here the checkpoint folder.
-        controller.preferences.localModels[AudioWorkspaceController.defaultMusicProfileAlias] = try model.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        controller.preferences.localModels[AudioWorkspaceController.miniMaxMusicAlias] = try model.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
         controller.selectPage(.music)
         _ = try XCTUnwrap(controller.selectedProfile)
         controller.recipe.caption = "piano"; controller.recipe.lyrics = "[instrumental]"

@@ -21,7 +21,7 @@ use audio::backend::{
 use audio::music::ace_step15::{
     cover_hints, cover_switch_step, sample_turbo, turbo_schedule, AceConfig, AceStep15,
     AudioDetokenizer, AudioTokenizer, ConditionEncoder, Conditioning, Dit, Loader, OobleckConfig,
-    OobleckVae, StepCondition, Text2Music,
+    OobleckVae, Source, StepCondition, Text2Music,
 };
 use audio::SpeechError;
 use gpu::{Music3DType, Music3Device, Music3Encoding, Music3Weight};
@@ -691,6 +691,7 @@ fn metal_e2e(
         seed: 0,
         noise: Some(&noise),
         dcw,
+        source: None,
     };
     assert_eq!(
         req["dcw"].as_bool().unwrap_or(false),
@@ -727,6 +728,123 @@ fn metal_e2e(
     assert!(
         ae <= audio_tol,
         "audio: relative error {ae:.3e} > {audio_tol:.1e}"
+    );
+}
+
+/// The restyle references of `gen_ace_step15_e2e_reference.py --cover` on
+/// the device path. Needs TURBOSPARK_ACE_STEP15_ROOT and
+/// TURBOSPARK_ACE_STEP15_COVER_REF.
+#[test]
+#[ignore = "needs TURBOSPARK_ACE_STEP15_ROOT and TURBOSPARK_ACE_STEP15_COVER_REF"]
+fn real_metal_restyle_matches_reference() {
+    let root = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_ROOT").unwrap());
+    let refs = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_COVER_REF").unwrap());
+    let backend: Rc<dyn ComputeBackend> = Rc::new(metal());
+    let mut model = AceStep15::load(&root, Some(backend)).unwrap();
+    let mut worst = [0.0f32; 4];
+    for case in ["s50_n00", "s50_n20"] {
+        let dir = refs.join(case);
+        let req: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("request.json")).unwrap())
+                .unwrap();
+        let npy = |name: &str| f32s(&dir, name).1;
+        let (pcm, vae_noise, noise) = (npy("source"), npy("vae_noise"), npy("noise"));
+        let out = model
+            .text2music(
+                &Text2Music {
+                    caption: req["caption"].as_str().unwrap(),
+                    lyrics: req["lyrics"].as_str().unwrap(),
+                    language: req["language"].as_str().unwrap(),
+                    bpm: req["bpm"].as_u64().map(|b| b as u32),
+                    key_scale: req["key_scale"].as_str().unwrap(),
+                    time_signature: req["time_signature"].as_str().unwrap(),
+                    duration_seconds: 0.0,
+                    shift: req["shift"].as_f64().unwrap() as f32,
+                    seed: 0,
+                    noise: Some(&noise),
+                    dcw: Some(audio::music::ace_step15::Dcw::TURBO),
+                    source: Some(Source {
+                        pcm: &pcm,
+                        sample_rate: 48_000,
+                        channels: 2,
+                        cover_strength: req["cover_strength"].as_f64().unwrap() as f32,
+                        noise_strength: req["cover_noise_strength"].as_f64().unwrap() as f32,
+                        vae_noise: Some(&vae_noise),
+                    }),
+                },
+                |_| true,
+            )
+            .unwrap()
+            .unwrap();
+        let errors = [
+            rel_err(&out.source_latents, &npy("source_latents")),
+            rel_err(&out.cover_hints, &npy("cover_hints")),
+            rel_err(&out.latents, &npy("latents")),
+            rel_err(&out.audio, &npy("audio")),
+        ];
+        eprintln!(
+            "restyle metal {case}: source latents, hints, latents, audio {errors:?}; source \
+             {:.2} s, text {:.2}, condition {:.2}, sampling {:.2}, decode {:.2}",
+            out.timings.source.as_secs_f64(),
+            out.timings.text.as_secs_f64(),
+            out.timings.condition.as_secs_f64(),
+            out.timings.sampling.as_secs_f64(),
+            out.timings.decode.as_secs_f64()
+        );
+        let mut interleaved = Vec::with_capacity(out.audio.len());
+        for i in 0..out.samples {
+            interleaved.push(out.audio[i]);
+            interleaved.push(out.audio[out.samples + i]);
+        }
+        let wave = audio::waveform::Waveform::new(48_000, 2, interleaved).unwrap();
+        std::fs::write(dir.join("rust_metal.wav"), audio::wav::write_wav_f32(&wave)).unwrap();
+        for (w, e) in worst.iter_mut().zip(errors) {
+            *w = w.max(e);
+        }
+    }
+    // The CPU gate explains the latent and audio bounds.
+    for (error, tol) in worst.iter().zip([4e-5, 4e-5, 5e-4, 3e-3]) {
+        assert!(*error <= tol, "worst {worst:?}");
+    }
+}
+
+/// The tiled source encode of the real VAE on the device. Needs
+/// TURBOSPARK_ACE_STEP15_VAE and TURBOSPARK_ACE_STEP15_COVER_TILED_REF
+/// (`gen_ace_step15_cover_fixtures.py --real-tiled`).
+#[test]
+#[ignore = "needs TURBOSPARK_ACE_STEP15_VAE and TURBOSPARK_ACE_STEP15_COVER_TILED_REF"]
+fn real_metal_tiled_encode_matches_reference() {
+    let vae_dir = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_VAE").unwrap());
+    let dir = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_COVER_TILED_REF").unwrap());
+    let backend = metal();
+    let vae = vae_at(
+        &vae_dir,
+        "diffusion_pytorch_model.safetensors",
+        Some(&backend),
+    );
+    let (shape, audio) = f32s(&dir, "audio");
+    let started = Instant::now();
+    let m = vae
+        .encode_tiled(&audio, shape[1], 30 * 48_000, 2 * 48_000, |_, _| true)
+        .unwrap()
+        .unwrap();
+    eprintln!(
+        "tiled encode metal: {:.2} s",
+        started.elapsed().as_secs_f64()
+    );
+    let (mean_shape, mean) = f32s(&dir, "mean");
+    assert_eq!(m.frames, mean_shape[1]);
+    let sample = m.sample(&f32s(&dir, "noise").1).unwrap();
+    report(
+        "real metal tiled encode",
+        &[
+            ("mean", rel_err(&m.mean, &mean)),
+            ("std", rel_err(&m.std, &f32s(&dir, "std").1)),
+            ("sample", rel_err(&sample, &f32s(&dir, "sample").1)),
+        ],
+        // See the CPU gate for what bounds this (measured 2.1e-5).
+        5e-5,
+        0,
     );
 }
 

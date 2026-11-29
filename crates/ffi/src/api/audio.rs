@@ -631,7 +631,8 @@ mod native {
     /// (30 minutes at 16 kHz). Transcription and diarization take 16 kHz,
     /// cloning the request's reference_sample_rate, enhancement its
     /// input_sample_rate, separation its input_channels interleaved at its
-    /// input_sample_rate.
+    /// input_sample_rate. An ACE-Step music job restyles the appended song,
+    /// laid out as for separation.
     #[no_mangle]
     pub unsafe extern "C" fn ts_audio_job_append(
         handle: *const TsAudioJob,

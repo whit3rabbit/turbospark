@@ -13,13 +13,47 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Added
+- The macOS app's Music page offers ACE-Step 1.5 Turbo beside MiniMax Music 3
+  Turbo, chosen in a Music model menu that lists both before download.
+  ACE-Step has a vocal language, BPM, musical key, time signature, seed,
+  timestep shift and DCW, and a duration of 10 to 600 s limited by memory
+  (computed, not measured: roughly 4 minutes on a 36 GB Mac; 16 GB Macs do not
+  fit it). A notice appears when the model cuts the caption or lyrics. Repaint,
+  reference audio and flow edit are not included. Both models gain an
+  Instrumental switch that keeps the lyrics draft, and section tag buttons.
+- The Music page has a Styles menu: ten styles that fill the description and,
+  for ACE-Step, tempo, key and time signature, and four complete examples with
+  lyrics. An example asks before replacing lyrics you wrote.
+- ACE-Step restyle (upstream "cover" / Remix): a source song plus a new
+  caption and lyrics renders a take that follows the source's melody, rhythm
+  and arrangement at the same length. `turbospark-music generate --source
+  <wav>` takes `--cover-strength` (default 0.5) and `--cover-noise-strength`
+  (default 0). Audio sessions (Rust, C ABI, Swift `AudioRequest`) take the
+  source as the job's PCM, 5.12 to 300 s, with `cover_strength` and
+  `cover_noise_strength`, and report a `source` progress stage.
+- The Music page has a Create / Restyle switch for ACE-Step. Restyle takes a
+  dropped, imported or library song of 6 to 300 s and two sliders, Keep
+  structure and Start from the original. Typed lyrics keep it sung; empty
+  lyrics give an instrumental. The model is released after a restyle, and
+  24 GB and smaller Macs are refused. No listening test yet, and no promise
+  that the singer's voice survives. The HTTP API has no restyle.
+- Audio sessions (Rust, C ABI, Swift `AudioRequest`) take ACE-Step-only `bpm`,
+  `key_scale`, `time_signature`, `shift` and `dcw`, and results report
+  `caption_truncated` and `lyrics_truncated`. The HTTP music API is unchanged.
+
 ### Changed
+- The Music page selects ACE-Step 1.5 Turbo when no choice is saved and
+  neither of its two models is installed. An installed model is preferred over
+  a download, and each model remembers its own duration.
 - Speech-to-Text centers Start recording on Voice Notes, Meeting and Any
   Audio, and moves the model button beside it, labeled "Model:".
 - Any Audio and the recording access sheet explain system audio in plain words,
   with a picture of where to allow it in System Settings.
 
 ### Fixed
+- ACE-Step songs longer than 330.75 s in an audio session no longer fail after
+  generation: the family has its own output limit.
 - System audio recording on macOS 14.2+ no longer asks for Screen Recording.
   The app reported "Off in System Settings" after TurboSpark was allowed under
   System Audio Recording Only. macOS cannot report that grant, so a take that
