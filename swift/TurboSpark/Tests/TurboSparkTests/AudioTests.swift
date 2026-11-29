@@ -47,6 +47,31 @@ final class AudioTests: XCTestCase {
         clean.transcriptStyle = "clean"
         XCTAssertEqual(try wire(clean)["transcript_style"] as? String, "clean")
     }
+    /// The runtime refuses unknown keys and refuses these five for every
+    /// family but ACE-Step, so both the spelling and the omission matter.
+    func testAceStepSettingsCrossTheWireInSnakeCaseAndAreOmittedWhenNil() throws {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        func wire(_ request: AudioRequest) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(request)) as? [String: Any])
+        }
+        var request = AudioRequest(task: .music)
+        let plain = try wire(request)
+        for key in ["bpm", "key_scale", "time_signature", "shift", "dcw"] {
+            XCTAssertNil(plain[key], key)
+        }
+        request.bpm = 96
+        request.keyScale = "F# minor"
+        request.timeSignature = "6"
+        request.shift = 1
+        request.dcw = false
+        let set = try wire(request)
+        XCTAssertEqual(set["bpm"] as? Int, 96)
+        XCTAssertEqual(set["key_scale"] as? String, "F# minor")
+        XCTAssertEqual(set["time_signature"] as? String, "6")
+        XCTAssertEqual((set["shift"] as? NSNumber)?.doubleValue, 1)
+        XCTAssertEqual(set["dcw"] as? Bool, false)
+    }
     func testVoiceCloneCapabilityAndAcknowledgmentsDecode() throws {
         let clone = AudioCapabilities(operations: ["synthesize", "voice_clone"], backend: "portable_cpu",
                                       cancellation: "diffusion_step", canRun: true)
@@ -124,6 +149,17 @@ final class AudioTests: XCTestCase {
         let older = try JSONDecoder().decode(AudioResult.self, from: Data(#"{"seed": 9}"#.utf8))
         XCTAssertFalse(older.stoppedEarly)
         XCTAssertEqual(older.seed, 9)
+    }
+    func testAudioResultTruncationFlagsRoundTripAndDefaultToFalse() throws {
+        for (caption, lyrics) in [(true, false), (false, true)] {
+            let cut = AudioResult(seed: 9, captionTruncated: caption, lyricsTruncated: lyrics)
+            let copy = try JSONDecoder().decode(AudioResult.self, from: JSONEncoder().encode(cut))
+            XCTAssertEqual(copy.captionTruncated, caption)
+            XCTAssertEqual(copy.lyricsTruncated, lyrics)
+        }
+        let older = try JSONDecoder().decode(AudioResult.self, from: Data(#"{"seed": 9}"#.utf8))
+        XCTAssertFalse(older.captionTruncated)
+        XCTAssertFalse(older.lyricsTruncated)
     }
     func testPCMFormatUsesInterleavedFramesForDuration() {
         let pcm = AudioPCM(format: AudioPCMFormat(sampleRate: 48_000, channels: 2), samples: Array(repeating: 0, count: 96_000))

@@ -27,8 +27,8 @@ pub const STEPS: usize = 8;
 /// Upstream's recommended turbo shift.
 pub const SHIFT: f32 = 3.0;
 
-/// Whether `path` is an ACE-Step 1.5 checkpoint root: the turbo DiT
-/// (with its converted silence latent), the VAE and the text encoder.
+/// Whether `path` is an ACE-Step 1.5 checkpoint root: the turbo DiT, the
+/// VAE and the text encoder. Loading checks the silence latent.
 pub fn detect(path: &Path) -> bool {
     let dit = path.join("acestep-v15-turbo");
     dit.join("config.json").is_file()
@@ -184,6 +184,32 @@ pub struct Request<'a> {
     pub language: &'a str,
     pub duration_seconds: f64,
     pub seed: u64,
+    pub bpm: Option<u32>,
+    /// Empty renders as `N/A`, as an empty `time_signature` does.
+    pub key_scale: &'a str,
+    pub time_signature: &'a str,
+    /// One of the trained 1, 2 or 3; [`SHIFT`] is the recommendation.
+    pub shift: f32,
+    /// Apply [`Dcw::TURBO`]; false runs the checkpoint's own sampler.
+    pub dcw: bool,
+}
+
+/// The pipeline request for `req`, apart from the model so the mapping can
+/// be tested without one.
+fn text2music_request<'a>(req: &Request<'a>) -> Text2Music<'a> {
+    Text2Music {
+        caption: req.caption,
+        lyrics: req.lyrics,
+        language: req.language,
+        bpm: req.bpm,
+        key_scale: req.key_scale,
+        time_signature: req.time_signature,
+        duration_seconds: req.duration_seconds,
+        shift: req.shift,
+        seed: req.seed,
+        noise: None,
+        dcw: req.dcw.then_some(Dcw::TURBO),
+    }
 }
 
 /// The rendered song, interleaved stereo at [`SAMPLE_RATE`].
@@ -235,19 +261,7 @@ impl AceStep15Runner {
         req: &Request<'_>,
         progress: impl FnMut(Stage) -> bool,
     ) -> AudioResult<Option<Rendered>> {
-        let request = Text2Music {
-            caption: req.caption,
-            lyrics: req.lyrics,
-            language: req.language,
-            bpm: None,
-            key_scale: "",
-            time_signature: "",
-            duration_seconds: req.duration_seconds,
-            shift: SHIFT,
-            seed: req.seed,
-            noise: None,
-            dcw: Some(Dcw::TURBO),
-        };
+        let request = text2music_request(req);
         let Some(out) = self.model.text2music(&request, progress)? else {
             return Ok(None);
         };
@@ -284,4 +298,52 @@ pub fn open_bytes(path: &Path) -> Result<u64, String> {
         .saturating_add(text.saturating_mul(2))
         .saturating_add(vae.saturating_mul(3))
         .saturating_add(512 << 20))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_request_value_reaches_the_pipeline() {
+        let unset = Request {
+            caption: "piano",
+            lyrics: "[Instrumental]",
+            language: "en",
+            duration_seconds: 10.0,
+            seed: 7,
+            bpm: None,
+            key_scale: "",
+            time_signature: "",
+            shift: SHIFT,
+            dcw: true,
+        };
+        let got = text2music_request(&unset);
+        assert_eq!(
+            (got.caption, got.lyrics, got.language),
+            ("piano", "[Instrumental]", "en")
+        );
+        assert_eq!((got.duration_seconds, got.seed), (10.0, 7));
+        assert_eq!(
+            (got.bpm, got.key_scale, got.time_signature, got.shift),
+            (None, "", "", 3.0)
+        );
+        assert_eq!(got.dcw, Some(Dcw::TURBO));
+        assert!(got.noise.is_none());
+
+        let set = Request {
+            bpm: Some(96),
+            key_scale: "F# minor",
+            time_signature: "6",
+            shift: 1.0,
+            dcw: false,
+            ..unset
+        };
+        let got = text2music_request(&set);
+        assert_eq!(
+            (got.bpm, got.key_scale, got.time_signature, got.shift),
+            (Some(96), "F# minor", "6", 1.0)
+        );
+        assert_eq!(got.dcw, None);
+    }
 }

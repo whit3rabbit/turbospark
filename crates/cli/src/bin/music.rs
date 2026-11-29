@@ -466,6 +466,11 @@ fn generate_ace(path: &Path, options: &GenerateOptions) -> Result<(), Error> {
         language,
         duration_seconds: duration,
         seed: options.seed.unwrap_or(0),
+        bpm: None,
+        key_scale: "",
+        time_signature: "",
+        shift: runtime::ace_step15::SHIFT,
+        dcw: true,
     };
     let started = std::time::Instant::now();
     let rendered = runner

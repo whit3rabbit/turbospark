@@ -356,6 +356,17 @@ public struct AudioRequest: Codable, Sendable, Equatable {
     /// Fluid Speech Pro on the CPU only: "verbatim" (nil) or "clean", which
     /// drops fillers and repeated words. Other models refuse it.
     public var transcriptStyle: String?
+    /// ACE-Step 1.5 only, like the four below: tempo, 30 through 300. Nil
+    /// leaves each at the model's turbo recipe; other models refuse them.
+    public var bpm: Int?
+    /// Key and mode such as "C major", at most 32 bytes.
+    public var keyScale: String?
+    /// "2", "3", "4" or "6".
+    public var timeSignature: String?
+    /// Turbo schedule shift: 1, 2 or 3 (nil: 3).
+    public var shift: Double?
+    /// The DCW sampler correction (nil: on).
+    public var dcw: Bool?
 
     public init(task: AudioTask, language: String? = nil) {
         self.task = task
@@ -416,17 +427,25 @@ public struct AudioResult: Codable, Sendable, Equatable {
     /// words were never generated, so another seed is the remedy. False for
     /// every other model.
     public let stoppedEarly: Bool
-    public init(transcript: AudioTranscript? = nil, pcm: AudioPCM? = nil, seed: UInt64? = nil, stoppedEarly: Bool = false) {
+    /// ACE-Step 1.5: the caption or lyrics were cut to the model's token
+    /// limit, so the song does not reflect all of the text. False otherwise.
+    public let captionTruncated: Bool
+    public let lyricsTruncated: Bool
+    public init(transcript: AudioTranscript? = nil, pcm: AudioPCM? = nil, seed: UInt64? = nil, stoppedEarly: Bool = false,
+                captionTruncated: Bool = false, lyricsTruncated: Bool = false) {
         self.transcript = transcript; self.pcm = pcm; self.seed = seed; self.stoppedEarly = stoppedEarly
+        self.captionTruncated = captionTruncated; self.lyricsTruncated = lyricsTruncated
     }
-    private enum CodingKeys: String, CodingKey { case transcript, pcm, seed, stoppedEarly }
-    /// A result encoded before `stoppedEarly` existed decodes as not stopped.
+    private enum CodingKeys: String, CodingKey { case transcript, pcm, seed, stoppedEarly, captionTruncated, lyricsTruncated }
+    /// A result encoded before a flag existed decodes it as false.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         transcript = try c.decodeIfPresent(AudioTranscript.self, forKey: .transcript)
         pcm = try c.decodeIfPresent(AudioPCM.self, forKey: .pcm)
         seed = try c.decodeIfPresent(UInt64.self, forKey: .seed)
         stoppedEarly = try c.decodeIfPresent(Bool.self, forKey: .stoppedEarly) ?? false
+        captionTruncated = try c.decodeIfPresent(Bool.self, forKey: .captionTruncated) ?? false
+        lyricsTruncated = try c.decodeIfPresent(Bool.self, forKey: .lyricsTruncated) ?? false
     }
 }
 public struct AudioProgress: Codable, Sendable, Equatable {
@@ -450,8 +469,10 @@ private struct AudioWireResult: Decodable {
     let pcmFormat: AudioPCMFormat?
     let sampleCount: Int
     let seed: UInt64?
-    /// Absent from a library older than the field.
+    /// The flags are absent from a library older than each field.
     let stoppedEarly: Bool?
+    let captionTruncated: Bool?
+    let lyricsTruncated: Bool?
 }
 final class AudioCallbackBox {
     var samples: [Float] = []
@@ -650,7 +671,8 @@ public final class AudioSession: @unchecked Sendable {
         }
         let wire = try audioDecode(AudioWireResult.self, result)
         guard wire.sampleCount == box.samples.count else { throw TurboSparkError(code: .invalidArgument, message: "Native audio output count mismatch") }
-        return AudioResult(transcript: wire.transcript, pcm: wire.pcmFormat.map { AudioPCM(format: $0, samples: box.samples) }, seed: wire.seed, stoppedEarly: wire.stoppedEarly ?? false)
+        return AudioResult(transcript: wire.transcript, pcm: wire.pcmFormat.map { AudioPCM(format: $0, samples: box.samples) }, seed: wire.seed, stoppedEarly: wire.stoppedEarly ?? false,
+                           captionTruncated: wire.captionTruncated ?? false, lyricsTruncated: wire.lyricsTruncated ?? false)
     }
 }
 /// The one C callback for audio jobs and cancellable opens: kind 1 is

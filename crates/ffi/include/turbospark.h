@@ -2173,7 +2173,8 @@ typedef struct TsAudioJob TsAudioJob;
  * variant. Request keys: task, language, text, voice, speed, caption, lyrics,
  * duration_seconds, steps, seed, instruction, reference_text, p_w, t_w,
  * temperature, top_p, top_k, max_frames, reference_sample_rate,
- * input_sample_rate, input_channels, consent; an
+ * input_sample_rate, input_channels, consent, bpm, key_scale,
+ * time_signature, shift, dcw; an
  * unrecognised key is refused. Voice
  * cloning requires consent: true (the caller has the right to use the
  * reference voice), reference_sample_rate, and English text; p_w (0.1 to 5)
@@ -2212,6 +2213,16 @@ typedef struct TsAudioJob TsAudioJob;
  * (1 through 1024, a frame is 46.4 ms) bounds one chunk and can only shorten
  * it. Every other family refuses these four keys. A fixed seed repeats a run.
  *
+ * ACE-STEP 1.5 (task "music", family "ace_step15", stereo 48 kHz out).
+ * duration_seconds is required, above 0 through 600; steps is unset or 8;
+ * context_size and max_frames are refused. Optional, and refused by every
+ * other family: bpm (30 through 300; unset puts N/A in the prompt), key_scale
+ * (non-blank, at most 32 bytes, no control characters), time_signature ("2",
+ * "3", "4" or "6"), shift (exactly 1, 2 or 3; unset 3) and dcw (bool, the
+ * sampler correction; unset true). The result's caption_truncated and
+ * lyrics_truncated say the text was cut to the model's token limit. A long
+ * duration can still be refused by memory admission when the job runs.
+ *
  * DERIVED INSTALLS. A catalog profile with a "derived" object (Drama 3)
  * does not copy its files: the install downloads five small pinned files and
  * converts the upstream shards on this Mac. It needs derived.working_bytes
@@ -2235,10 +2246,13 @@ typedef struct TsAudioJob TsAudioJob;
  *
  * ts_audio_job_run's result is {"transcript": {...} | null, "pcm_format":
  * {"sample_rate", "channels"} | null, "sample_count": number, "seed": number
- * | null, "stopped_early": bool}. stopped_early is true when a Drama 3 take
+ * | null, "stopped_early": bool, "caption_truncated": bool,
+ * "lyrics_truncated": bool}. stopped_early is true when a Drama 3 take
  * likely stopped speaking before its text ended (a chunk hit its frame cap
  * without EOS, or the audio held a silence no completed take has); a host can
- * retake with another seed. It is false for every other model. A cancelled or
+ * retake with another seed. It is false for every other model. The two
+ * truncated flags are true only for an ACE-Step 1.5 song whose caption or
+ * lyrics were cut. A cancelled or
  * failed run returns non-zero with the reason in ts_last_error.
  *
  * CANCELLATION. ts_audio_job_cancel and ts_audio_session_cancel never block
