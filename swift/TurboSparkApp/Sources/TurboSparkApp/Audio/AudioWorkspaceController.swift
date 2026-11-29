@@ -233,6 +233,8 @@ final class AudioWorkspaceController: ObservableObject {
         do {
             preferences = try library.preferences()
             recipe = preferences.recipe; page = preferences.page
+            // The saved recipe's duration is its own model's.
+            if page == .music { musicDurationAlias = recipe.modelID }
             restoreCaptureSources()
             // A saved page or task from a build that offered controls the
             // runtime cannot open would restore into a dead end.
@@ -276,7 +278,7 @@ final class AudioWorkspaceController: ObservableObject {
         var choices = profiles.filter {
             $0.identity.task == task && speechProfileMatchesPage($0) && AudioRuntimeProvider($0) != .unsupported
         }
-        if page == .music { return choices.filter { $0.identity.alias == Self.defaultMusicProfileAlias } }
+        if page == .music { return Self.curatedMusicProfiles(choices) }
         if page == .voiceClone { return Self.curatedCloneProfiles(choices) }
         if page == .advanced && task == .speechToText { choices.append(Self.localQwenProfile) }
         if task == .music { choices = Self.preferredMusicProfiles(choices) }
@@ -289,6 +291,9 @@ final class AudioWorkspaceController: ObservableObject {
     /// download in flight and a profile with nothing to download (the local Qwen
     /// checkpoint) stay listed.
     var pickerProfiles: [AudioProfile] {
+        // Both Music models are listed before either is installed: this menu is
+        // where the second one is found and downloaded.
+        if page == .music { return availableProfiles }
         let downloading = installingAlias?()
         return availableProfiles.filter { profile in
             let alias = profile.identity.alias
@@ -298,7 +303,6 @@ final class AudioWorkspaceController: ObservableObject {
                 || profile.identity.repository.isEmpty
         }
     }
-    nonisolated static let defaultMusicProfileAlias = "minimax-music3-turbo-4bit-8step"
     /// The voice-cloning models the Voice Cloning page offers, in the order it
     /// lists them. One size per engine: the other Qwen3-TTS and OmniVoice installs
     /// in the catalog stay usable from Advanced and Voiceover, they are not choices
@@ -350,12 +354,16 @@ final class AudioWorkspaceController: ObservableObject {
         case .music:
             return !recipe.caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && musicValidationMessage == nil
-                && (recipe.effectiveMusicStepsOverride.map { (1...30).contains($0) } ?? true)
+                && (musicDescriptor.isAceStep
+                    || recipe.effectiveMusicStepsOverride.map { (1...30).contains($0) } ?? true)
         }
     }
     var musicMemoryAdvice: MusicMemoryAdvisor.Profile {
         MusicMemoryAdvisor.evaluate(for: selectedProfile)
     }
+    /// The model whose duration `recipe.durationSeconds` currently holds on
+    /// the Music page. Nil after another page had the recipe.
+    var musicDurationAlias: String?
     var musicSamplingRecommendation: AudioMusicSamplingRecommendation {
         let installed = selectedProfile.flatMap { installedPaths[$0.identity.alias] }
         let modelURL = selectedLocalModelURL ?? installed.map { URL(fileURLWithPath: $0) }
@@ -442,7 +450,8 @@ final class AudioWorkspaceController: ObservableObject {
             if preferences.speechModes == nil { preferences.speechModes = [:] }
             preferences.speechModes?[speech.mode.rawValue] = speech
         }
-        // Music has a fixed model. Its card must not replace Advanced's saved choice.
+        // Music saves its model only when the user picks one (`selectMusicModel`).
+        rememberMusicDuration()
         if page != .music, let model = recipe.modelID { preferences.selectedModels[modelSelectionKey] = model }
         do {
             try library.savePreferences(preferences)
@@ -456,6 +465,8 @@ final class AudioWorkspaceController: ObservableObject {
         stopReferencePreview()
         let leaving = self.page
         self.page = page
+        // Another page may change the shared duration; Music reapplies its own.
+        musicDurationAlias = nil
         // Speech-to-Text and Record set sources differently; each gets its own back.
         if page == .transcribe || (page == .record && leaving == .transcribe) { restoreCaptureSources() }
         recipe.task = task.rawValue
@@ -474,9 +485,9 @@ final class AudioWorkspaceController: ObservableObject {
         normalizeModelOptions()
     }
     func restoreModelSelection() {
-        // The Music card also represents the model before it has been downloaded.
+        // Music's models are listed before they are downloaded.
         if page == .music {
-            recipe.modelID = availableProfiles.first?.identity.alias
+            restoreMusicSelection()
             return
         }
         // The choice follows what the menu lists (`pickerProfiles`), not the
@@ -539,7 +550,7 @@ final class AudioWorkspaceController: ObservableObject {
         }.map(\.element)
     }
     func selectModel(_ alias: String?) {
-        guard page != .music else { restoreModelSelection(); return }
+        guard page != .music else { selectMusicModel(alias); return }
         recipe.modelID = alias
         normalizeModelOptions()
     }
@@ -569,7 +580,10 @@ final class AudioWorkspaceController: ObservableObject {
         } else {
             recipe.speech = nil
         }
-        if task == .music || profile.identity.task == .music {
+        if profile.family == MusicModelDescriptor.aceStepFamily {
+            // ACE-Step sizes itself from the duration: no frame or context settings.
+            applyAceStepDefaults()
+        } else if task == .music || profile.identity.task == .music {
             let advice = musicMemoryAdvice
             if recipe.music == nil {
                 recipe.music = AudioMusicSettings(
@@ -759,12 +773,19 @@ final class AudioWorkspaceController: ObservableObject {
         switch AudioTask(rawValue: recipe.task) {
         case .textToSpeech: page = value.speech?.mode == .clone ? .voiceClone : value.speech?.mode == .design ? .voiceDesign : .voiceover
         case .music:
-            // Exact replays retain their original checkpoint in Advanced.
-            if replaying, let alias = value.modelID, alias != Self.defaultMusicProfileAlias {
+            // Exact replays retain their original checkpoint: either Music model
+            // here, any other one in Advanced.
+            if replaying, let alias = value.modelID, !Self.curatedMusicAliases.contains(alias) {
                 page = .advanced
             } else {
                 page = .music
+                if let alias = value.modelID, Self.curatedMusicAliases.contains(alias) {
+                    preferences.selectedModels[Self.musicSelectionKey] = alias
+                }
                 restoreModelSelection()
+                // A restored recipe keeps its own duration.
+                recipe.durationSeconds = value.durationSeconds
+                musicDurationAlias = recipe.modelID
             }
         case .speechToText: page = .transcribe
         case .enhancement, .separation: page = .cleanup
@@ -780,7 +801,14 @@ final class AudioWorkspaceController: ObservableObject {
                 preferences.localModels[profile.identity.alias] = try modelBookmark(for: profile, source: item)
             }
         } catch { fail(error); return }
-        run()
+        // ACE-Step drew a seed for a take that asked for 0; replaying uses it
+        // and leaves the editor's 0 alone.
+        var inputs = recipe
+        if inputs.seed == 0, item.modelFamily == MusicModelDescriptor.aceStepFamily,
+           let seed = item.resolvedSeed {
+            inputs.seed = seed
+        }
+        beginRun(inputs)
     }
     func modelBookmark(for profile: AudioProfile, source: AudioLibraryItem? = nil) throws -> Data? {
         guard let source else { return preferences.localModels[profile.identity.alias] }

@@ -240,11 +240,43 @@ take; it does not replace an earlier section.
 
 Music pairs a prompt composer with model setup and saved takes. You can draft
 a description, use the prompt library, or play saved music before installing
-the model. Choose a short duration preset or enter the exact seconds. Lyrics
+a model. Choose a short duration preset or enter the exact seconds. Lyrics
 and detailed generation settings open on demand. Select a take to see its
 waveform, or use the Play button on its row. Compare at this position switches
 to a different music take at the current playback time. Each generated take
-keeps its description, lyrics, seed, and generation settings.
+keeps its model, description, lyrics, seed, and generation settings.
+
+The page offers two models, ACE-Step 1.5 Turbo (`ace-step15-turbo`) and
+MiniMax Music 3 Turbo (`minimax-music3-turbo-4bit-8step`):
+
+- A **Music model** menu in the listening column lists both, downloaded or not.
+- The page selects the saved pick, else an installed model (ACE-Step first),
+  else ACE-Step. Only a pick in the menu, or restoring saved settings (a
+  preset or a take), saves a choice.
+- Each model remembers its last duration. Run again keeps a take's model. For
+  a take made with another MiniMax checkpoint it opens Advanced.
+- Both have an Instrumental switch that keeps the lyrics draft, and buttons
+  that add the model's section tags. The prompt generator uses the selected
+  model's tags, layouts, and tips.
+
+MiniMax keeps its frame, context, seed, and step settings. ACE-Step differs:
+
+- Duration is 10 to 600 seconds, limited by memory (presets 30, 60, 120). The
+  app mirrors the runtime's admission rule: computed, not measured, that is
+  roughly 4 minutes on a 36 GB Mac, and a 16 GB Mac does not fit it. Long
+  takes are unqualified.
+- Lyrics take a vocal language (English unless changed, or Auto).
+- A **Musical settings** disclosure holds BPM (30 to 300), musical key, and
+  time signature. Auto leaves each out. The prompt generator moves its BPM into
+  this setting instead of the description.
+- Generation settings hold the seed, timestep shift (1, 2, or 3; default 3),
+  and DCW (on by default). The step count is fixed at 8. Seed 0 draws a new
+  seed for each take, and Run again reuses the drawn one.
+- If the model cut the caption or lyrics to its token limit, the page says so
+  after saving the take.
+
+Cover, repaint, reference audio, upstream's 5 Hz LM "Simple mode", and batch
+takes are not offered.
 
 Presets and Duplicate with changes make experiments repeatable.
 
@@ -265,8 +297,8 @@ modules and internal codecs are not presented as runnable jobs.
   is separate and was not rerun for this workspace. A callable runner does not
   establish task quality or sustained memory and performance bounds.
 - ACE-Step 1.5 Turbo (`ace-step15-turbo`, 48 kHz stereo, text2music) has a
-  native Metal session and `turbospark-music generate`, but no Swift source
-  references it: the Music page does not offer it.
+  native Metal session, used by the Music page, and `turbospark-music
+  generate`. Its quality and long-take memory bounds are unqualified.
 - Kokoro's Metal runtime is absent. Its portable synthesis is available only as
   an explicit Advanced experiment.
 - OmniVoice provides native Metal acceleration for synthesis and consent-gated

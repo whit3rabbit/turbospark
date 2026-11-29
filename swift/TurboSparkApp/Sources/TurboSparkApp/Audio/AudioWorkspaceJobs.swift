@@ -8,8 +8,61 @@ extension AudioWorkspaceController {
     nonisolated static let instrumentalLyrics = "[instrumental]"
 
     /// Whitespace-only lyrics mean the writer left the instrumental in place.
-    static func effectiveLyrics(_ lyrics: String) -> String {
+    nonisolated static func effectiveLyrics(_ lyrics: String) -> String {
         lyrics.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? instrumentalLyrics : lyrics
+    }
+
+    /// Whether the lyrics field asks for no vocals: empty, or the bare token in
+    /// either model's spelling.
+    nonisolated static func isInstrumental(_ lyrics: String) -> Bool {
+        let text = lyrics.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty || text.lowercased() == instrumentalLyrics
+    }
+
+    /// The lyrics a music run sends: the model's own token for no vocals, else
+    /// the draft. The Instrumental switch keeps the draft in the editor.
+    nonisolated static func musicLyrics(_ recipe: AudioRecipe, family: String?) -> String {
+        let model = MusicModelDescriptor.of(family)
+        if recipe.instrumental == true || (model.isAceStep && isInstrumental(recipe.lyrics)) {
+            return model.instrumentalToken
+        }
+        return effectiveLyrics(recipe.lyrics)
+    }
+
+    /// `base` shaped for the model that will run it. ACE-Step refuses frame,
+    /// context and step settings, and takes its own instead.
+    nonisolated static func musicRequest(
+        _ base: AudioRequest, recipe: AudioRecipe, family: String,
+        freshSeed: () -> UInt64 = { UInt64.random(in: 1...UInt64(UInt32.max)) }
+    ) -> AudioRequest {
+        var request = base
+        request.lyrics = musicLyrics(recipe, family: family)
+        guard MusicModelDescriptor.of(family).isAceStep else { return request }
+        let ace = recipe.ace ?? AudioAceStepSettings()
+        request.maxFrames = nil
+        request.contextSize = nil
+        request.steps = nil
+        // The recipe's shared language belongs to the speech pages.
+        request.language = ace.vocalLanguage ?? AudioAceStepSettings.defaultVocalLanguage
+        request.bpm = ace.bpm
+        request.keyScale = ace.keyScale
+        request.timeSignature = ace.timeSignature
+        request.shift = ace.shift.map(Double.init)
+        request.dcw = ace.dcw
+        // Seed 0 is a new take each run, as on Voiceover. The take saves the
+        // seed it used.
+        if (request.seed ?? 0) == 0 { request.seed = freshSeed() }
+        return request
+    }
+
+    /// What to say when the model had to cut a prompt, or nil.
+    nonisolated static func truncationNotice(captionCut: Bool, lyricsCut: Bool) -> String? {
+        var parts: [String] = []
+        if captionCut {
+            parts.append(AppStrings.localized("The description was too long and was cut, so BPM, key and time signature may have been left out."))
+        }
+        if lyricsCut { parts.append(AppStrings.localized("The lyrics were too long and were cut.")) }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     static func request(from recipe: AudioRecipe, task: AudioTask) -> AudioRequest {
@@ -40,6 +93,7 @@ extension AudioWorkspaceController {
             base.inputSampleRate = 44_100
             base.inputChannels = 2
         }
+        if task == .music { return musicRequest(base, recipe: recipe, family: profile.family) }
         guard task == .textToSpeech, clonesNatively(profile) else { return base }
         var request = runClonesNatively(profile, speech: recipe.speech)
             ? nativeCloneRequest(base, family: profile.family, speech: recipe.speech)
@@ -189,7 +243,7 @@ extension AudioWorkspaceController {
         var result = AudioLibraryItem(title: title, kind: kind)
         if result.title.isEmpty { result.title = page.title }
         result.recipe = inputs; result.recipe.task = task.rawValue
-        if task == .music { result.recipe.lyrics = Self.effectiveLyrics(inputs.lyrics) }
+        if task == .music { result.recipe.lyrics = Self.musicLyrics(inputs, family: profile.family) }
         result.sourceID = selected?.id; result.status = .processing
         result.localModelBookmark = preferences.localModels[profile.identity.alias]
         result.modelFamily = profile.family
@@ -255,6 +309,7 @@ extension AudioWorkspaceController {
                                                         family: profile.family, clean: cleanTranscript)
                 var labelFailure: String?
                 var stoppedEarly = false
+                var promptCut: String?
                 if currentTask == .speechToText {
                     guard let selected else { throw AudioWorkspaceError.message(AppStrings.localized("Import or select a recording first.")) }
                     guard let session else { throw CancellationError() }
@@ -329,6 +384,8 @@ extension AudioWorkspaceController {
                     guard self.valid(token) else { return }
                     if synthesis { _ = try Self.validateGeneratedAudio(output.pcm) }
                     stoppedEarly = output.stoppedEarly
+                    promptCut = Self.truncationNotice(
+                        captionCut: output.captionTruncated, lyricsCut: output.lyricsTruncated)
                     self.generationProgress?.saving()
                     self.speechRun?.enter(.saving)
                     self.status = AppStrings.localized("Saving audio")
@@ -369,6 +426,8 @@ extension AudioWorkspaceController {
                 else { self.status = AppStrings.localized("Saved in this profile") }
                 if stoppedEarly {
                     self.error = AppStrings.localized("The model stopped speaking before the end of the text. Generate again for a new take.")
+                } else if let promptCut {
+                    self.error = promptCut
                 }
             } catch {
                 guard self.valid(token) else { return }

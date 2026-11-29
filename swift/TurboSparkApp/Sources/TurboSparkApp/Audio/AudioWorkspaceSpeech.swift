@@ -8,6 +8,7 @@ extension AudioWorkspaceController {
         case .voiceClone: return "text_to_speech:clone"
         case .voiceDesign: return "text_to_speech:design"
         case .voiceover: return AudioTask.textToSpeech.rawValue
+        case .music: return Self.musicSelectionKey
         // Each Speech-to-Text mode keeps its own final model.
         case .transcribe: return SpeechToTextModels.key(speechToTextMode, .final)
         default:

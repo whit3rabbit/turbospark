@@ -42,8 +42,8 @@ enum AudioDiscoverCatalog {
         ("parakeet-redux-coreml", .finalTranscript),
         ("fluid-speech-pro-mlx-8bit", .finalTranscript),
         ("speaker-diarization-coreml", .speakers),
-        (AudioWorkspaceController.defaultMusicProfileAlias, .music),
-    ] + AudioWorkspaceController.curatedCloneAliases.map { ($0, Group.voiceCloning) }
+    ] + AudioWorkspaceController.curatedMusicAliases.map { ($0, Group.music) }
+        + AudioWorkspaceController.curatedCloneAliases.map { ($0, Group.voiceCloning) }
 
     /// Returns the pinned recommendations supported by this Mac, grouped by
     /// job. Rust Core ML profiles remain on the Rust audio-session route.

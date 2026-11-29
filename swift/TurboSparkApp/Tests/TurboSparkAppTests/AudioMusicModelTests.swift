@@ -5,7 +5,10 @@ import XCTest
 
 @MainActor
 final class AudioMusicModelTests: XCTestCase {
-    private let turbo = AudioWorkspaceController.defaultMusicProfileAlias
+    // The MiniMax Turbo pin. ACE-Step, the page's default, has its own tests
+    // in `AudioAceStepMusicTests`.
+    private let turbo = AudioWorkspaceController.miniMaxMusicAlias
+    private let ace = AudioWorkspaceController.aceStepMusicAlias
     private let standard = "minimax-music3-4bit"
 
     private func withController(
@@ -37,13 +40,14 @@ final class AudioMusicModelTests: XCTestCase {
         """
     }
 
-    func testFreshMusicShowsTurboBeforeItIsInstalledAndDownloadsThatPin() async throws {
+    func testAPickedModelShowsBeforeItIsInstalledAndDownloadsThatPin() async throws {
         try await withController { controller in
             controller.selectPage(.music)
+            controller.selectModel(turbo)
             controller.recipe.caption = "Quiet piano"
             let profile = try XCTUnwrap(controller.selectedProfile)
             XCTAssertEqual(profile.identity.alias, turbo)
-            XCTAssertEqual(controller.availableProfiles.map(\.identity.alias), [turbo])
+            XCTAssertEqual(controller.availableProfiles.map(\.identity.alias), [ace, turbo])
             XCTAssertGreaterThan(profile.downloadBytes, 0)
             XCTAssertEqual(controller.modelState(profile, download: nil), .notInstalled)
             XCTAssertFalse(controller.canRun)
@@ -65,10 +69,10 @@ final class AudioMusicModelTests: XCTestCase {
         try await withController(installed: "[\(record(standard))]") { controller in
             controller.preferences.selectedModels[AudioTask.music.rawValue] = standard
             controller.selectPage(.music)
-            XCTAssertEqual(controller.recipe.modelID, turbo)
+            XCTAssertEqual(controller.recipe.modelID, ace)
             XCTAssertFalse(controller.modelInstalled)
             controller.selectModel(standard)
-            XCTAssertEqual(controller.recipe.modelID, turbo)
+            XCTAssertEqual(controller.recipe.modelID, ace)
             controller.flushPreferences()
             XCTAssertEqual(controller.preferences.selectedModels[AudioTask.music.rawValue], standard)
 
@@ -78,7 +82,7 @@ final class AudioMusicModelTests: XCTestCase {
         }
     }
 
-    func testInstallRefreshAndDeletionKeepTheTurboCardSelected() async throws {
+    func testInstallRefreshKeepsTheModelAndDeletionFallsBackToTheDefault() async throws {
         try await withController(installed: "[\(record(turbo))]") { controller in
             controller.selectPage(.music)
             controller.recipe.caption = "Quiet piano"
@@ -97,7 +101,7 @@ final class AudioMusicModelTests: XCTestCase {
             controller.installedRecords.removeAll()
             controller.forgetChoices(of: turbo)
             controller.flushPreferences()
-            XCTAssertEqual(controller.selectedProfile?.identity, pin)
+            XCTAssertEqual(controller.selectedProfile?.identity.alias, ace)
             XCTAssertEqual(controller.modelState(try XCTUnwrap(controller.selectedProfile), download: nil), .notInstalled)
             XCTAssertFalse(controller.canRun)
         }
@@ -123,7 +127,7 @@ final class AudioMusicModelTests: XCTestCase {
         }
     }
 
-    func testRestoringAMusicPresetUsesTurboAndRetainsItsInputs() async throws {
+    func testRestoringAPresetOfAnUnlistedModelUsesTheDefaultAndRetainsItsInputs() async throws {
         try await withController { controller in
             var recipe = AudioRecipe()
             recipe.task = AudioTask.music.rawValue
@@ -134,8 +138,8 @@ final class AudioMusicModelTests: XCTestCase {
             recipe.seed = 7
             controller.applyPreset(AudioPreset(name: "Older preset", recipe: recipe))
             XCTAssertEqual(controller.page, .music)
-            XCTAssertEqual(controller.selectedProfile?.identity.alias, turbo)
-            recipe.modelID = turbo
+            XCTAssertEqual(controller.selectedProfile?.identity.alias, ace)
+            recipe.modelID = ace
             XCTAssertEqual(controller.recipe, recipe)
             XCTAssertFalse(controller.canRun)
         }

@@ -64,7 +64,7 @@ use the same native service without changing their public result shape.
 | [tts/megatts3](../crates/audio/src/tts/megatts3/README.md) | `synthesize`, `voice_clone` | Native session (Metal by default, portable CPU fallback only with the opt-in) and `POST /v1/audio/speech`; consent required; catalog row `megatts3-f32` (install terms required); 8-speaker WER and speaker-similarity study, no listening test |
 | [tts/omnivoice](../crates/audio/src/tts/omnivoice/README.md) | `synthesize`, `voice_clone` | Native session (Metal by default, portable CPU fallback) and `POST /v1/audio/speech` with optional reference; consent required for cloning; catalog rows `omnivoice-8bit` (default) and `omnivoice-bf16` (install terms required) |
 | [music/minimax_music3](../crates/audio/src/music/minimax_music3/mod.rs) | `generate_text` | Implemented, checkpoint/quality unqualified |
-| [music/ace_step15](../crates/audio/src/music/ace_step15/README.md) | `text2music` | Native music session on Metal (runtime `ace_step15`), catalog row `ace-step15-turbo`, `turbospark-music generate` (`--duration` required), 48 kHz stereo; no Swift Music page, and `POST /v1/audio/generate` is documented for MiniMax Music 3 only (ACE-Step HTTP routing not confirmed) |
+| [music/ace_step15](../crates/audio/src/music/ace_step15/README.md) | `text2music` | Native music session on Metal (runtime `ace_step15`), catalog row `ace-step15-turbo`, `turbospark-music generate` (`--duration` required), 48 kHz stereo; offered on the app's Music page; `POST /v1/audio/generate` is documented for MiniMax Music 3 only (ACE-Step HTTP routing not confirmed) |
 | [sts/deepfilternet](../crates/audio/src/sts/deepfilternet/mod.rs) | `enhance` | No native runtime, admission, cancellation and Swift adapter has been qualified for this family |
 | [sts/dialogue_sidon](../crates/audio/src/sts/dialogue_sidon/mod.rs) | `extract_features`, `normalize_chunk`, `conditioning`, `sample_latents`, `decode_latents` | Concurrent source in progress; no complete separation entry point, native adapter or checkpoint qualification |
 | [sts/mel_roformer](../crates/audio/src/sts/mel_roformer/README.md) | `forward`, `separate` | Native `separation` task (portable CPU, cancel between chunks), catalog row `mel-roformer-vocals-v1`, Clean Up "Separate stems", `turbospark enhance --task separate`; reference parity only, SDR not measured |
@@ -103,6 +103,15 @@ use the same native service without changing their public result shape.
   lower bound), steps 1 through 30, and an optional seed. It emits interleaved
   44.1 kHz stereo. PCM delivery is bounded to 32,000 samples per callback and
   six minutes total; the model still materializes its bounded final waveform.
+- ACE-Step accepts caption, lyrics, `language` (default `en`),
+  `duration_seconds` (required, above 0 through 600), and `seed`. `steps` is
+  unset or 8; `context_size` and `max_frames` are refused. Optional `bpm` (30
+  through 300), `key_scale` (at most 32 bytes), `time_signature` (2, 3, 4, or
+  6), `shift` (1, 2, or 3), and `dcw` are refused by every other family. It
+  emits interleaved 48 kHz stereo under its own output bound (600 s of
+  stereo), not the six-minute one. Memory admission still limits length. The
+  result's `caption_truncated` and `lyrics_truncated` report a cut at 256
+  caption or 2048 lyric tokens.
 - Alignment, detection, language ID, and codec signatures differ by family. Their linked READMEs own sample
   rates, layouts and evidence. Their operations are discoverable but unavailable
   as native jobs until dedicated adapters implement those contracts.

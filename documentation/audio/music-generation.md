@@ -1,15 +1,15 @@
 ---
-description: Text-to-music generation with MiniMax Music 3 on Apple Silicon GPU.
+description: Text-to-music generation with MiniMax Music 3 and ACE-Step 1.5 Turbo on Apple Silicon GPU.
 icon: music
 ---
 
 # Music Generation
 
-TurboSpark generates complete music tracks from text prompts and structured lyrics using **MiniMax Music 3**. Inference is accelerated natively on Apple Silicon GPU via Metal compute kernels, and the 4-bit profiles are bit-identical to MLX end to end.
+TurboSpark generates music tracks from text prompts and structured lyrics using **MiniMax Music 3** or **ACE-Step 1.5 Turbo**. Inference is accelerated natively on Apple Silicon GPU via Metal compute kernels, and the MiniMax 4-bit profile is bit-identical to MLX end to end.
 
 ## Supported Models
 
-All rows install with `turbospark-model pull-audio <ALIAS>` and generate 44.1 kHz stereo WAV:
+The MiniMax rows install with `turbospark-model pull-audio <ALIAS>` and generate 44.1 kHz stereo WAV:
 
 | Alias | Size | Notes |
 | --- | --- | --- |
@@ -19,7 +19,7 @@ All rows install with `turbospark-model pull-audio <ALIAS>` and generate 44.1 kH
 | `minimax-music3-8bit` / `minimax-music3-6bit` | - | Intermediate quantizations. |
 | `minimax-music3-mxfp8` / `minimax-music3-mxfp4` / `minimax-music3-nvfp4` | - | MXFP8, MXFP4 and NVFP4 formats. |
 
-`ace-step15-turbo` (ACE-Step 1.5 Turbo, 5.9 GiB, 48 kHz stereo on Metal) also installs with `pull-audio` and runs through `turbospark-music generate` only. `--duration` is required (up to 600 s), `--language` sets the vocal language code (default `en`), and the schedule is fixed at 8 steps. The Music 3 options `--precision`, `--flow-*` and `--steps` other than 8 are refused for it. The desktop Music page and `POST /v1/audio/generate` are documented for MiniMax Music 3 only.
+`ace-step15-turbo` (ACE-Step 1.5 Turbo, 5.9 GiB, 48 kHz stereo on Metal) also installs with `pull-audio` and runs in the desktop Music page and `turbospark-music generate`. In the CLI, `--duration` is required (up to 600 s), `--language` sets the vocal language code (default `en`), and the schedule is fixed at 8 steps. The Music 3 options `--precision`, `--flow-*` and `--steps` other than 8 are refused for it. `POST /v1/audio/generate` is documented for MiniMax Music 3 only. Cover, repaint and reference audio are not implemented.
 
 Tracks support instrumental output or vocals following structured lyrics tags, and generate locally with no cloud fees.
 
@@ -27,12 +27,12 @@ Tracks support instrumental output or vocals following structured lyrics tags, a
 
 ## Music Generation in the Desktop App
 
-The **Music** tab in Audio Studio features a dedicated composition workbench:
+The **Music** tab in Audio Studio features a dedicated composition workbench. Pick a model in the **Music model** menu: ACE-Step 1.5 Turbo or MiniMax Music 3 Turbo. Both are listed before you download them. ACE-Step is selected when you have not picked a model and neither one is installed, and each model remembers its own duration.
 
-1. **Prompt Builder**:
+1. **Prompt Builder** (tags and tips follow the selected model):
    * **Genre**: Ambient, Classical, Electronic, Hip Hop, Jazz, Pop, Rock, Synthwave, etc.
    * **Mood**: Uplifting, Melancholic, Energetic, Relaxed, Dark, Dreamy.
-   * **Tempo**: BPM and rhythmic feel (e.g. 120 BPM, driving beat, half-time).
+   * **Tempo**: BPM and rhythmic feel (e.g. 120 BPM, driving beat, half-time). For ACE-Step the BPM number goes to the BPM setting, not into the description.
    * **Instrumentation**: Acoustic guitar, analog synths, orchestral strings, 808 bass, piano.
 2. **Lyrics & Structure Editor**:
    Use standard section markers to control track arrangement:
@@ -51,8 +51,15 @@ The **Music** tab in Audio Studio features a dedicated composition workbench:
    [outro]
    Fading piano chords
    ```
-   For instrumental music, pass `[instrumental]` explicitly. Empty lyrics produce an `[instrumental]` track.
-3. Click **Generate Track**. Progress is reported in real time, and the resulting stereo WAV can be played back or exported.
+   For instrumental music, turn on **Instrumental**. Your lyrics draft is kept. Empty lyrics also produce an instrumental track. Buttons under the editor add the model's section tags.
+3. **ACE-Step settings**:
+   * **Duration**: 10 to 600 seconds, limited by memory. Roughly 4 minutes on a 36 GB Mac (computed, not measured). 16 GB Macs do not fit it.
+   * **Vocal language**: English unless you change it, or Auto.
+   * **Musical settings**: BPM (30 to 300), musical key and time signature. Auto leaves them out. They guide the song and do not control it exactly.
+   * **Generation settings**: seed (0 draws a new seed for each take, and **Run again** reuses it), timestep shift (1, 2 or 3) and the DCW wavelet correction.
+
+   If your description or lyrics are too long for the model, the page says they were cut.
+4. Click **Generate music**. Progress is reported while it runs, and the resulting stereo WAV can be played back or exported.
 
 ---
 

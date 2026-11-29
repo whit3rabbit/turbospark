@@ -54,8 +54,9 @@ checks its size and SHA-256 against the pin, and both the Rust profile test and
 the Swift sampling test must read 8-step Turbo from it. A re-pin or a Rust
 parser change that drops the marker fails in CI. The Swift test is in the app
 suite, which CI does not run, so a Swift parser change is caught only by
-running that suite. New music workspaces select this checkpoint as the default download;
-saved model choices remain selected. The app can download and run the merged
+running that suite. This checkpoint is the MiniMax entry on the app's Music page.
+With no saved pick and neither of the page's two models installed, it selects
+ACE-Step 1.5 Turbo. The app can download and run the merged
 checkpoint without Python. The standalone adapter repo is for MLX adapter
 workflows, not the app's runtime.
 

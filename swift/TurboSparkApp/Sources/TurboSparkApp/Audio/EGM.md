@@ -59,6 +59,8 @@ Speech, cloning, music
 - Speech routing and consent: `cloneConsentGiven`, `speechValidationMessage` [AudioWorkspaceSpeech.swift:cloneConsentGiven]; shared controls [AudioSpeechControls.swift:AudioVoicePicker] [SpeechInputParts.swift:VoiceCloneConsentControls]
 - Voice Cloning: `VoiceCloneWorkspaceView` [VoiceCloneWorkspaceView.swift:VoiceCloneWorkspaceView]; steps and blockers [AudioWorkspacePresentation.swift:VoiceCloneRunBlocker]; `VoiceCloneAttention` [VoiceCloneAttention.swift:VoiceCloneAttention]; reference helpers [AudioWorkspaceVoiceReference.swift:voiceReferenceRecordingLimit]; `VoiceReferenceCard` [VoiceReferenceCard.swift:VoiceReferenceCard]
 - Music: `MusicMemoryAdvisor` [MusicMemoryAdvisor.swift:MusicMemoryAdvisor]; `MusicPromptBuilder` [MusicPromptBuilder.swift:MusicPromptBuilder]; `MusicLyricsGuide` [MusicLyricsGuide.swift:MusicLyricsGuide]; `AudioMusicInputs` [AudioWorkspaceInputs.swift:AudioMusicInputs]
+- Music models: `MusicModelDescriptor`, `AudioAceStepSettings` [MusicModelDescriptor.swift:MusicModelDescriptor]; selection, saved pick and per-model duration `restoreMusicSelection`, `selectMusicModel` [AudioWorkspaceMusicModel.swift:selectMusicModel]; `MusicModelMenu` [MusicModelMenu.swift:MusicModelMenu]
+- Music controls: `MusicLyricsSection` [MusicLyricsSection.swift:MusicLyricsSection]; `AceStepMusicalSettings`, `AceStepGenerationSettings` [AceStepSettingsView.swift:AceStepMusicalSettings]; request shaping `musicRequest`, `musicLyrics`, `truncationNotice` [AudioWorkspaceJobs.swift:musicRequest]
 
 Shell and navigation
 - `AudioWorkspaceView` [AudioWorkspaceView.swift:AudioWorkspaceView]; `AudioSidebarPanel` [AudioSidebarPanel.swift:AudioSidebarPanel]; `AudioDestinationMenu` [AudioNavigationView.swift:AudioDestinationMenu]
@@ -85,7 +87,11 @@ Children
 - Search embeds chunks of at most 480 tokens (model truncates silently past 512); the indexer pauses while recording or busy [AudioLibrarySearch.swift:AudioSearchChunker.tokenBudget].
 - Transcript windows must satisfy duration > 0, length > 0, 0 <= overlap < length, with ownership cut mid-overlap [AudioTranscriptionPlan.swift:windows].
 - State is never shown by color alone (glyph plus word), and mutating actions are disabled during recording activity or while busy [AudioModelStatus.swift:AudioModelStateLabel] [AudioControlsView.swift:AudioTransportView].
-- Music lyrics tags and prompt vocabulary are literal English model tokens and are never localized; empty lyrics map to `[instrumental]` [MusicLyricsGuide.swift:sectionTags] [AudioWorkspaceJobs.swift:effectiveLyrics].
+- Music lyrics tags and prompt vocabulary are literal English model tokens and are never localized. Tags and the instrumental token differ per model (`[instrumental]` MiniMax, `[Instrumental]` ACE-Step); empty lyrics or the Instrumental switch send that token, and the switch keeps the draft [MusicModelDescriptor.swift:instrumentalToken] [AudioWorkspaceJobs.swift:musicLyrics].
+- Music controls and request shaping read `MusicModelDescriptor` rather than comparing catalog aliases [MusicModelDescriptor.swift:of].
+- A Music model choice is saved only by a user pick or by restoring a recipe (preset or take), never by the automatic default; its key is separate from Advanced's [AudioWorkspaceMusicModel.swift:selectMusicModel] [AudioWorkspaceController.swift:restoreRecipe].
+- ACE-Step requests carry no frame, context or step settings; seed 0 draws a seed per run, and Run again reuses the take's resolved seed [AudioWorkspaceJobs.swift:musicRequest] [AudioWorkspaceController.swift:runAgain].
+- ACE-Step's duration limit mirrors the Rust memory admission, which stays the authority [MusicMemoryAdvisor.swift:aceStepMaximumSeconds].
 
 ## Side Effects
 - Creates and destroys a private CoreAudio aggregate device and process tap; starts `AVAudioEngine` and ScreenCaptureKit streams [AudioCapture.swift:makeSystemAudioTap].

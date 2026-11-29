@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Builds a MiniMax Music style description from choices (genre, mood, tempo,
+/// Builds a music description from choices (genre, mood, tempo,
 /// instruments, vocals, structure, production) and carries a short lyrics
 /// guide. The generated text only reaches the recipe when the writer presses
 /// "Use as Description", so browsing options never edits their work.
@@ -17,7 +17,20 @@ struct MusicPromptGeneratorView: View {
 
     private enum Tab { case style, lyrics }
 
-    private var caption: String { MusicPromptBuilder.caption(for: selection) }
+    private var descriptor: MusicModelDescriptor { controller.musicDescriptor }
+    /// The chosen tempo, when it goes to ACE-Step's BPM setting.
+    private var aceBPM: Int? {
+        guard descriptor.isAceStep, let bpm = selection.bpm,
+              AudioAceStepSettings.bpmRange.contains(bpm) else { return nil }
+        return bpm
+    }
+    /// ACE-Step takes the tempo as its own setting, so the number stays out of
+    /// its description.
+    private var caption: String {
+        var described = selection
+        if descriptor.isAceStep { described.bpm = nil }
+        return MusicPromptBuilder.caption(for: described)
+    }
     private var supportsLyrics: Bool { controller.selectedProfile?.capabilities.supportsLyrics == true }
     private var currentDescriptionIsEmpty: Bool {
         controller.recipe.caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -26,8 +39,8 @@ struct MusicPromptGeneratorView: View {
     /// Lyric-related warnings only make sense when the model takes lyrics at
     /// all; otherwise the lyrics field is not even on screen.
     private var warnings: [MusicPromptWarning] {
-        let lyricsAreInstrumental = AudioWorkspaceController.effectiveLyrics(controller.recipe.lyrics)
-            == AudioWorkspaceController.instrumentalLyrics
+        let lyricsAreInstrumental = controller.recipe.instrumental == true
+            || AudioWorkspaceController.isInstrumental(controller.recipe.lyrics)
         return MusicPromptBuilder.warnings(for: selection, lyricsAreInstrumental: lyricsAreInstrumental)
             .filter { supportsLyrics || ($0 != .vocalsWithoutLyrics && $0 != .instrumentalWithLyrics) }
     }
@@ -104,6 +117,10 @@ struct MusicPromptGeneratorView: View {
                             maxWidth: (120 * scale).rounded()
                         )
                     Text(verbatim: "\(MusicPromptSelection.bpmRange.lowerBound)-\(MusicPromptSelection.bpmRange.upperBound)")
+                        .themedFont(.small).foregroundStyle(.appSecondary)
+                }
+                if descriptor.isAceStep && selection.bpm != nil {
+                    Text("BPM goes to the BPM setting, not the description.", bundle: .module)
                         .themedFont(.small).foregroundStyle(.appSecondary)
                 }
             }
@@ -211,12 +228,13 @@ struct MusicPromptGeneratorView: View {
                 .keyboardShortcut(.cancelAction)
             if tab == .style {
                 Button {
-                    controller.recipe.caption = caption
+                    if !caption.isEmpty { controller.recipe.caption = caption }
+                    if let bpm = aceBPM { controller.recipe.aceSettings.bpm = bpm }
                     dismiss()
                 } label: { Text("Use as Description", bundle: .module) }
                     .appAction(.primary)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(caption.isEmpty || controller.isBusy)
+                    .disabled((caption.isEmpty && aceBPM == nil) || controller.isBusy)
             }
         }
     }
@@ -228,14 +246,14 @@ struct MusicPromptGeneratorView: View {
             Text("Add a tag or a layout to the end of your lyrics.", bundle: .module).foregroundStyle(.appSecondary)
             group("Section tags") {
                 FlowLayout(spacing: 6, lineSpacing: 6) {
-                    ForEach(MusicLyricsGuide.sectionTags, id: \.self) { tag in
+                    ForEach(descriptor.sectionTags, id: \.self) { tag in
                         chip(MusicLyricsGuide.line(for: tag), selected: false, disabled: controller.isBusy) { add([tag]) }
                     }
                 }
             }
             group("Song layouts") {
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach(MusicLyricsGuide.layouts, id: \.self) { layout in
+                    ForEach(descriptor.layouts, id: \.self) { layout in
                         Button { add(layout) } label: {
                             Text(verbatim: layout.joined(separator: ", "))
                                 .themedFont(.small).multilineTextAlignment(.leading)
@@ -254,7 +272,11 @@ struct MusicPromptGeneratorView: View {
                     tip("Put each section tag on its own line. Words on the same line as a tag are dropped.")
                     tip("Write for singing: short lines of similar length, in simple words.")
                     tip("Spell abbreviations and unusual names the way they should sound.")
-                    tip("Lyrics set the song length. Short lyrics make a short song, and the duration is only an upper bound.")
+                    if descriptor.isAceStep {
+                        tip("The duration sets the song length. Write about as many lines as it can hold.")
+                    } else {
+                        tip("Lyrics set the song length. Short lyrics make a short song, and the duration is only an upper bound.")
+                    }
                     tip("Keep lyrics out of the description. Describe how sections should sound there, such as a bigger chorus.")
                     tip("Repeat a hook or phrase across sections so the song feels connected.")
                 }
@@ -263,6 +285,7 @@ struct MusicPromptGeneratorView: View {
     }
 
     private func add(_ tags: [String]) {
+        controller.recipe.instrumental = nil
         controller.recipe.lyrics = MusicLyricsGuide.appending(tags, to: controller.recipe.lyrics)
     }
 

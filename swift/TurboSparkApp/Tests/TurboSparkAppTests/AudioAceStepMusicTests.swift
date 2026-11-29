@@ -1,0 +1,309 @@
+import TurboSpark
+import XCTest
+
+@testable import TurboSparkApp
+
+/// The Music page's two models: which one is selected, what each is sent, and
+/// the limits and progress that differ between them.
+@MainActor
+final class AudioAceStepMusicTests: XCTestCase {
+    private let ace = AudioWorkspaceController.aceStepMusicAlias
+    private let miniMax = AudioWorkspaceController.miniMaxMusicAlias
+    private let gib: UInt64 = 1024 * 1024 * 1024
+
+    private func withController(
+        installed: [(alias: String, family: String)] = [],
+        away: [(alias: String, family: String)] = [],
+        _ body: (AudioWorkspaceController) async throws -> Void
+    ) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let vault = ProfileVaultStore(rootProvider: { root }, profileIDProvider: { "ace-music" }, migrateLegacyData: false)
+        _ = try vault.prepareForLaunch()
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let record = { (entry: (alias: String, family: String)) in
+            #"{"alias":"\#(entry.alias)","path":"/models/\#(entry.alias)","family":"\#(entry.family)","status":"runs","install_bytes":100}"#
+        }
+        let records = installed.map(record).joined(separator: ",")
+        let disconnected = away.map { #"{"record":\#(record($0)),"library_name":"Music SSD"}"# }.joined(separator: ",")
+        let report = try decoder.decode(AudioInstalledReport.self, from: Data("""
+            {"installed":[\(records)],"not_connected":[\(disconnected)],"needs_adoption":[],"incompatible":[],"other_audio":[]}
+            """.utf8))
+        let snapshot = AudioCatalogSnapshot(profiles: try AudioCatalog.profiles(), installed: report, capabilities: [])
+        let controller = AudioWorkspaceController(
+            library: AudioLibraryStore(repository: ProfileRepository(store: vault)), assets: ManagedAssetStore(vault: vault),
+            catalogReader: { snapshot })
+        defer { controller.shutdown() }
+        let refreshed = await eventually { !controller.isRefreshingModels }
+        XCTAssertTrue(refreshed)
+        try await body(controller)
+    }
+
+    // MARK: - Selection
+
+    func testFreshMusicListsBothAndSelectsAceStepWithoutSavingAChoice() async throws {
+        try await withController { controller in
+            controller.selectPage(.music)
+            XCTAssertEqual(controller.availableProfiles.map(\.identity.alias), [ace, miniMax])
+            XCTAssertEqual(controller.pickerProfiles.map(\.identity.alias), [ace, miniMax])
+            XCTAssertEqual(controller.recipe.modelID, ace)
+            XCTAssertEqual(controller.recipe.durationSeconds, 30)
+            XCTAssertEqual(controller.modelGate?.entries.map(\.identity.alias), [ace, miniMax])
+            controller.flushPreferences()
+            XCTAssertNil(controller.preferences.selectedModels[AudioWorkspaceController.musicSelectionKey])
+        }
+    }
+
+    func testAnInstalledModelBeatsTheDefaultAndASavedPickBeatsBoth() async throws {
+        try await withController(installed: [(miniMax, "minimax_music3")]) { controller in
+            controller.selectPage(.music)
+            XCTAssertEqual(controller.recipe.modelID, miniMax)
+            XCTAssertNil(controller.modelGate)
+
+            controller.selectModel(ace)
+            XCTAssertEqual(controller.recipe.modelID, ace)
+            XCTAssertEqual(controller.preferences.selectedModels[AudioWorkspaceController.musicSelectionKey], ace)
+            // Advanced keeps its own choice.
+            XCTAssertNil(controller.preferences.selectedModels[AudioTask.music.rawValue])
+
+            controller.selectPage(.library)
+            controller.selectPage(.music)
+            XCTAssertEqual(controller.recipe.modelID, ace)
+        }
+    }
+
+    func testEachModelKeepsItsOwnDuration() async throws {
+        try await withController { controller in
+            controller.selectPage(.music)
+            controller.recipe.durationSeconds = 120
+            controller.selectModel(miniMax)
+            controller.recipe.durationSeconds = 15
+            controller.selectModel(ace)
+            XCTAssertEqual(controller.recipe.durationSeconds, 120)
+            controller.selectModel(miniMax)
+            XCTAssertEqual(controller.recipe.durationSeconds, 15)
+        }
+    }
+
+    func testReplayingAMiniMaxTakeStaysOnMusicWithThatModel() async throws {
+        try await withController(installed: [(ace, "ace_step15")]) { controller in
+            controller.selectPage(.music)
+            var recipe = AudioRecipe()
+            recipe.task = AudioTask.music.rawValue
+            recipe.modelID = miniMax
+            recipe.durationSeconds = 12
+            controller.restoreRecipe(recipe, replaying: true)
+            XCTAssertEqual(controller.page, .music)
+            XCTAssertEqual(controller.recipe.modelID, miniMax, "the card offers its download; no substitution")
+            XCTAssertEqual(controller.recipe.durationSeconds, 12)
+        }
+    }
+
+    func testADurationNeverCarriesToTheOtherModel() async throws {
+        try await withController(installed: [(ace, "ace_step15")]) { controller in
+            controller.selectPage(.music)
+            controller.recipe.durationSeconds = 60
+            // Another page leaves its own value in the shared recipe.
+            controller.selectPage(.library)
+            controller.recipe.durationSeconds = 360
+            controller.selectPage(.music)
+            XCTAssertEqual(controller.recipe.durationSeconds, 60)
+            XCTAssertEqual(controller.preferences.musicDurations?["ace_step15"], 60)
+
+            // Deleting the model switches to the other one with its own value.
+            controller.selectModel(miniMax)
+            controller.recipe.durationSeconds = 15
+            controller.selectModel(ace)
+            controller.installedPaths[ace] = nil
+            controller.installedRecords.removeAll()
+            controller.installedPaths[miniMax] = "/models/\(miniMax)"
+            controller.forgetChoices(of: ace)
+            controller.flushPreferences()
+            XCTAssertEqual(controller.recipe.modelID, miniMax)
+            XCTAssertEqual(controller.recipe.durationSeconds, 15)
+            XCTAssertEqual(controller.preferences.musicDurations?["minimax_music3"], 15)
+        }
+    }
+
+    func testAnInstalledModelBeatsOneOnADisconnectedDrive() async throws {
+        try await withController(installed: [(miniMax, "minimax_music3")], away: [(ace, "ace_step15")]) { controller in
+            controller.selectPage(.music)
+            XCTAssertEqual(controller.recipe.modelID, miniMax)
+        }
+    }
+
+    func testALoadedPromptBringsItsOwnInstrumentalSwitchAndTempo() async throws {
+        try await withController { controller in
+            controller.selectPage(.music)
+            controller.recipe.instrumental = true
+            controller.recipe.aceSettings.bpm = 200
+            controller.recipe.aceSettings.shift = 1
+            var saved = AudioRecipe()
+            saved.task = AudioTask.music.rawValue
+            saved.caption = "Ballad"
+            saved.lyrics = "[Verse]\nwords"
+            saved.aceSettings.bpm = 72
+            controller.loadPrompt(AudioPreset(name: "Ballad", recipe: saved))
+            XCTAssertNil(controller.recipe.instrumental)
+            XCTAssertEqual(controller.recipe.lyrics, "[Verse]\nwords")
+            XCTAssertEqual(controller.recipe.aceSettings.bpm, 72)
+            XCTAssertEqual(controller.recipe.aceSettings.shift, 1)
+        }
+    }
+
+    // MARK: - Saved data
+
+    func testRecipesAndPreferencesSavedBeforeAceStepStillDecode() throws {
+        var old = AudioRecipe()
+        old.caption = "piano"
+        let preferences = AudioWorkspacePreferences()
+        for (value, keys) in [
+            (try JSONEncoder().encode(old), ["ace", "instrumental"]),
+            (try JSONEncoder().encode(preferences), ["musicDurations"]),
+        ] {
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: value) as? [String: Any])
+            for key in keys { XCTAssertNil(object[key], key) }
+        }
+        XCTAssertEqual(try JSONDecoder().decode(AudioRecipe.self, from: JSONEncoder().encode(old)), old)
+    }
+
+    func testAceSettingsAtTheirDefaultsAreNotStored() {
+        var recipe = AudioRecipe()
+        recipe.aceSettings.bpm = 90
+        XCTAssertEqual(recipe.ace, AudioAceStepSettings(bpm: 90))
+        recipe.aceSettings.bpm = nil
+        XCTAssertNil(recipe.ace)
+    }
+
+    // MARK: - Requests
+
+    private func shaped(_ recipe: AudioRecipe, family: String, seed: UInt64 = 42) -> AudioRequest {
+        AudioWorkspaceController.musicRequest(
+            AudioWorkspaceController.request(from: recipe, task: .music),
+            recipe: recipe, family: family, freshSeed: { seed })
+    }
+
+    func testAceStepRequestCarriesItsSettingsAndNoMiniMaxOnes() {
+        var recipe = AudioRecipe()
+        recipe.caption = "piano"
+        recipe.language = "fr"
+        recipe.steps = 12
+        recipe.musicStepsOverride = 12
+        recipe.ace = AudioAceStepSettings(
+            bpm: 92, keyScale: "F# minor", timeSignature: "3", vocalLanguage: "ja", shift: 1, dcw: false)
+        let request = shaped(recipe, family: "ace_step15")
+        XCTAssertNil(request.maxFrames)
+        XCTAssertNil(request.contextSize)
+        XCTAssertNil(request.steps)
+        XCTAssertEqual(request.language, "ja")
+        XCTAssertEqual(request.bpm, 92)
+        XCTAssertEqual(request.keyScale, "F# minor")
+        XCTAssertEqual(request.timeSignature, "3")
+        XCTAssertEqual(request.shift, 1)
+        XCTAssertEqual(request.dcw, false)
+        XCTAssertEqual(request.lyrics, "[Instrumental]")
+    }
+
+    func testAceStepDefaultsLeaveItsSettingsUnsetAndIgnoreTheSharedLanguage() {
+        var recipe = AudioRecipe()
+        recipe.language = "fr"
+        let request = shaped(recipe, family: "ace_step15")
+        XCTAssertEqual(request.language, "en")
+        XCTAssertNil(request.bpm)
+        XCTAssertNil(request.keyScale)
+        XCTAssertNil(request.timeSignature)
+        XCTAssertNil(request.shift)
+        XCTAssertNil(request.dcw)
+    }
+
+    func testMiniMaxRequestIsUnchangedByAceStepSettings() {
+        var recipe = AudioRecipe()
+        recipe.caption = "piano"
+        recipe.ace = AudioAceStepSettings(bpm: 92, dcw: false)
+        let base = AudioWorkspaceController.request(from: recipe, task: .music)
+        let request = shaped(recipe, family: "minimax_music3")
+        XCTAssertEqual(request.maxFrames, base.maxFrames)
+        XCTAssertEqual(request.contextSize, base.contextSize)
+        XCTAssertEqual(request.lyrics, "[instrumental]")
+        XCTAssertEqual(request.seed, 0)
+        XCTAssertNil(request.bpm)
+        XCTAssertNil(request.dcw)
+    }
+
+    func testAceStepSeedZeroDrawsAndAChosenSeedIsKept() {
+        var recipe = AudioRecipe()
+        XCTAssertEqual(shaped(recipe, family: "ace_step15", seed: 42).seed, 42)
+        recipe.seed = 7
+        XCTAssertEqual(shaped(recipe, family: "ace_step15", seed: 42).seed, 7)
+    }
+
+    func testInstrumentalSwitchSendsTheTokenAndKeepsTheDraft() {
+        var recipe = AudioRecipe()
+        recipe.lyrics = "[Verse]\nwords"
+        XCTAssertEqual(shaped(recipe, family: "ace_step15").lyrics, "[Verse]\nwords")
+        recipe.instrumental = true
+        XCTAssertEqual(shaped(recipe, family: "ace_step15").lyrics, "[Instrumental]")
+        XCTAssertEqual(shaped(recipe, family: "minimax_music3").lyrics, "[instrumental]")
+        XCTAssertEqual(recipe.lyrics, "[Verse]\nwords")
+    }
+
+    func testAddingATagReplacesEitherInstrumentalSpelling() {
+        for token in ["[instrumental]", "[Instrumental]"] {
+            XCTAssertEqual(MusicLyricsGuide.appending(["Verse"], to: token), "[Verse]\n")
+        }
+    }
+
+    // MARK: - Progress and limits
+
+    func testAceStepStagesAdvanceTheProgressCard() {
+        var progress = AudioGenerationProgress()
+        progress.receive(AudioProgress(stage: "text", completed: 0, total: nil))
+        XCTAssertEqual(progress.phase, .preparing)
+        progress.receive(AudioProgress(stage: "dit_step", completed: 3, total: 8))
+        XCTAssertEqual(progress.phase, .composing)
+        XCTAssertEqual(progress.completed, 3)
+        XCTAssertEqual(progress.total, 8)
+        XCTAssertEqual(progress.counter, "\(AppStrings.localized("Steps")): 3 / 8")
+        progress.receive(AudioProgress(stage: "decode", completed: 0, total: nil))
+        XCTAssertEqual(progress.phase, .rendering)
+        XCTAssertNil(progress.total)
+    }
+
+    func testAceStepLimitFollowsRustAdmissionByMemorySize() {
+        XCTAssertEqual(MusicMemoryAdvisor.aceStepMaximumSeconds(physicalMemoryBytes: 16 * gib), 0)
+        let onThirtySix = MusicMemoryAdvisor.aceStepMaximumSeconds(physicalMemoryBytes: 36 * gib)
+        XCTAssertGreaterThan(onThirtySix, 200)
+        XCTAssertLessThan(onThirtySix, 260)
+        XCTAssertGreaterThan(MusicMemoryAdvisor.aceStepMaximumSeconds(physicalMemoryBytes: 64 * gib), 500)
+        XCTAssertEqual(MusicMemoryAdvisor.aceStepMaximumSeconds(physicalMemoryBytes: 128 * gib), 600)
+    }
+
+    func testAceStepValidationNamesTheProblem() throws {
+        let profile = try XCTUnwrap(AudioCatalog.profiles().first { $0.identity.alias == ace })
+        var recipe = AudioRecipe()
+        recipe.durationSeconds = 30
+        func problem(_ memory: UInt64) -> String? {
+            MusicMemoryAdvisor.validate(recipe: recipe, profile: profile, physicalMemoryBytes: memory * gib)
+        }
+        XCTAssertNil(problem(36))
+        XCTAssertNotNil(problem(16))
+        recipe.durationSeconds = 5
+        XCTAssertNotNil(problem(36))
+        recipe.durationSeconds = 400
+        XCTAssertNotNil(problem(36))
+        XCTAssertNil(problem(128))
+        recipe.durationSeconds = 30
+        recipe.aceSettings.bpm = 301
+        XCTAssertNotNil(problem(36))
+    }
+
+    func testTruncationNoticeNamesWhatWasCut() {
+        XCTAssertNil(AudioWorkspaceController.truncationNotice(captionCut: false, lyricsCut: false))
+        let caption = AudioWorkspaceController.truncationNotice(captionCut: true, lyricsCut: false)
+        let lyrics = AudioWorkspaceController.truncationNotice(captionCut: false, lyricsCut: true)
+        XCTAssertNotNil(caption)
+        XCTAssertNotNil(lyrics)
+        XCTAssertNotEqual(caption, lyrics)
+    }
+}

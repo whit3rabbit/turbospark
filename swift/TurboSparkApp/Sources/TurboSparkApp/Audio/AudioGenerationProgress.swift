@@ -10,6 +10,8 @@ struct AudioGenerationProgress {
     private(set) var completed = 0
     private(set) var total: Int?
     private(set) var detail: String?
+    /// ACE-Step composes in sampler steps rather than audio frames.
+    private(set) var countsSteps = false
     let startedAt: Date
     private(set) var updatedAt: Date
 
@@ -31,9 +33,9 @@ struct AudioGenerationProgress {
 
     var counter: String? {
         guard let total else { return nil }
-        let label = phase == .composing
-            ? AppStrings.localized("Frames")
-            : AppStrings.localized("Chunks")
+        let label = countsSteps
+            ? AppStrings.localized("Steps")
+            : phase == .composing ? AppStrings.localized("Frames") : AppStrings.localized("Chunks")
         return "\(label): \(completed) / \(total)"
     }
 
@@ -64,6 +66,18 @@ struct AudioGenerationProgress {
                     : AppStrings.localized("Decoding")
                 detail = "\(label): \(max(0, min(count, event.completed))) / \(count)"
             }
+        // ACE-Step: text, condition, dit_step (steps already done), decode.
+        case "text", "condition":
+            guard phase == .preparing else { return }
+        case "dit_step":
+            guard phase.rawValue <= Phase.composing.rawValue else { return }
+            phase = .composing
+            countsSteps = true
+            advance(event.completed, total: event.total)
+        case "decode":
+            phase = .rendering
+            countsSteps = false
+            completed = 0; total = nil; detail = nil
         default: return
         }
         updatedAt = now

@@ -30,7 +30,17 @@ extension AudioWorkspaceController {
         guard !isBusy, !isShutDown, prompt.recipe.task == task.rawValue else { return }
         // Prompt reuse must not silently replace the user's model, duration,
         // seed, or experimental backend. Full recipes remain available as presets.
-        if task == .music { recipe.caption = prompt.recipe.caption; recipe.lyrics = prompt.recipe.lyrics }
+        if task == .music {
+            recipe.caption = prompt.recipe.caption; recipe.lyrics = prompt.recipe.lyrics
+            recipe.instrumental = prompt.recipe.instrumental
+            // What ACE-Step writes into its prompt travels with it; shift and
+            // DCW are sampler settings and stay.
+            let saved = prompt.recipe.aceSettings
+            recipe.aceSettings.bpm = saved.bpm
+            recipe.aceSettings.keyScale = saved.keyScale
+            recipe.aceSettings.timeSignature = saved.timeSignature
+            recipe.aceSettings.vocalLanguage = saved.vocalLanguage
+        }
         else if task == .textToSpeech { recipe.text = prompt.recipe.text }
     }
 

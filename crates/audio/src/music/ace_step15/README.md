@@ -5,7 +5,7 @@ Second music family: flow-matching DiT over 25 Hz Oobleck VAE latents,
 ("cover", for example rap to classical) and repaint, which MiniMax
 Music 3 cannot do.
 
-Status: **text2music runs through the runtime, catalog and CLI; cover, repaint, FFI, server and Swift are not wired.** CPU f32: VAE,
+Status: **text2music runs through the runtime, catalog, CLI, the C ABI and Swift audio sessions, and the macOS Music page; cover, repaint and ACE-Step request handling in the server are not wired.** CPU f32: VAE,
 Qwen3-Embedding text encoder, condition encoder, DiT and the turbo
 text2music sampler match the reference on tiny fixtures and on the real
 checkpoint, and so do the FSQ tokenizer, detokenizer and the cover
@@ -21,14 +21,16 @@ recipe (8 steps, shift 3, DCW). The catalog lists it as
 `ace-step15-turbo` (9 pinned files with sizes and SHA-256, 6.33 GB,
 `turbospark-model pull-audio ace-step15-turbo`), and `turbospark-music
 generate` runs it (`--duration` required, `--language`, fixed 8 steps).
-Not yet: Swift UI, request fields for bpm / key / time signature, source
-audio for cover, and repaint. Metal: the condition encoder,
+Audio session requests also take `bpm`, `key_scale`, `time_signature`,
+`shift` and `dcw`; the CLI has no flags for those. Not yet: source audio
+for cover, repaint and reference audio. Metal: the condition encoder,
 DiT, sampler and FSQ path run with projections resident on
 `gpu::Music3Device` and pass the same real-checkpoint gate (test-local
 backend in `crates/runtime/tests/ace_step15_metal.rs`), and so does the
 VAE (device convolutions, tiled decode). The text encoder is still CPU
-only. FFI, server and Swift
-do not reference the family yet.
+only. The C ABI and Swift
+reach the family through the generic audio session; the server has no
+ACE-Step-specific request handling.
 
 ## Pinned references
 
@@ -113,9 +115,10 @@ catalog row ships.
 3. Text2music end to end on Metal with the real checkpoint: parity,
    memory peak, timing, listening check. Only then can a catalog row
    become runnable.
-4. Cover, flow-edit and repaint; runtime request fields; FFI header;
-   CLI.
-5. Catalog and Swift Music page modes (Create, Restyle, Repaint).
+4. Cover, flow-edit and repaint, and their request fields. The text2music
+   fields, FFI header and CLI are **done**.
+5. Swift Music page Restyle and Repaint modes. The catalog row and the
+   text2music page are **done**.
 6. Server text2music with per-family limits.
 
 Later: base checkpoint, the 5Hz LM planner (Qwen3), quantized DiT, XL.
@@ -167,19 +170,33 @@ generator, not torch's (same seed, different song).
 ## Runtime session (`crates/runtime/src/ace_step15.rs`)
 
 - Detection: a directory with `acestep-v15-turbo/` (config and weights),
-  `vae/` and `Qwen3-Embedding-0.6B/` (tokenizer). The silence latent must
-  already be converted (`silence_latent.safetensors`).
+  `vae/` and `Qwen3-Embedding-0.6B/` (tokenizer). Detection does not check
+  the silence latent. Loading reads `silence_latent.pt` (see above), or a
+  converted `silence_latent.safetensors`, and fails with neither.
 - Request mapping (`native_audio::ace_step15_request`): `caption`,
   `lyrics`, `language` (default `en`, a short code), `duration_seconds`
-  (required, (0, 600]), `seed`. `steps` must be unset or 8; `context_size`
-  and `max_frames` are refused, as are PCM and the Drama 3 sampler fields.
+  (required, (0, 600]), `seed`. Optional, and refused by other families:
+  `bpm` (30 to 300), `key_scale` (non-blank, at most 32 bytes, no control
+  characters), `time_signature` (`2`, `3`, `4`, `6`), `shift` (1, 2 or 3;
+  default 3) and `dcw` (default on). `steps` must be unset or 8;
+  `context_size` and `max_frames` are refused, as are PCM and the Drama 3
+  sampler fields.
+- Over-length caption or lyrics are truncated, as upstream does, and the
+  result reports `caption_truncated` / `lyrics_truncated`.
 - Progress stages: `running` (session), `text`, `condition`, `dit_step`
-  0..8 of 8, `decode`. Output: interleaved stereo f32 at 48 kHz.
+  0..8 of 8, `decode`. Output: interleaved stereo f32 at 48 kHz, bounded by
+  its own limit (600 s of stereo) instead of the shared audio output limit.
 - Admission: `ace_step15::open_bytes` (DiT file + 2 x text encoder + 3 x
   VAE + 512 MiB) = 8.12 GiB against a measured 7.64 GiB open footprint
   on M4 Max; one 10 s song adds 2.45 GiB, inside the shared music run
-  estimate (2 GiB + 64 MiB per second) with little margin. Measure a long
-  request before widening the duration a host offers.
+  estimate (2 GiB + 64 MiB per second) with little margin.
+  Indicative whole-process peaks of one `turbospark-music generate` (M4 Max,
+  36 GB, 2026-11-29, load average about 4 to 8, one run each, not a frozen
+  row): 30 s 12.6 GiB, 60 s 13.4 GiB, 120 s 14.5 GiB. The slope is far under
+  the estimate's 64 MiB per second, so long requests are over-estimated,
+  while a 30 s request is about 1 GiB under the open footprint plus its run
+  estimate. The macOS app offers whatever its copy of the admission rule
+  allows up to 600 s; nothing past 120 s has been measured.
 - Tests: `crates/runtime/tests/ace_step15_session.rs` (validation by
   default, a real session ignored).
 - CLI, indicative: `turbospark-music generate` rendered 30 s in 19.2 s
@@ -204,10 +221,12 @@ generator, not torch's (same seed, different song).
 - Sliding layers use a symmetric window `|i - j| <= 128` over patch
   indices (2 latent frames per patch, so about 10 s each way).
 - `silence_latent.pt` is a torch pickle (`[1, 64, 15000]` f32). The
-  runtime must never unpickle it: convert it once at install with a
-  trusted tool and ship safetensors.
-- Upstream truncates captions at 256 and lyrics at 2048 tokens silently;
-  the port refuses over-length input so the caller chooses.
+  runtime must never unpickle it: `silence.rs` reads the pinned archive
+  structurally and refuses any other layout.
+- Upstream truncates captions at 256 and lyrics at 2048 tokens silently.
+  The pipeline truncates the same way but reports it
+  (`Encoded::truncated`). Only `TextEncoder` itself refuses over-length
+  ids.
 
 ## Not ported
 

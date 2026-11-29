@@ -155,10 +155,10 @@ notes](../crates/audio/src/music/minimax_music3/README.md).
 music family that `turbospark-music generate` runs on Metal, 48 kHz stereo. It
 needs `--duration` (up to 600 s) and takes `--language CODE` (default `en`). The
 schedule is fixed at 8 steps, so `--precision`, `--flow-*` and `--steps` other
-than 8 are refused. Cover, repaint, and bpm/key/time-signature fields are not
-implemented. The standalone server's `/v1/audio/generate` route is documented for
-MiniMax Music 3 only, so ACE-Step is `turbospark-music` only as far as the docs
-confirm. See the [module README](../crates/audio/src/music/ace_step15/README.md).
+than 8 are refused. Cover and repaint are not implemented. The CLI has no flags
+for BPM, key, time signature, shift or DCW: it runs shift 3 with DCW on (the
+app's Music page and audio sessions take them). The standalone server's
+`/v1/audio/generate` route is documented for MiniMax Music 3 only. See the [module README](../crates/audio/src/music/ace_step15/README.md).
 
 ### Voice cloning
 

@@ -13,6 +13,28 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Added
+- The macOS app's Music page offers ACE-Step 1.5 Turbo beside MiniMax Music 3
+  Turbo, chosen in a Music model menu that lists both before download.
+  ACE-Step has a vocal language, BPM, musical key, time signature, seed,
+  timestep shift and DCW, and a duration of 10 to 600 s limited by memory
+  (computed, not measured: roughly 4 minutes on a 36 GB Mac; 16 GB Macs do not
+  fit it). A notice appears when the model cuts the caption or lyrics. Cover,
+  repaint and reference audio are not included. Both models gain an
+  Instrumental switch that keeps the lyrics draft, and section tag buttons.
+- Audio sessions (Rust, C ABI, Swift `AudioRequest`) take ACE-Step-only `bpm`,
+  `key_scale`, `time_signature`, `shift` and `dcw`, and results report
+  `caption_truncated` and `lyrics_truncated`. The HTTP music API is unchanged.
+
+### Changed
+- The Music page selects ACE-Step 1.5 Turbo when no choice is saved and
+  neither of its two models is installed. An installed model is preferred over
+  a download, and each model remembers its own duration.
+
+### Fixed
+- ACE-Step songs longer than 330.75 s in an audio session no longer fail after
+  generation: the family has its own output limit.
+
 ## [0.11.0] - 2026-11-28
 
 ### Added

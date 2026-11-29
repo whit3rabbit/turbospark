@@ -58,6 +58,15 @@ struct AudioRecipe: Codable, Equatable, Sendable {
     var experimentalBackend: String? = nil
     var speech: AudioSpeechSettings? = nil
     var music: AudioMusicSettings? = nil
+    /// ACE-Step's settings. Optional so recipes saved before it still decode.
+    var ace: AudioAceStepSettings? = nil
+    /// Music: ask for no vocals and keep the lyrics draft.
+    var instrumental: Bool? = nil
+
+    var aceSettings: AudioAceStepSettings {
+        get { ace ?? AudioAceStepSettings() }
+        set { ace = newValue == AudioAceStepSettings() ? nil : newValue }
+    }
 
     var musicSettings: AudioMusicSettings {
         get { music ?? AudioMusicSettings() }
@@ -349,6 +358,9 @@ struct AudioWorkspacePreferences: Codable, Sendable {
     /// Fluid Speech Pro (CPU) transcripts without fillers and repeated
     /// words. Optional so older profiles decode; nil is off.
     var cleanTranscripts: Bool? = nil
+    /// The Music page's last duration per model family, in seconds. Optional
+    /// so older profiles decode.
+    var musicDurations: [String: Double]? = nil
 }
 
 final class AudioLibraryStore: @unchecked Sendable {
