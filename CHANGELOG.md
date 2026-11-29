@@ -22,6 +22,9 @@ when this file gets updated relative to the version bump and the tag.
   fit it). A notice appears when the model cuts the caption or lyrics. Cover,
   repaint and reference audio are not included. Both models gain an
   Instrumental switch that keeps the lyrics draft, and section tag buttons.
+- The Music page has a Styles menu: ten styles that fill the description and,
+  for ACE-Step, tempo, key and time signature, and four complete examples with
+  lyrics. An example asks before replacing lyrics you wrote.
 - Audio sessions (Rust, C ABI, Swift `AudioRequest`) take ACE-Step-only `bpm`,
   `key_scale`, `time_signature`, `shift` and `dcw`, and results report
   `caption_truncated` and `lyrics_truncated`. The HTTP music API is unchanged.

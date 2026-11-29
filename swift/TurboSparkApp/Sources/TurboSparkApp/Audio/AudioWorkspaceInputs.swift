@@ -69,6 +69,7 @@ struct AudioMusicInputs: View {
                             .accessibilityAddTraits(.isHeader)
                     },
                     actions: {
+                        MusicStyleMenu(controller: controller)
                         Button { showGenerator() } label: {
                             Label { Text("Prompt generator", bundle: .module) } icon: { Image(systemName: "wand.and.stars") }
                         }
