@@ -173,9 +173,11 @@ family, but the request fields above (`audio_length` up to 360 s, steps up to
 `turbospark-music generate`, native audio sessions and the app's Music page.
 Serving it on this route is not confirmed here, so use one of those.
 
-The ACE-Step settings `bpm`, `key_scale`, `time_signature`, `shift` and `dcw`,
-and the result flags `caption_truncated` and `lyrics_truncated`, belong to the
-in-process audio session (C ABI and Swift). They are not HTTP fields.
+The ACE-Step settings `bpm`, `key_scale`, `time_signature`, `shift`, `dcw`,
+`cover_strength` and `cover_noise_strength`, and the result flags
+`caption_truncated` and `lyrics_truncated`, belong to the in-process audio
+session (C ABI and Swift). They are not HTTP fields. Restyle, where the source
+song is the session job's PCM, has no HTTP route.
 
 ## Jobs
 

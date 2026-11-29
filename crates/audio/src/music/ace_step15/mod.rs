@@ -9,18 +9,20 @@
 //! diffusers `AutoencoderOobleck` that upstream loads (0.37.1 per its
 //! uv.lock).
 //!
-//! Status: phase 2 of the port, CPU f32 only: the VAE ([`vae`]), the
-//! Qwen3-Embedding text encoder ([`text`]), the condition encoder, the
-//! DiT and the turbo sampler ([`dit`]), and the FSQ tokenizer and
-//! detokenizer that make cover hints ([`tokenizer`]). See
-//! `README.md` in this directory for the phase plan, the gates, and
-//! what is deliberately not ported.
+//! Status: text2music and restyle run end to end ([`pipeline`]): the VAE
+//! ([`vae`]), the Qwen3-Embedding text encoder ([`text`]), the condition
+//! encoder, the DiT and the turbo sampler ([`dit`]), the FSQ tokenizer
+//! and detokenizer that make cover hints ([`tokenizer`]) and source
+//! preparation ([`source`]). Repaint is not ported. See `README.md` in
+//! this directory for the phase plan, the gates, and what is deliberately
+//! not ported.
 
 pub mod dcw;
 pub mod dit;
 pub mod pipeline;
 pub mod prompt;
 pub mod silence;
+pub mod source;
 pub mod text;
 pub mod tokenizer;
 pub mod transformer;
@@ -28,10 +30,12 @@ pub mod vae;
 
 pub use dcw::{Dcw, DcwMode};
 pub use dit::{
-    cover_switch_step, sample_turbo, turbo_schedule, ConditionEncoder, Conditioning, Dit,
-    StepCondition,
+    cover_noise_start, cover_switch_step, renoise, sample_turbo, turbo_schedule, ConditionEncoder,
+    Conditioning, Dit, StepCondition,
 };
-pub use pipeline::{gaussian, AceStep15, Generated, Stage, Text2Music, Timings, SAMPLE_RATE};
+pub use pipeline::{
+    gaussian, AceStep15, Generated, Source, Stage, Text2Music, Timings, SAMPLE_RATE,
+};
 pub use prompt::{caption_prompt, lyric_prompt, Metas, PromptTokenizer, Task};
 pub use text::TextEncoder;
 pub use tokenizer::{cover_hints, AudioDetokenizer, AudioTokenizer, Fsq};
@@ -44,6 +48,8 @@ pub const REFERENCE_COMMIT: &str = "ca1e85fe9430179831e6bc6be790c332190a3866";
 /// Pinned Hugging Face revision of `ACE-Step/Ace-Step1.5`.
 pub const CHECKPOINT_REVISION: &str = "19671f406d603126926c1b7e2adc169acbcade22";
 
+#[cfg(test)]
+mod cover_tests;
 #[cfg(test)]
 mod dcw_tests;
 #[cfg(test)]

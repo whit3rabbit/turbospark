@@ -1,4 +1,4 @@
-//! ACE-Step 1.5 turbo text2music on the native audio worker.
+//! ACE-Step 1.5 turbo text2music and restyle on the native audio worker.
 //!
 //! The pipeline is `audio::music::ace_step15`. With Metal, the DiT and
 //! condition-encoder projections live on `gpu::Music3Device` as resident
@@ -8,7 +8,8 @@
 //! portable path runs everything on the host (slow; correct).
 //!
 //! Defaults follow upstream's turbo recipe: 8 steps at shift 3 and the
-//! DCW sampler correction upstream enables for turbo.
+//! DCW sampler correction upstream enables for turbo. A restyle
+//! (upstream "cover") defaults to cover strength 0.5 and noise strength 0.
 
 use std::path::Path;
 use std::rc::Rc;
@@ -16,6 +17,7 @@ use std::rc::Rc;
 use audio::backend::{
     AttentionShape, ComputeBackend, ConvShape, DType, DeviceWeight, WeightData, WeightEncoding,
 };
+pub use audio::music::ace_step15::Source;
 use audio::music::ace_step15::{AceStep15, Dcw, Stage, Text2Music, SAMPLE_RATE};
 use audio::{Result as AudioResult, SpeechError};
 use gpu::{Music3DType, Music3Device, Music3Encoding, Music3Weight};
@@ -26,6 +28,12 @@ pub const FAMILY: &str = "ace_step15";
 pub const STEPS: usize = 8;
 /// Upstream's recommended turbo shift.
 pub const SHIFT: f32 = 3.0;
+/// A restyle's default share of steps that follow the source, so half the
+/// steps run without it. Upstream's API default is 1.0 (every step).
+pub const COVER_STRENGTH: f32 = 0.5;
+/// A restyle starts from pure noise unless asked otherwise (upstream's
+/// default).
+pub const COVER_NOISE_STRENGTH: f32 = 0.0;
 
 /// Whether `path` is an ACE-Step 1.5 checkpoint root: the turbo DiT, the
 /// VAE and the text encoder. Loading checks the silence latent.
@@ -175,13 +183,14 @@ pub enum Device {
     Metal,
 }
 
-/// One text2music request as the audio session hands it over.
+/// One text2music or restyle request as the audio session hands it over.
 #[derive(Debug, Clone)]
 pub struct Request<'a> {
     pub caption: &'a str,
     pub lyrics: &'a str,
     /// Vocal language code for the lyric prompt; upstream defaults to `en`.
     pub language: &'a str,
+    /// Ignored with a `source`, which sets the length.
     pub duration_seconds: f64,
     pub seed: u64,
     pub bpm: Option<u32>,
@@ -192,6 +201,8 @@ pub struct Request<'a> {
     pub shift: f32,
     /// Apply [`Dcw::TURBO`]; false runs the checkpoint's own sampler.
     pub dcw: bool,
+    /// Restyle this song.
+    pub source: Option<Source<'a>>,
 }
 
 /// The pipeline request for `req`, apart from the model so the mapping can
@@ -209,6 +220,7 @@ fn text2music_request<'a>(req: &Request<'a>) -> Text2Music<'a> {
         seed: req.seed,
         noise: None,
         dcw: req.dcw.then_some(Dcw::TURBO),
+        source: req.source,
     }
 }
 
@@ -300,9 +312,42 @@ pub fn open_bytes(path: &Path) -> Result<u64, String> {
         .saturating_add(512 << 20))
 }
 
+/// Run-time memory a restyle of `frames` 48 kHz source frames needs on
+/// top of the open session, for admission: 9.5 GiB plus 8 MiB per second
+/// of source.
+///
+/// Measured on M4 Max (process footprint above the open session): 8.2 GiB
+/// at 30 s, 9.3 to 9.75 at 120 s, 10.1 at 300 s. The 30 s VAE encode
+/// windows set the peak, so it barely grows with length; text2music's
+/// duration estimate would undercount a short source by more than half.
+pub fn restyle_run_bytes(frames: usize) -> u64 {
+    let seconds = (frames as u64).div_ceil(u64::from(SAMPLE_RATE));
+    (9u64 << 30)
+        .saturating_add(512 << 20)
+        .saturating_add(seconds.saturating_mul(8 << 20))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The estimate grows with the source and covers every measured peak.
+    #[test]
+    fn restyle_admission_covers_the_measured_peaks() {
+        let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
+        let at = |seconds: usize| gib(restyle_run_bytes(seconds * 48_000));
+        for (seconds, measured) in [(30, 8.2), (120, 9.75), (300, 10.13)] {
+            assert!(
+                at(seconds) >= measured + 0.5,
+                "{seconds} s: {}",
+                at(seconds)
+            );
+        }
+        assert_eq!(at(0), 9.5);
+        assert_eq!(at(128), 10.5);
+        // A part second counts as a whole one.
+        assert_eq!(restyle_run_bytes(1), restyle_run_bytes(48_000));
+    }
 
     #[test]
     fn every_request_value_reaches_the_pipeline() {
@@ -317,6 +362,7 @@ mod tests {
             time_signature: "",
             shift: SHIFT,
             dcw: true,
+            source: None,
         };
         let got = text2music_request(&unset);
         assert_eq!(
@@ -330,6 +376,7 @@ mod tests {
         );
         assert_eq!(got.dcw, Some(Dcw::TURBO));
         assert!(got.noise.is_none());
+        assert!(got.source.is_none());
 
         let set = Request {
             bpm: Some(96),
@@ -337,6 +384,14 @@ mod tests {
             time_signature: "6",
             shift: 1.0,
             dcw: false,
+            source: Some(Source {
+                pcm: &[0.5, -0.5],
+                sample_rate: 44_100,
+                channels: 2,
+                cover_strength: 0.25,
+                noise_strength: 0.75,
+                vae_noise: None,
+            }),
             ..unset
         };
         let got = text2music_request(&set);
@@ -345,5 +400,8 @@ mod tests {
             (Some(96), "F# minor", "6", 1.0)
         );
         assert_eq!(got.dcw, None);
+        let s = got.source.expect("source reaches the pipeline");
+        assert_eq!((s.pcm.len(), s.sample_rate, s.channels), (2, 44_100, 2));
+        assert_eq!((s.cover_strength, s.noise_strength), (0.25, 0.75));
     }
 }

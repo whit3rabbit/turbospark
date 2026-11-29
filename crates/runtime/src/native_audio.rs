@@ -74,10 +74,12 @@ pub struct AudioRequest {
     /// Rate of the reference audio carried as the job's PCM when cloning.
     pub reference_sample_rate: Option<u32>,
     /// Enhancement: rate of the job's mono PCM. The runtime resamples it to
-    /// the model's rate, so a host sends a take at its own rate.
+    /// the model's rate, so a host sends a take at its own rate. Separation
+    /// and an ACE-Step restyle: rate of the job's interleaved PCM.
     pub input_sample_rate: Option<u32>,
     /// Separation: channels of the job's PCM, 1 or 2 (interleaved). Mono
-    /// is duplicated to both model channels.
+    /// is duplicated to both model channels. ACE-Step restyle: 1 through 8,
+    /// of which the first two are kept.
     pub input_channels: Option<u8>,
     /// The caller states it has the right to use the reference voice.
     /// Required for every cloning request.
@@ -97,6 +99,13 @@ pub struct AudioRequest {
     pub shift: Option<f32>,
     /// ACE-Step 1.5: the DCW sampler correction (unset: on).
     pub dcw: Option<bool>,
+    /// ACE-Step 1.5 restyle: share of the steps that follow the source
+    /// song, 0 through 1 (unset: 0.5). Needs the source as the job's PCM,
+    /// as does `cover_noise_strength`.
+    pub cover_strength: Option<f32>,
+    /// ACE-Step 1.5 restyle: 0 starts from noise (unset); higher starts
+    /// nearer the source and runs fewer steps, up to 1.
+    pub cover_noise_strength: Option<f32>,
 }
 impl Default for AudioRequest {
     fn default() -> Self {
@@ -130,6 +139,8 @@ impl Default for AudioRequest {
             time_signature: None,
             shift: None,
             dcw: None,
+            cover_strength: None,
+            cover_noise_strength: None,
         }
     }
 }
@@ -162,6 +173,8 @@ impl AudioRequest {
             || self.time_signature.is_some()
             || self.shift.is_some()
             || self.dcw.is_some()
+            || self.cover_strength.is_some()
+            || self.cover_noise_strength.is_some()
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -548,7 +561,7 @@ pub fn validate_request(
     }
     // Up here so the TTS families that return early are covered too.
     if family != ACE_STEP15_FAMILY && request.ace_step15_set() {
-        return Err("bpm, key_scale, time_signature, shift and dcw are ACE-Step settings; this model does not take them".into());
+        return Err("bpm, key_scale, time_signature, shift, dcw, cover_strength and cover_noise_strength are ACE-Step settings; this model does not take them".into());
     }
     // One guard for every other engine: a setting a model ignores would look
     // like it worked.
@@ -613,11 +626,12 @@ pub fn validate_request(
             separation_input(request, samples)?;
         }
         AudioTask::Music => {
-            if !samples.is_empty() {
-                return Err("music generation does not accept PCM".into());
-            }
+            // ACE-Step reads PCM as the song to restyle; no other music
+            // engine takes any.
             if family == ACE_STEP15_FAMILY {
-                ace_step15_request(request)?;
+                ace_step15_request(request, samples)?;
+            } else if !samples.is_empty() {
+                return Err("this music model does not accept PCM".into());
             } else {
                 music_request(request)
                     .validate()
@@ -938,23 +952,90 @@ fn music_request(r: &AudioRequest) -> audio::music::minimax_music3::TextGenerate
     }
 }
 
-/// An ACE-Step 1.5 turbo music request. Turbo runs a fixed 8-step
-/// schedule and sizes itself from the duration, so a different step
+/// The song an ACE-Step job restyles: its PCM, interleaved at
+/// `input_sample_rate` with `input_channels`. `None` without PCM, where
+/// the two restyle settings are refused rather than ignored. Length,
+/// rate and channel limits are the pipeline's
+/// (`audio::music::ace_step15::source`).
+fn ace_step15_source<'a>(
+    r: &AudioRequest,
+    samples: &'a [f32],
+) -> Result<Option<crate::ace_step15::Source<'a>>, String> {
+    if samples.is_empty() {
+        if r.cover_strength.is_some() || r.cover_noise_strength.is_some() {
+            return Err(
+                "cover_strength and cover_noise_strength restyle a source song; send it as the job's PCM"
+                    .into(),
+            );
+        }
+        return Ok(None);
+    }
+    let sample_rate = r
+        .input_sample_rate
+        .ok_or("ACE-Step restyle needs input_sample_rate for the job's PCM")?;
+    let channels = usize::from(
+        r.input_channels
+            .ok_or("ACE-Step restyle needs input_channels for the job's PCM")?,
+    );
+    if samples.len() > MAX_INPUT_SAMPLES {
+        return Err("ACE-Step source exceeds the audio input limit".into());
+    }
+    audio::music::ace_step15::source::check_source(samples.len(), sample_rate, channels)
+        .map_err(|e| e.to_string())?;
+    if samples.iter().any(|v| !v.is_finite()) {
+        return Err("ACE-Step source samples must be finite".into());
+    }
+    let strength = |name: &str, value: Option<f32>, default: f32| {
+        let v = value.unwrap_or(default);
+        if (0.0..=1.0).contains(&v) {
+            Ok(v)
+        } else {
+            Err(format!("ACE-Step {name} must be 0 through 1"))
+        }
+    };
+    Ok(Some(crate::ace_step15::Source {
+        pcm: samples,
+        sample_rate,
+        channels,
+        cover_strength: strength(
+            "cover_strength",
+            r.cover_strength,
+            crate::ace_step15::COVER_STRENGTH,
+        )?,
+        noise_strength: strength(
+            "cover_noise_strength",
+            r.cover_noise_strength,
+            crate::ace_step15::COVER_NOISE_STRENGTH,
+        )?,
+        vae_noise: None,
+    }))
+}
+
+/// An ACE-Step 1.5 turbo music request: text2music, or a restyle of the
+/// job's PCM when it carries any. Turbo runs a fixed 8-step schedule and
+/// sizes itself from the duration (or the source), so a different step
 /// count or a context size is refused rather than ignored (`max_frames`
 /// is refused by the shared sampler-field guard).
-fn ace_step15_request(r: &AudioRequest) -> Result<crate::ace_step15::Request<'_>, String> {
-    let duration = r
-        .duration_seconds
-        .ok_or("ACE-Step needs duration_seconds")?;
-    if !(duration.is_finite()
-        && duration > 0.0
-        && duration <= audio::music::ace_step15::pipeline::MAX_DURATION_SECONDS)
-    {
-        return Err(format!(
-            "ACE-Step duration_seconds must be in (0, {}]",
-            audio::music::ace_step15::pipeline::MAX_DURATION_SECONDS
-        ));
-    }
+fn ace_step15_request<'a>(
+    r: &'a AudioRequest,
+    samples: &'a [f32],
+) -> Result<crate::ace_step15::Request<'a>, String> {
+    let source = ace_step15_source(r, samples)?;
+    // A restyle takes its length from the source, so the duration (which a
+    // missing key fills with the shared default) is not read.
+    let duration = match source {
+        Some(_) => 0.0,
+        None => {
+            let duration = r
+                .duration_seconds
+                .ok_or("ACE-Step needs duration_seconds")?;
+            let max = audio::music::ace_step15::pipeline::MAX_DURATION_SECONDS;
+            if !(duration.is_finite() && duration > 0.0 && duration <= max) {
+                return Err(format!("ACE-Step duration_seconds must be in (0, {max}]"));
+            }
+            duration
+        }
+    };
     if r.steps.is_some_and(|s| s != crate::ace_step15::STEPS) {
         return Err(format!(
             "ACE-Step turbo runs a fixed {}-step schedule; leave steps unset or {}",
@@ -1009,6 +1090,7 @@ fn ace_step15_request(r: &AudioRequest) -> Result<crate::ace_step15::Request<'_>
         time_signature,
         shift,
         dcw: r.dcw.unwrap_or(true),
+        source,
     })
 }
 enum Engine {
@@ -1261,6 +1343,16 @@ impl Engine {
             Self::KokoroPortable(model) => model
                 .activation_reserve_bytes(&kokoro_request(r)?)
                 .map_err(|e| e.to_string()),
+            // A restyle is sized by its source, not by duration_seconds.
+            Self::AceStep15(_) if !samples.is_empty() => {
+                let source =
+                    ace_step15_source(r, samples)?.ok_or("ACE-Step restyle needs a source")?;
+                let frames = audio::music::ace_step15::source::frames_at_48k(
+                    source.pcm.len() / source.channels,
+                    source.sample_rate,
+                );
+                Ok(crate::ace_step15::restyle_run_bytes(frames))
+            }
             _ => Ok(estimate_run_bytes(r)),
         }
     }
@@ -1544,23 +1636,12 @@ impl Engine {
                 result.seed = Some(r.seed.unwrap_or(0));
             }
             Self::AceStep15(model) => {
-                use audio::music::ace_step15::Stage;
-                let request = ace_step15_request(r)?;
+                let request = ace_step15_request(r, samples)?;
                 let rendered = model
                     .borrow_mut()
                     .generate(&request, |stage| {
-                        let (stage, completed, total) = match stage {
-                            Stage::Text => ("text", 0, None),
-                            Stage::Condition => ("condition", 0, None),
-                            Stage::Step { index, total } => ("dit_step", index, Some(total)),
-                            Stage::Decode => ("decode", 0, None),
-                        };
                         events
-                            .send(AudioEvent::Progress(AudioProgress {
-                                stage: stage.into(),
-                                completed,
-                                total,
-                            }))
+                            .send(AudioEvent::Progress(ace_step15_progress(stage)))
                             .is_ok()
                             && !cancel.is_cancelled()
                     })
@@ -1909,6 +1990,23 @@ const ACE_STEP15_MAX_OUTPUT_SAMPLES: usize =
     audio::music::ace_step15::pipeline::MAX_DURATION_SECONDS as usize
         * audio::music::ace_step15::SAMPLE_RATE as usize
         * 2;
+
+/// An ACE-Step pipeline stage as the progress event hosts read.
+fn ace_step15_progress(stage: audio::music::ace_step15::Stage) -> AudioProgress {
+    use audio::music::ace_step15::Stage;
+    let (stage, completed, total) = match stage {
+        Stage::Source { index, total } => ("source", index, Some(total)),
+        Stage::Text => ("text", 0, None),
+        Stage::Condition => ("condition", 0, None),
+        Stage::Step { index, total } => ("dit_step", index, Some(total)),
+        Stage::Decode => ("decode", 0, None),
+    };
+    AudioProgress {
+        stage: stage.into(),
+        completed,
+        total,
+    }
+}
 
 /// A finished ACE-Step song as PCM events and result fields.
 fn deliver_ace_step15(
@@ -3574,7 +3672,7 @@ mod tests {
     #[test]
     fn ace_step_settings_default_to_the_turbo_recipe_and_carry_when_set() {
         let unset = ace_base();
-        let got = ace_step15_request(&unset).unwrap();
+        let got = ace_step15_request(&unset, &[]).unwrap();
         assert_eq!(
             (got.bpm, got.key_scale, got.time_signature, got.shift),
             (None, "", "", 3.0)
@@ -3586,12 +3684,174 @@ mod tests {
                 "time_signature":"6","shift":1,"dcw":false}"#,
         )
         .unwrap();
-        let got = ace_step15_request(&set).unwrap();
+        let got = ace_step15_request(&set, &[]).unwrap();
         assert_eq!(
             (got.bpm, got.key_scale, got.time_signature, got.shift),
             (Some(96), "F# minor", "6", 1.0)
         );
         assert!(!got.dcw);
+    }
+
+    #[test]
+    fn ace_step_restyle_maps_the_pcm_and_the_strengths() {
+        // 6 s of mono 8 kHz: 288,000 frames at 48 kHz, above the minimum.
+        let pcm = vec![0.25f32; 48_000];
+        // The wire spelling. duration_seconds is absent, so the container
+        // default fills in 10; a restyle must not read it.
+        let plain: AudioRequest =
+            serde_json::from_str(r#"{"task":"music","input_sample_rate":8000,"input_channels":1}"#)
+                .unwrap();
+        assert_eq!(plain.duration_seconds, Some(10.0));
+        let got = ace_step15_request(&plain, &pcm).unwrap();
+        assert_eq!(got.duration_seconds, 0.0);
+        let source = got.source.unwrap();
+        assert_eq!(
+            (source.pcm.len(), source.sample_rate, source.channels),
+            (48_000, 8_000, 1)
+        );
+        assert_eq!((source.cover_strength, source.noise_strength), (0.5, 0.0));
+        assert!(source.vae_noise.is_none());
+
+        let set: AudioRequest = serde_json::from_str(
+            r#"{"task":"music","input_sample_rate":8000,"input_channels":1,
+                "cover_strength":1,"cover_noise_strength":0.25,"duration_seconds":null}"#,
+        )
+        .unwrap();
+        let source = ace_step15_request(&set, &pcm).unwrap().source.unwrap();
+        assert_eq!((source.cover_strength, source.noise_strength), (1.0, 0.25));
+
+        // Without PCM it is text2music, with no source.
+        let text = AudioRequest {
+            task: AudioTask::Music,
+            // `Default` carries Music 3's 30 steps.
+            steps: None,
+            ..AudioRequest::default()
+        };
+        assert!(ace_step15_request(&text, &[]).unwrap().source.is_none());
+    }
+
+    #[test]
+    fn ace_step_restyle_inputs_are_checked() {
+        let base = AudioRequest {
+            task: AudioTask::Music,
+            input_sample_rate: Some(8_000),
+            input_channels: Some(1),
+            steps: None,
+            ..AudioRequest::default()
+        };
+        let pcm = vec![0.25f32; 48_000];
+        let check = |r: &AudioRequest, pcm: &[f32]| validate_request(ACE_STEP15_FAMILY, r, pcm);
+        assert_eq!(check(&base, &pcm), Ok(()));
+        let with = |mutate: &dyn Fn(&mut AudioRequest)| {
+            let mut r = base.clone();
+            mutate(&mut r);
+            r
+        };
+        for (needle, r) in [
+            ("input_sample_rate", with(&|r| r.input_sample_rate = None)),
+            ("input_channels", with(&|r| r.input_channels = None)),
+            ("channels", with(&|r| r.input_channels = Some(0))),
+            ("channels", with(&|r| r.input_channels = Some(9))),
+            ("rate", with(&|r| r.input_sample_rate = Some(7_999))),
+            ("rate", with(&|r| r.input_sample_rate = Some(192_001))),
+            // 48,000 values at 48 kHz is one second.
+            ("5.12", with(&|r| r.input_sample_rate = Some(48_000))),
+            ("cover_strength", with(&|r| r.cover_strength = Some(1.01))),
+            ("cover_strength", with(&|r| r.cover_strength = Some(-0.01))),
+            (
+                "cover_strength",
+                with(&|r| r.cover_strength = Some(f32::NAN)),
+            ),
+            (
+                "cover_noise_strength",
+                with(&|r| r.cover_noise_strength = Some(1.5)),
+            ),
+            (
+                "cover_noise_strength",
+                with(&|r| r.cover_noise_strength = Some(-1.0)),
+            ),
+            ("steps", with(&|r| r.steps = Some(30))),
+        ] {
+            let err = check(&r, &pcm).unwrap_err();
+            assert!(err.contains(needle), "{needle}: {err}");
+        }
+        // 301 s at 8 kHz is past the 300 s limit.
+        let long = vec![0.0f32; 301 * 8_000];
+        assert!(check(&base, &long).unwrap_err().contains("300"));
+        let mut bad = pcm.clone();
+        bad[17] = f32::INFINITY;
+        assert!(check(&base, &bad).unwrap_err().contains("finite"));
+        // Not whole stereo frames.
+        let stereo = with(&|r| r.input_channels = Some(2));
+        assert!(check(&stereo, &pcm[..47_999]).is_err());
+        // The restyle settings without a source would be ignored.
+        for r in [
+            with(&|r| r.cover_strength = Some(0.5)),
+            with(&|r| r.cover_noise_strength = Some(0.0)),
+        ] {
+            assert!(check(&r, &[]).unwrap_err().contains("PCM"));
+        }
+    }
+
+    /// Only ACE-Step takes the restyle settings, and only it takes PCM for
+    /// a music job.
+    #[test]
+    fn other_families_refuse_the_restyle_settings_and_music_pcm() {
+        let music = AudioRequest {
+            task: AudioTask::Music,
+            caption: "upbeat synth pop".into(),
+            lyrics: "[verse]\nla la la".into(),
+            input_sample_rate: Some(48_000),
+            input_channels: Some(2),
+            ..AudioRequest::default()
+        };
+        assert_eq!(validate_request(MUSIC3_FAMILY, &music, &[]), Ok(()));
+        let err = validate_request(MUSIC3_FAMILY, &music, &[0.0; 8]).unwrap_err();
+        assert!(err.contains("PCM"), "{err}");
+        for (family, task) in [
+            (MUSIC3_FAMILY, AudioTask::Music),
+            (MEGATTS3_FAMILY, AudioTask::TextToSpeech),
+            (FISH_DRAMA3_FAMILY, AudioTask::TextToSpeech),
+            (OMNIVOICE_FAMILY, AudioTask::TextToSpeech),
+            ("kokoro", AudioTask::TextToSpeech),
+            ("whisper", AudioTask::SpeechToText),
+            (crate::coreml::diarization::FAMILY, AudioTask::Diarization),
+            (MOSSFORMER2_SE_FAMILY, AudioTask::Enhancement),
+            (MEL_ROFORMER_FAMILY, AudioTask::Separation),
+        ] {
+            for set in [
+                |r: &mut AudioRequest| r.cover_strength = Some(0.5),
+                |r: &mut AudioRequest| r.cover_noise_strength = Some(0.5),
+            ] {
+                let mut r = AudioRequest {
+                    task,
+                    ..music.clone()
+                };
+                set(&mut r);
+                let err = validate_request(family, &r, &[0.0; 8]).unwrap_err();
+                assert!(err.contains("ACE-Step settings"), "{family}: {err}");
+            }
+        }
+    }
+
+    #[test]
+    fn ace_step_stages_keep_their_wire_names() {
+        use audio::music::ace_step15::Stage;
+        let wire = |s| {
+            let p = ace_step15_progress(s);
+            (p.stage, p.completed, p.total)
+        };
+        assert_eq!(
+            wire(Stage::Source { index: 1, total: 4 }),
+            ("source".into(), 1, Some(4))
+        );
+        assert_eq!(wire(Stage::Text), ("text".into(), 0, None));
+        assert_eq!(wire(Stage::Condition), ("condition".into(), 0, None));
+        assert_eq!(
+            wire(Stage::Step { index: 2, total: 5 }),
+            ("dit_step".into(), 2, Some(5))
+        );
+        assert_eq!(wire(Stage::Decode), ("decode".into(), 0, None));
     }
 
     #[test]

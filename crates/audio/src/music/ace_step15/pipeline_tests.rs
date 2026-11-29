@@ -1,11 +1,12 @@
-//! End-to-end text2music against `tools/gen_ace_step15_e2e_reference.py`.
+//! End-to-end text2music and restyle against
+//! `tools/gen_ace_step15_e2e_reference.py`.
 //! The unit tests run by default; the real run is ignored and needs
 //! TURBOSPARK_ACE_STEP15_ROOT (checkpoint root, with
 //! `silence_latent.safetensors` converted) and TURBOSPARK_ACE_STEP15_E2E_REF.
 
 use std::path::PathBuf;
 
-use super::pipeline::{gaussian, AceStep15, Stage, Text2Music, SAMPLE_RATE};
+use super::pipeline::{gaussian, AceStep15, Source, Stage, Text2Music, SAMPLE_RATE};
 use super::tests::{read_npy, rel_err};
 
 #[test]
@@ -57,6 +58,7 @@ fn run_e2e(refdir_var: &str, dcw: Option<super::dcw::Dcw>, wav: &str, audio_tol:
                 seed: 0,
                 noise: Some(&noise),
                 dcw,
+                source: None,
             },
             |s| {
                 stages.push(s);
@@ -126,4 +128,93 @@ fn real_text2music_dcw_matches_reference() {
         "rust_cpu_dcw.wav",
         3e-4,
     );
+}
+
+/// Bounds for source latents, cover hints, final latents and audio.
+/// Measured worst on CPU and Metal: 1.3e-5, 1.0e-6, 1.7e-4, 9.4e-4. The
+/// last two are far above text2music's because this sampler run amplifies:
+/// upstream's own PyTorch moves its latents 1.3e-3 (and 9.7e-5 with the
+/// noise strength) when its text states are jittered by 5e-6, the text
+/// encoder gap. A wrong switch step, second caption or noise source gives
+/// errors near 1.
+const COVER_TOL: [f32; 4] = [4e-5, 4e-5, 5e-4, 3e-3];
+
+/// Restyle against `gen_ace_step15_e2e_reference.py --cover`: replayed
+/// posterior and diffusion noise, strength 0.5 without and with a noise
+/// strength (upstream's turbo file, DCW on).
+#[test]
+#[ignore = "needs TURBOSPARK_ACE_STEP15_ROOT and TURBOSPARK_ACE_STEP15_COVER_REF; CPU, minutes"]
+fn real_restyle_matches_reference() {
+    let root = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_ROOT").unwrap());
+    let refs = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_COVER_REF").unwrap());
+    let mut model = AceStep15::load(&root, None).unwrap();
+    let mut worst = [0.0f32; 4];
+    for case in ["s50_n00", "s50_n20"] {
+        let dir = refs.join(case);
+        let req: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("request.json")).unwrap())
+                .unwrap();
+        let npy = |name: &str| read_npy(&dir.join(format!("{name}.npy"))).1;
+        let (pcm, vae_noise, noise) = (npy("source"), npy("vae_noise"), npy("noise"));
+        let mut stages = Vec::new();
+        let out = model
+            .text2music(
+                &Text2Music {
+                    caption: req["caption"].as_str().unwrap(),
+                    lyrics: req["lyrics"].as_str().unwrap(),
+                    language: req["language"].as_str().unwrap(),
+                    bpm: req["bpm"].as_u64().map(|b| b as u32),
+                    key_scale: req["key_scale"].as_str().unwrap(),
+                    time_signature: req["time_signature"].as_str().unwrap(),
+                    duration_seconds: 0.0,
+                    shift: req["shift"].as_f64().unwrap() as f32,
+                    seed: 0,
+                    noise: Some(&noise),
+                    dcw: Some(super::dcw::Dcw::TURBO),
+                    source: Some(Source {
+                        pcm: &pcm,
+                        sample_rate: SAMPLE_RATE,
+                        channels: 2,
+                        cover_strength: req["cover_strength"].as_f64().unwrap() as f32,
+                        noise_strength: req["cover_noise_strength"].as_f64().unwrap() as f32,
+                        vae_noise: Some(&vae_noise),
+                    }),
+                },
+                |s| {
+                    stages.push(s);
+                    true
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(out.frames, req["frames"].as_u64().unwrap() as usize);
+        assert_eq!(stages.first(), Some(&Stage::Source { index: 0, total: 1 }));
+        assert_eq!(stages.get(1), Some(&Stage::Text));
+        let errors = [
+            rel_err(&out.source_latents, &npy("source_latents")),
+            rel_err(&out.cover_hints, &npy("cover_hints")),
+            rel_err(&out.latents, &npy("latents")),
+            rel_err(&out.audio, &npy("audio")),
+        ];
+        eprintln!(
+            "restyle cpu {case}: source latents, hints, latents, audio {errors:?}; source {:.1} s, \
+             sampling {:.1} s, decode {:.1} s",
+            out.timings.source.as_secs_f64(),
+            out.timings.sampling.as_secs_f64(),
+            out.timings.decode.as_secs_f64()
+        );
+        let mut interleaved = Vec::with_capacity(out.audio.len());
+        for i in 0..out.samples {
+            interleaved.push(out.audio[i]);
+            interleaved.push(out.audio[out.samples + i]);
+        }
+        let wave = crate::waveform::Waveform::new(SAMPLE_RATE, 2, interleaved).unwrap();
+        std::fs::write(dir.join("rust_cpu.wav"), crate::wav::write_wav_f32(&wave)).unwrap();
+        for (w, e) in worst.iter_mut().zip(errors) {
+            *w = w.max(e);
+        }
+    }
+    for (error, tol) in worst.iter().zip(COVER_TOL) {
+        assert!(*error <= tol, "worst {worst:?} against {COVER_TOL:?}");
+    }
 }

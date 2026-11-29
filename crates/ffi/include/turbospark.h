@@ -2162,6 +2162,9 @@ typedef struct TsAudioJob TsAudioJob;
  * (8,000 to 192,000 Hz), which the runtime resamples to the model's 48 kHz.
  * For "separation" it is input_channels (1 or 2) interleaved at the request's
  * input_sample_rate, resampled to the model's 44.1 kHz stereo.
+ * For "music" on family "ace_step15" it is optional: PCM present means
+ * restyle that song (see ACE-STEP 1.5 below), interleaved at
+ * input_channels and input_sample_rate. Every other music model refuses it.
  * One append
  * carries at most 32,000
  * samples and the whole job at most 30 minutes. Appends after run has started
@@ -2174,7 +2177,7 @@ typedef struct TsAudioJob TsAudioJob;
  * duration_seconds, steps, seed, instruction, reference_text, p_w, t_w,
  * temperature, top_p, top_k, max_frames, reference_sample_rate,
  * input_sample_rate, input_channels, consent, bpm, key_scale,
- * time_signature, shift, dcw; an
+ * time_signature, shift, dcw, cover_strength, cover_noise_strength; an
  * unrecognised key is refused. Voice
  * cloning requires consent: true (the caller has the right to use the
  * reference voice), reference_sample_rate, and English text; p_w (0.1 to 5)
@@ -2214,14 +2217,33 @@ typedef struct TsAudioJob TsAudioJob;
  * it. Every other family refuses these four keys. A fixed seed repeats a run.
  *
  * ACE-STEP 1.5 (task "music", family "ace_step15", stereo 48 kHz out).
- * duration_seconds is required, above 0 through 600; steps is unset or 8;
- * context_size and max_frames are refused. Optional, and refused by every
- * other family: bpm (30 through 300; unset puts N/A in the prompt), key_scale
+ * Without PCM it generates from text: duration_seconds is required, above 0
+ * through 600. For both kinds of job steps is unset or 8, and context_size
+ * and max_frames are refused. Optional, and refused by every other family: bpm (30 through 300; unset puts N/A in the prompt), key_scale
  * (non-blank, at most 32 bytes, no control characters), time_signature ("2",
  * "3", "4" or "6"), shift (exactly 1, 2 or 3; unset 3) and dcw (bool, the
  * sampler correction; unset true). The result's caption_truncated and
  * lyrics_truncated say the text was cut to the model's token limit. A long
  * duration can still be refused by memory admission when the job runs.
+ *
+ * ACE-STEP 1.5 RESTYLE (upstream "cover" / Remix). With PCM appended, the
+ * new caption and lyrics render a take that keeps the source song's melody,
+ * rhythm, structure and length. input_sample_rate (8,000 to 192,000 Hz) and
+ * input_channels (1 to 8, interleaved) are required; mono is duplicated, the
+ * first two channels are kept, the rate is resampled to 48 kHz and samples
+ * are clamped to [-1, 1]. The source is 5.12 through 300 s (the append cap
+ * also bounds high rates and many channels). duration_seconds is not read:
+ * the output has the source's length in whole 40 ms latent frames, so it
+ * can be up to 80 ms shorter.
+ * cover_strength (0 through 1, unset 0.5) is the share of the steps that
+ * follow the source; cover_noise_strength (0 through 1, unset 0) starts
+ * nearer the source's sound and runs fewer steps. Both are refused without
+ * PCM and by every other family.
+ *
+ * ACE-Step progress stages, in order: "running"; for a restyle "source"
+ * {"completed":i,"total":n}, one step per 30 s encode window; "text";
+ * "condition"; "dit_step" {"completed":i,"total":n}, n being 8 or fewer
+ * with a cover_noise_strength; "decode". Cancel is honoured between them.
  *
  * DERIVED INSTALLS. A catalog profile with a "derived" object (Drama 3)
  * does not copy its files: the install downloads five small pinned files and

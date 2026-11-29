@@ -96,7 +96,7 @@ turbospark-image generate --model ~/models/z-image-turbo \
 
 ### 4. `turbospark-music`
 
-Native music generation via MiniMax Music 3 (autoregressive backbone, flow-matching DiT, and vocoder) or ACE-Step 1.5 Turbo (`ace-step15-turbo`, requires `--duration`):
+Native music generation via MiniMax Music 3 (autoregressive backbone, flow-matching DiT, and vocoder) or ACE-Step 1.5 Turbo (`ace-step15-turbo`, requires `--duration`, or `--source <wav>` to restyle a song, with optional `--cover-strength` and `--cover-noise-strength`):
 
 ```sh
 turbospark-music generate --model minimax-music3-mxfp8 \
