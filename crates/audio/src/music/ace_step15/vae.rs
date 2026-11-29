@@ -2,7 +2,9 @@
 //!
 //! Reference: diffusers 0.43.0 `AutoencoderOobleck`
 //! (`diffusers/models/autoencoders/autoencoder_oobleck.py`), which
-//! upstream ACE-Step loads for `vae/`. The checkpoint keeps the
+//! upstream ACE-Step loads for `vae/`. diffusers is Apache-2.0,
+//! Copyright 2025 The HuggingFace Team; this is a Rust rewrite of that
+//! file (see the repository `NOTICE`). The checkpoint keeps the
 //! PyTorch `weight_norm` split (`weight_g`, `weight_v`) and Snake
 //! parameters shaped `[1, C, 1]`; both are folded once at load.
 //!

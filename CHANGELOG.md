@@ -54,6 +54,11 @@ when this file gets updated relative to the version bump and the tag.
 ### Fixed
 - ACE-Step songs longer than 330.75 s in an audio session no longer fail after
   generation: the family has its own output limit.
+- The Discover list no longer keeps a second model highlighted after switching
+  from Featured to another tab.
+- Chat sidebar and Inbox rows redraw after they move: an unpinned chat no
+  longer keeps its pin icon, and a chat that changed Inbox section no longer
+  keeps its old title.
 - System audio recording on macOS 14.2+ no longer asks for Screen Recording.
   The app reported "Off in System Settings" after TurboSpark was allowed under
   System Audio Recording Only. macOS cannot report that grant, so a take that

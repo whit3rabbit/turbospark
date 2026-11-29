@@ -7,6 +7,8 @@
 //! and `ResidualFSQ` / `FSQ` from vector-quantize-pytorch 1.27.20 with
 //! the defaults the tokenizer constructs them with (one quantizer,
 //! `bound_hard_clamp=True`, `preserve_symmetry=True`).
+//! vector-quantize-pytorch is MIT, Copyright (c) 2020 Phil Wang (see the
+//! repository `NOTICE`).
 //!
 //! Layout: time-major `[frames, channels]` latents; tokens are
 //! `[frames / pool, hidden]`.

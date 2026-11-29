@@ -45,6 +45,7 @@ struct ChatSidebarInboxRows: View {
                         renameText: $renameText,
                         chatPendingDeletion: $chatPendingDeletion,
                         chatForSystemPrompt: $chatForSystemPrompt)
+                    .lazyRowIdentity(in: "\(group.section)", id: chat.id)
                 }
             }
         }

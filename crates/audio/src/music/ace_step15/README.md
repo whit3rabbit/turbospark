@@ -57,8 +57,11 @@ metadata at the pinned revision, verified locally):
 | `acestep-v15-turbo/model.safetensors` | 4787825604 | `3f6e0797fad420a39bd33979eb6e840e30989e34a3794e843d23b60ec6e422d7` |
 | `Qwen3-Embedding-0.6B/model.safetensors` | 1191586416 | `0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd` |
 
-Read the checkpoint LICENSE text at the pinned revision before any
-catalog row ships.
+Licensing: the checkpoint declares `license: mit` in its model card and
+ships no separate license file at its root at the pinned revision (checked
+2026-11-29). The card is a required file of the install, so it travels with
+the weights. The upstream code's MIT notice and the other ported sources are
+in the repository `NOTICE`.
 
 ## Architecture (from the pinned configs)
 
