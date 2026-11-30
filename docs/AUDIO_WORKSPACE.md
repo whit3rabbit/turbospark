@@ -85,7 +85,13 @@ uses a model for which job. Memory figures are the catalog's estimate
 (`resident_memory_bytes`), not a measurement.
 
 Choose a microphone, app audio, or both. Check devices and permissions before
-starting. On macOS 14.2+, system and meeting audio use native CoreAudio process
+starting. Voice Notes, Meeting and Any Audio put Start recording in the middle
+of the record bar, with a labeled Model button beside it. On macOS 14.2+,
+system audio is allowed under System Settings > Privacy & Security > Screen &
+System Audio Recording > System Audio Recording Only. The app cannot read that
+grant, so Any Audio and the access sheet show the steps with a picture, macOS
+asks when the first recording starts, and a take that has heard no system audio
+for 8 seconds says so. On macOS 14.2+, system and meeting audio use native CoreAudio process
 taps (`CATapDescription`) with `NSAudioCaptureUsageDescription`, avoiding Screen
 Recording permission prompts and the purple menu-bar indicator. On earlier
 versions (macOS 14.0-14.1), it automatically falls back to ScreenCaptureKit.

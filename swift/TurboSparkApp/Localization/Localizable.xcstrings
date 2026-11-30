@@ -718456,6 +718456,1185 @@
           }
         }
       }
+    },
+    "Records audio from meeting apps or the whole system.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يسجّل الصوت من تطبيقات الاجتماعات أو من النظام بالكامل."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nimmt Audio von Meeting-Apps oder vom gesamten System auf."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Records audio from meeting apps or the whole system."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Graba el audio de apps de reuniones o de todo el sistema."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enregistre l'audio des apps de réunion ou de tout le système."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מקליט שמע מיישומי פגישות או מכל המערכת."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "मीटिंग ऐप्स या पूरे सिस्टम का ऑडियो रिकॉर्ड करता है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merekam audio dari aplikasi rapat atau seluruh sistem."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Registra l'audio delle app per riunioni o dell'intero sistema."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会議アプリまたはシステム全体の音声を録音します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "회의 앱 또는 시스템 전체의 오디오를 녹음합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neemt audio op van vergaderapps of het hele systeem."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nagrywa dźwięk z aplikacji do spotkań lub z całego systemu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grava o áudio de apps de reunião ou de todo o sistema."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Записывает звук из приложений для встреч или всей системы."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spelar in ljud från mötesappar eller hela systemet."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toplantı uygulamalarından veya tüm sistemden gelen sesi kaydeder."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Записує звук із застосунків для зустрічей або всієї системи."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ghi âm thanh từ ứng dụng họp hoặc toàn bộ hệ thống."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "录制会议应用或整个系统的音频。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "錄製會議 App 或整個系統的音訊。"
+          }
+        }
+      }
+    },
+    "System audio is any sound your Mac plays: calls, videos, music, and other apps. Because TurboSpark could record all of it, macOS asks you to allow it first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "صوت النظام هو أي صوت يشغّله جهاز Mac: المكالمات ومقاطع الفيديو والموسيقى والتطبيقات الأخرى. ولأن TurboSpark يستطيع تسجيل كل ذلك، يطلب macOS منك السماح به أولًا."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Systemaudio ist jeder Ton, den dein Mac abspielt: Anrufe, Videos, Musik und andere Apps. Weil TurboSpark das alles aufnehmen könnte, fragt macOS zuerst nach deiner Erlaubnis."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System audio is any sound your Mac plays: calls, videos, music, and other apps. Because TurboSpark could record all of it, macOS asks you to allow it first."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El audio del sistema es cualquier sonido que reproduce tu Mac: llamadas, videos, música y otras apps. Como TurboSpark podría grabarlo todo, macOS te pide que lo permitas primero."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L'audio du système, c'est tout son que votre Mac diffuse : appels, vidéos, musique et autres apps. Comme TurboSpark pourrait tout enregistrer, macOS vous demande d'abord de l'autoriser."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "שמע המערכת הוא כל צליל ש-Mac משמיע: שיחות, סרטונים, מוזיקה ויישומים אחרים. מכיוון ש-TurboSpark יכול להקליט את כל זה, macOS מבקש ממך לאשר זאת קודם."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "सिस्टम ऑडियो वह हर आवाज़ है जो आपका Mac चलाता है: कॉल, वीडियो, संगीत और दूसरे ऐप्स। TurboSpark यह सब रिकॉर्ड कर सकता है, इसलिए macOS पहले आपसे अनुमति माँगता है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio sistem adalah semua suara yang diputar Mac Anda: panggilan, video, musik, dan aplikasi lain. Karena TurboSpark bisa merekam semuanya, macOS meminta Anda mengizinkannya dulu."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L'audio di sistema è qualsiasi suono riprodotto dal Mac: chiamate, video, musica e altre app. Poiché TurboSpark potrebbe registrare tutto, macOS ti chiede prima di consentirlo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システム音声とは、通話、動画、音楽、ほかのアプリなど、Macが再生するすべての音です。TurboSparkはそのすべてを録音できるため、macOSは先に許可を求めます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "시스템 오디오는 통화, 동영상, 음악, 다른 앱 등 Mac에서 재생되는 모든 소리입니다. TurboSpark가 이 모두를 녹음할 수 있으므로 macOS가 먼저 허용을 요청합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Systeemaudio is elk geluid dat je Mac afspeelt: gesprekken, video's, muziek en andere apps. Omdat TurboSpark dat allemaal kan opnemen, vraagt macOS je eerst om toestemming."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dźwięk systemowy to każdy dźwięk odtwarzany przez Maca: rozmowy, filmy, muzyka i inne aplikacje. Ponieważ TurboSpark mógłby nagrać to wszystko, macOS najpierw prosi o zgodę."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O áudio do sistema é qualquer som que o Mac reproduz: chamadas, vídeos, música e outros apps. Como o TurboSpark poderia gravar tudo isso, o macOS pede que você permita antes."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Системным звуком называется всё, что воспроизводит ваш Mac: звонки, видео, музыка и другие приложения. Поскольку TurboSpark может записать всё это, macOS сначала просит вашего разрешения."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Systemljud är allt ljud som din Mac spelar upp: samtal, video, musik och andra appar. Eftersom TurboSpark skulle kunna spela in allt ber macOS dig att tillåta det först."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sistem sesi, Mac'inizin çaldığı her sestir: aramalar, videolar, müzik ve diğer uygulamalar. TurboSpark bunların tümünü kaydedebileceği için macOS önce izin vermenizi ister."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Системним звуком називають усе, що відтворює ваш Mac: дзвінки, відео, музика та інші застосунки. Оскільки TurboSpark може записати все це, macOS спершу просить вашого дозволу."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Âm thanh hệ thống là mọi âm thanh Mac phát ra: cuộc gọi, video, nhạc và các ứng dụng khác. Vì TurboSpark có thể ghi lại tất cả, macOS yêu cầu bạn cho phép trước."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统音频是 Mac 播放的任何声音：通话、视频、音乐和其他应用。由于 TurboSpark 可以录下所有这些声音，macOS 会先请你允许。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統音訊是 Mac 播放的任何聲音：通話、影片、音樂和其他 App。由於 TurboSpark 可以錄下這一切，macOS 會先請你允許。"
+          }
+        }
+      }
+    },
+    "In System Settings, open Privacy & Security, then Screen & System Audio Recording. Under System Audio Recording Only, turn on TurboSpark. If it is not listed, press + and add it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "في إعدادات النظام، افتح الخصوصية والأمن، ثم تسجيل الشاشة وصوت النظام. ضمن تسجيل صوت النظام فقط، شغّل TurboSpark. إذا لم يكن مدرجًا، فاضغط على + وأضفه."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffne in den Systemeinstellungen „Datenschutz & Sicherheit“ und dann „Aufnahme von Bildschirm & Systemaudio“. Aktiviere TurboSpark unter „Nur Aufnahme von Systemaudio“. Fehlt die App, klicke auf + und füge sie hinzu."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In System Settings, open Privacy & Security, then Screen & System Audio Recording. Under System Audio Recording Only, turn on TurboSpark. If it is not listed, press + and add it."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En Ajustes del Sistema, abre Privacidad y seguridad y después Grabación de pantalla y audio del sistema. En Solo grabación de audio del sistema, activa TurboSpark. Si no aparece, pulsa + y añádelo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dans Réglages Système, ouvrez Confidentialité et sécurité, puis Enregistrement de l'écran et de l'audio système. Sous Enregistrement de l'audio système uniquement, activez TurboSpark. S'il n'y figure pas, cliquez sur + et ajoutez-le."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "בהגדרות המערכת, פתח/י את פרטיות ואבטחה ואז את הקלטת מסך ושמע מערכת. תחת הקלטת שמע מערכת בלבד, הפעל/י את TurboSpark. אם הוא לא מופיע, לחץ/י על + והוסף/י אותו."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System Settings में Privacy & Security खोलें, फिर Screen & System Audio Recording। System Audio Recording Only के नीचे TurboSpark को चालू करें। अगर वह सूची में नहीं है, तो + दबाकर उसे जोड़ें।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Di Pengaturan Sistem, buka Privasi & Keamanan, lalu Perekaman Layar & Audio Sistem. Di bawah Hanya Perekaman Audio Sistem, nyalakan TurboSpark. Jika tidak ada di daftar, tekan + lalu tambahkan."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In Impostazioni di Sistema, apri Privacy e sicurezza, poi Registrazione schermo e audio di sistema. In Solo registrazione audio di sistema, attiva TurboSpark. Se non è in elenco, premi + e aggiungilo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システム設定で「プライバシーとセキュリティ」を開き、「画面収録とシステムオーディオ録音」を選びます。「システムオーディオ録音のみ」でTurboSparkをオンにします。一覧にない場合は「+」を押して追加します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "시스템 설정에서 개인정보 보호 및 보안을 연 다음 화면 및 시스템 오디오 녹음을 선택하세요. 시스템 오디오 녹음 전용에서 TurboSpark를 켜세요. 목록에 없으면 +를 눌러 추가하세요."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in Systeeminstellingen 'Privacy en beveiliging' en dan 'Scherm- en systeemaudio-opname'. Zet TurboSpark aan onder 'Alleen systeemaudio-opname'. Staat de app er niet bij, klik dan op + en voeg haar toe."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "W Ustawieniach systemowych otwórz Prywatność i ochrona, a następnie Nagrywanie ekranu i dźwięku systemowego. W sekcji Tylko nagrywanie dźwięku systemowego włącz TurboSpark. Jeśli nie ma go na liście, naciśnij + i dodaj go."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nos Ajustes do Sistema, abra Privacidade e Segurança e depois Gravação de Tela e Áudio do Sistema. Em Somente Gravação de Áudio do Sistema, ative o TurboSpark. Se ele não estiver na lista, pressione + e adicione-o."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В Системных настройках откройте «Конфиденциальность и безопасность», затем «Запись экрана и системного аудио». В разделе «Только запись системного аудио» включите TurboSpark. Если его нет в списке, нажмите + и добавьте."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öppna Integritet och säkerhet i Systeminställningar och sedan Inspelning av skärm och systemljud. Slå på TurboSpark under Endast inspelning av systemljud. Finns appen inte i listan klickar du på + och lägger till den."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sistem Ayarları'nda Gizlilik ve Güvenlik'i, ardından Ekran ve Sistem Sesi Kaydı'nı açın. Yalnızca Sistem Sesi Kaydı altında TurboSpark'ı açın. Listede yoksa + düğmesine basıp ekleyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "У Системних параметрах відкрийте «Приватність і безпека», потім «Запис екрана та системного аудіо». У розділі «Лише запис системного аудіо» увімкніть TurboSpark. Якщо його немає у списку, натисніть + і додайте."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trong Cài đặt hệ thống, mở Quyền riêng tư & Bảo mật, rồi Ghi màn hình & âm thanh hệ thống. Trong mục Chỉ ghi âm thanh hệ thống, bật TurboSpark. Nếu chưa có trong danh sách, bấm + để thêm."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在“系统设置”中打开“隐私与安全性”，然后打开“录屏与系统录音”。在“仅系统录音”下打开 TurboSpark。如果列表中没有它，请点按 + 进行添加。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在「系統設定」中打開「隱私權與安全性」，然後打開「螢幕與系統錄音」。在「僅限系統錄音」下開啟 TurboSpark。如果列表中沒有，請按 + 加入。"
+          }
+        }
+      }
+    },
+    "System Settings list named System Audio Recording Only, with TurboSpark turned on": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "قائمة في إعدادات النظام باسم تسجيل صوت النظام فقط، وفيها TurboSpark مفعّل"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Liste „Nur Aufnahme von Systemaudio“ in den Systemeinstellungen, TurboSpark ist aktiviert"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System Settings list named System Audio Recording Only, with TurboSpark turned on"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lista Solo grabación de audio del sistema en Ajustes del Sistema, con TurboSpark activado"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Liste Enregistrement de l'audio système uniquement dans Réglages Système, avec TurboSpark activé"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הרשימה הקלטת שמע מערכת בלבד בהגדרות המערכת, כאשר TurboSpark מופעל"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System Settings की System Audio Recording Only सूची, जिसमें TurboSpark चालू है"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daftar Hanya Perekaman Audio Sistem di Pengaturan Sistem, dengan TurboSpark menyala"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elenco Solo registrazione audio di sistema in Impostazioni di Sistema, con TurboSpark attivato"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システム設定の「システムオーディオ録音のみ」の一覧で、TurboSparkがオンになっている画面"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "시스템 설정의 시스템 오디오 녹음 전용 목록에 TurboSpark가 켜져 있는 화면"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lijst 'Alleen systeemaudio-opname' in Systeeminstellingen, met TurboSpark aangezet"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lista Tylko nagrywanie dźwięku systemowego w Ustawieniach systemowych z włączonym TurboSpark"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lista Somente Gravação de Áudio do Sistema nos Ajustes do Sistema, com o TurboSpark ativado"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Список «Только запись системного аудио» в Системных настройках, TurboSpark включён"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listan Endast inspelning av systemljud i Systeminställningar, med TurboSpark påslaget"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sistem Ayarları'ndaki Yalnızca Sistem Sesi Kaydı listesi, TurboSpark açık"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Список «Лише запис системного аудіо» у Системних параметрах, TurboSpark увімкнено"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Danh sách Chỉ ghi âm thanh hệ thống trong Cài đặt hệ thống, TurboSpark đang bật"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“系统设置”中的“仅系统录音”列表，其中 TurboSpark 已打开"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「系統設定」中的「僅限系統錄音」列表，其中 TurboSpark 已開啟"
+          }
+        }
+      }
+    },
+    "How to allow system audio": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "كيفية السماح بصوت النظام"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "So erlaubst du Systemaudio"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How to allow system audio"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cómo permitir el audio del sistema"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comment autoriser l'audio du système"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "איך לאשר את שמע המערכת"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "सिस्टम ऑडियो की अनुमति कैसे दें"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cara mengizinkan audio sistem"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Come consentire l'audio di sistema"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システム音声を許可する方法"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "시스템 오디오를 허용하는 방법"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Systeemaudio toestaan"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jak zezwolić na dźwięk systemowy"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Como permitir o áudio do sistema"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Как разрешить системный звук"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Så tillåter du systemljud"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sistem sesine nasıl izin verilir"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Як дозволити системний звук"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cách cho phép âm thanh hệ thống"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如何允许系统音频"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如何允許系統音訊"
+          }
+        }
+      }
+    },
+    "No system audio heard yet. If something is playing, check System Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يُسمع أي صوت من النظام بعد. إذا كان هناك شيء قيد التشغيل، فتحقق من إعدادات النظام."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch kein Systemaudio empfangen. Wenn gerade etwas abgespielt wird, prüfe die Systemeinstellungen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No system audio heard yet. If something is playing, check System Settings."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Todavía no se ha oído audio del sistema. Si algo se está reproduciendo, revisa Ajustes del Sistema."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aucun son du système entendu pour l'instant. Si quelque chose est en lecture, vérifiez Réglages Système."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "עדיין לא נשמע שמע מערכת. אם משהו מתנגן, בדוק/י את הגדרות המערכת."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "अभी तक कोई सिस्टम ऑडियो सुनाई नहीं दिया। अगर कुछ चल रहा है, तो System Settings जाँचें।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Belum ada audio sistem yang terdengar. Jika ada yang sedang diputar, periksa Pengaturan Sistem."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ancora nessun audio di sistema. Se qualcosa è in riproduzione, controlla Impostazioni di Sistema."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システム音声がまだ聞こえません。何か再生中の場合は、システム設定を確認してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아직 시스템 오디오가 들리지 않습니다. 무언가 재생 중이라면 시스템 설정을 확인하세요."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nog geen systeemaudio gehoord. Speelt er iets af, controleer dan Systeeminstellingen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie słychać jeszcze dźwięku systemowego. Jeśli coś jest odtwarzane, sprawdź Ustawienia systemowe."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum áudio do sistema até agora. Se algo estiver tocando, verifique os Ajustes do Sistema."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Системный звук пока не слышен. Если что-то воспроизводится, проверьте Системные настройки."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inget systemljud hörs ännu. Om något spelas upp, kontrollera Systeminställningar."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Henüz sistem sesi duyulmadı. Bir şey çalıyorsa Sistem Ayarları'nı kontrol edin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Системного звуку ще не чути. Якщо щось відтворюється, перевірте Системні параметри."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa nghe thấy âm thanh hệ thống. Nếu đang có nội dung phát, hãy kiểm tra Cài đặt hệ thống."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未听到系统音频。如果有内容正在播放，请检查“系统设置”。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未聽到系統音訊。如果有內容正在播放，請檢查「系統設定」。"
+          }
+        }
+      }
+    },
+    "macOS asks when you start recording": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يسألك macOS عند بدء التسجيل"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS fragt, sobald die Aufnahme startet"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS asks when you start recording"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS pregunta al empezar a grabar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS demande l'autorisation au début de l'enregistrement"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS ישאל כשתתחיל להקליט"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "रिकॉर्डिंग शुरू करने पर macOS पूछता है"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS akan bertanya saat Anda mulai merekam"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS lo chiede quando avvii la registrazione"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "録音を始めるとmacOSが確認します"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "녹음을 시작하면 macOS가 묻습니다"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS vraagt het zodra je begint op te nemen"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS zapyta po rozpoczęciu nagrywania"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O macOS pergunta quando você começa a gravar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS спросит, когда начнётся запись"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS frågar när du börjar spela in"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kayda başladığınızda macOS sorar"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS запитає, коли почнеться запис"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS sẽ hỏi khi bạn bắt đầu ghi âm"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开始录音时 macOS 会询问"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始錄音時 macOS 會詢問"
+          }
+        }
+      }
+    },
+    "macOS controls this. TurboSpark cannot check it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يتحكم macOS في هذا، ولا يستطيع TurboSpark التحقق منه."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS steuert das. TurboSpark kann es nicht prüfen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS controls this. TurboSpark cannot check it."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esto lo controla macOS. TurboSpark no puede comprobarlo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS gère cette autorisation. TurboSpark ne peut pas la vérifier."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS שולט בכך. TurboSpark לא יכול לבדוק זאת."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इसे macOS नियंत्रित करता है। TurboSpark इसे जाँच नहीं सकता।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ini diatur oleh macOS. TurboSpark tidak bisa memeriksanya."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lo gestisce macOS. TurboSpark non può verificarlo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これはmacOSが管理しています。TurboSparkは確認できません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS에서 관리합니다. TurboSpark는 확인할 수 없습니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS beheert dit. TurboSpark kan het niet controleren."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steruje tym macOS. TurboSpark nie może tego sprawdzić."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O macOS controla isso. O TurboSpark não consegue verificar."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этим управляет macOS. TurboSpark не может это проверить."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS styr detta. TurboSpark kan inte kontrollera det."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bunu macOS yönetir. TurboSpark denetleyemez."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Цим керує macOS. TurboSpark не може це перевірити."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS quản lý quyền này. TurboSpark không thể kiểm tra."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此项由 macOS 控制，TurboSpark 无法查看。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此項由 macOS 控制，TurboSpark 無法查看。"
+          }
+        }
+      }
+    },
+    "Choose or download an audio model": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اختيار نموذج صوتي أو تنزيله"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audiomodell auswählen oder laden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose or download an audio model"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elegir o descargar un modelo de audio"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choisir ou télécharger un modèle audio"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "בחירה או הורדה של מודל שמע"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ऑडियो मॉडल चुनें या डाउनलोड करें"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pilih atau unduh model audio"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scegli o scarica un modello audio"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声モデルを選択またはダウンロード"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "오디오 모델 선택 또는 다운로드"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een audiomodel kiezen of downloaden"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wybierz lub pobierz model audio"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolher ou baixar um modelo de áudio"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выбрать или загрузить аудиомодель"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Välj eller hämta en ljudmodell"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir ses modeli seçin veya indirin"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вибрати або завантажити аудіомодель"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chọn hoặc tải mô hình âm thanh"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选取或下载音频模型"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇或下載音訊模型"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

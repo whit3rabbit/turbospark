@@ -46,6 +46,10 @@ when this file gets updated relative to the version bump and the tag.
 - The Music page selects ACE-Step 1.5 Turbo when no choice is saved and
   neither of its two models is installed. An installed model is preferred over
   a download, and each model remembers its own duration.
+- Speech-to-Text centers Start recording on Voice Notes, Meeting and Any
+  Audio, and moves the model button beside it, labeled "Model:".
+- Any Audio and the recording access sheet explain system audio in plain words,
+  with a picture of where to allow it in System Settings.
 
 ### Fixed
 - ACE-Step songs longer than 330.75 s in an audio session no longer fail after
@@ -55,6 +59,10 @@ when this file gets updated relative to the version bump and the tag.
 - Chat sidebar and Inbox rows redraw after they move: an unpinned chat no
   longer keeps its pin icon, and a chat that changed Inbox section no longer
   keeps its old title.
+- System audio recording on macOS 14.2+ no longer asks for Screen Recording.
+  The app reported "Off in System Settings" after TurboSpark was allowed under
+  System Audio Recording Only. macOS cannot report that grant, so a take that
+  hears no system audio now says so. Not yet run against a real grant.
 
 ## [0.11.0] - 2026-11-28
 

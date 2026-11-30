@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import XCTest
 @testable import TurboSparkApp
@@ -12,6 +13,10 @@ private final class FakeGrants {
     var microphoneRequests = 0
     var screenRequests = 0
     var opened: [MacPrivacyPane] = []
+    /// False is the ScreenCaptureKit path the screen recording tests cover.
+    var tap = false
+    var guideSeen = false
+    var screenReads = 0
 
     var dependencies: RecordingPermissionDependencies {
         var deps = RecordingPermissionDependencies()
@@ -21,7 +26,10 @@ private final class FakeGrants {
             self.microphone = self.grantMicrophoneOnRequest ? .authorized : .denied
             return self.grantMicrophoneOnRequest
         }
-        deps.systemAudioGranted = { self.screen }
+        deps.systemAudioGranted = { self.screenReads += 1; return self.screen }
+        deps.usesProcessTap = { self.tap }
+        deps.systemAudioGuideSeen = { self.guideSeen }
+        deps.markSystemAudioGuideSeen = { self.guideSeen = true }
         // macOS shows its own alert and returns false at once on a first
         // request, so a request alone never grants screen capture.
         deps.requestSystemAudio = { self.screenRequests += 1; return false }
@@ -137,6 +145,52 @@ final class RecordingPermissionsTests: XCTestCase {
         fake.microphone = .authorized
         permissions.refresh()
         XCTAssertNil(permissions.fallback(both), "everything allowed, nothing to decline")
+    }
+
+    /// The process tap is not covered by screen recording, so neither reading
+    /// nor allowing it may touch that grant. Checking it is what reported
+    /// "Off in System Settings" to a user who had turned the tap's grant on.
+    @MainActor func testProcessTapNeverUsesScreenRecording() async {
+        let fake = FakeGrants()
+        fake.tap = true
+        fake.microphone = .authorized
+        let permissions = RecordingPermissions(dependencies: fake.dependencies)
+        let both: [RecordingPermission] = [.microphone, .systemAudio]
+        XCTAssertEqual(permissions.state(.systemAudio), .notDetermined)
+        XCTAssertEqual(permissions.missing(both), [.systemAudio], "the explanation shows once first")
+        await permissions.requestAll(both)
+        XCTAssertEqual(permissions.state(.systemAudio), .checkedByMacOS)
+        XCTAssertEqual(permissions.missing(both), [])
+        XCTAssertTrue(fake.guideSeen)
+        XCTAssertEqual(fake.screenReads, 0)
+        XCTAssertEqual(fake.screenRequests, 0)
+        XCTAssertTrue(fake.opened.isEmpty)
+        await permissions.request(.systemAudio)
+        XCTAssertEqual(fake.opened, [.screenRecording], "the pane that lists the audio-only grant")
+    }
+
+    @MainActor func testSeenGuideSurvivesRelaunchAndAllowsFallback() {
+        let fake = FakeGrants()
+        fake.tap = true
+        fake.guideSeen = true
+        fake.microphone = .denied
+        let permissions = RecordingPermissions(dependencies: fake.dependencies)
+        XCTAssertEqual(permissions.state(.systemAudio), .checkedByMacOS)
+        XCTAssertEqual(permissions.fallback([.microphone, .systemAudio])?.allowed, [.systemAudio])
+    }
+
+    func testSilentSystemAudioHint() {
+        let late = SystemAudioSilenceHint.delay
+        XCTAssertTrue(SystemAudioSilenceHint.shows(capturing: true, heard: false, paused: false, seconds: late))
+        XCTAssertFalse(SystemAudioSilenceHint.shows(capturing: true, heard: false, paused: false, seconds: late - 1))
+        XCTAssertFalse(SystemAudioSilenceHint.shows(capturing: true, heard: true, paused: false, seconds: late))
+        XCTAssertFalse(SystemAudioSilenceHint.shows(capturing: true, heard: false, paused: true, seconds: late))
+        XCTAssertFalse(SystemAudioSilenceHint.shows(capturing: false, heard: false, paused: false, seconds: late))
+    }
+
+    @MainActor func testSystemAudioPictureIsBundled() throws {
+        let url = try XCTUnwrap(SystemAudioSteps.pictureURL)
+        XCTAssertNotNil(NSImage(contentsOf: url))
     }
 
     /// Only `RecordingPermissions` may call the APIs that show a macOS

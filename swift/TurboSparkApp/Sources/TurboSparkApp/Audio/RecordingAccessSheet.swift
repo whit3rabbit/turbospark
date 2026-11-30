@@ -141,7 +141,9 @@ struct RecordingAccessSheet: View {
                     state: permissions.state(permission),
                     isNeeded: needed.contains(permission),
                     isBusy: permissions.isRequesting,
-                    callDetail: purpose == .call
+                    callDetail: purpose == .call,
+                    usesProcessTap: permissions.usesProcessTap,
+                    openSystemAudioSettings: { permissions.openSystemAudioSettings() }
                 ) {
                     Task { await permissions.request(permission) }
                 }
@@ -216,7 +218,10 @@ struct RecordingAccessSheet: View {
             Button {
                 Task { await permissions.requestAll(needed) }
             } label: {
-                if missing.first.map(permissions.state) == .denied {
+                if missing.first == .systemAudio && permissions.usesProcessTap {
+                    // Nothing is requested here: macOS asks when the take starts.
+                    Text("Continue", bundle: .module)
+                } else if missing.first.map(permissions.state) == .denied {
                     Text("Open System Settings", bundle: .module)
                 } else {
                     Text("Allow access", bundle: .module)
@@ -238,13 +243,29 @@ struct RecordingPermissionRow: View {
     let isBusy: Bool
     /// A voice call words the microphone's purpose for a call (OC-08).
     var callDetail = false
+    /// System audio is recorded through a process tap, whose grant cannot be
+    /// read: the row then shows where to turn it on instead of its status.
+    var usesProcessTap = false
+    var openSystemAudioSettings: () -> Void = {}
     let action: () -> Void
 
+    private var isTapRow: Bool { permission == .systemAudio && usesProcessTap }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            info.accessibilityElement(children: .combine)
-            Spacer(minLength: 8)
-            rowAction
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                info.accessibilityElement(children: .combine)
+                Spacer(minLength: 8)
+                rowAction
+            }
+            if isTapRow {
+                Group {
+                    SystemAudioReason()
+                    SystemAudioSteps(openSettings: openSystemAudioSettings)
+                }
+                .themedFont(.small)
+                .foregroundStyle(.appSecondary)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .appCardSurface(padding: 14)
@@ -261,7 +282,8 @@ struct RecordingPermissionRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 permission.title.themedFont(.base, weight: .semibold)
-                (callDetail ? Text("Listens to your voice during a call.", bundle: .module) : permission.detail)
+                (callDetail ? Text("Listens to your voice during a call.", bundle: .module)
+                    : permission.detail(usesProcessTap: usesProcessTap))
                     .themedFont(.small)
                     .foregroundStyle(.appSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -280,7 +302,9 @@ struct RecordingPermissionRow: View {
     }
 
     private var statusText: Text {
+        if isTapRow && state == .notDetermined { return Text("macOS asks when you start recording", bundle: .module) }
         switch state {
+        case .checkedByMacOS: return Text("macOS controls this. TurboSpark cannot check it.", bundle: .module)
         case .granted: return Text("Allowed", bundle: .module)
         case .notDetermined: return Text("Not allowed yet", bundle: .module)
         case .denied: return Text("Off in System Settings", bundle: .module)
@@ -294,6 +318,7 @@ struct RecordingPermissionRow: View {
         case .notDetermined: return "circle.dashed"
         case .denied: return "exclamationmark.triangle.fill"
         case .restricted: return "xmark.octagon.fill"
+        case .checkedByMacOS: return "info.circle"
         }
     }
 
@@ -308,12 +333,12 @@ struct RecordingPermissionRow: View {
             notes.append(Text("Turn on TurboSpark in System Settings, then return here.", bundle: .module))
         case .restricted:
             notes.append(Text("An administrator or Screen Time controls this setting.", bundle: .module))
-        case .granted, .notDetermined:
+        case .granted, .notDetermined, .checkedByMacOS:
             break
         }
         // A new screen recording grant can need a relaunch before
         // ScreenCaptureKit sees it; macOS offers Quit and Reopen itself.
-        if permission == .systemAudio, isNeeded {
+        if permission == .systemAudio, !usesProcessTap, isNeeded {
             notes.append(Text("macOS may ask you to quit and reopen TurboSpark before the change applies.", bundle: .module))
         }
         return notes
@@ -324,17 +349,21 @@ struct RecordingPermissionRow: View {
     @ViewBuilder private var rowAction: some View {
         switch state {
         case .notDetermined:
-            Button(action: action) { Text("Allow", bundle: .module) }
+            // The tap has nothing to allow from here, so going past the
+            // explanation is the step. It also keeps a declined microphone
+            // from blocking a system-audio-only take.
+            let label = isTapRow ? Text("Continue", bundle: .module) : Text("Allow", bundle: .module)
+            Button(action: action) { label }
                 .appAction(.secondary, size: .small)
                 .disabled(isBusy)
-                .accessibilityLabel(Text("Allow", bundle: .module) + Text(verbatim: ", ") + permission.title)
+                .accessibilityLabel(label + Text(verbatim: ", ") + permission.title)
         case .denied:
             Button(action: action) { Text("Open System Settings", bundle: .module) }
                 .appAction(.secondary, size: .small)
                 .disabled(isBusy)
                 .help(Text("Opens this pane in macOS System Settings", bundle: .module))
                 .accessibilityLabel(Text("Open System Settings", bundle: .module) + Text(verbatim: ", ") + permission.title)
-        case .granted, .restricted:
+        case .granted, .restricted, .checkedByMacOS:
             EmptyView()
         }
     }

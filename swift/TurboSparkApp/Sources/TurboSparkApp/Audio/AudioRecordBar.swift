@@ -13,15 +13,22 @@ struct AudioRecordBar<Accessory: View>: View {
     let startTitle: Text
     /// What sits before Start while idle, such as a source picker.
     @ViewBuilder let accessory: () -> Accessory
+    /// Start's weight: secondary where the page already shows another primary.
+    let startRole: AppActionRole
+    /// What sits beside Start while idle, such as the model button.
+    let afterStart: AnyView?
     @ObservedObject private var permissions = RecordingPermissions.shared
     @State private var accessRequest: RecordingAccessRequest?
 
     init(controller: AudioWorkspaceController, layout: Layout = .panel,
          startTitle: Text = Text("Start recording", bundle: .module),
+         startRole: AppActionRole = .primary, afterStart: AnyView? = nil,
          @ViewBuilder accessory: @escaping () -> Accessory) {
         self.controller = controller
         self.layout = layout
         self.startTitle = startTitle
+        self.startRole = startRole
+        self.afterStart = afterStart
         self.accessory = accessory
     }
 
@@ -104,17 +111,22 @@ struct AudioRecordBar<Accessory: View>: View {
         .tsAnimation(TSMotion.pane, value: controller.isRecording)
     }
 
+    /// Centered, with Start on its own line under the sources, so the thing
+    /// to press is where the eye already is.
     private var idleControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            FlowLayout(spacing: 10, lineSpacing: 8) {
-                accessory()
+        VStack(spacing: 10) {
+            accessory()
+            FlowLayout(spacing: 10, lineSpacing: 8, alignment: .center) {
                 startButton
+                afterStart
             }
             if let reason = startDisabledReason {
                 reason.themedFont(.small).foregroundStyle(.appSecondary)
+                    .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .frame(maxWidth: .infinity)
     }
 
     private var liveControls: some View {
@@ -131,6 +143,12 @@ struct AudioRecordBar<Accessory: View>: View {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 16) { sourceMeters }
                 VStack(alignment: .leading, spacing: 8) { sourceMeters }
+            }
+            if SystemAudioSilenceHint.shows(capturing: controller.recordingLevels[.system] != nil,
+                                            heard: controller.heardSystemAudio,
+                                            paused: controller.isPaused,
+                                            seconds: controller.recordingSeconds) {
+                SystemAudioSilenceHint()
             }
         }
     }
@@ -162,7 +180,7 @@ struct AudioRecordBar<Accessory: View>: View {
         Button { beginRecording() } label: {
             Label { startTitle } icon: { Image(systemName: "record.circle") }
         }
-        .appAction(layout == .intake ? .quiet : .primary)
+        .appAction(startRole)
         .disabled(startDisabledReason != nil)
         .help(startDisabledReason ?? startTitle)
         .keyboardShortcut("r", modifiers: [.command, .shift])
@@ -204,7 +222,7 @@ struct AudioRecordBar<Accessory: View>: View {
 extension AudioRecordBar where Accessory == EmptyView {
     init(controller: AudioWorkspaceController, layout: Layout = .panel,
          startTitle: Text = Text("Start recording", bundle: .module)) {
-        self.init(controller: controller, layout: layout, startTitle: startTitle) { EmptyView() }
+        self.init(controller: controller, layout: layout, startTitle: startTitle, accessory: { EmptyView() })
     }
 }
 
@@ -238,7 +256,7 @@ struct AudioCaptureSourcePickers: View {
             switch style {
             case .form: form
             case .menus:
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(spacing: 6) {
                     menus
                     if showsAccessWarning { accessWarning }
                 }

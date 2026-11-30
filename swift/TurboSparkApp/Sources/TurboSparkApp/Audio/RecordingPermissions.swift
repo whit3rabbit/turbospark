@@ -4,9 +4,10 @@ import CoreGraphics
 import SwiftUI
 
 /// A macOS privacy grant a recording source depends on. The microphone uses
-/// AVFoundation's grant; app and system audio come through ScreenCaptureKit,
-/// which macOS gates behind the screen recording grant even when only audio
-/// is captured.
+/// AVFoundation's grant. App and system audio come through a Core Audio
+/// process tap on macOS 14.2 and later (System Audio Recording Only, which
+/// no public API can read), and through ScreenCaptureKit before that (the
+/// screen recording grant, even when only audio is captured).
 enum RecordingPermission: CaseIterable, Identifiable, Hashable, Sendable {
     case microphone
     case systemAudio
@@ -28,12 +29,16 @@ enum RecordingPermission: CaseIterable, Identifiable, Hashable, Sendable {
         }
     }
 
-    var detail: Text {
+    /// `usesProcessTap` picks the wording: only the older capture path is
+    /// listed under screen recording.
+    func detail(usesProcessTap: Bool) -> Text {
         switch self {
         case .microphone:
             return Text("Records your voice from the selected input.", bundle: .module)
         case .systemAudio:
-            return Text("Records audio from meeting apps or the whole system. macOS lists this under screen recording.", bundle: .module)
+            return usesProcessTap
+                ? Text("Records audio from meeting apps or the whole system.", bundle: .module)
+                : Text("Records audio from meeting apps or the whole system. macOS lists this under screen recording.", bundle: .module)
         }
     }
 
@@ -58,6 +63,12 @@ enum RecordingPermissionState: Equatable, Sendable {
     case denied
     /// Blocked by a configuration profile or Screen Time. The user cannot change it here.
     case restricted
+    /// The process tap's grant. macOS enforces it and offers no way to read
+    /// it, so a refusal records silence instead of failing.
+    case checkedByMacOS
+
+    /// Whether a recording may start with this source.
+    var allowsRecording: Bool { self == .granted || self == .checkedByMacOS }
 }
 
 /// The system calls behind `RecordingPermissions`, replaceable in tests so a
@@ -67,6 +78,16 @@ struct RecordingPermissionDependencies {
     var requestMicrophone: () async -> Bool = { await AVCaptureDevice.requestAccess(for: .audio) }
     var systemAudioGranted: () -> Bool = { CGPreflightScreenCaptureAccess() }
     var requestSystemAudio: () -> Bool = { CGRequestScreenCaptureAccess() }
+    /// True where `AudioCapture` records system audio through a process tap.
+    var usesProcessTap: () -> Bool = {
+        if #available(macOS 14.2, *) { return true }
+        return false
+    }
+    /// Whether the user has gone past the system audio explanation. Stored per
+    /// app, as the grant it stands in for is.
+    var systemAudioGuideSeen: () -> Bool = { UserDefaults.standard.bool(forKey: Self.guideSeenKey) }
+    var markSystemAudioGuideSeen: () -> Void = { UserDefaults.standard.set(true, forKey: Self.guideSeenKey) }
+    static let guideSeenKey = "TurboSpark_SystemAudioGuideSeen"
     var openSettings: (MacPrivacyPane) -> Void = { pane in
         if let url = pane.url { NSWorkspace.shared.open(url) }
     }
@@ -100,8 +121,10 @@ final class RecordingPermissions: ObservableObject {
         states[permission] ?? .notDetermined
     }
 
+    var usesProcessTap: Bool { dependencies.usesProcessTap() }
+
     func missing(_ needed: [RecordingPermission]) -> [RecordingPermission] {
-        needed.filter { state($0) != .granted }
+        needed.filter { !state($0).allowsRecording }
     }
 
     /// Declining one grant is a supported path, not a dead end: when some
@@ -110,7 +133,7 @@ final class RecordingPermissions: ObservableObject {
     /// back to (all allowed, or none).
     func fallback(_ needed: [RecordingPermission]) -> (allowed: [RecordingPermission], declined: [RecordingPermission])? {
         let declined = missing(needed)
-        let allowed = needed.filter { state($0) == .granted }
+        let allowed = needed.filter { state($0).allowsRecording }
         guard !declined.isEmpty, !allowed.isEmpty else { return nil }
         return (allowed, declined)
     }
@@ -126,19 +149,28 @@ final class RecordingPermissions: ObservableObject {
         case .notDetermined: microphone = .notDetermined
         @unknown default: microphone = .notDetermined
         }
-        let systemAudio: RecordingPermissionState = dependencies.systemAudioGranted()
-            ? .granted : (requestedSystemAudio ? .denied : .notDetermined)
+        let systemAudio: RecordingPermissionState
+        if usesProcessTap {
+            // Screen recording says nothing about the tap's grant, so it is
+            // not read here.
+            systemAudio = dependencies.systemAudioGuideSeen() ? .checkedByMacOS : .notDetermined
+        } else {
+            systemAudio = dependencies.systemAudioGranted()
+                ? .granted : (requestedSystemAudio ? .denied : .notDetermined)
+        }
         states = [.microphone: microphone, .systemAudio: systemAudio]
     }
 
     /// The one next step for a grant: prompt when macOS still can, open the
     /// System Settings pane when it cannot, nothing when it is out of reach.
+    /// The process tap has no request call: going past its explanation is the
+    /// step, and macOS prompts when the recording starts.
     func request(_ permission: RecordingPermission) async {
         guard !isRequesting else { return }
         switch state(permission) {
         case .granted, .restricted:
             return
-        case .denied:
+        case .denied, .checkedByMacOS:
             dependencies.openSettings(permission.privacyPane)
             return
         case .notDetermined:
@@ -148,10 +180,19 @@ final class RecordingPermissions: ObservableObject {
             case .microphone:
                 _ = await dependencies.requestMicrophone()
             case .systemAudio:
-                requestedSystemAudio = true
-                _ = dependencies.requestSystemAudio()
+                if usesProcessTap {
+                    dependencies.markSystemAudioGuideSeen()
+                } else {
+                    requestedSystemAudio = true
+                    _ = dependencies.requestSystemAudio()
+                }
             }
         }
+    }
+
+    /// Opens the pane that holds the system audio grant, whatever its state.
+    func openSystemAudioSettings() {
+        dependencies.openSettings(RecordingPermission.systemAudio.privacyPane)
     }
 
     /// Requests each missing grant in order and stops at the first one that
@@ -160,7 +201,7 @@ final class RecordingPermissions: ObservableObject {
         for permission in missing(needed) {
             let before = state(permission)
             await request(permission)
-            if before != .notDetermined || state(permission) != .granted { return }
+            if before != .notDetermined || !state(permission).allowsRecording { return }
         }
     }
 }
