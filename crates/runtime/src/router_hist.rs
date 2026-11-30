@@ -25,6 +25,19 @@
 //! (`begin_batch`), and -1 when the path that routed it opens none. Group
 //! number is not a position: a rejected speculative row re-runs positions.
 //!
+//! `TURBOSPARK_ROUTER_TRACE_TOPM=M` (with the trace) adds, per group, the
+//! router's M highest raw logits and their ids, highest first with ties to
+//! the lower id (the selection's own order), plus that row's log-sum-exp
+//! and minimum over EVERY expert. That is what pricing cache-aware
+//! substitution offline needs (`scripts/expert_policy_replay.py
+//! --substitute`): it re-ranks with a bonus on resident experts, so it must
+//! see the scores just past the top-k, and the full-row log-sum-exp and
+//! minimum give the probability range without storing the row. Only
+//! families that hand the host their router row record it (today `qwen`
+//! and `qwen4`, through [`RouterHistogram::record_router_logits`]); a group
+//! with no row is padded with [`PILOT_NONE`] ids and `null` scores so the
+//! rows stay aligned with `trace`.
+//!
 //! `TURBOSPARK_ROUTER_LOGITS_LAYER` plus `TURBOSPARK_ROUTER_LOGITS_PASS`
 //! capture one full f32 router-logit row into that JSON. Pass is the 0-based
 //! routed-forward count for that layer, so it lines up with token position in
@@ -86,8 +99,79 @@ pub(crate) struct RouterHistogram {
     pilot_self_test: bool,
     /// One optional raw router-logit row requested by layer and pass.
     router_logits: Option<RouterLogitsCapture>,
+    /// Top-M router scores per group; `None` unless
+    /// `TURBOSPARK_ROUTER_TRACE_TOPM` is set beside the trace.
+    topm: Option<TopmTrace>,
     /// Learned from the first `record`, since `from_env` is not told it.
     top_k: usize,
+}
+
+/// See the module docs. Every row is parallel to `trace`'s groups: `m`
+/// entries per group in `ids` and `logits`, one in `lse` and `min`.
+struct TopmTrace {
+    m: usize,
+    /// The row seen by `record_router_logits` for a layer, waiting for that
+    /// layer's `record` to file it under the right group.
+    pending: Vec<Option<TopmRow>>,
+    ids: Vec<Vec<u32>>,
+    logits: Vec<Vec<f32>>,
+    lse: Vec<Vec<f32>>,
+    min: Vec<Vec<f32>>,
+}
+
+struct TopmRow {
+    ids: Vec<u32>,
+    logits: Vec<f32>,
+    lse: f32,
+    min: f32,
+}
+
+impl TopmTrace {
+    fn new(m: usize, num_layers: usize) -> Self {
+        Self {
+            m,
+            pending: (0..num_layers).map(|_| None).collect(),
+            ids: vec![Vec::new(); num_layers],
+            logits: vec![Vec::new(); num_layers],
+            lse: vec![Vec::new(); num_layers],
+            min: vec![Vec::new(); num_layers],
+        }
+    }
+
+    /// The top `m` of `row` in the selection's own order (score descending,
+    /// ties to the lower id), and the row's log-sum-exp and minimum.
+    fn summarize(m: usize, row: &[f32]) -> TopmRow {
+        let mut order: Vec<usize> = (0..row.len()).collect();
+        order.sort_by(|&a, &b| row[b].total_cmp(&row[a]).then(a.cmp(&b)));
+        order.truncate(m);
+        let max = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let min = row.iter().copied().fold(f32::INFINITY, f32::min);
+        let sum: f64 = row.iter().map(|&l| f64::from(l - max).exp()).sum();
+        TopmRow {
+            ids: order.iter().map(|&e| e as u32).collect(),
+            logits: order.iter().map(|&e| row[e]).collect(),
+            lse: (f64::from(max) + sum.ln()) as f32,
+            min,
+        }
+    }
+
+    fn file(&mut self, layer: usize) {
+        match self.pending[layer].take() {
+            Some(row) => {
+                self.ids[layer].extend(row.ids);
+                self.logits[layer].extend(row.logits);
+                self.lse[layer].push(row.lse);
+                self.min[layer].push(row.min);
+            }
+            None => {
+                let (ids, logits) = (&mut self.ids[layer], &mut self.logits[layer]);
+                ids.resize(ids.len() + self.m, PILOT_NONE);
+                logits.resize(logits.len() + self.m, f32::NAN);
+                self.lse[layer].push(f32::NAN);
+                self.min[layer].push(f32::NAN);
+            }
+        }
+    }
 }
 
 struct RouterLogitsCapture {
@@ -106,6 +190,16 @@ impl RouterHistogram {
         }
         let trace =
             std::env::var_os("TURBOSPARK_ROUTER_TRACE").map(|_| vec![Vec::new(); num_layers]);
+        // Diagnostic: an unparsable or zero M is off, not an error. Clamped
+        // to at least top_k (a re-rank needs the selection itself) and at
+        // most the expert count.
+        let topm = trace.as_ref().and_then(|_| {
+            std::env::var("TURBOSPARK_ROUTER_TRACE_TOPM")
+                .ok()
+                .and_then(|value| value.parse::<usize>().ok())
+                .filter(|&m| m > 0)
+                .map(|m| TopmTrace::new(m.max(top_k).min(num_experts), num_layers))
+        });
         let probe = std::env::var_os("TURBOSPARK_PILOT_PROBE");
         let pilot_self_test = probe.as_deref().is_some_and(|v| v == "self");
         let pred = probe.map(|_| vec![Vec::new(); num_layers]);
@@ -146,6 +240,7 @@ impl RouterHistogram {
             pred,
             pilot_self_test,
             router_logits,
+            topm,
             top_k,
         })
     }
@@ -250,7 +345,12 @@ impl RouterHistogram {
 
     /// Capture only the requested row; no serialization or allocation is
     /// paid for when the opt-in layer/pass pair is absent or does not match.
+    /// Under `TURBOSPARK_ROUTER_TRACE_TOPM` the row's top-M is also held for
+    /// this layer's next `record`. Call it BEFORE that `record`.
     pub(crate) fn record_router_logits(&mut self, layer: usize, logits: &[f32]) {
+        if let Some(topm) = self.topm.as_mut() {
+            topm.pending[layer] = Some(TopmTrace::summarize(topm.m, logits));
+        }
         let Some(capture) = self.router_logits.as_mut() else {
             return;
         };
@@ -290,6 +390,9 @@ impl RouterHistogram {
             };
             self.token_index[layer].push(token);
             self.scope_rows[layer] += 1;
+            if let Some(topm) = self.topm.as_mut() {
+                topm.file(layer);
+            }
         }
         self.passes[layer] += 1;
     }
@@ -310,23 +413,21 @@ impl RouterHistogram {
             out.push_str(",\"trace\":[");
             push_rows(&mut out, trace.iter().map(|row| row.iter()));
             out.push_str("],\"gate_weights\":[");
-            // JSON has no NaN or infinity; `null` makes a reader refuse the
-            // row instead of failing to parse the whole capture.
-            push_rows(
-                &mut out,
-                self.gate_weights.iter().map(|row| {
-                    row.iter().map(|w| {
-                        if w.is_finite() {
-                            w.to_string()
-                        } else {
-                            "null".to_string()
-                        }
-                    })
-                }),
-            );
+            push_float_rows(&mut out, &self.gate_weights);
             out.push_str("],\"token_index\":[");
             push_rows(&mut out, self.token_index.iter().map(|row| row.iter()));
             out.push(']');
+            if let Some(topm) = self.topm.as_ref() {
+                out.push_str(&format!(",\"topm\":{},\"topm_ids\":[", topm.m));
+                push_rows(&mut out, topm.ids.iter().map(|row| row.iter()));
+                out.push_str("],\"topm_logits\":[");
+                push_float_rows(&mut out, &topm.logits);
+                out.push_str("],\"topm_lse\":[");
+                push_float_rows(&mut out, &topm.lse);
+                out.push_str("],\"topm_min\":[");
+                push_float_rows(&mut out, &topm.min);
+                out.push(']');
+            }
         }
         if let Some(pred) = self.pred.as_ref() {
             out.push_str(",\"pred\":[");
@@ -359,6 +460,23 @@ impl RouterHistogram {
         out.push('}');
         out
     }
+}
+
+/// [`push_rows`] for floats. JSON has no NaN or infinity; `null` makes a
+/// reader refuse the value instead of failing to parse the whole capture.
+fn push_float_rows(out: &mut String, rows: &[Vec<f32>]) {
+    push_rows(
+        out,
+        rows.iter().map(|row| {
+            row.iter().map(|w| {
+                if w.is_finite() {
+                    w.to_string()
+                } else {
+                    "null".to_string()
+                }
+            })
+        }),
+    );
 }
 
 /// `[[a,b],[c]]` without the trailing bracket, which the caller closes.
@@ -415,6 +533,7 @@ mod tests {
             pred: pilot.then(|| vec![Vec::new(); 2]),
             pilot_self_test: false,
             router_logits: None,
+            topm: None,
             top_k: 0,
         }
     }
@@ -646,6 +765,46 @@ mod tests {
         assert!(hist
             .to_json()
             .contains("\"router_logits\":{\"layer\":1,\"pass\":1,\"values\":[3.5,2.5,1.5]}"));
+        std::mem::forget(hist);
+    }
+
+    #[test]
+    fn topm_keeps_the_selection_order_and_the_row_summary() {
+        let row = [1.0f32, 3.0, 3.0, -2.0];
+        let top = TopmTrace::summarize(3, &row);
+        // Ties go to the lower id, as `router_topk_gemma4` breaks them.
+        assert_eq!(top.ids, vec![1, 2, 0]);
+        assert_eq!(top.logits, vec![3.0, 3.0, 1.0]);
+        assert_eq!(top.min, -2.0);
+        let lse = row.iter().map(|&l| f64::from(l).exp()).sum::<f64>().ln();
+        assert!(
+            (f64::from(top.lse) - lse).abs() < 1e-6,
+            "{} vs {lse}",
+            top.lse
+        );
+    }
+
+    #[test]
+    fn topm_rows_follow_the_trace_and_pad_a_group_with_no_row() {
+        let mut hist = fixture(true);
+        hist.topm = Some(TopmTrace::new(2, 2));
+        hist.record_router_logits(0, &[0.0, 2.0, 1.0]);
+        hist.record(0, &[1, 2], &[0.5, 0.5]);
+        // Layer 1 routes with no row handed over (a family that keeps its
+        // router on the GPU): padded, so the next group stays aligned.
+        hist.record(1, &[0, 1], &[0.5, 0.5]);
+        hist.record_router_logits(0, &[5.0, 4.0, 4.0]);
+        hist.record(0, &[0, 1], &[0.5, 0.5]);
+        let json = hist.to_json();
+        let none = PILOT_NONE;
+        assert!(
+            json.contains(&format!(
+                "\"topm\":2,\"topm_ids\":[[1,2,0,1],[{none},{none}]],\
+                 \"topm_logits\":[[2,1,5,4],[null,null]]"
+            )),
+            "{json}"
+        );
+        assert!(json.contains("\"topm_min\":[[0,4],[null]]"), "{json}");
         std::mem::forget(hist);
     }
 }

@@ -1,5 +1,6 @@
 import itertools
 import json
+import math
 import pathlib
 import random
 import subprocess
@@ -17,6 +18,7 @@ from expert_policy_replay import (
     Lru,
     Oracle,
     compulsory,
+    drop_cold_replay,
     felt_verdict,
     felt_wait,
     from_capture,
@@ -24,8 +26,11 @@ from expert_policy_replay import (
     next_use_index,
     parse_admit,
     parse_keep,
+    parse_substitute,
     replay,
     schedule,
+    substitute_choice,
+    substitute_replay,
     tally,
 )
 
@@ -253,6 +258,167 @@ class KeepDropsOnlyColdLowRanks(unittest.TestCase):
             from_capture(cap, "short")
 
 
+class DropColdSkipsOnlyColdLightExperts(unittest.TestCase):
+    def run_drop(self, cap, f, skip=0, slots=4):
+        return drop_cold_replay([cap], schedule([cap]), slots, 8, f, [skip])
+
+    def test_a_cold_light_expert_is_dropped_and_a_resident_light_one_is_used(self):
+        groups = [[0, 1, 2], [3, 4, 5], [3, 4, 0]]
+        weights = [[0.6, 0.3, 0.1]] * 3
+        # Uniform share is 1/3; F=0.5 drops shares under 1/6, so rank 2
+        # (0.1) is the only candidate. Pass 1: expert 5 is cold, dropped.
+        # Pass 2: expert 0 is resident from the warm-up pass, used.
+        out = self.run_drop(keep_capture(groups, weights), 0.5, skip=1, slots=6)
+        self.assertEqual((out["reads"], out["full_reads"]), (2, 3))
+        self.assertAlmostEqual(out["dropped_mass"], 0.1 / 2)
+        self.assertAlmostEqual(out["tokens_with_drop"], 0.5)
+
+    def test_a_heavy_cold_expert_is_read(self):
+        groups = [[0, 1, 2], [3, 4, 5]]
+        weights = [[0.4, 0.35, 0.25]] * 2
+        # Every share is over 0.5/3, so nothing drops however cold.
+        out = self.run_drop(keep_capture(groups, weights), 0.5, skip=1, slots=6)
+        self.assertEqual(out["reads"], out["full_reads"])
+        self.assertEqual(out["dropped_mass"], 0.0)
+
+    def test_rank_zero_survives_any_threshold(self):
+        groups = [[0, 1], [2, 3]]
+        out = self.run_drop(keep_capture(groups, [[0.5, 0.5]] * 2), 100.0, skip=1)
+        # Pass 1 is all cold; only rank 0 is read.
+        self.assertEqual((out["reads"], out["full_reads"]), (1, 2))
+
+    def test_weights_are_shares_not_raw_values(self):
+        groups = [[0, 1, 2], [3, 4, 5]]
+        # Scaled by 10 (a per-expert scale): the shares are what is compared.
+        raw = self.run_drop(keep_capture(groups, [[6.0, 3.0, 1.0]] * 2), 0.5, skip=1, slots=6)
+        unit = self.run_drop(keep_capture(groups, [[0.6, 0.3, 0.1]] * 2), 0.5, skip=1, slots=6)
+        self.assertEqual(raw, unit)
+
+    def test_no_weights_is_refused(self):
+        cap = from_capture(capture([[[0, 1]]], 8, 2), "v1")
+        with self.assertRaises(ValueError):
+            self.run_drop(cap, 0.5)
+
+
+def sub_capture(rows, top_k=2, weights=None):
+    """One layer, 8 experts. `rows` is per pass (topm ids, logits, min), or
+    None for a pass with no scores (then the group is the first top_k ids
+    of the previous row, any valid routing will do)."""
+    groups, ids, logits, lse, lo = [], [], [], [], []
+    m = max(len(r[0]) for r in rows if r)
+    last = None
+    for r in rows:
+        if r is None:
+            groups.append(list(last[0][:top_k]))
+            ids += [4294967295] * m
+            logits += [None] * m
+            lse.append(None)
+            lo.append(None)
+            continue
+        last = r
+        row_ids, row_logits, row_min = r
+        groups.append(list(row_ids[:top_k]))
+        ids += row_ids
+        logits += row_logits
+        # The full row is the top-M plus filler at the minimum; any lse over
+        # them works, the replay only needs it consistent.
+        full = row_logits + [row_min] * (8 - m)
+        lse.append(math.log(sum(math.exp(v) for v in full)))
+        lo.append(row_min)
+    cap = capture([groups], 8, top_k)
+    cap.update({"topm": m, "topm_ids": [ids], "topm_logits": [logits],
+                "topm_lse": [lse], "topm_min": [lo]})
+    if weights is not None:
+        cap["gate_weights"] = [[w for _ in groups for w in weights]]
+    return from_capture(cap, "sub")
+
+
+WARM = ([0, 1, 6, 7], [3.0, 2.0, -1.0, -1.0], -1.0)
+NEAR = ([3, 4, 0, 5], [2.0, 1.0, 0.9, -0.5], -1.0)
+
+
+class SubstitutionPrefersNearTiedResidents(unittest.TestCase):
+    def run_sub(self, cap, lam, scale="logit", slots=6):
+        return substitute_replay([cap], schedule([cap]), slots, 8, lam, scale, [1])
+
+    def test_a_near_tied_resident_takes_the_slot(self):
+        # Pass 0 warms 0 and 1. Pass 1: range 3, L=0.1 gives 0.3, so
+        # resident 0 (0.9 + 0.3 = 1.2) beats cold 4 (1.0).
+        out = self.run_sub(sub_capture([WARM, NEAR], weights=[0.7, 0.3]), 0.1)
+        self.assertEqual((out["reads"], out["full_reads"]), (1, 2))
+        self.assertAlmostEqual(out["substituted"], 0.5)
+        self.assertAlmostEqual(out["dropped_mass"], 0.3)
+        self.assertEqual(out["truncated"], 0.0)
+
+    def test_a_margin_below_the_gap_changes_nothing(self):
+        # Gap is 0.1 against a bonus of 0.03.
+        out = self.run_sub(sub_capture([WARM, NEAR]), 0.01)
+        self.assertEqual(out["reads"], out["full_reads"])
+        self.assertEqual(out["substituted"], 0.0)
+
+    def test_zero_is_full_routing_on_either_scale(self):
+        rng = random.Random(7)
+        rows = []
+        for _ in range(30):
+            ids = rng.sample(range(8), 4)
+            logits = sorted((rng.uniform(-2, 2) for _ in ids), reverse=True)
+            rows.append((ids, logits, -3.0))
+        cap = sub_capture(rows)
+        for scale in ("prob", "logit"):
+            out = self.run_sub(cap, 0.0, scale, slots=4)
+            self.assertEqual(out["reads"], out["full_reads"], scale)
+            self.assertEqual(out["substituted"], 0.0)
+
+    def test_the_prob_scale_is_its_own_margin(self):
+        row = NEAR + (math.log(sum(math.exp(v) for v in NEAR[1] + [-1.0] * 4)),)
+        ids, logits, lo, lse = row
+        # In probabilities the 0.1 logit gap between experts 4 and 0 is
+        # p4 - p0, and the range is p(max) - p(min): a different L flips it.
+        p = [math.exp(v - lse) for v in logits]
+        flip = (p[1] - p[2]) / (p[0] - math.exp(lo - lse))
+        below, _ = substitute_choice((ids, logits, lse, lo), 2, {0}, flip * 0.9, "prob")
+        above, _ = substitute_choice((ids, logits, lse, lo), 2, {0}, flip * 1.1, "prob")
+        self.assertEqual((below, above), ([3, 4], [3, 0]))
+
+    def test_an_unscored_pass_routes_in_full(self):
+        out = self.run_sub(sub_capture([WARM, NEAR, None]), 1.0)
+        self.assertAlmostEqual(out["unscored"], 0.5)
+
+    def test_a_bonus_past_the_top_m_is_flagged_truncated(self):
+        # M = top_k: nothing is visible past the selection, and a bonus of
+        # 3 lifts the M-th's ceiling over the k-th selected score.
+        rows = [([0, 1], [3.0, 2.0], -1.0), ([3, 4], [2.0, 1.0], -1.0)]
+        out = self.run_sub(sub_capture(rows), 1.0)
+        self.assertEqual(out["truncated"], 1.0)
+
+    def test_a_chosen_m_th_expert_does_not_flag_its_own_pass(self):
+        # M = 3 and the M-th (resident expert 0) is what gets chosen: the
+        # ceiling for anything past it is its own adjusted score, a tie.
+        row = ([3, 4, 0], [2.0, 1.0, 0.9], 5.0, -1.0)
+        used, truncated = substitute_choice(row, 2, {0}, 0.1, "logit")
+        self.assertEqual(used, [3, 0])
+        self.assertFalse(truncated)
+
+    def test_scores_must_lead_with_the_traced_selection(self):
+        cap = capture([[[0, 1]]], 8, 2)
+        cap.update({"topm": 3, "topm_ids": [[1, 0, 2]], "topm_logits": [[2.0, 1.0, 0.0]],
+                    "topm_lse": [[3.0]], "topm_min": [[0.0]]})
+        with self.assertRaises(SystemExit):
+            from_capture(cap, "swapped")
+
+    def test_the_substitute_syntax(self):
+        self.assertEqual(parse_substitute("0.15"), (0.15, "prob"))
+        self.assertEqual(parse_substitute("2:logit"), (2.0, "logit"))
+        for bad in ("-1", "0.1:rank", "x"):
+            with self.assertRaises(ValueError):
+                parse_substitute(bad)
+
+    def test_no_scores_is_refused(self):
+        cap = from_capture(capture([[[0, 1]]], 8, 2), "v1")
+        with self.assertRaises(ValueError):
+            self.run_sub(cap, 0.1)
+
+
 class FeltWaitWeightsLayers(unittest.TestCase):
     def test_per_layer_costs_felt_fraction_and_skip(self):
         steps = schedule([from_capture(capture([[[0], [1]], [[0], [0]]], 4, 1), "f")])
@@ -288,13 +454,50 @@ class TheCommandRuns(unittest.TestCase):
                 [sys.executable, str(pathlib.Path(__file__).with_name(
                     "expert_policy_replay.py")), str(path), "--slots", "8",
                  "--skip", "10", "--arm", "admit:1,bounce=2", "--keep", "3,2",
+                 "--drop-cold", "0.5",
                  "--felt-fraction", "0.5", "--layer-cost", "1,2",
                  "--token-ms", "100"],
                 capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
-        for needle in ("admit:1,bounce=2", "keep 3,2", "dropped gate mass",
+        for needle in ("admit:1,bounce=2", "keep 3,2", "drop-cold 0.5",
+                       "dropped gate mass",
                        "predicted_gain", "not a performance result"):
             self.assertIn(needle, out.stdout)
+
+
+class TheSubstituteArmRuns(unittest.TestCase):
+    def test_the_flag_end_to_end(self):
+        rng = random.Random(11)
+        groups, ids, logits = [], [], []
+        for _ in range(60):
+            row = rng.sample(range(16), 8)
+            vals = sorted((rng.uniform(-3, 3) for _ in row), reverse=True)
+            groups.append(row[:4])
+            ids += row
+            logits += vals
+        cap = capture([groups], 16, 4)
+        cap.update({"topm": 8, "topm_ids": [ids], "topm_logits": [logits],
+                    "topm_lse": [[5.0] * 60], "topm_min": [[-4.0] * 60],
+                    "gate_weights": [[0.25] * 240]})
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / "c.json"
+            path.write_text(json.dumps(cap))
+            script = str(pathlib.Path(__file__).with_name("expert_policy_replay.py"))
+            out = subprocess.run(
+                [sys.executable, script, str(path), "--slots", "8", "--skip", "10",
+                 "--substitute", "0.15", "--substitute", "0.5:logit"],
+                capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            for needle in ("substitute 0.15:prob", "substitute 0.5:logit",
+                           "slots substituted", "truncated"):
+                self.assertIn(needle, out.stdout)
+            # A capture with no scores is refused by name, not mispriced.
+            del cap["topm"]
+            path.write_text(json.dumps(cap))
+            out = subprocess.run([sys.executable, script, str(path), "--substitute", "0.1"],
+                                 capture_output=True, text=True)
+            self.assertNotEqual(out.returncode, 0)
+            self.assertIn("TURBOSPARK_ROUTER_TRACE_TOPM", out.stderr)
 
 
 class DecayRebaseKeepsTheOrder(unittest.TestCase):
