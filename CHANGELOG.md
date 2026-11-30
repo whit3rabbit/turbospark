@@ -13,6 +13,8 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-11-29
+
 ### Added
 - The macOS app's Music page offers ACE-Step 1.5 Turbo beside MiniMax Music 3
   Turbo, chosen in a Music model menu that lists both before download.
