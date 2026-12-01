@@ -1,4 +1,5 @@
 import SwiftUI
+import TurboSpark
 import UniformTypeIdentifiers
 
 /// The Voice Cloning reference: a drop zone with Import, Record and Choose
@@ -6,6 +7,7 @@ import UniformTypeIdentifiers
 /// recorded; and the chosen clip with its waveform, trim and preview.
 @MainActor
 struct VoiceReferenceCard: View {
+    @ObservedObject var model: AppModel
     @ObservedObject var controller: AudioWorkspaceController
     @ObservedObject var attention: VoiceCloneAttention
     let missing: [VoiceCloneStep]
@@ -23,7 +25,7 @@ struct VoiceReferenceCard: View {
             if controller.isRecordingVoiceReference {
                 recorder.transition(.opacity)
             } else if let reference = controller.speechSettings.reference {
-                VoiceReferenceDetails(controller: controller, reference: reference,
+                VoiceReferenceDetails(model: model, controller: controller, reference: reference,
                                       choose: { showingPicker = true }, record: recordReference)
                     .transition(.opacity)
             } else {
@@ -183,6 +185,7 @@ struct VoiceReferenceCard: View {
 /// The chosen reference: source, waveform, trim and preview.
 @MainActor
 private struct VoiceReferenceDetails: View {
+    @ObservedObject var model: AppModel
     @ObservedObject var controller: AudioWorkspaceController
     let reference: AudioVoiceReference
     let choose: () -> Void
@@ -290,10 +293,19 @@ private struct VoiceReferenceDetails: View {
                 HStack(spacing: AppMetrics.actionSpacing) { previewAction; cleanAction; Spacer(minLength: 8); removeAction }
                 VStack(alignment: .leading, spacing: AppMetrics.actionSpacing) { previewAction; cleanAction; removeAction }
             }
+            if let profile = cleaningDownloadProfile, let download = cleaningDownload, !download.status.isTerminal {
+                AppProgressBar(value: download.fractionDone, label: Text("Downloading \(profile.displayName)", bundle: .module), size: .compact)
+            }
         }
     }
 
-    /// Shown only when an enhancement model is installed and runnable.
+    /// The enhancement install Clean reference would use, while none is.
+    private var cleaningDownloadProfile: AudioProfile? { controller.referenceCleaningDownloadProfile }
+    private var cleaningDownload: ModelDownload? { cleaningDownloadProfile.flatMap { model.audioDownload(for: $0) } }
+
+    /// Clean reference once an enhancement model is installed and runnable.
+    /// Before that, the download that unlocks it, in the same place, so the
+    /// action is discoverable instead of absent.
     @ViewBuilder private var cleanAction: some View {
         if controller.offersReferenceCleaning {
             Button { controller.cleanVoiceReference() } label: {
@@ -302,6 +314,15 @@ private struct VoiceReferenceDetails: View {
             .appAction(.secondary, size: .small)
             .disabled(!controller.canCleanVoiceReference)
             .help(Text("Removes background noise from the selected region and uses the cleaned copy as the reference. The source audio is kept.", bundle: .module))
+        } else if let profile = cleaningDownloadProfile, cleaningDownload.map(\.status.isTerminal) ?? true {
+            Button { controller.installReferenceCleaningModel() } label: {
+                Label {
+                    Text("Download \(profile.displayName) (\(ByteCountFormatter.string(fromByteCount: Int64(profile.downloadBytes), countStyle: .file)))", bundle: .module)
+                } icon: { Image(systemName: "arrow.down.circle") }
+            }
+            .appAction(.secondary, size: .small)
+            .disabled(!model.canQueueModelDownload(.audio(identity: profile.identity)) || controller.isBusy || controller.hasRecordingActivity)
+            .help(Text("Clean reference removes background noise from the selected region. Download the voice isolator to use it.", bundle: .module))
         }
     }
 

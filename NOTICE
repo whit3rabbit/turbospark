@@ -169,7 +169,7 @@ pins and the differences.
 | `crates/audio/src/music/ace_step15/pipeline.rs`, `prompt.rs`, `source.rs` | the generation handler, `acestep/constants.py`, `acestep/core/generation/handler/io_audio.py` | the inputs upstream builds for a text2music or restyle request; repaint and reference audio are not ported |
 | `crates/audio/src/music/ace_step15/dcw.rs` | `acestep/models/common/dcw_correction.py`, `dcw_primitives.py` | the Haar basis only, written per frame pair instead of through a wavelet library |
 
-The checkpoint `ACE-Step/Ace-Step1.5` is not part of this workspace; users
+The checkpoint `ACE-Music/Ace-Step1.5` is not part of this workspace; users
 download it. At revision `19671f406d603126926c1b7e2adc169acbcade22` its model
 card declares `license: mit` and the repository root holds no separate license
 file. The install keeps that card (`README.md`). The checkpoint also bundles

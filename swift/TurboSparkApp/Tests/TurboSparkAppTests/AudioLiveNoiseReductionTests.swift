@@ -263,4 +263,22 @@ final class AudioLiveNoiseReductionSettingTests: XCTestCase {
         controller.reduceLiveNoise = false
         XCTAssertFalse(controller.reducesLiveNoise, "the setting still decides")
     }
+
+    /// The download stands in for the setting until the install lands.
+    @MainActor func testDownloadIsOfferedUntilTheRealtimeInstallLands() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let controller = try makeController(root)
+        controller.profiles = []
+        XCTAssertNil(controller.liveNoiseReductionDownloadProfile, "not in the catalog")
+        controller.profiles = [profile(canRun: true)]
+        XCTAssertEqual(controller.liveNoiseReductionDownloadProfile?.identity.alias, AudioWorkspaceController.liveNoiseReductionAlias)
+        XCTAssertFalse(controller.offersLiveNoiseReduction)
+        controller.installedPaths[AudioWorkspaceController.liveNoiseReductionAlias] = "/models/isolator"
+        XCTAssertNil(controller.liveNoiseReductionDownloadProfile, "installed: the setting shows instead")
+        XCTAssertTrue(controller.offersLiveNoiseReduction)
+        controller.installedPaths = [:]
+        controller.profiles = [profile(canRun: false)]
+        XCTAssertNil(controller.liveNoiseReductionDownloadProfile, "cannot run on this Mac")
+    }
 }

@@ -38,7 +38,7 @@ ACE-Step-specific request handling.
 | What | Pin |
 |---|---|
 | Upstream code | `ACE-Step/ACE-Step-1.5` at `ca1e85fe9430179831e6bc6be790c332190a3866` (2026-08-29), MIT |
-| Checkpoint | `ACE-Step/Ace-Step1.5` at `19671f406d603126926c1b7e2adc169acbcade22`, MIT (model card) |
+| Checkpoint | `ACE-Music/Ace-Step1.5` at `19671f406d603126926c1b7e2adc169acbcade22`, MIT (model card) |
 | Model reference | the checkpoint's own `modeling_acestep_v15_turbo.py`, transformers 4.57.6, torch 2.15.0, CPU f32, SDPA |
 | FSQ reference | vector-quantize-pytorch 1.27.20 `ResidualFSQ` (upstream `uv.lock`) |
 | VAE reference | diffusers 0.37.1 `AutoencoderOobleck` (upstream `uv.lock`) |

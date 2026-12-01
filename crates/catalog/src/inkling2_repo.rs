@@ -394,6 +394,9 @@ pub(crate) fn download_dir(staging_parent: &Path, source: &Inkling2RepoSource) -
 /// Sized non-empty files use `repack::HttpRangeSource` (8-way concurrent 16 MiB
 /// HTTP/1.1 ranges with resume cache on immutable revisions) so multi-GB
 /// checkpoints saturate the link instead of crawling on one HTTP/2 stream.
+// Each argument is a distinct input of one private download step with two
+// callers; a struct for them would only move the list.
+#[allow(clippy::too_many_arguments)]
 fn fetch_file(
     client: &Client,
     repo: &RepoRef,
