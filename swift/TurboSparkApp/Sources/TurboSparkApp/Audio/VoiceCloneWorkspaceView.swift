@@ -77,7 +77,7 @@ struct VoiceCloneWorkspaceView: View {
     /// is chosen, because the engine decides which cards follow.
     @ViewBuilder private func setupCards(_ proxy: ScrollViewProxy) -> some View {
         if controller.selectedProfile == nil { modelCard }
-        VoiceReferenceCard(controller: controller, attention: attention, missing: missing)
+        VoiceReferenceCard(model: model, controller: controller, attention: attention, missing: missing)
             .id(VoiceCloneStep.voice)
             .accessibilityFocused($focusedStep, equals: .voice)
         VoiceCloneEngineCards(controller: controller, attention: attention, missing: missing,

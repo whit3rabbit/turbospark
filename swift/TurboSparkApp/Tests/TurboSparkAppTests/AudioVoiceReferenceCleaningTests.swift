@@ -114,6 +114,37 @@ final class AudioVoiceReferenceCleaningTests: XCTestCase {
         XCTAssertNil(pick([other], installed: ["some-other-denoiser"]), "only the listed installs")
     }
 
+    /// While Clean reference is hidden, the card offers the download that
+    /// unlocks it in the same place.
+    func testDownloadOfferWhileNoCleaningModelIsUsable() {
+        let all = [mossformer, realtime, isolator]
+        func offer(_ profiles: [AudioProfile], status: [String: AudioInstallStatus] = [:], runnable: Bool = true) -> String? {
+            AudioWorkspaceController.referenceCleaningDownloadProfile(in: profiles, runnable: runnable) {
+                status[$0.identity.alias] ?? .notInstalled
+            }?.identity.alias
+        }
+        XCTAssertEqual(offer(all), "voice-isolator-v1", "the preferred install")
+        XCTAssertEqual(offer([mossformer, realtime]), "voice-isolator-v1-realtime")
+        XCTAssertNil(offer(all, status: ["mossformer2-se-48k-fp16": .installed]), "a usable install shows Clean reference instead")
+        XCTAssertNil(offer(all, status: ["voice-isolator-v1": .notConnected(libraryName: "Drive")]),
+                     "an install on a drive that is away is not downloaded again")
+        XCTAssertNil(offer(all, runnable: false), "a runtime without enhancement offers nothing")
+        let blocked = profile(task: .enhancement, alias: "voice-isolator-v1", family: "voice_isolator", canRun: false)
+        XCTAssertEqual(offer([blocked, realtime]), "voice-isolator-v1-realtime", "skips one this Mac cannot run")
+        let swiftHosted = profile(task: .enhancement, alias: "voice-isolator-v1", family: "voice_isolator", backend: "swift_coreml")
+        XCTAssertNil(offer([swiftHosted]), "only a Rust session runs it")
+        XCTAssertNil(offer([]), "nothing listed, nothing offered")
+    }
+
+    @MainActor func testDownloadOfferGivesWayToCleanReferenceOnceInstalled() async throws {
+        let controller = try await makeController(extra: [isolator])
+        defer { controller.shutdown() }
+        XCTAssertEqual(controller.referenceCleaningDownloadProfile?.identity.alias, isolator.identity.alias)
+        controller.installedPaths[isolator.identity.alias] = root.path
+        XCTAssertNil(controller.referenceCleaningDownloadProfile)
+        XCTAssertTrue(controller.offersReferenceCleaning)
+    }
+
     @MainActor func testActionIsHiddenUntilAnEnhancementModelIsInstalled() async throws {
         let controller = try await makeController(extra: [isolator])
         defer { controller.shutdown() }

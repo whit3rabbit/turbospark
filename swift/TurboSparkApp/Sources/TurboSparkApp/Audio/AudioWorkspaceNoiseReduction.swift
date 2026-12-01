@@ -29,4 +29,20 @@ extension AudioWorkspaceController {
 
     /// Whether the next take cleans the microphone for live text.
     var reducesLiveNoise: Bool { reduceLiveNoise && offersLiveNoiseReduction }
+
+    /// The realtime install to offer as a download in place of the setting:
+    /// listed, runnable here, not installed, and with no terms to accept.
+    /// Nil once it is installed (the setting shows) and for an install on a
+    /// drive that is away, which a download could not replace.
+    var liveNoiseReductionDownloadProfile: AudioProfile? {
+        guard let profile = liveNoiseReductionProfile, profile.capabilities.canRun,
+              !profile.identity.repository.isEmpty, profile.requiredAcknowledgments.isEmpty,
+              installStatus(for: profile) == .notInstalled else { return nil }
+        return profile
+    }
+
+    func installLiveNoiseReductionModel() {
+        guard let profile = liveNoiseReductionDownloadProfile else { return }
+        install(profile, library: defaultInstallLibrary?())
+    }
 }

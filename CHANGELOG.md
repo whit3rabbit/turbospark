@@ -23,6 +23,11 @@ when this file gets updated relative to the version bump and the tag.
   every such install showed under "Installs that need attention" while the CLI
   listed it as installed.
 
+### Added
+- Voice Cloning and live text offer the voice isolator download in place of
+  Clean reference and Reduce background noise, which were hidden until the
+  model was installed. The control replaces the download when it lands.
+
 ## [0.12.0] - 2026-11-29
 
 ### Added

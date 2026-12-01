@@ -114,7 +114,31 @@ struct AudioLiveTextModelRow: View {
                 .themedFont(.small)
                 .foregroundStyle(.appSecondary)
                 if controller.offersLiveNoiseReduction { noiseReduction }
+                else if let profile = controller.liveNoiseReductionDownloadProfile { noiseReductionDownload(profile) }
             }
+        }
+    }
+
+    /// In place of the setting until the realtime voice isolator is
+    /// installed: what it does, then its download. The setting replaces this
+    /// row when the install lands.
+    @ViewBuilder private func noiseReductionDownload(_ profile: AudioProfile) -> some View {
+        Label {
+            Text("Reduce background noise in live text with the realtime voice isolator.", bundle: .module)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: { Image(systemName: "waveform").accessibilityHidden(true) }
+        .themedFont(.small)
+        .foregroundStyle(.appSecondary)
+        if let download = model.audioDownload(for: profile), !download.status.isTerminal {
+            AppProgressBar(value: download.fractionDone, label: Text("Downloading \(profile.displayName)", bundle: .module), size: .compact)
+        } else {
+            Button { controller.installLiveNoiseReductionModel() } label: {
+                Label {
+                    Text("Download \(profile.displayName) (\(ByteCountFormatter.string(fromByteCount: Int64(profile.downloadBytes), countStyle: .file)))", bundle: .module)
+                } icon: { Image(systemName: "arrow.down.circle") }
+            }
+            .appAction(.secondary, size: .small)
+            .disabled(!model.canQueueModelDownload(.audio(identity: profile.identity)) || controller.isBusy || controller.hasRecordingActivity)
         }
     }
 

@@ -50,6 +50,34 @@ extension AudioWorkspaceController {
     /// Whether the reference card shows Clean reference.
     var offersReferenceCleaning: Bool { referenceCleaningProfile != nil }
 
+    /// The install to offer as a download while Clean reference is hidden:
+    /// the most preferred listed one this Mac could run, with no terms to
+    /// accept. Nil when any of them is usable, or when one is installed on a
+    /// drive that is away (connecting it is the fix, not a second copy).
+    nonisolated static func referenceCleaningDownloadProfile(
+        in profiles: [AudioProfile], runnable: Bool = AudioTask.enhancement.isRunnable,
+        status: (AudioProfile) -> AudioInstallStatus
+    ) -> AudioProfile? {
+        guard runnable else { return nil }
+        let candidates = referenceCleaningAliases.compactMap { alias in
+            profiles.first {
+                $0.identity.alias == alias && $0.identity.task == .enhancement
+                    && AudioRuntimeProvider($0) == .rust && $0.capabilities.canRun
+            }
+        }
+        guard candidates.allSatisfy({ status($0) == .notInstalled }) else { return nil }
+        return candidates.first { !$0.identity.repository.isEmpty && $0.requiredAcknowledgments.isEmpty }
+    }
+
+    var referenceCleaningDownloadProfile: AudioProfile? {
+        Self.referenceCleaningDownloadProfile(in: profiles) { self.installStatus(for: $0) }
+    }
+
+    func installReferenceCleaningModel() {
+        guard let profile = referenceCleaningDownloadProfile else { return }
+        install(profile, library: defaultInstallLibrary?())
+    }
+
     var canCleanVoiceReference: Bool {
         canEditVoiceReference && importTask == nil && speechSettings.reference?.isValid == true && offersReferenceCleaning
     }

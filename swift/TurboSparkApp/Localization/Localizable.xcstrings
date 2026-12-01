@@ -97140,6 +97140,137 @@
         }
       }
     },
+    "Clean reference removes background noise from the selected region. Download the voice isolator to use it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تزيل «تنقية المرجع» ضوضاء الخلفية من المقطع المحدد. نزّل عازل الصوت لاستخدامها."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„Referenz bereinigen“ entfernt Hintergrundgeräusche aus dem ausgewählten Bereich. Laden Sie den Stimmisolator, um die Funktion zu nutzen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clean reference removes background noise from the selected region. Download the voice isolator to use it."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«Limpiar referencia» elimina el ruido de fondo de la región seleccionada. Descarga el aislador de voz para usarlo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "« Nettoyer la référence » supprime le bruit de fond de la zone sélectionnée. Téléchargez l’isolateur de voix pour l’utiliser."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„ניקוי הייחוס” מסיר רעשי רקע מהקטע שנבחר. יש להוריד את מבודד הקול כדי להשתמש בו."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“संदर्भ साफ़ करें” चुने गए हिस्से से पृष्ठभूमि शोर हटाता है। इसका उपयोग करने के लिए वॉइस आइसोलेटर डाउनलोड करें।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“Bersihkan referensi” menghapus kebisingan latar dari bagian yang dipilih. Unduh pemisah suara untuk menggunakannya."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“Pulisci il riferimento” rimuove il rumore di fondo dalla regione selezionata. Scarica l’isolatore vocale per usarlo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「参照音声をクリーンアップ」は、選択した範囲から背景ノイズを取り除きます。使用するには音声分離モデルをダウンロードしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "‘참조 음성 정리’는 선택한 구간에서 배경 소음을 제거합니다. 사용하려면 음성 분리 모델을 다운로드하세요."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "‘Referentie opschonen’ verwijdert achtergrondgeluid uit het geselecteerde gebied. Download de stemisolator om dit te gebruiken."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„Oczyść nagranie referencyjne” usuwa szum tła z zaznaczonego fragmentu. Aby z tego skorzystać, pobierz izolator głosu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“Limpar referência” remove o ruído de fundo da região selecionada. Baixe o isolador de voz para usar."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«Очистить образец» убирает фоновый шум из выбранного фрагмента. Чтобы воспользоваться этим, скачайте изолятор голоса."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "”Rensa referensen” tar bort bakgrundsljud från det markerade området. Ladda ned röstisolatorn för att använda den."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“Referansı temizle”, seçili bölgedeki arka plan gürültüsünü kaldırır. Kullanmak için ses yalıtıcıyı indirin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«Очистити зразок» прибирає фоновий шум із вибраного фрагмента. Щоб скористатися цим, завантажте ізолятор голосу."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“Làm sạch âm thanh mẫu” loại bỏ tiếng ồn nền khỏi đoạn đã chọn. Hãy tải bộ tách giọng nói để sử dụng."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“清理参考音频”会去除所选片段中的背景噪音。下载人声分离模型即可使用。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「清理參考音訊」會去除所選片段中的背景噪音。下載人聲分離模型即可使用。"
+          }
+        }
+      }
+    },
     "CLI Daemon: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -192843,6 +192974,137 @@
           "stringUnit": {
             "state": "translated",
             "value": "下載"
+          }
+        }
+      }
+    },
+    "Download %@ (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تنزيل %@ (%@)"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ laden (%@)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download %@ (%@)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descargar %@ (%@)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Télécharger %@ (%@)"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הורדת %@ (%@)"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ डाउनलोड करें (%@)"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unduh %@ (%@)"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scarica %@ (%@)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@をダウンロード（%@）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 다운로드(%@)"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ downloaden (%@)"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pobierz %@ (%@)"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Baixar %@ (%@)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скачать %@ (%@)"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ladda ned %@ (%@)"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ indir (%@)"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завантажити %@ (%@)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tải %@ (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下载 %@（%@）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下載 %@（%@）"
           }
         }
       }
@@ -440547,6 +440809,137 @@
           "stringUnit": {
             "state": "translated",
             "value": "記憶體：約 %@（快取）"
+          }
+        }
+      }
+    },
+    "Reduce background noise in live text with the realtime voice isolator.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "قلّل ضوضاء الخلفية في النص المباشر باستخدام عازل الصوت الفوري."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hintergrundgeräusche im Live-Text mit dem Echtzeit-Stimmisolator reduzieren."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reduce background noise in live text with the realtime voice isolator."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reduce el ruido de fondo en el texto en directo con el aislador de voz en tiempo real."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Réduisez le bruit de fond du texte en direct avec l’isolateur de voix en temps réel."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הפחתת רעשי רקע בטקסט החי בעזרת מבודד הקול בזמן אמת."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "रीयल-टाइम वॉइस आइसोलेटर से लाइव टेक्स्ट में पृष्ठभूमि शोर कम करें।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kurangi kebisingan latar pada teks langsung dengan pemisah suara waktu nyata."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Riduci il rumore di fondo nel testo in diretta con l’isolatore vocale in tempo reale."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リアルタイム音声分離で、ライブテキストの背景ノイズを低減します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "실시간 음성 분리로 실시간 텍스트의 배경 소음을 줄입니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verminder achtergrondgeluid in live-tekst met de realtime stemisolator."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Redukuj szum tła w tekście na żywo za pomocą izolatora głosu w czasie rzeczywistym."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reduza o ruído de fundo no texto ao vivo com o isolador de voz em tempo real."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подавляйте фоновый шум в живом тексте с помощью изолятора голоса в реальном времени."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minska bakgrundsljud i livetext med röstisolatorn i realtid."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gerçek zamanlı ses yalıtıcıyla canlı metindeki arka plan gürültüsünü azaltın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приглушуйте фоновий шум у живому тексті за допомогою ізолятора голосу в реальному часі."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giảm tiếng ồn nền trong văn bản trực tiếp bằng bộ tách giọng nói theo thời gian thực."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用实时人声分离降低实时文字中的背景噪音。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用即時人聲分離降低即時文字中的背景噪音。"
           }
         }
       }
