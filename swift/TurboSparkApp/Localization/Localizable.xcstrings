@@ -97164,19 +97164,19 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "«Limpiar referencia» elimina el ruido de fondo de la región seleccionada. Descarga el aislador de voz para usarlo."
+            "value": "«Limpiar referencia» elimina el ruido de fondo de la región seleccionada. Descarga el aislador de voz para usar esta función."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "« Nettoyer la référence » supprime le bruit de fond de la zone sélectionnée. Téléchargez l’isolateur de voix pour l’utiliser."
+            "value": "« Nettoyer la référence » supprime le bruit de fond de la zone sélectionnée. Téléchargez l'isolateur de voix pour l'utiliser."
           }
         },
         "he": {
           "stringUnit": {
             "state": "translated",
-            "value": "„ניקוי הייחוס” מסיר רעשי רקע מהקטע שנבחר. יש להוריד את מבודד הקול כדי להשתמש בו."
+            "value": "\"ניקוי הייחוס\" מסיר רעשי רקע מהקטע שנבחר. הורידו את מבודד הקול כדי להשתמש בו."
           }
         },
         "hi": {
@@ -97194,7 +97194,7 @@
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "“Pulisci il riferimento” rimuove il rumore di fondo dalla regione selezionata. Scarica l’isolatore vocale per usarlo."
+            "value": "“Pulisci il riferimento” rimuove il rumore di fondo dalla regione selezionata. Scarica l'isolatore vocale per usarlo."
           }
         },
         "ja": {
@@ -97224,7 +97224,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "“Limpar referência” remove o ruído de fundo da região selecionada. Baixe o isolador de voz para usar."
+            "value": "“Limpar referência” remove o ruído de fundo da região selecionada. Baixe o isolador de voz para usar este recurso."
           }
         },
         "ru": {
@@ -193080,7 +193080,7 @@
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ indir (%@)"
+            "value": "%@ modelini indir (%@)"
           }
         },
         "uk": {
@@ -440843,7 +440843,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Réduisez le bruit de fond du texte en direct avec l’isolateur de voix en temps réel."
+            "value": "Réduisez le bruit de fond du texte en direct avec l'isolateur de voix en temps réel."
           }
         },
         "he": {
@@ -440867,7 +440867,7 @@
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Riduci il rumore di fondo nel testo in diretta con l’isolatore vocale in tempo reale."
+            "value": "Riduci il rumore di fondo nel testo in diretta con l'isolatore vocale in tempo reale."
           }
         },
         "ja": {
