@@ -982,6 +982,19 @@ pub const KNOBS: &[Knob] = &[
         engagement: &[],
     },
     Knob {
+        // Top-M router scores beside the trace, for the substitution
+        // replay; a host sort per routed pass inside the timed loop.
+        name: "router_trace_topm",
+        env: "TURBOSPARK_ROUTER_TRACE_TOPM",
+        values: &["<unset>", "16", "32"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::BitExact,
+        families: &["qwen36", "qwen4exp"],
+        quotable: false,
+        doc: "docs/ENV.md",
+        engagement: &[],
+    },
+    Knob {
         name: "ffn_hist",
         env: "TURBOSPARK_FFN_HIST",
         values: &["<unset>", "<path>"],

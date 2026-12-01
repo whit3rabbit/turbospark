@@ -952,3 +952,85 @@ Decision: the constants stay. Whole-expert reads would also undo streaming
 Gotcha 4: a lone warm miss would read single-threaded, which is the case
 chunking was built for. The `F_NOCACHE` arm after a purge was not run; the
 same per-layer bound applies to it.
+
+## Lossy routing arms priced on qwen36 (2026-11-30)
+
+BigMoeOnEdge (a llama.cpp-based flash expert streamer) ships two lossy
+routing knobs this engine does not have: cache-aware substitution (Skliar et
+al., arXiv:2412.00099) and cache-aware cold dropping. Both are now replay arms
+in `scripts/expert_policy_replay.py` (`--substitute L[:prob|:logit]`,
+`--drop-cold F`), with substitution scored from the new
+`TURBOSPARK_ROUTER_TRACE_TOPM` capture. This section prices their READS. It
+says nothing about quality.
+
+### Capture
+
+Catalog `qwen36` (`mlx-community/Qwen3.6-35B-A3B-4bit`, 40 MoE layers, 256
+experts, top-8), Apple M4 Max 36 GB on battery, `turbospark-check`
+`--expert-residency streamed --expert-cache-slots 16`, greedy (`--temperature
+0 --top-k 1 --seed 1`), 300 new tokens. Two prompts:
+`crates/lab/workloads/code.messages.json` (32 prompt tokens) and a monarch
+migration question (36). `TURBOSPARK_ROUTER_TRACE_TOPM=64`. Every pass carries
+scores, and the replay's selection cross-check passed on all of them. An M=32
+capture of the same prompts produced a byte-identical routing trace and
+truncated 13.9% of passes at `0.15:prob`, so read only the M=64 rows.
+
+The engine's own counters at 16 slots: 43.4% and 55.7% expert hit, with
+`pread` taking 55.1% and 50.5% of the run. The replay's `lfu (engine)` row
+read 43.3% and 55.7% on the same captures replayed alone from pass 0. Both
+captures are replayed back to back below, decode passes only (`--skip
+32,36`).
+
+### Reads
+
+| arm | 16 slots: reads avoided | gate mass dropped or displaced | slots substituted | 32 slots: reads avoided |
+|---|---:|---:|---:|---:|
+| keep 6 (rank-based, existing) | 28.9% | 11.1% | | 28.8% |
+| drop-cold 0.5 | 7.0% | 1.7% | | 7.1% |
+| drop-cold 1.0 | 68.9% | 32.5% | | 69.5% |
+| substitute 0.05:prob | 13.3% | 4.4% | 7.5% | 16.1% |
+| substitute 0.15:prob | 35.2% | 13.3% | 20.9% | 40.3% |
+| substitute 0.3:prob | 55.2% | 23.5% | 34.0% | 61.0% |
+| substitute 0.02:logit | 9.1% | 3.3% | 5.1% | 11.5% |
+| substitute 0.05:logit | 21.5% | 8.2% | 12.4% | 26.5% |
+| substitute 0.15:logit | 51.0% | 22.1% | 31.1% | 59.8% |
+
+Truncation (passes where an expert past the top 64 could have won) stayed at
+or under 2.4% for every row up to `0.15:prob` and reached 10.9% at
+`0.3:prob`, 16 slots. Those rows undercount.
+
+### Reading
+
+- **Substitution at BigMoeOnEdge's setting reproduces their order of
+  magnitude.** At `0.15:prob` they report 27% of slots substituted and flash
+  bytes about halved on Qwen3.6-35B-A3B Q4_K_M (2000 MiB cache). Here 20.9%
+  of slots move and 35.2% of reads go, at a smaller cache.
+- **Cold dropping is cheap only at low F.** At F=1.0 it drops a third of the
+  gate mass here, against BigMoeOnEdge's 9.5% on Qwen3-30B at k=6. Their
+  cache held far more of the working set: a drop needs a miss, and at 46%
+  hits most experts are misses. F=0.5 avoids 7% of reads for 1.7% of mass.
+- **The two "mass" columns are not one quantity.** A drop discards an
+  expert's weight. A substitution routes that slot to another expert, which
+  the router weights afresh. Equal mass does not mean equal quality cost, so
+  this table cannot rank substitution against dropping.
+- **A lossless policy change is also on the table.** `classlru` reads 51.2%
+  against `lfu (engine)`'s 46.0% at 16 slots and 64.7% against 56.8% at 32,
+  with no quality cost. This is the qwen36 capture LAB-11 was waiting for.
+  It is two short greedy captures on one host, not a ranking across
+  workloads.
+
+### What it does not settle
+
+- No arm is a speed result. With `pread` at about half of decode at 16
+  slots, the reads avoided bound the gain. Only a live A/B measures it.
+- No quality number exists for any lossy arm. Before a runtime seam ships,
+  it needs a forced-decode PPL and a task gate, both stepped one token at a
+  time. BigMoeOnEdge found that a wide scoring batch barely engages a
+  cache-dependent policy (1 to 3% of slots against 26 to 28% in decode) and
+  called `L = 0.15` lossless when it was not.
+- At `auto` residency on this host (96 slots), the hit rate leaves little to
+  avoid. The case these arms serve is a memory-tight Mac at 16 slots or a
+  disk-bound install, and neither was measured here.
+
+Captures, outputs and both replay transcripts:
+`~/.turbospark/lab/route-captures/` on this host (not committed).

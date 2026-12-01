@@ -66,6 +66,25 @@ Extra arms:
                   (needs `gate_weights`, trace v2) and the share of tokens
                   that lose any expert. Dropped weights are not
                   renormalized. No quality claim comes out of a replay.
+  --drop-cold F   LOSSY, decode only. BigMoeOnEdge's cache-aware dropping
+                  (`--drop-cold-experts`): skip a routed expert when it is
+                  not resident AND its share of the pass's gate weight is
+                  under F / top_k. Rank 0 is always kept. Needs
+                  `gate_weights`. Reported like `--keep`.
+  --substitute L[:prob|:logit]
+                  LOSSY, decode only. Cache-aware substitution (Skliar et
+                  al., arXiv:2412.00099; BigMoeOnEdge `--expert-substitute`):
+                  each resident expert's score gains L x (max - min) of the
+                  pass's own scores and the top-k is taken again, so a
+                  resident expert takes a slot only from one within that
+                  margin. `prob` (default) ranges over softmax(all logits),
+                  the scale llama.cpp sorts and BigMoeOnEdge's L=0.15 was
+                  measured on; `logit` over raw logits, the scale this
+                  engine sorts. Needs a capture with
+                  TURBOSPARK_ROUTER_TRACE_TOPM=M (M >= 2 x top_k is ample).
+                  Extra columns: slots substituted, passes with no scores
+                  (routed in full), and passes where an expert past the
+                  top-M could have won (the replay undercounts there).
 
 Felt wait: a miss at routed layer i costs `--layer-cost[i]` (one value for
 all, or one per routed layer, in ms) times `--felt-fraction`, the share not
@@ -454,10 +473,18 @@ def parse_keep(spec, top_k):
     return j, r
 
 
-def keep_replay(captures, steps, slots, num_experts, j, r, skips):
-    """Lossy keep-J[,R] through the engine's LFU, beside full routing."""
-    full, kept = {}, {}
-    first_layer = min(captures[0]["routed"])
+def lossy_replay(captures, steps, slots, num_experts, skips, choose):
+    """A lossy routing policy through the engine's LFU, beside full routing.
+
+    `choose(c, p, layer, group, resident)` returns the experts a DECODE pass
+    uses instead of `group` (the router's own top-k, rank order), given the
+    set resident in the policy's own cache. Prefill passes (before the skip)
+    route in full in both caches, as the engine's batched prefill would.
+    The policy's cache evolves under its own choices, so a choice changes
+    what later passes find resident. `dropped_mass` is the share of the
+    router's own gate weight on experts the policy did not use.
+    """
+    full, lossy = {}, {}
     reads = full_reads = samples = 0
     dropped_mass = 0.0
     have_weights = all(cap.get("weights") for cap in captures)
@@ -465,25 +492,12 @@ def keep_replay(captures, steps, slots, num_experts, j, r, skips):
     for c, p, layer, group in steps:
         if layer not in full:
             full[layer] = ExpertCache(slots, num_experts)
-            kept[layer] = ExpertCache(slots, num_experts)
+            lossy[layer] = ExpertCache(slots, num_experts)
         decode = p >= skips[c]
         used = list(group)
         if decode:
-            resident = set(kept[layer].slot_expert)
-            pred = captures[c].get("pred", {}).get(layer, [])
-            announced = set(pred[p]) if p < len(pred) else set()
-            used = []
-            for rank, expert in enumerate(group):
-                if rank < j:
-                    narrowed = (r is not None and rank >= r - 1
-                                and layer != first_layer)
-                    keep = (not narrowed or expert in resident
-                            or expert in announced)
-                else:
-                    keep = expert in resident
-                if keep:
-                    used.append(expert)
-        misses = len(kept[layer].plan(used)[1])
+            used = choose(c, p, layer, group, set(lossy[layer].slot_expert))
+        misses = len(lossy[layer].plan(used)[1])
         base = len(full[layer].plan(group)[1])
         if not decode:
             continue
@@ -491,7 +505,7 @@ def keep_replay(captures, steps, slots, num_experts, j, r, skips):
         full_reads += base
         samples += 1
         tokens.add((c, p))
-        if len(used) < len(group):
+        if set(group) - set(used):
             dropped_tokens.add((c, p))
         if have_weights:
             weights = [abs(w) for w in captures[c]["weights"][layer][p]]
@@ -506,6 +520,126 @@ def keep_replay(captures, steps, slots, num_experts, j, r, skips):
         "dropped_mass": dropped_mass / samples if have_weights and samples else None,
         "tokens_with_drop": len(dropped_tokens) / len(tokens) if tokens else 0.0,
     }
+
+
+def keep_replay(captures, steps, slots, num_experts, j, r, skips):
+    """Lossy keep-J[,R] through the engine's LFU, beside full routing."""
+    first_layer = min(captures[0]["routed"])
+
+    def choose(c, p, layer, group, resident):
+        pred = captures[c].get("pred", {}).get(layer, [])
+        announced = set(pred[p]) if p < len(pred) else set()
+        used = []
+        for rank, expert in enumerate(group):
+            if rank < j:
+                narrowed = (r is not None and rank >= r - 1
+                            and layer != first_layer)
+                keep = (not narrowed or expert in resident
+                        or expert in announced)
+            else:
+                keep = expert in resident
+            if keep:
+                used.append(expert)
+        return used
+
+    return lossy_replay(captures, steps, slots, num_experts, skips, choose)
+
+
+def drop_cold_replay(captures, steps, slots, num_experts, f, skips):
+    """BigMoeOnEdge's `--drop-cold-experts F`, priced on a trace.
+
+    A routed expert is skipped when it is NOT resident and its share of the
+    pass's gate weight is below `F / top_k` (F of the uniform share). Rank 0
+    is always kept: its share is at least uniform, so it only matters for
+    F > 1, where a pass could otherwise route to nothing. Needs trace v2's
+    `gate_weights`, since the threshold is a weight.
+    """
+    if not all(cap.get("weights") for cap in captures):
+        raise ValueError("--drop-cold needs gate_weights (trace v2)")
+
+    def choose(c, p, layer, group, resident):
+        weights = [abs(w) for w in captures[c]["weights"][layer][p]]
+        total = sum(weights)
+        if total <= 0:
+            return list(group)
+        floor = f / len(group)
+        return [e for rank, (e, w) in enumerate(zip(group, weights))
+                if rank == 0 or e in resident or w / total >= floor]
+
+    return lossy_replay(captures, steps, slots, num_experts, skips, choose)
+
+
+def print_lossy(label, out, extra=""):
+    mass = ("n/a (no gate_weights)" if out["dropped_mass"] is None
+            else f"{100 * out['dropped_mass']:.2f}%")
+    print(f"  {label:<16} LOSSY: reads {out['reads']} vs {out['full_reads']} "
+          f"({100 * out['reads_avoided']:.1f}% avoided), dropped gate mass "
+          f"{mass}, tokens with a drop {100 * out['tokens_with_drop']:.1f}%{extra}")
+
+
+def parse_substitute(spec):
+    """`L[:prob|:logit]` into `(l, scale)`."""
+    value, _, scale = spec.partition(":")
+    scale = scale or "prob"
+    if scale not in ("prob", "logit"):
+        raise ValueError(f"--substitute {spec}: scale must be prob or logit")
+    lam = float(value)
+    if not lam >= 0:
+        raise ValueError(f"--substitute {spec}: L must be >= 0")
+    return lam, scale
+
+
+def substitute_choice(row, top_k, resident, lam, scale):
+    """One pass's substituted selection, and whether it is truncated.
+
+    `row` is (ids, logits, lse, min). Scores are the logits, or their
+    softmax over every expert; resident experts gain `lam x range`. The
+    top-k by (score desc, id asc) is the selection, the engine's tie rule.
+    Truncated: an expert past the top-M scores at most the M-th, so if the
+    M-th plus the bonus beats the k-th selected score, one could have won
+    and the replay cannot tell. An exact tie is not flagged.
+    """
+    ids, logits, lse, lo = row
+    if scale == "prob":
+        scores = [math.exp(l - lse) for l in logits]
+        spread = scores[0] - math.exp(lo - lse)
+    else:
+        scores = list(logits)
+        spread = logits[0] - lo
+    bonus = lam * spread
+    ranked = sorted(
+        ((sc + (bonus if e in resident else 0.0), e) for e, sc in zip(ids, scores)),
+        key=lambda t: (-t[0], t[1]))
+    chosen = ranked[:top_k]
+    truncated = bonus > 0 and scores[-1] + bonus > chosen[-1][0]
+    return [e for _, e in chosen], truncated
+
+
+def substitute_replay(captures, steps, slots, num_experts, lam, scale, skips):
+    """Cache-aware substitution, priced through the engine's LFU."""
+    if not all(cap.get("topm") for cap in captures):
+        raise ValueError("--substitute needs TURBOSPARK_ROUTER_TRACE_TOPM rows")
+    top_k = captures[0]["top_k"]
+    stats = {"substituted": 0, "slots": 0, "unscored": 0, "truncated": 0, "passes": 0}
+
+    def choose(c, p, layer, group, resident):
+        stats["passes"] += 1
+        stats["slots"] += len(group)
+        row = captures[c]["topm"][layer][p]
+        if row is None:
+            stats["unscored"] += 1
+            return list(group)
+        used, truncated = substitute_choice(row, top_k, resident, lam, scale)
+        stats["truncated"] += truncated
+        stats["substituted"] += len(set(used) - set(group))
+        return used
+
+    out = lossy_replay(captures, steps, slots, num_experts, skips, choose)
+    passes_seen = stats["passes"] or 1
+    out["substituted"] = stats["substituted"] / (stats["slots"] or 1)
+    out["unscored"] = stats["unscored"] / passes_seen
+    out["truncated"] = stats["truncated"] / passes_seen
+    return out
 
 
 def felt_wait(steps, rows, skips, layer_cost, felt_fraction):
@@ -603,6 +737,44 @@ def from_capture(capture, path):
     if capture.get("pred"):
         out["pred"] = {layer: passes(capture["pred"][layer], top_k)
                        for layer in routed}
+    if capture.get("topm"):
+        out["topm"] = topm_rows(capture, routed, top_k, path)
+    return out
+
+
+def topm_rows(capture, routed, top_k, path):
+    """`{layer: [row or None per pass]}`, row = (ids, logits, lse, min).
+
+    A pass with no row (padded by the capture) is None. A row's first
+    top_k ids must BE the trace's group, in order: the capture's own
+    cross-check that the scores belong to the routing they sit beside.
+    """
+    m = capture["topm"]
+    if type(m) is not int or m < top_k:
+        sys.exit(f"{path}: topm {m!r} is below top_k {top_k}")
+    out = {}
+    for layer, groups in routed.items():
+        ids = capture["topm_ids"][layer]
+        logits = capture["topm_logits"][layer]
+        lse = capture["topm_lse"][layer]
+        lo = capture["topm_min"][layer]
+        n = len(groups)
+        if (len(ids), len(logits), len(lse), len(lo)) != (n * m, n * m, n, n):
+            sys.exit(f"{path}: layer {layer}'s topm rows do not match its trace")
+        rows = []
+        for p, group in enumerate(groups):
+            row_ids = ids[p * m:(p + 1) * m]
+            row = logits[p * m:(p + 1) * m]
+            if lse[p] is None:
+                rows.append(None)
+                continue
+            if any(v is None for v in row) or lo[p] is None:
+                sys.exit(f"{path}: layer {layer} pass {p} has a partial topm row")
+            if list(row_ids[:top_k]) != list(group):
+                sys.exit(f"{path}: layer {layer} pass {p}: topm does not lead with "
+                         "the trace's selection")
+            rows.append((row_ids, row, lse[p], lo[p]))
+        out[layer] = rows
     return out
 
 
@@ -720,6 +892,10 @@ def main():
                     help="extra arm, admit:MARGIN[,bounce=N]; repeatable")
     ap.add_argument("--keep", action="append", default=[],
                     help="lossy J[,R] keep arm; repeatable")
+    ap.add_argument("--drop-cold", action="append", default=[], type=float,
+                    help="lossy cold-drop arm, F of the uniform share; repeatable")
+    ap.add_argument("--substitute", action="append", default=[],
+                    help="lossy substitution arm, L[:prob|:logit]; repeatable")
     ap.add_argument("--felt-fraction", type=float,
                     help="share of a miss's read time that decode waits for")
     ap.add_argument("--layer-cost",
@@ -731,6 +907,12 @@ def main():
         admits = [parse_admit(a) for a in args.arm]
     except ValueError as error:
         ap.error(str(error))
+    try:
+        substitutes = [parse_substitute(x) for x in args.substitute]
+    except ValueError as error:
+        ap.error(str(error))
+    if any(not f > 0 for f in args.drop_cold):
+        ap.error("--drop-cold F must be positive")
     if args.felt_fraction is not None and not 0 < args.felt_fraction <= 1:
         ap.error("--felt-fraction must be in (0, 1]")
     if args.token_ms is not None and not args.layer_cost:
@@ -753,6 +935,10 @@ def main():
         if skip >= cap["npass"]:
             sys.exit(f"{cap['path']}: --skip {skip} leaves no passes of {cap['npass']}")
 
+    if args.drop_cold and not all(cap.get("weights") for cap in captures):
+        sys.exit("--drop-cold needs gate_weights: re-capture with trace v2")
+    if substitutes and not all(cap.get("topm") for cap in captures):
+        sys.exit("--substitute needs a capture taken with TURBOSPARK_ROUTER_TRACE_TOPM=M")
     steps = schedule(captures)
     layer_count = len(first["routed"])
     top_k = first["top_k"]
@@ -809,13 +995,19 @@ def main():
         for j, r in keeps:
             out = keep_replay(captures, steps, slots, first["num_experts"], j, r, skips)
             label = f"keep {j}" if r is None else f"keep {j},{r}"
-            mass = ("n/a (no gate_weights)" if out["dropped_mass"] is None
-                    else f"{100 * out['dropped_mass']:.2f}%")
-            print(f"  {label:<16} LOSSY: reads {out['reads']} vs {out['full_reads']} "
-                  f"({100 * out['reads_avoided']:.1f}% avoided), dropped gate mass "
-                  f"{mass}, tokens with a drop {100 * out['tokens_with_drop']:.1f}%")
+            print_lossy(label, out)
             if r is not None and not all(cap.get("pred") for cap in captures):
                 print("                   no `pred` rows: nothing counts as announced")
+        for f in args.drop_cold:
+            out = drop_cold_replay(captures, steps, slots, first["num_experts"], f, skips)
+            print_lossy(f"drop-cold {f:g}", out)
+        for lam, scale in substitutes:
+            out = substitute_replay(captures, steps, slots, first["num_experts"],
+                                    lam, scale, skips)
+            print_lossy(f"substitute {lam:g}:{scale}", out,
+                        f", slots substituted {100 * out['substituted']:.1f}%, "
+                        f"unscored passes {100 * out['unscored']:.1f}%, "
+                        f"truncated {100 * out['truncated']:.1f}%")
         if felt:
             print(f"  felt wait, ms/token per capture (felt fraction {felt_fraction:g}"
                   f"{'' if args.layer_cost else ', cost in misses, not ms'})")
