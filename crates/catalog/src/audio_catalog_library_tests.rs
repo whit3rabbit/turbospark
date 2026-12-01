@@ -623,6 +623,50 @@ fn this_mac_installs_resolve_list_and_delete_as_before() {
     assert!(fx.store.audio_records().is_empty());
 }
 
+/// A fresh catalog install of each task whose rows carry neither `kind`
+/// nor `variant` lists as installed. The report checked enhancement and
+/// separation rows against the legacy record rules, which named no metadata
+/// for them, so the app hid every such install as incompatible while the
+/// CLI listed it. Speech, TTS and music installs parse their configs, which
+/// these stand-in bytes are not; their own tests cover them.
+#[test]
+fn a_this_mac_install_of_every_catalog_only_task_lists_as_installed() {
+    let listed: std::collections::BTreeSet<_> = AudioCatalog::embedded()
+        .unwrap()
+        .entries
+        .iter()
+        .filter(|p| p.acknowledgments.is_empty())
+        .map(|p| format!("{:?}", p.identity.task))
+        .collect();
+    let tasks: Vec<_> = [
+        "Enhancement",
+        "Separation",
+        "Diarization",
+        "SpeechDetection",
+    ]
+    .into_iter()
+    .filter(|task| listed.contains(*task))
+    .collect();
+    assert!(tasks.contains(&"Enhancement") && tasks.contains(&"Separation"));
+    for task in tasks {
+        let fx = Library::new();
+        let (catalog, identity, files) = pinned_fixture_where(|p| {
+            p.acknowledgments.is_empty() && format!("{:?}", p.identity.task) == task
+        });
+        let installed = install(&fx, &catalog, &identity, &files, None)
+            .result
+            .unwrap();
+        let report = catalog.installed_report(&fx.store);
+        assert!(
+            report.incompatible.is_empty(),
+            "{task} {}: {:?}",
+            identity.alias,
+            report.incompatible
+        );
+        assert_eq!(report.installed, vec![installed], "{task}");
+    }
+}
+
 /// A report locates every library through one mount table read, so N rows
 /// on N unplugged drives spawn `/sbin/mount` once. Lives here because only
 /// unit tests can count the spawns.

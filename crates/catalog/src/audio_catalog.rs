@@ -2545,11 +2545,17 @@ fn profile_record_matches(profile: &AudioProfile, row: &InstalledModel) -> Resul
                             && row.alias == "minimax-music3-turbo-4bit-8step")
                 })
         }
-        // Installed only by this catalog, which records neither field.
-        AudioTask::Diarization | AudioTask::SpeechDetection => {
-            row.kind.is_none() && row.variant.is_none()
-        }
-        _ => false,
+        // Installed only by this catalog, which records neither field. No
+        // catch-all: a new task must say what its rows carry, because
+        // `false` here hid every enhancement and separation install from
+        // the app's report.
+        AudioTask::Enhancement
+        | AudioTask::Separation
+        | AudioTask::Alignment
+        | AudioTask::Diarization
+        | AudioTask::SpeechDetection
+        | AudioTask::Codec
+        | AudioTask::LanguageIdentification => row.kind.is_none() && row.variant.is_none(),
     };
     if !task_matches {
         return Err(
