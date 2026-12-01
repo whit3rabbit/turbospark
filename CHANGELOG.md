@@ -13,6 +13,8 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-01
+
 ### Fixed
 - ACE-Step 1.5 Turbo downloads again. Hugging Face moved the checkpoint
   from `ACE-Step/Ace-Step1.5` to `ACE-Music/Ace-Step1.5` (same pinned
@@ -27,6 +29,13 @@ when this file gets updated relative to the version bump and the tag.
 - Voice Cloning and live text offer the voice isolator download in place of
   Clean reference and Reduce background noise, which were hidden until the
   model was installed. The control replaces the download when it lands.
+- `scripts/expert_policy_replay.py` prices two lossy MoE routing policies on
+  route traces, reads only: `--drop-cold F` skips a cold routed expert with a
+  small gate share, and `--substitute L` gives resident experts a score bonus
+  before the top-k is re-taken. `TURBOSPARK_ROUTER_TRACE_TOPM=M` records each
+  routed pass's top-M router logits for it (`qwen` and `qwen4` families), and
+  tslab gains the `router_trace_topm` knob. No quality gate has run for either
+  policy (`docs/EXPERT_ROUTING.md`).
 
 ## [0.12.0] - 2026-11-29
 
