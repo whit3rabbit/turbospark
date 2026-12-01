@@ -4,7 +4,7 @@
 //!
 //! Reference: upstream `ACE-Step/ACE-Step-1.5` at commit
 //! [`ca1e85fe9430179831e6bc6be790c332190a3866`](https://github.com/ACE-Step/ACE-Step-1.5/tree/ca1e85fe9430179831e6bc6be790c332190a3866)
-//! (MIT) and the checkpoint `ACE-Step/Ace-Step1.5` at revision
+//! (MIT) and the checkpoint `ACE-Music/Ace-Step1.5` at revision
 //! `19671f406d603126926c1b7e2adc169acbcade22` (MIT). The VAE is the
 //! diffusers `AutoencoderOobleck` that upstream loads (0.37.1 per its
 //! uv.lock).
@@ -45,7 +45,7 @@ pub use vae::{Moments, OobleckConfig, OobleckVae};
 /// Pinned upstream ACE-Step commit this port is transcribed from.
 pub const REFERENCE_COMMIT: &str = "ca1e85fe9430179831e6bc6be790c332190a3866";
 
-/// Pinned Hugging Face revision of `ACE-Step/Ace-Step1.5`.
+/// Pinned Hugging Face revision of `ACE-Music/Ace-Step1.5`.
 pub const CHECKPOINT_REVISION: &str = "19671f406d603126926c1b7e2adc169acbcade22";
 
 #[cfg(test)]

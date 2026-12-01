@@ -13,6 +13,11 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Fixed
+- ACE-Step 1.5 Turbo downloads again. Hugging Face moved the checkpoint
+  from `ACE-Step/Ace-Step1.5` to `ACE-Music/Ace-Step1.5` (same pinned
+  revision), and the source identity check refused the renamed repository.
+
 ## [0.12.0] - 2026-11-29
 
 ### Added

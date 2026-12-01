@@ -3640,7 +3640,7 @@ mod tests {
             (
                 AudioTask::Music,
                 "ace-step15-turbo",
-                "ACE-Step/Ace-Step1.5",
+                "ACE-Music/Ace-Step1.5",
                 "19671f406d603126926c1b7e2adc169acbcade22",
                 48000,
                 2,
