@@ -335,7 +335,7 @@ impl RealForwardRunner {
                     self.real_qwen4.as_mut().expect("checked above"),
                 );
 
-                if layer == qwen4.ple_layer {
+                if Some(layer) == qwen4.ple_layer {
                     // Cheap Metal buffer handle retain, not a copy of the
                     // GPU contents (`crates/runtime/CLAUDE.md` Gotcha 5's
                     // shape) -- breaks the aliasing `encode_ple_layer`'s

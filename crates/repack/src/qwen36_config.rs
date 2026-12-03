@@ -133,8 +133,10 @@ pub(crate) const SUPPORTED_VISION_DEPTHS: [i64; 2] = [24, 27];
 /// Parses `qwen4_exp`'s hyper-connection, indexer and PLE blocks.
 ///
 /// Split out because it is the only part of `parse_qwen_family_config` that
-/// does not apply to all three families, and because each of the three blocks
-/// is REQUIRED once the family is known: every field is a shape some kernel
+/// does not apply to all three families. The hyper-connection and indexer
+/// blocks are REQUIRED once the family is known, and so is the rest of the PLE
+/// block whenever `ple_layer_ids` names a layer (an absent or empty id list
+/// means no PLE table, see below): every field is a shape some kernel
 /// strides by or a threshold a refusal quotes, so a default would be this
 /// port inventing a number the checkpoint declined to state.
 fn parse_qwen4_extensions(
@@ -186,25 +188,35 @@ fn parse_qwen4_extensions(
         ..CompressedAttentionConfig::NONE
     };
 
+    // PLE is OPTIONAL in the format, and an absent or empty
+    // `ple_layer_ids` is how a config says so. transformers' own
+    // `__post_init__` turns `None` into `[]` and then builds no PLE module
+    // (`number_of_conv_states = 3 if self.ple_layer_ids else 1`), and
+    // `qwen4_moe` (PR 51678) is that config with PLE off. This used to be
+    // refused as indistinguishable from a dropped block; the reference now
+    // defines it, so it means no table. The case it guarded against (a
+    // checkpoint whose PLE tensors exist but whose config dropped the ids)
+    // is refused where the bytes are visible instead: the writer refuses
+    // n-gram shards under an inactive `arch.ple`, and the runtime refuses an
+    // `ngram_table/` store the arch does not declare.
+    let layer_ids = match tc.get("ple_layer_ids") {
+        None | Some(serde_json::Value::Null) => Vec::new(),
+        Some(v) => v
+            .as_array()
+            .ok_or_else(|| Gemma4Error::Config("ple_layer_ids is not an array".to_string()))?
+            .iter()
+            .map(|v| {
+                v.as_i64().ok_or_else(|| {
+                    Gemma4Error::Config("ple_layer_ids entry is not an integer".into())
+                })
+            })
+            .collect::<Result<Vec<i64>, _>>()?,
+    };
+    if layer_ids.is_empty() {
+        return Ok((hyper_connections, compressed_attention, PleConfig::NONE));
+    }
     let ngram_size = i("ngram_size")?;
     let heads_per_ngram = i("heads_per_ngram")?;
-    let layer_ids = tc
-        .get("ple_layer_ids")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| Gemma4Error::Config("missing ple_layer_ids".to_string()))?
-        .iter()
-        .map(|v| {
-            v.as_i64()
-                .ok_or_else(|| Gemma4Error::Config("ple_layer_ids entry is not an integer".into()))
-        })
-        .collect::<Result<Vec<i64>, _>>()?;
-    if layer_ids.is_empty() {
-        return Err(Gemma4Error::Config(
-            "ple_layer_ids is empty, which this port cannot tell from an absent PLE table; \
-             a checkpoint without one should omit the block"
-                .to_string(),
-        ));
-    }
     // ONE-BASED in the checkpoint, so 0 is not a layer anyone can name and a
     // zero entry means the file is using a convention this parser does not.
     if let Some(bad) = layer_ids.iter().find(|id| **id < 1) {
@@ -1266,6 +1278,7 @@ fn parse_qwen_family_config(json: &str, family: ModelFamily) -> Result<ArchConfi
     // structurally while running the wrong block on every layer, so it is
     // required and length-checked rather than defaulted.
     let num_layers = i("num_hidden_layers")?;
+    let qwen4 = family == ModelFamily::Qwen4Exp;
     let types = tc
         .get("layer_types")
         .and_then(|v| v.as_array())
@@ -1275,6 +1288,13 @@ fn parse_qwen_family_config(json: &str, family: ModelFamily) -> Result<ArchConfi
         .map(|t| match t.as_str() {
             Some("linear_attention") => Ok(MASK_LINEAR),
             Some("full_attention") => Ok(MASK_FULL),
+            // transformers' `Qwen4ExpTextConfig.__post_init__` rewrites the
+            // checkpoint's `full_attention` to `indexed_attention`, so a
+            // config re-saved through it (and every `qwen4_moe` config PR
+            // 51678 writes) spells the QSA layer this way. Same layer, same
+            // mask byte. Other families never mean it, so it stays refused
+            // there.
+            Some("indexed_attention") if qwen4 => Ok(MASK_FULL),
             other => Err(Gemma4Error::Config(format!(
                 "unknown layer_types entry {other:?}"
             ))),
@@ -1313,7 +1333,6 @@ fn parse_qwen_family_config(json: &str, family: ModelFamily) -> Result<ArchConfi
 
     // `qwen4_exp`'s three extra components, and the ONE field it resolves
     // from the family rather than from a key. See `parse_qwen4_exp_config`.
-    let qwen4 = family == ModelFamily::Qwen4Exp;
     let (hyper_connections, compressed_attention, ple) = if qwen4 {
         parse_qwen4_extensions(tc)?
     } else {

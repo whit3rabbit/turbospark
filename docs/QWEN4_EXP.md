@@ -34,6 +34,28 @@ defaults to 4,096 context with automatic slots. The measured row alone does
 not establish that default fit, so keep the artifact available in All Models
 and let the dynamic fit ranking decide whether to show it as Recommended.
 
+## Qwen4-MoE intake and optional PLE (2026-12-03)
+
+transformers PR 51678 adds `qwen4_moe`, whose classes are the `qwen4_exp`
+ones renamed and whose weight conversion maps `qwen4_moe_text` onto
+`qwen4_exp_text`. Both strings now resolve to this family
+(`arch_registry.rs`). Two format points it brings, both handled:
+
+- PLE is optional. `ple_layer_ids` absent, `null`, or `[]` parses to
+  `PleConfig::NONE`, and `RealQwen4State` then runs every layer with no PLE
+  sublayer (`ple_layer: None`). The guard the old "empty is refused" rule
+  gave is kept where the bytes are visible: the writer refuses n-gram shards
+  under an inactive `arch.ple`, and the runtime refuses an `ngram_table/`
+  store the arch does not declare.
+- `layer_types` may spell the QSA layer `indexed_attention` (the reference
+  rewrites `full_attention` to it). Accepted for this family only.
+
+No `qwen4_moe` checkpoint is public yet, so this is parser and unit-test
+evidence only. The PLE-active path changed from `layer == ple_layer` to
+`Some(layer) == ple_layer` and nothing else; the frozen REAP-288 quality
+row was NOT re-run for this change (no install on the dev machine at the
+time). Re-run it before the next release that ships this.
+
 ## Evidence map
 
 | Date | Landed | Commit(s) |

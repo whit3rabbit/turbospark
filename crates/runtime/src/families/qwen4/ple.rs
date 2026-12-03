@@ -79,34 +79,43 @@ pub(crate) fn encode_ple_layer(
     let gpu_err = RealForwardError::Gpu;
     let hc_count = qwen4.hc_count;
     let wide_dim = hidden * hc_count;
-    let layer = qwen4.ple_layer;
+    // Callers only reach this on `Some(layer) == qwen4.ple_layer`, so `None`
+    // here is a dispatch bug, refused rather than unwrapped.
+    let missing = || {
+        RealForwardError::Unsupported(
+            "encode_ple_layer reached on an install with no PLE table".to_string(),
+        )
+    };
+    let layer = qwen4.ple_layer.ok_or_else(missing)?;
     let name = |suffix: &str| layer_tensor(layer, &format!("ple.{suffix}"));
 
     // --- HOST: hash, 16 row lookups, dequant, concatenate ---
     let ctx = qwen4.ngram_context.step(token as i64, qwen4.eos_token_id);
+    let ngram_layout = qwen4.ngram_layout.as_ref().ok_or_else(missing)?;
+    let ngram_table = qwen4.ngram_table.as_ref().ok_or_else(missing)?;
     let rows = model_io::ple_ngram_rows(
         &ctx,
         heads_per_ngram as i64,
-        &qwen4.ngram_layout.multipliers,
-        &qwen4.ngram_layout.head_vocab_sizes,
-        &qwen4.ngram_layout.head_offsets,
+        &ngram_layout.multipliers,
+        &ngram_layout.head_vocab_sizes,
+        &ngram_layout.head_offsets,
     );
-    let head_dim = qwen4.ngram_layout.head_dim as usize;
+    let head_dim = ngram_layout.head_dim as usize;
     let mut emb = Vec::with_capacity(hidden);
-    let table = qwen4.ngram_table.data();
+    let table = ngram_table.data();
     for &gid in &rows {
-        let offset = qwen4.ngram_layout.row_offset(gid).ok_or_else(|| {
+        let offset = ngram_layout.row_offset(gid).ok_or_else(|| {
             RealForwardError::Unsupported(format!(
                 "PLE row id {gid} is outside the n-gram table's {} rows",
-                qwen4.ngram_layout.rows
+                ngram_layout.rows
             ))
         })? as usize;
-        let record_bytes = qwen4.ngram_layout.record_bytes as usize;
+        let record_bytes = ngram_layout.record_bytes as usize;
         let record = &table[offset..offset + record_bytes];
-        let weight_bytes = qwen4.ngram_layout.weight_bytes as usize;
-        let scale_bytes = qwen4.ngram_layout.scale_bytes as usize;
+        let weight_bytes = ngram_layout.weight_bytes as usize;
+        let scale_bytes = ngram_layout.scale_bytes as usize;
         let packed = &record[..weight_bytes];
-        let dequanted = match qwen4.ngram_layout.ggml_type.as_deref() {
+        let dequanted = match ngram_layout.ggml_type.as_deref() {
             Some("iq4_nl") => compute::quant_gguf_iq::dequantize_iq4_nl(packed, head_dim),
             None => {
                 let rest = &record[weight_bytes..];
@@ -116,7 +125,7 @@ pub(crate) fn encode_ple_layer(
                     scales,
                     biases,
                     head_dim,
-                    qwen4.ngram_layout.group_size as usize,
+                    ngram_layout.group_size as usize,
                 )
             }
             Some(other) => {
