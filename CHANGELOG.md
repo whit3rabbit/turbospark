@@ -13,6 +13,8 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-04
+
 ### Added
 - Qwen4-35B-A3B (`qwen4-35b-a3b-q4kxl`, about 36 GB): unsloth's UD-Q4_K_XL
   GGUF installs and runs on the qwen4exp path. The tokenizer and chat
