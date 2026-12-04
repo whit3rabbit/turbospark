@@ -364,7 +364,10 @@ fn the_two_qwen_configs_refuse_each_other() {
 /// block, so a block dropped wholesale is caught as well as a key.
 #[test]
 fn a_missing_extension_key_is_refused_rather_than_defaulted() {
-    for key in ["hc_count", "indexer_budget", "ngram_size", "ple_layer_ids"] {
+    // `ple_layer_ids` is not in this list: dropping it means "no PLE"
+    // (`qwen4_moe_without_ple_parses_to_an_inactive_table` below). The rest of
+    // the PLE block stays required whenever the ids name a layer.
+    for key in ["hc_count", "indexer_budget", "ngram_size"] {
         let mut root: serde_json::Value =
             serde_json::from_str(&full_config_json()).expect("valid json");
         root["text_config"]
@@ -411,4 +414,76 @@ fn an_inconsistent_ple_or_indexer_block_is_refused() {
         serde_json::from_str(&full_config_json()).expect("valid json");
     root["text_config"]["ple_layer_ids"] = serde_json::json!([0]);
     parse_qwen4_exp_config(&root.to_string()).expect_err("zero layer id refused");
+}
+
+/// transformers PR 51678's `qwen4_moe` config as `save_pretrained` would
+/// write it: the `qwen4_exp` text block under the new `model_type` strings,
+/// PLE switched off with `ple_layer_ids: []`, and the QSA layers spelled
+/// `indexed_attention` (the reference's `__post_init__` rewrites
+/// `full_attention` to that). No real checkpoint exists yet, so this pins the
+/// reference's shape, not a published file.
+fn qwen4_moe_hf_config_json(ple_layer_ids: serde_json::Value) -> String {
+    let mut tc = text_config_with_experts(512);
+    tc["model_type"] = serde_json::json!("qwen4_moe_text");
+    tc["ple_layer_ids"] = ple_layer_ids;
+    let types: Vec<&str> = layer_types()
+        .into_iter()
+        .map(|t| {
+            if t == "full_attention" {
+                "indexed_attention"
+            } else {
+                t
+            }
+        })
+        .collect();
+    tc["layer_types"] = serde_json::json!(types);
+    serde_json::json!({
+        "architectures": ["Qwen4MoeForConditionalGeneration"],
+        "model_type": "qwen4_moe",
+        "text_config": tc,
+        "vision_config": {"depth": 27, "model_type": "qwen4_moe_vision"},
+    })
+    .to_string()
+}
+
+#[test]
+fn qwen4_moe_without_ple_parses_to_an_inactive_table() {
+    let baseline = model_io::qwen4_exp_125b_a6b();
+    for ids in [serde_json::json!([]), serde_json::Value::Null] {
+        let derived = parse_qwen4_exp_config(&qwen4_moe_hf_config_json(ids.clone()))
+            .unwrap_or_else(|e| panic!("ple_layer_ids {ids} should parse: {e}"));
+        assert_eq!(derived.family, model_io::ModelFamily::Qwen4Exp);
+        assert_eq!(derived.ple, model_io::PleConfig::NONE, "ids {ids}");
+        assert!(!derived.ple.is_active());
+        // Everything else is the qwen4_exp trunk, including the QSA layers
+        // that arrived spelled `indexed_attention`.
+        let mut expected = baseline.clone();
+        expected.ple = model_io::PleConfig::NONE;
+        assert_eq!(derived, expected, "ids {ids}");
+    }
+}
+
+#[test]
+fn qwen4_moe_with_ple_parses_to_the_qwen4_exp_baseline() {
+    let derived =
+        parse_qwen4_exp_config(&qwen4_moe_hf_config_json(serde_json::json!([2]))).expect("parses");
+    assert_eq!(derived, model_io::qwen4_exp_125b_a6b());
+}
+
+/// `indexed_attention` is the Qwen 4 trunk's spelling only. A `qwen3_5`
+/// config carrying it is malformed, not a QSA model.
+#[test]
+fn indexed_attention_is_refused_outside_the_qwen4_trunk() {
+    let mut root: serde_json::Value =
+        serde_json::from_str(&qwen35_config_json()).expect("valid json");
+    let types = root["text_config"]["layer_types"]
+        .as_array_mut()
+        .expect("layer_types");
+    let full = types
+        .iter()
+        .position(|t| t == "full_attention")
+        .expect("a full layer");
+    types[full] = serde_json::json!("indexed_attention");
+    let err = parse_qwen_gdn_dense_config(&root.to_string()).expect_err("refused");
+    assert!(err.to_string().contains("indexed_attention"), "{err}");
 }

@@ -169,7 +169,7 @@ impl RealForwardRunner {
         let mut trace = PassTrace::start(phases.calls, position, phases.expert_io_nanos);
 
         for layer in 0..arch.num_layers as usize {
-            if layer == qwen4.ple_layer {
+            if Some(layer) == qwen4.ple_layer {
                 // `encode_ple_layer` takes `qwen4: &mut` (it advances
                 // `ngram_context`) alongside a `wide` buffer reference
                 // derived from `qwen4.wide_x` -- an owned clone (a cheap

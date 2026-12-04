@@ -303,11 +303,12 @@ pub use dequant_int8_gemv::{
 #[cfg(target_os = "macos")]
 pub use dequant_iq_gemv::{
     dequant_iq_gemv, encode_dequant_iq_gemv_resident, encode_embed_lookup_iq1_m,
-    encode_embed_lookup_iq4_xs, IqBlockType, IqResidentMatrix, IQ1_M_BLOCK_BYTES,
-    IQ1_M_BLOCK_ELEMS, IQ1_S_BLOCK_BYTES, IQ1_S_BLOCK_ELEMS, IQ2_S_BLOCK_BYTES, IQ2_S_BLOCK_ELEMS,
-    IQ2_XS_BLOCK_BYTES, IQ2_XS_BLOCK_ELEMS, IQ2_XXS_BLOCK_BYTES, IQ2_XXS_BLOCK_ELEMS,
-    IQ3_S_BLOCK_BYTES, IQ3_S_BLOCK_ELEMS, IQ3_XXS_BLOCK_BYTES, IQ3_XXS_BLOCK_ELEMS,
-    IQ4_NL_BLOCK_BYTES, IQ4_NL_BLOCK_ELEMS, IQ4_XS_BLOCK_BYTES, IQ4_XS_BLOCK_ELEMS,
+    encode_embed_lookup_iq4_nl, encode_embed_lookup_iq4_xs, IqBlockType, IqResidentMatrix,
+    IQ1_M_BLOCK_BYTES, IQ1_M_BLOCK_ELEMS, IQ1_S_BLOCK_BYTES, IQ1_S_BLOCK_ELEMS, IQ2_S_BLOCK_BYTES,
+    IQ2_S_BLOCK_ELEMS, IQ2_XS_BLOCK_BYTES, IQ2_XS_BLOCK_ELEMS, IQ2_XXS_BLOCK_BYTES,
+    IQ2_XXS_BLOCK_ELEMS, IQ3_S_BLOCK_BYTES, IQ3_S_BLOCK_ELEMS, IQ3_XXS_BLOCK_BYTES,
+    IQ3_XXS_BLOCK_ELEMS, IQ4_NL_BLOCK_BYTES, IQ4_NL_BLOCK_ELEMS, IQ4_XS_BLOCK_BYTES,
+    IQ4_XS_BLOCK_ELEMS,
 };
 #[cfg(target_os = "macos")]
 pub use dequant_kquant_gemm_batch::{

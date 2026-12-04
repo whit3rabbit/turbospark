@@ -34,6 +34,99 @@ defaults to 4,096 context with automatic slots. The measured row alone does
 not establish that default fit, so keep the artifact available in All Models
 and let the dynamic fit ranking decide whether to show it as Recommended.
 
+## Qwen4-MoE intake and optional PLE (2026-12-03)
+
+transformers PR 51678 adds `qwen4_moe`, whose classes are the `qwen4_exp`
+ones renamed and whose weight conversion maps `qwen4_moe_text` onto
+`qwen4_exp_text`. Both strings now resolve to this family
+(`arch_registry.rs`). Two format points it brings, both handled:
+
+- PLE is optional. `ple_layer_ids` absent, `null`, or `[]` parses to
+  `PleConfig::NONE`, and `RealQwen4State` then runs every layer with no PLE
+  sublayer (`ple_layer: None`). The guard the old "empty is refused" rule
+  gave is kept where the bytes are visible: the writer refuses n-gram shards
+  under an inactive `arch.ple`, and the runtime refuses an `ngram_table/`
+  store the arch does not declare.
+- `layer_types` may spell the QSA layer `indexed_attention` (the reference
+  rewrites `full_attention` to it). Accepted for this family only.
+
+No `qwen4_moe` checkpoint is public yet, so this is parser and unit-test
+evidence only. The PLE-active path changed from `layer == ple_layer` to
+`Some(layer) == ple_layer` and nothing else; the frozen REAP-288 quality
+row was NOT re-run for this change (no install on the dev machine at the
+time). Re-run it before the next release that ships this.
+
+## Qwen4-35B-A3B on the unsloth GGUF (2026-12-03)
+
+Catalog row `qwen4-35b-a3b-q4kxl`, status `runs`: unsloth's UD-Q4_K_XL
+GGUF at `0813a7b7`, tokenizer and template from unsloth's MLX 4-bit repo at
+`84151d69`. llama.cpp (#33626), mlx-lm (#2140) and unsloth (#21281) all run
+it on the `qwen4exp` graph. The GGUF's `general.architecture` is `qwen4exp`.
+
+Shape: 40 trunk layers plus an MTP block (`blk.40`, ignored). Hidden 2048,
+16 query and 2 KV heads of 256, GDN 16 k-heads and 32 v-heads of 128, 256
+experts top-8 at width 512, hyper-connection rank 256, indexer 4x128 at
+budget 2048 and ratio 4, PLE on layer 2 (`ple.layers = [1]` is zero-based).
+The repack test `qwen4_35b_a3b_derives_its_40_layer_trunk_without_the_mtp_head`
+pins the derivation against the file's real metadata.
+
+What intake needed:
+
+- llama.cpp writes per-layer arrays (`recurrent_layers`,
+  `compress_ratios`) with the MTP block included (41 entries). The head
+  entries are accepted only when they describe a full-attention block at the
+  trunk's compress ratio.
+- llama.cpp #32102 merges three weight pairs per layer:
+  `attn_qkv_gate = [attn_qkv | attn_gate]`,
+  `ssm_beta_alpha = [ssm_beta | ssm_alpha]` and
+  `hc_{attn,ffn}_down_inject = [down | inject]`, each a row concatenation.
+  `gguf_checkpoint/defuse.rs` splits them back into the original names
+  before planning, as row ranges of the same bytes, with widths from the
+  file's metadata.
+- `token_embd` is IQ4_NL. That type had a GEMV but no embedding lookup, so
+  the first run failed at token 1. `embed_lookup_iq4_nl` now exists, with a
+  GPU parity test against the CPU dequantizer. The catalog probe does not
+  check embedding-lookup coverage per type, which is why it called this
+  file runnable.
+- The GGUF's `qwen4` pre-tokenizer is not implemented
+  (`gguf_tokenizer.rs` refuses it), so sidecars are used.
+
+Checked here (Apple M4 Max, on battery, so no performance claim):
+
+- Token ids match the Python `tokenizers` library on unsloth's and Qwen's
+  `tokenizer.json` for 10 cases (CJK, Hangul, combining marks, Devanagari,
+  Arabic, emoji sequences, code, contractions).
+- Template renders match a jinja2 render byte for byte at off, low, high
+  and xhigh, on both templates. `accepted_reasoning_levels` reports
+  exactly those four. The template itself refuses `medium`.
+- Coherent greedy output with reasoning off and on, and both needles
+  found in a 7,527-token prompt (past the 2,048 QSA budget).
+- Context: the trained window is 1,048,576. `auto` picked 221,184 on this
+  36 GB machine. An explicit 1,048,576 is refused before allocation
+  (23.1 GiB of KV and QSA indexer cache, 19.5 GiB available). 262,144 opens
+  and runs. The KV estimate now counts the QSA indexer cache, which it
+  omitted before (3.4 GB at 1M tokens on this shape).
+
+First gate readings (2026-12-03, Apple M4 Max, AC, protocol 2,048 context
+and 16 expert slots; no row frozen, so these are measured, not asserted):
+
+- Quality gate (`qwen4_35b_a3b_quality_gate`), two fresh processes,
+  identical: perplexity 5.5412, greedy digest `209a18b8...`, sampled digest
+  `2e485a49...`.
+- Memory oracle (`qwen4_35b_a3b_memory_oracle`): session peak 1,696 MiB,
+  no replay growth. Decode 20.6 tok/s (short-explanation) and 20.0 tok/s
+  (medium-review), both stopping at end of turn.
+- QSA probe (`qwen4exp_qsa_probe`, 2,951 tokens): positions 2039 and 2050
+  bitwise identical between sparse and forced dense. Above budget, 22
+  positions: KL mean 0.156, median 0.005, max 2.28 nats (position 2243),
+  argmax agreement 21/22 (position 2435 differs). That is not the garbage
+  signature, but it is far more drift than Flash-Next's reading below
+  (mean 0.006, max 0.093, 21/21). Whether that is this checkpoint's own
+  sparse-versus-dense gap or a QSA fault specific to its shape is open: it
+  needs a cross-engine check against llama.cpp past position 2,048.
+
+The MTP head is not wired.
+
 ## Evidence map
 
 | Date | Landed | Commit(s) |

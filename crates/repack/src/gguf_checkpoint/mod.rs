@@ -1,6 +1,7 @@
 //! The GGUF repack walk: a GGUF file in, a `.gturbo` install out.
 
 mod conventions;
+mod defuse;
 mod manifest;
 mod muse_qk_norms;
 mod ngram;
@@ -38,6 +39,7 @@ pub fn orchestrate_gguf_checkpoint(
     header: &GgufHeader,
     source: &dyn RangeSource,
 ) -> Result<GgufRepackOutput, GgufRepackError> {
+    let header = &*defuse::split_merged_weights(header)?;
     let mut arch = arch_from_gguf(header)?;
     if arch.family == ModelFamily::DeepseekV4Flash {
         return Err(GgufRepackError::UnsupportedFamily {
@@ -94,6 +96,9 @@ pub fn write_gguf_install_streamed_resumable(
     provenance: Option<&ResumeProvenance>,
     mut progress: impl FnMut(&str),
 ) -> Result<ArchConfig, GgufRepackError> {
+    // Before anything reads tensor names: `qwen4exp` files converted after
+    // llama.cpp #32102 carry merged weights (`defuse.rs`).
+    let header = &*defuse::split_merged_weights(header)?;
     let mut arch = arch_from_gguf(header)?;
     if arch.family == ModelFamily::DeepseekV4Flash {
         return Err(GgufRepackError::UnsupportedFamily {

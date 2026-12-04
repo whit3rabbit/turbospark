@@ -13,6 +13,20 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Added
+- Qwen4-35B-A3B (`qwen4-35b-a3b-q4kxl`, about 36 GB): unsloth's UD-Q4_K_XL
+  GGUF installs and runs on the qwen4exp path. The tokenizer and chat
+  template come from unsloth's MLX repo, because the GGUF's `qwen4`
+  pre-tokenizer is not implemented. GGUF merged weights are split at repack,
+  the multi-token-prediction block is ignored, and `token_embd` at IQ4_NL
+  gets its own embedding kernel. Catalog status is `runs`.
+- `qwen4_moe` configs (transformers PR 51678) parse as qwen4exp, and a
+  qwen4exp install with no PLE layer opens.
+
+### Fixed
+- Context sizing for qwen4exp installs counts the QSA indexer cache, about
+  16% on top of the KV cache, which went uncounted before.
+
 ## [0.13.0] - 2026-12-01
 
 ### Fixed
