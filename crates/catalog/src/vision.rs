@@ -45,6 +45,12 @@ enum SidecarMatch {
 /// which that tower was not trained against. Naming the directory attaches it.
 /// Skipping rather than counting them also keeps what `auto` does for an
 /// installed 1.5 tower unchanged when a 1.6 one is added beside it.
+///
+/// It skips a DeepSeek-OCR tower whose installed processor config runs a view
+/// other than 1024 (Unlimited-SVG's 2048) for the same reason: it pairs with
+/// every deepseek2 trunk at hidden 1280, so `auto` would hand DeepSeek-OCR a
+/// tower trained for another task and size, and installing it beside
+/// DeepSeek-OCR's own would turn that pairing into a refusal.
 fn match_installed_sidecar(
     store: &Store,
     family: ModelFamily,
@@ -62,7 +68,10 @@ fn match_installed_sidecar(
             continue;
         };
         if record.pairs_with.family == wanted && record.pairs_with.hidden_size == hidden_size {
-            if auto && vision.tower == model_io::VisionTowerKind::ClipNext {
+            let explicit = vision.tower == model_io::VisionTowerKind::ClipNext
+                || (vision.tower == model_io::VisionTowerKind::DeepseekOcr
+                    && runs_a_non_default_ocr_view(&row.path));
+            if auto && explicit {
                 explicit_only.push(row.path.display().to_string());
             } else {
                 matches.push(row.path.clone());
@@ -71,8 +80,9 @@ fn match_installed_sidecar(
     }
     if matches.is_empty() && !explicit_only.is_empty() {
         return SidecarMatch::Zero(format!(
-            "a LLaVA 1.6 tower is never attached automatically, because it pairs by width \
-             only. For its own trunk, pass the directory as the vision sidecar: {}",
+            "a LLaVA 1.6 tower, or a DeepSeek-OCR tower set to another view size, is never \
+             attached automatically, because it pairs by width only. For its own trunk, pass \
+             the directory as the vision sidecar: {}",
             explicit_only.join(", ")
         ));
     }
@@ -85,6 +95,21 @@ fn match_installed_sidecar(
         1 => SidecarMatch::One(matches.remove(0)),
         _ => SidecarMatch::Ambiguous(matches),
     }
+}
+
+/// The installed `processor_config.json` names a `base_size` other than
+/// DeepSeek-OCR's 1024 (the catalog's `vision_base_size` writes it). An
+/// unreadable config counts as the default: the tower's own open refuses it.
+fn runs_a_non_default_ocr_view(dir: &std::path::Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(dir.join("processor_config.json")) else {
+        return false;
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    json.get("base_size")
+        .and_then(|v| v.as_u64())
+        .is_some_and(|side| side != 1024)
 }
 
 fn ambiguous_message(family: ModelFamily, hidden_size: i64, dirs: &[PathBuf]) -> String {
@@ -161,6 +186,30 @@ pub fn resolve_vision_sidecar_auto(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_config_naming_another_view_is_explicit_only() {
+        let dir = std::env::temp_dir().join(format!(
+            "turbospark-catalog-ocr-view-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |body: &str| std::fs::write(dir.join("processor_config.json"), body).unwrap();
+        assert!(
+            !runs_a_non_default_ocr_view(&dir),
+            "no config is the default"
+        );
+        write(r#"{"candidate_resolutions": [[1024, 1024]]}"#);
+        assert!(!runs_a_non_default_ocr_view(&dir));
+        write(r#"{"base_size": 1024}"#);
+        assert!(!runs_a_non_default_ocr_view(&dir));
+        write(r#"{"base_size": null}"#);
+        assert!(!runs_a_non_default_ocr_view(&dir));
+        write(r#"{"base_size": 2048, "cropping": false}"#);
+        assert!(runs_a_non_default_ocr_view(&dir));
+        std::fs::remove_dir_all(&dir).ok();
+    }
     use crate::store::{InstalledModel, ModelModality};
     use std::path::Path;
 

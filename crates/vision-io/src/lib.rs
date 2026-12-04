@@ -75,8 +75,9 @@ pub use decode::{
     decode_image_bytes, decode_image_file, image_dimensions, Rgb8Image, MAX_IMAGE_DIM,
 };
 pub use deepseek_ocr::{
-    deepseek_ocr_preprocess, deepseek_ocr_row_layout, DeepseekOcrParams, DeepseekOcrRow,
-    DeepseekOcrView, OCR_BASE_SIZE, OCR_DOWNSAMPLE, OCR_GRID, OCR_IMAGE_TOKENS, OCR_PATCH,
+    deepseek_ocr_preprocess, deepseek_ocr_row_layout, ocr_grid, ocr_image_tokens,
+    DeepseekOcrParams, DeepseekOcrRow, DeepseekOcrView, OCR_BASE_SIZE, OCR_BASE_SIZES,
+    OCR_DOWNSAMPLE, OCR_GRID, OCR_IMAGE_TOKENS, OCR_PATCH, OCR_SVG_BASE_SIZE,
 };
 pub use deepseek_vl2::{
     deepseek_vl2_image_tokens, deepseek_vl2_preprocess, deepseek_vl2_row_layout, pil_pad,

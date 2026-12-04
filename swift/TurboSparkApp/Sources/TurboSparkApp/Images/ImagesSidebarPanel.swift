@@ -3,7 +3,7 @@ import SwiftUI
 /// Image Generation's two modes. Create shows the composer under the gallery;
 /// Organize trades it for search, selection and a denser grid.
 enum ImagesWorkspaceMode: String, SidebarPanelMode {
-    case create, organize
+    case create, organize, svg
 
     var id: String { rawValue }
     /// The English catalog key, rendered through `titleText`.
@@ -11,6 +11,7 @@ enum ImagesWorkspaceMode: String, SidebarPanelMode {
         switch self {
         case .create: return "Create"
         case .organize: return "Organize"
+        case .svg: return "SVG"
         }
     }
     var titleText: Text { Text(LocalizedStringKey(title), bundle: .module) }
@@ -18,6 +19,7 @@ enum ImagesWorkspaceMode: String, SidebarPanelMode {
         switch self {
         case .create: return "photo.badge.plus"
         case .organize: return "square.grid.2x2"
+        case .svg: return "square.on.circle"
         }
     }
 }

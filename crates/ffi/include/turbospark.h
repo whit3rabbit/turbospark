@@ -891,6 +891,44 @@ int32_t ts_humanize(const TsSession *s, const char *draft,
                     const char *options_json, TsEventCallback cb,
                     void *userdata, char **result_json);
 
+/*
+ * Converts one image to SVG with Unlimited-SVG (alias "unlimited-svg", opened
+ * with the "unlimited-svg-vision-tower" sidecar, whose installed processor
+ * config must run the 2048 px view). Blocks for the whole conversion; call it
+ * from a background thread, exactly as ts_generate().
+ *
+ * The model takes a fixed raw prompt ("<image> SVG:", no chat template),
+ * built inside the library. A session whose tower is missing or runs another
+ * view size fails the call by name.
+ *
+ * `image_json` is one image part: {"type":"image","path":"..."} or
+ * {"type":"image","base64":"..."} (a data: URL is accepted). Transparency is
+ * dropped by the decoder, so flatten onto white first. `options_json` may be
+ * NULL or "{}" and accepts ONLY:
+ *   maxNewTokens  integer, at most 30000 (the default), clamped to the room
+ *                   the 1,059-token prompt leaves in the session's context.
+ *   temperature   number, default 0 (greedy). 0 to 0.3 for diagrams and
+ *                   icons, 0.5 to 0.8 for photos.
+ *   seed          integer.
+ * Any other key fails the call with TS_ERR_JSON naming it.
+ *
+ * `cb` streams like ts_generate's. `*result_json` is ts_generate's result
+ * object with two more fields:
+ *
+ *   "svg": "<svg ...>...</svg>" or null   the first complete svg element
+ *   "unsafeReasons": [...]                why svg must not be rendered
+ *
+ * The output is untrusted markup. Never render or save `svg` as an image when
+ * `unsafeReasons` is non-empty (script, foreignObject, event handlers,
+ * external or javascript: references, DTDs, character references); show the
+ * raw text instead.
+ *
+ * ts_session_cancel() ends the call with TS_OK and stopReason "cancelled".
+ */
+int32_t ts_vectorize(const TsSession *s, const char *image_json,
+                     const char *options_json, TsEventCallback cb,
+                     void *userdata, char **result_json);
+
 /* ---- in-process HTTP server ---- */
 
 /*

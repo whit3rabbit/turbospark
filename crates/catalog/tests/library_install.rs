@@ -373,6 +373,7 @@ fn text_repo() -> (FixtureRepo, InstallPlan) {
         adapter: None,
         vision_only: false,
         vision_file: None,
+        vision_base_size: None,
         quantize_bits: None,
     };
     let files = BTreeMap::from([

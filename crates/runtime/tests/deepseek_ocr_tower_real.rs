@@ -102,7 +102,7 @@ fn the_real_tower_matches_the_numpy_reference_stage_by_stage() {
         1024 * 1024 * 3,
         "input.f32 is the 1024 x 1024 x 3 view"
     );
-    let view = DeepseekOcrView { pixels };
+    let view = DeepseekOcrView { side: 1024, pixels };
 
     let arch = turbospark_repack::peek_manifest_arch(&install).expect("install manifest");
     let mut runner = RealForwardRunner::open(&install, arch).expect("open install");

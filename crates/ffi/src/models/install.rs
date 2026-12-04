@@ -605,6 +605,7 @@ mod cancel_tests {
             adapter: None,
             vision_only: false,
             vision_file: None,
+            vision_base_size: None,
             // A cancelled-at-entry walk reads no weights, so the tower
             // question never comes up; every other hand-built plan in
             // `crates/catalog` defaults this false too.

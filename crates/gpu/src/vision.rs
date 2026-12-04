@@ -889,10 +889,14 @@ pub fn encode_vision_im2col(
     Ok((out_h, out_w))
 }
 
-/// The most keys (`gh * gw`) [`encode_vision_sam_attention`] holds a score row
-/// for, and the head dimension it is written for.
+/// The most keys (`gh * gw`) [`encode_vision_sam_attention`] holds in ONE
+/// score row, and the head dimension it is written for. A grid past this (or
+/// with a side past 64) runs the chunked online-softmax kernel instead.
 pub const SAM_ATTENTION_MAX_KEYS: u32 = 4096;
 pub const SAM_ATTENTION_HEAD_DIM: u32 = 64;
+/// The largest grid side [`encode_vision_sam_attention`] accepts: the chunked
+/// kernel's bias tables hold 128 rows (Unlimited-SVG's 2048 px global blocks).
+pub const SAM_ATTENTION_MAX_SIDE: u32 = 128;
 
 /// SAM attention with the decomposed relative-position bias computed in the
 /// kernel (see `vision_sam_attention_fp16`).
@@ -901,8 +905,9 @@ pub const SAM_ATTENTION_HEAD_DIM: u32 = 64;
 /// holding every head head-major. `rel_h` is `[2 * gh - 1, 64]` and `rel_w`
 /// `[2 * gw - 1, 64]`. `windows` independent `gh x gw` grids run in one
 /// dispatch (the partitioned window blocks); a global block is `windows = 1`
-/// over the whole grid. Refused, never truncated: a grid side above 64, more
-/// keys than the score row holds, or a head dimension other than 64.
+/// over the whole grid. A grid with a side above 64 or more than
+/// [`SAM_ATTENTION_MAX_KEYS`] keys runs `vision_sam_attention_chunked_fp16`.
+/// Refused, never truncated: a grid side above [`SAM_ATTENTION_MAX_SIDE`].
 #[allow(clippy::too_many_arguments)]
 pub fn encode_vision_sam_attention(
     context: &mut MetalContext,
@@ -919,10 +924,9 @@ pub fn encode_vision_sam_attention(
     heads: u32,
     scale: f32,
 ) -> Result<(), GpuError> {
-    if gh == 0 || gw == 0 || gh > 64 || gw > 64 || gh * gw > SAM_ATTENTION_MAX_KEYS {
+    if gh == 0 || gw == 0 || gh > SAM_ATTENTION_MAX_SIDE || gw > SAM_ATTENTION_MAX_SIDE {
         return Err(GpuError::PipelineCreate(format!(
-            "SAM attention grid {gh}x{gw} must have sides in 1..=64 and at most \
-             {SAM_ATTENTION_MAX_KEYS} keys"
+            "SAM attention grid {gh}x{gw} must have sides in 1..={SAM_ATTENTION_MAX_SIDE}"
         )));
     }
     if heads == 0 || windows == 0 {
@@ -930,12 +934,16 @@ pub fn encode_vision_sam_attention(
             "SAM attention needs at least one head and one window".to_string(),
         ));
     }
-    let pipeline = context.pipeline(
-        SOURCE,
-        "vision_sam_attention_fp16",
-        &no_function_constants(),
-        b"",
-    )?;
+    // The single-pass kernel holds the whole score row and 64-row bias
+    // tables; only a grid past either limit takes the chunked one, so every
+    // grid the single-pass kernel ran before keeps its exact bits.
+    let single_pass = gh <= 64 && gw <= 64 && gh * gw <= SAM_ATTENTION_MAX_KEYS;
+    let kernel = if single_pass {
+        "vision_sam_attention_fp16"
+    } else {
+        "vision_sam_attention_chunked_fp16"
+    };
+    let pipeline = context.pipeline(SOURCE, kernel, &no_function_constants(), b"")?;
     pass.encode_threadgroups_3d(
         &pipeline,
         &[

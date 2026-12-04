@@ -288,6 +288,15 @@ pub struct CatalogEntry {
     /// may be featured, so the list never leads with an unmeasured claim.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub featured_rank: Option<u16>,
+    /// DeepSeek-OCR vision-tower rows only: the base view side the tower runs
+    /// at, written into the installed `processor_config.json` as `base_size`
+    /// (with `image_size` and `cropping: false`). Unlimited-SVG is trained at
+    /// 2048, but its published processor config still says 1024 and its MLX
+    /// conversions drop the architecture name that would say otherwise, so
+    /// only the catalog row can carry the fact. `None` keeps the checkpoint's
+    /// own file byte for byte.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vision_base_size: Option<u32>,
 }
 
 impl CatalogEntry {
@@ -374,6 +383,15 @@ impl CatalogEntry {
                 ))
             }
             _ => {}
+        }
+        if let Some(side) = self.vision_base_size {
+            if self.kind != EntryKind::VisionTower || side != 2048 {
+                return Err(format!(
+                    "{}: vision_base_size is only valid on a vision-tower row, and only as \
+                     2048 (got {side})",
+                    self.alias
+                ));
+            }
         }
         if self.include_vision
             && (self.kind != EntryKind::Model || self.source.kind != SourceKind::Mlx)
@@ -570,6 +588,7 @@ mod entry_kind_tests {
             mtp: None,
             dflash2: None,
             featured_rank: None,
+            vision_base_size: None,
         }
     }
 
@@ -590,6 +609,24 @@ mod entry_kind_tests {
         tower.featured_rank = Some(1);
         let err = tower.validate().unwrap_err();
         assert!(err.contains("vision-tower row cannot be featured"), "{err}");
+    }
+
+    /// `vision_base_size` belongs to a tower row and names the one size the
+    /// tower runs off 1024; anywhere else it would be silently ignored.
+    #[test]
+    fn only_a_tower_row_may_name_a_2048_base_size() {
+        let mut tower = model_entry(EntryKind::VisionTower, &["preprocessor_config.json"]);
+        tower.vision_base_size = Some(2048);
+        tower.validate().expect("a 2048 tower row is valid");
+        tower.vision_base_size = Some(1536);
+        assert!(tower.validate().unwrap_err().contains("vision_base_size"));
+        let mut model = model_entry(EntryKind::Model, &["tokenizer.json"]);
+        model.vision_base_size = Some(2048);
+        assert!(model.validate().unwrap_err().contains("vision_base_size"));
+        // Absent, it writes no key, so existing rows round-trip unchanged.
+        let json =
+            serde_json::to_value(model_entry(EntryKind::Model, &["tokenizer.json"])).unwrap();
+        assert!(json.get("vision_base_size").is_none(), "{json}");
     }
 
     /// Rows written before the field load as not featured, and a row that is

@@ -4,6 +4,7 @@ mod humanize;
 mod prompt;
 #[cfg(test)]
 mod tests;
+mod vectorize;
 mod vision;
 
 /// Prefill progress event kind.
@@ -32,6 +33,7 @@ pub(crate) use prompt::{
     count_text_tokens, count_tokens, detokenize, fit_window, render_prompt, tokenize, tool_offer,
     ToolOffer,
 };
+pub(crate) use vectorize::{vectorize, VectorizeOptions};
 pub(crate) use vision::{release_vision, SCRIPTED_HAS_NO_TOWER};
 
 use std::sync::atomic::Ordering;

@@ -579,6 +579,13 @@ extension AppModel {
                 return nil
             }
         }
+        let vectorizeHoldsIt = vectorizeWorkspace.usesModel(at: model.path)
+        if vectorizeHoldsIt {
+            guard !vectorizeWorkspace.isBusy else {
+                showToast(AppStrings.localized("Stop the SVG conversion before deleting its model."), style: .warning)
+                return nil
+            }
+        }
 
         // **A ROW ONLY A SCAN FOUND IS NEVER THE ENGINE'S, AND ITS FILES ARE
         // NEVER THE APP'S TO DELETE.** A row that came from scanning LM Studio's
@@ -593,6 +600,7 @@ extension AppModel {
         // model can be released at once.
         guard !ModelIdentityKey.isPlaceholder(model) else {
             if humanizeHoldsIt { humanizeWorkspace.unload() }
+            if vectorizeHoldsIt { vectorizeWorkspace.unload() }
             // **MATCHED ON PATH ALONE** (state#14): `alias` is not unique once
             // a scanned row exists, so an `alias ||` arm unloads the session of
             // a DIFFERENT model that happens to share the name.
@@ -662,6 +670,7 @@ extension AppModel {
             }
         case .success:
             if humanizeWorkspace.usesModel(at: model.path) { humanizeWorkspace.unload() }
+            if vectorizeWorkspace.usesModel(at: model.path) { vectorizeWorkspace.unload() }
             // **MATCHED ON PATH ALONE** (state#14), and a model that cannot be
             // unloaded because a turn started during the delete stays selected:
             // `selected` nil beside a live session is the state#43 mismatch.

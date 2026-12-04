@@ -227,6 +227,47 @@ public final class TurboSparkSession: @unchecked Sendable {
         }
     }
 
+    /// Converts one image to SVG with Unlimited-SVG, streaming the markup.
+    ///
+    /// **THIS SESSION MUST HOLD `unlimited-svg`** with the
+    /// `unlimited-svg-vision-tower` sidecar attached (`visionSidecar`); the
+    /// library refuses another tower, or one at the wrong view size, by name.
+    /// The prompt is fixed inside the library.
+    ///
+    /// Same stream contract as `generate`. The final result carries `svg` and
+    /// `unsafeSVGReasons`: never render `svg` when the reasons are non-empty.
+    /// Cancelling the consuming `Task` cancels the conversion.
+    public func vectorize(
+        _ image: VectorizeImage,
+        options: VectorizeOptions = VectorizeOptions()
+    ) -> AsyncThrowingStream<GenerationEvent, Error> {
+        let imageJSON: String
+        let optionsJSON: String
+        do {
+            imageJSON = try Self.encode(image)
+            optionsJSON = try Self.encode(options)
+        } catch {
+            return AsyncThrowingStream { $0.finish(throwing: error) }
+        }
+
+        return QueuedGenerationStream.make(
+            queue: queue, cancelActive: { [weak self] in self?.cancel() }
+        ) { [self] continuation, didReceiveEvent in
+            let box = Box(continuation, didReceiveEvent: didReceiveEvent)
+            let userdata = Unmanaged.passRetained(box).toOpaque()
+            defer { Unmanaged<Box>.fromOpaque(userdata).release() }
+
+            let json = try takeString { out in
+                imageJSON.withCString { i in
+                    optionsJSON.withCString { o in
+                        ts_vectorize(self.handle.raw, i, o, streamCallback, userdata, out)
+                    }
+                }
+            }
+            continuation.yield(.finished(try decode(GenerationResult.self, from: json)))
+        }
+    }
+
     /// Starts an in-process HTTP server sharing THIS session's engine, and
     /// returns a handle to it.
     ///

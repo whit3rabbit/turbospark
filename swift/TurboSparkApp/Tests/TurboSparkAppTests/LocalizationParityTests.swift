@@ -581,6 +581,9 @@ final class LocalizationParityTests: XCTestCase {
         for mode in ImagesWorkspaceMode.allCases {
             values.append(("ImagesWorkspaceMode.title", mode.title))
         }
+        for preset in VectorizePreset.allCases {
+            values.append(("VectorizePreset.title", preset.title))
+        }
         for option in AppExpertSlotsWiringOption.allCases {
             values.append(("AppExpertSlotsWiringOption.menuLabel", option.menuLabel))
         }
