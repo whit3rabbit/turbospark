@@ -803,8 +803,8 @@ pub(crate) fn plan(model: &AppState, request: &ChatCompletionRequest) -> Result<
             let images = crate::vision::internvl_preprocess_all(&encoded, layout)?;
             Some(crate::vision::RequestImages::InternVl { images, spans })
         }
-        // DeepSeek-OCR: every image is one padded base view and a 273-position
-        // run, so the counts need only the headers.
+        // DeepSeek-OCR: every image is one padded base view and a fixed-length
+        // run for that view size, so the counts need only the headers.
         (
             Some(crate::vision::VisionInfo::DeepseekOcr {
                 params,
@@ -813,7 +813,7 @@ pub(crate) fn plan(model: &AppState, request: &ChatCompletionRequest) -> Result<
             }),
             false,
         ) => {
-            let counts = crate::vision::deepseek_ocr_preflight_all(&encoded)?;
+            let counts = crate::vision::deepseek_ocr_preflight_all(&encoded, params)?;
             // The OCR template is rendered with the BOS literal at the front
             // (`MfTokenizer::apply_chat_template`, the V2 dialect), so no
             // prefix is added.

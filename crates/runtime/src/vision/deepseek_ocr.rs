@@ -20,6 +20,17 @@
 //! then the 16 rows of 16 features each closed by `image_newline`, and one
 //! `view_separator`: 273 positions ([`turbospark_vision_io::deepseek_ocr_row_layout`]).
 //!
+//! # The 2048 view (Unlimited-SVG)
+//!
+//! A 2048 view is the same pass on a 128 x 128 SAM grid (10 x 10 windows,
+//! padded to 140) and a 32 x 32 CLIP grid: 1025 CLIP rows, 1024 features, and
+//! 1057 prompt positions. The checkpoint's tables are sized for 1024, so the
+//! SAM and CLIP position tables are resampled antialiased bicubic and the
+//! global blocks' relative-position tables linearly (127 to 255), exactly as
+//! upstream's `get_abs_pos_sam`, `get_abs_pos` and `get_rel_pos` do, once per
+//! size at first use. A 1024 view reads the checkpoint's tables directly, so
+//! that path is unchanged (`docs/UNLIMITED_SVG_PHASE0.md`).
+//!
 //! # Where the weights live, and why the two towers differ
 //!
 //! The CLIP-L's blocks are the CLIP and SigLIP towers' twelve-role blob and
@@ -34,11 +45,13 @@
 //! exists. The SAM window partition (zero padded) and its inverse are one
 //! gather kernel with two index lists built once at open.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use model_io::{ArchConfig, ResidentIndex, VisionConfig, VisionTowerKind};
 use turbospark_vision_io::{
-    deepseek_ocr_row_layout, DeepseekOcrRow, DeepseekOcrView, OCR_BASE_SIZE, OCR_GRID, OCR_PATCH,
+    deepseek_ocr_row_layout, ocr_grid, DeepseekOcrRow, DeepseekOcrView, OCR_BASE_SIZE,
+    OCR_BASE_SIZES, OCR_GRID, OCR_PATCH,
 };
 
 use super::shape::VisionShape;
@@ -72,8 +85,20 @@ const CLIP_LAYER_NORM_EPS: f32 = 1e-5;
 const CLIP_WIDTH: usize = 1024;
 const CLIP_DEPTH: usize = 24;
 const CLIP_ROWS: usize = OCR_GRID * OCR_GRID + 1;
-/// The SAM output grid feeding the CLIP-L: 16 x 16 tokens.
-const SAM_OUT_TOKENS: usize = OCR_GRID * OCR_GRID;
+
+/// The tables a view other than the checkpoint's 1024 needs, resampled from
+/// the checkpoint's once per size (FP16, uploaded).
+struct SizeTables {
+    /// `[grid, grid, 768]`.
+    sam_pos: gpu::MetalBuffer,
+    /// `[clip_grid^2 + 1, 1024]`, the class row first and unchanged.
+    clip_pos: gpu::MetalBuffer,
+    /// Each global block's `(rel_h, rel_w)`, `[2 * grid - 1, 64]`, in
+    /// [`SAM_GLOBAL_BLOCKS`] order. Window blocks keep the checkpoint's 27.
+    global_rel: Vec<(gpu::MetalBuffer, gpu::MetalBuffer)>,
+    window_gather: gpu::MetalBuffer,
+    window_scatter: gpu::MetalBuffer,
+}
 
 /// The residual stream at the points the real-tower parity test compares,
 /// as FP16 bits. Row-major, the shapes in the names' comments.
@@ -307,9 +332,12 @@ pub(crate) struct DeepseekOcrVisionTower {
     class_row: Vec<u8>,
     newline_row: Vec<u8>,
     separator_row: Vec<u8>,
-    /// The window partition's and its inverse's row indexes (`u32`).
+    /// The window partition's and its inverse's row indexes (`u32`) for the
+    /// checkpoint's 1024 view.
     window_gather: gpu::MetalBuffer,
     window_scatter: gpu::MetalBuffer,
+    /// Resampled tables for the other sizes, by view side, built at first use.
+    size_tables: HashMap<usize, SizeTables>,
     /// The sidecar's own resident weights, `Some` when the tower was opened
     /// against a standalone sidecar rather than the trunk's install.
     sidecar_weights: Option<gpu::ResidentGpuWeights>,
@@ -468,6 +496,7 @@ impl DeepseekOcrVisionTower {
             separator_row,
             window_gather,
             window_scatter,
+            size_tables: HashMap::new(),
             sidecar_weights: None,
         })
     }
@@ -478,8 +507,80 @@ impl DeepseekOcrVisionTower {
         self.sidecar_weights.is_some()
     }
 
-    /// Encode one image to `[273, out_hidden]` FP16 bits: the whole prompt run,
-    /// newline and separator rows included.
+    /// Build the resampled tables a `side` view needs, once. The 1024 view needs
+    /// none: it reads the checkpoint's own.
+    fn ensure_size_tables(
+        &mut self,
+        context: &gpu::MetalContext,
+        weights: &gpu::ResidentGpuWeights,
+        side: usize,
+    ) -> Result<(), RealForwardError> {
+        use compute::uocr2_tower::{bicubic_resize_antialias, rel_pos_resample};
+        if side == OCR_BASE_SIZE || self.size_tables.contains_key(&side) {
+            return Ok(());
+        }
+        let w = self.sidecar_weights.as_ref().unwrap_or(weights);
+        let host = |offset: u64, elems: usize, what: &str| -> Result<Vec<f32>, RealForwardError> {
+            let at = offset as usize;
+            let bytes = w.data().get(at..at + elems * 2).ok_or_else(|| {
+                RealForwardError::Unsupported(format!(
+                    "DeepSeek-OCR {what} spans past the mapped region"
+                ))
+            })?;
+            Ok(bytes
+                .chunks_exact(2)
+                .map(|b| half::f16::from_bits(u16::from_le_bytes([b[0], b[1]])).to_f32())
+                .collect())
+        };
+        let upload = |values: &[f32]| -> gpu::MetalBuffer {
+            let rows: Vec<half::f16> = values.iter().map(|&v| half::f16::from_f32(v)).collect();
+            context.new_buffer_with_data(&rows)
+        };
+        let grid = side / OCR_PATCH;
+        let clip_grid = ocr_grid(side);
+        let sam_source = host(
+            self.resident.pos_embed,
+            SAM_GRID * SAM_GRID * SAM_WIDTH,
+            "pos_embed",
+        )?;
+        let sam_pos = bicubic_resize_antialias(&sam_source, SAM_GRID, SAM_WIDTH, grid);
+        let clip_source = host(
+            self.resident.clip_pos,
+            CLIP_ROWS * CLIP_WIDTH,
+            "clip pos_embed",
+        )?;
+        let mut clip_pos = clip_source[..CLIP_WIDTH].to_vec();
+        clip_pos.extend(bicubic_resize_antialias(
+            &clip_source[CLIP_WIDTH..],
+            OCR_GRID,
+            CLIP_WIDTH,
+            clip_grid,
+        ));
+        let head_dim = SAM_WIDTH / SAM_HEADS;
+        let source_rel = 2 * SAM_GRID - 1;
+        let mut global_rel = Vec::with_capacity(SAM_GLOBAL_BLOCKS.len());
+        for &i in &SAM_GLOBAL_BLOCKS {
+            let blk = &self.resident.blocks[i];
+            let table = |offset: u64| -> Result<gpu::MetalBuffer, RealForwardError> {
+                let rel = host(offset, source_rel * head_dim, "rel_pos")?;
+                Ok(upload(&rel_pos_resample(&rel, head_dim, 2 * grid - 1)))
+            };
+            global_rel.push((table(blk.rel_h)?, table(blk.rel_w)?));
+        }
+        let set = SizeTables {
+            sam_pos: upload(&sam_pos),
+            clip_pos: upload(&clip_pos),
+            global_rel,
+            window_gather: context.new_buffer_with_data(&window_gather_index(grid, SAM_WINDOW)),
+            window_scatter: context.new_buffer_with_data(&window_scatter_index(grid, SAM_WINDOW)),
+        };
+        self.size_tables.insert(side, set);
+        Ok(())
+    }
+
+    /// Encode one image to its prompt run, `[ocr_image_tokens(side),
+    /// out_hidden]` FP16 bits (273 rows at 1024, 1057 at 2048), newline and
+    /// separator rows included.
     pub(crate) fn run(
         &mut self,
         context: &mut gpu::MetalContext,
@@ -487,18 +588,41 @@ impl DeepseekOcrVisionTower {
         view: &DeepseekOcrView,
         want_stages: bool,
     ) -> Result<(Vec<u16>, Option<DeepseekOcrStages>), RealForwardError> {
-        if view.pixels.len() != OCR_BASE_SIZE * OCR_BASE_SIZE * 3 {
+        let side = view.side;
+        if !OCR_BASE_SIZES.contains(&side) || view.pixels.len() != side * side * 3 {
             return Err(RealForwardError::Unsupported(format!(
-                "the image view has {} values; this tower reads a {OCR_BASE_SIZE} x {OCR_BASE_SIZE} \
-                 RGB view",
+                "the image view is {side} px with {} values; this tower reads a square RGB view \
+                 of one of {OCR_BASE_SIZES:?} px",
                 view.pixels.len()
             )));
         }
+        self.ensure_size_tables(context, weights, side)?;
+        let tables = self.size_tables.get(&side);
         let w = self.sidecar_weights.as_ref().unwrap_or(weights);
         let gpu_err = RealForwardError::Gpu;
         let bytes = |elems: usize| (elems * 2) as u64;
-        let tokens = SAM_GRID * SAM_GRID;
-        let window_rows = SAM_GRID.div_ceil(SAM_WINDOW).pow(2) * SAM_WINDOW * SAM_WINDOW;
+        // SAM grid (64 or 128), its window partition, and the CLIP grid (16
+        // or 32) the two stride-2 convs leave.
+        let sam_grid = side / OCR_PATCH;
+        let clip_grid = ocr_grid(side);
+        let sam_out_tokens = clip_grid * clip_grid;
+        let clip_rows = sam_out_tokens + 1;
+        let tokens = sam_grid * sam_grid;
+        let window_rows = sam_grid.div_ceil(SAM_WINDOW).pow(2) * SAM_WINDOW * SAM_WINDOW;
+        let (sam_pos, clip_pos, gather, scatter) = match tables {
+            Some(t) => (
+                (&t.sam_pos, 0),
+                (&t.clip_pos, 0),
+                &t.window_gather,
+                &t.window_scatter,
+            ),
+            None => (
+                (w.buffer(), w.gpu_offset(self.resident.pos_embed)),
+                (w.buffer(), w.gpu_offset(self.resident.clip_pos)),
+                &self.window_gather,
+                &self.window_scatter,
+            ),
+        };
         let pixels: Vec<half::f16> = view
             .pixels
             .iter()
@@ -540,8 +664,8 @@ impl DeepseekOcrVisionTower {
                 &pass,
                 (&img, 0),
                 (&cols, 0),
-                OCR_BASE_SIZE as u32,
-                OCR_BASE_SIZE as u32,
+                side as u32,
+                side as u32,
                 3,
                 OCR_PATCH as u32,
                 OCR_PATCH as u32,
@@ -564,7 +688,7 @@ impl DeepseekOcrVisionTower {
                 context,
                 &pass,
                 (&x, 0),
-                (w.buffer(), w.gpu_offset(self.resident.pos_embed)),
+                sam_pos,
                 (tokens * SAM_WIDTH) as u32,
             )
             .map_err(gpu_err)?;
@@ -573,15 +697,30 @@ impl DeepseekOcrVisionTower {
 
             // ---- SAM blocks ------------------------------------------------
             for (i, blk) in self.resident.blocks.iter().enumerate() {
+                let global = SAM_GLOBAL_BLOCKS.iter().position(|&g| g == i);
+                // A resampled table where this size has one (global blocks
+                // off 1024), else the checkpoint's own.
+                let rel = match (global, tables) {
+                    (Some(g), Some(t)) => ((&t.global_rel[g].0, 0), (&t.global_rel[g].1, 0)),
+                    _ => (
+                        (w.buffer(), w.gpu_offset(blk.rel_h)),
+                        (w.buffer(), w.gpu_offset(blk.rel_w)),
+                    ),
+                };
                 let pass = context.begin_pass();
                 encode_sam_block(
                     context,
                     &pass,
                     w,
                     blk,
-                    SAM_GLOBAL_BLOCKS.contains(&i),
+                    SamGeometry {
+                        grid: sam_grid,
+                        global: global.is_some(),
+                        rel,
+                        gather,
+                        scatter,
+                    },
                     &sam,
-                    (&self.window_gather, &self.window_scatter),
                 )?;
                 pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
                 match i {
@@ -597,14 +736,14 @@ impl DeepseekOcrVisionTower {
             let t0 = context.new_output_buffer(bytes(tokens * SAM_NECK));
             let t1 = context.new_output_buffer(bytes(tokens * SAM_NECK));
             let cols3 = context.new_output_buffer(bytes(tokens * 9 * SAM_NECK));
-            let half_grid = SAM_GRID / 2;
-            let quarter_grid = SAM_GRID / 4;
+            let half_grid = sam_grid / 2;
+            let quarter_grid = sam_grid / 4;
             let cols_s2 = context.new_output_buffer(bytes(half_grid * half_grid * 9 * SAM_NECK));
             let n2 = context.new_output_buffer(bytes(half_grid * half_grid * SAM_NET2));
             let cols_s3 =
                 context.new_output_buffer(bytes(quarter_grid * quarter_grid * 9 * SAM_NET2));
-            let sam_out = context.new_output_buffer(bytes(SAM_OUT_TOKENS * SAM_NET3));
-            let grid = SAM_GRID as u32;
+            let sam_out = context.new_output_buffer(bytes(sam_out_tokens * SAM_NET3));
+            let grid = sam_grid as u32;
             let pass = context.begin_pass();
             gpu::encode_vision_matmul(
                 context,
@@ -716,14 +855,14 @@ impl DeepseekOcrVisionTower {
                 (w.buffer(), w.gpu_offset(self.resident.net3_w)),
                 None,
                 (&sam_out, 0),
-                SAM_OUT_TOKENS as u32,
+                sam_out_tokens as u32,
                 (9 * SAM_NET2) as u32,
                 SAM_NET3 as u32,
             )
             .map_err(gpu_err)?;
             pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
             stage("sam_n2", read(&n2, half_grid * half_grid * SAM_NET2));
-            let sam_bits = read(&sam_out, SAM_OUT_TOKENS * SAM_NET3);
+            let sam_bits = read(&sam_out, sam_out_tokens * SAM_NET3);
             stage("sam_out", sam_bits.clone());
 
             // ---- CLIP-L: the SAM grid is its patch embedding ---------------
@@ -732,12 +871,12 @@ impl DeepseekOcrVisionTower {
                     .map(|b| u16::from_le_bytes([b[0], b[1]]))
                     .collect()
             };
-            let mut clip_in: Vec<u16> = Vec::with_capacity(CLIP_ROWS * CLIP_WIDTH);
+            let mut clip_in: Vec<u16> = Vec::with_capacity(clip_rows * CLIP_WIDTH);
             clip_in.extend(le(&self.class_row));
             clip_in.extend_from_slice(&sam_bits);
             let clip_in: Vec<half::f16> = clip_in.into_iter().map(half::f16::from_bits).collect();
             let hidden = self.shape.hidden;
-            let rows = CLIP_ROWS;
+            let rows = clip_rows;
             let c = context.new_buffer_with_data(&clip_in);
             let clip = ClipScratch {
                 x: &c,
@@ -755,7 +894,7 @@ impl DeepseekOcrVisionTower {
                 context,
                 &pass,
                 (&c, 0),
-                (w.buffer(), w.gpu_offset(self.resident.clip_pos)),
+                clip_pos,
                 (rows * hidden) as u32,
             )
             .map_err(gpu_err)?;
@@ -804,8 +943,8 @@ impl DeepseekOcrVisionTower {
 
             // ---- Concatenate [CLIP[1:], SAM] and project -------------------
             let feat_width = CLIP_WIDTH + SAM_NET3;
-            let mut feat: Vec<half::f16> = Vec::with_capacity(SAM_OUT_TOKENS * feat_width);
-            for r in 0..SAM_OUT_TOKENS {
+            let mut feat: Vec<half::f16> = Vec::with_capacity(sam_out_tokens * feat_width);
+            for r in 0..sam_out_tokens {
                 let clip_row = &clip_bits[(r + 1) * CLIP_WIDTH..(r + 2) * CLIP_WIDTH];
                 let sam_row = &sam_bits[r * SAM_NET3..(r + 1) * SAM_NET3];
                 feat.extend(clip_row.iter().map(|&b| half::f16::from_bits(b)));
@@ -813,7 +952,7 @@ impl DeepseekOcrVisionTower {
             }
             let feat_buf = context.new_buffer_with_data(&feat);
             let out_hidden = self.shape.out_hidden;
-            let proj = context.new_output_buffer(bytes(SAM_OUT_TOKENS * out_hidden));
+            let proj = context.new_output_buffer(bytes(sam_out_tokens * out_hidden));
             let pass = context.begin_pass();
             gpu::encode_vision_matmul(
                 context,
@@ -822,13 +961,13 @@ impl DeepseekOcrVisionTower {
                 (w.buffer(), w.gpu_offset(self.resident.proj_w)),
                 Some((w.buffer(), w.gpu_offset(self.resident.proj_b))),
                 (&proj, 0),
-                SAM_OUT_TOKENS as u32,
+                sam_out_tokens as u32,
                 feat_width as u32,
                 out_hidden as u32,
             )
             .map_err(gpu_err)?;
             pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
-            let projected = read(&proj, SAM_OUT_TOKENS * out_hidden);
+            let projected = read(&proj, sam_out_tokens * out_hidden);
             stage("proj", projected.clone());
             Ok::<_, RealForwardError>(projected)
         });
@@ -843,7 +982,7 @@ impl DeepseekOcrVisionTower {
         };
         let newline = le(&self.newline_row);
         let separator = le(&self.separator_row);
-        let layout = deepseek_ocr_row_layout();
+        let layout = deepseek_ocr_row_layout(clip_grid);
         let mut out = Vec::with_capacity(layout.len() * o);
         for item in layout {
             match item {
@@ -862,8 +1001,8 @@ impl DeepseekOcrVisionTower {
 }
 
 /// The SAM block's per-run buffers. `win`, `q`, `k`, `v`, `attn` and `proj`
-/// hold the partitioned windows (4900 rows) in a window block and the plain
-/// 4096 rows in a global one.
+/// hold the partitioned windows (4900 rows at 1024, 19600 at 2048) in a window
+/// block and the plain grid (4096 or 16384 rows) in a global one.
 struct SamScratch<'a> {
     x: &'a gpu::MetalBuffer,
     normed: &'a gpu::MetalBuffer,
@@ -877,6 +1016,17 @@ struct SamScratch<'a> {
     h1: &'a gpu::MetalBuffer,
 }
 
+/// What one SAM block needs to know about the view's size: the grid, whether
+/// the block is global, its relative-position tables `(rel_h, rel_w)` as
+/// `(buffer, offset)`, and the window partition's index lists.
+struct SamGeometry<'a> {
+    grid: usize,
+    global: bool,
+    rel: ((&'a gpu::MetalBuffer, u64), (&'a gpu::MetalBuffer, u64)),
+    gather: &'a gpu::MetalBuffer,
+    scatter: &'a gpu::MetalBuffer,
+}
+
 /// One SAM block: `x += attn(ln1(x)); x += lin2(gelu(lin1(ln2(x))))`, the
 /// attention over zero-padded windows or the whole grid.
 fn encode_sam_block(
@@ -884,12 +1034,18 @@ fn encode_sam_block(
     pass: &gpu::PassEncoder,
     w: &gpu::ResidentGpuWeights,
     blk: &SamBlock,
-    global: bool,
+    geo: SamGeometry<'_>,
     s: &SamScratch<'_>,
-    (gather, scatter): (&gpu::MetalBuffer, &gpu::MetalBuffer),
 ) -> Result<(), RealForwardError> {
     let gpu_err = RealForwardError::Gpu;
-    let tokens = (SAM_GRID * SAM_GRID) as u32;
+    let SamGeometry {
+        grid,
+        global,
+        rel: (rel_h, rel_w),
+        gather,
+        scatter,
+    } = geo;
+    let tokens = (grid * grid) as u32;
     let width = SAM_WIDTH as u32;
     let off = |o: u64| w.gpu_offset(o);
     let wb = w.buffer();
@@ -911,9 +1067,9 @@ fn encode_sam_block(
     // grid (the pad is zeros AFTER norm1, so padded tokens carry the qkv bias
     // as keys); global blocks attend over all tokens.
     let (src, rows, gh, windows) = if global {
-        (s.normed, tokens, SAM_GRID as u32, 1u32)
+        (s.normed, tokens, grid as u32, 1u32)
     } else {
-        let window_rows = (SAM_GRID.div_ceil(SAM_WINDOW).pow(2) * SAM_WINDOW * SAM_WINDOW) as u32;
+        let window_rows = (grid.div_ceil(SAM_WINDOW).pow(2) * SAM_WINDOW * SAM_WINDOW) as u32;
         gpu::encode_vision_gather_rows(
             context,
             pass,
@@ -955,8 +1111,8 @@ fn encode_sam_block(
         (s.q, 0),
         (s.k, 0),
         (s.v, 0),
-        (wb, off(blk.rel_h)),
-        (wb, off(blk.rel_w)),
+        rel_h,
+        rel_w,
         (s.attn, 0),
         gh,
         gh,

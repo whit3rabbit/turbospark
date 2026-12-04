@@ -550,7 +550,7 @@ pub use vision::{
     encode_vision_rope_2d, encode_vision_rope_axial, encode_vision_rope_interleaved,
     encode_vision_sam_attention, encode_vision_silu, encode_vision_window_mean4_add, GeluKind,
     VisionAttentionKernel, VisionConvShape, VisionMatmulKernel, MAX_ATTENTION_HEAD_DIM,
-    SAM_ATTENTION_HEAD_DIM, SAM_ATTENTION_MAX_KEYS, VISION_GATHER_ZERO,
+    SAM_ATTENTION_HEAD_DIM, SAM_ATTENTION_MAX_KEYS, SAM_ATTENTION_MAX_SIDE, VISION_GATHER_ZERO,
 };
 #[cfg(target_os = "macos")]
 pub use whisper_conv::{encode_whisper_conv1d3_gelu, whisper_conv1d3_gelu};

@@ -1231,6 +1231,131 @@ void vision_sam_attention_fp16(
 }
 
 // ----------------------------------------------------------------------------
+// SAM attention over a grid too large for one score row: Unlimited-SVG's
+// 2048 px view, whose global blocks attend 128 x 128 = 16384 keys
+// (`docs/UNLIMITED_SVG_PHASE0.md`). Same contract as
+// `vision_sam_attention_fp16` (bias from the UNSCALED query, added after the
+// scale, padded keys real, FP32 accumulation), but the keys are walked in
+// chunks of kSamMaxKeys with an online softmax: each chunk's scores sit in the
+// same threadgroup row, the running max moves, and the running sum and the
+// P V accumulators are rescaled by exp(old_max - new_max) before the chunk
+// adds in. The host dispatches here ONLY above the single-pass kernel's
+// limits, so the 1024 px path keeps its bits.
+// ----------------------------------------------------------------------------
+constant constexpr uint kSamChunkedMaxSide = 128;
+
+[[kernel, max_total_threads_per_threadgroup(128)]]
+void vision_sam_attention_chunked_fp16(
+    device const half*  q       [[buffer(0)]],
+    device const half*  k       [[buffer(1)]],
+    device const half*  v       [[buffer(2)]],
+    device const half*  rel_h   [[buffer(3)]],
+    device const half*  rel_w   [[buffer(4)]],
+    device half*        out     [[buffer(5)]],
+    constant uint&      gh      [[buffer(6)]],
+    constant uint&      gw      [[buffer(7)]],
+    constant uint&      heads   [[buffer(8)]],
+    constant float&     scale   [[buffer(9)]],
+    uint3               tg      [[threadgroup_position_in_grid]],
+    uint3               lid3    [[thread_position_in_threadgroup]],
+    uint                simd_lane_id  [[thread_index_in_simdgroup]],
+    uint                simd_group_id [[simdgroup_index_in_threadgroup]]
+) {
+    const uint lid = lid3.x;
+    const uint keys = gh * gw;
+    const uint token = tg.x;
+    const uint head = tg.y;
+    const uint win = tg.z;
+    if (token >= keys || head >= heads) return;
+
+    threadgroup float qs[kSamHeadDim];
+    threadgroup float bias_h[kSamChunkedMaxSide];
+    threadgroup float bias_w[kSamChunkedMaxSide];
+    threadgroup float scores[kSamMaxKeys];
+    threadgroup float red[kSamThreads / 32];
+    threadgroup float part[2][kSamHeadDim];
+
+    const uint width_all = heads * kSamHeadDim;
+    const uint64_t base_row = uint64_t(win) * keys;
+    device const half* qrow = q + (base_row + token) * width_all + head * kSamHeadDim;
+    if (lid < kSamHeadDim) qs[lid] = float(qrow[lid]);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    const uint qh = token / gw;
+    const uint qw = token - qh * gw;
+    // Up to 128 rows per table: one thread per key row, height then width.
+    for (uint r = lid; r < gh; r += kSamThreads) {
+        device const half* t = rel_h + uint64_t(qh + gh - 1 - r) * kSamHeadDim;
+        float a = 0.0f;
+        for (uint d = 0; d < kSamHeadDim; ++d) a = fma(qs[d], float(t[d]), a);
+        bias_h[r] = a;
+    }
+    for (uint r = lid; r < gw; r += kSamThreads) {
+        device const half* t = rel_w + uint64_t(qw + gw - 1 - r) * kSamHeadDim;
+        float a = 0.0f;
+        for (uint d = 0; d < kSamHeadDim; ++d) a = fma(qs[d], float(t[d]), a);
+        bias_w[r] = a;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    const uint d = lid & 63u;
+    const uint half_id = lid >> 6;
+    float run_max = -INFINITY;
+    float run_sum = 0.0f;
+    float acc = 0.0f;
+    for (uint start = 0; start < keys; start += kSamMaxKeys) {
+        const uint n = min(kSamMaxKeys, keys - start);
+        float local_max = -INFINITY;
+        for (uint j = lid; j < n; j += kSamThreads) {
+            const uint key = start + j;
+            device const half* krow = k + (base_row + key) * width_all + head * kSamHeadDim;
+            float dot = 0.0f;
+            for (uint dd = 0; dd < kSamHeadDim; ++dd) dot = fma(qs[dd], float(krow[dd]), dot);
+            const uint kh = key / gw;
+            const uint kw = key - kh * gw;
+            const float s = dot * scale + bias_h[kh] + bias_w[kw];
+            scores[j] = s;
+            local_max = max(local_max, s);
+        }
+        local_max = simd_max(local_max);
+        if (simd_lane_id == 0) red[simd_group_id] = local_max;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        const float chunk_max = max(max(red[0], red[1]), max(red[2], red[3]));
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        const float new_max = max(run_max, chunk_max);
+        // exp(-inf) is 0 on the first chunk, where the sum and acc are 0 too.
+        const float rescale = exp(run_max - new_max);
+
+        float local_sum = 0.0f;
+        for (uint j = lid; j < n; j += kSamThreads) {
+            const float e = exp(scores[j] - new_max);
+            scores[j] = e;
+            local_sum += e;
+        }
+        local_sum = simd_sum(local_sum);
+        if (simd_lane_id == 0) red[simd_group_id] = local_sum;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        run_sum = run_sum * rescale + (red[0] + red[1] + red[2] + red[3]);
+
+        acc *= rescale;
+        for (uint j = half_id; j < n; j += 2u) {
+            acc = fma(scores[j],
+                      float(v[(base_row + start + j) * width_all + head * kSamHeadDim + d]),
+                      acc);
+        }
+        run_max = new_max;
+        // The next chunk rewrites `scores` and `red`.
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    part[half_id][d] = acc;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (lid < kSamHeadDim) {
+        out[(base_row + token) * width_all + head * kSamHeadDim + lid] =
+            half((part[0][lid] + part[1][lid]) / run_sum);
+    }
+}
+
+// ----------------------------------------------------------------------------
 // Unlimited-OCR-2's tower (PORT-LOCAL, `compute::uocr2_tower` is the contract).
 // ----------------------------------------------------------------------------
 

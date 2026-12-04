@@ -117,6 +117,10 @@ pub struct InstallPlan {
     /// every other install kind, and for a vision-only one whose index
     /// already lists a matching shard.
     pub vision_file: Option<String>,
+    /// A DeepSeek-OCR tower's base view side, from the catalog row's
+    /// `vision_base_size` (see [`CatalogEntry::vision_base_size`]). `None`
+    /// keeps the checkpoint's processor config as published.
+    pub vision_base_size: Option<u32>,
     /// Quantize-on-install width for an UNQUANTIZED checkpoint (2, 4 or 8, at
     /// group 64, or 128 for 2-bit), from `pull --quantize`. `None` means 4 when the checkpoint
     /// needs quantizing and nothing otherwise; `Some` on an already-quantized
@@ -147,6 +151,7 @@ impl InstallPlan {
             adapter: None,
             vision_only: entry.kind == EntryKind::VisionTower,
             vision_file: None,
+            vision_base_size: entry.vision_base_size,
             quantize_bits: None,
         }
     }
@@ -185,6 +190,7 @@ impl InstallPlan {
             mtp: None,
             vision_only: false,
             vision_file: None,
+            vision_base_size: None,
             quantize_bits: None,
         }
     }
@@ -211,6 +217,7 @@ impl InstallPlan {
             adapter: None,
             vision_only: true,
             vision_file,
+            vision_base_size: None,
             quantize_bits: None,
         }
     }
@@ -537,6 +544,7 @@ fn install_vision_only(
         &plan.weights,
         dir,
         plan.vision_file.as_deref(),
+        plan.vision_base_size,
         client,
         progress,
         byte_progress.as_ref(),
@@ -1145,6 +1153,7 @@ mod vision_gate_tests {
             mtp: None,
             dflash2: None,
             featured_rank: None,
+            vision_base_size: None,
         }
     }
 

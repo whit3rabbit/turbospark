@@ -100,6 +100,35 @@ public final class AppModel: ObservableObject {
         }
         return controller
     }()
+    lazy var vectorizeWorkspace: VectorizeController = {
+        let controller = VectorizeController()
+        controller.trunkPath = { [weak self] in
+            self?.loadableModels.first { $0.alias == VectorizeController.modelAlias }?.path
+        }
+        // The tower is an add-on, so it is never in the loadable list. The
+        // same live-availability rule, read from `installed`.
+        controller.towerPath = { [weak self] in
+            guard let self else { return nil }
+            return self.installed.first {
+                $0.alias == VectorizeController.towerAlias
+                    && LoadableModelList.availability(of: $0, live: self.libraryState.allInstalled) == .available
+            }?.path
+        }
+        controller.notConnectedStatement = { [weak self] in
+            self?.notConnectedStatement(forAlias: VectorizeController.modelAlias)
+                ?? self?.notConnectedStatement(forAlias: VectorizeController.towerAlias)
+        }
+        controller.installHandler = { [weak self] alias in self?.installModel(alias: alias) }
+        controller.modelMoving = { [weak self] in self?.isMoving(path: $0) == true }
+        controller.baseOptions = { [weak self] in
+            var options = OpenOptions()
+            guard let self else { return options }
+            options.powerProfile = self.runtimeOptions.powerProfile.powerProfile
+            options.loadGuard = self.activeLoadGuard
+            return options
+        }
+        return controller
+    }()
     @Published public var activeSection: AppNavigationSection = .chat {
         willSet {
             // OC-05: one observer for every writer. See AppModel+NavigationHistory.

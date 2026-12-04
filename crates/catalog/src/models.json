@@ -187,6 +187,59 @@
       "notes": "TOWER-ONLY sidecar: the SAM-ViT-B encoder, the 24-block CLIP-L tower, the projector and the learned newline and view-separator rows. Pairs with family deepseek2 at hidden 1280, so it would also attach to a DeepSeek-VL2-tiny trunk: name the sidecar explicitly. The repo ships processor_config.json instead of preprocessor_config.json; the vision-only install skips the flat file. docs/DEEPSEEK_OCR_VISION_PHASE0.md."
     },
     {
+      "alias": "unlimited-svg",
+      "name": "Unlimited-SVG image-to-SVG trunk (MLX INT4 routed experts, INT8 attention, plain-attention MoE)",
+      "family": "deepseek2",
+      "source": {
+        "kind": "mlx",
+        "repo": "Xylolabs/Unlimited-SVG-MLX-4bit",
+        "revision": "020c7dc41b7843b4e2b2a7c9ad3ac73e8aca1882",
+        "file": null
+      },
+      "sidecars": {
+        "repo": null,
+        "revision": null,
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja"
+        ]
+      },
+      "download_bytes": 2710778485,
+      "install_bytes": 1929004436,
+      "status": "runs",
+      "gates": [],
+      "measured": [],
+      "notes": "Baidu's Unlimited-SVG (MIT) converted by Xylolabs: the DeepSeek-OCR trunk fine-tuned to write SVG from an image. Mixed widths: routed experts INT4, attention, shared experts, router and embedding INT8. Images arrive through the unlimited-svg-vision-tower sidecar at one 2048 px view (1057 rows). Prompt `<image> SVG:`; greedy or temperature 0.3 for diagrams, up to 30000 tokens. docs/UNLIMITED_SVG_PHASE0.md."
+    },
+    {
+      "alias": "unlimited-svg-vision-tower",
+      "kind": "vision-tower",
+      "name": "Unlimited-SVG SAM-ViT-B and CLIP-L tower with projector (FP16, sidecar, 2048 px view)",
+      "family": "deepseek2",
+      "source": {
+        "kind": "mlx",
+        "repo": "Xylolabs/Unlimited-SVG-MLX-4bit",
+        "revision": "020c7dc41b7843b4e2b2a7c9ad3ac73e8aca1882",
+        "file": null
+      },
+      "sidecars": {
+        "repo": null,
+        "revision": null,
+        "files": [
+          "preprocessor_config.json",
+          "config.json"
+        ]
+      },
+      "vision_base_size": 2048,
+      "download_bytes": 2710778485,
+      "install_bytes": 801826760,
+      "status": "runs",
+      "gates": [],
+      "measured": [],
+      "notes": "TOWER-ONLY sidecar for unlimited-svg. The checkpoint was trained at 2048 px but its processor_config.json still says 1024, so this row writes base_size 2048 (cropping off) into the installed config; at 1024 the model runs silently degraded. The tower resamples the 1024-sized position tables to 2048 at first use. Pairs with family deepseek2 at hidden 1280: name the sidecar explicitly. docs/UNLIMITED_SVG_PHASE0.md."
+    },
+    {
       "alias": "gemma4",
       "featured_rank": 3,
       "name": "Gemma 4 26B-A4B Instruct (MLX INT4, group 64)",

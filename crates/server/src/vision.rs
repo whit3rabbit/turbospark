@@ -116,8 +116,9 @@ pub enum VisionInfo {
     InternVl {
         layout: turbospark_vision_io::InternVlLayout,
     },
-    /// The DeepSeek-OCR tower (SAM + CLIP-L): one padded 1024 px base view per
-    /// image and a bare marker run of 273 positions.
+    /// The DeepSeek-OCR tower (SAM + CLIP-L): one padded base view per image
+    /// (1024 px, or 2048 for Unlimited-SVG) and a bare marker run of
+    /// `params.image_tokens()` positions.
     DeepseekOcr {
         params: turbospark_vision_io::DeepseekOcrParams,
         marker: i32,
@@ -723,12 +724,14 @@ pub(crate) fn internvl_preprocess_all(
 
 /// The DeepSeek-OCR preflight: from the headers alone, check the per-request
 /// source-pixel and view-byte budgets, and return each image's
-/// placeholder-run length (always the base view's 273 positions).
-pub(crate) fn deepseek_ocr_preflight_all(encoded: &[Vec<u8>]) -> Result<Vec<usize>, String> {
-    let per_view_bytes = (turbospark_vision_io::OCR_BASE_SIZE
-        * turbospark_vision_io::OCR_BASE_SIZE
-        * 3
-        * std::mem::size_of::<f32>()) as u64;
+/// placeholder-run length (the base view's run: 273 positions at 1024, 1057
+/// at 2048).
+pub(crate) fn deepseek_ocr_preflight_all(
+    encoded: &[Vec<u8>],
+    params: &turbospark_vision_io::DeepseekOcrParams,
+) -> Result<Vec<usize>, String> {
+    let per_view_bytes =
+        (params.base_size * params.base_size * 3 * std::mem::size_of::<f32>()) as u64;
     let mut source_pixels = 0u64;
     let mut view_bytes = 0u64;
     let mut counts = Vec::with_capacity(encoded.len());
@@ -749,7 +752,7 @@ pub(crate) fn deepseek_ocr_preflight_all(encoded: &[Vec<u8>]) -> Result<Vec<usiz
                 "images need {view_bytes} bytes of preprocessed views; the per-request limit is {MAX_PATCH_BYTES_PER_REQUEST}"
             ));
         }
-        counts.push(turbospark_vision_io::OCR_IMAGE_TOKENS);
+        counts.push(params.image_tokens());
     }
     Ok(counts)
 }

@@ -78,6 +78,13 @@ public struct GenerationResult: Decodable, Sendable, Equatable {
     /// The rewrite audit. Present only on a `humanize` result; nil on an
     /// ordinary turn, whose engine reports no such field.
     public let audit: HumanizeAudit?
+    /// The first complete `<svg>...</svg>` element of a `vectorize` result;
+    /// nil when the output never closed one, and on every other turn.
+    public let svg: String?
+    /// Why `svg` must not be rendered (script, foreign HTML, event handlers,
+    /// external references). Empty when nothing was found and on every other
+    /// turn. The output is untrusted markup: never render a flagged `svg`.
+    public let unsafeSVGReasons: [String]
 
     private enum CodingKeys: String, CodingKey {
         case promptTokens
@@ -92,6 +99,8 @@ public struct GenerationResult: Decodable, Sendable, Equatable {
         case peakMemoryPressure
         case toolCalls
         case audit
+        case svg
+        case unsafeSVGReasons = "unsafeReasons"
     }
 
     public init(from decoder: Decoder) throws {
@@ -109,6 +118,8 @@ public struct GenerationResult: Decodable, Sendable, Equatable {
             try c.decodeIfPresent(String.self, forKey: .peakMemoryPressure) ?? "normal"
         toolCalls = try c.decodeIfPresent([GenerationToolCall].self, forKey: .toolCalls) ?? []
         audit = try c.decodeIfPresent(HumanizeAudit.self, forKey: .audit)
+        svg = try c.decodeIfPresent(String.self, forKey: .svg)
+        unsafeSVGReasons = try c.decodeIfPresent([String].self, forKey: .unsafeSVGReasons) ?? []
     }
 }
 

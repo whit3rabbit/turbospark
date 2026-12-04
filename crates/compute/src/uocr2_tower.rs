@@ -48,29 +48,35 @@ pub fn conv2d(
     (out, oh, ow)
 }
 
-/// SAM's decomposed relative-position table for one axis of `size`:
-/// `[size, size, dim]`, indexed by `(query, key)`. A table of another length is
-/// resampled linearly first, half-pixel centred, which is what a 640 view does
-/// to a global block's 127 entries.
-pub fn rel_pos_table(rel: &[f32], dim: usize, size: usize) -> Vec<f32> {
-    let want = 2 * size - 1;
+/// A relative-position table of `rel.len() / dim` entries resampled to `want`
+/// entries, linear and half-pixel centred (`F.interpolate(mode="linear")`,
+/// upstream's `get_rel_pos`). Returned unchanged when the length already fits.
+/// Shrinking is what a 640 view does to a global block's 127 entries; growing is
+/// what a 2048 view does (127 to 255).
+pub fn rel_pos_resample(rel: &[f32], dim: usize, want: usize) -> Vec<f32> {
     let have = rel.len() / dim;
-    let resampled: Vec<f32> = if have == want {
-        rel.to_vec()
-    } else {
-        let scale = have as f32 / want as f32;
-        let mut out = Vec::with_capacity(want * dim);
-        for i in 0..want {
-            let at = ((i as f32 + 0.5) * scale - 0.5).max(0.0);
-            let lo = at.floor() as usize;
-            let hi = (lo + 1).min(have - 1);
-            let t = at - lo as f32;
-            for d in 0..dim {
-                out.push(rel[lo * dim + d] * (1.0 - t) + rel[hi * dim + d] * t);
-            }
+    if have == want {
+        return rel.to_vec();
+    }
+    let scale = have as f32 / want as f32;
+    let mut out = Vec::with_capacity(want * dim);
+    for i in 0..want {
+        let at = ((i as f32 + 0.5) * scale - 0.5).max(0.0);
+        let lo = (at.floor() as usize).min(have - 1);
+        let hi = (lo + 1).min(have - 1);
+        let t = at - lo as f32;
+        for d in 0..dim {
+            out.push(rel[lo * dim + d] * (1.0 - t) + rel[hi * dim + d] * t);
         }
-        out
-    };
+    }
+    out
+}
+
+/// SAM's decomposed relative-position table for one axis of `size`:
+/// `[size, size, dim]`, indexed by `(query, key)`, from the table
+/// [`rel_pos_resample`] fits to `2 * size - 1` entries.
+pub fn rel_pos_table(rel: &[f32], dim: usize, size: usize) -> Vec<f32> {
+    let resampled = rel_pos_resample(rel, dim, 2 * size - 1);
     let mut table = Vec::with_capacity(size * size * dim);
     for q in 0..size {
         for k in 0..size {
@@ -196,4 +202,72 @@ pub fn relpos_attention(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod resample_tests {
+    use super::*;
+
+    /// Upscaling a ramp lands each output on the ramp at its half-pixel source
+    /// coordinate, clamped at the ends: the convention `F.interpolate` uses with
+    /// `align_corners=False`. A corner-aligned or unshifted resample misses this.
+    #[test]
+    fn rel_pos_resample_upscales_a_ramp_half_pixel_centred() {
+        let (have, want, dim) = (127usize, 255usize, 2usize);
+        let rel: Vec<f32> = (0..have)
+            .flat_map(|i| [i as f32, -2.0 * i as f32])
+            .collect();
+        let out = rel_pos_resample(&rel, dim, want);
+        assert_eq!(out.len(), want * dim);
+        for i in 0..want {
+            let at = ((i as f32 + 0.5) * have as f32 / want as f32 - 0.5).clamp(0.0, 126.0);
+            assert!(
+                (out[i * dim] - at).abs() < 1e-4,
+                "entry {i}: {} vs {at}",
+                out[i * dim]
+            );
+            assert!((out[i * dim + 1] + 2.0 * at).abs() < 2e-4, "entry {i}");
+        }
+        assert_eq!(rel_pos_resample(&rel, dim, have), rel);
+    }
+
+    /// The bicubic kernel (`a = -0.5`) reproduces a linear field exactly where
+    /// its four taps are all inside the source, so an interior output equals the
+    /// field at its half-pixel source coordinate. Checks the 16 -> 32 and the
+    /// 64 -> 128 upscales a 2048 view uses.
+    #[test]
+    fn bicubic_upscale_reproduces_a_linear_field_inside() {
+        for (side, to) in [(16usize, 32usize), (64, 128)] {
+            let dim = 2;
+            let field = |y: f32, x: f32| [0.5 + 0.25 * x - 0.125 * y, 3.0 * y];
+            let src: Vec<f32> = (0..side * side)
+                .flat_map(|t| field((t / side) as f32, (t % side) as f32))
+                .collect();
+            let out = bicubic_resize_antialias(&src, side, dim, to);
+            assert_eq!(out.len(), to * to * dim);
+            let scale = side as f32 / to as f32;
+            let source = |i: usize| (i as f32 + 0.5) * scale - 0.5;
+            // Taps reach two source pixels each side of the coordinate.
+            let inside = |i: usize| source(i) >= 2.0 && source(i) <= side as f32 - 3.0;
+            let mut checked = 0;
+            for y in (0..to).filter(|&y| inside(y)) {
+                for x in (0..to).filter(|&x| inside(x)) {
+                    let want = field(source(y), source(x));
+                    for d in 0..dim {
+                        let got = out[(y * to + x) * dim + d];
+                        assert!(
+                            (got - want[d]).abs() < 1e-3,
+                            "{side}->{to} ({y},{x},{d}): {got} vs {}",
+                            want[d]
+                        );
+                    }
+                    checked += 1;
+                }
+            }
+            assert!(
+                checked > (to / 2) * (to / 2),
+                "{side}->{to}: only {checked} interior points"
+            );
+        }
+    }
 }

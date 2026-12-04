@@ -895,19 +895,18 @@ fn vision_info(
             },
         };
     }
-    // A DeepSeek-OCR tower pads every image to one 1024 px base view, so its
-    // ceiling is that view's area and there is no pixel budget to clamp.
+    // A DeepSeek-OCR tower pads every image to one base view (1024 px, or
+    // 2048 for Unlimited-SVG), so its ceiling is that view's area and there is
+    // no pixel budget to clamp.
     if runner.deepseek_ocr_image_ids().is_some() {
         return match crate::vision::deepseek_ocr_params(runner) {
-            Ok(_) => crate::wire::VisionInfo {
+            Ok(params) => crate::wire::VisionInfo {
                 active: true,
                 image_token_id: Some(image_token_id),
                 reason: None,
                 source,
                 sidecar_path,
-                max_pixels: Some(
-                    turbospark_vision_io::OCR_BASE_SIZE * turbospark_vision_io::OCR_BASE_SIZE,
-                ),
+                max_pixels: Some(params.base_size * params.base_size),
             },
             Err(reason) => crate::wire::VisionInfo {
                 active: false,
