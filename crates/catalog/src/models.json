@@ -1427,6 +1427,32 @@
       "notes": "Pinned IQ2_XS text install, about 64 GiB on disk; the 69 GB install_bytes value conservatively covers free-space planning. The separate 0.91 GB BF16 vision projector is not included. Quality and memory gates are specific to this artifact; the measured resource row applies only to Apple M4 Max at 2,048 context and 16 expert-cache slots. It is not a universal RAM minimum. Q2_0 is upstream-labeled experimental and failed this port's generation checks; IQ3_XXS has not been installed or gated."
     },
     {
+      "alias": "qwen4-35b-a3b-q4kxl",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-Q4_K_XL)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "0813a7b787906bca5b033be7a99fc952497374c5",
+        "file": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 36239364384,
+      "install_bytes": 36300000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Qwen4-35B-A3B (qwen4_moe) is the qwen4_exp graph at 40 layers, 256 experts, top-8, with PLE on layer 2 and the n-gram table (IQ4_NL, shard 2) in the install's ngram_table. The GGUF's merged weights (attn_qkv_gate, ssm_beta_alpha, hc_*_down_inject) are split back into halves at repack, and the MTP block (blk.40) is ignored, so the measured install is 35.66 GB, under the download; install_bytes declares the download size, as the field allows. token_embd ships IQ4_NL. The GGUF's qwen4 pre-tokenizer is not implemented, so the tokenizer and chat template come from unsloth's MLX repo; ids and template renders matched the Python tokenizers and jinja2 references here (off, low, high, xhigh; the template refuses medium). Generated coherent text and found two needles at 7,527 tokens (past the 2,048 QSA budget) on Apple M4 Max. No quality-gate or memory-oracle row yet. Trained context is 1,048,576; auto sizes the window from memory, and the KV figure includes the QSA indexer cache."
+    },
+    {
       "alias": "spark25",
       "name": "Spark-X2.5-4B (GGUF Q4_K_M, dense)",
       "family": "spark2_5",

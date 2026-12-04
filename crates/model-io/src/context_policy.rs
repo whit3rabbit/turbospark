@@ -315,7 +315,10 @@ pub fn kv_bytes_for_context_with(arch: &ArchConfig, context: u32, quant: KvQuant
         return 0;
     }
 
-    let mut bytes = 0u64;
+    // The QSA indexer cache grows with the window exactly like KV, so it is
+    // charged here where every admission path (CLI, FFI, server, catalog fit)
+    // already reads the per-context cost. Zero for every family but qwen4exp.
+    let mut bytes = qsa_indexer_bytes(arch, context);
     for (layer, &mask) in arch.full_attention_layer_mask.iter().enumerate() {
         // No KV on linear (2) or short-conv (6) layers.
         if mask == 2 || mask == 6 {
@@ -330,6 +333,48 @@ pub fn kv_bytes_for_context_with(arch: &ArchConfig, context: u32, quant: KvQuant
         bytes = bytes.saturating_add(capacity.saturating_mul(k_stride.saturating_add(v_stride)));
     }
     bytes
+}
+
+/// Bytes the `qwen4exp` QSA indexer allocates for a `context`-token window.
+///
+/// Mirrors `gpu::QsaIndexerCacheManager::new` plus the family state's shared
+/// score buffer (`families/qwen4/state.rs`). Per full-attention layer: a raw
+/// key row per token, a pooled key per complete block, a u32 rank per block,
+/// the selected-position list, and two u32 status words. On Qwen4-35B-A3B
+/// (10 QSA layers, one 128-wide key head, ratio 4) that is about 3.2 KB per
+/// token, ~16% on top of its 20 KiB of KV: 3.1 GiB at the trained 1M window
+/// that went uncounted before 2026-12-03, when no qwen4exp install declared a
+/// window above 2048.
+pub fn qsa_indexer_bytes(arch: &ArchConfig, context: u64) -> u64 {
+    let ca = &arch.compressed_attention;
+    if arch.family != crate::ModelFamily::Qwen4Exp || ca.csa_compress_rate <= 0 {
+        return 0;
+    }
+    let ratio = ca.csa_compress_rate as u64;
+    let blocks = context / ratio;
+    let raw = context
+        .saturating_mul(ca.index_kv_heads.max(0) as u64)
+        .saturating_mul(ca.index_head_dim.max(0) as u64)
+        .saturating_mul(FP16_SIZE);
+    let pooled = blocks.saturating_mul(ca.index_head_dim.max(0) as u64) * FP16_SIZE;
+    let ranks = blocks.saturating_mul(4);
+    let selected = (ca.index_top_k.max(0) as u64)
+        .min(blocks)
+        .saturating_add(1)
+        .saturating_mul(ratio)
+        .saturating_mul(4);
+    let per_layer = raw
+        .saturating_add(pooled)
+        .saturating_add(ranks)
+        .saturating_add(selected)
+        .saturating_add(8);
+    let full_layers = arch
+        .full_attention_layer_mask
+        .iter()
+        .filter(|&&m| m == 1)
+        .count() as u64;
+    let scores = blocks.max(1).saturating_mul(4);
+    per_layer.saturating_mul(full_layers).saturating_add(scores)
 }
 
 /// Bytes `GdnStateManager::new` will allocate for one session's recurrent

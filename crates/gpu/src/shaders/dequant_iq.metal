@@ -493,6 +493,27 @@ kernel void embed_lookup_iq1_m(
     out[gid] = half(out_scale * scale * (iq_i8(kIq1SGrid[index], j) + delta));
 }
 
+// One IQ4_NL token row, dequantized into `out` and scaled. Each 18-byte
+// block is an f16 scale and 16 packed bytes: the low nibble of byte j is
+// element j and the high nibble is element j + 16, as in the GEMV above.
+kernel void embed_lookup_iq4_nl(
+    device const uint8_t* table [[buffer(0)]],
+    device half* out [[buffer(1)]],
+    constant uint& token_id [[buffer(2)]],
+    constant uint& D [[buffer(3)]],
+    constant float& out_scale [[buffer(4)]],
+    uint gid [[thread_position_in_grid]]
+) {
+    if (gid >= D) return;
+    device const uint8_t* blk = table + token_id * iq4_nl_row_bytes(D)
+        + (gid / kIq4NlBlockElems) * kIq4NlBlockBytes;
+    const uint e = gid % kIq4NlBlockElems;
+    const uint half_elems = kIq4NlBlockElems / 2;
+    const uint8_t packed = blk[2 + (e % half_elems)];
+    const uint q = e < half_elems ? uint(packed & 0xF) : uint(packed >> 4);
+    out[gid] = half(out_scale * iq_f16_at(blk) * float(kIq4NlValues[q]));
+}
+
 // One IQ4_XS token row, dequantized into `out` and scaled. The lookup keeps
 // each block's eight 32-element sub-blocks in logical order, while each
 // sub-block's two packed nibbles address elements 16 apart.

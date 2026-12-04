@@ -5,7 +5,8 @@
   "title": "Qwen 3.8-Flash-Next (qwen4_exp): GDN MoE with 512 experts top-10 plus shared, hyper-connections, n-gram PLE table, sparse indexer attention",
   "flow": "qwen4",
   "installs": [
-    {"name": "qwen4exp-reap-288", "quant": "INT4, 68 GB", "machine": "Apple M4 Max 36 GB", "drafters": [], "note": "catalog alias qwen4-reap288; 2,048 context"}
+    {"name": "qwen4exp-reap-288", "quant": "INT4, 68 GB", "machine": "Apple M4 Max 36 GB", "drafters": [], "note": "catalog alias qwen4-reap288; 2,048 context"},
+    {"name": "qwen4-35b-a3b-q4kxl", "quant": "unsloth UD-Q4_K_XL GGUF (Q8_0 dense, Q4_K/Q5_K experts), 35.7 GB install", "machine": "Apple M4 Max 36 GB", "drafters": [], "note": "Qwen4-35B-A3B, 256 experts top-8, PLE on layer 2; MTP head ignored"}
   ],
   "recommended": [
     {"knob": "qsa_force_dense", "value": "<unset>", "when": [],
@@ -75,6 +76,14 @@
      "provenance": {"kind": "ledger", "experiment": "qwen4-fixed", "record": "1793454073854-96733-16"},
      "conditions": "batched GEMV record 1793454413359-20061-16 (noise); fixed 2% effect floor; prefill_logits_digest and decode_digest identical across arms",
      "note": "supersedes qwen4exp.routed-batch-2026-10-31 and qwen4exp.batched-gemv-2026-10-31, which were measured on the broken forward pass"},
+    {"id": "qwen4exp.35b-a3b-batched-gemv-2026-12-04", "date": "2026-12-04", "install": "qwen4-35b-a3b-q4kxl", "machine": "Apple M4 Max 36 GB", "power": "ac", "rev": "5a891b46 plus the uncommitted 35B-A3B intake (IQ4_NL embed GEMV)",
+     "workload": "tslab sweep: protocol medium-review, 16 decode, context 4096, chunk 128, slots auto (128, streamed); 3 clean pairs, 3 of 12 runs dirty (corespotlightd, spotlightknowledged, foreign CPU); swap about 10 GB",
+     "arms": {"off": {}, "gemv": {"batched_gemv": "1"}},
+     "metric": "prefill_tok_s", "values": {"median_improvement": 0.286, "ci": [0.2814, 0.3108], "off_range": [36.1, 37.2], "gemv_range": [46.9, 48.2]},
+     "verdict": "win",
+     "provenance": {"kind": "ledger", "experiment": "qwen4-35b-batched", "record": "1796384621551-90997-29"},
+     "conditions": "null floor 0.99% (2% effect floor); peak footprint unchanged (-2.5 MB); prefill_logits_digest and decode_digest identical across all 21 off and 21 gemv runs of this and an earlier inconclusive sweep (+28.7%, 2 clean pairs); routed_batch refused, the GGUF experts are Q4_K/Q5_K and the routed batch is INT4-affine only",
+     "note": "the Q8_0 dense projections dominate this install (96.5% expert hit rate), so sharing their reads across rows pays here where the I/O-bound REAP-288 read noise (qwen4exp.multirow-real-2026-10-31). Not a default: one prompt, one install"},
     {"id": "qwen4exp.verify-cost-curve-2026-10-31", "date": "2026-10-31", "install": "qwen4-reap288", "machine": "Apple M4 Max 36 GB", "power": "ac", "rev": "ea6b2d6d plus the uncommitted qwen4 routed-batch and batched-GEMV change",
      "workload": "tslab profile, routed_batch=1 and batched_gemv=1: protocol medium-review, 64 decode, context 2048, chunk 2/4/8/16; 2 clean rounds each after a warmup",
      "arms": {"chunk2": {}, "chunk4": {}, "chunk8": {}, "chunk16": {}},

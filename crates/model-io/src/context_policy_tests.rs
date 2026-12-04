@@ -892,3 +892,36 @@ fn committed_breakdown_resolves_the_slot_policy_actually_requested() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Qwen4-35B-A3B's attention shape: 40 layers, every 4th full (10 QSA
+/// layers), 2 KV heads of 256, one shared 128-wide indexer key head at
+/// ratio 4 and a 512-block budget.
+fn qwen4_35b_a3b() -> ArchConfig {
+    let mut arch = known_architecture(ModelFamily::Qwen4Exp);
+    arch.num_layers = 40;
+    arch.full_attention_layer_mask = (0..40)
+        .map(|i| if (i + 1) % 4 == 0 { 1 } else { 2 })
+        .collect();
+    arch.num_full_kv_heads = 2;
+    arch.full_head_dim = 256;
+    arch
+}
+
+/// The trained 1M window, worked by hand: KV is 10 layers x 2 heads x 256 x
+/// (K + V) x 2 bytes = 20,480 B per token; the QSA cache per layer is a raw
+/// key row (256 B per token), a pooled key and a u32 rank per 4-token block,
+/// (512 + 1) x 4 selected positions as u32, and two u32 status words, plus
+/// one shared u32 score per block.
+#[test]
+fn qwen4_exp_charges_its_qsa_indexer_cache_with_its_kv() {
+    let arch = qwen4_35b_a3b();
+    let ctx: u64 = 1 << 20;
+    let per_layer = ctx * 256 + (ctx / 4) * 256 + (ctx / 4) * 4 + 513 * 4 * 4 + 8;
+    let qsa = per_layer * 10 + (ctx / 4) * 4;
+    assert_eq!(qsa, 3_367_059_696);
+    assert_eq!(qsa_indexer_bytes(&arch, ctx), qsa);
+    assert_eq!(kv_bytes_for_context(&arch, ctx as u32), 20_480 * ctx + qsa);
+    // No other family allocates the cache.
+    assert_eq!(qsa_indexer_bytes(&dense_7b(), ctx), 0);
+    assert_eq!(qsa_indexer_bytes(&gemma4(), ctx), 0);
+}

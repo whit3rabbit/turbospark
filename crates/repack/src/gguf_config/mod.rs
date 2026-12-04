@@ -246,6 +246,9 @@ pub fn arch_from_gguf(header: &GgufHeader) -> Result<ArchConfig, GgufConfigError
         });
     }
     let num_layers = block_count - mtp_blocks;
+    // Bounded by `block_count` above, so the conversion cannot fail in
+    // practice; `qwen4exp` writes its per-layer arrays head-inclusive.
+    let head_blocks = usize::try_from(mtp_blocks).unwrap_or(0);
     if !(1..=MAX_MODEL_LAYERS).contains(&num_layers) {
         return Err(GgufConfigError::BadValue {
             key: m.key("block_count"),
@@ -309,7 +312,7 @@ pub fn arch_from_gguf(header: &GgufHeader) -> Result<ArchConfig, GgufConfigError
         ModelFamily::QwenGdnMoe | ModelFamily::QwenGdnDense => {
             qwen_gdn_moe_layer_mask(&m, num_layers_usize)?
         }
-        ModelFamily::Qwen4Exp => qwen4_exp_layer_mask(&m, num_layers_usize)?,
+        ModelFamily::Qwen4Exp => qwen4_exp_layer_mask(&m, num_layers_usize, head_blocks)?,
         // Every layer is full attention: neither a dense Llama nor a Mixtral
         // publishes `attention.sliding_window`, and Mistral 7B's window is a
         // property of that model rather than of the architecture.
@@ -471,7 +474,7 @@ pub fn arch_from_gguf(header: &GgufHeader) -> Result<ArchConfig, GgufConfigError
         }
         if family == ModelFamily::Qwen4Exp {
             arch.linear_attention.output_gate_sigmoid = true;
-            derive_qwen4_exp_extensions(&m, &mut arch)?;
+            derive_qwen4_exp_extensions(&m, &mut arch, head_blocks)?;
         }
     } else {
         match m.opt_i64("attention.key_length")? {
@@ -1073,7 +1076,19 @@ fn derive_lfm3_extensions(m: &Meta<'_>, arch: &mut ArchConfig) -> Result<(), Ggu
 
 /// Qwen4Exp publishes its hybrid mask directly: `true` means recurrent GDN,
 /// while the runtime's mask uses 2 for GDN and 1 for full attention.
-fn qwen4_exp_layer_mask(m: &Meta<'_>, num_layers: usize) -> Result<Vec<u8>, GgufConfigError> {
+///
+/// llama.cpp writes this array HEAD-INCLUSIVE: a file carrying the
+/// multi-token-prediction block (`Qwen4-35B-A3B`, `nextn_predict_layers` 1)
+/// has `num_layers + head_blocks` entries, the head's being a full-attention
+/// QSA layer. The head is not part of the trunk (`gguf_checkpoint/plan.rs`
+/// ignores `blk.<num_layers>`), so its entries are checked and dropped. A
+/// head entry claiming a recurrent layer is refused: it would mean the file
+/// counts its blocks differently than this port assumes.
+fn qwen4_exp_layer_mask(
+    m: &Meta<'_>,
+    num_layers: usize,
+    head_blocks: usize,
+) -> Result<Vec<u8>, GgufConfigError> {
     let key = m.key("attention.recurrent_layers");
     let values = m
         .opt("attention.recurrent_layers")
@@ -1082,13 +1097,25 @@ fn qwen4_exp_layer_mask(m: &Meta<'_>, num_layers: usize) -> Result<Vec<u8>, Gguf
             key: key.clone(),
             detail: "not a boolean array".to_string(),
         })?;
-    if values.len() != num_layers {
+    if values.len() != num_layers && values.len() != num_layers + head_blocks {
         return Err(GgufConfigError::BadValue {
             key,
-            detail: format!("{} entries for {num_layers} layers", values.len()),
+            detail: format!(
+                "{} entries for {num_layers} layers plus {head_blocks} head blocks",
+                values.len()
+            ),
         });
     }
-    values
+    if values[num_layers..]
+        .iter()
+        .any(|value| value.as_bool() != Some(false))
+    {
+        return Err(GgufConfigError::BadValue {
+            key,
+            detail: "a multi-token-prediction head entry is not a full-attention layer".to_string(),
+        });
+    }
+    values[..num_layers]
         .iter()
         .map(|value| {
             value
@@ -1104,7 +1131,11 @@ fn qwen4_exp_layer_mask(m: &Meta<'_>, num_layers: usize) -> Result<Vec<u8>, Gguf
 
 /// Fields that llama.cpp keeps in Qwen4Exp-specific GGUF metadata rather
 /// than in the common attention/SSM keys.
-fn derive_qwen4_exp_extensions(m: &Meta<'_>, arch: &mut ArchConfig) -> Result<(), GgufConfigError> {
+fn derive_qwen4_exp_extensions(
+    m: &Meta<'_>,
+    arch: &mut ArchConfig,
+    head_blocks: usize,
+) -> Result<(), GgufConfigError> {
     let bad = |suffix: &str, detail: String| GgufConfigError::BadValue {
         key: m.key(suffix),
         detail,
@@ -1135,21 +1166,25 @@ fn derive_qwen4_exp_extensions(m: &Meta<'_>, arch: &mut ArchConfig) -> Result<()
 
     let compress_key = "attention.compress_ratios";
     let compress_values = integer_array(m, compress_key)?;
-    if compress_values.len() != arch.full_attention_layer_mask.len() {
+    let trunk = arch.full_attention_layer_mask.len();
+    // Head-inclusive like `attention.recurrent_layers` (see
+    // `qwen4_exp_layer_mask`); the head's entries are checked against the
+    // trunk's ratio below and then dropped.
+    if compress_values.len() != trunk && compress_values.len() != trunk + head_blocks {
         return Err(bad(
             compress_key,
             format!(
-                "{} entries for {} layers",
-                compress_values.len(),
-                arch.full_attention_layer_mask.len()
+                "{} entries for {trunk} layers plus {head_blocks} head blocks",
+                compress_values.len()
             ),
         ));
     }
+    let (compress_values, head_ratios) = compress_values.split_at(trunk);
     let mut compress_rate = None;
     for (layer, (&kind, &ratio)) in arch
         .full_attention_layer_mask
         .iter()
-        .zip(&compress_values)
+        .zip(compress_values)
         .enumerate()
     {
         match kind {
@@ -1180,6 +1215,14 @@ fn derive_qwen4_exp_extensions(m: &Meta<'_>, arch: &mut ArchConfig) -> Result<()
             "no full-attention layer has a compression ratio".to_string(),
         )
     })?;
+    if let Some(&ratio) = head_ratios.iter().find(|&&r| r != compress_rate) {
+        return Err(bad(
+            compress_key,
+            format!(
+                "a multi-token-prediction head entry uses ratio {ratio}, expected {compress_rate}"
+            ),
+        ));
+    }
     let index_budget = m.i64("attention.indexer.top_k")?;
     if index_budget <= 0 || index_budget % compress_rate != 0 {
         return Err(bad(
@@ -1270,6 +1313,7 @@ mod qwen4_exp_tests {
     use std::collections::BTreeMap;
 
     use super::*;
+    use crate::GgufTensorInfo;
 
     fn uint_array(values: &[u64]) -> GgufValue {
         GgufValue::Array(values.iter().copied().map(GgufValue::U64).collect())
@@ -1331,8 +1375,8 @@ mod qwen4_exp_tests {
         };
         let mut arch = model_io::known_architecture(ModelFamily::Qwen4Exp);
         arch.num_layers = 4;
-        arch.full_attention_layer_mask = qwen4_exp_layer_mask(&m, 4).expect("hybrid mask");
-        derive_qwen4_exp_extensions(&m, &mut arch).expect("Qwen4Exp metadata");
+        arch.full_attention_layer_mask = qwen4_exp_layer_mask(&m, 4, 0).expect("hybrid mask");
+        derive_qwen4_exp_extensions(&m, &mut arch, 0).expect("Qwen4Exp metadata");
 
         assert_eq!(arch.full_attention_layer_mask, vec![2, 2, 2, 1]);
         assert_eq!(arch.partial_rotary_factor, 0.25);
@@ -1351,5 +1395,170 @@ mod qwen4_exp_tests {
         assert_eq!(arch.ple.layer_indices(), vec![1]);
         assert_eq!(arch.ple.conv_kernel_size, 4);
         assert_eq!(arch.ple.eos_token_id, 248_044);
+    }
+
+    /// `unsloth/Qwen4-35B-A3B-GGUF` (revision 0813a7b7) shard 1 metadata,
+    /// copied value for value from a range read of `UD-IQ4_XS`'s header.
+    /// Only keys `arch_from_gguf` reads are carried; the PLE hash arrays are
+    /// `ngram.rs`'s and are covered there.
+    ///
+    /// What makes this file different from the Flash-Next GGUFs the arm was
+    /// built on: it ships the multi-token-prediction head as `blk.40`
+    /// (`nextn_predict_layers = 1`, `block_count = 41`), and llama.cpp writes
+    /// BOTH per-layer arrays at head-inclusive length, the head's entry being
+    /// a full-attention QSA layer (`recurrent = false`, ratio 4).
+    fn qwen4_35b_a3b_header() -> GgufHeader {
+        let mut metadata = BTreeMap::new();
+        let mut put = |k: &str, v: GgufValue| {
+            metadata.insert(format!("qwen4exp.{k}"), v);
+        };
+        put("block_count", GgufValue::U32(41));
+        put("context_length", GgufValue::U32(1_048_576));
+        put("embedding_length", GgufValue::U32(2048));
+        put("attention.head_count", GgufValue::U32(16));
+        put("attention.head_count_kv", GgufValue::U32(2));
+        put("rope.dimension_sections", uint_array(&[11, 11, 10, 0]));
+        put("rope.freq_base", GgufValue::F32(10_000_000.0));
+        put("attention.layer_norm_rms_epsilon", GgufValue::F32(1e-6));
+        put("expert_count", GgufValue::U32(256));
+        put("expert_used_count", GgufValue::U32(8));
+        put("attention.key_length", GgufValue::U32(256));
+        put("attention.value_length", GgufValue::U32(256));
+        put("expert_feed_forward_length", GgufValue::U32(512));
+        put("expert_shared_feed_forward_length", GgufValue::U32(512));
+        put("nextn_predict_layers", GgufValue::U32(1));
+        put("ssm.conv_kernel", GgufValue::U32(4));
+        put("ssm.state_size", GgufValue::U32(128));
+        put("ssm.group_count", GgufValue::U32(16));
+        put("ssm.time_step_rank", GgufValue::U32(32));
+        put("ssm.inner_size", GgufValue::U32(4096));
+        put(
+            "attention.recurrent_layers",
+            GgufValue::Array(
+                (0..41)
+                    .map(|i| GgufValue::Bool(i < 40 && (i + 1) % 4 != 0))
+                    .collect(),
+            ),
+        );
+        put("full_attention_interval", GgufValue::U32(4));
+        put("rope.dimension_count", GgufValue::U32(64));
+        put("hyper_connection.count", GgufValue::U32(4));
+        put("hyper_connection.low_rank", GgufValue::U32(256));
+        put("attention.indexer.head_count", GgufValue::U32(4));
+        put("attention.indexer.key_length", GgufValue::U32(128));
+        put("attention.indexer.top_k", GgufValue::U32(2048));
+        put(
+            "attention.compress_ratios",
+            uint_array(
+                &(0..41)
+                    .map(|i| if i == 40 || (i + 1) % 4 == 0 { 4 } else { 0 })
+                    .collect::<Vec<u64>>(),
+            ),
+        );
+        put("ple.layers", uint_array(&[1]));
+        put("ple.ngram_size", GgufValue::U32(3));
+        put("ple.heads_per_ngram", GgufValue::U32(8));
+        put("ple.conv_kernel", GgufValue::U32(4));
+        put("ple.eos_token_id", GgufValue::U32(248_044));
+        put("ple.image_token_id", GgufValue::U32(248_056));
+        put("embedding_length_per_layer_input", GgufValue::U32(128));
+        metadata.insert(
+            "general.architecture".into(),
+            GgufValue::String("qwen4exp".into()),
+        );
+        let tensor = |dims: &[u64], ggml_type: u32| GgufTensorInfo {
+            ggml_type,
+            dims: dims.to_vec(),
+            offset: 0,
+        };
+        let mut tensors = BTreeMap::new();
+        // Q5_K (13) and Q6_K (14), as published.
+        tensors.insert("token_embd.weight".into(), tensor(&[2048, 248_320], 13));
+        tensors.insert("output.weight".into(), tensor(&[2048, 248_320], 14));
+        GgufHeader {
+            version: 3,
+            metadata,
+            tensors,
+            alignment: 32,
+            data_region_start: 0,
+        }
+    }
+
+    #[test]
+    fn qwen4_35b_a3b_derives_its_40_layer_trunk_without_the_mtp_head() {
+        let arch = arch_from_gguf(&qwen4_35b_a3b_header()).expect("derives");
+
+        assert_eq!(arch.family, ModelFamily::Qwen4Exp);
+        assert_eq!(arch.num_layers, 40);
+        assert_eq!(
+            arch.full_attention_layer_mask,
+            (0..40)
+                .map(|i| if (i + 1) % 4 == 0 { 1 } else { 2 })
+                .collect::<Vec<u8>>()
+        );
+        assert_eq!(arch.hidden_size, 2048);
+        assert_eq!(arch.num_heads, 16);
+        assert_eq!(arch.num_kv_heads, 2);
+        assert_eq!(arch.num_full_kv_heads, 2);
+        assert_eq!(arch.head_dim, 256);
+        assert_eq!(arch.vocab_size, 248_320);
+        assert!(!arch.tie_word_embeddings);
+        assert_eq!(arch.num_experts, 256);
+        assert_eq!(arch.top_k_experts, 8);
+        assert_eq!(arch.moe_intermediate_size, 512);
+        assert_eq!(arch.intermediate_size, 512);
+        assert_eq!(arch.partial_rotary_factor, 0.25);
+        assert_eq!(arch.linear_attention.num_k_heads, 16);
+        assert_eq!(arch.linear_attention.num_v_heads, 32);
+        assert_eq!(arch.linear_attention.key_head_dim, 128);
+        assert_eq!(arch.linear_attention.value_head_dim, 128);
+        assert!(arch.linear_attention.output_gate_sigmoid);
+        assert_eq!(arch.hyper_connections.mult, 4);
+        assert_eq!(arch.hyper_connections.lowrank, 256);
+        assert_eq!(arch.compressed_attention.index_n_heads, 4);
+        assert_eq!(arch.compressed_attention.index_head_dim, 128);
+        assert_eq!(arch.compressed_attention.index_budget, 2048);
+        assert_eq!(arch.compressed_attention.index_top_k, 512);
+        assert_eq!(arch.compressed_attention.csa_compress_rate, 4);
+        assert_eq!(arch.ple.layer_ids, vec![2]);
+        assert_eq!(arch.ple.ple_embed_dim, 2048);
+        assert_eq!(arch.ple.eos_token_id, 248_044);
+    }
+
+    /// The head's trailing entries are dropped only when they describe a
+    /// full-attention QSA block; a head entry claiming a recurrent layer, or
+    /// an array one short of the trunk, is still refused.
+    #[test]
+    fn qwen4_head_entries_must_describe_a_full_attention_block() {
+        let mut header = qwen4_35b_a3b_header();
+        let recurrent = header
+            .metadata
+            .get_mut("qwen4exp.attention.recurrent_layers")
+            .expect("present");
+        if let GgufValue::Array(values) = recurrent {
+            values[40] = GgufValue::Bool(true);
+        }
+        let err = arch_from_gguf(&header).expect_err("recurrent head refused");
+        assert!(err.to_string().contains("recurrent_layers"), "{err}");
+
+        let mut header = qwen4_35b_a3b_header();
+        if let Some(GgufValue::Array(values)) = header
+            .metadata
+            .get_mut("qwen4exp.attention.compress_ratios")
+        {
+            values[40] = GgufValue::U64(0);
+        }
+        let err = arch_from_gguf(&header).expect_err("uncompressed head refused");
+        assert!(err.to_string().contains("compress_ratios"), "{err}");
+
+        let mut header = qwen4_35b_a3b_header();
+        if let Some(GgufValue::Array(values)) = header
+            .metadata
+            .get_mut("qwen4exp.attention.recurrent_layers")
+        {
+            values.truncate(39);
+        }
+        let err = arch_from_gguf(&header).expect_err("short array refused");
+        assert!(err.to_string().contains("recurrent_layers"), "{err}");
     }
 }
