@@ -285,16 +285,21 @@ pub fn canonicalize_qwen4_header(
 ///
 /// A tensor with exactly `lowrank` rows is already split and left alone; any
 /// other row count is left for the shape checks downstream to refuse.
+///
+/// Returns the `(down, inject)` base names it split, so the caller can give
+/// the inject the down's per-tensor width: unsloth's repo quantizes the
+/// fused tensor at 8 bits under a 4-bit default, and the new inject name has
+/// no override of its own.
 pub fn split_qwen4_fused_hc_down(
     header: &mut SafetensorsHeader,
     lowrank: u64,
     mult: u64,
-) -> Result<(), super::config::Gemma4Error> {
+) -> Result<Vec<(String, String)>, super::config::Gemma4Error> {
     const DOWN: &str = "_hyper_connection.input_mix_weight_down.";
     const INJECT: &str = "_hyper_connection.block_inject_weight.";
     let err = |detail: String| super::config::Gemma4Error::Config(detail);
     if lowrank == 0 || mult == 0 {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let fused = lowrank + mult;
     let mut splits = Vec::new();
@@ -327,6 +332,7 @@ pub fn split_qwen4_fused_hc_down(
         let cut = start + lowrank * (bytes / fused);
         splits.push((name.clone(), inject, cut));
     }
+    let mut bases = Vec::new();
     for (name, inject, cut) in splits {
         let info = header.tensors.get_mut(&name).expect("collected above");
         let mut inject_info = info.clone();
@@ -334,9 +340,12 @@ pub fn split_qwen4_fused_hc_down(
         inject_info.data_offsets.0 = cut;
         info.shape[0] = lowrank;
         info.data_offsets.1 = cut;
+        if let (Some(d), Some(i)) = (name.strip_suffix(".weight"), inject.strip_suffix(".weight")) {
+            bases.push((d.to_string(), i.to_string()));
+        }
         header.tensors.insert(inject, inject_info);
     }
-    Ok(())
+    Ok(bases)
 }
 
 /// Renames the `internvl` wrapper's doubled trunk namespace onto the

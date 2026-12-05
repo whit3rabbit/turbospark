@@ -494,7 +494,14 @@ fn fused_hyper_connection_down_splits_into_down_and_inject() {
         metadata: None,
         header_len: 0,
     };
-    split_qwen4_fused_hc_down(&mut header, 256, 4).expect("split");
+    let bases = split_qwen4_fused_hc_down(&mut header, 256, 4).expect("split");
+    assert_eq!(
+        bases,
+        [(
+            format!("{stem}.input_mix_weight_down"),
+            format!("{stem}.block_inject_weight")
+        )]
+    );
     let down = &header.tensors[&format!("{stem}.input_mix_weight_down.weight")];
     let inject = &header.tensors[&format!("{stem}.block_inject_weight.weight")];
     assert_eq!(down.shape, [256, 768]);
@@ -509,7 +516,9 @@ fn fused_hyper_connection_down_splits_into_down_and_inject() {
 
     // Split again: the down now has `lowrank` rows and is left alone.
     let before = header.tensors.clone();
-    split_qwen4_fused_hc_down(&mut header, 256, 4).expect("idempotent");
+    assert!(split_qwen4_fused_hc_down(&mut header, 256, 4)
+        .expect("idempotent")
+        .is_empty());
     assert_eq!(header.tensors, before);
 
     // A fused down beside a separate inject would read the inject twice.

@@ -439,12 +439,22 @@ pub(crate) fn stream_mlx(
             // The plain conversions also fuse `block_inject_weight` into the
             // hyper-connection down projection's last `mult` rows.
             let hc = &arch.hyper_connections;
-            repack::split_qwen4_fused_hc_down(
+            let split = repack::split_qwen4_fused_hc_down(
                 header,
                 u64::try_from(hc.lowrank).unwrap_or(0),
                 u64::try_from(hc.mult).unwrap_or(0),
             )
             .map_err(|e| e.to_string())?;
+            // The inject rows were quantized with the fused tensor, so they
+            // take its per-tensor width and group, not the default.
+            for (down, inject) in split {
+                if let Some(&bits) = quant.bits_overrides.get(&down) {
+                    quant.bits_overrides.insert(inject.clone(), bits);
+                }
+                if let Some(&group) = quant.group_overrides.get(&down) {
+                    quant.group_overrides.insert(inject, group);
+                }
+            }
         }
     }
 
