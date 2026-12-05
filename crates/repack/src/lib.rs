@@ -51,6 +51,7 @@ mod qwen2_config;
 mod qwen36_config;
 mod qwen3_config;
 mod qwen3vl_config;
+mod qwen4_norm_unshift;
 mod ranged_download;
 mod repack;
 mod resident_reader;
@@ -206,6 +207,7 @@ pub use qwen36_config::{
 };
 pub use qwen3_config::parse_qwen3_config;
 pub use qwen3vl_config::parse_qwen3_vl_config;
+pub use qwen4_norm_unshift::Qwen4NormUnshift;
 pub use ranged_download::{
     fetch_gguf_header, fetch_safetensors_header, hf_token_allowed_for_url, ByteProgressCallback,
     CancelFlag, DownloadError, HttpRangeSource, MemoryRangeSource, RangeSource,

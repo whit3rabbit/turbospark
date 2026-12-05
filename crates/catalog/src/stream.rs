@@ -432,9 +432,10 @@ pub(crate) fn stream_mlx(
 
     // qwen4_exp: the plain mlx-community and unsloth MLX conversions spell
     // the trunk `model.*`; the oQ ones already use `language_model.*`.
+    let mut qwen4_mlx_lm = false;
     if family == ModelFamily::Qwen4Exp {
         for header in &mut headers {
-            repack::canonicalize_qwen4_header(header).map_err(|e| e.to_string())?;
+            qwen4_mlx_lm |= repack::canonicalize_qwen4_header(header).map_err(|e| e.to_string())?;
             // The plain conversions also fuse `block_inject_weight` into the
             // hyper-connection down projection's last `mult` rows.
             let hc = &arch.hyper_connections;
@@ -556,6 +557,27 @@ pub(crate) fn stream_mlx(
             None => s as &dyn RangeSource,
         })
         .collect();
+    // mlx-lm's qwen4 conversions (the `model.*` spelling) bake `+1` into the
+    // zero-centred norms, which this runtime applies itself; read them raw.
+    let unshifted: Vec<repack::Qwen4NormUnshift> = if qwen4_mlx_lm {
+        headers
+            .iter()
+            .zip(source_refs.iter().copied())
+            .map(|(h, s)| repack::Qwen4NormUnshift::new(h, s))
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?
+    } else {
+        Vec::new()
+    };
+    let source_refs: Vec<&dyn RangeSource> = if qwen4_mlx_lm {
+        progress(&format!(
+            "mlx-lm qwen4 conversion: {} zero-centred norms read with their +1 removed",
+            unshifted.iter().map(|u| u.len()).sum::<usize>()
+        ));
+        unshifted.iter().map(|u| u as &dyn RangeSource).collect()
+    } else {
+        source_refs
+    };
     let quantized = match (quantize_on_install, source_layout) {
         (Some(bits), Some(layout)) => {
             // The mean cross-checks a norm SHIFT, so only a family that shifts

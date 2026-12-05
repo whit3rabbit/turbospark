@@ -161,11 +161,11 @@ they do not fit beside a 36 GB working disk. Treat them as unverified.
 
 Three MLX layouts are published, and all three now install:
 
-| Layout | Repos | Trunk names | Hyper-connection inject | PLE table |
-| --- | --- | --- | --- | --- |
-| oQ | `mlx-community/Qwen4-35B-A3B-oQ{3,4,5}e-mtp` | `language_model.*` | separate `block_inject_weight` | 128 padded shards plus three int64 buffers |
-| plain | `mlx-community/Qwen4-35B-A3B-{3,4}bit[-text]` | `model.*`, `lm_head.*` | fused as the last 4 rows of `input_mix_weight_down` | one tensor per hash head (16), no buffers |
-| unsloth | `unsloth/Qwen4-35B-A3B-MLX-4bit` | `model.*`, `lm_head.*` | fused, as plain | per head, as plain |
+| Layout | Repos | Trunk names | Hyper-connection inject | PLE table | Centred norms |
+| --- | --- | --- | --- | --- | --- |
+| oQ | `mlx-community/Qwen4-35B-A3B-oQ{3,4,5}e-mtp` | `language_model.*` | separate `block_inject_weight` | 128 padded shards plus three int64 buffers | raw |
+| plain | `mlx-community/Qwen4-35B-A3B-{3,4}bit[-text]` | `model.*`, `lm_head.*` | fused as the last 4 rows of `input_mix_weight_down` | one tensor per hash head (16), no buffers | `+1` baked in |
+| unsloth | `unsloth/Qwen4-35B-A3B-MLX-4bit` | `model.*`, `lm_head.*` | fused, as plain | per head, as plain | `+1` baked in |
 
 What intake needed:
 
@@ -189,6 +189,16 @@ What intake needed:
   derivation is pinned to the buffers oQ4e ships
   (`plain_layout_buffers_match_the_oq_checkpoint`). oQ's
   `ngram_embedding.weight_scale` is 1.0 and unused.
+- Norm offset. mlx-lm's conversions (the plain and unsloth repos) store
+  `w + 1` for the zero-centred norms: every `hc_norm`, `q_norm`/`k_norm`,
+  the indexer's `q_layernorm`/`k_layernorm` and the three PLE norms are
+  exactly 1.0 above oQ4e's, and `linear_attn.norm` (a plain `x * w` norm)
+  is identical. The qwen4 runtime applies `1 + w` itself, as the GGUF and
+  oQ weights expect, so the first plain 3-bit install read the offset twice
+  and scored perplexity 1,013,413 on the gate. `Qwen4NormUnshift` now reads
+  those tensors with 1.0 subtracted whenever the header was spelled
+  `model.*`. The opposite of the qwen35 families, whose runtime reads the
+  `+1` form and whose HF sources are shifted up at install.
 - The oQ repos ship `tiktoken.model` and no `tokenizer.json`, so they take
   the tokenizer and template from unsloth's MLX repo.
 

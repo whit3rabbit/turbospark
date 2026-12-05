@@ -412,7 +412,7 @@ fn model_spelled_qwen4_headers_canonicalize_onto_the_walk_namespace() {
         "model.vision_tower.blocks.0.attn.qkv.weight",
         "lm_head.weight",
     ]);
-    canonicalize_qwen4_header(&mut h).expect("renames");
+    assert!(canonicalize_qwen4_header(&mut h).expect("renames"));
     let names: Vec<&str> = h.tensors.keys().map(String::as_str).collect();
     assert_eq!(
         names,
@@ -439,7 +439,7 @@ fn model_spelled_qwen4_headers_canonicalize_onto_the_walk_namespace() {
 
     // An already-canonical header (the oQ repos) is left untouched.
     let mut canonical = header_of(&["language_model.model.embed_tokens.weight"]);
-    canonicalize_qwen4_header(&mut canonical).expect("no-op");
+    assert!(!canonicalize_qwen4_header(&mut canonical).expect("no-op"));
     assert!(canonical
         .tensors
         .contains_key("language_model.model.embed_tokens.weight"));

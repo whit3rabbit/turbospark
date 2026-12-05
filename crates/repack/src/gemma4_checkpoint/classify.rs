@@ -235,15 +235,19 @@ pub fn qwen4_canonical_name(name: &str) -> Option<String> {
 /// Renames a `qwen4_exp` header onto the canonical namespace
 /// ([`qwen4_canonical_name`]). Refuses a header that carries both spellings,
 /// which would otherwise merge two trunks by name.
+///
+/// Returns whether anything was renamed: the `model.*` spelling marks an
+/// mlx-lm conversion, whose zero-centred norms carry a baked `+1`
+/// (`Qwen4NormUnshift`).
 pub fn canonicalize_qwen4_header(
     header: &mut SafetensorsHeader,
-) -> Result<(), super::config::Gemma4Error> {
+) -> Result<bool, super::config::Gemma4Error> {
     let has_source = header
         .tensors
         .keys()
         .any(|n| qwen4_canonical_name(n).is_some());
     if !has_source {
-        return Ok(());
+        return Ok(false);
     }
     if header
         .tensors
@@ -264,7 +268,7 @@ pub fn canonicalize_qwen4_header(
         }
     }
     header.tensors = renamed;
-    Ok(())
+    Ok(true)
 }
 
 /// Splits the plain MLX conversions' fused hyper-connection down projection
