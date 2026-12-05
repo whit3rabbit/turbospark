@@ -276,10 +276,10 @@ const NOT_BATCHED_DTYPE: &str = "the batched verify covers INT4-affine (4) and t
 // in all three at once when `5640c3f` gave the routed pair a batched kernel.
 fn moe() -> String {
     format!(
-        "{MOE_SPECULATION_BLOCKER_MARKER}: this install routes to 128 experts, and no \
-         published MoE conversion of this architecture ships a drafter this port can \
-         ingest (every mlx conversion drops mtp.*). The batched routed verify itself \
-         runs, so this is a checkpoint gap and not a missing kernel"
+        "{MOE_SPECULATION_BLOCKER_MARKER}: this install routes to 128 experts, and this \
+         port has no MoE drafter: the mtp.* heads some conversions ship (the Qwen4 oQ \
+         -mtp repos) are full MoE layers it does not run. The batched routed verify \
+         itself runs, so the gap is the head, not a missing kernel"
     )
 }
 

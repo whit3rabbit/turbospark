@@ -119,7 +119,7 @@ pub use kv_quant::{
 pub use kv_quant_attention::{causal_attention_tq, TqTables};
 pub use mla::{mla_absorb_q, mla_attention_decode, mla_kv_norm, mla_rope_window, mla_v_combine};
 pub use moe::{apply_streamed_routed, gelu_tanh, run_ffn};
-pub use ple::{dequant_ngram_row, dilated_conv_step, ple_gate};
+pub use ple::{dequant_ngram_row, dequant_ngram_row_bits, dilated_conv_step, ple_gate};
 pub use qsa_indexer::{pool_blocks_mean, score_blocks, select_blocks};
 pub use quant::{
     bf16_to_f32, dequant_int4_gemv, dequant_int8_gemv, dequantize_int4_affine,

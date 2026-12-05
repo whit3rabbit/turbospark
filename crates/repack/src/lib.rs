@@ -51,6 +51,7 @@ mod qwen2_config;
 mod qwen36_config;
 mod qwen3_config;
 mod qwen3vl_config;
+mod qwen4_norm_unshift;
 mod ranged_download;
 mod repack;
 mod resident_reader;
@@ -94,22 +95,24 @@ pub use flint_rebalance::{
 };
 pub use gemma4_checkpoint::{
     canonicalize_deepseek_vl2_header, canonicalize_flint_header, canonicalize_idefics3_header,
-    canonicalize_internvl_header, canonicalize_qwen2_header, canonicalize_vision_header,
-    classify_for_family, classify_gemma4, convert_raw_to_fp16, drop_gemma4_unified_audio,
-    gemma4_manifest_quant, gguf_mxfp4_row_bytes, graft_qwen_gdn_dense_mtp_head,
-    is_supported_affine_shape, manifest_quant, manifest_quant_for, mlx_mxfp4_dequant_to_bf16,
-    mlx_mxfp4_reblock_to_gguf, narrow_raw_to_bf16, orchestrate_gemma4_checkpoint,
-    orchestrate_gemma4_checkpoint_sharded, parse_deepseek_ocr_vision_config,
-    parse_deepseek_vl2_vision_config, parse_gemma4_config, parse_gemma4_quantization,
-    parse_gemma4_unified_vision_config, parse_gemma4_vision_config, parse_idefics3_vision_config,
-    parse_inkling2_vision_config, parse_internvl_vision_config, parse_lfm3_vl_vision_config,
-    parse_llava_next_vision_config, parse_llava_onevision_vision_config, parse_llava_vision_config,
-    parse_mage_vl_vision_config, parse_pixtral_vision_config, parse_prism_hadamard,
+    canonicalize_internvl_header, canonicalize_qwen2_header, canonicalize_qwen4_header,
+    canonicalize_vision_header, classify_for_family, classify_gemma4, convert_raw_to_fp16,
+    drop_gemma4_unified_audio, gemma4_manifest_quant, gguf_mxfp4_row_bytes,
+    graft_qwen_gdn_dense_mtp_head, is_supported_affine_shape, manifest_quant, manifest_quant_for,
+    mlx_mxfp4_dequant_to_bf16, mlx_mxfp4_reblock_to_gguf, narrow_raw_to_bf16,
+    orchestrate_gemma4_checkpoint, orchestrate_gemma4_checkpoint_sharded,
+    parse_deepseek_ocr_vision_config, parse_deepseek_vl2_vision_config, parse_gemma4_config,
+    parse_gemma4_quantization, parse_gemma4_unified_vision_config, parse_gemma4_vision_config,
+    parse_idefics3_vision_config, parse_inkling2_vision_config, parse_internvl_vision_config,
+    parse_lfm3_vl_vision_config, parse_llava_next_vision_config,
+    parse_llava_onevision_vision_config, parse_llava_vision_config, parse_mage_vl_vision_config,
+    parse_pixtral_vision_config, parse_prism_hadamard, parse_qwen4_quantization,
     pass_through_packed, pass_through_packed_qwen2, pixtral_special_token_ids,
-    read_clip_vision_entries, read_deepseek_ocr_vision_entries, read_idefics3_vision_entries,
-    read_inkling2_vision_entries, read_internvl_vision_entries, read_onevision_vision_entries,
-    read_pixtral_vision_entries, read_siglip_vision_entries, read_vision_entries,
-    read_vision_entries_quantized, vision_arch_for_manifest, vision_should_ingest,
+    qwen4_admits_affine_shape, read_clip_vision_entries, read_deepseek_ocr_vision_entries,
+    read_idefics3_vision_entries, read_inkling2_vision_entries, read_internvl_vision_entries,
+    read_onevision_vision_entries, read_pixtral_vision_entries, read_siglip_vision_entries,
+    read_vision_entries, read_vision_entries_quantized, reexpressed_affine_bits,
+    split_qwen4_fused_hc_down, vision_arch_for_manifest, vision_should_ingest,
     write_deepseek_vl2_install_streamed, write_flint_install_streamed, write_gemma4_install,
     write_gemma4_install_streamed, write_lfm3_install_streamed, write_llama_dense_install_streamed,
     write_muse_glimmer_install, write_muse_glimmer_install_streamed, write_ngram_table,
@@ -204,6 +207,7 @@ pub use qwen36_config::{
 };
 pub use qwen3_config::parse_qwen3_config;
 pub use qwen3vl_config::parse_qwen3_vl_config;
+pub use qwen4_norm_unshift::Qwen4NormUnshift;
 pub use ranged_download::{
     fetch_gguf_header, fetch_safetensors_header, hf_token_allowed_for_url, ByteProgressCallback,
     CancelFlag, DownloadError, HttpRangeSource, MemoryRangeSource, RangeSource,

@@ -28,15 +28,13 @@ use model_io::ArchConfig;
 use super::config::Gemma4Error;
 use super::shards::Gemma4Shards;
 
-/// The n-gram table's own affine group size: 32, against `AFFINE_GROUP_SIZE`
-/// (64) everywhere else in this checkpoint. 160 values (one head's row) is
-/// not divisible by 64; it is by 32.
+/// The Flash-Next n-gram table's own affine group size: 32, against
+/// `AFFINE_GROUP_SIZE` (64) everywhere else in that checkpoint. 160 values
+/// (one head's row) is not divisible by 64; it is by 32. Other conversions
+/// use other groups (unsloth's Qwen4 MLX repo: 64), so
+/// [`write_ngram_table`] reads the group and width off the shards and this
+/// constant only names the shared parser's exemption.
 pub const NGRAM_GROUP_SIZE: u64 = 32;
-
-/// Bits per value. [`NgramTableSpec::validate`] already refuses anything
-/// else; named here so [`write_ngram_table`] states the constraint rather
-/// than repeating the literal.
-pub const NGRAM_BITS: u64 = 4;
 
 /// What the table's shape is, before any bytes are written.
 ///
@@ -118,7 +116,7 @@ impl NgramTableSpec {
                 detail,
             })
         };
-        if self.bits != 4 {
+        if !matches!(self.bits, 2 | 3 | 4 | 5 | 6 | 8) {
             return bad(format!("{}-bit rows have no dequantizer here", self.bits));
         }
         if self.group_size == 0 || self.head_dim == 0 || self.head_dim % self.group_size != 0 {
@@ -191,6 +189,12 @@ impl NgramTableWriter {
         scales: &[u8],
         biases: &[u8],
     ) -> Result<(), Gemma4Error> {
+        if self.written_rows != self.next_shard * self.spec.rows_per_shard {
+            return Err(Gemma4Error::ShapeMismatch {
+                tensor: format!("ngram_table shard {shard}"),
+                detail: "a whole shard cannot follow a partial row run".to_string(),
+            });
+        }
         if shard != self.next_shard {
             return Err(Gemma4Error::ShapeMismatch {
                 tensor: format!("ngram_table shard {shard}"),
@@ -207,6 +211,64 @@ impl NgramTableWriter {
                 tensor: "ngram_table".to_string(),
                 detail: "rows per shard do not fit this platform".to_string(),
             })?;
+        self.append(
+            &format!("ngram_table shard {shard}"),
+            rows,
+            weight,
+            scales,
+            biases,
+        )?;
+        self.next_shard += 1;
+        Ok(())
+    }
+
+    /// Appends `rows` rows at the next global row id, for a source whose
+    /// tables do not split into equal shards (the plain MLX conversions keep
+    /// one table per hash head, each a different prime long). The caller owns
+    /// the order exactly as `write_shard`'s does; `finish` checks the total.
+    pub fn write_rows(
+        &mut self,
+        label: &str,
+        rows: u64,
+        weight: &[u8],
+        scales: &[u8],
+        biases: &[u8],
+    ) -> Result<(), Gemma4Error> {
+        let total = self.spec.rows()?;
+        let end = self
+            .written_rows
+            .checked_add(rows)
+            .filter(|end| *end <= total);
+        let Some(end) = end else {
+            return Err(Gemma4Error::ShapeMismatch {
+                tensor: label.to_string(),
+                detail: format!(
+                    "{rows} rows after {} overrun the table's {total}",
+                    self.written_rows
+                ),
+            });
+        };
+        let rows_usize = usize::try_from(rows).map_err(|_| Gemma4Error::ShapeMismatch {
+            tensor: label.to_string(),
+            detail: "row count does not fit this platform".to_string(),
+        })?;
+        self.append(label, rows_usize, weight, scales, biases)?;
+        // Shard bookkeeping follows the rows so `finish`'s count check holds.
+        if self.spec.rows_per_shard > 0 {
+            self.next_shard = end / self.spec.rows_per_shard;
+        }
+        Ok(())
+    }
+
+    fn append(
+        &mut self,
+        label: &str,
+        rows: usize,
+        weight: &[u8],
+        scales: &[u8],
+        biases: &[u8],
+    ) -> Result<(), Gemma4Error> {
+        let shard = label;
         let w =
             usize::try_from(self.spec.weight_bytes()?).map_err(|_| Gemma4Error::ShapeMismatch {
                 tensor: "ngram_table".to_string(),
@@ -226,12 +288,12 @@ impl NgramTableWriter {
             let want = rows
                 .checked_mul(stride)
                 .ok_or_else(|| Gemma4Error::ShapeMismatch {
-                    tensor: format!("ngram_table shard {shard} {name}"),
+                    tensor: format!("{shard} {name}"),
                     detail: "plane byte length overflows this platform".to_string(),
                 })?;
             if plane.len() != want {
                 return Err(Gemma4Error::ShapeMismatch {
-                    tensor: format!("ngram_table shard {shard} {name}"),
+                    tensor: format!("{shard} {name}"),
                     detail: format!("{} bytes, expected {rows} rows x {stride}", plane.len()),
                 });
             }
@@ -258,7 +320,6 @@ impl NgramTableWriter {
                 .write_all(&record)
                 .map_err(|e| Gemma4Error::Config(e.to_string()))?;
         }
-        self.next_shard += 1;
         self.written_rows += rows as u64;
         Ok(())
     }
@@ -275,7 +336,7 @@ impl NgramTableWriter {
         head_vocab_sizes: Vec<i64>,
         head_offsets: Vec<i64>,
     ) -> Result<(), Gemma4Error> {
-        if self.next_shard != self.spec.shards {
+        if self.next_shard != self.spec.shards || self.written_rows != self.spec.rows()? {
             return Err(Gemma4Error::ShapeMismatch {
                 tensor: "ngram_table".to_string(),
                 detail: format!(
@@ -426,6 +487,58 @@ pub fn write_ngram_table(
                 detail: "ngram shard weight tensor has no rows dimension".to_string(),
             })?;
 
+    // Width and group read off the same artifact: the oQ conversions ship
+    // 4- and 5-bit shards at group 32, unsloth's MLX repo 4-bit at group 64,
+    // and an override-free conversion the checkpoint's default width.
+    let head_dim_u64 = u64::try_from(arch.ple.head_dim()).unwrap_or(0);
+    let (bits, group_size) = {
+        let first_scales = ngram_tensor_name(first_roles, first_shard, "scales")?;
+        let words = shards
+            .info(first_weight)?
+            .shape
+            .get(1)
+            .copied()
+            .unwrap_or(0);
+        let groups = shards
+            .info(first_scales)?
+            .shape
+            .get(1)
+            .copied()
+            .unwrap_or(0);
+        let shape_err = |detail: String| Gemma4Error::ShapeMismatch {
+            tensor: first_weight.to_string(),
+            detail,
+        };
+        if head_dim_u64 == 0 || (words * 32) % head_dim_u64 != 0 {
+            return Err(shape_err(format!(
+                "{words} packed words per row is not a whole bit width over {head_dim_u64} values"
+            )));
+        }
+        if groups == 0 || head_dim_u64 % groups != 0 {
+            return Err(shape_err(format!(
+                "{groups} scales per row do not divide {head_dim_u64} values into groups"
+            )));
+        }
+        (words * 32 / head_dim_u64, head_dim_u64 / groups)
+    };
+
+    // No hashing buffers means the plain per-head layout: see
+    // `write_per_head_table`. A split table that lost one buffer is refused
+    // there too, because its shard rows then miss the derived head sizes.
+    if plan.meta.is_empty() {
+        let layer_index = u64::try_from(layer_index).map_err(|_| {
+            Gemma4Error::Config(format!("PLE layer index {layer_index} is negative"))
+        })?;
+        return write_per_head_table(
+            shards,
+            arch,
+            plan,
+            dir,
+            (layer_index, bits, group_size),
+            progress,
+        );
+    }
+
     let spec = NgramTableSpec {
         rows_per_shard,
         shards: u64::try_from(plan.shards.len()).map_err(|_| Gemma4Error::ShapeMismatch {
@@ -438,8 +551,8 @@ pub fn write_ngram_table(
                 arch.ple.head_dim()
             ))
         })?,
-        group_size: NGRAM_GROUP_SIZE,
-        bits: NGRAM_BITS,
+        group_size,
+        bits,
         layer_index: u64::try_from(layer_index).map_err(|_| {
             Gemma4Error::Config(format!("PLE layer index {layer_index} is negative"))
         })?,
@@ -496,6 +609,121 @@ pub fn write_ngram_table(
     writer.finish(multipliers, head_vocab_sizes, head_offsets)?;
     progress(&format!("n-gram table written ({rows} rows)"));
     Ok(())
+}
+
+/// Writes the plain MLX conversions' per-head n-gram tables as one table.
+///
+/// mlx-community's plain repos and unsloth's MLX repo keep each of the
+/// `ngram_heads` hash heads as its own `[vocab_h, row]` tensor and ship none
+/// of the three int64 buffers. Concatenated in head order they are exactly
+/// the split layout's rows (that one only pads the tail to a multiple of
+/// `split_ngram_parts`, and no hash reaches the pad), so the install format
+/// and the runtime read them unchanged.
+///
+/// **THE BUFFERS ARE DERIVED HERE, AND THE ARTIFACT CHECKS THE DERIVATION.**
+/// `read_i64_buffer`'s rule is to read them verbatim; this layout has none to
+/// read. Every head's row count must equal its derived prime size, which pins
+/// sizes and offsets to the artifact. The multipliers have no such witness in
+/// this layout: their derivation is pinned to the oQ checkpoints' shipped
+/// buffer by `plain_layout_buffers_match_the_oq_checkpoint`.
+fn write_per_head_table(
+    shards: &Gemma4Shards<'_>,
+    arch: &ArchConfig,
+    plan: &NgramPlan,
+    dir: &Path,
+    (layer_index, bits, group_size): (u64, u64, u64),
+    mut progress: impl FnMut(&str),
+) -> Result<(), Gemma4Error> {
+    let (multipliers, sizes, offsets) = derive_ngram_buffers(arch)?;
+    let heads = sizes.len();
+    let indices: Vec<usize> = plan.shards.keys().copied().collect();
+    if indices != (0..heads).collect::<Vec<_>>() {
+        return Err(Gemma4Error::ShapeMismatch {
+            tensor: "ngram_table".to_string(),
+            detail: format!(
+                "per-head tables {indices:?} are not the {heads} heads the config derives, and \
+                 the checkpoint ships no hashing buffers to address them otherwise"
+            ),
+        });
+    }
+    let total: i64 = sizes.iter().sum();
+    let spec = NgramTableSpec {
+        rows_per_shard: u64::try_from(total).map_err(|_| {
+            Gemma4Error::Config(format!("derived n-gram row total {total} is negative"))
+        })?,
+        shards: 1,
+        head_dim: u64::try_from(arch.ple.head_dim()).map_err(|_| {
+            Gemma4Error::Config(format!(
+                "PLE head dimension {} is not positive",
+                arch.ple.head_dim()
+            ))
+        })?,
+        group_size,
+        bits,
+        layer_index,
+    };
+    let mut writer = NgramTableWriter::create(dir, spec)?;
+    for (head, roles) in &plan.shards {
+        let rows = u64::try_from(sizes[*head])
+            .map_err(|_| Gemma4Error::Config(format!("derived head {head} size is negative")))?;
+        let weight_name = ngram_tensor_name(roles, *head, "weight")?;
+        let scale_name = ngram_tensor_name(roles, *head, "scales")?;
+        let bias_name = ngram_tensor_name(roles, *head, "biases")?;
+        validate_plane_metadata(shards, weight_name, "U32", rows, spec.weight_bytes()?, 4)?;
+        validate_plane_metadata(shards, scale_name, "BF16", rows, spec.companion_bytes()?, 2)?;
+        validate_plane_metadata(shards, bias_name, "BF16", rows, spec.companion_bytes()?, 2)?;
+        let weight = shards.read(weight_name)?;
+        let scales = shards.read(scale_name)?;
+        let biases = shards.read(bias_name)?;
+        writer.write_rows(
+            &format!("ngram_table head {head}"),
+            rows,
+            &weight,
+            &scales,
+            &biases,
+        )?;
+        progress(&format!("n-gram head {head} of {heads} written"));
+    }
+    writer.finish(multipliers, sizes, offsets)?;
+    progress(&format!("n-gram table written ({total} rows)"));
+    Ok(())
+}
+
+/// The three hashing buffers as the reference derives them from the config:
+/// `(layer_multipliers, ngram_heads_vocab_sizes, ngram_heads_offsets)`, heads
+/// ordered bigram first. The multiplier layer index is the position in the
+/// PLE layer list, so a one-PLE-layer model derives at 0.
+pub(crate) fn derive_ngram_buffers(
+    arch: &ArchConfig,
+) -> Result<(Vec<i64>, Vec<i64>, Vec<i64>), Gemma4Error> {
+    let ple = &arch.ple;
+    let [_] = ple.layer_ids[..] else {
+        return Err(Gemma4Error::Config(format!(
+            "{} PLE layers; deriving the n-gram buffers needs exactly one",
+            ple.layer_ids.len()
+        )));
+    };
+    if ple.heads_per_ngram < 1 || ple.ngram_size < 2 || ple.ngram_vocab_size_base < 2 {
+        return Err(Gemma4Error::Config(
+            "the PLE config cannot derive n-gram hash heads".to_string(),
+        ));
+    }
+    let multipliers =
+        model_io::build_layer_multipliers(arch.vocab_size, ple.ngram_size, 0, ple.seed);
+    let mut running = 0i64;
+    let mut sizes = Vec::new();
+    let mut offsets = Vec::new();
+    for order in 0..ple.ngram_size - 1 {
+        let (s, o) = model_io::derive_head_vocab_and_offsets(
+            ple.ngram_vocab_size_base,
+            ple.heads_per_ngram,
+            order * ple.heads_per_ngram,
+            &mut running,
+        );
+        sizes.extend(s);
+        offsets.extend(o);
+    }
+    Ok((multipliers, sizes, offsets))
 }
 
 fn validate_plane_metadata(
@@ -591,4 +819,67 @@ fn read_i64_buffer(
         .chunks_exact(8)
         .map(|c| i64::from_le_bytes(c.try_into().expect("chunks_exact(8)")))
         .collect())
+}
+
+#[cfg(test)]
+mod derive_tests {
+    use super::*;
+
+    /// The derivation the plain per-head layout relies on, against the
+    /// buffers `mlx-community/Qwen4-35B-A3B-oQ4e-mtp` ships
+    /// (rev 1818a053, `language_model.model.layers.1.ple.ple_embedding.*`)
+    /// for the same config: vocab 248320, ngram_size 3, 8 heads per order,
+    /// base 10,000,000, seed 1234 (the reference default; no config key).
+    #[test]
+    fn plain_layout_buffers_match_the_oq_checkpoint() {
+        let mut arch = model_io::qwen4_exp_125b_a6b();
+        arch.vocab_size = 248_320;
+        arch.ple.ngram_size = 3;
+        arch.ple.heads_per_ngram = 8;
+        arch.ple.ngram_vocab_size_base = 10_000_000;
+        arch.ple.seed = 1234;
+        arch.ple.layer_ids = vec![2];
+        let (multipliers, sizes, offsets) = derive_ngram_buffers(&arch).expect("derive");
+        assert_eq!(
+            multipliers,
+            [23_703_573_157_769, 20_109_073_645_365, 8_052_911_324_071]
+        );
+        assert_eq!(
+            sizes,
+            [
+                10_000_019, 10_000_079, 10_000_103, 10_000_121, 10_000_139, 10_000_141, 10_000_169,
+                10_000_189, 10_000_223, 10_000_229, 10_000_247, 10_000_253, 10_000_261, 10_000_271,
+                10_000_303, 10_000_339,
+            ]
+        );
+        assert_eq!(
+            offsets,
+            [
+                0,
+                10_000_019,
+                20_000_098,
+                30_000_201,
+                40_000_322,
+                50_000_461,
+                60_000_602,
+                70_000_771,
+                80_000_960,
+                90_001_183,
+                100_001_412,
+                110_001_659,
+                120_001_912,
+                130_002_173,
+                140_002_444,
+                150_002_747,
+            ]
+        );
+    }
+
+    /// Two PLE layers have no single derivation index; refused, not guessed.
+    #[test]
+    fn derivation_refuses_two_ple_layers() {
+        let mut arch = model_io::qwen4_exp_125b_a6b();
+        arch.ple.layer_ids = vec![2, 4];
+        assert!(derive_ngram_buffers(&arch).is_err());
+    }
 }
