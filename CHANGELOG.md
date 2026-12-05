@@ -13,6 +13,23 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Added
+- Qwen4-35B-A3B MLX conversions: mlx-community's oQ3e/oQ4e/oQ5e, plain
+  3-bit and 4-bit (and `-text`), and unsloth's MLX 4-bit are accepted at
+  intake. oQ3e is installed and gated; the others are covered by unit and
+  synthetic-install tests only. Routed experts run at 3, 4, 5, 6 and 8
+  bits, wider resident tensors are re-expressed losslessly onto the INT4
+  and INT8 kernels, the plain layouts' fused hyper-connection inject rows
+  are split at intake, and their per-head PLE tables are concatenated into
+  the usual table.
+- Every PLE table type unsloth's Qwen4-35B-A3B GGUF files ship (IQ4_NL,
+  Q5_1, Q8_0, BF16) is read. The BF16 file still cannot run: its routed
+  experts are BF16, which has no decode pair.
+- Catalog rows `qwen4-35b-a3b-ud-iq1-s`, `qwen4-35b-a3b-ud-iq1-m` and
+  `qwen4-35b-a3b-oq3e`, status `runs`, each quality-gated on Apple M4 Max.
+  The oQ conversions' MTP head is not used: see `docs/QWEN4_EXP.md` for why
+  it would not speed up decode on this engine.
+
 ## [0.14.0] - 2026-12-04
 
 ### Added

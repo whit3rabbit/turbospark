@@ -125,7 +125,7 @@ and 16 expert slots; no row frozen, so these are measured, not asserted):
   sparse-versus-dense gap or a QSA fault specific to its shape is open: it
   needs a cross-engine check against llama.cpp past position 2,048.
 
-The MTP head is not wired.
+The MTP head is not wired (see "MTP does not pay on this engine" below).
 
 ### Quant coverage across unsloth's files (2026-12-05)
 
@@ -152,6 +152,77 @@ Two gaps were found:
   BF16 pair (`from_gguf_dtype` has no `bf16` arm), so that file cannot run.
   Not tried: it is about 112 GB. `--quantize` covers safetensors pulls, not
   GGUF, so there is no requantize-on-install path for it either.
+
+The four big files (UD-Q6_K 47.4 GiB, UD-Q6_K_XL 48.6, Q8_0 55.9,
+UD-Q8_K_XL 58.0) are kernel-complete by the probe but were not installed:
+they do not fit beside a 36 GB working disk. Treat them as unverified.
+
+### MLX conversions (2026-12-05)
+
+Three MLX layouts are published, and all three now install:
+
+| Layout | Repos | Trunk names | Hyper-connection inject | PLE table |
+| --- | --- | --- | --- | --- |
+| oQ | `mlx-community/Qwen4-35B-A3B-oQ{3,4,5}e-mtp` | `language_model.*` | separate `block_inject_weight` | 128 padded shards plus three int64 buffers |
+| plain | `mlx-community/Qwen4-35B-A3B-{3,4}bit[-text]` | `model.*`, `lm_head.*` | fused as the last 4 rows of `input_mix_weight_down` | one tensor per hash head (16), no buffers |
+| unsloth | `unsloth/Qwen4-35B-A3B-MLX-4bit` | `model.*`, `lm_head.*` | fused, as plain | per head, as plain |
+
+What intake needed:
+
+- Widths. Routed experts ship at 3, 4, 5, 6 and 8 bits at group 64; the
+  width-generic routed pair (`moe_phase{1,2}_*_int{5,6,8}`) runs 5, 6 and
+  8, and 3 and 4 run on the INT4 pair. Resident tensors at 3/4 bits are
+  re-expressed losslessly as INT4, and 5/6/8 as INT8 (group 64, a group-128
+  tensor repeats its companions). The PLE table keeps its own width
+  (2..8 bits) and is dequantized on the host.
+- Names. `model.*` and `lm_head.*` are renamed onto `language_model.*`,
+  including the quantization override keys. `mtp.*` is left out.
+- Fused inject. `split_qwen4_fused_hc_down` splits rows `0..lowrank` (down)
+  from the last `mult` rows (inject) by header rewrite, as two byte-range
+  views. The order was checked on real bytes: plain 3-bit layer 0 rows
+  against oQ4e's separate tensors correlate 0.96 to 0.97 in that order and
+  about 0 in the other.
+- Per-head PLE. The 16 head tables, concatenated in head order, are the
+  oQ table without its tail padding, so the install format is unchanged.
+  The three buffers are derived from the config (`derive_ngram_buffers`).
+  Each head's row count must equal its derived prime size, and the
+  derivation is pinned to the buffers oQ4e ships
+  (`plain_layout_buffers_match_the_oq_checkpoint`). oQ's
+  `ngram_embedding.weight_scale` is 1.0 and unused.
+- The oQ repos ship `tiktoken.model` and no `tokenizer.json`, so they take
+  the tokenizer and template from unsloth's MLX repo.
+
+### Results (Apple M4 Max, AC, 35B-A3B quality gate at 2,048 context and 16 expert slots)
+
+Determinism is asserted; no ChipQuality row is frozen, so perplexity and
+digests are measured readings. Decode figures are single short runs.
+
+| Install | Source rev | Install size | Perplexity | Greedy digest | Decode tok/s |
+| --- | --- | --- | --- | --- | --- |
+| GGUF UD-IQ1_S | `85a51187` | 19.7 GiB | 5.1743 | `d6c5a27f...` | 16.0 |
+| GGUF UD-IQ1_M | `85a51187` | 20.7 GiB | 4.9899 | `a158f36f...` | 15.2 |
+| GGUF UD-Q4_K_XL | `0813a7b7` | 35.7 GB | 5.5412 | `209a18b8...` | 20.6 |
+| MLX oQ3e | `ef6dc3d4` | 27.9 GiB | 5.6619 | `9a4b399f...` | 12.5 to 26.5 |
+
+Catalog rows `qwen4-35b-a3b-ud-iq1-s`, `qwen4-35b-a3b-ud-iq1-m` and
+`qwen4-35b-a3b-oq3e` are status `runs`. The plain and unsloth MLX layouts,
+oQ4e, oQ5e and the remaining unsloth GGUF quants were queued but not yet
+run when this was written; a layout with no row above has only the unit
+and synthetic-install tests behind it.
+
+### MTP does not pay on this engine (2026-12-05)
+
+The oQ `-mtp` repos carry the `mtp.*` head, so the artifact exists. It is
+not wired, on measured cost. On oQ3e, one process, warm: a 693-token prompt
+prefills in 25.3 to 30.3 s (23 to 27 tok/s, 37 to 44 ms per token), and
+decode runs at best 38 ms per token. Verify runs on the prefill path, so a
+round that checks k draft tokens costs about k+1 decode steps and returns
+at most k+1 tokens: even full acceptance does not beat plain decode, and
+the head itself (a QSA layer, a routed MoE with its own experts and
+hyper-connections) costs more on top, as does replay on rejection, since
+GDN, PLE conv and n-gram state have no rollback. MTP needs verify to cost
+well under a decode step per token first, which means a batched routed
+prefill that wins on this install, not just one that runs.
 
 ## Evidence map
 
