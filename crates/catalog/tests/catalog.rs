@@ -116,6 +116,11 @@ fn every_gguf_row_takes_its_sidecars_from_another_repo() {
     }
 }
 
+/// MLX rows whose own repository lacks a file the tokenizer needs, so the
+/// sidecars come from another repo. `qwen4-35b-a3b-oq3e`: the oQ conversions
+/// ship `tiktoken.model` and no `tokenizer.json`; unsloth's MLX repo has it.
+const CROSS_REPO_MLX_SIDECARS: &[&str] = &["qwen4-35b-a3b-oq3e"];
+
 /// An MLX row is the mirror: one repository holds both, and naming a file
 /// would be meaningless because the walk reads the shard index.
 #[test]
@@ -129,11 +134,20 @@ fn every_mlx_row_is_self_contained_and_names_no_file() {
             "mlx row {} names a file",
             entry.alias
         );
+        if CROSS_REPO_MLX_SIDECARS.contains(&entry.alias.as_str()) {
+            assert_ne!(
+                entry.sidecar_repo(),
+                entry.source.repo,
+                "{} is listed as taking sidecars from elsewhere but does not",
+                entry.alias
+            );
+            continue;
+        }
         assert_eq!(
             entry.sidecar_repo(),
             entry.source.repo,
-            "mlx row {} takes sidecars from elsewhere, which is legal but has never \
-             been needed -- if that changed, update this test rather than deleting it",
+            "mlx row {} takes sidecars from elsewhere, which is legal but must be \
+             listed in CROSS_REPO_MLX_SIDECARS with its reason",
             entry.alias
         );
     }

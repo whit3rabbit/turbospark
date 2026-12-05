@@ -1473,10 +1473,10 @@
         ]
       },
       "download_bytes": 21272334624,
-      "install_bytes": 21200000000,
+      "install_bytes": 21300000000,
       "status": "runs",
       "gates": [],
-      "notes": "Smallest unsloth file: routed experts IQ1_S, IQ1_M and IQ2_XXS, PLE table IQ4_NL. Reference-answer perplexity 5.1743, greedy digest d6c5a27f..., sampled digest 8da2e46d...; coherent greedy sample at 16.0 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+      "notes": "Smallest unsloth file: routed experts IQ1_S, IQ1_M and IQ2_XXS, PLE table IQ4_NL. The measured install is 19.7 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.1743, greedy digest d6c5a27f..., sampled digest 8da2e46d...; coherent greedy sample at 16.0 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
     },
     {
       "alias": "qwen4-35b-a3b-ud-iq1-m",
@@ -1499,10 +1499,10 @@
         ]
       },
       "download_bytes": 22346076448,
-      "install_bytes": 22300000000,
+      "install_bytes": 22400000000,
       "status": "runs",
       "gates": [],
-      "notes": "Routed experts IQ1_M and IQ2 types, PLE table IQ4_NL. Reference-answer perplexity 4.9899, greedy digest a158f36f..., sampled digest 17fcb950...; coherent greedy sample at 15.2 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+      "notes": "Routed experts IQ1_M and IQ2 types, PLE table IQ4_NL. The measured install is 20.7 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 4.9899, greedy digest a158f36f..., sampled digest 17fcb950...; coherent greedy sample at 15.2 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
     },
     {
       "alias": "qwen4-35b-a3b-oq3e",
