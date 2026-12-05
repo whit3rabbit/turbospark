@@ -264,8 +264,8 @@ void attention_decode_partial(
 // the per-simdgroup states merge once at the end. Lane l holds elements
 // [l * PER, l * PER + PER) of each row, PER = head_dim / 32 (4 or 8).
 //
-// Grid = num_kv_heads * NC threadgroups of FC_ATTN_GQA_SIMDGROUPS * 32
-// threads. Output is the same un-normalized (m, d, o) partial layout as
+// Grid = num_kv_heads * FC_ATTN_GQA_SPLIT * NC threadgroups of
+// FC_ATTN_GQA_SIMDGROUPS * 32 threads. Output is the same un-normalized (m, d, o) partial layout as
 // attention_decode_partial, indexed by Q head and chunk, so
 // attention_decode_combine (sinks included) is shared unchanged. Summation
 // order differs from the barrier kernel (per-lane then simd_sum, and
@@ -293,6 +293,12 @@ static inline uint attn_tree_position(uint p, constant uint* tree_map) {
     const uint base = tree_map[0];
     return p < base ? p : tree_map[1] + tree_map[2u + min(p - base, kTreeMaxDepth - 1u)];
 }
+
+// Sub-groups per KV head for a group above kGqaMaxGroup (qwen4_exp: 24 Q
+// over 2 KV heads runs as 2 x 6). Undefined means 1: the pipelines built
+// without it are the ones every other caller always had.
+constant uint FC_ATTN_GQA_SPLIT [[function_constant(78)]];
+constant uint attn_gqa_split = is_function_constant_defined(FC_ATTN_GQA_SPLIT) ? FC_ATTN_GQA_SPLIT : 1u;
 
 constant constexpr uint kGqaMaxPerLane   = 8;   // head_dim <= 256
 constant constexpr uint kGqaMaxGroup     = 8;
@@ -330,7 +336,11 @@ void attention_decode_gqa_partial(
     const uint NKV = num_kv_heads;
     const float scale = FC_ATTN_SCALE;
 
-    const uint kv_head = tg_id / NC;
+    // A virtual head is one sub-group of a KV head's Q heads (FC_ATTN_GQA_SPLIT
+    // sub-groups of G each). Q and output rows index by virtual head, which
+    // equals the real Q-head index; only K/V rows use the real KV head.
+    const uint vhead   = tg_id / NC;
+    const uint kv_head = vhead / attn_gqa_split;
     const uint chunk   = tg_id % NC;
     const uint p_start = kv_start + chunk * chunk_len;
     const uint p_end   = min(p_start + chunk_len, seq_len);
@@ -344,7 +354,7 @@ void attention_decode_gqa_partial(
     float d[kGqaMaxGroup];
     for (uint g = 0; g < kGqaMaxGroup; ++g) {
         if (g >= G) { break; }
-        device const half4* q4 = (device const half4*)(Q + (kv_head * G + g) * HD + e0);
+        device const half4* q4 = (device const half4*)(Q + (vhead * G + g) * HD + e0);
         for (uint j = 0; j < kGqaMaxPerLane / 4; ++j) {
             if (j * 4 >= PER) { break; }
             const float4 qv = float4(q4[j]);
@@ -442,7 +452,7 @@ void attention_decode_gqa_partial(
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
 
-        const uint base = (kv_head * G + g) * NC + chunk;
+        const uint base = (vhead * G + g) * NC + chunk;
         if (lid == 0) {
             float d_sum = 0.0f;
             for (uint s = 0; s < NSG; ++s) {

@@ -207,8 +207,9 @@ pub use warmup::{KernelWarmup, KernelWarmupPlan, KernelWarmupStats};
 
 #[cfg(target_os = "macos")]
 pub use attention_decode::{
-    attention_decode, attention_decode_gqa_supported, encode_attention_decode,
-    encode_attention_decode_batch, encode_attention_decode_gqa, encode_attention_decode_gqa_rows,
+    attention_decode, attention_decode_gqa_one_row_supported, attention_decode_gqa_split,
+    attention_decode_gqa_supported, encode_attention_decode, encode_attention_decode_batch,
+    encode_attention_decode_gqa, encode_attention_decode_gqa_rows,
     encode_attention_decode_gqa_rows_with, encode_attention_decode_tree, AttentionScratch,
     BatchAttentionInputContract, BatchAttentionKvFormat, BatchAttentionKvLayout,
     BatchAttentionScratch, DecodeAttentionKernel, GqaRowsScratch, ATTENTION_TREE_MAX_DEPTH,

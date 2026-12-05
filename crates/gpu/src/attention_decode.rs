@@ -1015,10 +1015,13 @@ pub fn encode_attention_decode(
     let softcap = scratch.softcap();
     if scratch.decode_kernel() == DecodeAttentionKernel::GqaShared
         && softcap == 0.0
-        && attention_decode_gqa_supported(head_dim, num_q_heads, num_kv_heads)
+        && attention_decode_gqa_one_row_supported(head_dim, num_q_heads, num_kv_heads)
     {
         foundation::engaged!("attn_decode_gqa");
-        let (simdgroups, num_chunks, unroll) = gqa_launch(range, num_kv_heads);
+        // A split group runs `split` threadgroup sets per KV head, so size
+        // the chunk count by those virtual heads (split 1: unchanged).
+        let split = attention_decode_gqa_split(num_q_heads / num_kv_heads).unwrap_or(1);
+        let (simdgroups, num_chunks, unroll) = gqa_launch(range, num_kv_heads * split);
         return encode_attention_decode_gqa(
             context,
             pass,
@@ -1138,6 +1141,31 @@ pub fn attention_decode_gqa_supported(head_dim: u32, num_q_heads: u32, num_kv_he
         && (head_dim == 128 || head_dim == 256)
 }
 
+/// Sub-groups the one-row GQA partial splits a `group`-wide KV head into:
+/// the smallest divisor that leaves at most [`MAX_GQA_GROUP`] Q heads per
+/// threadgroup (1 for every group the kernel always served, 2 for
+/// qwen4_exp's 12). `None` when no divisor fits.
+pub fn attention_decode_gqa_split(group: u32) -> Option<u32> {
+    (1..=group).find(|s| group % s == 0 && group / s <= MAX_GQA_GROUP)
+}
+
+/// Whether the ONE-ROW GQA partial ([`encode_attention_decode_gqa`] and
+/// the tree-verify launch) serves this head shape. It accepts every shape
+/// [`attention_decode_gqa_supported`] does plus groups above
+/// [`MAX_GQA_GROUP`] that split evenly ([`attention_decode_gqa_split`]),
+/// each sub-group reading its KV head's rows again. The multi-row kernel
+/// has no split and keeps the narrower check.
+pub fn attention_decode_gqa_one_row_supported(
+    head_dim: u32,
+    num_q_heads: u32,
+    num_kv_heads: u32,
+) -> bool {
+    num_kv_heads > 0
+        && num_q_heads % num_kv_heads == 0
+        && attention_decode_gqa_split(num_q_heads / num_kv_heads).is_some()
+        && (head_dim == 128 || head_dim == 256)
+}
+
 /// [`encode_attention_decode`] through the GQA-shared partial kernel
 /// (`attention_decode_gqa_partial`): one threadgroup per (KV head, chunk)
 /// serves every Q head of the group from one K/V read, and its simdgroups
@@ -1231,7 +1259,7 @@ pub fn encode_attention_decode_tree(
     scale: f32,
 ) -> Result<bool, GpuError> {
     if scratch.decode_kernel() != DecodeAttentionKernel::GqaShared
-        || !attention_decode_gqa_supported(head_dim, num_q_heads, num_kv_heads)
+        || !attention_decode_gqa_one_row_supported(head_dim, num_q_heads, num_kv_heads)
     {
         return Ok(false);
     }
@@ -1313,7 +1341,7 @@ fn encode_attention_decode_gqa_inner(
     unroll: u32,
     tree_map: Option<&[u8]>,
 ) -> Result<(), GpuError> {
-    assert!(attention_decode_gqa_supported(
+    assert!(attention_decode_gqa_one_row_supported(
         head_dim,
         num_q_heads,
         num_kv_heads
@@ -1341,7 +1369,11 @@ fn encode_attention_decode_gqa_inner(
 
     let range = seq_len - kv_start;
     let chunk_len = range.div_ceil(num_chunks);
-    let group = num_q_heads / num_kv_heads;
+    // `group` is what one threadgroup holds: the KV head's Q heads divided
+    // into `split` sub-groups (split 1 for every shape that fits whole).
+    let split = attention_decode_gqa_split(num_q_heads / num_kv_heads)
+        .expect("one-row support checked above");
+    let group = num_q_heads / num_kv_heads / split;
     let has_sinks = sinks.is_some();
 
     // The partial bakes group, simdgroups and head_dim on top of the shared
@@ -1360,6 +1392,14 @@ fn encode_attention_decode_gqa_inner(
     let mut partial_key = base_key.to_vec();
     for value in [group, simdgroups, head_dim, unroll] {
         partial_key.extend_from_slice(&value.to_le_bytes());
+    }
+    // The split is a function constant like the group, so it is in the key.
+    // Only a split above 1 defines it, which leaves every pipeline (and key)
+    // built before the split existed exactly as it was.
+    if split != 1 {
+        constants.set_constant_value_at_index((&split as *const u32).cast(), MTLDataType::UInt, 78);
+        partial_key.extend_from_slice(b"split");
+        partial_key.extend_from_slice(&split.to_le_bytes());
     }
     // The tree build's key grows by one byte; the chain keys are unchanged.
     if tree_map.is_some() {
@@ -1393,7 +1433,7 @@ fn encode_attention_decode_gqa_inner(
             (&scratch.o, 5, 0),
         ],
         &partial_bytes,
-        (num_kv_heads * num_chunks) as u64,
+        (num_kv_heads * split * num_chunks) as u64,
         (simdgroups * 32) as u64,
     );
 
