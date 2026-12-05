@@ -127,6 +127,32 @@ and 16 expert slots; no row frozen, so these are measured, not asserted):
 
 The MTP head is not wired.
 
+### Quant coverage across unsloth's files (2026-12-05)
+
+Read from the tensor headers of all 22 files in `unsloth/Qwen4-35B-A3B-GGUF`
+at `main` (range reads, nothing installed). Every routed type they use
+(IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ4_XS, Q4_K, Q5_K,
+Q6_K, Q8_0) has a decode pair, and every resident type (Q4_K..Q8_0, BF16,
+F16, F32) has a GEMV, embedding lookup or BF16 transcode.
+
+Two gaps were found:
+
+- The PLE table (`per_layer_token_embd`) was IQ4_NL-only at repack, which
+  refused 8 files after their download: the UD-Q5_K quants ship it as Q5_1,
+  UD-Q6_K, UD-Q6_K_XL, UD-Q8_K_XL and Q8_0 as Q8_0, BF16 as BF16. The catalog
+  probe still called them runnable. Fixed: the writer copies any type
+  `model_io::ngram_inline_row_type` lists, and `ple_embedding_f16` decodes
+  each on the host. Checked on three real rows (ids 0, 1,234,567 and
+  150,000,000) fetched from the IQ4_NL, Q5_1, Q8_0 and BF16 files: relative
+  RMS error against BF16 is 0.5% (Q8_0), 3.5 to 4% (Q5_1) and 7 to 8%
+  (IQ4_NL), and the same Q5_1 bytes read as Q5_0 are garbage. No install of
+  those files was run (they are 41 GB and up), so no quality or memory gate
+  covers them.
+- The BF16 file's routed experts are BF16, and `RoutedBlobLayout` has no
+  BF16 pair (`from_gguf_dtype` has no `bf16` arm), so that file cannot run.
+  Not tried: it is about 112 GB. `--quantize` covers safetensors pulls, not
+  GGUF, so there is no requantize-on-install path for it either.
+
 ## Evidence map
 
 | Date | Landed | Commit(s) |

@@ -109,8 +109,9 @@ pub struct NgramTableLayout {
     /// case, 0.0271 read as 1.7e-16).
     pub companion_dtype: String,
     /// Optional inline GGUF block type. `None` is the legacy affine row
-    /// format; `Some("iq4_nl")` stores five 32-value GGUF blocks directly for
-    /// a 160-value PLE row, with no companion planes.
+    /// format; `Some(name)` stores the source GGUF's rows byte for byte, with
+    /// no companion planes. [`ngram_inline_row_type`] lists the names a row
+    /// decoder exists for.
     #[serde(default)]
     pub ggml_type: Option<String>,
     /// ZERO-BASED index of the layer carrying this table.
@@ -121,6 +122,44 @@ pub struct NgramTableLayout {
     pub head_vocab_sizes: Vec<i64>,
     /// Each hash head's base offset into the global row space.
     pub head_offsets: Vec<i64>,
+}
+
+/// One GGUF type a PLE n-gram row may be stored as, inline and unmodified.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NgramInlineRowType {
+    /// Values per block. Also the layout's `group_size`.
+    pub block_elements: u64,
+    /// Bytes per block, scales included.
+    pub block_bytes: u64,
+    /// Nominal bits per value, recorded as the layout's `bits`.
+    pub bits: u64,
+}
+
+/// The inline GGUF row types a PLE table may carry, by lowercase ggml name.
+///
+/// Only types whose block is no wider than one 32-value group appear: a PLE
+/// row is 160 values here, which no 256-value K-quant or IQ superblock
+/// divides, so llama.cpp falls back to one of these for the table. The set is
+/// what unsloth's Qwen4-35B-A3B files actually use (IQ4_NL, Q5_1, Q8_0,
+/// BF16) plus the neighbours that share a CPU dequantizer. Adding a type
+/// here also needs a decoder in the runtime's `ple_embedding_f16`.
+pub fn ngram_inline_row_type(name: &str) -> Option<NgramInlineRowType> {
+    let (block_elements, block_bytes, bits) = match name {
+        "iq4_nl" => (32, 18, 4),
+        "q4_0" => (32, 18, 4),
+        "q4_1" => (32, 20, 4),
+        "q5_0" => (32, 22, 5),
+        "q5_1" => (32, 24, 5),
+        "q8_0" => (32, 34, 8),
+        "f16" | "bf16" => (1, 2, 16),
+        "f32" => (1, 4, 32),
+        _ => return None,
+    };
+    Some(NgramInlineRowType {
+        block_elements,
+        block_bytes,
+        bits,
+    })
 }
 
 impl NgramTableLayout {
@@ -173,9 +212,6 @@ impl NgramTableLayout {
                 Self::VERSION
             ));
         }
-        if self.bits != 4 {
-            return bad(format!("{}-bit rows have no dequantizer here", self.bits));
-        }
         if self.group_size == 0 || self.head_dim == 0 || self.head_dim % self.group_size != 0 {
             return bad(format!(
                 "head_dim {} is not a whole number of {}-value groups",
@@ -184,10 +220,13 @@ impl NgramTableLayout {
         }
 
         // The record widths are derived from the declared representation.
-        // Both cases share the same row address arithmetic, but IQ4_NL has
-        // inline scales and no affine companion planes.
+        // Both cases share the same row address arithmetic, but inline GGUF
+        // rows carry their scales in-block and have no companion planes.
         let (want_weight, want_scale, want_bias) = match self.ggml_type.as_deref() {
             None => {
+                if self.bits != 4 {
+                    return bad(format!("{}-bit rows have no dequantizer here", self.bits));
+                }
                 if self.companion_dtype != "bf16" {
                     return bad(format!(
                         "companion planes are {:?}; only bf16 is read, and fp16 is the \
@@ -209,28 +248,38 @@ impl NgramTableLayout {
                 };
                 (weight_bits / 8, companion, companion)
             }
-            Some("iq4_nl") => {
+            Some(name) => {
+                let Some(row_type) = ngram_inline_row_type(name) else {
+                    return bad(format!("GGUF block type {name:?} has no row decoder"));
+                };
                 if self.version != Self::VERSION {
                     return bad("inline GGUF rows require schema version 2".to_string());
                 }
-                if self.group_size != 32 {
+                if self.group_size != row_type.block_elements {
                     return bad(format!(
-                        "IQ4_NL blocks cover 32 values, not {}",
-                        self.group_size
+                        "{name} blocks cover {} values, not {}",
+                        row_type.block_elements, self.group_size
+                    ));
+                }
+                if self.bits != row_type.bits {
+                    return bad(format!(
+                        "{name} rows are {}-bit, not {}",
+                        row_type.bits, self.bits
                     ));
                 }
                 if self.companion_dtype != "inline" {
                     return bad(format!(
-                        "IQ4_NL scales are inline, not {:?}",
+                        "{name} scales are inline, not {:?}",
                         self.companion_dtype
                     ));
                 }
-                let Some(weight) = (self.head_dim / 32).checked_mul(18) else {
-                    return bad("IQ4_NL row width overflows".to_string());
+                let Some(weight) =
+                    (self.head_dim / row_type.block_elements).checked_mul(row_type.block_bytes)
+                else {
+                    return bad(format!("{name} row width overflows"));
                 };
                 (weight, 0, 0)
             }
-            Some(other) => return bad(format!("GGUF block type {other:?} has no row decoder")),
         };
 
         if self.weight_bytes != want_weight {

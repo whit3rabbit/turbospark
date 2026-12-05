@@ -101,8 +101,8 @@ pub use ngram_hash::{
     NgramContext,
 };
 pub use ngram_table::{
-    load_ngram_table_layout, NgramTableLayout, NGRAM_HEADER_MAX_BYTES, NGRAM_TABLE_BLOB,
-    NGRAM_TABLE_DIR, NGRAM_TABLE_HEADER,
+    load_ngram_table_layout, ngram_inline_row_type, NgramInlineRowType, NgramTableLayout,
+    NGRAM_HEADER_MAX_BYTES, NGRAM_TABLE_BLOB, NGRAM_TABLE_DIR, NGRAM_TABLE_HEADER,
 };
 pub use packed_experts_layout::{
     load as load_packed_experts_layout, load_from as load_packed_layout_from, ExpertEntry,
