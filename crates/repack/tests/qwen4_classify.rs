@@ -381,3 +381,150 @@ fn qwen4_exp_and_muse_glimmer_both_route_their_towers() {
         );
     }
 }
+
+/// mlx-community's plain conversions and unsloth's MLX repo spell the trunk
+/// `model.*`, the head `lm_head.*` and (mlx-community) the tower
+/// `model.vision_tower.*`. Each lands on the name the walk classifies, and a
+/// header carrying both spellings is refused.
+#[test]
+fn model_spelled_qwen4_headers_canonicalize_onto_the_walk_namespace() {
+    use std::collections::BTreeMap;
+    use turbospark_repack::canonicalize_qwen4_header;
+    use turbospark_repack::{SafetensorsHeader, TensorInfo};
+
+    let info = || TensorInfo {
+        dtype: "BF16".to_string(),
+        shape: vec![1],
+        data_offsets: (0, 2),
+    };
+    let header_of = |names: &[&str]| SafetensorsHeader {
+        tensors: names
+            .iter()
+            .map(|n| (n.to_string(), info()))
+            .collect::<BTreeMap<_, _>>(),
+        metadata: None,
+        header_len: 0,
+    };
+    let mut h = header_of(&[
+        "model.embed_tokens.weight",
+        "model.layers.0.mlp.switch_mlp.down_proj.scales",
+        "model.hyper_connection_mixer.input_mix_weight_up.weight",
+        "model.vision_tower.blocks.0.attn.qkv.weight",
+        "lm_head.weight",
+    ]);
+    canonicalize_qwen4_header(&mut h).expect("renames");
+    let names: Vec<&str> = h.tensors.keys().map(String::as_str).collect();
+    assert_eq!(
+        names,
+        [
+            "language_model.lm_head.weight",
+            "language_model.model.embed_tokens.weight",
+            "language_model.model.hyper_connection_mixer.input_mix_weight_up.weight",
+            "language_model.model.layers.0.mlp.switch_mlp.down_proj.scales",
+            "vision_tower.blocks.0.attn.qkv.weight",
+        ]
+    );
+    for name in &names[..4] {
+        assert!(
+            !matches!(
+                classify_for_family(name, LAYERS, ModelFamily::Qwen4Exp),
+                Gemma4Bucket::ExcludedMultimodal
+            ),
+            "{name} is dropped after canonicalization"
+        );
+    }
+
+    let mut mixed = header_of(&["model.embed_tokens.weight", "language_model.lm_head.weight"]);
+    assert!(canonicalize_qwen4_header(&mut mixed).is_err());
+
+    // An already-canonical header (the oQ repos) is left untouched.
+    let mut canonical = header_of(&["language_model.model.embed_tokens.weight"]);
+    canonicalize_qwen4_header(&mut canonical).expect("no-op");
+    assert!(canonical
+        .tensors
+        .contains_key("language_model.model.embed_tokens.weight"));
+}
+
+/// The oQ*-mtp head has no qwen4 draft flow yet, so it is left out rather
+/// than refused (which would fail the trunk install) or filed resident.
+#[test]
+fn qwen4_mtp_head_tensors_are_left_out() {
+    for name in [
+        "mtp.fc_embedding.weight",
+        "mtp.hyper_connection_mixer.input_mix_weight_up.weight",
+        "mtp.layers.0.mlp.switch_mlp.gate_proj.weight",
+    ] {
+        assert!(
+            matches!(
+                classify_for_family(name, LAYERS, ModelFamily::Qwen4Exp),
+                Gemma4Bucket::ExcludedMultimodal
+            ),
+            "{name}"
+        );
+    }
+}
+
+/// The plain MLX conversions fuse `block_inject_weight` into the last `mult`
+/// rows of `input_mix_weight_down`; the split is two views into the same
+/// bytes, down first. Already-split (oQ) headers are left alone.
+#[test]
+fn fused_hyper_connection_down_splits_into_down_and_inject() {
+    use turbospark_repack::{split_qwen4_fused_hc_down, SafetensorsHeader, TensorInfo};
+    let stem = "language_model.model.layers.0.attn_hyper_connection";
+    let mut tensors = std::collections::BTreeMap::new();
+    // 260 rows x 768 words (3-bit over 8192 values), then 128-column companions.
+    tensors.insert(
+        format!("{stem}.input_mix_weight_down.weight"),
+        TensorInfo {
+            dtype: "U32".into(),
+            shape: vec![260, 768],
+            data_offsets: (1000, 1000 + 260 * 768 * 4),
+        },
+    );
+    tensors.insert(
+        format!("{stem}.input_mix_weight_down.scales"),
+        TensorInfo {
+            dtype: "BF16".into(),
+            shape: vec![260, 128],
+            data_offsets: (0, 260 * 128 * 2),
+        },
+    );
+    let mut header = SafetensorsHeader {
+        tensors: tensors.clone(),
+        metadata: None,
+        header_len: 0,
+    };
+    split_qwen4_fused_hc_down(&mut header, 256, 4).expect("split");
+    let down = &header.tensors[&format!("{stem}.input_mix_weight_down.weight")];
+    let inject = &header.tensors[&format!("{stem}.block_inject_weight.weight")];
+    assert_eq!(down.shape, [256, 768]);
+    assert_eq!(down.data_offsets, (1000, 1000 + 256 * 768 * 4));
+    assert_eq!(inject.shape, [4, 768]);
+    assert_eq!(
+        inject.data_offsets,
+        (1000 + 256 * 768 * 4, 1000 + 260 * 768 * 4)
+    );
+    let inject_scales = &header.tensors[&format!("{stem}.block_inject_weight.scales")];
+    assert_eq!(inject_scales.data_offsets, (256 * 128 * 2, 260 * 128 * 2));
+
+    // Split again: the down now has `lowrank` rows and is left alone.
+    let before = header.tensors.clone();
+    split_qwen4_fused_hc_down(&mut header, 256, 4).expect("idempotent");
+    assert_eq!(header.tensors, before);
+
+    // A fused down beside a separate inject would read the inject twice.
+    let mut both = SafetensorsHeader {
+        tensors,
+        metadata: None,
+        header_len: 0,
+    };
+    both.tensors.insert(
+        format!("{stem}.block_inject_weight.weight"),
+        TensorInfo {
+            dtype: "U32".into(),
+            shape: vec![4, 768],
+            data_offsets: (0, 4 * 768 * 4),
+        },
+    );
+    assert!(split_qwen4_fused_hc_down(&mut both, 256, 4).is_err());
+}

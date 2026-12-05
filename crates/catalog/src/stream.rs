@@ -430,6 +430,23 @@ pub(crate) fn stream_mlx(
         }
     }
 
+    // qwen4_exp: the plain mlx-community and unsloth MLX conversions spell
+    // the trunk `model.*`; the oQ ones already use `language_model.*`.
+    if family == ModelFamily::Qwen4Exp {
+        for header in &mut headers {
+            repack::canonicalize_qwen4_header(header).map_err(|e| e.to_string())?;
+            // The plain conversions also fuse `block_inject_weight` into the
+            // hyper-connection down projection's last `mult` rows.
+            let hc = &arch.hyper_connections;
+            repack::split_qwen4_fused_hc_down(
+                header,
+                u64::try_from(hc.lowrank).unwrap_or(0),
+                u64::try_from(hc.mult).unwrap_or(0),
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
+
     // Unlimited-OCR-2: tower tensors into the resident namespace, and the
     // plural `shared_experts` onto the walk's spelling.
     if family == ModelFamily::UnlimitedOcr2 {

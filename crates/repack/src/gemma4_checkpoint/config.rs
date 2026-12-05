@@ -319,7 +319,18 @@ pub(crate) fn parse_quantization_admitting(
 /// Per-tensor group sizes are recorded rather than refused, so the writer
 /// knows each tensor's source group.
 pub fn parse_qwen4_quantization(json: &str) -> Result<Gemma4Quant, Gemma4Error> {
-    parse_quantization_with(json, qwen4_admits_affine_shape, true)
+    let mut quant = parse_quantization_with(json, qwen4_admits_affine_shape, true)?;
+    // Override keys follow the header's spelling, so a `model.*` checkpoint
+    // names them `model.*` too; the walk looks them up by the canonical name
+    // `canonicalize_qwen4_header` gives the tensor.
+    let rename = |map: std::collections::HashMap<String, u32>| {
+        map.into_iter()
+            .map(|(k, v)| (super::classify::qwen4_canonical_name(&k).unwrap_or(k), v))
+            .collect()
+    };
+    quant.bits_overrides = rename(std::mem::take(&mut quant.bits_overrides));
+    quant.group_overrides = rename(std::mem::take(&mut quant.group_overrides));
+    Ok(quant)
 }
 
 /// `(name, bits, group)` shapes [`parse_qwen4_quantization`] admits beyond
@@ -524,6 +535,23 @@ mod qwen4_quant_tests {
         );
         // The shared parser still refuses the same block.
         assert!(parse_gemma4_quantization(OQ).is_err());
+    }
+
+    /// unsloth's MLX config keys its overrides `model.*` / `lm_head`, the
+    /// spelling of its header; lookups use the canonical names.
+    #[test]
+    fn qwen4_parser_renames_model_spelled_override_keys() {
+        let json = r#"{"quantization": {"group_size": 64, "bits": 4,
+            "model.layers.0.mlp.switch_mlp.down_proj": {"group_size": 64, "bits": 5},
+            "lm_head": {"group_size": 64, "bits": 8}
+        }}"#;
+        let q = parse_qwen4_quantization(json).expect("admitted");
+        assert_eq!(
+            q.bits_for("language_model.model.layers.0.mlp.switch_mlp.down_proj"),
+            5
+        );
+        assert_eq!(q.bits_for("language_model.lm_head"), 8);
+        assert_eq!(q.bits_for("model.layers.0.mlp.switch_mlp.down_proj"), 4);
     }
 
     #[test]
