@@ -1531,6 +1531,86 @@
       "notes": "oQ mixed-width MLX conversion: 3-bit routed experts at group 64, wider resident tensors re-expressed losslessly onto the INT4 and INT8 kernels at repack, PLE table 3-bit in 128 shards. The repo ships tiktoken.model and no tokenizer.json, so the tokenizer and chat template come from unsloth's MLX repo. Its mtp.* head is left out: this port has no qwen4 MTP drafter, and on this install a verify token costs about what a decode token does (docs/QWEN4_EXP.md), so one would not pay. Reference-answer perplexity 5.6619, greedy digest 9a4b399f..., sampled digest 9c9e7fd5...; coherent greedy sample. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen)."
     },
     {
+      "alias": "qwen4-35b-a3b-oq4e",
+      "name": "Qwen4-35B-A3B (mlx-community oQ4e, MLX affine 4-bit mixed)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "mlx",
+        "repo": "mlx-community/Qwen4-35B-A3B-oQ4e-mtp",
+        "revision": "1818a053e7a73515b84be7661dd628c4db7e375f",
+        "file": null
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 35215477491,
+      "install_bytes": 34000000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "oQ mixed-width MLX conversion: 4-bit routed experts at group 64, wider resident tensors re-expressed losslessly onto the INT4 and INT8 kernels. The repo ships tiktoken.model and no tokenizer.json, so the tokenizer and chat template come from unsloth's MLX repo. Its mtp.* head is left out (no qwen4 MTP drafter; see docs/QWEN4_EXP.md). Reference-answer perplexity 5.4185, greedy digest b7c77dca..., sampled digest 007472ec...; coherent greedy sample. The run was under heavy swap, so it has no decode figure. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen)."
+    },
+    {
+      "alias": "qwen4-35b-a3b-unsloth-mlx-4bit",
+      "name": "Qwen4-35B-A3B (unsloth MLX 4-bit)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "mlx",
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "a24adf00bacd9ff46c46471bc98c6985fca48b9d",
+        "file": null
+      },
+      "sidecars": {
+        "repo": null,
+        "revision": null,
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 34898465456,
+      "install_bytes": 34100000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "4-bit at group 64 with 8-bit overrides (the hyper-connection projections among them). mlx-lm conversion: the trunk is spelled model.*, the hyper-connection inject rows are fused into input_mix_weight_down and split at intake, the PLE table ships as 16 per-head tensors concatenated at intake, and the +1 mlx-lm bakes into the zero-centred norms is removed (docs/QWEN4_EXP.md). Reference-answer perplexity 5.4212, greedy digest 8e2a6712..., sampled digest 69210dde...; coherent greedy sample at 17.5 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen)."
+    },
+    {
+      "alias": "qwen4-35b-a3b-mlx-4bit",
+      "name": "Qwen4-35B-A3B (mlx-community 4-bit)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "mlx",
+        "repo": "mlx-community/Qwen4-35B-A3B-4bit",
+        "revision": "8f55c0174eea7d6ee46ccaefdc1b59b219800209",
+        "file": null
+      },
+      "sidecars": {
+        "repo": null,
+        "revision": null,
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json",
+          "vocab.json",
+          "merges.txt"
+        ]
+      },
+      "download_bytes": 32154957785,
+      "install_bytes": 31300000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Uniform 4-bit at group 64, no overrides. mlx-lm conversion: the trunk is spelled model.*, the hyper-connection inject rows are fused into input_mix_weight_down and split at intake, the PLE table ships as 16 per-head tensors concatenated at intake, and the +1 mlx-lm bakes into the zero-centred norms is removed (docs/QWEN4_EXP.md). Reference-answer perplexity 5.6752, greedy digest 21f4d242..., sampled digest b983035f...; coherent greedy sample at 25.2 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen)."
+    },
+    {
       "alias": "spark25",
       "name": "Spark-X2.5-4B (GGUF Q4_K_M, dense)",
       "family": "spark2_5",

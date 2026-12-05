@@ -117,9 +117,9 @@ fn every_gguf_row_takes_its_sidecars_from_another_repo() {
 }
 
 /// MLX rows whose own repository lacks a file the tokenizer needs, so the
-/// sidecars come from another repo. `qwen4-35b-a3b-oq3e`: the oQ conversions
+/// sidecars come from another repo. The `qwen4-35b-a3b-oq*` rows: the oQ conversions
 /// ship `tiktoken.model` and no `tokenizer.json`; unsloth's MLX repo has it.
-const CROSS_REPO_MLX_SIDECARS: &[&str] = &["qwen4-35b-a3b-oq3e"];
+const CROSS_REPO_MLX_SIDECARS: &[&str] = &["qwen4-35b-a3b-oq3e", "qwen4-35b-a3b-oq4e"];
 
 /// An MLX row is the mirror: one repository holds both, and naming a file
 /// would be meaningless because the walk reads the shard index.

@@ -213,12 +213,22 @@ digests are measured readings. Decode figures are single short runs.
 | GGUF UD-IQ1_M | `85a51187` | 20.7 GiB | 4.9899 | `a158f36f...` | 15.2 |
 | GGUF UD-Q4_K_XL | `0813a7b7` | 35.7 GB | 5.5412 | `209a18b8...` | 20.6 |
 | MLX oQ3e | `ef6dc3d4` | 27.9 GiB | 5.6619 | `9a4b399f...` | 12.5 to 26.5 |
+| MLX oQ4e | `1818a053` | 31.6 GiB | 5.4185 | `b7c77dca...` | none (host swapping) |
+| MLX unsloth 4-bit | `a24adf00` | 31.7 GiB | 5.4212 | `8e2a6712...` | 17.5 |
+| MLX plain 4-bit | `8f55c017` | 29.1 GiB | 5.6752 | `21f4d242...` | 25.2 |
+| MLX plain 3-bit | `1eb06ea4` | 23.0 GiB | 10.6812 | `197517c2...` | 17.4 |
 
-Catalog rows `qwen4-35b-a3b-ud-iq1-s`, `qwen4-35b-a3b-ud-iq1-m` and
-`qwen4-35b-a3b-oq3e` are status `runs`. The plain and unsloth MLX layouts,
-oQ4e, oQ5e and the remaining unsloth GGUF quants were queued but not yet
-run when this was written; a layout with no row above has only the unit
-and synthetic-install tests behind it.
+Catalog rows `qwen4-35b-a3b-ud-iq1-s`, `qwen4-35b-a3b-ud-iq1-m`,
+`qwen4-35b-a3b-oq3e`, `qwen4-35b-a3b-oq4e`, `qwen4-35b-a3b-unsloth-mlx-4bit`
+and `qwen4-35b-a3b-mlx-4bit` are status `runs`. The plain 3-bit installs
+and runs correctly but has no row: it is uniform 3-bit with no overrides
+(head, hyper-connections and GDN projections all at 3 bits), and its
+perplexity is about twice oQ3e's at a similar size. unsloth's 4-bit
+matching oQ4e within 0.003 is what confirms the plain-layout intake
+(fused inject, per-head PLE, norm unshift). oQ5e, the `-text` variants and
+the remaining unsloth GGUF quants had not run when this was written; a
+file with no row above has only the unit and synthetic-install tests
+behind it.
 
 ### MTP does not pay on this engine (2026-12-05)
 
