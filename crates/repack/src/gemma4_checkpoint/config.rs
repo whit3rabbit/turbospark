@@ -300,6 +300,64 @@ pub(crate) fn parse_quantization_admitting(
     json: &str,
     extra: impl Fn(&str, u32, u32) -> bool,
 ) -> Result<Gemma4Quant, Gemma4Error> {
+    parse_quantization_with(json, extra, false)
+}
+
+/// `qwen4_exp`'s quantization block. Its MLX conversions (mlx-community's
+/// `oQ*e` mixes, unsloth's MLX 4-bit) carry several widths and two group
+/// sizes in one checkpoint: 3/5/6-bit projections, 8-bit group-128 shared
+/// experts, and PLE shards at their own group. Each is admitted where it has
+/// a reader:
+///
+/// - routed `switch_mlp` projections at 3, 4, 5, 6 or 8 bits, group 64
+///   (`moe_phase*_int3`, the INT4 pair, `moe_phase*_int{5,6,8}`);
+/// - n-gram table shards at any MLX width (`dequant_ngram_row_bits`), whose
+///   width and group `write_ngram_table` reads off the shard itself;
+/// - every other tensor where [`reexpressed_affine_bits`] has a lossless
+///   INT4 or INT8 group-64 form, which `pass_through_packed` writes.
+///
+/// Per-tensor group sizes are recorded rather than refused, so the writer
+/// knows each tensor's source group.
+pub fn parse_qwen4_quantization(json: &str) -> Result<Gemma4Quant, Gemma4Error> {
+    parse_quantization_with(json, qwen4_admits_affine_shape, true)
+}
+
+/// `(name, bits, group)` shapes [`parse_qwen4_quantization`] admits beyond
+/// [`is_supported_affine_shape`].
+pub fn qwen4_admits_affine_shape(name: &str, bits: u32, group: u32) -> bool {
+    if name.contains(super::classify::NGRAM_CONTAINER) {
+        return matches!(bits, 2 | 3 | 4 | 5 | 6 | 8) && group > 0;
+    }
+    if name.contains(".switch_mlp.") {
+        return matches!(bits, 3 | 4 | 5 | 6 | 8) && group == AFFINE_GROUP_SIZE;
+    }
+    reexpressed_affine_bits(bits, group).is_some()
+}
+
+/// The resident width a `(bits, group)` MLX affine tensor is rewritten to
+/// without loss: each code is copied unchanged into a wider slot, and each
+/// group's scale and bias is repeated over the group-64 groups it covers.
+/// 3 and 4 bits become INT4, 5, 6 and 8 bits INT8; the group must be a
+/// whole number of 64-value groups. `None` for anything else.
+///
+/// The cost is size, not accuracy: a 3-bit tensor grows by a third and a
+/// 5-bit one by three fifths, and group-128 companions double.
+pub fn reexpressed_affine_bits(bits: u32, group: u32) -> Option<u32> {
+    if group == 0 || group % AFFINE_GROUP_SIZE != 0 {
+        return None;
+    }
+    match bits {
+        3 | 4 => Some(4),
+        5 | 6 | 8 => Some(8),
+        _ => None,
+    }
+}
+
+fn parse_quantization_with(
+    json: &str,
+    extra: impl Fn(&str, u32, u32) -> bool,
+    record_groups: bool,
+) -> Result<Gemma4Quant, Gemma4Error> {
     let root: serde_json::Value =
         serde_json::from_str(json).map_err(|e| Gemma4Error::Config(e.to_string()))?;
     let Some(q) = root.get("quantization").and_then(|v| v.as_object()) else {
@@ -356,7 +414,7 @@ pub(crate) fn parse_quantization_admitting(
                 // An mxfp4 checkpoint's overrides are affine and so cannot
                 // share mxfp4's 32-element group; each is recorded and held
                 // to the affine shape list below like any other width.
-                if mode == QuantMode::Mxfp4 && gs as u32 != group_size {
+                if (mode == QuantMode::Mxfp4 || record_groups) && gs as u32 != group_size {
                     group_overrides.insert(key.clone(), gs as u32);
                 } else if gs as u32 != group_size && !is_ngram_own_group_size {
                     return Err(Gemma4Error::Config(format!(
@@ -436,4 +494,47 @@ pub fn is_supported_affine_shape(bits: u32, group_size: u32) -> bool {
         (bits, group_size),
         (4 | 8, AFFINE_GROUP_SIZE) | (1, AFFINE_1BIT_GROUP_SIZE) | (2, AFFINE_2BIT_GROUP_SIZE)
     )
+}
+
+#[cfg(test)]
+mod qwen4_quant_tests {
+    use super::{parse_gemma4_quantization, parse_qwen4_quantization};
+
+    /// The shape of mlx-community's oQ3e block: 3-bit default, 5/6/8-bit
+    /// overrides, 8-bit group-128 shared experts, 4-bit group-32 PLE shards.
+    const OQ: &str = r#"{"quantization": {"group_size": 64, "bits": 3, "mode": "affine",
+        "language_model.model.layers.0.linear_attn.in_proj_qkv": {"group_size": 64, "bits": 5},
+        "language_model.model.layers.0.linear_attn.out_proj": {"group_size": 64, "bits": 6},
+        "language_model.model.layers.0.mlp.shared_expert.up_proj": {"group_size": 128, "bits": 8},
+        "language_model.model.layers.0.mlp.switch_mlp.down_proj": {"group_size": 64, "bits": 5},
+        "language_model.model.layers.0.ple.ple_embedding.ngram_embedding.shards.0": {"group_size": 32, "bits": 5}
+    }}"#;
+
+    #[test]
+    fn qwen4_parser_admits_and_records_the_oq_mix() {
+        let q = parse_qwen4_quantization(OQ).expect("admitted");
+        assert_eq!(q.default_bits, 3);
+        assert_eq!(
+            q.group_for("language_model.model.layers.0.mlp.shared_expert.up_proj"),
+            128
+        );
+        assert_eq!(
+            q.bits_for("language_model.model.layers.0.mlp.switch_mlp.down_proj"),
+            5
+        );
+        // The shared parser still refuses the same block.
+        assert!(parse_gemma4_quantization(OQ).is_err());
+    }
+
+    #[test]
+    fn qwen4_parser_refuses_routed_experts_off_group_64_and_odd_widths() {
+        let routed128 = r#"{"quantization": {"group_size": 64, "bits": 4,
+            "language_model.model.layers.0.mlp.switch_mlp.up_proj": {"group_size": 128, "bits": 4}}}"#;
+        assert!(parse_qwen4_quantization(routed128).is_err());
+        let seven = r#"{"quantization": {"group_size": 64, "bits": 7}}"#;
+        assert!(parse_qwen4_quantization(seven).is_err());
+        let resident32 = r#"{"quantization": {"group_size": 64, "bits": 4,
+            "language_model.model.layers.0.self_attn.q_proj": {"group_size": 32, "bits": 4}}}"#;
+        assert!(parse_qwen4_quantization(resident32).is_err());
+    }
 }

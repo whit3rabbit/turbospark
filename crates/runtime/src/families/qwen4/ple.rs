@@ -80,12 +80,13 @@ pub(crate) fn ple_embedding_f16(
             None => {
                 let rest = &record[weight_bytes..];
                 let (scales, biases) = rest.split_at(scale_bytes);
-                compute::dequant_ngram_row(
+                compute::dequant_ngram_row_bits(
                     packed,
                     scales,
                     biases,
                     head_dim,
                     layout.group_size as usize,
+                    layout.bits as usize,
                 )
             }
         };

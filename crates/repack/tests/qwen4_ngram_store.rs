@@ -278,9 +278,9 @@ fn an_unwritable_shape_is_refused_before_anything_is_created() {
     assert!(format!("{err}").contains("groups"), "{err}");
 
     let mut s = spec();
-    s.bits = 3;
+    s.bits = 7;
     let Err(err) = NgramTableWriter::create(&dir, s) else {
-        panic!("3-bit rows have no dequantizer here");
+        panic!("7-bit rows have no dequantizer here");
     };
     assert!(format!("{err}").contains("dequantizer"), "{err}");
 

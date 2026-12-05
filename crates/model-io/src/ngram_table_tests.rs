@@ -416,12 +416,23 @@ fn inline_rows_refuse_another_types_width_group_or_bits() {
     assert!(format!("{err:?}").contains("no row decoder"), "{err:?}");
 }
 
+/// Affine rows take the MLX widths `compute::dequant_ngram_row_bits` reads
+/// (the oQ conversions ship 5-bit shards) and nothing else.
 #[test]
-fn affine_rows_still_require_four_bits() {
+fn affine_rows_take_mlx_widths_only() {
+    for bits in [2u64, 3, 4, 5, 6, 8] {
+        let mut layout = real();
+        layout.bits = bits;
+        layout.weight_bytes = layout.head_dim * bits / 8;
+        layout.record_bytes = layout.weight_bytes + layout.scale_bytes + layout.bias_bytes;
+        layout
+            .validate()
+            .unwrap_or_else(|e| panic!("{bits}-bit affine rows validate: {e:?}"));
+    }
     let mut layout = real();
-    layout.bits = 8;
+    layout.bits = 7;
     let err = layout
         .validate()
-        .expect_err("8-bit affine rows are refused");
+        .expect_err("7-bit affine rows are refused");
     assert!(format!("{err:?}").contains("no dequantizer"), "{err:?}");
 }

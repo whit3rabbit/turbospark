@@ -273,6 +273,9 @@ pub(crate) fn stream_mlx(
     } else if family == ModelFamily::Flint {
         repack::parse_flint_quantization(&config_text)
             .map_err(|e| format!("parsing the quantization block: {e}"))?
+    } else if family == ModelFamily::Qwen4Exp {
+        repack::parse_qwen4_quantization(&config_text)
+            .map_err(|e| format!("parsing the quantization block: {e}"))?
     } else {
         repack::parse_gemma4_quantization(&config_text)
             .map_err(|e| format!("parsing the quantization block: {e}"))?
@@ -1736,7 +1739,11 @@ pub(crate) fn stream_vision_sidecar(
     // trunk-only override this parser refuses must not block a BF16 tower,
     // so a failed parse becomes `None`, and a packed plane is then refused by
     // dtype at the read.
-    let quant = repack::parse_gemma4_quantization(&config_text).ok();
+    let quant = if family == ModelFamily::Qwen4Exp {
+        repack::parse_qwen4_quantization(&config_text).ok()
+    } else {
+        repack::parse_gemma4_quantization(&config_text).ok()
+    };
     let read =
         repack::read_vision_entries_quantized(&shards, &vision_bases, &vision, quant.as_ref())
             .map_err(|e| format!("reading the vision tower: {e}"))?;

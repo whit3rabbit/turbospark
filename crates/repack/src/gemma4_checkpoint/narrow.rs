@@ -395,15 +395,19 @@ fn pass_through_packed_impl(
     let base = name.strip_suffix(".weight").unwrap_or(name);
     let bits = quant.bits_for(base);
     let group_size = quant.group_for(base);
-    if !is_supported_affine_shape(bits, group_size) {
+    // A shape with no kernel of its own may still have a lossless INT4/INT8
+    // group-64 form (`reexpressed_affine_bits`); only a parser that admits it
+    // (`parse_qwen4_quantization`) lets one reach this point.
+    let reexpress = if is_supported_affine_shape(bits, group_size) {
+        None
+    } else if let Some(target) = super::config::reexpressed_affine_bits(bits, group_size) {
+        Some(target)
+    } else {
         return Err(Gemma4Error::UnsupportedDtype {
             tensor: name.to_string(),
             dtype: format!("{bits}-bit quantization at group {group_size}"),
         });
-    }
-    // Elements per packed u32 word. The formula covers one and two bits as
-    // well as four and eight; what does NOT generalize is everything below it.
-    let factor = 32 / bits as u64;
+    };
     // **The source companion dtype is a function of the bit width, and this is
     // the one axis in the whole walk that fails silently if it is wrong.** MLX
     // writes companions in the checkpoint's own dtype: BF16 for the INT4/INT8
@@ -461,7 +465,19 @@ fn pass_through_packed_impl(
         tensor: name.to_string(),
         detail: format!("packed shape {:?} overflows at {bits} bits", w.shape),
     };
-    let cols = w.shape[1].checked_mul(factor).ok_or_else(overflow)?;
+    // Codes per row from the packed bit count: 3, 5 and 6 bits do not divide
+    // a u32 word, so `32 / bits` per word would be wrong for them.
+    let row_bits = w.shape[1].checked_mul(32).ok_or_else(overflow)?;
+    if row_bits % u64::from(bits) != 0 {
+        return Err(Gemma4Error::ShapeMismatch {
+            tensor: name.to_string(),
+            detail: format!(
+                "{} packed words per row do not hold whole {bits}-bit codes",
+                w.shape[1]
+            ),
+        });
+    }
+    let cols = row_bits / u64::from(bits);
     let packed = shards.read(name)?;
     // Scales and biases are checked against `rows*cols/group` below; the
     // packed run itself was not, so a shard whose `data_offsets` disagree
@@ -501,6 +517,22 @@ fn pass_through_packed_impl(
             ),
         });
     }
+    let (packed, scales, biases, bits) = match reexpress {
+        None => (packed, scales, biases, bits),
+        Some(target) => {
+            let (packed, scales, biases) = reexpress_affine(
+                &packed,
+                &scales,
+                &biases,
+                rows as usize,
+                cols as usize,
+                bits,
+                target,
+                group_size,
+            );
+            (packed, scales, biases, target)
+        }
+    };
     // Writer invariant: `ResidentTensorSpec` stores shape as `u32`. A silent
     // truncation here would write a plausible, wrong shape with no error at
     // any later read, so this is asserted rather than cast blindly.
@@ -531,6 +563,62 @@ fn pass_through_packed_impl(
             .collect()
     };
     Ok((spec, losses))
+}
+
+/// Rewrites an MLX affine tensor at `src_bits`/`src_group` as the same codes
+/// at `dst_bits` (4 or 8) and group 64.
+///
+/// MLX packs each row as one little-endian bitstream (code `i` at bit
+/// `i * bits`, low bits first), and the INT4/INT8 resident layouts are that
+/// same stream at 4 or 8 bits, so each code is moved unchanged. Each source
+/// group's scale and bias is repeated over the `src_group / 64` destination
+/// groups it covers. Dequantized values are bit-identical to the source.
+///
+/// The caller has checked `rows * cols` against the packed and companion
+/// lengths at the source shape.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn reexpress_affine(
+    packed: &[u8],
+    scales: &[u16],
+    biases: &[u16],
+    rows: usize,
+    cols: usize,
+    src_bits: u32,
+    dst_bits: u32,
+    src_group: u32,
+) -> (Vec<u8>, Vec<u16>, Vec<u16>) {
+    assert!(matches!(dst_bits, 4 | 8) && src_bits <= dst_bits);
+    let src_bits = src_bits as usize;
+    let dst_bits = dst_bits as usize;
+    let src_row_bytes = cols * src_bits / 8;
+    let dst_row_bytes = cols * dst_bits / 8;
+    let mask = (1u32 << src_bits) - 1;
+    let mut out = vec![0u8; rows * dst_row_bytes];
+    for r in 0..rows {
+        let src = &packed[r * src_row_bytes..(r + 1) * src_row_bytes];
+        let dst = &mut out[r * dst_row_bytes..(r + 1) * dst_row_bytes];
+        for i in 0..cols {
+            let bit = i * src_bits;
+            let byte = bit / 8;
+            // A code spans at most two bytes (bits <= 8).
+            let lo = u32::from(src[byte]);
+            let hi = src.get(byte + 1).copied().map_or(0, u32::from);
+            let code = (((lo | (hi << 8)) >> (bit % 8)) & mask) as u8;
+            if dst_bits == 8 {
+                dst[i] = code;
+            } else {
+                dst[i / 2] |= code << ((i & 1) * 4);
+            }
+        }
+    }
+    let repeat = src_group as usize / AFFINE_GROUP_SIZE as usize;
+    let widen = |plane: &[u16]| -> Vec<u16> {
+        plane
+            .iter()
+            .flat_map(|&v| std::iter::repeat_n(v, repeat))
+            .collect()
+    };
+    (out, widen(scales), widen(biases))
 }
 
 /// An F16 companion plane (scales or biases) as BF16 bytes, little-endian.
@@ -581,6 +669,83 @@ fn read_companion_plane(
         Ok((bits, lossy))
     } else {
         Ok((le_u16(&bytes), 0))
+    }
+}
+
+#[cfg(test)]
+mod reexpress_tests {
+    use super::reexpress_affine;
+    use crate::gemma4_checkpoint::config::reexpressed_affine_bits;
+
+    fn bytes_of(plane: &[u16]) -> Vec<u8> {
+        plane.iter().flat_map(|v| v.to_le_bytes()).collect()
+    }
+
+    /// Every admitted `(bits, group)` dequantizes to the same values after
+    /// the rewrite, row by row, read by an independent bitstream decoder.
+    #[test]
+    fn reexpression_is_lossless_at_every_admitted_shape() {
+        let (rows, cols) = (3usize, 256usize);
+        let mut seed = 0x9e37_79b9u32;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        for (bits, group) in [
+            (3u32, 64u32),
+            (3, 128),
+            (4, 128),
+            (5, 64),
+            (6, 64),
+            (8, 128),
+            (5, 128),
+        ] {
+            let target = reexpressed_affine_bits(bits, group).expect("admitted shape");
+            let row_bytes = cols * bits as usize / 8;
+            let packed: Vec<u8> = (0..rows * row_bytes).map(|_| next() as u8).collect();
+            let groups = rows * cols / group as usize;
+            let scales: Vec<u16> = (0..groups)
+                .map(|g| compute::f32_to_bf16(0.01 + g as f32 * 0.003))
+                .collect();
+            let biases: Vec<u16> = (0..groups)
+                .map(|g| compute::f32_to_bf16(-0.2 + g as f32 * 0.01))
+                .collect();
+            let (out, out_s, out_b) =
+                reexpress_affine(&packed, &scales, &biases, rows, cols, bits, target, group);
+            let dst_row = cols * target as usize / 8;
+            let gpr_src = cols / group as usize;
+            let gpr_dst = cols / 64;
+            for r in 0..rows {
+                let want = compute::dequant_ngram_row_bits(
+                    &packed[r * row_bytes..(r + 1) * row_bytes],
+                    &bytes_of(&scales[r * gpr_src..(r + 1) * gpr_src]),
+                    &bytes_of(&biases[r * gpr_src..(r + 1) * gpr_src]),
+                    cols,
+                    group as usize,
+                    bits as usize,
+                );
+                let got = compute::dequant_ngram_row_bits(
+                    &out[r * dst_row..(r + 1) * dst_row],
+                    &bytes_of(&out_s[r * gpr_dst..(r + 1) * gpr_dst]),
+                    &bytes_of(&out_b[r * gpr_dst..(r + 1) * gpr_dst]),
+                    cols,
+                    64,
+                    target as usize,
+                );
+                assert_eq!(got, want, "{bits}-bit group {group} row {r}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_whole_group64_multiples_of_mlx_widths_are_admitted() {
+        assert_eq!(reexpressed_affine_bits(3, 64), Some(4));
+        assert_eq!(reexpressed_affine_bits(6, 128), Some(8));
+        assert_eq!(reexpressed_affine_bits(5, 32), None);
+        assert_eq!(reexpressed_affine_bits(2, 64), None);
+        assert_eq!(reexpressed_affine_bits(7, 64), None);
     }
 }
 

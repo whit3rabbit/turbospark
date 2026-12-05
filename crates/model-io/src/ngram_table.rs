@@ -224,7 +224,9 @@ impl NgramTableLayout {
         // rows carry their scales in-block and have no companion planes.
         let (want_weight, want_scale, want_bias) = match self.ggml_type.as_deref() {
             None => {
-                if self.bits != 4 {
+                // MLX affine widths; `compute::dequant_ngram_row_bits` reads
+                // each as an LSB-first bitstream.
+                if !matches!(self.bits, 2 | 3 | 4 | 5 | 6 | 8) {
                     return bad(format!("{}-bit rows have no dequantizer here", self.bits));
                 }
                 if self.companion_dtype != "bf16" {

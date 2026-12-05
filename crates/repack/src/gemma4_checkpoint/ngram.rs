@@ -28,15 +28,13 @@ use model_io::ArchConfig;
 use super::config::Gemma4Error;
 use super::shards::Gemma4Shards;
 
-/// The n-gram table's own affine group size: 32, against `AFFINE_GROUP_SIZE`
-/// (64) everywhere else in this checkpoint. 160 values (one head's row) is
-/// not divisible by 64; it is by 32.
+/// The Flash-Next n-gram table's own affine group size: 32, against
+/// `AFFINE_GROUP_SIZE` (64) everywhere else in that checkpoint. 160 values
+/// (one head's row) is not divisible by 64; it is by 32. Other conversions
+/// use other groups (unsloth's Qwen4 MLX repo: 64), so
+/// [`write_ngram_table`] reads the group and width off the shards and this
+/// constant only names the shared parser's exemption.
 pub const NGRAM_GROUP_SIZE: u64 = 32;
-
-/// Bits per value. [`NgramTableSpec::validate`] already refuses anything
-/// else; named here so [`write_ngram_table`] states the constraint rather
-/// than repeating the literal.
-pub const NGRAM_BITS: u64 = 4;
 
 /// What the table's shape is, before any bytes are written.
 ///
@@ -118,7 +116,7 @@ impl NgramTableSpec {
                 detail,
             })
         };
-        if self.bits != 4 {
+        if !matches!(self.bits, 2 | 3 | 4 | 5 | 6 | 8) {
             return bad(format!("{}-bit rows have no dequantizer here", self.bits));
         }
         if self.group_size == 0 || self.head_dim == 0 || self.head_dim % self.group_size != 0 {
@@ -426,6 +424,41 @@ pub fn write_ngram_table(
                 detail: "ngram shard weight tensor has no rows dimension".to_string(),
             })?;
 
+    // Width and group read off the same artifact: the oQ conversions ship
+    // 4- and 5-bit shards at group 32, unsloth's MLX repo 4-bit at group 64,
+    // and an override-free conversion the checkpoint's default width.
+    let head_dim_u64 = u64::try_from(arch.ple.head_dim()).unwrap_or(0);
+    let (bits, group_size) = {
+        let first_scales = ngram_tensor_name(first_roles, first_shard, "scales")?;
+        let words = shards
+            .info(first_weight)?
+            .shape
+            .get(1)
+            .copied()
+            .unwrap_or(0);
+        let groups = shards
+            .info(first_scales)?
+            .shape
+            .get(1)
+            .copied()
+            .unwrap_or(0);
+        let shape_err = |detail: String| Gemma4Error::ShapeMismatch {
+            tensor: first_weight.to_string(),
+            detail,
+        };
+        if head_dim_u64 == 0 || (words * 32) % head_dim_u64 != 0 {
+            return Err(shape_err(format!(
+                "{words} packed words per row is not a whole bit width over {head_dim_u64} values"
+            )));
+        }
+        if groups == 0 || head_dim_u64 % groups != 0 {
+            return Err(shape_err(format!(
+                "{groups} scales per row do not divide {head_dim_u64} values into groups"
+            )));
+        }
+        (words * 32 / head_dim_u64, head_dim_u64 / groups)
+    };
+
     let spec = NgramTableSpec {
         rows_per_shard,
         shards: u64::try_from(plan.shards.len()).map_err(|_| Gemma4Error::ShapeMismatch {
@@ -438,8 +471,8 @@ pub fn write_ngram_table(
                 arch.ple.head_dim()
             ))
         })?,
-        group_size: NGRAM_GROUP_SIZE,
-        bits: NGRAM_BITS,
+        group_size,
+        bits,
         layer_index: u64::try_from(layer_index).map_err(|_| {
             Gemma4Error::Config(format!("PLE layer index {layer_index} is negative"))
         })?,

@@ -435,6 +435,68 @@ pub fn encode_moe_phase2_int3(
     )
 }
 
+/// The routed phase-1 and phase-2 entry points for an MLX affine width the
+/// width-generic pair covers (`MOE_AFFW_KERNELS` in `moe.metal`). Any other
+/// width is refused by name rather than read at the wrong stride.
+fn affine_wide_kernels(bits: u32) -> Result<(&'static str, &'static str), GpuError> {
+    match bits {
+        5 => Ok(("moe_phase1_gate_up_act_int5", "moe_phase2_down_reduce_int5")),
+        6 => Ok(("moe_phase1_gate_up_act_int6", "moe_phase2_down_reduce_int6")),
+        8 => Ok(("moe_phase1_gate_up_act_int8", "moe_phase2_down_reduce_int8")),
+        other => Err(GpuError::InvalidInput(format!(
+            "no width-generic affine routed pair for {other}-bit experts (5, 6 and 8 exist)"
+        ))),
+    }
+}
+
+/// [`encode_moe_phase1_int3`] at 5, 6 or 8 bits: MLX's little-endian
+/// bitstream at `bits` per code, group-64 BF16 scales and biases, the same
+/// dispatch shape and activation. Weight offsets need no alignment.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_moe_phase1_affine_wide(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    bits: u32,
+    routed: &RoutedBlobsBuffer,
+    offsets: &MoeExpertOffsets,
+    x: (&metal::Buffer, u64),
+    acts: (&metal::Buffer, u64),
+    d_dim: u32,
+    f_dim: u32,
+    top_k: u32,
+    use_silu: bool,
+) -> Result<(), GpuError> {
+    let (phase1, _) = affine_wide_kernels(bits)?;
+    encode_moe_phase1_named(
+        context, pass, phase1, routed, offsets, x, acts, d_dim, f_dim, top_k, use_silu,
+    )
+}
+
+/// [`encode_moe_phase2_int3`] at 5, 6 or 8 bits: `top_k` simdgroups, the
+/// residual-first reduce in slot order.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_moe_phase2_affine_wide(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    bits: u32,
+    routed: &RoutedBlobsBuffer,
+    offsets: &MoeExpertOffsets,
+    acts: (&metal::Buffer, u64),
+    routing_w: (&metal::Buffer, u64),
+    residual: (&metal::Buffer, u64),
+    y: (&metal::Buffer, u64),
+    d_dim: u32,
+    f_dim: u32,
+    top_k: u32,
+    use_silu: bool,
+) -> Result<(), GpuError> {
+    let (_, phase2) = affine_wide_kernels(bits)?;
+    encode_moe_phase2_named(
+        context, pass, phase2, routed, offsets, acts, routing_w, residual, y, d_dim, f_dim,
+        top_k, use_silu,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn encode_moe_phase2_named(
     context: &mut MetalContext,

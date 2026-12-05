@@ -139,6 +139,26 @@ pub fn dequant_ngram_row(
     head_dim: usize,
     group_size: usize,
 ) -> Vec<f32> {
+    dequant_ngram_row_bits(packed, scales, biases, head_dim, group_size, 4)
+}
+
+/// [`dequant_ngram_row`] at any MLX affine width. MLX packs codes as one
+/// little-endian bitstream (element `i` starts at bit `i * bits`, low bits
+/// first), so 4 bits is the nibble layout above and 3/5/6 bits straddle
+/// bytes. MLX checkpoints ship PLE shards at 4, 5, 6 and 8 bits (the oQ
+/// mixes), so the width is the artifact's, not a family constant.
+pub fn dequant_ngram_row_bits(
+    packed: &[u8],
+    scales: &[u8],
+    biases: &[u8],
+    head_dim: usize,
+    group_size: usize,
+    bits: usize,
+) -> Vec<f32> {
+    assert!(
+        matches!(bits, 2 | 3 | 4 | 5 | 6 | 8),
+        "{bits}-bit affine rows are not an MLX width"
+    );
     assert!(
         group_size > 0 && head_dim % group_size == 0,
         "head_dim {head_dim} must be a whole number of {group_size}-value groups"
@@ -146,8 +166,8 @@ pub fn dequant_ngram_row(
     let groups = head_dim / group_size;
     assert_eq!(
         packed.len(),
-        head_dim.div_ceil(2),
-        "4-bit packed row must be head_dim/2 bytes"
+        (head_dim * bits).div_ceil(8),
+        "{bits}-bit packed row must be head_dim*{bits}/8 bytes"
     );
     assert_eq!(scales.len(), groups * 2, "one bf16 scale per group");
     assert_eq!(biases.len(), groups * 2, "one bf16 bias per group");
@@ -155,6 +175,7 @@ pub fn dequant_ngram_row(
     let read_bf16 = |bytes: &[u8], g: usize| -> f32 {
         crate::bf16_to_f32(u16::from_le_bytes([bytes[g * 2], bytes[g * 2 + 1]]))
     };
+    let mask = (1u32 << bits) - 1;
 
     let mut out = vec![0f32; head_dim];
     for g in 0..groups {
@@ -162,10 +183,13 @@ pub fn dequant_ngram_row(
         let bias = read_bf16(biases, g);
         for k in 0..group_size {
             let elem = g * group_size + k;
-            let byte_idx = elem / 2;
-            let b = packed[byte_idx];
-            let nibble = if elem & 1 == 0 { b & 0x0F } else { b >> 4 };
-            out[elem] = nibble as f32 * scale + bias;
+            let bit = elem * bits;
+            let byte_idx = bit / 8;
+            // A code spans at most two bytes (bits <= 8).
+            let lo = u32::from(packed[byte_idx]);
+            let hi = packed.get(byte_idx + 1).copied().map_or(0, u32::from);
+            let code = ((lo | (hi << 8)) >> (bit % 8)) & mask;
+            out[elem] = code as f32 * scale + bias;
         }
     }
     out
@@ -192,7 +216,7 @@ mod dilated_conv_step_tests {
 
 #[cfg(test)]
 mod ngram_row_tests {
-    use super::dequant_ngram_row;
+    use super::{dequant_ngram_row, dequant_ngram_row_bits};
     use crate::f32_to_bf16;
 
     fn bf16_bytes(v: f32) -> [u8; 2] {
@@ -218,6 +242,68 @@ mod ngram_row_tests {
         for (i, (&got, &want)) in out.iter().zip(expected.iter()).enumerate() {
             assert!((got - want).abs() < 1e-3, "elem {i}: got {got} want {want}");
         }
+    }
+
+    /// MLX's 5-bit bitstream: codes 1..8 at 5 bits straddle bytes, so a
+    /// nibble reader or a big-endian reader gets different numbers.
+    #[test]
+    fn dequants_a_five_bit_bitstream() {
+        let codes: Vec<u32> = (1..=8).collect();
+        let mut acc: u64 = 0;
+        for (i, &c) in codes.iter().enumerate() {
+            acc |= u64::from(c) << (i * 5);
+        }
+        let packed: Vec<u8> = acc.to_le_bytes()[..5].to_vec();
+        let mut scales = Vec::new();
+        scales.extend_from_slice(&bf16_bytes(1.0));
+        scales.extend_from_slice(&bf16_bytes(2.0));
+        let mut biases = Vec::new();
+        biases.extend_from_slice(&bf16_bytes(0.0));
+        biases.extend_from_slice(&bf16_bytes(-1.0));
+        let out = dequant_ngram_row_bits(&packed, &scales, &biases, 8, 4, 5);
+        let expected = [1.0f32, 2.0, 3.0, 4.0, 9.0, 11.0, 13.0, 15.0];
+        for (i, (&got, &want)) in out.iter().zip(expected.iter()).enumerate() {
+            assert!((got - want).abs() < 1e-3, "elem {i}: got {got} want {want}");
+        }
+    }
+
+    /// Every width round-trips random codes, and 4 bits equals the
+    /// nibble wrapper.
+    #[test]
+    fn every_width_round_trips_its_codes() {
+        for bits in [2usize, 3, 4, 5, 6, 8] {
+            let head_dim = 64;
+            let codes: Vec<u64> = (0..head_dim)
+                .map(|i| ((i * 7 + 3) % (1 << bits)) as u64)
+                .collect();
+            let mut packed = vec![0u8; (head_dim * bits).div_ceil(8)];
+            for (i, &c) in codes.iter().enumerate() {
+                for b in 0..bits {
+                    if (c >> b) & 1 == 1 {
+                        let bit = i * bits + b;
+                        packed[bit / 8] |= 1 << (bit % 8);
+                    }
+                }
+            }
+            let scales: Vec<u8> = (0..2).flat_map(|_| bf16_bytes(1.0)).collect();
+            let biases: Vec<u8> = (0..2).flat_map(|_| bf16_bytes(0.0)).collect();
+            let out = dequant_ngram_row_bits(&packed, &scales, &biases, head_dim, 32, bits);
+            for (i, (&got, &c)) in out.iter().zip(codes.iter()).enumerate() {
+                assert_eq!(got, c as f32, "{bits}-bit elem {i}");
+            }
+            if bits == 4 {
+                assert_eq!(
+                    out,
+                    dequant_ngram_row(&packed, &scales, &biases, head_dim, 32)
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "not an MLX width")]
+    fn refuses_seven_bits() {
+        dequant_ngram_row_bits(&[0u8; 7], &[0u8; 2], &[0u8; 2], 8, 8, 7);
     }
 
     #[test]

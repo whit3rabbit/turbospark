@@ -82,8 +82,14 @@ pub fn tiny_qwen4_exp_arch(vocab_size: i64, num_layers: i64) -> ArchConfig {
 /// alone. Each shard's weight plane is filled with its own shard index so a
 /// misplaced shard is visible rather than merely a wrong number.
 fn ngram_tensors() -> Vec<Tensor> {
-    let weight_bytes = NGRAM_HEAD_DIM * 4 / 8; // bits = 4
-    let groups = NGRAM_HEAD_DIM / 32; // NGRAM_GROUP_SIZE
+    ngram_tensors_at(4, 32)
+}
+
+/// [`ngram_tensors`] at another MLX width and group, for the writer's
+/// read-the-width-off-the-shard path.
+fn ngram_tensors_at(bits: usize, group: usize) -> Vec<Tensor> {
+    let weight_bytes = NGRAM_HEAD_DIM * bits / 8;
+    let groups = NGRAM_HEAD_DIM / group;
     let companion_bytes = groups * 2; // one BF16 per group
     let prefix = format!("language_model.model.layers.{PLE_LAYER}.ple.ple_embedding");
 
@@ -285,4 +291,54 @@ pub fn build_synthetic_qwen4_exp_install_streamed(
     let shards = Gemma4Shards::single(&header, &source);
     write_gemma4_install_streamed(dir, &arch, model_id, &shards, &quant(bits), |_| {})?;
     Ok(arch)
+}
+
+#[cfg(test)]
+mod ngram_width_tests {
+    use super::*;
+
+    fn install_with_ngram(bits: usize, group: usize) -> model_io::NgramTableLayout {
+        let n = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "turbospark-qwen4-ngram-width-{bits}-{group}-{}-{}",
+            std::process::id(),
+            n.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let arch = tiny_qwen4_exp_arch(64, 2);
+        let mut ts: Vec<Tensor> = build_tensors(64, 4)
+            .into_iter()
+            .filter(|t| !t.name.contains(".ngram_embedding."))
+            .collect();
+        ts.extend(
+            ngram_tensors_at(bits, group)
+                .into_iter()
+                .filter(|t| t.name.contains(".ngram_embedding.")),
+        );
+        let blob = crate::synthetic_tensors::assemble_safetensors(&ts);
+        let source = MemoryRangeSource::new(&blob);
+        let header =
+            parse_header(&blob, crate::safetensors_header::DEFAULT_MAX_HEADER_BYTES).expect("hdr");
+        let shards = Gemma4Shards::single(&header, &source);
+        write_gemma4_install_streamed(&dir, &arch, "ngram-width", &shards, &quant(4), |_| {})
+            .expect("install");
+        let layout = model_io::load_ngram_table_layout(&dir)
+            .expect("header loads")
+            .expect("a table was written");
+        let _ = std::fs::remove_dir_all(&dir);
+        layout
+    }
+
+    /// The table's declared width and group are the shard's own, not the
+    /// Flash-Next 4-bit group-32 constants, and the reader validates them.
+    #[test]
+    fn the_writer_reads_width_and_group_off_the_shards() {
+        for (bits, group) in [(4, 32), (5, 32), (6, 16), (8, 32), (3, 32)] {
+            let layout = install_with_ngram(bits, group);
+            assert_eq!(layout.bits as usize, bits, "{bits}-bit g{group}");
+            assert_eq!(layout.group_size as usize, group, "{bits}-bit g{group}");
+            assert_eq!(layout.weight_bytes as usize, NGRAM_HEAD_DIM * bits / 8);
+        }
+    }
 }
