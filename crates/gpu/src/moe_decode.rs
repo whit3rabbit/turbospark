@@ -492,8 +492,8 @@ pub fn encode_moe_phase2_affine_wide(
 ) -> Result<(), GpuError> {
     let (_, phase2) = affine_wide_kernels(bits)?;
     encode_moe_phase2_named(
-        context, pass, phase2, routed, offsets, acts, routing_w, residual, y, d_dim, f_dim,
-        top_k, use_silu,
+        context, pass, phase2, routed, offsets, acts, routing_w, residual, y, d_dim, f_dim, top_k,
+        use_silu,
     )
 }
 
