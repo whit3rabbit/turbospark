@@ -16,9 +16,8 @@ when this file gets updated relative to the version bump and the tag.
 ### Added
 - Qwen4-35B-A3B MLX conversions: mlx-community's oQ3e/oQ4e/oQ5e, plain
   3-bit and 4-bit (and `-text`), and unsloth's MLX 4-bit are accepted at
-  intake. oQ3e, oQ4e, plain 3-bit and 4-bit, and unsloth 4-bit were
-  installed and gated; oQ5e and the `-text` variants have unit and
-  synthetic-install tests only. Routed experts run at 3, 4, 5, 6 and 8
+  intake, and each was installed and gated (catalog rows for all but the
+  plain 3-bit, whose uniform 3 bits cost twice oQ3e's perplexity). Routed experts run at 3, 4, 5, 6 and 8
   bits, wider resident tensors are re-expressed losslessly onto the INT4
   and INT8 kernels, the plain layouts' fused hyper-connection inject rows
   are split at intake, and their per-head PLE tables are concatenated into

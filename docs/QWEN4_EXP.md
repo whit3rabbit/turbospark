@@ -216,19 +216,23 @@ digests are measured readings. Decode figures are single short runs.
 | MLX oQ4e | `1818a053` | 31.6 GiB | 5.4185 | `b7c77dca...` | none (host swapping) |
 | MLX unsloth 4-bit | `a24adf00` | 31.7 GiB | 5.4212 | `8e2a6712...` | 17.5 |
 | MLX plain 4-bit | `8f55c017` | 29.1 GiB | 5.6752 | `21f4d242...` | 25.2 |
+| MLX plain 4-bit `-text` | `a273992c` | 29.1 GiB | 5.6752 | `21f4d242...` | 29.1 |
+| MLX oQ5e | `ea10e5e9` | 37.8 GiB | 5.5035 | `768a55f7...` | 20.0 (host swapping) |
 | MLX plain 3-bit | `1eb06ea4` | 23.0 GiB | 10.6812 | `197517c2...` | 17.4 |
 
 Catalog rows `qwen4-35b-a3b-ud-iq1-s`, `qwen4-35b-a3b-ud-iq1-m`,
-`qwen4-35b-a3b-oq3e`, `qwen4-35b-a3b-oq4e`, `qwen4-35b-a3b-unsloth-mlx-4bit`
-and `qwen4-35b-a3b-mlx-4bit` are status `runs`. The plain 3-bit installs
+`qwen4-35b-a3b-oq3e`, `qwen4-35b-a3b-oq4e`, `qwen4-35b-a3b-oq5e`,
+`qwen4-35b-a3b-unsloth-mlx-4bit`, `qwen4-35b-a3b-mlx-4bit` and
+`qwen4-35b-a3b-mlx-4bit-text` are status `runs`. The `-text` repos drop
+the vision tower only: the 3-bit and 4-bit `-text` installs give the same
+perplexity and digests as their plain twins. The plain 3-bit installs
 and runs correctly but has no row: it is uniform 3-bit with no overrides
 (head, hyper-connections and GDN projections all at 3 bits), and its
 perplexity is about twice oQ3e's at a similar size. unsloth's 4-bit
 matching oQ4e within 0.003 is what confirms the plain-layout intake
-(fused inject, per-head PLE, norm unshift). oQ5e, the `-text` variants and
-the remaining unsloth GGUF quants had not run when this was written; a
-file with no row above has only the unit and synthetic-install tests
-behind it.
+(fused inject, per-head PLE, norm unshift). The remaining unsloth GGUF
+quants had not run when this was written; a file with no row above has
+only the unit and synthetic-install tests behind it.
 
 ### MTP does not pay on this engine (2026-12-05)
 
