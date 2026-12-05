@@ -834,6 +834,20 @@ pub(crate) struct RealQwen4State {
     /// engine for this checkpoint fits this machine): the KL between the
     /// two arms past 2,051 tokens.
     pub(crate) qsa_force_dense: bool,
+    /// Sequential decode encodes the gated shared expert on its own command
+    /// buffer, committed right after the router's `cb1` and before the host
+    /// readback and expert `pread`, so the GPU runs it during that host turn
+    /// (Gemma 4's `shared_cb` shape). Same kernels and inputs: bit-exact.
+    /// Default on (a user decision over noise-level evidence, finding
+    /// `qwen4exp.decode-lanes-35b-2026-12-04`); `TURBOSPARK_QWEN4_SHARED_CB=0`
+    /// at open, or `RealForwardRunner::set_qwen4_shared_cb`, turns it off.
+    pub(crate) shared_cb: bool,
+    /// Sequential decode builds the PLE layer's 16 n-gram rows on a worker
+    /// thread started before layer 0 instead of inline at the PLE layer.
+    /// Same computation: bit-exact. Opt-in:
+    /// `TURBOSPARK_QWEN4_PLE_PREFETCH=1` at open, or
+    /// `RealForwardRunner::set_qwen4_ple_prefetch`.
+    pub(crate) ple_prefetch: bool,
     /// The context this state was sized for, so a vision prompt can ask
     /// whether block selection could ever run ([`Self::qsa_can_select`]).
     pub(crate) max_context: usize,
@@ -951,8 +965,10 @@ pub(crate) struct RealQwen4State {
     /// full ~32 GB costs no resident memory until a row is actually
     /// touched -- `model_io::ngram_table`'s module doc has the measured
     /// argument for `mmap` over the `pread` streamer at this record size.
-    /// `None` exactly when [`Self::ple_layer`] is.
-    pub(crate) ngram_table: Option<ResidentBuffer>,
+    /// `None` exactly when [`Self::ple_layer`] is. Shared so the PLE
+    /// prefetch worker (`RealQwen4State::ple_prefetch`) can read rows while
+    /// the decode loop holds the state mutably.
+    pub(crate) ngram_table: Option<std::sync::Arc<ResidentBuffer>>,
     /// The decode-time EOS-boundary-aware n-gram context (recurrent state
     /// slot 2 in `docs/QWEN4_PHASE0.md` item 4's table). Reset alongside
     /// the GDN state.
@@ -1359,6 +1375,8 @@ impl RealQwen4State {
         let qsa_scores =
             context.new_output_buffer(qsa_scores_bytes.expect("QSA score length checked") as u64);
         let qsa_force_dense = std::env::var("TURBOSPARK_QSA_FORCE_DENSE").as_deref() == Ok("1");
+        let shared_cb = std::env::var("TURBOSPARK_QWEN4_SHARED_CB").as_deref() != Ok("0");
+        let ple_prefetch = std::env::var("TURBOSPARK_QWEN4_PLE_PREFETCH").as_deref() == Ok("1");
         let ple_conv_tail = halfs(PLE_CONV_HISTORY * wide_dim);
         let gdn_norm_capture = GdnNormCapture::from_env(context, arch, shape);
         let layer_boundary_capture = LayerBoundaryCapture::from_env(context, arch, wide_dim);
@@ -1399,6 +1417,8 @@ impl RealQwen4State {
             idx_qk: halfs(idx_projection_len),
             qsa_scores,
             qsa_force_dense,
+            shared_cb,
+            ple_prefetch,
             max_context,
             norms_centered,
             gdn_qkv_raw: halfs(qkv_dim),
@@ -1437,7 +1457,7 @@ impl RealQwen4State {
             ngram_context_len,
             eos_token_id: arch.ple.eos_token_id,
             ngram_layout,
-            ngram_table,
+            ngram_table: ngram_table.map(std::sync::Arc::new),
         })
     }
 

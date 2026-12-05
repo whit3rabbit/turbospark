@@ -2415,3 +2415,52 @@ measured runs were dirty (Spotlight, an Xcode build, foreign CPU). The
 clean subsets read 17.52 (n=5) and 4.26-4.29 (n=2). A streamed MoE install
 on an external drive is bound by that drive's read speed. This install now
 lives in a T7 library on this host, and these numbers are its cost.
+
+## Opt-in decode lanes from the Strata and oMLX audit (2026-12-04)
+
+Three decode changes taken from Strata and oMLX, each with a `tslab` sweep in
+`crates/lab/families/qwen4exp.json`. None has a clean real-model verdict.
+On Qwen4-35B-A3B the shared-expert command buffer read +4.0% (3 of 3 pairs)
+and +8.6% (4 of 6), GQA attention +2.3%, and the PLE prefetch -0.6%, all
+inside a 5.59% null floor on a host with 8.9 GB of swap (finding
+`qwen4exp.decode-lanes-35b-2026-12-04`); golden answers were unchanged with
+all three on. By user decision on 2026-12-04 the two positive lanes are the
+family defaults anyway. The PLE prefetch stays opt-in. Re-run the
+`shared_cb`, `attn_decode` and `decode_stack` sweeps on a quiet host to
+confirm or revert.
+
+| Lane | Knob (`tslab`) | Env | Exactness | Sweep |
+|---|---|---|---|---|
+| GQA-shared decode attention (group 12 split 2 x 6) | default; `attn_decode_kernel=barrier` reverts | `TURBOSPARK_ATTN_DECODE_KERNEL=barrier` | KL-bounded | `attn_decode`, `attn_decode_long` |
+| Shared expert on its own command buffer | default; `qwen4_shared_cb=0` reverts | `TURBOSPARK_QWEN4_SHARED_CB=0` | bit-exact | `shared_cb` |
+| PLE n-gram row prefetch on a host thread | `qwen4_ple_prefetch=1` | `TURBOSPARK_QWEN4_PLE_PREFETCH=1` | bit-exact | `ple_prefetch` |
+
+- **GQA split.** 24 Q heads over 2 KV heads at head_dim 256 is a group of
+  12, above the shared kernel's 8-head limit, so the barrier kernel reread
+  K/V once per Q head. Function constant 78 (`FC_ATTN_GQA_SPLIT`) runs each
+  KV head as two threadgroup sets of 6 Q heads. Only the K/V row address
+  changes. The constant enters the pipeline key only when it is not 1, so
+  every existing pipeline is unchanged. This applies to dense attention
+  only. QSA layers use the indexed sparse kernel above 2,048 visible
+  tokens, so `attn_decode_long` forces dense in both arms.
+- **Shared-expert command buffer.** The shared expert used to be encoded
+  into the routed pass after the blocking expert read. With the lane on, it
+  commits on its own buffer right after the router pass, so it runs under
+  the read. Same-queue commit order makes `h1` ready before the routed pass
+  reads it. This covers sequential decode only. This is not
+  `TURBOSPARK_SHARED_CB`, which this family never read.
+- **PLE prefetch.** The n-gram hash, row reads and host dequant at the PLE
+  layer move to a thread started at the top of the token. The n-gram context
+  still steps on the calling thread. If a decode step fails before the PLE
+  layer, the context has already advanced, the same as an inline failure
+  after that layer.
+
+Tests: `crates/gpu/tests/attention_decode_gqa_parity.rs` (the 24/2 shape,
+a ring, and routing through the encoder) and
+`crates/runtime/tests/real_forward_qwen4.rs` (both runtime lanes, one at a
+time and together, compared by `to_bits()`). Each was mutation-checked.
+
+To get a verdict, run `preflight.sh` and a null A/B for the workload, then
+`tslab sweep --model qwen4-reap288 --sweep shared_cb` (and `attn_decode`,
+`ple_prefetch`, `decode_stack`). Check each candidate's `engaged` list. Do
+not compare an external-drive run with internal-SSD rows.

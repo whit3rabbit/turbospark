@@ -933,3 +933,80 @@ fn checkpoint_and_rollback_panic_on_qwen4_exp() {
     let runner = RealForwardRunner::open(&dir, arch).expect("open");
     let _ = runner.checkpoint();
 }
+
+/// Decodes a fixed token sequence with the two opt-in decode lanes set as
+/// given and returns every step's logits as raw f16 bits.
+fn decode_lanes(
+    dir: &std::path::Path,
+    arch: &model_io::ArchConfig,
+    steps: usize,
+    shared_cb: bool,
+    ple_prefetch: bool,
+) -> Vec<Vec<u16>> {
+    let vocab = arch.vocab_size as usize;
+    let mut runner = RealForwardRunner::open_with_max_context(dir, arch.clone(), TEST_MAX_CONTEXT)
+        .expect("a qwen4_exp install opens");
+    runner.reset();
+    runner.set_qwen4_shared_cb(shared_cb);
+    runner.set_qwen4_ple_prefetch(ple_prefetch);
+    (0..steps)
+        .map(|position| {
+            let token = ((position * 37 + 11) % vocab) as i32;
+            let mut logits = vec![f16::from_f32(0.0); vocab];
+            runner
+                .produce(token, position, &mut logits)
+                .unwrap_or_else(|e| panic!("produce failed at position {position}: {e}"));
+            logits.iter().map(|v| v.to_bits()).collect()
+        })
+        .collect()
+}
+
+/// `TURBOSPARK_QWEN4_SHARED_CB` moves the shared expert onto its own
+/// command buffer ahead of the routed pass. Same kernels on the same
+/// inputs, so every step's logits must match bit for bit; 10 steps reach
+/// past the single-key position and through the PLE history.
+#[test]
+fn the_shared_expert_command_buffer_is_bit_exact() {
+    let (dir, arch) = qwen4_install();
+    let off = decode_lanes(&dir, &arch, 10, false, false);
+    let on = decode_lanes(&dir, &arch, 10, true, false);
+    assert_eq!(
+        off, on,
+        "the shared-expert command buffer changed the logits"
+    );
+}
+
+/// `TURBOSPARK_QWEN4_PLE_PREFETCH` builds the PLE rows on a worker before
+/// layer 0. The n-gram context must still step exactly once per token, so
+/// a double step or a skipped one shows up here from the second token on.
+#[test]
+fn the_ple_prefetch_is_bit_exact() {
+    let (dir, arch) = qwen4_install();
+    let off = decode_lanes(&dir, &arch, 10, false, false);
+    let on = decode_lanes(&dir, &arch, 10, false, true);
+    assert_eq!(off, on, "the PLE prefetch changed the logits");
+    let both = decode_lanes(&dir, &arch, 10, true, true);
+    assert_eq!(off, both, "the two lanes together changed the logits");
+}
+
+/// The 2026-12-04 defaults (`docs/QWEN4_EXP.md`): a fresh open with neither
+/// env set runs the shared expert on its own command buffer and dispatches
+/// the GQA-shared decode attention. Skipped when the process env overrides
+/// either, since then it is not the default under test.
+#[test]
+fn qwen4_defaults_to_the_shared_cb_and_gqa_decode_attention() {
+    if std::env::var_os("TURBOSPARK_QWEN4_SHARED_CB").is_some()
+        || std::env::var_os("TURBOSPARK_ATTN_DECODE_KERNEL").is_some()
+    {
+        eprintln!("skipped: a decode-lane env override is set");
+        return;
+    }
+    let (dir, arch) = qwen4_install();
+    let runner = RealForwardRunner::open_with_max_context(&dir, arch, TEST_MAX_CONTEXT)
+        .expect("a qwen4_exp install opens");
+    assert_eq!(runner.qwen4_shared_cb(), Some(true));
+    assert_eq!(
+        runner.decode_attention_kernel(),
+        gpu::DecodeAttentionKernel::GqaShared
+    );
+}

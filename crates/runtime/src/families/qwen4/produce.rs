@@ -168,6 +168,21 @@ impl RealForwardRunner {
         // index of this pass.
         let mut trace = PassTrace::start(phases.calls, position, phases.expert_io_nanos);
 
+        // The PLE rows depend only on this token and the n-gram history, so
+        // with the prefetch on they are built on a worker while the layers
+        // before the PLE layer run. The trace's PLE time then covers only
+        // the join and the GPU half.
+        // An install without a PLE layer spawns nothing and never engages.
+        let mut ple_prefetch = if qwen4.ple_prefetch {
+            let handle = super::ple::spawn_ple_prefetch(qwen4, token, heads_per_ngram, hidden);
+            if handle.is_some() {
+                foundation::engaged!("qwen4_ple_prefetch");
+            }
+            handle
+        } else {
+            None
+        };
+
         for layer in 0..arch.num_layers as usize {
             if Some(layer) == qwen4.ple_layer {
                 // `encode_ple_layer` takes `qwen4: &mut` (it advances
@@ -178,6 +193,10 @@ impl RealForwardRunner {
                 // around it (`crates/runtime/CLAUDE.md` Gotcha 5's shape).
                 let wide_buf = qwen4.wide_x.clone();
                 let t_ple = trace.ple_timer();
+                let prefetched = match ple_prefetch.take() {
+                    Some(handle) => Some(super::ple::join_ple_prefetch(handle)?),
+                    None => None,
+                };
                 encode_ple_layer(
                     context,
                     &pass,
@@ -189,6 +208,7 @@ impl RealForwardRunner {
                     heads_per_ngram,
                     token,
                     0,
+                    prefetched,
                 )?;
                 trace.note_ple(t_ple);
             }
@@ -374,8 +394,43 @@ impl RealForwardRunner {
             // together. The three clocks split them for `TURBOSPARK_CB1_TRACE`
             // without changing what either counter reports.
             let t_wait = Instant::now();
-            let committed = pass.commit_checked().map_err(RealForwardError::Gpu)?;
+            let committed = pass
+                .commit_checked()
+                .map_err(RealForwardError::Gpu)?
+                .waiting_on_drop();
             let t_committed = Instant::now();
+            // The shared expert reads only `mixed` (`scratch.normed`, final
+            // once cb1 is committed), so it can go on its own command buffer
+            // here and run while the host reads back the router and streams
+            // the misses. Queue order puts it after cb1 and before the routed
+            // pass that reads `h1`; the next cb1, which rewrites `normed`, is
+            // committed after both. Held until the end of the layer, so an
+            // error return still waits for it.
+            let shared_pass = if qwen4.shared_cb {
+                foundation::engaged!("qwen4_shared_cb");
+                let shared = context.begin_pass_labeled("shared cb");
+                moe::encode_shared_expert(
+                    context,
+                    &shared,
+                    weights,
+                    index,
+                    scratch,
+                    qwen4,
+                    (&scratch.normed, 0),
+                    layer,
+                    hidden,
+                    inter,
+                    use_silu,
+                )?;
+                Some(
+                    shared
+                        .commit_checked()
+                        .map_err(RealForwardError::Gpu)?
+                        .waiting_on_drop(),
+                )
+            } else {
+                None
+            };
             let gpu_secs = committed.wait_with_gpu_time();
             let t_end = Instant::now();
             phases.cb1_gpu_nanos += (gpu_secs * 1e9) as u64;
@@ -416,6 +471,7 @@ impl RealForwardRunner {
                 use_silu,
                 &moe::RoutedSlot::sequential(),
                 None,
+                shared_pass.is_some(),
             )?;
 
             gpu::encode_hc_inject_add(

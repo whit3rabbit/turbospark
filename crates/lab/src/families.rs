@@ -181,7 +181,7 @@ pub fn facts(f: ModelFamily) -> FamilyFacts {
             chunked_prefill: Support::Yes,
             drafters: &[],
             steel_prefill: false,
-            decode_attention: "barrier",
+            decode_attention: "gqa",
             phase_buckets: "moe",
             probe_and_standin: false,
             notes: &["hyper-connections and the n-gram PLE table"],

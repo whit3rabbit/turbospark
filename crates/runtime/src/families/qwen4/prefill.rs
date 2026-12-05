@@ -355,6 +355,7 @@ impl RealForwardRunner {
                             heads_per_ngram,
                             token,
                             emb_off,
+                            None,
                         )?;
                     }
                 }
@@ -636,6 +637,7 @@ impl RealForwardRunner {
                         use_silu,
                         &slot,
                         loaded_bank.as_ref(),
+                        false,
                     )?;
 
                     let x_off = (t * wide_dim * 2) as u64;

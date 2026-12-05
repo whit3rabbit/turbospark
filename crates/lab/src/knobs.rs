@@ -255,8 +255,10 @@ pub const KNOBS: &[Knob] = &[
         // Qwen3Vl and Spark25 default to gqa. Qwen3Moe (+3.4%, but its gqa
         // arm decoded different tokens), Mixtral and the rest default to
         // barrier, and the encoder falls back to barrier for any shape
-        // `attention_decode_gqa_supported` rejects. This env overrides
-        // process-wide either way.
+        // `attention_decode_gqa_one_row_supported` rejects (groups above 8
+        // run split, qwen4_exp's 12 as 2 x 6; qwen4exp takes gqa since
+        // 2026-12-04 on noise-level evidence). This env overrides process-wide
+        // either way.
         name: "attn_decode_kernel",
         env: "TURBOSPARK_ATTN_DECODE_KERNEL",
         values: &["<unset>", "barrier", "gqa"],
@@ -385,7 +387,6 @@ pub const KNOBS: &[Knob] = &[
         families: &[
             "gemma4",
             "gptOss",
-            "qwen4exp",
             "flint",
             "llama",
             "qwen3moe",
@@ -394,6 +395,35 @@ pub const KNOBS: &[Knob] = &[
         quotable: true,
         doc: "docs/ENV.md",
         engagement: &[off("0", "shared_cb")],
+    },
+    Knob {
+        // qwen4_exp's own shared-expert command buffer (qwen4 never reads
+        // `shared_cb` above). Default on since 2026-12-04 on noise-level
+        // evidence; `=0` is the kill arm. Same kernels and inputs, ordered by
+        // same-queue commit, so exact. Sequential decode only: prefill keeps
+        // the shared expert in the routed pass.
+        name: "qwen4_shared_cb",
+        env: "TURBOSPARK_QWEN4_SHARED_CB",
+        values: &["<unset>", "0"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::BitExact,
+        families: &["qwen4exp"],
+        quotable: true,
+        doc: "docs/ENV.md",
+        engagement: &[off("0", "qwen4_shared_cb")],
+    },
+    Knob {
+        // The PLE n-gram rows read and dequantized on a host thread from the
+        // start of the token, joined at the PLE layer. Same bytes, so exact.
+        name: "qwen4_ple_prefetch",
+        env: "TURBOSPARK_QWEN4_PLE_PREFETCH",
+        values: &["<unset>", "1"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::BitExact,
+        families: &["qwen4exp"],
+        quotable: true,
+        doc: "docs/ENV.md",
+        engagement: &[on("1", "qwen4_ple_prefetch")],
     },
     Knob {
         name: "mtp_batched_prime",

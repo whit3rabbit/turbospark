@@ -138,6 +138,7 @@ pub(super) fn encode_moe_layer(
     use_silu: bool,
     slot: &RoutedSlot,
     prefill_bank: Option<&super::prefill_bank::LoadedLayer<'_>>,
+    shared_encoded: bool,
 ) -> Result<Vec<usize>, RealForwardError> {
     let gpu_err = RealForwardError::Gpu;
     let rw_off = slot.bank * gpu::MAX_STREAMED_EXPERTS * 2;
@@ -262,8 +263,79 @@ pub(super) fn encode_moe_layer(
         pass.use_read_buffer(buffer);
     }
 
-    // Compute the shared branch now, then join it after the routed sum has
-    // been rounded to FP16, matching SlotStream's Qwen4 reference.
+    // Compute the shared branch now (unless the caller already put it on
+    // its own command buffer), then join it after the routed sum has been
+    // rounded to FP16, matching SlotStream's Qwen4 reference.
+    if !shared_encoded {
+        encode_shared_expert(
+            context, pass, weights, index, scratch, qwen4, mixed, layer, hidden, inter, use_silu,
+        )?;
+    }
+
+    encode_moe_phase1_any(
+        routed_layouts[layer],
+        context,
+        pass,
+        routed,
+        offsets,
+        mixed,
+        (&scratch.moe_acts, 0),
+        hidden as u32,
+        moe_inter,
+        selected.len() as u32,
+        use_silu,
+    )
+    .map_err(gpu_err)?;
+    encode_moe_phase2_any(
+        routed_layouts[layer].phase2,
+        context,
+        pass,
+        routed,
+        offsets,
+        (&scratch.moe_acts, 0),
+        (&scratch.routing_w, rw_off as u64),
+        (&qwen4.moe_zero, 0),
+        (&qwen4.h2, 0),
+        hidden as u32,
+        moe_inter,
+        top_k as u32,
+        use_silu,
+    )
+    .map_err(gpu_err)?;
+    gpu::encode_residual_add(context, pass, (&qwen4.h2, 0), (&qwen4.h1, 0), hidden as u32)
+        .map_err(gpu_err)?;
+
+    // No wide-stream residual add here. h2 holds the complete MoE output;
+    // the caller applies the hyper-connection injection.
+    // The cache slots this pass BOUND, so the caller can hand them to the
+    // next token as `RoutedSlot::protect` while this command buffer is in
+    // flight (`families/gemma4/moe.rs`'s identical return, one family over).
+    Ok(ordered.iter().map(|&(slot, _)| slot).collect())
+}
+
+/// The gated shared expert: gate/up GEMVs, the activation, the down GEMV
+/// into `qwen4.h1`, and `h1 *= sigmoid(shared_expert_gate . mixed)`. Reads
+/// only `mixed` and the layer's resident weights, so sequential decode can
+/// put it on its own command buffer ahead of the routed pass
+/// (`RealQwen4State::shared_cb`): it then runs while the host reads back
+/// the router and streams the misses. `encode_moe_layer` runs the same
+/// call inline otherwise, so both orders issue the same kernels on the
+/// same inputs.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn encode_shared_expert(
+    context: &mut gpu::MetalContext,
+    pass: &gpu::PassEncoder,
+    weights: &gpu::ResidentGpuWeights,
+    index: &ResidentIndex,
+    scratch: &DecodeScratch,
+    qwen4: &RealQwen4State,
+    mixed: (&gpu::MetalBuffer, u64),
+    layer: usize,
+    hidden: usize,
+    inter: usize,
+    use_silu: bool,
+) -> Result<(), RealForwardError> {
+    let gpu_err = RealForwardError::Gpu;
     encode_gemv_any(
         context,
         pass,
@@ -329,45 +401,5 @@ pub(super) fn encode_moe_layer(
         (&qwen4.shared_gate_logit, 0),
         hidden as u32,
     )
-    .map_err(gpu_err)?;
-
-    encode_moe_phase1_any(
-        routed_layouts[layer],
-        context,
-        pass,
-        routed,
-        offsets,
-        mixed,
-        (&scratch.moe_acts, 0),
-        hidden as u32,
-        moe_inter,
-        selected.len() as u32,
-        use_silu,
-    )
-    .map_err(gpu_err)?;
-    encode_moe_phase2_any(
-        routed_layouts[layer].phase2,
-        context,
-        pass,
-        routed,
-        offsets,
-        (&scratch.moe_acts, 0),
-        (&scratch.routing_w, rw_off as u64),
-        (&qwen4.moe_zero, 0),
-        (&qwen4.h2, 0),
-        hidden as u32,
-        moe_inter,
-        top_k as u32,
-        use_silu,
-    )
-    .map_err(gpu_err)?;
-    gpu::encode_residual_add(context, pass, (&qwen4.h2, 0), (&qwen4.h1, 0), hidden as u32)
-        .map_err(gpu_err)?;
-
-    // No wide-stream residual add here. h2 holds the complete MoE output;
-    // the caller applies the hyper-connection injection.
-    // The cache slots this pass BOUND, so the caller can hand them to the
-    // next token as `RoutedSlot::protect` while this command buffer is in
-    // flight (`families/gemma4/moe.rs`'s identical return, one family over).
-    Ok(ordered.iter().map(|&(slot, _)| slot).collect())
+    .map_err(gpu_err)
 }

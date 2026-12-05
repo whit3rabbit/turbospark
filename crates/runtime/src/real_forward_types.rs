@@ -320,6 +320,13 @@ impl DecodeScratch {
             // moe_kl gate run, so it stays on Barrier with the families that
             // have no gqa verdict or whose shapes the kernel cannot serve
             // (MiniMax M2, gpt-oss, Gemma 4, Muse-Glimmer, DeepSeek).
+            // `Qwen4Exp` (24 Q over 2 KV at head_dim 256 on REAP-288, a group
+            // of 12 run as two sub-groups of 6; 16 over 2 on the 35B-A3B)
+            // takes it on a user decision over noise-level evidence: kernel
+            // 0.45 against 3.00 ms per token at 2,048 context, whole-model
+            // +2.3% inside a 5.59% null floor, golden answers unchanged
+            // (finding `qwen4exp.decode-lanes-35b-2026-12-04`). It reaches
+            // only the dense path; QSA above budget runs the indexed kernel.
             attn: gpu::AttentionScratch::new(context, arch.num_heads as u32, max_head_dim as u32)
                 .with_decode_kernel(match arch.family {
                     model_io::ModelFamily::Llama if arch.num_experts == 0 => {
@@ -331,7 +338,8 @@ impl DecodeScratch {
                     | model_io::ModelFamily::Qwen3Vl
                     | model_io::ModelFamily::Spark25
                     | model_io::ModelFamily::Lfm3
-                    | model_io::ModelFamily::Flint => gpu::DecodeAttentionKernel::GqaShared,
+                    | model_io::ModelFamily::Flint
+                    | model_io::ModelFamily::Qwen4Exp => gpu::DecodeAttentionKernel::GqaShared,
                     _ => gpu::DecodeAttentionKernel::Barrier,
                 })
                 // Gemma 2's attention-score cap. Zero for every other family,
