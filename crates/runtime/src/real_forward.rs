@@ -307,9 +307,14 @@ pub struct RealForwardRunner {
     pub(crate) qwen4_grouped_moe_auto: bool,
     /// `TURBOSPARK_QWEN4_PREFILL_MMA=1`: the grouped pair runs on matrix
     /// units (up to 32 pairs per expert chunk, FP32 simdgroup_matrix).
-    /// KL-BOUNDED, not bit-identical; opt-in until its KL gate and a paired
-    /// A/B pass. Needs `TURBOSPARK_QWEN4_GROUPED_MOE=1`; refused without it.
+    /// KL-BOUNDED, not bit-identical. Needs the grouped pair; an explicit
+    /// `=1` is refused without it.
     pub(crate) qwen4_prefill_mma: bool,
+    /// `TURBOSPARK_QWEN4_PREFILL_MMA` unset and no
+    /// [`Self::set_qwen4_prefill_mma`] call: on by default wherever the
+    /// grouped pair runs (2026-12-06, user decision on a +34% reading and a
+    /// passed real-install KL gate).
+    pub(crate) qwen4_prefill_mma_auto: bool,
     /// `TURBOSPARK_QWEN4_PREFILL_Q8_MMA=1`: the qwen4_exp chunked driver's
     /// Q8_0 M-row GEMMs (the batched cb1's projections and hyper-connections,
     /// and the shared expert) run on matrix units (`dequant_q8_0_gemm_mma`).

@@ -2761,7 +2761,16 @@ scalar `dequant_q8_0_gemm_wide` at 4.1 ms per token over only 12 dispatches.
   (`qwen4exp_grouped_prefill_gate.rs` now also runs the default, and
   `real_forward_qwen4_chunked.rs` pins the default and the forced per-token
   arm on the INT4-affine fixture). Not a lab verdict: re-run on a quiet
-  host. `TURBOSPARK_QWEN4_PREFILL_MMA` (KL-bounded) stays opt-in.
+  host.
+- **The matrix-unit grouped pair is the default too (2026-12-06, user
+  decision: any speedup counts).** With `TURBOSPARK_QWEN4_PREFILL_MMA`
+  unset it runs wherever the grouped pair runs, so the shipped qwen4_exp
+  prefill on an all-K-quant install is KL-bounded, not bit-identical to the
+  sequential walk. Evidence: +34.4% over the exact arm (sweep above) and
+  the real-install KL gate, now with a test for the default combination
+  (MMA pair over the exact batched cb1). `=0` restores the exact pair; the
+  exact-arm gates pin it off. The default is not a lab verdict: no null
+  floor and a busy host.
 - **Read-ahead.** `TURBOSPARK_ROUTED_BATCH_OVERLAP` already ran on this
   path (bit-exact, `real_forward_qwen4_chunked.rs`); the `routed_batch_overlap`
   knob now lists qwen4exp. Not yet measured here: at 93% expert hit rate the

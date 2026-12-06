@@ -366,6 +366,7 @@ impl RealForwardRunner {
     /// KL-bounded). A prefill refuses it without the grouped pair.
     pub fn set_qwen4_prefill_mma(&mut self, on: bool) {
         self.qwen4_prefill_mma = on;
+        self.qwen4_prefill_mma_auto = false;
     }
 
     /// Sibling of [`Self::set_qwen4_prefill_mma`] for
@@ -388,17 +389,18 @@ impl RealForwardRunner {
     }
 
     /// The qwen4_exp chunked arms the next text prefill would run, as
-    /// (batched routed half, expert-grouped pair, batched cb1), with env
+    /// (batched routed half, expert-grouped pair, batched cb1, matrix-unit
+    /// grouped pair), with env
     /// vars, setters and the qualifying defaults applied. For tests and
     /// gates: proof that a default arm engages without
     /// `TURBOSPARK_ENGAGEMENT`. All false on any other family.
     #[doc(hidden)]
-    pub fn qwen4_resolved_prefill_arms(&self) -> (bool, bool, bool) {
+    pub fn qwen4_resolved_prefill_arms(&self) -> (bool, bool, bool, bool) {
         if self.real_qwen4.is_none() {
-            return (false, false, false);
+            return (false, false, false, false);
         }
         let arms = self.qwen4_prefill_arms();
-        (arms.routed, arms.grouped, arms.gemv)
+        (arms.routed, arms.grouped, arms.gemv, arms.mma)
     }
 
     /// `TURBOSPARK_PREFILL_STEEL` for tests: whether the qwen dense batched

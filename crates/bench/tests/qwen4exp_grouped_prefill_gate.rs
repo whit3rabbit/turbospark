@@ -96,7 +96,7 @@ fn assert_same(arm: &str, got: &(Vec<u16>, Vec<u16>), want: &(Vec<u16>, Vec<u16>
         "{arm}: next decode row differs from sequential (first at {:?})",
         first(&got.1, &want.1)
     );
-    eprintln!("  {arm}: bit-identical to sequential");
+    eprintln!("  {arm}: bit-identical");
 }
 
 #[test]
@@ -126,26 +126,37 @@ fn grouped_routed_prefill_is_bit_identical_on_the_real_install() {
 
         let want = sequential(&mut runner, &ids);
         // The shipped default (2026-12-06): with the switches unset, this
-        // K-quant install takes all three batched arms by itself.
+        // K-quant install takes all three batched arms and the matrix-unit
+        // grouped pair by itself. The MMA pair is KL-bounded
+        // (`qwen4exp_prefill_mma_kl_gate.rs`), so the default is held to the
+        // explicit arm's bits here, and the exact arms below pin it off.
         let unset = [
             "TURBOSPARK_ROUTED_BATCH",
             "TURBOSPARK_QWEN4_GROUPED_MOE",
             "TURBOSPARK_BATCHED_GEMV",
+            "TURBOSPARK_QWEN4_PREFILL_MMA",
         ]
         .iter()
         .all(|name| std::env::var_os(name).is_none());
         if unset {
             assert_eq!(
                 runner.qwen4_resolved_prefill_arms(),
-                (true, true, true),
-                "the K-quant install must default to every batched arm"
+                (true, true, true, true),
+                "the K-quant install must default to every batched arm and the MMA pair"
             );
-            assert_same(
-                &format!("default arms, {slots} slots"),
-                &chunked(&mut runner, &ids),
-                &want,
+            let default = chunked(&mut runner, &ids);
+            runner.set_routed_batch_prefill(true);
+            runner.set_qwen4_grouped_moe(true);
+            runner.set_batched_gemv_prefill(true);
+            runner.set_qwen4_prefill_mma(true);
+            let explicit = chunked(&mut runner, &ids);
+            assert_same(&format!("default arms, {slots} slots"), &default, &explicit);
+            assert!(
+                default != want,
+                "the default should carry the MMA pair's bits: is it engaged?"
             );
         }
+        runner.set_qwen4_prefill_mma(false);
         if slots == PROTOCOL_EXPERT_CACHE_SLOTS {
             runner.set_routed_batch_prefill(false);
             runner.set_qwen4_grouped_moe(false);

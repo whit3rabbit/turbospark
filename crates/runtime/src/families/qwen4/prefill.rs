@@ -92,6 +92,9 @@ pub(crate) struct Qwen4PrefillArms {
     pub(crate) grouped: bool,
     /// The batched cb1 (`TURBOSPARK_BATCHED_GEMV`).
     pub(crate) gemv: bool,
+    /// The grouped pair on matrix units (`TURBOSPARK_QWEN4_PREFILL_MMA`),
+    /// KL-bounded.
+    pub(crate) mma: bool,
 }
 
 impl RealForwardRunner {
@@ -119,7 +122,7 @@ impl RealForwardRunner {
                 "TURBOSPARK_QWEN4_GROUPED_MOE=1 needs TURBOSPARK_ROUTED_BATCH=1".to_string(),
             ));
         }
-        if self.qwen4_prefill_mma && !arms.grouped {
+        if arms.mma && !arms.grouped {
             return Err(RealForwardError::Unsupported(
                 "TURBOSPARK_QWEN4_PREFILL_MMA=1 needs TURBOSPARK_QWEN4_GROUPED_MOE=1".to_string(),
             ));
@@ -196,8 +199,9 @@ impl RealForwardRunner {
     /// The chunked arms this prefill runs. An env var or setter decides its
     /// own switch. An UNSET switch defaults ON wherever the install and
     /// prompt qualify (2026-12-06, user decision on `docs/QWEN4_EXP.md`'s
-    /// readings): the three are bit-identical to the per-token walk, so the
-    /// default moves throughput only. Where a switch does not qualify, the
+    /// readings). The routed batch, grouped pair and batched cb1 are
+    /// bit-identical to the per-token walk; the matrix-unit grouped pair is
+    /// KL-bounded. Where a switch does not qualify, the
     /// default falls back to the per-token arm instead of refusing, which is
     /// what an explicit `=1` still does.
     pub(crate) fn qwen4_prefill_arms(&self) -> Qwen4PrefillArms {
@@ -230,10 +234,15 @@ impl RealForwardRunner {
         // the per-token cb1.
         let gemv = self.batched_gemv_prefill
             || (self.batched_gemv_prefill_auto && plain && self.prompt_vision.is_none());
+        // The matrix-unit grouped pair defaults on with the grouped pair
+        // (2026-12-06, user decision): KL-bounded, not bit-identical, so the
+        // exact arms above are what `=0` restores.
+        let mma = self.qwen4_prefill_mma || (self.qwen4_prefill_mma_auto && grouped);
         Qwen4PrefillArms {
             routed,
             grouped,
             gemv,
+            mma,
         }
     }
 
@@ -621,7 +630,7 @@ impl RealForwardRunner {
                     self.expert_cache_slots,
                     self.routed_batch_overlap,
                     arms.grouped,
-                    self.qwen4_prefill_mma,
+                    arms.mma,
                     self.qwen4_prefill_q8_mma,
                     layer,
                     hidden,

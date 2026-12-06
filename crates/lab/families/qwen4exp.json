@@ -9,6 +9,9 @@
     {"name": "qwen4-35b-a3b-q4kxl", "quant": "unsloth UD-Q4_K_XL GGUF (Q8_0 dense, Q4_K/Q5_K experts), 35.7 GB install", "machine": "Apple M4 Max 36 GB", "drafters": [], "note": "Qwen4-35B-A3B, 256 experts top-8, PLE on layer 2; MTP head ignored"}
   ],
   "recommended": [
+    {"knob": "qwen4_prefill_mma", "value": "<unset>", "when": ["moe"],
+     "why": "default on with the grouped pair since 2026-12-06 by user decision (any speedup counts): +34.4% prefill (CI +33.1% to +39.7%, 3 clean pairs, no null floor) over the exact grouped arm, and the real-install KL gate passes (pooled median 0.91x and p90 1.28x of the barrier-attention floor, top-1 256 against 254). KL-bounded, not bit-identical; =0 restores the exact pair",
+     "findings": ["qwen4exp.35b-a3b-prefill-mma-2026-12-06"]},
     {"knob": "routed_batch", "value": "<unset>", "when": ["moe"],
      "why": "default on for qwen4exp since 2026-12-06 by user decision, together with batched_gemv and (on all-K-quant installs) qwen4_grouped_moe: the three are bit-identical to the sequential walk on the 35B-A3B Q4_K_XL install (qwen4exp_grouped_prefill_gate) and read 63.5-73.5 against 35.8-37.0 prefill tok/s on medium-review at 64 slots, 3 pairs each on a busy host with no null floor. Not a verdict: re-run prefill_mma's exact arm against routed_batch=0,batched_gemv=0 on a quiet host. Unset falls back to the per-token arm where an install or prompt does not qualify (mapped residency, pilot probe, a bank or wide experiment, an image prompt for batched_gemv); =0 opts out",
      "findings": ["qwen4exp.35b-a3b-prefill-mma-2026-12-06"]},
@@ -50,8 +53,8 @@
     {"id": "prefill_mma", "description": "the grouped routed pair and the batched cb1's Q8_0 GEMMs on matrix units, against the exact grouped pair and batched cb1",
      "when": ["moe"], "metric": "prefill_tok_s", "exactness": "moe_kl",
      "workload": {"prompts": [{"protocol": "medium-review"}], "decode_tokens": 16, "max_context": 2048},
-     "baseline": "exact@64/auto:routed_batch=1,qwen4_grouped_moe=1,batched_gemv=1",
-     "candidates": ["routed@64/auto:routed_batch=1,qwen4_grouped_moe=1,batched_gemv=1,qwen4_prefill_mma=1", "q8@64/auto:routed_batch=1,qwen4_grouped_moe=1,batched_gemv=1,qwen4_prefill_q8_mma=1", "both@64/auto:routed_batch=1,qwen4_grouped_moe=1,batched_gemv=1,qwen4_prefill_mma=1,qwen4_prefill_q8_mma=1"],
+     "baseline": "exact@64/auto:routed_batch=1,qwen4_grouped_moe=1,batched_gemv=1,qwen4_prefill_mma=0",
+     "candidates": ["routed@64/auto:routed_batch=1,qwen4_grouped_moe=1,batched_gemv=1,qwen4_prefill_mma=1", "q8@64/auto:routed_batch=1,qwen4_grouped_moe=1,batched_gemv=1,qwen4_prefill_mma=0,qwen4_prefill_q8_mma=1", "both@64/auto:routed_batch=1,qwen4_grouped_moe=1,batched_gemv=1,qwen4_prefill_mma=1,qwen4_prefill_q8_mma=1"],
      "note": "K-quant installs only (the grouped pair refuses INT4). KL gate: crates/bench/tests/qwen4exp_prefill_mma_kl_gate.rs; this sweep prices the arms, it does not check their output"},
     {"id": "qsa", "description": "the sparse indexer against forced dense attention",
      "when": [], "metric": "decode_tok_s", "exactness": "moe_kl",

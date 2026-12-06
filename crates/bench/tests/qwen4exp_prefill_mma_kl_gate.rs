@@ -199,10 +199,14 @@ fn floor_rows() {
 }
 
 /// The exact routed half every arm builds on: the routed batch and the
-/// grouped pair, bit-identical to the reference.
+/// grouped pair, bit-identical to the reference. The matrix-unit pair is
+/// pinned off because it is the default (2026-12-06), and the batched cb1
+/// because it is too.
 fn exact_routed(runner: &mut RealForwardRunner) {
     runner.set_routed_batch_prefill(true);
     runner.set_qwen4_grouped_moe(true);
+    runner.set_qwen4_prefill_mma(false);
+    runner.set_batched_gemv_prefill(false);
 }
 
 /// The same plus the batched cb1 (`TURBOSPARK_BATCHED_GEMV`), also exact.
@@ -217,6 +221,18 @@ fn mma_prefill_stays_within_the_pooled_kl_bound_and_is_chunking_independent() {
     kl_gate("routed MMA", exact_routed, |runner, on| {
         runner.set_qwen4_prefill_mma(on)
     });
+}
+
+/// The shipped default (2026-12-06): the matrix-unit grouped pair over the
+/// exact batched cb1. The only KL-bounded part is the routed pair.
+#[test]
+#[ignore = "needs a real K-quant qwen4_exp install (TURBOSPARK_QWEN4EXP_INSTALL_DIR)"]
+fn the_default_mma_prefill_stays_within_the_pooled_kl_bound_and_is_chunking_independent() {
+    kl_gate(
+        "default: routed MMA + batched cb1",
+        exact_batched,
+        |runner, on| runner.set_qwen4_prefill_mma(on),
+    );
 }
 
 /// `TURBOSPARK_QWEN4_PREFILL_Q8_MMA`: the batched cb1's and shared expert's

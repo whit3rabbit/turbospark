@@ -371,12 +371,14 @@ pub const KNOBS: &[Knob] = &[
         engagement: &[on("1", "qwen4_grouped_moe")],
     },
     Knob {
-        // The grouped pair on matrix units. Needs qwen4_grouped_moe=1 and
-        // routed_batch=1 in the same arm (refused otherwise). KL-bounded:
-        // crates/bench/tests/qwen4exp_prefill_mma_kl_gate.rs.
+        // The grouped pair on matrix units. Needs the grouped pair (refused
+        // with qwen4_grouped_moe=0). KL-bounded:
+        // crates/bench/tests/qwen4exp_prefill_mma_kl_gate.rs. Default on
+        // with the grouped pair since 2026-12-06; `0` restores the exact
+        // pair.
         name: "qwen4_prefill_mma",
         env: "TURBOSPARK_QWEN4_PREFILL_MMA",
-        values: &["<unset>", "1"],
+        values: &["<unset>", "1", "0"],
         read_at: ReadAt::Open,
         exactness: Exactness::KlBounded,
         families: &["qwen4exp"],
