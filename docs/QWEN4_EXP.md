@@ -2767,6 +2767,34 @@ scalar `dequant_q8_0_gemm_wide` at 4.1 ms per token over only 12 dispatches.
   knob now lists qwen4exp. Not yet measured here: at 93% expert hit rate the
   35B install has little read to hide.
 
+## Where the default prefill spends its time (2026-12-06)
+
+Profile of the default arms on the 35B-A3B UD-Q4_K_XL install
+(medium-review, 64 slots, 2 clean runs, 65.4 tok/s; experiment
+`qwen4-prefill-default-profile-20261206`), per prompt token: routed GPU
+6.06 ms, cb1 GPU 4.06 ms, expert `pread` 3.53 ms at a 69% prefill hit
+rate; everything else under 1 ms.
+
+- **More slots do not help.** An ad hoc sweep
+  (`qwen4-prefill-slots-overlap-20261206`, finding
+  `qwen4exp.35b-a3b-prefill-default-profile-2026-12-06`) read 128 slots
+  and auto as noise against 64 (-0.01% and +0.34%). The routed half is
+  compute-bound: about 0.7 ms of expert weight reads per token against
+  6 ms of GPU.
+- **A wider micro-batch is not expected to pay on the exact path.**
+  Routed sub-batches are capped at the slot count
+  (`moe_batch.rs`, `cap`), so at 64 slots 64 rows would split into about
+  four 16-row sub-batches, and `encode_gemm_any` tiles at 16 rows. Not
+  implemented, on this arithmetic.
+- **`TURBOSPARK_ROUTED_BATCH_OVERLAP` did not engage.** Both overlap arms
+  ran without the engagement line. The likely cause, not verified: at 64
+  slots a 16-row micro-batch rarely splits (the grouped gate counts 1,235
+  grouped sub-batches at 64 slots against 7,620 at 16), so there is seldom
+  an in-flight sub-batch to read behind.
+- What is left is the routed pair's arithmetic (`TURBOSPARK_QWEN4_PREFILL_MMA`,
+  KL-bounded, +34%, opt-in) and cb1's per-token work (GDN, attention,
+  hyper-connection norms and mixes, routers).
+
 ## UD-Q4_K_XL repinned to `85a51187` (2026-12-06)
 
 The catalog's `qwen4-35b-a3b-q4kxl` pinned `0813a7b7`, which the Hub no
