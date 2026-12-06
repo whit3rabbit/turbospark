@@ -153,9 +153,11 @@ Two gaps were found:
   Not tried: it is about 112 GB. `--quantize` covers safetensors pulls, not
   GGUF, so there is no requantize-on-install path for it either.
 
-The four big files (UD-Q6_K 47.4 GiB, UD-Q6_K_XL 48.6, Q8_0 55.9,
-UD-Q8_K_XL 58.0) are kernel-complete by the probe but were not installed:
-they do not fit beside a 36 GB working disk. Treat them as unverified.
+Of the four big files, UD-Q6_K (47.4 GiB) and UD-Q6_K_XL (48.6) were
+installed and gated (Results below). Q8_0 (55.9) and UD-Q8_K_XL (58.0) are
+kernel-complete by the probe but were not installed: the install streams to
+about the download size, and the test Mac had 62 GB free, short of each
+file plus an 8 GB margin. Treat those two as unverified.
 
 ### MLX conversions (2026-12-05)
 
@@ -226,6 +228,8 @@ digests are measured readings. Decode figures are single short runs.
 | GGUF UD-Q5_K_S | `85a51187` | 37.8 GiB | 5.4675 | `85557759...` | 21.8 |
 | GGUF UD-Q5_K_M | `85a51187` | 38.8 GiB | 5.4476 | `dca8209f...` | 20.2 |
 | GGUF UD-Q5_K_XL | `85a51187` | 39.6 GiB | 5.4349 | `3a714d82...` | 14.4 |
+| GGUF UD-Q6_K | `85a51187` | 46.6 GiB | 5.3826 | `fee5328f...` | 13.5 |
+| GGUF UD-Q6_K_XL | `85a51187` | 47.8 GiB | 5.3939 | `f5e93a7a...` | 17.1 |
 | GGUF UD-Q4_K_XL | `0813a7b7` | 35.7 GB | 5.5412 | `209a18b8...` | 20.6 |
 | MLX oQ3e | `ef6dc3d4` | 27.9 GiB | 5.6619 | `9a4b399f...` | 12.5 to 26.5 |
 | MLX oQ4e | `1818a053` | 31.6 GiB | 5.4185 | `b7c77dca...` | none (host swapping) |
@@ -241,7 +245,7 @@ Catalog rows `qwen4-35b-a3b-ud-iq1-s`, `qwen4-35b-a3b-ud-iq1-m`,
 `qwen4-35b-a3b-mlx-4bit-text` are status `runs`. The `-text` repos drop
 the vision tower only: the 3-bit and 4-bit `-text` installs give the same
 perplexity and digests as their plain twins. Every unsloth UD GGUF from
-UD-IQ1_S through UD-Q5_K_XL has a row too: `qwen4-35b-a3b-ud-<quant>`,
+UD-IQ1_S through UD-Q6_K_XL has a row too: `qwen4-35b-a3b-ud-<quant>`,
 except UD-Q4_K_XL, which keeps its earlier `qwen4-35b-a3b-q4kxl`. The
 plain 3-bit installs
 and runs correctly but has no row: it is uniform 3-bit with no overrides

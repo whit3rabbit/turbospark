@@ -29,8 +29,8 @@ when this file gets updated relative to the version bump and the tag.
   `qwen4-35b-a3b-oq3e`, `qwen4-35b-a3b-oq4e`,
   `qwen4-35b-a3b-oq5e`, `qwen4-35b-a3b-unsloth-mlx-4bit`,
   `qwen4-35b-a3b-mlx-4bit` and `qwen4-35b-a3b-mlx-4bit-text`, plus one row
-  per unsloth UD GGUF from UD-IQ2_XXS through UD-Q5_K_XL
-  (`qwen4-35b-a3b-ud-iq2-xxs` ... `qwen4-35b-a3b-ud-q5-k-xl`), status `runs`,
+  per unsloth UD GGUF from UD-IQ2_XXS through UD-Q6_K_XL
+  (`qwen4-35b-a3b-ud-iq2-xxs` ... `qwen4-35b-a3b-ud-q6-k-xl`), status `runs`,
   each quality-gated on Apple M4 Max.
   The oQ conversions' MTP head is not used: see `docs/QWEN4_EXP.md` for why
   it would not speed up decode on this engine.
