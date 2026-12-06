@@ -367,6 +367,20 @@ pub const KNOBS: &[Knob] = &[
         engagement: &[on("1", "qwen4_grouped_moe")],
     },
     Knob {
+        // The grouped pair on matrix units. Needs qwen4_grouped_moe=1 and
+        // routed_batch=1 in the same arm (refused otherwise). KL-bounded:
+        // crates/bench/tests/qwen4exp_prefill_mma_kl_gate.rs.
+        name: "qwen4_prefill_mma",
+        env: "TURBOSPARK_QWEN4_PREFILL_MMA",
+        values: &["<unset>", "1"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::KlBounded,
+        families: &["qwen4exp"],
+        quotable: true,
+        doc: "docs/ENV.md",
+        engagement: &[on("1", "qwen4_prefill_mma")],
+    },
+    Knob {
         // The routed batch's read-ahead: the next sub-batch's pread under
         // the GPU running the previous one. Slot choice only, so exact. The
         // line prints only when a sub-batch actually read ahead, so an arm

@@ -194,6 +194,7 @@ pub(crate) fn encode_qwen4_layer_routed_prefill(
     expert_cache_slots: usize,
     overlap: bool,
     grouped: bool,
+    mma: bool,
     layer: usize,
     hidden: usize,
     inter: usize,
@@ -382,7 +383,14 @@ pub(crate) fn encode_qwen4_layer_routed_prefill(
         if let (Some(g), Some((phase1, phase2))) = (grouped_scratch, kquant) {
             foundation::engaged!("qwen4_grouped_moe");
             phases.grouped_sub_batches += 1;
-            let (chunks, pairs) = gpu::group_routes(&routes, top_k as u32);
+            // The matrix-unit pair takes up to 32 pairs per chunk; the chunk
+            // and pair regions are sized for one chunk per pair either way.
+            let (chunks, pairs) = if mma {
+                foundation::engaged!("qwen4_prefill_mma");
+                gpu::group_routes_with(&routes, top_k as u32, gpu::GROUPED_MMA_PAIRS)
+            } else {
+                gpu::group_routes(&routes, top_k as u32)
+            };
             let chunks_off = (sub_start * top_k * gpu::MoeGroupChunk::STRIDE_BYTES) as u64;
             let pairs_off = (sub_start * top_k * 4) as u64;
             let terms_off = (sub_start * top_k * hidden * 4) as u64;
@@ -398,6 +406,7 @@ pub(crate) fn encode_qwen4_layer_routed_prefill(
                 pairs: (&g.pairs, pairs_off),
                 chunk_count: chunks.len() as u32,
                 bound: bound.len() as u32,
+                mma,
             };
             let routed = &g.blobs[usize::from(alt)];
             gpu::encode_moe_prefill_grouped_phase1_kquant(

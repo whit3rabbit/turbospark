@@ -295,6 +295,11 @@ pub struct RealForwardRunner {
     /// at 32 experts. Bit-identical either way. Needs
     /// `TURBOSPARK_ROUTED_BATCH=1`; refused, not ignored, without it.
     pub(crate) qwen4_grouped_moe: bool,
+    /// `TURBOSPARK_QWEN4_PREFILL_MMA=1`: the grouped pair runs on matrix
+    /// units (up to 32 pairs per expert chunk, FP32 simdgroup_matrix).
+    /// KL-BOUNDED, not bit-identical; opt-in until its KL gate and a paired
+    /// A/B pass. Needs `TURBOSPARK_QWEN4_GROUPED_MOE=1`; refused without it.
+    pub(crate) qwen4_prefill_mma: bool,
     /// Whether the chunked-prefill driver runs its RESIDENT GEMVs -- the
     /// four attention projections and the shared expert's three -- as
     /// M-row GEMMs instead of one dispatch per token

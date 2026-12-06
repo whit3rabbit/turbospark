@@ -309,3 +309,273 @@ kernel void moe_prefill_grouped_reduce(
     }
     y[t * DD + d] = half(acc);
 }
+
+// ============================================================================
+// Matrix-unit form of the expert-grouped pair (`TURBOSPARK_QWEN4_PREFILL_MMA`,
+// KL-BOUNDED, NOT bit-exact). Same chunk and pair lists (up to
+// `kGroupedMmaPairs` per chunk), same F32 terms and the same rank-order
+// reduce as the exact pair above, but each expert's weight rows are
+// multiplied with up to 32 of its pairs at a time on FP32 simdgroup_matrix
+// with register operands. After Inkling 2's matrix-unit grouped pair
+// (`moe_inkling2.metal`, `INK_PAIR_GROUPED_MMA`): the same lane layout and
+// k order, with K-quant weight decode in place of NVFP4/MXFP8.
+//
+// K runs in blocks of 64 with k-slot kk of step s at physical column
+// 8 kk + s. A lane's weight k-slots are fn and fn + 1, i.e. block columns
+// 8 fn .. 8 fn + 15 (fn even): 16 consecutive elements, which always sit in
+// one Q4_K/Q5_K 32-element sub-block and one Q6_K 16-element scale group, so
+// a lane decodes one scale (and min) per block. Its input k-slot fm is
+// columns 8 fm .. 8 fm + 7 of each pair's row. One simdgroup = 8 weight
+// rows; 4 simdgroups per threadgroup; up to 4 pair tiles of 8 per chunk.
+//
+// K-quant weights (d * sc * q - dmin * m) are not exact in half, so the
+// operands are FP32. Accumulation order differs from the decode walk, which
+// is why this form is KL-bounded. A pair's result depends only on its own
+// input row (C[i][j] reads weight row i and pair column j), not on which
+// pairs share its chunk, so the prefill stays independent of chunking.
+// ============================================================================
+
+constant constexpr uint kGroupedMmaPairs = 32;
+constant constexpr uint kGmmSG = 4;
+constant constexpr uint kGmmRowsPerTG = 8 * kGmmSG;
+constant constexpr uint kGmmTiles = kGroupedMmaPairs / 8;
+
+// (row, first column) of a lane's two elements in an 8x8 simdgroup matrix.
+inline uint2 gmm_coord(uint lane) {
+    const uint q = lane >> 2;
+    return uint2((q & 4u) | ((lane >> 1) & 3u), ((q & 2u) << 1) | ((lane & 1u) << 1));
+}
+
+static inline float gmm_f16_at(device const uint8_t* p) {
+    const ushort raw = ushort(p[0]) | (ushort(p[1]) << 8);
+    return float(as_type<half>(raw));
+}
+
+// w[t] = element e0 + t of a Q4_K row, t < 16; e0 % 16 == 0.
+static inline void q4_k_mma_w(device const uint8_t* row, uint e0, thread float* w) {
+    device const uint8_t* blk = row + (e0 / kQ4_KBlockElems) * kQ4_KBlockBytes;
+    const uint o = e0 % kQ4_KBlockElems;
+    const uint g = o / 64u, i = o % 64u;
+    float sc, m;
+    q4_k_scale_min(2u * g + (i >= 32u ? 1u : 0u), blk + kQ4_KScalesAt, sc, m);
+    const float a = gmm_f16_at(blk) * sc;
+    const float b = gmm_f16_at(blk + 2) * m;
+    device const uint8_t* q = blk + kQ4_KQuantsAt + g * 32u + (i % 32u);
+    const uint sh = i >= 32u ? 4u : 0u;
+    for (uint t = 0; t < 16u; ++t) {
+        w[t] = a * float((q[t] >> sh) & 0xFu) - b;
+    }
+}
+
+// Q5_K: Q4_K plus the fifth bit, bit 2g (+1 for the high half) of qh.
+static inline void q5_k_mma_w(device const uint8_t* row, uint e0, thread float* w) {
+    device const uint8_t* blk = row + (e0 / kQ5_KBlockElems) * kQ5_KBlockBytes;
+    const uint o = e0 % kQ5_KBlockElems;
+    const uint g = o / 64u, i = o % 64u;
+    const uint hi = i >= 32u ? 1u : 0u;
+    float sc, m;
+    q4_k_scale_min(2u * g + hi, blk + kQ5_KScalesAt, sc, m);
+    const float a = gmm_f16_at(blk) * sc;
+    const float b = gmm_f16_at(blk + 2) * m;
+    device const uint8_t* ql = blk + kQ5_KQuantsAt + g * 32u + (i % 32u);
+    device const uint8_t* qh = blk + kQ5_KQhAt + (i % 32u);
+    const uint sh = hi * 4u, bit = 2u * g + hi;
+    for (uint t = 0; t < 16u; ++t) {
+        const uint q = ((ql[t] >> sh) & 0xFu) + (((qh[t] >> bit) & 1u) << 4);
+        w[t] = a * float(q) - b;
+    }
+}
+
+// Q6_K: element p of half h has ql nibble (p < 64 low, else high) of
+// ql[h * 64 + p % 64], two high bits (qh[h * 32 + p % 32] >> 2 (p / 32)),
+// bias 32, and signed scale h * 8 + p / 16.
+static inline void q6_k_mma_w(device const uint8_t* row, uint e0, thread float* w) {
+    device const uint8_t* blk = row + (e0 / kQ6_KBlockElems) * kQ6_KBlockBytes;
+    const uint o = e0 % kQ6_KBlockElems;
+    const uint h = o / kQ6_KHalfElems, p = o % kQ6_KHalfElems;
+    const float a = gmm_f16_at(blk + kQ6_KDAt)
+        * float(as_type<int8_t>(blk[kQ6_KScalesAt + h * 8u + p / 16u]));
+    device const uint8_t* ql = blk + h * 64u + (p % 64u);
+    device const uint8_t* qh = blk + kQ6_KQhAt + h * 32u + (p % 32u);
+    const uint sl = p >= 64u ? 4u : 0u, shh = 2u * (p / 32u);
+    for (uint t = 0; t < 16u; ++t) {
+        const int q = int(((ql[t] >> sl) & 0xFu) | (((qh[t] >> shh) & 3u) << 4)) - 32;
+        w[t] = a * float(q);
+    }
+}
+
+static inline void gmm_mac(thread float2& c, float a0, float a1, float b0, float b1) {
+    simdgroup_float8x8 A, B, C;
+    A.thread_elements()[0] = a0;
+    A.thread_elements()[1] = a1;
+    B.thread_elements()[0] = b0;
+    B.thread_elements()[1] = b1;
+    C.thread_elements()[0] = c.x;
+    C.thread_elements()[1] = c.y;
+    simdgroup_multiply_accumulate(C, A, B, C);
+    c = float2(C.thread_elements()[0], C.thread_elements()[1]);
+}
+
+// 8 contiguous halfs at `x`, or zeros for a column past the chunk.
+static inline void gmm_x8(device const half* x, bool live, thread float* out) {
+    if (!live) {
+        for (uint i = 0; i < 8u; ++i) out[i] = 0.0f;
+        return;
+    }
+    const half4 a = *(device const half4*)x;
+    const half4 b = *(device const half4*)(x + 4);
+    out[0] = a.x; out[1] = a.y; out[2] = a.z; out[3] = a.w;
+    out[4] = b.x; out[5] = b.y; out[6] = b.z; out[7] = b.w;
+}
+
+#define MOE_PREFILL_GROUPED_MMA(NAME, ROW_BYTES, WFN)                                    \
+[[kernel, max_total_threads_per_threadgroup(128)]]                                       \
+kernel void moe_prefill_grouped_mma_phase1_##NAME(                                       \
+    device const RoutedBlobsGrouped& routed          [[buffer(0)]],                      \
+    constant ExpertOffsets&          routed_offsets  [[buffer(1)]],                      \
+    device const half*               x               [[buffer(2)]],                      \
+    device half*                     acts            [[buffer(3)]],                      \
+    constant uint&                   D               [[buffer(4)]],                      \
+    constant uint&                   F               [[buffer(5)]],                      \
+    constant uint&                   top_k           [[buffer(6)]],                      \
+    device const MoeGroupChunk*      chunks          [[buffer(7)]],                      \
+    device const uint*               pairs           [[buffer(8)]],                      \
+    constant uint&                   bound           [[buffer(9)]],                      \
+    uint2                            tg              [[threadgroup_position_in_grid]],   \
+    uint                             sg_idx          [[simdgroup_index_in_threadgroup]], \
+    uint                             lane            [[thread_index_in_simdgroup]]       \
+) {                                                                                      \
+    const uint DD = moe_fc_d(D);                                                         \
+    const uint FF = moe_fc_f(F);                                                         \
+    const uint KK = moe_fc_top_k(top_k);                                                 \
+    const uint f0 = tg.x * kGmmRowsPerTG + sg_idx * 8u;                                  \
+    if (f0 >= FF) return;                                                                \
+    const MoeGroupChunk c = chunks[tg.y];                                                \
+    /* S3: `c.binding` indexes a fixed-size argument-buffer array. */                    \
+    if (c.binding >= min(bound, kMaxGroupedBindings)) return;                            \
+    const uint n = min(c.count, kGroupedMmaPairs);                                       \
+    const uint ntile = (n + 7u) / 8u;                                                    \
+    device const uint8_t* base = routed.blob[c.binding];                                 \
+    const ExpertOffsets re = routed_offsets;                                             \
+    const uint2 co = gmm_coord(lane);                                                    \
+    const uint fm = co.x, fn = co.y;                                                     \
+    const uint f = f0 + fm;                                                              \
+    const bool live_f = f < FF;                                                          \
+    const uint row_bytes = ROW_BYTES(DD);                                                \
+    device const uint8_t* grow = base + re.gate_W_off + (live_f ? f : f0) * row_bytes;   \
+    device const uint8_t* urow = base + re.up_W_off + (live_f ? f : f0) * row_bytes;     \
+    uint xa_off[kGmmTiles], xb_off[kGmmTiles];                                           \
+    bool la[kGmmTiles], lb[kGmmTiles];                                                   \
+    float2 ag[kGmmTiles], au[kGmmTiles];                                                 \
+    for (uint tt = 0; tt < kGmmTiles; ++tt) {                                            \
+        const uint pa = tt * 8u + fn, pb = pa + 1u;                                      \
+        la[tt] = pa < n;                                                                 \
+        lb[tt] = pb < n;                                                                 \
+        xa_off[tt] = la[tt] ? (pairs[c.start + pa] / KK) * DD + 8u * fm : 0u;            \
+        xb_off[tt] = lb[tt] ? (pairs[c.start + pb] / KK) * DD + 8u * fm : 0u;            \
+        ag[tt] = float2(0.0f);                                                           \
+        au[tt] = float2(0.0f);                                                           \
+    }                                                                                    \
+    for (uint kb = 0; kb < DD; kb += 64u) {                                              \
+        float wg[16], wu[16];                                                            \
+        WFN(grow, kb + 8u * fn, wg);                                                     \
+        WFN(urow, kb + 8u * fn, wu);                                                     \
+        for (uint tt = 0; tt < ntile; ++tt) {                                            \
+            float xa[8], xb[8];                                                          \
+            gmm_x8(x + xa_off[tt] + kb, la[tt], xa);                                     \
+            gmm_x8(x + xb_off[tt] + kb, lb[tt], xb);                                     \
+            for (uint st = 0; st < 8u; ++st) {                                           \
+                gmm_mac(ag[tt], wg[st], wg[8u + st], xa[st], xb[st]);                    \
+                gmm_mac(au[tt], wu[st], wu[8u + st], xa[st], xb[st]);                    \
+            }                                                                            \
+        }                                                                                \
+    }                                                                                    \
+    if (!live_f) return;                                                                 \
+    for (uint tt = 0; tt < ntile; ++tt) {                                                \
+        for (uint h = 0; h < 2u; ++h) {                                                  \
+            const uint pi = tt * 8u + fn + h;                                            \
+            if (pi >= n) continue;                                                       \
+            const uint p = pairs[c.start + pi];                                          \
+            const float g = h == 0u ? ag[tt].x : ag[tt].y;                               \
+            const float u = h == 0u ? au[tt].x : au[tt].y;                               \
+            acts[p * FF + f] = half(moe_gguf_glu(g, u, base, re));                       \
+        }                                                                                \
+    }                                                                                    \
+}                                                                                        \
+                                                                                         \
+[[kernel, max_total_threads_per_threadgroup(128)]]                                       \
+kernel void moe_prefill_grouped_mma_phase2_##NAME(                                       \
+    device const RoutedBlobsGrouped& routed          [[buffer(0)]],                      \
+    constant ExpertOffsets&          routed_offsets  [[buffer(1)]],                      \
+    device const half*               acts            [[buffer(2)]],                      \
+    device const half*               routing_w       [[buffer(3)]],                      \
+    device float*                    terms           [[buffer(4)]],                      \
+    constant uint&                   D               [[buffer(5)]],                      \
+    constant uint&                   F               [[buffer(6)]],                      \
+    constant uint&                   top_k           [[buffer(7)]],                      \
+    device const MoeGroupChunk*      chunks          [[buffer(8)]],                      \
+    device const uint*               pairs           [[buffer(9)]],                      \
+    constant uint&                   bound           [[buffer(10)]],                     \
+    uint2                            tg              [[threadgroup_position_in_grid]],   \
+    uint                             sg_idx          [[simdgroup_index_in_threadgroup]], \
+    uint                             lane            [[thread_index_in_simdgroup]]       \
+) {                                                                                      \
+    const uint DD = moe_fc_d(D);                                                         \
+    const uint FF = moe_fc_f(F);                                                         \
+    const uint d0 = tg.x * kGmmRowsPerTG + sg_idx * 8u;                                  \
+    if (d0 >= DD) return;                                                                \
+    const MoeGroupChunk c = chunks[tg.y];                                                \
+    const uint n = min(c.count, kGroupedMmaPairs);                                       \
+    if (c.binding >= min(bound, kMaxGroupedBindings)) {                                  \
+        for (uint i = lane; i < n; i += 32u) {                                           \
+            const uint p = pairs[c.start + i];                                           \
+            for (uint r = 0; r < 8u && d0 + r < DD; ++r) terms[p * DD + d0 + r] = 0.0f;  \
+        }                                                                                \
+        return;                                                                          \
+    }                                                                                    \
+    const uint ntile = (n + 7u) / 8u;                                                    \
+    device const uint8_t* base = routed.blob[c.binding];                                 \
+    const ExpertOffsets re = routed_offsets;                                             \
+    const uint2 co = gmm_coord(lane);                                                    \
+    const uint fm = co.x, fn = co.y;                                                     \
+    const uint d = d0 + fm;                                                              \
+    const bool live_d = d < DD;                                                          \
+    device const uint8_t* drow = base + re.down_W_off + (live_d ? d : d0) * ROW_BYTES(FF); \
+    uint xa_off[kGmmTiles], xb_off[kGmmTiles];                                           \
+    bool la[kGmmTiles], lb[kGmmTiles];                                                   \
+    float2 ac[kGmmTiles];                                                                \
+    for (uint tt = 0; tt < kGmmTiles; ++tt) {                                            \
+        const uint pa = tt * 8u + fn, pb = pa + 1u;                                      \
+        la[tt] = pa < n;                                                                 \
+        lb[tt] = pb < n;                                                                 \
+        xa_off[tt] = la[tt] ? pairs[c.start + pa] * FF + 8u * fm : 0u;                   \
+        xb_off[tt] = lb[tt] ? pairs[c.start + pb] * FF + 8u * fm : 0u;                   \
+        ac[tt] = float2(0.0f);                                                           \
+    }                                                                                    \
+    for (uint kb = 0; kb < FF; kb += 64u) {                                              \
+        float w[16];                                                                     \
+        WFN(drow, kb + 8u * fn, w);                                                      \
+        for (uint tt = 0; tt < ntile; ++tt) {                                            \
+            float xa[8], xb[8];                                                          \
+            gmm_x8(acts + xa_off[tt] + kb, la[tt], xa);                                  \
+            gmm_x8(acts + xb_off[tt] + kb, lb[tt], xb);                                  \
+            for (uint st = 0; st < 8u; ++st) {                                           \
+                gmm_mac(ac[tt], w[st], w[8u + st], xa[st], xb[st]);                      \
+            }                                                                            \
+        }                                                                                \
+    }                                                                                    \
+    if (!live_d) return;                                                                 \
+    for (uint tt = 0; tt < ntile; ++tt) {                                                \
+        for (uint h = 0; h < 2u; ++h) {                                                  \
+            const uint pi = tt * 8u + fn + h;                                            \
+            if (pi >= n) continue;                                                       \
+            const uint p = pairs[c.start + pi];                                          \
+            const float v = h == 0u ? ac[tt].x : ac[tt].y;                               \
+            terms[p * DD + d] = float(routing_w[p]) * moe_gguf_down(v, base, re);        \
+        }                                                                                \
+    }                                                                                    \
+}
+
+MOE_PREFILL_GROUPED_MMA(q4_k, q4_k_row_bytes, q4_k_mma_w)
+MOE_PREFILL_GROUPED_MMA(q5_k, q5_k_row_bytes, q5_k_mma_w)
+MOE_PREFILL_GROUPED_MMA(q6_k, q6_k_row_bytes_msl, q6_k_mma_w)

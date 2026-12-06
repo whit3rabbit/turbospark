@@ -39,9 +39,10 @@ use turbospark_gpu::{
     encode_moe_phase2_ext, encode_moe_phase2_q4_k, encode_moe_phase2_q6_k,
     encode_moe_prefill_grouped_phase1_kquant, encode_moe_prefill_grouped_phase2_kquant,
     encode_moe_prefill_grouped_reduce, encode_moe_prefill_phase1_kquant,
-    encode_moe_prefill_phase2_fused_wide_kquant, group_routes, new_routed_blobs_wide_kquant,
+    encode_moe_prefill_phase2_fused_wide_kquant, group_routes_with, new_routed_blobs_wide_kquant,
     GroupedRoutes, KquantPrefillType, MetalContext, MoeExpertOffsets, MoeExtType, MoeGroupChunk,
-    MoePrefillRoute, RoutedBlobsBuffer, RoutedBlobsGroupedBuffer, MAX_STREAMED_EXPERTS,
+    MoePrefillRoute, RoutedBlobsBuffer, RoutedBlobsGroupedBuffer, GROUPED_MMA_PAIRS, GROUPED_PAIRS,
+    MAX_STREAMED_EXPERTS,
 };
 
 use KquantPrefillType::{Q4K, Q5K, Q6K};
@@ -426,8 +427,19 @@ impl Fixture {
         &mut self,
         mutate: impl FnOnce(&mut Vec<MoeGroupChunk>),
     ) -> (Vec<u16>, Vec<u16>) {
+        self.grouped_pair_with(GROUPED_PAIRS, false, mutate)
+    }
+
+    /// [`Self::grouped_pair`] with chunks of up to `max_pairs`, through the
+    /// matrix-unit kernels when `mma`.
+    fn grouped_pair_with(
+        &mut self,
+        max_pairs: usize,
+        mma: bool,
+        mutate: impl FnOnce(&mut Vec<MoeGroupChunk>),
+    ) -> (Vec<u16>, Vec<u16>) {
         let (d, f, top_k, tokens, silu) = (self.d, self.f, self.top_k, self.tokens, self.use_silu);
-        let (mut chunks, pairs) = group_routes(&self.routes, top_k as u32);
+        let (mut chunks, pairs) = group_routes_with(&self.routes, top_k as u32, max_pairs);
         mutate(&mut chunks);
 
         let x_buf = self.context.new_buffer_with_data(&to_le(&self.x));
@@ -458,6 +470,7 @@ impl Fixture {
             pairs: (&pairs_buf, 0),
             chunk_count: chunks.len() as u32,
             bound: self.blobs.len() as u32,
+            mma,
         };
 
         let pass = self.context.begin_pass();
@@ -787,4 +800,155 @@ fn grouped_out_of_range_binding_is_masked_not_read() {
     assert!(got_acts.iter().all(|&b| f16::from_bits(b).is_finite()));
     assert!(got_y.iter().all(|&b| f16::from_bits(b).is_finite()));
     assert_bits_differ("grouped y", &got_y, &want_y);
+}
+
+// ---------------------------------------------------------------------------
+// The matrix-unit grouped pair (`MOE_PREFILL_GROUPED_MMA`). KL-BOUNDED, so
+// not the oracle's bits. The bar, after `moe_inkling2_grouped_mma.rs`:
+// - accuracy against the decode oracle, within two FP16 ULPs of each row's
+//   largest value;
+// - chunking independence: a pair's bits do not depend on which pairs share
+//   its chunk or which column of a tile it lands in (chunks of 32, 7, 1);
+// - determinism.
+// ---------------------------------------------------------------------------
+
+fn f16s(bits: &[u16]) -> Vec<f64> {
+    bits.iter().map(|&b| f16::from_bits(b).to_f64()).collect()
+}
+
+/// Worst |got - want| over the RMS of `want`'s row, per row of `width`.
+fn worst_row_relative(got: &[u16], want: &[u16], width: usize) -> f64 {
+    let (g, w) = (f16s(got), f16s(want));
+    let mut worst = 0f64;
+    for (gr, wr) in g.chunks(width).zip(w.chunks(width)) {
+        let rms = (wr.iter().map(|v| v * v).sum::<f64>() / wr.len() as f64).sqrt();
+        assert!(rms > 1e-3, "fixture row too small to prove anything: {rms}");
+        for (a, b) in gr.iter().zip(wr) {
+            worst = worst.max((a - b).abs() / rms);
+        }
+    }
+    worst
+}
+
+/// Worst |got - want| over the largest |want| of its row.
+fn worst_row_max_relative(got: &[u16], want: &[u16], width: usize) -> f64 {
+    let (g, w) = (f16s(got), f16s(want));
+    let mut worst = 0f64;
+    for (gr, wr) in g.chunks(width).zip(w.chunks(width)) {
+        let max = wr.iter().fold(0f64, |m, v| m.max(v.abs()));
+        for (a, b) in gr.iter().zip(wr) {
+            worst = worst.max((a - b).abs() / max);
+        }
+    }
+    worst
+}
+
+fn check_grouped_mma(fixture: &mut Fixture, label: &str) {
+    let (want_acts, want_y) = fixture.decode_pair_sequential();
+    assert_finite_and_live("oracle y", &want_y);
+    let (acts, y) = fixture.grouped_pair_with(GROUPED_MMA_PAIRS, true, |_| {});
+    assert_finite_and_live("mma acts", &acts);
+    assert_finite_and_live("mma y", &y);
+    let worst_acts = worst_row_relative(&acts, &want_acts, fixture.f);
+    let worst_y = worst_row_relative(&y, &want_y, fixture.d);
+    let worst_acts_max = worst_row_max_relative(&acts, &want_acts, fixture.f);
+    let worst_y_max = worst_row_max_relative(&y, &want_y, fixture.d);
+    eprintln!("{label}: mma vs decode pair, worst |diff| / row rms: acts {worst_acts:.2e}, y {worst_y:.2e}; / row max: acts {worst_acts_max:.2e}, y {worst_y_max:.2e}");
+    // FP16 rounding of acts and y dominates either form. Measured against
+    // the row's largest value: one FP16 ULP there is 2^-10 ~ 9.8e-4, and the
+    // worst case measured 8.6e-4 (2026-12-06). Against the row RMS the same
+    // one-ULP step reads 5e-3 on rows whose max is ~6x their RMS, so the
+    // RMS figure is printed, not bounded. The bound is two ULPs.
+    assert!(
+        worst_acts_max < 2e-3,
+        "{label}: mma acts off the decode pair: {worst_acts_max}"
+    );
+    assert!(
+        worst_y_max < 2e-3,
+        "{label}: mma y off the decode pair: {worst_y_max}"
+    );
+
+    for max_pairs in [7usize, 1] {
+        let other = fixture.grouped_pair_with(max_pairs, true, |_| {});
+        assert!(
+            other.0 == acts,
+            "{label}: mma acts depend on chunking ({max_pairs} per chunk)"
+        );
+        assert!(
+            other.1 == y,
+            "{label}: mma y depends on chunking ({max_pairs} per chunk)"
+        );
+    }
+    let again = fixture.grouped_pair_with(GROUPED_MMA_PAIRS, true, |_| {});
+    assert!(again == (acts, y), "{label}: mma pair is not deterministic");
+}
+
+#[test]
+fn grouped_mma_q4_k_over_q5_k_at_the_real_shape() {
+    check_grouped_mma(
+        &mut Fixture::crowded(Q4K, Q5K, 2048, 512, 8, 24, 10),
+        "q4k/q5k",
+    );
+}
+
+#[test]
+fn grouped_mma_q5_k_over_q6_k_at_the_real_shape() {
+    check_grouped_mma(
+        &mut Fixture::crowded(Q5K, Q6K, 2048, 512, 8, 24, 10),
+        "q5k/q6k",
+    );
+}
+
+#[test]
+fn grouped_mma_q4_k_over_q6_k_at_the_real_shape() {
+    check_grouped_mma(
+        &mut Fixture::crowded(Q4K, Q6K, 2048, 512, 8, 24, 10),
+        "q4k/q6k",
+    );
+}
+
+/// More than 32 pairs on one expert: chunks split mid-expert.
+#[test]
+fn grouped_mma_splits_crowded_experts_into_chunks() {
+    check_grouped_mma(
+        &mut Fixture::crowded(Q5K, Q5K, 512, 256, 8, 48, 9),
+        "q5k crowded",
+    );
+}
+
+#[test]
+fn grouped_mma_q5_k_top_ten_and_gelu() {
+    check_grouped_mma(
+        &mut Fixture::new(Q5K, Q5K, 512, 256, 10, 5, 24, true),
+        "q5k top-10",
+    );
+    check_grouped_mma(
+        &mut Fixture::new(Q4K, Q6K, 512, 256, 8, 4, 20, false),
+        "gelu",
+    );
+}
+
+/// The MMA arm must not be the exact arm under another name: on this
+/// fixture its bits differ somewhere (if this ever fails, the kernel
+/// selection is wrong, not the math).
+#[test]
+fn grouped_mma_is_a_different_kernel_from_the_exact_pair() {
+    let mut fixture = Fixture::crowded(Q4K, Q5K, 512, 256, 8, 24, 10);
+    let exact = fixture.grouped_pair(|_| {});
+    let mma = fixture.grouped_pair_with(GROUPED_MMA_PAIRS, true, |_| {});
+    assert_bits_differ("mma y", &mma.1, &exact.1);
+}
+
+/// An out-of-range binding writes zero terms in the MMA arm too, so the
+/// output stays finite and the bad expert's bytes are never read.
+#[test]
+fn grouped_mma_out_of_range_binding_is_masked_not_read() {
+    let mut fixture = Fixture::crowded(Q4K, Q5K, 512, 256, 8, 24, 10);
+    let (_, y) = fixture.grouped_pair_with(GROUPED_MMA_PAIRS, true, |chunks| {
+        chunks[0].binding = 4096;
+    });
+    assert!(
+        y.iter().all(|&b| f16::from_bits(b).is_finite()),
+        "masked chunk left a non-finite output"
+    );
 }

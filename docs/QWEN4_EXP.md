@@ -2665,3 +2665,45 @@ so nothing was ported.
   about four tokens at top-8 here, so raising
   `MAX_PREFILL_EXPERT_BINDINGS` is the next lever to price. The same pair
   is also what batched MTP verify would need.
+
+## Expert-grouped routed pair, exact and matrix-unit (2026-12-06)
+
+The per-route pair above gives every (route, row) its own SIMD group and
+caps a sub-batch at 32 bound experts, about four tokens at top-8. Two
+opt-in arms replace it on K-quant layers, after Inkling 2's grouped pairs
+(`docs/INKLING2_PHASE0.md`), llama.cpp's `kernel_mul_mm_id` and Strata's
+`mm_gu` (Strata main `209be8e6`; the `99f3dbd0` pin in the other docs has no
+Metal code).
+
+- **`TURBOSPARK_QWEN4_GROUPED_MOE=1`** (needs `TURBOSPARK_ROUTED_BATCH=1`).
+  Routes are grouped by slot (`gpu::group_routes`) and each expert's rows are
+  decoded once per chunk of 8 pairs. The binding table is 512 wide, so the
+  union cap is the slot count. Phase 2 writes F32 per-pair terms and a
+  separate reduce adds them in rank order. Bit-identical: GPU parity in
+  `crates/gpu/tests/moe_prefill_batch_kquant_parity.rs` and the real-install
+  gate `crates/bench/tests/qwen4exp_grouped_prefill_gate.rs` (35B-A3B
+  UD-Q4_K_XL, 16 and 64 slots, medium-review). It is not faster on its own:
+  at 16 slots experts rarely repeat inside a sub-batch, and at 64 it read
+  about 38 tok/s against the per-route pair's 41 (dirty host).
+- **`TURBOSPARK_QWEN4_PREFILL_MMA=1`** (needs the grouped switch). The same
+  chunk lists, up to 32 pairs per chunk, on FP32 `simdgroup_matrix`, each
+  lane decoding its 16 K-quant weights per 64-wide block once for four pair
+  tiles. KL-bounded, chunking-independent bit for bit. GPU tests: within two
+  FP16 ULPs of each row's max (worst 8.6e-4), five kernel mutations caught.
+  Real-install KL gate `crates/bench/tests/qwen4exp_prefill_mma_kl_gate.rs`:
+  four 1,100-token prompts, 64 teacher-forced rows each, against the
+  shipped GQA-decode-attention deviation as the floor. Pooled median KL
+  2.1e-4 against the floor's 2.3e-4 (0.91x), p90 1.3e-2 against 1.0e-2
+  (1.28x), top-1 256 against 254 of 260 (bound 2x and one row).
+- **Where the time was.** A Metal trace of the exact grouped arm during
+  long-synthesis prefill (experiment `qwen4-cb1-trace-20261206`, unquotable)
+  put about 95% of shader time in the grouped routed kernels (Q5_K phase 1
+  48%, Q5_K phase 2 24%, Q6_K phase 2 20%), and the GPU idle 38% of the
+  window. The phase timer's "cb1" figure does not separate this.
+- **Readings, not verdicts** (experiment `qwen4-prefill-mma-ab-20261206`,
+  long-synthesis, 64 slots, AC power, other sessions compiling: 1 clean
+  pair of 6 and 0 of 6). Matrix-unit 44.1 to 45.3 tok/s against the exact
+  grouped pair's 37.8 to 38.4 and the per-route pair's 40.7 to 41.2; every
+  round favoured the matrix units; peak footprint unchanged. A quiet-host
+  `tslab ab` (`qwen4_prefill_mma`) decides whether it becomes a default,
+  which is the user's call.

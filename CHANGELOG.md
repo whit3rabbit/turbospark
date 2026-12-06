@@ -40,6 +40,13 @@ when this file gets updated relative to the version bump and the tag.
   prefill pair instead of refusing them. The pair is bit-identical to the
   decode kernels at top-8 (top-10 for Q5_K). It stays opt-in until a
   quiet-host A/B gives a verdict; see `docs/QWEN4_EXP.md`.
+- `TURBOSPARK_QWEN4_GROUPED_MOE` (opt-in, with `TURBOSPARK_ROUTED_BATCH`)
+  groups each prefill sub-batch's routes by expert, so an expert's rows are
+  decoded once for all of its tokens, over a binding table as wide as the
+  slot cache. Bit-identical to sequential prefill on the 35B-A3B
+  UD-Q4_K_XL install. `TURBOSPARK_QWEN4_PREFILL_MMA` (opt-in, with the
+  grouped switch) runs that pair on matrix units; it is KL-bounded, passes
+  its real-install KL gate, and is not a default. See `docs/QWEN4_EXP.md`.
 
 ### Fixed
 - Qwen4-35B-A3B GGUF files with BF16 attention (unsloth's UD-Q8_K_XL) install

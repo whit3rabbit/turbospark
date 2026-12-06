@@ -105,6 +105,11 @@ impl RealForwardRunner {
                 "TURBOSPARK_QWEN4_GROUPED_MOE=1 needs TURBOSPARK_ROUTED_BATCH=1".to_string(),
             ));
         }
+        if self.qwen4_prefill_mma && !self.qwen4_grouped_moe {
+            return Err(RealForwardError::Unsupported(
+                "TURBOSPARK_QWEN4_PREFILL_MMA=1 needs TURBOSPARK_QWEN4_GROUPED_MOE=1".to_string(),
+            ));
+        }
         // The DFlash2 tap capture records from `produce` only, so a tapped
         // run walks the prompt through it, one token at a time.
         if self
@@ -533,6 +538,7 @@ impl RealForwardRunner {
                     self.expert_cache_slots,
                     self.routed_batch_overlap,
                     self.qwen4_grouped_moe,
+                    self.qwen4_prefill_mma,
                     layer,
                     hidden,
                     inter,

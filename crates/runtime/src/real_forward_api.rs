@@ -359,6 +359,13 @@ impl RealForwardRunner {
         self.qwen4_grouped_moe = on;
     }
 
+    /// Sibling of [`Self::set_qwen4_grouped_moe`] for
+    /// `TURBOSPARK_QWEN4_PREFILL_MMA` (the matrix-unit grouped pair,
+    /// KL-bounded). A prefill refuses it without the grouped pair.
+    pub fn set_qwen4_prefill_mma(&mut self, on: bool) {
+        self.qwen4_prefill_mma = on;
+    }
+
     /// Sibling of [`Self::set_shared_cb_overlap`] for
     /// `TURBOSPARK_BATCHED_GEMV` (the chunked-prefill driver's batched
     /// resident GEMVs). An explicit choice either way: `true` forces the

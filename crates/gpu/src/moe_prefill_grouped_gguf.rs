@@ -35,6 +35,12 @@ pub const SOURCE: &str = concat!(
 pub const MAX_GROUPED_BINDINGS: usize = 512;
 /// `kGroupedPairs` in the shader: pairs one SIMD group carries per chunk.
 pub const GROUPED_PAIRS: usize = 8;
+/// `kGroupedMmaPairs` in the shader: pairs one matrix-unit chunk carries
+/// (four 8-wide tiles).
+pub const GROUPED_MMA_PAIRS: usize = 32;
+/// Weight rows one matrix-unit threadgroup covers (4 simdgroups of 8).
+const MMA_ROWS_PER_THREADGROUP: u64 = 32;
+const MMA_THREADS_PER_GROUP: u64 = 128;
 
 const ROWS_PER_THREADGROUP: u64 = 8;
 const THREADS_PER_GROUP: u64 = 256;
@@ -70,6 +76,17 @@ impl MoeGroupChunk {
 /// order and pairs in route order within a binding; neither order reaches an
 /// output bit (the reduce runs over ranks), so the choice is only locality.
 pub fn group_routes(routes: &[MoePrefillRoute], top_k: u32) -> (Vec<MoeGroupChunk>, Vec<u32>) {
+    group_routes_with(routes, top_k, GROUPED_PAIRS)
+}
+
+/// [`group_routes`] with chunks of up to `max_pairs`: [`GROUPED_PAIRS`] for
+/// the exact pair, [`GROUPED_MMA_PAIRS`] for the matrix-unit one.
+pub fn group_routes_with(
+    routes: &[MoePrefillRoute],
+    top_k: u32,
+    max_pairs: usize,
+) -> (Vec<MoeGroupChunk>, Vec<u32>) {
+    assert!(max_pairs > 0, "group_routes_with: max_pairs must be positive");
     let mut order: Vec<usize> = (0..routes.len()).collect();
     order.sort_by_key(|&i| routes[i].slot);
     let pairs: Vec<u32> = order
@@ -86,7 +103,7 @@ pub fn group_routes(routes: &[MoePrefillRoute], top_k: u32) -> (Vec<MoeGroupChun
         }
         let mut start = at;
         while start < end {
-            let count = (end - start).min(GROUPED_PAIRS);
+            let count = (end - start).min(max_pairs);
             chunks.push(MoeGroupChunk {
                 binding,
                 start: start as u32,
@@ -154,30 +171,49 @@ impl RoutedBlobsGroupedBuffer {
     }
 }
 
-fn phase1_kernel(kind: KquantPrefillType) -> &'static str {
-    match kind {
-        KquantPrefillType::Q4K => "moe_prefill_grouped_phase1_q4_k",
-        KquantPrefillType::Q5K => "moe_prefill_grouped_phase1_q5_k",
-        KquantPrefillType::Q6K => "moe_prefill_grouped_phase1_q6_k",
+fn phase1_kernel(kind: KquantPrefillType, mma: bool) -> &'static str {
+    match (kind, mma) {
+        (KquantPrefillType::Q4K, false) => "moe_prefill_grouped_phase1_q4_k",
+        (KquantPrefillType::Q5K, false) => "moe_prefill_grouped_phase1_q5_k",
+        (KquantPrefillType::Q6K, false) => "moe_prefill_grouped_phase1_q6_k",
+        (KquantPrefillType::Q4K, true) => "moe_prefill_grouped_mma_phase1_q4_k",
+        (KquantPrefillType::Q5K, true) => "moe_prefill_grouped_mma_phase1_q5_k",
+        (KquantPrefillType::Q6K, true) => "moe_prefill_grouped_mma_phase1_q6_k",
     }
 }
 
-fn phase2_kernel(kind: KquantPrefillType) -> &'static str {
-    match kind {
-        KquantPrefillType::Q4K => "moe_prefill_grouped_phase2_q4_k",
-        KquantPrefillType::Q5K => "moe_prefill_grouped_phase2_q5_k",
-        KquantPrefillType::Q6K => "moe_prefill_grouped_phase2_q6_k",
+fn phase2_kernel(kind: KquantPrefillType, mma: bool) -> &'static str {
+    match (kind, mma) {
+        (KquantPrefillType::Q4K, false) => "moe_prefill_grouped_phase2_q4_k",
+        (KquantPrefillType::Q5K, false) => "moe_prefill_grouped_phase2_q5_k",
+        (KquantPrefillType::Q6K, false) => "moe_prefill_grouped_phase2_q6_k",
+        (KquantPrefillType::Q4K, true) => "moe_prefill_grouped_mma_phase2_q4_k",
+        (KquantPrefillType::Q5K, true) => "moe_prefill_grouped_mma_phase2_q5_k",
+        (KquantPrefillType::Q6K, true) => "moe_prefill_grouped_mma_phase2_q6_k",
+    }
+}
+
+/// (rows per threadgroup, threads per threadgroup) of a grouped dispatch.
+fn grouped_shape(mma: bool) -> (u64, u64) {
+    if mma {
+        (MMA_ROWS_PER_THREADGROUP, MMA_THREADS_PER_GROUP)
+    } else {
+        (ROWS_PER_THREADGROUP, THREADS_PER_GROUP)
     }
 }
 
 /// The chunk list and pair list a grouped dispatch reads, plus the bound
-/// binding count the kernels check every chunk against.
+/// binding count the kernels check every chunk against. `mma` picks the
+/// matrix-unit kernels (KL-bounded); its chunks must come from
+/// [`group_routes_with`] with [`GROUPED_MMA_PAIRS`] or fewer per chunk, the
+/// exact kernels' from [`group_routes`].
 #[derive(Clone, Copy)]
 pub struct GroupedRoutes<'a> {
     pub chunks: (&'a metal::Buffer, u64),
     pub pairs: (&'a metal::Buffer, u64),
     pub chunk_count: u32,
     pub bound: u32,
+    pub mma: bool,
 }
 
 /// Phase 1: `acts[pair * f_dim + f]` for every pair of every chunk.
@@ -202,10 +238,11 @@ pub fn encode_moe_prefill_grouped_phase1_kquant(
     }
     let pipeline = context.pipeline(
         SOURCE,
-        phase1_kernel(kind),
+        phase1_kernel(kind, groups.mma),
         &moe_function_constants(use_silu),
         &constants_key(use_silu),
     )?;
+    let (rows, threads) = grouped_shape(groups.mma);
     pass.encode_threadgroups_3d(
         &pipeline,
         &[
@@ -223,11 +260,11 @@ pub fn encode_moe_prefill_grouped_phase1_kquant(
             (u32_bytes(&groups.bound), 9),
         ],
         (
-            (f_dim as u64).div_ceil(ROWS_PER_THREADGROUP),
+            (f_dim as u64).div_ceil(rows),
             groups.chunk_count as u64,
             1,
         ),
-        (THREADS_PER_GROUP, 1, 1),
+        (threads, 1, 1),
     );
     Ok(())
 }
@@ -257,10 +294,11 @@ pub fn encode_moe_prefill_grouped_phase2_kquant(
     }
     let pipeline = context.pipeline(
         SOURCE,
-        phase2_kernel(kind),
+        phase2_kernel(kind, groups.mma),
         &moe_function_constants(use_silu),
         &constants_key(use_silu),
     )?;
+    let (rows, threads) = grouped_shape(groups.mma);
     pass.encode_threadgroups_3d(
         &pipeline,
         &[
@@ -279,11 +317,11 @@ pub fn encode_moe_prefill_grouped_phase2_kquant(
             (u32_bytes(&groups.bound), 10),
         ],
         (
-            (d_dim as u64).div_ceil(ROWS_PER_THREADGROUP),
+            (d_dim as u64).div_ceil(rows),
             groups.chunk_count as u64,
             1,
         ),
-        (THREADS_PER_GROUP, 1, 1),
+        (threads, 1, 1),
     );
     Ok(())
 }
