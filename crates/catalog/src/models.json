@@ -2159,6 +2159,34 @@
       "notes": "qwen4-35b-a3b-mlx-4bit without the vision tower: same text weights, so the same install size, perplexity (5.6752) and greedy and sampled digests (21f4d242..., b983035f...). The smaller download is the only difference. Coherent greedy sample at 29.1 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen)."
     },
     {
+      "alias": "qwen4-35b-a3b-vision-tower",
+      "kind": "vision-tower",
+      "name": "Qwen4-35B-A3B vision tower (FP16, sidecar)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "mlx",
+        "repo": "mlx-community/Qwen4-35B-A3B-4bit",
+        "revision": "8f55c0174eea7d6ee46ccaefdc1b59b219800209",
+        "file": null
+      },
+      "sidecars": {
+        "repo": null,
+        "revision": null,
+        "files": [
+          "preprocessor_config.json",
+          "config.json"
+        ]
+      },
+      "download_bytes": 893142496,
+      "install_bytes": 893550754,
+      "status": "runs",
+      "gates": [
+        "real CLI image runs paired with qwen4-35b-a3b-q4kxl (shapes page, left/right question, no-image control, verbatim patch-embedding mutant)"
+      ],
+      "measured": [],
+      "notes": "TOWER-ONLY sidecar: the 27-block Qwen SigLIP-class tower at out_hidden 2048, read from the trunk's BF16 model.vision_tower.* tensors (shards 6 and 7) and converted to FP16. The flattened [1152, 1536] patch embedding is permuted to this port's column order at intake. Pairs with family qwen4exp at hidden 2048, so it attaches to every Qwen4-35B-A3B text install (GGUF and MLX -text). Image prompts are refused where the context can cross the 2,048-token QSA budget. No tower parity or logit parity was run. docs/QWEN4EXP_VISION_PHASE0.md section 9."
+    },
+    {
       "alias": "spark25",
       "name": "Spark-X2.5-4B (GGUF Q4_K_M, dense)",
       "family": "spark2_5",

@@ -258,7 +258,16 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
     // HERE, naming the actual ids, rather than letting it surface deep
     // inside `turbospark_vision_io::splice_and_walk` at the first image a
     // caller attaches.
-    let sidecar_dir: Option<std::path::PathBuf> = match request.vision_sidecar.as_deref() {
+    //
+    // An `--image` run with no `--vision-sidecar` takes `auto` too, so an
+    // installed pairing tower loads without naming it, as the app already
+    // does. Safe as a default: a trunk with its own tower is a no-op, and a
+    // trunk with no tower could not take the image anyway.
+    let sidecar_choice = match request.vision_sidecar.as_deref() {
+        None if !request.images.is_empty() => Some("auto"),
+        other => other,
+    };
+    let sidecar_dir: Option<std::path::PathBuf> = match sidecar_choice {
         Some("auto") => {
             let store = catalog::Store::default_store()
                 .map_err(|e| format!("--vision-sidecar auto: {e}"))?;
@@ -283,7 +292,7 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
         None => None,
     };
     if let Some(dir) = &sidecar_dir {
-        let auto = request.vision_sidecar.as_deref() == Some("auto");
+        let auto = sidecar_choice == Some("auto");
         runner
             .attach_vision_sidecar(dir)
             .map_err(|e| format!("--vision-sidecar {}: {e}", dir.display()))?;
