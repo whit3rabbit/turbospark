@@ -35,7 +35,7 @@ The GGUF repack walk: takes a parsed `GgufHeader` plus a `RangeSource` and produ
 - V-head de-tiling (Qwen GDN families) and Llama q/k rotary row unpermute are applied to resident tensors; V/K head counts must divide evenly [conventions.rs:apply_source_convention] [conventions.rs:needs_rotary_unpermute]
 - Qwen4Exp QSA indexer parts must be BF16 with exact shapes and are concatenated into one `index_qk_proj` entry [transcode.rs:resident_entries]
 - Manifest slots for absent components fall back to the attention type; MiniMax router is raw FP32 [manifest.rs:gguf_manifest_quant]
-- Qwen4Exp PLE table must be IQ4_NL with row/shard/hash-array lengths consistent, and the written header is re-read through the model-io loader [ngram.rs:write_gguf_ngram_table]
+- Qwen4Exp PLE table must be an inline row type `model_io::ngram_inline_row_type` lists (IQ4_NL, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, F16, BF16, F32), copied unchanged, with row/shard/hash-array lengths consistent, and the written header is re-read through the model-io loader [ngram.rs:write_gguf_ngram_table]
 
 ## Side Effects
 - Writes the install dir via `StreamingGturboWriter`: `packed_experts/layer_NN.bin`, `layout.json`, resident `model_weights.bin`, manifest [mod.rs:write_gguf_install_streamed_resumable]

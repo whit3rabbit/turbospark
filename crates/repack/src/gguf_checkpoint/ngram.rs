@@ -1,4 +1,8 @@
-//! Streams Qwen4Exp's inline IQ4_NL PLE table into its own row store.
+//! Streams Qwen4Exp's inline GGUF PLE table into its own row store.
+//!
+//! The rows are copied byte for byte in whatever type the file ships
+//! (`model_io::ngram_inline_row_type` lists them): unsloth's Qwen4-35B-A3B
+//! files carry IQ4_NL, Q5_1, Q8_0 or BF16 here depending on the quant.
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -11,13 +15,10 @@ use crate::gguf_header::GgufHeader;
 use crate::ranged_download::RangeSource;
 
 const TENSOR_NAME: &str = "per_layer_token_embd.weight";
-const IQ4_NL_TYPE: u32 = 20;
-const IQ4_NL_BLOCK_ELEMENTS: u64 = 32;
-const IQ4_NL_BLOCK_BYTES: u64 = 18;
 const READ_CHUNK_ROWS: u64 = 65_536;
 const PROGRESS_BYTES: u64 = 1 << 30;
 
-/// Writes the large PLE tensor as contiguous IQ4_NL rows without ever
+/// Writes the large PLE tensor as contiguous inline GGUF rows without ever
 /// materializing more than one bounded range read.
 pub(super) fn write_gguf_ngram_table(
     dir: &Path,
@@ -30,7 +31,7 @@ pub(super) fn write_gguf_ngram_table(
     if arch.family != ModelFamily::Qwen4Exp || tensor_name != TENSOR_NAME {
         return Err(GgufRepackError::ShapeMismatch {
             tensor: tensor_name.to_string(),
-            detail: "separate IQ4_NL PLE storage is only defined for Qwen4Exp".to_string(),
+            detail: "separate PLE table storage is only defined for Qwen4Exp".to_string(),
         });
     }
 
@@ -68,23 +69,25 @@ pub(super) fn write_gguf_ngram_table(
         .ok_or_else(|| GgufRepackError::MissingTensor {
             name: tensor_name.to_string(),
         })?;
-    if info.ggml_type != IQ4_NL_TYPE {
+    // The name is the one key shared with the reader: the walk, the
+    // header's `ggml_type` and the runtime decoder all go through it.
+    let type_name = crate::gguf_header::ggml_type_name(info.ggml_type)
+        .map(str::to_ascii_lowercase)
+        .ok_or_else(|| bad_shape(tensor_name, format!("unknown GGUF type {}", info.ggml_type)))?;
+    let row_type = model_io::ngram_inline_row_type(&type_name).ok_or_else(|| {
+        bad_shape(
+            tensor_name,
+            format!("PLE table type {type_name} has no row decoder in this port"),
+        )
+    })?;
+    // Cross-check the two block tables, so a wrong entry in either is a
+    // refusal here rather than a wrong row stride at decode.
+    if crate::gguf_header::ggml_type_block(info.ggml_type)
+        != Some((row_type.block_elements, row_type.block_bytes))
+    {
         return Err(bad_shape(
             tensor_name,
-            format!("expected IQ4_NL type {IQ4_NL_TYPE}, got {}", info.ggml_type),
-        ));
-    }
-    let Some((block_elements, block_bytes)) = crate::gguf_header::ggml_type_block(info.ggml_type)
-    else {
-        return Err(bad_shape(
-            tensor_name,
-            "IQ4_NL has no registered block size",
-        ));
-    };
-    if block_elements != IQ4_NL_BLOCK_ELEMENTS || block_bytes != IQ4_NL_BLOCK_BYTES {
-        return Err(bad_shape(
-            tensor_name,
-            format!("unexpected IQ4_NL block {block_elements} elements / {block_bytes} bytes"),
+            format!("{type_name} block size disagrees between the GGUF and n-gram tables"),
         ));
     }
     if info.dims.len() != 2 || info.dims[0] != head_dim {
@@ -96,10 +99,10 @@ pub(super) fn write_gguf_ngram_table(
             ),
         ));
     }
-    if head_dim % IQ4_NL_BLOCK_ELEMENTS != 0 {
+    if head_dim % row_type.block_elements != 0 {
         return Err(bad_shape(
             tensor_name,
-            format!("row width {head_dim} is not a whole number of IQ4_NL blocks"),
+            format!("row width {head_dim} is not a whole number of {type_name} blocks"),
         ));
     }
     let rows = info.dims[1];
@@ -114,9 +117,9 @@ pub(super) fn write_gguf_ngram_table(
         ));
     }
 
-    let weight_bytes = (head_dim / IQ4_NL_BLOCK_ELEMENTS)
-        .checked_mul(IQ4_NL_BLOCK_BYTES)
-        .ok_or_else(|| bad_shape(tensor_name, "IQ4_NL row width overflows"))?;
+    let weight_bytes = (head_dim / row_type.block_elements)
+        .checked_mul(row_type.block_bytes)
+        .ok_or_else(|| bad_shape(tensor_name, "PLE row width overflows"))?;
     let record_bytes = weight_bytes;
     let multipliers = metadata_i64_array(header, "ple.layer_multipliers")?;
     let head_vocab_sizes = metadata_i64_array(header, "ple.head_vocab_sizes")?;
@@ -146,14 +149,14 @@ pub(super) fn write_gguf_ngram_table(
         rows_per_shard: rows / shards,
         shards,
         head_dim,
-        group_size: IQ4_NL_BLOCK_ELEMENTS,
-        bits: 4,
+        group_size: row_type.block_elements,
+        bits: row_type.bits,
         record_bytes,
         weight_bytes,
         scale_bytes: 0,
         bias_bytes: 0,
         companion_dtype: "inline".to_string(),
-        ggml_type: Some("iq4_nl".to_string()),
+        ggml_type: Some(type_name.clone()),
         layer_index: u64::try_from(layer_index)
             .map_err(|_| bad_shape(tensor_name, "PLE layer index is negative"))?,
         multipliers,
@@ -177,7 +180,7 @@ pub(super) fn write_gguf_ngram_table(
         return Err(bad_shape(
             tensor_name,
             format!(
-                "tensor range is {} bytes but {} IQ4_NL rows require {expected_bytes}",
+                "tensor range is {} bytes but {} {type_name} rows require {expected_bytes}",
                 end.saturating_sub(start),
                 rows
             ),
@@ -196,7 +199,7 @@ pub(super) fn write_gguf_ngram_table(
     let blob = File::create(&blob_path).map_err(|e| io_error(&blob_path, e))?;
     let mut blob = BufWriter::with_capacity(1 << 20, blob);
     progress(&format!(
-        "streaming Qwen4Exp PLE table: {rows} IQ4_NL rows, {expected_bytes} bytes"
+        "streaming Qwen4Exp PLE table: {rows} {type_name} rows, {expected_bytes} bytes"
     ));
     copy_tensor_rows(
         source,
@@ -407,8 +410,13 @@ mod tests {
         GgufValue::Array(values.iter().copied().map(GgufValue::U64).collect())
     }
 
-    fn fixture() -> (GgufHeader, ArchConfig, MemorySource) {
-        let bytes = (0..72).map(|n| n as u8).collect::<Vec<_>>();
+    const IQ4_NL_TYPE: u32 = 20;
+
+    /// A 4-row, 32-value table of `ggml_type` whose bytes count up from 0.
+    fn fixture_of(ggml_type: u32) -> (GgufHeader, ArchConfig, MemorySource) {
+        let (block_elements, block_bytes) = crate::gguf_header::ggml_type_block(ggml_type).unwrap();
+        let row_bytes = 32 / block_elements * block_bytes;
+        let bytes = (0..4 * row_bytes).map(|n| n as u8).collect::<Vec<_>>();
         let mut metadata = BTreeMap::new();
         metadata.insert(
             "qwen4exp.ple.layer_multipliers".into(),
@@ -420,7 +428,7 @@ mod tests {
         tensors.insert(
             TENSOR_NAME.into(),
             GgufTensorInfo {
-                ggml_type: IQ4_NL_TYPE,
+                ggml_type,
                 dims: vec![32, 4],
                 offset: 0,
             },
@@ -443,6 +451,57 @@ mod tests {
             ranges: Mutex::new(Vec::new()),
         };
         (header, arch, source)
+    }
+
+    fn fixture() -> (GgufHeader, ArchConfig, MemorySource) {
+        fixture_of(IQ4_NL_TYPE)
+    }
+
+    /// Every PLE type unsloth's Qwen4-35B-A3B files ship (Q5_1 in the Q5
+    /// quants, Q8_0 in the Q6 and Q8 ones, BF16 in the BF16 file) writes a
+    /// reader-validated layout naming it and copies the rows unchanged.
+    #[test]
+    fn writer_streams_every_shipped_ple_type_unchanged() {
+        for (ggml_type, name, record_bytes, bits) in [
+            (20u32, "iq4_nl", 18u64, 4u64),
+            (7, "q5_1", 24, 5),
+            (8, "q8_0", 34, 8),
+            (30, "bf16", 64, 16),
+        ] {
+            let (header, arch, source) = fixture_of(ggml_type);
+            let dir = temp_install_dir();
+            write_gguf_ngram_table(&dir, &header, &source, &arch, TENSOR_NAME, |_| {})
+                .unwrap_or_else(|e| panic!("write {name} PLE rows: {e:?}"));
+            let layout = model_io::load_ngram_table_layout(&dir)
+                .expect("read layout")
+                .expect("layout present");
+            assert_eq!(layout.ggml_type.as_deref(), Some(name));
+            assert_eq!(layout.record_bytes, record_bytes, "{name}");
+            assert_eq!(layout.bits, bits, "{name}");
+            assert_eq!(layout.rows, 4, "{name}");
+            assert_eq!(
+                std::fs::read(
+                    dir.join(model_io::NGRAM_TABLE_DIR)
+                        .join(model_io::NGRAM_TABLE_BLOB)
+                )
+                .expect("read table blob"),
+                source.bytes,
+                "{name}"
+            );
+            std::fs::remove_dir_all(dir).expect("remove temp install");
+        }
+    }
+
+    #[test]
+    fn writer_refuses_a_ple_type_with_no_row_decoder() {
+        // Q4_K: a 256-value superblock cannot hold a 32-value row.
+        let (mut header, arch, source) = fixture();
+        header.tensors.get_mut(TENSOR_NAME).unwrap().ggml_type = 12;
+        let dir = temp_install_dir();
+        let err = write_gguf_ngram_table(&dir, &header, &source, &arch, TENSOR_NAME, |_| {})
+            .expect_err("Q4_K PLE rows are refused");
+        assert!(format!("{err:?}").contains("no row decoder"), "{err:?}");
+        assert!(!dir.join(model_io::NGRAM_TABLE_DIR).exists());
     }
 
     #[test]

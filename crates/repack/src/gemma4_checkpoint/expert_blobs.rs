@@ -56,7 +56,7 @@ pub fn expert_stride_from_headers(
                 blob += rows * super::mlx_mxfp4::gguf_mxfp4_row_bytes(words as usize * 8) as u64;
                 continue;
             }
-            routed_expert_bits(quant, base, name)?;
+            routed_expert_bits(arch.family, quant, base, name)?;
             for suffix in ["", ".scales", ".biases"] {
                 let full = if suffix.is_empty() {
                     name.to_string()
@@ -82,12 +82,28 @@ pub fn expert_stride_from_headers(
 /// The width of one routed projection, which must be one a routed kernel
 /// pair reads: 4 (`moe_phase*_u16load`/`k8`) or 3 (`moe_phase*_int3`). The
 /// quant parser admits 3 only where a family has those kernels in its flow.
-fn routed_expert_bits(quant: &Gemma4Quant, base: &str, name: &str) -> Result<u32, Gemma4Error> {
+///
+/// `qwen4_exp` also takes 5, 6 and 8 at group 64 (`moe_phase*_int{5,6,8}`):
+/// its MLX conversions mix widths per projection (unsloth's 4-bit repo ships
+/// 5-bit `down_proj`). No other family has been run on those pairs, so they
+/// stay refused there.
+fn routed_expert_bits(
+    family: model_io::ModelFamily,
+    quant: &Gemma4Quant,
+    base: &str,
+    name: &str,
+) -> Result<u32, Gemma4Error> {
+    let wide = family == model_io::ModelFamily::Qwen4Exp;
     match quant.bits_for(base) {
         bits @ (3 | 4) => Ok(bits),
+        bits @ (5 | 6 | 8) if wide && quant.group_for(base) == 64 => Ok(bits),
         bits => Err(Gemma4Error::UnsupportedDtype {
             tensor: name.to_string(),
-            dtype: format!("{bits}-bit routed expert (routed kernels are 3- and 4-bit)"),
+            dtype: format!(
+                "{bits}-bit routed expert at group {} (routed kernels are 3- and 4-bit, \
+                 and 5-, 6- and 8-bit at group 64 for qwen4_exp)",
+                quant.group_for(base)
+            ),
         }),
     }
 }
@@ -167,7 +183,7 @@ pub fn plan_one_expert_layer(
             });
         }
         let base = name.strip_suffix(".weight").unwrap_or(name);
-        let bits = routed_expert_bits(quant, base, name)? as u64;
+        let bits = routed_expert_bits(arch.family, quant, base, name)? as u64;
         if (w.shape[2] * 32) % bits != 0 {
             return Err(Gemma4Error::ShapeMismatch {
                 tensor: name.to_string(),
@@ -178,11 +194,14 @@ pub fn plan_one_expert_layer(
             });
         }
         let in_dim = w.shape[2] * 32 / bits;
-        // Flint is the one family with two routed widths, so the config's
-        // width and the bytes are cross-checked against the architecture: a
-        // 3-bit blob recorded as 4-bit (or the reverse) is caught here rather
-        // than read at the wrong width by the runtime.
-        if arch.family == model_io::ModelFamily::Flint {
+        // Flint and qwen4_exp carry more than one routed width, so the
+        // config's width and the bytes are cross-checked against the
+        // architecture: a 3-bit blob recorded as 4-bit (or the reverse) is
+        // caught here rather than read at the wrong width by the runtime.
+        if matches!(
+            arch.family,
+            model_io::ModelFamily::Flint | model_io::ModelFamily::Qwen4Exp
+        ) {
             let want = if role == "down" {
                 arch.moe_intermediate_size
             } else {

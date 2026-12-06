@@ -13,6 +13,37 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Added
+- Qwen4-35B-A3B MLX conversions: mlx-community's oQ3e/oQ4e/oQ5e, plain
+  3-bit and 4-bit (and `-text`), and unsloth's MLX 4-bit are accepted at
+  intake, and each was installed and gated (catalog rows for all but the
+  plain 3-bit, whose uniform 3 bits cost twice oQ3e's perplexity). Routed experts run at 3, 4, 5, 6 and 8
+  bits, wider resident tensors are re-expressed losslessly onto the INT4
+  and INT8 kernels, the plain layouts' fused hyper-connection inject rows
+  are split at intake, and their per-head PLE tables are concatenated into
+  the usual table.
+- Every PLE table type unsloth's Qwen4-35B-A3B GGUF files ship (IQ4_NL,
+  Q5_1, Q8_0, BF16) is read. The BF16 file still cannot run: its routed
+  experts are BF16, which has no decode pair.
+- Catalog rows `qwen4-35b-a3b-ud-iq1-s`, `qwen4-35b-a3b-ud-iq1-m`,
+  `qwen4-35b-a3b-oq3e`, `qwen4-35b-a3b-oq4e`,
+  `qwen4-35b-a3b-oq5e`, `qwen4-35b-a3b-unsloth-mlx-4bit`,
+  `qwen4-35b-a3b-mlx-4bit` and `qwen4-35b-a3b-mlx-4bit-text`, plus one row
+  per unsloth UD GGUF from UD-IQ2_XXS through UD-Q6_K_XL
+  (`qwen4-35b-a3b-ud-iq2-xxs` ... `qwen4-35b-a3b-ud-q6-k-xl`), Q8_0
+  (`qwen4-35b-a3b-q8-0`) and UD-Q8_K_XL (`qwen4-35b-a3b-ud-q8-k-xl`), status `runs`,
+  each quality-gated on Apple M4 Max.
+  The oQ conversions' MTP head is not used: see `docs/QWEN4_EXP.md` for why
+  it would not speed up decode on this engine.
+
+### Fixed
+- Qwen4-35B-A3B GGUF files with BF16 attention (unsloth's UD-Q8_K_XL) install
+  and run. The install declared the attention and shared-expert slots as
+  GGUF `BF16`, which has no kernel, and was refused after the download; they
+  are now declared raw BF16. The runtime also stopped deciding the norm
+  convention from the attention slot alone, which would have read such an
+  install as MLX and offset every norm twice.
+
 ## [0.14.0] - 2026-12-04
 
 ### Added

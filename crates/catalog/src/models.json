@@ -1453,6 +1453,712 @@
       "notes": "Qwen4-35B-A3B (qwen4_moe) is the qwen4_exp graph at 40 layers, 256 experts, top-8, with PLE on layer 2 and the n-gram table (IQ4_NL, shard 2) in the install's ngram_table. The GGUF's merged weights (attn_qkv_gate, ssm_beta_alpha, hc_*_down_inject) are split back into halves at repack, and the MTP block (blk.40) is ignored, so the measured install is 35.66 GB, under the download; install_bytes declares the download size, as the field allows. token_embd ships IQ4_NL. The GGUF's qwen4 pre-tokenizer is not implemented, so the tokenizer and chat template come from unsloth's MLX repo; ids and template renders matched the Python tokenizers and jinja2 references here (off, low, high, xhigh; the template refuses medium). Generated coherent text and found two needles at 7,527 tokens (past the 2,048 QSA budget) on Apple M4 Max. No quality-gate or memory-oracle row yet. Trained context is 1,048,576; auto sizes the window from memory, and the KV figure includes the QSA indexer cache."
     },
     {
+      "alias": "qwen4-35b-a3b-ud-iq1-s",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-IQ1_S)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 21272334624,
+      "install_bytes": 21300000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Smallest unsloth file: routed experts IQ1_S, IQ1_M and IQ2_XXS, PLE table IQ4_NL. The measured install is 19.7 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.1743, greedy digest d6c5a27f..., sampled digest 8da2e46d...; coherent greedy sample at 16.0 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-ud-iq1-m",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-IQ1_M)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-IQ1_M/Qwen4-35B-A3B-UD-IQ1_M-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 22346076448,
+      "install_bytes": 22400000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Routed experts IQ1_M and IQ2 types, PLE table IQ4_NL. The measured install is 20.7 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 4.9899, greedy digest a158f36f..., sampled digest 17fcb950...; coherent greedy sample at 15.2 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-ud-iq2-xxs",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-IQ2_XXS)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 23396782368,
+      "install_bytes": 23400000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Largest block types IQ2_XXS, IQ2_XS, IQ2_S; PLE table IQ4_NL. The measured install is 21.6 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 4.6321, greedy digest 6da8f973..., sampled digest dae07caf...; coherent greedy sample at 23.2 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-ud-iq2-xs",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-IQ2_XS)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 24474366240,
+      "install_bytes": 24500000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Largest block types IQ2_S, IQ2_XS, IQ3_XXS; PLE table IQ4_NL. The measured install is 22.6 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 4.6377, greedy digest 3c3d7d87..., sampled digest 217c479b...; coherent greedy sample at 17.4 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-ud-iq2-s",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-IQ2_S)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-IQ2_S/Qwen4-35B-A3B-UD-IQ2_S-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 25540333856,
+      "install_bytes": 25600000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Largest block types IQ2_S, IQ3_XXS, IQ3_S; PLE table IQ4_NL. The measured install is 23.6 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 4.8197, greedy digest f3e18ed3..., sampled digest 8a1a3c6d...; coherent greedy sample at 15.6 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-ud-iq2-m",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-IQ2_M)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-IQ2_M/Qwen4-35B-A3B-UD-IQ2_M-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 26612994336,
+      "install_bytes": 26700000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Largest block types IQ3_XXS, IQ3_S, IQ2_S; PLE table IQ4_NL. The measured install is 24.6 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.3278, greedy digest 2064357a..., sampled digest 3f9a5256...; coherent greedy sample at 15.8 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-ud-q2-k-xl",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-Q2_K_XL)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 27681796384,
+      "install_bytes": 27700000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Largest block types IQ3_XXS, IQ3_S, IQ4_XS; PLE table IQ4_NL. The measured install is 25.3 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.2198, greedy digest 7cbd6d79..., sampled digest 5ba17e1e...; coherent greedy sample at 14.8 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-ud-iq3-xxs",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-IQ3_XXS)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 28735222048,
+      "install_bytes": 28800000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Largest block types IQ3_XXS, IQ3_S, IQ4_XS; PLE table IQ4_NL. The measured install is 26.3 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.0990, greedy digest 6bc823f2..., sampled digest 99e79060...; coherent greedy sample at 22.3 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-ud-iq3-s",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-IQ3_S)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-IQ3_S/Qwen4-35B-A3B-UD-IQ3_S-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 29809193248,
+      "install_bytes": 29900000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Largest block types IQ4_XS, IQ3_S, Q4_K; PLE table IQ4_NL. The measured install is 27.6 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.0979, greedy digest db8d92a1..., sampled digest 65000c11...; coherent greedy sample at 19.4 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-ud-q3-k-xl",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-Q3_K_XL)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-Q3_K_XL/Qwen4-35B-A3B-UD-Q3_K_XL-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 30881001760,
+      "install_bytes": 30900000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Largest block types Q4_K, IQ3_S, IQ4_XS; PLE table IQ4_NL. The measured install is 28.3 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 4.8655, greedy digest 9774de66..., sampled digest bd48b91d...; coherent greedy sample at 19.0 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-ud-iq4-xs",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-IQ4_XS)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 32036540704,
+      "install_bytes": 32100000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Largest block types IQ4_XS, Q4_K; PLE table IQ4_NL. The measured install is 29.2 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.4896, greedy digest b9ee1801..., sampled digest 47ca5837...; coherent greedy sample at 19.3 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-ud-iq4-nl",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-IQ4_NL)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-IQ4_NL/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 33102024992,
+      "install_bytes": 33200000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Largest block types Q4_K, IQ4_XS, Q5_K; PLE table IQ4_NL. The measured install is 30.2 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.3900, greedy digest 1a8e9ae2..., sampled digest aa57ae36...; coherent greedy sample at 19.6 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-ud-q4-k-s",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-Q4_K_S)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 34175766816,
+      "install_bytes": 34200000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Largest block types Q4_K, Q5_K, IQ4_XS; PLE table IQ4_NL. The measured install is 31.2 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.4952, greedy digest cb583bb9..., sampled digest 4c689193...; coherent greedy sample at 22.0 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-ud-q4-k-m",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-Q4_K_M)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 35184587040,
+      "install_bytes": 35200000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Largest block types Q5_K, Q4_K, Q8_0; PLE table IQ4_NL. The measured install is 32.2 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.6750, greedy digest a20531c7..., sampled digest 1d283e93...; coherent greedy sample at 21.9 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-ud-q5-k-s",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-Q5_K_S)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-Q5_K_S/Qwen4-35B-A3B-UD-Q5_K_S-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 41258550048,
+      "install_bytes": 41300000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Largest block types Q5_K, Q6_K, Q8_0; PLE table Q5_1. The measured install is 37.8 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.4675, greedy digest 85557759..., sampled digest eaf11e25...; coherent greedy sample at 21.8 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-ud-q5-k-m",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-Q5_K_M)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 42378167072,
+      "install_bytes": 42400000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Largest block types Q5_K, Q6_K; PLE table Q5_1. The measured install is 38.8 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.4476, greedy digest dca8209f..., sampled digest 9e1cc2e2...; coherent greedy sample at 20.2 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-ud-q5-k-xl",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-Q5_K_XL)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-Q5_K_XL/Qwen4-35B-A3B-UD-Q5_K_XL-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 43198980896,
+      "install_bytes": 43200000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Largest block types Q6_K, Q5_K, Q8_0; PLE table Q5_1. The measured install is 39.6 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.4349, greedy digest 3a714d82..., sampled digest dc030726...; coherent greedy sample at 14.4 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-ud-q6-k",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-Q6_K)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 50947469600,
+      "install_bytes": 51000000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Largest block types Q6_K, Q5_K; PLE table Q8_0. The measured install is 46.6 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.3826, greedy digest fee5328f..., sampled digest fa5dbfd9...; coherent greedy sample at 13.5 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-ud-q6-k-xl",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-Q6_K_XL)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 52211487008,
+      "install_bytes": 52300000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Largest block types Q8_0; PLE table Q6_K. The measured install is 47.8 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.3939, greedy digest f5e93a7a..., sampled digest 670825d9...; coherent greedy sample at 17.1 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-q8-0",
+      "name": "Qwen4-35B-A3B (unsloth GGUF Q8_0)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "Q8_0/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 59993231392,
+      "install_bytes": 60000000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Every quantized tensor, the PLE table included, is Q8_0; the 22 small BF16 tensors are transcoded at repack. The measured install is 55.0 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.4957, greedy digest f611153b..., sampled digest 08e75d41...; coherent greedy sample at 15.9 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-ud-q8-k-xl",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-Q8_K_XL)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 62290657568,
+      "install_bytes": 62300000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Q8_0 routed experts, embedding, head and PLE table; attention, the GDN and indexer projections, the shared experts and the hyper-connection up projections stay BF16 and run on the resident BF16 GEMV (the manifest declares those slots raw BF16). The measured install is 56.4 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.4589, greedy digest 1fd1124f..., sampled digest 75f225a4...; coherent greedy sample at 14.8 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
+      "alias": "qwen4-35b-a3b-oq3e",
+      "name": "Qwen4-35B-A3B (mlx-community oQ3e, MLX affine 3/4-bit)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "mlx",
+        "repo": "mlx-community/Qwen4-35B-A3B-oQ3e-mtp",
+        "revision": "ef6dc3d4873ef511aa6303ee7975250b15664bff",
+        "file": null
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 30855842463,
+      "install_bytes": 30000000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "oQ mixed-width MLX conversion: 3-bit routed experts at group 64, wider resident tensors re-expressed losslessly onto the INT4 and INT8 kernels at repack, PLE table 3-bit in 128 shards. The repo ships tiktoken.model and no tokenizer.json, so the tokenizer and chat template come from unsloth's MLX repo. Its mtp.* head is left out: this port has no qwen4 MTP drafter, and on this install a verify token costs about what a decode token does (docs/QWEN4_EXP.md), so one would not pay. Reference-answer perplexity 5.6619, greedy digest 9a4b399f..., sampled digest 9c9e7fd5...; coherent greedy sample. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen)."
+    },
+    {
+      "alias": "qwen4-35b-a3b-oq4e",
+      "name": "Qwen4-35B-A3B (mlx-community oQ4e, MLX affine 4-bit mixed)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "mlx",
+        "repo": "mlx-community/Qwen4-35B-A3B-oQ4e-mtp",
+        "revision": "1818a053e7a73515b84be7661dd628c4db7e375f",
+        "file": null
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 35215477491,
+      "install_bytes": 34000000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "oQ mixed-width MLX conversion: 4-bit routed experts at group 64, wider resident tensors re-expressed losslessly onto the INT4 and INT8 kernels. The repo ships tiktoken.model and no tokenizer.json, so the tokenizer and chat template come from unsloth's MLX repo. Its mtp.* head is left out (no qwen4 MTP drafter; see docs/QWEN4_EXP.md). Reference-answer perplexity 5.4185, greedy digest b7c77dca..., sampled digest 007472ec...; coherent greedy sample. The run was under heavy swap, so it has no decode figure. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen)."
+    },
+    {
+      "alias": "qwen4-35b-a3b-unsloth-mlx-4bit",
+      "name": "Qwen4-35B-A3B (unsloth MLX 4-bit)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "mlx",
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "a24adf00bacd9ff46c46471bc98c6985fca48b9d",
+        "file": null
+      },
+      "sidecars": {
+        "repo": null,
+        "revision": null,
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 34898465456,
+      "install_bytes": 34100000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "4-bit at group 64 with 8-bit overrides (the hyper-connection projections among them). mlx-lm conversion: the trunk is spelled model.*, the hyper-connection inject rows are fused into input_mix_weight_down and split at intake, the PLE table ships as 16 per-head tensors concatenated at intake, and the +1 mlx-lm bakes into the zero-centred norms is removed (docs/QWEN4_EXP.md). Reference-answer perplexity 5.4212, greedy digest 8e2a6712..., sampled digest 69210dde...; coherent greedy sample at 17.5 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen)."
+    },
+    {
+      "alias": "qwen4-35b-a3b-mlx-4bit",
+      "name": "Qwen4-35B-A3B (mlx-community 4-bit)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "mlx",
+        "repo": "mlx-community/Qwen4-35B-A3B-4bit",
+        "revision": "8f55c0174eea7d6ee46ccaefdc1b59b219800209",
+        "file": null
+      },
+      "sidecars": {
+        "repo": null,
+        "revision": null,
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json",
+          "vocab.json",
+          "merges.txt"
+        ]
+      },
+      "download_bytes": 32154957785,
+      "install_bytes": 31300000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Uniform 4-bit at group 64, no overrides. mlx-lm conversion: the trunk is spelled model.*, the hyper-connection inject rows are fused into input_mix_weight_down and split at intake, the PLE table ships as 16 per-head tensors concatenated at intake, and the +1 mlx-lm bakes into the zero-centred norms is removed (docs/QWEN4_EXP.md). Reference-answer perplexity 5.6752, greedy digest 21f4d242..., sampled digest b983035f...; coherent greedy sample at 25.2 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen)."
+    },
+    {
+      "alias": "qwen4-35b-a3b-oq5e",
+      "name": "Qwen4-35B-A3B (mlx-community oQ5e, MLX affine 5-bit mixed)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "mlx",
+        "repo": "mlx-community/Qwen4-35B-A3B-oQ5e-mtp",
+        "revision": "ea10e5e987e201c6500095fa2fbc1c9d5068a41d",
+        "file": null
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 41857387819,
+      "install_bytes": 40600000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "oQ mixed-width MLX conversion: 5-bit routed experts at group 64 on the width-generic affine routed pair, wider resident tensors re-expressed losslessly onto the INT4 and INT8 kernels. The repo ships no tokenizer.json, so the tokenizer and chat template come from unsloth's MLX repo. Its mtp.* head is left out (docs/QWEN4_EXP.md). Reference-answer perplexity 5.5035, greedy digest 768a55f7..., sampled digest d95c595e...; coherent greedy sample at 20.0 tok/s decode, under heavy swap. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen)."
+    },
+    {
+      "alias": "qwen4-35b-a3b-mlx-4bit-text",
+      "name": "Qwen4-35B-A3B (mlx-community 4-bit, text only)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "mlx",
+        "repo": "mlx-community/Qwen4-35B-A3B-4bit-text",
+        "revision": "a273992c21ffb7ce7fdfd67c360a6497d5bb364f",
+        "file": null
+      },
+      "sidecars": {
+        "repo": null,
+        "revision": null,
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json",
+          "vocab.json",
+          "merges.txt"
+        ]
+      },
+      "download_bytes": 31261776175,
+      "install_bytes": 31300000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "qwen4-35b-a3b-mlx-4bit without the vision tower: same text weights, so the same install size, perplexity (5.6752) and greedy and sampled digests (21f4d242..., b983035f...). The smaller download is the only difference. Coherent greedy sample at 29.1 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen)."
+    },
+    {
       "alias": "spark25",
       "name": "Spark-X2.5-4B (GGUF Q4_K_M, dense)",
       "family": "spark2_5",

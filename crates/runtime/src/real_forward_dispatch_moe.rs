@@ -105,6 +105,19 @@ pub(crate) fn encode_moe_phase1_any(
         RoutedBlobLayout::AffineInt3 => gpu::encode_moe_phase1_int3(
             context, pass, routed, offsets, x, acts, d_dim, f_dim, top_k, use_silu,
         ),
+        RoutedBlobLayout::AffineWide(bits) => gpu::encode_moe_phase1_affine_wide(
+            context,
+            pass,
+            u32::from(bits),
+            routed,
+            offsets,
+            x,
+            acts,
+            d_dim,
+            f_dim,
+            top_k,
+            use_silu,
+        ),
     }
 }
 
@@ -211,6 +224,21 @@ pub(crate) fn encode_moe_phase2_any(
         ),
         RoutedBlobLayout::AffineInt3 => gpu::encode_moe_phase2_int3(
             context, pass, routed, offsets, acts, routing_w, residual, y, d_dim, f_dim, top_k,
+            use_silu,
+        ),
+        RoutedBlobLayout::AffineWide(bits) => gpu::encode_moe_phase2_affine_wide(
+            context,
+            pass,
+            u32::from(bits),
+            routed,
+            offsets,
+            acts,
+            routing_w,
+            residual,
+            y,
+            d_dim,
+            f_dim,
+            top_k,
             use_silu,
         ),
     }

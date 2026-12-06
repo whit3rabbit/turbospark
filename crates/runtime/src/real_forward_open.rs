@@ -689,13 +689,10 @@ impl RealForwardRunner {
                     dir,
                     max_context,
                     runner.expert_cache_slots,
-                    // GGUF intake (`scheme: "gguf"`) stores llama.cpp's
-                    // unit-folded norm scales; the MLX intake keeps Hugging
-                    // Face's offsets from unity.
-                    manifest
-                        .quant
-                        .as_ref()
-                        .is_none_or(|quant| quant.attention.scheme != "gguf"),
+                    // GGUF intake stores llama.cpp's unit-folded norm
+                    // scales; the MLX intake keeps Hugging Face's offsets
+                    // from unity.
+                    !qwen4_quant_is_gguf_intake(manifest.quant.as_ref()),
                 )?);
             }
             // A FIFTH FLOW, not a sixth family on an existing one: all four
@@ -861,5 +858,56 @@ fn kv_ring_chunk_tokens(arch: &model_io::ArchConfig) -> usize {
         MAX_PREFILL_CHUNK_TOKENS.max(turbospark_vision_io::GEMMA4_DEFAULT_SOFT_TOKENS)
     } else {
         MAX_PREFILL_CHUNK_TOKENS
+    }
+}
+
+/// Whether a Qwen4Exp install came through the GGUF intake, which decides
+/// its norm convention (unit-folded scales against MLX's offsets from unity).
+///
+/// The manifest records no source format, so this reads the quant slots.
+/// Attention alone is not enough: unsloth's UD-Q8_K_XL keeps attention BF16,
+/// its slot is declared raw BF16, and keying on attention read that GGUF
+/// install as MLX, offset every norm twice and produced noise (perplexity
+/// about 1e6). Every GGUF intake declares its routed experts as GGUF block
+/// types and no MLX intake does, so either slot being `gguf` decides it.
+fn qwen4_quant_is_gguf_intake(quant: Option<&model_io::ManifestQuant>) -> bool {
+    quant.is_some_and(|quant| {
+        quant.attention.scheme == "gguf" || quant.routed_expert.scheme == "gguf"
+    })
+}
+
+#[cfg(test)]
+mod qwen4_intake_tests {
+    use super::qwen4_quant_is_gguf_intake;
+
+    fn quant(attention: &str, routed: &str) -> model_io::ManifestQuant {
+        let slot = |scheme: &str| match scheme {
+            "gguf" => serde_json::json!({"weightBits": 0, "scheme": "gguf", "ggmlType": "Q8_0",
+                "scaleType": "inline", "biasType": "inline", "groupSize": 0}),
+            "raw" => serde_json::json!({"weightBits": 16, "scheme": "raw",
+                "scaleType": "none", "biasType": "none", "groupSize": 0}),
+            _ => serde_json::json!({"weightBits": 4, "scheme": "affine",
+                "scaleType": "bf16", "biasType": "bf16", "groupSize": 64}),
+        };
+        serde_json::from_value(serde_json::json!({
+            "embedding": slot(attention), "attention": slot(attention),
+            "router": slot("affine"), "sharedExpert": slot(attention),
+            "routedExpert": slot(routed),
+        }))
+        .expect("quant")
+    }
+
+    #[test]
+    fn bf16_attention_gguf_install_is_still_gguf_intake() {
+        assert!(qwen4_quant_is_gguf_intake(Some(&quant("raw", "gguf"))));
+        assert!(qwen4_quant_is_gguf_intake(Some(&quant("gguf", "gguf"))));
+    }
+
+    #[test]
+    fn mlx_installs_are_not_gguf_intake() {
+        assert!(!qwen4_quant_is_gguf_intake(Some(&quant(
+            "affine", "affine"
+        ))));
+        assert!(!qwen4_quant_is_gguf_intake(None));
     }
 }

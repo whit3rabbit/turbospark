@@ -125,7 +125,167 @@ and 16 expert slots; no row frozen, so these are measured, not asserted):
   sparse-versus-dense gap or a QSA fault specific to its shape is open: it
   needs a cross-engine check against llama.cpp past position 2,048.
 
-The MTP head is not wired.
+The MTP head is not wired (see "MTP does not pay on this engine" below).
+
+### Quant coverage across unsloth's files (2026-12-05)
+
+Read from the tensor headers of all 22 files in `unsloth/Qwen4-35B-A3B-GGUF`
+at `main` (range reads, nothing installed). Every routed type they use
+(IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ4_XS, Q4_K, Q5_K,
+Q6_K, Q8_0) has a decode pair, and every resident type (Q4_K..Q8_0, BF16,
+F16, F32) has a GEMV, embedding lookup or BF16 transcode.
+
+Two gaps were found:
+
+- The PLE table (`per_layer_token_embd`) was IQ4_NL-only at repack, which
+  refused 8 files after their download: the UD-Q5_K quants ship it as Q5_1,
+  UD-Q6_K, UD-Q6_K_XL, UD-Q8_K_XL and Q8_0 as Q8_0, BF16 as BF16. The catalog
+  probe still called them runnable. Fixed: the writer copies any type
+  `model_io::ngram_inline_row_type` lists, and `ple_embedding_f16` decodes
+  each on the host. Checked on three real rows (ids 0, 1,234,567 and
+  150,000,000) fetched from the IQ4_NL, Q5_1, Q8_0 and BF16 files: relative
+  RMS error against BF16 is 0.5% (Q8_0), 3.5 to 4% (Q5_1) and 7 to 8%
+  (IQ4_NL), and the same Q5_1 bytes read as Q5_0 are garbage. No install of
+  those files was run (they are 41 GB and up), so no quality or memory gate
+  covers them.
+- The BF16 file's routed experts are BF16, and `RoutedBlobLayout` has no
+  BF16 pair (`from_gguf_dtype` has no `bf16` arm), so that file cannot run.
+  Not tried: it is about 112 GB. `--quantize` covers safetensors pulls, not
+  GGUF, so there is no requantize-on-install path for it either.
+
+Of the four big files, UD-Q6_K (47.4 GiB) and UD-Q6_K_XL (48.6) were
+installed and gated (Results below), and so were Q8_0 (55.9) and
+UD-Q8_K_XL (58.0). UD-Q8_K_XL is the only file that keeps attention, the
+GDN and indexer projections, the shared experts and the hyper-connection up
+projections BF16. It needed two fixes, both covered by unit tests:
+
+- The GGUF manifest writer declared the `attention` and `sharedExpert`
+  slots as GGUF `BF16`, which `validate_quant` refuses, so the install
+  failed after the 58 GiB download (the probe, which calls those tensors
+  "transcoded at repack", had passed it). For `qwen4exp` they are now
+  declared raw BF16, the form the resident BF16 GEMV serves.
+- The runtime decided the norm convention from `attention.scheme == "gguf"`
+  alone, so that install read as MLX, every norm was offset twice and the
+  gate measured perplexity 1,233,810. It now also accepts a `gguf`
+  routed-expert slot, which every GGUF intake writes and no MLX intake does.
+
+### MLX conversions (2026-12-05)
+
+Three MLX layouts are published, and all three now install:
+
+| Layout | Repos | Trunk names | Hyper-connection inject | PLE table | Centred norms |
+| --- | --- | --- | --- | --- | --- |
+| oQ | `mlx-community/Qwen4-35B-A3B-oQ{3,4,5}e-mtp` | `language_model.*` | separate `block_inject_weight` | 128 padded shards plus three int64 buffers | raw |
+| plain | `mlx-community/Qwen4-35B-A3B-{3,4}bit[-text]` | `model.*`, `lm_head.*` | fused as the last 4 rows of `input_mix_weight_down` | one tensor per hash head (16), no buffers | `+1` baked in |
+| unsloth | `unsloth/Qwen4-35B-A3B-MLX-4bit` | `model.*`, `lm_head.*` | fused, as plain | per head, as plain | `+1` baked in |
+
+What intake needed:
+
+- Widths. Routed experts ship at 3, 4, 5, 6 and 8 bits at group 64; the
+  width-generic routed pair (`moe_phase{1,2}_*_int{5,6,8}`) runs 5, 6 and
+  8, and 3 and 4 run on the INT4 pair. Resident tensors at 3/4 bits are
+  re-expressed losslessly as INT4, and 5/6/8 as INT8 (group 64, a group-128
+  tensor repeats its companions). The PLE table keeps its own width
+  (2..8 bits) and is dequantized on the host.
+- Names. `model.*` and `lm_head.*` are renamed onto `language_model.*`,
+  including the quantization override keys. `mtp.*` is left out.
+- Fused inject. `split_qwen4_fused_hc_down` splits rows `0..lowrank` (down)
+  from the last `mult` rows (inject) by header rewrite, as two byte-range
+  views. The order was checked on real bytes: plain 3-bit layer 0 rows
+  against oQ4e's separate tensors correlate 0.96 to 0.97 in that order and
+  about 0 in the other.
+- Per-head PLE. The 16 head tables, concatenated in head order, are the
+  oQ table without its tail padding, so the install format is unchanged.
+  The three buffers are derived from the config (`derive_ngram_buffers`).
+  Each head's row count must equal its derived prime size, and the
+  derivation is pinned to the buffers oQ4e ships
+  (`plain_layout_buffers_match_the_oq_checkpoint`). oQ's
+  `ngram_embedding.weight_scale` is 1.0 and unused.
+- Norm offset. mlx-lm's conversions (the plain and unsloth repos) store
+  `w + 1` for the zero-centred norms: every `hc_norm`, `q_norm`/`k_norm`,
+  the indexer's `q_layernorm`/`k_layernorm` and the three PLE norms are
+  exactly 1.0 above oQ4e's, and `linear_attn.norm` (a plain `x * w` norm)
+  is identical. The qwen4 runtime applies `1 + w` itself, as the GGUF and
+  oQ weights expect, so the first plain 3-bit install read the offset twice
+  and scored perplexity 1,013,413 on the gate. `Qwen4NormUnshift` now reads
+  those tensors with 1.0 subtracted whenever the header was spelled
+  `model.*`. The opposite of the qwen35 families, whose runtime reads the
+  `+1` form and whose HF sources are shifted up at install.
+- The oQ repos ship `tiktoken.model` and no `tokenizer.json`, so they take
+  the tokenizer and template from unsloth's MLX repo.
+
+### Results (Apple M4 Max, AC, 35B-A3B quality gate at 2,048 context and 16 expert slots)
+
+Determinism is asserted; no ChipQuality row is frozen, so perplexity and
+digests are measured readings. Decode figures are single short runs.
+
+| Install | Source rev | Install size | Perplexity | Greedy digest | Decode tok/s |
+| --- | --- | --- | --- | --- | --- |
+| GGUF UD-IQ1_S | `85a51187` | 19.7 GiB | 5.1743 | `d6c5a27f...` | 16.0 |
+| GGUF UD-IQ1_M | `85a51187` | 20.7 GiB | 4.9899 | `a158f36f...` | 15.2 |
+| GGUF UD-IQ2_XXS | `85a51187` | 21.6 GiB | 4.6321 | `6da8f973...` | 23.2 |
+| GGUF UD-IQ2_XS | `85a51187` | 22.6 GiB | 4.6377 | `3c3d7d87...` | 17.4 |
+| GGUF UD-IQ2_S | `85a51187` | 23.6 GiB | 4.8197 | `f3e18ed3...` | 15.6 |
+| GGUF UD-IQ2_M | `85a51187` | 24.6 GiB | 5.3278 | `2064357a...` | 15.8 |
+| GGUF UD-Q2_K_XL | `85a51187` | 25.3 GiB | 5.2198 | `7cbd6d79...` | 14.8 |
+| GGUF UD-IQ3_XXS | `85a51187` | 26.3 GiB | 5.0990 | `6bc823f2...` | 22.3 |
+| GGUF UD-IQ3_S | `85a51187` | 27.6 GiB | 5.0979 | `db8d92a1...` | 19.4 |
+| GGUF UD-Q3_K_XL | `85a51187` | 28.3 GiB | 4.8655 | `9774de66...` | 19.0 |
+| GGUF UD-IQ4_XS | `85a51187` | 29.2 GiB | 5.4896 | `b9ee1801...` | 19.3 |
+| GGUF UD-IQ4_NL | `85a51187` | 30.2 GiB | 5.3900 | `1a8e9ae2...` | 19.6 |
+| GGUF UD-Q4_K_S | `85a51187` | 31.2 GiB | 5.4952 | `cb583bb9...` | 22.0 |
+| GGUF UD-Q4_K_M | `85a51187` | 32.2 GiB | 5.6750 | `a20531c7...` | 21.9 |
+| GGUF UD-Q5_K_S | `85a51187` | 37.8 GiB | 5.4675 | `85557759...` | 21.8 |
+| GGUF UD-Q5_K_M | `85a51187` | 38.8 GiB | 5.4476 | `dca8209f...` | 20.2 |
+| GGUF UD-Q5_K_XL | `85a51187` | 39.6 GiB | 5.4349 | `3a714d82...` | 14.4 |
+| GGUF UD-Q6_K | `85a51187` | 46.6 GiB | 5.3826 | `fee5328f...` | 13.5 |
+| GGUF UD-Q6_K_XL | `85a51187` | 47.8 GiB | 5.3939 | `f5e93a7a...` | 17.1 |
+| GGUF Q8_0 | `85a51187` | 55.0 GiB | 5.4957 | `f611153b...` | 15.9 |
+| GGUF UD-Q8_K_XL | `85a51187` | 56.4 GiB | 5.4589 | `1fd1124f...` | 14.8 |
+| GGUF UD-Q4_K_XL | `0813a7b7` | 35.7 GB | 5.5412 | `209a18b8...` | 20.6 |
+| MLX oQ3e | `ef6dc3d4` | 27.9 GiB | 5.6619 | `9a4b399f...` | 12.5 to 26.5 |
+| MLX oQ4e | `1818a053` | 31.6 GiB | 5.4185 | `b7c77dca...` | none (host swapping) |
+| MLX unsloth 4-bit | `a24adf00` | 31.7 GiB | 5.4212 | `8e2a6712...` | 17.5 |
+| MLX plain 4-bit | `8f55c017` | 29.1 GiB | 5.6752 | `21f4d242...` | 25.2 |
+| MLX plain 4-bit `-text` | `a273992c` | 29.1 GiB | 5.6752 | `21f4d242...` | 29.1 |
+| MLX oQ5e | `ea10e5e9` | 37.8 GiB | 5.5035 | `768a55f7...` | 20.0 (host swapping) |
+| MLX plain 3-bit | `1eb06ea4` | 23.0 GiB | 10.6812 | `197517c2...` | 17.4 |
+
+Catalog rows `qwen4-35b-a3b-ud-iq1-s`, `qwen4-35b-a3b-ud-iq1-m`,
+`qwen4-35b-a3b-oq3e`, `qwen4-35b-a3b-oq4e`, `qwen4-35b-a3b-oq5e`,
+`qwen4-35b-a3b-unsloth-mlx-4bit`, `qwen4-35b-a3b-mlx-4bit` and
+`qwen4-35b-a3b-mlx-4bit-text` are status `runs`. The `-text` repos drop
+the vision tower only: the 3-bit and 4-bit `-text` installs give the same
+perplexity and digests as their plain twins. Every unsloth UD GGUF from
+UD-IQ1_S through UD-Q6_K_XL has a row too: `qwen4-35b-a3b-ud-<quant>`,
+as do Q8_0 (`qwen4-35b-a3b-q8-0`) and UD-Q8_K_XL,
+except UD-Q4_K_XL, which keeps its earlier `qwen4-35b-a3b-q4kxl`. The
+plain 3-bit installs
+and runs correctly but has no row: it is uniform 3-bit with no overrides
+(head, hyper-connections and GDN projections all at 3 bits), and its
+perplexity is about twice oQ3e's at a similar size. unsloth's 4-bit
+matching oQ4e within 0.003 is what confirms the plain-layout intake
+(fused inject, per-head PLE, norm unshift).
+
+Perplexity here is over one reference answer, so it does not rank the GGUF
+quants by size: UD-IQ2_XXS (4.63) reads lower than UD-Q5_K_XL (5.43). Use
+it to catch a broken install (the double norm offset read about 1e6), not
+to choose between working ones. A file with no row above has only the
+unit and synthetic-install tests behind it.
+
+### MTP does not pay on this engine (2026-12-05)
+
+The oQ `-mtp` repos carry the `mtp.*` head, so the artifact exists. It is
+not wired, on measured cost. On oQ3e, one process, warm: a 693-token prompt
+prefills in 25.3 to 30.3 s (23 to 27 tok/s, 37 to 44 ms per token), and
+decode runs at best 38 ms per token. Verify runs on the prefill path, so a
+round that checks k draft tokens costs about k+1 decode steps and returns
+at most k+1 tokens: even full acceptance does not beat plain decode, and
+the head itself (a QSA layer, a routed MoE with its own experts and
+hyper-connections) costs more on top, as does replay on rejection, since
+GDN, PLE conv and n-gram state have no rollback. MTP needs verify to cost
+well under a decode step per token first, which means a batched routed
+prefill that wins on this install, not just one that runs.
 
 ## Evidence map
 

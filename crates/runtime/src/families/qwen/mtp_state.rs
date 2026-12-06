@@ -283,17 +283,17 @@ impl MtpState {
         // THE MoE ARM IS A POLICY AND SAYS SO. It used to read "the routed
         // pair has no batched kernel", which was true until `5640c3f` and
         // sends a reader hunting a kernel that now exists and is gated
-        // (`moe_batch.rs`). What is missing is a DRAFTER: every mlx
-        // conversion of this architecture's MoE half drops `mtp.*` (read off
-        // the published indexes), and Ornith's own head is itself MoE where
+        // (`moe_batch.rs`). What is missing is a DRAFTER: most mlx
+        // conversions of the MoE families drop `mtp.*`, the ones that keep it
+        // (Qwen4 oQ -mtp) carry a full MoE head, and Ornith's own head is itself MoE where
         // `REQUIRED` names the dense FFN tensors a `qwen3_5` head has.
         if arch.num_experts != 0 {
             return Some(format!(
                 "{MOE_SPECULATION_BLOCKER_MARKER}: this install routes to {} experts, \
-                 and no published MoE conversion of this architecture ships a drafter \
-                 this port can ingest (every mlx conversion drops mtp.*). The batched \
-                 routed verify itself runs, so this is a checkpoint gap and not a \
-                 missing kernel",
+                 and this port has no MoE drafter: the mtp.* heads some conversions \
+                 ship (the Qwen4 oQ -mtp repos) are full MoE layers it does not run. \
+                 The batched routed verify itself runs, so the gap is the head, not \
+                 a missing kernel",
                 arch.num_experts
             ));
         }
