@@ -86,7 +86,10 @@ pub fn group_routes_with(
     top_k: u32,
     max_pairs: usize,
 ) -> (Vec<MoeGroupChunk>, Vec<u32>) {
-    assert!(max_pairs > 0, "group_routes_with: max_pairs must be positive");
+    assert!(
+        max_pairs > 0,
+        "group_routes_with: max_pairs must be positive"
+    );
     let mut order: Vec<usize> = (0..routes.len()).collect();
     order.sort_by_key(|&i| routes[i].slot);
     let pairs: Vec<u32> = order
@@ -259,11 +262,7 @@ pub fn encode_moe_prefill_grouped_phase1_kquant(
             (u32_bytes(&top_k), 6),
             (u32_bytes(&groups.bound), 9),
         ],
-        (
-            (f_dim as u64).div_ceil(rows),
-            groups.chunk_count as u64,
-            1,
-        ),
+        ((f_dim as u64).div_ceil(rows), groups.chunk_count as u64, 1),
         (threads, 1, 1),
     );
     Ok(())
@@ -316,11 +315,7 @@ pub fn encode_moe_prefill_grouped_phase2_kquant(
             (u32_bytes(&top_k), 7),
             (u32_bytes(&groups.bound), 10),
         ],
-        (
-            (d_dim as u64).div_ceil(rows),
-            groups.chunk_count as u64,
-            1,
-        ),
+        ((d_dim as u64).div_ceil(rows), groups.chunk_count as u64, 1),
         (threads, 1, 1),
     );
     Ok(())

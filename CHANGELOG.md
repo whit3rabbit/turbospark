@@ -47,6 +47,16 @@ when this file gets updated relative to the version bump and the tag.
   UD-Q4_K_XL install. `TURBOSPARK_QWEN4_PREFILL_MMA` (opt-in, with the
   grouped switch) runs that pair on matrix units; it is KL-bounded, passes
   its real-install KL gate, and is not a default. See `docs/QWEN4_EXP.md`.
+- Qwen4 chunked prefill under `TURBOSPARK_BATCHED_GEMV` runs both
+  hyper-connections' projections once per micro-batch, and under
+  `TURBOSPARK_ROUTED_BATCH` the shared expert once per sub-batch, instead of
+  once per token. Bit-identical to sequential prefill. With the grouped pair
+  this reads about 2x the default prefill rate on the 35B-A3B UD-Q4_K_XL
+  install, and about 2.6x with `TURBOSPARK_QWEN4_PREFILL_MMA`. Neither is a
+  default yet.
+- `TURBOSPARK_QWEN4_PREFILL_Q8_MMA` (opt-in, experimental): the same Q8_0
+  GEMMs on matrix units. It is slower than the scalar kernel and fails its
+  KL gate's top-1 bound; kept for kernel work, see `docs/QWEN4_EXP.md`.
 
 ### Fixed
 - Qwen4-35B-A3B GGUF files with BF16 attention (unsloth's UD-Q8_K_XL) install

@@ -390,6 +390,8 @@ impl RealForwardRunner {
                 == Ok("1"),
             qwen4_grouped_moe: std::env::var("TURBOSPARK_QWEN4_GROUPED_MOE").as_deref() == Ok("1"),
             qwen4_prefill_mma: std::env::var("TURBOSPARK_QWEN4_PREFILL_MMA").as_deref() == Ok("1"),
+            qwen4_prefill_q8_mma: std::env::var("TURBOSPARK_QWEN4_PREFILL_Q8_MMA").as_deref()
+                == Ok("1"),
             batched_gemv_prefill: std::env::var("TURBOSPARK_BATCHED_GEMV").as_deref() == Ok("1"),
             batched_gemv_prefill_auto: std::env::var_os("TURBOSPARK_BATCHED_GEMV").is_none(),
             prefill_steel: std::env::var("TURBOSPARK_PREFILL_STEEL").as_deref() != Ok("0"),

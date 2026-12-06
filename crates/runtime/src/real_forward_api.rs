@@ -366,6 +366,14 @@ impl RealForwardRunner {
         self.qwen4_prefill_mma = on;
     }
 
+    /// Sibling of [`Self::set_qwen4_prefill_mma`] for
+    /// `TURBOSPARK_QWEN4_PREFILL_Q8_MMA` (the matrix-unit Q8_0 GEMM in the
+    /// qwen4_exp batched prefill, KL-bounded). A prefill refuses it without
+    /// the batched GEMV.
+    pub fn set_qwen4_prefill_q8_mma(&mut self, on: bool) {
+        self.qwen4_prefill_q8_mma = on;
+    }
+
     /// Sibling of [`Self::set_shared_cb_overlap`] for
     /// `TURBOSPARK_BATCHED_GEMV` (the chunked-prefill driver's batched
     /// resident GEMVs). An explicit choice either way: `true` forces the

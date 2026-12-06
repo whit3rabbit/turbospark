@@ -142,6 +142,19 @@ fn grouped_routed_prefill_is_bit_identical_on_the_real_install() {
         assert!(ran > 0, "the grouped pair never ran at {slots} slots");
         eprintln!("  grouped: {ran} grouped sub-batches");
         assert_same(&format!("grouped, {slots} slots"), &got, &want);
+
+        // The batched cb1 (`TURBOSPARK_BATCHED_GEMV`): projections, both
+        // hyper-connections and the shared expert as M-row GEMMs on the
+        // real install's Q8_0 trunk, which the synthetic fixture does not
+        // carry.
+        runner.set_batched_gemv_prefill(true);
+        let got = chunked(&mut runner, &ids);
+        runner.set_batched_gemv_prefill(false);
+        assert_same(
+            &format!("grouped + batched GEMV, {slots} slots"),
+            &got,
+            &want,
+        );
     }
 }
 

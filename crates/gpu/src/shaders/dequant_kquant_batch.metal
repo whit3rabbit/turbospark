@@ -411,3 +411,102 @@ kernel void dequant_q8_0_gemm_simd(
         }
     }
 }
+
+// Q8_0 GEMM for 1..16 token rows on simdgroup_matrix: the qwen4_exp chunked
+// prefill's dense projections (`TURBOSPARK_QWEN4_PREFILL_Q8_MMA`). Same
+// bindings as `dequant_q8_0_gemm_wide`; 4 simdgroups of 8 weight rows per
+// 128-thread threadgroup, one 8x8 FP32 tile per 8 tokens.
+//
+// EXACTNESS CLASS: KL-bounded, NOT bit-identical to `dequant_q8_0_gemv`
+// (the matrix units sum each 8-wide k step in their own order). A token's
+// bits still depend only on its own `x` row: each 32-wide block is four
+// fixed MMAs over k in index order from zero, scaled by the block's `d` and
+// added in block order, and tokens past B are zero columns that touch no
+// other column. So a row's result is the same at every batch width and
+// chunking. `crates/gpu/tests/dequant_q8_0_gemm_mma_parity.rs` holds that
+// and the error bound.
+constant constexpr uint kQ8MmaSimdgroups = 4;
+constant constexpr uint kQ8MmaRowsPerTG = 8 * kQ8MmaSimdgroups;
+constant constexpr uint kQ8MmaThreads = 32 * kQ8MmaSimdgroups;
+
+// c += a x b on register operands (8x8 fragments, MLX steel's lane layout),
+// FP16 inputs and FP32 accumulate. int8 codes are exact in FP16.
+inline void q8_mma_mac(thread float2& c, half2 a, half2 b) {
+    simdgroup_half8x8 A, Bm;
+    simdgroup_float8x8 C;
+    A.thread_elements()[0] = a.x;
+    A.thread_elements()[1] = a.y;
+    Bm.thread_elements()[0] = b.x;
+    Bm.thread_elements()[1] = b.y;
+    C.thread_elements()[0] = c.x;
+    C.thread_elements()[1] = c.y;
+    simdgroup_multiply_accumulate(C, A, Bm, C);
+    c = float2(C.thread_elements()[0], C.thread_elements()[1]);
+}
+
+[[kernel, max_total_threads_per_threadgroup(128)]]
+kernel void dequant_q8_0_gemm_mma(
+    device const uint8_t* W      [[buffer(0)]],
+    device const half*    x      [[buffer(1)]],
+    device half*          y      [[buffer(2)]],
+    constant uint&        M      [[buffer(3)]],
+    constant uint&        N      [[buffer(4)]],
+    constant uint&        B      [[buffer(5)]],
+    uint                  tg_idx [[threadgroup_position_in_grid]],
+    uint                  sg_idx [[simdgroup_index_in_threadgroup]],
+    uint                  lane   [[thread_index_in_simdgroup]],
+    uint                  tid    [[thread_index_in_threadgroup]]
+) {
+    // One block's activations for every token, staged once for the four
+    // simdgroups; rows past B stay zero so their columns contribute nothing.
+    threadgroup half xs[kMaxBatchRowsKQuant * kQ8_0BlockElems];
+    const uint b_dim = min(B, kMaxBatchRowsKQuant);
+    const uint q = lane >> 2;
+    const uint fm = (q & 4u) | ((lane >> 1) & 3u);
+    const uint fn = ((q & 2u) << 1) | ((lane & 1u) << 1);
+    const uint row = tg_idx * kQ8MmaRowsPerTG + sg_idx * 8u + fm;
+    // The MMA is simdgroup-collective and the staging uses barriers, so a
+    // row past M multiplies zero codes and only skips its store.
+    const bool live = row < M;
+    const uint n_blocks = N / kQ8_0BlockElems;
+    device const uint8_t* W_row = W + uint(live ? row : 0u) * n_blocks * kQ8_0BlockBytes;
+    const uint tiles = (b_dim + 7u) / 8u;
+
+    float2 acc[2] = {float2(0.0f), float2(0.0f)};
+    for (uint b = 0; b < n_blocks; ++b) {
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint i = tid; i < kMaxBatchRowsKQuant * kQ8_0BlockElems; i += kQ8MmaThreads) {
+            const uint t = i / kQ8_0BlockElems;
+            xs[i] = t < b_dim ? x[t * N + b * kQ8_0BlockElems + i % kQ8_0BlockElems] : half(0.0h);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        device const uint8_t* blk = W_row + b * kQ8_0BlockBytes;
+        float d = 0.0f;
+        half2 a[4] = {half2(0.0h), half2(0.0h), half2(0.0h), half2(0.0h)};
+        if (live) {
+            d = float(as_type<half>(ushort(ushort(blk[0]) | (ushort(blk[1]) << 8))));
+            for (uint s = 0; s < 4u; ++s) {
+                const uint k = 8u * s + fn;
+                a[s] = half2(half(as_type<int8_t>(blk[2u + k])),
+                             half(as_type<int8_t>(blk[3u + k])));
+            }
+        }
+        for (uint tile = 0; tile < tiles; ++tile) {
+            const uint t = tile * 8u + fn;
+            float2 c = float2(0.0f);
+            for (uint s = 0; s < 4u; ++s) {
+                const uint k = 8u * s + fm;
+                q8_mma_mac(c, a[s], half2(xs[t * kQ8_0BlockElems + k],
+                                          xs[(t + 1u) * kQ8_0BlockElems + k]));
+            }
+            acc[tile] = fma(c, float2(d), acc[tile]);
+        }
+    }
+    if (!live) return;
+    for (uint tile = 0; tile < tiles; ++tile) {
+        const uint t = tile * 8u + fn;
+        if (t < b_dim) y[t * M + row] = half(acc[tile].x);
+        if (t + 1u < b_dim) y[(t + 1u) * M + row] = half(acc[tile].y);
+    }
+}

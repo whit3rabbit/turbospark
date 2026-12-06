@@ -2708,6 +2708,54 @@ Metal code).
   `tslab ab` (`qwen4_prefill_mma`) decides whether it becomes a default,
   which is the user's call.
 
+## Batched hyper-connections and shared expert, and a Q8_0 matrix-unit GEMM (2026-12-06)
+
+A dispatch profile of the matrix-unit grouped arm under
+`TURBOSPARK_BATCHED_GEMV=1` (`TURBOSPARK_DISPATCH_PROFILE=1`, a 12,000
+character messages file, dirty host) left about 240 one-row Q8_0 GEMVs per
+token in cb1 (the two hyper-connections' three projections per layer, 4.6
+ms per token) and 120 in the routed cb (the shared expert, 3.0 ms), beside a
+scalar `dequant_q8_0_gemm_wide` at 4.1 ms per token over only 12 dispatches.
+
+- **Exact, under `TURBOSPARK_BATCHED_GEMV=1`.** `attn_hc` and `mlp_hc` run
+  their down, up and inject projections once over the micro-batch
+  (`hc::encode_hyper_connection_rows`); the grouped norm and `hc_mix` stay
+  one dispatch per row, because the norm reads its weight at the global
+  element index. Under `TURBOSPARK_ROUTED_BATCH=1` the shared expert's gate,
+  up, down and gate-logit projections run once per sub-batch. Both use
+  `encode_gemm_any`, bit-exact against the GEMVs. Gates:
+  `real_forward_qwen4_chunked.rs` and `real_forward_qwen4_kv_quant.rs`
+  (byte-identical to sequential at chunk spans 1 to 19, two mutants caught)
+  and the real-install gate `qwen4exp_grouped_prefill_gate.rs`, which now
+  includes a grouped plus batched-GEMV arm at 16 and 64 slots.
+- **`TURBOSPARK_QWEN4_PREFILL_Q8_MMA=1`: a negative finding.** A Q8_0 GEMM
+  on `simdgroup_matrix` (`dequant_q8_0_gemm_mma`, 8 weight rows by 8 tokens,
+  scaled per 32-wide block) for every Q8_0 GEMM above. Its GPU test holds it
+  within 2e-3 of each row's max and width-independent bit for bit, but on the
+  real install it fails the KL gate on top-1 (250 against the floor's 254,
+  slack 1; median 1.12x, p90 1.58x) and is 16% slower than the scalar GEMM
+  it replaces. It stages each block through threadgroup memory behind two
+  barriers. Kept opt-in, refused without the batched GEMV, for kernel work;
+  not a speedup.
+- **Readings** (finding `qwen4exp.35b-a3b-prefill-mma-2026-12-06`, sweep
+  `prefill_mma`, medium-review, 64 slots, AC power, 3 clean pairs per
+  candidate while other sessions compiled, no null floor). The shipped
+  default route reads 35.8 to 37.0 tok/s. The exact arm (routed batch,
+  grouped pair, batched GEMV) reads 63.5 to 73.5, about 2x, bit-identical to
+  sequential prefill. The matrix-unit routed pair on top wins +34.4% (CI
+  +33.1% to +39.7%, 81.6 to 101.3 tok/s). The Q8_0 GEMM loses 15.9%, and
+  both together win only +7.8%. An earlier A/B of the grouped arm with and
+  without the batched GEMV read +56% on one clean pair (every round
+  favoured it). Peak footprint unchanged in every arm.
+- **Not defaults.** The fastest exact arm and the fastest KL-bounded arm are
+  `TURBOSPARK_ROUTED_BATCH=1 TURBOSPARK_QWEN4_GROUPED_MOE=1
+  TURBOSPARK_BATCHED_GEMV=1`, then `TURBOSPARK_QWEN4_PREFILL_MMA=1` on top.
+  One install and one prompt; flipping either is the user's call.
+- **Read-ahead.** `TURBOSPARK_ROUTED_BATCH_OVERLAP` already ran on this
+  path (bit-exact, `real_forward_qwen4_chunked.rs`); the `routed_batch_overlap`
+  knob now lists qwen4exp. Not yet measured here: at 93% expert hit rate the
+  35B install has little read to hide.
+
 ## UD-Q4_K_XL repinned to `85a51187` (2026-12-06)
 
 The catalog's `qwen4-35b-a3b-q4kxl` pinned `0813a7b7`, which the Hub no

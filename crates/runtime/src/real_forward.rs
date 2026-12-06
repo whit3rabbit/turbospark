@@ -300,6 +300,12 @@ pub struct RealForwardRunner {
     /// KL-BOUNDED, not bit-identical; opt-in until its KL gate and a paired
     /// A/B pass. Needs `TURBOSPARK_QWEN4_GROUPED_MOE=1`; refused without it.
     pub(crate) qwen4_prefill_mma: bool,
+    /// `TURBOSPARK_QWEN4_PREFILL_Q8_MMA=1`: the qwen4_exp chunked driver's
+    /// Q8_0 M-row GEMMs (the batched cb1's projections and hyper-connections,
+    /// and the shared expert) run on matrix units (`dequant_q8_0_gemm_mma`).
+    /// KL-BOUNDED, not bit-identical; chunking-independent. Needs
+    /// `TURBOSPARK_BATCHED_GEMV=1`; refused without it.
+    pub(crate) qwen4_prefill_q8_mma: bool,
     /// Whether the chunked-prefill driver runs its RESIDENT GEMVs -- the
     /// four attention projections and the shared expert's three -- as
     /// M-row GEMMs instead of one dispatch per token

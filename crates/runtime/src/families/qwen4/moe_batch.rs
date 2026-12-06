@@ -36,17 +36,16 @@ use std::time::Instant;
 
 use model_io::ResidentIndex;
 
+use crate::families::qwen4::batched::encode_rows_gemm;
 use crate::families::qwen4::layer_tensor;
 use crate::families::qwen4::state::RealQwen4State;
 use crate::moe_prefill_pipeline::{
     encode_routes, next_routed_sub_batch, plan_and_stream_union, try_plan_and_stream_union,
 };
-use crate::real_forward_dispatch::{encode_gemv_any, router_topk_gemma4};
+use crate::real_forward_dispatch::router_topk_gemma4;
 use crate::real_forward_init::MappedResidency;
 use crate::real_forward_layout::{RoutedBlobLayout, RoutedLayerLayout};
-use crate::real_forward_types::{
-    DecodeScratch, PhaseCounters, RealForwardError, MAX_PREFILL_BATCH,
-};
+use crate::real_forward_types::{PhaseCounters, RealForwardError, MAX_PREFILL_BATCH};
 use crate::real_forward_utils::f16_slice_to_le_bytes;
 
 /// The batched pair's own buffers, allocated on the first batched layer
@@ -74,6 +73,14 @@ pub(crate) struct RoutedBatchScratch {
     /// The expert-grouped pair's buffers (`TURBOSPARK_QWEN4_GROUPED_MOE`),
     /// `None` unless that switch is on for a K-quant install.
     grouped: Option<GroupedScratch>,
+    /// The shared expert's rows, token-major like `y`: gate, up and the
+    /// activation `[M, inter]`, the down projection `[M, hidden]`, and one
+    /// gate logit per token.
+    shared_gate: gpu::MetalBuffer,
+    shared_up: gpu::MetalBuffer,
+    shared_act: gpu::MetalBuffer,
+    shared_out: gpu::MetalBuffer,
+    shared_logit: gpu::MetalBuffer,
 }
 
 /// Buffers only the expert-grouped pair reads. Every sub-batch writes its
@@ -111,9 +118,11 @@ pub(crate) fn kquant_pair(
 }
 
 impl RoutedBatchScratch {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         context: &mut gpu::MetalContext,
         hidden: usize,
+        inter: usize,
         moe_inter: usize,
         top_k: usize,
         use_silu: bool,
@@ -158,6 +167,11 @@ impl RoutedBatchScratch {
             wide_blobs_alt,
             kquant_blobs,
             grouped,
+            shared_gate: context.new_output_buffer((m * inter * 2) as u64),
+            shared_up: context.new_output_buffer((m * inter * 2) as u64),
+            shared_act: context.new_output_buffer((m * inter * 2) as u64),
+            shared_out: context.new_output_buffer((m * hidden * 2) as u64),
+            shared_logit: context.new_output_buffer((m * 2) as u64),
         })
     }
 
@@ -181,7 +195,6 @@ pub(crate) fn encode_qwen4_layer_routed_prefill(
     context: &mut gpu::MetalContext,
     weights: &gpu::ResidentGpuWeights,
     index: &ResidentIndex,
-    scratch: &DecodeScratch,
     qwen4: &RealQwen4State,
     batch_scratch: &RoutedBatchScratch,
     streamers: &mut [Option<streaming::PreadExpertStreamer>],
@@ -195,6 +208,7 @@ pub(crate) fn encode_qwen4_layer_routed_prefill(
     overlap: bool,
     grouped: bool,
     mma: bool,
+    q8_mma: bool,
     layer: usize,
     hidden: usize,
     inter: usize,
@@ -523,76 +537,85 @@ pub(crate) fn encode_qwen4_layer_routed_prefill(
             .map_err(gpu_err)?;
         }
 
-        // Per token: the gated shared expert through the single-row scratch
-        // `encode_moe_layer` uses (dispatches on one encoder run in order),
-        // joined to its routed row, then the hyper-connection inject.
+        // The gated shared expert over the sub-batch's rows as GEMMs
+        // (`encode_gemm_any`, bit-exact against the per-token GEMVs, unless
+        // `q8_mma` puts Q8_0 on matrix units), each
+        // token's row offset by its position like `y`, joined to its routed
+        // row, then the hyper-connection inject per token.
+        let row_of = |t: usize, width: usize| (t * width * 2) as u64;
+        let shared_rows = |name: &str,
+                           context: &mut gpu::MetalContext,
+                           rows: usize,
+                           cols: usize,
+                           x: (&gpu::MetalBuffer, u64),
+                           y: (&gpu::MetalBuffer, u64)| {
+            encode_rows_gemm(
+                context,
+                &pass,
+                weights,
+                index,
+                q8_mma,
+                &layer_tensor(layer, name),
+                rows,
+                cols,
+                x,
+                y,
+                sub_len,
+            )
+        };
+        let mixed = (&qwen4.moe_x, row_of(sub_start, hidden));
+        let gate = (&batch_scratch.shared_gate, row_of(sub_start, inter));
+        let up = (&batch_scratch.shared_up, row_of(sub_start, inter));
+        let act_rows = (&batch_scratch.shared_act, row_of(sub_start, inter));
+        let out = (&batch_scratch.shared_out, row_of(sub_start, hidden));
+        let logit = (&batch_scratch.shared_logit, row_of(sub_start, 1));
+        shared_rows(
+            "mlp.shared_expert.gate_proj.weight",
+            context,
+            inter,
+            hidden,
+            mixed,
+            gate,
+        )?;
+        shared_rows(
+            "mlp.shared_expert.up_proj.weight",
+            context,
+            inter,
+            hidden,
+            mixed,
+            up,
+        )?;
+        let act = if use_silu {
+            gpu::encode_silu_mul
+        } else {
+            gpu::encode_gelu_mul
+        };
+        act(context, &pass, gate, up, act_rows, (sub_len * inter) as u32).map_err(gpu_err)?;
+        shared_rows(
+            "mlp.shared_expert.down_proj.weight",
+            context,
+            hidden,
+            inter,
+            act_rows,
+            out,
+        )?;
+        shared_rows(
+            "mlp.shared_expert_gate.weight",
+            context,
+            1,
+            hidden,
+            mixed,
+            logit,
+        )?;
         for i in 0..sub_len {
             let t = sub_start + i;
-            let row = (t * hidden * 2) as u64;
-            let mixed = (&qwen4.moe_x, row);
-            encode_gemv_any(
-                context,
-                &pass,
-                weights,
-                index,
-                &layer_tensor(layer, "mlp.shared_expert.gate_proj.weight"),
-                inter,
-                hidden,
-                mixed,
-                (&scratch.ffn_gate, 0),
-            )?;
-            encode_gemv_any(
-                context,
-                &pass,
-                weights,
-                index,
-                &layer_tensor(layer, "mlp.shared_expert.up_proj.weight"),
-                inter,
-                hidden,
-                mixed,
-                (&scratch.ffn_up, 0),
-            )?;
-            let act = if use_silu {
-                gpu::encode_silu_mul
-            } else {
-                gpu::encode_gelu_mul
-            };
-            act(
-                context,
-                &pass,
-                (&scratch.ffn_gate, 0),
-                (&scratch.ffn_up, 0),
-                (&scratch.ffn_act, 0),
-                inter as u32,
-            )
-            .map_err(gpu_err)?;
-            encode_gemv_any(
-                context,
-                &pass,
-                weights,
-                index,
-                &layer_tensor(layer, "mlp.shared_expert.down_proj.weight"),
-                hidden,
-                inter,
-                (&scratch.ffn_act, 0),
-                (&qwen4.h1, 0),
-            )?;
-            encode_gemv_any(
-                context,
-                &pass,
-                weights,
-                index,
-                &layer_tensor(layer, "mlp.shared_expert_gate.weight"),
-                1,
-                hidden,
-                mixed,
-                (&qwen4.shared_gate_logit, 0),
-            )?;
+            let row = row_of(t, hidden);
+            let out_row = (&batch_scratch.shared_out, row);
             gpu::encode_sigmoid_scalar_mul(
                 context,
                 &pass,
-                (&qwen4.h1, 0),
-                (&qwen4.shared_gate_logit, 0),
+                out_row,
+                (&batch_scratch.shared_logit, row_of(t, 1)),
                 hidden as u32,
             )
             .map_err(gpu_err)?;
@@ -600,7 +623,7 @@ pub(crate) fn encode_qwen4_layer_routed_prefill(
                 context,
                 &pass,
                 (&batch_scratch.y, row),
-                (&qwen4.h1, 0),
+                out_row,
                 hidden as u32,
             )
             .map_err(gpu_err)?;

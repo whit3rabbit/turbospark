@@ -315,9 +315,10 @@ pub use dequant_iq_gemv::{
 };
 #[cfg(target_os = "macos")]
 pub use dequant_kquant_gemm_batch::{
-    bf16_gemm_resident, dequant_kquant_gemm_resident, encode_bf16_gemm_resident,
-    encode_dequant_kquant_gemm_resident, encode_dequant_q4_k_gemm_resident_choose, KQuantBatchType,
-    KQuantResidentMatrix,
+    bf16_gemm_resident, dequant_kquant_gemm_resident, dequant_q8_0_gemm_mma_resident,
+    encode_bf16_gemm_resident, encode_dequant_kquant_gemm_resident,
+    encode_dequant_q4_k_gemm_resident_choose, encode_dequant_q8_0_gemm_mma_resident,
+    KQuantBatchType, KQuantResidentMatrix,
 };
 #[cfg(target_os = "macos")]
 pub use dequant_legacy_gemv::{
@@ -496,8 +497,9 @@ pub use moe_prefill_batch_gguf::{
 #[cfg(target_os = "macos")]
 pub use moe_prefill_grouped_gguf::{
     encode_moe_prefill_grouped_phase1_kquant, encode_moe_prefill_grouped_phase2_kquant,
-    encode_moe_prefill_grouped_reduce, group_routes, group_routes_with, GroupedRoutes, MoeGroupChunk,
-    RoutedBlobsGroupedBuffer, GROUPED_MMA_PAIRS, GROUPED_PAIRS, MAX_GROUPED_BINDINGS,
+    encode_moe_prefill_grouped_reduce, group_routes, group_routes_with, GroupedRoutes,
+    MoeGroupChunk, RoutedBlobsGroupedBuffer, GROUPED_MMA_PAIRS, GROUPED_PAIRS,
+    MAX_GROUPED_BINDINGS,
 };
 #[cfg(target_os = "macos")]
 pub use moonshine_frontend::{

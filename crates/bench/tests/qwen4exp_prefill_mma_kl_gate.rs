@@ -1,6 +1,6 @@
-//! KL gate for the matrix-unit grouped routed pair
-//! (`TURBOSPARK_QWEN4_PREFILL_MMA`, opt-in) on a real K-quant `qwen4_exp`
-//! install. After `crates/runtime/tests/real_forward_inkling2_prefill_mma.rs`.
+//! KL gate for the qwen4_exp matrix-unit prefill arms (opt-in) on a real
+//! K-quant install: the grouped routed pair (`TURBOSPARK_QWEN4_PREFILL_MMA`),
+//! the Q8_0 trunk GEMMs (`TURBOSPARK_QWEN4_PREFILL_Q8_MMA`), and both. After `crates/runtime/tests/real_forward_inkling2_prefill_mma.rs`.
 //!
 //!   TURBOSPARK_QWEN4EXP_INSTALL_DIR=~/.turbospark/models/text/qwen4-35b-a3b-q4kxl.gturbo \
 //!     cargo test --release -p turbospark-bench --test qwen4exp_prefill_mma_kl_gate \
@@ -11,8 +11,9 @@
 //!   code), truncated to 1,100 tokens of this tokenizer.
 //! - Reference: the prompt through `produce` one token at a time (the
 //!   bit-exact path), then 64 greedy decode tokens. Candidate: the prompt
-//!   through `prefill_chunk` with the routed batch, the grouped pair and the
-//!   matrix units, then the reference's tokens teacher-forced.
+//!   through `prefill_chunk` with the arm's exact base (routed batch and
+//!   grouped pair, plus the batched cb1 for the Q8_0 arms) and its matrix
+//!   units, then the reference's tokens teacher-forced.
 //! - Floor: the same tokens sequentially with
 //!   `TURBOSPARK_ATTN_DECODE_KERNEL=barrier`, i.e. without the GQA-shared
 //!   decode attention, a KL-bounded deviation this family already ships by
@@ -197,9 +198,61 @@ fn floor_rows() {
     }
 }
 
+/// The exact routed half every arm builds on: the routed batch and the
+/// grouped pair, bit-identical to the reference.
+fn exact_routed(runner: &mut RealForwardRunner) {
+    runner.set_routed_batch_prefill(true);
+    runner.set_qwen4_grouped_moe(true);
+}
+
+/// The same plus the batched cb1 (`TURBOSPARK_BATCHED_GEMV`), also exact.
+fn exact_batched(runner: &mut RealForwardRunner) {
+    exact_routed(runner);
+    runner.set_batched_gemv_prefill(true);
+}
+
 #[test]
 #[ignore = "needs a real K-quant qwen4_exp install (TURBOSPARK_QWEN4EXP_INSTALL_DIR)"]
 fn mma_prefill_stays_within_the_pooled_kl_bound_and_is_chunking_independent() {
+    kl_gate("routed MMA", exact_routed, |runner, on| {
+        runner.set_qwen4_prefill_mma(on)
+    });
+}
+
+/// `TURBOSPARK_QWEN4_PREFILL_Q8_MMA`: the batched cb1's and shared expert's
+/// Q8_0 GEMMs on matrix units, routed half exact.
+///
+/// FAILS as of 2026-12-06: pooled top-1 250 against the floor's 254 (slack
+/// 1), median 1.12x and p90 1.58x within bounds. The arm is experimental and
+/// slower (`docs/QWEN4_EXP.md`); this test records the bar it has to clear,
+/// and the bound is not to be widened to pass it.
+#[test]
+#[ignore = "needs a real K-quant qwen4_exp install (TURBOSPARK_QWEN4EXP_INSTALL_DIR)"]
+fn q8_mma_prefill_stays_within_the_pooled_kl_bound_and_is_chunking_independent() {
+    kl_gate("Q8_0 MMA", exact_batched, |runner, on| {
+        runner.set_qwen4_prefill_q8_mma(on)
+    });
+}
+
+/// Both matrix-unit arms at once, the fastest configuration, held to the
+/// same bounds as each alone.
+#[test]
+#[ignore = "needs a real K-quant qwen4_exp install (TURBOSPARK_QWEN4EXP_INSTALL_DIR)"]
+fn both_mma_arms_stay_within_the_pooled_kl_bound_and_are_chunking_independent() {
+    kl_gate("routed + Q8_0 MMA", exact_batched, |runner, on| {
+        runner.set_qwen4_prefill_mma(on);
+        runner.set_qwen4_prefill_q8_mma(on);
+    });
+}
+
+/// The gate for one candidate: `exact` sets the bit-exact base, `candidate`
+/// turns the KL-bounded part on or off.
+fn kl_gate(
+    label: &str,
+    exact: fn(&mut RealForwardRunner),
+    candidate: fn(&mut RealForwardRunner, bool),
+) {
+    eprintln!("qwen4exp_prefill_mma_kl_gate: {label}");
     let Some(install) = install_dir() else {
         eprintln!("qwen4exp_prefill_mma_kl_gate: no install; skipping");
         return;
@@ -211,9 +264,8 @@ fn mma_prefill_stays_within_the_pooled_kl_bound_and_is_chunking_independent() {
     let (mut runner, tok) =
         open_model_runner_with_context(&install, SLOTS, MAX_CONTEXT).expect("open");
     let vocab = runner.vocab_size();
-    runner.set_routed_batch_prefill(true);
-    runner.set_qwen4_grouped_moe(true);
-    runner.set_qwen4_prefill_mma(true);
+    exact(&mut runner);
+    candidate(&mut runner, true);
 
     struct Run {
         name: &'static str,
@@ -273,25 +325,25 @@ fn mma_prefill_stays_within_the_pooled_kl_bound_and_is_chunking_independent() {
             row.iter()
                 .zip(&runs[0].got[0])
                 .all(|(a, b)| a.to_bits() == b.to_bits()),
-            "matrix-unit prefill depends on how the prompt is chunked ({chunks:?})"
+            "{label}: the prefill depends on how the prompt is chunked ({chunks:?})"
         );
     }
     // The candidate must not be the exact pair under another name.
-    runner.set_qwen4_prefill_mma(false);
+    candidate(&mut runner, false);
     let exact = chunked(&mut runner, &runs[0].ids, &[13, 512, 300, 275]);
     assert!(
         exact
             .iter()
             .zip(&runs[0].want[0])
             .all(|(a, b)| a.to_bits() == b.to_bits()),
-        "the exact grouped pair is not bit-identical to the reference"
+        "{label}: the exact base is not bit-identical to the reference"
     );
     assert!(
         exact
             .iter()
             .zip(&runs[0].got[0])
             .any(|(a, b)| a.to_bits() != b.to_bits()),
-        "the matrix-unit arm produced the exact pair's bits: is it engaged?"
+        "{label}: the candidate produced the exact base's bits: is it engaged?"
     );
     drop(runner);
 

@@ -381,6 +381,21 @@ pub const KNOBS: &[Knob] = &[
         engagement: &[on("1", "qwen4_prefill_mma")],
     },
     Knob {
+        // The qwen4_exp batched prefill's Q8_0 GEMMs (projections,
+        // hyper-connections, shared expert) on matrix units. Needs
+        // batched_gemv=1 in the same arm (refused otherwise). KL-bounded:
+        // crates/bench/tests/qwen4exp_prefill_mma_kl_gate.rs.
+        name: "qwen4_prefill_q8_mma",
+        env: "TURBOSPARK_QWEN4_PREFILL_Q8_MMA",
+        values: &["<unset>", "1"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::KlBounded,
+        families: &["qwen4exp"],
+        quotable: true,
+        doc: "docs/ENV.md",
+        engagement: &[on("1", "qwen4_prefill_q8_mma")],
+    },
+    Knob {
         // The routed batch's read-ahead: the next sub-batch's pread under
         // the GPU running the previous one. Slot choice only, so exact. The
         // line prints only when a sub-batch actually read ahead, so an arm
@@ -390,7 +405,9 @@ pub const KNOBS: &[Knob] = &[
         values: &["<unset>", "1"],
         read_at: ReadAt::Open,
         exactness: Exactness::BitExact,
-        families: &["qwen36"],
+        // qwen4exp: `families/qwen4/moe_batch.rs` runs the same read-ahead,
+        // held bit-exact by `real_forward_qwen4_chunked.rs`.
+        families: &["qwen36", "qwen4exp"],
         quotable: true,
         doc: "docs/ENV.md",
         engagement: &[on("1", "routed_batch_overlap")],

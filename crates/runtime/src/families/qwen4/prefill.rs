@@ -110,6 +110,11 @@ impl RealForwardRunner {
                 "TURBOSPARK_QWEN4_PREFILL_MMA=1 needs TURBOSPARK_QWEN4_GROUPED_MOE=1".to_string(),
             ));
         }
+        if self.qwen4_prefill_q8_mma && !self.batched_gemv_prefill {
+            return Err(RealForwardError::Unsupported(
+                "TURBOSPARK_QWEN4_PREFILL_Q8_MMA=1 needs TURBOSPARK_BATCHED_GEMV=1".to_string(),
+            ));
+        }
         // The DFlash2 tap capture records from `produce` only, so a tapped
         // run walks the prompt through it, one token at a time.
         if self
@@ -333,6 +338,7 @@ impl RealForwardRunner {
 
         let mut pending_routed: Option<gpu::CommittedPass> = None;
         let batched_gemv = self.batched_gemv_prefill;
+        let q8_mma = self.qwen4_prefill_q8_mma;
         for layer in 0..arch.num_layers as usize {
             {
                 // The attention-and-router half: every token of the
@@ -386,6 +392,7 @@ impl RealForwardRunner {
                         layer,
                         start_position,
                         m,
+                        q8_mma,
                     )?;
                 } else {
                     for (t, &rope_t) in rope.iter().enumerate() {
@@ -509,6 +516,7 @@ impl RealForwardRunner {
                         moe_batch::RoutedBatchScratch::new(
                             &mut self.context,
                             hidden,
+                            inter,
                             moe_inter as usize,
                             top_k,
                             use_silu,
@@ -525,7 +533,6 @@ impl RealForwardRunner {
                     &mut self.context,
                     &self.weights,
                     &self.index,
-                    &self.scratch,
                     qwen4,
                     qwen4.routed_batch.as_ref().expect("allocated above"),
                     &mut self.streamers,
@@ -539,6 +546,7 @@ impl RealForwardRunner {
                     self.routed_batch_overlap,
                     self.qwen4_grouped_moe,
                     self.qwen4_prefill_mma,
+                    self.qwen4_prefill_q8_mma,
                     layer,
                     hidden,
                     inter,
