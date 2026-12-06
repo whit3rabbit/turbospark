@@ -496,6 +496,9 @@ impl RealForwardRunner {
                             moe_inter as usize,
                             top_k,
                             use_silu,
+                            self.routed_layouts
+                                .iter()
+                                .any(|&l| moe_batch::kquant_pair(l).is_some()),
                         )
                         .map_err(gpu_err)?,
                     );

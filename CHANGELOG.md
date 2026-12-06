@@ -35,6 +35,11 @@ when this file gets updated relative to the version bump and the tag.
   each quality-gated on Apple M4 Max.
   The oQ conversions' MTP head is not used: see `docs/QWEN4_EXP.md` for why
   it would not speed up decode on this engine.
+- `TURBOSPARK_ROUTED_BATCH` (opt-in) runs Qwen4 GGUF installs with K-quant
+  routed experts (Q4_K, Q5_K and Q6_K, mixed per layer) through the batched
+  prefill pair instead of refusing them. The pair is bit-identical to the
+  decode kernels at top-8 (top-10 for Q5_K). It stays opt-in until a
+  quiet-host A/B gives a verdict; see `docs/QWEN4_EXP.md`.
 
 ### Fixed
 - Qwen4-35B-A3B GGUF files with BF16 attention (unsloth's UD-Q8_K_XL) install

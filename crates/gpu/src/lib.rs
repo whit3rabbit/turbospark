@@ -485,8 +485,11 @@ pub use moe_prefill_batch::{
 };
 #[cfg(target_os = "macos")]
 pub use moe_prefill_batch_gguf::{
-    bind_routed_blobs_wide as bind_routed_blobs_wide_mxfp4, encode_moe_prefill_phase1_mxfp4,
-    encode_moe_prefill_phase2_fused_mxfp4, new_routed_blobs_wide as new_routed_blobs_wide_mxfp4,
+    bind_routed_blobs_wide as bind_routed_blobs_wide_mxfp4, bind_routed_blobs_wide_kquant,
+    encode_moe_prefill_phase1_kquant, encode_moe_prefill_phase1_mxfp4,
+    encode_moe_prefill_phase2_fused_mxfp4, encode_moe_prefill_phase2_fused_wide_kquant,
+    new_routed_blobs_wide as new_routed_blobs_wide_mxfp4, new_routed_blobs_wide_kquant,
+    KquantPrefillType,
 };
 #[cfg(target_os = "macos")]
 pub use moonshine_frontend::{
