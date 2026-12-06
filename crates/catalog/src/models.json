@@ -1433,7 +1433,7 @@
       "source": {
         "kind": "gguf",
         "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-        "revision": "0813a7b787906bca5b033be7a99fc952497374c5",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
         "file": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
       },
       "sidecars": {

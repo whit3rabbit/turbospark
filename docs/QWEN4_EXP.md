@@ -2707,3 +2707,20 @@ Metal code).
   round favoured the matrix units; peak footprint unchanged. A quiet-host
   `tslab ab` (`qwen4_prefill_mma`) decides whether it becomes a default,
   which is the user's call.
+
+## UD-Q4_K_XL repinned to `85a51187` (2026-12-06)
+
+The catalog's `qwen4-35b-a3b-q4kxl` pinned `0813a7b7`, which the Hub no
+longer serves (404), so `turbospark pull qwen4-35b-a3b-q4kxl` failed. The row
+now pins `85a51187`, the revision every other unsloth GGUF row already uses.
+Same files: both shards at `85a51187` total 36,239,364,384 bytes, the row's
+`download_bytes`. Same model: the quality gate on the new install with
+`TURBOSPARK_ATTN_DECODE_KERNEL=barrier` reproduces the 2026-12-03 readings
+exactly (perplexity 5.5412, greedy `209a18b8...`, sampled `2e485a49...`).
+
+With the default attention the same gate reads perplexity 5.6292, greedy
+`094c0121...`, sampled `50ca196e...`. The difference is `709810f8`, which
+gave this family's group of 12 the GQA-shared decode attention as two
+sub-groups of 6 on 2026-12-04, after the readings above. That is a +1.6%
+reference-answer perplexity on this install, recorded here as a reading;
+whether it changes the family's attention default is a separate decision.
