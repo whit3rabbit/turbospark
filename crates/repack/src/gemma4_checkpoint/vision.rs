@@ -680,10 +680,18 @@ pub fn read_vision_entries_quantized(
             if converted.lossy > 0 {
                 lossy_conversion.push((name.to_string(), converted.lossy));
             }
+            // The Qwen2-VL and Qwen2.5-VL towers keep their verbatim copy;
+            // only the SigLIP-class tower has met a non-MLX patch layout.
+            let (bytes, shape) =
+                if !qwen25 && !qwen2 && resident_tensors[slot] == "patch_embed.proj.weight" {
+                    channels_last_patch_embed(name, converted.bytes, &shape, vision)?
+                } else {
+                    (converted.bytes, shape)
+                };
             entries.push(ResidentEntrySpec::Raw(RawTensorSpec {
                 name: format!("{VISION_INSTALL_PREFIX}{}", resident_tensors[slot]),
                 dtype: converted.dtype,
-                bytes: converted.bytes,
+                bytes,
                 shape: resident_shape(name, &shape)?,
             }));
         }
@@ -812,6 +820,67 @@ fn collect_vision_prefetch_names(
 /// its stored shape is `[rows, words]`, so the logical `[rows, cols]` is
 /// returned for the index and the block blob to record. Anything else goes
 /// through `convert_raw_to_fp16` with its stored shape.
+/// The patch embedding in this port's `(out, T, P_h, P_w, C)` layout, from
+/// any of the three spellings publishers ship.
+///
+/// `crates/vision-io` emits patch rows in `(T, P_h, P_w, C)` order and nothing
+/// downstream can check the column order: a weight in the reference's
+/// `(C, T, P_h, P_w)` order runs and mixes channels into the wrong positions
+/// (see [`RESIDENT_TENSORS`]). So the layout is decided here from the shape:
+///
+/// - MLX Conv3d `[out, T, P, P, C]`: verbatim, every conversion read so far.
+/// - PyTorch Conv3d `[out, C, T, P, P]`: permuted.
+/// - flattened `[out, C*T*P*P]`: permuted from `(C, T, P, P)`.
+///   `mlx-community/Qwen4-35B-A3B-4bit` @ 8f55c017 ships this, byte-equal to
+///   `Qwen/Qwen4-35B-A3B`'s PyTorch tensor reshaped (checked 2026-12-06).
+///   The column order is the processor's patch-row order, which is why
+///   mlx-vlm's matmul patch embed flattens the same way.
+///
+/// A shape that is none of these, or both of the rank-5 ones at once (only
+/// when `T == P == C`) with orders that differ, is refused rather than guessed.
+fn channels_last_patch_embed(
+    name: &str,
+    bytes: Vec<u8>,
+    shape: &[u64],
+    vision: &VisionConfig,
+) -> Result<(Vec<u8>, Vec<u64>), Gemma4Error> {
+    let dims = [
+        vision.hidden_size,
+        vision.temporal_patch_size,
+        vision.patch_size,
+        vision.in_channels,
+    ];
+    let [out, t, p, c] = dims.map(|d| u64::try_from(d).unwrap_or(0));
+    let mlx = [out, t, p, p, c];
+    let torch = [out, c, t, p, p];
+    let flat = [out, c * t * p * p];
+    // Every tower tensor is FP16 by this point (`read_tower_tensor`), so two
+    // bytes per element; the helper refuses a length that disagrees.
+    let permute = |bytes: &[u8]| {
+        let rows = usize::try_from(out).unwrap_or(0);
+        super::vision_lfm3::permute_patchifier_columns(name, bytes, rows, vision, 2)
+    };
+    // With one channel or one pixel per patch, `(C, T, P, P)` and
+    // `(T, P, P, C)` are the same order, so a coinciding shape is no guess.
+    let same_order = c == 1 || t * p * p == 1;
+    if same_order && (shape == mlx || shape == torch || shape == flat) {
+        Ok((bytes, mlx.to_vec()))
+    } else if shape == mlx && shape != torch {
+        Ok((bytes, shape.to_vec()))
+    } else if (shape == torch && shape != mlx) || shape == flat {
+        Ok((permute(&bytes)?, mlx.to_vec()))
+    } else {
+        Err(Gemma4Error::ShapeMismatch {
+            tensor: name.to_string(),
+            detail: format!(
+                "patch embedding {shape:?} is not [out, T, P, P, C] {mlx:?}, \
+                 [out, C, T, P, P] {torch:?} or [out, C*T*P*P] {flat:?}; \
+                 refusing to guess its column order"
+            ),
+        })
+    }
+}
+
 pub(super) fn read_tower_tensor(
     shards: &Gemma4Shards<'_>,
     name: &str,
@@ -1110,5 +1179,113 @@ mod tests {
                 i64::MAX
             )
         );
+    }
+
+    /// A tiny patch geometry (out 2, T 2, P 2, C 3) whose element at
+    /// `(o, c, t, h, w)` holds a value naming that position, so a misplaced
+    /// element fails the comparison by name.
+    fn patch_case() -> (VisionConfig, impl Fn(u64, u64, u64, u64, u64) -> u16) {
+        let mut vision = VisionConfig::NONE;
+        vision.hidden_size = 2;
+        vision.temporal_patch_size = 2;
+        vision.patch_size = 2;
+        vision.in_channels = 3;
+        let value = |o: u64, c: u64, t: u64, h: u64, w: u64| {
+            u16::try_from(o * 10_000 + c * 1000 + t * 100 + h * 10 + w).unwrap()
+        };
+        (vision, value)
+    }
+
+    fn le_bytes(values: &[u16]) -> Vec<u8> {
+        values.iter().flat_map(|v| v.to_le_bytes()).collect()
+    }
+
+    /// The PyTorch `[out, C, T, P, P]` order, also the flattened
+    /// `[out, C*T*P*P]` one's.
+    fn torch_order(value: &impl Fn(u64, u64, u64, u64, u64) -> u16) -> Vec<u8> {
+        let mut v = Vec::new();
+        for o in 0..2 {
+            for c in 0..3 {
+                for t in 0..2 {
+                    for h in 0..2 {
+                        for w in 0..2 {
+                            v.push(value(o, c, t, h, w));
+                        }
+                    }
+                }
+            }
+        }
+        le_bytes(&v)
+    }
+
+    /// This port's `[out, T, P, P, C]` order.
+    fn mlx_order(value: &impl Fn(u64, u64, u64, u64, u64) -> u16) -> Vec<u8> {
+        let mut v = Vec::new();
+        for o in 0..2 {
+            for t in 0..2 {
+                for h in 0..2 {
+                    for w in 0..2 {
+                        for c in 0..3 {
+                            v.push(value(o, c, t, h, w));
+                        }
+                    }
+                }
+            }
+        }
+        le_bytes(&v)
+    }
+
+    /// mlx-community's Qwen4-35B-A3B conversion ships the patch embedding
+    /// flattened `[out, C*T*P*P]`; copied verbatim it would run with every
+    /// channel at the wrong position.
+    #[test]
+    fn patch_embed_layouts_all_land_channels_last() {
+        let (vision, value) = patch_case();
+        let want = mlx_order(&value);
+
+        let (flat, shape) =
+            channels_last_patch_embed("t", torch_order(&value), &[2, 24], &vision).unwrap();
+        assert_eq!(flat, want, "flattened [out, C*T*P*P] must be permuted");
+        assert_eq!(shape, [2, 2, 2, 2, 3]);
+
+        let (torch, shape) =
+            channels_last_patch_embed("t", torch_order(&value), &[2, 3, 2, 2, 2], &vision).unwrap();
+        assert_eq!(torch, want, "PyTorch [out, C, T, P, P] must be permuted");
+        assert_eq!(shape, [2, 2, 2, 2, 3]);
+
+        let (mlx, shape) =
+            channels_last_patch_embed("t", want.clone(), &[2, 2, 2, 2, 3], &vision).unwrap();
+        assert_eq!(
+            mlx, want,
+            "MLX [out, T, P, P, C] is already this port's order"
+        );
+        assert_eq!(shape, [2, 2, 2, 2, 3]);
+    }
+
+    #[test]
+    fn patch_embed_of_an_unknown_or_ambiguous_shape_is_refused() {
+        let (vision, value) = patch_case();
+        for shape in [
+            &[2u64, 2, 12][..],
+            &[2, 24, 1],
+            &[4, 12],
+            &[2, 3, 2, 2, 2, 1],
+        ] {
+            let err = channels_last_patch_embed("t", torch_order(&value), shape, &vision)
+                .expect_err("an unknown layout must not be copied");
+            assert!(
+                err.to_string().contains("refusing to guess"),
+                "{shape:?}: {err}"
+            );
+        }
+        // T == P == C: the MLX and PyTorch rank-5 shapes coincide.
+        let mut cube = VisionConfig::NONE;
+        cube.hidden_size = 1;
+        cube.temporal_patch_size = 2;
+        cube.patch_size = 2;
+        cube.in_channels = 2;
+        let err = channels_last_patch_embed("t", vec![0; 32], &[1, 2, 2, 2, 2], &cube)
+            .expect_err("an ambiguous rank-5 shape must not be guessed");
+        assert!(err.to_string().contains("refusing to guess"), "{err}");
     }
 }

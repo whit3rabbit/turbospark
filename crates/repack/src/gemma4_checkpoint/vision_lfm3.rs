@@ -456,7 +456,7 @@ pub fn parse_lfm3_vl_vision_config(json: &str) -> Result<VisionConfig, Gemma4Err
 /// Reorder a `[rows, T*P*P*C]` patchifier from the reference's `(C, T, P_h,
 /// P_w)` column order to this port's `(T, P_h, P_w, C)`. `elem` is the
 /// element width in bytes.
-fn permute_patchifier_columns(
+pub(super) fn permute_patchifier_columns(
     name: &str,
     bytes: &[u8],
     rows: usize,

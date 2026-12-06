@@ -920,6 +920,7 @@ fn enable_bytes_detected_vision(
         ModelFamily::QwenGdnDense
             | ModelFamily::QwenGdnMoe
             | ModelFamily::Qwen3Vl
+            | ModelFamily::Qwen4Exp
             | ModelFamily::Qwen2Dense
             | ModelFamily::Qwen3Dense
             | ModelFamily::Lfm3
@@ -1724,8 +1725,13 @@ pub(crate) fn stream_vision_sidecar(
 
     // Muse-Glimmer keeps its tower under three prefixes (the adapter and the
     // projection into the trunk sit beside `vision_tower.`).
+    // The plain mlx-community qwen4 conversions nest the tower under the
+    // trunk (`model.vision_tower.`), which the shared list does not name.
+    const QWEN4_SOURCE_PREFIXES: [&str; 2] = [repack::VISION_PREFIX, "model.vision_tower."];
     let source_prefixes: &[&str] = if family == ModelFamily::MuseGlimmer {
         &repack::MUSE_SOURCE_PREFIXES
+    } else if family == ModelFamily::Qwen4Exp {
+        &QWEN4_SOURCE_PREFIXES
     } else {
         &repack::VISION_SOURCE_PREFIXES
     };
@@ -1744,6 +1750,11 @@ pub(crate) fn stream_vision_sidecar(
     let mut headers = Vec::with_capacity(fetched.len());
     let mut sources = Vec::with_capacity(fetched.len());
     for (name, mut header, source) in fetched {
+        // The same rename the combined walk runs (`stream_mlx`), so a sidecar
+        // and a combined install agree on which names are the tower.
+        if family == ModelFamily::Qwen4Exp {
+            repack::canonicalize_qwen4_header(&mut header).map_err(|e| e.to_string())?;
+        }
         repack::canonicalize_vision_header(&mut header).map_err(|e| e.to_string())?;
         shard_names.push(name);
         headers.push(header);
@@ -2859,6 +2870,35 @@ mod tests {
         .unwrap();
         assert!(arch.vision.is_active(), "tower bytes must enable the tower");
         assert_eq!(arch.vision.depth, 27);
+    }
+
+    /// `mlx-community/Qwen4-35B-A3B-4bit` nests its tower under the trunk
+    /// (`model.vision_tower.`). After the qwen4 rename `stream_mlx` runs, a
+    /// probe-driven pull keeps it, as the catalog-intent gate already did.
+    #[test]
+    fn a_probe_driven_qwen4_pull_keeps_its_nested_tower() {
+        let mut header = header_with(&[
+            "model.embed_tokens.weight",
+            "model.vision_tower.blocks.0.norm1.weight",
+            "lm_head.weight",
+        ]);
+        repack::canonicalize_qwen4_header(&mut header).unwrap();
+        let mut arch = model_io::known_architecture(ModelFamily::Qwen4Exp);
+        arch.hidden_size = 2048;
+        let config = vision_config_text().replace("5120", "2048");
+        enable_bytes_detected_vision(
+            &probe_plan(),
+            ModelFamily::Qwen4Exp,
+            &mut arch,
+            &[header],
+            &config,
+        )
+        .unwrap();
+        assert!(
+            arch.vision.is_active(),
+            "the qwen4 tower must not be dropped"
+        );
+        assert_eq!(arch.vision.out_hidden_size, 2048);
     }
 
     /// MiniCPM-V 4.6 is a dense qwen3.5 trunk, so it takes the dense arm of
