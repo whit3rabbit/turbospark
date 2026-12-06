@@ -30,11 +30,19 @@ when this file gets updated relative to the version bump and the tag.
   `qwen4-35b-a3b-oq5e`, `qwen4-35b-a3b-unsloth-mlx-4bit`,
   `qwen4-35b-a3b-mlx-4bit` and `qwen4-35b-a3b-mlx-4bit-text`, plus one row
   per unsloth UD GGUF from UD-IQ2_XXS through UD-Q6_K_XL
-  (`qwen4-35b-a3b-ud-iq2-xxs` ... `qwen4-35b-a3b-ud-q6-k-xl`) and Q8_0
-  (`qwen4-35b-a3b-q8-0`), status `runs`,
+  (`qwen4-35b-a3b-ud-iq2-xxs` ... `qwen4-35b-a3b-ud-q6-k-xl`), Q8_0
+  (`qwen4-35b-a3b-q8-0`) and UD-Q8_K_XL (`qwen4-35b-a3b-ud-q8-k-xl`), status `runs`,
   each quality-gated on Apple M4 Max.
   The oQ conversions' MTP head is not used: see `docs/QWEN4_EXP.md` for why
   it would not speed up decode on this engine.
+
+### Fixed
+- Qwen4-35B-A3B GGUF files with BF16 attention (unsloth's UD-Q8_K_XL) install
+  and run. The install declared the attention and shared-expert slots as
+  GGUF `BF16`, which has no kernel, and was refused after the download; they
+  are now declared raw BF16. The runtime also stopped deciding the norm
+  convention from the attention slot alone, which would have read such an
+  install as MLX and offset every norm twice.
 
 ## [0.14.0] - 2026-12-04
 

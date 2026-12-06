@@ -154,13 +154,20 @@ Two gaps were found:
   GGUF, so there is no requantize-on-install path for it either.
 
 Of the four big files, UD-Q6_K (47.4 GiB) and UD-Q6_K_XL (48.6) were
-installed and gated (Results below), and so was Q8_0 (55.9). UD-Q8_K_XL
-(58.0) is refused at the end of install: its attention projections are
-BF16, and the GGUF manifest writer (`gguf_checkpoint/manifest.rs`) declares
-the `attention` quant slot as `attn_q`'s block type, which `validate_quant`
-does not accept as a GGUF type. The probe reports those tensors as
-"transcoded at repack", which is true of the bytes but not of that slot, so
-the probe passes a file the install refuses. Not fixed here.
+installed and gated (Results below), and so were Q8_0 (55.9) and
+UD-Q8_K_XL (58.0). UD-Q8_K_XL is the only file that keeps attention, the
+GDN and indexer projections, the shared experts and the hyper-connection up
+projections BF16. It needed two fixes, both covered by unit tests:
+
+- The GGUF manifest writer declared the `attention` and `sharedExpert`
+  slots as GGUF `BF16`, which `validate_quant` refuses, so the install
+  failed after the 58 GiB download (the probe, which calls those tensors
+  "transcoded at repack", had passed it). For `qwen4exp` they are now
+  declared raw BF16, the form the resident BF16 GEMV serves.
+- The runtime decided the norm convention from `attention.scheme == "gguf"`
+  alone, so that install read as MLX, every norm was offset twice and the
+  gate measured perplexity 1,233,810. It now also accepts a `gguf`
+  routed-expert slot, which every GGUF intake writes and no MLX intake does.
 
 ### MLX conversions (2026-12-05)
 
@@ -234,6 +241,7 @@ digests are measured readings. Decode figures are single short runs.
 | GGUF UD-Q6_K | `85a51187` | 46.6 GiB | 5.3826 | `fee5328f...` | 13.5 |
 | GGUF UD-Q6_K_XL | `85a51187` | 47.8 GiB | 5.3939 | `f5e93a7a...` | 17.1 |
 | GGUF Q8_0 | `85a51187` | 55.0 GiB | 5.4957 | `f611153b...` | 15.9 |
+| GGUF UD-Q8_K_XL | `85a51187` | 56.4 GiB | 5.4589 | `1fd1124f...` | 14.8 |
 | GGUF UD-Q4_K_XL | `0813a7b7` | 35.7 GB | 5.5412 | `209a18b8...` | 20.6 |
 | MLX oQ3e | `ef6dc3d4` | 27.9 GiB | 5.6619 | `9a4b399f...` | 12.5 to 26.5 |
 | MLX oQ4e | `1818a053` | 31.6 GiB | 5.4185 | `b7c77dca...` | none (host swapping) |
@@ -250,7 +258,7 @@ Catalog rows `qwen4-35b-a3b-ud-iq1-s`, `qwen4-35b-a3b-ud-iq1-m`,
 the vision tower only: the 3-bit and 4-bit `-text` installs give the same
 perplexity and digests as their plain twins. Every unsloth UD GGUF from
 UD-IQ1_S through UD-Q6_K_XL has a row too: `qwen4-35b-a3b-ud-<quant>`,
-as does Q8_0 (`qwen4-35b-a3b-q8-0`),
+as do Q8_0 (`qwen4-35b-a3b-q8-0`) and UD-Q8_K_XL,
 except UD-Q4_K_XL, which keeps its earlier `qwen4-35b-a3b-q4kxl`. The
 plain 3-bit installs
 and runs correctly but has no row: it is uniform 3-bit with no overrides

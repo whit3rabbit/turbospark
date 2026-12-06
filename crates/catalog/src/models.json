@@ -1973,6 +1973,32 @@
       "notes": "Every quantized tensor, the PLE table included, is Q8_0; the 22 small BF16 tensors are transcoded at repack. The measured install is 55.0 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.4957, greedy digest f611153b..., sampled digest 08e75d41...; coherent greedy sample at 15.9 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
     },
     {
+      "alias": "qwen4-35b-a3b-ud-q8-k-xl",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-Q8_K_XL)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 62290657568,
+      "install_bytes": 62300000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Q8_0 routed experts, embedding, head and PLE table; attention, the GDN and indexer projections, the shared experts and the hyper-connection up projections stay BF16 and run on the resident BF16 GEMV (the manifest declares those slots raw BF16). The measured install is 56.4 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.4589, greedy digest 1fd1124f..., sampled digest 75f225a4...; coherent greedy sample at 14.8 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
       "alias": "qwen4-35b-a3b-oq3e",
       "name": "Qwen4-35B-A3B (mlx-community oQ3e, MLX affine 3/4-bit)",
       "family": "qwen4exp",
