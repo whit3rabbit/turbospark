@@ -357,3 +357,82 @@ fn the_real_multipliers_pass_the_hash_bound() {
     // EOS (248,044) sits inside the vocabulary, so the same bound covers it.
     l.check_hash_bound(248_044).expect("eos fits");
 }
+
+/// An inline layout for `name` at the real 160-value row width.
+fn inline(name: &str) -> NgramTableLayout {
+    let row_type = ngram_inline_row_type(name).expect("listed inline row type");
+    let weight = 160 / row_type.block_elements * row_type.block_bytes;
+    let mut layout = iq4_nl();
+    layout.ggml_type = Some(name.to_string());
+    layout.group_size = row_type.block_elements;
+    layout.bits = row_type.bits;
+    layout.weight_bytes = weight;
+    layout.record_bytes = weight;
+    layout
+}
+
+#[test]
+fn every_inline_row_type_unsloth_ships_validates_at_its_own_width() {
+    // Record widths for a 160-value row, from ggml's block sizes: these are
+    // what the four PLE table types in unsloth's Qwen4-35B-A3B files need.
+    for (name, record) in [("iq4_nl", 90), ("q5_1", 120), ("q8_0", 170), ("bf16", 320)] {
+        let layout = inline(name);
+        assert_eq!(layout.record_bytes, record, "{name}");
+        layout
+            .validate()
+            .unwrap_or_else(|e| panic!("{name} rows validate: {e:?}"));
+    }
+    for name in ["q4_0", "q4_1", "q5_0", "f16", "f32"] {
+        inline(name)
+            .validate()
+            .unwrap_or_else(|e| panic!("{name} rows validate: {e:?}"));
+    }
+}
+
+#[test]
+fn inline_rows_refuse_another_types_width_group_or_bits() {
+    // Q5_1 rows sized as IQ4_NL: the row stride would land mid-block.
+    let mut wrong_width = inline("q5_1");
+    wrong_width.weight_bytes = 90;
+    wrong_width.record_bytes = 90;
+    let err = wrong_width.validate().expect_err("IQ4_NL width under Q5_1");
+    assert!(format!("{err:?}").contains("weight_bytes"), "{err:?}");
+
+    // BF16 rows declared in 32-value groups.
+    let mut wrong_group = inline("bf16");
+    wrong_group.group_size = 32;
+    let err = wrong_group.validate().expect_err("BF16 has 1-value blocks");
+    assert!(format!("{err:?}").contains("blocks cover 1"), "{err:?}");
+
+    let mut wrong_bits = inline("q8_0");
+    wrong_bits.bits = 4;
+    let err = wrong_bits.validate().expect_err("Q8_0 rows are 8-bit");
+    assert!(format!("{err:?}").contains("8-bit"), "{err:?}");
+
+    // A 256-value superblock type has no row decoder: 160 is not a multiple.
+    let mut k_quant = inline("q8_0");
+    k_quant.ggml_type = Some("q4_k".to_string());
+    let err = k_quant.validate().expect_err("Q4_K rows are refused");
+    assert!(format!("{err:?}").contains("no row decoder"), "{err:?}");
+}
+
+/// Affine rows take the MLX widths `compute::dequant_ngram_row_bits` reads
+/// (the oQ conversions ship 5-bit shards) and nothing else.
+#[test]
+fn affine_rows_take_mlx_widths_only() {
+    for bits in [2u64, 3, 4, 5, 6, 8] {
+        let mut layout = real();
+        layout.bits = bits;
+        layout.weight_bytes = layout.head_dim * bits / 8;
+        layout.record_bytes = layout.weight_bytes + layout.scale_bytes + layout.bias_bytes;
+        layout
+            .validate()
+            .unwrap_or_else(|e| panic!("{bits}-bit affine rows validate: {e:?}"));
+    }
+    let mut layout = real();
+    layout.bits = 7;
+    let err = layout
+        .validate()
+        .expect_err("7-bit affine rows are refused");
+    assert!(format!("{err:?}").contains("no dequantizer"), "{err:?}");
+}

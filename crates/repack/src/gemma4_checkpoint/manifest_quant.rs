@@ -246,12 +246,28 @@ pub fn manifest_quant_for(
     // The three MoE slots mirror ATTENTION when there are no experts: see
     // this function's doc, and `crates/repack` Gotcha 8 for what refusing
     // them instead cost the GGUF side.
-    let attention_bits = quant.bits_for(&attention);
-    let moe_slot = |probe: &str| {
-        if has_experts {
-            slot(quant.bits_for(probe))
+    // A resident tensor at a shape with no kernel of its own is written at
+    // its lossless INT4/INT8 group-64 form (`pass_through_packed`), so its
+    // slot states that width. Only `parse_qwen4_quantization` admits such a
+    // shape; for every other family this is the declared width unchanged.
+    let written = |probe: &str| {
+        let (bits, group) = (quant.bits_for(probe), quant.group_for(probe));
+        if super::config::is_supported_affine_shape(bits, group) {
+            bits
         } else {
+            super::config::reexpressed_affine_bits(bits, group).unwrap_or(bits)
+        }
+    };
+    let attention_bits = written(&attention);
+    // Routed experts are copied as declared (`expert_blobs.rs`), never
+    // re-expressed, so that slot keeps the source width.
+    let moe_slot = |probe: &str, resident: bool| {
+        if !has_experts {
             slot(attention_bits)
+        } else if resident {
+            slot(written(probe))
+        } else {
+            slot(quant.bits_for(probe))
         }
     };
     // `qwen4_exp`'s router is force-quantized to INT8 at write time
@@ -280,11 +296,11 @@ pub fn manifest_quant_for(
         slot(quant.bits_for(&router))
     };
     serde_json::json!({
-        "embedding": slot(quant.bits_for("language_model.model.embed_tokens")),
+        "embedding": slot(written("language_model.model.embed_tokens")),
         "attention": slot(attention_bits),
         "router": router_slot,
-        "sharedExpert": moe_slot(&shared),
-        "routedExpert": moe_slot(&routed),
+        "sharedExpert": moe_slot(&shared, true),
+        "routedExpert": moe_slot(&routed, false),
     })
 }
 
@@ -349,4 +365,30 @@ fn mxfp4_manifest_quant(
         "sharedExpert": shared,
         "routedExpert": routed,
     })
+}
+
+#[cfg(test)]
+mod qwen4_written_width_tests {
+    use super::manifest_quant_for;
+    use crate::gemma4_checkpoint::config::parse_qwen4_quantization;
+    use model_io::ModelFamily;
+
+    /// A 3-bit default with 5-bit routed `down` and 8-bit group-128 shared
+    /// experts: resident slots state the re-expressed width (3 -> 4,
+    /// 8@128 -> 8@64), the routed slot the width copied into the blobs.
+    #[test]
+    fn qwen4_slots_state_the_widths_written() {
+        let json = r#"{"quantization": {"group_size": 64, "bits": 3,
+            "language_model.model.layers.0.mlp.shared_expert.gate_proj": {"group_size": 128, "bits": 8},
+            "language_model.model.layers.0.mlp.switch_mlp.gate_proj": {"group_size": 64, "bits": 5}
+        }}"#;
+        let quant = parse_qwen4_quantization(json).expect("admitted");
+        let m = manifest_quant_for(&quant, ModelFamily::Qwen4Exp, true);
+        assert_eq!(m["attention"]["weightBits"], 4);
+        assert_eq!(m["embedding"]["weightBits"], 4);
+        assert_eq!(m["sharedExpert"]["weightBits"], 8);
+        assert_eq!(m["sharedExpert"]["groupSize"], 64);
+        assert_eq!(m["routedExpert"]["weightBits"], 5);
+        assert_eq!(m["router"]["weightBits"], 8);
+    }
 }

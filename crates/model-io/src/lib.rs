@@ -62,7 +62,7 @@ pub use cgroup::{
 pub use context_policy::{
     committed_breakdown, committed_breakdown_with_residency, committed_breakdown_with_wiring,
     committed_bytes, gdn_state_bytes, kv_bytes_for_context, kv_bytes_for_context_with,
-    largest_context_within, largest_context_within_with, resolve_max_context,
+    largest_context_within, largest_context_within_with, qsa_indexer_bytes, resolve_max_context,
     resolve_max_context_with, session_pool_bytes, session_pool_bytes_with, short_conv_state_bytes,
     CommittedBytes, ContextCap, ContextFloorUnmet, ContextOverCap, ContextPlan, ContextRefused,
     ContextTooLarge, MaxContext, CONTEXT_BUDGET_FRACTION, CONTEXT_GRANULARITY,
@@ -101,8 +101,8 @@ pub use ngram_hash::{
     NgramContext,
 };
 pub use ngram_table::{
-    load_ngram_table_layout, NgramTableLayout, NGRAM_HEADER_MAX_BYTES, NGRAM_TABLE_BLOB,
-    NGRAM_TABLE_DIR, NGRAM_TABLE_HEADER,
+    load_ngram_table_layout, ngram_inline_row_type, NgramInlineRowType, NgramTableLayout,
+    NGRAM_HEADER_MAX_BYTES, NGRAM_TABLE_BLOB, NGRAM_TABLE_DIR, NGRAM_TABLE_HEADER,
 };
 pub use packed_experts_layout::{
     load as load_packed_experts_layout, load_from as load_packed_layout_from, ExpertEntry,

@@ -209,6 +209,145 @@ pub fn canonicalize_qwen2_header(
     Ok(())
 }
 
+/// The `language_model.` spelling of one `qwen4_exp` source name, or `None`
+/// when it is already canonical (or not a trunk name at all).
+///
+/// mlx-community's plain and `-text` conversions and unsloth's MLX repo
+/// write the trunk as `model.*` and the head as `lm_head.*`, where the oQ
+/// conversions (and every name the walk classifies) use
+/// `language_model.model.*` and `language_model.lm_head.*`. A tower nested
+/// under the trunk (`model.vision_tower.*`) is moved to the top-level
+/// `vision_tower.*` the other conversions use, not into the trunk.
+pub fn qwen4_canonical_name(name: &str) -> Option<String> {
+    if let Some(tail) = name.strip_prefix("model.vision_tower.") {
+        return Some(format!("vision_tower.{tail}"));
+    }
+    if let Some(tail) = name.strip_prefix("model.") {
+        return Some(format!("language_model.model.{tail}"));
+    }
+    if name == "lm_head" {
+        return Some("language_model.lm_head".to_string());
+    }
+    name.strip_prefix("lm_head.")
+        .map(|tail| format!("language_model.lm_head.{tail}"))
+}
+
+/// Renames a `qwen4_exp` header onto the canonical namespace
+/// ([`qwen4_canonical_name`]). Refuses a header that carries both spellings,
+/// which would otherwise merge two trunks by name.
+///
+/// Returns whether anything was renamed: the `model.*` spelling marks an
+/// mlx-lm conversion, whose zero-centred norms carry a baked `+1`
+/// (`Qwen4NormUnshift`).
+pub fn canonicalize_qwen4_header(
+    header: &mut SafetensorsHeader,
+) -> Result<bool, super::config::Gemma4Error> {
+    let has_source = header
+        .tensors
+        .keys()
+        .any(|n| qwen4_canonical_name(n).is_some());
+    if !has_source {
+        return Ok(false);
+    }
+    if header
+        .tensors
+        .keys()
+        .any(|n| n.starts_with("language_model."))
+    {
+        return Err(super::config::Gemma4Error::Config(
+            "qwen4_exp checkpoint mixes model.* and language_model.* tensor namespaces".into(),
+        ));
+    }
+    let mut renamed = std::collections::BTreeMap::new();
+    for (name, info) in std::mem::take(&mut header.tensors) {
+        let canonical = qwen4_canonical_name(&name).unwrap_or(name);
+        if renamed.insert(canonical.clone(), info).is_some() {
+            return Err(super::config::Gemma4Error::Config(format!(
+                "qwen4_exp tensor namespace normalization creates duplicate tensor {canonical}"
+            )));
+        }
+    }
+    header.tensors = renamed;
+    Ok(true)
+}
+
+/// Splits the plain MLX conversions' fused hyper-connection down projection
+/// into the two tensors the walk reads, by header rewrite alone.
+///
+/// mlx-community's plain/`-text` repos and unsloth's MLX repo ship
+/// `*_hyper_connection.input_mix_weight_down` with `lowrank + mult` rows and
+/// no `block_inject_weight`; the oQ repos ship the two apart. Rows
+/// `0..lowrank` are the low-rank down and the last `mult` rows are the
+/// inject: the GGUF defuse order, and confirmed on real bytes by correlating
+/// the plain 3-bit rows against oQ4e's separate tensors (0.96+ in that order,
+/// about 0 in the other). A row-major row slice is a contiguous byte range,
+/// so both halves are views into the source and no byte is copied.
+///
+/// A tensor with exactly `lowrank` rows is already split and left alone; any
+/// other row count is left for the shape checks downstream to refuse.
+///
+/// Returns the `(down, inject)` base names it split, so the caller can give
+/// the inject the down's per-tensor width: unsloth's repo quantizes the
+/// fused tensor at 8 bits under a 4-bit default, and the new inject name has
+/// no override of its own.
+pub fn split_qwen4_fused_hc_down(
+    header: &mut SafetensorsHeader,
+    lowrank: u64,
+    mult: u64,
+) -> Result<Vec<(String, String)>, super::config::Gemma4Error> {
+    const DOWN: &str = "_hyper_connection.input_mix_weight_down.";
+    const INJECT: &str = "_hyper_connection.block_inject_weight.";
+    let err = |detail: String| super::config::Gemma4Error::Config(detail);
+    if lowrank == 0 || mult == 0 {
+        return Ok(Vec::new());
+    }
+    let fused = lowrank + mult;
+    let mut splits = Vec::new();
+    for (name, info) in &header.tensors {
+        let Some((stem, role)) = name.split_once(DOWN) else {
+            continue;
+        };
+        if !matches!(role, "weight" | "scales" | "biases") {
+            continue;
+        }
+        if info.shape.first() != Some(&fused) {
+            continue;
+        }
+        let inject = format!("{stem}{INJECT}{role}");
+        if header.tensors.contains_key(&inject) {
+            return Err(err(format!(
+                "{name} carries {fused} rows and {inject} also exists; the inject rows would \
+                 be read twice"
+            )));
+        }
+        let (start, end) = info.data_offsets;
+        let bytes = end
+            .checked_sub(start)
+            .ok_or_else(|| err(format!("{name}: inverted data range")))?;
+        if bytes % fused != 0 {
+            return Err(err(format!(
+                "{name}: {bytes} bytes is not a whole number of {fused} rows"
+            )));
+        }
+        let cut = start + lowrank * (bytes / fused);
+        splits.push((name.clone(), inject, cut));
+    }
+    let mut bases = Vec::new();
+    for (name, inject, cut) in splits {
+        let info = header.tensors.get_mut(&name).expect("collected above");
+        let mut inject_info = info.clone();
+        inject_info.shape[0] = mult;
+        inject_info.data_offsets.0 = cut;
+        info.shape[0] = lowrank;
+        info.data_offsets.1 = cut;
+        if let (Some(d), Some(i)) = (name.strip_suffix(".weight"), inject.strip_suffix(".weight")) {
+            bases.push((d.to_string(), i.to_string()));
+        }
+        header.tensors.insert(inject, inject_info);
+    }
+    Ok(bases)
+}
+
 /// Renames the `internvl` wrapper's doubled trunk namespace onto the
 /// canonical install namespace, exactly as mlx-vlm's `Model.sanitize` does
 /// (`internvl/internvl.py`): the mlx-vlm wrapper nests the trunk under
@@ -600,6 +739,25 @@ fn classify_qwen4_ngram(name: &str) -> Option<Gemma4Bucket> {
         return Some(Gemma4Bucket::NgramShard { role, shard });
     }
 
+    // The plain MLX conversions keep one table per hash head
+    // (`ngram_embedding.<head>.<role>`) instead of the padded 128-way split.
+    // Filed as shards keyed by head index; `write_ngram_table` tells the two
+    // layouts apart by the hashing buffers, which only the split one ships.
+    if let Some((index, role)) = tail
+        .strip_prefix("ngram_embedding.")
+        .and_then(|rest| rest.split_once('.'))
+    {
+        if let Ok(shard) = index.parse() {
+            let role = match role {
+                "weight" => "weight",
+                "scales" => "scales",
+                "biases" => "biases",
+                _ => return None,
+            };
+            return Some(Gemma4Bucket::NgramShard { role, shard });
+        }
+    }
+
     // The three int64 buffers, matched EXACTLY rather than by prefix: they
     // describe the hashing, and a near-miss name silently becoming resident
     // would leave the table addressed by recomputed values while the
@@ -686,6 +844,15 @@ pub fn classify_for_family(name: &str, num_layers: usize, family: ModelFamily) -
         && matches!(family, ModelFamily::QwenGdnDense | ModelFamily::QwenGdnMoe)
     {
         return Gemma4Bucket::MtpHead;
+    }
+    // `qwen4_exp`'s head (mlx-community's `oQ*e-mtp` conversions carry one)
+    // is a full QSA + routed-MoE decoder layer with its own hyper-connections
+    // (`docs/QWEN4_EXP.md`, "MTP speculative decoding"), and this family has
+    // no draft step or verify rollback to run it. Left out like any other
+    // tensor the walk does not ingest, so the trunk still installs; the
+    // install must be re-streamed the day a qwen4 draft flow lands.
+    if name.starts_with(MTP_PREFIX) && family == ModelFamily::Qwen4Exp {
+        return Gemma4Bucket::ExcludedMultimodal;
     }
     // THE DFLASH2 DRAFTER, gated the same way and for the same reason: the
     // one published checkpoint (`incoai/Qwen3.8-27B-DFlash2`) targets this

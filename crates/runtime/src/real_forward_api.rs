@@ -287,6 +287,41 @@ impl RealForwardRunner {
         self.routed_pipeline = on;
     }
 
+    /// `qwen4_exp`: whether the shared-expert command buffer
+    /// (`TURBOSPARK_QWEN4_SHARED_CB`) is on. `None` on every other family.
+    #[doc(hidden)]
+    pub fn qwen4_shared_cb(&self) -> Option<bool> {
+        self.real_qwen4.as_ref().map(|qwen4| qwen4.shared_cb)
+    }
+
+    /// The decode attention kernel this runner's scratch dispatches, after
+    /// the family default and `TURBOSPARK_ATTN_DECODE_KERNEL`. Test and lab
+    /// use only.
+    #[doc(hidden)]
+    pub fn decode_attention_kernel(&self) -> gpu::DecodeAttentionKernel {
+        self.scratch.attn.decode_kernel()
+    }
+
+    /// `qwen4_exp`: flips the shared-expert command buffer after open so a
+    /// test can A/B both states in one process. Both must decode identical
+    /// bits. No-op on every other family.
+    #[doc(hidden)]
+    pub fn set_qwen4_shared_cb(&mut self, on: bool) {
+        if let Some(qwen4) = self.real_qwen4.as_mut() {
+            qwen4.shared_cb = on;
+        }
+    }
+
+    /// `qwen4_exp`: flips the PLE row prefetch
+    /// (`TURBOSPARK_QWEN4_PLE_PREFETCH`) after open. Both states must decode
+    /// identical bits. No-op on every other family.
+    #[doc(hidden)]
+    pub fn set_qwen4_ple_prefetch(&mut self, on: bool) {
+        if let Some(qwen4) = self.real_qwen4.as_mut() {
+            qwen4.ple_prefetch = on;
+        }
+    }
+
     /// DIAGNOSTIC for `qwen4_exp`'s QSA: attend densely above the indexer
     /// budget as if every block were selected (`TURBOSPARK_QSA_FORCE_DENSE=1`
     /// at open sets the same flag). The KL between this arm and the sparse

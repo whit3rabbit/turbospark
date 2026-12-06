@@ -82,8 +82,14 @@ pub fn tiny_qwen4_exp_arch(vocab_size: i64, num_layers: i64) -> ArchConfig {
 /// alone. Each shard's weight plane is filled with its own shard index so a
 /// misplaced shard is visible rather than merely a wrong number.
 fn ngram_tensors() -> Vec<Tensor> {
-    let weight_bytes = NGRAM_HEAD_DIM * 4 / 8; // bits = 4
-    let groups = NGRAM_HEAD_DIM / 32; // NGRAM_GROUP_SIZE
+    ngram_tensors_at(4, 32)
+}
+
+/// [`ngram_tensors`] at another MLX width and group, for the writer's
+/// read-the-width-off-the-shard path.
+fn ngram_tensors_at(bits: usize, group: usize) -> Vec<Tensor> {
+    let weight_bytes = NGRAM_HEAD_DIM * bits / 8;
+    let groups = NGRAM_HEAD_DIM / group;
     let companion_bytes = groups * 2; // one BF16 per group
     let prefix = format!("language_model.model.layers.{PLE_LAYER}.ple.ple_embedding");
 
@@ -285,4 +291,161 @@ pub fn build_synthetic_qwen4_exp_install_streamed(
     let shards = Gemma4Shards::single(&header, &source);
     write_gemma4_install_streamed(dir, &arch, model_id, &shards, &quant(bits), |_| {})?;
     Ok(arch)
+}
+
+#[cfg(test)]
+mod ngram_width_tests {
+    use super::*;
+
+    fn install_with_ngram(bits: usize, group: usize) -> model_io::NgramTableLayout {
+        let n = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "turbospark-qwen4-ngram-width-{bits}-{group}-{}-{}",
+            std::process::id(),
+            n.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let arch = tiny_qwen4_exp_arch(64, 2);
+        let mut ts: Vec<Tensor> = build_tensors(64, 4)
+            .into_iter()
+            .filter(|t| !t.name.contains(".ngram_embedding."))
+            .collect();
+        ts.extend(
+            ngram_tensors_at(bits, group)
+                .into_iter()
+                .filter(|t| t.name.contains(".ngram_embedding.")),
+        );
+        let blob = crate::synthetic_tensors::assemble_safetensors(&ts);
+        let source = MemoryRangeSource::new(&blob);
+        let header =
+            parse_header(&blob, crate::safetensors_header::DEFAULT_MAX_HEADER_BYTES).expect("hdr");
+        let shards = Gemma4Shards::single(&header, &source);
+        write_gemma4_install_streamed(&dir, &arch, "ngram-width", &shards, &quant(4), |_| {})
+            .expect("install");
+        let layout = model_io::load_ngram_table_layout(&dir)
+            .expect("header loads")
+            .expect("a table was written");
+        let _ = std::fs::remove_dir_all(&dir);
+        layout
+    }
+
+    /// The plain MLX layout: one table per hash head, each its own derived
+    /// prime long, and no hashing buffers.
+    fn per_head_tensors(
+        arch: &ArchConfig,
+        bits: usize,
+        group: usize,
+        short: Option<usize>,
+    ) -> Vec<Tensor> {
+        let (_, sizes, _) =
+            crate::gemma4_checkpoint::ngram::derive_ngram_buffers(arch).expect("derive");
+        let weight_bytes = NGRAM_HEAD_DIM * bits / 8;
+        let groups = NGRAM_HEAD_DIM / group;
+        let prefix =
+            format!("language_model.model.layers.{PLE_LAYER}.ple.ple_embedding.ngram_embedding");
+        let mut ts = Vec::new();
+        for (head, size) in sizes.iter().enumerate() {
+            let rows = *size as usize - usize::from(short == Some(head));
+            let name = |role: &str| format!("{prefix}.{head}.{role}");
+            ts.push(Tensor {
+                name: name("weight"),
+                dtype: "U32",
+                shape: vec![rows as u64, (weight_bytes / 4) as u64],
+                bytes: vec![head as u8; weight_bytes * rows],
+            });
+            for (role, fill) in [("scales", 0x50u8), ("biases", 0x60u8)] {
+                ts.push(Tensor {
+                    name: name(role),
+                    dtype: "BF16",
+                    shape: vec![rows as u64, groups as u64],
+                    bytes: vec![fill.wrapping_add(head as u8); groups * 2 * rows],
+                });
+            }
+        }
+        ts
+    }
+
+    fn install_per_head(tag: &str, short: Option<usize>) -> Result<std::path::PathBuf, String> {
+        let dir = std::env::temp_dir().join(format!(
+            "turbospark-qwen4-ngram-per-head-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let arch = tiny_qwen4_exp_arch(64, 2);
+        let mut ts: Vec<Tensor> = build_tensors(64, 4)
+            .into_iter()
+            .filter(|t| !t.name.contains(".ngram_embedding.") && !t.name.contains("ngram_heads"))
+            .filter(|t| !t.name.ends_with(".layer_multipliers"))
+            .collect();
+        ts.extend(per_head_tensors(&arch, 3, 32, short));
+        let blob = crate::synthetic_tensors::assemble_safetensors(&ts);
+        let source = MemoryRangeSource::new(&blob);
+        let header =
+            parse_header(&blob, crate::safetensors_header::DEFAULT_MAX_HEADER_BYTES).expect("hdr");
+        let shards = Gemma4Shards::single(&header, &source);
+        write_gemma4_install_streamed(&dir, &arch, "ngram-per-head", &shards, &quant(4), |_| {})
+            .map(|_| dir.clone())
+            .map_err(|e| {
+                let _ = std::fs::remove_dir_all(&dir);
+                e.to_string()
+            })
+    }
+
+    /// Each head's rows land at its derived offset, in head order, and the
+    /// header carries the derived buffers the runtime addresses them with.
+    #[test]
+    fn per_head_tables_concatenate_at_their_derived_offsets() {
+        let arch = tiny_qwen4_exp_arch(64, 2);
+        let (multipliers, sizes, offsets) =
+            crate::gemma4_checkpoint::ngram::derive_ngram_buffers(&arch).expect("derive");
+        let dir = install_per_head("ok", None).expect("install");
+        let layout = model_io::load_ngram_table_layout(&dir)
+            .expect("header loads")
+            .expect("a table was written");
+        assert_eq!(layout.bits, 3);
+        assert_eq!(layout.rows as i64, sizes.iter().sum::<i64>());
+        assert_eq!(layout.multipliers, multipliers);
+        assert_eq!(layout.head_vocab_sizes, sizes);
+        assert_eq!(layout.head_offsets, offsets);
+        let blob = std::fs::read(
+            dir.join(model_io::NGRAM_TABLE_DIR)
+                .join(model_io::NGRAM_TABLE_BLOB),
+        )
+        .expect("rows.bin");
+        let record = layout.record_bytes as usize;
+        for (head, (&off, &size)) in offsets.iter().zip(&sizes).enumerate() {
+            for row in [off, off + size - 1] {
+                let at = row as usize * record;
+                assert_eq!(blob[at], head as u8, "head {head} row {row} weight");
+                assert_eq!(
+                    blob[at + layout.weight_bytes as usize],
+                    0x50 + head as u8,
+                    "head {head} row {row} scale"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A head one row short of its derived prime is refused: the row counts
+    /// are what pins the derived sizes and offsets to the artifact.
+    #[test]
+    fn a_per_head_table_off_its_derived_size_is_refused() {
+        let err = install_per_head("short", Some(2)).expect_err("a short head must refuse");
+        assert!(err.contains("ngram_embedding.2.weight"), "{err}");
+    }
+
+    /// The table's declared width and group are the shard's own, not the
+    /// Flash-Next 4-bit group-32 constants, and the reader validates them.
+    #[test]
+    fn the_writer_reads_width_and_group_off_the_shards() {
+        for (bits, group) in [(4, 32), (5, 32), (6, 16), (8, 32), (3, 32)] {
+            let layout = install_with_ngram(bits, group);
+            assert_eq!(layout.bits as usize, bits, "{bits}-bit g{group}");
+            assert_eq!(layout.group_size as usize, group, "{bits}-bit g{group}");
+            assert_eq!(layout.weight_bytes as usize, NGRAM_HEAD_DIM * bits / 8);
+        }
+    }
 }

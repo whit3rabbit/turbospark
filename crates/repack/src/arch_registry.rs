@@ -289,6 +289,15 @@ const SUPPORTED_HF: &[(&str, ModelFamily)] = &[
     // between the strings suggests.
     ("qwen4_exp", ModelFamily::Qwen4Exp),
     ("qwen4_exp_text", ModelFamily::Qwen4Exp),
+    // Qwen4-MoE. NOT read off a published checkpoint (none exists as of
+    // 2026-12-03): taken from transformers PR 51678, whose `Qwen4Moe*`
+    // classes are the `qwen4_exp` ones renamed and whose weight conversion
+    // maps `qwen4_moe_text` onto `qwen4_exp_text`. The one structural
+    // difference is that PLE is optional there (`ple_layer_ids: []`), which
+    // `parse_qwen4_extensions` and the runtime both accept. Re-verify these
+    // strings against the first real `config.json`.
+    ("qwen4_moe", ModelFamily::Qwen4Exp),
+    ("qwen4_moe_text", ModelFamily::Qwen4Exp),
     // Read off `mlx-community/Qwen2.5-7B-Instruct-4bit` @
     // c8e9187488f846965507bfc2b3957d59fd0d5a27. The root config is the
     // plain `qwen2` form used by this parser.

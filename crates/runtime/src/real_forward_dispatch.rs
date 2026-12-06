@@ -293,6 +293,20 @@ pub(crate) fn encode_embed_any(
             gpu::encode_embed_lookup_q5_k(context, pass, table, out, token, hidden, embed_scale)
                 .map_err(RealForwardError::Gpu)
         }
+        // unsloth's Qwen4-35B-A3B UD-Q4_K_XL keeps `token_embd` at IQ4_NL.
+        DTYPE_GGUF_IQ4_NL => {
+            validate_block_quant_embedding(
+                e,
+                name,
+                token,
+                hidden,
+                gpu::IQ4_NL_BLOCK_ELEMS,
+                gpu::IQ4_NL_BLOCK_BYTES,
+                "IQ4_NL",
+            )?;
+            gpu::encode_embed_lookup_iq4_nl(context, pass, table, out, token, hidden, embed_scale)
+                .map_err(RealForwardError::Gpu)
+        }
         DTYPE_GGUF_IQ4_XS => {
             validate_iq4_xs_embedding(e, name, token, hidden)?;
             gpu::encode_embed_lookup_iq4_xs(context, pass, table, out, token, hidden, embed_scale)

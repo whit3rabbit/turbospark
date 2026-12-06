@@ -697,8 +697,16 @@ impl AttentionIntermediateCapture {
 /// Resolves the single PLE layer this flow places and refuses any placement
 /// it does not run. Split out of `RealQwen4State::build` so the refusal is
 /// testable without a Metal device or checkpoint.
-fn resolve_ple_layer(arch: &ArchConfig) -> Result<usize, RealForwardError> {
+///
+/// `None` when the install has no PLE table. That is a real configuration
+/// (`qwen4_moe` in transformers PR 51678 ships `ple_layer_ids: []`), and
+/// the trunk then runs every layer with no PLE sublayer, exactly as the
+/// reference's `if self.ple is not None` does.
+fn resolve_ple_layer(arch: &ArchConfig) -> Result<Option<usize>, RealForwardError> {
     let unsupported = |detail: String| Err(RealForwardError::Unsupported(detail));
+    if !arch.ple.is_active() {
+        return Ok(None);
+    }
     let ple_layers = arch.ple.layer_indices();
     let [ple_layer_signed] = ple_layers[..] else {
         return unsupported(format!(
@@ -727,7 +735,7 @@ fn resolve_ple_layer(arch: &ArchConfig) -> Result<usize, RealForwardError> {
              run PLE on a GDN layer (docs/QWEN4_PHASE0.md section 0 finding 1)"
         ));
     }
-    Ok(ple_layer)
+    Ok(Some(ple_layer))
 }
 
 fn json_string(value: &str) -> String {
@@ -762,8 +770,9 @@ pub(crate) struct RealQwen4State {
     pub(crate) hc_count: usize,
     pub(crate) hc_lowrank: usize,
     /// Zero-based index of the one PLE layer (`arch.ple.layer_indices()`'s
-    /// single entry, converted from the checkpoint's one-based spelling).
-    pub(crate) ple_layer: usize,
+    /// single entry, converted from the checkpoint's one-based spelling), or
+    /// `None` for an install without a PLE table.
+    pub(crate) ple_layer: Option<usize>,
 
     /// The residual stream, `hidden_size * hc_count` wide, holding
     /// [`MAX_PREFILL_BATCH`] rows. See the module doc for why this is not
@@ -825,6 +834,20 @@ pub(crate) struct RealQwen4State {
     /// engine for this checkpoint fits this machine): the KL between the
     /// two arms past 2,051 tokens.
     pub(crate) qsa_force_dense: bool,
+    /// Sequential decode encodes the gated shared expert on its own command
+    /// buffer, committed right after the router's `cb1` and before the host
+    /// readback and expert `pread`, so the GPU runs it during that host turn
+    /// (Gemma 4's `shared_cb` shape). Same kernels and inputs: bit-exact.
+    /// Default on (a user decision over noise-level evidence, finding
+    /// `qwen4exp.decode-lanes-35b-2026-12-04`); `TURBOSPARK_QWEN4_SHARED_CB=0`
+    /// at open, or `RealForwardRunner::set_qwen4_shared_cb`, turns it off.
+    pub(crate) shared_cb: bool,
+    /// Sequential decode builds the PLE layer's 16 n-gram rows on a worker
+    /// thread started before layer 0 instead of inline at the PLE layer.
+    /// Same computation: bit-exact. Opt-in:
+    /// `TURBOSPARK_QWEN4_PLE_PREFETCH=1` at open, or
+    /// `RealForwardRunner::set_qwen4_ple_prefetch`.
+    pub(crate) ple_prefetch: bool,
     /// The context this state was sized for, so a vision prompt can ask
     /// whether block selection could ever run ([`Self::qsa_can_select`]).
     pub(crate) max_context: usize,
@@ -936,12 +959,16 @@ pub(crate) struct RealQwen4State {
     pub(crate) ple_conv_tail: gpu::MetalBuffer,
     /// The n-gram table's own addressing (multipliers, per-head vocab
     /// sizes and offsets), read from `ngram_table/header.json`.
-    pub(crate) ngram_layout: NgramTableLayout,
+    /// `None` exactly when [`Self::ple_layer`] is.
+    pub(crate) ngram_layout: Option<NgramTableLayout>,
     /// The WHOLE table, mmap'd once at open. Demand-paged, so mapping the
     /// full ~32 GB costs no resident memory until a row is actually
     /// touched -- `model_io::ngram_table`'s module doc has the measured
     /// argument for `mmap` over the `pread` streamer at this record size.
-    pub(crate) ngram_table: ResidentBuffer,
+    /// `None` exactly when [`Self::ple_layer`] is. Shared so the PLE
+    /// prefetch worker (`RealQwen4State::ple_prefetch`) can read rows while
+    /// the decode loop holds the state mutably.
+    pub(crate) ngram_table: Option<std::sync::Arc<ResidentBuffer>>,
     /// The decode-time EOS-boundary-aware n-gram context (recurrent state
     /// slot 2 in `docs/QWEN4_PHASE0.md` item 4's table). Reset alongside
     /// the GDN state.
@@ -1159,13 +1186,8 @@ impl RealQwen4State {
                 arch.hyper_connections.lowrank
             ));
         }
-        if !arch.ple.is_active() {
-            return unsupported(
-                "qwen4_exp with no active PLE table is not one this flow can run".to_string(),
-            );
-        }
         let ple_layer = resolve_ple_layer(arch)?;
-        if arch.ple.eos_token_id == 0 {
+        if ple_layer.is_some() && arch.ple.eos_token_id == 0 {
             return unsupported(
                 "arch.ple.eos_token_id is unset; PLE's n-gram context resets at EOS \
                  boundaries and needs one (docs/QWEN4_PHASE0.md item 4)"
@@ -1261,7 +1283,7 @@ impl RealQwen4State {
                     entry(index, &layer_tensor(layer, suffix))?;
                 }
             }
-            if layer == ple_layer {
+            if Some(layer) == ple_layer {
                 for suffix in [
                     "ple.key_proj.weight",
                     "ple.value_proj.weight",
@@ -1276,40 +1298,58 @@ impl RealQwen4State {
         }
         let _ = weights;
 
-        let ngram_layout = model_io::load_ngram_table_layout(install_dir)
-            .map_err(RealForwardError::Model)?
-            .ok_or_else(|| {
-                RealForwardError::Unsupported(
-                    "qwen4_exp needs an ngram_table/ store; this install has none".to_string(),
+        let ngram_store =
+            model_io::load_ngram_table_layout(install_dir).map_err(RealForwardError::Model)?;
+        let (ngram_layout, ngram_table) = match (ple_layer, ngram_store) {
+            (None, None) => (None, None),
+            // The bytes contradict the arch: a table on disk that no layer
+            // reads means the config lost its PLE block, and running without
+            // it would be fluent and wrong.
+            (None, Some(_)) => {
+                return unsupported(
+                    "this install carries an ngram_table/ store but arch.ple declares no \
+                     PLE layer; the manifest and the install disagree"
+                        .to_string(),
                 )
-            })?;
-        let expected_head_dim = arch.ple.head_dim() as u64;
-        if ngram_layout.head_dim != expected_head_dim {
-            return unsupported(format!(
-                "ngram_table/header.json declares head_dim {}, but arch.ple resolves \
-                 {expected_head_dim} ({}head/{}heads)",
-                ngram_layout.head_dim,
-                arch.ple.ple_embed_dim,
-                arch.ple.ngram_heads()
-            ));
-        }
-        // Decode refuses token ids at or past `vocab_size`, but the context
-        // also holds `eos_token_id` from config, so the hash must fit for the
-        // larger of the two. Refusing here beats `ple_ngram_rows`'s per-token
-        // overflow panic.
-        ngram_layout
-            .check_hash_bound((arch.vocab_size - 1).max(arch.ple.eos_token_id))
-            .map_err(RealForwardError::Model)?;
-        let ngram_table = ResidentBuffer::map(
-            &install_dir
-                .join(model_io::NGRAM_TABLE_DIR)
-                .join(model_io::NGRAM_TABLE_BLOB),
-            0,
-            ngram_layout.blob_bytes().ok_or_else(|| {
-                RealForwardError::Unsupported("ngram_table row/record count overflows".to_string())
-            })?,
-        )
-        .map_err(RealForwardError::Model)?;
+            }
+            (Some(_), store) => {
+                let ngram_layout = store.ok_or_else(|| {
+                    RealForwardError::Unsupported(
+                        "qwen4_exp needs an ngram_table/ store; this install has none".to_string(),
+                    )
+                })?;
+                let expected_head_dim = arch.ple.head_dim() as u64;
+                if ngram_layout.head_dim != expected_head_dim {
+                    return unsupported(format!(
+                        "ngram_table/header.json declares head_dim {}, but arch.ple resolves \
+                         {expected_head_dim} ({}head/{}heads)",
+                        ngram_layout.head_dim,
+                        arch.ple.ple_embed_dim,
+                        arch.ple.ngram_heads()
+                    ));
+                }
+                // Decode refuses token ids at or past `vocab_size`, but the context
+                // also holds `eos_token_id` from config, so the hash must fit for the
+                // larger of the two. Refusing here beats `ple_ngram_rows`'s per-token
+                // overflow panic.
+                ngram_layout
+                    .check_hash_bound((arch.vocab_size - 1).max(arch.ple.eos_token_id))
+                    .map_err(RealForwardError::Model)?;
+                let ngram_table = ResidentBuffer::map(
+                    &install_dir
+                        .join(model_io::NGRAM_TABLE_DIR)
+                        .join(model_io::NGRAM_TABLE_BLOB),
+                    0,
+                    ngram_layout.blob_bytes().ok_or_else(|| {
+                        RealForwardError::Unsupported(
+                            "ngram_table row/record count overflows".to_string(),
+                        )
+                    })?,
+                )
+                .map_err(RealForwardError::Model)?;
+                (Some(ngram_layout), Some(ngram_table))
+            }
+        };
 
         let ones: Vec<u8> = (0..hidden)
             .flat_map(|_| 0x3F80u16.to_le_bytes()) // BF16 1.0
@@ -1335,6 +1375,8 @@ impl RealQwen4State {
         let qsa_scores =
             context.new_output_buffer(qsa_scores_bytes.expect("QSA score length checked") as u64);
         let qsa_force_dense = std::env::var("TURBOSPARK_QSA_FORCE_DENSE").as_deref() == Ok("1");
+        let shared_cb = std::env::var("TURBOSPARK_QWEN4_SHARED_CB").as_deref() != Ok("0");
+        let ple_prefetch = std::env::var("TURBOSPARK_QWEN4_PLE_PREFETCH").as_deref() == Ok("1");
         let ple_conv_tail = halfs(PLE_CONV_HISTORY * wide_dim);
         let gdn_norm_capture = GdnNormCapture::from_env(context, arch, shape);
         let layer_boundary_capture = LayerBoundaryCapture::from_env(context, arch, wide_dim);
@@ -1375,6 +1417,8 @@ impl RealQwen4State {
             idx_qk: halfs(idx_projection_len),
             qsa_scores,
             qsa_force_dense,
+            shared_cb,
+            ple_prefetch,
             max_context,
             norms_centered,
             gdn_qkv_raw: halfs(qkv_dim),
@@ -1413,7 +1457,7 @@ impl RealQwen4State {
             ngram_context_len,
             eos_token_id: arch.ple.eos_token_id,
             ngram_layout,
-            ngram_table,
+            ngram_table: ngram_table.map(std::sync::Arc::new),
         })
     }
 
@@ -1477,7 +1521,35 @@ mod ple_layer_tests {
     fn the_baseline_ple_layer_resolves_to_its_gdn_layer() {
         let arch = qwen4_arch();
         assert_eq!(arch.ple.layer_indices(), vec![1]);
-        assert_eq!(resolve_ple_layer(&arch).unwrap(), 1);
+        assert_eq!(resolve_ple_layer(&arch).unwrap(), Some(1));
+    }
+
+    /// `qwen4_moe` (transformers PR 51678) ships `ple_layer_ids: []`. The
+    /// flow must run every layer with no PLE sublayer rather than refuse.
+    #[test]
+    fn an_install_without_ple_resolves_to_no_ple_layer() {
+        let mut arch = qwen4_arch();
+        arch.ple = model_io::PleConfig::NONE;
+        assert_eq!(resolve_ple_layer(&arch).unwrap(), None);
+    }
+
+    /// Two PLE layers is a placement this flow has never run, and the table
+    /// writer places exactly one, so it stays a refusal.
+    #[test]
+    fn two_ple_layers_are_refused() {
+        let mut arch = qwen4_arch();
+        let linear: Vec<i64> = (0..arch.num_layers as usize)
+            .filter(|&l| arch.layer_is_linear(l))
+            .take(2)
+            .map(|l| l as i64 + 1)
+            .collect();
+        arch.ple.layer_ids = linear;
+        match resolve_ple_layer(&arch) {
+            Err(RealForwardError::Unsupported(detail)) => {
+                assert!(detail.contains("exactly one"), "{detail}")
+            }
+            other => panic!("expected Unsupported, got {other:?}"),
+        }
     }
 
     #[test]

@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use gpu::{
-    attention_decode_gqa_supported, autorelease_pool, encode_attention_decode,
+    attention_decode_gqa_one_row_supported, autorelease_pool, encode_attention_decode,
     encode_attention_decode_tq, encode_kv_quantize_tq, read_buffer_bytes, AttentionScratch,
     DecodeAttentionKernel, KvQuantTables, MetalContext, TqAttentionScratch,
     MAX_DECODE_ATTENTION_HEAD_DIM,
@@ -233,6 +233,63 @@ impl KernelBench for AttnDecodeGemma4 {
     }
 }
 
+/// qwen4_exp's attention shape, for `attn_decode_qwen4`, without the install:
+/// 24 q heads over 2 kv heads at head_dim 256 (a group of 12, which the
+/// GQA-shared kernel runs as two sub-groups of 6), 12 full-attention layers
+/// of 48. Below the 2,048-token QSA budget these layers are dense attention
+/// through `encode_attention_decode`; above it they take the indexed kernel,
+/// which this bench does not time.
+fn qwen4_shapes() -> Vec<(&'static str, AttnShape)> {
+    vec![(
+        "qwen4_full_attn",
+        AttnShape {
+            q_heads: 24,
+            kv_heads: 2,
+            head_dim: 256,
+            layers: 12,
+            window: 0,
+            sinks: false,
+        },
+    )]
+}
+
+/// `attn_decode` at qwen4_exp's shape whatever the install, so the GQA split
+/// can be priced while the install's drive is away. Same arms and metrics as
+/// `attn_decode`.
+pub struct AttnDecodeQwen4;
+
+impl KernelBench for AttnDecodeQwen4 {
+    fn name(&self) -> &'static str {
+        "attn_decode_qwen4"
+    }
+
+    fn describe(&self) -> &'static str {
+        "attn_decode at qwen4_exp's 24q/2kv head_dim 256 shape (group 12, GQA split 2), any install"
+    }
+
+    fn cases(&self, _subject: &Subject, _opts: &BenchOpts) -> Result<Vec<Case>, String> {
+        Ok(qwen4_shapes()
+            .into_iter()
+            .map(|(label, s)| Case {
+                label: label.into(),
+                params: json!({"q_heads": s.q_heads, "kv_heads": s.kv_heads,
+                               "head_dim": s.head_dim, "layers": s.layers,
+                               "window": s.window, "sinks": s.sinks}),
+            })
+            .collect())
+    }
+
+    fn run(
+        &self,
+        context: &mut MetalContext,
+        subject: &Subject,
+        case: &Case,
+        opts: &BenchOpts,
+    ) -> Result<BenchResult, String> {
+        AttnDecode.run(context, subject, case, opts)
+    }
+}
+
 /// One timed lane: a dense FP16 kernel through the production dispatcher, or
 /// today's TurboQuant kernel over the same rows quantized once at setup.
 enum Lane {
@@ -253,7 +310,9 @@ pub fn run_shape(
     opts: &BenchOpts,
 ) -> Result<BenchResult, String> {
     let (nq, nkv, head_dim) = (s.q_heads, s.kv_heads, s.head_dim);
-    let gqa = attention_decode_gqa_supported(head_dim, nq, nkv);
+    // The decode encoder's own check: it splits groups above 8 (qwen4_exp's
+    // 12), so the bench prices that shape too.
+    let gqa = attention_decode_gqa_one_row_supported(head_dim, nq, nkv);
     let max_seq = *opts.contexts.iter().max().unwrap_or(&512);
     // A sliding layer's cache holds the window and wraps; a full layer's
     // holds every position.

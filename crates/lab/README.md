@@ -85,7 +85,7 @@ target/release/tslab serve --open
   comparable within one experiment only). Pass
   `--metric` every time.
 - Kernel benches at the install's own shapes (`tslab kernel --list`):
-  `int4_matmul`, `int8_matmul`, `attn_decode`, `attn_decode_gemma4`,
+  `int4_matmul`, `int8_matmul`, `attn_decode`, `attn_decode_gemma4`, `attn_decode_qwen4`,
   `gdn_delta`, `gdn_trajectory`, `rows_attn`,
   `moe_routed`, `qkv_concurrent`, `verify_ladder`, `music3_grid`,
   `whisper_linear`, `vision_encode` (the vision tower per stage on three

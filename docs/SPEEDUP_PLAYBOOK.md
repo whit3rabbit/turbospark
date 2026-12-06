@@ -1293,8 +1293,9 @@ photo-sized image on a large MoE trunk, look at the trunk.
 ### GQA-shared decode attention, other families
 
 The dense llama-flow families (dense Llama, Qwen2, Qwen3, Qwen3-VL, Spark 2.5)
-took the GQA-shared kernel as their default on the 2026-10-29 lab flip: the
-family match in `DecodeScratch`
+took the GQA-shared kernel as their default on the 2026-10-29 lab flip
+(qwen4_exp joined on 2026-12-04 by user decision, without a clean verdict;
+item 8 below): the family match in `DecodeScratch`
 (`crates/runtime/src/real_forward_types.rs`), with
 `TURBOSPARK_ATTN_DECODE_KERNEL=barrier` as the kill arm. What follows is the
 procedure for a family that is not on that list.
@@ -1303,8 +1304,13 @@ Any family whose decode reaches `gpu::encode_attention_decode` with a group
 size above 1 can opt in where its `AttentionScratch` is built:
 `.with_decode_kernel(gpu::DecodeAttentionKernel::GqaShared)`
 (`crates/runtime/src/real_forward_types.rs`). `attention_decode_gqa_supported`
-says which shapes the kernel serves today: head_dim 128 or 256 and up to 8 Q
-heads per KV head. Ring caches and sinks already work (the combine pass is
+says which shapes the multi-row kernel serves: head_dim 128 or 256 and up to
+8 Q heads per KV head. The one-row decode kernel also takes a larger group
+that splits evenly into sub-groups of 8 or fewer
+(`attention_decode_gqa_one_row_supported`, `attention_decode_gqa_split`):
+function constant 78 runs each KV head as that many threadgroup sets, and
+enters the pipeline key only when it is not 1. qwen4_exp's group of 12 runs
+as two sets of 6. Ring caches and sinks already work (the combine pass is
 shared). To enable a family:
 
 1. Confirm its head shapes pass `attention_decode_gqa_supported`. A 512-wide
@@ -1723,6 +1729,45 @@ dispatch probe, a whole-forward verify-width ladder, engagement lines per
 arm, stand-in ablation, a Metal System Trace command, rows per simdgroup as
 a bench axis, a live round-cost table) are listed there with their gates. Its dead ends are recorded
 so they are not re-derived here.
+
+### 8. What the Strata and oMLX comparison adds (2026-12-04)
+
+A read of Strata (`niko1221/strata`) and oMLX for qwen4_exp. Three cheap
+decode lanes landed opt-in with knobs and qwen4exp sweeps
+(`docs/QWEN4_EXP.md`, "Opt-in decode lanes from the Strata and oMLX
+audit"): the GQA split for a group of 12, the shared expert on its own
+command buffer (`qwen4_shared_cb`) and the PLE row prefetch
+(`qwen4_ple_prefetch`).
+
+- **Measured.** `attn_decode_qwen4` (any install) prices the split at
+  0.45 ms against 3.00 ms per token over 12 layers at 2,048 context.
+  Whole-model sweeps on Qwen4-35B-A3B (group 8, so no split) all read
+  noise against a 5.59% null floor on a host with 8.9 GB of swap; shared CB
+  was 3 of 3 positive at +4.0% in the sweep, then 4 of 6 at +8.6% with a CI
+  spanning zero. Finding `qwen4exp.decode-lanes-35b-2026-12-04`.
+- **Applied anyway (2026-12-04).** By user decision, the two lanes that read
+  positive are the qwen4_exp defaults: the shared-expert command buffer
+  (`TURBOSPARK_QWEN4_SHARED_CB=0` turns it off) and GQA decode attention
+  (`TURBOSPARK_ATTN_DECODE_KERNEL=barrier`). The PLE prefetch read -0.6% and
+  stays opt-in. The profile's `shared_cb`, `attn_decode` and `decode_stack`
+  sweeps now take the defaults as baseline; run them on a quiet host to
+  confirm or revert.
+- **Priced and dropped.** A fused GDN decode step (conv, q/k norm, delta,
+  gated norm) saves at most 3 dispatches on each of 36 GDN layers: about
+  0.2 ms per token at 1.87 us per chained dispatch, under 1%. Do not build it
+  for dispatch count alone.
+- **Borderline.** The hyper-connection mixer runs about 10 dispatches, twice
+  per layer; fused to 3 it saves about 1.25 ms per token, 1.5-2%, at the
+  effect floor. Build only with a dispatch probe on the family first.
+- **The large lever.** Strata's prompt rate on a 32 GB M4 is about 4x ours
+  because prefill is expert-major (each expert read once per batch and run
+  over its routed rows). `TURBOSPARK_QWEN4_PREFILL=bank` already reads each
+  selected expert once per batch; the missing half is a grouped expert GEMM
+  over the bank instead of per-token GEMVs. Its gates are the moe_kl sweep
+  and the arena memory oracle.
+- **Evaluator gap.** The qwen4 flow writes no decode digest, so a
+  `bit_exact` sweep there checks nothing at whole-model level. Adding the
+  digest to that flow's run record would make the label true.
 
 ## SPEEDUP-IMPROVE first pass (2026-11-26)
 

@@ -273,6 +273,9 @@ pub(crate) fn stream_mlx(
     } else if family == ModelFamily::Flint {
         repack::parse_flint_quantization(&config_text)
             .map_err(|e| format!("parsing the quantization block: {e}"))?
+    } else if family == ModelFamily::Qwen4Exp {
+        repack::parse_qwen4_quantization(&config_text)
+            .map_err(|e| format!("parsing the quantization block: {e}"))?
     } else {
         repack::parse_gemma4_quantization(&config_text)
             .map_err(|e| format!("parsing the quantization block: {e}"))?
@@ -430,6 +433,34 @@ pub(crate) fn stream_mlx(
         }
     }
 
+    // qwen4_exp: the plain mlx-community and unsloth MLX conversions spell
+    // the trunk `model.*`; the oQ ones already use `language_model.*`.
+    let mut qwen4_mlx_lm = false;
+    if family == ModelFamily::Qwen4Exp {
+        for header in &mut headers {
+            qwen4_mlx_lm |= repack::canonicalize_qwen4_header(header).map_err(|e| e.to_string())?;
+            // The plain conversions also fuse `block_inject_weight` into the
+            // hyper-connection down projection's last `mult` rows.
+            let hc = &arch.hyper_connections;
+            let split = repack::split_qwen4_fused_hc_down(
+                header,
+                u64::try_from(hc.lowrank).unwrap_or(0),
+                u64::try_from(hc.mult).unwrap_or(0),
+            )
+            .map_err(|e| e.to_string())?;
+            // The inject rows were quantized with the fused tensor, so they
+            // take its per-tensor width and group, not the default.
+            for (down, inject) in split {
+                if let Some(&bits) = quant.bits_overrides.get(&down) {
+                    quant.bits_overrides.insert(inject.clone(), bits);
+                }
+                if let Some(&group) = quant.group_overrides.get(&down) {
+                    quant.group_overrides.insert(inject, group);
+                }
+            }
+        }
+    }
+
     // Unlimited-OCR-2: tower tensors into the resident namespace, and the
     // plural `shared_experts` onto the walk's spelling.
     if family == ModelFamily::UnlimitedOcr2 {
@@ -539,6 +570,27 @@ pub(crate) fn stream_mlx(
             None => s as &dyn RangeSource,
         })
         .collect();
+    // mlx-lm's qwen4 conversions (the `model.*` spelling) bake `+1` into the
+    // zero-centred norms, which this runtime applies itself; read them raw.
+    let unshifted: Vec<repack::Qwen4NormUnshift> = if qwen4_mlx_lm {
+        headers
+            .iter()
+            .zip(source_refs.iter().copied())
+            .map(|(h, s)| repack::Qwen4NormUnshift::new(h, s))
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?
+    } else {
+        Vec::new()
+    };
+    let source_refs: Vec<&dyn RangeSource> = if qwen4_mlx_lm {
+        progress(&format!(
+            "mlx-lm qwen4 conversion: {} zero-centred norms read with their +1 removed",
+            unshifted.iter().map(|u| u.len()).sum::<usize>()
+        ));
+        unshifted.iter().map(|u| u as &dyn RangeSource).collect()
+    } else {
+        source_refs
+    };
     let quantized = match (quantize_on_install, source_layout) {
         (Some(bits), Some(layout)) => {
             // The mean cross-checks a norm SHIFT, so only a family that shifts
@@ -1742,7 +1794,11 @@ pub(crate) fn stream_vision_sidecar(
     // trunk-only override this parser refuses must not block a BF16 tower,
     // so a failed parse becomes `None`, and a packed plane is then refused by
     // dtype at the read.
-    let quant = repack::parse_gemma4_quantization(&config_text).ok();
+    let quant = if family == ModelFamily::Qwen4Exp {
+        repack::parse_qwen4_quantization(&config_text).ok()
+    } else {
+        repack::parse_gemma4_quantization(&config_text).ok()
+    };
     let read =
         repack::read_vision_entries_quantized(&shards, &vision_bases, &vision, quant.as_ref())
             .map_err(|e| format!("reading the vision tower: {e}"))?;

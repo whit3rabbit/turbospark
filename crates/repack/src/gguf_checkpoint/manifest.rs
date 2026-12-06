@@ -48,8 +48,15 @@ pub fn gguf_manifest_quant(header: &GgufHeader, plan: &Plan<'_>) -> serde_json::
     // (`transcode::gemma3_tensor_is_transcoded`), so a slot probing one
     // describes a raw BF16 matrix, which the resident BF16 GEMV serves.
     let gemma3 = header.architecture() == Some("gemma3");
+    // Qwen4Exp BF16 sources (unsloth's UD-Q8_K_XL keeps attention, the GDN
+    // and indexer projections and the shared experts BF16) pass through the
+    // walk as raw BF16 resident matrices, so their slot is raw 16-bit too.
+    // Declared as GGUF `BF16` it named a block type with no kernel, and
+    // `validate_quant` refused a 58 GiB install after the download. Scoped to
+    // the family that was run end to end, as the Gemma 3 rule is.
+    let qwen4exp = header.architecture() == Some("qwen4exp");
     let slot = |ggml: &str| {
-        if gemma3 && ggml == "Q5_0" {
+        if (gemma3 && ggml == "Q5_0") || (qwen4exp && ggml == "BF16") {
             return serde_json::json!({
                 "weightBits": 16,
                 "scheme": "raw",
@@ -131,4 +138,95 @@ pub fn gguf_manifest_quant(header: &GgufHeader, plan: &Plan<'_>) -> serde_json::
         "sharedExpert": slot(shared),
         "routedExpert": routed_slot,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::plan::RoutedSource;
+    use super::*;
+    use crate::gguf_header::{GgufTensorInfo, GgufValue};
+
+    const F32: u32 = 0;
+    const Q8_0: u32 = 8;
+    const BF16: u32 = 30;
+
+    /// The UD-Q8_K_XL shape in miniature: BF16 attention and shared expert,
+    /// Q8_0 embedding and routed experts, F32 router.
+    fn header(arch: &str) -> GgufHeader {
+        let info = |ggml_type| GgufTensorInfo {
+            ggml_type,
+            dims: vec![64, 64],
+            offset: 0,
+        };
+        let mut tensors = BTreeMap::new();
+        for (name, t) in [
+            ("token_embd.weight", Q8_0),
+            ("blk.3.attn_q.weight", BF16),
+            ("blk.0.ffn_gate_inp.weight", F32),
+            ("blk.0.ffn_gate_shexp.weight", BF16),
+            ("blk.0.ffn_gate_exps.weight", Q8_0),
+        ] {
+            tensors.insert(name.to_string(), info(t));
+        }
+        let mut metadata = BTreeMap::new();
+        metadata.insert(
+            "general.architecture".to_string(),
+            GgufValue::String(arch.to_string()),
+        );
+        GgufHeader {
+            version: 3,
+            metadata,
+            tensors,
+            alignment: 32,
+            data_region_start: 0,
+        }
+    }
+
+    fn quant(header: &GgufHeader) -> serde_json::Value {
+        let mut routed = BTreeMap::new();
+        routed.insert(
+            0,
+            vec![RoutedSource {
+                name: "blk.0.ffn_gate_exps.weight",
+                roles: vec!["gate"],
+            }],
+        );
+        let plan = Plan {
+            resident: Vec::new(),
+            ngram: None,
+            routed,
+            ignored: Vec::new(),
+            rope_freqs: None,
+            muse_qk_norms: Vec::new(),
+        };
+        gguf_manifest_quant(header, &plan)
+    }
+
+    /// The only form `validate_quant` admits for an unquantized 16-bit slot
+    /// (its `raw_bf16` arm, on embedding, attention and shared expert).
+    fn raw16() -> serde_json::Value {
+        serde_json::json!({
+            "weightBits": 16, "scheme": "raw", "scaleType": "none",
+            "biasType": "none", "groupSize": 0,
+        })
+    }
+
+    #[test]
+    fn qwen4exp_bf16_slots_are_declared_raw_bf16() {
+        let q = quant(&header("qwen4exp"));
+        assert_eq!(q["attention"], raw16());
+        assert_eq!(q["sharedExpert"], raw16());
+        assert_eq!(q["embedding"]["ggmlType"], "Q8_0");
+        assert_eq!(q["routedExpert"]["ggmlType"], "Q8_0");
+        assert_eq!(q["router"]["scheme"], "affine");
+    }
+
+    /// Another family's BF16 keeps its GGUF declaration (and its refusal):
+    /// only Qwen4Exp's BF16 path was run end to end.
+    #[test]
+    fn other_families_keep_the_gguf_bf16_declaration() {
+        let q = quant(&header("qwen35moe"));
+        assert_eq!(q["attention"]["scheme"], "gguf");
+        assert_eq!(q["attention"]["ggmlType"], "BF16");
+    }
 }

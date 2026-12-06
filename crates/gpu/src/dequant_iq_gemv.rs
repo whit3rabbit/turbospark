@@ -239,6 +239,35 @@ pub fn encode_embed_lookup_iq1_m(
     Ok(())
 }
 
+/// Encodes a selected IQ4_NL embedding row into `out` (`d` halfs), scaled by
+/// `out_scale`. First carrier: unsloth's Qwen4-35B-A3B UD-Q4_K_XL GGUF, which
+/// keeps `token_embd` at IQ4_NL.
+pub fn encode_embed_lookup_iq4_nl(
+    context: &mut MetalContext,
+    pass: &crate::context::PassEncoder,
+    table: (&metal::Buffer, u64),
+    out: (&metal::Buffer, u64),
+    token_id: u32,
+    d: u32,
+    out_scale: f32,
+) -> Result<(), GpuError> {
+    assert_eq!(d as usize % IQ4_NL_BLOCK_ELEMS, 0);
+    let pipeline =
+        context.pipeline(SOURCE, "embed_lookup_iq4_nl", &no_function_constants(), b"")?;
+    pass.encode_threads_3d(
+        &pipeline,
+        &[(table.0, 0, table.1), (out.0, 1, out.1)],
+        &[
+            (u32_bytes(&token_id), 2),
+            (u32_bytes(&d), 3),
+            (crate::bytes::f32_bytes(&out_scale), 4),
+        ],
+        (d as u64, 1, 1),
+        (64, 1, 1),
+    );
+    Ok(())
+}
+
 /// Encodes a selected IQ4_XS embedding row into `out` (`d` halfs), scaled by
 /// `out_scale`. GGUF keeps each token row as `d / 256` contiguous 136-byte
 /// blocks; this lookup uses the same codebook and biased sub-block scale as

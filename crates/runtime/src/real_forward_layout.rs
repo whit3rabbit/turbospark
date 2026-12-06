@@ -263,6 +263,11 @@ pub(crate) enum RoutedBlobLayout {
     /// of `mlx-community/flint-mixed-3-4bit`. Same nine sub-tensors as
     /// [`Self::Affine`]; only the weight runs are 3/8 byte per element.
     AffineInt3,
+    /// MLX affine at 5, 6 or 8 bits (group 64, BF16 companions), read by the
+    /// width-generic pair (`gpu::encode_moe_phase{1,2}_affine_wide`). The
+    /// mlx-community and unsloth Qwen4-35B-A3B repos route at these widths.
+    /// Same nine sub-tensors; the weight runs are `bits`/8 byte per element.
+    AffineWide(u8),
     /// GGUF Q8_0 blocks (Gemma 4's published GGUF is Q8_0 throughout).
     GgufQ8_0,
     /// GGUF Q4_K superblocks (Qwen 3.6's Q4_K_M puts its experts here).
@@ -359,7 +364,9 @@ impl RoutedBlobLayout {
             // INT3 reflects the INT4 kernel on purpose: same library, same
             // `RoutedBlobs` struct (pinned by `moe_decode_int3.rs`), so one
             // argument buffer serves a mixed-width install.
-            RoutedBlobLayout::Affine | RoutedBlobLayout::AffineInt3 => {
+            RoutedBlobLayout::Affine
+            | RoutedBlobLayout::AffineInt3
+            | RoutedBlobLayout::AffineWide(_) => {
                 (gpu::moe_decode_source(), "moe_phase1_gate_up_act_u16load")
             }
             RoutedBlobLayout::GgufQ8_0
@@ -452,8 +459,9 @@ fn require_ascending_layers(
 /// admits no other affine shape on `routedExpert`), so a `[rows, cols]` run at
 /// `b` bits is `rows*cols*b/8` bytes against `rows*cols/32` scale bytes: the
 /// ratio is `4*b`. The writer spells every affine weight run `"u32"`, so the
-/// sizes are the only structural record of the width. Anything but 3 or 4 is
-/// refused rather than read as INT4, which a 2-bit blob would otherwise be.
+/// sizes are the only structural record of the width. Anything but 3, 4, 5, 6
+/// or 8 is refused rather than read as INT4, which a 2-bit blob would
+/// otherwise be.
 fn affine_layout_of(
     subs: &std::collections::BTreeMap<String, model_io::SubTensorEntry>,
     role: &str,
@@ -469,9 +477,10 @@ fn affine_layout_of(
     match bits {
         Some(4) => Ok(RoutedBlobLayout::Affine),
         Some(3) => Ok(RoutedBlobLayout::AffineInt3),
+        Some(bits @ (5 | 6 | 8)) => Ok(RoutedBlobLayout::AffineWide(bits as u8)),
         _ => Err(RealForwardError::Unsupported(format!(
             "layer {layer} routed {role} is {weight} weight bytes against {scales} scale bytes, \
-             which is not 3- or 4-bit affine at group 64; no routed kernel reads it"
+             which is not 3-, 4-, 5-, 6- or 8-bit affine at group 64; no routed kernel reads it"
         ))),
     }
 }
@@ -815,18 +824,34 @@ mod tests {
         assert_eq!(routed[0].phase2, RoutedBlobLayout::AffineInt3);
     }
 
-    /// A 2-bit (or 8-bit) affine blob has no routed kernel here. It used to
-    /// resolve to `Affine` and be read as INT4: finite, ordered, wrong.
+    #[test]
+    fn affine_routed_wide_widths_resolve_to_the_generic_pair() {
+        let qwen4 = model_io::ModelFamily::Qwen4Exp;
+        for bits in [5u8, 6, 8] {
+            let b = u64::from(bits);
+            let routed =
+                routed_layouts_from_layout(&affine_layout(b, b), qwen4).expect("wide width");
+            assert_eq!(routed[0].phase1, RoutedBlobLayout::AffineWide(bits));
+            assert_eq!(routed[0].phase2, RoutedBlobLayout::AffineWide(bits));
+        }
+        // unsloth's MLX 4-bit routes some layers' down at 5 under 4-bit gate/up.
+        let routed = routed_layouts_from_layout(&affine_layout(4, 5), qwen4).expect("mixed");
+        assert_eq!(routed[0].phase1, RoutedBlobLayout::Affine);
+        assert_eq!(routed[0].phase2, RoutedBlobLayout::AffineWide(5));
+    }
+
+    /// A 2-bit (or 7-bit) affine blob has no routed kernel here. 2-bit used
+    /// to resolve to `Affine` and be read as INT4: finite, ordered, wrong.
     #[test]
     fn affine_routed_widths_without_kernels_are_refused() {
-        for bits in [2, 8] {
+        for bits in [2, 7] {
             let err = routed_layouts_from_layout(
                 &affine_layout(bits, bits),
                 model_io::ModelFamily::Flint,
             )
             .expect_err("no kernel at this width");
             assert!(
-                matches!(&err, RealForwardError::Unsupported(m) if m.contains("not 3- or 4-bit")),
+                matches!(&err, RealForwardError::Unsupported(m) if m.contains("not 3-, 4-, 5-, 6- or 8-bit")),
                 "{bits}-bit: {err:?}"
             );
         }

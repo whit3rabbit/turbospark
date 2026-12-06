@@ -167,8 +167,10 @@ pub(crate) fn validate_quant(quant: &ManifestQuant) -> Result<(), ModelError> {
         // dynamic-quant checkpoint ships Q2 experts under a Q4 core. And
         // 3-bit, on this slot only: `mlx-community/flint-mixed-3-4bit`
         // requantizes Flint's routed experts to MLX INT3 (the
-        // `moe_*_int3` pair) and keeps everything else at 4 or 8.
-        ("routedExpert", &quant.routed_expert, &[2, 3, 4]),
+        // `moe_*_int3` pair) and keeps everything else at 4 or 8. 5, 6 and 8
+        // are the width-generic pair (`moe_*_int{5,6,8}`), which the
+        // mlx-community and unsloth Qwen4-35B-A3B repos route at.
+        ("routedExpert", &quant.routed_expert, &[2, 3, 4, 5, 6, 8]),
     ];
     // A slot that is byte-for-byte the ATTENTION slot is a DEFAULTED
     // statement about a component the model does not have, not a claim about

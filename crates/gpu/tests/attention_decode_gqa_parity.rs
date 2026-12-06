@@ -15,8 +15,10 @@
 
 use half::{bf16, f16};
 use turbospark_gpu::{
-    autorelease_pool, encode_attention_decode, encode_attention_decode_gqa, read_half_buffer,
-    AttentionScratch, DecodeAttentionKernel, MetalContext,
+    attention_decode_gqa_one_row_supported, attention_decode_gqa_split,
+    attention_decode_gqa_supported, autorelease_pool, encode_attention_decode,
+    encode_attention_decode_gqa, read_half_buffer, AttentionScratch, DecodeAttentionKernel,
+    MetalContext,
 };
 
 struct Case {
@@ -415,6 +417,129 @@ fn encoder_routes_on_the_scratch_kernel_choice() {
         bits(&routed_gqa),
         bits(&explicit_gqa),
         "GqaShared scratch did not run the GQA launch"
+    );
+    assert_ne!(
+        bits(&routed_gqa),
+        bits(&routed_barrier),
+        "the two kernels agreed bit for bit, so this case cannot tell which one ran"
+    );
+    let want = reference(&case, &fx, scale);
+    assert!(max_err(&routed_gqa, &want) < TOL);
+}
+
+/// qwen4_exp's shape: 24 Q heads over 2 KV heads at head_dim 256, a group
+/// of 12 that does not fit one threadgroup's registers. The kernel runs it
+/// as two sub-groups of 6 per KV head; each sub-group must read ITS KV
+/// head's rows and write ITS Q heads' partials. A wrong KV head (dropping
+/// the split from the K/V address) or a wrong output row both stay finite
+/// and normalized, so the reference catches them, not a NaN.
+#[test]
+fn qwen4_group_of_twelve_runs_as_two_sub_groups() {
+    assert_eq!(attention_decode_gqa_split(12), Some(2));
+    assert_eq!(attention_decode_gqa_split(6), Some(1));
+    assert_eq!(attention_decode_gqa_split(8), Some(1));
+    assert_eq!(attention_decode_gqa_split(16), Some(2));
+    assert!(attention_decode_gqa_one_row_supported(256, 24, 2));
+    assert!(attention_decode_gqa_one_row_supported(256, 12, 1));
+    // The multi-row kernel has no split: its check must not widen.
+    assert!(!attention_decode_gqa_supported(256, 24, 2));
+    for seq_len in [1, 7, 300, 2049, 4097] {
+        check(
+            Case {
+                head_dim: 256,
+                num_q_heads: 24,
+                num_kv_heads: 2,
+                seq_len,
+                kv_start: 0,
+                ring: 0,
+                sinks: false,
+            },
+            &[(8, 1, 1), (8, 16, 4), (16, 16, 2), (4, 8, 3)],
+        );
+    }
+}
+
+/// One KV head with all 12 Q heads, plus a window over a wrapped ring at
+/// the qwen4 shape, so a split that only worked with two KV heads or a
+/// linear layout cannot pass.
+#[test]
+fn split_groups_on_one_kv_head_and_a_wrapped_ring() {
+    check(
+        Case {
+            head_dim: 256,
+            num_q_heads: 12,
+            num_kv_heads: 1,
+            seq_len: 777,
+            kv_start: 0,
+            ring: 0,
+            sinks: false,
+        },
+        &[(8, 16, 4), (16, 8, 2), (2, 4, 1)],
+    );
+    check(
+        Case {
+            head_dim: 256,
+            num_q_heads: 24,
+            num_kv_heads: 2,
+            seq_len: 1500,
+            kv_start: 988,
+            ring: 512,
+            sinks: false,
+        },
+        &[(8, 8, 4), (16, 16, 2)],
+    );
+}
+
+/// A GqaShared scratch at the qwen4 shape now takes the GQA launch instead
+/// of falling back to the barrier kernel. `gqa_launch` sizes chunks by the
+/// four virtual heads: 32 threadgroups / 4 = 8 chunks below 16K positions.
+#[test]
+fn encoder_routes_the_qwen4_shape_to_the_split_launch() {
+    if std::env::var_os("TURBOSPARK_ATTN_DECODE_KERNEL").is_some() {
+        eprintln!("TURBOSPARK_ATTN_DECODE_KERNEL is set; skipping the routing check");
+        return;
+    }
+    let case = Case {
+        head_dim: 256,
+        num_q_heads: 24,
+        num_kv_heads: 2,
+        seq_len: 4097,
+        kv_start: 0,
+        ring: 0,
+        sinks: false,
+    };
+    let mut context = MetalContext::new().expect("Metal device");
+    let scale = 1.0 / (case.head_dim as f32).sqrt();
+    let fx = fixture(&case);
+    let explicit_gqa = run(
+        &mut context,
+        &case,
+        &fx,
+        scale,
+        Some((8, 8, 4)),
+        DecodeAttentionKernel::Barrier,
+    );
+    let routed_gqa = run(
+        &mut context,
+        &case,
+        &fx,
+        scale,
+        None,
+        DecodeAttentionKernel::GqaShared,
+    );
+    let routed_barrier = run(
+        &mut context,
+        &case,
+        &fx,
+        scale,
+        None,
+        DecodeAttentionKernel::Barrier,
+    );
+    let bits = |v: &[f16]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    assert_eq!(
+        bits(&routed_gqa),
+        bits(&explicit_gqa),
+        "GqaShared scratch did not run the split GQA launch"
     );
     assert_ne!(
         bits(&routed_gqa),

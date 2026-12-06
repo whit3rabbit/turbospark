@@ -230,14 +230,23 @@ pub fn evaluate_config(
     // Flint parses through its own reader, as the install walk does
     // (`stream.rs`): it renames MLX per-tensor keys and admits 3-bit routed
     // experts, which the generic reader refuses.
+    //
+    // qwen4_exp has its own reader too: its MLX conversions mix 3/5/6/8-bit
+    // widths and group-128 tensors, which the install rewrites losslessly
+    // (`repack::reexpressed_affine_bits`) or reads with wide routed pairs.
     let flint = family == ModelFamily::Flint;
+    let qwen4 = family == ModelFamily::Qwen4Exp;
     let parsed_quant = if flint {
         repack::parse_flint_quantization(config_text)
+    } else if qwen4 {
+        repack::parse_qwen4_quantization(config_text)
     } else {
         repack::parse_gemma4_quantization(config_text)
     };
-    let family_admits =
-        |name: &str, bits: u32, gs: u32| flint && repack::flint_admits_affine_shape(name, bits, gs);
+    let family_admits = |name: &str, bits: u32, gs: u32| {
+        (flint && repack::flint_admits_affine_shape(name, bits, gs))
+            || (qwen4 && repack::qwen4_admits_affine_shape(name, bits, gs))
+    };
     match parsed_quant {
         Ok(quant) => {
             // An mxfp4 checkpoint has one legal default shape, which the
@@ -249,7 +258,10 @@ pub fn evaluate_config(
                 report.affine = Some((quant.default_bits, quant.group_size));
             }
             let mut bad: Vec<(u32, u32)> = Vec::new();
-            if !mxfp4 && !repack::is_supported_affine_shape(quant.default_bits, quant.group_size) {
+            if !mxfp4
+                && !repack::is_supported_affine_shape(quant.default_bits, quant.group_size)
+                && !family_admits("<default>", quant.default_bits, quant.group_size)
+            {
                 bad.push((quant.default_bits, quant.group_size));
             }
             for (name, bits) in &quant.bits_overrides {

@@ -42,6 +42,139 @@ fn ple_conv_shape(wide_dim: usize) -> Result<gpu::GdnShape, RealForwardError> {
     Ok(shape)
 }
 
+/// The host half of one PLE step for an already-advanced n-gram context:
+/// the 16 row ids, their dequantized rows concatenated to `hidden`, as FP16
+/// little-endian bytes ready for `qwen4.ngram_emb`. Pure (reads the mapped
+/// table, writes nothing), so the prefetch worker can run it off the
+/// decode thread and produce the same bytes.
+pub(crate) fn ple_embedding_f16(
+    layout: &model_io::NgramTableLayout,
+    table: &[u8],
+    ctx: &[i64],
+    heads_per_ngram: usize,
+    hidden: usize,
+) -> Result<Vec<u8>, RealForwardError> {
+    let rows = model_io::ple_ngram_rows(
+        ctx,
+        heads_per_ngram as i64,
+        &layout.multipliers,
+        &layout.head_vocab_sizes,
+        &layout.head_offsets,
+    );
+    let head_dim = layout.head_dim as usize;
+    let mut emb = Vec::with_capacity(hidden);
+    for &gid in &rows {
+        let offset = layout.row_offset(gid).ok_or_else(|| {
+            RealForwardError::Unsupported(format!(
+                "PLE row id {gid} is outside the n-gram table's {} rows",
+                layout.rows
+            ))
+        })? as usize;
+        let record_bytes = layout.record_bytes as usize;
+        let record = &table[offset..offset + record_bytes];
+        let weight_bytes = layout.weight_bytes as usize;
+        let scale_bytes = layout.scale_bytes as usize;
+        let packed = &record[..weight_bytes];
+        let dequanted = match layout.ggml_type.as_deref() {
+            Some(name) => dequantize_inline_row(name, packed, head_dim)?,
+            None => {
+                let rest = &record[weight_bytes..];
+                let (scales, biases) = rest.split_at(scale_bytes);
+                compute::dequant_ngram_row_bits(
+                    packed,
+                    scales,
+                    biases,
+                    head_dim,
+                    layout.group_size as usize,
+                    layout.bits as usize,
+                )
+            }
+        };
+        emb.extend_from_slice(&dequanted);
+    }
+    if emb.len() != hidden {
+        return Err(RealForwardError::Unsupported(format!(
+            "PLE's 16-head concat produced {} values, expected hidden ({hidden})",
+            emb.len()
+        )));
+    }
+    Ok(emb
+        .iter()
+        .flat_map(|&v| f16::from_f32(v).to_bits().to_le_bytes())
+        .collect())
+}
+
+/// Dequantizes one inline GGUF PLE row. The arms are exactly
+/// `model_io::ngram_inline_row_type`'s names; a type listed there with no arm
+/// here is refused rather than read as some other type
+/// (`inline_row_decoder_covers_every_listed_type`).
+fn dequantize_inline_row(
+    name: &str,
+    packed: &[u8],
+    head_dim: usize,
+) -> Result<Vec<f32>, RealForwardError> {
+    use compute::quant_gguf as q;
+    Ok(match name {
+        "iq4_nl" => compute::quant_gguf_iq::dequantize_iq4_nl(packed, head_dim),
+        "q4_0" => q::dequantize_q4_0(packed, head_dim),
+        "q4_1" => q::dequantize_q4_1(packed, head_dim),
+        "q5_0" => q::dequantize_q5_0(packed, head_dim),
+        "q5_1" => q::dequantize_q5_1(packed, head_dim),
+        "q8_0" => q::dequantize_q8_0(packed, head_dim),
+        "f16" => packed
+            .chunks_exact(2)
+            .map(|b| f16::from_le_bytes([b[0], b[1]]).to_f32())
+            .collect(),
+        "bf16" => packed
+            .chunks_exact(2)
+            .map(|b| half::bf16::from_le_bytes([b[0], b[1]]).to_f32())
+            .collect(),
+        "f32" => packed
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect(),
+        other => {
+            return Err(RealForwardError::Unsupported(format!(
+                "PLE n-gram row type {other:?} has no decoder"
+            )))
+        }
+    })
+}
+
+/// A PLE embedding being built on a worker thread
+/// (`RealQwen4State::ple_prefetch`).
+pub(crate) type PlePrefetch = std::thread::JoinHandle<Result<Vec<u8>, String>>;
+
+/// Advances `ngram_context` for `token` on the calling thread (it is
+/// recurrent state and must step exactly once per token), then builds that
+/// token's embedding on a worker so the row reads and dequant overlap the
+/// layers before the PLE layer. Join it with [`join_ple_prefetch`] and pass
+/// the bytes to [`encode_ple_layer`].
+pub(crate) fn spawn_ple_prefetch(
+    qwen4: &mut RealQwen4State,
+    token: i32,
+    heads_per_ngram: usize,
+    hidden: usize,
+) -> Option<PlePrefetch> {
+    // No PLE layer (no table): nothing to prefetch, and the context must not
+    // step, exactly as on the inline path.
+    let table = std::sync::Arc::clone(qwen4.ngram_table.as_ref()?);
+    let layout = qwen4.ngram_layout.clone()?;
+    let ctx = qwen4.ngram_context.step(token as i64, qwen4.eos_token_id);
+    Some(std::thread::spawn(move || {
+        ple_embedding_f16(&layout, table.data(), &ctx, heads_per_ngram, hidden)
+            .map_err(|e| e.to_string())
+    }))
+}
+
+/// Waits for [`spawn_ple_prefetch`]'s worker.
+pub(crate) fn join_ple_prefetch(handle: PlePrefetch) -> Result<Vec<u8>, RealForwardError> {
+    handle
+        .join()
+        .map_err(|_| RealForwardError::Unsupported("PLE prefetch worker panicked".to_string()))?
+        .map_err(RealForwardError::Unsupported)
+}
+
 /// Encodes one PLE layer step: the host-side n-gram hash and table lookup,
 /// then the GPU half (`key`/`value`/`query`/`ple_gate`/dilated conv),
 /// returning the `hc_count * hidden`-wide value the caller adds directly
@@ -75,68 +208,39 @@ pub(crate) fn encode_ple_layer(
     heads_per_ngram: usize,
     token: i32,
     emb_row_offset: u64,
+    prefetched: Option<Vec<u8>>,
 ) -> Result<(), RealForwardError> {
     let gpu_err = RealForwardError::Gpu;
     let hc_count = qwen4.hc_count;
     let wide_dim = hidden * hc_count;
-    let layer = qwen4.ple_layer;
+    // Callers only reach this on `Some(layer) == qwen4.ple_layer`, so `None`
+    // here is a dispatch bug, refused rather than unwrapped.
+    let missing = || {
+        RealForwardError::Unsupported(
+            "encode_ple_layer reached on an install with no PLE table".to_string(),
+        )
+    };
+    let layer = qwen4.ple_layer.ok_or_else(missing)?;
     let name = |suffix: &str| layer_tensor(layer, &format!("ple.{suffix}"));
 
     // --- HOST: hash, 16 row lookups, dequant, concatenate ---
-    let ctx = qwen4.ngram_context.step(token as i64, qwen4.eos_token_id);
-    let rows = model_io::ple_ngram_rows(
-        &ctx,
-        heads_per_ngram as i64,
-        &qwen4.ngram_layout.multipliers,
-        &qwen4.ngram_layout.head_vocab_sizes,
-        &qwen4.ngram_layout.head_offsets,
-    );
-    let head_dim = qwen4.ngram_layout.head_dim as usize;
-    let mut emb = Vec::with_capacity(hidden);
-    let table = qwen4.ngram_table.data();
-    for &gid in &rows {
-        let offset = qwen4.ngram_layout.row_offset(gid).ok_or_else(|| {
-            RealForwardError::Unsupported(format!(
-                "PLE row id {gid} is outside the n-gram table's {} rows",
-                qwen4.ngram_layout.rows
-            ))
-        })? as usize;
-        let record_bytes = qwen4.ngram_layout.record_bytes as usize;
-        let record = &table[offset..offset + record_bytes];
-        let weight_bytes = qwen4.ngram_layout.weight_bytes as usize;
-        let scale_bytes = qwen4.ngram_layout.scale_bytes as usize;
-        let packed = &record[..weight_bytes];
-        let dequanted = match qwen4.ngram_layout.ggml_type.as_deref() {
-            Some("iq4_nl") => compute::quant_gguf_iq::dequantize_iq4_nl(packed, head_dim),
-            None => {
-                let rest = &record[weight_bytes..];
-                let (scales, biases) = rest.split_at(scale_bytes);
-                compute::dequant_ngram_row(
-                    packed,
-                    scales,
-                    biases,
-                    head_dim,
-                    qwen4.ngram_layout.group_size as usize,
-                )
-            }
-            Some(other) => {
-                return Err(RealForwardError::Unsupported(format!(
-                    "PLE n-gram row type {other:?} has no decoder"
-                )))
-            }
-        };
-        emb.extend_from_slice(&dequanted);
-    }
-    if emb.len() != hidden {
-        return Err(RealForwardError::Unsupported(format!(
-            "PLE's 16-head concat produced {} values, expected hidden ({hidden})",
-            emb.len()
-        )));
-    }
-    let emb_f16: Vec<u8> = emb
-        .iter()
-        .flat_map(|&v| f16::from_f32(v).to_bits().to_le_bytes())
-        .collect();
+    // A prefetched embedding already advanced `ngram_context` for this
+    // token (`spawn_ple_prefetch`), so it must not be stepped again.
+    let emb_f16 = match prefetched {
+        Some(bytes) => bytes,
+        None => {
+            let ngram_layout = qwen4.ngram_layout.as_ref().ok_or_else(missing)?;
+            let ngram_table = qwen4.ngram_table.as_ref().ok_or_else(missing)?;
+            let ctx = qwen4.ngram_context.step(token as i64, qwen4.eos_token_id);
+            ple_embedding_f16(
+                ngram_layout,
+                ngram_table.data(),
+                &ctx,
+                heads_per_ngram,
+                hidden,
+            )?
+        }
+    };
     gpu::write_buffer_bytes(&qwen4.ngram_emb, emb_row_offset as usize, &emb_f16);
 
     // --- GPU: key = norm_key(key_proj(emb)).view(C, H) ---
@@ -261,4 +365,61 @@ pub(crate) fn encode_ple_layer(
     )
     .map_err(gpu_err)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dequantize_inline_row;
+
+    #[test]
+    fn inline_row_decoder_covers_every_listed_type() {
+        for name in [
+            "iq4_nl", "q4_0", "q4_1", "q5_0", "q5_1", "q8_0", "f16", "bf16", "f32",
+        ] {
+            let row_type = model_io::ngram_inline_row_type(name).expect("listed");
+            let head_dim = 160usize;
+            let bytes = (head_dim as u64 / row_type.block_elements * row_type.block_bytes) as usize;
+            let row = dequantize_inline_row(name, &vec![0u8; bytes], head_dim)
+                .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            assert_eq!(row.len(), head_dim, "{name}");
+        }
+        assert!(dequantize_inline_row("q4_k", &[0u8; 144], 256).is_err());
+    }
+
+    /// Each row type decodes its own known bytes. A swapped arm (Q5_1 read
+    /// as Q5_0, BF16 read as F16) gives finite wrong values, so the values
+    /// are pinned rather than only the length.
+    #[test]
+    fn inline_rows_decode_to_their_types_values() {
+        // Q8_0: f16 scale 0.5, then quants 0..32 -> 0.0, 0.5, 1.0, ...
+        let mut q8 = 0x3800u16.to_le_bytes().to_vec();
+        q8.extend((0..32).map(|i| i as u8));
+        let row = dequantize_inline_row("q8_0", &q8, 32).unwrap();
+        assert_eq!(row[0], 0.0);
+        assert_eq!(row[3], 1.5);
+        assert_eq!(row[31], 15.5);
+
+        // Q5_1: d = 1.0, m = -16.0, every 5-bit quant 0 except value 0,
+        // whose low nibble is 3 and whose high bit is set (3 + 16 = 19).
+        let mut q51 = 0x3c00u16.to_le_bytes().to_vec(); // d
+        q51.extend(0xcc00u16.to_le_bytes()); // m = -16.0
+        q51.extend(1u32.to_le_bytes()); // qh: bit 0 -> value 0's high bit
+        let mut qs = [0u8; 16];
+        qs[0] = 3;
+        q51.extend(qs);
+        let row = dequantize_inline_row("q5_1", &q51, 32).unwrap();
+        assert_eq!(row[0], 3.0, "19 * 1.0 - 16.0");
+        assert_eq!(row[1], -16.0);
+        // Read as Q5_0 the same bytes are a different layout; the arm must
+        // not route there.
+        assert_ne!(
+            dequantize_inline_row("q5_0", &q51[..22], 32).unwrap()[0],
+            row[0]
+        );
+
+        // BF16 1.5 is 0x3fc0; as F16 the same bits are ~1.94.
+        let bf = 0x3fc0u16.to_le_bytes();
+        assert_eq!(dequantize_inline_row("bf16", &bf, 1).unwrap(), vec![1.5]);
+        assert_ne!(dequantize_inline_row("f16", &bf, 1).unwrap(), vec![1.5]);
+    }
 }
