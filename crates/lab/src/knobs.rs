@@ -353,6 +353,20 @@ pub const KNOBS: &[Knob] = &[
         engagement: &[on("1", "routed_batch")],
     },
     Knob {
+        // The expert-grouped routed pair on K-quant qwen4_exp installs. It
+        // needs routed_batch=1 in the same arm (refused otherwise), and is
+        // bit-exact against it (crates/bench/tests/qwen4exp_grouped_prefill_gate.rs).
+        name: "qwen4_grouped_moe",
+        env: "TURBOSPARK_QWEN4_GROUPED_MOE",
+        values: &["<unset>", "1"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::BitExact,
+        families: &["qwen4exp"],
+        quotable: true,
+        doc: "docs/ENV.md",
+        engagement: &[on("1", "qwen4_grouped_moe")],
+    },
+    Knob {
         // The routed batch's read-ahead: the next sub-batch's pread under
         // the GPU running the previous one. Slot choice only, so exact. The
         // line prints only when a sub-batch actually read ahead, so an arm
