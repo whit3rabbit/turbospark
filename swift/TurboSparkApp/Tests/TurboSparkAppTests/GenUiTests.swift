@@ -1,121 +1,159 @@
 import Foundation
+import TurboSpark
 import XCTest
 
 @testable import TurboSparkApp
 
-/// ZP-06 Gen UI: the closed schema is the security boundary, so each refusal
-/// is pinned. There is no web view on this path, so there is nothing to load,
-/// and these tests prove that markup stays inert data.
+/// Gen UI: OpenUI Lang through the real Rust renderer, read into the closed
+/// node set. The node reader and the step filter are the security boundary
+/// on the Swift side, so each refusal is pinned. There is no web view on this
+/// path, so markup can only ever be inert text.
 final class GenUiTests: XCTestCase {
-    private func parse(_ object: [String: Any]) -> Result<GenUiSpec, GenUiError> {
-        let data = try! JSONSerialization.data(withJSONObject: object)
-        return GenUiParser.parse(String(decoding: data, as: UTF8.self))
+    private func card(_ source: String, state: [String: JSONValue] = [:]) -> GenUiCard? {
+        GenUiCardSource.card(source, isFinal: true, state: state)
     }
 
-    private let slider: [String: Any] = ["type": "slider", "id": "rate", "label": "Rate", "min": 0, "max": 10, "step": 0.5, "value": 5, "unit": "%"]
+    private let loan = """
+        root = Card("Loan", [s, t, b])
+        $rate = 3
+        s = Slider("Rate", $rate, 0, 10, 0.5, "%")
+        t = Text("Rate is " + $rate)
+        b = Button("Ask", @ToAssistant("Explain " + $rate + "%"))
+        """
 
-    private func spec(_ components: [[String: Any]]) -> [String: Any] {
-        ["title": "T", "components": components]
+    func testEveryComponentKindReadsIntoANode() throws {
+        let source = """
+            root = Card("All", [Stack([a, b], "row"), c, d, e, f, g, h])
+            $n = 2
+            $on = true
+            $mode = "b"
+            a = Text("Head", "heading")
+            b = Slider("N", $n, 0, 5)
+            c = Stepper("N", $n, 0, 5, 1, "x")
+            d = Toggle("On", $on)
+            e = Picker("Mode", ["a", "b"], $mode)
+            f = Table(["k", "v"], [["one", 1], ["two", true]])
+            g = Bars("B", [Bar("q1", 3), Bar("q2", 4.5)])
+            h = Button("Go", @Set($n, 4))
+            """
+        let parsed = try XCTUnwrap(card(source))
+        XCTAssertEqual(parsed.title, "All")
+        XCTAssertEqual(parsed.children.count, 7)
+        guard case .stack(let row, true) = parsed.children[0] else { return XCTFail("\(parsed.children[0])") }
+        XCTAssertEqual(row.first, .text("Head", .heading))
+        XCTAssertEqual(parsed.children[2], .toggle(label: "On", binding: "$on", value: true))
+        XCTAssertEqual(parsed.children[3], .picker(label: "Mode", options: ["a", "b"], binding: "$mode", selected: "b"))
+        XCTAssertEqual(parsed.children[4], .table(header: ["k", "v"], rows: [["one", "1"], ["two", "true"]]))
+        XCTAssertEqual(parsed.children[6], .button(label: "Go", steps: [.set("$n", .int(4))]))
     }
 
-    private func failure(_ result: Result<GenUiSpec, GenUiError>) -> String? {
-        if case .failure(let error) = result { return error.message }
-        return nil
+    func testUserStateFlowsIntoDependentTextAndButtons() throws {
+        let parsed = try XCTUnwrap(card(loan, state: ["$rate": .double(7.5)]))
+        guard case .slider(let c) = parsed.children[0] else { return XCTFail() }
+        XCTAssertEqual(c.value, 7.5)
+        XCTAssertEqual(c.binding, "$rate")
+        XCTAssertEqual(parsed.children[1], .text("Rate is 7.5", .body))
+        XCTAssertEqual(parsed.children[2], .button(label: "Ask", steps: [.compose("Explain 7.5%")]))
     }
 
-    func testAValidCardParsesEveryComponentKind() throws {
-        let result = parse(spec([
-            ["type": "text", "text": "Hello", "style": "heading"],
-            slider,
-            ["type": "stepper", "id": "n", "label": "N", "min": 1, "max": 9, "step": 1, "value": 2],
-            ["type": "toggle", "id": "flag", "label": "Flag", "value": true],
-            ["type": "picker", "id": "mode", "label": "Mode", "options": ["a", "b"], "value": 1],
-            ["type": "readout", "label": "Rate", "bind": "rate", "unit": "%"],
-            ["type": "table", "header": ["a", "b"], "rows": [["x", 1], ["y", 2.5]]],
-            ["type": "bars", "title": "B", "items": [["label": "a", "value": 3], ["label": "b", "value": 1]]],
-            ["type": "follow_up", "label": "Ask", "template": "rate {rate}, mode {mode}, flag {flag}, n {n}"],
-        ]))
-        let parsed = try result.get()
-        XCTAssertEqual(parsed.components.count, 9)
-        XCTAssertEqual(Set(parsed.controlIDs), ["rate", "n", "flag", "mode"])
-    }
-
-    func testUnknownTypeAndUnknownFieldsRejectTheWholeSpec() {
-        XCTAssertNotNil(failure(parse(spec([["type": "html", "html": "<b>x</b>"]]))))
-        XCTAssertNotNil(failure(parse(spec([["type": "webview", "url": "https://example.com"]]))))
-        var withExtra = slider
-        withExtra["onchange"] = "alert(1)"
-        XCTAssertTrue(failure(parse(spec([withExtra])))?.contains("unknown field 'onchange'") == true)
-        XCTAssertNotNil(failure(parse(["title": "T", "components": [slider], "script": "x"])))
+    func testOnlyComposeSetAndResetSurvive() throws {
+        let source = """
+            root = Card("T", [a, b])
+            a = Button("Web", @OpenUrl("https://example.com"))
+            b = Button("Mixed", Action([@OpenUrl("https://example.com"), @ToAssistant("hi", {secret: 1}), @Reset($x)]))
+            $x = 1
+            """
+        let parsed = try XCTUnwrap(card(source))
+        // The OpenUrl-only button has no step left, so it is not drawn at all.
+        XCTAssertEqual(parsed.children, [.button(label: "Mixed", steps: [.compose("hi"), .reset(["$x"])])])
     }
 
     func testMarkupAndScriptStayInertText() throws {
-        let hostile = "<script>alert(1)</script><img src=x onerror=alert(2)> [link](https://evil.example) \u{1b}[31m"
-        let parsed = try parse(spec([["type": "text", "text": hostile]])).get()
-        guard case .text(let text, _) = parsed.components[0] else { return XCTFail("not text") }
-        XCTAssertFalse(text.contains("\u{1b}"), "control characters are dropped")
-        // The string survives as plain data; the renderer draws it with a
-        // verbatim Text, which has no markup or link handling at all.
-        XCTAssertTrue(text.contains("<script>"))
+        let parsed = try XCTUnwrap(card(#"root = Card("<b>T</b>", [Text("<script>alert(1)</script>")])"#))
+        XCTAssertEqual(parsed.title, "<b>T</b>")
+        XCTAssertEqual(parsed.children, [.text("<script>alert(1)</script>", .body)])
     }
 
-    func testBoundsAreEnforced() {
-        XCTAssertEqual(GenUiParser.parse(String(repeating: " ", count: GenUiLimits.maxSpecBytes + 1)), .failure(.tooLarge))
-        let many = (0..<(GenUiLimits.maxComponents + 1)).map { _ in ["type": "text", "text": "x"] as [String: Any] }
-        XCTAssertNotNil(failure(parse(spec(many))))
-        var steps = slider
-        steps["step"] = 0.0001
-        XCTAssertTrue(failure(parse(spec([steps])))?.contains("steps") == true)
-        var outside = slider
-        outside["value"] = 11
-        XCTAssertNotNil(failure(parse(spec([outside]))))
-        var inverted = slider
-        inverted["min"] = 10
-        inverted["max"] = 0
-        XCTAssertNotNil(failure(parse(spec([inverted]))))
-        let longText = String(repeating: "a", count: GenUiLimits.maxTextLength + 1)
-        XCTAssertNotNil(failure(parse(spec([["type": "text", "text": longText]]))))
-        let rows = (0..<(GenUiLimits.maxTableRows + 1)).map { _ in ["a"] }
-        XCTAssertNotNil(failure(parse(spec([["type": "table", "header": ["h"], "rows": rows]]))))
+    func testUnknownComponentsAndBadControlsAreDropped() throws {
+        let source = """
+            root = Card("T", [Html("x"), bad, ok])
+            bad = Slider("Inverted", $v, 10, 0)
+            ok = Text("kept")
+            $v = 5
+            """
+        XCTAssertEqual(try XCTUnwrap(card(source)).children, [.text("kept", .body)])
+        XCTAssertNil(card(#"root = Card("T", [Html("x")])"#), "a card with nothing drawable is no card")
+        XCTAssertNil(card(#"root = Stack([Text("x")])"#), "the root must be a Card")
     }
 
-    func testIdsAreUniqueWellFormedAndBound() {
-        XCTAssertNotNil(failure(parse(spec([slider, slider]))))
-        var bad = slider
-        bad["id"] = "Bad Id"
-        XCTAssertNotNil(failure(parse(spec([bad]))))
-        XCTAssertNotNil(failure(parse(spec([["type": "readout", "label": "x", "bind": "nothing"]]))))
-        XCTAssertNotNil(failure(parse(["title": "T", "components": []])))
-        XCTAssertEqual(GenUiParser.parse("[1]"), .failure(.notJSON))
-        XCTAssertEqual(GenUiParser.parse("not json"), .failure(.notJSON))
+    func testBoundsAreEnforced() throws {
+        let many = (0..<60).map { "Text(\"t\($0)\")" }.joined(separator: ", ")
+        XCTAssertEqual(try XCTUnwrap(card("root = Card(\"T\", [\(many)])")).children.count, GenUiLimits.maxNodes)
+
+        let rows = (0..<30).map { "[\"\($0)\"]" }.joined(separator: ", ")
+        guard case .table(_, let kept) = try XCTUnwrap(card("root = Card(\"T\", [Table([\"a\"], [\(rows)])])")).children[0]
+        else { return XCTFail() }
+        XCTAssertEqual(kept.count, GenUiLimits.maxTableRows)
+
+        XCTAssertNil(card(#"root = Card("T", [Slider("Huge", $v, 0, 1000000, 0.001)])"#), "too many steps")
+
+        let long = String(repeating: "x", count: GenUiLimits.maxTextLength + 50)
+        guard case .text(let text, _) = try XCTUnwrap(card("root = Card(\"T\", [Text(\"\(long)\")])")).children[0]
+        else { return XCTFail() }
+        XCTAssertEqual(text.count, GenUiLimits.maxTextLength)
     }
 
-    func testFollowUpTemplateIsPlainSubstitutionAndClipped() throws {
-        let parsed = try parse(spec([slider, ["type": "toggle", "id": "flag", "label": "F", "value": true],
-                                     ["type": "follow_up", "label": "Ask", "template": "r={rate} f={flag} u={unknown} {rate}{rate}"]])).get()
-        var values = GenUiValues(parsed)
-        values.numbers["rate"] = 7.5
-        XCTAssertEqual(values.expand("r={rate} f={flag} u={unknown}", in: parsed), "r=7.5 f=on u={unknown}")
-        let long = String(repeating: "{rate}", count: 1_000)
-        XCTAssertLessThanOrEqual(values.expand(long, in: parsed).count, GenUiLimits.maxFollowUpLength)
+    func testControlCharactersAreDropped() throws {
+        let parsed = try XCTUnwrap(card("root = Card(\"T\", [Text(\"a\\u0007b\\nc\")])"))
+        XCTAssertEqual(parsed.children, [.text("ab\nc", .body)])
     }
 
-    func testExecutorReportsAcceptanceAndNamesTheFailingPath() throws {
-        let good = String(decoding: try JSONSerialization.data(withJSONObject: spec([slider])), as: UTF8.self)
-        XCTAssertTrue(try GenUiRenderExecutor.execute(arguments: ["spec": good]).contains("1 components"))
-        let bad = String(decoding: try JSONSerialization.data(withJSONObject: spec([["type": "html"]])), as: UTF8.self)
-        XCTAssertThrowsError(try GenUiRenderExecutor.execute(arguments: ["spec": bad])) {
-            XCTAssertTrue($0.localizedDescription.contains("components[0]"))
+    func testExecutorAcceptsReportsAndRejectsWithModelFeedback() throws {
+        XCTAssertTrue(try GenUiRenderExecutor.execute(arguments: ["source": loan]).contains("\"Loan\""))
+        XCTAssertThrowsError(try GenUiRenderExecutor.execute(arguments: ["source": #"root = Card("T", [Html("x")])"#])) {
+            XCTAssertTrue($0.localizedDescription.contains("[unknown-component]"), $0.localizedDescription)
         }
         XCTAssertThrowsError(try GenUiRenderExecutor.execute(arguments: [:]))
+        // The old JSON argument is gone, not silently accepted.
+        XCTAssertThrowsError(try GenUiRenderExecutor.execute(arguments: ["spec": "{}"]))
+    }
+
+    func testToolDescriptionExampleIsAValidCard() throws {
+        // The example in the `source` description is what a model copies.
+        let render = try GenUi.render(GenUiToolDefinitions.sourceExample, isFinal: true)
+        XCTAssertEqual(render.errors, [])
+        XCTAssertEqual(render.orphans, [])
+        XCTAssertEqual(try XCTUnwrap(GenUiTree.card(from: render)).children.count, 2)
+        let encoded = String(decoding: try JSONEncoder().encode(GenUiToolDefinitions.render), as: UTF8.self)
+        XCTAssertTrue(encoded.contains("Tip on 40 USD"), "the description carries the example")
     }
 
     func testToolSitsAtTheSafeAutomationRungWithNoToolAuthority() {
         XCTAssertEqual(AppToolCatalog.builtInCategory(for: "gen_ui_render"), .automation)
-        let assessment = ToolRiskClassifier.assessRisk(name: "gen_ui_render", arguments: ["spec": "{}"])
+        let assessment = ToolRiskClassifier.assessRisk(name: "gen_ui_render", arguments: ["source": "root = Card(\"T\", [])"])
         XCTAssertEqual(assessment.level, .safe)
         XCTAssertTrue(AppToolRegistry.supportedToolNames.contains("gen_ui_render"))
         XCTAssertFalse(AppToolRegistry.workspaceRootedToolNames.contains("gen_ui_render"), "works without a project")
         XCTAssertEqual(ToolPresentation.resolve("gen_ui_render").label, "Show Card")
+    }
+
+    @MainActor
+    func testCardPromptSectionFollowsTheSetting() {
+        let model = AppModel()
+        XCTAssertFalse(model.genUiCardsEnabled, "off by default")
+        XCTAssertFalse(model.buildSystemPromptSections(for: nil).contains { $0.section == .genUi })
+        model.genUiCardsEnabled = true
+        let section = model.buildSystemPromptSections(for: nil).first { $0.section == .genUi }
+        XCTAssertTrue(section?.content.contains("```openui-lang") ?? false)
+    }
+
+    func testSettingPersistsAndOldFilesLoadAsOff() throws {
+        var settings = MacAppSettings()
+        XCTAssertFalse(settings.genUiCardsEnabled)
+        settings.genUiCardsEnabled = true
+        let restored = try JSONDecoder().decode(MacAppSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertTrue(restored.genUiCardsEnabled)
+        let legacy = try JSONDecoder().decode(MacAppSettings.self, from: Data("{}".utf8))
+        XCTAssertFalse(legacy.genUiCardsEnabled)
     }
 }

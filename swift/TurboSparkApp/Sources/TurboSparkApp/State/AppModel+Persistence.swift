@@ -149,6 +149,7 @@ extension AppModel {
         self.nativeToolCallingEnabled = settings.nativeToolCallingEnabled
         self.nativeToolCallingIgnoresSpeed = settings.nativeToolCallingIgnoresSpeed
         self.followUpSuggestionsEnabled = settings.followUpSuggestionsEnabled
+        self.genUiCardsEnabled = settings.genUiCardsEnabled
         self.instructionPinningEnabled = settings.instructionPinningEnabled
         self.microcompactMinimumSavingsTokens = settings.microcompactMinimumSavingsTokens
         self.instructionPinTokenCeiling = settings.instructionPinTokenCeiling
@@ -325,6 +326,7 @@ extension AppModel {
             microcompactMinimumSavingsTokens: microcompactMinimumSavingsTokens,
             instructionPinTokenCeiling: instructionPinTokenCeiling,
             followUpSuggestionsEnabled: followUpSuggestionsEnabled,
+            genUiCardsEnabled: genUiCardsEnabled,
             serverHost: serverHost,
             serverFavorites: serverFavorites,
             serverPinnedPort: serverPinnedPort,

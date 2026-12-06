@@ -5,6 +5,7 @@ The `extern "C"` entry points of the C ABI, grouped by domain and re-exported fr
 
 ## Interface
 - Core: [core.rs:ts_last_error], [core.rs:ts_string_free], [core.rs:ts_abi_version], [core.rs:ts_build_info_json], [core.rs:ts_system_info_json], [core.rs:ts_peak_footprint_bytes].
+- Gen UI cards (model-free): [genui.rs:ts_genui_system_prompt], [genui.rs:ts_genui_render].
 - Session and generation: [session.rs:ts_session_open], [session.rs:ts_session_close], [session.rs:ts_session_cancel], [session.rs:ts_session_info_json]; [generate.rs:ts_generate], [generate.rs:ts_humanize], [generate.rs:ts_session_count_tokens], [generate.rs:ts_session_render_prompt], [generate.rs:ts_session_fit_window_json].
 - Tokenizer: [tokenizer.rs:ts_tokenizer_open], [tokenizer.rs:ts_tokenizer_tokenize_json], [tokenizer.rs:ts_tokenizer_detokenize_json].
 - Models and store: [models.rs:ts_catalog_json], [models.rs:ts_installed_json], [models.rs:ts_install], [models.rs:ts_probe_json], [models.rs:ts_hub_search_json], [models.rs:ts_recommend_json], [models.rs:ts_store_root_set]; libraries: [libraries.rs:ts_libraries_json], [libraries.rs:ts_library_add], [libraries.rs:ts_model_move].

@@ -221,6 +221,8 @@ extension AppModel {
         case memory
         case tools
         case mcpServers
+        /// The OpenUI Lang card section (`genUiCardsEnabled`).
+        case genUi
     }
 
     /// The system prompt as tagged sections, in the order they are joined.
@@ -254,6 +256,15 @@ extension AppModel {
 
         if !personalityPrompt.isEmpty {
             sections.append((.personality, personalityPrompt))
+        }
+
+        // Before the project guard: cards are prose-level output, drawn by
+        // the chat whether or not a project or any tool is involved. The
+        // subagent assembler deliberately has no copy: a subagent's reply
+        // goes to the parent model, never to the person, so a card there
+        // would only cost tokens. Nil (the library failed) leaves it out.
+        if genUiCardsEnabled, let cardPrompt = Self.genUiSystemPrompt {
+            sections.append((.genUi, cardPrompt))
         }
 
         guard let project else {
@@ -703,4 +714,10 @@ extension AppModel {
         }
         worktree?.refresh()
     }
+}
+
+extension AppModel {
+    /// The card section, computed once: it depends only on the component
+    /// library compiled into the Rust side.
+    static let genUiSystemPrompt: String? = try? GenUi.systemPrompt()
 }

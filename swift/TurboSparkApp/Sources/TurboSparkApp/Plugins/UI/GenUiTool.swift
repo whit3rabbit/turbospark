@@ -1,41 +1,53 @@
 import Foundation
+import TurboSpark
 
-/// Schema and executor for `gen_ui_render` (ZP-06). The model passes the card
-/// as DATA (`spec`, a JSON string); the executor only validates it and says
-/// what it accepted, and the chat draws the card from the same validated spec.
+/// Schema and executor for `gen_ui_render`. The model passes an OpenUI Lang
+/// program (`source`); the executor only validates it through
+/// `GenUi.render` and says what it accepted, and the chat draws the card from
+/// the same program. The usual path is an `openui-lang` fence in the reply
+/// (no tool call needed); this tool is the fallback for agent profiles.
 ///
 /// **Ladder position:** category `.automation` and risk `safe`, because the
 /// call has no effect outside the chat: no file, no network, no process, no
-/// tool authority, and a follow-up button only fills the composer draft. If a
-/// future component could do any of those, this entry has to move up first.
+/// tool authority (the component library declares no functions or actions,
+/// and `Query`, `Mutation` and `@Run` are never executed), and a button only
+/// fills the composer draft. If a future component could do any of those,
+/// this entry has to move up first.
 public enum GenUiToolDefinitions {
+    /// The example in the `source` description. A test renders it, so the
+    /// program a model copies is known to draw.
+    static let sourceExample = """
+        root = Card("Tip", [s, t])
+        $pct = 15
+        s = Slider("Tip", $pct, 0, 30, 1, "%")
+        t = Text("Tip on 40 USD: " + @Round(40 * $pct / 100, 2) + " USD")
+        """
+
     public static let render = OpenAITool.function(
         name: "gen_ui_render",
         description: """
             Show a small interactive card in the chat for a question with a visual part: \
-            sliders, steppers, toggles, pickers, a live readout, a table, a bar chart, and \
-            buttons that draft a follow-up message. The card is drawn by the app from your \
-            JSON; it cannot contain HTML or script and cannot call tools or reach the \
-            network. A follow_up button only fills the message box with text the person \
-            sends themselves. Use it sparingly, once per question, only when adjusting \
-            values beats a table in text.
+            sliders, steppers, toggles, pickers, text that follows them, a table, a bar chart, \
+            and buttons that draft a follow-up message. The card is drawn by the app from an \
+            OpenUI Lang program; it cannot contain HTML or script and cannot call tools or reach \
+            the network. A button's @ToAssistant only fills the message box with text the person \
+            sends themselves. Use it sparingly, once per question, only when adjusting values \
+            beats a table in text.
             """,
         parameters: .object(
             properties: [
-                "spec": .string(description: """
-                    JSON object {"title":"...","components":[...]}, at most 16 KB and 40 components. Components: \
-                    {"type":"text","text":"...","style":"heading"|"body"|"caption"} | \
-                    {"type":"slider"|"stepper","id":"rate","label":"...","min":0,"max":10,"step":0.5,"value":5,"unit":"%"} | \
-                    {"type":"toggle","id":"flag","label":"...","value":true} | \
-                    {"type":"picker","id":"mode","label":"...","options":["a","b"],"value":0} | \
-                    {"type":"readout","label":"...","bind":"rate","unit":"%"} | \
-                    {"type":"table","header":["..."],"rows":[["..."]]} (at most 20 rows, 8 columns) | \
-                    {"type":"bars","title":"...","items":[{"label":"...","value":3}]} (at most 24) | \
-                    {"type":"follow_up","label":"Ask about this","template":"With rate {rate} and mode {mode}, ..."} \
-                    where {id} in a template is replaced by that control's current value. Ids match [a-z][a-z0-9_]{0,31} and are unique. Unknown fields are rejected.
+                "source": .string(description: """
+                    An OpenUI Lang program, one statement per line, root first. Components (positional \
+                    arguments): Card(title, children[]) is the root; Stack(children[], "column"|"row"); \
+                    Text(text, "heading"|"body"|"caption"); Slider(label, $var, min, max, step?, unit?); \
+                    Stepper(label, $var, min, max, step?, unit?); Toggle(label, $var); \
+                    Picker(label, options[], $var); Table(header[], rows[][]); Bars(title, [Bar(label, value)]); \
+                    Button(label, @ToAssistant("message") | @Set($var, value) | @Reset($var)). \
+                    Declare state as $var = default. Example (lines joined by \\n): \
+                    \(sourceExample.replacingOccurrences(of: "\n", with: "\\n"))
                     """),
             ],
-            required: ["spec"]
+            required: ["source"]
         )
     )
 
@@ -43,20 +55,35 @@ public enum GenUiToolDefinitions {
 }
 
 enum GenUiRenderExecutor {
-    /// Validates the spec. A failure names the offending path so the model
-    /// can correct it and call again.
+    /// At most this many error lines go back to the model.
+    static let maxFeedbackLines = 8
+
+    /// Validates the program. A failure lists genui's errors (code, statement,
+    /// path, hint) so the model can correct it and call again.
     static func execute(arguments: [String: String]) throws -> String {
-        guard let raw = arguments["spec"], !raw.isEmpty else {
-            throw NSError(domain: "TurboSparkGenUi", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "gen_ui_render needs a 'spec' JSON string."])
+        guard let source = arguments["source"], !source.isEmpty else {
+            throw failure(1, "gen_ui_render needs a 'source' OpenUI Lang program.")
         }
-        switch GenUiParser.parse(raw) {
-        case .success(let spec):
-            return "Showed an interactive card \"\(spec.title)\" with \(spec.components.count) components in the chat. "
-                + "The person can adjust it; follow-ups arrive as drafts they send themselves."
-        case .failure(let error):
-            throw NSError(domain: "TurboSparkGenUi", code: 2, userInfo: [
-                NSLocalizedDescriptionKey: "The card spec was rejected: \(error.message) Fix it and call gen_ui_render again."])
+        let render: GenUiRender
+        do {
+            render = try GenUi.render(source, isFinal: true)
+        } catch {
+            throw failure(2, "The card could not be checked: \(error.localizedDescription)")
         }
+        let feedback = render.blockingErrors.prefix(maxFeedbackLines).map { "- " + $0.modelFeedback }
+        guard let card = GenUiTree.card(from: render) else {
+            let detail = feedback.isEmpty ? "- the root must be a Card with at least one drawable child" : feedback.joined(separator: "\n")
+            throw failure(3, "The card was rejected:\n\(detail)\nFix it and call gen_ui_render again.")
+        }
+        var result = "Showed an interactive card \"\(card.title)\" in the chat. "
+            + "The person can adjust it; follow-ups arrive as drafts they send themselves."
+        if !feedback.isEmpty {
+            result += "\nSome parts were left out:\n" + feedback.joined(separator: "\n")
+        }
+        return result
+    }
+
+    private static func failure(_ code: Int, _ message: String) -> NSError {
+        NSError(domain: "TurboSparkGenUi", code: code, userInfo: [NSLocalizedDescriptionKey: message])
     }
 }

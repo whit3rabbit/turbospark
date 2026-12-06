@@ -86,6 +86,7 @@ enum SettingsControlCatalog {
         .init(title: "Has a question", pane: .general, timing: .immediate),
         .init(title: "Import from Other Agents...", pane: .general, timing: .action),
         .init(title: "Include pinned instructions in model requests", pane: .general, timing: .nextTurn),
+        .init(title: "Interactive cards in replies", pane: .general, timing: .nextTurn),
         .init(title: "Keep a trajectory log of model calls", pane: .general, timing: .nextTurn),
         .init(title: "Keep recent messages verbatim", pane: .general, timing: .nextTurn),
         .init(title: "Keep running in background when window is closed", pane: .general, timing: .immediate),

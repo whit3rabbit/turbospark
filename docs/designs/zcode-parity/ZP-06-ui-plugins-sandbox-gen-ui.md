@@ -507,4 +507,37 @@ Deferred, not decided here (none needs a dependency, crypto or CI change):
 * Re-prompting the opt-in when a plugin update adds surfaces.
 
 
+### Phase D (OpenUI Lang)
+
+Phase C's closed JSON schema (`GenUiSpec`, `GenUiParser`) is replaced by
+OpenUI Lang through the `genui-lang` crate, linked into `turbospark-ffi`
+(`ts_genui_system_prompt`, `ts_genui_render`). The closed-schema rule from
+Phase C stands: the component library is compiled in, the Swift reader
+(`GenUiTree`) keeps a closed node set, and no model HTML or script is drawn.
+Contract and limits: [SWIFT_PLUGINS.md](../../../swift/docs/SWIFT_PLUGINS.md)
+(Gen UI section). Deviations from Phase C, and why:
+
+* **A fence, not only a tool.** Most local models have weaker tool calling
+  than prose output, and a tool call cannot stream. An `openui-lang` fence in
+  the reply draws as a card while it streams; `gen_ui_render(source)` stays
+  for agent profiles. The prompt section is opt-in
+  (`genUiCardsEnabled`) because it costs about 2,300 tokens per request.
+* **genui's Swift package is not used.** It ships its own Rust staticlib, and
+  this app's link cannot take a second Rust runtime (the same reason
+  FluidAudio is pinned, `docs/FLUIDAUDIO.md`). The crate links into the
+  existing FFI library instead. It turns on `serde_json`'s `preserve_order`
+  for the whole workspace; the full workspace suite passed with it on.
+* **Stateless FFI.** Swift holds the person's control values and passes them
+  back on each render; Rust applies only `$names` the program declares or
+  reads, so a host cannot plant state.
+* **No tool authority, by construction.** The library declares no functions
+  or actions, the prompt keeps tool calls off, and the Swift reader keeps only
+  `@ToAssistant` (draft only, `context` dropped), `@Set` and `@Reset`.
+
+Mutation checks run (each applied, the named test failed, source restored):
+host state applied without the declared-name check
+(`user_state_cannot_plant_undeclared_names`); unknown actions passed through
+the step filter (`testOnlyComposeSetAndResetSurvive`).
+
+
 *Drafted with EGM*

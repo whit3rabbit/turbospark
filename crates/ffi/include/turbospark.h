@@ -651,6 +651,38 @@ int32_t ts_build_info_json(char **out);
  */
 int32_t ts_system_info_json(char **out);
 
+/* ---- generative UI cards (OpenUI Lang) ----
+ *
+ * Model-free and session-free. The component library (Card, Stack, Text,
+ * Slider, Stepper, Toggle, Picker, Table, Bars, Bar, Button) is compiled in,
+ * so the prompt and the validator cannot drift apart. Nothing here fetches,
+ * calls a tool or runs an action: actions come back as data.
+ */
+
+/*
+ * The system prompt section that teaches a model the card components.
+ * Tool calls (Query, Mutation, @Run) are off in it.
+ */
+int32_t ts_genui_system_prompt(char **out);
+
+/*
+ * Parses, validates and evaluates an OpenUI Lang program (a fence body, or a
+ * whole reply: fences are extracted) and writes the card JSON:
+ *
+ *   { "root": {"type": "Card", "props": {...}} | null,
+ *     "errors": [LangError...], "unresolved": [...], "orphans": [...],
+ *     "incomplete": bool, "state": { "$name": value, ... } }
+ *
+ * `is_final` is false while the text is still streaming: errors that depend on
+ * the end of the text are held back. `state_json` is null, empty, or a JSON
+ * object (at most 64 KiB) of `$name` values the person set; only names the
+ * program declares or reads are applied. Error `message` and `hint` fields
+ * are written for the model, never shown to the person.
+ * TS_ERR_INVALID_ARGUMENT for a null `text` or a bad `state_json`.
+ */
+int32_t ts_genui_render(const char *text, bool is_final,
+                        const char *state_json, char **out);
+
 /* ---- generation ---- */
 
 /*

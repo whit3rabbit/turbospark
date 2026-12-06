@@ -187,10 +187,23 @@ struct CodeBlockContainer<Content: View>: View {
     var onPreviewHTML: ((String) -> Void)?
     @ViewBuilder let content: () -> Content
     @Environment(\.appTheme) private var theme
+    /// Set by the transcript only, so a fence elsewhere stays code.
+    @Environment(\.genUiComposeDraft) private var genUiComposeDraft
 
     @State private var isCopied = false
-    /// A natively drawn chart can flip back to its JSON source.
+    /// A natively drawn chart or card can flip back to its source.
     @State private var showsChartSource = false
+
+    /// An `openui-lang` fence draws as a native card when it renders
+    /// something drawable. Rendered as not final: this view cannot tell a
+    /// finished reply from one still streaming, and a non-final render only
+    /// holds back errors, which the person never sees anyway.
+    private var isGenUiCard: Bool {
+        guard genUiComposeDraft != nil, ["openui-lang", "openui"].contains(language?.lowercased() ?? "") else {
+            return false
+        }
+        return GenUiCardSource.card(code, isFinal: false) != nil
+    }
 
     /// A chart fence in the simple subset draws natively and offline; nil
     /// (anything richer, or a body still streaming) keeps the code view and
@@ -281,6 +294,7 @@ struct CodeBlockContainer<Content: View>: View {
 
     var body: some View {
         let spec = nativeChart
+        let isCard = isGenUiCard
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 if let language, !language.isEmpty {
@@ -350,6 +364,20 @@ struct CodeBlockContainer<Content: View>: View {
                     }
                     .buttonStyle(.plain)
                     .help(Text("Switch between the chart and its source", bundle: .module))
+                } else if isCard {
+                    Button {
+                        showsChartSource.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: showsChartSource ? "rectangle.on.rectangle" : "curlybraces")
+                                .accessibilityHidden(true)
+                            showsChartSource ? Text("Card", bundle: .module) : Text("Code", bundle: .module)
+                        }
+                        .themedFont(.tiny, weight: .medium)
+                        .foregroundStyle(theme.secondaryText)
+                    }
+                    .buttonStyle(.plain)
+                    .help(Text("Switch between the card and its source", bundle: .module))
                 }
                 Button {
                     copyCode()
@@ -375,6 +403,9 @@ struct CodeBlockContainer<Content: View>: View {
 
             if let spec, !showsChartSource {
                 ChatChartView(spec: spec)
+                    .padding(12)
+            } else if isCard, !showsChartSource, let compose = genUiComposeDraft {
+                GenUiCardView(source: code, isFinal: false) { compose($0) }
                     .padding(12)
             } else {
                 codeBody

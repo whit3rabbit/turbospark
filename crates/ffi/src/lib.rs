@@ -33,6 +33,7 @@ pub mod abi;
 pub mod api;
 mod embedding_probe;
 mod generate;
+mod genui;
 mod heavy;
 mod image_session;
 mod models;

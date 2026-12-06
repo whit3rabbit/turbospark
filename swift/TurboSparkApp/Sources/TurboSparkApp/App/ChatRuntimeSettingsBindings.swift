@@ -13,6 +13,7 @@ struct ChatRuntimeSettingsBindings {
     let microcompactMinimumSavingsTokens: Binding<Int>
     let instructionPinTokenCeiling: Binding<Int>
     let followUpSuggestionsEnabled: Binding<Bool>
+    let genUiCardsEnabled: Binding<Bool>
 
     init(model: AppModel) {
         chatToolsEnabled = Binding(
@@ -77,6 +78,13 @@ struct ChatRuntimeSettingsBindings {
             get: { model.followUpSuggestionsEnabled },
             set: { value in
                 model.followUpSuggestionsEnabled = value
+                model.persistSettingsDebounced()
+            }
+        )
+        genUiCardsEnabled = Binding(
+            get: { model.genUiCardsEnabled },
+            set: { value in
+                model.genUiCardsEnabled = value
                 model.persistSettingsDebounced()
             }
         )

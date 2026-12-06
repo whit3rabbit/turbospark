@@ -437,13 +437,19 @@ struct MessageRowView: View {
                     }
 
                     if showsAssistantContent {
-                        if let sources, let citations = InlineCitations.apply(
-                            to: message.content, sourceCount: sources.sources.count) {
-                            citedAssistantContent(citations, sources: sources)
-                        } else {
-                            MarkdownContentWithTablesView(text: message.content, onPreviewHTML: previewHTML)
-                                .fixedSize(horizontal: false, vertical: true)
+                        Group {
+                            if let sources, let citations = InlineCitations.apply(
+                                to: message.content, sourceCount: sources.sources.count) {
+                                citedAssistantContent(citations, sources: sources)
+                            } else {
+                                MarkdownContentWithTablesView(text: message.content, onPreviewHTML: previewHTML)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
+                        // Assistant replies only: an `openui-lang` fence the
+                        // person pasted stays code. The card's button fills
+                        // the composer and never sends.
+                        .environment(\.genUiComposeDraft, { model.composeInChat($0) })
                     }
 
                     imageAttachments
