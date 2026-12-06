@@ -115,6 +115,9 @@ pub struct PhaseCounters {
     /// Routed prefill sub-batches whose experts were read while the previous
     /// one ran (`TURBOSPARK_ROUTED_BATCH_OVERLAP`).
     pub routed_read_aheads: u64,
+    /// Routed prefill sub-batches the expert-grouped pair ran
+    /// (`TURBOSPARK_QWEN4_GROUPED_MOE`).
+    pub grouped_sub_batches: u64,
     pub mapped_prepare_calls: u64,
     pub mapped_prepared_bytes: u64,
     pub mapped_page_touches: u64,

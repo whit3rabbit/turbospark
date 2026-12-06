@@ -270,7 +270,7 @@ impl KquantPrefillType {
     }
 }
 
-fn kquant_check(
+pub(crate) fn kquant_check(
     kind: KquantPrefillType,
     phase: &str,
     dim_name: &str,

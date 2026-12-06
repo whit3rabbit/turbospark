@@ -37,9 +37,11 @@ use metal::Buffer;
 use turbospark_gpu::{
     bind_routed_blobs_wide_kquant, encode_moe_phase1_ext, encode_moe_phase1_q4_k,
     encode_moe_phase2_ext, encode_moe_phase2_q4_k, encode_moe_phase2_q6_k,
-    encode_moe_prefill_phase1_kquant, encode_moe_prefill_phase2_fused_wide_kquant,
-    new_routed_blobs_wide_kquant, KquantPrefillType, MetalContext, MoeExpertOffsets, MoeExtType,
-    MoePrefillRoute, RoutedBlobsBuffer, MAX_STREAMED_EXPERTS,
+    encode_moe_prefill_grouped_phase1_kquant, encode_moe_prefill_grouped_phase2_kquant,
+    encode_moe_prefill_grouped_reduce, encode_moe_prefill_phase1_kquant,
+    encode_moe_prefill_phase2_fused_wide_kquant, group_routes, new_routed_blobs_wide_kquant,
+    GroupedRoutes, KquantPrefillType, MetalContext, MoeExpertOffsets, MoeExtType, MoeGroupChunk,
+    MoePrefillRoute, RoutedBlobsBuffer, RoutedBlobsGroupedBuffer, MAX_STREAMED_EXPERTS,
 };
 
 use KquantPrefillType::{Q4K, Q5K, Q6K};
@@ -395,6 +397,125 @@ impl Fixture {
     }
 }
 
+impl Fixture {
+    /// Many tokens over few experts, so most experts carry more than one
+    /// chunk of `GROUPED_PAIRS` pairs. Each token still routes to `top_k`
+    /// distinct experts, as the router guarantees.
+    fn crowded(
+        gate_up: KquantPrefillType,
+        down: KquantPrefillType,
+        d: usize,
+        f: usize,
+        top_k: usize,
+        tokens: usize,
+        experts: usize,
+    ) -> Self {
+        let mut fixture = Self::new(gate_up, down, d, f, top_k, tokens, experts, true);
+        for t in 0..tokens {
+            for r in 0..top_k {
+                fixture.routes[t * top_k + r].slot = ((t + r) % experts) as u32;
+            }
+        }
+        fixture
+    }
+
+    /// The grouped pair: routes grouped by binding (`group_routes`), every
+    /// blob bound at its expert index, three dispatches. `mutate` edits the
+    /// chunk list before upload, for the mutation cases.
+    fn grouped_pair(
+        &mut self,
+        mutate: impl FnOnce(&mut Vec<MoeGroupChunk>),
+    ) -> (Vec<u16>, Vec<u16>) {
+        let (d, f, top_k, tokens, silu) = (self.d, self.f, self.top_k, self.tokens, self.use_silu);
+        let (mut chunks, pairs) = group_routes(&self.routes, top_k as u32);
+        mutate(&mut chunks);
+
+        let x_buf = self.context.new_buffer_with_data(&to_le(&self.x));
+        let acts_buf = self
+            .context
+            .new_buffer_with_data(&vec![0u8; tokens * top_k * f * 2]);
+        // NaN-filled, so a term the reduce reads but no chunk wrote shows.
+        let terms_buf = self
+            .context
+            .new_buffer_with_data(&f32::NAN.to_le_bytes().repeat(tokens * top_k * d));
+        let y_buf = self.context.new_output_buffer((tokens * d * 2) as u64);
+        let routing16: Vec<f16> = self.weights.iter().map(|&w| f16::from_f32(w)).collect();
+        let routing_buf = self.context.new_buffer_with_data(&to_le(&routing16));
+        let residual_buf = self.context.new_buffer_with_data(&to_le(&self.residual));
+        let chunks_buf = self
+            .context
+            .new_buffer_with_data(&MoeGroupChunk::bytes(&chunks));
+        let pair_bytes: Vec<u8> = pairs.iter().flat_map(|p| p.to_le_bytes()).collect();
+        let pairs_buf = self.context.new_buffer_with_data(&pair_bytes);
+
+        let routed = RoutedBlobsGroupedBuffer::new(&mut self.context, silu).expect("arg buffer");
+        let blob_refs: Vec<(&Buffer, u64)> = self.blobs.iter().map(|b| (b, 0u64)).collect();
+        routed
+            .bind(&mut self.context, silu, &blob_refs)
+            .expect("bind blobs");
+        let groups = GroupedRoutes {
+            chunks: (&chunks_buf, 0),
+            pairs: (&pairs_buf, 0),
+            chunk_count: chunks.len() as u32,
+            bound: self.blobs.len() as u32,
+        };
+
+        let pass = self.context.begin_pass();
+        for blob in &self.blobs {
+            pass.use_read_buffer(blob);
+        }
+        encode_moe_prefill_grouped_phase1_kquant(
+            &mut self.context,
+            &pass,
+            self.gate_up,
+            &routed,
+            &self.offsets,
+            (&x_buf, 0),
+            (&acts_buf, 0),
+            groups,
+            d as u32,
+            f as u32,
+            top_k as u32,
+            silu,
+        )
+        .expect("grouped phase1");
+        encode_moe_prefill_grouped_phase2_kquant(
+            &mut self.context,
+            &pass,
+            self.down,
+            &routed,
+            &self.offsets,
+            (&acts_buf, 0),
+            (&routing_buf, 0),
+            (&terms_buf, 0),
+            groups,
+            d as u32,
+            f as u32,
+            top_k as u32,
+            silu,
+        )
+        .expect("grouped phase2");
+        encode_moe_prefill_grouped_reduce(
+            &mut self.context,
+            &pass,
+            (&terms_buf, 0),
+            (&residual_buf, 0),
+            (&y_buf, 0),
+            d as u32,
+            top_k as u32,
+            tokens as u32,
+            silu,
+        )
+        .expect("grouped reduce");
+        pass.commit_and_wait();
+
+        (
+            read_f16_bits(&acts_buf, tokens * top_k * f),
+            read_f16_bits(&y_buf, tokens * d),
+        )
+    }
+}
+
 fn assert_bits_equal(name: &str, got: &[u16], want: &[u16]) {
     assert_eq!(got.len(), want.len(), "{name}: length");
     for (i, (&g, &w)) in got.iter().zip(want.iter()).enumerate() {
@@ -577,4 +698,93 @@ fn a_top_k_without_a_matching_decode_pair_is_refused() {
         assert!(p1.is_err(), "{kind:?} top-{top_k} phase 1 must be refused");
         assert!(p2.is_err(), "{kind:?} top-{top_k} phase 2 must be refused");
     }
+}
+
+// ---------------------------------------------------------------------------
+// The expert-grouped pair (`moe_prefill_grouped_gguf.metal`): same oracle,
+// same bar. Each expert's rows are decoded once for all of its pairs, and
+// the rank-ordered reduce runs in its own dispatch over F32 terms.
+// ---------------------------------------------------------------------------
+
+fn check_grouped(fixture: &mut Fixture) {
+    let (want_acts, want_y) = fixture.decode_pair_sequential();
+    assert_finite_and_live("oracle acts", &want_acts);
+    assert_finite_and_live("oracle y", &want_y);
+    let (got_acts, got_y) = fixture.grouped_pair(|_| {});
+    assert_bits_equal("grouped acts", &got_acts, &want_acts);
+    assert_bits_equal("grouped y", &got_y, &want_y);
+}
+
+#[test]
+fn grouped_q4_k_over_q5_k_is_bit_identical_at_the_real_shape() {
+    check_grouped(&mut Fixture::new(Q4K, Q5K, 2048, 512, 8, 4, 20, true));
+}
+
+#[test]
+fn grouped_q5_k_over_q6_k_is_bit_identical_at_the_real_shape() {
+    check_grouped(&mut Fixture::new(Q5K, Q6K, 2048, 512, 8, 4, 20, true));
+}
+
+#[test]
+fn grouped_q4_k_over_q6_k_is_bit_identical_at_the_real_shape() {
+    check_grouped(&mut Fixture::new(Q4K, Q6K, 2048, 512, 8, 4, 20, true));
+}
+
+#[test]
+fn grouped_q4_k_over_q4_k_is_bit_identical_at_the_real_shape() {
+    check_grouped(&mut Fixture::new(Q4K, Q4K, 2048, 512, 8, 4, 20, true));
+}
+
+/// 24 tokens over 10 experts: about 19 pairs per expert, so experts split
+/// across chunks and chunks carry the full eight pairs.
+#[test]
+fn grouped_pair_splits_crowded_experts_into_chunks_bit_identically() {
+    check_grouped(&mut Fixture::crowded(Q4K, Q6K, 512, 256, 8, 24, 10));
+    check_grouped(&mut Fixture::crowded(Q5K, Q5K, 512, 256, 8, 24, 10));
+}
+
+#[test]
+fn grouped_q5_k_top_ten_matches_the_k10_decode_kernel() {
+    check_grouped(&mut Fixture::new(Q5K, Q5K, 512, 256, 10, 5, 24, true));
+}
+
+#[test]
+fn grouped_gelu_specialization_is_bit_identical_too() {
+    check_grouped(&mut Fixture::new(Q4K, Q6K, 512, 256, 8, 4, 20, false));
+}
+
+/// MUTATION: dropping the last chunk leaves its pairs' terms NaN, and the
+/// reduce must read them, so the output must differ.
+#[test]
+fn grouped_dropping_a_chunk_breaks_parity() {
+    let mut fixture = Fixture::crowded(Q4K, Q5K, 512, 256, 8, 24, 10);
+    let (.., want_y) = fixture.decode_pair_sequential();
+    let (.., got_y) = fixture.grouped_pair(|chunks| {
+        chunks.pop();
+    });
+    assert_bits_differ("grouped y", &got_y, &want_y);
+}
+
+/// MUTATION: pointing a chunk at its neighbour expert's blob must show.
+#[test]
+fn grouped_wrong_binding_breaks_parity() {
+    let mut fixture = Fixture::crowded(Q4K, Q5K, 512, 256, 8, 24, 10);
+    let (.., want_y) = fixture.decode_pair_sequential();
+    let (.., got_y) = fixture.grouped_pair(|chunks| {
+        chunks[0].binding = (chunks[0].binding + 1) % 10;
+    });
+    assert_bits_differ("grouped y", &got_y, &want_y);
+}
+
+/// S3: a binding at or past the bound count is masked (phase 1 writes
+/// nothing, phase 2 writes zero terms), never read, and the output stays
+/// finite.
+#[test]
+fn grouped_out_of_range_binding_is_masked_not_read() {
+    let mut fixture = Fixture::new(Q4K, Q6K, 512, 256, 8, 4, 20, true);
+    let (.., want_y) = fixture.decode_pair_sequential();
+    let (got_acts, got_y) = fixture.grouped_pair(|chunks| chunks[0].binding = 999);
+    assert!(got_acts.iter().all(|&b| f16::from_bits(b).is_finite()));
+    assert!(got_y.iter().all(|&b| f16::from_bits(b).is_finite()));
+    assert_bits_differ("grouped y", &got_y, &want_y);
 }

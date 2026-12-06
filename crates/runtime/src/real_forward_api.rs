@@ -351,6 +351,14 @@ impl RealForwardRunner {
         self.routed_batch_overlap = on;
     }
 
+    /// Sibling of [`Self::set_routed_batch_overlap`] for
+    /// `TURBOSPARK_QWEN4_GROUPED_MOE` (the expert-grouped routed pair on
+    /// qwen4_exp K-quant layers). A prefill refuses it without the routed
+    /// batch.
+    pub fn set_qwen4_grouped_moe(&mut self, on: bool) {
+        self.qwen4_grouped_moe = on;
+    }
+
     /// Sibling of [`Self::set_shared_cb_overlap`] for
     /// `TURBOSPARK_BATCHED_GEMV` (the chunked-prefill driver's batched
     /// resident GEMVs). An explicit choice either way: `true` forces the

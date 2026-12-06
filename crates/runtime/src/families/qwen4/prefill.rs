@@ -98,6 +98,13 @@ impl RealForwardRunner {
                 "prefill_chunk called with an empty chunk".to_string(),
             ));
         }
+        // The grouped pair is a mode of the batched routed half. Refused
+        // rather than ignored, so a measuring arm cannot run without it.
+        if self.qwen4_grouped_moe && !self.routed_batch_prefill {
+            return Err(RealForwardError::Unsupported(
+                "TURBOSPARK_QWEN4_GROUPED_MOE=1 needs TURBOSPARK_ROUTED_BATCH=1".to_string(),
+            ));
+        }
         // The DFlash2 tap capture records from `produce` only, so a tapped
         // run walks the prompt through it, one token at a time.
         if self
@@ -488,7 +495,11 @@ impl RealForwardRunner {
             if self.routed_batch_prefill {
                 foundation::engaged!("routed_batch");
                 let qwen4 = self.real_qwen4.as_mut().expect("checked above");
-                if qwen4.routed_batch.is_none() {
+                let stale = qwen4
+                    .routed_batch
+                    .as_ref()
+                    .is_some_and(|s| s.lacks_grouped(self.qwen4_grouped_moe));
+                if qwen4.routed_batch.is_none() || stale {
                     qwen4.routed_batch = Some(
                         moe_batch::RoutedBatchScratch::new(
                             &mut self.context,
@@ -499,6 +510,7 @@ impl RealForwardRunner {
                             self.routed_layouts
                                 .iter()
                                 .any(|&l| moe_batch::kquant_pair(l).is_some()),
+                            self.qwen4_grouped_moe,
                         )
                         .map_err(gpu_err)?,
                     );
@@ -520,6 +532,7 @@ impl RealForwardRunner {
                     &mut self.phases,
                     self.expert_cache_slots,
                     self.routed_batch_overlap,
+                    self.qwen4_grouped_moe,
                     layer,
                     hidden,
                     inter,

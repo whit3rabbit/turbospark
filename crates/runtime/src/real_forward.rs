@@ -288,6 +288,13 @@ pub struct RealForwardRunner {
     /// only moves which slot an expert lands in, and phase 2 reduces over
     /// ranks. Qwen MoE only; the other routed drivers ignore it.
     pub(crate) routed_batch_overlap: bool,
+    /// `TURBOSPARK_QWEN4_GROUPED_MOE=1`: under the qwen4_exp batched routed
+    /// half, K-quant layers run the expert-grouped pair (each expert's rows
+    /// decoded once per sub-batch for all its routed pairs) with a binding
+    /// table as wide as the slot cache, instead of the per-route pair capped
+    /// at 32 experts. Bit-identical either way. Needs
+    /// `TURBOSPARK_ROUTED_BATCH=1`; refused, not ignored, without it.
+    pub(crate) qwen4_grouped_moe: bool,
     /// Whether the chunked-prefill driver runs its RESIDENT GEMVs -- the
     /// four attention projections and the shared expert's three -- as
     /// M-row GEMMs instead of one dispatch per token

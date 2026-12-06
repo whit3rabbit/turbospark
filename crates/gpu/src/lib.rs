@@ -155,6 +155,8 @@ mod moe_prefill_batch;
 #[cfg(target_os = "macos")]
 mod moe_prefill_batch_gguf;
 #[cfg(target_os = "macos")]
+mod moe_prefill_grouped_gguf;
+#[cfg(target_os = "macos")]
 mod moonshine_frontend;
 #[cfg(target_os = "macos")]
 mod nemotron_diar;
@@ -490,6 +492,12 @@ pub use moe_prefill_batch_gguf::{
     encode_moe_prefill_phase2_fused_mxfp4, encode_moe_prefill_phase2_fused_wide_kquant,
     new_routed_blobs_wide as new_routed_blobs_wide_mxfp4, new_routed_blobs_wide_kquant,
     KquantPrefillType,
+};
+#[cfg(target_os = "macos")]
+pub use moe_prefill_grouped_gguf::{
+    encode_moe_prefill_grouped_phase1_kquant, encode_moe_prefill_grouped_phase2_kquant,
+    encode_moe_prefill_grouped_reduce, group_routes, GroupedRoutes, MoeGroupChunk,
+    RoutedBlobsGroupedBuffer, GROUPED_PAIRS, MAX_GROUPED_BINDINGS,
 };
 #[cfg(target_os = "macos")]
 pub use moonshine_frontend::{

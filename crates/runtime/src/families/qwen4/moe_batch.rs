@@ -71,6 +71,23 @@ pub(crate) struct RoutedBatchScratch {
     /// from the function that reads the buffer. `None` unless the install
     /// has a K-quant routed layer, so an INT4 install never compiles it.
     kquant_blobs: Option<[gpu::RoutedBlobsWideBuffer; 2]>,
+    /// The expert-grouped pair's buffers (`TURBOSPARK_QWEN4_GROUPED_MOE`),
+    /// `None` unless that switch is on for a K-quant install.
+    grouped: Option<GroupedScratch>,
+}
+
+/// Buffers only the expert-grouped pair reads. Every sub-batch writes its
+/// own region of each (offset by its first token, like `routes`), so a
+/// host write never lands under a still-running sub-batch.
+pub(crate) struct GroupedScratch {
+    /// The wide binding table, two for the read-ahead's alternation.
+    blobs: [gpu::RoutedBlobsGroupedBuffer; 2],
+    /// `[M * top_k, hidden]` F32, each pair's weighted down term.
+    terms: gpu::MetalBuffer,
+    /// Chunk list, at most one chunk per pair.
+    chunks: gpu::MetalBuffer,
+    /// `[M * top_k]` u32 pair ids, grouped by binding.
+    pairs: gpu::MetalBuffer,
 }
 
 /// The K-quant block types of a layer's two routed phases, or `None` when
@@ -101,6 +118,7 @@ impl RoutedBatchScratch {
         top_k: usize,
         use_silu: bool,
         kquant: bool,
+        grouped: bool,
     ) -> Result<Self, gpu::GpuError> {
         let wide_blobs = gpu::RoutedBlobsWideBuffer::new(context, use_silu)?;
         let wide_blobs_alt = gpu::RoutedBlobsWideBuffer::new(context, use_silu)?;
@@ -113,6 +131,20 @@ impl RoutedBatchScratch {
             None
         };
         let m = MAX_PREFILL_BATCH;
+        let grouped = if kquant && grouped {
+            Some(GroupedScratch {
+                blobs: [
+                    gpu::RoutedBlobsGroupedBuffer::new(context, use_silu)?,
+                    gpu::RoutedBlobsGroupedBuffer::new(context, use_silu)?,
+                ],
+                terms: context.new_output_buffer((m * top_k * hidden * 4) as u64),
+                chunks: context
+                    .new_output_buffer((m * top_k * gpu::MoeGroupChunk::STRIDE_BYTES) as u64),
+                pairs: context.new_output_buffer((m * top_k * 4) as u64),
+            })
+        } else {
+            None
+        };
         let zeros = context.new_output_buffer((m * hidden * 2) as u64);
         gpu::write_buffer_bytes(&zeros, 0, &vec![0u8; m * hidden * 2]);
         Ok(Self {
@@ -125,7 +157,15 @@ impl RoutedBatchScratch {
             wide_blobs,
             wide_blobs_alt,
             kquant_blobs,
+            grouped,
         })
+    }
+
+    /// True when the grouped pair is wanted on a K-quant install but this
+    /// scratch was built without its buffers: `set_qwen4_grouped_moe(true)`
+    /// after a prefill that ran with it off. The caller rebuilds.
+    pub(crate) fn lacks_grouped(&self, grouped: bool) -> bool {
+        grouped && self.kquant_blobs.is_some() && self.grouped.is_none()
     }
 }
 
@@ -153,6 +193,7 @@ pub(crate) fn encode_qwen4_layer_routed_prefill(
     phases: &mut PhaseCounters,
     expert_cache_slots: usize,
     overlap: bool,
+    grouped: bool,
     layer: usize,
     hidden: usize,
     inter: usize,
@@ -226,7 +267,29 @@ pub(crate) fn encode_qwen4_layer_routed_prefill(
     }
     phases.router_nanos += t_router.elapsed().as_nanos() as u64;
 
-    let cap = expert_cache_slots.min(gpu::MAX_PREFILL_EXPERT_BINDINGS);
+    // The grouped pair binds up to the whole slot cache; the per-route pair
+    // stops at its 32-entry table.
+    let grouped_scratch = match (grouped, kquant, &batch_scratch.grouped) {
+        (false, ..) => None,
+        (true, Some(_), Some(g)) => Some(g),
+        (true, None, _) => {
+            return Err(RealForwardError::Unsupported(format!(
+                "TURBOSPARK_QWEN4_GROUPED_MOE serves Q4_K/Q5_K/Q6_K routed layers only; layer \
+                 {layer} phase1 {:?} phase2 {:?}",
+                layout.phase1, layout.phase2
+            )))
+        }
+        (true, Some(_), None) => {
+            return Err(RealForwardError::Unsupported(format!(
+                "TURBOSPARK_QWEN4_GROUPED_MOE: layer {layer} has no grouped scratch"
+            )))
+        }
+    };
+    let cap = if grouped_scratch.is_some() {
+        expert_cache_slots.min(gpu::MAX_GROUPED_BINDINGS)
+    } else {
+        expert_cache_slots.min(gpu::MAX_PREFILL_EXPERT_BINDINGS)
+    };
     let moe_inter_us = moe_inter as usize;
     let hc_count = qwen4.hc_count;
     let wide_dim = hidden * hc_count;
@@ -281,7 +344,9 @@ pub(crate) fn encode_qwen4_layer_routed_prefill(
         let binding_of: HashMap<usize, usize> =
             sub.union.iter().enumerate().map(|(i, &e)| (e, i)).collect();
         let bind_refs: Vec<(&gpu::MetalBuffer, u64)> = bound.iter().map(|&b| (b, 0u64)).collect();
-        if kquant.is_some() {
+        if let Some(g) = grouped_scratch {
+            g.blobs[usize::from(alt)].bind(context, use_silu, &bind_refs)
+        } else if kquant.is_some() {
             gpu::bind_routed_blobs_wide_kquant(blobs, context, use_silu, &bind_refs)
         } else {
             blobs.bind(context, use_silu, &bind_refs)
@@ -314,7 +379,71 @@ pub(crate) fn encode_qwen4_layer_routed_prefill(
         // Zero seed either way: decode's `moe_zero`, so the routed sum is
         // rounded to FP16 before the shared expert joins.
         let seed = (&batch_scratch.zeros, x_off);
-        if let Some((phase1, phase2)) = kquant {
+        if let (Some(g), Some((phase1, phase2))) = (grouped_scratch, kquant) {
+            foundation::engaged!("qwen4_grouped_moe");
+            phases.grouped_sub_batches += 1;
+            let (chunks, pairs) = gpu::group_routes(&routes, top_k as u32);
+            let chunks_off = (sub_start * top_k * gpu::MoeGroupChunk::STRIDE_BYTES) as u64;
+            let pairs_off = (sub_start * top_k * 4) as u64;
+            let terms_off = (sub_start * top_k * hidden * 4) as u64;
+            gpu::write_buffer_bytes(
+                &g.chunks,
+                chunks_off as usize,
+                &gpu::MoeGroupChunk::bytes(&chunks),
+            );
+            let pair_bytes: Vec<u8> = pairs.iter().flat_map(|p| p.to_le_bytes()).collect();
+            gpu::write_buffer_bytes(&g.pairs, pairs_off as usize, &pair_bytes);
+            let groups = gpu::GroupedRoutes {
+                chunks: (&g.chunks, chunks_off),
+                pairs: (&g.pairs, pairs_off),
+                chunk_count: chunks.len() as u32,
+                bound: bound.len() as u32,
+            };
+            let routed = &g.blobs[usize::from(alt)];
+            gpu::encode_moe_prefill_grouped_phase1_kquant(
+                context,
+                &pass,
+                phase1,
+                routed,
+                offsets,
+                (&qwen4.moe_x, x_off),
+                (&batch_scratch.acts, acts_off),
+                groups,
+                hidden as u32,
+                moe_inter,
+                top_k as u32,
+                use_silu,
+            )
+            .map_err(gpu_err)?;
+            gpu::encode_moe_prefill_grouped_phase2_kquant(
+                context,
+                &pass,
+                phase2,
+                routed,
+                offsets,
+                (&batch_scratch.acts, acts_off),
+                (&batch_scratch.routing_w, rw_off),
+                (&g.terms, terms_off),
+                groups,
+                hidden as u32,
+                moe_inter,
+                top_k as u32,
+                use_silu,
+            )
+            .map_err(gpu_err)?;
+            gpu::encode_moe_prefill_grouped_reduce(
+                context,
+                &pass,
+                (&g.terms, terms_off),
+                seed,
+                (&batch_scratch.y, x_off),
+                hidden as u32,
+                top_k as u32,
+                sub_len as u32,
+                use_silu,
+            )
+            .map_err(gpu_err)?;
+        } else if let Some((phase1, phase2)) = kquant {
             foundation::engaged!("routed_batch_kquant");
             gpu::encode_moe_prefill_phase1_kquant(
                 context,
