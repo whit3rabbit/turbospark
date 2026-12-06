@@ -1947,6 +1947,32 @@
       "notes": "Largest block types Q8_0; PLE table Q6_K. The measured install is 47.8 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.3939, greedy digest f5e93a7a..., sampled digest 670825d9...; coherent greedy sample at 17.1 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
     },
     {
+      "alias": "qwen4-35b-a3b-q8-0",
+      "name": "Qwen4-35B-A3B (unsloth GGUF Q8_0)",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "Q8_0/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 59993231392,
+      "install_bytes": 60000000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "Every quantized tensor, the PLE table included, is Q8_0; the 22 small BF16 tensors are transcoded at repack. The measured install is 55.0 GiB, under the download (the MTP block is skipped); install_bytes declares the download size rounded up. Reference-answer perplexity 5.4957, greedy digest f611153b..., sampled digest 08e75d41...; coherent greedy sample at 15.9 tok/s decode. Gated on Apple M4 Max with the 35B-A3B quality gate (2,048 context, 16 expert slots; determinism asserted, no ChipQuality row frozen). The tokenizer and chat template come from unsloth's MLX repo, as for qwen4-35b-a3b-q4kxl."
+    },
+    {
       "alias": "qwen4-35b-a3b-oq3e",
       "name": "Qwen4-35B-A3B (mlx-community oQ3e, MLX affine 3/4-bit)",
       "family": "qwen4exp",
