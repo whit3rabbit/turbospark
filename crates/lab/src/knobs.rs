@@ -334,7 +334,9 @@ pub const KNOBS: &[Knob] = &[
     Knob {
         name: "routed_batch",
         env: "TURBOSPARK_ROUTED_BATCH",
-        values: &["<unset>", "1"],
+        // `0` is the qwen4exp opt-out from its default-on arm; every other
+        // family reads `0` as unset.
+        values: &["<unset>", "1", "0"],
         read_at: ReadAt::Open,
         exactness: Exactness::KlBounded,
         // Every flow with a routed half reads it; Flint refuses it by name.
@@ -354,11 +356,13 @@ pub const KNOBS: &[Knob] = &[
     },
     Knob {
         // The expert-grouped routed pair on K-quant qwen4_exp installs. It
-        // needs routed_batch=1 in the same arm (refused otherwise), and is
+        // needs the routed batch (refused with routed_batch=0), and is
         // bit-exact against it (crates/bench/tests/qwen4exp_grouped_prefill_gate.rs).
         name: "qwen4_grouped_moe",
         env: "TURBOSPARK_QWEN4_GROUPED_MOE",
-        values: &["<unset>", "1"],
+        // Default on where every routed layer is K-quant (2026-12-06);
+        // `0` opts out.
+        values: &["<unset>", "1", "0"],
         read_at: ReadAt::Open,
         exactness: Exactness::BitExact,
         families: &["qwen4exp"],

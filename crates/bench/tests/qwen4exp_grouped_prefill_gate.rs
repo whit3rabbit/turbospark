@@ -125,6 +125,27 @@ fn grouped_routed_prefill_is_bit_identical_on_the_real_install() {
         assert!(ids.len() > CHUNK, "the prompt must span several chunks");
 
         let want = sequential(&mut runner, &ids);
+        // The shipped default (2026-12-06): with the switches unset, this
+        // K-quant install takes all three batched arms by itself.
+        let unset = [
+            "TURBOSPARK_ROUTED_BATCH",
+            "TURBOSPARK_QWEN4_GROUPED_MOE",
+            "TURBOSPARK_BATCHED_GEMV",
+        ]
+        .iter()
+        .all(|name| std::env::var_os(name).is_none());
+        if unset {
+            assert_eq!(
+                runner.qwen4_resolved_prefill_arms(),
+                (true, true, true),
+                "the K-quant install must default to every batched arm"
+            );
+            assert_same(
+                &format!("default arms, {slots} slots"),
+                &chunked(&mut runner, &ids),
+                &want,
+            );
+        }
         if slots == PROTOCOL_EXPERT_CACHE_SLOTS {
             runner.set_routed_batch_prefill(false);
             runner.set_qwen4_grouped_moe(false);

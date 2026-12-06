@@ -9,6 +9,9 @@
     {"name": "qwen4-35b-a3b-q4kxl", "quant": "unsloth UD-Q4_K_XL GGUF (Q8_0 dense, Q4_K/Q5_K experts), 35.7 GB install", "machine": "Apple M4 Max 36 GB", "drafters": [], "note": "Qwen4-35B-A3B, 256 experts top-8, PLE on layer 2; MTP head ignored"}
   ],
   "recommended": [
+    {"knob": "routed_batch", "value": "<unset>", "when": ["moe"],
+     "why": "default on for qwen4exp since 2026-12-06 by user decision, together with batched_gemv and (on all-K-quant installs) qwen4_grouped_moe: the three are bit-identical to the sequential walk on the 35B-A3B Q4_K_XL install (qwen4exp_grouped_prefill_gate) and read 63.5-73.5 against 35.8-37.0 prefill tok/s on medium-review at 64 slots, 3 pairs each on a busy host with no null floor. Not a verdict: re-run prefill_mma's exact arm against routed_batch=0,batched_gemv=0 on a quiet host. Unset falls back to the per-token arm where an install or prompt does not qualify (mapped residency, pilot probe, a bank or wide experiment, an image prompt for batched_gemv); =0 opts out",
+     "findings": ["qwen4exp.35b-a3b-prefill-mma-2026-12-06"]},
     {"knob": "qwen4_shared_cb", "value": "<unset>", "when": ["moe"],
      "why": "default on since 2026-12-04 by user decision: +4.0% (3 of 3 pairs) in the sweep and +8.6% (4 of 6) in an 8-pair A/B, both inside a 5.59% null floor on a swapping host; bit-exact by construction and by the synthetic test. Not a verdict: re-run the shared_cb sweep on a quiet host",
      "findings": ["qwen4exp.decode-lanes-35b-2026-12-04"]},
@@ -33,7 +36,7 @@
     {"id": "routed_batch", "description": "the batched routed half against one GEMV per route",
      "when": ["moe"], "metric": "prefill_tok_s", "exactness": "moe_kl",
      "workload": {"prompts": [{"protocol": "medium-review"}], "decode_tokens": 16, "max_context": 2048},
-     "baseline": "gemv", "candidates": ["batched:routed_batch=1"],
+     "baseline": "gemv:routed_batch=0", "candidates": ["batched:routed_batch=1,qwen4_grouped_moe=0"],
      "note": "the top-k-wide pair; BATCHED_PREFILL.md's qwen4_exp sections cover it and the PLE host-write hazard"},
     {"id": "slots_wired", "description": "larger expert caches with the slot pages wired, against auto",
      "when": ["moe"], "metric": "decode_tok_s", "exactness": "bit_exact",
@@ -43,7 +46,7 @@
     {"id": "batched_gemv", "description": "M-row projection GEMMs against one GEMV per token, with the routed batch on in both arms",
      "when": [], "metric": "prefill_tok_s", "exactness": "bit_exact",
      "workload": {"prompts": [{"protocol": "medium-review"}], "decode_tokens": 16, "max_context": 2048},
-     "baseline": "rb:routed_batch=1", "candidates": ["gemm:routed_batch=1,batched_gemv=1"]},
+     "baseline": "rb:routed_batch=1,batched_gemv=0", "candidates": ["gemm:routed_batch=1,batched_gemv=1"]},
     {"id": "prefill_mma", "description": "the grouped routed pair and the batched cb1's Q8_0 GEMMs on matrix units, against the exact grouped pair and batched cb1",
      "when": ["moe"], "metric": "prefill_tok_s", "exactness": "moe_kl",
      "workload": {"prompts": [{"protocol": "medium-review"}], "decode_tokens": 16, "max_context": 2048},

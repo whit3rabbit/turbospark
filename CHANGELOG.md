@@ -52,11 +52,19 @@ when this file gets updated relative to the version bump and the tag.
   `TURBOSPARK_ROUTED_BATCH` the shared expert once per sub-batch, instead of
   once per token. Bit-identical to sequential prefill. With the grouped pair
   this reads about 2x the default prefill rate on the 35B-A3B UD-Q4_K_XL
-  install, and about 2.6x with `TURBOSPARK_QWEN4_PREFILL_MMA`. Neither is a
-  default yet.
+  install, and about 2.6x with `TURBOSPARK_QWEN4_PREFILL_MMA` (opt-in).
 - `TURBOSPARK_QWEN4_PREFILL_Q8_MMA` (opt-in, experimental): the same Q8_0
   GEMMs on matrix units. It is slower than the scalar kernel and fails its
   KL gate's top-1 bound; kept for kernel work, see `docs/QWEN4_EXP.md`.
+
+### Changed
+- Qwen4 chunked prefill takes the batched routed half, the batched GEMMs
+  and, on all-K-quant installs, the expert-grouped pair by default when
+  `TURBOSPARK_ROUTED_BATCH`, `TURBOSPARK_BATCHED_GEMV` and
+  `TURBOSPARK_QWEN4_GROUPED_MOE` are unset. Output is bit-identical to the
+  previous default. Where an arm does not qualify (mapped residency, an
+  image prompt, a prefill bank experiment) it falls back to the per-token
+  arm; set a switch to `0` to opt out.
 
 ### Fixed
 - Qwen4-35B-A3B GGUF files with BF16 attention (unsloth's UD-Q8_K_XL) install

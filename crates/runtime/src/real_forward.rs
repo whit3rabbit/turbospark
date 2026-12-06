@@ -281,6 +281,12 @@ pub struct RealForwardRunner {
     /// only: a GGUF install is refused by layout when the seam is on,
     /// never silently looped.
     pub(crate) routed_batch_prefill: bool,
+    /// `TURBOSPARK_ROUTED_BATCH` unset and no [`Self::set_routed_batch_prefill`]
+    /// call: the qwen4_exp chunked driver then takes the batched routed half
+    /// by itself wherever it qualifies (`families/qwen4/prefill.rs`,
+    /// `qwen4_prefill_arms`). Bit-identical either way. Every other family
+    /// ignores it and keeps the env-only seam above.
+    pub(crate) routed_batch_prefill_auto: bool,
     /// `TURBOSPARK_ROUTED_BATCH_OVERLAP=1`: under the batched routed half,
     /// plan and `pread` each sub-batch's experts while the previous
     /// sub-batch runs on the GPU, into slots it does not hold
@@ -295,6 +301,10 @@ pub struct RealForwardRunner {
     /// at 32 experts. Bit-identical either way. Needs
     /// `TURBOSPARK_ROUTED_BATCH=1`; refused, not ignored, without it.
     pub(crate) qwen4_grouped_moe: bool,
+    /// `TURBOSPARK_QWEN4_GROUPED_MOE` unset and no
+    /// [`Self::set_qwen4_grouped_moe`] call: on by default wherever every
+    /// routed layer is K-quant and the routed batch runs.
+    pub(crate) qwen4_grouped_moe_auto: bool,
     /// `TURBOSPARK_QWEN4_PREFILL_MMA=1`: the grouped pair runs on matrix
     /// units (up to 32 pairs per expert chunk, FP32 simdgroup_matrix).
     /// KL-BOUNDED, not bit-identical; opt-in until its KL gate and a paired
@@ -338,7 +348,8 @@ pub struct RealForwardRunner {
     /// call: the qwen DENSE chunked driver then takes the batched arm by
     /// itself wherever it qualifies and the per-token arm elsewhere
     /// (`families/qwen/prefill.rs`). 1.9-3.0x prefill on Qwen3.8-27B with
-    /// identical generated text (`docs/BATCHED_PREFILL.md`). Every other
+    /// identical generated text (`docs/BATCHED_PREFILL.md`). The qwen4_exp
+    /// chunked driver takes it as well (`qwen4_prefill_arms`). Every other
     /// family ignores it and keeps the env-only seam above.
     pub(crate) batched_gemv_prefill_auto: bool,
     /// Whether the qwen dense batched prefill arm runs its INT4 GEMMs on the

@@ -2747,10 +2747,21 @@ scalar `dequant_q8_0_gemm_wide` at 4.1 ms per token over only 12 dispatches.
   both together win only +7.8%. An earlier A/B of the grouped arm with and
   without the batched GEMV read +56% on one clean pair (every round
   favoured it). Peak footprint unchanged in every arm.
-- **Not defaults.** The fastest exact arm and the fastest KL-bounded arm are
-  `TURBOSPARK_ROUTED_BATCH=1 TURBOSPARK_QWEN4_GROUPED_MOE=1
-  TURBOSPARK_BATCHED_GEMV=1`, then `TURBOSPARK_QWEN4_PREFILL_MMA=1` on top.
-  One install and one prompt; flipping either is the user's call.
+- **The exact arm is the default (2026-12-06, user decision).** With
+  `TURBOSPARK_ROUTED_BATCH`, `TURBOSPARK_QWEN4_GROUPED_MOE` and
+  `TURBOSPARK_BATCHED_GEMV` unset, a qwen4_exp prefill takes the batched
+  routed half and the batched cb1 wherever they qualify, and the grouped
+  pair where every routed layer is K-quant
+  (`RealForwardRunner::qwen4_prefill_arms`). Where one does not qualify
+  (mapped residency, the pilot probe, a bank or wide experiment, a tapped
+  run, an image prompt for the batched cb1) the default falls back to the
+  per-token arm instead of refusing; an explicit `=1` still refuses. `=0`
+  opts out of each. The evidence is one install and one prompt on a busy
+  host with no null floor, all three bit-identical to the sequential walk
+  (`qwen4exp_grouped_prefill_gate.rs` now also runs the default, and
+  `real_forward_qwen4_chunked.rs` pins the default and the forced per-token
+  arm on the INT4-affine fixture). Not a lab verdict: re-run on a quiet
+  host. `TURBOSPARK_QWEN4_PREFILL_MMA` (KL-bounded) stays opt-in.
 - **Read-ahead.** `TURBOSPARK_ROUTED_BATCH_OVERLAP` already ran on this
   path (bit-exact, `real_forward_qwen4_chunked.rs`); the `routed_batch_overlap`
   knob now lists qwen4exp. Not yet measured here: at 93% expert hit rate the
