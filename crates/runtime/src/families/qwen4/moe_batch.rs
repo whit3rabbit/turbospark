@@ -19,6 +19,13 @@
 //!   `y` row goes into its `wide_x` row through `encode_hc_inject_add` with
 //!   its own `hc_inject` row, which `cb1` wrote.
 //!
+//! - **K-quant experts take their own pair.** unsloth's Qwen4-35B-A3B
+//!   UD-Q4_K_XL routes Q4_K or Q5_K gate/up over Q5_K or Q6_K down, mixed
+//!   by layer, so each layer picks `gpu::encode_moe_prefill_phase1_kquant`
+//!   and `..._phase2_fused_wide_kquant` from its own [`RoutedLayerLayout`]
+//!   ([`kquant_pair`]). That pair is bit-identical to the decode pair only
+//!   at top-8 (and top-10 for Q5_K), which the gpu crate enforces.
+//!
 //! Each sub-batch binds only its own expert union (at most
 //! [`gpu::MAX_PREFILL_EXPERT_BINDINGS`]), so the CLI's `auto` slot count is
 //! not refused. At top-10 that cap keeps at least three tokens per
@@ -59,6 +66,31 @@ pub(crate) struct RoutedBatchScratch {
     /// The read-ahead's second argument buffer
     /// (`TURBOSPARK_ROUTED_BATCH_OVERLAP`).
     wide_blobs_alt: gpu::RoutedBlobsWideBuffer,
+    /// The same two argument buffers encoded from the K-quant library, which
+    /// is a different compilation from the INT4 pair's: the encoder is taken
+    /// from the function that reads the buffer. `None` unless the install
+    /// has a K-quant routed layer, so an INT4 install never compiles it.
+    kquant_blobs: Option<[gpu::RoutedBlobsWideBuffer; 2]>,
+}
+
+/// The K-quant block types of a layer's two routed phases, or `None` when
+/// either phase is not one the batched K-quant pair serves.
+pub(crate) fn kquant_pair(
+    layout: RoutedLayerLayout,
+) -> Option<(gpu::KquantPrefillType, gpu::KquantPrefillType)> {
+    use gpu::KquantPrefillType as K;
+    let phase1 = match layout.phase1 {
+        RoutedBlobLayout::GgufQ4K => K::Q4K,
+        RoutedBlobLayout::GgufExt(gpu::MoeExtType::Q5K) => K::Q5K,
+        _ => return None,
+    };
+    let phase2 = match layout.phase2 {
+        RoutedBlobLayout::GgufQ4K => K::Q4K,
+        RoutedBlobLayout::GgufExt(gpu::MoeExtType::Q5K) => K::Q5K,
+        RoutedBlobLayout::GgufQ6K => K::Q6K,
+        _ => return None,
+    };
+    Some((phase1, phase2))
 }
 
 impl RoutedBatchScratch {
@@ -68,9 +100,18 @@ impl RoutedBatchScratch {
         moe_inter: usize,
         top_k: usize,
         use_silu: bool,
+        kquant: bool,
     ) -> Result<Self, gpu::GpuError> {
         let wide_blobs = gpu::RoutedBlobsWideBuffer::new(context, use_silu)?;
         let wide_blobs_alt = gpu::RoutedBlobsWideBuffer::new(context, use_silu)?;
+        let kquant_blobs = if kquant {
+            Some([
+                gpu::new_routed_blobs_wide_kquant(context, use_silu)?,
+                gpu::new_routed_blobs_wide_kquant(context, use_silu)?,
+            ])
+        } else {
+            None
+        };
         let m = MAX_PREFILL_BATCH;
         let zeros = context.new_output_buffer((m * hidden * 2) as u64);
         gpu::write_buffer_bytes(&zeros, 0, &vec![0u8; m * hidden * 2]);
@@ -83,6 +124,7 @@ impl RoutedBatchScratch {
                 .new_output_buffer((m * top_k * gpu::MoePrefillRoute::STRIDE_BYTES) as u64),
             wide_blobs,
             wide_blobs_alt,
+            kquant_blobs,
         })
     }
 }
@@ -122,13 +164,26 @@ pub(crate) fn encode_qwen4_layer_routed_prefill(
 ) -> Result<gpu::CommittedPass, RealForwardError> {
     let gpu_err = RealForwardError::Gpu;
     let layout = routed_layouts[layer];
-    if layout.phase1 != RoutedBlobLayout::Affine || layout.phase2 != RoutedBlobLayout::Affine {
+    let affine =
+        layout.phase1 == RoutedBlobLayout::Affine && layout.phase2 == RoutedBlobLayout::Affine;
+    let kquant = kquant_pair(layout);
+    if !affine && kquant.is_none() {
         return Err(RealForwardError::Unsupported(format!(
-            "TURBOSPARK_ROUTED_BATCH is wired for INT4-affine routed experts only on the \
-             qwen4_exp chunked driver; layer {layer} phase1 {:?} phase2 {:?}",
+            "TURBOSPARK_ROUTED_BATCH is wired for INT4-affine and Q4_K/Q5_K/Q6_K routed experts \
+             only on the qwen4_exp chunked driver; layer {layer} phase1 {:?} phase2 {:?}",
             layout.phase1, layout.phase2
         )));
     }
+    let kquant_blobs = match (kquant, &batch_scratch.kquant_blobs) {
+        (Some(_), None) => {
+            return Err(RealForwardError::Unsupported(format!(
+                "TURBOSPARK_ROUTED_BATCH: layer {layer} is K-quant but the batched scratch was \
+                 allocated without the K-quant argument buffers"
+            )))
+        }
+        (Some(_), Some(bufs)) => Some(bufs),
+        (None, _) => None,
+    };
     if top_k > gpu::MAX_STREAMED_EXPERTS {
         return Err(RealForwardError::Unsupported(format!(
             "TURBOSPARK_ROUTED_BATCH: top-{top_k} is past the batched pair's {} ranks",
@@ -212,10 +267,10 @@ pub(crate) fn encode_qwen4_layer_routed_prefill(
                 plan_and_stream_union(streamer, phases, &sub.union)?
             }
         };
-        let blobs = if alt {
-            &batch_scratch.wide_blobs_alt
-        } else {
-            &batch_scratch.wide_blobs
+        let blobs = match (kquant_blobs, alt) {
+            (Some(bufs), alt) => &bufs[usize::from(alt)],
+            (None, true) => &batch_scratch.wide_blobs_alt,
+            (None, false) => &batch_scratch.wide_blobs,
         };
 
         // Bind the union in union order; routes name binding indices. The
@@ -226,7 +281,12 @@ pub(crate) fn encode_qwen4_layer_routed_prefill(
         let binding_of: HashMap<usize, usize> =
             sub.union.iter().enumerate().map(|(i, &e)| (e, i)).collect();
         let bind_refs: Vec<(&gpu::MetalBuffer, u64)> = bound.iter().map(|&b| (b, 0u64)).collect();
-        blobs.bind(context, use_silu, &bind_refs).map_err(gpu_err)?;
+        if kquant.is_some() {
+            gpu::bind_routed_blobs_wide_kquant(blobs, context, use_silu, &bind_refs)
+        } else {
+            blobs.bind(context, use_silu, &bind_refs)
+        }
+        .map_err(gpu_err)?;
         phases.bind_nanos += t_bind.elapsed().as_nanos() as u64;
 
         let (routes, routing16) =
@@ -251,40 +311,79 @@ pub(crate) fn encode_qwen4_layer_routed_prefill(
         for &blob in &bound {
             pass.use_read_buffer(blob);
         }
-        gpu::encode_moe_prefill_phase1_wide(
-            context,
-            &pass,
-            blobs,
-            offsets,
-            (&qwen4.moe_x, x_off),
-            (&batch_scratch.acts, acts_off),
-            (&batch_scratch.routes, routes_off),
-            hidden as u32,
-            moe_inter,
-            top_k as u32,
-            (sub_len * top_k) as u32,
-            use_silu,
-        )
-        .map_err(gpu_err)?;
-        gpu::encode_moe_prefill_phase2_fused_wide(
-            context,
-            &pass,
-            blobs,
-            offsets,
-            (&batch_scratch.acts, acts_off),
-            (&batch_scratch.routing_w, rw_off),
-            (&batch_scratch.routes, routes_off),
-            // Zero seed: decode's `moe_zero`, so the routed sum is rounded
-            // to FP16 before the shared expert joins.
-            (&batch_scratch.zeros, x_off),
-            (&batch_scratch.y, x_off),
-            hidden as u32,
-            moe_inter,
-            top_k as u32,
-            sub_len as u32,
-            use_silu,
-        )
-        .map_err(gpu_err)?;
+        // Zero seed either way: decode's `moe_zero`, so the routed sum is
+        // rounded to FP16 before the shared expert joins.
+        let seed = (&batch_scratch.zeros, x_off);
+        if let Some((phase1, phase2)) = kquant {
+            foundation::engaged!("routed_batch_kquant");
+            gpu::encode_moe_prefill_phase1_kquant(
+                context,
+                &pass,
+                phase1,
+                blobs,
+                offsets,
+                (&qwen4.moe_x, x_off),
+                (&batch_scratch.acts, acts_off),
+                (&batch_scratch.routes, routes_off),
+                hidden as u32,
+                moe_inter,
+                top_k as u32,
+                (sub_len * top_k) as u32,
+                use_silu,
+            )
+            .map_err(gpu_err)?;
+            gpu::encode_moe_prefill_phase2_fused_wide_kquant(
+                context,
+                &pass,
+                phase2,
+                blobs,
+                offsets,
+                (&batch_scratch.acts, acts_off),
+                (&batch_scratch.routing_w, rw_off),
+                (&batch_scratch.routes, routes_off),
+                seed,
+                (&batch_scratch.y, x_off),
+                hidden as u32,
+                moe_inter,
+                top_k as u32,
+                sub_len as u32,
+                use_silu,
+            )
+            .map_err(gpu_err)?;
+        } else {
+            gpu::encode_moe_prefill_phase1_wide(
+                context,
+                &pass,
+                blobs,
+                offsets,
+                (&qwen4.moe_x, x_off),
+                (&batch_scratch.acts, acts_off),
+                (&batch_scratch.routes, routes_off),
+                hidden as u32,
+                moe_inter,
+                top_k as u32,
+                (sub_len * top_k) as u32,
+                use_silu,
+            )
+            .map_err(gpu_err)?;
+            gpu::encode_moe_prefill_phase2_fused_wide(
+                context,
+                &pass,
+                blobs,
+                offsets,
+                (&batch_scratch.acts, acts_off),
+                (&batch_scratch.routing_w, rw_off),
+                (&batch_scratch.routes, routes_off),
+                seed,
+                (&batch_scratch.y, x_off),
+                hidden as u32,
+                moe_inter,
+                top_k as u32,
+                sub_len as u32,
+                use_silu,
+            )
+            .map_err(gpu_err)?;
+        }
 
         // Per token: the gated shared expert through the single-row scratch
         // `encode_moe_layer` uses (dispatches on one encoder run in order),
@@ -390,4 +489,56 @@ pub(crate) fn encode_qwen4_layer_routed_prefill(
     }
 
     Ok(committed.expect("batch >= 1 guarantees at least one sub-batch"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::real_forward_layout::Mxfp4Swiglu;
+    use gpu::KquantPrefillType as K;
+
+    fn layout(phase1: RoutedBlobLayout, phase2: RoutedBlobLayout) -> RoutedLayerLayout {
+        RoutedLayerLayout {
+            phase1,
+            phase2,
+            mxfp4_activation: Mxfp4Swiglu::Plain,
+        }
+    }
+
+    /// The three layer kinds of unsloth's Qwen4-35B-A3B UD-Q4_K_XL map to
+    /// their own block types, phase by phase.
+    #[test]
+    fn the_35b_install_layer_kinds_map_to_their_kquant_types() {
+        let q5 = RoutedBlobLayout::GgufExt(gpu::MoeExtType::Q5K);
+        assert_eq!(
+            kquant_pair(layout(RoutedBlobLayout::GgufQ4K, q5)),
+            Some((K::Q4K, K::Q5K))
+        );
+        assert_eq!(
+            kquant_pair(layout(q5, RoutedBlobLayout::GgufQ6K)),
+            Some((K::Q5K, K::Q6K))
+        );
+        assert_eq!(
+            kquant_pair(layout(RoutedBlobLayout::GgufQ4K, RoutedBlobLayout::GgufQ6K)),
+            Some((K::Q4K, K::Q6K))
+        );
+    }
+
+    /// Anything else stays refused by name: affine is its own pair, a Q6_K
+    /// phase 1 has no decode kernel to match, and other GGUF types have no
+    /// batched kernel.
+    #[test]
+    fn other_layouts_have_no_kquant_pair() {
+        let q5 = RoutedBlobLayout::GgufExt(gpu::MoeExtType::Q5K);
+        for (p1, p2) in [
+            (RoutedBlobLayout::Affine, RoutedBlobLayout::Affine),
+            (RoutedBlobLayout::GgufQ6K, RoutedBlobLayout::GgufQ6K),
+            (RoutedBlobLayout::GgufQ8_0, RoutedBlobLayout::GgufQ8_0),
+            (RoutedBlobLayout::GgufQ4K, RoutedBlobLayout::GgufQ8_0),
+            (RoutedBlobLayout::GgufExt(gpu::MoeExtType::Q4_0), q5),
+            (RoutedBlobLayout::Affine, q5),
+        ] {
+            assert_eq!(kquant_pair(layout(p1, p2)), None, "{p1:?} / {p2:?}");
+        }
+    }
 }

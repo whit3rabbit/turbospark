@@ -2624,3 +2624,44 @@ To get a verdict, run `preflight.sh` and a null A/B for the workload, then
 `tslab sweep --model qwen4-reap288 --sweep shared_cb` (and `attn_decode`,
 `ple_prefetch`, `decode_stack`). Check each candidate's `engaged` list. Do
 not compare an external-drive run with internal-SSD rows.
+
+## Batched routed experts for K-quant installs (2026-12-04)
+
+`TURBOSPARK_ROUTED_BATCH` used to refuse the 35B-A3B GGUF install. The
+batched routed pair was INT4-affine only, so prefill ran the routed experts
+one token at a time. It now has K-quant arms: phase 1 for Q4_K and Q5_K, a
+wide phase 2 for Q4_K, Q5_K and Q6_K (`moe_prefill_batch_gguf.metal`,
+`gpu::encode_moe_prefill_phase{1,2_fused_wide}_kquant`). Each layer picks
+its own pair, because this install mixes types by layer: gate/up is Q4_K
+on 24 layers and Q5_K on 16, down is Q5_K on 16 and Q6_K on 24 (read from
+`packed_experts/layout.json`). The prompt was baseRT's changelog, which
+lists native GGUF K-quant MoE kernels. baseRT's engine is closed source,
+so nothing was ported.
+
+- **Exactness.** The pair is bit-identical to the decode pair at top-8,
+  and at top-10 for Q5_K only. Any other `top_k` is refused.
+  `crates/gpu/tests/moe_prefill_batch_kquant_parity.rs` runs 12 cases,
+  including all three of this install's layer kinds at the real shape.
+  Five kernel mutations were checked; the test header records which cases
+  each one reddens.
+- **Why build it.** Measured before building, as a diagnostic only
+  (battery power and a busy host; experiment
+  `qwen4-35b-kquant-routed-step0`, long-synthesis, 2,951 tokens):
+  - The routed pair was 33% of prefill GPU time on defaults, and 47% with
+    `TURBOSPARK_BATCHED_GEMV`.
+  - The expert hit rate was 93%, against qwen3moe's 75.7%, where
+    `docs/BATCHED_PREFILL.md` declined this arm.
+- **Real-install reading.** Not a verdict: 0 clean pairs out of 7, with
+  foreign CPU and 15 GB of swap (experiment `qwen4-35b-kquant-routed-ab`,
+  medium-review, chunk 128).
+  - `prefill_logits_digest` and `decode_digest` were identical across all
+    14 runs.
+  - Prefill wall time: median about 10.9 s against 12.9 s.
+  - Routed GPU time: 5.2 against 6.3 ms per token.
+  - Peak footprint did not grow.
+- **Not a default.** It stays opt-in until a quiet-host `tslab ab` with
+  `routed_batch=1` gives a verdict, preferably also with
+  `batched_gemv=1`. Sub-batches are capped at 32 bound experts, which is
+  about four tokens at top-8 here, so raising
+  `MAX_PREFILL_EXPERT_BINDINGS` is the next lever to price. The same pair
+  is also what batched MTP verify would need.
