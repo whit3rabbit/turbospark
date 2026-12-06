@@ -211,6 +211,21 @@ digests are measured readings. Decode figures are single short runs.
 | --- | --- | --- | --- | --- | --- |
 | GGUF UD-IQ1_S | `85a51187` | 19.7 GiB | 5.1743 | `d6c5a27f...` | 16.0 |
 | GGUF UD-IQ1_M | `85a51187` | 20.7 GiB | 4.9899 | `a158f36f...` | 15.2 |
+| GGUF UD-IQ2_XXS | `85a51187` | 21.6 GiB | 4.6321 | `6da8f973...` | 23.2 |
+| GGUF UD-IQ2_XS | `85a51187` | 22.6 GiB | 4.6377 | `3c3d7d87...` | 17.4 |
+| GGUF UD-IQ2_S | `85a51187` | 23.6 GiB | 4.8197 | `f3e18ed3...` | 15.6 |
+| GGUF UD-IQ2_M | `85a51187` | 24.6 GiB | 5.3278 | `2064357a...` | 15.8 |
+| GGUF UD-Q2_K_XL | `85a51187` | 25.3 GiB | 5.2198 | `7cbd6d79...` | 14.8 |
+| GGUF UD-IQ3_XXS | `85a51187` | 26.3 GiB | 5.0990 | `6bc823f2...` | 22.3 |
+| GGUF UD-IQ3_S | `85a51187` | 27.6 GiB | 5.0979 | `db8d92a1...` | 19.4 |
+| GGUF UD-Q3_K_XL | `85a51187` | 28.3 GiB | 4.8655 | `9774de66...` | 19.0 |
+| GGUF UD-IQ4_XS | `85a51187` | 29.2 GiB | 5.4896 | `b9ee1801...` | 19.3 |
+| GGUF UD-IQ4_NL | `85a51187` | 30.2 GiB | 5.3900 | `1a8e9ae2...` | 19.6 |
+| GGUF UD-Q4_K_S | `85a51187` | 31.2 GiB | 5.4952 | `cb583bb9...` | 22.0 |
+| GGUF UD-Q4_K_M | `85a51187` | 32.2 GiB | 5.6750 | `a20531c7...` | 21.9 |
+| GGUF UD-Q5_K_S | `85a51187` | 37.8 GiB | 5.4675 | `85557759...` | 21.8 |
+| GGUF UD-Q5_K_M | `85a51187` | 38.8 GiB | 5.4476 | `dca8209f...` | 20.2 |
+| GGUF UD-Q5_K_XL | `85a51187` | 39.6 GiB | 5.4349 | `3a714d82...` | 14.4 |
 | GGUF UD-Q4_K_XL | `0813a7b7` | 35.7 GB | 5.5412 | `209a18b8...` | 20.6 |
 | MLX oQ3e | `ef6dc3d4` | 27.9 GiB | 5.6619 | `9a4b399f...` | 12.5 to 26.5 |
 | MLX oQ4e | `1818a053` | 31.6 GiB | 5.4185 | `b7c77dca...` | none (host swapping) |
@@ -225,14 +240,21 @@ Catalog rows `qwen4-35b-a3b-ud-iq1-s`, `qwen4-35b-a3b-ud-iq1-m`,
 `qwen4-35b-a3b-unsloth-mlx-4bit`, `qwen4-35b-a3b-mlx-4bit` and
 `qwen4-35b-a3b-mlx-4bit-text` are status `runs`. The `-text` repos drop
 the vision tower only: the 3-bit and 4-bit `-text` installs give the same
-perplexity and digests as their plain twins. The plain 3-bit installs
+perplexity and digests as their plain twins. Every unsloth UD GGUF from
+UD-IQ1_S through UD-Q5_K_XL has a row too: `qwen4-35b-a3b-ud-<quant>`,
+except UD-Q4_K_XL, which keeps its earlier `qwen4-35b-a3b-q4kxl`. The
+plain 3-bit installs
 and runs correctly but has no row: it is uniform 3-bit with no overrides
 (head, hyper-connections and GDN projections all at 3 bits), and its
 perplexity is about twice oQ3e's at a similar size. unsloth's 4-bit
 matching oQ4e within 0.003 is what confirms the plain-layout intake
-(fused inject, per-head PLE, norm unshift). The remaining unsloth GGUF
-quants had not run when this was written; a file with no row above has
-only the unit and synthetic-install tests behind it.
+(fused inject, per-head PLE, norm unshift).
+
+Perplexity here is over one reference answer, so it does not rank the GGUF
+quants by size: UD-IQ2_XXS (4.63) reads lower than UD-Q5_K_XL (5.43). Use
+it to catch a broken install (the double norm offset read about 1e6), not
+to choose between working ones. A file with no row above has only the
+unit and synthetic-install tests behind it.
 
 ### MTP does not pay on this engine (2026-12-05)
 
