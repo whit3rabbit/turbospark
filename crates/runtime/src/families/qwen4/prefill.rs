@@ -97,6 +97,18 @@ pub(crate) struct Qwen4PrefillArms {
     pub(crate) mma: bool,
 }
 
+/// Which rows of a micro-batch run the output head.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Qwen4Head {
+    /// A prompt micro-batch that does not end the chunk.
+    None,
+    /// The last row only, into `scratch.logits`: the chunk's final token.
+    Last,
+    /// Every row, into `RealQwen4State::verify_logits`: the speculative
+    /// verify (`verify.rs`).
+    AllRows,
+}
+
 impl RealForwardRunner {
     /// Runs a whole prefill chunk through the qwen4_exp flow, writing the
     /// logits for the position after its last token. The chunk is walked in
@@ -269,7 +281,11 @@ impl RealForwardRunner {
             self.prefill_micro_batch_qwen4(
                 &tokens[offset..offset + take],
                 start_position + offset,
-                last,
+                if last {
+                    Qwen4Head::Last
+                } else {
+                    Qwen4Head::None
+                },
                 logits,
                 bank.as_deref_mut(),
                 arms,
@@ -279,24 +295,18 @@ impl RealForwardRunner {
         Ok(())
     }
 
-    fn prefill_micro_batch_qwen4(
+    pub(super) fn prefill_micro_batch_qwen4(
         &mut self,
         tokens: &[i32],
         start_position: usize,
-        want_head: bool,
+        head: Qwen4Head,
         logits: &mut [LogitValue],
         bank: Option<&mut prefill_bank::PrefillBank>,
         arms: Qwen4PrefillArms,
     ) -> Result<(), RealForwardError> {
         let started = Instant::now();
-        let result = self.prefill_micro_batch_qwen4_inner(
-            tokens,
-            start_position,
-            want_head,
-            logits,
-            bank,
-            arms,
-        );
+        let result =
+            self.prefill_micro_batch_qwen4_inner(tokens, start_position, head, logits, bank, arms);
         // One forward pass per TOKEN, not per micro-batch, matching every
         // other chunked driver's phase divisor (`crates/runtime/CLAUDE.md`
         // Gotcha 6).
@@ -309,7 +319,7 @@ impl RealForwardRunner {
         &mut self,
         tokens: &[i32],
         start_position: usize,
-        want_head: bool,
+        head: Qwen4Head,
         logits: &mut [LogitValue],
         mut bank: Option<&mut prefill_bank::PrefillBank>,
         arms: Qwen4PrefillArms,
@@ -789,9 +799,24 @@ impl RealForwardRunner {
         }
         self.retire_routed(&mut pending_routed);
 
-        if want_head {
+        if head == Qwen4Head::AllRows {
+            let qwen4 = self.real_qwen4.as_mut().expect("checked above");
+            if qwen4.verify_logits.is_none() {
+                qwen4.verify_logits = Some(
+                    self.context
+                        .new_output_buffer((MAX_PREFILL_BATCH * vocab * 2) as u64),
+                );
+            }
+        }
+        let head_rows = match head {
+            Qwen4Head::None => 0..0,
+            Qwen4Head::Last => m - 1..m,
+            Qwen4Head::AllRows => 0..m,
+        };
+        if head == Qwen4Head::None {
+            pass.relabel("final cb (chunk, no head)");
+        } else {
             pass.relabel("final cb (head)");
-            let last_off = ((m - 1) * wide_dim * 2) as u64;
             let (context, weights, index, scratch, qwen4) = (
                 &mut self.context,
                 &self.weights,
@@ -799,37 +824,46 @@ impl RealForwardRunner {
                 &self.scratch,
                 self.real_qwen4.as_ref().expect("checked above"),
             );
-            // Exit: hyper_connection_mixer collapses the LAST token's wide
-            // stream to `hidden`, INCLUDING its own hc_norm. No softcap
-            // (`RealQwen4State::build` refuses an install that declares
-            // one, matching the sequential flow).
-            encode_hyper_connection(
-                context,
-                &pass,
-                weights,
-                index,
-                qwen4,
-                (&qwen4.wide_x, last_off),
-                &format!("{TRUNK_PREFIX}.hyper_connection_mixer"),
-                hidden,
-                (&scratch.normed, 0),
-                false,
-                0,
-            )?;
             let head_name = "language_model.lm_head.weight";
-            encode_gemv_any(
-                context,
-                &pass,
-                weights,
-                index,
-                head_name,
-                vocab,
-                hidden,
-                (&scratch.normed, 0),
-                (&scratch.logits, 0),
-            )?;
-        } else {
-            pass.relabel("final cb (chunk, no head)");
+            for t in head_rows {
+                let row_off = (t * wide_dim * 2) as u64;
+                // Exit: hyper_connection_mixer collapses the row's wide
+                // stream to `hidden`, INCLUDING its own hc_norm. No softcap
+                // (`RealQwen4State::build` refuses an install that declares
+                // one, matching the sequential flow). Rows reuse
+                // `scratch.normed` in dispatch order, as the layers do.
+                encode_hyper_connection(
+                    context,
+                    &pass,
+                    weights,
+                    index,
+                    qwen4,
+                    (&qwen4.wide_x, row_off),
+                    &format!("{TRUNK_PREFIX}.hyper_connection_mixer"),
+                    hidden,
+                    (&scratch.normed, 0),
+                    false,
+                    0,
+                )?;
+                let out = match head {
+                    Qwen4Head::AllRows => (
+                        qwen4.verify_logits.as_ref().expect("allocated above"),
+                        (t * vocab * 2) as u64,
+                    ),
+                    _ => (&scratch.logits, 0),
+                };
+                encode_gemv_any(
+                    context,
+                    &pass,
+                    weights,
+                    index,
+                    head_name,
+                    vocab,
+                    hidden,
+                    (&scratch.normed, 0),
+                    out,
+                )?;
+            }
         }
         let t_wait = Instant::now();
         self.phases.final_cb_gpu_nanos += (pass
@@ -846,18 +880,31 @@ impl RealForwardRunner {
         }
         self.kv.advance_by(m);
 
-        if !want_head {
-            return Ok(());
+        match head {
+            Qwen4Head::None => Ok(()),
+            Qwen4Head::Last => {
+                if vocab != logits.len() {
+                    return Err(RealForwardError::Unsupported(format!(
+                        "vocab mismatch: model has {}, caller expected {}",
+                        vocab,
+                        logits.len()
+                    )));
+                }
+                gpu::read_buffer_f16_into(&self.scratch.logits, 0, logits);
+                Ok(())
+            }
+            Qwen4Head::AllRows => {
+                if m * vocab != logits.len() {
+                    return Err(RealForwardError::Unsupported(format!(
+                        "verify logits hold {}, expected {m} rows of {vocab}",
+                        logits.len()
+                    )));
+                }
+                let buf = qwen4.verify_logits.as_ref().expect("allocated above");
+                gpu::read_buffer_f16_into(buf, 0, logits);
+                Ok(())
+            }
         }
-        if vocab != logits.len() {
-            return Err(RealForwardError::Unsupported(format!(
-                "vocab mismatch: model has {}, caller expected {}",
-                vocab,
-                logits.len()
-            )));
-        }
-        gpu::read_buffer_f16_into(&self.scratch.logits, 0, logits);
-        Ok(())
     }
 }
 

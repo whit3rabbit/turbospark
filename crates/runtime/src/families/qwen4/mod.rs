@@ -156,8 +156,9 @@
 //!
 //! ## Deliberately unsupported in this cut
 //!
-//! Speculative decoding: there is no rollback for this family's recurrent
-//! state, so no verify pass can attach, with or without an image.
+//! Speculative decoding with an image prompt: the verify (`verify.rs`)
+//! embeds every row from the token table, so it refuses a vision prompt.
+//! A text verify and its rollback are wired; see `verify.rs`.
 //!
 //! **Chunked prefill is wired** (`prefill.rs`, since the QSA indexer landed):
 //! `prefill_chunk_real_qwen4` loops the same per-token encoders sequential
@@ -177,8 +178,10 @@ pub(crate) mod prefill;
 mod prefill_bank;
 mod produce;
 mod state;
+mod verify;
 
 pub(crate) use state::RealQwen4State;
+pub(crate) use verify::Qwen4Checkpoint;
 
 /// The trunk's tensor-name prefix. Unlike `families/qwen`, there is no MTP
 /// prefix constant here: this family's MTP head (`docs/QWEN4_PHASE0.md`

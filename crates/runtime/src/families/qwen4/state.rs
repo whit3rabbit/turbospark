@@ -957,6 +957,10 @@ pub(crate) struct RealQwen4State {
     /// `qkv_dim` width, and this is a differently-shaped buffer belonging
     /// to exactly one layer.
     pub(crate) ple_conv_tail: gpu::MetalBuffer,
+    /// `[MAX_PREFILL_BATCH][vocab]` FP16: every row's logits from the
+    /// speculative verify (`verify.rs`). Allocated by the first verify, so
+    /// a run that never speculates does not pay for it.
+    pub(crate) verify_logits: Option<gpu::MetalBuffer>,
     /// The n-gram table's own addressing (multipliers, per-head vocab
     /// sizes and offsets), read from `ngram_table/header.json`.
     /// `None` exactly when [`Self::ple_layer`] is.
@@ -1453,6 +1457,7 @@ impl RealQwen4State {
             ple_conv_normed: halfs(wide_dim),
             ple_conv_out: halfs(wide_dim),
             ple_conv_tail,
+            verify_logits: None,
             ngram_context: NgramContext::new(ngram_context_len, arch.ple.eos_token_id),
             ngram_context_len,
             eos_token_id: arch.ple.eos_token_id,

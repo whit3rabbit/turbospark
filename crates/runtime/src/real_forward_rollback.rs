@@ -19,6 +19,9 @@ pub(crate) fn gdn_lazy_tape() -> bool {
 pub struct RollbackPoint {
     pub(crate) position: usize,
     pub(crate) gdn: Option<gpu::GdnSnapshot>,
+    /// qwen4_exp's recurrent state (GDN, PLE conv tail, n-gram context),
+    /// `families/qwen4/verify.rs`.
+    pub(crate) qwen4: Option<crate::families::qwen4::Qwen4Checkpoint>,
     /// True for a ROUND checkpoint ([`RealForwardRunner::checkpoint_round`])
     /// that skipped its snapshot because the live GDN state provably EQUALED
     /// this point. Rolling back to it restores nothing, restores the snapshot
@@ -62,14 +65,10 @@ impl RealForwardRunner {
     /// previous pass has completed -- `produce` waits on its own command
     /// buffer before returning, so any point between calls is safe.
     pub fn checkpoint(&self) -> RollbackPoint {
-        assert!(
-            self.real_qwen4.is_none(),
-            "checkpoint/rollback is not implemented for qwen4_exp; recurrent/hybrid state \
-             (gdn, qsa, ngram_context, ple_conv_tail) cannot be rolled back (families/qwen4/state.rs)"
-        );
         RollbackPoint {
             position: self.kv.position(),
             unsnapshotted: false,
+            qwen4: self.real_qwen4.as_ref().map(|_| self.qwen4_checkpoint()),
             gdn: self
                 .real_qwen
                 .as_ref()
@@ -93,10 +92,7 @@ impl RealForwardRunner {
     /// [`Self::checkpoint`] never skips, so callers holding several points
     /// (`HiddenTrunk` prefix snapshots) keep full generality.
     pub fn checkpoint_round(&mut self) -> RollbackPoint {
-        assert!(
-            self.real_qwen4.is_none(),
-            "checkpoint/rollback is not implemented for qwen4_exp"
-        );
+        // qwen4_exp has no lazy tape, so its round checkpoint always copies.
         let skip = gdn_lazy_tape() && self.gdn_state_clean && self.real_qwen.is_some();
         if !skip {
             self.unsnapshotted_checkpoint_alive = false;
@@ -111,6 +107,7 @@ impl RealForwardRunner {
             position: self.kv.position(),
             unsnapshotted: true,
             gdn: None,
+            qwen4: None,
         }
     }
 
@@ -172,14 +169,19 @@ impl RealForwardRunner {
             return;
         }
         assert!(
-            self.real_qwen4.is_none(),
-            "rollback is not implemented for qwen4_exp; recurrent/hybrid state \
-             (gdn, qsa, ngram_context, ple_conv_tail) cannot be rolled back (families/qwen4/state.rs)"
-        );
-        assert!(
             point.position <= self.kv.position(),
             "rollback target is ahead of the cursor"
         );
+        if self.real_qwen4.is_some() {
+            let saved = point
+                .qwen4
+                .as_ref()
+                .expect("a qwen4_exp rollback point carries its recurrent state");
+            self.qwen4_restore(saved, point.position);
+            self.kv.rewind_by(self.kv.position() - point.position);
+            self.kv_prefix.rewind_to(point.position);
+            return;
+        }
         if point.unsnapshotted {
             if self.unsnapshotted_checkpoint_tainted {
                 panic!(

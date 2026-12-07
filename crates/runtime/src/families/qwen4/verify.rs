@@ -1,0 +1,115 @@
+//! `qwen4_exp` speculative verify and rollback.
+//!
+//! The verify is one prefill micro-batch (`prefill.rs`) over the confirmed
+//! token plus the proposals, with the output head run on EVERY row. It takes
+//! only the exact chunked arms: the matrix-unit routed pair
+//! (`TURBOSPARK_QWEN4_PREFILL_MMA`, a prefill default) is KL-bounded, and a
+//! verify that is not bit-identical to sequential decode changes greedy
+//! output. Row `r` computes what `produce` computes at `base + r`.
+//!
+//! State a rejected row leaves behind and how [`Qwen4Checkpoint`] undoes it:
+//! - KV and the QSA raw-key history: written at their own position, so the
+//!   shared KV cursor rewind is enough.
+//! - QSA pooled blocks: a block a rejected row completed was pooled from
+//!   that row's key. `QsaIndexerCacheManager::rewind_to_position` lowers the
+//!   cursor so it is pooled again when the position is re-reached.
+//! - GDN recurrence and conv tails: a non-invertible fold, restored from a
+//!   `GdnSnapshot` taken before the verify.
+//! - PLE's dilated conv tail (GPU) and n-gram context (host): copied before
+//!   the verify and written back.
+//!
+//! There is no retaining rollback yet: a partial round restores the block
+//! start and the speculative loop re-verifies the kept rows.
+
+use foundation::LogitValue;
+use model_io::NgramContext;
+
+use super::prefill::Qwen4Head;
+use crate::real_forward::RealForwardRunner;
+use crate::real_forward_types::{RealForwardError, MAX_PREFILL_BATCH};
+
+/// Everything a qwen4_exp verify mutates that a KV cursor rewind does not
+/// undo, taken between passes (every pass waits before returning).
+pub(crate) struct Qwen4Checkpoint {
+    gdn: gpu::GdnSnapshot,
+    ple_tail: Vec<u8>,
+    ngram: NgramContext,
+}
+
+impl RealForwardRunner {
+    pub(crate) fn qwen4_checkpoint(&self) -> Qwen4Checkpoint {
+        let qwen4 = self.real_qwen4.as_ref().expect("qwen4 checkpoint");
+        let tail_len = qwen4.ple_conv_tail.length() as usize;
+        Qwen4Checkpoint {
+            gdn: qwen4.gdn.snapshot(self.context.queue()),
+            ple_tail: gpu::read_buffer_bytes(&qwen4.ple_conv_tail, 0, tail_len),
+            ngram: qwen4.ngram_context.clone(),
+        }
+    }
+
+    /// Restores the recurrent half of a checkpoint and rewinds the QSA
+    /// pooled-block cursor to `position`. The caller rewinds the KV cursor.
+    pub(crate) fn qwen4_restore(&mut self, point: &Qwen4Checkpoint, position: usize) {
+        let queue = self.context.queue().clone();
+        let qwen4 = self.real_qwen4.as_mut().expect("qwen4 rollback");
+        qwen4.gdn.restore(&point.gdn, &queue);
+        gpu::write_buffer_bytes(&qwen4.ple_conv_tail, 0, &point.ple_tail);
+        qwen4.ngram_context = point.ngram.clone();
+        qwen4.qsa.rewind_to_position(position);
+    }
+
+    /// `tokens.len()` rows at `start_position..`, one full-vocab row of
+    /// `logits` per token: row `r` predicts the token after `tokens[r]`.
+    pub(crate) fn verify_real_qwen4(
+        &mut self,
+        tokens: &[i32],
+        start_position: usize,
+        logits: &mut [LogitValue],
+    ) -> Result<(), RealForwardError> {
+        let m = tokens.len();
+        let vocab = self.arch.vocab_size as usize;
+        if m == 0 || m > MAX_PREFILL_BATCH {
+            return Err(RealForwardError::Unsupported(format!(
+                "a qwen4_exp verify takes 1 to {MAX_PREFILL_BATCH} rows, got {m}"
+            )));
+        }
+        if logits.len() != m * vocab {
+            return Err(RealForwardError::Unsupported(format!(
+                "verify logits hold {} values, expected {m} rows of {vocab}",
+                logits.len()
+            )));
+        }
+        // Every row is embedded from the token table at a sequential rope
+        // position, so an image prompt would verify with the wrong rows.
+        if self.prompt_vision.is_some() {
+            return Err(RealForwardError::Unsupported(
+                "the qwen4_exp verify is vision-blind; speculation stays off for an image prompt"
+                    .to_string(),
+            ));
+        }
+        let qwen4 = self.real_qwen4.as_ref().expect("qwen4 verify");
+        if qwen4.tap_capture.is_some() {
+            return Err(RealForwardError::Unsupported(
+                "a tapped qwen4_exp run walks every token through produce; it cannot verify"
+                    .to_string(),
+            ));
+        }
+        if self.qwen4_prefill_q8_mma {
+            return Err(RealForwardError::Unsupported(
+                "TURBOSPARK_QWEN4_PREFILL_Q8_MMA is KL-bounded; a verify must be exact".to_string(),
+            ));
+        }
+        let mut arms = self.qwen4_prefill_arms();
+        arms.mma = false;
+        gpu::autorelease_pool(|| {
+            self.prefill_micro_batch_qwen4(
+                tokens,
+                start_position,
+                Qwen4Head::AllRows,
+                logits,
+                None,
+                arms,
+            )
+        })
+    }
+}
