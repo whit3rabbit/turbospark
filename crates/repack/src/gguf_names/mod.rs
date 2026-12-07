@@ -43,6 +43,7 @@ mod muse;
 mod qwen;
 mod spark;
 
+pub use qwen::{map_qwen4_exp_mtp_nextn, QWEN4EXP_MTP_HEAD_SUFFIXES};
 pub(crate) use qwen::{map_qwen_gdn_dense_mtp_head, QWEN_GDN_DENSE_MTP_HEAD_TENSORS};
 
 use model_io::ModelFamily;
@@ -63,6 +64,19 @@ pub(crate) fn map_gguf_name_with_head(
             .and_then(|rest| rest.split_once('.'))
             .filter(|(idx, _)| idx.parse::<usize>().ok() == Some(num_layers))
             .and_then(|(_, suffix)| map_qwen_gdn_dense_mtp_head(suffix));
+        if let Some(canonical) = head {
+            return Ok(GgufMapping::Resident(canonical));
+        }
+    }
+    // `qwen4exp`: only the `nextn.*` adapters take `mtp.*` names. The head's
+    // layer tensors fall through to the trunk table at index `num_layers`
+    // (`language_model.model.layers.<num_layers>.*`), by contract.
+    if family == ModelFamily::Qwen4Exp {
+        let head = name
+            .strip_prefix("blk.")
+            .and_then(|rest| rest.split_once('.'))
+            .filter(|(idx, _)| idx.parse::<usize>().ok() == Some(num_layers))
+            .and_then(|(_, suffix)| map_qwen4_exp_mtp_nextn(suffix));
         if let Some(canonical) = head {
             return Ok(GgufMapping::Resident(canonical));
         }

@@ -7,7 +7,8 @@ use model_io::{ArchConfig, ModelFamily};
 use super::types::{ggml_scheme_name, read_tensor, GgufRepackError, FUSED_GATE_FIRST};
 use crate::gguf_header::GgufHeader;
 use crate::gguf_names::{
-    map_gguf_name, map_qwen_gdn_dense_mtp_head, GgufMapping, QWEN_GDN_DENSE_MTP_HEAD_TENSORS,
+    map_gguf_name, map_qwen4_exp_mtp_nextn, map_qwen_gdn_dense_mtp_head, GgufMapping,
+    QWEN4EXP_MTP_HEAD_SUFFIXES, QWEN_GDN_DENSE_MTP_HEAD_TENSORS,
 };
 use crate::gturbo_writer::{ExpertBlob, LayerBlobs, SubTensor};
 use crate::ranged_download::RangeSource;
@@ -35,6 +36,11 @@ pub struct Plan<'a> {
     /// (`(name, is_q)`), verified by value before any write
     /// (`muse_qk_norms::verify_plan`).
     pub muse_qk_norms: Vec<(&'a str, bool)>,
+    /// The `qwen4exp` multi-token-prediction head's routed experts (block
+    /// `num_layers`), kept OUT of `routed` so the trunk's model-wide stride,
+    /// blob positions and `layout.json` `layers` stay exactly what a headless
+    /// install writes. Empty unless the head was ingested whole.
+    pub mtp_routed: Vec<RoutedSource<'a>>,
 }
 
 /// The block index of a `blk.<n>.` tensor that sits ABOVE the trunk, or
@@ -69,6 +75,7 @@ pub fn classify<'a>(
         ignored: Vec::new(),
         rope_freqs: None,
         muse_qk_norms: Vec::new(),
+        mtp_routed: Vec::new(),
     };
     // The dense `qwen35` head's one block, collected and decided as a WHOLE
     // after the loop: ingested only if every tensor maps and none is missing,
@@ -76,6 +83,8 @@ pub fn classify<'a>(
     // would open and fail at `MtpState::build`; ignoring it keeps a file
     // that installed before installing the same way.
     let mut head: Vec<&'a str> = Vec::new();
+    // The `qwen4exp` head block, decided whole after the loop the same way.
+    let mut qwen4_head: Vec<&'a str> = Vec::new();
     for name in header.tensors.keys() {
         if family == ModelFamily::Qwen4Exp && name == "per_layer_token_embd.weight" {
             if plan.ngram.replace(name.as_str()).is_some() {
@@ -89,6 +98,10 @@ pub fn classify<'a>(
         if let Some(layer) = head_block_index(name, num_layers) {
             if family == ModelFamily::QwenGdnDense && layer == num_layers {
                 head.push(name.as_str());
+                continue;
+            }
+            if family == ModelFamily::Qwen4Exp && layer == num_layers {
+                qwen4_head.push(name.as_str());
                 continue;
             }
             plan.ignored.push(format!(
@@ -193,12 +206,67 @@ pub fn classify<'a>(
             }
         }
     }
+    if !qwen4_head.is_empty() {
+        classify_qwen4_head(&mut plan, qwen4_head, num_layers)?;
+    }
     let rank = |r: &str| ORDER.iter().position(|o| *o == r).unwrap_or(ORDER.len());
     for sources in plan.routed.values_mut() {
         sources.sort_by_key(|s| rank(s.roles[0]));
     }
+    plan.mtp_routed.sort_by_key(|s| rank(s.roles[0]));
     plan.resident.sort_unstable();
     Ok(plan)
+}
+
+/// Decide a `qwen4exp` head block (`blk.<num_layers>.`) as a whole: ingested
+/// only when its suffixes are exactly [`QWEN4EXP_MTP_HEAD_SUFFIXES`], with
+/// the `nextn.*` adapters as `mtp.*` residents, the layer tensors as trunk
+/// residents of layer `num_layers`, and the three routed tensors in
+/// `plan.mtp_routed`. Otherwise every tensor is ignored with a reason and
+/// the trunk installs exactly as it did before the head was read.
+fn classify_qwen4_head<'a>(
+    plan: &mut Plan<'a>,
+    head: Vec<&'a str>,
+    num_layers: usize,
+) -> Result<(), GgufRepackError> {
+    let suffix = |n: &'a str| n.splitn(3, '.').nth(2).unwrap_or("");
+    let found: std::collections::BTreeSet<&str> = head.iter().map(|n| suffix(n)).collect();
+    let expected: std::collections::BTreeSet<&str> =
+        QWEN4EXP_MTP_HEAD_SUFFIXES.iter().copied().collect();
+    if found != expected || head.len() != expected.len() {
+        let missing = expected.difference(&found).count();
+        let unknown = found.difference(&expected).count();
+        for name in head {
+            plan.ignored.push(format!(
+                "{name} (block {num_layers} is a qwen4exp multi-token-prediction head of {} \
+                 tensors, {missing} expected ones missing and {unknown} unrecognized; the head \
+                 is skipped and the trunk installs alone)",
+                found.len()
+            ));
+        }
+        return Ok(());
+    }
+    for name in head {
+        let s = suffix(name);
+        if map_qwen4_exp_mtp_nextn(s).is_some() {
+            plan.resident.push(name);
+            continue;
+        }
+        match map_gguf_name(name, ModelFamily::Qwen4Exp)? {
+            GgufMapping::Resident(_) => plan.resident.push(name),
+            GgufMapping::Routed { role, .. } => plan.mtp_routed.push(RoutedSource {
+                name,
+                roles: vec![role],
+            }),
+            other => {
+                return Err(GgufRepackError::ShapeMismatch {
+                    tensor: name.to_string(),
+                    detail: format!("unexpected qwen4exp head mapping {other:?}"),
+                })
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Validate one routed source against the dimensions the kernels will use and
@@ -390,13 +458,44 @@ fn plan_one_layer_inner(
     plan: &Plan<'_>,
     layer: usize,
 ) -> Result<(LayerBlobs, u64), GgufRepackError> {
-    let experts = arch.num_experts as usize;
     let sources = plan
         .routed
         .get(&layer)
         .ok_or_else(|| GgufRepackError::MissingTensor {
             name: format!("layer {layer} routed experts"),
         })?;
+    blobs_from_sources(header, source, arch, sources, layer)
+}
+
+/// The `qwen4exp` head's expert blobs (`plan.mtp_routed`), tagged with
+/// `layer` (the head's block index, `num_layers`), plus its OWN page-aligned
+/// stride. The stride is not clamped to the trunk's: the head's experts can
+/// be a wider type (Q8_0 on a Q4_K trunk) and live in their own layout entry.
+/// `None` when the plan ingested no head.
+pub fn plan_mtp_layer(
+    header: &GgufHeader,
+    source: &dyn RangeSource,
+    arch: &ArchConfig,
+    plan: &Plan<'_>,
+    layer: usize,
+) -> Result<Option<(LayerBlobs, u64)>, GgufRepackError> {
+    if plan.mtp_routed.is_empty() {
+        return Ok(None);
+    }
+    let used = per_expert_blob_bytes(header, &plan.mtp_routed, arch)?;
+    let stride = page_align(used)?;
+    let (blobs, _) = blobs_from_sources(header, Some(source), arch, &plan.mtp_routed, layer)?;
+    Ok(Some((blobs, stride)))
+}
+
+fn blobs_from_sources(
+    header: &GgufHeader,
+    source: Option<&dyn RangeSource>,
+    arch: &ArchConfig,
+    sources: &[RoutedSource<'_>],
+    layer: usize,
+) -> Result<(LayerBlobs, u64), GgufRepackError> {
+    let experts = arch.num_experts as usize;
 
     let mut blobs: Vec<ExpertBlob> = (0..experts)
         .map(|e| ExpertBlob {
@@ -533,6 +632,7 @@ mod tests {
             ignored: Vec::new(),
             rope_freqs: None,
             muse_qk_norms: Vec::new(),
+            mtp_routed: Vec::new(),
         }
     }
 

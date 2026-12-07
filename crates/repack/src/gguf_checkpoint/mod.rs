@@ -3,6 +3,7 @@
 mod conventions;
 mod defuse;
 mod manifest;
+mod mtp_graft;
 mod muse_qk_norms;
 mod ngram;
 mod plan;
@@ -16,6 +17,7 @@ mod types;
 
 pub use conventions::gguf_v_head_block_split;
 pub use manifest::gguf_manifest_quant;
+pub use mtp_graft::{graft_qwen4exp_mtp_head, FileRangeSource, GraftedTensor, MtpGraftReport};
 pub use muse_qk_norms::constant_vector as muse_qk_norm_is_constant;
 pub use resume::ResumeProvenance;
 pub use rope_freqs::zero_tail_pattern as lfm3_rope_freqs_are_zero_tail;
@@ -58,6 +60,7 @@ pub fn orchestrate_gguf_checkpoint(
     for layer in plan.routed.keys().copied() {
         layers.push(plan::plan_one_layer(header, source, &arch, &plan, layer)?.0);
     }
+    let mtp_layer = plan::plan_mtp_layer(header, source, &arch, &plan, arch.num_layers as usize)?;
 
     Ok(GgufRepackOutput {
         arch,
@@ -66,6 +69,7 @@ pub fn orchestrate_gguf_checkpoint(
         expert_stride: stride,
         ignored: plan.ignored,
         lossy_narrowing,
+        mtp_layer,
     })
 }
 
@@ -231,6 +235,20 @@ pub fn write_gguf_install_streamed_resumable(
         writer.write_layer(&blobs)?;
         progress(&format!(
             "layer {layer} written ({} experts, {used} bytes/expert)",
+            blobs.experts.len()
+        ));
+    }
+    // The `qwen4exp` head's experts go to `layer_<num_layers>.bin` under
+    // `layout.json`'s `mtpLayers`, at their own stride, so the trunk's
+    // `layers`, stride and slot sizing are byte-for-byte a headless
+    // install's. Never adopted on resume: it is one layer, rewritten.
+    if let Some((blobs, stride)) =
+        plan::plan_mtp_layer(header, source, &arch, &plan, arch.num_layers as usize)?
+    {
+        writer.write_mtp_layer(&blobs, stride)?;
+        progress(&format!(
+            "multi-token-prediction head layer {} written ({} experts, stride {stride})",
+            blobs.layer,
             blobs.experts.len()
         ));
     }

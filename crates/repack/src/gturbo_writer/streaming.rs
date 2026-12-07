@@ -6,7 +6,7 @@ use std::path::Path;
 use model_io::ArchConfig;
 
 use super::layers::build_layer_file;
-use super::manifest::build_manifest_json;
+use super::manifest::{build_manifest_json, manifest_file_entry};
 use super::types::{io_err, LayerBlobs, WriterError};
 
 /// Incremental install assembly for checkpoints too large to hold every
@@ -19,6 +19,9 @@ pub struct StreamingGturboWriter {
     expert_stride: u64,
     experts_per_layer: usize,
     layout_layers: Vec<serde_json::Value>,
+    /// `layout.json -> mtpLayers`: multi-token-prediction head layers,
+    /// outside `layers` so the trunk's layout is a headless install's.
+    mtp_layout_layers: Vec<serde_json::Value>,
     quant: Option<serde_json::Value>,
     hadamard: Option<serde_json::Value>,
 }
@@ -36,6 +39,7 @@ impl StreamingGturboWriter {
             expert_stride,
             experts_per_layer,
             layout_layers: Vec::new(),
+            mtp_layout_layers: Vec::new(),
             quant: None,
             hadamard: None,
         })
@@ -69,6 +73,24 @@ impl StreamingGturboWriter {
         let layer_path = self.dir.join("packed_experts").join(&file_name);
         std::fs::write(&layer_path, &file_bytes).map_err(|e| io_err(&layer_path, e))?;
         self.layout_layers.push(entry);
+        Ok(())
+    }
+
+    /// Writes a multi-token-prediction head layer's expert blobs to
+    /// `layer_<layer.layer>.bin` at the head's OWN stride (`stride`, already
+    /// page-aligned) and records its entry under `layout.json`'s
+    /// `mtpLayers`. The trunk's `layers`, `numLayers` and top-level
+    /// `expertStride` are untouched, so every consumer that sizes slots or
+    /// banks from them reads exactly what a headless install declares; a
+    /// head reader loads `mtpLayers` through
+    /// `model_io::load_packed_experts_mtp_layers`.
+    pub fn write_mtp_layer(&mut self, layer: &LayerBlobs, stride: u64) -> Result<(), WriterError> {
+        let file_name = format!("layer_{:02}.bin", layer.layer);
+        let (file_bytes, entry) =
+            build_layer_file(layer, stride, self.experts_per_layer, &file_name)?;
+        let layer_path = self.dir.join("packed_experts").join(&file_name);
+        std::fs::write(&layer_path, &file_bytes).map_err(|e| io_err(&layer_path, e))?;
+        self.mtp_layout_layers.push(entry);
         Ok(())
     }
 
@@ -125,12 +147,23 @@ impl StreamingGturboWriter {
         write_resident: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
     ) -> Result<(), WriterError> {
         let num_layers = self.layout_layers.len();
-        let layout_json = serde_json::json!({
+        let mut layout_json = serde_json::json!({
             "expertStride": self.expert_stride,
             "numLayers": num_layers,
             "expertsPerLayer": self.experts_per_layer,
             "layers": self.layout_layers,
         });
+        // Only when a head was written, so a headless install's layout.json
+        // is byte-identical to the one written before this key existed.
+        let mtp_files: Vec<String> = self
+            .mtp_layout_layers
+            .iter()
+            .filter_map(|e| e["file"].as_str())
+            .map(|f| format!("packed_experts/{f}"))
+            .collect();
+        if !self.mtp_layout_layers.is_empty() {
+            layout_json["mtpLayers"] = serde_json::Value::Array(self.mtp_layout_layers);
+        }
         let layout_path = self.dir.join("packed_experts").join("layout.json");
         std::fs::write(
             &layout_path,
@@ -157,6 +190,9 @@ impl StreamingGturboWriter {
             self.hadamard.is_some(),
             &self.dir,
         )?;
+        for relative in &mtp_files {
+            manifest_json["files"][relative] = manifest_file_entry(&self.dir, relative)?;
+        }
         if let Some(quant) = self.quant {
             manifest_json["quant"] = quant;
         }

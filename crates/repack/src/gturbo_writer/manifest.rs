@@ -24,6 +24,26 @@ pub(crate) fn build_empty_resident_index(resident_tensor_bytes: &[u8]) -> Vec<u8
     bytes
 }
 
+/// One `manifest.json -> files` entry (`size`, streamed `sha256`) for the
+/// file at `dir/relative`, which must already be fully written.
+pub(crate) fn manifest_file_entry(
+    dir: &Path,
+    relative: &str,
+) -> Result<serde_json::Value, WriterError> {
+    let path = dir.join(relative);
+    let size = std::fs::metadata(&path)
+        .map_err(|e| io_err(&path, e))?
+        .len();
+    let sha256 = model_io::hash_file(&path, 1 << 20).map_err(|e| WriterError::Io {
+        path: path.display().to_string(),
+        detail: e.to_string(),
+    })?;
+    Ok(serde_json::json!({
+        "size": size,
+        "sha256": sha256,
+    }))
+}
+
 pub(crate) fn build_manifest_json(
     arch: &ArchConfig,
     model_id: &str,

@@ -27,7 +27,7 @@ pub(crate) struct PendingTensor {
 #[derive(Debug, Clone)]
 pub struct GgufBuilder {
     metadata: Vec<(String, GgufValue)>,
-    tensors: Vec<PendingTensor>,
+    pub(crate) tensors: Vec<PendingTensor>,
     alignment: u64,
     /// When set, `general.alignment` is written into the metadata. Left
     /// unset, the file relies on the spec's default and the reader's

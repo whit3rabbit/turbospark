@@ -183,6 +183,10 @@ pub struct GgufRepackOutput {
     /// Tensors recognized and deliberately not carried, with the reason.
     pub ignored: Vec<String>,
     pub lossy_narrowing: Vec<(String, usize)>,
+    /// A `qwen4exp` multi-token-prediction head's routed experts (layer
+    /// index `num_layers`) and their own page-aligned stride. Written to
+    /// `layout.json`'s `mtpLayers`, never to `layers`.
+    pub mtp_layer: Option<(LayerBlobs, u64)>,
 }
 
 #[cfg(test)]

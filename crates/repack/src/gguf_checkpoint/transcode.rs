@@ -500,7 +500,12 @@ pub fn resident_entries(
         };
         if family == ModelFamily::Qwen4Exp {
             if let Some((layer, is_query)) = qwen4_indexer_projection_part(name) {
-                if arch.layer_is_linear(layer) {
+                // Block `num_layers` is the multi-token-prediction head, a
+                // full-attention QSA layer outside the trunk's mask
+                // (`plan::classify_qwen4_head`); indexing the mask there
+                // would panic.
+                let head = layer == arch.full_attention_layer_mask.len();
+                if !head && arch.layer_is_linear(layer) {
                     return Err(GgufRepackError::ShapeMismatch {
                         tensor: name.to_string(),
                         detail: "Qwen4Exp indexer projections occur only on full-attention layers"
