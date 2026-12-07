@@ -173,6 +173,34 @@ fn dump_head_steps_for_the_oracle() {
     );
 }
 
+/// Attaching the head appends its Q8_0 expert layout to the runner's routed
+/// layouts. The trunk's batched prefill arms must not see it: an earlier
+/// build qualified the arms over every layout, so the head silently turned
+/// off the routed batch, grouped pair and matrix-unit pair for the whole
+/// trunk (prompt prefill and verify both slowed).
+#[test]
+#[ignore = "needs a qwen4_exp install with a grafted MTP head"]
+fn head_leaves_trunk_prefill_arms_unchanged() {
+    let Some(dir) = install_dir() else {
+        eprintln!("skip: no install with a grafted head");
+        return;
+    };
+    let plain = {
+        let (runner, _) = turbospark_bench::real_model::open_model_runner(&dir, SLOTS)
+            .expect("install opens without its head");
+        assert_eq!(runner.mtp_draft_depth(), 0, "no head without a policy");
+        runner.qwen4_resolved_prefill_arms()
+    };
+    let (runner, _) = open().expect("install opens with its head");
+    let with_head = runner.qwen4_resolved_prefill_arms();
+    eprintln!("arms (routed, grouped, gemv, mma): plain {plain:?}, with head {with_head:?}");
+    assert!(plain.0, "the routed batch should qualify on this install");
+    assert_eq!(
+        with_head, plain,
+        "attaching the head changed the trunk's arms"
+    );
+}
+
 #[test]
 #[ignore = "needs a qwen4_exp install with a grafted MTP head"]
 fn speculative_greedy_equals_plain_greedy() {

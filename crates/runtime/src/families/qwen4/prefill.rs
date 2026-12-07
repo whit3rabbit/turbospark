@@ -222,7 +222,11 @@ impl RealForwardRunner {
         // tapped run walks `produce`, so neither gets a default.
         let plain =
             state.is_some_and(|s| s.prefill_experiment.is_none() && s.tap_capture.is_none());
-        let layouts = &self.routed_layouts;
+        // Trunk layers only: an attached MTP head appends its own (Q8_0)
+        // layout at index `num_layers`, and the head runs its own per-token
+        // path, so it must not disqualify the trunk's arms.
+        let trunk = (self.arch.num_layers as usize).min(self.routed_layouts.len());
+        let layouts = &self.routed_layouts[..trunk];
         let routed_ok = plain
             && !layouts.is_empty()
             && layouts.iter().all(|&l| {
