@@ -105,8 +105,9 @@ pub use ngram_table::{
     NGRAM_HEADER_MAX_BYTES, NGRAM_TABLE_BLOB, NGRAM_TABLE_DIR, NGRAM_TABLE_HEADER,
 };
 pub use packed_experts_layout::{
-    load as load_packed_experts_layout, load_from as load_packed_layout_from, ExpertEntry,
-    LayerLayout, PackedExpertsLayout, SubTensorEntry,
+    load as load_packed_experts_layout, load_from as load_packed_layout_from,
+    load_mtp_layers as load_packed_experts_mtp_layers, ExpertEntry, LayerLayout,
+    PackedExpertsLayout, SubTensorEntry,
     DEFAULT_MAX_BYTES as PACKED_EXPERTS_LAYOUT_DEFAULT_MAX_BYTES, PACKED_EXPERTS_DIR,
     PACKED_VISION_DIR,
 };
