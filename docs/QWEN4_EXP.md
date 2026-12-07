@@ -287,6 +287,36 @@ GDN, PLE conv and n-gram state have no rollback. MTP needs verify to cost
 well under a decode step per token first, which means a batched routed
 prefill that wins on this install, not just one that runs.
 
+### Verify cost after the batched prefill defaults (2026-12-07)
+
+The premise above no longer holds. Qwen also updated the MTP weights on
+2026-12-07 (unsloth's llama.cpp reading, B200, 3 drafts: acceptance 0.85 /
+0.68 / 0.54, mean accepted length 2.51 to 3.07). Only `blk.40` changed in
+unsloth's GGUFs: the header at `85a51187` and `main` is byte-identical, so
+the pinned rows are unaffected and need no repin. Wiring MTP should source
+the updated head (`main`, or `MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf`).
+
+`TURBOSPARK_QWEN4_PREFILL_ROWS=N` (1 to 16, diagnostic, unquotable) narrows
+the default prefill micro-batch so an N-row verify can be priced. Readings
+(experiment `qwen4-verify-rows-20261207b`, UD-Q4_K_XL, medium-review 438
+tokens, 64 slots streamed, AC power, 11 of 12 runs clean, no null floor):
+
+| Rows per micro-batch | ms per prompt token | One N-row verify |
+| --- | --- | --- |
+| 16 (default) | 12.3 to 13.3 | |
+| 4 | 15.8 to 16.4 | about 64 ms |
+| 3 | 18.2 to 18.8 | about 55 ms |
+| 2 | 22.4 to 23.0 | about 45 ms |
+| decode | 33.0 to 36.8 per token | |
+
+A 4-row verify is about 1.9 decode steps, not 4. A projection, not a
+measurement: with the head free and no replay the ceiling is about 1.65x at
+3 drafts and 1.4x at 1. With estimated head steps (a full MoE layer plus the
+output head), per-row logits and replay on rejection (GDN, PLE conv and
+n-gram state still have no rollback), it is about 1.1 to 1.2x, and 1 or 2
+drafts do at least as well as 3. Porting the head is now worth pricing for
+real; acceptance on this engine is unmeasured.
+
 ## Evidence map
 
 | Date | Landed | Commit(s) |

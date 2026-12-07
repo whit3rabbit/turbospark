@@ -190,7 +190,7 @@ impl RealForwardRunner {
             tokens,
             start_position,
             logits,
-            MAX_PREFILL_BATCH,
+            qwen4_prefill_rows(),
             None,
             arms,
         )
@@ -880,4 +880,16 @@ fn encode_embed_any_qwen4(
     encode_embed_any(
         context, pass, weights, index, name, out, token, hidden, vocab, 1.0,
     )
+}
+
+/// Rows per default-path micro-batch. `TURBOSPARK_QWEN4_PREFILL_ROWS=N`
+/// (1..=16) narrows it, a diagnostic for pricing a speculative verify of N
+/// rows on the prefill path (docs/QWEN4_EXP.md, MTP). Unset or out of range
+/// keeps `MAX_PREFILL_BATCH`. Unquotable: not a default candidate.
+fn qwen4_prefill_rows() -> usize {
+    std::env::var("TURBOSPARK_QWEN4_PREFILL_ROWS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|rows| (1..=MAX_PREFILL_BATCH).contains(rows))
+        .unwrap_or(MAX_PREFILL_BATCH)
 }
