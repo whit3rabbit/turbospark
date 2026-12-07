@@ -369,6 +369,7 @@ fn text_repo() -> (FixtureRepo, InstallPlan) {
         install_bytes: gguf.len() as u64,
         status: "unlisted".to_string(),
         mtp: None,
+        mtp_file: None,
         reuse_trunk_from: None,
         adapter: None,
         vision_only: false,
@@ -787,6 +788,82 @@ fn an_image_folder_in_another_library_is_refused() {
     );
     // The library's own folder is the installer's "already installed" case.
     install_destination(&fx.store, Some(&fx.id), InstallKind::Image, "flux", &fx.env).unwrap();
+}
+
+/// A GGUF row's standalone head file, pulled with `--reuse-trunk-from`:
+/// only the sidecars and the head cross the wire (the trunk GGUF is never
+/// requested), the head file is read at ITS revision, and the new install
+/// carries the head while the reused one is untouched.
+#[test]
+fn a_reused_trunk_takes_a_head_gguf_streamed_from_its_own_revision() {
+    let _lock = ENDPOINT_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    const HEAD_REVISION: &str = "fedcba9876543210fedcba9876543210fedcba98";
+    let root = std::env::temp_dir().join(format!("catalog-head-graft-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (existing, dir) = (root.join("trunk.gturbo"), root.join("new.gturbo"));
+
+    // The reused trunk, written the way the repack graft test writes one.
+    let bytes = repack::build_synthetic_qwen4exp_gguf(true, false, 0);
+    let header = repack::parse_gguf_header(&bytes, bytes.len() as u64).unwrap();
+    let out = repack::orchestrate_gguf_checkpoint(&header, &repack::MemoryRangeSource::new(&bytes))
+        .unwrap();
+    let mut writer = repack::StreamingGturboWriter::new(
+        &existing,
+        out.expert_stride,
+        out.arch.num_experts as usize,
+    )
+    .unwrap();
+    for layer in &out.layers {
+        writer.write_layer(layer).unwrap();
+    }
+    writer
+        .finish_streaming(&out.arch, "synthetic/qwen4exp", |w| {
+            w.write_all(&repack::build_resident_weights_bin_mixed(&out.resident))
+        })
+        .unwrap();
+    let before = std::fs::read(existing.join("model_weights.bin")).unwrap();
+
+    let (mut trunk_repo, mut plan) = text_repo();
+    trunk_repo.files.remove("model-Q8_0.gguf");
+    let head_repo = FixtureRepo {
+        id: "owner/model".to_string(),
+        revision: HEAD_REVISION.to_string(),
+        files: BTreeMap::from([(
+            "MTP/head.gguf".to_string(),
+            repack::build_synthetic_qwen4exp_gguf(false, true, 0),
+        )]),
+    };
+    plan.mtp = Some(RepoRef::new("owner/model", HEAD_REVISION));
+    plan.mtp_file = Some("MTP/head.gguf".to_string());
+    plan.reuse_trunk_from = Some(existing.clone());
+    let server = FixtureServer::start(vec![trunk_repo, head_repo]);
+    let (_reset, client) = client_for(&server);
+
+    let installed =
+        install_with_byte_progress(&plan, &dir, &client, |_| {}, None, None).expect("install");
+    assert_eq!(installed.arch.family, model_io::ModelFamily::Qwen4Exp);
+    let index = model_io::load_resident_index(&dir.join("model_weights.bin")).unwrap();
+    assert!(index.entries.contains_key("mtp.fc.weight"));
+    assert!(dir.join("packed_experts/layer_01.bin").is_file());
+    assert!(dir.join("tokenizer.json").is_file());
+    assert_eq!(
+        std::fs::read(existing.join("model_weights.bin")).unwrap(),
+        before
+    );
+    let requests = server.requests();
+    assert!(
+        requests
+            .iter()
+            .any(|r| r.contains(&format!("/resolve/{HEAD_REVISION}/MTP/head.gguf"))),
+        "{requests:?}"
+    );
+    assert!(
+        !requests.iter().any(|r| r.contains("model-Q8_0.gguf")),
+        "the reused trunk must not be fetched: {requests:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 // Music, through the pinned transfer.

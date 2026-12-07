@@ -93,6 +93,10 @@ pub struct InstallPlan {
     /// [`crate::entry::MtpSource`]. `None` for a probed repository: a probe
     /// has no catalog-curated pairing to offer.
     pub mtp: Option<RepoRef>,
+    /// The head GGUF inside `mtp`, for a GGUF row whose head is grafted onto
+    /// the trunk install rather than merged into the walk
+    /// ([`crate::entry::MtpSource::file`]). `None` whenever `mtp` is.
+    pub mtp_file: Option<String>,
     /// An EXISTING install to reuse the trunk's resident bytes from, rather
     /// than re-streaming them over the network, when `mtp` is set. `None` by
     /// default from both constructors below; the caller (`turbospark-model
@@ -143,6 +147,7 @@ impl InstallPlan {
                 .mtp
                 .as_ref()
                 .map(|m| RepoRef::new(&m.repo, &m.revision)),
+            mtp_file: entry.mtp.as_ref().and_then(|m| m.file.clone()),
             reuse_trunk_from: None,
             adapter: None,
             vision_only: entry.kind == EntryKind::VisionTower,
@@ -183,6 +188,7 @@ impl InstallPlan {
             // inventing one from a bare `--repo` argument would guess at a
             // second repository nobody named.
             mtp: None,
+            mtp_file: None,
             vision_only: false,
             vision_file: None,
             quantize_bits: None,
@@ -207,6 +213,7 @@ impl InstallPlan {
             install_bytes: 0,
             status: "unlisted".to_string(),
             mtp: None,
+            mtp_file: None,
             reuse_trunk_from: None,
             adapter: None,
             vision_only: true,

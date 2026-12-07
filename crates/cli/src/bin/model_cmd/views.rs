@@ -343,7 +343,12 @@ pub fn show(catalog: &Catalog, store: &Store, name: &str, options: &Options) -> 
             field("file", file.clone());
         }
         if let Some(mtp) = &entry.mtp {
-            field("mtp head", format!("{} @ {}", mtp.repo, mtp.revision));
+            let file = mtp
+                .file
+                .as_deref()
+                .map(|f| format!(": {f}"))
+                .unwrap_or_default();
+            field("mtp head", format!("{} @ {}{file}", mtp.repo, mtp.revision));
         }
         if let Some(draft) = &entry.dflash2 {
             field("dflash2", format!("{} @ {}", draft.repo, draft.revision));

@@ -1453,6 +1453,40 @@
       "notes": "Qwen4-35B-A3B (qwen4_moe) is the qwen4_exp graph at 40 layers, 256 experts, top-8, with PLE on layer 2 and the n-gram table (IQ4_NL, shard 2) in the install's ngram_table. The GGUF's merged weights (attn_qkv_gate, ssm_beta_alpha, hc_*_down_inject) are split back into halves at repack, and the MTP block (blk.40) is ignored, so the measured install is 35.66 GB, under the download; install_bytes declares the download size, as the field allows. token_embd ships IQ4_NL. The GGUF's qwen4 pre-tokenizer is not implemented, so the tokenizer and chat template come from unsloth's MLX repo; ids and template renders matched the Python tokenizers and jinja2 references here (off, low, high, xhigh; the template refuses medium). Generated coherent text and found two needles at 7,527 tokens (past the 2,048 QSA budget) on Apple M4 Max. No quality-gate or memory-oracle row yet. Trained context is 1,048,576; auto sizes the window from memory, and the KV figure includes the QSA indexer cache."
     },
     {
+      "alias": "qwen4-35b-a3b-q4kxl-mtp",
+      "name": "Qwen4-35B-A3B (unsloth GGUF UD-Q4_K_XL) + MTP head",
+      "family": "qwen4exp",
+      "source": {
+        "kind": "gguf",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+        "file": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
+      },
+      "sidecars": {
+        "repo": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+        "revision": "84151d694390990f43e6c6b58db4c9a9f2f23039",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 36239364384,
+      "install_bytes": 40300000000,
+      "status": "caveat",
+      "gates": [
+        "qwen4exp_mtp_gate",
+        "qwen4exp_verify_gate"
+      ],
+      "notes": "qwen4-35b-a3b-q4kxl plus unsloth's standalone multi-token-prediction head (MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf, 2,006,805,984 bytes, sha256 09ee7bbe...), grafted onto the trunk install after the walk. The head is pinned at a later revision of the same repository than the trunk. Pull with --reuse-trunk-from qwen4-35b-a3b-q4kxl to stream only the head; the graft clones the trunk copy-on-write. Speculation is opt-in for this family: a default open builds no head, so pass an explicit depth (--speculative 1 to 3, or speculation N on the C ABI); it needs streamed expert residency and refuses vision. Caveat: as wired, every clean paired run decoded slower than plain decode on Apple M4 Max (verify costs more than it saves), and prompt prefill drops on the speculative arms (docs/QWEN4_EXP.md).",
+      "mtp": {
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "revision": "252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c",
+        "file": "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf"
+      }
+    },
+    {
       "alias": "qwen4-35b-a3b-ud-iq1-s",
       "name": "Qwen4-35B-A3B (unsloth GGUF UD-IQ1_S)",
       "family": "qwen4exp",

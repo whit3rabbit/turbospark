@@ -27,6 +27,7 @@ mod check;
 pub mod drama3_install;
 pub mod embedding;
 mod entry;
+mod gguf_head_graft;
 mod gguf_source;
 mod hf;
 mod hub;
