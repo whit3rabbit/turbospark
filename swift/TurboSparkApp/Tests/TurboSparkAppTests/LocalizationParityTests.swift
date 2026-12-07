@@ -277,6 +277,8 @@ final class LocalizationParityTests: XCTestCase {
             "compact token/percent numeric readout"),
         ("MessageEditingViews.swift", "\"\\(position) / \\(count)",
             "version-counter numeric readout"),
+        ("GenUiTool.swift", "\"Tip on 40 USD: \"",
+            "OpenUI Lang example in a tool description sent to the model, not SwiftUI"),
     ]
 
     /// Every `Text("...")` whose argument starts with a string literal must

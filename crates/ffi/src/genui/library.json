@@ -1,0 +1,162 @@
+{
+  "id": "turbospark-chat-cards",
+  "version": "1",
+  "root": "Card",
+  "componentGroups": [
+    { "name": "Layout", "components": ["Card", "Stack"] },
+    { "name": "Content", "components": ["Text", "Table", "Bars", "Bar"] },
+    { "name": "Controls", "components": ["Slider", "Stepper", "Toggle", "Picker", "Button"],
+      "notes": ["Controls bind to a $variable. Read it anywhere else (Text, Bars, a Button message) and those parts update as the person adjusts the control."] }
+  ],
+  "components": {
+    "Card": { "signature": "Card(title: string, children: any[])", "description": "The card shown in the chat. Always the root." },
+    "Stack": { "signature": "Stack(children: any[], direction?: \"column\" | \"row\")", "description": "Lays children out in a column (default) or a row." },
+    "Text": { "signature": "Text(text: string, variant?: \"heading\" | \"body\" | \"caption\")", "description": "A run of plain text. No markdown." },
+    "Slider": { "signature": "Slider(label: string, value: $binding<number>, min: number, max: number, step?: number, unit?: string)", "description": "A slider over [min, max]." },
+    "Stepper": { "signature": "Stepper(label: string, value: $binding<number>, min: number, max: number, step?: number, unit?: string)", "description": "Plus and minus buttons over [min, max]." },
+    "Toggle": { "signature": "Toggle(label: string, value: $binding<boolean>)", "description": "An on/off switch." },
+    "Picker": { "signature": "Picker(label: string, options: string[], value: $binding<string>)", "description": "Choose one of the options." },
+    "Table": { "signature": "Table(header: string[], rows: any[])", "description": "A table. rows is an array of rows, each an array of cells." },
+    "Bars": { "signature": "Bars(title: string, items: Bar[])", "description": "A horizontal bar chart." },
+    "Bar": { "signature": "Bar(label: string, value: number)", "description": "One bar of a Bars chart." },
+    "Button": { "signature": "Button(label: string, action: ActionExpression)", "description": "A button. @ToAssistant(message) puts the message in the person's message box for them to send. @Set and @Reset change $variables." }
+  },
+  "functions": {
+    "Pow": {
+      "signature": "Pow(base: number, exponent: number) -> number",
+      "description": "base raised to exponent: (1 + r)^n is @Pow(1 + r, n)."
+    }
+  },
+  "schema": {
+    "functions": {
+      "Pow": {
+        "params": {
+          "type": "object",
+          "properties": { "base": { "type": "number" }, "exponent": { "type": "number" } },
+          "required": ["base", "exponent"]
+        },
+        "returns": { "type": "number" }
+      }
+    },
+    "properties": {
+      "Card": { "$ref": "#/$defs/Card" },
+      "Stack": { "$ref": "#/$defs/Stack" },
+      "Text": { "$ref": "#/$defs/Text" },
+      "Slider": { "$ref": "#/$defs/Slider" },
+      "Stepper": { "$ref": "#/$defs/Stepper" },
+      "Toggle": { "$ref": "#/$defs/Toggle" },
+      "Picker": { "$ref": "#/$defs/Picker" },
+      "Table": { "$ref": "#/$defs/Table" },
+      "Bars": { "$ref": "#/$defs/Bars" },
+      "Bar": { "$ref": "#/$defs/Bar" },
+      "Button": { "$ref": "#/$defs/Button" }
+    },
+    "$defs": {
+      "Node": {
+        "anyOf": [
+          { "$ref": "#/$defs/Stack" }, { "$ref": "#/$defs/Text" }, { "$ref": "#/$defs/Slider" },
+          { "$ref": "#/$defs/Stepper" }, { "$ref": "#/$defs/Toggle" }, { "$ref": "#/$defs/Picker" },
+          { "$ref": "#/$defs/Table" }, { "$ref": "#/$defs/Bars" }, { "$ref": "#/$defs/Button" }
+        ]
+      },
+      "Card": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string" },
+          "children": { "type": "array", "items": { "$ref": "#/$defs/Node" } }
+        },
+        "required": ["title", "children"]
+      },
+      "Stack": {
+        "type": "object",
+        "properties": {
+          "children": { "type": "array", "items": { "$ref": "#/$defs/Node" } },
+          "direction": { "type": "string", "enum": ["column", "row"], "default": "column" }
+        },
+        "required": ["children"]
+      },
+      "Text": {
+        "type": "object",
+        "properties": {
+          "text": { "type": "string" },
+          "variant": { "type": "string", "enum": ["heading", "body", "caption"], "default": "body" }
+        },
+        "required": ["text"]
+      },
+      "Slider": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string" },
+          "value": {"type": "number"},
+          "min": { "type": "number" },
+          "max": { "type": "number" },
+          "step": { "type": "number", "default": 1 },
+          "unit": { "type": "string" }
+        },
+        "required": ["label", "value", "min", "max"]
+      },
+      "Stepper": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string" },
+          "value": {"type": "number"},
+          "min": { "type": "number" },
+          "max": { "type": "number" },
+          "step": { "type": "number", "default": 1 },
+          "unit": { "type": "string" }
+        },
+        "required": ["label", "value", "min", "max"]
+      },
+      "Toggle": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string" },
+          "value": {"type": "boolean"}
+        },
+        "required": ["label", "value"]
+      },
+      "Picker": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string" },
+          "options": { "type": "array", "items": { "type": "string" } },
+          "value": {"type": "string"}
+        },
+        "required": ["label", "options", "value"]
+      },
+      "Table": {
+        "type": "object",
+        "properties": {
+          "header": { "type": "array", "items": { "type": "string" } },
+          "rows": { "type": "array", "items": { "type": "array" } }
+        },
+        "required": ["header", "rows"]
+      },
+      "Bars": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string" },
+          "items": { "type": "array", "items": { "$ref": "#/$defs/Bar" } }
+        },
+        "required": ["title", "items"]
+      },
+      "Bar": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string" },
+          "value": { "type": "number" }
+        },
+        "required": ["label", "value"]
+      },
+      "Button": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string" },
+          "action": { "$ref": "#/$defs/ActionExpression" }
+        },
+        "required": ["label", "action"]
+      },
+      "ActionExpression": {}
+    }
+  }
+}

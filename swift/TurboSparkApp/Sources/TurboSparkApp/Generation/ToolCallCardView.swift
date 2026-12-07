@@ -152,13 +152,15 @@ struct ToolCallCardView: View {
         call.name.lowercased().contains("question")
     }
 
-    /// The validated card for a finished `gen_ui_render` call. Parsed only once
-    /// a non-error result exists, so streamed partial arguments never parse.
-    private var genUiSpec: GenUiSpec? {
+    /// The OpenUI Lang program of a finished `gen_ui_render` call. Read only
+    /// once a non-error result exists, so streamed partial arguments never
+    /// draw. A call saved before the `source` argument (the old JSON `spec`)
+    /// draws no card.
+    private var genUiSource: String? {
         guard call.name.lowercased() == "gen_ui_render", let result, !result.isError,
-            let raw = call.arguments["spec"], case .success(let spec) = GenUiParser.parse(raw)
+            let source = call.arguments["source"], !source.isEmpty
         else { return nil }
-        return spec
+        return source
     }
 
     private var isBrowserCall: Bool {
@@ -300,12 +302,12 @@ struct ToolCallCardView: View {
                 }
             }
 
-            if let genUiSpec {
-                // Gen UI (ZP-06): a native card drawn from a validated closed
-                // schema. Its follow-up fills the composer draft, never sends.
-                GenUiCardView(spec: genUiSpec) { text in
-                    model.composeInChat(
-                        AppStrings.localized("From the interactive card \(genUiSpec.title):") + "\n\n" + text)
+            if let genUiSource {
+                // Gen UI: a native card drawn from an OpenUI Lang program
+                // checked against a closed component library. A button fills
+                // the composer draft, never sends.
+                GenUiCardView(source: genUiSource, isFinal: true) { text in
+                    model.composeInChat(text)
                 }
                 .id(call.id)
             }

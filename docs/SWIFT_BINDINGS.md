@@ -1580,6 +1580,8 @@ request metadata powers deterministic regeneration and the Gallery carousel.
 | `ts_session_phases_json(s, out)` | decode phase breakdown |
 | `ts_peak_footprint_bytes()` | process-wide, 0 if unavailable |
 | `ts_abi_version()` | the library's ABI revision; compare with the header's `TS_ABI_VERSION` |
+| `ts_genui_system_prompt(out)` | model-free; the OpenUI Lang prompt section for the compiled-in card library (tool calls off) |
+| `ts_genui_render(text, is_final, state_json, out)` | model-free; parses and evaluates an OpenUI Lang program into card JSON plus `state`; only declared `$names` in `state_json` apply (at most 64 KiB) |
 | `ts_build_info_json(out)` | ABI revision, crate version, whether debug assertions are on |
 | `ts_system_info_json(out)` | hardware RAM, chip, power, thermal status |
 | `ts_session_count_tokens(s, messages, reasoning, out_count)` | evaluates exact prompt token count |

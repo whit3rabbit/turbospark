@@ -401,16 +401,54 @@ ZP-17 deferred here).
 
 ### Gen UI
 
-`gen_ui_render` takes a JSON `spec` and draws a native SwiftUI card in the
-chat. It is NOT HTML: the component set is closed (text, slider, stepper,
-toggle, picker, readout, table, bars, follow_up), every field is validated
-(`GenUiParser`), an unknown type or field rejects the whole spec naming its
-path, and all model text is drawn verbatim. There is no web view, script,
-network or tool authority on this path; a `follow_up` button only fills the
-composer draft, labeled with the card title. Limits: 16 KiB, 40 components,
-20 table rows, 24 bars. Ladder: category `automation`, risk `safe`, works
-without a project; any future component with an effect must move the tool
-up the ladder first.
+The model writes an OpenUI Lang program and the app draws it as a native
+SwiftUI card. It is NOT HTML. Parsing, validation and evaluation happen in
+Rust (`genui-lang`, `crates/ffi/src/genui.rs`, `ts_genui_render`) against a
+closed component library compiled in from `crates/ffi/src/genui/library.json`
+(Card, Stack, Text, Slider, Stepper, Toggle, Picker, Table, Bars, Bar,
+Button). The same file generates the system prompt section
+(`ts_genui_system_prompt`), so the prompt and the validator cannot drift.
+
+Two ways in:
+
+- **An `openui-lang` fence in a reply** (the usual path, no tool calling
+  needed). `CodeBlockContainer` draws it as a card when the transcript set
+  `genUiComposeDraft` (assistant replies only; a fence the person pasted
+  stays code) and the program renders something drawable; otherwise it
+  stays a code block. A Card/Code toggle shows the source. The prompt
+  section that teaches the language is sent only when Settings > General >
+  Interactive cards in replies is on (`genUiCardsEnabled`, off by default);
+  it costs about 2,300 tokens per request (2,347 measured on the Qwen4 35B
+  tokenizer, 2,308 on unlimited-svg).
+- **`gen_ui_render(source)`**, the fallback for agent profiles. The executor
+  renders with `isFinal: true` and returns genui's error lines (code,
+  statement, path, hint) so the model can fix the program; a program with
+  nothing drawable is rejected. A call saved with the old JSON `spec`
+  argument draws no card.
+
+`GenUiTree` (Swift) reads the rendered tree into a closed node set: unknown
+types are skipped, every prop is type-checked, controls with a bad range are
+dropped, and counts are capped (40 nodes, depth 6, 20 table rows, 8 columns,
+24 bars, 12 options). All model text is drawn verbatim. A button keeps only
+`@ToAssistant` (fills the composer draft, labeled with the card title; its
+`context` argument is dropped), `@Set` and `@Reset` (card state);
+`@OpenUrl`, `@Run` and custom actions are dropped. The library declares no
+actions and one pure function, `@Pow` (OpenUI Lang has no power operator;
+implemented in Rust, finite results only), and the prompt keeps tool calls
+off, so `Query`,
+`Mutation` and `@Run` never execute. The card view owns the person's control
+values and re-renders through `GenUi.render` on each change; Rust applies
+only `$names` the program declares or reads. There is no web view, script,
+network or tool authority on this path. Ladder: category `automation`, risk
+`safe`, works without a project; any component with an effect must move the
+tool up the ladder first.
+
+The bound `value` props are typed (`number`, `boolean`, `string`). That
+needs a genui-lang that fits a `$binding` into any slot: older builds fitted
+it only into string or untyped slots and silently dropped the component, which
+`renders_a_card_with_a_bound_slider` would catch. The prompt documents only
+the kept steps (`builtinActions`), so the model is never taught `@OpenUrl`
+or `@Run`.
 
 ### Tests
 

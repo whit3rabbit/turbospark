@@ -6,6 +6,7 @@ Rust side of the C ABI consumed by the Swift app: status codes and panic guard, 
 ## Interface
 - ABI core: [abi.rs:ABI_VERSION], [abi.rs:TS_OK] through `TS_ERR_BUSY`, [abi.rs:fail], [abi.rs:clear_error], [abi.rs:guard], [abi.rs:guard_value], [abi.rs:guard_result], [abi.rs:install_error], [abi.rs:audio_error].
 - Strings: [strings.rs] (borrow C strings in, hand owned ones out via `ts_string_free`).
+- Gen UI: [genui.rs:system_prompt], [genui.rs:render] over `genui-lang` (OpenUI Lang) and the compiled-in `genui/library.json`; stateless, no I/O, host state limited to declared `$names` and [genui.rs:MAX_STATE_BYTES].
 - Sessions: [session.rs:Session] (move-only wrapper over `Arc<SessionCore>`, no `Clone`), [session.rs:SessionCore], [session.rs:Engine], [session.rs:shaping_config], [session.rs:borrow]; [open.rs] (macOS only: opens an install, mirrors the CLI `open_session`); [telemetry.rs:phases_json], [telemetry.rs:peak_footprint_bytes], [telemetry.rs:system_info_json].
 - Wire shapes: [wire.rs:sized], [wire.rs:expert_cache_slots], [wire.rs:expert_residency], [wire.rs:expert_slots_wiring], [wire.rs:load_guard], [wire.rs:kv_bits], plus option structs.
 - Server: [server.rs:Server], [server.rs:ServerLoadPolicy], [server_model.rs:FfiChatModel], [server_registry.rs:LiveRegistry], [server_registry.rs:ModelResidency], [server_registry.rs:DEFAULT_MAX_ATTACHED_MODELS], [server_idle.rs:IdlePolicy], [server_idle.rs:IdleSweep], [server_image.rs:ImageBridge], [server_speech.rs:SpeechBridge], [server_transport.rs:Traffic], [server_transport.rs:TrafficSnapshot].

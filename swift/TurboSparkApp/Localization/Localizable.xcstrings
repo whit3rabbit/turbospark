@@ -97140,6 +97140,137 @@
         }
       }
     },
+    "Card": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بطاقة"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Karte"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Card"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tarjeta"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Carte"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "כרטיס"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "कार्ड"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kartu"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scheda"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カード"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "카드"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kaart"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Karta"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cartão"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Карточка"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kort"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kart"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Картка"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thẻ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "卡片"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "卡片"
+          }
+        }
+      }
+    },
     "Clean reference removes background noise from the selected region. Download the voice isolator to use it.": {
       "extractionState": "manual",
       "localizations": {
@@ -296130,6 +296261,137 @@
         }
       }
     },
+    "Interactive cards in replies": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بطاقات تفاعلية في الردود"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interaktive Karten in Antworten"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interactive cards in replies"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tarjetas interactivas en las respuestas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cartes interactives dans les réponses"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "כרטיסים אינטראקטיביים בתשובות"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "जवाबों में इंटरैक्टिव कार्ड"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kartu interaktif dalam balasan"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schede interattive nelle risposte"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返信内のインタラクティブカード"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "답변의 대화형 카드"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interactieve kaarten in antwoorden"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interaktywne karty w odpowiedziach"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cartões interativos nas respostas"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Интерактивные карточки в ответах"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interaktiva kort i svar"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yanıtlarda etkileşimli kartlar"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Інтерактивні картки у відповідях"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thẻ tương tác trong câu trả lời"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回复中的交互卡片"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回覆中的互動卡片"
+          }
+        }
+      }
+    },
     "Internal drive": {
       "extractionState": "manual",
       "localizations": {
@@ -465425,137 +465687,6 @@
         }
       }
     },
-    "Remove fillers and repeats": {
-      "extractionState": "manual",
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "إزالة كلمات الحشو والتكرار"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Füllwörter und Wiederholungen entfernen"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove fillers and repeats"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quitar muletillas y repeticiones"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Supprimer les mots de remplissage et les répétitions"
-          }
-        },
-        "he": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "הסרת מילות מילוי וחזרות"
-          }
-        },
-        "hi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "भराव शब्द और दोहराव हटाएँ"
-          }
-        },
-        "id": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hapus kata pengisi dan pengulangan"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rimuovi intercalari e ripetizioni"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "フィラーと繰り返しを削除"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "군말과 반복 제거"
-          }
-        },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stopwoorden en herhalingen verwijderen"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Usuwaj wtrącenia i powtórzenia"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remover vícios de linguagem e repetições"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Удалять слова-паразиты и повторы"
-          }
-        },
-        "sv": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ta bort utfyllnadsord och upprepningar"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dolgu sözcüklerini ve tekrarları kaldır"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Вилучати слова-паразити та повтори"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loại bỏ từ đệm và lặp lại"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "移除口头语和重复"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "移除口頭語和重複"
-          }
-        }
-      }
-    },
     "Loaded %@ without image input. %@": {
       "extractionState": "manual",
       "localizations": {
@@ -577760,6 +577891,137 @@
         }
       }
     },
+    "Switch between the card and its source": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "التبديل بين البطاقة ومصدرها"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zwischen Karte und Quelltext wechseln"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch between the card and its source"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alternar entre la tarjeta y su código fuente"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Basculer entre la carte et sa source"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מעבר בין הכרטיס למקור שלו"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "कार्ड और उसके स्रोत के बीच बदलें"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beralih antara kartu dan sumbernya"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passa dalla scheda alla sua sorgente e viceversa"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カードとそのソースを切り替えます"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "카드와 소스 간 전환"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schakelen tussen de kaart en de bron"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przełącz między kartą a jej źródłem"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alternar entre o cartão e seu código-fonte"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Переключиться между карточкой и её исходным кодом"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Växla mellan kortet och dess källa"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kart ile kaynağı arasında geçiş yap"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Перемкнутися між карткою та її джерелом"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chuyển giữa thẻ và mã nguồn của nó"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在卡片和源代码之间切换"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在卡片和原始碼之間切換"
+          }
+        }
+      }
+    },
     "Switch between the chart and its source": {
       "extractionState": "manual",
       "localizations": {
@@ -583126,6 +583388,137 @@
           "stringUnit": {
             "state": "translated",
             "value": "工作會在 App 執行期間觸發，並把提示詞提交到建立它們的對話中。一次性工作在觸發後會自行刪除。"
+          }
+        }
+      }
+    },
+    "Teaches the model to add sliders, tables and charts to a reply. The app draws them itself: a card runs no code and reaches no network, and a button only fills the message box. Adds about 2,300 tokens to every request.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يعلّم النموذج إضافة أشرطة تمرير وجداول ومخططات إلى الرد. يرسمها التطبيق بنفسه: لا تشغّل البطاقة أي شيفرة ولا تصل إلى أي شبكة، والزر يملأ مربع الرسالة فقط. يضيف نحو 2300 رمز إلى كل طلب."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bringt dem Modell bei, einer Antwort Schieberegler, Tabellen und Diagramme hinzuzufügen. Die App zeichnet sie selbst: Eine Karte führt keinen Code aus und greift nicht auf das Netzwerk zu, und eine Schaltfläche füllt nur das Nachrichtenfeld. Fügt jeder Anfrage etwa 2.300 Token hinzu."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teaches the model to add sliders, tables and charts to a reply. The app draws them itself: a card runs no code and reaches no network, and a button only fills the message box. Adds about 2,300 tokens to every request."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enseña al modelo a añadir controles deslizantes, tablas y gráficos a una respuesta. La app los dibuja por sí misma: una tarjeta no ejecuta código ni accede a la red, y un botón solo rellena el cuadro de mensaje. Añade unos 2300 tokens a cada solicitud."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apprend au modèle à ajouter des curseurs, des tableaux et des graphiques à une réponse. L'app les dessine elle-même : une carte n'exécute aucun code et n'accède à aucun réseau, et un bouton remplit seulement la zone de message. Ajoute environ 2 300 jetons à chaque requête."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מלמד את המודל להוסיף מחוונים, טבלאות ותרשימים לתשובה. האפליקציה מציירת אותם בעצמה: כרטיס אינו מריץ קוד ואינו ניגש לרשת, וכפתור רק ממלא את תיבת ההודעה. מוסיף כ-2,300 טוקנים לכל בקשה."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "मॉडल को जवाब में स्लाइडर, तालिकाएँ और चार्ट जोड़ना सिखाता है। ऐप उन्हें खुद बनाता है: कार्ड कोई कोड नहीं चलाता और किसी नेटवर्क तक नहीं पहुँचता, और बटन केवल संदेश बॉक्स भरता है। हर अनुरोध में लगभग 2,300 टोकन जोड़ता है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mengajari model menambahkan penggeser, tabel, dan bagan ke balasan. Aplikasi menggambarnya sendiri: kartu tidak menjalankan kode dan tidak mengakses jaringan, dan tombol hanya mengisi kotak pesan. Menambahkan sekitar 2.300 token ke setiap permintaan."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insegna al modello ad aggiungere cursori, tabelle e grafici a una risposta. L'app li disegna da sé: una scheda non esegue codice e non accede alla rete, e un pulsante riempie solo la casella del messaggio. Aggiunge circa 2.300 token a ogni richiesta."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返信にスライダー、表、グラフを追加する方法をモデルに教えます。描画はアプリ自身が行います。カードはコードを実行せず、ネットワークにも接続しません。ボタンはメッセージ欄を埋めるだけです。リクエストごとに約 2,300 トークン増えます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모델이 답변에 슬라이더, 표, 차트를 추가하도록 가르칩니다. 앱이 직접 그립니다. 카드는 코드를 실행하지 않고 네트워크에 접근하지 않으며, 버튼은 메시지 입력창만 채웁니다. 요청마다 약 2,300토큰이 추가됩니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leert het model schuifregelaars, tabellen en grafieken aan een antwoord toe te voegen. De app tekent ze zelf: een kaart voert geen code uit en gebruikt geen netwerk, en een knop vult alleen het berichtveld. Voegt ongeveer 2.300 tokens toe aan elk verzoek."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uczy model dodawania suwaków, tabel i wykresów do odpowiedzi. Aplikacja rysuje je sama: karta nie uruchamia kodu i nie korzysta z sieci, a przycisk tylko wypełnia pole wiadomości. Dodaje około 2300 tokenów do każdego żądania."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ensina o modelo a adicionar controles deslizantes, tabelas e gráficos a uma resposta. O app os desenha por conta própria: um cartão não executa código nem acessa a rede, e um botão apenas preenche a caixa de mensagem. Adiciona cerca de 2.300 tokens a cada solicitação."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Учит модель добавлять в ответ ползунки, таблицы и диаграммы. Приложение рисует их само: карточка не выполняет код и не обращается к сети, а кнопка только заполняет поле сообщения. Добавляет около 2300 токенов к каждому запросу."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lär modellen att lägga till reglage, tabeller och diagram i ett svar. Appen ritar dem själv: ett kort kör ingen kod och når inget nätverk, och en knapp fyller bara meddelanderutan. Lägger till ungefär 2 300 token i varje förfrågan."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modele bir yanıta kaydırıcı, tablo ve grafik eklemeyi öğretir. Uygulama bunları kendisi çizer: kart kod çalıştırmaz ve ağa erişmez, düğme ise yalnızca mesaj kutusunu doldurur. Her isteğe yaklaşık 2.300 token ekler."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Навчає модель додавати до відповіді повзунки, таблиці та діаграми. Застосунок малює їх сам: картка не виконує код і не звертається до мережі, а кнопка лише заповнює поле повідомлення. Додає приблизно 2300 токенів до кожного запиту."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dạy mô hình thêm thanh trượt, bảng và biểu đồ vào câu trả lời. Ứng dụng tự vẽ chúng: thẻ không chạy mã và không truy cập mạng, còn nút chỉ điền vào ô tin nhắn. Thêm khoảng 2.300 token vào mỗi yêu cầu."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "教模型在回复中加入滑块、表格和图表。由应用自行绘制：卡片不运行代码，也不访问网络，按钮只会填写消息框。每个请求约增加 2,300 个令牌。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "教模型在回覆中加入滑桿、表格和圖表。由應用程式自行繪製：卡片不執行程式碼，也不存取網路，按鈕只會填入訊息框。每個請求約增加 2,300 個權杖。"
           }
         }
       }

@@ -30,6 +30,10 @@ compute = { package = "turbospark-compute", path = "../compute", version = "0.14
 window_fit = { package = "turbospark-window-fit", path = "../window-fit", version = "0.14.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# OpenUI Lang (generative UI cards in chat). Pure Rust, no I/O. It turns on
+# serde_json's `preserve_order` for the whole build: positional arguments map
+# to props by schema key order. The full workspace test suite passed with it on.
+genui-lang = "0.1.0"
 # Portable on purpose: nothing in the catalog decodes, so a GUI can browse
 # the table, probe a repository and install a model on any platform even
 # where it cannot then run one.

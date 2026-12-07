@@ -14,6 +14,13 @@ when this file gets updated relative to the version bump and the tag.
 ## [Unreleased]
 
 ### Added
+- Gen UI cards now use OpenUI Lang (through the `genui-lang` crate). A reply
+  can carry an `openui-lang` fence that the chat draws as a native card
+  (sliders, steppers, toggles, pickers, tables, bar charts, buttons that
+  fill the message box), with no tool calling needed. Off by default:
+  Settings > General > Interactive cards in replies adds the prompt section
+  (about 2,300 tokens per request). New C ABI: `ts_genui_system_prompt`,
+  `ts_genui_render`.
 - Qwen4-35B-A3B MLX conversions: mlx-community's oQ3e/oQ4e/oQ5e, plain
   3-bit and 4-bit (and `-text`), and unsloth's MLX 4-bit are accepted at
   intake, and each was installed and gated (catalog rows for all but the
@@ -71,6 +78,10 @@ when this file gets updated relative to the version bump and the tag.
   faster on the 35B-A3B UD-Q4_K_XL install, and KL-bounded rather than
   bit-identical (it passes the real-install KL gate).
   `TURBOSPARK_QWEN4_PREFILL_MMA=0` restores the bit-exact pair.
+
+### Changed
+- `gen_ui_render` takes an OpenUI Lang `source` instead of the JSON `spec`.
+  Cards saved from the old argument show as a plain tool row.
 
 ### Fixed
 - Qwen4-35B-A3B GGUF files with BF16 attention (unsloth's UD-Q8_K_XL) install
