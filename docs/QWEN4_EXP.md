@@ -413,6 +413,35 @@ Prompt prefill on the speculative arms also drops from about 85 to about
 25 tok/s (no chunked drafter prefill). Recommendation: keep MTP opt-in and
 off; do not add it to the family profile's sweeps until verify is batched.
 
+Root cause, confirmed: attaching the head appended its Q8_0 expert layout to
+`routed_layouts`, and `qwen4_prefill_arms` qualified the batched arms over
+every entry, so the head turned off routed, grouped and mma for the whole
+trunk (arms with the head `(false, false, true, false)`, without
+`(true, true, true, true)`). Fixed in `c1628f67` (trunk layers only), with
+`head_leaves_trunk_prefill_arms_unchanged` in `qwen4exp_mtp_gate.rs`, which
+failed on the old code. The lossless gate and the verify gate still pass on
+the grafted install; acceptance is unchanged. Gate verify cost per round fell
+to 71 / 103 / 123 ms at blocks 1 / 2 / 3 (gate timings, not measurements).
+
+Rerun after the fix, experiment `qwen4exp-mtp-sweep-20261207b`, same
+workload and host conditions (swap about 9 GB, daemons dirtying runs). Null
+floor 4.26% (`1796685111680-92727-16`). Speculative runs now engage
+`qwen4_grouped_moe`; verify runs the exact grouped arm (mma stays off):
+
+| Arm | Verdict (decode_tok_s vs plain) | Ledger id |
+| --- | --- | --- |
+| `~mtp:1` | inconclusive, 2 clean pairs, both worse, median -17.2% | `1796686233720-22381-80` |
+| `~mtp:2` | inconclusive, 2 clean pairs, both worse, median -37.0% | `1796686233724-22381-81` |
+| `~mtp:3` | inconclusive, 2 clean pairs, both worse, median -47.4% | `1796686233728-22381-82` |
+
+No verdict, but every clean pair is a loss and deeper drafts lose more.
+Arithmetic from the gate counts (not a measurement): at block 1 a round costs
+about 5 ms draft plus 71 ms verify for 1.98 tokens, about 38 ms per token,
+against about 31 ms per plain decode step. A 2-row verify still costs more
+than two decode steps, so even 0.98 acceptance cannot pay. Verify runs the
+head on every row and lm_head on every row in addition to the trunk batch;
+which of those dominates is not profiled. The recommendation above stands.
+
 ## Evidence map
 
 | Date | Landed | Commit(s) |
