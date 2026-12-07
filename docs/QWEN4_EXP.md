@@ -380,6 +380,39 @@ Known costs not yet removed: the drafter has no chunked prompt prefill on this
 family, so a speculative run walks the prompt one token at a time with a head
 step per token; and verify forgoes the matrix-unit routed pair.
 
+### MTP decode throughput: a loss as wired (2026-12-07)
+
+tslab experiment `qwen4exp-mtp-sweep-20261207`, the grafted UD-Q4_K_XL
+install, `protocol:medium-review`, 128 decode tokens, slots and residency
+auto, Apple M4 Max on AC, swap about 9 GB throughout. Null floor 6.39%
+(`1796683363269-66294-24`). Many runs were dirty from system daemons
+(corespotlightd, ANECompilerService, foreign CPU); verdicts use clean pairs
+only.
+
+| Arm | Verdict (decode_tok_s vs plain) | Ledger id |
+| --- | --- | --- |
+| `~mtp:3` | loss, median -42.0%, 95% CI [-51.5%, -38.5%], 3 of 3 pairs worse | `1796684385047-16517-78` |
+| `~mtp:2` | inconclusive, 1 clean pair (-33.5%) | `1796684385039-16517-77` |
+| `~mtp:1` | inconclusive, 0 clean pairs | `1796684385034-16517-76` |
+
+Not verdicts, for direction only: every clean MTP run decoded below every
+clean plain run (mtp1 22.3 to 23.6, mtp2 20.7 to 21.3, mtp3 12.1 to 15.0,
+plain 22.7 to 32.7 tok/s), and deeper drafts lose more despite 0.9+
+acceptance. Plain itself drifted 22.7 to 32.7 over the sweep, so the
+per-pair deltas, not the absolute numbers, carry the result.
+
+The cost is verify, not the head. Per round in the lossless gate (busy host,
+counts only): draft 19 to 32 ms, verify 200 to 520 ms, rollback 4 to 65 ms,
+against about 33 ms per plain decode step. The `engaged` lists point at the
+cause (not profiled): the speculative arms run without `qwen4_grouped_moe`,
+`routed_batch` and `qwen4_prefill_mma`, so a k+1 row verify likely misses the
+batched routed prefill priced in the section above. Bringing the grouped and
+batched routed arms into verify (they must stay bit-exact, or the lossless
+gate needs a KL bound instead) is the prerequisite for any MTP win here.
+Prompt prefill on the speculative arms also drops from about 85 to about
+25 tok/s (no chunked drafter prefill). Recommendation: keep MTP opt-in and
+off; do not add it to the family profile's sweeps until verify is batched.
+
 ## Evidence map
 
 | Date | Landed | Commit(s) |
