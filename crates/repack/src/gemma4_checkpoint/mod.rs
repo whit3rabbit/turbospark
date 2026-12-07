@@ -40,11 +40,11 @@ mod vision_pixtral;
 mod vision_siglip;
 
 pub use classify::{
-    canonicalize_deepseek_vl2_header, canonicalize_flint_header, canonicalize_idefics3_header,
-    canonicalize_internvl_header, canonicalize_qwen2_header, canonicalize_qwen4_header,
-    canonicalize_vision_header, classify_for_family, classify_gemma4, drop_gemma4_unified_audio,
-    split_qwen4_fused_hc_down, Gemma4Bucket, DFLASH_PREFIX, MTP_PREFIX, VISION_INSTALL_PREFIX,
-    VISION_PREFIX, VISION_SOURCE_PREFIXES,
+    canonicalize_deepseek_vl2_header, canonicalize_deepseek_vl2_quant, canonicalize_flint_header,
+    canonicalize_idefics3_header, canonicalize_internvl_header, canonicalize_qwen2_header,
+    canonicalize_qwen4_header, canonicalize_vision_header, classify_for_family, classify_gemma4,
+    drop_gemma4_unified_audio, split_qwen4_fused_hc_down, Gemma4Bucket, DFLASH_PREFIX, MTP_PREFIX,
+    VISION_INSTALL_PREFIX, VISION_PREFIX, VISION_SOURCE_PREFIXES,
 };
 pub(crate) use config::parse_quantization_admitting;
 pub use config::{

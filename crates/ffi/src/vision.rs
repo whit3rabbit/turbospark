@@ -453,7 +453,7 @@ pub(crate) fn attach_deepseek_ocr(
             .map_err(|e| format!("{label}: {e}"))?;
         prepared.push((label, view));
     }
-    let counts = vec![turbospark_vision_io::OCR_IMAGE_TOKENS; prepared.len()];
+    let counts = vec![params.image_tokens(); prepared.len()];
     let (expanded, spans) =
         turbospark_vision_io::clip_expand_image_placeholders(rendered, marker, fill, &counts)
             .map_err(|e| {

@@ -207,7 +207,8 @@ struct HumanizeModelBar: View {
     }
 }
 
-private struct HumanizeBarButton: View {
+/// Shared with the SVG mode's model bar.
+struct HumanizeBarButton: View {
     let title: LocalizedStringKey
     let systemImage: String
     let tint: Color?

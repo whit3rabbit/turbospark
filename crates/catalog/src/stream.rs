@@ -421,6 +421,9 @@ pub(crate) fn stream_mlx(
         for header in &mut headers {
             repack::canonicalize_deepseek_vl2_header(header).map_err(|e| e.to_string())?;
         }
+        // The overrides follow the header's shared-expert rename, or a
+        // mixed-width conversion's 8-bit shared expert reads as 4-bit.
+        repack::canonicalize_deepseek_vl2_quant(&mut quant).map_err(|e| e.to_string())?;
     }
     // Flint: namespace rename AND the U8-to-U32 re-labelling its packed
     // weights need before the shared walk can read them.
@@ -1525,10 +1528,12 @@ pub(crate) fn fetch_prefixed_shards(
 /// merger writes straight into the trunk's residual stream), so a mismatch
 /// is a checkpoint this walk has never seen rather than a value to silently
 /// prefer one side of.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn stream_vision_sidecar(
     weights: &RepoRef,
     out_dir: &Path,
     explicit_file: Option<&str>,
+    base_size: Option<u32>,
     client: &Client,
     progress: &mut impl FnMut(&str),
     byte_progress: Option<&ByteProgressCallback>,
@@ -1624,6 +1629,7 @@ pub(crate) fn stream_vision_sidecar(
             weights,
             out_dir,
             explicit_file,
+            base_size,
             client,
             progress,
             byte_progress,
@@ -2340,10 +2346,40 @@ fn stream_siglip_vision_sidecar(
 /// checkpoint's shards by [`repack::read_vision_entries_quantized`] and written
 /// as a sidecar pairing with the `deepseek2` family at the trunk width.
 #[allow(clippy::too_many_arguments)]
+/// The processor config with the catalog row's base view side written in:
+/// `base_size` and `image_size` set to `side`, `cropping` off (the reference's
+/// one-view mode, the only one the tower runs off 1024). A config that already
+/// names a different `base_size`, or asks for cropping, contradicts the row and
+/// is refused rather than overwritten.
+fn with_ocr_base_size(mut parsed: serde_json::Value, side: u32) -> Result<Vec<u8>, String> {
+    let object = parsed
+        .as_object_mut()
+        .ok_or("processor_config.json is not a JSON object")?;
+    if let Some(existing) = object.get("base_size").filter(|v| !v.is_null()) {
+        if existing.as_u64() != Some(u64::from(side)) {
+            return Err(format!(
+                "processor_config.json says base_size {existing}, but the catalog row says {side}"
+            ));
+        }
+    }
+    if object.get("cropping").and_then(|v| v.as_bool()) == Some(true) {
+        return Err(format!(
+            "processor_config.json asks for cropping, which a {side} px view does not use"
+        ));
+    }
+    object.insert("base_size".to_string(), side.into());
+    object.insert("image_size".to_string(), side.into());
+    object.insert("cropping".to_string(), false.into());
+    serde_json::to_vec_pretty(&parsed)
+        .map_err(|e| format!("re-serialising processor_config.json: {e}"))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn stream_deepseek_ocr_vision_sidecar(
     weights: &RepoRef,
     out_dir: &Path,
     explicit_file: Option<&str>,
+    base_size: Option<u32>,
     client: &Client,
     progress: &mut impl FnMut(&str),
     byte_progress: Option<&ByteProgressCallback>,
@@ -2372,6 +2408,10 @@ fn stream_deepseek_ocr_vision_sidecar(
              DeepSeek-OCR processor"
         ));
     }
+    let processor = match base_size {
+        None => processor,
+        Some(side) => with_ocr_base_size(parsed, side).map_err(|e| format!("{weights}: {e}"))?,
+    };
     std::fs::write(out_dir.join("processor_config.json"), &processor)
         .map_err(|e| format!("writing processor_config.json: {e}"))?;
     let trunk = repack::parse_deepseek_vl2_config(config_text).map_err(|e| e.to_string())?;
@@ -3507,5 +3547,48 @@ mod tests {
         ];
 
         assert_eq!(retain_complete_shard_set(names.clone(), &files), names);
+    }
+}
+
+#[cfg(test)]
+mod ocr_base_size_tests {
+    use super::with_ocr_base_size;
+
+    fn published() -> serde_json::Value {
+        serde_json::json!({
+            "candidate_resolutions": [[1024, 1024]],
+            "image_mean": [0.5, 0.5, 0.5],
+            "image_std": [0.5, 0.5, 0.5],
+            "patch_size": 16,
+        })
+    }
+
+    #[test]
+    fn the_row_writes_the_2048_view_into_the_published_config() {
+        let bytes = with_ocr_base_size(published(), 2048).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["base_size"], 2048);
+        assert_eq!(v["image_size"], 2048);
+        assert_eq!(v["cropping"], false);
+        // Everything else is the checkpoint's own.
+        assert_eq!(
+            v["candidate_resolutions"],
+            published()["candidate_resolutions"]
+        );
+        assert_eq!(v["image_mean"], published()["image_mean"]);
+    }
+
+    #[test]
+    fn a_config_that_contradicts_the_row_is_refused() {
+        let mut other = published();
+        other["base_size"] = 1024.into();
+        assert!(with_ocr_base_size(other, 2048).is_err());
+        let mut same = published();
+        same["base_size"] = 2048.into();
+        assert!(with_ocr_base_size(same, 2048).is_ok());
+        let mut cropping = published();
+        cropping["cropping"] = true.into();
+        assert!(with_ocr_base_size(cropping, 2048).is_err());
+        assert!(with_ocr_base_size(serde_json::json!([1]), 2048).is_err());
     }
 }

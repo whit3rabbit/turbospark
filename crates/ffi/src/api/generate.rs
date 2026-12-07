@@ -130,6 +130,66 @@ pub unsafe extern "C" fn ts_humanize(
     })
 }
 
+/// Converts one image to SVG with Unlimited-SVG (`unlimited-svg` plus the
+/// `unlimited-svg-vision-tower` sidecar, which must run the 2048 view).
+///
+/// `image_json` is one image part, `{"type":"image","path":"..."}` or
+/// `{"type":"image","base64":"..."}`. The prompt (`<image> SVG:`, no chat
+/// template) is built here, not by the host. `options_json` may be null or
+/// `{}` and takes `maxNewTokens` (at most 30000), `temperature` (default 0,
+/// greedy) and `seed`; any other key fails the call by name.
+///
+/// Streams through `cb` like `ts_generate`. `result_json` is `ts_generate`'s
+/// result plus `svg` (the first complete `<svg>` span, or null) and
+/// `unsafeReasons`; a host must not render `svg` when `unsafeReasons` is
+/// non-empty. Blocks for the whole conversion; call it from a background
+/// thread. `ts_session_cancel` ends it with `stopReason` "cancelled".
+#[no_mangle]
+pub unsafe extern "C" fn ts_vectorize(
+    ptr: *const TsSession,
+    image_json: *const c_char,
+    options_json: *const c_char,
+    cb: TsEventCallback,
+    userdata: *mut c_void,
+    result_json: *mut *mut c_char,
+) -> c_int {
+    guard_result(|| {
+        // Before any work, for the reason `ts_generate` states.
+        if result_json.is_null() {
+            return Err((
+                abi::TS_ERR_INVALID_ARGUMENT,
+                "resultJson must not be null".to_string(),
+            ));
+        }
+        let session = session::borrow(ptr).map_err(|e| (abi::TS_ERR_INVALID_ARGUMENT, e))?;
+        let raw = strings::required(image_json, "imageJson")
+            .map_err(|e| (abi::TS_ERR_INVALID_ARGUMENT, e))?;
+        let image: wire::WirePart =
+            serde_json::from_str(raw).map_err(|e| (abi::TS_ERR_JSON, format!("imageJson: {e}")))?;
+        let options = parse_json_or_default::<generate::VectorizeOptions>(options_json, "options")?;
+        // Armed before the gate, for the reason `ts_generate` states.
+        session.arm();
+        let _heavy_work = HeavyWorkGuard::acquire();
+
+        let result = generate::vectorize(session, &image, &options, |kind, text, a, b| {
+            if let Some(f) = cb {
+                f(
+                    userdata,
+                    kind,
+                    text.as_ptr() as *const c_char,
+                    text.len(),
+                    a,
+                    b,
+                );
+            }
+        })
+        .map_err(|e| (abi::TS_ERR_GENERATE, e))?;
+
+        let json = serde_json::to_string(&result).map_err(|e| (abi::TS_ERR_JSON, e.to_string()))?;
+        strings::emit(&json, result_json).map_err(|e| (abi::TS_ERR_INVALID_ARGUMENT, e))
+    })
+}
+
 /// Evaluates the prompt token count without running generation.
 #[no_mangle]
 pub unsafe extern "C" fn ts_session_count_tokens(

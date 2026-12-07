@@ -440,6 +440,35 @@ pub fn canonicalize_idefics3_header(
     Ok(())
 }
 
+/// The quantization block's half of [`canonicalize_deepseek_vl2_header`]:
+/// renames per-tensor overrides keyed by the plural `mlp.shared_experts.` onto
+/// the singular spelling the renamed header uses.
+///
+/// Without it a mixed-width conversion (`Xylolabs/Unlimited-SVG-MLX-4bit`:
+/// 4-bit routed experts, 8-bit shared experts) loses the shared expert's
+/// override, because the walk looks the override up by the RENAMED tensor
+/// name, and the 8-bit tensor is then checked against the 4-bit default's
+/// group geometry. Two keys that collapse onto one are refused.
+pub fn canonicalize_deepseek_vl2_quant(
+    quant: &mut super::config::Gemma4Quant,
+) -> Result<(), super::config::Gemma4Error> {
+    const PLURAL: &str = ".mlp.shared_experts.";
+    const SINGULAR: &str = ".mlp.shared_expert.";
+    let mut renamed = std::collections::HashMap::new();
+    for (key, bits) in std::mem::take(&mut quant.bits_overrides) {
+        // A key is a module path (`...mlp.shared_experts.gate_proj`), so the
+        // container is always followed by a projection name and its dot.
+        let canonical = key.replacen(PLURAL, SINGULAR, 1);
+        if renamed.insert(canonical.clone(), bits).is_some() {
+            return Err(super::config::Gemma4Error::Config(format!(
+                "shared-expert rename creates duplicate quantization override {canonical}"
+            )));
+        }
+    }
+    quant.bits_overrides = renamed;
+    Ok(())
+}
+
 /// Renames the DeepSeek-VL2 MLX checkpoint's fused shared-expert container
 /// onto the spelling the `deepseek2` flow reads.
 ///

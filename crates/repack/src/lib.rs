@@ -94,10 +94,10 @@ pub use flint_rebalance::{
     rebalance_install_in_place, recorded_shift, RebalanceStats, SwigluRole, FLINT_SWIGLU_SHIFT,
 };
 pub use gemma4_checkpoint::{
-    canonicalize_deepseek_vl2_header, canonicalize_flint_header, canonicalize_idefics3_header,
-    canonicalize_internvl_header, canonicalize_qwen2_header, canonicalize_qwen4_header,
-    canonicalize_vision_header, classify_for_family, classify_gemma4, convert_raw_to_fp16,
-    drop_gemma4_unified_audio, gemma4_manifest_quant, gguf_mxfp4_row_bytes,
+    canonicalize_deepseek_vl2_header, canonicalize_deepseek_vl2_quant, canonicalize_flint_header,
+    canonicalize_idefics3_header, canonicalize_internvl_header, canonicalize_qwen2_header,
+    canonicalize_qwen4_header, canonicalize_vision_header, classify_for_family, classify_gemma4,
+    convert_raw_to_fp16, drop_gemma4_unified_audio, gemma4_manifest_quant, gguf_mxfp4_row_bytes,
     graft_qwen_gdn_dense_mtp_head, is_supported_affine_shape, manifest_quant, manifest_quant_for,
     mlx_mxfp4_dequant_to_bf16, mlx_mxfp4_reblock_to_gguf, narrow_raw_to_bf16,
     orchestrate_gemma4_checkpoint, orchestrate_gemma4_checkpoint_sharded,

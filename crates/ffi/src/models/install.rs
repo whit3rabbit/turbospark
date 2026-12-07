@@ -292,7 +292,9 @@ pub(crate) fn install(
     let plan = InstallPlan::from_entry(entry);
     let store = Store::default_store().map_err(StoreError::Io)?;
     let env = LocationEnv::system(store.root()).map_err(StoreError::Io)?;
-    let target = catalog::install_destination(&store, library, InstallKind::Text, alias, &env)?;
+    // The same folder `turbospark-model pull-vision` picks for a tower row.
+    let kind = install_kind(entry);
+    let target = catalog::install_destination(&store, library, kind, alias, &env)?;
     // An Inkling 2 row has no streamed walk: its files are downloaded whole
     // at the row's pinned revision, then converted.
     if catalog::is_inkling2_row(entry) {
@@ -325,6 +327,16 @@ pub(crate) fn install(
         &env,
     )?;
     result_json(&installed.model, &target)
+}
+
+/// Where a curated row lands: a vision tower in `<alias>.gturbo-vision`,
+/// everything else this function installs in `<alias>.gturbo`.
+fn install_kind(entry: &catalog::CatalogEntry) -> InstallKind {
+    if entry.kind == catalog::EntryKind::VisionTower {
+        InstallKind::VisionTower
+    } else {
+        InstallKind::Text
+    }
 }
 
 /// Probes and installs an arbitrary Hugging Face model repository into
@@ -605,6 +617,7 @@ mod cancel_tests {
             adapter: None,
             vision_only: false,
             vision_file: None,
+            vision_base_size: None,
             // A cancelled-at-entry walk reads no weights, so the tower
             // question never comes up; every other hand-built plan in
             // `crates/catalog` defaults this false too.
@@ -685,5 +698,21 @@ mod cancel_tests {
             0,
             "the exited walk must have deregistered itself"
         );
+    }
+}
+
+#[cfg(test)]
+mod kind_tests {
+    use super::*;
+
+    /// The app's install puts a tower where `pull-vision` does, so one
+    /// alias never has two folder names depending on who installed it.
+    #[test]
+    fn a_tower_row_installs_into_the_vision_folder() {
+        let catalog = Catalog::embedded().unwrap();
+        let tower = catalog.get("unlimited-svg-vision-tower").unwrap();
+        let trunk = catalog.get("unlimited-svg").unwrap();
+        assert_eq!(install_kind(tower), InstallKind::VisionTower);
+        assert_eq!(install_kind(trunk), InstallKind::Text);
     }
 }

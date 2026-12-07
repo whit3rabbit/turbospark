@@ -951,10 +951,19 @@ fn pull_source(
             // from the user's `models.json` is not curated, and its alias
             // becomes the same folder name and raw printed text as `--alias`.
             check_row_alias(alias)?;
-            catalog
+            let entry = catalog
                 .get(alias)
-                .map(|entry| PullSource::Row(InstallPlan::from_entry(entry)))
-                .ok_or_else(|| Error::Failed(unknown_alias(catalog, alias)))
+                .ok_or_else(|| Error::Failed(unknown_alias(catalog, alias)))?;
+            // A tower installs into `<alias>.gturbo-vision`, which only
+            // `pull-vision` picks; through here it would land in the text
+            // folder with a hint to open it as a session.
+            if entry.kind == catalog::EntryKind::VisionTower {
+                return Err(Error::Failed(format!(
+                    "{alias} is a vision-tower row, not a model row. \
+                     `turbospark-model pull-vision {alias}` installs it."
+                )));
+            }
+            Ok(PullSource::Row(InstallPlan::from_entry(entry)))
         }
         (None, 0) => Err(Error::Usage(
             "pull needs <ALIAS> or --repo <REPO> --alias <NAME>".to_string(),
@@ -1174,5 +1183,26 @@ mod alias_tests {
                 .unwrap_or_else(|| panic!("{bad:?} was accepted"));
             assert!(matches!(err, Error::Usage(_)), "{bad:?}");
         }
+    }
+
+    /// `pull` and `pull-vision` each refuse the other's rows, so a tower
+    /// always lands in `<alias>.gturbo-vision`.
+    #[test]
+    fn pull_and_pull_vision_refuse_each_others_rows() {
+        let catalog = Catalog::embedded().expect("embedded catalog");
+        let options = Options::default();
+        let tower = ["unlimited-svg-vision-tower".to_string()];
+        let Err(Error::Failed(why)) = pull_source(&catalog, &tower, &options) else {
+            panic!("pull accepted a vision-tower row");
+        };
+        assert!(
+            why.contains("pull-vision unlimited-svg-vision-tower"),
+            "{why}"
+        );
+        assert!(resolve_vision_plan(&catalog, &tower, &options).is_ok());
+
+        let model = ["unlimited-svg".to_string()];
+        assert!(pull_source(&catalog, &model, &options).is_ok());
+        assert!(resolve_vision_plan(&catalog, &model, &options).is_err());
     }
 }

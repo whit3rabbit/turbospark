@@ -542,7 +542,13 @@ struct RootView: View {
     private var primaryContentSwitch: some View {
         switch model.activeSection {
         case .images:
-            ImagesSectionView(model: model)
+            // SVG is a mode of Image Generation with its own model and
+            // session, so it swaps the pane rather than living inside it.
+            if model.imagesMode == .svg {
+                VectorizeView(model: model, controller: model.vectorizeWorkspace)
+            } else {
+                ImagesSectionView(model: model)
+            }
         case .audio:
             AudioWorkspaceView(model: model, controller: model.audioWorkspace)
         case .humanize:

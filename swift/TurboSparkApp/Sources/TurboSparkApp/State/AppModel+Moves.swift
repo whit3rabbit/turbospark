@@ -28,6 +28,8 @@ struct MoveHolderProbe {
         Set($0.serverAttachedSessions.keys).union($0.serverInfo?.models ?? [])
     }
     var humanizeUses: @MainActor (AppModel, String) -> Bool = { $0.humanizeWorkspace.usesModel(at: $1) }
+    /// The SVG mode (Image Generation) holds Unlimited-SVG and its tower.
+    var vectorizeUses: @MainActor (AppModel, String) -> Bool = { $0.vectorizeWorkspace.usesModel(at: $1) }
     /// The path of the image model resident in the Images workspace.
     var loadedImagePath: @MainActor (AppModel) -> String? = { $0.imageSession == nil ? nil : $0.imageSessionPath }
     /// The path of the audio model resident in the Audio workspace. Asked only if
@@ -101,6 +103,9 @@ extension AppModel {
             // reloads lazily, so it lets go instead of blocking the move.
             voiceCallDeciderHost.release(path: subject.path)
             state.usedByHumanize = probe.humanizeUses(self, subject.path)
+            // Unlimited-SVG is a text install, opened by Image Generation's
+            // SVG mode, so it reads as loaded there.
+            state.loadedInImages = probe.vectorizeUses(self, subject.path)
         case .image:
             state.loadedInImages = Self.samePath(probe.loadedImagePath(self), subject.path)
             state.attachedToServer = Self.samePath(serverImageAttachedModel?.path, subject.path)

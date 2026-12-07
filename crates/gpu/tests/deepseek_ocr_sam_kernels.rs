@@ -429,6 +429,74 @@ fn sam_attention_discriminates_the_bias_and_its_orientation() {
     assert!(worst(&right, &rescaled).0 > 0.02);
 }
 
+/// Unlimited-SVG's 2048 px global blocks attend 128 x 128 keys, past the
+/// single-pass score row, so they run the chunked online softmax. 72 x 72
+/// (5184 keys) is two chunks, the second partial; 130 rows would be past
+/// the bias tables, 72 is past the single-pass kernel's 64.
+#[test]
+fn sam_attention_matches_the_reference_past_one_score_row() {
+    let mut context = MetalContext::new().expect("Metal device");
+    let (gh, gw, windows, heads) = (72usize, 72usize, 1usize, 1usize);
+    let scale = 64f32.powf(-0.5);
+    let c = sam_case(gh, gw, windows, heads, 0.4);
+    let want = sam_attention_ref(
+        &c.q, &c.k, &c.v, &c.rel_h, &c.rel_w, gh, gw, windows, heads, scale,
+    );
+    let got = run_sam_attention(&mut context, &c, gh, gw, windows, heads, scale);
+    assert_close(&got, &want, "72x72 chunked");
+}
+
+/// A side past 64 with few keys (100 x 3 = 300) also takes the chunked
+/// kernel: the single-pass bias tables hold 64 rows. One chunk, a tall
+/// non-square grid, two windows and two heads.
+#[test]
+fn sam_attention_matches_the_reference_on_a_tall_grid() {
+    let mut context = MetalContext::new().expect("Metal device");
+    let (gh, gw, windows, heads) = (100usize, 3usize, 2usize, 2usize);
+    let scale = 64f32.powf(-0.5);
+    let c = sam_case(gh, gw, windows, heads, 0.6);
+    let want = sam_attention_ref(
+        &c.q, &c.k, &c.v, &c.rel_h, &c.rel_w, gh, gw, windows, heads, scale,
+    );
+    let got = run_sam_attention(&mut context, &c, gh, gw, windows, heads, scale);
+    assert_close(&got, &want, "100x3 chunked");
+}
+
+/// The online rescale is what a chunked softmax gets wrong: a later chunk with
+/// a larger max must shrink what the earlier chunk added. Keys whose scores
+/// climb across the grid make the second chunk's max the larger one, so a
+/// kernel that never rescaled would weight the first chunk by e^(gap).
+#[test]
+fn sam_attention_chunks_rescale_when_a_later_chunk_holds_the_max() {
+    let mut context = MetalContext::new().expect("Metal device");
+    let (gh, gw, windows, heads) = (72usize, 72usize, 1usize, 1usize);
+    let scale = 64f32.powf(-0.5);
+    let keys = gh * gw;
+    let mut c = sam_case(gh, gw, windows, heads, 0.0);
+    // Query all ones; key j's every dim is a ramp, so its score grows with j.
+    c.q = vec![1.0; keys * 64];
+    c.k = (0..keys * 64)
+        .map(|i| f16::from_f32((i / 64) as f32 / keys as f32).to_f32())
+        .collect();
+    // V is 1 on the first chunk's keys and 0 after, so the output IS the
+    // first chunk's share of the softmax. A wave here averages to about zero
+    // under any weighting and hides a missing rescale.
+    c.v = (0..keys * 64)
+        .map(|i| if i / 64 < 4096 { 1.0 } else { 0.0 })
+        .collect();
+    let want = sam_attention_ref(
+        &c.q, &c.k, &c.v, &c.rel_h, &c.rel_w, gh, gw, windows, heads, scale,
+    );
+    let got = run_sam_attention(&mut context, &c, gh, gw, windows, heads, scale);
+    // The share is well inside (0, 1), so the case can see a wrong weighting.
+    assert!(
+        want[0] > 0.1 && want[0] < 0.9,
+        "first-chunk share {}",
+        want[0]
+    );
+    assert_close(&got, &want, "rising scores");
+}
+
 #[test]
 fn sam_attention_refuses_a_grid_it_cannot_hold() {
     let mut context = MetalContext::new().expect("Metal device");
@@ -441,7 +509,7 @@ fn sam_attention_refuses_a_grid_it_cannot_hold() {
     );
     let (rhb, rwb) = (buf(&mut context, &c.rel_h), buf(&mut context, &c.rel_w));
     let out = context.new_output_buffer(2 * 4 * 64);
-    for &(gh, gw) in &[(65u32, 1u32), (1, 65), (0, 4), (64, 65)] {
+    for &(gh, gw) in &[(129u32, 1u32), (1, 129), (0, 4), (4, 0), (128, 129)] {
         let pass = context.begin_pass();
         let result = encode_vision_sam_attention(
             &mut context,

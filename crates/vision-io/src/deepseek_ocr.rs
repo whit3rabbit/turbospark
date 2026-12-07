@@ -1,5 +1,6 @@
 //! Preprocessing and prompt layout for the DeepSeek-OCR encoder, BASE mode
-//! (`docs/DEEPSEEK_OCR_VISION_PHASE0.md`).
+//! (`docs/DEEPSEEK_OCR_VISION_PHASE0.md`), and Unlimited-SVG's 2048 px variant
+//! of it (`docs/UNLIMITED_SVG_PHASE0.md`).
 //!
 //! The reference is `DeepseekOCRProcessor.tokenize_with_images`, transcribed
 //! from its source rather than run. Base mode is one global view:
@@ -15,6 +16,13 @@
 //! The prompt run for one image is `16 * (16 + 1) + 1 = 273` positions: sixteen
 //! rows of sixteen projected features each ended by the learned
 //! `image_newline`, then one learned `view_separator`.
+//!
+//! Unlimited-SVG runs the same processor on ONE uncropped `2048 x 2048` view
+//! (`base_size = image_size = 2048`, `cropping = false`): a 32 x 32 feature
+//! grid and `32 * 33 + 1 = 1057` positions. Its published
+//! `processor_config.json` still says `candidate_resolutions [[1024, 1024]]`;
+//! the 2048 comes from `base_size` there (mlx-vlm#2883's keys), which the
+//! install writes for the checkpoints that need it.
 //!
 //! Gundam mode (640 px local crops plus the global view) is NOT implemented:
 //! it needs a bicubic-antialias resample of the CLIP position table and the
@@ -33,22 +41,42 @@ pub const OCR_DOWNSAMPLE: usize = 4;
 /// Projected feature rows per side of the global view.
 pub const OCR_GRID: usize = OCR_BASE_SIZE / OCR_PATCH / OCR_DOWNSAMPLE;
 /// Prompt positions one image occupies: a newline per row plus the separator.
-pub const OCR_IMAGE_TOKENS: usize = OCR_GRID * (OCR_GRID + 1) + 1;
+pub const OCR_IMAGE_TOKENS: usize = ocr_image_tokens(OCR_BASE_SIZE);
+/// Unlimited-SVG's one uncropped view.
+pub const OCR_SVG_BASE_SIZE: usize = 2048;
+/// Every global-view side this front end and the tower implement.
+pub const OCR_BASE_SIZES: [usize; 2] = [OCR_BASE_SIZE, OCR_SVG_BASE_SIZE];
+
+/// Projected feature rows per side of a `base_size` view.
+pub const fn ocr_grid(base_size: usize) -> usize {
+    base_size / OCR_PATCH / OCR_DOWNSAMPLE
+}
+
+/// Prompt positions one `base_size` view occupies.
+pub const fn ocr_image_tokens(base_size: usize) -> usize {
+    let grid = ocr_grid(base_size);
+    grid * (grid + 1) + 1
+}
 
 /// What `processor_config.json` says, narrowed to what base mode acts on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeepseekOcrParams {
     pub image_mean: [f32; 3],
     pub image_std: [f32; 3],
+    /// The global view's side: [`OCR_BASE_SIZE`] unless the config sets
+    /// `base_size` (Unlimited-SVG: [`OCR_SVG_BASE_SIZE`]).
+    pub base_size: usize,
 }
 
 impl DeepseekOcrParams {
     /// Parse `processor_config.json`.
     ///
     /// Refused rather than ignored: a patch size other than 16, a downsample
-    /// ratio other than 4, a first candidate resolution other than 1024, or a
+    /// ratio other than 4, a first candidate resolution other than 1024, a
     /// missing or malformed mean or std (a wrong normalization is invisible in
-    /// the output shape).
+    /// the output shape), a `base_size` other than 1024 or 2048, and a 2048
+    /// view that does not also say `cropping: false` (the reference would
+    /// tile it into crops, which this front end does not build).
     pub fn from_processor_config_json(json: &str) -> Result<Self, VisionIoError> {
         let root: serde_json::Value =
             serde_json::from_str(json).map_err(|e| VisionIoError::BadConfig {
@@ -106,10 +134,48 @@ impl DeepseekOcrParams {
         if image_std.iter().any(|s| *s <= 0.0) {
             return Err(bad("image_std", "entries must be positive".into()));
         }
+        // `null` is the same as absent: mlx-vlm writes neither for an unset key.
+        let base_size = match root.get("base_size").filter(|v| !v.is_null()) {
+            None => OCR_BASE_SIZE,
+            Some(value) => {
+                let side = value
+                    .as_u64()
+                    .and_then(|v| usize::try_from(v).ok())
+                    .filter(|v| OCR_BASE_SIZES.contains(v))
+                    .ok_or_else(|| {
+                        bad(
+                            "base_size",
+                            format!("must be one of {OCR_BASE_SIZES:?}, found {value}"),
+                        )
+                    })?;
+                let cropping = root.get("cropping").and_then(serde_json::Value::as_bool);
+                if side != OCR_BASE_SIZE && cropping != Some(false) {
+                    return Err(bad(
+                        "cropping",
+                        format!(
+                            "a {side} px view must say cropping: false; local crops are not \
+                             implemented"
+                        ),
+                    ));
+                }
+                side
+            }
+        };
         Ok(Self {
             image_mean: triple("image_mean")?,
             image_std,
+            base_size,
         })
+    }
+
+    /// Projected feature rows per side of this config's view.
+    pub fn grid(&self) -> usize {
+        ocr_grid(self.base_size)
+    }
+
+    /// Prompt positions one image occupies under this config.
+    pub fn image_tokens(&self) -> usize {
+        ocr_image_tokens(self.base_size)
     }
 
     /// The canvas fill, `int(mean * 255)` per channel.
@@ -125,23 +191,26 @@ impl DeepseekOcrParams {
 /// One image as tower input.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeepseekOcrView {
-    /// `[1024 * 1024 * 3]`, row-major HWC, RGB, `(x / 255 - mean) / std`.
+    /// The view's side in pixels, one of [`OCR_BASE_SIZES`].
+    pub side: usize,
+    /// `[side * side * 3]`, row-major HWC, RGB, `(x / 255 - mean) / std`.
     pub pixels: Vec<f32>,
 }
 
-/// Pad an image to the 1024 px global view and normalize it.
+/// Pad an image to the config's global view and normalize it.
 pub fn deepseek_ocr_preprocess(
     image: &Rgb8Image,
     params: &DeepseekOcrParams,
 ) -> Result<DeepseekOcrView, VisionIoError> {
-    let padded = pil_pad(image, OCR_BASE_SIZE, OCR_BASE_SIZE, params.pad_color())?;
-    let mut pixels = Vec::with_capacity(OCR_BASE_SIZE * OCR_BASE_SIZE * 3);
+    let side = params.base_size;
+    let padded = pil_pad(image, side, side, params.pad_color())?;
+    let mut pixels = Vec::with_capacity(side * side * 3);
     for px in padded.data.chunks_exact(3) {
         for c in 0..3 {
             pixels.push((f32::from(px[c]) / 255.0 - params.image_mean[c]) / params.image_std[c]);
         }
     }
-    Ok(DeepseekOcrView { pixels })
+    Ok(DeepseekOcrView { side, pixels })
 }
 
 /// One position of the image run, in prompt order.
@@ -155,13 +224,14 @@ pub enum DeepseekOcrRow {
     Separator,
 }
 
-/// The base-mode run: sixteen rows of sixteen features each followed by a
-/// newline, then the separator ([`OCR_IMAGE_TOKENS`] entries).
-pub fn deepseek_ocr_row_layout() -> Vec<DeepseekOcrRow> {
-    let mut out = Vec::with_capacity(OCR_IMAGE_TOKENS);
-    for row in 0..OCR_GRID {
-        for col in 0..OCR_GRID {
-            out.push(DeepseekOcrRow::Feature(row * OCR_GRID + col));
+/// The base-mode run for a `grid x grid` feature map: each row of features
+/// followed by a newline, then the separator (`grid * (grid + 1) + 1`
+/// entries: [`OCR_IMAGE_TOKENS`] at 1024 px, 1057 at 2048).
+pub fn deepseek_ocr_row_layout(grid: usize) -> Vec<DeepseekOcrRow> {
+    let mut out = Vec::with_capacity(grid * (grid + 1) + 1);
+    for row in 0..grid {
+        for col in 0..grid {
+            out.push(DeepseekOcrRow::Feature(row * grid + col));
         }
         out.push(DeepseekOcrRow::Newline);
     }
@@ -195,6 +265,80 @@ mod tests {
         assert_eq!(p.pad_color(), [127, 127, 127]);
         assert_eq!(OCR_GRID, 16);
         assert_eq!(OCR_IMAGE_TOKENS, 273);
+        assert_eq!(p.base_size, OCR_BASE_SIZE);
+        assert_eq!(p.image_tokens(), 273);
+    }
+
+    /// mlx-vlm#2883's keys, as `pranavkarra/Unlimited-SVG-MLX-8bit` ships them
+    /// and as the install writes them for the pinned conversion.
+    #[test]
+    fn unlimited_svg_keys_select_the_2048_view() {
+        let mut v: serde_json::Value = serde_json::from_str(REAL).unwrap();
+        v["base_size"] = serde_json::json!(2048);
+        v["image_size"] = serde_json::json!(2048);
+        v["cropping"] = serde_json::json!(false);
+        let p = DeepseekOcrParams::from_processor_config_json(&v.to_string()).unwrap();
+        assert_eq!(p.base_size, OCR_SVG_BASE_SIZE);
+        assert_eq!(p.grid(), 32);
+        // mlx-vlm#2868's prompt: BOS, 1057 image ids, then ` SVG` and `:`.
+        assert_eq!(p.image_tokens(), 1057);
+        // An explicit null is unset, the DeepSeek-OCR default.
+        v["base_size"] = serde_json::Value::Null;
+        let p = DeepseekOcrParams::from_processor_config_json(&v.to_string()).unwrap();
+        assert_eq!(p.base_size, OCR_BASE_SIZE);
+    }
+
+    #[test]
+    fn a_2048_view_without_cropping_off_or_an_unbuilt_size_is_refused() {
+        let mut v: serde_json::Value = serde_json::from_str(REAL).unwrap();
+        v["base_size"] = serde_json::json!(2048);
+        // Absent cropping means the reference's default, which tiles.
+        assert!(DeepseekOcrParams::from_processor_config_json(&v.to_string()).is_err());
+        v["cropping"] = serde_json::json!(true);
+        assert!(DeepseekOcrParams::from_processor_config_json(&v.to_string()).is_err());
+        v["cropping"] = serde_json::json!(false);
+        for side in [640, 1280, 4096] {
+            v["base_size"] = serde_json::json!(side);
+            assert!(
+                DeepseekOcrParams::from_processor_config_json(&v.to_string()).is_err(),
+                "{side}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_2048_view_pads_to_2048() {
+        let mut v: serde_json::Value = serde_json::from_str(REAL).unwrap();
+        v["base_size"] = serde_json::json!(2048);
+        v["cropping"] = serde_json::json!(false);
+        let p = DeepseekOcrParams::from_processor_config_json(&v.to_string()).unwrap();
+        // 64 x 16 white: scales to 2048 x 512, so 768 pad rows above and below.
+        let image = Rgb8Image::new(64, 16, vec![255u8; 64 * 16 * 3]).unwrap();
+        let view = deepseek_ocr_preprocess(&image, &p).unwrap();
+        assert_eq!(view.side, OCR_SVG_BASE_SIZE);
+        assert_eq!(view.pixels.len(), 2048 * 2048 * 3);
+        let at = |y: usize, x: usize| view.pixels[(y * 2048 + x) * 3];
+        let fill = (127.0f32 / 255.0 - 0.5) / 0.5;
+        assert!((at(767, 1024) - fill).abs() < 1e-6);
+        assert!((at(768, 1024) - 1.0).abs() < 1e-3);
+        assert!((at(1279, 1024) - 1.0).abs() < 1e-3);
+        assert!((at(1280, 1024) - fill).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_2048_run_is_32_rows_of_32_features() {
+        let layout = deepseek_ocr_row_layout(ocr_grid(OCR_SVG_BASE_SIZE));
+        assert_eq!(layout.len(), 1057);
+        assert_eq!(layout[31], DeepseekOcrRow::Feature(31));
+        assert_eq!(layout[32], DeepseekOcrRow::Newline);
+        assert_eq!(layout[33], DeepseekOcrRow::Feature(32));
+        assert_eq!(layout[1055], DeepseekOcrRow::Newline);
+        assert_eq!(layout[1056], DeepseekOcrRow::Separator);
+        let features = layout
+            .iter()
+            .filter(|r| matches!(r, DeepseekOcrRow::Feature(_)))
+            .count();
+        assert_eq!(features, 1024);
     }
 
     #[test]
@@ -225,6 +369,7 @@ mod tests {
         // 64 x 16 white: scales to 1024 x 256, so 384 pad rows above and below.
         let image = Rgb8Image::new(64, 16, vec![255u8; 64 * 16 * 3]).unwrap();
         let view = deepseek_ocr_preprocess(&image, &p).unwrap();
+        assert_eq!(view.side, OCR_BASE_SIZE);
         assert_eq!(view.pixels.len(), OCR_BASE_SIZE * OCR_BASE_SIZE * 3);
         let at = |y: usize, x: usize, c: usize| view.pixels[(y * OCR_BASE_SIZE + x) * 3 + c];
         let fill = (127.0f32 / 255.0 - 0.5) / 0.5;
@@ -242,7 +387,7 @@ mod tests {
 
     #[test]
     fn the_run_is_sixteen_rows_of_features_a_newline_each_then_one_separator() {
-        let layout = deepseek_ocr_row_layout();
+        let layout = deepseek_ocr_row_layout(OCR_GRID);
         assert_eq!(layout.len(), OCR_IMAGE_TOKENS);
         assert_eq!(layout[0], DeepseekOcrRow::Feature(0));
         assert_eq!(layout[15], DeepseekOcrRow::Feature(15));
