@@ -317,6 +317,69 @@ n-gram state still have no rollback), it is about 1.1 to 1.2x, and 1 or 2
 drafts do at least as well as 3. Porting the head is now worth pricing for
 real; acceptance on this engine is unmeasured.
 
+### MTP wired: verify, rollback and the head (2026-12-07)
+
+Opt-in, no default changed. Graft the updated head onto an install, then open
+with an explicit depth:
+
+```sh
+turbospark-model graft-mtp ~/.turbospark/models/text/qwen4-35b-a3b-q4kxl.gturbo \
+  ~/models/qwen4-mtp/mtp-Qwen4-35B-A3B-Q8_0.gguf \
+  --out ~/.turbospark/models/text/qwen4-35b-a3b-q4kxl-mtp.gturbo
+TURBOSPARK_MTP_DRAFT=3 ...   # or DraftPolicies::mtp(Fixed(n)), tslab arm ~mtp:n
+```
+
+The head source is unsloth `MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf` at
+`252c8a4e`. The graft clones the source install copy-on-write (about
+3.7 GiB new on disk) and leaves the source byte-identical. Unset or `Auto`
+builds no head on this family.
+
+How it runs (`crates/runtime/src/families/qwen4/{verify,mtp}.rs`):
+
+- Verify is one prefill micro-batch of k+1 rows with the head on every row.
+  It takes the exact chunked arms only (the matrix-unit routed pair is
+  KL-bounded), so every row equals sequential `produce` bit for bit.
+- Rollback restores GDN (snapshot), the PLE conv tail and the n-gram context,
+  and rewinds the KV and QSA pooled-block cursors. A partial round restores
+  the block start and re-verifies the kept rows; there is no retaining
+  rollback yet.
+- The head is trunk layer 40 with its own one-layer KV, its own QSA indexer
+  state, its own wide residual, and its routed Q8_0 experts from
+  `layout.json`'s `mtpLayers`. It needs streamed expert residency.
+
+Correctness, all on UD-Q4_K_XL with the grafted head:
+
+- `crates/bench/tests/qwen4exp_verify_gate.rs`: verify rows at widths 1 to 5,
+  from the prompt's last token and from inside decode, and a rolled-back
+  wrong tail followed by decode, are bit-identical to sequential decode at 16
+  and 64 slots.
+- Oracle parity (`scripts/qwen4_mtp_reference.py`, written from llama.cpp
+  `321f8bba` and the GGUF alone): 36 head steps on the runtime's own `h` and
+  embedding rows (33 primed over a 34-token prompt, 3 chained). Top-1 agrees
+  at every step, top-10 overlap 8 to 10, relative L2 on the head mixer's
+  output median 0.0027. Steps 0 and 21 read 0.093 and 0.080. A routing flip
+  near a tie (INT8 router here, F32 in the oracle) would explain them; the
+  oracle records only the top 8 experts, so this is not checked.
+- `crates/bench/tests/qwen4exp_mtp_gate.rs`: speculative greedy emits plain
+  greedy's 96 tokens exactly at blocks 1, 2 and 3.
+
+Acceptance from that gate (one coding prompt, 41 tokens, 96 greedy tokens;
+counts, not timings):
+
+| Block | Per-position acceptance | Committed per round |
+| --- | --- | --- |
+| 1 | 0.98 | 1.98 |
+| 2 | 0.91, 0.88 | 2.71 |
+| 3 | 0.93, 0.92, 0.91 | 3.56 |
+
+No throughput is quoted yet. The gate's tok/s lines came from a host running
+another session's gate on battery, where plain decode itself moved from
+11.9 to 7.1 tok/s between runs.
+
+Known costs not yet removed: the drafter has no chunked prompt prefill on this
+family, so a speculative run walks the prompt one token at a time with a head
+step per token; and verify forgoes the matrix-unit routed pair.
+
 ## Evidence map
 
 | Date | Landed | Commit(s) |
