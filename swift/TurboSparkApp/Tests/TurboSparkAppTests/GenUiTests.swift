@@ -114,6 +114,19 @@ final class GenUiTests: XCTestCase {
             XCTAssertTrue($0.localizedDescription.contains("[unknown-component]"), $0.localizedDescription)
         }
         XCTAssertThrowsError(try GenUiRenderExecutor.execute(arguments: [:]))
+        // A real reply's loan formula: `^` makes the statement unparseable, so
+        // it is dropped with no error. The card would draw without its result.
+        let power = """
+            root = Card("Loan", [s, pay])
+            $r = 7
+            s = Slider("Rate", $r, 1, 15)
+            pay = Text("Payment: " + ((1 + $r)^3 - 1))
+            """
+        XCTAssertNotNil(card(power), "the chat still draws what rendered")
+        XCTAssertThrowsError(try GenUiRenderExecutor.execute(arguments: ["source": power])) {
+            XCTAssertTrue($0.localizedDescription.contains("never defined") && $0.localizedDescription.contains("pay"),
+                $0.localizedDescription)
+        }
         // The old JSON argument is gone, not silently accepted.
         XCTAssertThrowsError(try GenUiRenderExecutor.execute(arguments: ["spec": "{}"]))
     }

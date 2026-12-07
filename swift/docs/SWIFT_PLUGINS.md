@@ -433,7 +433,9 @@ dropped, and counts are capped (40 nodes, depth 6, 20 table rows, 8 columns,
 `@ToAssistant` (fills the composer draft, labeled with the card title; its
 `context` argument is dropped), `@Set` and `@Reset` (card state);
 `@OpenUrl`, `@Run` and custom actions are dropped. The library declares no
-functions or actions and the prompt keeps tool calls off, so `Query`,
+actions and one pure function, `@Pow` (OpenUI Lang has no power operator;
+implemented in Rust, finite results only), and the prompt keeps tool calls
+off, so `Query`,
 `Mutation` and `@Run` never execute. The card view owns the person's control
 values and re-renders through `GenUi.render` on each change; Rust applies
 only `$names` the program declares or reads. There is no web view, script,

@@ -530,9 +530,17 @@ Contract and limits: [SWIFT_PLUGINS.md](../../../swift/docs/SWIFT_PLUGINS.md)
 * **Stateless FFI.** Swift holds the person's control values and passes them
   back on each render; Rust applies only `$names` the program declares or
   reads, so a host cannot plant state.
-* **No tool authority, by construction.** The library declares no functions
-  or actions, the prompt keeps tool calls off, and the Swift reader keeps only
+* **No tool authority, by construction.** The library declares no actions
+  and one pure function, `@Pow` (a Rust `Host`, finite results only), the
+  prompt keeps tool calls off, and the Swift reader keeps only
   `@ToAssistant` (draft only, `context` dropped), `@Set` and `@Reset`.
+* **`@Pow` came from a real-model run.** qwen4-35b wrote a loan payment as
+  `(1 + r)^n`; genui's lexer skips `^`, so the statements vanished. Told only
+  that no power operator exists, it wrote `(1 + r) * n`: a clean card showing
+  148.29 instead of 495.03. With `@Pow` and the rule "never replace a power
+  with multiplication", three seeds gave 495.03. `gen_ui_render` also rejects
+  a card whose `unresolved` list is not empty: a statement that does not parse
+  leaves no error, only a name nothing defines.
 
 Mutation checks run (each applied, the named test failed, source restored):
 host state applied without the declared-name check

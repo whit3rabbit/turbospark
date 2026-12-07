@@ -75,6 +75,15 @@ enum GenUiRenderExecutor {
             let detail = feedback.isEmpty ? "- the root must be a Card with at least one drawable child" : feedback.joined(separator: "\n")
             throw failure(3, "The card was rejected:\n\(detail)\nFix it and call gen_ui_render again.")
         }
+        // A statement that does not parse is left out without an error; the
+        // only trace is a name the card uses but nothing defines. Drawing the
+        // rest would show a card with its results silently missing.
+        if !render.unresolved.isEmpty {
+            let names = render.unresolved.prefix(maxFeedbackLines).joined(separator: ", ")
+            throw failure(4, "The card was rejected: these names are used but never defined, "
+                + "usually because their statement did not parse (for example ^ or **, which "
+                + "OpenUI Lang does not have): \(names)\nFix it and call gen_ui_render again.")
+        }
         var result = "Showed an interactive card \"\(card.title)\" in the chat. "
             + "The person can adjust it; follow-ups arrive as drafts they send themselves."
         if !feedback.isEmpty {

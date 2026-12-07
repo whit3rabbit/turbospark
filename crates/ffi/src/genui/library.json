@@ -21,7 +21,23 @@
     "Bar": { "signature": "Bar(label: string, value: number)", "description": "One bar of a Bars chart." },
     "Button": { "signature": "Button(label: string, action: ActionExpression)", "description": "A button. @ToAssistant(message) puts the message in the person's message box for them to send. @Set and @Reset change $variables." }
   },
+  "functions": {
+    "Pow": {
+      "signature": "Pow(base: number, exponent: number) -> number",
+      "description": "base raised to exponent: (1 + r)^n is @Pow(1 + r, n)."
+    }
+  },
   "schema": {
+    "functions": {
+      "Pow": {
+        "params": {
+          "type": "object",
+          "properties": { "base": { "type": "number" }, "exponent": { "type": "number" } },
+          "required": ["base", "exponent"]
+        },
+        "returns": { "type": "number" }
+      }
+    },
     "properties": {
       "Card": { "$ref": "#/$defs/Card" },
       "Stack": { "$ref": "#/$defs/Stack" },
