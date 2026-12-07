@@ -13,6 +13,8 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-07
+
 ### Added
 - Gen UI cards now use OpenUI Lang (through the `genui-lang` crate). A reply
   can carry an `openui-lang` fence that the chat draws as a native card
@@ -21,6 +23,14 @@ when this file gets updated relative to the version bump and the tag.
   Settings > General > Interactive cards in replies adds the prompt section
   (about 2,300 tokens per request). New C ABI: `ts_genui_system_prompt`,
   `ts_genui_render`.
+- Image to SVG with baidu's Unlimited-SVG (catalog rows `unlimited-svg` and
+  `unlimited-svg-vision-tower`, from `Xylolabs/Unlimited-SVG-MLX-4bit`), as
+  the Image Generation window's SVG mode with Diagram and Photo presets. The
+  tower runs at its trained 2048 px view; the 1024 px OCR path is unchanged.
+  An SVG is drawn only when no unsafe construct (script, foreign HTML, event
+  handlers, external or `javascript:` references) is found; otherwise only
+  its code is shown. New C ABI: `ts_vectorize`. See
+  `docs/UNLIMITED_SVG_PHASE0.md`.
 - Qwen4-35B-A3B MLX conversions: mlx-community's oQ3e/oQ4e/oQ5e, plain
   3-bit and 4-bit (and `-text`), and unsloth's MLX 4-bit are accepted at
   intake, and each was installed and gated (catalog rows for all but the
@@ -78,12 +88,15 @@ when this file gets updated relative to the version bump and the tag.
   faster on the 35B-A3B UD-Q4_K_XL install, and KL-bounded rather than
   bit-identical (it passes the real-install KL gate).
   `TURBOSPARK_QWEN4_PREFILL_MMA=0` restores the bit-exact pair.
-
-### Changed
+- Every vision tower now installs into `<alias>.gturbo-vision`; the app's
+  install and plain `pull` used `.gturbo`. `pull` refuses a tower row and
+  points at `pull-vision`. Existing installs still resolve by their
+  recorded path.
 - `gen_ui_render` takes an OpenUI Lang `source` instead of the JSON `spec`.
   Cards saved from the old argument show as a plain tool row.
 
 ### Fixed
+- `Cargo.lock` moves off the yanked `pin-project-lite` 0.2.17 to 0.2.19.
 - Qwen4-35B-A3B GGUF files with BF16 attention (unsloth's UD-Q8_K_XL) install
   and run. The install declared the attention and shared-expert slots as
   GGUF `BF16`, which has no kernel, and was refused after the download; they
