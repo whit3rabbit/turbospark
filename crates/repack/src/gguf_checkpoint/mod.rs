@@ -17,7 +17,10 @@ mod types;
 
 pub use conventions::gguf_v_head_block_split;
 pub use manifest::gguf_manifest_quant;
-pub use mtp_graft::{graft_qwen4exp_mtp_head, FileRangeSource, GraftedTensor, MtpGraftReport};
+pub use mtp_graft::{
+    graft_qwen4exp_mtp_head, graft_qwen4exp_mtp_head_from, FileRangeSource, GraftedTensor,
+    MtpGraftReport,
+};
 pub use muse_qk_norms::constant_vector as muse_qk_norm_is_constant;
 pub use resume::ResumeProvenance;
 pub use rope_freqs::zero_tail_pattern as lfm3_rope_freqs_are_zero_tail;

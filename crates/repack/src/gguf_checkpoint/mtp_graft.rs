@@ -337,6 +337,27 @@ pub fn graft_qwen4exp_mtp_head(
     source_dir: &Path,
     head_gguf: &Path,
     out_dir: &Path,
+    progress: impl FnMut(&str),
+) -> Result<MtpGraftReport, String> {
+    let source = FileRangeSource::open(head_gguf)
+        .map_err(|e| format!("opening {}: {e}", head_gguf.display()))?;
+    graft_qwen4exp_mtp_head_from(
+        source_dir,
+        &source,
+        &head_gguf.display().to_string(),
+        out_dir,
+        progress,
+    )
+}
+
+/// [`graft_qwen4exp_mtp_head`] with the head read from any [`RangeSource`]:
+/// the catalog streams it over HTTP ranges rather than staging a 2 GB file.
+/// `head_label` names the source in errors.
+pub fn graft_qwen4exp_mtp_head_from(
+    source_dir: &Path,
+    source: &dyn RangeSource,
+    head_label: &str,
+    out_dir: &Path,
     mut progress: impl FnMut(&str),
 ) -> Result<MtpGraftReport, String> {
     if out_dir.exists() {
@@ -387,10 +408,8 @@ pub fn graft_qwen4exp_mtp_head(
     model_io::load_manifest(source_dir, &arch, model_io::DEFAULT_MAX_BYTES)
         .map_err(|e| format!("source manifest: {e}"))?;
 
-    let source = FileRangeSource::open(head_gguf)
-        .map_err(|e| format!("opening {}: {e}", head_gguf.display()))?;
-    let raw_header = crate::ranged_download::fetch_gguf_header(&source)
-        .map_err(|e| format!("reading {} header: {e}", head_gguf.display()))?;
+    let raw_header = crate::ranged_download::fetch_gguf_header(source)
+        .map_err(|e| format!("reading {head_label} header: {e}"))?;
     check_head_metadata(&raw_header, &arch)?;
     let header = defuse::split_merged_weights(&raw_header).map_err(|e| e.to_string())?;
     let header = &*header;
@@ -411,8 +430,7 @@ pub fn graft_qwen4exp_mtp_head(
     skipped.extend(plan.ignored.iter().cloned());
     if plan.mtp_routed.is_empty() || head_names.is_empty() {
         return Err(format!(
-            "{} carries no complete qwen4exp head block {n}: {}",
-            head_gguf.display(),
+            "{head_label} carries no complete qwen4exp head block {n}: {}",
             plan.ignored.join("; ")
         ));
     }
@@ -443,7 +461,7 @@ pub fn graft_qwen4exp_mtp_head(
         source_dir.display()
     ));
 
-    let (head_entries, lossy) = transcode::resident_entries(header, &source, &arch, &head_names)
+    let (head_entries, lossy) = transcode::resident_entries(header, source, &arch, &head_names)
         .map_err(|e| e.to_string())?;
     for (name, count) in &lossy {
         progress(&format!(
@@ -463,7 +481,7 @@ pub fn graft_qwen4exp_mtp_head(
         })
         .collect();
 
-    let (blobs, stride) = plan::plan_mtp_layer(header, &source, &arch, &plan, n)
+    let (blobs, stride) = plan::plan_mtp_layer(header, source, &arch, &plan, n)
         .map_err(|e| e.to_string())?
         .ok_or("head plan has no routed experts")?;
     let expert_roles = blobs
