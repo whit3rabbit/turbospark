@@ -143,6 +143,8 @@ pub use families::qwen::{
     DraftPolicies, MtpDraftPolicy, DFLASH_BLOCK, DFLASH_SERVING_BLOCK, DFLASH_SERVING_BLOCK_TILE,
     MOE_SPECULATION_BLOCKER_MARKER, VISION_SPECULATION_BLOCKER_MARKER,
 };
+#[cfg(target_os = "macos")]
+pub use families::qwen4::Qwen4MtpProbe;
 /// Static dispatch and command-buffer counts (`TURBOSPARK_LAUNCH_COUNT=1`),
 /// re-exported so a caller holding a runner needs no `gpu` dependency.
 #[cfg(target_os = "macos")]
@@ -175,10 +177,10 @@ pub use real_forward::{
 pub use real_forward_api::IdleProbeAction;
 #[cfg(target_os = "macos")]
 pub use real_forward_init::{
-    effective_expert_slot_wiring, install_resident_experts_supported, mapped_residency_refusal,
-    mapped_residency_supported, resident_experts_decision, resident_residency_supported,
-    resolve_expert_residency, resolve_expert_residency_for_install, set_expert_slot_wiring,
-    ExpertSlotWiringOutcome,
+    effective_expert_slot_wiring, install_resident_experts_supported, kv_quant_from_env,
+    mapped_residency_refusal, mapped_residency_supported, resident_experts_decision,
+    resident_residency_supported, resolve_expert_residency, resolve_expert_residency_for_install,
+    set_expert_slot_wiring, ExpertSlotWiringOutcome,
 };
 #[cfg(target_os = "macos")]
 pub use startup::{ExpertPrefetchStats, StartupStats};

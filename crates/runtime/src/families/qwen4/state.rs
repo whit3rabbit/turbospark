@@ -834,6 +834,13 @@ pub(crate) struct RealQwen4State {
     /// engine for this checkpoint fits this machine): the KL between the
     /// two arms past 2,051 tokens.
     pub(crate) qsa_force_dense: bool,
+    /// Pool-then-discard raw-key ring mode (`TURBOSPARK_QSA_INDEX_POOL=1`),
+    /// reserved for the PR 2 raw-key experiment.
+    pub(crate) qsa_index_pool: bool,
+    /// Diagnostic: log per-step temporal and cross-layer Jaccard overlap of
+    /// selected QSA blocks (`TURBOSPARK_QSA_LOOKAHEAD_DIAG=1`).
+    pub(crate) qsa_lookahead_diag: bool,
+    qsa_lookahead_prev: Vec<Vec<u32>>,
     /// Sequential decode encodes the gated shared expert on its own command
     /// buffer, committed right after the router's `cb1` and before the host
     /// readback and expert `pread`, so the GPU runs it during that host turn
@@ -1379,6 +1386,43 @@ impl RealQwen4State {
         let qsa_scores =
             context.new_output_buffer(qsa_scores_bytes.expect("QSA score length checked") as u64);
         let qsa_force_dense = std::env::var("TURBOSPARK_QSA_FORCE_DENSE").as_deref() == Ok("1");
+        let qsa_index_pool = match std::env::var("TURBOSPARK_QSA_INDEX_POOL") {
+            Ok(v) if v.is_empty() || v == "0" => false,
+            Ok(v) if v == "1" => {
+                return Err(RealForwardError::Unsupported(
+                    "TURBOSPARK_QSA_INDEX_POOL=1 is reserved for the QSA raw-key \
+                     pool-then-discard experiment (not yet implemented)"
+                        .to_string(),
+                ));
+            }
+            Ok(other) => {
+                return Err(RealForwardError::Unsupported(format!(
+                    "invalid TURBOSPARK_QSA_INDEX_POOL={other:?}: expected 0 or 1"
+                )));
+            }
+            Err(std::env::VarError::NotPresent) => false,
+            Err(e) => {
+                return Err(RealForwardError::Unsupported(format!(
+                    "TURBOSPARK_QSA_INDEX_POOL: {e}"
+                )));
+            }
+        };
+        let qsa_lookahead_diag = match std::env::var("TURBOSPARK_QSA_LOOKAHEAD_DIAG") {
+            Ok(v) if v.is_empty() || v == "0" => false,
+            Ok(v) if v == "1" => true,
+            Ok(other) => {
+                return Err(RealForwardError::Unsupported(format!(
+                    "invalid TURBOSPARK_QSA_LOOKAHEAD_DIAG={other:?}: expected 0 or 1"
+                )));
+            }
+            Err(std::env::VarError::NotPresent) => false,
+            Err(e) => {
+                return Err(RealForwardError::Unsupported(format!(
+                    "TURBOSPARK_QSA_LOOKAHEAD_DIAG: {e}"
+                )));
+            }
+        };
+        let qsa_lookahead_prev = vec![Vec::new(); arch.num_layers as usize];
         let shared_cb = std::env::var("TURBOSPARK_QWEN4_SHARED_CB").as_deref() != Ok("0");
         let ple_prefetch = std::env::var("TURBOSPARK_QWEN4_PLE_PREFETCH").as_deref() == Ok("1");
         let ple_conv_tail = halfs(PLE_CONV_HISTORY * wide_dim);
@@ -1421,6 +1465,9 @@ impl RealQwen4State {
             idx_qk: halfs(idx_projection_len),
             qsa_scores,
             qsa_force_dense,
+            qsa_index_pool,
+            qsa_lookahead_diag,
+            qsa_lookahead_prev,
             shared_cb,
             ple_prefetch,
             max_context,
@@ -1490,6 +1537,9 @@ impl RealQwen4State {
         // position and cut by the KV cache's own cursor, so this releases
         // pages and rewinds the pooled-block cursor rather than erasing.
         self.qsa.reset();
+        for prev in &mut self.qsa_lookahead_prev {
+            prev.clear();
+        }
         self.ngram_context = NgramContext::new(self.ngram_context_len, self.eos_token_id);
         let tail_len = self.ple_conv_tail.length() as usize;
         gpu::write_buffer_bytes(&self.ple_conv_tail, 0, &vec![0u8; tail_len]);
@@ -1511,6 +1561,107 @@ impl RealQwen4State {
         if let Some(capture) = &self.attention_intermediate_capture {
             capture.flush_if_captured();
         }
+    }
+
+    /// Logs temporal and cross-layer QSA selected-block Jaccard overlap when
+    /// `TURBOSPARK_QSA_LOOKAHEAD_DIAG=1` and sparse selection ran at `position`.
+    pub(crate) fn record_qsa_lookahead_step(&mut self, position: usize) {
+        if !self.qsa_lookahead_diag || self.qsa_force_dense {
+            return;
+        }
+        let visible = position + 1;
+        let compress = self.idx_compress as usize;
+        let complete_blocks = visible / compress;
+        if complete_blocks <= self.idx_block_topk {
+            return;
+        }
+        foundation::engaged!("qsa_lookahead_diag");
+        let complete_positions = (complete_blocks * compress) as u32;
+        let mut qsa_layers = 0usize;
+        let mut temporal_sum = 0.0f64;
+        let mut temporal_n = 0usize;
+        let mut cross_sum = 0.0f64;
+        let mut cross_n = 0usize;
+        let mut prev_layer_blocks: Option<Vec<u32>> = None;
+
+        for layer in 0..self.qsa_lookahead_prev.len() {
+            if !self.qsa.is_qsa_layer(layer) {
+                continue;
+            }
+            qsa_layers += 1;
+            let count_bytes = gpu::read_buffer_bytes(self.qsa.selected_count_buffer(layer), 0, 4);
+            let count = u32::from_le_bytes(count_bytes.try_into().expect("4-byte count")) as usize;
+            let mut blocks = Vec::with_capacity(count / compress.max(1));
+            if count > 0 {
+                let pos_bytes =
+                    gpu::read_buffer_bytes(self.qsa.selected_positions_buffer(layer), 0, count * 4);
+                for chunk in pos_bytes.chunks_exact(4) {
+                    let pos = u32::from_le_bytes(chunk.try_into().expect("4-byte pos"));
+                    if pos < complete_positions {
+                        blocks.push(pos / compress as u32);
+                    }
+                }
+                blocks.sort_unstable();
+                blocks.dedup();
+            }
+            if !self.qsa_lookahead_prev[layer].is_empty() {
+                temporal_sum += sorted_jaccard(&self.qsa_lookahead_prev[layer], &blocks);
+                temporal_n += 1;
+            }
+            if let Some(prev_layer) = &prev_layer_blocks {
+                cross_sum += sorted_jaccard(prev_layer, &blocks);
+                cross_n += 1;
+            }
+            self.qsa_lookahead_prev[layer] = blocks.clone();
+            prev_layer_blocks = Some(blocks);
+        }
+
+        let temporal_mean = if temporal_n > 0 {
+            temporal_sum / temporal_n as f64
+        } else {
+            0.0
+        };
+        let cross_mean = if cross_n > 0 {
+            cross_sum / cross_n as f64
+        } else {
+            0.0
+        };
+        eprintln!(
+            "[qsa-lookahead] pos={position} visible={visible} blocks={complete_blocks} \
+             layers={qsa_layers} temporal_jaccard={temporal_mean:.4} \
+             cross_layer_jaccard={cross_mean:.4}"
+        );
+    }
+}
+
+fn sorted_jaccard(a: &[u32], b: &[u32]) -> f64 {
+    if a.is_empty() && b.is_empty() {
+        return 1.0;
+    }
+    let (mut i, mut j, mut inter, mut union) = (0usize, 0usize, 0usize, 0usize);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Less => {
+                i += 1;
+                union += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                j += 1;
+                union += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                i += 1;
+                j += 1;
+                inter += 1;
+                union += 1;
+            }
+        }
+    }
+    union += (a.len() - i) + (b.len() - j);
+    if union == 0 {
+        1.0
+    } else {
+        inter as f64 / union as f64
     }
 }
 
@@ -1570,5 +1721,14 @@ mod ple_layer_tests {
             }
             other => panic!("expected Unsupported, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn sorted_jaccard_computes_exact_overlap_ratios() {
+        assert!((sorted_jaccard(&[], &[]) - 1.0).abs() < 1e-12);
+        assert!((sorted_jaccard(&[1, 2, 3], &[1, 2, 3]) - 1.0).abs() < 1e-12);
+        assert!((sorted_jaccard(&[1, 2], &[3, 4]) - 0.0).abs() < 1e-12);
+        // {1, 2, 4} vs {2, 3, 4}: inter=2 ({2, 4}), union=4 ({1, 2, 3, 4}) -> 0.5
+        assert!((sorted_jaccard(&[1, 2, 4], &[2, 3, 4]) - 0.5).abs() < 1e-12);
     }
 }

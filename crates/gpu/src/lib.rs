@@ -526,7 +526,10 @@ pub use qsa_indexer::{
 #[cfg(target_os = "macos")]
 pub use qsa_indexer_state::QsaIndexerCacheManager;
 #[cfg(target_os = "macos")]
-pub use qsa_topk::encode_qsa_topk_positions;
+pub use qsa_topk::{
+    encode_qsa_topk_positions, encode_qsa_topk_positions_histogram,
+    encode_qsa_topk_positions_radix, QSA_TOPK_HIST2048_SCRATCH_U32S,
+};
 #[cfg(target_os = "macos")]
 pub use resident_metal::{wrap_page_aligned_no_copy, ResidentGpuWeights};
 #[cfg(target_os = "macos")]

@@ -24,6 +24,7 @@ pub mod int8_matmul;
 pub mod moe_routed;
 pub mod music3_grid;
 pub mod qkv_concurrent;
+pub mod qsa_indexer;
 pub mod routes;
 pub mod rows_attn;
 pub mod support;
@@ -262,6 +263,7 @@ pub fn registry() -> Vec<&'static dyn KernelBench> {
         &rows_attn::RowsAttn,
         &moe_routed::MoeRouted,
         &qkv_concurrent::QkvConcurrent,
+        &qsa_indexer::QsaIndexer,
         &verify_ladder::VerifyLadder,
         &music3_grid::Music3Grid,
         &whisper_linear::WhisperLinear,
@@ -285,6 +287,7 @@ pub fn arm_labels(bench: &str) -> Option<Vec<String>> {
         "gdn_delta" => Some(gdn_delta::ARMS.iter().map(|a| a.to_string()).collect()),
         "moe_routed" => Some(moe_routed::ARMS.iter().map(|a| a.to_string()).collect()),
         "qkv_concurrent" => Some(qkv_concurrent::ARMS.iter().map(|a| a.to_string()).collect()),
+        "qsa_indexer" => Some(qsa_indexer::ARMS.iter().map(|a| a.to_string()).collect()),
         _ => None,
     }
 }

@@ -159,6 +159,29 @@ pub(crate) fn validate_arch_config(expecting: &ArchConfig) -> Result<(), RealFor
     Ok(())
 }
 
+/// Parses an optional `TURBOSPARK_KV_BITS` value. Absent or empty/whitespace
+/// means `KvQuant::Off`; any other value goes through [`model_io::KvQuant::parse`]
+/// so a misspelling fails loudly instead of silently running FP16.
+fn parse_kv_quant_env(raw: Option<&str>) -> Result<model_io::KvQuant, String> {
+    let Some(raw) = raw else {
+        return Ok(model_io::KvQuant::Off);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(model_io::KvQuant::Off);
+    }
+    model_io::KvQuant::parse(trimmed).map_err(|e| format!("TURBOSPARK_KV_BITS={raw:?}: {e}"))
+}
+
+/// Reads `TURBOSPARK_KV_BITS` at open (`off|2|3|3.5|4`, unset means `Off`).
+pub fn kv_quant_from_env() -> Result<model_io::KvQuant, String> {
+    match std::env::var("TURBOSPARK_KV_BITS") {
+        Ok(raw) => parse_kv_quant_env(Some(&raw)),
+        Err(std::env::VarError::NotPresent) => Ok(model_io::KvQuant::Off),
+        Err(e) => Err(format!("TURBOSPARK_KV_BITS: {e}")),
+    }
+}
+
 /// Why `--kv-bits` cannot open this install, or `None` when it can.
 ///
 /// [`gpu::KvQuantTables::new`] and [`gpu::KvCacheManager::new_with_kv_quant`]
@@ -1066,10 +1089,56 @@ fn open_expert_streamers_with(
 mod tests {
     use super::{
         arch_dims, check_routing_fits_slots, guard_mapped_residency, kv_quant_unsupported_reason,
-        mapped_residency_refusal, mapped_residency_supported, resolve_expert_residency,
-        validate_arch_config, ARCH_DIM_CEILINGS,
+        mapped_residency_refusal, mapped_residency_supported, parse_kv_quant_env,
+        resolve_expert_residency, validate_arch_config, ARCH_DIM_CEILINGS,
     };
     use model_io::ModelFamily;
+
+    #[test]
+    fn kv_bits_env_parses_documented_widths_and_refuses_typos() {
+        assert_eq!(parse_kv_quant_env(None).unwrap(), model_io::KvQuant::Off);
+        assert_eq!(
+            parse_kv_quant_env(Some("")).unwrap(),
+            model_io::KvQuant::Off
+        );
+        assert_eq!(
+            parse_kv_quant_env(Some("  ")).unwrap(),
+            model_io::KvQuant::Off
+        );
+        assert_eq!(
+            parse_kv_quant_env(Some("off")).unwrap(),
+            model_io::KvQuant::Off
+        );
+        assert_eq!(
+            parse_kv_quant_env(Some("2")).unwrap(),
+            model_io::KvQuant::TurboQuant {
+                k_bits: 2,
+                v_bits: 2,
+            }
+        );
+        assert_eq!(
+            parse_kv_quant_env(Some("3")).unwrap(),
+            model_io::KvQuant::TurboQuant {
+                k_bits: 3,
+                v_bits: 3,
+            }
+        );
+        assert_eq!(
+            parse_kv_quant_env(Some("3.5")).unwrap(),
+            model_io::KvQuant::TurboQuant {
+                k_bits: 3,
+                v_bits: 4,
+            }
+        );
+        assert_eq!(
+            parse_kv_quant_env(Some("4")).unwrap(),
+            model_io::KvQuant::TurboQuant {
+                k_bits: 4,
+                v_bits: 4,
+            }
+        );
+        assert!(parse_kv_quant_env(Some("5")).is_err());
+    }
 
     #[test]
     fn kv_bits_is_refused_by_name_on_inkling2() {

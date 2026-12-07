@@ -75,8 +75,15 @@ pub(crate) fn encode_kv_commit(
     head_dim: u32,
     num_kv_heads: u32,
 ) -> Result<(), RealForwardError> {
-    if kv.layer_quant(layer).is_none() {
+    let Some((k_bits, v_bits)) = kv.layer_quant(layer) else {
         return Ok(());
+    };
+    match (k_bits, v_bits) {
+        (2, 2) => foundation::engaged!("kv_bits_2"),
+        (3, 3) => foundation::engaged!("kv_bits_3"),
+        (3, 4) => foundation::engaged!("kv_bits_3_5"),
+        (4, 4) => foundation::engaged!("kv_bits_4"),
+        _ => {}
     }
     let tables = kv
         .quant_tables()

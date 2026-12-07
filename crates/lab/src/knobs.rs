@@ -981,6 +981,51 @@ pub const KNOBS: &[Knob] = &[
         engagement: &[on("1", "qsa_force_dense")],
     },
     Knob {
+        // TurboQuant KV-cache quantization width read by tslab-worker at open.
+        name: "kv_bits",
+        env: "TURBOSPARK_KV_BITS",
+        values: &["<unset>", "off", "2", "3", "3.5", "4"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::KlBounded,
+        families: &[],
+        quotable: true,
+        doc: "docs/ENV.md",
+        engagement: &[
+            on("2", "kv_bits_2"),
+            on("3", "kv_bits_3"),
+            on("3.5", "kv_bits_3_5"),
+            on("4", "kv_bits_4"),
+            off("off", "kv_bits_2"),
+            off("off", "kv_bits_3"),
+            off("off", "kv_bits_3_5"),
+            off("off", "kv_bits_4"),
+        ],
+    },
+    Knob {
+        // Pool-then-discard raw-key ring mode for QSA indexer (qwen4_exp).
+        name: "qsa_index_pool",
+        env: "TURBOSPARK_QSA_INDEX_POOL",
+        values: &["<unset>", "0", "1"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::KlBounded,
+        families: &["qwen4exp"],
+        quotable: true,
+        doc: "docs/ENV.md",
+        engagement: &[on("1", "qsa_index_pool"), off("0", "qsa_index_pool")],
+    },
+    Knob {
+        // Diagnostic: log per-step temporal and cross-layer QSA block Jaccard.
+        name: "qsa_lookahead_diag",
+        env: "TURBOSPARK_QSA_LOOKAHEAD_DIAG",
+        values: &["<unset>", "1"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::KlBounded,
+        families: &["qwen4exp"],
+        quotable: false,
+        doc: "docs/ENV.md",
+        engagement: &[on("1", "qsa_lookahead_diag")],
+    },
+    Knob {
         name: "read_qos",
         env: "TURBOSPARK_READ_QOS",
         values: &["<unset>", "utility"],
@@ -1560,11 +1605,21 @@ mod tests {
             ("mapped_demand_prep", "advice", "mapped_demand_advice"),
             ("mapped_demand_prep", "touch", "mapped_demand_touch"),
             ("qsa_force_dense", "1", "qsa_force_dense"),
+            ("kv_bits", "4", "kv_bits_4"),
+            ("kv_bits", "3.5", "kv_bits_3_5"),
+            ("qsa_index_pool", "1", "qsa_index_pool"),
+            ("qsa_lookahead_diag", "1", "qsa_lookahead_diag"),
         ] {
             let env = env(by_name(name).unwrap().env, value);
             let v = engagement_violations(&env, &[], &[]);
             assert_eq!(v.len(), 1, "{name}={value} with no line: {v:?}");
             assert!(engagement_violations(&env, &[], &[line.into()]).is_empty());
+        }
+        {
+            let env = env(by_name("kv_bits").unwrap().env, "off");
+            assert!(engagement_violations(&env, &[], &[]).is_empty());
+            let v = engagement_violations(&env, &[], &["kv_bits_4".into()]);
+            assert_eq!(v.len(), 1, "kv_bits=off with kv_bits_4 active: {v:?}");
         }
         for name in [
             "batched_gemv",

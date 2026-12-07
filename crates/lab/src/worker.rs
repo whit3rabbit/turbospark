@@ -494,6 +494,44 @@ pub fn visible_content(text: &str, reasoning: bool) -> String {
         .unwrap_or_default()
 }
 
+fn tile_ids_past(base: &[i32], longest: usize) -> Result<Vec<i32>, String> {
+    if base.is_empty() {
+        return Err("extended corpus produced 0 tokens".into());
+    }
+    if base.len() > longest {
+        return Ok(base.to_vec());
+    }
+    let mut out = Vec::with_capacity(longest + base.len());
+    while out.len() <= longest {
+        out.extend_from_slice(base);
+    }
+    Ok(out)
+}
+
+/// Fallback for long-context `corpus:N` prompts (e.g. 262K QSA rungs) that
+/// exceed the 12-file `quality_corpus` length: reads every sorted `docs/*.md`
+/// file and tiles deterministically only if needed.
+fn extended_corpus_ids(
+    tokenizer: &MfTokenizer,
+    repo_root: &Path,
+    longest: usize,
+) -> Result<Vec<i32>, String> {
+    let docs = repo_root.join("docs");
+    let mut files: Vec<_> = std::fs::read_dir(&docs)
+        .map_err(|e| format!("{}: {e}", docs.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "md"))
+        .collect();
+    files.sort();
+    let mut text = String::new();
+    for f in files {
+        text.push_str(&std::fs::read_to_string(f).unwrap_or_default());
+        text.push_str("\n\n");
+    }
+    let ids = tokenizer.encode(&text, false);
+    tile_ids_past(&ids, longest)
+}
+
 /// Every prompt of a workload as token ids. Corpus prompts are sliced
 /// together so the k-th one gets the probes' k-th offset.
 pub fn workload_ids(
@@ -510,8 +548,13 @@ pub fn workload_ids(
     let mut corpus_slices = if corpus_lengths.is_empty() {
         Vec::new()
     } else {
-        let text = turbospark_bench::quality_corpus::corpus_text(provenance::source_root())?;
-        let ids = tokenizer.encode(&text, false);
+        let root = provenance::source_root();
+        let text = turbospark_bench::quality_corpus::corpus_text(root)?;
+        let mut ids = tokenizer.encode(&text, false);
+        let longest = corpus_lengths.iter().copied().max().unwrap_or(0);
+        if ids.len() <= longest {
+            ids = extended_corpus_ids(tokenizer, root, longest)?;
+        }
         turbospark_bench::quality_corpus::slices(&ids, &corpus_lengths)?
     }
     .into_iter();
@@ -850,6 +893,7 @@ fn open(
             runtime::draft_policies(&choice, depth)
         }
     };
+    let kv_quant = runtime::kv_quant_from_env()?;
     let runner = RealForwardRunner::open_with_residency(
         dir,
         arch,
@@ -858,7 +902,7 @@ fn open(
         policies,
         runtime::SteeringPolicy::off(),
         1,
-        runtime::KvQuant::Off,
+        kv_quant,
         residency,
     )
     .map_err(|e| e.to_string())?;
@@ -1977,5 +2021,15 @@ mod tests {
         // A stray knob, or the variable at another value, still refuses.
         assert!(env_matches_arm(seen(&with_knob), &arm(&[])).is_err());
         assert!(env_matches_arm(seen(&[("TURBOSPARK_ENGAGEMENT", "0")]), &arm(&[])).is_err());
+    }
+
+    #[test]
+    fn extended_corpus_tiling_covers_long_context_rungs() {
+        let base: Vec<i32> = (1..=100).collect();
+        let tiled = tile_ids_past(&base, 250).unwrap();
+        assert!(tiled.len() > 250);
+        let slices = turbospark_bench::quality_corpus::slices(&tiled, &[250]).unwrap();
+        assert_eq!(slices[0].len(), 250);
+        assert!(tile_ids_past(&[], 10).is_err());
     }
 }
