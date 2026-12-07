@@ -701,6 +701,20 @@ impl RealForwardRunner {
                     // from unity.
                     !qwen4_quant_is_gguf_intake(manifest.quant.as_ref()),
                 )?);
+                // The MTP head: only under an explicit depth, so an install
+                // that carries one opens byte-identical to one that does not
+                // until asked (`families/qwen4/mtp.rs`).
+                let head = crate::families::qwen4::Qwen4MtpHead::build(
+                    &mut runner.context,
+                    &runner.index,
+                    &runner.arch,
+                    max_context,
+                    speculation.mtp,
+                )?;
+                if head.is_some() {
+                    runner.qwen4_attach_mtp_experts(dir, PACKED_LAYOUT_MAX_BYTES)?;
+                }
+                runner.real_qwen4.as_mut().expect("built above").mtp = head;
             }
             // A FIFTH FLOW, not a sixth family on an existing one: all four
             // of `gpt-oss`'s differences (per-projection biases, attention

@@ -968,6 +968,9 @@ pub(crate) struct RealQwen4State {
     /// speculative verify (`verify.rs`). Allocated by the first verify, so
     /// a run that never speculates does not pay for it.
     pub(crate) verify_logits: Option<gpu::MetalBuffer>,
+    /// The multi-token-prediction head (`mtp.rs`), built by the open only
+    /// under an explicit `TURBOSPARK_MTP_DRAFT` depth.
+    pub(crate) mtp: Option<super::mtp::Qwen4MtpHead>,
     /// The n-gram table's own addressing (multipliers, per-head vocab
     /// sizes and offsets), read from `ngram_table/header.json`.
     /// `None` exactly when [`Self::ple_layer`] is.
@@ -1505,6 +1508,7 @@ impl RealQwen4State {
             ple_conv_out: halfs(wide_dim),
             ple_conv_tail,
             verify_logits: None,
+            mtp: None,
             ngram_context: NgramContext::new(ngram_context_len, arch.ple.eos_token_id),
             ngram_context_len,
             eos_token_id: arch.ple.eos_token_id,
@@ -1543,6 +1547,9 @@ impl RealQwen4State {
         self.ngram_context = NgramContext::new(self.ngram_context_len, self.eos_token_id);
         let tail_len = self.ple_conv_tail.length() as usize;
         gpu::write_buffer_bytes(&self.ple_conv_tail, 0, &vec![0u8; tail_len]);
+        if let Some(head) = self.mtp.as_mut() {
+            head.reset();
+        }
     }
 
     pub(crate) fn flush_gdn_norm_capture(&self) {

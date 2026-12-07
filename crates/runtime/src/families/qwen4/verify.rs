@@ -110,6 +110,19 @@ impl RealForwardRunner {
                 None,
                 arms,
             )
-        })
+        })?;
+        // The MTP head drafts the next round from the LAST row's pre-mixer
+        // residual and reads it at row 0, where a sequential `produce`
+        // leaves it (`mtp.rs`). A rejected round's re-verify ends on the
+        // last kept row, so this is right after a rollback too. Without it
+        // the head drafts off the round's first row and only its accept
+        // rate shows it. A host copy: the pass has completed.
+        if m > 1 {
+            let qwen4 = self.real_qwen4.as_ref().expect("qwen4 verify");
+            let row = qwen4.hc_count * self.arch.hidden_size as usize * 2;
+            let last = gpu::read_buffer_bytes(&qwen4.wide_x, (m - 1) * row, row);
+            gpu::write_buffer_bytes(&qwen4.wide_x, 0, &last);
+        }
+        Ok(())
     }
 }

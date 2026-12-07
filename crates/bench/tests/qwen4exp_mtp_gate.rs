@@ -1,0 +1,242 @@
+#![cfg(target_os = "macos")]
+//! The qwen4_exp MTP head (`crates/runtime/src/families/qwen4/mtp.rs`) on a
+//! real install with a grafted head.
+//!
+//! - `dump_head_steps_for_the_oracle` writes the head's exact inputs (`h`,
+//!   the embedding row, positions) and its outputs for a prompt walk plus a
+//!   chained tail, in the case-dir layout `scripts/qwen4_mtp_reference.py`
+//!   reads. The comparison is run by hand against the oracle (see
+//!   docs/QWEN4_EXP.md); this test only checks the dump is finite.
+//! - `speculative_greedy_equals_plain_greedy` is the losslessness gate:
+//!   speculative greedy at blocks 1 to 3 emits exactly plain greedy's tokens.
+//!   `TURBOSPARK_SPEC_STATS=1` prints per-position acceptance.
+//!
+//! ```sh
+//! TURBOSPARK_QWEN4EXP_MTP_INSTALL_DIR=~/.turbospark/models/text/qwen4-35b-a3b-q4kxl-mtp.gturbo \
+//!   cargo test --release -p turbospark-bench --test qwen4exp_mtp_gate -- --ignored --nocapture
+//! ```
+
+use foundation::LogitValue;
+use runtime::{
+    run_raw_completion, run_raw_completion_speculative, GenerationConfig, LogitProducer,
+    RateControl, RawDecodeProgress,
+};
+use selection::ShapingConfig;
+use tokenizer::{Message, Role};
+use turbospark_bench::real_model::open_model_runner_speculative;
+
+const SLOTS: usize = 16;
+const DEPTH: usize = 4;
+const GENERATE: u32 = 96;
+const CHAINED: usize = 3;
+
+fn install_dir() -> Option<std::path::PathBuf> {
+    if let Some(dir) = std::env::var_os("TURBOSPARK_QWEN4EXP_MTP_INSTALL_DIR") {
+        return Some(dir.into());
+    }
+    let default = std::path::PathBuf::from(std::env::var_os("HOME")?)
+        .join(".turbospark/models/text/qwen4-35b-a3b-q4kxl-mtp.gturbo");
+    default.exists().then_some(default)
+}
+
+fn open() -> Option<(runtime::RealForwardRunner, tokenizer::MfTokenizer)> {
+    let dir = install_dir()?;
+    let (runner, tokenizer) = open_model_runner_speculative(
+        &dir,
+        SLOTS,
+        runtime::DraftPolicies::mtp(runtime::MtpDraftPolicy::Fixed(DEPTH)),
+    )
+    .expect("install opens with its head");
+    assert!(runner.mtp_draft_depth() > 0, "the head did not open");
+    Some((runner, tokenizer))
+}
+
+fn prompt(tokenizer: &tokenizer::MfTokenizer, text: &str) -> Vec<i32> {
+    let rendered = tokenizer
+        .apply_chat_template(&[Message::new(Role::User, text)])
+        .expect("chat template renders");
+    tokenizer.encode(&rendered, false)
+}
+
+fn argmax(logits: &[LogitValue]) -> i32 {
+    logits
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.to_f32().total_cmp(&b.1.to_f32()))
+        .map(|(i, _)| i as i32)
+        .unwrap()
+}
+
+fn top(logits: &[LogitValue], n: usize) -> Vec<(usize, f32)> {
+    let mut all: Vec<(usize, f32)> = logits
+        .iter()
+        .enumerate()
+        .map(|(i, v)| (i, v.to_f32()))
+        .collect();
+    all.sort_by(|a, b| b.1.total_cmp(&a.1));
+    all.truncate(n);
+    all
+}
+
+fn write_f32(path: &std::path::Path, rows: &[Vec<f32>]) {
+    let bytes: Vec<u8> = rows
+        .iter()
+        .flatten()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    std::fs::write(path, bytes).unwrap();
+}
+
+#[test]
+#[ignore = "needs a qwen4_exp install with a grafted MTP head"]
+fn dump_head_steps_for_the_oracle() {
+    let Some((mut runner, tokenizer)) = open() else {
+        eprintln!("qwen4exp_mtp_gate: no install; skipping");
+        return;
+    };
+    let out = std::env::var_os("TURBOSPARK_QWEN4_MTP_CASE_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("qwen4-mtp-case"));
+    std::fs::create_dir_all(&out).unwrap();
+    let ids = prompt(
+        &tokenizer,
+        "Name three rivers in Europe and one fact about each.",
+    );
+    let vocab = runner.vocab_size();
+    let mut logits = vec![LogitValue::from_f32(0.0); vocab];
+    let mut draft = vec![LogitValue::from_f32(0.0); vocab];
+
+    let (mut positions, mut tokens) = (Vec::new(), Vec::new());
+    let (mut h, mut e, mut res, mut mixed, mut tops) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut step = |runner: &mut runtime::RealForwardRunner, token: i32, position: usize| {
+        h.push(runner.qwen4_wide_row(0).unwrap());
+        runner.mtp_draft_step(token, position, &mut draft).unwrap();
+        let probe = runner.qwen4_mtp_probe().unwrap();
+        e.push(probe.embedding);
+        res.push(probe.residual);
+        mixed.push(probe.mixed);
+        tops.push(top(&draft, 20));
+        // The oracle's position is the embedded token's own (`mtp.rs`).
+        positions.push(position + 1);
+        tokens.push(token);
+        argmax(&draft)
+    };
+
+    // The prompt: the trunk's h at i beside the token at i + 1.
+    runner.reset();
+    for i in 0..ids.len() {
+        runner.produce(ids[i], i, &mut logits).unwrap();
+        if i + 1 < ids.len() {
+            step(&mut runner, ids[i + 1], i);
+        }
+    }
+    // The chained tail: the trunk's next token, then the head's own.
+    let base = ids.len();
+    let mut chained = argmax(&logits);
+    for d in 0..CHAINED {
+        chained = step(&mut runner, chained, base - 1 + d);
+    }
+
+    let n = positions.len();
+    std::fs::write(
+        out.join("inputs.json"),
+        format!(
+            "{{\"positions\": {positions:?}, \"tokens\": {tokens:?}, \"chained_from\": {}}}",
+            n - CHAINED
+        ),
+    )
+    .unwrap();
+    write_f32(&out.join("h.f32"), &h);
+    write_f32(&out.join("e.f32"), &e);
+    write_f32(&out.join("runtime_out_res.f32"), &res);
+    write_f32(&out.join("runtime_out_norm.f32"), &mixed);
+    let top_json: Vec<String> = tops
+        .iter()
+        .map(|t| {
+            let pairs: Vec<String> = t.iter().map(|(i, v)| format!("[{i}, {v}]")).collect();
+            format!("[{}]", pairs.join(", "))
+        })
+        .collect();
+    std::fs::write(
+        out.join("runtime_top.json"),
+        format!("[{}]", top_json.join(",\n")),
+    )
+    .unwrap();
+    assert!(
+        res.iter().chain(&mixed).flatten().all(|v| v.is_finite()),
+        "non-finite head output"
+    );
+    eprintln!(
+        "qwen4exp_mtp_gate: {n} head steps dumped to {}",
+        out.display()
+    );
+}
+
+#[test]
+#[ignore = "needs a qwen4_exp install with a grafted MTP head"]
+fn speculative_greedy_equals_plain_greedy() {
+    let Some((mut runner, tokenizer)) = open() else {
+        eprintln!("qwen4exp_mtp_gate: no install; skipping");
+        return;
+    };
+    let vocab = runner.vocab_size();
+    let config = GenerationConfig {
+        shaping: ShapingConfig::new(0.0, 0, None, 1.0, None).unwrap(),
+        max_new_tokens: GENERATE,
+        stop_strings: Vec::new(),
+        extra_stop_tokens: Vec::new(),
+        rate: RateControl::default(),
+    };
+    let ids = prompt(
+        &tokenizer,
+        "Write a Python function that merges two sorted lists, then explain its time and \
+         space complexity.",
+    );
+    let tokens_of = |events: &[RawDecodeProgress]| -> Vec<i32> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                RawDecodeProgress::Token { id, .. } => Some(*id),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut seq_events = Vec::new();
+    let seq = run_raw_completion(&mut runner, &tokenizer, &ids, &config, 4096, vocab, |e| {
+        seq_events.push(e)
+    })
+    .expect("sequential run");
+    let want = tokens_of(&seq_events);
+    eprintln!(
+        "prompt {} tokens; plain greedy: {} tokens, {:.2} tok/s",
+        ids.len(),
+        seq.new_tokens,
+        seq.new_tokens as f64 / seq.decode_seconds
+    );
+    for block in 1..=3usize {
+        let mut events = Vec::new();
+        let spec = run_raw_completion_speculative(
+            &mut runner,
+            &tokenizer,
+            &ids,
+            &config,
+            4096,
+            vocab,
+            block,
+            |e| events.push(e),
+        )
+        .expect("speculative run");
+        eprintln!(
+            "block {block}: {} tokens, {:.2} tok/s (not a measurement: no warmup or protocol)",
+            spec.new_tokens,
+            spec.new_tokens as f64 / spec.decode_seconds
+        );
+        assert_eq!(
+            tokens_of(&events),
+            want,
+            "block {block}: speculative greedy differs from plain greedy"
+        );
+        assert_eq!(spec.reason, seq.reason, "block {block}");
+    }
+}

@@ -173,6 +173,7 @@ mod cb1_trace;
 pub(crate) mod hc;
 pub(crate) mod moe;
 mod moe_batch;
+mod mtp;
 pub(crate) mod ple;
 pub(crate) mod prefill;
 mod prefill_bank;
@@ -180,12 +181,14 @@ mod produce;
 mod state;
 mod verify;
 
+pub(crate) use mtp::Qwen4MtpHead;
+pub use mtp::Qwen4MtpProbe;
 pub(crate) use state::RealQwen4State;
 pub(crate) use verify::Qwen4Checkpoint;
 
-/// The trunk's tensor-name prefix. Unlike `families/qwen`, there is no MTP
-/// prefix constant here: this family's MTP head (`docs/QWEN4_PHASE0.md`
-/// item 8) is out of scope for this cut, so nothing under `mtp.` is read.
+/// The trunk's tensor-name prefix. The MTP head's layer tensors use it too,
+/// at layer index `num_layers`; only its `nextn` adapters are under `mtp.`
+/// (`mtp.rs`).
 pub(crate) const TRUNK_PREFIX: &str = "language_model.model";
 
 pub(crate) const RMS_EPS: f32 = 1e-6;

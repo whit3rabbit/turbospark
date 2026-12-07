@@ -95,6 +95,9 @@ impl RealForwardRunner {
         position: usize,
         logits: &mut [LogitValue],
     ) -> Result<(), RealForwardError> {
+        if self.qwen4_mtp_open() {
+            return self.qwen4_mtp_step(next_token, position, 0, Some(logits));
+        }
         self.mtp_step(next_token, position, 0, Some(logits))
     }
 
@@ -112,6 +115,9 @@ impl RealForwardRunner {
         next_token: i32,
         position: usize,
     ) -> Result<(), RealForwardError> {
+        if self.qwen4_mtp_open() {
+            return self.qwen4_mtp_step(next_token, position, 0, None);
+        }
         self.mtp_step(next_token, position, 0, None)
     }
 
@@ -420,6 +426,9 @@ impl RealForwardRunner {
     /// rewinds to the accepted end rather than to the checkpoint, which is a
     /// different target, and only the caller knows it.
     pub fn mtp_rewind_to(&mut self, position: usize) -> Result<(), RealForwardError> {
+        if self.qwen4_mtp_open() {
+            return self.qwen4_mtp_rewind_to(position);
+        }
         let mtp = self.real_mtp.as_mut().ok_or_else(|| {
             RealForwardError::Unsupported("no MTP head state to rewind".to_string())
         })?;
@@ -435,6 +444,9 @@ impl RealForwardRunner {
 
     /// The head's KV cursor; see [`MtpState::kv_position`].
     pub fn mtp_kv_position(&self) -> usize {
+        if self.qwen4_mtp_open() {
+            return self.qwen4_mtp_kv_position();
+        }
         self.real_mtp.as_ref().map_or(0, |m| m.kv_position())
     }
 
@@ -716,10 +728,23 @@ impl RealForwardRunner {
     /// can. See [`MtpState::speculation_blocker`]; this is the reachable form,
     /// answering for the install actually open.
     pub fn speculation_blocker(&self) -> Option<String> {
+        // qwen4_exp has its own head and verify (`families/qwen4/mtp.rs`,
+        // `verify.rs`); the vision arm below still applies to it first.
+        if self.real_qwen4.is_some() && !self.arch.vision.is_active() {
+            return (!self.qwen4_mtp_open()).then(|| {
+                "qwen4_exp speculates only with its multi-token-prediction head open: \
+                 TURBOSPARK_MTP_DRAFT=<depth> on an install with a grafted head \
+                 (docs/QWEN4_EXP.md)"
+                    .to_string()
+            });
+        }
         MtpState::speculation_blocker(&self.index, &self.arch, self.real_mtp.is_some())
     }
 
     pub fn mtp_draft_depth(&self) -> usize {
+        if self.qwen4_mtp_open() {
+            return self.qwen4_mtp_depth();
+        }
         self.real_mtp.as_ref().map_or(0, |m| m.depth)
     }
 }
