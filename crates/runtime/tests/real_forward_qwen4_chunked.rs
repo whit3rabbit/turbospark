@@ -162,10 +162,74 @@ fn a_chunked_prefill_is_byte_identical_to_the_sequential_one() {
         "degenerate reference logits: this fixture cannot discriminate"
     );
 
+    // The default arms, then the per-token arms forced by the setters, so
+    // both stay covered now that the batched arms are the default.
     let actual = chunked_prefill(&mut runner, &prompt, prompt.len(), vocab);
     assert_eq!(
         actual, expected,
         "chunked prefill must reproduce the sequential logits exactly"
+    );
+    runner.set_routed_batch_prefill(false);
+    runner.set_batched_gemv_prefill(false);
+    assert_eq!(
+        runner.qwen4_resolved_prefill_arms(),
+        (false, false, false, false)
+    );
+    let actual = chunked_prefill(&mut runner, &prompt, prompt.len(), vocab);
+    assert_eq!(
+        actual, expected,
+        "the per-token chunked prefill must reproduce the sequential logits exactly"
+    );
+}
+
+/// With the three switches unset, a qwen4_exp prefill takes the batched
+/// routed half and the batched cb1 by default (2026-12-06). This fixture's
+/// routed experts are INT4-affine, which the grouped pair does not serve, so
+/// the grouped default stays off rather than refusing. A setter or env var
+/// still decides its own switch.
+#[test]
+fn the_batched_arms_are_the_default_where_they_qualify() {
+    let set = [
+        "TURBOSPARK_ROUTED_BATCH",
+        "TURBOSPARK_QWEN4_GROUPED_MOE",
+        "TURBOSPARK_BATCHED_GEMV",
+        "TURBOSPARK_QWEN4_PREFILL_MMA",
+    ]
+    .iter()
+    .any(|name| std::env::var_os(name).is_some());
+    if set {
+        eprintln!("a prefill switch is set in the environment; the default is not observable");
+        return;
+    }
+    let mut runner = open_runner("default-arms");
+    assert_eq!(
+        runner.qwen4_resolved_prefill_arms(),
+        (true, false, true, false),
+        "routed batch and batched cb1 on, grouped and its MMA off on INT4-affine experts"
+    );
+    runner.set_batched_gemv_prefill(false);
+    assert_eq!(
+        runner.qwen4_resolved_prefill_arms(),
+        (true, false, false, false)
+    );
+    runner.set_routed_batch_prefill(false);
+    assert_eq!(
+        runner.qwen4_resolved_prefill_arms(),
+        (false, false, false, false)
+    );
+    // Forcing the grouped pair on affine experts is still the caller's
+    // choice, and the prefill still refuses it by name.
+    runner.set_routed_batch_prefill(true);
+    runner.set_qwen4_grouped_moe(true);
+    // The matrix-unit pair follows the grouped pair by default.
+    assert_eq!(
+        runner.qwen4_resolved_prefill_arms(),
+        (true, true, false, true)
+    );
+    runner.set_qwen4_prefill_mma(false);
+    assert_eq!(
+        runner.qwen4_resolved_prefill_arms(),
+        (true, true, false, false)
     );
 }
 

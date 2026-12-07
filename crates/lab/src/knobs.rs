@@ -334,7 +334,9 @@ pub const KNOBS: &[Knob] = &[
     Knob {
         name: "routed_batch",
         env: "TURBOSPARK_ROUTED_BATCH",
-        values: &["<unset>", "1"],
+        // `0` is the qwen4exp opt-out from its default-on arm; every other
+        // family reads `0` as unset.
+        values: &["<unset>", "1", "0"],
         read_at: ReadAt::Open,
         exactness: Exactness::KlBounded,
         // Every flow with a routed half reads it; Flint refuses it by name.
@@ -353,6 +355,53 @@ pub const KNOBS: &[Knob] = &[
         engagement: &[on("1", "routed_batch")],
     },
     Knob {
+        // The expert-grouped routed pair on K-quant qwen4_exp installs. It
+        // needs the routed batch (refused with routed_batch=0), and is
+        // bit-exact against it (crates/bench/tests/qwen4exp_grouped_prefill_gate.rs).
+        name: "qwen4_grouped_moe",
+        env: "TURBOSPARK_QWEN4_GROUPED_MOE",
+        // Default on where every routed layer is K-quant (2026-12-06);
+        // `0` opts out.
+        values: &["<unset>", "1", "0"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::BitExact,
+        families: &["qwen4exp"],
+        quotable: true,
+        doc: "docs/ENV.md",
+        engagement: &[on("1", "qwen4_grouped_moe")],
+    },
+    Knob {
+        // The grouped pair on matrix units. Needs the grouped pair (refused
+        // with qwen4_grouped_moe=0). KL-bounded:
+        // crates/bench/tests/qwen4exp_prefill_mma_kl_gate.rs. Default on
+        // with the grouped pair since 2026-12-06; `0` restores the exact
+        // pair.
+        name: "qwen4_prefill_mma",
+        env: "TURBOSPARK_QWEN4_PREFILL_MMA",
+        values: &["<unset>", "1", "0"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::KlBounded,
+        families: &["qwen4exp"],
+        quotable: true,
+        doc: "docs/ENV.md",
+        engagement: &[on("1", "qwen4_prefill_mma")],
+    },
+    Knob {
+        // The qwen4_exp batched prefill's Q8_0 GEMMs (projections,
+        // hyper-connections, shared expert) on matrix units. Needs
+        // batched_gemv=1 in the same arm (refused otherwise). KL-bounded:
+        // crates/bench/tests/qwen4exp_prefill_mma_kl_gate.rs.
+        name: "qwen4_prefill_q8_mma",
+        env: "TURBOSPARK_QWEN4_PREFILL_Q8_MMA",
+        values: &["<unset>", "1"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::KlBounded,
+        families: &["qwen4exp"],
+        quotable: true,
+        doc: "docs/ENV.md",
+        engagement: &[on("1", "qwen4_prefill_q8_mma")],
+    },
+    Knob {
         // The routed batch's read-ahead: the next sub-batch's pread under
         // the GPU running the previous one. Slot choice only, so exact. The
         // line prints only when a sub-batch actually read ahead, so an arm
@@ -362,7 +411,9 @@ pub const KNOBS: &[Knob] = &[
         values: &["<unset>", "1"],
         read_at: ReadAt::Open,
         exactness: Exactness::BitExact,
-        families: &["qwen36"],
+        // qwen4exp: `families/qwen4/moe_batch.rs` runs the same read-ahead,
+        // held bit-exact by `real_forward_qwen4_chunked.rs`.
+        families: &["qwen36", "qwen4exp"],
         quotable: true,
         doc: "docs/ENV.md",
         engagement: &[on("1", "routed_batch_overlap")],

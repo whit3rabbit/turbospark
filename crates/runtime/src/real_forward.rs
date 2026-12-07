@@ -281,6 +281,12 @@ pub struct RealForwardRunner {
     /// only: a GGUF install is refused by layout when the seam is on,
     /// never silently looped.
     pub(crate) routed_batch_prefill: bool,
+    /// `TURBOSPARK_ROUTED_BATCH` unset and no [`Self::set_routed_batch_prefill`]
+    /// call: the qwen4_exp chunked driver then takes the batched routed half
+    /// by itself wherever it qualifies (`families/qwen4/prefill.rs`,
+    /// `qwen4_prefill_arms`). Bit-identical either way. Every other family
+    /// ignores it and keeps the env-only seam above.
+    pub(crate) routed_batch_prefill_auto: bool,
     /// `TURBOSPARK_ROUTED_BATCH_OVERLAP=1`: under the batched routed half,
     /// plan and `pread` each sub-batch's experts while the previous
     /// sub-batch runs on the GPU, into slots it does not hold
@@ -288,6 +294,33 @@ pub struct RealForwardRunner {
     /// only moves which slot an expert lands in, and phase 2 reduces over
     /// ranks. Qwen MoE only; the other routed drivers ignore it.
     pub(crate) routed_batch_overlap: bool,
+    /// `TURBOSPARK_QWEN4_GROUPED_MOE=1`: under the qwen4_exp batched routed
+    /// half, K-quant layers run the expert-grouped pair (each expert's rows
+    /// decoded once per sub-batch for all its routed pairs) with a binding
+    /// table as wide as the slot cache, instead of the per-route pair capped
+    /// at 32 experts. Bit-identical either way. Needs
+    /// `TURBOSPARK_ROUTED_BATCH=1`; refused, not ignored, without it.
+    pub(crate) qwen4_grouped_moe: bool,
+    /// `TURBOSPARK_QWEN4_GROUPED_MOE` unset and no
+    /// [`Self::set_qwen4_grouped_moe`] call: on by default wherever every
+    /// routed layer is K-quant and the routed batch runs.
+    pub(crate) qwen4_grouped_moe_auto: bool,
+    /// `TURBOSPARK_QWEN4_PREFILL_MMA=1`: the grouped pair runs on matrix
+    /// units (up to 32 pairs per expert chunk, FP32 simdgroup_matrix).
+    /// KL-BOUNDED, not bit-identical. Needs the grouped pair; an explicit
+    /// `=1` is refused without it.
+    pub(crate) qwen4_prefill_mma: bool,
+    /// `TURBOSPARK_QWEN4_PREFILL_MMA` unset and no
+    /// [`Self::set_qwen4_prefill_mma`] call: on by default wherever the
+    /// grouped pair runs (2026-12-06, user decision on a +34% reading and a
+    /// passed real-install KL gate).
+    pub(crate) qwen4_prefill_mma_auto: bool,
+    /// `TURBOSPARK_QWEN4_PREFILL_Q8_MMA=1`: the qwen4_exp chunked driver's
+    /// Q8_0 M-row GEMMs (the batched cb1's projections and hyper-connections,
+    /// and the shared expert) run on matrix units (`dequant_q8_0_gemm_mma`).
+    /// KL-BOUNDED, not bit-identical; chunking-independent. Needs
+    /// `TURBOSPARK_BATCHED_GEMV=1`; refused without it.
+    pub(crate) qwen4_prefill_q8_mma: bool,
     /// Whether the chunked-prefill driver runs its RESIDENT GEMVs -- the
     /// four attention projections and the shared expert's three -- as
     /// M-row GEMMs instead of one dispatch per token
@@ -320,7 +353,8 @@ pub struct RealForwardRunner {
     /// call: the qwen DENSE chunked driver then takes the batched arm by
     /// itself wherever it qualifies and the per-token arm elsewhere
     /// (`families/qwen/prefill.rs`). 1.9-3.0x prefill on Qwen3.8-27B with
-    /// identical generated text (`docs/BATCHED_PREFILL.md`). Every other
+    /// identical generated text (`docs/BATCHED_PREFILL.md`). The qwen4_exp
+    /// chunked driver takes it as well (`qwen4_prefill_arms`). Every other
     /// family ignores it and keeps the env-only seam above.
     pub(crate) batched_gemv_prefill_auto: bool,
     /// Whether the qwen dense batched prefill arm runs its INT4 GEMMs on the

@@ -35,6 +35,42 @@ when this file gets updated relative to the version bump and the tag.
   each quality-gated on Apple M4 Max.
   The oQ conversions' MTP head is not used: see `docs/QWEN4_EXP.md` for why
   it would not speed up decode on this engine.
+- `TURBOSPARK_ROUTED_BATCH` (opt-in) runs Qwen4 GGUF installs with K-quant
+  routed experts (Q4_K, Q5_K and Q6_K, mixed per layer) through the batched
+  prefill pair instead of refusing them. The pair is bit-identical to the
+  decode kernels at top-8 (top-10 for Q5_K). It stays opt-in until a
+  quiet-host A/B gives a verdict; see `docs/QWEN4_EXP.md`.
+- `TURBOSPARK_QWEN4_GROUPED_MOE` (opt-in, with `TURBOSPARK_ROUTED_BATCH`)
+  groups each prefill sub-batch's routes by expert, so an expert's rows are
+  decoded once for all of its tokens, over a binding table as wide as the
+  slot cache. Bit-identical to sequential prefill on the 35B-A3B
+  UD-Q4_K_XL install. `TURBOSPARK_QWEN4_PREFILL_MMA` (opt-in, with the
+  grouped switch) runs that pair on matrix units; it is KL-bounded, passes
+  its real-install KL gate, and is on by default (see Changed). See
+  `docs/QWEN4_EXP.md`.
+- Qwen4 chunked prefill under `TURBOSPARK_BATCHED_GEMV` runs both
+  hyper-connections' projections once per micro-batch, and under
+  `TURBOSPARK_ROUTED_BATCH` the shared expert once per sub-batch, instead of
+  once per token. Bit-identical to sequential prefill. With the grouped pair
+  this reads about 2x the default prefill rate on the 35B-A3B UD-Q4_K_XL
+  install, and about 2.6x with `TURBOSPARK_QWEN4_PREFILL_MMA`.
+- `TURBOSPARK_QWEN4_PREFILL_Q8_MMA` (opt-in, experimental): the same Q8_0
+  GEMMs on matrix units. It is slower than the scalar kernel and fails its
+  KL gate's top-1 bound; kept for kernel work, see `docs/QWEN4_EXP.md`.
+
+### Changed
+- Qwen4 chunked prefill takes the batched routed half, the batched GEMMs
+  and, on all-K-quant installs, the expert-grouped pair by default when
+  `TURBOSPARK_ROUTED_BATCH`, `TURBOSPARK_BATCHED_GEMV` and
+  `TURBOSPARK_QWEN4_GROUPED_MOE` are unset. Output is bit-identical to the
+  previous default. Where an arm does not qualify (mapped residency, an
+  image prompt, a prefill bank experiment) it falls back to the per-token
+  arm; set a switch to `0` to opt out.
+- Where the expert-grouped pair runs, Qwen4 prefill also takes its
+  matrix-unit form (`TURBOSPARK_QWEN4_PREFILL_MMA`) by default: about 34%
+  faster on the 35B-A3B UD-Q4_K_XL install, and KL-bounded rather than
+  bit-identical (it passes the real-install KL gate).
+  `TURBOSPARK_QWEN4_PREFILL_MMA=0` restores the bit-exact pair.
 
 ### Fixed
 - Qwen4-35B-A3B GGUF files with BF16 attention (unsloth's UD-Q8_K_XL) install

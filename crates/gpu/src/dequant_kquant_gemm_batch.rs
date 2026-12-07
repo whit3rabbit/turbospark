@@ -150,6 +150,77 @@ pub fn encode_dequant_kquant_gemm_resident(
     Ok(())
 }
 
+/// Weight rows per `dequant_q8_0_gemm_mma` threadgroup: 4 simdgroups x 8.
+const Q8_0_MMA_ROWS_PER_THREADGROUP: usize = 32;
+const Q8_0_MMA_THREADS_PER_GROUP: u64 = 128;
+
+/// `y[b, m] = sum_n W[m, n] * x[b, n]` over a resident Q8_0 matrix on
+/// `simdgroup_matrix` (`dequant_q8_0_gemm_mma`), token-major like
+/// [`encode_dequant_kquant_gemm_resident`], `batch` in `1..=MAX_BATCH_ROWS`.
+///
+/// NOT bit-identical to the GEMV: KL-bounded, for the qwen4_exp chunked
+/// prefill only (`TURBOSPARK_QWEN4_PREFILL_Q8_MMA`). A token row's bits do
+/// not depend on `batch` or on the other rows, so a prompt's result does not
+/// depend on how it was chunked (`dequant_q8_0_gemm_mma_parity.rs`).
+pub fn encode_dequant_q8_0_gemm_mma_resident(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    w: &KQuantResidentMatrix<'_>,
+    x: (&metal::Buffer, u64),
+    y: (&metal::Buffer, u64),
+    batch: usize,
+) -> Result<(), GpuError> {
+    assert_eq!(w.kind, KQuantBatchType::Q8_0);
+    assert!(w.rows > 0);
+    let _ = w.kind.row_bytes(w.cols);
+    assert!(
+        (1..=MAX_BATCH_ROWS).contains(&batch),
+        "batch {batch} outside 1..={MAX_BATCH_ROWS}"
+    );
+    let (m, n, b) = (w.rows as u32, w.cols as u32, batch as u32);
+    let pipeline = context.pipeline(
+        SOURCE,
+        "dequant_q8_0_gemm_mma",
+        &FunctionConstantValues::new(),
+        b"",
+    )?;
+    pass.encode_threadgroups(
+        &pipeline,
+        &[
+            (w.buffer, 0, w.weights_offset),
+            (x.0, 1, x.1),
+            (y.0, 2, y.1),
+        ],
+        &[(u32_bytes(&m), 3), (u32_bytes(&n), 4), (u32_bytes(&b), 5)],
+        w.rows.div_ceil(Q8_0_MMA_ROWS_PER_THREADGROUP) as u64,
+        Q8_0_MMA_THREADS_PER_GROUP,
+    );
+    Ok(())
+}
+
+/// One-shot [`encode_dequant_q8_0_gemm_mma_resident`] for the parity tests.
+pub fn dequant_q8_0_gemm_mma_resident(
+    context: &mut MetalContext,
+    w: &KQuantResidentMatrix<'_>,
+    x: &[f16],
+    batch: usize,
+) -> Result<Vec<f16>, GpuError> {
+    assert_eq!(x.len(), w.cols * batch);
+    let x_buffer = context.new_buffer_with_data(&half_slice_to_le_bytes(x));
+    let y_buffer = context.new_output_buffer((w.rows * batch * std::mem::size_of::<u16>()) as u64);
+    let pass = context.begin_pass();
+    encode_dequant_q8_0_gemm_mma_resident(
+        context,
+        &pass,
+        w,
+        (&x_buffer, 0),
+        (&y_buffer, 0),
+        batch,
+    )?;
+    pass.commit_and_wait();
+    Ok(read_half_buffer(&y_buffer, w.rows * batch))
+}
+
 /// The batched Q4_K verify GEMM with an explicit kernel choice, for the
 /// KERN-04 Stage B probe, which times both in one process (the engine path
 /// above reads `TURBOSPARK_GGUF_KERNEL` once). Bench only.

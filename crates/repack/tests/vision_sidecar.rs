@@ -175,9 +175,10 @@ fn read_range(path: &std::path::Path, offset: u64, size: u64) -> Vec<u8> {
     buf
 }
 
-/// A minimal one-block tower's tensors, all F16, at a fixed 4-element shape
-/// (the format has no shape validation `read_vision_entries` applies against
-/// `VisionConfig`, so a uniform toy shape is enough), named under `prefix`.
+/// A minimal one-block tower's tensors, all F16, at a fixed 4 elements
+/// (`read_vision_entries` checks no shape against `VisionConfig` except the
+/// patch embedding's, which `build_tower_header_and_blob` sets), named under
+/// `prefix`.
 /// Content is deterministic per NAME (not per source prefix), so the same
 /// logical tensor under two different prefixes carries the same bytes -- the
 /// property this file's canonicalization tests need to isolate the renaming
@@ -228,11 +229,20 @@ fn build_tower_header_and_blob(prefix: &str) -> (SafetensorsHeader, Vec<u8>) {
         let bytes = tiny_tower_bytes(suffix);
         let start = data.len() as u64;
         let end = start + bytes.len() as u64;
+        // The patch embedding is the one tensor whose shape the ingest reads:
+        // it decides the column order (`channels_last_patch_embed`). This is
+        // the MLX `[out, T, P, P, C]` form at `tiny_test_vision`'s geometry,
+        // still 4 elements, so the bytes stay per-suffix.
+        let shape = if suffix == "patch_embed.proj.weight" {
+            vec![4, 1, 1, 1, 1]
+        } else {
+            vec![bytes.len() as u64 / 2]
+        };
         tensors.insert(
             name.clone(),
             TensorInfo {
                 dtype: "F16".to_string(),
-                shape: vec![bytes.len() as u64 / 2],
+                shape,
                 data_offsets: (start, end),
             },
         );

@@ -78,8 +78,24 @@ use super::{layer_tensor, TRUNK_PREFIX};
 use crate::moe_prefill_pipeline::routed_pipeline_banks;
 use crate::real_forward::RealForwardRunner;
 use crate::real_forward_dispatch::{encode_embed_any, encode_gemv_any};
+use crate::real_forward_layout::RoutedBlobLayout;
 use crate::real_forward_types::{RealForwardError, MAX_PREFILL_BATCH};
 use crate::vision::RopePosition;
+
+/// The chunked arms one qwen4_exp prefill runs, resolved once per chunk by
+/// [`RealForwardRunner::qwen4_prefill_arms`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Qwen4PrefillArms {
+    /// The batched routed half (`TURBOSPARK_ROUTED_BATCH`).
+    pub(crate) routed: bool,
+    /// The expert-grouped pair (`TURBOSPARK_QWEN4_GROUPED_MOE`).
+    pub(crate) grouped: bool,
+    /// The batched cb1 (`TURBOSPARK_BATCHED_GEMV`).
+    pub(crate) gemv: bool,
+    /// The grouped pair on matrix units (`TURBOSPARK_QWEN4_PREFILL_MMA`),
+    /// KL-bounded.
+    pub(crate) mma: bool,
+}
 
 impl RealForwardRunner {
     /// Runs a whole prefill chunk through the qwen4_exp flow, writing the
@@ -96,6 +112,24 @@ impl RealForwardRunner {
         if tokens.is_empty() {
             return Err(RealForwardError::Unsupported(
                 "prefill_chunk called with an empty chunk".to_string(),
+            ));
+        }
+        let arms = self.qwen4_prefill_arms();
+        // The grouped pair is a mode of the batched routed half. Refused
+        // rather than ignored, so a measuring arm cannot run without it.
+        if arms.grouped && !arms.routed {
+            return Err(RealForwardError::Unsupported(
+                "TURBOSPARK_QWEN4_GROUPED_MOE=1 needs TURBOSPARK_ROUTED_BATCH=1".to_string(),
+            ));
+        }
+        if arms.mma && !arms.grouped {
+            return Err(RealForwardError::Unsupported(
+                "TURBOSPARK_QWEN4_PREFILL_MMA=1 needs TURBOSPARK_QWEN4_GROUPED_MOE=1".to_string(),
+            ));
+        }
+        if self.qwen4_prefill_q8_mma && !arms.gemv {
+            return Err(RealForwardError::Unsupported(
+                "TURBOSPARK_QWEN4_PREFILL_Q8_MMA=1 needs TURBOSPARK_BATCHED_GEMV=1".to_string(),
             ));
         }
         // The DFlash2 tap capture records from `produce` only, so a tapped
@@ -135,6 +169,7 @@ impl RealForwardRunner {
                             logits,
                             rows,
                             resources.bank.as_mut(),
+                            arms,
                         )
                     });
                     let footprint = gpu::process_footprint();
@@ -151,7 +186,64 @@ impl RealForwardRunner {
                 }
             }
         }
-        self.walk_qwen4_prefill(tokens, start_position, logits, MAX_PREFILL_BATCH, None)
+        self.walk_qwen4_prefill(
+            tokens,
+            start_position,
+            logits,
+            MAX_PREFILL_BATCH,
+            None,
+            arms,
+        )
+    }
+
+    /// The chunked arms this prefill runs. An env var or setter decides its
+    /// own switch. An UNSET switch defaults ON wherever the install and
+    /// prompt qualify (2026-12-06, user decision on `docs/QWEN4_EXP.md`'s
+    /// readings). The routed batch, grouped pair and batched cb1 are
+    /// bit-identical to the per-token walk; the matrix-unit grouped pair is
+    /// KL-bounded. Where a switch does not qualify, the
+    /// default falls back to the per-token arm instead of refusing, which is
+    /// what an explicit `=1` still does.
+    pub(crate) fn qwen4_prefill_arms(&self) -> Qwen4PrefillArms {
+        let state = self.real_qwen4.as_ref();
+        // The bank and wide experiments refuse the batched arms, and a
+        // tapped run walks `produce`, so neither gets a default.
+        let plain =
+            state.is_some_and(|s| s.prefill_experiment.is_none() && s.tap_capture.is_none());
+        let layouts = &self.routed_layouts;
+        let routed_ok = plain
+            && !layouts.is_empty()
+            && layouts.iter().all(|&l| {
+                moe_batch::kquant_pair(l).is_some()
+                    || (l.phase1 == RoutedBlobLayout::Affine
+                        && l.phase2 == RoutedBlobLayout::Affine)
+            })
+            && self.arch.top_k_experts as usize <= gpu::MAX_STREAMED_EXPERTS
+            && !self.mapped.buffers.iter().any(Option::is_some)
+            && !self
+                .router_hist
+                .as_ref()
+                .is_some_and(crate::router_hist::RouterHistogram::pilot_enabled);
+        let routed = self.routed_batch_prefill || (self.routed_batch_prefill_auto && routed_ok);
+        let grouped = self.qwen4_grouped_moe
+            || (self.qwen4_grouped_moe_auto
+                && routed
+                && !layouts.is_empty()
+                && layouts.iter().all(|&l| moe_batch::kquant_pair(l).is_some()));
+        // The batched cb1 takes no per-row mRoPE, so an image prompt keeps
+        // the per-token cb1.
+        let gemv = self.batched_gemv_prefill
+            || (self.batched_gemv_prefill_auto && plain && self.prompt_vision.is_none());
+        // The matrix-unit grouped pair defaults on with the grouped pair
+        // (2026-12-06, user decision): KL-bounded, not bit-identical, so the
+        // exact arms above are what `=0` restores.
+        let mma = self.qwen4_prefill_mma || (self.qwen4_prefill_mma_auto && grouped);
+        Qwen4PrefillArms {
+            routed,
+            grouped,
+            gemv,
+            mma,
+        }
     }
 
     fn swap_qwen4_prefill_rows(&mut self, buffers: &mut [gpu::MetalBuffer; 5]) {
@@ -168,6 +260,7 @@ impl RealForwardRunner {
         logits: &mut [LogitValue],
         rows: usize,
         mut bank: Option<&mut prefill_bank::PrefillBank>,
+        arms: Qwen4PrefillArms,
     ) -> Result<(), RealForwardError> {
         let mut offset = 0usize;
         while offset < tokens.len() {
@@ -179,6 +272,7 @@ impl RealForwardRunner {
                 last,
                 logits,
                 bank.as_deref_mut(),
+                arms,
             )?;
             offset += take;
         }
@@ -192,10 +286,17 @@ impl RealForwardRunner {
         want_head: bool,
         logits: &mut [LogitValue],
         bank: Option<&mut prefill_bank::PrefillBank>,
+        arms: Qwen4PrefillArms,
     ) -> Result<(), RealForwardError> {
         let started = Instant::now();
-        let result =
-            self.prefill_micro_batch_qwen4_inner(tokens, start_position, want_head, logits, bank);
+        let result = self.prefill_micro_batch_qwen4_inner(
+            tokens,
+            start_position,
+            want_head,
+            logits,
+            bank,
+            arms,
+        );
         // One forward pass per TOKEN, not per micro-batch, matching every
         // other chunked driver's phase divisor (`crates/runtime/CLAUDE.md`
         // Gotcha 6).
@@ -211,6 +312,7 @@ impl RealForwardRunner {
         want_head: bool,
         logits: &mut [LogitValue],
         mut bank: Option<&mut prefill_bank::PrefillBank>,
+        arms: Qwen4PrefillArms,
     ) -> Result<(), RealForwardError> {
         let arch = self.arch.clone();
         let hidden = arch.hidden_size as usize;
@@ -239,7 +341,7 @@ impl RealForwardRunner {
         // The batched-GEMV seam takes no per-row rope, so an image prompt is
         // refused there rather than rotated at its token index, matching
         // `families/qwen/batched.rs`.
-        if self.batched_gemv_prefill && self.prompt_vision.is_some() {
+        if arms.gemv && self.prompt_vision.is_some() {
             return Err(RealForwardError::Unsupported(
                 "TURBOSPARK_BATCHED_GEMV prefill does not carry mRoPE positions; run an \
                  image prompt without it"
@@ -320,7 +422,8 @@ impl RealForwardRunner {
             .collect();
 
         let mut pending_routed: Option<gpu::CommittedPass> = None;
-        let batched_gemv = self.batched_gemv_prefill;
+        let batched_gemv = arms.gemv;
+        let q8_mma = self.qwen4_prefill_q8_mma;
         for layer in 0..arch.num_layers as usize {
             {
                 // The attention-and-router half: every token of the
@@ -374,6 +477,7 @@ impl RealForwardRunner {
                         layer,
                         start_position,
                         m,
+                        q8_mma,
                     )?;
                 } else {
                     for (t, &rope_t) in rope.iter().enumerate() {
@@ -485,17 +589,26 @@ impl RealForwardRunner {
             // previous layer could have its slots evicted under it.
             self.retire_routed(&mut pending_routed);
 
-            if self.routed_batch_prefill {
+            if arms.routed {
                 foundation::engaged!("routed_batch");
                 let qwen4 = self.real_qwen4.as_mut().expect("checked above");
-                if qwen4.routed_batch.is_none() {
+                let stale = qwen4
+                    .routed_batch
+                    .as_ref()
+                    .is_some_and(|s| s.lacks_grouped(arms.grouped));
+                if qwen4.routed_batch.is_none() || stale {
                     qwen4.routed_batch = Some(
                         moe_batch::RoutedBatchScratch::new(
                             &mut self.context,
                             hidden,
+                            inter,
                             moe_inter as usize,
                             top_k,
                             use_silu,
+                            self.routed_layouts
+                                .iter()
+                                .any(|&l| moe_batch::kquant_pair(l).is_some()),
+                            arms.grouped,
                         )
                         .map_err(gpu_err)?,
                     );
@@ -505,7 +618,6 @@ impl RealForwardRunner {
                     &mut self.context,
                     &self.weights,
                     &self.index,
-                    &self.scratch,
                     qwen4,
                     qwen4.routed_batch.as_ref().expect("allocated above"),
                     &mut self.streamers,
@@ -517,6 +629,9 @@ impl RealForwardRunner {
                     &mut self.phases,
                     self.expert_cache_slots,
                     self.routed_batch_overlap,
+                    arms.grouped,
+                    arms.mma,
+                    self.qwen4_prefill_q8_mma,
                     layer,
                     hidden,
                     inter,

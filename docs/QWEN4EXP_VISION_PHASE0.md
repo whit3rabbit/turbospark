@@ -219,3 +219,61 @@ open at a 512-token context is about 3.0 GiB. Details in
 - A combined install and a server run.
 - Triple-aware pooled block rope in the QSA indexer, to lift item 3's
   refusal.
+
+## 9. Qwen4-35B-A3B (`qwen4_moe`), 2026-12-06
+
+Read off `mlx-community/Qwen4-35B-A3B-4bit` @
+`8f55c0174eea7d6ee46ccaefdc1b59b219800209` (config, index, and the
+safetensors headers of shards 6 and 7) and `Qwen/Qwen4-35B-A3B` @
+`849378c8db0d4537b7c6731738147378729d8920` (index and the header of shard
+31). Reference: mlx-vlm `e46fb77e`, where `qwen4_moe` reuses the
+`qwen4_exp` model and tower classes and `qwen4_exp.VisionModel` is still a
+bare subclass of the Qwen3-VL tower.
+
+- **Same tower, narrower output.** `vision_config` matches item 1 except
+  `out_hidden_size: 2048`, the trunk's `hidden_size`. Token ids and the
+  processor are item 2's. `mrope_section [11, 11, 10]`, interleaved, partial
+  0.25, theta 1e7, as item 3.
+- **Not quantized.** All 333 tensors are BF16 (shards 6 and 7), so no
+  dequantization runs. The 4-bit group-64 quant block has no vision entries.
+- **Nested prefix.** The tower is `model.vision_tower.*`. The combined walk's
+  qwen4 rename already moved it to `vision_tower.`. `pull-vision` did not
+  fetch it until it took the same rename.
+- **Flattened patch embedding.** `patch_embed.proj.weight` is
+  `[1152, 1536]`, not rank 5. Its bytes equal the HF original
+  (`[1152, 3, 2, 16, 16]`, PyTorch Conv3d) reshaped, so the columns are in
+  `(C, T, P_h, P_w)` order. Checked by fetching both tensors and comparing
+  every permutation: only `(C, T, H, W)` matches, exactly. Copied verbatim
+  it would load and produce fluent, wrong embeddings, because the runtime
+  reads `(T, P_h, P_w, C)` columns. The reader now permutes the flattened and
+  the PyTorch rank-5 forms into that order and refuses any other shape
+  (`channels_last_patch_embed`).
+
+Routes after this change: `turbospark-model pull-vision --repo
+mlx-community/Qwen4-35B-A3B-4bit@8f55c017...` pairs a sidecar with any
+`qwen4exp` install of hidden 2048 (the GGUF rows and the `-text` MLX row),
+and a `--repo` pull of that repository keeps the tower as a combined
+install. No catalog row requests the tower yet. The QSA-budget refusal of
+item 3 applies unchanged.
+
+**Real-model check, 2026-12-06.** M4 Max, AC power, a quiet host (load
+about 2.3). The sidecar pull wrote 852 MiB (`pairsWith qwen4exp, 2048`).
+Trunk: the `qwen4-35b-a3b-q4kxl` GGUF install. `turbospark-check
+--messages-file`, greedy (temperature 0.0001, top-k 1), `--max-context
+2048`, `--speculative off`, on a 448x448 page with a red circle on the left
+and a blue square on the right:
+
+| arm | output |
+| --- | --- |
+| sidecar, "Describe this image in one sentence." | "a red circle and a blue square are on a white background ." |
+| no image, same prompt | an invented cafe scene ("A young woman with long dark hair ...") |
+| sidecar, "What shape is on the left ... What is on the right?" | left: red circle; right: blue square |
+| mutant sidecar (patch embedding copied verbatim), both prompts | shapes and sides right, color lost: "dark gray" circle with "pixelated" rainbow edges, "dark gray" square |
+
+The mutant row is the failure `channels_last_patch_embed` exists to prevent,
+seen on the real weights: fluent, plausible, and wrong. The image prompt
+prefilled 228 tokens in 8.5 s, with an 11.6 GB peak footprint against 11.3 GB
+text-only.
+
+Not run: tower parity against a reference, stage 4 logit parity, a combined
+install, the MLX `-text` trunk, or the server.

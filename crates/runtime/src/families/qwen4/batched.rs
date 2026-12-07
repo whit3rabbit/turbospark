@@ -11,17 +11,21 @@
 //! one token at a time in increasing order, which is what keeps GDN and
 //! the QSA indexer equal to sequential decode.
 //!
-//! The hyper-connection GEMVs, PLE and the INT8 router stay per token.
+//! The hyper-connections run their three projections as M-row GEMMs too
+//! (`hc::encode_hyper_connection_rows`); PLE and the INT8 router stay per
+//! token.
 
 use model_io::{ArchConfig, ResidentIndex};
 
 use crate::families::qwen4::attn::{encode_full_attention_block, encode_linear_block};
-use crate::families::qwen4::hc::encode_hyper_connection;
+use crate::families::qwen4::hc::{encode_hyper_connection_rows, HcRows};
 use crate::families::qwen4::layer_tensor;
 use crate::families::qwen4::moe;
 use crate::families::qwen4::state::RealQwen4State;
 use crate::real_forward_dispatch::encode_gemm_any;
+use crate::real_forward_layout::DTYPE_GGUF_Q8_0;
 use crate::real_forward_types::{DecodeScratch, RealForwardError, MAX_PREFILL_BATCH};
+use crate::real_forward_utils::entry;
 
 /// `[MAX_PREFILL_BATCH, width]` FP16 rows, token-major, one buffer per
 /// projection a layer runs as a GEMM. Allocated on the first batched layer.
@@ -42,7 +46,14 @@ pub(crate) struct BatchedGemvScratch {
     pub(crate) attn_out: gpu::MetalBuffer,
     /// Either output projection's result per token.
     pub(crate) o: gpu::MetalBuffer,
+    /// The hyper-connections' rows (`hc::HcRows`): normed and gated
+    /// `hc_count * hidden` wide, the low-rank mix `hc_lowrank` wide.
+    pub(crate) hc_normed: gpu::MetalBuffer,
+    pub(crate) hc_low: gpu::MetalBuffer,
+    pub(crate) hc_up: gpu::MetalBuffer,
     pub(crate) widths: Widths,
+    /// `TURBOSPARK_QWEN4_PREFILL_Q8_MMA` for the layer being encoded.
+    pub(crate) q8_mma: bool,
 }
 
 /// Row widths in halfs, so a row offset is `t * width * 2`.
@@ -87,7 +98,11 @@ impl BatchedGemvScratch {
             v: rows(widths.kv_dim),
             attn_out: rows(widths.q_dim),
             o: rows(widths.hidden),
+            hc_normed: rows(widths.hidden * qwen4.hc_count),
+            hc_low: rows(qwen4.hc_lowrank),
+            hc_up: rows(widths.hidden * qwen4.hc_count),
             widths,
+            q8_mma: false,
         }
     }
 
@@ -95,6 +110,52 @@ impl BatchedGemvScratch {
     pub(crate) fn row(t: usize, width: usize) -> u64 {
         (t * width * 2) as u64
     }
+}
+
+/// [`encode_gemm_any`], except that a Q8_0 matrix runs the matrix-unit GEMM
+/// (`dequant_q8_0_gemm_mma`) when `q8_mma` is set
+/// (`TURBOSPARK_QWEN4_PREFILL_Q8_MMA`). KL-bounded rather than bit-exact
+/// against the GEMV; every other dtype, and `q8_mma` off, is
+/// `encode_gemm_any` unchanged.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn encode_rows_gemm(
+    context: &mut gpu::MetalContext,
+    pass: &gpu::PassEncoder,
+    weights: &gpu::ResidentGpuWeights,
+    index: &ResidentIndex,
+    q8_mma: bool,
+    name: &str,
+    rows: usize,
+    cols: usize,
+    x: (&gpu::MetalBuffer, u64),
+    y: (&gpu::MetalBuffer, u64),
+    batch: usize,
+) -> Result<(), RealForwardError> {
+    if q8_mma {
+        let e = entry(index, name)?;
+        if e.dtype == DTYPE_GGUF_Q8_0 {
+            let kind = gpu::KQuantBatchType::Q8_0;
+            let expected = kind.row_bytes(cols) * rows;
+            if e.size_bytes as usize != expected {
+                return Err(RealForwardError::Unsupported(format!(
+                    "tensor {name}: Q8_0 packed size {} does not match {rows}x{cols} \
+                     ({expected})",
+                    e.size_bytes
+                )));
+            }
+            foundation::engaged!("qwen4_prefill_q8_mma");
+            let w = gpu::KQuantResidentMatrix {
+                buffer: weights.buffer(),
+                weights_offset: weights.gpu_offset(e.file_offset - index.header.index_size),
+                rows,
+                cols,
+                kind,
+            };
+            return gpu::encode_dequant_q8_0_gemm_mma_resident(context, pass, &w, x, y, batch)
+                .map_err(RealForwardError::Gpu);
+        }
+    }
+    encode_gemm_any(context, pass, weights, index, name, rows, cols, x, y, batch)
 }
 
 /// One token's view of the rows the driver projected: the attention blocks
@@ -122,11 +183,12 @@ pub(crate) fn encode_linear_in_proj_batched(
         ("in_proj_a.weight", w.v_heads, &rows.gdn_a),
         ("in_proj_b.weight", w.v_heads, &rows.gdn_b),
     ] {
-        encode_gemm_any(
+        encode_rows_gemm(
             context,
             pass,
             weights,
             index,
+            rows.q8_mma,
             &layer_tensor(layer, &format!("linear_attn.{suffix}")),
             width,
             w.hidden,
@@ -155,11 +217,12 @@ pub(crate) fn encode_attention_in_proj_batched(
         ("k_proj.weight", w.kv_dim, &rows.k),
         ("v_proj.weight", w.kv_dim, &rows.v),
     ] {
-        encode_gemm_any(
+        encode_rows_gemm(
             context,
             pass,
             weights,
             index,
+            rows.q8_mma,
             &layer_tensor(layer, &format!("self_attn.{suffix}")),
             width,
             w.hidden,
@@ -191,11 +254,12 @@ pub(crate) fn encode_out_proj_batched(
     } else {
         ("self_attn.o_proj.weight", w.q_dim, &rows.attn_out)
     };
-    encode_gemm_any(
+    encode_rows_gemm(
         context,
         pass,
         weights,
         index,
+        rows.q8_mma,
         &layer_tensor(layer, name),
         w.hidden,
         cols,
@@ -226,13 +290,15 @@ pub(crate) fn encode_layer_cb1_batched(
     layer: usize,
     start_position: usize,
     m: usize,
+    q8_mma: bool,
 ) -> Result<(), RealForwardError> {
     if qwen4.batched_gemv.is_none() {
         qwen4.batched_gemv = Some(BatchedGemvScratch::new(context, arch, qwen4));
     }
     // Held outside `qwen4` for the layer so the blocks can borrow it while
     // taking `qwen4` mutably; put back on every path.
-    let rows = qwen4.batched_gemv.take().expect("allocated above");
+    let mut rows = qwen4.batched_gemv.take().expect("allocated above");
+    rows.q8_mma = q8_mma;
     let result = encode_layer_cb1_rows(
         context,
         pass,
@@ -274,21 +340,27 @@ fn encode_layer_cb1_rows(
     let linear = arch.layer_is_linear(layer);
     let wide_buf = qwen4.wide_x.clone();
 
-    for t in 0..m {
-        encode_hyper_connection(
-            context,
-            pass,
-            weights,
-            index,
-            qwen4,
-            (&wide_buf, (t * wide_dim * 2) as u64),
-            &layer_tensor(layer, "attn_hyper_connection"),
-            hidden,
-            (&rows.normed, BatchedGemvScratch::row(t, hidden)),
-            true,
-            (t * hc_count * 2) as u64,
-        )?;
-    }
+    let hc_rows = || HcRows {
+        normed: &rows.hc_normed,
+        low: &rows.hc_low,
+        up: &rows.hc_up,
+        q8_mma: rows.q8_mma,
+    };
+    let hc_inject = qwen4.hc_inject.clone();
+    encode_hyper_connection_rows(
+        context,
+        pass,
+        weights,
+        index,
+        qwen4,
+        (&wide_buf, 0),
+        &layer_tensor(layer, "attn_hyper_connection"),
+        hidden,
+        (&rows.normed, 0),
+        (&hc_inject, 0),
+        m,
+        hc_rows(),
+    )?;
 
     if linear {
         encode_linear_in_proj_batched(context, pass, weights, index, rows, layer, m)?;
@@ -348,20 +420,27 @@ fn encode_layer_cb1_rows(
             hidden as u32,
         )
         .map_err(RealForwardError::Gpu)?;
+    }
+    // Every token's attention inject has read its `hc_inject` row above, so
+    // `mlp_hc` may now overwrite all of them, as the per-token loop does one
+    // row at a time.
+    let moe_x = qwen4.moe_x.clone();
+    encode_hyper_connection_rows(
+        context,
+        pass,
+        weights,
+        index,
+        qwen4,
+        (&wide_buf, 0),
+        &layer_tensor(layer, "mlp_hyper_connection"),
+        hidden,
+        (&moe_x, 0),
+        (&hc_inject, 0),
+        m,
+        hc_rows(),
+    )?;
+    for t in 0..m {
         let moe_x_off = (t * hidden * 2) as u64;
-        encode_hyper_connection(
-            context,
-            pass,
-            weights,
-            index,
-            qwen4,
-            (&wide_buf, x_off),
-            &layer_tensor(layer, "mlp_hyper_connection"),
-            hidden,
-            (&qwen4.moe_x, moe_x_off),
-            true,
-            hc_row,
-        )?;
         moe::encode_moe_router(
             context,
             pass,

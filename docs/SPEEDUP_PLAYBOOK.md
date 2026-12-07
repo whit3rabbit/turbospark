@@ -1765,6 +1765,14 @@ command buffer (`qwen4_shared_cb`) and the PLE row prefetch
   selected expert once per batch; the missing half is a grouped expert GEMM
   over the bank instead of per-token GEMVs. Its gates are the moe_kl sweep
   and the arena memory oracle.
+- **Landed for K-quant installs (2026-12-06).** The grouped expert pair
+  (exact and matrix-unit) plus batched hyper-connections and shared expert;
+  on the 35B-A3B UD-Q4_K_XL install prefill reads about 2x the default
+  exact and about 2.6x with the matrix-unit pair (`docs/QWEN4_EXP.md`,
+  "Batched hyper-connections and shared expert"). Strata is read at main
+  `209be8e6`; the `99f3dbd0` pin has no Metal code. A matrix-unit Q8_0
+  trunk GEMM lost 16% and failed top-1 there: do not retry it without
+  removing its per-block barriers.
 - **Evaluator gap.** The qwen4 flow writes no decode digest, so a
   `bit_exact` sweep there checks nothing at whole-model level. Adding the
   digest to that flow's run record would make the label true.

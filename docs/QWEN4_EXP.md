@@ -2624,3 +2624,199 @@ To get a verdict, run `preflight.sh` and a null A/B for the workload, then
 `tslab sweep --model qwen4-reap288 --sweep shared_cb` (and `attn_decode`,
 `ple_prefetch`, `decode_stack`). Check each candidate's `engaged` list. Do
 not compare an external-drive run with internal-SSD rows.
+
+## Batched routed experts for K-quant installs (2026-12-04)
+
+`TURBOSPARK_ROUTED_BATCH` used to refuse the 35B-A3B GGUF install. The
+batched routed pair was INT4-affine only, so prefill ran the routed experts
+one token at a time. It now has K-quant arms: phase 1 for Q4_K and Q5_K, a
+wide phase 2 for Q4_K, Q5_K and Q6_K (`moe_prefill_batch_gguf.metal`,
+`gpu::encode_moe_prefill_phase{1,2_fused_wide}_kquant`). Each layer picks
+its own pair, because this install mixes types by layer: gate/up is Q4_K
+on 24 layers and Q5_K on 16, down is Q5_K on 16 and Q6_K on 24 (read from
+`packed_experts/layout.json`). The prompt was baseRT's changelog, which
+lists native GGUF K-quant MoE kernels. baseRT's engine is closed source,
+so nothing was ported.
+
+- **Exactness.** The pair is bit-identical to the decode pair at top-8,
+  and at top-10 for Q5_K only. Any other `top_k` is refused.
+  `crates/gpu/tests/moe_prefill_batch_kquant_parity.rs` runs 12 cases,
+  including all three of this install's layer kinds at the real shape.
+  Five kernel mutations were checked; the test header records which cases
+  each one reddens.
+- **Why build it.** Measured before building, as a diagnostic only
+  (battery power and a busy host; experiment
+  `qwen4-35b-kquant-routed-step0`, long-synthesis, 2,951 tokens):
+  - The routed pair was 33% of prefill GPU time on defaults, and 47% with
+    `TURBOSPARK_BATCHED_GEMV`.
+  - The expert hit rate was 93%, against qwen3moe's 75.7%, where
+    `docs/BATCHED_PREFILL.md` declined this arm.
+- **Real-install reading.** Not a verdict: 0 clean pairs out of 7, with
+  foreign CPU and 15 GB of swap (experiment `qwen4-35b-kquant-routed-ab`,
+  medium-review, chunk 128).
+  - `prefill_logits_digest` and `decode_digest` were identical across all
+    14 runs.
+  - Prefill wall time: median about 10.9 s against 12.9 s.
+  - Routed GPU time: 5.2 against 6.3 ms per token.
+  - Peak footprint did not grow.
+- **Not a default.** It stays opt-in until a quiet-host `tslab ab` with
+  `routed_batch=1` gives a verdict, preferably also with
+  `batched_gemv=1`. Sub-batches are capped at 32 bound experts, which is
+  about four tokens at top-8 here, so raising
+  `MAX_PREFILL_EXPERT_BINDINGS` is the next lever to price. The same pair
+  is also what batched MTP verify would need.
+
+## Expert-grouped routed pair, exact and matrix-unit (2026-12-06)
+
+The per-route pair above gives every (route, row) its own SIMD group and
+caps a sub-batch at 32 bound experts, about four tokens at top-8. Two
+opt-in arms replace it on K-quant layers, after Inkling 2's grouped pairs
+(`docs/INKLING2_PHASE0.md`), llama.cpp's `kernel_mul_mm_id` and Strata's
+`mm_gu` (Strata main `209be8e6`; the `99f3dbd0` pin in the other docs has no
+Metal code).
+
+- **`TURBOSPARK_QWEN4_GROUPED_MOE=1`** (needs `TURBOSPARK_ROUTED_BATCH=1`).
+  Routes are grouped by slot (`gpu::group_routes`) and each expert's rows are
+  decoded once per chunk of 8 pairs. The binding table is 512 wide, so the
+  union cap is the slot count. Phase 2 writes F32 per-pair terms and a
+  separate reduce adds them in rank order. Bit-identical: GPU parity in
+  `crates/gpu/tests/moe_prefill_batch_kquant_parity.rs` and the real-install
+  gate `crates/bench/tests/qwen4exp_grouped_prefill_gate.rs` (35B-A3B
+  UD-Q4_K_XL, 16 and 64 slots, medium-review). It is not faster on its own:
+  at 16 slots experts rarely repeat inside a sub-batch, and at 64 it read
+  about 38 tok/s against the per-route pair's 41 (dirty host).
+- **`TURBOSPARK_QWEN4_PREFILL_MMA=1`** (needs the grouped switch). The same
+  chunk lists, up to 32 pairs per chunk, on FP32 `simdgroup_matrix`, each
+  lane decoding its 16 K-quant weights per 64-wide block once for four pair
+  tiles. KL-bounded, chunking-independent bit for bit. GPU tests: within two
+  FP16 ULPs of each row's max (worst 8.6e-4), five kernel mutations caught.
+  Real-install KL gate `crates/bench/tests/qwen4exp_prefill_mma_kl_gate.rs`:
+  four 1,100-token prompts, 64 teacher-forced rows each, against the
+  shipped GQA-decode-attention deviation as the floor. Pooled median KL
+  2.1e-4 against the floor's 2.3e-4 (0.91x), p90 1.3e-2 against 1.0e-2
+  (1.28x), top-1 256 against 254 of 260 (bound 2x and one row).
+- **Where the time was.** A Metal trace of the exact grouped arm during
+  long-synthesis prefill (experiment `qwen4-cb1-trace-20261206`, unquotable)
+  put about 95% of shader time in the grouped routed kernels (Q5_K phase 1
+  48%, Q5_K phase 2 24%, Q6_K phase 2 20%), and the GPU idle 38% of the
+  window. The phase timer's "cb1" figure does not separate this.
+- **Readings, not verdicts** (experiment `qwen4-prefill-mma-ab-20261206`,
+  long-synthesis, 64 slots, AC power, other sessions compiling: 1 clean
+  pair of 6 and 0 of 6). Matrix-unit 44.1 to 45.3 tok/s against the exact
+  grouped pair's 37.8 to 38.4 and the per-route pair's 40.7 to 41.2; every
+  round favoured the matrix units; peak footprint unchanged. A quiet-host
+  `tslab ab` (`qwen4_prefill_mma`) decides whether it becomes a default,
+  which is the user's call.
+
+## Batched hyper-connections and shared expert, and a Q8_0 matrix-unit GEMM (2026-12-06)
+
+A dispatch profile of the matrix-unit grouped arm under
+`TURBOSPARK_BATCHED_GEMV=1` (`TURBOSPARK_DISPATCH_PROFILE=1`, a 12,000
+character messages file, dirty host) left about 240 one-row Q8_0 GEMVs per
+token in cb1 (the two hyper-connections' three projections per layer, 4.6
+ms per token) and 120 in the routed cb (the shared expert, 3.0 ms), beside a
+scalar `dequant_q8_0_gemm_wide` at 4.1 ms per token over only 12 dispatches.
+
+- **Exact, under `TURBOSPARK_BATCHED_GEMV=1`.** `attn_hc` and `mlp_hc` run
+  their down, up and inject projections once over the micro-batch
+  (`hc::encode_hyper_connection_rows`); the grouped norm and `hc_mix` stay
+  one dispatch per row, because the norm reads its weight at the global
+  element index. Under `TURBOSPARK_ROUTED_BATCH=1` the shared expert's gate,
+  up, down and gate-logit projections run once per sub-batch. Both use
+  `encode_gemm_any`, bit-exact against the GEMVs. Gates:
+  `real_forward_qwen4_chunked.rs` and `real_forward_qwen4_kv_quant.rs`
+  (byte-identical to sequential at chunk spans 1 to 19, two mutants caught)
+  and the real-install gate `qwen4exp_grouped_prefill_gate.rs`, which now
+  includes a grouped plus batched-GEMV arm at 16 and 64 slots.
+- **`TURBOSPARK_QWEN4_PREFILL_Q8_MMA=1`: a negative finding.** A Q8_0 GEMM
+  on `simdgroup_matrix` (`dequant_q8_0_gemm_mma`, 8 weight rows by 8 tokens,
+  scaled per 32-wide block) for every Q8_0 GEMM above. Its GPU test holds it
+  within 2e-3 of each row's max and width-independent bit for bit, but on the
+  real install it fails the KL gate on top-1 (250 against the floor's 254,
+  slack 1; median 1.12x, p90 1.58x) and is 16% slower than the scalar GEMM
+  it replaces. It stages each block through threadgroup memory behind two
+  barriers. Kept opt-in, refused without the batched GEMV, for kernel work;
+  not a speedup.
+- **Readings** (finding `qwen4exp.35b-a3b-prefill-mma-2026-12-06`, sweep
+  `prefill_mma`, medium-review, 64 slots, AC power, 3 clean pairs per
+  candidate while other sessions compiled, no null floor). The shipped
+  default route reads 35.8 to 37.0 tok/s. The exact arm (routed batch,
+  grouped pair, batched GEMV) reads 63.5 to 73.5, about 2x, bit-identical to
+  sequential prefill. The matrix-unit routed pair on top wins +34.4% (CI
+  +33.1% to +39.7%, 81.6 to 101.3 tok/s). The Q8_0 GEMM loses 15.9%, and
+  both together win only +7.8%. An earlier A/B of the grouped arm with and
+  without the batched GEMV read +56% on one clean pair (every round
+  favoured it). Peak footprint unchanged in every arm.
+- **The exact arm is the default (2026-12-06, user decision).** With
+  `TURBOSPARK_ROUTED_BATCH`, `TURBOSPARK_QWEN4_GROUPED_MOE` and
+  `TURBOSPARK_BATCHED_GEMV` unset, a qwen4_exp prefill takes the batched
+  routed half and the batched cb1 wherever they qualify, and the grouped
+  pair where every routed layer is K-quant
+  (`RealForwardRunner::qwen4_prefill_arms`). Where one does not qualify
+  (mapped residency, the pilot probe, a bank or wide experiment, a tapped
+  run, an image prompt for the batched cb1) the default falls back to the
+  per-token arm instead of refusing; an explicit `=1` still refuses. `=0`
+  opts out of each. The evidence is one install and one prompt on a busy
+  host with no null floor, all three bit-identical to the sequential walk
+  (`qwen4exp_grouped_prefill_gate.rs` now also runs the default, and
+  `real_forward_qwen4_chunked.rs` pins the default and the forced per-token
+  arm on the INT4-affine fixture). Not a lab verdict: re-run on a quiet
+  host.
+- **The matrix-unit grouped pair is the default too (2026-12-06, user
+  decision: any speedup counts).** With `TURBOSPARK_QWEN4_PREFILL_MMA`
+  unset it runs wherever the grouped pair runs, so the shipped qwen4_exp
+  prefill on an all-K-quant install is KL-bounded, not bit-identical to the
+  sequential walk. Evidence: +34.4% over the exact arm (sweep above) and
+  the real-install KL gate, now with a test for the default combination
+  (MMA pair over the exact batched cb1). `=0` restores the exact pair; the
+  exact-arm gates pin it off. The default is not a lab verdict: no null
+  floor and a busy host.
+- **Read-ahead.** `TURBOSPARK_ROUTED_BATCH_OVERLAP` already ran on this
+  path (bit-exact, `real_forward_qwen4_chunked.rs`); the `routed_batch_overlap`
+  knob now lists qwen4exp. Not yet measured here: at 93% expert hit rate the
+  35B install has little read to hide.
+
+## Where the default prefill spends its time (2026-12-06)
+
+Profile of the default arms on the 35B-A3B UD-Q4_K_XL install
+(medium-review, 64 slots, 2 clean runs, 65.4 tok/s; experiment
+`qwen4-prefill-default-profile-20261206`), per prompt token: routed GPU
+6.06 ms, cb1 GPU 4.06 ms, expert `pread` 3.53 ms at a 69% prefill hit
+rate; everything else under 1 ms.
+
+- **More slots do not help.** An ad hoc sweep
+  (`qwen4-prefill-slots-overlap-20261206`, finding
+  `qwen4exp.35b-a3b-prefill-default-profile-2026-12-06`) read 128 slots
+  and auto as noise against 64 (-0.01% and +0.34%). The routed half is
+  compute-bound: about 0.7 ms of expert weight reads per token against
+  6 ms of GPU.
+- **A wider micro-batch is not expected to pay on the exact path.**
+  Routed sub-batches are capped at the slot count
+  (`moe_batch.rs`, `cap`), so at 64 slots 64 rows would split into about
+  four 16-row sub-batches, and `encode_gemm_any` tiles at 16 rows. Not
+  implemented, on this arithmetic.
+- **`TURBOSPARK_ROUTED_BATCH_OVERLAP` did not engage.** Both overlap arms
+  ran without the engagement line. The likely cause, not verified: at 64
+  slots a 16-row micro-batch rarely splits (the grouped gate counts 1,235
+  grouped sub-batches at 64 slots against 7,620 at 16), so there is seldom
+  an in-flight sub-batch to read behind.
+- What is left is the routed pair's arithmetic (`TURBOSPARK_QWEN4_PREFILL_MMA`,
+  KL-bounded, +34%, opt-in) and cb1's per-token work (GDN, attention,
+  hyper-connection norms and mixes, routers).
+
+## UD-Q4_K_XL repinned to `85a51187` (2026-12-06)
+
+The catalog's `qwen4-35b-a3b-q4kxl` pinned `0813a7b7`, which the Hub no
+longer serves (404), so `turbospark pull qwen4-35b-a3b-q4kxl` failed. The row
+now pins `85a51187`, the revision every other unsloth GGUF row already uses.
+Same files: both shards at `85a51187` total 36,239,364,384 bytes, the row's
+`download_bytes`. Same model: the quality gate on the new install with
+`TURBOSPARK_ATTN_DECODE_KERNEL=barrier` reproduces the 2026-12-03 readings
+exactly (perplexity 5.5412, greedy `209a18b8...`, sampled `2e485a49...`).
+
+With the default attention the same gate reads perplexity 5.6292, greedy
+`094c0121...`, sampled `50ca196e...`. The difference is `709810f8`, which
+gave this family's group of 12 the GQA-shared decode attention as two
+sub-groups of 6 on 2026-12-04, after the readings above. That is a +1.6%
+reference-answer perplexity on this install, recorded here as a reading;
+whether it changes the family's attention default is a separate decision.

@@ -459,7 +459,11 @@ the manifest SHA-256 is
 ## Expert scheduling experiments
 
 Two default-off experiments borrow scheduling ideas from
-[Strata](https://github.com/Niko1221/Strata/tree/99f3dbd0b21d1401b3769e0c0d963913607f380b):
+[Strata](https://github.com/Niko1221/Strata/tree/99f3dbd0b21d1401b3769e0c0d963913607f380b)
+(that commit has no Metal code; Strata's Metal engine and its expert-major
+prefill are read at main
+[`209be8e6`](https://github.com/Niko1221/Strata/tree/209be8e612f987e3f1ccb76f74e2dd16368106eb),
+see `docs/QWEN4_EXP.md`):
 
 - `TURBOSPARK_QWEN_SHARED_READ_OVERLAP=1` submits the existing shared expert
   before blocking streamed expert reads. Its operations and routed ranking are

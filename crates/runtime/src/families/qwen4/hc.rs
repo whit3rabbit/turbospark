@@ -7,6 +7,7 @@
 
 use model_io::ResidentIndex;
 
+use crate::families::qwen4::batched::encode_rows_gemm;
 use crate::families::qwen4::state::RealQwen4State;
 use crate::real_forward_dispatch::encode_gemv_any;
 use crate::real_forward_types::RealForwardError;
@@ -162,5 +163,130 @@ pub(crate) fn encode_hyper_connection(
         )
         .map_err(gpu_err)?;
     }
+    Ok(())
+}
+
+/// The per-row scratch [`encode_hyper_connection_rows`] writes: `normed` and
+/// `up` are `[MAX_PREFILL_BATCH, hc_count * hidden]`, `low` is
+/// `[MAX_PREFILL_BATCH, hc_lowrank]`, all FP16 and token-major.
+pub(crate) struct HcRows<'a> {
+    pub(crate) normed: &'a gpu::MetalBuffer,
+    pub(crate) low: &'a gpu::MetalBuffer,
+    pub(crate) up: &'a gpu::MetalBuffer,
+    /// `TURBOSPARK_QWEN4_PREFILL_Q8_MMA` (`batched::encode_rows_gemm`).
+    pub(crate) q8_mma: bool,
+}
+
+/// [`encode_hyper_connection`] with an inject gate for `m` consecutive
+/// tokens, the three projections run ONCE as `m`-row GEMMs
+/// (`encode_gemm_any`, bit-exact against the GEMV for every dtype it
+/// serves, unless `rows.q8_mma` puts Q8_0 on matrix units). Each row is independent of the others, so this is the per-token
+/// loop reordered: the grouped norm and `hc_mix` stay one dispatch per row
+/// (the norm reads its weight at the global element index, so `m * hc_count`
+/// groups would run past it), and the elementwise ops run once over all
+/// rows, which computes the same expression per element.
+///
+/// `wide`, `mixed_out` and `inject` point at token 0's row; rows are
+/// `hc_count * hidden`, `hidden` and `hc_count` halfs apart respectively.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn encode_hyper_connection_rows(
+    context: &mut gpu::MetalContext,
+    pass: &gpu::PassEncoder,
+    weights: &gpu::ResidentGpuWeights,
+    index: &ResidentIndex,
+    qwen4: &RealQwen4State,
+    wide: (&gpu::MetalBuffer, u64),
+    name_prefix: &str,
+    hidden: usize,
+    mixed_out: (&gpu::MetalBuffer, u64),
+    inject: (&gpu::MetalBuffer, u64),
+    m: usize,
+    rows: HcRows<'_>,
+) -> Result<(), RealForwardError> {
+    let gpu_err = RealForwardError::Gpu;
+    let hc_count = qwen4.hc_count;
+    let lowrank = qwen4.hc_lowrank;
+    let wide_dim = hidden * hc_count;
+    let name = |suffix: &str| format!("{name_prefix}.{suffix}");
+    let wide_row = |t: usize| (t * wide_dim * 2) as u64;
+    let scale = 1.0 / hc_count as f32;
+
+    let hc_norm_w = norm_view(weights, index, &name("hc_norm.weight"), wide_dim)?;
+    for t in 0..m {
+        super::rms_norm_grouped(
+            qwen4.norms_centered,
+            context,
+            pass,
+            (wide.0, wide.1 + wide_row(t)),
+            hc_norm_w,
+            (rows.normed, wide_row(t)),
+            hc_count as u32,
+            hidden as u32,
+            crate::families::qwen4::RMS_EPS,
+        )
+        .map_err(gpu_err)?;
+    }
+
+    encode_rows_gemm(
+        context,
+        pass,
+        weights,
+        index,
+        rows.q8_mma,
+        &name("input_mix_weight_down.weight"),
+        lowrank,
+        wide_dim,
+        (rows.normed, 0),
+        (rows.low, 0),
+        m,
+    )?;
+    let low_n = (m * lowrank) as u32;
+    gpu::encode_scalar_mul(context, pass, (rows.low, 0), scale, low_n).map_err(gpu_err)?;
+    gpu::encode_silu(context, pass, (rows.low, 0), low_n).map_err(gpu_err)?;
+
+    encode_rows_gemm(
+        context,
+        pass,
+        weights,
+        index,
+        rows.q8_mma,
+        &name("input_mix_weight_up.weight"),
+        wide_dim,
+        lowrank,
+        (rows.low, 0),
+        (rows.up, 0),
+        m,
+    )?;
+    gpu::encode_sigmoid(context, pass, (rows.up, 0), (m * wide_dim) as u32).map_err(gpu_err)?;
+    for t in 0..m {
+        gpu::encode_hc_mix(
+            context,
+            pass,
+            (rows.up, wide_row(t)),
+            (rows.normed, wide_row(t)),
+            (mixed_out.0, mixed_out.1 + (t * hidden * 2) as u64),
+            hc_count as u32,
+            hidden as u32,
+        )
+        .map_err(gpu_err)?;
+    }
+
+    encode_rows_gemm(
+        context,
+        pass,
+        weights,
+        index,
+        rows.q8_mma,
+        &name("block_inject_weight.weight"),
+        hc_count,
+        wide_dim,
+        (rows.normed, 0),
+        inject,
+        m,
+    )?;
+    let inject_n = (m * hc_count) as u32;
+    gpu::encode_scalar_mul(context, pass, inject, scale, inject_n).map_err(gpu_err)?;
+    gpu::encode_sigmoid(context, pass, inject, inject_n).map_err(gpu_err)?;
+    gpu::encode_scalar_mul(context, pass, inject, 2.0, inject_n).map_err(gpu_err)?;
     Ok(())
 }

@@ -46,6 +46,8 @@ use crate::moe_prefill_batch::RoutedBlobsWideBuffer;
 pub const SOURCE: &str = concat!(
     include_str!("shaders/moe.metal"),
     include_str!("shaders/dequant_q4_k.metal"),
+    // Q5_K borrows Q4_K's scale/min unpack, so it must follow it.
+    include_str!("shaders/dequant_q5_k.metal"),
     include_str!("shaders/dequant_q6_k.metal"),
     include_str!("shaders/dequant_iq_lowbit_tables.metal"),
     include_str!("shaders/dequant_iq.metal"),
@@ -222,6 +224,197 @@ pub fn encode_moe_prefill_phase2_fused_mxfp4(
         ],
         (d_dim as u64, tokens as u64, 1),
         (THREADS_PER_GROUP, 1, 1),
+    );
+    Ok(())
+}
+
+/// The K-quant block types the batched routed pair serves, one per phase of
+/// a layer: unsloth's Qwen4-35B-A3B UD-Q4_K_XL mixes them across LAYERS on
+/// the same sub-tensor (gate/up Q4_K or Q5_K, down Q5_K or Q6_K), so phase 1
+/// and phase 2 are chosen independently.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KquantPrefillType {
+    Q4K,
+    Q5K,
+    Q6K,
+}
+
+impl KquantPrefillType {
+    /// Elements per superblock; a row must be a whole number of them.
+    pub const BLOCK_ELEMS: u32 = 256;
+
+    fn phase1_kernel(self) -> &'static str {
+        match self {
+            Self::Q4K => "moe_prefill_phase1_routes_q4_k",
+            Self::Q5K => "moe_prefill_phase1_routes_q5_k",
+            Self::Q6K => "moe_prefill_phase1_routes_q6_k",
+        }
+    }
+
+    fn phase2_kernel(self) -> &'static str {
+        match self {
+            Self::Q4K => "moe_prefill_phase2_fused_wide_q4_k",
+            Self::Q5K => "moe_prefill_phase2_fused_wide_q5_k",
+            Self::Q6K => "moe_prefill_phase2_fused_wide_q6_k",
+        }
+    }
+
+    /// Whether this pair's output is bit-identical to the DECODE pair at
+    /// `top_k`. Decode reduces a fixed eight slots (padding with `+0.0f`),
+    /// or exactly ten for the generated Q5_K k10 kernel; the wide phase 2
+    /// reduces `top_k`. They agree term for term at eight, and at ten only
+    /// where a ten-slot decode kernel exists. Anything else is refused rather
+    /// than assumed equal.
+    fn matches_decode_at(self, top_k: u32) -> bool {
+        top_k == 8 || (top_k == 10 && self == Self::Q5K)
+    }
+}
+
+pub(crate) fn kquant_check(
+    kind: KquantPrefillType,
+    phase: &str,
+    dim_name: &str,
+    dim: u32,
+    top_k: u32,
+) -> Result<(), GpuError> {
+    if dim % KquantPrefillType::BLOCK_ELEMS != 0 {
+        return Err(GpuError::InvalidInput(format!(
+            "batched routed {phase} {kind:?}: {dim_name} {dim} is not a whole number of \
+             {}-element superblocks",
+            KquantPrefillType::BLOCK_ELEMS
+        )));
+    }
+    if !kind.matches_decode_at(top_k) {
+        return Err(GpuError::InvalidInput(format!(
+            "batched routed {phase} {kind:?}: top_k {top_k} has no bit-identical decode pair \
+             (served: 8, and 10 for Q5K)"
+        )));
+    }
+    Ok(())
+}
+
+/// The function a K-quant wide argument buffer is encoded from. Every
+/// K-quant kernel in [`SOURCE`] declares the same `RoutedBlobsWide`, so one
+/// buffer serves a layer whose phases use different block types.
+pub const PHASE1_KQUANT_ENCODER: &str = "moe_prefill_phase1_routes_q4_k";
+
+/// Allocates the wide routed-blobs argument buffer the K-quant pair reads.
+/// `use_silu` must match the decode path's, because it is the pipeline's
+/// specialization (`constants_key`) and the activation phase 1 applies.
+pub fn new_routed_blobs_wide_kquant(
+    context: &mut MetalContext,
+    use_silu: bool,
+) -> Result<RoutedBlobsWideBuffer, GpuError> {
+    RoutedBlobsWideBuffer::new_for(context, SOURCE, PHASE1_KQUANT_ENCODER, use_silu)
+}
+
+/// Points a K-quant wide argument buffer at `blobs` (binding order). See
+/// [`RoutedBlobsWideBuffer::bind_for`] for the padding rule.
+pub fn bind_routed_blobs_wide_kquant(
+    buffer: &RoutedBlobsWideBuffer,
+    context: &mut MetalContext,
+    use_silu: bool,
+    blobs: &[(&metal::Buffer, u64)],
+) -> Result<(), GpuError> {
+    buffer.bind_for(context, SOURCE, PHASE1_KQUANT_ENCODER, use_silu, blobs)
+}
+
+/// Phase 1 over a route list, K-quant gate/up rows of `kind`:
+/// `acts[(token * top_k + rank) * F + f] = act(gate_f(x_token)) *
+/// up_f(x_token)`, through the decode pair's `moe_gguf_glu`.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_moe_prefill_phase1_kquant(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    kind: KquantPrefillType,
+    routed: &RoutedBlobsWideBuffer,
+    offsets: &MoeExpertOffsets,
+    x: (&metal::Buffer, u64),
+    acts: (&metal::Buffer, u64),
+    routes: (&metal::Buffer, u64),
+    d_dim: u32,
+    f_dim: u32,
+    top_k: u32,
+    route_count: u32,
+    use_silu: bool,
+) -> Result<(), GpuError> {
+    kquant_check(kind, "phase 1", "d_dim", d_dim, top_k)?;
+    let pipeline = context.pipeline(
+        SOURCE,
+        kind.phase1_kernel(),
+        &moe_function_constants(use_silu),
+        &constants_key(use_silu),
+    )?;
+    let rows = (route_count * f_dim) as u64;
+    pass.encode_threadgroups(
+        &pipeline,
+        &[
+            (routed.buffer(), 0, 0),
+            (x.0, 2, x.1),
+            (acts.0, 3, acts.1),
+            (routes.0, 7, routes.1),
+        ],
+        &[
+            (&offsets.bytes(), 1),
+            (u32_bytes(&d_dim), 4),
+            (u32_bytes(&f_dim), 5),
+            (u32_bytes(&top_k), 6),
+            (u32_bytes(&route_count), 8),
+        ],
+        rows.div_ceil(ROWS_PER_THREADGROUP),
+        THREADS_PER_GROUP,
+    );
+    Ok(())
+}
+
+/// Fused phase 2 over the same routes, K-quant down rows of `kind`:
+/// `y[t * D + d] = residual[t * D + d] + sum_rank routing_w[t * top_k +
+/// rank] * down_d(acts[t, rank])`, reduced in rank order per token from the
+/// seed, one SIMD group per rank. `residual` and `y` hold `tokens * D` halfs.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_moe_prefill_phase2_fused_wide_kquant(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    kind: KquantPrefillType,
+    routed: &RoutedBlobsWideBuffer,
+    offsets: &MoeExpertOffsets,
+    acts: (&metal::Buffer, u64),
+    routing_w: (&metal::Buffer, u64),
+    routes: (&metal::Buffer, u64),
+    residual: (&metal::Buffer, u64),
+    y: (&metal::Buffer, u64),
+    d_dim: u32,
+    f_dim: u32,
+    top_k: u32,
+    tokens: u32,
+    use_silu: bool,
+) -> Result<(), GpuError> {
+    kquant_check(kind, "phase 2", "f_dim", f_dim, top_k)?;
+    let pipeline = context.pipeline(
+        SOURCE,
+        kind.phase2_kernel(),
+        &moe_function_constants(use_silu),
+        &constants_key(use_silu),
+    )?;
+    pass.encode_threadgroups_3d(
+        &pipeline,
+        &[
+            (routed.buffer(), 0, 0),
+            (acts.0, 2, acts.1),
+            (routing_w.0, 3, routing_w.1),
+            (routes.0, 4, routes.1),
+            (y.0, 5, y.1),
+            (residual.0, 10, residual.1),
+        ],
+        &[
+            (&offsets.bytes(), 1),
+            (u32_bytes(&d_dim), 6),
+            (u32_bytes(&f_dim), 7),
+            (u32_bytes(&top_k), 8),
+            (u32_bytes(&tokens), 9),
+        ],
+        (d_dim as u64, tokens as u64, 1),
+        (32 * top_k as u64, 1, 1),
     );
     Ok(())
 }

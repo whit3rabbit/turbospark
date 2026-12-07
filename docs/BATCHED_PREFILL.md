@@ -1293,6 +1293,11 @@ the reason is the lazy allocation: `ensure_batched` is called only under
 and no oracle sets it. `BatchedRoutedScratch` is ~1.1 MiB against that
 family's 5,700 MiB ceiling even when it is allocated.
 
+(2026-12-04: a K-quant arm now exists for the `qwen4_exp` driver only,
+built for an install with a 93% hit rate; see `docs/QWEN4_EXP.md`,
+"Batched routed experts for K-quant installs". The qwen3moe case below is
+unchanged and still unwired.)
+
 **The Q4_K/Q6_K arm is still unbuilt and the case for it is unchanged --
 but wiring a SECOND family to this seam exposed that the unwired one was
 SILENTLY IGNORING it.** `TURBOSPARK_ROUTED_BATCH=1` on the real `qwen3moe`

@@ -341,6 +341,7 @@ impl RealForwardRunner {
     #[doc(hidden)]
     pub fn set_routed_batch_prefill(&mut self, on: bool) {
         self.routed_batch_prefill = on;
+        self.routed_batch_prefill_auto = false;
     }
 
     /// Sibling of [`Self::set_shared_cb_overlap`] for
@@ -349,6 +350,31 @@ impl RealForwardRunner {
     #[doc(hidden)]
     pub fn set_routed_batch_overlap(&mut self, on: bool) {
         self.routed_batch_overlap = on;
+    }
+
+    /// Sibling of [`Self::set_routed_batch_overlap`] for
+    /// `TURBOSPARK_QWEN4_GROUPED_MOE` (the expert-grouped routed pair on
+    /// qwen4_exp K-quant layers). A prefill refuses it without the routed
+    /// batch.
+    pub fn set_qwen4_grouped_moe(&mut self, on: bool) {
+        self.qwen4_grouped_moe = on;
+        self.qwen4_grouped_moe_auto = false;
+    }
+
+    /// Sibling of [`Self::set_qwen4_grouped_moe`] for
+    /// `TURBOSPARK_QWEN4_PREFILL_MMA` (the matrix-unit grouped pair,
+    /// KL-bounded). A prefill refuses it without the grouped pair.
+    pub fn set_qwen4_prefill_mma(&mut self, on: bool) {
+        self.qwen4_prefill_mma = on;
+        self.qwen4_prefill_mma_auto = false;
+    }
+
+    /// Sibling of [`Self::set_qwen4_prefill_mma`] for
+    /// `TURBOSPARK_QWEN4_PREFILL_Q8_MMA` (the matrix-unit Q8_0 GEMM in the
+    /// qwen4_exp batched prefill, KL-bounded). A prefill refuses it without
+    /// the batched GEMV.
+    pub fn set_qwen4_prefill_q8_mma(&mut self, on: bool) {
+        self.qwen4_prefill_q8_mma = on;
     }
 
     /// Sibling of [`Self::set_shared_cb_overlap`] for
@@ -360,6 +386,21 @@ impl RealForwardRunner {
     pub fn set_batched_gemv_prefill(&mut self, on: bool) {
         self.batched_gemv_prefill = on;
         self.batched_gemv_prefill_auto = false;
+    }
+
+    /// The qwen4_exp chunked arms the next text prefill would run, as
+    /// (batched routed half, expert-grouped pair, batched cb1, matrix-unit
+    /// grouped pair), with env
+    /// vars, setters and the qualifying defaults applied. For tests and
+    /// gates: proof that a default arm engages without
+    /// `TURBOSPARK_ENGAGEMENT`. All false on any other family.
+    #[doc(hidden)]
+    pub fn qwen4_resolved_prefill_arms(&self) -> (bool, bool, bool, bool) {
+        if self.real_qwen4.is_none() {
+            return (false, false, false, false);
+        }
+        let arms = self.qwen4_prefill_arms();
+        (arms.routed, arms.grouped, arms.gemv, arms.mma)
     }
 
     /// `TURBOSPARK_PREFILL_STEEL` for tests: whether the qwen dense batched

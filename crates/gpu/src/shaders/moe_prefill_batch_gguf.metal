@@ -177,3 +177,130 @@ kernel void moe_prefill_phase2_fused_mxfp4(
         y[t * DD + d] = half(acc);
     }
 }
+
+// ============================================================================
+// The K-quant arms (Q4_K, Q5_K, Q6_K), for the qwen4_exp chunked driver on
+// unsloth's Qwen4-35B-A3B UD-Q4_K_XL (docs/QWEN4_EXP.md). That file mixes
+// block types ACROSS LAYERS on the same sub-tensor: gate/up is Q4_K on 24
+// layers and Q5_K on 16, down is Q5_K on 16 and Q6_K on 24, so a layer's two
+// phases pick their kernels independently and all six are generated.
+//
+// Measured before building (2026-12-04, diagnostic only, battery and a busy
+// host; ledger experiment `qwen4-35b-kquant-routed-step0`): the routed pair
+// was 33% of prefill GPU device time on defaults and 47% with
+// `TURBOSPARK_BATCHED_GEMV`, at a 93% expert hit rate. The 128-expert
+// qwen3moe case `docs/BATCHED_PREFILL.md` declined had 37% of prefill in
+// un-batchable `pread` at 75.7% hits; this install's hit rate is what
+// changes the call.
+//
+// Numerics are the DECODE pair's on the same bytes: the same
+// `dequant_*_row_simd` row dots the decode kernels call, `moe_gguf_glu` and
+// `moe_gguf_down` exactly as they apply them, and a phase 2 that adds
+// `partial[0..top_k)` after the seed in rank order. At top_k = 8 that is the
+// k8 decode kernel's eight additions term for term, so a chunk's output is
+// bit-identical to M sequential decode passes
+// (`crates/gpu/tests/moe_prefill_batch_kquant_parity.rs`). Below eight the
+// decode kernel also adds `+0.0f` for each padded slot; that is not the same
+// operation on a `-0.0f` accumulator, so callers below top-8 are refused on
+// the host rather than assumed equal.
+//
+// Phase 2 is the WIDE shape (one SIMD group per rank, `top_k * 32` threads)
+// rather than the fixed eight, so it serves top-8 and top-10 alike from one
+// body; the host refuses a top_k past the decode pair it must match.
+// ============================================================================
+
+#define MOE_PREFILL_KQUANT_PAIR(NAME, ROW_BYTES, ROWFN)                                  \
+[[kernel, max_total_threads_per_threadgroup(256)]]                                       \
+kernel void moe_prefill_phase1_routes_##NAME(                                            \
+    device const RoutedBlobsWide&  routed          [[buffer(0)]],                        \
+    constant ExpertOffsets&        routed_offsets  [[buffer(1)]],                        \
+    device const half*             x               [[buffer(2)]],                        \
+    device half*                   acts            [[buffer(3)]],                        \
+    constant uint&                 D               [[buffer(4)]],                        \
+    constant uint&                 F               [[buffer(5)]],                        \
+    constant uint&                 top_k           [[buffer(6)]],                        \
+    device const MoePrefillRoute*  routes          [[buffer(7)]],                        \
+    constant uint&                 route_count     [[buffer(8)]],                        \
+    uint                           tg_idx          [[threadgroup_position_in_grid]],     \
+    uint                           sg_idx          [[simdgroup_index_in_threadgroup]],   \
+    uint                           lane            [[thread_index_in_simdgroup]]         \
+) {                                                                                      \
+    constexpr uint rows_per_tg = 8;                                                      \
+    const uint DD = moe_fc_d(D);                                                         \
+    const uint FF = moe_fc_f(F);                                                         \
+    const uint KK = moe_fc_top_k(top_k);                                                 \
+    const uint rowg = tg_idx * rows_per_tg + sg_idx;                                     \
+    if (rowg >= route_count * FF) return;                                                \
+    const uint route_index = rowg / FF;                                                  \
+    const uint f = rowg % FF;                                                            \
+    const MoePrefillRoute r = routes[route_index];                                       \
+    /* S3: `r.slot` indexes a fixed-size argument-buffer array. */                       \
+    if (r.slot >= kMaxPrefillExpertBindings) return;                                     \
+    device const uint8_t* base = routed.blob[r.slot];                                    \
+    const ExpertOffsets re = routed_offsets;                                             \
+    const uint row_bytes = ROW_BYTES(DD);                                                \
+    device const half* x_row = x + uint(r.token) * DD;                                   \
+    const float gate = ROWFN(base + re.gate_W_off + f * row_bytes, x_row, DD, lane);     \
+    const float up = ROWFN(base + re.up_W_off + f * row_bytes, x_row, DD, lane);         \
+    if (lane == 0) {                                                                     \
+        acts[(uint(r.token) * KK + uint(r.rank)) * FF + f] =                             \
+            half(moe_gguf_glu(gate, up, base, re));                                      \
+    }                                                                                    \
+}                                                                                        \
+                                                                                         \
+[[kernel, max_total_threads_per_threadgroup(320)]]                                       \
+kernel void moe_prefill_phase2_fused_wide_##NAME(                                        \
+    device const RoutedBlobsWide&  routed          [[buffer(0)]],                        \
+    constant ExpertOffsets&        routed_offsets  [[buffer(1)]],                        \
+    device const half*             acts            [[buffer(2)]],                        \
+    device const half*             routing_w       [[buffer(3)]],                        \
+    device const MoePrefillRoute*  routes          [[buffer(4)]],                        \
+    device half*                   y               [[buffer(5)]],                        \
+    constant uint&                 D               [[buffer(6)]],                        \
+    constant uint&                 F               [[buffer(7)]],                        \
+    constant uint&                 top_k           [[buffer(8)]],                        \
+    constant uint&                 tokens          [[buffer(9)]],                        \
+    device const half*             residual        [[buffer(10)]],                       \
+    uint2                          tg              [[threadgroup_position_in_grid]],     \
+    uint                           sg_idx          [[simdgroup_index_in_threadgroup]],   \
+    uint                           lane            [[thread_index_in_simdgroup]]         \
+) {                                                                                      \
+    threadgroup float partial[kMaxStreamedExperts];                                      \
+    const uint DD = moe_fc_d(D);                                                         \
+    const uint FF = moe_fc_f(F);                                                         \
+    const uint KK = moe_fc_top_k(top_k);                                                 \
+    const uint t = tg.y;                                                                 \
+    const uint d = tg.x;                                                                 \
+    if (t >= tokens) return;                                                             \
+    /* Every SIMD group reaches the barrier: an out-of-range slot masks the */           \
+    /* compute to a zero partial rather than returning (divergent barrier). */           \
+    if (sg_idx < KK && sg_idx < kMaxStreamedExperts) {                                   \
+        const uint pair = t * KK + sg_idx;                                               \
+        const MoePrefillRoute r = routes[pair];                                          \
+        if (r.slot < kMaxPrefillExpertBindings) {                                        \
+            device const uint8_t* base = routed.blob[r.slot];                            \
+            const ExpertOffsets re = routed_offsets;                                     \
+            const float value = ROWFN(                                                   \
+                base + re.down_W_off + d * ROW_BYTES(FF), acts + pair * FF, FF, lane);   \
+            if (lane == 0) {                                                             \
+                partial[sg_idx] =                                                        \
+                    float(routing_w[pair]) * moe_gguf_down(value, base, re);             \
+            }                                                                            \
+        } else if (lane == 0) {                                                          \
+            partial[sg_idx] = 0.0f;                                                      \
+        }                                                                                \
+    }                                                                                    \
+    threadgroup_barrier(mem_flags::mem_threadgroup);                                     \
+    if (sg_idx == 0 && lane == 0) {                                                      \
+        /* Seeded, then rank order: the decode kernel's exact sequence. */               \
+        float acc = moe_gguf_residual(residual + t * DD, d);                             \
+        for (uint rank = 0; rank < KK && rank < kMaxStreamedExperts; ++rank) {           \
+            acc += partial[rank];                                                        \
+        }                                                                                \
+        y[t * DD + d] = half(acc);                                                       \
+    }                                                                                    \
+}
+
+MOE_PREFILL_KQUANT_PAIR(q4_k, q4_k_row_bytes, dequant_q4_k_row_simd)
+MOE_PREFILL_KQUANT_PAIR(q5_k, q5_k_row_bytes, dequant_q5_k_row_simd)
+MOE_PREFILL_KQUANT_PAIR(q6_k, q6_k_row_bytes_msl, dequant_q6_k_row_simd)
