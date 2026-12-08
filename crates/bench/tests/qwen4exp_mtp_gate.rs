@@ -297,18 +297,27 @@ fn speculative_greedy_equals_plain_greedy() {
 }
 
 /// A multi-turn caller (`set_prefix_reuse(true)`) continuing a speculative
-/// turn. The head ends a run one row behind the trunk and nothing heals that
-/// row, so `try_reuse_prefix` must refuse with the head open (the turn
-/// re-prefills) rather than hand the next prime a start past the head's
-/// cursor. The second turn must still equal plain greedy.
+/// turn. The head ends a run one row behind the trunk; `try_reuse_prefix`
+/// heals that row with one priming step from `wide_x` row 0 and the prompt
+/// token at the reuse point, instead of re-prefilling the conversation.
+///
+/// The head's rows from the first turn's decode cannot equal a fresh
+/// prefill's: chained draft steps write them from the head's own residual,
+/// not the trunk's, in every speculative run. So the gate checks what the
+/// catch-up relies on and does instead: on the exact arms, row 0 holds the
+/// token walk's residual for the last reused position; the catch-up leaves
+/// the same state as an explicit prime of the next prompt token there; the
+/// turn reuses the prefix; and its tokens equal plain greedy.
 #[test]
 #[ignore = "needs a qwen4_exp install with a grafted MTP head"]
-fn a_continued_turn_reprefills_with_the_head_open() {
+fn a_continued_turn_reuses_the_prefix_with_the_head_open() {
     let Some((mut runner, tokenizer)) = open() else {
         eprintln!("qwen4exp_mtp_gate: no install; skipping");
         return;
     };
     runner.set_prefix_reuse(true);
+    // The exact arms, so every trunk row equals the token walk's.
+    runner.set_qwen4_prefill_mma(false);
     let vocab = runner.vocab_size();
     let config = GenerationConfig {
         shaping: ShapingConfig::new(0.0, 0, None, 1.0, None).unwrap(),
@@ -326,40 +335,45 @@ fn a_continued_turn_reprefills_with_the_head_open() {
             })
             .collect()
     };
+    let spec_run = |runner: &mut runtime::RealForwardRunner, ids: &[i32]| -> Vec<i32> {
+        let mut events = Vec::new();
+        run_raw_completion_speculative(runner, &tokenizer, ids, &config, 4096, vocab, 2, |e| {
+            events.push(e)
+        })
+        .expect("speculative turn");
+        tokens_of(&events)
+    };
     let first = prompt(&tokenizer, "List three prime numbers.");
-    let mut events = Vec::new();
-    run_raw_completion_speculative(
-        &mut runner,
-        &tokenizer,
-        &first,
-        &config,
-        4096,
-        vocab,
-        2,
-        |e| events.push(e),
-    )
-    .expect("first turn");
     let mut next = first.clone();
-    next.extend(tokens_of(&events));
+    next.extend(spec_run(&mut runner, &first));
     next.extend(tokenizer.encode("\nThree more, please.", false));
-    assert_eq!(
-        runner.try_reuse_prefix(&next),
-        0,
-        "an open qwen4_exp head must not reuse a prefix"
+    let tail_h = runner.qwen4_wide_row(0).expect("qwen4 install");
+    let before = runner.qwen4_mtp_state().expect("head open").cursor;
+
+    let keep = runner.try_reuse_prefix(&next);
+    assert!(
+        keep > first.len(),
+        "the continued turn should reuse the first turn and its reply, got {keep}"
     );
-    let mut events = Vec::new();
-    run_raw_completion_speculative(
-        &mut runner,
-        &tokenizer,
-        &next,
-        &config,
-        4096,
-        vocab,
-        2,
-        |e| events.push(e),
-    )
-    .expect("second turn");
-    let spec = tokens_of(&events);
+    assert_eq!(before + 1, keep, "the head ends one row behind the trunk");
+    let healed = runner.qwen4_mtp_state().expect("head open");
+    assert_eq!(healed.cursor, keep, "head cursor after the catch-up");
+    // The same row primed explicitly: the right token at the right position.
+    runner.rewind_drafter(keep - 1).expect("rewind the head");
+    runner
+        .mtp_prime_step(next[keep], keep - 1)
+        .expect("explicit prime");
+    let explicit = runner.qwen4_mtp_state().expect("head open");
+    assert!(
+        healed == explicit,
+        "the catch-up and an explicit prime of token {} at {} left different head state",
+        next[keep],
+        keep - 1
+    );
+
+    // The continued turn reuses again (the head is now level) and must be
+    // lossless.
+    let continued = spec_run(&mut runner, &next);
     let mut events = Vec::new();
     run_raw_completion_chunked(
         &mut runner,
@@ -373,10 +387,25 @@ fn a_continued_turn_reprefills_with_the_head_open() {
     )
     .expect("plain second turn");
     assert_eq!(
-        spec,
+        continued,
         tokens_of(&events),
         "second turn: speculative differs from plain"
     );
+
+    // The h the catch-up read is the token walk's residual at `keep - 1`.
+    runner.reset();
+    let mut logits = vec![LogitValue::from_f32(0.0); vocab];
+    for (i, &t) in next[..keep].iter().enumerate() {
+        runner.produce(t, i, &mut logits).expect("walk");
+    }
+    let walk_h = runner.qwen4_wide_row(0).expect("qwen4 install");
+    assert_eq!(
+        first_diff(&tail_h, &walk_h),
+        None,
+        "wide_x row 0 after the first turn is not the walk's residual at {}",
+        keep - 1
+    );
+    runner.set_qwen4_prefill_mma(true);
 }
 
 /// `TURBOSPARK_QWEN4_VERIFY_MMA=1` in place of the lossless gate: the

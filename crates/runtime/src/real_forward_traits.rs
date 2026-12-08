@@ -182,16 +182,6 @@ impl LogitProducer for RealForwardRunner {
         if !self.prefix_reuse_enabled || self.prompt_vision.is_some() {
             return 0;
         }
-        // qwen4_exp's MTP head ends a speculative run one row behind the
-        // trunk (the loop rewinds it to the last accepted proposal), and
-        // nothing heals that row: the next prime must start at the head's
-        // cursor (`qwen4_mtp_prime_rows`), and the missing row needs the
-        // turn's last trunk residual, which the new prompt's first
-        // micro-batch overwrites. A plain run leaves the head further
-        // behind. So an open head never reuses; the turn re-prefills.
-        if self.qwen4_mtp_open() {
-            return 0;
-        }
         // Swap in whichever PARKED session best continues this prompt,
         // before scoring the live one. A no-op at `session_pool.capacity()
         // == 0` (the default), which is the whole byte-identity guarantee
@@ -206,6 +196,33 @@ impl LogitProducer for RealForwardRunner {
             return 0;
         }
         let back = cursor - keep;
+        // qwen4_exp's MTP head ends a speculative run one row behind the
+        // trunk (the loop rewinds it to the last accepted proposal). That row
+        // pairs the turn's last trunk residual, still in `wide_x` row 0 where
+        // the next draft would read it, with the prompt token at `keep`, so
+        // a pure continuation heals it with one priming step before the new
+        // prompt's first micro-batch overwrites row 0. Anything else (a
+        // rewind, a swap, a head further behind after plain steps) refuses
+        // and the turn re-prefills.
+        if self.qwen4_mtp_open() {
+            if back != 0 || swapped {
+                return 0;
+            }
+            let head_at = self.qwen4_mtp_kv_position();
+            if head_at == keep {
+                return keep;
+            }
+            if head_at + 1 != keep {
+                return 0;
+            }
+            return match self.qwen4_mtp_step(prompt_ids[keep], keep - 1, 0, None) {
+                Ok(()) => keep,
+                Err(e) => {
+                    eprintln!("[qwen4-mtp] prefix reuse refused: head catch-up failed: {e}");
+                    0
+                }
+            };
+        }
         // THE DRAFTER'S CONTINUITY GUARD. A drafter's context KV is
         // target-derived rows for exactly the span its own cursor covers,
         // and it is NOT part of a session slot, so neither a rewind nor a
