@@ -352,11 +352,19 @@ pub(crate) fn open_with_failure(
         resolved_expert_residency,
         runtime::effective_expert_slot_wiring(),
     );
-    let plan = runtime::resolve_max_context_with(
+    // The drafter before the context: a qwen4_exp open that names an MTP
+    // depth allocates the head's KV, scratch, expert slots and per-row
+    // verify state on top of the trunk, and the window is sized with them
+    // counted (`runtime::resolve_open_context`). See the drafter comment
+    // further down for why it is resolved before the open at all.
+    let choice = runtime::resolve_drafter(requested_drafter, dir);
+    let policies = runtime::draft_policies(&choice, asked);
+    let open_context = runtime::resolve_open_context(
         match max_context {
             Some(n) => runtime::MaxContext::Fixed(n),
             None => runtime::MaxContext::Auto,
         },
+        dir,
         &arch,
         trained,
         // The window an install declaring NO trained context resolves to.
@@ -371,8 +379,13 @@ pub(crate) fn open_with_failure(
         committed,
         &load_policy,
         kv_quant,
+        &policies,
     )
     .map_err(OpenFailure::ContextRefused)?;
+    let plan = open_context.plan;
+    // With an MTP head this carries the drafter's fixed bytes too, for the
+    // prefill-bank limit and the vision pixel budget below.
+    let committed = open_context.committed;
 
     // Steering policy is loaded before open, following CLI and server pattern.
     // The FFI wire shape carries ONE vector; the runtime's policy is a list,
@@ -411,13 +424,12 @@ pub(crate) fn open_with_failure(
     // restated here: a second copy names the wrong cause the first time two
     // front ends disagree, which is why that module left `crates/cli` when
     // the server needed it.
-    let choice = runtime::resolve_drafter(requested_drafter, dir);
     let mut runner = runtime::RealForwardRunner::open_with_residency(
         dir,
         arch,
         plan.resolved as usize,
         expert_cache_slots,
-        runtime::draft_policies(&choice, asked),
+        policies,
         steering_policy.clone(),
         1,
         kv_quant,

@@ -154,11 +154,19 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
         // The request the open below reads, environment override included.
         runtime::effective_expert_slot_wiring(),
     );
-    let plan = runtime::resolve_max_context_with(
+    // THE DRAFTER IS RESOLVED BEFORE THE CONTEXT, because a qwen4_exp open
+    // that names an MTP depth allocates the head's KV, scratch, expert slots
+    // and per-row verify state on top of the trunk, and the window has to
+    // be sized with those counted (`runtime::resolve_open_context`).
+    let asked = map_speculation(request.speculation);
+    let choice = resolve_drafter(map_drafter(request.speculative_drafter), model_dir);
+    let policies = runtime::draft_policies(&choice, asked);
+    let open_context = runtime::resolve_open_context(
         match request.max_context {
             invocation::MaxContext::Auto => runtime::MaxContext::Auto,
             invocation::MaxContext::Fixed(n) => runtime::MaxContext::Fixed(n),
         },
+        model_dir,
         &arch,
         trained,
         invocation::request::DEFAULT_MAX_CONTEXT,
@@ -166,11 +174,19 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
         committed,
         &load_policy,
         kv_quant,
+        &policies,
     )
     .map_err(|e| e.to_string())?;
+    let plan = open_context.plan;
+    // Read by the vision pixel budget below: with an MTP head it carries the
+    // drafter's fixed bytes too.
+    let committed = open_context.committed;
 
     if !request.quiet {
         report_context(&plan, request.max_context, &load_policy);
+        if let Some(mtp) = open_context.mtp {
+            eprintln!("mtp: the qwen4_exp draft head counts {mtp} against this window");
+        }
     }
     // Past the checkpoint's trained context is a QUALITY warning and never an
     // error: RoPE extrapolates rather than failing, and an install written
@@ -200,15 +216,13 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
     // multi-token-prediction head" and decoded sequentially with a working
     // drafter on disk. `Auto` reads the resident index, which is the index
     // region alone and not the weights.
-    let asked = map_speculation(request.speculation);
-    let choice = resolve_drafter(map_drafter(request.speculative_drafter), model_dir);
     let steering = resolve_steering(request)?;
     let mut runner = RealForwardRunner::open_with_residency(
         model_dir,
         arch,
         plan.resolved as usize,
         expert_cache_slots,
-        runtime::draft_policies(&choice, asked),
+        policies,
         steering,
         1,
         kv_quant,

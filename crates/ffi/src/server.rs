@@ -1099,6 +1099,14 @@ fn open_failure_to_refusal(
     error: crate::open::OpenFailure,
 ) -> turbospark_server::registry::LoadRefusal {
     use turbospark_server::registry::LoadRefusal;
+    // A refusal with the qwen4_exp MTP drafter counted carries the same
+    // figures (drafter included) as the trunk's own arms.
+    let error = match error {
+        crate::open::OpenFailure::ContextRefused(runtime::ContextRefused::Qwen4Mtp(refused)) => {
+            crate::open::OpenFailure::ContextRefused(refused.refused)
+        }
+        other => other,
+    };
     match error {
         crate::open::OpenFailure::ContextRefused(runtime::ContextRefused::TooLarge(reason)) => {
             LoadRefusal::DoesNotFit {
