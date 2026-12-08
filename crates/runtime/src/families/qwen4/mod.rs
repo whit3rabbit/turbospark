@@ -185,6 +185,7 @@ pub(crate) use mtp::Qwen4MtpHead;
 pub use mtp::{Qwen4MtpProbe, Qwen4MtpState};
 pub(crate) use state::RealQwen4State;
 pub(crate) use verify::Qwen4Checkpoint;
+pub use verify::Qwen4RecurrentState;
 
 /// The trunk's tensor-name prefix. The MTP head's layer tensors use it too,
 /// at layer index `num_layers`; only its `nextn` adapters are under `mtp.`

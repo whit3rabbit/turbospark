@@ -144,7 +144,7 @@ pub use families::qwen::{
     MOE_SPECULATION_BLOCKER_MARKER, VISION_SPECULATION_BLOCKER_MARKER,
 };
 #[cfg(target_os = "macos")]
-pub use families::qwen4::{Qwen4MtpProbe, Qwen4MtpState};
+pub use families::qwen4::{Qwen4MtpProbe, Qwen4MtpState, Qwen4RecurrentState};
 /// Static dispatch and command-buffer counts (`TURBOSPARK_LAUNCH_COUNT=1`),
 /// re-exported so a caller holding a runner needs no `gpu` dependency.
 #[cfg(target_os = "macos")]

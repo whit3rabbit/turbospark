@@ -180,7 +180,9 @@ impl RealForwardRunner {
             self.qwen4_restore(saved, point.position);
             self.kv.rewind_by(self.kv.position() - point.position);
             self.kv_prefix.rewind_to(point.position);
-            self.real_qwen4.as_mut().expect("checked above").last_verify = None;
+            let qwen4 = self.real_qwen4.as_mut().expect("checked above");
+            qwen4.last_verify = None;
+            qwen4.row_states.captured = None;
             return;
         }
         if point.unsnapshotted {

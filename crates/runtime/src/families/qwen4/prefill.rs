@@ -425,9 +425,11 @@ impl RealForwardRunner {
         let use_silu = arch.hidden_activation.contains("silu");
         let gpu_err = RealForwardError::Gpu;
         let m = tokens.len();
-        // Any trunk pass ends what a retaining rollback could re-run.
+        // Any trunk pass ends what a retaining rollback could re-run or
+        // restore.
         if let Some(qwen4) = self.real_qwen4.as_mut() {
             qwen4.last_verify = None;
+            qwen4.row_states.captured = None;
         }
 
         if start_position != self.kv.position() {
@@ -564,6 +566,7 @@ impl RealForwardRunner {
                             emb_off,
                             None,
                         )?;
+                        super::verify::capture_ple_row(context, &pass, qwen4, start_position + t)?;
                     }
                 }
 

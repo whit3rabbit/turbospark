@@ -196,6 +196,9 @@ pub(crate) fn encode_linear_block(
         (&qwen4.gdn_y, 0),
     )
     .map_err(gpu_err)?;
+    // A capturing verify keeps this row's state (conv tail and recurrence
+    // are both final here) for a partial round's restore (`verify.rs`).
+    super::verify::capture_gdn_row(context, pass, qwen4, layer, position)?;
 
     let gated_norm = norm_view(
         weights,

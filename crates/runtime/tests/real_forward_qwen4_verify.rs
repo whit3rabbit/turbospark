@@ -249,3 +249,91 @@ fn retaining_rollback_refuses_without_a_verify() {
     runner.produce(tokens[0], 12, &mut step).expect("produce");
     assert!(runner.rollback_retaining(&point, 1).is_err());
 }
+
+/// The per-row capture (`Qwen4RowStates`): at every width 2 to 6 and every
+/// keep count a partial round can have, a retaining rollback leaves the
+/// recurrent state (GDN, PLE tail and n-gram context, QSA pooled blocks,
+/// `wide_x` row 0, KV position) byte-identical to sequential decode of the
+/// kept prefix, and decode continues as plain decode does. The capture covers
+/// kept rows up to `ROW_STATE_MAX_ROWS` (4); width 6 keeping 5 takes the
+/// replay. The replay arm (`set_qwen4_row_state(false)`) must leave the same
+/// bytes, and the restore counter tells the two apart.
+#[test]
+fn row_state_restore_equals_sequential_state() {
+    let vocab = VOCAB as usize;
+    let base = 17usize;
+    let total = 30usize;
+    let tokens: Vec<i32> = (0..total).map(token_at).collect();
+    let mut reference_runner = open_runner("row-state-ref");
+    let reference = sequential(&mut reference_runner, &tokens);
+    // The state sequential decode holds after `base + keep` tokens.
+    let mut reference_state = |keep: usize| {
+        prefill(&mut reference_runner, &tokens[..base + keep]);
+        reference_runner
+            .qwen4_recurrent_state()
+            .expect("a qwen4_exp runner")
+    };
+    let references: Vec<_> = (1..6).map(&mut reference_state).collect();
+
+    let mut runner = open_runner("row-state");
+    for capture in [true, false] {
+        runner.set_qwen4_row_state(capture);
+        for width in 2..=6usize {
+            for keep in 1..width {
+                prefill(&mut runner, &tokens[..base]);
+                let point = runner.checkpoint();
+                let mut feed = tokens[base..base + keep].to_vec();
+                feed.extend((keep..width).map(|i| ((i * 101 + 7) % vocab) as i32));
+                let mut logits = vec![f16::from_f32(0.0); width * vocab];
+                runner
+                    .produce_batched(&feed, base, &mut logits)
+                    .expect("verify succeeds");
+                let before = runner.qwen4_row_state_restores().unwrap();
+                runner
+                    .rollback_retaining(&point, keep)
+                    .expect("retaining rollback succeeds");
+                let restored = runner.qwen4_row_state_restores().unwrap() - before;
+                let expect_restore = capture && keep <= 4;
+                assert_eq!(
+                    restored,
+                    u64::from(expect_restore),
+                    "capture {capture} width {width} keep {keep}: restore count"
+                );
+                let state = runner.qwen4_recurrent_state().unwrap();
+                let want = &references[keep - 1];
+                assert_eq!(state.position, want.position, "width {width} keep {keep}");
+                assert!(
+                    state.gdn == want.gdn,
+                    "capture {capture} width {width} keep {keep}: GDN state differs"
+                );
+                assert!(
+                    state.ple_tail == want.ple_tail,
+                    "capture {capture} width {width} keep {keep}: PLE conv tail differs"
+                );
+                assert_eq!(
+                    state.ngram, want.ngram,
+                    "capture {capture} width {width} keep {keep}: n-gram context"
+                );
+                assert!(
+                    state.qsa == want.qsa,
+                    "capture {capture} width {width} keep {keep}: QSA pooled blocks differ"
+                );
+                assert!(
+                    state.wide_row0 == want.wide_row0,
+                    "capture {capture} width {width} keep {keep}: wide_x row 0 differs"
+                );
+                for (position, &token) in tokens.iter().enumerate().skip(base + keep).take(4) {
+                    let mut step = vec![f16::from_f32(0.0); vocab];
+                    runner
+                        .produce(token, position, &mut step)
+                        .expect("decode after a retaining rollback succeeds");
+                    assert_eq!(
+                        first_diff(&step, &reference[position]),
+                        None,
+                        "capture {capture} width {width} keep {keep}: decode at {position}"
+                    );
+                }
+            }
+        }
+    }
+}

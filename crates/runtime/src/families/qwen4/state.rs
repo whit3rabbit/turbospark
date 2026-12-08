@@ -976,6 +976,9 @@ pub(crate) struct RealQwen4State {
     /// rollback re-runs without the output head (`verify.rs`). Cleared by
     /// every trunk micro-batch, a rollback and a reset.
     pub(crate) last_verify: Option<(usize, Vec<i32>)>,
+    /// The verify's per-row recurrent state, which a partial round restores
+    /// instead of replaying its kept rows (`verify.rs`).
+    pub(crate) row_states: super::verify::Qwen4RowStates,
     /// `TURBOSPARK_QWEN4_VERIFY_MMA=1`: the verify takes the matrix-unit
     /// grouped pair when the prefill does (`verify.rs`). KL-bounded, so off
     /// by default; seeded at open, `set_qwen4_verify_mma` flips it.
@@ -1522,6 +1525,7 @@ impl RealQwen4State {
             verify_logits: None,
             verify_normed: None,
             last_verify: None,
+            row_states: super::verify::Qwen4RowStates::new(),
             verify_mma: std::env::var("TURBOSPARK_QWEN4_VERIFY_MMA").as_deref() == Ok("1"),
             mtp: None,
             ngram_context: NgramContext::new(ngram_context_len, arch.ple.eos_token_id),
@@ -1563,6 +1567,7 @@ impl RealQwen4State {
         let tail_len = self.ple_conv_tail.length() as usize;
         gpu::write_buffer_bytes(&self.ple_conv_tail, 0, &vec![0u8; tail_len]);
         self.last_verify = None;
+        self.row_states.captured = None;
         if let Some(head) = self.mtp.as_mut() {
             head.reset();
         }
