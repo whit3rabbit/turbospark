@@ -1358,3 +1358,48 @@ fn split_q_gate_refuses_a_wrapping_element_count() {
         "a u32-wrapping heads * dim must be refused"
     );
 }
+
+/// `copy_u32` moves raw bits: signalling and payload NaNs, subnormals and
+/// negative zero arrive unchanged, at word offsets inside both buffers, and
+/// words outside the range are untouched. Misaligned or out-of-range calls
+/// refuse rather than dispatch.
+#[test]
+fn copy_u32_moves_every_bit_pattern() {
+    let mut context = MetalContext::new().expect("Metal device");
+    let words: Vec<u32> = (0..1031u32)
+        .map(|i| match i % 6 {
+            0 => 0x7f80_0001 | (i << 8), // signalling NaN with a payload
+            1 => 0x0000_0001 + i,        // FP32 subnormal
+            2 => 0x8000_0000,            // negative zero
+            3 => 0x7c01_fc01,            // two FP16 NaNs
+            4 => 0x0001_8001,            // two FP16 subnormals
+            _ => i.wrapping_mul(0x9e37_79b9),
+        })
+        .collect();
+    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let src = context.new_buffer_with_data(&bytes);
+    let dst = context.new_buffer_with_data(&vec![0xa5u8; bytes.len() + 64]);
+    let (src_off, dst_off, len) = (8u64, 36u64, (bytes.len() - 12) as u64);
+    let pass = context.begin_pass();
+    turbospark_gpu::encode_copy_u32(&mut context, &pass, (&src, src_off), (&dst, dst_off), len)
+        .expect("encode");
+    pass.commit_and_wait();
+    let got = unsafe { std::slice::from_raw_parts(dst.contents() as *const u8, bytes.len() + 64) };
+    let (src_off, dst_off, len) = (src_off as usize, dst_off as usize, len as usize);
+    assert_eq!(&got[dst_off..dst_off + len], &bytes[src_off..src_off + len]);
+    assert!(got[..dst_off].iter().all(|&b| b == 0xa5));
+    assert!(got[dst_off + len..].iter().all(|&b| b == 0xa5));
+
+    let pass = context.begin_pass();
+    for (s, d, n) in [
+        (2u64, 0u64, 8u64),
+        (0, 0, 6),
+        (0, 0, bytes.len() as u64 + 4),
+    ] {
+        assert!(
+            turbospark_gpu::encode_copy_u32(&mut context, &pass, (&src, s), (&dst, d), n).is_err(),
+            "copy_u32 from {s} to {d} of {n} bytes must refuse"
+        );
+    }
+    pass.commit_and_wait();
+}

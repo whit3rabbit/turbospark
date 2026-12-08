@@ -553,7 +553,7 @@ pub use short_conv::{encode_short_conv_decode, encode_short_conv_prefill};
 pub use short_conv_state::ShortConvStateManager;
 #[cfg(target_os = "macos")]
 pub use utility::{
-    encode_bias_add, encode_gelu_erf_mul, encode_gelu_mul, encode_logit_softcap,
+    encode_bias_add, encode_copy_u32, encode_gelu_erf_mul, encode_gelu_mul, encode_logit_softcap,
     encode_residual_add, encode_scalar_mul, encode_sigmoid, encode_sigmoid_gate_mul,
     encode_sigmoid_head_gate_mul, encode_sigmoid_scalar_mul, encode_silu, encode_silu_mul,
     encode_split_q_gate, encode_split_qkv, encode_steer_direction, SteerParams,
