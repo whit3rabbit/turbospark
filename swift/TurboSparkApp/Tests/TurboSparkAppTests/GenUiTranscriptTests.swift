@@ -233,7 +233,51 @@ final class GenUiTranscriptTests: XCTestCase {
             .write(toFile: dir + "/genui-system-prompt.txt", atomically: true, encoding: .utf8)
     }
 
+    /// A control the person moved keeps its value when the transcript row is
+    /// built again (a text size change, scrolling a lazy list, switching
+    /// chats). A fresh hosting view is the strongest form of that rebuild.
+    func testControlValuesSurviveRebuildingTheTranscript() async throws {
+        let model = AppModel()
+        defer { model.stopCronScheduler() }
+        // Fresh message ids, so no other test's writes are in the store.
+        let messages = Self.transcript.map { message -> AppChatMessage in
+            var copy = message
+            copy.id = UUID()
+            return copy
+        }
+        let first = try await hostTranscript(model: model, scheme: .light, width: 760, messages: messages)
+        let untouched = pixels(of: first)
+        // SwiftUI drives the NSStepper as bare arrows: one step up is a
+        // value of 1 sent through its action, after which it returns to 0.
+        let stepper = try XCTUnwrap(firstStepper(in: first))
+        stepper.doubleValue = stepper.doubleValue + stepper.increment
+        _ = stepper.sendAction(stepper.action, to: stepper.target)
+        try await Task.sleep(for: .milliseconds(100))
+        first.layoutSubtreeIfNeeded()
+        let stepped = pixels(of: first)
+        XCTAssertNotEqual(stepped, untouched, "the step did not reach the card")
+
+        let rebuilt = try await hostTranscript(model: model, scheme: .light, width: 760, messages: messages)
+        XCTAssertEqual(pixels(of: rebuilt), stepped, "the rebuilt card lost the stepped value")
+
+        // The same program in another message starts from its own default.
+        let other = try await hostTranscript(model: model, scheme: .light, width: 760)
+        XCTAssertEqual(pixels(of: other), untouched)
+    }
+
     // MARK: - Helpers
+
+    private func pixels(of view: NSView) -> Data {
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return Data() }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return rep.tiffRepresentation ?? Data()
+    }
+
+    private func firstStepper(in view: NSView) -> NSStepper? {
+        var found: NSStepper?
+        walk(view) { if found == nil, let stepper = $0 as? NSStepper { found = stepper } }
+        return found
+    }
 
     private func hostTranscript(
         model: AppModel, scheme: ColorScheme, width: CGFloat, largeText: Bool = false,
@@ -313,5 +357,35 @@ final class GenUiFormattingTests: XCTestCase {
         XCTAssertEqual(GenUiTree.snapped(6.61, min: 1, max: 12, step: 0.25), 6.5)
         XCTAssertEqual(GenUiTree.snapped(2_000_000, min: 0, max: 10, step: 3), 10)
         XCTAssertEqual(GenUiTree.snapped(-5, min: 0, max: 10, step: 3), 0)
+    }
+}
+
+@MainActor
+final class GenUiCardStateStoreTests: XCTestCase {
+    /// A card nobody touched is not kept, so a streaming reply (a new
+    /// program text per token) adds nothing.
+    func testOnlyTouchedCardsAreKept() {
+        let store = GenUiCardStateStore(capacity: 4)
+        for token in 0..<50 { _ = store.state(for: "partial \(token)") }
+        XCTAssertEqual(store.count, 0)
+
+        let state = store.state(for: "card")
+        state.values["rate"] = .double(4.5)
+        XCTAssertTrue(store.state(for: "card") === state)
+        XCTAssertEqual(store.state(for: "card").values["rate"], .double(4.5))
+    }
+
+    func testOldestTouchedCardIsDroppedPastCapacity() {
+        let store = GenUiCardStateStore(capacity: 2)
+        for name in ["a", "b", "c"] { store.state(for: name).values["x"] = .double(1) }
+        XCTAssertEqual(store.count, 2)
+        XCTAssertTrue(store.state(for: "a").values.isEmpty)
+        XCTAssertEqual(store.state(for: "c").values["x"], .double(1))
+    }
+
+    func testScopeSeparatesTheSameProgram() {
+        XCTAssertNotEqual(
+            GenUiCardStateStore.key(scope: "one", source: "root = Card()"),
+            GenUiCardStateStore.key(scope: "two", source: "root = Card()"))
     }
 }

@@ -27,6 +27,9 @@ when this file gets updated relative to the version bump and the tag.
   the code block frame, steppers beside their value, no tick marks on sliders
   with many stops, grouped control values (300,000), whole bar values without
   decimals, and a row of controls that stacks instead of truncating.
+- An interactive card keeps the values you set when its reply is redrawn
+  (text size change, scrolling, switching chats) for the rest of the app
+  session, instead of snapping back to the model's defaults.
 - Atkinson Hyperlegible Next replaces Geist as a bundled interface font, and
   Courier New is no longer offered as a code font. A profile that chose either
   falls back to System default.

@@ -310,6 +310,7 @@ struct ToolCallCardView: View {
                     model.composeInChat(text)
                 }
                 .id(call.id)
+                .environment(\.genUiCardScope, "\(call.id)")
             }
 
             if isExpanded || isPendingApproval || isActiveQuestionSet || isOfferedPlan {
