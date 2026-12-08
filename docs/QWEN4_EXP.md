@@ -573,8 +573,11 @@ verify wins, by a margin near the floor and KL-bounded. Next levers, in
 order of measured cost: per-row recurrent state in verify to drop the
 rollback re-run, then the exact verify's gap to the mma pair. tslab
 `capabilities` does not tag a grafted qwen4exp install with the `mtp`
-drafter (`families.rs` lists no drafter for qwen4exp, and its head check
-reads the qwen35 head tensor name), so no profile sweep targets it yet.
+drafter (`families.rs` lists no drafter for qwen4exp), so no profile sweep
+targets it yet. (Fixed in `0a0c38bd`: the head check already matched, since
+both families name the head `mtp.fc.weight`; only the drafter list was
+empty. A grafted install now gets `drafter` and `mtp`, and the profile's
+`spec_block` sweep applies to it.)
 
 ### Per-row recurrent state in verify (2026-12-07)
 
@@ -631,6 +634,56 @@ captures add to the verify is not priced here; the copies move about twice
 the captured bytes (about 123 MiB per captured row). The
 `qwen4exp-mtp-verify-profile` round costs and the medium-review sweep were
 not re-run.
+
+### MTP sweep with per-row restore, two prompts (2026-12-07)
+
+Tree at `68a89117` (chunked priming, batched verify lm_head, per-row
+restore, opt-in matrix-unit verify). Two experiments, one per workload, each
+with its own null floor first: the grafted UD-Q4_K_XL install, 128 decode
+tokens, every arm 64 slots streamed, Apple M4 Max on AC, preflight clean,
+swap about 9 to 10 GB, 3 clean pairs per verdict. Every speculative arm's
+`engaged` list shows the per-row restore. The effect floor tslab applied is
+its 2% minimum: both null floors came out below it (1.40% and 0.91%).
+
+`qwen4exp-mtp-sweep-20261207e-review`, `protocol:medium-review`, null floor
+`1796694634911-9195-16`:
+
+| Arm | Verdict (decode_tok_s vs plain) | 95% CI | Ledger id |
+| --- | --- | --- | --- |
+| `~mtp:2` + `qwen4_verify_mma=1` | win, +11.7% | [+10.6%, +12.5%] | `1796695248178-37463-79` |
+| `~mtp:1` + `qwen4_verify_mma=1` | noise, +9.5% | [-13.2%, +32.3%] | `1796695248174-37463-78` |
+| `~mtp:3` + `qwen4_verify_mma=1` | noise, -1.6% | [-3.8%, +0.7%] | `1796695248182-37463-80` |
+| `~mtp:1` | noise, -3.9% | [-6.3%, +26.6%] | `1796695248166-37463-76` |
+| `~mtp:2` | noise, -8.6% | [-11.4%, +25.3%] | `1796695248170-37463-77` |
+
+`qwen4exp-mtp-sweep-20261207e-code`, `messages:crates/lab/workloads/code.messages.json`
+(merge two sorted lists in Python, then explain the complexity), null floor
+`1796695340381-52358-16`:
+
+| Arm | Verdict (decode_tok_s vs plain) | 95% CI | Ledger id |
+| --- | --- | --- | --- |
+| `~mtp:3` + `qwen4_verify_mma=1` | win, +52.4% | [+14.2%, +55.2%] | `1796695772137-74347-84` |
+| `~mtp:2` + `qwen4_verify_mma=1` | win, +36.6% | [+29.3%, +63.8%] | `1796695772133-74347-83` |
+| `~mtp:1` + `qwen4_verify_mma=1` | win, +26.0% | [+18.2%, +60.8%] | `1796695772129-74347-82` |
+| `~mtp:2` (exact, lossless) | win, +15.8% | [+15.8%, +58.1%] | `1796695772125-74347-81` |
+| `~mtp:1` (exact, lossless) | noise, -6.3% | [-7.6%, +6.4%] | `1796695772121-74347-80` |
+
+Read with care. Plain decode drifted widely inside each sweep (review 22.2
+to 29.8, code 14.4 to 25.5 tok/s), which is why several intervals are
+wide and asymmetric; the wins hold in every clean pair, but the medians
+carry that drift. Against the 64-slot sweep before the per-row restore
+(`qwen4exp-mtp-sweep-20261207d`, same review workload), exact block 2 moved
+from a 24.5% loss to noise and mma block 2 from untested to a win, consistent
+with the restore removing the 16 to 50 ms replay per partial round.
+Acceptance depends on the prompt: code is predictable enough that deeper
+drafts pay, a review is not. The `qwen4_verify_mma` arms are KL-bounded, not
+lossless; exact block 2 on code is the first lossless win.
+
+Recommendation: MTP stays opt-in and off by default. For a code-heavy
+workload, block 2 with the exact verify is a lossless win on this install,
+and block 2 or 3 with the matrix-unit verify is faster still within the KL
+bound. A default needs the user's decision, a wider prompt set, and a quiet
+host for tighter intervals.
 
 ## Evidence map
 
