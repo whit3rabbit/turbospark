@@ -685,6 +685,53 @@ and block 2 or 3 with the matrix-unit verify is faster still within the KL
 bound. A default needs the user's decision, a wider prompt set, and a quiet
 host for tighter intervals.
 
+### MTP memory counted at open (2026-12-07)
+
+Before this, no memory check counted the head. The open-time context check
+(`runtime::resolve_open_context`, called by `turbospark-check`, the server
+and `ts_session_open` before the runner opens) now resolves a qwen4_exp open
+that names an MTP depth with `model_io::resolve_max_context_with_qwen4_mtp`.
+The head's KV and QSA rows join the trunk's per-token cost, and its fixed
+terms join the commitment (in the `slot_cache` term, so a custom
+`--load-guard` ceiling counts them). The terms come from
+`model_io::qwen4_mtp_draft_bytes`, derived from the arch and the install's
+`mtpLayers` stride. At the 35B-A3B shape, 64 slots, the 4,096 default
+context and depth 3:
+
+| Term | Bytes | Derivation |
+| --- | --- | --- |
+| Head KV | 8,388,608 (8.0 MiB) | 1 full layer x 2 KV heads x 256 x 2 B x K and V x 4,096 (FP16 whatever `--kv-bits` says) |
+| Head QSA | 1,323,032 (1.3 MiB) | one layer of the indexer at 4,096, no score buffer |
+| Head scratch | 1,179,648 (1.1 MiB) | 16 rows x (4 x 4 x 2,048 + 2 x 2,048) halves |
+| Head expert slots | 213,909,504 (204.0 MiB) | 64 slots x 3,342,336 (Q8_0 `mtpLayers` stride) |
+| Verify scratch | 10,494,976 (10.0 MiB) | GPU all-rows logits and normed (16 rows), host round logits ((depth + 2) x vocab) |
+| Per-row verify state | 193,609,728 (184.6 MiB) | 3 rows x 64,536,576 (30 x (2 MiB + 48 KiB) + 144 KiB PLE tail) |
+| Total | 428,905,496 (409.0 MiB) | |
+
+The per-row state is counted at `min(depth, 4)` rows, the most a verify of
+`depth + 1` rows captures, so depth 4 and up count 246.2 MiB. On this 36 GB
+M4 Max the default open resolves 128 wired slots, so the head's slots are
+408.0 MiB and the real open printed
+`mtp: the qwen4_exp draft head counts 613.0 MiB (...)` at `--max-context
+4096 --speculative 3`.
+
+Behavior, by the check's own rules: `--max-context auto` resolves a smaller
+window that holds the head too (never larger than without it), and a named
+window that no longer fits is refused as `ContextRefused::Qwen4Mtp`, naming
+the drafter, its depth, the per-term bytes, and whether the request fits
+without speculative drafting. An open that names no depth, any other family,
+and an install with no `mtpLayers` entry take the trunk-only resolver
+unchanged. The per-row cap is not lowered to fit: the refusal comes first.
+
+Not counted: `ts_recommend_json`, `ts_probe_json` and the context ladder
+(`catalog::fit`) take no speculation input, so the Swift fit UI still shows
+trunk-only figures; an `open_with_slot_policy` open driven by
+`TURBOSPARK_MTP_DRAFT` alone has no context check at all (as for the trunk);
+the auto slot count and the wire limit do not include the head's unwired
+slots. Tests: `qwen4_mtp_budget_tests.rs` (hand counts at the 35B and a tiny
+shape, exact-budget and one-byte-short decisions, Auto shrink) and
+`qwen4exp_mtp_preflight.rs` (`resolve_open_context` on a synthetic install).
+
 ## Evidence map
 
 | Date | Landed | Commit(s) |
