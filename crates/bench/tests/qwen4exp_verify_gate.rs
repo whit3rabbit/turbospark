@@ -170,10 +170,8 @@ fn verify_rows_and_rollback_are_bit_identical_on_the_real_install() {
             "{slots} slots: re-verified row after rollback"
         );
         let mut step = vec![LogitValue::from_f32(0.0); vocab];
-        for position in base + 1..n + DECODE {
-            runner
-                .produce(tokens[position], position, &mut step)
-                .unwrap();
+        for (position, &token) in tokens.iter().enumerate().take(n + DECODE).skip(base + 1) {
+            runner.produce(token, position, &mut step).unwrap();
             assert_eq!(
                 first_diff(&bits(&step), want(position)),
                 None,
