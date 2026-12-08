@@ -9,7 +9,9 @@
 //! reference is a sequential walk over the prompt plus `DECODE` greedy tokens.
 //! Each trial reaches the verify base through chunked prefill with the
 //! KL-bounded matrix-unit pair off, which `qwen4exp_grouped_prefill_gate.rs`
-//! holds bit-identical to the walk.
+//! holds bit-identical to the walk. `row_state_restore_is_bit_identical_on_the_real_install`
+//! holds a partial round restored from the verify's per-row capture to the
+//! walk's recurrent state, byte for byte.
 //!
 //!   TURBOSPARK_QWEN4EXP_INSTALL_DIR=~/.turbospark/models/text/qwen4-35b-a3b-q4kxl.gturbo \
 //!     cargo test --release -p turbospark-bench --test qwen4exp_verify_gate \
@@ -202,5 +204,136 @@ fn verify_rows_and_rollback_are_bit_identical_on_the_real_install() {
             );
         }
         eprintln!("  retaining rollback then decode: bit-identical");
+    }
+}
+
+/// The verify's per-row capture (`families/qwen4/verify.rs`,
+/// `Qwen4RowStates`): a partial round's retaining rollback restores the
+/// state after its last kept row instead of replaying. At several widths and
+/// keep counts it must leave the recurrent state (every GDN layer's state and
+/// conv tail, the PLE conv tail and n-gram context, QSA pooled blocks,
+/// `wide_x` row 0, the KV position) byte-identical to sequential decode of
+/// the kept prefix, and decode must continue as plain decode does. Keeps past
+/// the capture cap (4 rows) take the replay, held to the same bytes.
+#[test]
+#[ignore = "needs a real K-quant qwen4_exp install (TURBOSPARK_QWEN4EXP_INSTALL_DIR)"]
+fn row_state_restore_is_bit_identical_on_the_real_install() {
+    let Some(dir) = install_dir() else {
+        eprintln!("qwen4exp_verify_gate: no install; skipping");
+        return;
+    };
+    // (width, keep): every keep a block-1 to block-3 round can end on, a
+    // block-4 round keeping four, deeper blocks inside and past the cap.
+    const CASES: [(usize, usize); 10] = [
+        (2, 1),
+        (3, 2),
+        (4, 1),
+        (4, 2),
+        (4, 3),
+        (5, 4),
+        (9, 3),
+        (16, 4),
+        (9, 5),
+        (16, 8),
+    ];
+    const CAP: usize = 4;
+    let slots = 64;
+    let (mut runner, tokenizer) =
+        open_model_runner_with_context(&dir, slots, MAX_CONTEXT).expect("real install opens");
+    runner.set_qwen4_prefill_mma(false);
+    let case = PROTOCOL_CASES
+        .iter()
+        .find(|c| c.id == "medium-review")
+        .expect("protocol has the medium case");
+    let rendered = tokenizer
+        .apply_chat_template(&[Message::new(Role::User, case.content)])
+        .expect("chat template renders");
+    let prompt = tokenizer.encode(&rendered, false);
+    let n = prompt.len();
+    let vocab = runner.vocab_size();
+    let base = n;
+    let from = n - 1;
+    let (tokens, rows) = sequential(&mut runner, &prompt, from);
+    let want = |position: usize| &rows[position - from];
+
+    // Sequential decode's state after `base + keep` tokens, per keep used.
+    let mut keeps: Vec<usize> = CASES.iter().map(|&(_, k)| k).collect();
+    keeps.sort_unstable();
+    keeps.dedup();
+    runner.reset();
+    let mut step = vec![LogitValue::from_f32(0.0); vocab];
+    let mut states = std::collections::HashMap::new();
+    for (position, &token) in tokens
+        .iter()
+        .enumerate()
+        .take(base + keeps[keeps.len() - 1])
+    {
+        runner.produce(token, position, &mut step).unwrap();
+        let cursor = position + 1;
+        if cursor > base && keeps.contains(&(cursor - base)) {
+            let state = runner.qwen4_recurrent_state().expect("qwen4_exp");
+            states.insert(cursor - base, state);
+        }
+    }
+    let row_bytes = {
+        let s = &states[&1];
+        (s.gdn.len() + s.ple_tail.len()) as f64 / (1 << 20) as f64
+    };
+    eprintln!(
+        "qwen4exp_verify_gate: {slots} slots, {n} prompt tokens; per-row capture {row_bytes:.1} \
+         MiB, {:.1} MiB at the {CAP}-row cap, {:.1} MiB uncapped at width 16",
+        row_bytes * CAP as f64,
+        row_bytes * 15.0
+    );
+
+    for (width, keep) in CASES {
+        prefill_to(&mut runner, &tokens[..base]);
+        let point = runner.checkpoint();
+        let mut feed = tokens[base..base + keep].to_vec();
+        feed.extend((keep..width).map(|i| ((tokens[base + i] as usize + 7 * i) % vocab) as i32));
+        let mut logits = vec![LogitValue::from_f32(0.0); width * vocab];
+        runner
+            .produce_batched(&feed, base, &mut logits)
+            .expect("verify succeeds");
+        let before = runner.qwen4_row_state_restores().unwrap();
+        runner
+            .rollback_retaining(&point, keep)
+            .expect("retaining rollback succeeds");
+        let restored = runner.qwen4_row_state_restores().unwrap() - before;
+        assert_eq!(
+            restored,
+            u64::from(keep <= CAP),
+            "width {width} keep {keep}: restored from the capture"
+        );
+        let got = runner.qwen4_recurrent_state().unwrap();
+        let reference = &states[&keep];
+        let label = format!("width {width} keep {keep}");
+        assert_eq!(got.position, reference.position, "{label}: position");
+        assert!(got.gdn == reference.gdn, "{label}: GDN state differs");
+        assert!(
+            got.ple_tail == reference.ple_tail,
+            "{label}: PLE tail differs"
+        );
+        assert_eq!(got.ngram, reference.ngram, "{label}: n-gram context");
+        assert!(
+            got.qsa == reference.qsa,
+            "{label}: QSA pooled blocks differ"
+        );
+        assert!(
+            got.wide_row0 == reference.wide_row0,
+            "{label}: wide_x row 0 differs"
+        );
+        for (position, &token) in tokens.iter().enumerate().skip(base + keep).take(3) {
+            runner.produce(token, position, &mut step).unwrap();
+            assert_eq!(
+                first_diff(&bits(&step), want(position)),
+                None,
+                "{label}: decode at {position} after the rollback differs"
+            );
+        }
+        eprintln!(
+            "  width {width} keep {keep}: {} state bit-identical, decode bit-identical",
+            if keep <= CAP { "restored" } else { "replayed" }
+        );
     }
 }
