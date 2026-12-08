@@ -182,7 +182,7 @@ mod state;
 mod verify;
 
 pub(crate) use mtp::Qwen4MtpHead;
-pub use mtp::Qwen4MtpProbe;
+pub use mtp::{Qwen4MtpProbe, Qwen4MtpState};
 pub(crate) use state::RealQwen4State;
 pub(crate) use verify::Qwen4Checkpoint;
 

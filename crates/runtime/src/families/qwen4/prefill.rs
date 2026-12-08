@@ -52,8 +52,10 @@
 //!
 //! Matches `produce.rs`'s current feature set rather than gemma4's: no
 //! steering, no residual capture (this family's sequential decode calls
-//! neither), no drafter -- out of scope for this cut, `mod.rs`'s own doc.
-//! An image prompt carries its own copy of `produce.rs`'s two vision halves,
+//! neither). The one drafter, the MTP head, primes after each micro-batch
+//! from the rows it leaves in `wide_x`
+//! (`prefill_chunk_real_qwen4_priming_mtp`, `mtp.rs`). An image prompt
+//! carries its own copy of `produce.rs`'s two vision halves,
 //! the tower-row blit and the mRoPE angle, and
 //! `tests/qwen4exp_vision_synthetic.rs` holds the two drivers together.
 //!
@@ -97,6 +99,15 @@ pub(crate) struct Qwen4PrefillArms {
     pub(crate) mma: bool,
 }
 
+/// What a chunk primes beside the trunk, after each micro-batch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Priming {
+    None,
+    /// The MTP head over the micro-batch's rows; the prompt token after
+    /// this chunk, `None` when the chunk ends the prompt.
+    Mtp(Option<i32>),
+}
+
 /// Which rows of a micro-batch run the output head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Qwen4Head {
@@ -120,6 +131,59 @@ impl RealForwardRunner {
         tokens: &[i32],
         start_position: usize,
         logits: &mut [LogitValue],
+    ) -> Result<(), RealForwardError> {
+        self.prefill_chunk_real_qwen4_inner(tokens, start_position, logits, Priming::None)
+    }
+
+    /// Whether a speculative prompt can take [`Self::prefill_chunk_real_qwen4_priming_mtp`]:
+    /// an open MTP head, a text prompt, and the default driver (a tapped run
+    /// walks `produce`; the bank and wide experiments are measuring arms).
+    pub(crate) fn qwen4_chunked_drafter_prefill(&self) -> bool {
+        self.prompt_vision.is_none()
+            && self.real_qwen4.as_ref().is_some_and(|q| {
+                q.mtp.is_some() && q.tap_capture.is_none() && q.prefill_experiment.is_none()
+            })
+    }
+
+    /// [`Self::prefill_chunk_real_qwen4`] with the MTP head open, priming it
+    /// after each micro-batch over every position whose next token is known,
+    /// the pairs the token walk primes with `prime_drafter`. `next_token` is
+    /// the prompt token after this chunk, `None` when the chunk ends the
+    /// prompt. The trunk runs exactly the arms a plain chunk runs.
+    pub(crate) fn prefill_chunk_real_qwen4_priming_mtp(
+        &mut self,
+        tokens: &[i32],
+        start_position: usize,
+        logits: &mut [LogitValue],
+        next_token: Option<i32>,
+    ) -> Result<(), RealForwardError> {
+        if !self.qwen4_mtp_open() {
+            return Err(RealForwardError::Unsupported(
+                "MTP-priming chunked prefill needs an open MTP head".to_string(),
+            ));
+        }
+        if !self.qwen4_chunked_drafter_prefill() {
+            return Err(RealForwardError::Unsupported(
+                "the qwen4_exp MTP head primes from the default chunked prefill only: not an \
+                 image prompt, a tapped run or a prefill experiment"
+                    .to_string(),
+            ));
+        }
+        foundation::engaged!("qwen4_mtp_chunked_prefill");
+        self.prefill_chunk_real_qwen4_inner(
+            tokens,
+            start_position,
+            logits,
+            Priming::Mtp(next_token),
+        )
+    }
+
+    fn prefill_chunk_real_qwen4_inner(
+        &mut self,
+        tokens: &[i32],
+        start_position: usize,
+        logits: &mut [LogitValue],
+        priming: Priming,
     ) -> Result<(), RealForwardError> {
         if tokens.is_empty() {
             return Err(RealForwardError::Unsupported(
@@ -182,6 +246,7 @@ impl RealForwardRunner {
                             rows,
                             resources.bank.as_mut(),
                             arms,
+                            priming,
                         )
                     });
                     let footprint = gpu::process_footprint();
@@ -205,6 +270,7 @@ impl RealForwardRunner {
             qwen4_prefill_rows(),
             None,
             arms,
+            priming,
         )
     }
 
@@ -269,6 +335,7 @@ impl RealForwardRunner {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn walk_qwen4_prefill(
         &mut self,
         tokens: &[i32],
@@ -277,6 +344,7 @@ impl RealForwardRunner {
         rows: usize,
         mut bank: Option<&mut prefill_bank::PrefillBank>,
         arms: Qwen4PrefillArms,
+        priming: Priming,
     ) -> Result<(), RealForwardError> {
         let mut offset = 0usize;
         while offset < tokens.len() {
@@ -294,6 +362,21 @@ impl RealForwardRunner {
                 bank.as_deref_mut(),
                 arms,
             )?;
+            if let Priming::Mtp(chunk_next) = priming {
+                // The micro-batch has completed and left one pre-mixer row
+                // per token in `wide_x`; the token after its last row is the
+                // next micro-batch's first, or the chunk's `next`.
+                let after = if last {
+                    chunk_next
+                } else {
+                    Some(tokens[offset + take])
+                };
+                self.qwen4_mtp_prime_micro_batch(
+                    &tokens[offset..offset + take],
+                    start_position + offset,
+                    after,
+                )?;
+            }
             offset += take;
         }
         Ok(())

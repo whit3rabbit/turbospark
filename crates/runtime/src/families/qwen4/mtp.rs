@@ -35,9 +35,15 @@
 //!   `num_layers`, which no trunk loop reaches.
 //!
 //! `h` is read from row `h_row` of the trunk's `wide_x`, where `produce`
-//! and the verify leave the last row's pre-mixer residual. The step writes
-//! its output residual back to row 0 there, which is what a chained step
-//! reads, and the next trunk pass re-embeds every row it uses.
+//! and the verify leave the last row's pre-mixer residual. A drafting step
+//! writes its output residual back to row 0 there, which is what a chained
+//! step reads, and the next trunk pass re-embeds every row it uses. A
+//! priming step (no logits) runs only as far as the attention block: the KV
+//! and QSA row is all it is for.
+//!
+//! A chunked prompt prefill primes a whole micro-batch at once
+//! ([`RealForwardRunner::qwen4_mtp_prime_rows`]): the same per-row kernels
+//! with the projections as M-row GEMMs, bit-exact against the per-row step.
 //!
 //! Opened only under an explicit `TURBOSPARK_MTP_DRAFT=<depth>`: `Auto`
 //! builds nothing for this family, so an install with a head is
@@ -46,11 +52,12 @@
 use foundation::LogitValue;
 
 use super::attn::encode_full_attention_block;
-use super::hc::encode_hyper_connection;
+use super::batched::{encode_attention_in_proj_batched, BatchedGemvScratch, PreProjected};
+use super::hc::{encode_hyper_connection, encode_hyper_connection_rows, HcRows};
 use super::moe;
 use super::{layer_tensor, rms_norm_grouped, RMS_EPS};
 use crate::real_forward::RealForwardRunner;
-use crate::real_forward_dispatch::{encode_embed_any, encode_gemv_any};
+use crate::real_forward_dispatch::{encode_embed_any, encode_gemm_any, encode_gemv_any};
 use crate::real_forward_types::{RealForwardError, MAX_PREFILL_BATCH};
 use crate::real_forward_utils::{entry, norm_view};
 use crate::vision::RopePosition;
@@ -72,13 +79,14 @@ pub(crate) struct Qwen4MtpHead {
     kv: gpu::KvCacheManager,
     /// Swapped with `RealQwen4State::qsa` around the head's attention.
     qsa: Option<gpu::QsaIndexerCacheManager>,
-    /// `[hc][2 * hidden]`: per stream, `[e_n ; h_n[s]]`.
+    /// `[rows][hc][2 * hidden]`: per stream, `[e_n ; h_n[s]]`.
     concat: gpu::MetalBuffer,
-    /// `[hc * hidden]`: `h_n`, then reused for `e` and `e_n`.
+    /// `[rows][hc * hidden]`: `h_n`.
     h_norm: gpu::MetalBuffer,
+    /// `[rows][hidden]`: `e`, then `e_n`.
     e_raw: gpu::MetalBuffer,
     e_norm: gpu::MetalBuffer,
-    /// `[hc * hidden]`: the head's residual stream for one step.
+    /// `[rows][hc * hidden]`: the head's residual stream. A step uses row 0.
     wide: gpu::MetalBuffer,
 }
 
@@ -154,17 +162,19 @@ impl Qwen4MtpHead {
 
         let hidden = arch.hidden_size as usize;
         let hc = arch.hyper_connections.mult as usize;
-        let halfs = |n: usize| context.new_output_buffer((n.max(1) * 2) as u64);
+        // `MAX_PREFILL_BATCH` rows each, for the batched prime
+        // (`qwen4_mtp_prime_rows`); a single step uses row 0. About 1 MiB.
+        let rows = |n: usize| context.new_output_buffer((MAX_PREFILL_BATCH * n.max(1) * 2) as u64);
         Ok(Some(Self {
             layer,
             depth,
             kv,
             qsa: Some(qsa),
-            concat: halfs(hc * 2 * hidden),
-            h_norm: halfs(hc * hidden),
-            e_raw: halfs(hidden),
-            e_norm: halfs(hidden),
-            wide: halfs(hc * hidden),
+            concat: rows(hc * 2 * hidden),
+            h_norm: rows(hc * hidden),
+            e_raw: rows(hidden),
+            e_norm: rows(hidden),
+            wide: rows(hc * hidden),
         }))
     }
 }
@@ -446,6 +456,20 @@ impl RealForwardRunner {
             RopePosition::Sequential,
             None,
         )?;
+        // A priming step stops here. The KV and QSA rows it exists for are
+        // written by the attention block; everything after (inject, MoE,
+        // mixer) only builds the head's output residual, and the next reader
+        // of `wide_x` row 0 after a priming step is a trunk pass that
+        // re-embeds it (`produce`, the verify) or a prime of a later row.
+        if !with_logits {
+            pass.commit_checked().map_err(gpu_err)?.wait();
+            if let Some(l) = qwen4.qsa.first_nan_score_layer() {
+                return Err(RealForwardError::Unsupported(format!(
+                    "MTP head (layer {l}): QSA indexer produced a NaN block score"
+                )));
+            }
+            return Ok(());
+        }
         gpu::encode_hc_inject_add(
             context,
             &pass,
@@ -572,6 +596,335 @@ impl RealForwardRunner {
 }
 
 impl RealForwardRunner {
+    /// Primes the head over a completed chunked-prefill micro-batch of
+    /// `tokens` at `start`: row `t` of `wide_x` holds `h` for `start + t`,
+    /// paired with the token at `start + t + 1` (the next row's, or `after`
+    /// for the last row). `after == None` ends the prompt: that row is not
+    /// primed (the first draft step takes it) and is copied to row 0, where
+    /// that step reads `h`, as the token walk leaves it.
+    ///
+    /// One command buffer for the micro-batch ([`Self::qwen4_mtp_prime_rows`]);
+    /// `TURBOSPARK_MTP_BATCHED_PRIME=0` primes row by row through
+    /// [`Self::qwen4_mtp_step`] instead, the reference the gate holds it to.
+    pub(crate) fn qwen4_mtp_prime_micro_batch(
+        &mut self,
+        tokens: &[i32],
+        start: usize,
+        after: Option<i32>,
+    ) -> Result<(), RealForwardError> {
+        let m = tokens.len();
+        let mut next: Vec<i32> = tokens.get(1..).unwrap_or_default().to_vec();
+        next.extend(after);
+        let copy_to_row0 = (after.is_none() && m > 1).then_some(m - 1);
+        if self.mtp_batched_prime {
+            foundation::engaged!("qwen4_mtp_batched_prime");
+            return self.qwen4_mtp_prime_rows(&next, start, copy_to_row0);
+        }
+        // A priming step reads row `t` and writes no row of `wide_x`.
+        for (t, &token) in next.iter().enumerate() {
+            self.qwen4_mtp_step(token, start + t, t, None)?;
+        }
+        if let Some(row) = copy_to_row0 {
+            let pass = self.context.begin_pass_labeled("mtp last prompt row");
+            self.encode_qwen4_wide_row_to_row0(&pass, row)?;
+            pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
+        }
+        Ok(())
+    }
+
+    fn encode_qwen4_wide_row_to_row0(
+        &mut self,
+        pass: &gpu::PassEncoder,
+        row: usize,
+    ) -> Result<(), RealForwardError> {
+        let qwen4 = self.real_qwen4.as_ref().expect("qwen4 state");
+        let wide = (qwen4.hc_count * self.arch.hidden_size as usize) as u32;
+        gpu::encode_dflash_copy_rows(
+            &mut self.context,
+            pass,
+            (&qwen4.wide_x, row as u64 * u64::from(wide) * 2),
+            (&qwen4.wide_x, 0),
+            1,
+            wide,
+            wide,
+        )
+        .map_err(RealForwardError::Gpu)
+    }
+
+    /// [`Self::qwen4_mtp_step`] without logits over `next_tokens.len()` rows
+    /// at once: row `t` of `wide_x` holds `h` for `start + t` and
+    /// `next_tokens[t]` is the token at `start + t + 1`. Writes the head's
+    /// KV and QSA rows `[start, start + k)`, then copies row `copy_to_row0`
+    /// of `wide_x` to row 0 when asked; no other row of `wide_x` is written.
+    ///
+    /// The same kernels as the step, per row, except that `fc`, the attention
+    /// hyper-connection and the q/k/v/indexer projections run as M-row
+    /// GEMMs (`encode_gemm_any`, bit-exact against the step's GEMVs; the
+    /// matrix-unit Q8_0 GEMM is never used here). The rows still enter the
+    /// attention block one at a time in increasing position, which is what
+    /// keeps the QSA pooled blocks equal to the step's.
+    pub(crate) fn qwen4_mtp_prime_rows(
+        &mut self,
+        next_tokens: &[i32],
+        start: usize,
+        copy_to_row0: Option<usize>,
+    ) -> Result<(), RealForwardError> {
+        let k = next_tokens.len();
+        let vocab = self.arch.vocab_size as usize;
+        if k > MAX_PREFILL_BATCH || copy_to_row0.is_some_and(|r| r >= MAX_PREFILL_BATCH) {
+            return Err(RealForwardError::Unsupported(format!(
+                "MTP batched prime of {k} rows (row-0 copy {copy_to_row0:?}) does not fit \
+                 wide_x's {MAX_PREFILL_BATCH} rows"
+            )));
+        }
+        if let Some(&bad) = next_tokens.iter().find(|&&t| (t as usize) >= vocab) {
+            return Err(RealForwardError::Unsupported(format!(
+                "prime token id {bad} outside vocab {vocab}"
+            )));
+        }
+        let qwen4 = self
+            .real_qwen4
+            .as_mut()
+            .ok_or_else(|| RealForwardError::Unsupported("not a qwen4_exp install".to_string()))?;
+        let mut head = qwen4.mtp.take().ok_or_else(|| {
+            RealForwardError::Unsupported("no MTP head state to prime".to_string())
+        })?;
+        let cursor = head.kv.position();
+        if start != cursor {
+            qwen4.mtp = Some(head);
+            return Err(RealForwardError::Unsupported(format!(
+                "MTP batched prime at position {start} but the head's KV covers [0, {cursor})"
+            )));
+        }
+        let mut head_qsa = head.qsa.take().expect("the head's QSA state is home");
+        std::mem::swap(&mut qwen4.qsa, &mut head_qsa);
+        qwen4.qsa.clear_selection_errors();
+        let result = self.qwen4_mtp_encode_prime_rows(&head, next_tokens, start, copy_to_row0);
+        let qwen4 = self.real_qwen4.as_mut().expect("checked above");
+        std::mem::swap(&mut qwen4.qsa, &mut head_qsa);
+        head.qsa = Some(head_qsa);
+        if result.is_ok() {
+            head.kv.advance_by(k);
+        }
+        qwen4.mtp = Some(head);
+        result
+    }
+
+    /// The encode half of [`Self::qwen4_mtp_prime_rows`], run while the
+    /// head's QSA state is swapped in. One pass, waited before returning.
+    fn qwen4_mtp_encode_prime_rows(
+        &mut self,
+        head: &Qwen4MtpHead,
+        next_tokens: &[i32],
+        start: usize,
+        copy_to_row0: Option<usize>,
+    ) -> Result<(), RealForwardError> {
+        let arch = self.arch.clone();
+        let hidden = arch.hidden_size as usize;
+        let vocab = arch.vocab_size as usize;
+        let k = next_tokens.len();
+        let gpu_err = RealForwardError::Gpu;
+        let embed_name = "language_model.model.embed_tokens.weight";
+
+        let pass = self.context.begin_pass_labeled("mtp batched prime");
+        let (context, weights, index, scratch, qwen4) = (
+            &mut self.context,
+            &self.weights,
+            &self.index,
+            &self.scratch,
+            self.real_qwen4.as_mut().expect("checked by the caller"),
+        );
+        let hc = qwen4.hc_count;
+        let wide_dim = hc * hidden;
+        let centered = qwen4.norms_centered;
+        let wide_row = |t: usize| (t * wide_dim * 2) as u64;
+        let row = |t: usize| (t * hidden * 2) as u64;
+
+        if k > 0 {
+            // fc's input per row, built exactly as a step builds row 0's.
+            let w_h = norm_view(weights, index, NORM_HIDDEN, wide_dim)?;
+            let w_e = norm_view(weights, index, NORM_EMBEDDING, hidden)?;
+            for (t, &token) in next_tokens.iter().enumerate() {
+                rms_norm_grouped(
+                    centered,
+                    context,
+                    &pass,
+                    (&qwen4.wide_x, wide_row(t)),
+                    w_h,
+                    (&head.h_norm, wide_row(t)),
+                    1,
+                    wide_dim as u32,
+                    RMS_EPS,
+                )
+                .map_err(gpu_err)?;
+                encode_embed_any(
+                    context,
+                    &pass,
+                    weights,
+                    index,
+                    embed_name,
+                    (&head.e_raw, row(t)),
+                    token as u32,
+                    hidden as u32,
+                    vocab,
+                    1.0,
+                )?;
+                rms_norm_grouped(
+                    centered,
+                    context,
+                    &pass,
+                    (&head.e_raw, row(t)),
+                    w_e,
+                    (&head.e_norm, row(t)),
+                    1,
+                    hidden as u32,
+                    RMS_EPS,
+                )
+                .map_err(gpu_err)?;
+                let concat_row = (t * hc * 2 * hidden * 2) as u64;
+                gpu::encode_copy_rows_fp16_strided(
+                    context,
+                    &pass,
+                    (&head.e_norm, row(t)),
+                    (&head.concat, concat_row),
+                    hc as u32,
+                    hidden as u32,
+                    0,
+                    2 * hidden as u32,
+                )
+                .map_err(gpu_err)?;
+                gpu::encode_copy_rows_fp16_strided(
+                    context,
+                    &pass,
+                    (&head.h_norm, wide_row(t)),
+                    (&head.concat, concat_row + (hidden * 2) as u64),
+                    hc as u32,
+                    hidden as u32,
+                    hidden as u32,
+                    2 * hidden as u32,
+                )
+                .map_err(gpu_err)?;
+            }
+            // fc over every (row, stream) pair: `k * hc` rows of `concat`
+            // into `k * hc` hidden-wide rows of `wide`, which is the
+            // `[rows][hc * hidden]` layout the hyper-connection reads.
+            let pairs = k * hc;
+            let mut first = 0;
+            while first < pairs {
+                let n = (pairs - first).min(gpu::MAX_BATCH_ROWS);
+                encode_gemm_any(
+                    context,
+                    &pass,
+                    weights,
+                    index,
+                    FC,
+                    hidden,
+                    2 * hidden,
+                    (&head.concat, (first * 2 * hidden * 2) as u64),
+                    (&head.wide, (first * hidden * 2) as u64),
+                    n,
+                )?;
+                first += n;
+            }
+
+            if qwen4.batched_gemv.is_none() {
+                qwen4.batched_gemv = Some(BatchedGemvScratch::new(context, &arch, qwen4));
+            }
+            // Held outside `qwen4` so the attention block can take `qwen4`
+            // mutably; put back on every path.
+            let mut rows = qwen4.batched_gemv.take().expect("allocated above");
+            rows.q8_mma = false;
+            let result = encode_head_attention_rows(
+                context, &pass, weights, index, &arch, qwen4, scratch, head, &rows, start, k,
+            );
+            qwen4.batched_gemv = Some(rows);
+            result?;
+        }
+        if let Some(r) = copy_to_row0 {
+            // After every read of row 0 above.
+            gpu::encode_dflash_copy_rows(
+                context,
+                &pass,
+                (&qwen4.wide_x, wide_row(r)),
+                (&qwen4.wide_x, 0),
+                1,
+                wide_dim as u32,
+                wide_dim as u32,
+            )
+            .map_err(gpu_err)?;
+        }
+        pass.commit_checked().map_err(gpu_err)?.wait();
+        if let Some(l) = qwen4.qsa.first_nan_score_layer() {
+            return Err(RealForwardError::Unsupported(format!(
+                "MTP head (layer {l}): QSA indexer produced a NaN block score"
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// The head layer's attention half over `k` primed rows of `head.wide`:
+/// the hyper-connection and input projections once over the rows, then each
+/// row's attention block (KV write, QSA raw key and pooling) in increasing
+/// position. The output projection and everything after it are skipped, as
+/// a priming step skips them.
+#[allow(clippy::too_many_arguments)]
+fn encode_head_attention_rows(
+    context: &mut gpu::MetalContext,
+    pass: &gpu::PassEncoder,
+    weights: &gpu::ResidentGpuWeights,
+    index: &model_io::ResidentIndex,
+    arch: &model_io::ArchConfig,
+    qwen4: &mut super::state::RealQwen4State,
+    scratch: &crate::real_forward_types::DecodeScratch,
+    head: &Qwen4MtpHead,
+    rows: &BatchedGemvScratch,
+    start: usize,
+    k: usize,
+) -> Result<(), RealForwardError> {
+    let hidden = rows.widths.hidden;
+    let hc_inject = qwen4.hc_inject.clone();
+    encode_hyper_connection_rows(
+        context,
+        pass,
+        weights,
+        index,
+        qwen4,
+        (&head.wide, 0),
+        &layer_tensor(head.layer, "attn_hyper_connection"),
+        hidden,
+        (&rows.normed, 0),
+        (&hc_inject, 0),
+        k,
+        HcRows {
+            normed: &rows.hc_normed,
+            low: &rows.hc_low,
+            up: &rows.hc_up,
+            q8_mma: false,
+        },
+    )?;
+    encode_attention_in_proj_batched(context, pass, weights, index, rows, head.layer, k)?;
+    for t in 0..k {
+        encode_full_attention_block(
+            context,
+            pass,
+            weights,
+            index,
+            arch,
+            qwen4,
+            (&rows.normed, BatchedGemvScratch::row(t, hidden)),
+            scratch,
+            &head.kv,
+            head.layer,
+            start + t,
+            RopePosition::Sequential,
+            Some(&PreProjected { rows, t }),
+        )?;
+    }
+    Ok(())
+}
+
+impl RealForwardRunner {
     /// Appends the head's routed experts (`layout.json`'s `mtpLayers`) to
     /// the runner's per-layer expert vectors at index `num_layers`. Streamed
     /// residency only: the mapped and resident modes size their buffers at
@@ -678,6 +1031,21 @@ pub struct Qwen4MtpProbe {
     pub mixed: Vec<f32>,
 }
 
+/// The head's KV and QSA indexer state over rows `[0, cursor)`, as raw
+/// bytes ([`RealForwardRunner::qwen4_mtp_state`]).
+#[doc(hidden)]
+#[derive(PartialEq, Eq)]
+pub struct Qwen4MtpState {
+    pub cursor: usize,
+    /// Per position, the K row then the V row.
+    pub kv: Vec<u8>,
+    /// Per position, the QSA raw (un-normed, un-roped) indexer key.
+    pub raw_keys: Vec<u8>,
+    pub pooled_blocks: usize,
+    /// The pooled, normed and roped blocks `[0, pooled_blocks)`.
+    pub pooled: Vec<u8>,
+}
+
 fn f16_buffer_to_f32(buffer: &gpu::MetalBuffer, offset: usize, len: usize) -> Vec<f32> {
     gpu::read_buffer_bytes(buffer, offset, len * 2)
         .chunks_exact(2)
@@ -693,6 +1061,38 @@ impl RealForwardRunner {
         let qwen4 = self.real_qwen4.as_ref()?;
         let wide = qwen4.hc_count * self.arch.hidden_size as usize;
         (row < MAX_PREFILL_BATCH).then(|| f16_buffer_to_f32(&qwen4.wide_x, row * wide * 2, wide))
+    }
+
+    /// The head's persistent state as bytes, `None` without an open head:
+    /// what two priming paths must leave identical.
+    #[doc(hidden)]
+    pub fn qwen4_mtp_state(&self) -> Option<Qwen4MtpState> {
+        let head = self.real_qwen4.as_ref()?.mtp.as_ref()?;
+        let qsa = head.qsa.as_ref()?;
+        let layer = head.layer;
+        let cursor = head.kv.position();
+        let (mut kv, mut raw_keys) = (Vec::new(), Vec::new());
+        for p in 0..cursor {
+            let (k, k_off) = head.kv.k_slot(layer, p);
+            kv.extend(gpu::read_buffer_bytes(k, k_off, head.kv.k_stride(layer)));
+            let (v, v_off) = head.kv.v_slot(layer, p);
+            kv.extend(gpu::read_buffer_bytes(v, v_off, head.kv.v_stride(layer)));
+            let (r, r_off) = qsa.raw_key_slot(layer, p);
+            raw_keys.extend(gpu::read_buffer_bytes(r, r_off, qsa.raw_stride(layer)));
+        }
+        let pooled_blocks = qsa.pooled_block_count(layer);
+        let pooled = gpu::read_buffer_bytes(
+            qsa.pooled_blocks_buffer(layer),
+            0,
+            pooled_blocks * qsa.pooled_stride(),
+        );
+        Some(Qwen4MtpState {
+            cursor,
+            kv,
+            raw_keys,
+            pooled_blocks,
+            pooled,
+        })
     }
 
     /// The last head step's buffers; `None` without an open head.

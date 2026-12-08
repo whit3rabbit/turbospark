@@ -380,6 +380,14 @@ Known costs not yet removed: the drafter has no chunked prompt prefill on this
 family, so a speculative run walks the prompt one token at a time with a head
 step per token; and verify forgoes the matrix-unit routed pair.
 
+Update (2026-12-07): the drafter now primes from the chunked prompt prefill.
+The trunk runs its default chunked arms and the head primes each micro-batch
+in one batched pass (`qwen4_mtp_prime_rows`), attention half only.
+`qwen4exp_mtp_gate.rs`'s `chunked_priming_matches_the_token_walk` checks head
+KV, QSA state and logits against the token walk with the exact arms, and
+against a plain chunked prefill and the per-row prime with mma on.
+`TURBOSPARK_MTP_CHUNKED_PREFILL=0` keeps the walk.
+
 ### MTP decode throughput: a loss as wired (2026-12-07)
 
 tslab experiment `qwen4exp-mtp-sweep-20261207`, the grafted UD-Q4_K_XL

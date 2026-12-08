@@ -9,7 +9,13 @@
 //!   docs/QWEN4_EXP.md); this test only checks the dump is finite.
 //! - `speculative_greedy_equals_plain_greedy` is the losslessness gate:
 //!   speculative greedy at blocks 1 to 3 emits exactly plain greedy's tokens.
-//!   `TURBOSPARK_SPEC_STATS=1` prints per-position acceptance.
+//!   `TURBOSPARK_SPEC_STATS=1` prints per-position acceptance. Both sides
+//!   prefill in chunks (the speculative one priming the head per
+//!   micro-batch), so both run the same KL-bounded matrix-unit prefill.
+//! - `chunked_priming_matches_the_token_walk` holds the chunked speculative
+//!   prefill's logits, head KV and QSA state, and first draft to the token
+//!   walk on the exact arms, and to a plain chunked prefill plus the per-row
+//!   prime on the default (matrix-unit) arms.
 //!
 //! ```sh
 //! TURBOSPARK_QWEN4EXP_MTP_INSTALL_DIR=~/.turbospark/models/text/qwen4-35b-a3b-q4kxl-mtp.gturbo \
@@ -18,17 +24,21 @@
 
 use foundation::LogitValue;
 use runtime::{
-    run_raw_completion, run_raw_completion_speculative, GenerationConfig, LogitProducer,
-    RateControl, RawDecodeProgress,
+    run_raw_completion_chunked, run_raw_completion_speculative, ChunkedPrefillRunner,
+    GenerationConfig, LogitProducer, Qwen4MtpState, RateControl, RawDecodeProgress,
+    SpeculativeProducer,
 };
 use selection::ShapingConfig;
 use tokenizer::{Message, Role};
+use turbospark_bench::protocol::PROTOCOL_CASES;
 use turbospark_bench::real_model::open_model_runner_speculative;
 
 const SLOTS: usize = 16;
 const DEPTH: usize = 4;
 const GENERATE: u32 = 96;
 const CHAINED: usize = 3;
+/// The speculative loop's and the shipped paths' prefill span.
+const CHUNK: usize = foundation::DEFAULT_CHUNK_SIZE as usize;
 
 fn install_dir() -> Option<std::path::PathBuf> {
     if let Some(dir) = std::env::var_os("TURBOSPARK_QWEN4EXP_MTP_INSTALL_DIR") {
@@ -230,17 +240,27 @@ fn speculative_greedy_equals_plain_greedy() {
             })
             .collect()
     };
+    // The shipped plain path prefills in chunks, on the same KL-bounded
+    // matrix-unit arm the speculative prefill now takes.
     let mut seq_events = Vec::new();
-    let seq = run_raw_completion(&mut runner, &tokenizer, &ids, &config, 4096, vocab, |e| {
-        seq_events.push(e)
-    })
-    .expect("sequential run");
+    let seq = run_raw_completion_chunked(
+        &mut runner,
+        &tokenizer,
+        &ids,
+        &config,
+        4096,
+        vocab,
+        CHUNK,
+        |e| seq_events.push(e),
+    )
+    .expect("plain chunked run");
     let want = tokens_of(&seq_events);
     eprintln!(
-        "prompt {} tokens; plain greedy: {} tokens, {:.2} tok/s",
+        "prompt {} tokens; plain greedy: {} tokens, {:.2} tok/s, prefill {:.1} tok/s",
         ids.len(),
         seq.new_tokens,
-        seq.new_tokens as f64 / seq.decode_seconds
+        seq.new_tokens as f64 / seq.decode_seconds,
+        ids.len() as f64 / seq.prefill_seconds
     );
     for block in 1..=3usize {
         let mut events = Vec::new();
@@ -256,9 +276,11 @@ fn speculative_greedy_equals_plain_greedy() {
         )
         .expect("speculative run");
         eprintln!(
-            "block {block}: {} tokens, {:.2} tok/s (not a measurement: no warmup or protocol)",
+            "block {block}: {} tokens, {:.2} tok/s, prefill {:.1} tok/s (not a measurement: \
+             no warmup or protocol)",
             spec.new_tokens,
-            spec.new_tokens as f64 / spec.decode_seconds
+            spec.new_tokens as f64 / spec.decode_seconds,
+            ids.len() as f64 / spec.prefill_seconds
         );
         assert_eq!(
             tokens_of(&events),
@@ -266,5 +288,194 @@ fn speculative_greedy_equals_plain_greedy() {
             "block {block}: speculative greedy differs from plain greedy"
         );
         assert_eq!(spec.reason, seq.reason, "block {block}");
+    }
+}
+
+fn bits(logits: &[LogitValue]) -> Vec<u16> {
+    logits.iter().map(|v| v.to_bits()).collect()
+}
+
+/// What a speculative prompt prefill hands the decode loop: the last
+/// prompt position's logits, the head's state, and the first draft step's
+/// logits (which read the last row's `h` from `wide_x` row 0 and the KV).
+struct Primed {
+    logits: Vec<u16>,
+    state: Qwen4MtpState,
+    draft: Vec<u16>,
+}
+
+fn finish(runner: &mut runtime::RealForwardRunner, n: usize, logits: &[LogitValue]) -> Primed {
+    let state = runner.qwen4_mtp_state().expect("the head is open");
+    let mut draft = vec![LogitValue::from_f32(0.0); runner.vocab_size()];
+    runner
+        .mtp_draft_step(argmax(logits), n - 1, &mut draft)
+        .expect("first draft step");
+    Primed {
+        logits: bits(logits),
+        state,
+        draft: bits(&draft),
+    }
+}
+
+/// The token walk: `produce` per prompt token, then `prime_drafter` with
+/// the next, as the speculative loop runs without a chunked prefill.
+fn walk(runner: &mut runtime::RealForwardRunner, ids: &[i32]) -> Primed {
+    runner.reset();
+    let mut logits = vec![LogitValue::from_f32(0.0); runner.vocab_size()];
+    for i in 0..ids.len() {
+        runner.produce(ids[i], i, &mut logits).unwrap();
+        if i + 1 < ids.len() {
+            SpeculativeProducer::prime_drafter(runner, ids[i + 1], i).unwrap();
+        }
+    }
+    finish(runner, ids.len(), &logits)
+}
+
+/// The chunked speculative prefill in the loop's spans.
+fn chunked(runner: &mut runtime::RealForwardRunner, ids: &[i32]) -> (Primed, f64) {
+    runner.reset();
+    let mut logits = vec![LogitValue::from_f32(0.0); runner.vocab_size()];
+    let started = std::time::Instant::now();
+    let mut at = 0;
+    while at < ids.len() {
+        let end = (at + CHUNK).min(ids.len());
+        runner
+            .prefill_chunk_priming_drafter(&ids[at..end], at, &mut logits, ids.get(end).copied())
+            .unwrap();
+        at = end;
+    }
+    let seconds = started.elapsed().as_secs_f64();
+    (finish(runner, ids.len(), &logits), seconds)
+}
+
+/// A plain chunked prefill: the trunk's arms, no priming.
+fn plain_chunked(runner: &mut runtime::RealForwardRunner, ids: &[i32]) -> (Vec<u16>, f64) {
+    runner.reset();
+    let mut logits = vec![LogitValue::from_f32(0.0); runner.vocab_size()];
+    let started = std::time::Instant::now();
+    let mut at = 0;
+    while at < ids.len() {
+        let end = (at + CHUNK).min(ids.len());
+        runner
+            .prefill_chunk(&ids[at..end], at, &mut logits)
+            .unwrap();
+        at = end;
+    }
+    (bits(&logits), started.elapsed().as_secs_f64())
+}
+
+fn first_diff<T: PartialEq>(a: &[T], b: &[T]) -> Option<usize> {
+    if a.len() != b.len() {
+        return Some(a.len().min(b.len()));
+    }
+    a.iter().zip(b).position(|(x, y)| x != y)
+}
+
+fn assert_same(what: &str, got: &Primed, want: &Primed) {
+    // The state first: a wrong prime shows there before it moves a draft.
+    let (g, w) = (&got.state, &want.state);
+    assert_eq!(g.cursor, w.cursor, "{what}: head KV cursor");
+    assert_eq!(
+        g.pooled_blocks, w.pooled_blocks,
+        "{what}: QSA pooled blocks"
+    );
+    for (name, a, b) in [
+        ("head KV rows", &g.kv, &w.kv),
+        ("head QSA raw keys", &g.raw_keys, &w.raw_keys),
+        ("head QSA pooled blocks", &g.pooled, &w.pooled),
+    ] {
+        assert_eq!(first_diff(a, b), None, "{what}: {name} differ at that byte");
+    }
+    for (name, a, b) in [
+        ("prefill logits", &got.logits, &want.logits),
+        ("first draft logits", &got.draft, &want.draft),
+    ] {
+        assert_eq!(
+            first_diff(a, b),
+            None,
+            "{what}: {name} differ at that index"
+        );
+    }
+}
+
+/// The chunked speculative prefill (`prefill_chunk_priming_drafter`) runs
+/// the trunk's default chunked arms and primes the head once per
+/// micro-batch. On the exact arms it must leave exactly what the token walk
+/// leaves. On the default arms the matrix-unit routed pair is KL-bounded
+/// against the walk, so the logits are held to a plain chunked prefill on
+/// the same arms and the batched prime to the per-row prime over the same
+/// trunk rows. Prompt lengths end on a ragged micro-batch (the protocol
+/// prompt), a lone row past a chunk edge, and a lone row past one
+/// micro-batch.
+#[test]
+#[ignore = "needs a qwen4_exp install with a grafted MTP head"]
+fn chunked_priming_matches_the_token_walk() {
+    let Some((mut runner, tokenizer)) = open() else {
+        eprintln!("qwen4exp_mtp_gate: no install; skipping");
+        return;
+    };
+    assert!(
+        runner.supports_chunked_drafter_prefill(),
+        "the head should take the chunked prefill"
+    );
+    let case = PROTOCOL_CASES
+        .iter()
+        .find(|c| c.id == "medium-review")
+        .expect("protocol has the medium case");
+    let full = prompt(&tokenizer, case.content);
+    let lengths = [full.len(), CHUNK + 1, 17];
+    assert!(full.len() > CHUNK + 1, "the protocol prompt spans chunks");
+
+    // The default arms, matrix-unit pair included.
+    let arms = runner.qwen4_resolved_prefill_arms();
+    assert_eq!(arms, (true, true, true, true), "default prefill arms");
+    for &n in &lengths {
+        let ids = &full[..n];
+        let (plain, _) = plain_chunked(&mut runner, ids);
+        let (batched, _) = chunked(&mut runner, ids);
+        runner.set_mtp_batched_prime(false);
+        let (per_row, _) = chunked(&mut runner, ids);
+        runner.set_mtp_batched_prime(true);
+        assert_eq!(
+            first_diff(&batched.logits, &plain),
+            None,
+            "matrix-unit arms, {n} tokens: priming moved the trunk's logits"
+        );
+        // Every prompt position but the last, which the first draft takes.
+        assert_eq!(batched.state.cursor, n - 1, "head cursor after the prime");
+        assert_same(
+            &format!("matrix-unit arms, {n} tokens, batched vs per-row prime"),
+            &batched,
+            &per_row,
+        );
+    }
+
+    // The exact arms: every chunked row is `produce`'s.
+    runner.set_qwen4_prefill_mma(false);
+    for &n in &lengths {
+        let ids = &full[..n];
+        let reference = walk(&mut runner, ids);
+        let (batched, _) = chunked(&mut runner, ids);
+        assert_same(
+            &format!("exact arms, {n} tokens, chunked prefill vs token walk"),
+            &batched,
+            &reference,
+        );
+    }
+    runner.set_qwen4_prefill_mma(true);
+
+    // Gate timings on the full prompt, head off then on, after a warm pass
+    // each: not measurements (no protocol, no null run, host not checked).
+    let ids = &full[..];
+    for _ in 0..2 {
+        let (_, plain) = plain_chunked(&mut runner, ids);
+        let (_, primed) = chunked(&mut runner, ids);
+        eprintln!(
+            "prefill {} tokens: plain chunked {:.1} tok/s, chunked + head prime {:.1} tok/s \
+             (gate timing)",
+            ids.len(),
+            ids.len() as f64 / plain,
+            ids.len() as f64 / primed
+        );
     }
 }

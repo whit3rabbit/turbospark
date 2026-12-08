@@ -358,9 +358,10 @@ impl SpeculativeProducer for RealForwardRunner {
     // one is ever open in practice: the CLI refuses a request that names
     // both. If both somehow are, the BLOCK drafter wins here, which keeps
     // `drafts_block_passes` and the priming/rewind pair in one branch.
-    // Exactly one drafter open, on the dense qwen flow only: the MTP head
-    // primes per row, the DFlash2 drafter from the per-layer aux captures the
-    // driver encodes beside the trunk. An image prompt already keeps the
+    // Exactly one drafter open, on the dense qwen flow: the MTP head primes
+    // per row, the DFlash2 drafter from the per-layer aux captures the driver
+    // encodes beside the trunk. qwen4_exp's MTP head primes once per
+    // micro-batch of its own driver. An image prompt already keeps the
     // speculative loop off (the verify is vision-blind).
     // `TURBOSPARK_MTP_CHUNKED_PREFILL=0` / `TURBOSPARK_DFLASH_CHUNKED_PREFILL=0`
     // keep the token-at-a-time walk, for A/B runs and as kill switches.
@@ -371,9 +372,13 @@ impl SpeculativeProducer for RealForwardRunner {
             return crate::families::qwen::dflash_chunked_prefill()
                 && self.inkling2_chunked_drafter_prefill();
         }
-        let mtp = std::env::var("TURBOSPARK_MTP_CHUNKED_PREFILL").as_deref() != Ok("0")
-            && self.real_mtp.is_some()
-            && self.real_dflash.is_none();
+        let mtp_chunked = std::env::var("TURBOSPARK_MTP_CHUNKED_PREFILL").as_deref() != Ok("0");
+        // qwen4_exp's head primes from its own chunked driver
+        // (`families/qwen4/prefill.rs`).
+        if self.real_qwen4.is_some() {
+            return mtp_chunked && self.qwen4_chunked_drafter_prefill();
+        }
+        let mtp = mtp_chunked && self.real_mtp.is_some() && self.real_dflash.is_none();
         let dflash = crate::families::qwen::dflash_chunked_prefill()
             && self.real_dflash.is_some()
             && self.real_mtp.is_none();
@@ -415,6 +420,13 @@ impl SpeculativeProducer for RealForwardRunner {
                     start_position,
                     logits,
                     next_token.is_none(),
+                )
+            } else if self.real_qwen4.is_some() {
+                self.prefill_chunk_real_qwen4_priming_mtp(
+                    tokens,
+                    start_position,
+                    logits,
+                    next_token,
                 )
             } else if self.real_dflash.is_some() {
                 self.prefill_chunk_real_qwen_dense_priming_dflash(
