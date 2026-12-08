@@ -41,6 +41,12 @@ struct FlowLayout: Layout {
 
             for index in line.range {
                 let size = subviews[index].sizeThatFits(.unspecified)
+                // A child that draws nothing still gets placed, but takes no
+                // width and no spacing (see `lineBreaks`).
+                guard size.width > 0 else {
+                    subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                    continue
+                }
                 // Centre each control on its line so pills of different
                 // heights (a 28pt icon button beside a 20pt capsule) sit on a
                 // shared baseline instead of hanging off the top.
@@ -67,6 +73,10 @@ struct FlowLayout: Layout {
 
         for index in subviews.indices {
             let size = subviews[index].sizeThatFits(.unspecified)
+            // A conditional view that renders nothing (the composer's remote
+            // model pill with no providers) is still a subview. Counting it
+            // would leave its spacing behind as a phantom gap.
+            if size.width <= 0 { continue }
             let advance = width == 0 ? size.width : width + spacing + size.width
             if advance > maxWidth, index > start {
                 lines.append(Line(range: start..<index, width: width, height: height))

@@ -171,7 +171,7 @@ extension AppFontDescriptor {
         if let name = customFamilyName {
             return .custom(name)
         }
-        return .system(isCode ? .monospaced : .default)
+        return .system(fixedSystemDesign ?? (isCode ? .monospaced : .default))
     }
 }
 
@@ -405,7 +405,7 @@ struct CodeBlockContainer<Content: View>: View {
                 ChatChartView(spec: spec)
                     .padding(12)
             } else if isCard, !showsChartSource, let compose = genUiComposeDraft {
-                GenUiCardView(source: code, isFinal: false) { compose($0) }
+                GenUiCardView(source: code, isFinal: false, framed: false) { compose($0) }
                     .padding(12)
             } else {
                 codeBody

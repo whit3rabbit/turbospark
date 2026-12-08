@@ -13,6 +13,24 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Added
+- A composer chip beside Tools turns Interactive cards in replies on and off
+  without opening Settings. Its tooltip says what the cards are and what they
+  cost per request.
+- New York (the system serif) and Atkinson Hyperlegible Next (bundled, built
+  for legibility) are interface font choices in Appearance.
+
+### Changed
+- The composer's left controls wrap to a second line instead of squeezing
+  when the window is narrow or the text size is large.
+- Interactive cards in the transcript: one border instead of a card inside
+  the code block frame, steppers beside their value, no tick marks on sliders
+  with many stops, grouped control values (300,000), whole bar values without
+  decimals, and a row of controls that stacks instead of truncating.
+- Atkinson Hyperlegible Next replaces Geist as a bundled interface font, and
+  Courier New is no longer offered as a code font. A profile that chose either
+  falls back to System default.
+
 ## [0.15.0] - 2026-12-07
 
 ### Added

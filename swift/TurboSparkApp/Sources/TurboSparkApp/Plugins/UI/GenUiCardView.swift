@@ -33,8 +33,12 @@ enum GenUiCardSource {
 @MainActor
 struct GenUiCardView: View {
     @Environment(\.appTheme) private var theme
+    @Environment(\.locale) private var locale
     let source: String
     let isFinal: Bool
+    /// Draws the card surface. Off where the host is already a surface (the
+    /// transcript's code block frame), so the card does not get two borders.
+    var framed = true
     /// Receives the labeled draft text. The caller fills the composer; this
     /// view never sends anything.
     let onCompose: (String) -> Void
@@ -56,7 +60,7 @@ struct GenUiCardView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .appCardSurface(padding: 12)
+            .modifier(GenUiCardFrame(framed: framed))
             .accessibilityElement(children: .contain)
         }
     }
@@ -72,7 +76,12 @@ struct GenUiCardView: View {
         switch node {
         case .stack(let kids, let horizontal):
             if horizontal {
-                HStack(alignment: .top, spacing: 12) { nodes(kids, title: title) }
+                // A model-chosen row stacks instead of truncating its
+                // controls in a narrow window or at a large text size.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 12) { nodes(kids, title: title) }.fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 10) { nodes(kids, title: title) }
+                }
             } else {
                 VStack(alignment: .leading, spacing: 10) { nodes(kids, title: title) }
             }
@@ -84,15 +93,18 @@ struct GenUiCardView: View {
                 .fixedSize(horizontal: false, vertical: true)
         case .slider(let c):
             numberRow(c) {
-                Slider(value: numberBinding(c), in: c.min...c.max, step: c.step) {
-                    Text(verbatim: c.label)
-                }
+                slider(c)
                 .labelsHidden()
                 .disabled(c.binding == nil)
                 .accessibilityValue(Text(verbatim: valueText(c)))
             }
         case .stepper(let c):
-            numberRow(c) {
+            // One row: the arrows sit beside the value they change.
+            HStack(spacing: 8) {
+                Text(verbatim: c.label).themedFont(.small)
+                Spacer(minLength: 8)
+                Text(verbatim: valueText(c)).themedFont(.small, weight: .semibold).foregroundStyle(.appSecondary)
+                    .monospacedDigit()
                 Stepper(value: numberBinding(c), in: c.min...c.max, step: c.step) {
                     Text(verbatim: c.label)
                 }
@@ -105,6 +117,7 @@ struct GenUiCardView: View {
             Toggle(isOn: Binding(get: { value }, set: { write(binding, .bool($0)) })) {
                 Text(verbatim: label)
             }
+            .themedFont(.small)
             .disabled(binding == nil)
         case .picker(let label, let options, let binding, let selected):
             Picker(selection: Binding(get: { selected }, set: { write(binding, .string($0)) })) {
@@ -115,6 +128,8 @@ struct GenUiCardView: View {
                 Text(verbatim: label)
             }
             .pickerStyle(.menu)
+            .fixedSize()
+            .themedFont(.small)
             .disabled(binding == nil)
         case .table(let header, let rows):
             tableView(header: header, rows: rows)
@@ -157,7 +172,22 @@ struct GenUiCardView: View {
     }
 
     private func valueText(_ c: GenUiNumberControl) -> String {
-        GenUiTree.formatted(c.value, step: c.step) + (c.unit.isEmpty ? "" : " " + c.unit)
+        GenUiTree.formatted(c.value, step: c.step, locale: locale) + (c.unit.isEmpty ? "" : " " + c.unit)
+    }
+
+    /// A native slider. Its tick marks only help while there are few stops:
+    /// past `maxTickStops` they merge into a dotted rule under the track, so
+    /// the value snaps to the step in the binding instead.
+    @ViewBuilder
+    private func slider(_ c: GenUiNumberControl) -> some View {
+        if (c.max - c.min) / c.step <= GenUiLimits.maxTickStops {
+            Slider(value: numberBinding(c), in: c.min...c.max, step: c.step) { Text(verbatim: c.label) }
+        } else {
+            Slider(value: Binding(
+                get: { c.value },
+                set: { write(c.binding, .double(GenUiTree.snapped($0, min: c.min, max: c.max, step: c.step))) }
+            ), in: c.min...c.max) { Text(verbatim: c.label) }
+        }
     }
 
     private func numberRow<Control: View>(_ c: GenUiNumberControl, @ViewBuilder control: () -> Control) -> some View {
@@ -166,6 +196,7 @@ struct GenUiCardView: View {
                 Text(verbatim: c.label).themedFont(.small)
                 Spacer()
                 Text(verbatim: valueText(c)).themedFont(.small, weight: .semibold).foregroundStyle(.appSecondary)
+                    .monospacedDigit()
             }
             control()
         }
@@ -209,11 +240,26 @@ struct GenUiCardView: View {
                         }
                     }
                     .frame(height: 8)
-                    Text(verbatim: GenUiTree.formatted(item.value, step: 0.01)).themedFont(.tiny)
+                    Text(verbatim: GenUiTree.formatted(item.value, step: 0.01, locale: locale, trimZeros: true))
+                        .themedFont(.tiny)
                         .foregroundStyle(.appSecondary)
+                        .monospacedDigit()
                 }
                 .accessibilityElement(children: .combine)
             }
+        }
+    }
+}
+
+/// The card's own surface, or none where the host already draws one.
+private struct GenUiCardFrame: ViewModifier {
+    let framed: Bool
+
+    func body(content: Content) -> some View {
+        if framed {
+            content.appCardSurface(padding: 12)
+        } else {
+            content
         }
     }
 }

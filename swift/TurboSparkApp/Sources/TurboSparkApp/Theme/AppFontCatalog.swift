@@ -106,6 +106,16 @@ public struct AppFontDescriptor: Equatable, Hashable, Sendable {
         AppFontCatalog.systemFamilies.contains(family) ? nil : family
     }
 
+    /// The system design a system-face family pins, whatever a call site asks.
+    ///
+    /// New York is the system serif: macOS only serves it through
+    /// `Font.system(design: .serif)`, and a family name lookup finds nothing.
+    /// The user chose it, so a site's own design (`systemDesign:`) does not
+    /// override it, the same as for a bundled family.
+    public var fixedSystemDesign: Font.Design? {
+        family == AppFontCatalog.newYork ? .serif : nil
+    }
+
     /// The SwiftUI font this descriptor asks for.
     public var font: Font {
         resolved(size: size, weight: weight, systemDesign: nil)
@@ -119,7 +129,7 @@ public struct AppFontDescriptor: Equatable, Hashable, Sendable {
     /// actually chose.
     public func resolved(size: CGFloat, weight: Font.Weight, systemDesign: Font.Design?) -> Font {
         guard let name = customFamilyName else {
-            let design = systemDesign ?? (isCode ? .monospaced : .default)
+            let design = fixedSystemDesign ?? systemDesign ?? (isCode ? .monospaced : .default)
             return .system(size: size, weight: weight, design: design)
         }
         return .custom(name, size: size).weight(weight)
@@ -176,12 +186,16 @@ public enum AppFontCatalog {
     public static let factoryCodeFamily = "Hack"
 
     /// Families that name the system face and therefore need nothing installed.
-    public static let systemFamilies: Set<String> = ["System default", "SF Pro", "SF Mono"]
+    public static let systemFamilies: Set<String> = ["System default", "SF Pro", "SF Mono", newYork]
+
+    /// The system serif, offered as an interface face for people who read long
+    /// replies more easily in a serif.
+    public static let newYork = "New York"
 
     /// Families bundled with the app, registered at launch by `AppFontRegistrar`.
     public static let bundledFamilies: Set<String> = [
         "Inter",
-        "Geist",
+        "Atkinson Hyperlegible Next",
         "JetBrains Mono",
         "Fira Code",
         "Iosevka",
@@ -192,13 +206,21 @@ public enum AppFontCatalog {
     ]
 
     /// Every UI family the pane may offer, in menu order.
+    ///
+    /// Atkinson Hyperlegible Next replaced Geist, which drew almost the same as
+    /// SF Pro and Inter. A config that still names Geist resolves to
+    /// `systemDefault` through `resolveFamily`.
     public static let offeredUIFamilies = [
-        "System default", "SF Pro", "Inter", "Geist", "Helvetica Neue", "Avenir", "Georgia", "Palatino", "Charter"
+        "System default", "SF Pro", "Inter", "Atkinson Hyperlegible Next", "Helvetica Neue", "Avenir", newYork, "Georgia", "Palatino", "Charter"
     ]
 
     /// Every code family the pane may offer, in menu order.
+    ///
+    /// Courier New is left off: its hairline strokes and wide advance read
+    /// poorly at code sizes. A config that still names it resolves to
+    /// `systemDefault` through `resolveFamily`, so the pane stays truthful.
     public static let offeredCodeFamilies = [
-        "System default", "SF Mono", "Menlo", "JetBrains Mono", "Fira Code", "Iosevka", "Geist Mono", "Cascadia Code", "Hack", "Source Code Pro", "Courier New"
+        "System default", "SF Mono", "Menlo", "JetBrains Mono", "Fira Code", "Iosevka", "Geist Mono", "Cascadia Code", "Hack", "Source Code Pro"
     ]
 
     /// Narrows an offered list to the families that will actually render.

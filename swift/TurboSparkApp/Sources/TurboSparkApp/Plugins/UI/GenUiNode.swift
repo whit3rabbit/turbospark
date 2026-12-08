@@ -21,6 +21,9 @@ enum GenUiLimits {
     /// (max - min) / step, so a slider cannot ask for millions of steps.
     static let maxSteps = 10_000
     static let maxFollowUpLength = 2_000
+    /// Above this many stops a slider drops its tick marks (they merge into a
+    /// dotted rule) and snaps in its binding instead.
+    static let maxTickStops = 20.0
 }
 
 enum GenUiTextStyle: String, Equatable {
@@ -91,14 +94,32 @@ enum GenUiTree {
     }
 
     /// Decimal places implied by a step, at most 4.
-    static func formatted(_ value: Double, step: Double) -> String {
+    /// `value` with as many decimals as `step` has, grouped for `locale`
+    /// (300,000 rather than 300000). `trimZeros` drops trailing zeros, for a
+    /// bar whose value is whole (18 rather than 18.00).
+    static func formatted(
+        _ value: Double, step: Double, locale: Locale = .current, trimZeros: Bool = false, grouping: Bool = true
+    ) -> String {
         var places = 0
         var scaled = step
         while places < 4, scaled.rounded() != scaled {
             scaled *= 10
             places += 1
         }
-        return String(format: "%.\(places)f", value)
+        let formatter = NumberFormatter()
+        formatter.locale = locale
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = grouping
+        formatter.minimumFractionDigits = trimZeros ? 0 : places
+        formatter.maximumFractionDigits = places
+        return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.\(places)f", value)
+    }
+
+    /// `value` on the step grid from `min`, inside the range.
+    static func snapped(_ value: Double, min: Double, max: Double, step: Double) -> Double {
+        guard step > 0 else { return Swift.min(Swift.max(value, min), max) }
+        let stops = ((value - min) / step).rounded()
+        return Swift.min(Swift.max(min + stops * step, min), max)
     }
 
     // MARK: - JSON helpers
@@ -132,7 +153,11 @@ enum GenUiTree {
         switch value {
         case .string(let s): return clean(s, limit: GenUiLimits.maxLabelLength)
         case .int(let i): return String(i)
-        case .double(let d): return d.isFinite ? formatted(d, step: 0.0001) : ""
+        // Ungrouped and locale-neutral like the `.int` case: a cell is the
+        // model's data, not a control value.
+        case .double(let d):
+            return d.isFinite
+                ? formatted(d, step: 0.0001, locale: Locale(identifier: "en_US_POSIX"), trimZeros: true, grouping: false) : ""
         case .bool(let b): return b ? "true" : "false"
         default: return ""
         }

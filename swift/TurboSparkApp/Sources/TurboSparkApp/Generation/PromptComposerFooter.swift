@@ -36,7 +36,10 @@ struct PromptComposerFooter: View {
     }
 
     private var leading: some View {
-        HStack(spacing: 6) {
+        // Wraps instead of compressing: six pills (plus, approvals, Tools,
+        // cards, remote model, project) do not fit a narrow window or Extra
+        // Large text on one line.
+        FlowLayout(spacing: 6, lineSpacing: 6) {
             PromptComposerPlusMenu(
                 model: model,
                 iconButtonSize: iconButtonSize,
@@ -53,6 +56,8 @@ struct PromptComposerFooter: View {
             ToolApprovalDropdown(model: model)
 
             ToolsStatusChip(model: model)
+
+            GenUiCardsChip(model: model)
 
             RemoteModelPill(model: model, store: model.remoteProviders)
 
