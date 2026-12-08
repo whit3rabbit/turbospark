@@ -125,6 +125,8 @@ pub use model_io::{
     LoadPolicy, MaxContext, ResolvedExpertResidency, CONTEXT_BUDGET_FRACTION, CONTEXT_GRANULARITY,
     CONTEXT_RESERVE_BYTES, HEADROOM_FRACTION, HEADROOM_RESERVE_BYTES, MAX_SUPPORTED_CONTEXT,
 };
+#[cfg(target_os = "macos")]
+pub use model_io::{Qwen4MtpBytes, Qwen4MtpRefused};
 
 #[cfg(target_os = "macos")]
 pub use dflash_tree::{
@@ -190,8 +192,9 @@ pub use startup::{ExpertPrefetchStats, StartupStats};
 // for why it is here rather than copied.
 #[cfg(target_os = "macos")]
 pub use speculation_policy::{
-    draft_policies, install_speculation_blocker, resolve_drafter, resolve_speculation,
-    DrafterChoice, Speculation, SpeculationPlan, SpeculativeDrafter,
+    draft_policies, install_speculation_blocker, resolve_drafter, resolve_open_context,
+    resolve_speculation, DrafterChoice, OpenContextPlan, Speculation, SpeculationPlan,
+    SpeculativeDrafter,
 };
 pub use speculative::{
     run_raw_completion_speculative, run_raw_completion_speculative_adaptive,

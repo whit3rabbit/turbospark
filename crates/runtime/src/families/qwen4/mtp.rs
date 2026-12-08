@@ -1114,3 +1114,22 @@ impl RealForwardRunner {
         })
     }
 }
+
+#[cfg(test)]
+mod budget_tests {
+    /// `model_io::qwen4_mtp_budget` prices the head's scratch, the verify's
+    /// all-rows buffers and the per-row PLE tail from copies of these
+    /// constants (that crate cannot see this one). A moved constant here
+    /// must move there, or the memory checks price a different allocation.
+    #[test]
+    fn qwen4_mtp_budget_mirrors_the_runtime() {
+        assert_eq!(
+            model_io::QWEN4_MTP_SCRATCH_ROWS,
+            crate::real_forward_types::MAX_PREFILL_BATCH as u64
+        );
+        assert_eq!(
+            model_io::QWEN4_PLE_CONV_HISTORY,
+            super::super::state::PLE_CONV_HISTORY as u64
+        );
+    }
+}

@@ -71,3 +71,122 @@ fn a_vision_arch_is_refused_for_vision_first() {
     assert!(why.contains("vision"), "{why}");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// The open-time context check (`resolve_open_context`, what the CLI, the
+/// server and the C ABI call before opening) counts the MTP drafter exactly
+/// when the open names a depth on an install with a head, and is the
+/// trunk-only resolver otherwise. Layout and index reads only.
+#[test]
+fn the_open_context_counts_the_drafter_only_when_a_depth_is_named() {
+    use turbospark_runtime::{
+        resolve_open_context, CommittedBytes, ContextRefused, DraftPolicies, ExpertCacheSlots,
+        KvQuant, LoadPolicy, MaxContext, MtpDraftPolicy, ResolvedExpertResidency,
+    };
+    let (dir, arch) = install("budget", true);
+    let (headless, _) = install("budget-headless", false);
+    let physical = 64u64 << 30;
+    let policy = LoadPolicy::default();
+    let committed = model_io::committed_breakdown_with_wiring(
+        &dir,
+        physical,
+        ExpertCacheSlots::Fixed(16),
+        ResolvedExpertResidency::Streamed,
+        model_io::ExpertSlotWiring::Off,
+    );
+    let max = model_io::PACKED_EXPERTS_LAYOUT_DEFAULT_MAX_BYTES;
+    let layout = model_io::load_packed_experts_layout(&dir, max).unwrap();
+    let per_slot: u64 = layout.layers.iter().map(|l| l.expert_stride).sum();
+    let slots = 16.min(layout.experts_per_layer) as u64;
+    assert_eq!(committed.slot_cache, per_slot * slots);
+    let head_stride = model_io::load_packed_experts_mtp_layers(&dir, max).unwrap()[0].expert_stride;
+
+    let resolve = |dir: &Path, request, physical, policies: DraftPolicies| {
+        resolve_open_context(
+            request,
+            dir,
+            &arch,
+            None,
+            4096,
+            physical,
+            committed,
+            &policy,
+            KvQuant::Off,
+            &policies,
+        )
+    };
+    let trunk = model_io::resolve_max_context_with(
+        MaxContext::Fixed(4096),
+        &arch,
+        None,
+        4096,
+        physical,
+        committed,
+        &policy,
+        KvQuant::Off,
+    )
+    .unwrap();
+    for policies in [
+        DraftPolicies::off(),
+        DraftPolicies::mtp(MtpDraftPolicy::Auto),
+        DraftPolicies::mtp(MtpDraftPolicy::Off),
+    ] {
+        let open = resolve(&dir, MaxContext::Fixed(4096), physical, policies).unwrap();
+        assert_eq!(open.plan, trunk);
+        assert_eq!(open.committed, committed);
+        assert_eq!(open.mtp, None);
+    }
+    // A depth on an install without a head: the open refuses by name, so the
+    // budget does not invent one.
+    let open = resolve(
+        &headless,
+        MaxContext::Fixed(4096),
+        physical,
+        DraftPolicies::mtp(MtpDraftPolicy::Fixed(3)),
+    )
+    .unwrap();
+    assert_eq!(open.mtp, None);
+
+    let named = DraftPolicies::mtp(MtpDraftPolicy::Fixed(3));
+    let open = resolve(&dir, MaxContext::Fixed(4096), physical, named).unwrap();
+    let mtp = open
+        .mtp
+        .expect("a named depth on a headed install is counted");
+    assert_eq!(
+        mtp,
+        model_io::qwen4_mtp_draft_bytes(&arch, 3, slots as usize, head_stride, 4096)
+    );
+    assert_eq!(mtp.head_expert_slots, slots * head_stride);
+    assert_eq!(
+        open.committed,
+        CommittedBytes {
+            resident: committed.resident,
+            slot_cache: committed.slot_cache + mtp.fixed(),
+        }
+    );
+    assert_eq!(
+        open.plan.kv_bytes,
+        trunk.kv_bytes + mtp.head_kv + mtp.head_qsa
+    );
+
+    // Exactly enough memory opens; one byte less is refused naming MTP,
+    // where the trunk alone still fits.
+    let exact = open.committed.total() + policy.guard.budget().reserve_bytes + open.plan.kv_bytes;
+    assert!(resolve(&dir, MaxContext::Fixed(4096), exact, named).is_ok());
+    let Err(ContextRefused::Qwen4Mtp(refused)) =
+        resolve(&dir, MaxContext::Fixed(4096), exact - 1, named)
+    else {
+        panic!("one byte short must be refused naming the drafter");
+    };
+    assert!(refused.fits_without);
+    let message = refused.to_string();
+    assert!(message.contains("MTP drafter at depth 3"), "{message}");
+    assert!(resolve(
+        &dir,
+        MaxContext::Fixed(4096),
+        exact - 1,
+        DraftPolicies::off()
+    )
+    .is_ok());
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::remove_dir_all(&headless).ok();
+}

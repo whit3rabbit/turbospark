@@ -447,6 +447,84 @@ fn qwen4_install_blocker(index: &model_io::ResidentIndex, arch: &model_io::ArchC
     }
 }
 
+/// A context window resolved for an open, with the drafter that open builds
+/// counted when it allocates past the trunk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenContextPlan {
+    /// `kv_bytes` includes the qwen4_exp MTP head's KV and QSA rows when
+    /// [`Self::mtp`] is `Some`.
+    pub plan: model_io::ContextPlan,
+    /// The commitment every later budget of this open must read: the trunk's,
+    /// plus the drafter's fixed terms when [`Self::mtp`] is `Some`.
+    pub committed: model_io::CommittedBytes,
+    /// The qwen4_exp MTP drafter's bytes at `plan.resolved`; `None` when this
+    /// open builds no such head.
+    pub mtp: Option<model_io::Qwen4MtpBytes>,
+}
+
+/// [`model_io::resolve_max_context_with`] for an open with `policies`.
+///
+/// A qwen4_exp open that names an MTP depth (`MtpDraftPolicy::Fixed`, the
+/// only policy that builds that head) is resolved by
+/// [`model_io::resolve_max_context_with_qwen4_mtp`]: the head's KV, QSA,
+/// scratch, expert slots, verify scratch and per-row verify state are
+/// counted, so `Auto` shrinks to hold them and a named window that no longer
+/// fits is refused naming the drafter. Every other open takes the trunk-only
+/// resolver with the same arguments it always had.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_open_context(
+    request: model_io::MaxContext,
+    model_dir: &Path,
+    arch: &model_io::ArchConfig,
+    trained: Option<u32>,
+    default_context: u32,
+    physical: u64,
+    committed: model_io::CommittedBytes,
+    policy: &model_io::LoadPolicy,
+    quant: model_io::KvQuant,
+    policies: &DraftPolicies,
+) -> Result<OpenContextPlan, model_io::ContextRefused> {
+    let mtp = match policies.mtp {
+        MtpDraftPolicy::Fixed(depth) => {
+            model_io::qwen4_mtp_request_for_install(model_dir, arch, depth, &committed)
+        }
+        MtpDraftPolicy::Off | MtpDraftPolicy::Auto => None,
+    };
+    let Some(mtp) = mtp else {
+        let plan = model_io::resolve_max_context_with(
+            request,
+            arch,
+            trained,
+            default_context,
+            physical,
+            committed,
+            policy,
+            quant,
+        )?;
+        return Ok(OpenContextPlan {
+            plan,
+            committed,
+            mtp: None,
+        });
+    };
+    let resolved = model_io::resolve_max_context_with_qwen4_mtp(
+        request,
+        arch,
+        trained,
+        default_context,
+        physical,
+        committed,
+        policy,
+        quant,
+        mtp,
+    )?;
+    Ok(OpenContextPlan {
+        plan: resolved.plan,
+        committed: resolved.committed,
+        mtp: Some(resolved.mtp),
+    })
+}
+
 #[cfg(test)]
 #[path = "speculation_policy_tests.rs"]
 mod tests;

@@ -60,7 +60,9 @@ use crate::real_forward_types::{RealForwardError, MAX_PREFILL_BATCH};
 /// committed per round at block 3, `docs/QWEN4_EXP.md`) suggests is most of
 /// them. A round that keeps more takes the replay. Buffers are allocated on
 /// first use, for the rows a verify needs.
-pub(crate) const ROW_STATE_MAX_ROWS: usize = 4;
+/// The memory budget counts these rows (`model_io::qwen4_mtp_budget`), so the
+/// value lives there.
+pub(crate) const ROW_STATE_MAX_ROWS: usize = model_io::QWEN4_ROW_STATE_MAX_ROWS;
 
 /// The recurrent state after each of a verify's first rows, so a partial
 /// round restores the state after its last kept row instead of replaying.
