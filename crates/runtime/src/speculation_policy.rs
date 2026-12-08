@@ -399,6 +399,13 @@ pub fn install_speculation_blocker(
         Ok(index) => index,
         Err(e) => return Some(format!("the resident index could not be read: {e}")),
     };
+    // qwen4_exp has its own head and its own rule: `auto` builds no head on
+    // this family (`families/qwen4/mtp.rs`), so a default session never
+    // speculates. The qwen35 arms below would blame the MoE trunk, which is
+    // the wrong reason here.
+    if arch.family == model_io::ModelFamily::Qwen4Exp {
+        return Some(qwen4_install_blocker(&index, arch));
+    }
     let choice = resolve_drafter(SpeculativeDrafter::Auto, model_dir);
     // `auto` only ever resolves to the MTP drafter (a DFlash2-only install
     // gets MTP plus a note saying DFlash2 is opt-in), so the MTP blocker is
@@ -414,6 +421,29 @@ pub fn install_speculation_blocker(
             Some(reason.unwrap_or_else(|| "speculation resolved to off".to_string()))
         }
         Err(e) => Some(e),
+    }
+}
+
+/// Why a default-options session on a qwen4_exp install does not speculate.
+/// Always a reason: the head is opt-in on this family.
+fn qwen4_install_blocker(index: &model_io::ResidentIndex, arch: &model_io::ArchConfig) -> String {
+    // The vision arm first, for the reason it is first in
+    // `MtpState::speculation_blocker`: a named depth would still be refused.
+    if arch.vision.is_active() {
+        if let Some(vision) = MtpState::speculation_blocker(index, arch, true) {
+            return vision;
+        }
+    }
+    if install_has_mtp_head(index) {
+        "qwen4_exp drafts with its multi-token-prediction head only when a depth is named \
+         (--speculative N, speculation N on the C ABI); auto leaves it off because, as wired, \
+         it decodes slower than plain decode (docs/QWEN4_EXP.md)"
+            .to_string()
+    } else {
+        "this qwen4_exp install carries no multi-token-prediction head; graft one with \
+         `turbospark-model graft-mtp`, or pull a catalog row that names an mtp head \
+         (docs/QWEN4_EXP.md)"
+            .to_string()
     }
 }
 
