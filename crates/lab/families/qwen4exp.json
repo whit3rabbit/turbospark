@@ -110,7 +110,13 @@
      "when": ["moe"], "metric": "decode_tok_s", "exactness": "moe_kl",
      "workload": {"prompts": [{"protocol": "medium-review"}], "decode_tokens": 64, "max_context": 2048},
      "baseline": "none:qwen4_shared_cb=0,attn_decode_kernel=barrier", "candidates": ["default", "all:qwen4_ple_prefetch=1"],
-     "note": "none is the pre-2026-12-04 decode; KL-bounded only because of the attention kernel"}
+     "note": "none is the pre-2026-12-04 decode; KL-bounded only because of the attention kernel"},
+    {"id": "spec_block", "description": "which MTP block and verify arm pay on a grafted install, plain decode as the base",
+     "when": ["mtp"], "metric": "decode_tok_s", "exactness": "moe_kl",
+     "workload": {"prompts": [{"protocol": "medium-review"}], "decode_tokens": 128},
+     "baseline": "plain@64/streamed",
+     "candidates": ["mtp1@64/streamed~mtp:1", "mtp2@64/streamed~mtp:2", "mtp1m@64/streamed~mtp:1:qwen4_verify_mma=1", "mtp2m@64/streamed~mtp:2:qwen4_verify_mma=1", "mtp3m@64/streamed~mtp:3:qwen4_verify_mma=1"],
+     "note": "the head needs streamed residency, so every arm pins 64 streamed; the exact verify arms are lossless, the qwen4_verify_mma arms KL-bounded; acceptance depends strongly on the prompt (QWEN4_EXP.md), set spec_stats=1 for committed tokens per round"}
   ],
   "findings": [
     {"id": "qwen4exp.mflashkv-upstream-2026-12-07", "date": "2026-12-07",

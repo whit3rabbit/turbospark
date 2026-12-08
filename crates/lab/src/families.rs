@@ -179,7 +179,9 @@ pub fn facts(f: ModelFamily) -> FamilyFacts {
         Qwen4Exp => FamilyFacts {
             flow: "qwen4",
             chunked_prefill: Support::Yes,
-            drafters: &[],
+            // The MTP head is grafted onto an install (`turbospark-model
+            // graft-mtp`) and opt-in: only an explicit depth builds it.
+            drafters: &["mtp"],
             steel_prefill: false,
             decode_attention: "gqa",
             phase_buckets: "moe",

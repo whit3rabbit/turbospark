@@ -778,6 +778,30 @@ mod tests {
         assert!(sweeps.iter().any(|s| s.id == "spec_block"));
     }
 
+    /// qwen4exp's MTP sweep runs only on an install whose capabilities
+    /// carry the `mtp` tag (`families.rs` lists the drafter, and a grafted
+    /// head sets it); a headless install must not get it.
+    #[test]
+    fn qwen4exp_spec_sweep_needs_the_mtp_tag() {
+        let set = ProfileSet::embedded().unwrap();
+        let p = set.by_family("qwen4exp").unwrap();
+        let headless: std::collections::BTreeSet<String> = ["text", "moe", "runs"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let (_, sweeps) = p.applicable(&headless);
+        assert!(sweeps.iter().all(|s| s.id != "spec_block"));
+        let grafted: std::collections::BTreeSet<String> = ["text", "moe", "runs", "drafter", "mtp"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let (_, sweeps) = p.applicable(&grafted);
+        assert!(sweeps.iter().any(|s| s.id == "spec_block"));
+        assert!(crate::families::facts(model_io::ModelFamily::Qwen4Exp)
+            .drafters
+            .contains(&"mtp"));
+    }
+
     #[test]
     fn parse_rejects_broken_profiles() {
         let base = ProfileSet::embedded().unwrap();
