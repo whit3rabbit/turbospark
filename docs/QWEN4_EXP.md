@@ -395,6 +395,19 @@ trunk and nothing heals it, so the turn re-prefills; before this guard the
 second turn failed). The verify gate now also covers widths 9 and 16, so every
 block `--speculative` accepts (1 to 15) has a gated width.
 
+Verify head work (2026-12-07). The MTP head does not run in verify: "the head
+on every row" above is the output head (mixer plus lm_head). A partial round
+now keeps its rows by restoring the block start and re-running them through
+the trunk without the output head (a retaining rollback;
+`TURBOSPARK_QWEN4_RETAINING_ROLLBACK=0` restores the full re-verify), and the
+verify runs the lm_head as one GEMM per 16 rows instead of one GEMV per row
+(`TURBOSPARK_QWEN4_VERIFY_BATCHED_HEAD=0` restores the GEMV). Both are
+bit-exact: the verify gate (widths 1 to 5, 9 and 16, rollback, retaining
+rollback) and the lossless gate pass. Lossless gate, 16 slots, two
+interleaved pairs, counts only (block 3 verify / rollback ms per round):
+before 114.8 / 17.8 and 121.6 / 18.6, after 111.3 / 17.0 and 125.0 / 17.0.
+Within noise: verify time is the trunk micro-batch, not the head.
+
 ### MTP decode throughput: a loss as wired (2026-12-07)
 
 tslab experiment `qwen4exp-mtp-sweep-20261207`, the grafted UD-Q4_K_XL

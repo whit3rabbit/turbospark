@@ -968,6 +968,14 @@ pub(crate) struct RealQwen4State {
     /// speculative verify (`verify.rs`). Allocated by the first verify, so
     /// a run that never speculates does not pay for it.
     pub(crate) verify_logits: Option<gpu::MetalBuffer>,
+    /// `[MAX_PREFILL_BATCH][hidden]` FP16: each verify row's mixer output,
+    /// the batched lm_head's input (`prefill.rs`). Allocated by the first
+    /// verify that batches its lm_head.
+    pub(crate) verify_normed: Option<gpu::MetalBuffer>,
+    /// The last verify's start position and tokens, which a retaining
+    /// rollback re-runs without the output head (`verify.rs`). Cleared by
+    /// every trunk micro-batch, a rollback and a reset.
+    pub(crate) last_verify: Option<(usize, Vec<i32>)>,
     /// The multi-token-prediction head (`mtp.rs`), built by the open only
     /// under an explicit `TURBOSPARK_MTP_DRAFT` depth.
     pub(crate) mtp: Option<super::mtp::Qwen4MtpHead>,
@@ -1508,6 +1516,8 @@ impl RealQwen4State {
             ple_conv_out: halfs(wide_dim),
             ple_conv_tail,
             verify_logits: None,
+            verify_normed: None,
+            last_verify: None,
             mtp: None,
             ngram_context: NgramContext::new(ngram_context_len, arch.ple.eos_token_id),
             ngram_context_len,
@@ -1547,6 +1557,7 @@ impl RealQwen4State {
         self.ngram_context = NgramContext::new(self.ngram_context_len, self.eos_token_id);
         let tail_len = self.ple_conv_tail.length() as usize;
         gpu::write_buffer_bytes(&self.ple_conv_tail, 0, &vec![0u8; tail_len]);
+        self.last_verify = None;
         if let Some(head) = self.mtp.as_mut() {
             head.reset();
         }

@@ -18,8 +18,11 @@
 //! - PLE's dilated conv tail (GPU) and n-gram context (host): copied before
 //!   the verify and written back.
 //!
-//! There is no retaining rollback yet: a partial round restores the block
-//! start and the speculative loop re-verifies the kept rows.
+//! A partial round takes [`RealForwardRunner::qwen4_rollback_retaining`]:
+//! restore the block start, then re-run the kept rows through the trunk
+//! without the output head. The loop already holds every kept row's logits
+//! from the verify, and the trunk is bit-identical at any width, so the
+//! state equals a full re-verify's.
 
 use foundation::LogitValue;
 use model_io::NgramContext;
@@ -99,24 +102,33 @@ impl RealForwardRunner {
                 "TURBOSPARK_QWEN4_PREFILL_Q8_MMA is KL-bounded; a verify must be exact".to_string(),
             ));
         }
+        self.qwen4_verify_trunk(tokens, start_position, Qwen4Head::AllRows, logits)?;
+        self.real_qwen4.as_mut().expect("qwen4 verify").last_verify =
+            Some((start_position, tokens.to_vec()));
+        Ok(())
+    }
+
+    /// The verify's micro-batch on the exact arms, then the last row's
+    /// residual copied to row 0.
+    fn qwen4_verify_trunk(
+        &mut self,
+        tokens: &[i32],
+        start_position: usize,
+        head: Qwen4Head,
+        logits: &mut [LogitValue],
+    ) -> Result<(), RealForwardError> {
+        let m = tokens.len();
         let mut arms = self.qwen4_prefill_arms();
         arms.mma = false;
         gpu::autorelease_pool(|| {
-            self.prefill_micro_batch_qwen4(
-                tokens,
-                start_position,
-                Qwen4Head::AllRows,
-                logits,
-                None,
-                arms,
-            )
+            self.prefill_micro_batch_qwen4(tokens, start_position, head, logits, None, arms)
         })?;
         // The MTP head drafts the next round from the LAST row's pre-mixer
         // residual and reads it at row 0, where a sequential `produce`
-        // leaves it (`mtp.rs`). A rejected round's re-verify ends on the
-        // last kept row, so this is right after a rollback too. Without it
-        // the head drafts off the round's first row and only its accept
-        // rate shows it. A host copy: the pass has completed.
+        // leaves it (`mtp.rs`). A rejected round's retaining rollback ends
+        // on the last kept row, so this is right after a rollback too.
+        // Without it the head drafts off the round's first row and only its
+        // accept rate shows it. A host copy: the pass has completed.
         if m > 1 {
             let qwen4 = self.real_qwen4.as_ref().expect("qwen4 verify");
             let row = qwen4.hc_count * self.arch.hidden_size as usize * 2;
@@ -124,5 +136,54 @@ impl RealForwardRunner {
             gpu::write_buffer_bytes(&qwen4.wide_x, 0, &last);
         }
         Ok(())
+    }
+
+    /// Whether the speculative loop takes [`Self::qwen4_rollback_retaining`]
+    /// on a partial round. `TURBOSPARK_QWEN4_RETAINING_ROLLBACK=0` keeps the
+    /// restore plus full re-verify, for A/B runs.
+    pub(crate) fn qwen4_retains_on_rollback(&self) -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        self.real_qwen4.is_some()
+            && *ON.get_or_init(|| {
+                std::env::var("TURBOSPARK_QWEN4_RETAINING_ROLLBACK").as_deref() != Ok("0")
+            })
+    }
+
+    /// Rolls back to `point` (taken right before the last verify) and keeps
+    /// that verify's first `keep_rows` rows by re-running them through the
+    /// trunk with no output head: their logits are already the caller's.
+    /// Refuses, before mutating anything, unless the last trunk pass was
+    /// that verify.
+    pub(crate) fn qwen4_rollback_retaining(
+        &mut self,
+        point: &crate::real_forward::RollbackPoint,
+        keep_rows: usize,
+    ) -> Result<(), RealForwardError> {
+        let qwen4 = self.real_qwen4.as_mut().expect("qwen4 rollback");
+        let (base, tokens) = match qwen4.last_verify.take() {
+            Some(v) => v,
+            None => {
+                return Err(RealForwardError::Unsupported(
+                    "retaining rollback needs the last qwen4_exp trunk pass to be a verify"
+                        .to_string(),
+                ))
+            }
+        };
+        if point.position() != base
+            || self.kv.position() != base + tokens.len()
+            || keep_rows == 0
+            || keep_rows > tokens.len()
+        {
+            return Err(RealForwardError::Unsupported(format!(
+                "retaining rollback of {keep_rows} rows to {}; the last verify covered {} rows \
+                 from {base} and the cursor is at {}",
+                point.position(),
+                tokens.len(),
+                self.kv.position()
+            )));
+        }
+        self.rollback(point);
+        foundation::engaged!("qwen4_retaining_rollback");
+        self.qwen4_verify_trunk(&tokens[..keep_rows], base, Qwen4Head::None, &mut [])
     }
 }

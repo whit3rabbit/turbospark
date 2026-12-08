@@ -181,5 +181,28 @@ fn verify_rows_and_rollback_are_bit_identical_on_the_real_install() {
             );
         }
         eprintln!("  rollback then decode: bit-identical");
+
+        // The loop's retaining rollback: two right rows, a wrong tail, the
+        // two kept by a headless re-run, then plain decode.
+        prefill_to(&mut runner, &tokens[..base]);
+        let point = runner.checkpoint();
+        let mut feed = tokens[base..base + 2].to_vec();
+        feed.extend((2..5).map(|i| ((tokens[base + i] as usize + 7 * i) % vocab) as i32));
+        let mut logits = vec![LogitValue::from_f32(0.0); feed.len() * vocab];
+        runner
+            .produce_batched(&feed, base, &mut logits)
+            .expect("verify succeeds");
+        runner
+            .rollback_retaining(&point, 2)
+            .expect("retaining rollback succeeds");
+        for (position, &token) in tokens.iter().enumerate().take(n + DECODE).skip(base + 2) {
+            runner.produce(token, position, &mut step).unwrap();
+            assert_eq!(
+                first_diff(&bits(&step), want(position)),
+                None,
+                "{slots} slots: decode at {position} after a retaining rollback differs"
+            );
+        }
+        eprintln!("  retaining rollback then decode: bit-identical");
     }
 }

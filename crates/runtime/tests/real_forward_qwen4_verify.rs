@@ -189,3 +189,63 @@ fn accepted_verify_then_decode_equals_plain_decode() {
         );
     }
 }
+
+/// The loop's retaining rollback: the verify's first `keep` rows are kept by
+/// re-running them without the output head, then decode continues. Same bar
+/// as the re-verify above: decode equals decode that never verified.
+#[test]
+fn retaining_rollback_then_decode_equals_plain_decode() {
+    let vocab = VOCAB as usize;
+    let base = 17usize;
+    let keep = 3usize;
+    let total = 28usize;
+    let tokens: Vec<i32> = (0..total).map(token_at).collect();
+    let mut reference_runner = open_runner("retain-ref");
+    let reference = sequential(&mut reference_runner, &tokens);
+
+    let mut runner = open_runner("retain");
+    prefill(&mut runner, &tokens[..base]);
+    let point = runner.checkpoint();
+    // `keep` right rows, then a wrong tail.
+    let mut feed = tokens[base..base + keep].to_vec();
+    feed.extend((1..4).map(|i| ((i * 101 + 7) % vocab) as i32));
+    let mut logits = vec![f16::from_f32(0.0); feed.len() * vocab];
+    runner
+        .produce_batched(&feed, base, &mut logits)
+        .expect("verify succeeds");
+    runner
+        .rollback_retaining(&point, keep)
+        .expect("retaining rollback succeeds");
+    for (position, &token) in tokens.iter().enumerate().skip(base + keep) {
+        let mut step = vec![f16::from_f32(0.0); vocab];
+        runner
+            .produce(token, position, &mut step)
+            .expect("decode after a retaining rollback succeeds");
+        assert_eq!(
+            first_diff(&step, &reference[position]),
+            None,
+            "decode at {position} after a retaining rollback differs from plain decode"
+        );
+    }
+}
+
+/// A retaining rollback re-runs the last verify's tokens, so it refuses when
+/// the last trunk pass was not that verify.
+#[test]
+fn retaining_rollback_refuses_without_a_verify() {
+    let tokens: Vec<i32> = (0..12).map(token_at).collect();
+    let mut runner = open_runner("retain-refuse");
+    prefill(&mut runner, &tokens[..9]);
+    let point = runner.checkpoint();
+    let mut step = vec![f16::from_f32(0.0); VOCAB as usize];
+    runner.produce(tokens[9], 9, &mut step).expect("produce");
+    assert!(runner.rollback_retaining(&point, 1).is_err());
+    // A verify followed by a produce is no longer the last pass either.
+    let point = runner.checkpoint();
+    let mut logits = vec![f16::from_f32(0.0); 2 * VOCAB as usize];
+    runner
+        .produce_batched(&tokens[10..12], 10, &mut logits)
+        .expect("verify succeeds");
+    runner.produce(tokens[0], 12, &mut step).expect("produce");
+    assert!(runner.rollback_retaining(&point, 1).is_err());
+}

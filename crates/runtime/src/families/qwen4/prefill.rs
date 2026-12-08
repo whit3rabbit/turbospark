@@ -79,8 +79,11 @@ use super::{batched, moe, moe_batch, prefill_bank};
 use super::{layer_tensor, TRUNK_PREFIX};
 use crate::moe_prefill_pipeline::routed_pipeline_banks;
 use crate::real_forward::RealForwardRunner;
-use crate::real_forward_dispatch::{encode_embed_any, encode_gemv_any};
-use crate::real_forward_layout::RoutedBlobLayout;
+use crate::real_forward_dispatch::{encode_embed_any, encode_gemm_any, encode_gemv_any};
+use crate::real_forward_layout::{
+    RoutedBlobLayout, DTYPE_GGUF_Q4_K, DTYPE_GGUF_Q5_K, DTYPE_GGUF_Q6_K, DTYPE_GGUF_Q8_0,
+    DTYPE_RAW_BF16,
+};
 use crate::real_forward_types::{RealForwardError, MAX_PREFILL_BATCH};
 use crate::vision::RopePosition;
 
@@ -422,6 +425,10 @@ impl RealForwardRunner {
         let use_silu = arch.hidden_activation.contains("silu");
         let gpu_err = RealForwardError::Gpu;
         let m = tokens.len();
+        // Any trunk pass ends what a retaining rollback could re-run.
+        if let Some(qwen4) = self.real_qwen4.as_mut() {
+            qwen4.last_verify = None;
+        }
 
         if start_position != self.kv.position() {
             return Err(RealForwardError::Unsupported(format!(
@@ -886,12 +893,25 @@ impl RealForwardRunner {
         }
         self.retire_routed(&mut pending_routed);
 
+        let head_name = "language_model.lm_head.weight";
+        // A verify streams the lm_head once for all its rows (one GEMM per
+        // `gpu::MAX_BATCH_ROWS` rows) instead of once per row.
+        let batched_lm_head = head == Qwen4Head::AllRows
+            && m > 1
+            && verify_batched_lm_head()
+            && lm_head_batches(&self.index, head_name);
         if head == Qwen4Head::AllRows {
             let qwen4 = self.real_qwen4.as_mut().expect("checked above");
             if qwen4.verify_logits.is_none() {
                 qwen4.verify_logits = Some(
                     self.context
                         .new_output_buffer((MAX_PREFILL_BATCH * vocab * 2) as u64),
+                );
+            }
+            if batched_lm_head && qwen4.verify_normed.is_none() {
+                qwen4.verify_normed = Some(
+                    self.context
+                        .new_output_buffer((MAX_PREFILL_BATCH * hidden * 2) as u64),
                 );
             }
         }
@@ -911,14 +931,22 @@ impl RealForwardRunner {
                 &self.scratch,
                 self.real_qwen4.as_ref().expect("checked above"),
             );
-            let head_name = "language_model.lm_head.weight";
             for t in head_rows {
                 let row_off = (t * wide_dim * 2) as u64;
                 // Exit: hyper_connection_mixer collapses the row's wide
                 // stream to `hidden`, INCLUDING its own hc_norm. No softcap
                 // (`RealQwen4State::build` refuses an install that declares
                 // one, matching the sequential flow). Rows reuse
-                // `scratch.normed` in dispatch order, as the layers do.
+                // `scratch.normed` in dispatch order, as the layers do,
+                // unless the lm_head is batched: then each row keeps its own.
+                let normed = if batched_lm_head {
+                    (
+                        qwen4.verify_normed.as_ref().expect("allocated above"),
+                        (t * hidden * 2) as u64,
+                    )
+                } else {
+                    (&scratch.normed, 0)
+                };
                 encode_hyper_connection(
                     context,
                     &pass,
@@ -928,10 +956,13 @@ impl RealForwardRunner {
                     (&qwen4.wide_x, row_off),
                     &format!("{TRUNK_PREFIX}.hyper_connection_mixer"),
                     hidden,
-                    (&scratch.normed, 0),
+                    normed,
                     false,
                     0,
                 )?;
+                if batched_lm_head {
+                    continue;
+                }
                 let out = match head {
                     Qwen4Head::AllRows => (
                         qwen4.verify_logits.as_ref().expect("allocated above"),
@@ -950,6 +981,28 @@ impl RealForwardRunner {
                     (&scratch.normed, 0),
                     out,
                 )?;
+            }
+            if batched_lm_head {
+                foundation::engaged!("qwen4_verify_batched_lm_head");
+                let normed = qwen4.verify_normed.as_ref().expect("allocated above");
+                let out = qwen4.verify_logits.as_ref().expect("allocated above");
+                let mut s = 0;
+                while s < m {
+                    let rows = (m - s).min(gpu::MAX_BATCH_ROWS);
+                    encode_gemm_any(
+                        context,
+                        &pass,
+                        weights,
+                        index,
+                        head_name,
+                        vocab,
+                        hidden,
+                        (normed, (s * hidden * 2) as u64),
+                        (out, (s * vocab * 2) as u64),
+                        rows,
+                    )?;
+                    s += rows;
+                }
             }
         }
         let t_wait = Instant::now();
@@ -993,6 +1046,26 @@ impl RealForwardRunner {
             }
         }
     }
+}
+
+/// `TURBOSPARK_QWEN4_VERIFY_BATCHED_HEAD=0` runs a verify's lm_head one
+/// GEMV per row, the path before the batched head, for A/B runs.
+fn verify_batched_lm_head() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TURBOSPARK_QWEN4_VERIFY_BATCHED_HEAD").as_deref() != Ok("0"))
+}
+
+/// Whether `encode_gemm_any` serves the lm_head bit-exactly against the
+/// GEMV `produce` runs: the K-quant and BF16 arms, each held to its GEMV
+/// by a parity test (`dequant_kquant_gemm_parity.rs`,
+/// `gemv_bf16_gemm_parity.rs`). Other dtypes keep the per-row GEMV.
+fn lm_head_batches(index: &model_io::ResidentIndex, name: &str) -> bool {
+    crate::real_forward_utils::entry(index, name).is_ok_and(|e| {
+        matches!(
+            e.dtype,
+            DTYPE_GGUF_Q4_K | DTYPE_GGUF_Q5_K | DTYPE_GGUF_Q6_K | DTYPE_GGUF_Q8_0 | DTYPE_RAW_BF16
+        )
+    })
 }
 
 /// A thin wrapper matching `encode_embed_any`'s shape at a fixed scale of

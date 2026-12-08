@@ -180,6 +180,7 @@ impl RealForwardRunner {
             self.qwen4_restore(saved, point.position);
             self.kv.rewind_by(self.kv.position() - point.position);
             self.kv_prefix.rewind_to(point.position);
+            self.real_qwen4.as_mut().expect("checked above").last_verify = None;
             return;
         }
         if point.unsnapshotted {
@@ -308,11 +309,13 @@ impl RealForwardRunner {
             self.kv_prefix.rewind_to(point.position + keep_rows);
             return Ok(());
         }
-        assert!(
-            self.real_qwen4.is_none(),
-            "retaining rollback is not implemented for qwen4_exp; recurrent/hybrid state \
-             (gdn, qsa, ngram_context, ple_conv_tail) cannot be rolled back (families/qwen4/state.rs)"
-        );
+        // qwen4_exp restores its checkpoint and re-runs the kept rows
+        // without the output head (`families/qwen4/verify.rs`).
+        if self.real_qwen4.is_some() {
+            return self
+                .qwen4_rollback_retaining(point, keep_rows)
+                .map_err(|e| e.to_string());
+        }
         let tape = *self.batched_tape.as_ref().ok_or_else(|| {
             "retaining rollback needs a verify tape; the last trunk pass was not a batched verify"
                 .to_string()

@@ -631,8 +631,9 @@ impl SpeculativeProducer for RealForwardRunner {
         // the GDN flow; `produce_batched` refuses everything else anyway,
         // so a verify -- the only thing that records a tape -- cannot have
         // run without it. Inkling 2 keeps per-row conv-tail snapshots
-        // instead (`families/inkling2/verify.rs`).
-        self.real_qwen.is_some() || self.real_inkling2.is_some()
+        // instead (`families/inkling2/verify.rs`), and qwen4_exp re-runs the
+        // kept rows without the output head (`families/qwen4/verify.rs`).
+        self.real_qwen.is_some() || self.real_inkling2.is_some() || self.qwen4_retains_on_rollback()
     }
 
     fn rollback_retaining(
