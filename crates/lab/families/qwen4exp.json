@@ -328,7 +328,28 @@
      "verdict": "loss",
      "provenance": {"kind": "ledger", "experiment": "qwen4exp-mtp-sweep-20261207d", "record": "1796691541951-93739-78"},
      "conditions": "grafted head (unsloth MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf @252c8a4e) on UD-Q4_K_XL; 64 slots streamed every arm; 3 clean pairs; null floor 4.76% (1796690891568-66761-16); swap 9 to 10 GB; plain drifted 20 to 30 tok/s",
-     "note": "2.29 committed/round; the retaining rollback re-runs kept rows, about 51 ms/round (qwen4exp-mtp-verify-profile-20261207); in the same sweep block 2 lost 24.5% and block 3 with qwen4_verify_mma lost 20.8%"}
+     "note": "2.29 committed/round; the retaining rollback re-runs kept rows, about 51 ms/round (qwen4exp-mtp-verify-profile-20261207); in the same sweep block 2 lost 24.5% and block 3 with qwen4_verify_mma lost 20.8%"},
+    {"id": "qwen4exp.mtp2-verify-mma-review-2026-12-07", "date": "2026-12-07", "install": "qwen4-35b-a3b-q4kxl-mtp (grafted MTP head)", "machine": "Apple M4 Max 36 GB", "power": "ac", "rev": "feat/qwen4-mtp 68a89117",
+     "workload": "protocol:medium-review, 128 decode tokens", "arms": {"plain": {"slots": 64, "residency": "streamed"}, "mtp2m": {"drafter": "mtp", "block": 2, "qwen4_verify_mma": "1"}},
+     "metric": "decode_tok_s", "values": {"median": 0.1168, "ci_low": 0.106, "ci_high": 0.1249, "pairs": 3},
+     "verdict": "win",
+     "provenance": {"kind": "ledger", "experiment": "qwen4exp-mtp-sweep-20261207e-review", "record": "1796695248178-37463-79"},
+     "conditions": "grafted head on UD-Q4_K_XL; per-row restore (68a89117); 64 slots streamed every arm; 3 clean pairs; null floor 1.40% (1796694634911-9195-16) under tslab's 2% minimum; swap 9 to 10 GB; plain drifted widely within the sweep",
+     "note": "KL-bounded verify; other review arms noise (exact blocks 1 and 2, mma blocks 1 and 3)"},
+    {"id": "qwen4exp.mtp2-exact-code-2026-12-07", "date": "2026-12-07", "install": "qwen4-35b-a3b-q4kxl-mtp (grafted MTP head)", "machine": "Apple M4 Max 36 GB", "power": "ac", "rev": "feat/qwen4-mtp 68a89117",
+     "workload": "messages:crates/lab/workloads/code.messages.json, 128 decode tokens", "arms": {"plain": {"slots": 64, "residency": "streamed"}, "mtp2": {"drafter": "mtp", "block": 2}},
+     "metric": "decode_tok_s", "values": {"median": 0.1584, "ci_low": 0.1584, "ci_high": 0.5808, "pairs": 3},
+     "verdict": "win",
+     "provenance": {"kind": "ledger", "experiment": "qwen4exp-mtp-sweep-20261207e-code", "record": "1796695772125-74347-81"},
+     "conditions": "grafted head on UD-Q4_K_XL; per-row restore (68a89117); 64 slots streamed every arm; 3 clean pairs; null floor 0.91% (1796695340381-52358-16) under tslab's 2% minimum; swap 9 to 10 GB; plain drifted widely within the sweep",
+     "note": "exact verify, lossless; exact block 1 noise in the same sweep"},
+    {"id": "qwen4exp.mtp3-verify-mma-code-2026-12-07", "date": "2026-12-07", "install": "qwen4-35b-a3b-q4kxl-mtp (grafted MTP head)", "machine": "Apple M4 Max 36 GB", "power": "ac", "rev": "feat/qwen4-mtp 68a89117",
+     "workload": "messages:crates/lab/workloads/code.messages.json, 128 decode tokens", "arms": {"plain": {"slots": 64, "residency": "streamed"}, "mtp3m": {"drafter": "mtp", "block": 3, "qwen4_verify_mma": "1"}},
+     "metric": "decode_tok_s", "values": {"median": 0.5241, "ci_low": 0.1417, "ci_high": 0.5519, "pairs": 3},
+     "verdict": "win",
+     "provenance": {"kind": "ledger", "experiment": "qwen4exp-mtp-sweep-20261207e-code", "record": "1796695772137-74347-84"},
+     "conditions": "grafted head on UD-Q4_K_XL; per-row restore (68a89117); 64 slots streamed every arm; 3 clean pairs; null floor 0.91% (1796695340381-52358-16) under tslab's 2% minimum; swap 9 to 10 GB; plain drifted widely within the sweep",
+     "note": "KL-bounded verify; mma blocks 1 and 2 also won (+26.0%, +36.6%)"}
   ],
   "open_questions": [
     "wired slots beyond 128 and on a quieter host: s128w won 16.9% with swap at 6.7 GB from other sessions; where the gain stops and whether auto should size itself from free memory when wired is untested",
@@ -337,7 +358,7 @@
     "int4_mma8 touches qwen4/attn.rs and the dilated PLE conv shares the prefill kernel: unverified on a real install (INT4_SMALL_M_MMA.md open question 4)",
     "the router and shared-expert-gate dtype bug's fix on a real run (QWEN4_EXP.md)",
     "MFlashKV-informed QSA raw-key pool-then-discard (TURBOSPARK_QSA_INDEX_POOL, bit-exact gate) followed by page-aligned full-attention KV store + hot pool + prefill tail warm-up, plus KERN-25 qsa_indexer top-k selection (radix/histogram) and TURBOSPARK_QSA_LOOKAHEAD_DIAG Jaccard overlap",
-    "MTP verify: keep per-row GDN and PLE state so a partial round restores instead of re-running the kept rows (about 51 ms/round at block 3), then close the exact verify gap to the mma pair; tslab lists no drafter for qwen4exp (families.rs), so grafted installs get no mtp tag"
+    "MTP: the per-row restore (68a89117) removed the rollback replay up to 4 kept rows; open are the exact verify gap to the mma pair, the up-to-246 MiB row-state buffers no memory guard counts, a wider prompt set and quieter host before any default decision, and a runtime phase snapshot at decode start so tslab can split a speculative run"
   ],
   "traps": [
     "2,048 context: a long-synthesis prompt overflows; use short-explanation or medium-review",
