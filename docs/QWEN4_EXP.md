@@ -732,6 +732,75 @@ slots. Tests: `qwen4_mtp_budget_tests.rs` (hand counts at the 35B and a tiny
 shape, exact-budget and one-byte-short decisions, Auto shrink) and
 `qwen4exp_mtp_preflight.rs` (`resolve_open_context` on a synthetic install).
 
+### MTP sweep across five prompts (2026-12-07)
+
+Tree at `79a28901` (per-row restore plus the memory accounting). One
+experiment per workload, `qwen4exp-mtp-sweep-20261207f-<tag>`, each with its
+own null floor first, then plain against exact block 2, matrix-unit block 2
+and matrix-unit block 3. The grafted UD-Q4_K_XL install, 128 decode tokens,
+every arm 64 slots streamed, Apple M4 Max on AC, preflight clean before each
+workload, swap about 10 GB, 3 clean pairs per verdict. Every speculative
+arm's `engaged` list shows `qwen4_row_state`, `qwen4_retaining_rollback`,
+`qwen4_mtp_chunked_prefill`, `qwen4_mtp_batched_prime` and
+`qwen4_verify_batched_lm_head` (plus `qwen4_verify_mma` on the m arms).
+Acceptance comes from a separate `spec_stats=1` profile per workload
+(`<experiment>-accept`, 4 runs per arm, identical across runs), so it does
+not touch the verdict arms. The reasoning workload is
+`crates/lab/workloads/reasoning.messages.json` (a two-train meeting problem,
+step by step, checked by substitution); long-synthesis ran at
+`--context 8192` (2,951 prompt tokens).
+
+| Workload | Null (id, floor) | `~mtp:2` exact | `~mtp:2` mma | `~mtp:3` mma |
+| --- | --- | --- | --- | --- |
+| chat (`protocol:short-explanation`) | `1796698028456-13457-16`, 2% (see below) | loss, -10.5% [-10.6, -8.4] `1796698251344-60415-44` | win, +13.2% [+10.9, +14.0] `1796698251348-60415-45` | noise, -2.2% [-4.9, +4.2] `1796698251352-60415-46` |
+| reasoning | `1796698428496-27945-16`, 2.76% | win, +12.2% [+11.3, +12.5] `1796698680512-49942-48` | win, +36.8% [+34.8, +38.0] `1796698680516-49942-49` | win, +38.2% [+36.9, +46.2] `1796698680520-49942-50` |
+| long-synthesis | `1796699467166-23167-20`, 20.26% | noise, +2.0% [-9.2, +4.3] `1796701311616-28235-52` | noise, +4.1% [-2.6, +7.5] `1796701311620-28235-53` | noise, -1.5% [-4.0, +1.5] `1796701311625-28235-54` |
+| code | `1796701971221-73434-16`, 2% | win, +16.0% [+14.1, +20.9] `1796702170902-95624-44` | win, +32.2% [+30.1, +32.6] `1796702170906-95624-45` | win, +41.2% [+39.7, +45.6] `1796702170910-95624-46` |
+| medium-review | `1796702499425-58547-24`, 33.76% | noise, -11.2% [-17.4, -3.8] `1796702913561-7137-52` | noise, +10.0% [+7.2, +15.8] `1796702913565-7137-53` | noise, +0.2% [-28.6, +2.9] `1796702913569-7137-54` |
+
+Acceptance (decode rounds of the `spec_stats` profile; committed tokens per
+round, per-position acceptance, verify ms per round):
+
+| Workload | block 2 exact | block 3 mma |
+| --- | --- | --- |
+| chat | 2.02, [0.65, 0.56], 70 ms | 2.10, [0.59, 0.60, 0.48], 62 ms |
+| reasoning | 2.61, [0.84, 0.95], 78 ms | 3.28, [0.87, 0.88, 0.90], 74 ms |
+| long-synthesis | 2.42, [0.83, 0.72], 106 ms | 2.56, [0.74, 0.68, 0.67], 106 ms |
+| code | 2.70, [0.89, 0.90], 86 ms | 3.34, [0.87, 0.91, 0.87], 83 ms |
+| medium-review | 2.13, [0.75, 0.51], 92 ms | 2.25, [0.75, 0.40, 0.65], 80 ms |
+
+Read with care:
+
+- Chat's null was itself a WIN (+6.6%, 3 of 3): the first plain and
+  plain-again runs were cold (16.9 and 17.8 tok/s against 26 to 28 after).
+  Its 2 x MAD floor came out 0.11%, so tslab applied its 2% minimum. The
+  sweep's own plain runs were steady (26.3 to 28.0), so the chat verdicts
+  stand, but against a null that did not behave like one.
+- Long-synthesis and medium-review had wide nulls (20% and 34%): plain on
+  review was bimodal inside the run (21 to 23 against 29 to 31 tok/s, the
+  same drift the earlier review sweep saw), and long had cold first runs.
+  Their verdicts are noise by the floor, not by the arms agreeing with
+  plain. Raw medians: long plain about 20.6, every MTP arm 20 to 21.5
+  tok/s; review mma block 2 beat plain in all 3 pairs (+7 to +16%), as in
+  `qwen4exp-mtp-sweep-20261207e-review`, but it is not a verdict here.
+- Long-synthesis has no visible gain at any arm: the verify round costs
+  about 106 ms at 2.95 k tokens of context (70 to 90 ms on the short
+  prompts) and acceptance falls.
+
+Does exact block 2 hold outside code? Partly. It wins on reasoning
+(+12.2%) as well as code (+16.0%), loses on chat (-10.5%), and is no gain on
+long-synthesis and review. It tracks acceptance: plain decode is about 37
+ms a token, an exact block 2 round costs about 80 to 105 ms, so it needs
+roughly 2.4 or more committed tokens a round. Reasoning (2.61) and code
+(2.70) clear that; chat (2.02) and review (2.13) do not. The matrix-unit
+verify lowers the round cost enough that block 2 mma won on chat, reasoning
+and code and block 3 mma on reasoning and code, within its KL bound.
+
+Recommendation, unchanged in kind: MTP stays opt-in. Exact block 2 is a
+lossless win only on predictable output (code, worked reasoning) and a loss
+on short chat, so it is not a safe blanket default. The defaults decision
+is the user's.
+
 ## Evidence map
 
 | Date | Landed | Commit(s) |
