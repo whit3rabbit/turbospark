@@ -403,6 +403,17 @@ starts at the answer.
 | `--speculative` | `off\|auto`, or a block size `1`-`15` | `auto` | a named block size FAILS at open if the install cannot serve it; acceptance is exact only at `--temperature 0` |
 | `--speculative-drafter` | `auto\|mtp\|dflash` | `auto` | which drafter `--speculative` drives; `auto` enables an MTP head but only REPORTS a DFlash one (DFlash measures 0.88x on prose -- name it explicitly to actually run it; see [`docs/MTP.md`](MTP.md) and [`docs/DFLASH2.md`](DFLASH2.md)) |
 
+qwen4_exp (`qwen4-35b-a3b-q4kxl-mtp`, or any install with a grafted head)
+drafts only under a named block: `--speculative 1` to `3` (the gated widths;
+`speculation` N on the C ABI, `--speculative N` on `turbospark-server`). `auto`
+builds no head on this family, so the default reports it off with the reason.
+A named block on an install without a head, with a vision tower attached, or
+with expert residency other than streamed is refused by name. Install the head
+with `turbospark-model pull qwen4-35b-a3b-q4kxl-mtp --reuse-trunk-from
+qwen4-35b-a3b-q4kxl` (fetches only the head GGUF) or `turbospark-model
+graft-mtp <INSTALL> <HEAD.gguf> --out <DIR>`. As wired it decodes slower than
+plain decode; see `docs/QWEN4_EXP.md`.
+
 ### Steering (obliteration)
 
 Six flags, all requiring `--steering` itself; see the dedicated
