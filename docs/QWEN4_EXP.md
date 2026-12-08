@@ -576,6 +576,62 @@ rollback re-run, then the exact verify's gap to the mma pair. tslab
 drafter (`families.rs` lists no drafter for qwen4exp, and its head check
 reads the qwen35 head tensor name), so no profile sweep targets it yet.
 
+### Per-row recurrent state in verify (2026-12-07)
+
+A partial round no longer re-runs its kept rows. During the verify
+micro-batch a raw 32-bit copy (`gpu::encode_copy_u32`, dispatched in the
+same serial pass) saves each linear layer's delta-rule state and conv tail
+right after the row's update, and the PLE conv tail and n-gram context after
+the row's PLE step. A partial round copies the last kept row's state back in
+one pass, rewinds the KV and QSA pooled-block cursors, and moves that row's
+residual to `wide_x` row 0 for the head (`families/qwen4/verify.rs`,
+`Qwen4RowStates`). The conv and delta kernels are unchanged.
+`TURBOSPARK_QWEN4_ROW_STATE=0` keeps the replay;
+`TURBOSPARK_QWEN4_RETAINING_ROLLBACK=0` still restores and re-verifies, and
+captures nothing.
+
+Memory, 35B-A3B: 61.5 MiB per captured row (30 linear layers of 2 MiB state
+and 48 KiB conv tail, a 144 KiB PLE tail). A verify of width `w` can need
+`w - 1` rows: 923 MiB at width 16 (block 15). Capture is capped at 4 rows
+(246 MiB, allocated on first use for the rows a verify needs); a round that
+keeps more than 4 rows takes the replay.
+
+Correctness, UD-Q4_K_XL with the grafted head:
+
+- `qwen4exp_verify_gate.rs`'s `row_state_restore_is_bit_identical_on_the_real_install`:
+  at (width, keep) (2,1), (3,2), (4,1), (4,2), (4,3), (5,4), (9,3), (16,4)
+  the restored state, and at (9,5) and (16,8) the replayed state, equal the
+  sequential walk's byte for byte (every GDN state and conv tail, PLE tail,
+  n-gram context, QSA pooled blocks, `wide_x` row 0, position), and three
+  decode steps after each match plain decode. The existing verify test and
+  `qwen4exp_mtp_gate.rs` (6 of 6, lossless at blocks 1 to 3) pass.
+- Synthetic: `real_forward_qwen4_verify.rs`'s
+  `row_state_restore_equals_sequential_state` covers every keep at widths 2
+  to 6, capture on and off, also with `TURBOSPARK_BATCHED_GEMV=0`.
+- Mutations: restoring row `keep - 2` instead of `keep - 1`, skipping the PLE
+  tail, the n-gram context or the saved row 0 residual, or rewinding the QSA
+  cursor to the wrong position, each fail the synthetic test;
+  restoring row `keep - 2` fails the real gate at (3,2) on the GDN state,
+  and skipping the PLE tail fails it at (2,1).
+
+Lossless gate rollback ms per round, two interleaved pairs (replay with
+`TURBOSPARK_QWEN4_ROW_STATE=0`, then default). Gate timings, not
+measurements: another session's Swift build and tests ran throughout, swap
+was about 9.9 GB, and plain greedy in the same runs ranged 6.1 to 20.2 tok/s.
+
+| Block | Rounds with a rollback | Replay | Row state |
+| --- | --- | --- | --- |
+| 1 | 1 of 48 | 1.05, 1.00 | 0.03, 0.03 |
+| 2 | 9 of 36 | 16.26, 16.28 | 0.24, 0.35 |
+| 3 | 7 of 27 | 48.44, 18.41 | 1.07, 0.59 |
+
+Per rollback that is about 50 to 70 ms of replay (187 ms in the noisiest
+run) against 1 to 4 ms of restore. Verify ms per round ranged 94 to 428 across these runs, so what the
+captures add to the verify is not priced here; the copies move about twice
+the captured bytes (about 123 MiB per captured row). The
+`qwen4exp-mtp-verify-profile` round costs and the medium-review sweep were
+not re-run.
+
 ## Evidence map
 
 | Date | Landed | Commit(s) |
