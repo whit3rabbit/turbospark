@@ -402,6 +402,21 @@ pub const KNOBS: &[Knob] = &[
         engagement: &[on("1", "qwen4_prefill_q8_mma")],
     },
     Knob {
+        // The qwen4_exp speculative verify on the matrix-unit grouped pair
+        // when the prefill takes it (the default). Changes nothing without
+        // an MTP head, so pair it with an `~mtp:N` arm. KL-bounded at the
+        // prefill gate's bar: crates/bench/tests/qwen4exp_verify_mma_kl_gate.rs.
+        name: "qwen4_verify_mma",
+        env: "TURBOSPARK_QWEN4_VERIFY_MMA",
+        values: &["<unset>", "1"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::KlBounded,
+        families: &["qwen4exp"],
+        quotable: true,
+        doc: "docs/QWEN4_EXP.md",
+        engagement: &[on("1", "qwen4_verify_mma")],
+    },
+    Knob {
         // The routed batch's read-ahead: the next sub-batch's pread under
         // the GPU running the previous one. Slot choice only, so exact. The
         // line prints only when a sub-batch actually read ahead, so an arm
