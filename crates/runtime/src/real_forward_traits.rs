@@ -182,6 +182,16 @@ impl LogitProducer for RealForwardRunner {
         if !self.prefix_reuse_enabled || self.prompt_vision.is_some() {
             return 0;
         }
+        // qwen4_exp's MTP head ends a speculative run one row behind the
+        // trunk (the loop rewinds it to the last accepted proposal), and
+        // nothing heals that row: the next prime must start at the head's
+        // cursor (`qwen4_mtp_prime_rows`), and the missing row needs the
+        // turn's last trunk residual, which the new prompt's first
+        // micro-batch overwrites. A plain run leaves the head further
+        // behind. So an open head never reuses; the turn re-prefills.
+        if self.qwen4_mtp_open() {
+            return 0;
+        }
         // Swap in whichever PARKED session best continues this prompt,
         // before scoring the live one. A no-op at `session_pool.capacity()
         // == 0` (the default), which is the whole byte-identity guarantee

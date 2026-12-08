@@ -732,9 +732,10 @@ impl RealForwardRunner {
         // `verify.rs`); the vision arm below still applies to it first.
         if self.real_qwen4.is_some() && !self.arch.vision.is_active() {
             return (!self.qwen4_mtp_open()).then(|| {
-                "qwen4_exp speculates only with its multi-token-prediction head open: \
-                 TURBOSPARK_MTP_DRAFT=<depth> on an install with a grafted head \
-                 (docs/QWEN4_EXP.md)"
+                "qwen4_exp speculates only with its multi-token-prediction head open: name \
+                 a depth (--speculative N --speculative-drafter mtp on the CLI, \
+                 `speculation` N on the C ABI, or TURBOSPARK_MTP_DRAFT=N) on an install \
+                 with a grafted head (docs/QWEN4_EXP.md)"
                     .to_string()
             });
         }

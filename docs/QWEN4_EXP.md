@@ -388,6 +388,13 @@ KV, QSA state and logits against the token walk with the exact arms, and
 against a plain chunked prefill and the per-row prime with mma on.
 `TURBOSPARK_MTP_CHUNKED_PREFILL=0` keeps the walk.
 
+Refusals by name: an image prompt (the verify is vision-blind), mapped or
+resident expert residency (`--expert-residency streamed`), and prefix reuse
+across turns with the head open (the head ends a run one row behind the
+trunk and nothing heals it, so the turn re-prefills; before this guard the
+second turn failed). The verify gate now also covers widths 9 and 16, so every
+block `--speculative` accepts (1 to 15) has a gated width.
+
 ### MTP decode throughput: a loss as wired (2026-12-07)
 
 tslab experiment `qwen4exp-mtp-sweep-20261207`, the grafted UD-Q4_K_XL

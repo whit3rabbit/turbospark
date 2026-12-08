@@ -16,6 +16,8 @@
 //!   prefill's logits, head KV and QSA state, and first draft to the token
 //!   walk on the exact arms, and to a plain chunked prefill plus the per-row
 //!   prime on the default (matrix-unit) arms.
+//! - `a_continued_turn_reprefills_with_the_head_open` holds prefix reuse off
+//!   with the head open, and a second turn to plain greedy.
 //!
 //! ```sh
 //! TURBOSPARK_QWEN4EXP_MTP_INSTALL_DIR=~/.turbospark/models/text/qwen4-35b-a3b-q4kxl-mtp.gturbo \
@@ -289,6 +291,89 @@ fn speculative_greedy_equals_plain_greedy() {
         );
         assert_eq!(spec.reason, seq.reason, "block {block}");
     }
+}
+
+/// A multi-turn caller (`set_prefix_reuse(true)`) continuing a speculative
+/// turn. The head ends a run one row behind the trunk and nothing heals that
+/// row, so `try_reuse_prefix` must refuse with the head open (the turn
+/// re-prefills) rather than hand the next prime a start past the head's
+/// cursor. The second turn must still equal plain greedy.
+#[test]
+#[ignore = "needs a qwen4_exp install with a grafted MTP head"]
+fn a_continued_turn_reprefills_with_the_head_open() {
+    let Some((mut runner, tokenizer)) = open() else {
+        eprintln!("qwen4exp_mtp_gate: no install; skipping");
+        return;
+    };
+    runner.set_prefix_reuse(true);
+    let vocab = runner.vocab_size();
+    let config = GenerationConfig {
+        shaping: ShapingConfig::new(0.0, 0, None, 1.0, None).unwrap(),
+        max_new_tokens: 16,
+        stop_strings: Vec::new(),
+        extra_stop_tokens: Vec::new(),
+        rate: RateControl::default(),
+    };
+    let tokens_of = |events: &[RawDecodeProgress]| -> Vec<i32> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                RawDecodeProgress::Token { id, .. } => Some(*id),
+                _ => None,
+            })
+            .collect()
+    };
+    let first = prompt(&tokenizer, "List three prime numbers.");
+    let mut events = Vec::new();
+    run_raw_completion_speculative(
+        &mut runner,
+        &tokenizer,
+        &first,
+        &config,
+        4096,
+        vocab,
+        2,
+        |e| events.push(e),
+    )
+    .expect("first turn");
+    let mut next = first.clone();
+    next.extend(tokens_of(&events));
+    next.extend(tokenizer.encode("\nThree more, please.", false));
+    assert_eq!(
+        runner.try_reuse_prefix(&next),
+        0,
+        "an open qwen4_exp head must not reuse a prefix"
+    );
+    let mut events = Vec::new();
+    run_raw_completion_speculative(
+        &mut runner,
+        &tokenizer,
+        &next,
+        &config,
+        4096,
+        vocab,
+        2,
+        |e| events.push(e),
+    )
+    .expect("second turn");
+    let spec = tokens_of(&events);
+    let mut events = Vec::new();
+    run_raw_completion_chunked(
+        &mut runner,
+        &tokenizer,
+        &next,
+        &config,
+        4096,
+        vocab,
+        CHUNK,
+        |e| events.push(e),
+    )
+    .expect("plain second turn");
+    assert_eq!(
+        spec,
+        tokens_of(&events),
+        "second turn: speculative differs from plain"
+    );
 }
 
 fn bits(logits: &[LogitValue]) -> Vec<u16> {

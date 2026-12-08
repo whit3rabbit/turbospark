@@ -45,9 +45,13 @@
 //! ([`RealForwardRunner::qwen4_mtp_prime_rows`]): the same per-row kernels
 //! with the projections as M-row GEMMs, bit-exact against the per-row step.
 //!
-//! Opened only under an explicit `TURBOSPARK_MTP_DRAFT=<depth>`: `Auto`
-//! builds nothing for this family, so an install with a head is
-//! byte-identical to one without until asked.
+//! Opened only under an explicit depth (`--speculative N` with
+//! `--speculative-drafter mtp`, `speculation` on the C ABI, or
+//! `TURBOSPARK_MTP_DRAFT=N`): `Auto` builds nothing for this family, so an
+//! install with a head is byte-identical to one without until asked.
+//! Refused by name: an image prompt (the verify is vision-blind), mapped or
+//! resident expert residency (the head's experts stream), and prefix reuse
+//! across turns (`try_reuse_prefix`: nothing heals the row the head lags).
 
 use foundation::LogitValue;
 
@@ -121,9 +125,10 @@ impl Qwen4MtpHead {
         };
         if !install_has_qwen4_mtp_head(index) {
             return Err(RealForwardError::Unsupported(format!(
-                "TURBOSPARK_MTP_DRAFT={depth} asks for speculative drafting, but this qwen4_exp \
+                "a draft depth of {depth} (--speculative, `speculation` or \
+                 TURBOSPARK_MTP_DRAFT) asks for speculative drafting, but this qwen4_exp \
                  install carries no multi-token-prediction head ({FC} is not in the resident \
-                 index); graft one with `turbospark repack graft-mtp` (docs/QWEN4_EXP.md)"
+                 index); graft one with `turbospark-model graft-mtp` (docs/QWEN4_EXP.md)"
             )));
         }
         let layer = arch.num_layers as usize;
@@ -238,7 +243,8 @@ impl RealForwardRunner {
             .ok_or_else(|| RealForwardError::Unsupported("not a qwen4_exp install".to_string()))?;
         let mut head = qwen4.mtp.take().ok_or_else(|| {
             RealForwardError::Unsupported(
-                "no MTP head state; set TURBOSPARK_MTP_DRAFT=<depth> before opening the model"
+                "no MTP head state; open the model with a draft depth (--speculative N \
+                 --speculative-drafter mtp, or TURBOSPARK_MTP_DRAFT=N)"
                     .to_string(),
             )
         })?;
@@ -937,8 +943,9 @@ impl RealForwardRunner {
         let layer = self.arch.num_layers as usize;
         if self.resolved_residency != model_io::ResolvedExpertResidency::Streamed {
             return Err(RealForwardError::Unsupported(format!(
-                "the qwen4_exp MTP head streams its experts; this runner resolved {} expert \
-                 residency (open with --residency streamed)",
+                "the qwen4_exp MTP head streams its experts, and this runner resolved {} \
+                 expert residency; open with --expert-residency streamed \
+                 (`expertResidency` on the C ABI, TURBOSPARK_EXPERT_RESIDENCY=streamed)",
                 self.resolved_residency.as_str()
             )));
         }

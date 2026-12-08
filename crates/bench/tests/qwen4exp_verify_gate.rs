@@ -25,9 +25,12 @@ use turbospark_bench::real_model::open_model_runner_with_context;
 
 const MAX_CONTEXT: u32 = 4096;
 const CHUNK: usize = 128;
-/// Greedy tokens past the prompt: enough for a width-4 verify from two bases
-/// plus decode after a rollback.
-const DECODE: usize = 10;
+/// Verify widths: 1 to 5, plus 9 (block 8, which the app can request) and
+/// 16 (block 15, the widest `--speculative` accepts and `MAX_PREFILL_BATCH`).
+const WIDTHS: [usize; 7] = [1, 2, 3, 4, 5, 9, 16];
+/// Greedy tokens past the prompt: enough for the widest verify from base
+/// `n + 3` plus decode after a rollback.
+const DECODE: usize = 20;
 
 fn install_dir() -> Option<std::path::PathBuf> {
     if let Some(dir) = std::env::var_os("TURBOSPARK_QWEN4EXP_INSTALL_DIR") {
@@ -125,9 +128,9 @@ fn verify_rows_and_rollback_are_bit_identical_on_the_real_install() {
         let want = |position: usize| &rows[position - from];
 
         // Verify from the prompt's last token (the first speculative round)
-        // and from inside decode, at widths 1 to 5.
+        // and from inside decode, at every width in `WIDTHS`.
         for base in [n - 1, n + 3] {
-            for width in 1..=5usize {
+            for width in WIDTHS {
                 prefill_to(&mut runner, &tokens[..base]);
                 let mut logits = vec![LogitValue::from_f32(0.0); width * vocab];
                 runner
@@ -143,7 +146,7 @@ fn verify_rows_and_rollback_are_bit_identical_on_the_real_install() {
                 }
             }
         }
-        eprintln!("  verify rows: bit-identical at widths 1..=5");
+        eprintln!("  verify rows: bit-identical at widths {WIDTHS:?}");
 
         // A rejected tail: the confirmed token plus four wrong proposals,
         // rolled back, the kept row re-verified, then plain decode.
