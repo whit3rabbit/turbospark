@@ -976,6 +976,10 @@ pub(crate) struct RealQwen4State {
     /// rollback re-runs without the output head (`verify.rs`). Cleared by
     /// every trunk micro-batch, a rollback and a reset.
     pub(crate) last_verify: Option<(usize, Vec<i32>)>,
+    /// `TURBOSPARK_QWEN4_VERIFY_MMA=1`: the verify takes the matrix-unit
+    /// grouped pair when the prefill does (`verify.rs`). KL-bounded, so off
+    /// by default; seeded at open, `set_qwen4_verify_mma` flips it.
+    pub(crate) verify_mma: bool,
     /// The multi-token-prediction head (`mtp.rs`), built by the open only
     /// under an explicit `TURBOSPARK_MTP_DRAFT` depth.
     pub(crate) mtp: Option<super::mtp::Qwen4MtpHead>,
@@ -1518,6 +1522,7 @@ impl RealQwen4State {
             verify_logits: None,
             verify_normed: None,
             last_verify: None,
+            verify_mma: std::env::var("TURBOSPARK_QWEN4_VERIFY_MMA").as_deref() == Ok("1"),
             mtp: None,
             ngram_context: NgramContext::new(ngram_context_len, arch.ple.eos_token_id),
             ngram_context_len,

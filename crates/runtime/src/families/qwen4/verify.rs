@@ -2,10 +2,13 @@
 //!
 //! The verify is one prefill micro-batch (`prefill.rs`) over the confirmed
 //! token plus the proposals, with the output head run on EVERY row. It takes
-//! only the exact chunked arms: the matrix-unit routed pair
+//! only the exact chunked arms by default: the matrix-unit routed pair
 //! (`TURBOSPARK_QWEN4_PREFILL_MMA`, a prefill default) is KL-bounded, and a
 //! verify that is not bit-identical to sequential decode changes greedy
 //! output. Row `r` computes what `produce` computes at `base + r`.
+//! `TURBOSPARK_QWEN4_VERIFY_MMA=1` (opt-in) lets the verify take that pair
+//! when the prefill does; speculative greedy then equals plain greedy only
+//! within the prefill gate's KL bound (`qwen4exp_verify_mma_kl_gate.rs`).
 //!
 //! State a rejected row leaves behind and how [`Qwen4Checkpoint`] undoes it:
 //! - KV and the QSA raw-key history: written at their own position, so the
@@ -119,7 +122,13 @@ impl RealForwardRunner {
     ) -> Result<(), RealForwardError> {
         let m = tokens.len();
         let mut arms = self.qwen4_prefill_arms();
-        arms.mma = false;
+        // The matrix-unit pair only under its own opt-in; chunking
+        // independent, so a retaining rollback's re-run reproduces the
+        // verify's kept rows.
+        arms.mma &= self.real_qwen4.as_ref().is_some_and(|q| q.verify_mma);
+        if arms.mma {
+            foundation::engaged!("qwen4_verify_mma");
+        }
         gpu::autorelease_pool(|| {
             self.prefill_micro_batch_qwen4(tokens, start_position, head, logits, None, arms)
         })?;
@@ -136,6 +145,15 @@ impl RealForwardRunner {
             gpu::write_buffer_bytes(&qwen4.wide_x, 0, &last);
         }
         Ok(())
+    }
+
+    /// Sets `TURBOSPARK_QWEN4_VERIFY_MMA` for this runner: the verify takes
+    /// the matrix-unit grouped pair when the prefill does. KL-bounded.
+    #[doc(hidden)]
+    pub fn set_qwen4_verify_mma(&mut self, on: bool) {
+        if let Some(qwen4) = self.real_qwen4.as_mut() {
+            qwen4.verify_mma = on;
+        }
     }
 
     /// Whether the speculative loop takes [`Self::qwen4_rollback_retaining`]

@@ -408,6 +408,17 @@ interleaved pairs, counts only (block 3 verify / rollback ms per round):
 before 114.8 / 17.8 and 121.6 / 18.6, after 111.3 / 17.0 and 125.0 / 17.0.
 Within noise: verify time is the trunk micro-batch, not the head.
 
+`TURBOSPARK_QWEN4_VERIFY_MMA=1` (opt-in, default off; tslab knob
+`qwen4_verify_mma`) lets the verify take the matrix-unit grouped pair when
+the prefill does. It is KL-bounded, so the lossless gate does not apply.
+`qwen4exp_verify_mma_kl_gate.rs` holds it to the prefill mma gate's floor and
+bounds (barrier attention kernel, 2x pooled median and p90, top-1 slack 1):
+four prompts, 512 tokens, four width-8 verifies each, 128 rows. Candidate
+median 9.7e-6, p90 3.1e-3, top-1 126; floor median 1.0e-3, p90 1.6e-2,
+top-1 124. In the lossless gate's prompt, speculative greedy with it emitted
+plain greedy's 96 tokens at blocks 1 and 3, and verify ms per round did not
+move (block 3: 114.5, counts only).
+
 ### MTP decode throughput: a loss as wired (2026-12-07)
 
 tslab experiment `qwen4exp-mtp-sweep-20261207`, the grafted UD-Q4_K_XL

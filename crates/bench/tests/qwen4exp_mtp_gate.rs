@@ -18,6 +18,9 @@
 //!   prime on the default (matrix-unit) arms.
 //! - `a_continued_turn_reprefills_with_the_head_open` holds prefix reuse off
 //!   with the head open, and a second turn to plain greedy.
+//! - `mma_verify_speculative_agreement_with_plain_greedy` reports how far
+//!   speculative greedy with `TURBOSPARK_QWEN4_VERIFY_MMA=1` agrees with plain
+//!   greedy; that arm is KL-bounded (`qwen4exp_verify_mma_kl_gate.rs`).
 //!
 //! ```sh
 //! TURBOSPARK_QWEN4EXP_MTP_INSTALL_DIR=~/.turbospark/models/text/qwen4-35b-a3b-q4kxl-mtp.gturbo \
@@ -374,6 +377,88 @@ fn a_continued_turn_reprefills_with_the_head_open() {
         tokens_of(&events),
         "second turn: speculative differs from plain"
     );
+}
+
+/// `TURBOSPARK_QWEN4_VERIFY_MMA=1` in place of the lossless gate: the
+/// matrix-unit verify is KL-bounded (`qwen4exp_verify_mma_kl_gate.rs`), so
+/// speculative greedy need not equal plain greedy. This reports how far they
+/// agree (first divergence, matching positions) and checks the run completes;
+/// it asserts no agreement threshold.
+#[test]
+#[ignore = "needs a qwen4_exp install with a grafted MTP head"]
+fn mma_verify_speculative_agreement_with_plain_greedy() {
+    let Some((mut runner, tokenizer)) = open() else {
+        eprintln!("qwen4exp_mtp_gate: no install; skipping");
+        return;
+    };
+    let vocab = runner.vocab_size();
+    let config = GenerationConfig {
+        shaping: ShapingConfig::new(0.0, 0, None, 1.0, None).unwrap(),
+        max_new_tokens: GENERATE,
+        stop_strings: Vec::new(),
+        extra_stop_tokens: Vec::new(),
+        rate: RateControl::default(),
+    };
+    let ids = prompt(
+        &tokenizer,
+        "Write a Python function that merges two sorted lists, then explain its time and \
+         space complexity.",
+    );
+    let tokens_of = |events: &[RawDecodeProgress]| -> Vec<i32> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                RawDecodeProgress::Token { id, .. } => Some(*id),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut events = Vec::new();
+    let plain = run_raw_completion_chunked(
+        &mut runner,
+        &tokenizer,
+        &ids,
+        &config,
+        4096,
+        vocab,
+        CHUNK,
+        |e| events.push(e),
+    )
+    .expect("plain chunked run");
+    let want = tokens_of(&events);
+    eprintln!(
+        "plain greedy: {} tokens, {:.2} tok/s",
+        plain.new_tokens,
+        plain.new_tokens as f64 / plain.decode_seconds
+    );
+    runner.set_qwen4_verify_mma(true);
+    for block in [1usize, 3] {
+        let mut events = Vec::new();
+        let spec = run_raw_completion_speculative(
+            &mut runner,
+            &tokenizer,
+            &ids,
+            &config,
+            4096,
+            vocab,
+            block,
+            |e| events.push(e),
+        )
+        .expect("speculative run with the matrix-unit verify");
+        let got = tokens_of(&events);
+        let first = got.iter().zip(&want).position(|(a, b)| a != b);
+        let same = got.iter().zip(&want).filter(|(a, b)| a == b).count();
+        eprintln!(
+            "block {block} (matrix-unit verify): {} tokens, {:.2} tok/s, first divergence {:?}, \
+             {same}/{} positions equal (not a measurement: no warmup or protocol)",
+            spec.new_tokens,
+            spec.new_tokens as f64 / spec.decode_seconds,
+            first,
+            want.len()
+        );
+        assert!(!got.is_empty(), "block {block}: no tokens");
+    }
+    runner.set_qwen4_verify_mma(false);
 }
 
 fn bits(logits: &[LogitValue]) -> Vec<u16> {
