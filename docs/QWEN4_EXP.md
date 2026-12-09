@@ -823,6 +823,166 @@ lossless win only on predictable output (code, worked reasoning) and a loss
 on short chat, so it is not a safe blanket default. The defaults decision
 is the user's.
 
+### Adaptive draft depth with a plain-round floor (2026-12-08)
+
+Opt-in, and no default moves: `--speculative adaptive:N` (CLI, server and
+C ABI, N at least 3) or a tslab `~mtp:Na` arm (any N) on an install with a
+grafted head. `auto` still leaves the head closed. The sweep above says why
+a fixed depth cannot be the answer: exact block 2 needs about 2.4 committed
+tokens a round to pay, chat commits 2.02 and code 2.70. The adaptive run
+picks 0, 1, 2 or 3 per round from a running acceptance estimate, and depth
+0 is a plain decode round, so a prompt that stops paying falls back to
+plain decode instead of losing 10%.
+
+**The controller** (`EstimatedDepth`, `crates/runtime/src/speculative_adaptive.rs`).
+It keeps a per-position acceptance estimate `p[i]` (EWMA, alpha 1/8, prior
+0.8, updated on each observed round up to its first miss), takes the
+expected committed tokens of a depth-d round as `E(d) = 1 + p0 + p0 p1 +
+...`, and proposes the depth with the largest `E(d) / cost(d)` over `0..=cap`
+(the shallower on a tie), where a plain round commits 1 at cost 1. While it
+sits at 0 it learns nothing, so every 4th plain round is a probe at the best
+positive depth; a probe that loses doubles the gap up to 32, one that pays
+or accepts everything resets it to 4. Prior, alpha and the probe gaps are
+UNMEASURED. The qwen35 MTP head keeps the hysteresis controller
+(`AdaptiveDepth`, floor 2, `TURBOSPARK_ADAPTIVE_DEPTH`) unchanged: the
+priced controller is taken only when the producer reports round costs
+(`SpeculativeProducer::depth_costs`), which only an open qwen4_exp head does.
+The caller's floor does not apply to it.
+
+**Round costs**, in plain decode steps by depth, UNMEASURED per round and
+derived from the five-prompt verdicts above by `committed / cost = 1 +
+gain`: exact `[2.1, 2.3, 3.2]` (depth 2 solves to 2.26 on chat, 2.33 on
+reasoning and code; depth 1 to 2.11 from the code block 1 noise verdict;
+depth 3 from the 101 to 106 ms four-row verify plus three draft steps),
+matrix-unit (`TURBOSPARK_QWEN4_VERIFY_MMA=1`, read at open) `[1.6, 1.8,
+2.3]` (depth 2 solves to 1.78 to 2.04, depth 3 to 2.15 to 2.37). A plain
+round costs 1.0 deferred, 1.08 eager (below). `TURBOSPARK_QWEN4_DEPTH_COSTS`
+replaces the drafting entries; the cap is clamped to the table, so on
+qwen4_exp an `adaptive:4` or deeper open (counted at its cap by
+`resolve_open_context`) drafts at most 3 deep unless the override names a
+fourth cost. Consequences of the exact table: depth 1 never pays (`E(1) <=
+2 < 2.1`), and depth 3 never beats depth 2 (at full acceptance `4 / 3.2 <
+3 / 2.3`), so an exact run moves between 0 and 2 and `~mtp:3a` chooses as
+`~mtp:2a` does; depth 2 breaks even at a per-position rate of about 0.75.
+On the matrix-unit table depth 3 overtakes depth 2 from about 0.91, and
+depth 1 is chosen only when the second position's estimate is far below
+the first.
+
+**Depth 0.** At a round start the trunk covers `[0, base)`, the head
+`[0, base - 1)`, and `wide_x` row 0 holds the trunk's residual at
+`base - 1`. A drafting round's first draft step writes the head's row at
+`base - 1` from that residual and the token at `base`. A plain round runs
+`produce(next, base)`, the single-token decode path plain decode runs (not
+a one-row prefill micro-batch, whose arms differ), and that `produce`
+overwrites row 0. The head row it owes must therefore be taken first, or the
+next drafting round finds the head behind its cursor and the row's input
+gone. Two ways, both bit-exact against the token walk:
+
+- Deferred (default): before the `produce`, copy row 0 to the host
+  (`hc_count * hidden * 2` = 16 KiB on the 35B-A3B) beside the token. The
+  pending rows are primed in one batched pass (`qwen4_mtp_catch_up`: the
+  rows written back into `wide_x` rows `0..k`, `qwen4_mtp_prime_rows` over
+  them, row 0 restored) before the next drafting round, when 16 are pending,
+  and when the run ends. `wide_x` rows 1 to 15 are scratch between rounds;
+  the next verify rewrites them.
+- Eager (`TURBOSPARK_QWEN4_MTP_DEFER=0`): a priming step per plain round
+  before the `produce`, its own command buffer and wait. Priced at 0.08 of
+  a decode step from the round profile (block 1 and block 3 draft times put
+  one priming step at about 2.75 ms), unmeasured.
+
+A plain round has no checkpoint, verify, rollback or record:
+`produce` records its own row and advances the n-gram context, so the
+trunk is where plain decode leaves it. The per-row capture and
+`last_verify` of the previous verify are left stale but unreachable: the
+next drafting round's verify replaces both before any rollback reads them,
+and a retaining rollback refuses when the trunk cursor is not the verify's.
+The head refuses a rewind while rows are pending, `reset` drops them, and
+prefix reuse heals at most one lagging row, so a head left behind (an error
+mid-run) costs a re-prefill rather than a wrong reuse; every normal run
+ends level. A block drafter has no plain-round sync, and the loop refuses
+depth 0 for one by name.
+
+`TURBOSPARK_SPEC_STATS=1` on an adaptive run: `rounds=` and
+`committed/round` count drafting rounds only, `rounds per depth` lists
+plain rounds as depth `0`, and a new line gives `plain rounds=N
+ms/plain-round=X drafter-sync-ms=Y` (tslab: `rounds_per_depth`,
+`plain_rounds`, `ms_per_plain_round`, `drafter_sync_ms` in `spec_stats`).
+
+**Gates.**
+
+All on the grafted UD-Q4_K_XL install at the gate's 16 streamed slots,
+Apple M4 Max. Timings below are not measurements (no warmup, no protocol,
+a build running beside some of them).
+
+- `adaptive_greedy_equals_plain_greedy` (`qwen4exp_mtp_gate.rs`, default
+  arms): `adaptive:2` and `adaptive:3` equal plain greedy token for token
+  over 96 tokens on the code prompt (36 rounds, all at depth 2,
+  acceptance 0.89 and 0.88) and on `short-explanation` (75 plain rounds and
+  10 at depth 2, acceptance 0.60 and 0.67), and the head ends one row
+  behind the trunk with nothing deferred. With
+  `TURBOSPARK_QWEN4_VERIFY_MMA=1` the chat `adaptive:3` run takes the
+  matrix-unit table and keeps drafting (43 rounds at depth 2, 1 at depth 1,
+  acceptance 0.77 and 0.55); it agrees with plain greedy for 18 of 96
+  tokens before its first difference, a KL-bounded arm as at fixed blocks.
+- `a_forced_depth_schedule_keeps_the_head_on_the_walk` (exact prefill and
+  verify; schedule 2, 2, eighteen 0s, 1, 2, 0, 0, 0, 3, 0, 2, 1, 1, 0, 3,
+  0, cycled): 64 observed rounds, 47 plain and 6, 8 and 3 at depths 1, 2
+  and 3. Deferred and eager both: tokens equal plain greedy; the trunk's
+  GDN state, PLE tail, n-gram context, QSA pooled blocks and `wide_x` row 0
+  equal the token walk's; the head ends one row behind; and 105 of its 135
+  rows (every prompt row and every round's `base - 1` row; the other 30
+  are accepted proposals, written by chained draft steps) equal the walk's
+  KV and QSA raw-key rows byte for byte.
+- Mutation checks, each confirmed in the diff, run, then restored by file
+  copy and the gate rerun green: the plain round reading the residual
+  after its `produce` instead of before keeps the tokens equal and fails
+  at "head KV row 46 is not the walk's" (the first plain row); the
+  catch-up leaving row 0 unrestored fails at the trunk's state (row 0 is
+  part of it; the gate now names the field). The mock loop test
+  (`a_forced_depth_schedule_is_lossless_and_keeps_the_drafter_level`,
+  `crates/runtime/tests/speculative.rs`) fails when the loop skips the sync
+  before a drafting round.
+- Unit and mock: `EstimatedDepth` in `speculative_adaptive_tests.rs` (cap
+  clamped to the table and never to 0, the prior drafts, Bernoulli 0.6
+  acceptance falls to plain and 0.9 keeps drafting over 8 seeds, exact
+  depth 1 never pays, probe back-off and recovery, empty rounds ignored);
+  forced schedules on three drafter qualities, deferred and eager, with and
+  without retaining rollback; depth 0 refused for a block drafter; a
+  priced producer through the ordinary adaptive entry; and
+  `an_adaptive_open_is_counted_at_its_cap` (`qwen4exp_mtp_preflight.rs`:
+  `adaptive:3` and `adaptive:5` resolve the same open context as fixed
+  depths 3 and 5; `draft_policies` already opened the head at the cap).
+
+Depth 0's cost, observed in those runs and not measured: a plain round took
+39 to 41 ms on the chat runs, a plain decode step at 16 slots, and the
+deferred catch-up 9.8 to 13.6 ms in total for 75 rows, about 0.15 ms a row
+or 0.4% of a step. The eager price above stays an estimate.
+
+tslab sanity (`tslab profile`, 64 decode tokens,
+`a2@64/streamed~mtp:2a:spec_stats=1`, 3 runs each; every run dirty, AC not
+observed and a compile running, so no throughput is quoted): on
+`messages:crates/lab/workloads/code.messages.json`, 23 rounds, all at depth 2, no
+plain round, acceptance 0.91 and 0.90; on `protocol:short-explanation`, 44
+plain rounds and 9 at depth 2, acceptance 0.67 and 0.67. Engaged:
+`adaptive_depth_estimate`, `qwen4_mtp_deferred_prime`,
+`qwen4_mtp_catch_up`. `rounds per depth` counts a budget-cut last round at
+the depth it ran (the warm pass's `1:1`).
+
+**What the sweep should measure.** The adaptive arms are in the
+`spec_block` sweep of `crates/lab/families/qwen4exp.json`:
+`mtp2a@64/streamed~mtp:2a` (exact; a cap of 3 chooses the same) and
+`mtp3am@64/streamed~mtp:3a:qwen4_verify_mma=1` (matrix-unit), each against
+plain on all five workloads. Knobs: `qwen4_mtp_defer=0` (the eager A/B) and
+`qwen4_depth_costs` (the table). Expectation from simulating the controller
+against independent acceptance at the sweep's per-position rates, with the
+cost table taken as true (a model of the controller, not a measurement):
+exact adaptive about -3% on chat and -2% on review where fixed block 2 is
+-12% and -7%, and within 1 to 2% of fixed block 2 on long-synthesis,
+reasoning and code; matrix-unit adaptive equal to fixed block 2 where
+acceptance is high and 2 to 3% under it on chat and review, where noise in
+the estimate drops it to plain rounds it then leaves slowly. The probe gaps
+and alpha are the knobs that trade those two errors.
+
 ## Evidence map
 
 | Date | Landed | Commit(s) |
