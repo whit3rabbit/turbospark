@@ -29,6 +29,13 @@
 //!   deferred and eager, and holds the tokens to plain greedy, the trunk to
 //!   the token walk, and every head row written from a trunk residual to the
 //!   walk's row.
+//! - `a_sequential_turn_keeps_the_head_level_for_the_next_turn` decodes a
+//!   turn through the sequential loops (chunked and token walk) with the head
+//!   open, then holds the next turn's prefix reuse, the head state it heals
+//!   to (against the token walk's priming), and the next speculative turn
+//!   (against plain greedy). Also a rewind that drops deferred rows.
+//! - `a_sampled_speculative_turn_reuses_the_prefix` does the same after a
+//!   sampled (rejection sampling, fixed seed) speculative turn.
 //!
 //! ```sh
 //! TURBOSPARK_QWEN4EXP_MTP_INSTALL_DIR=~/.turbospark/models/text/qwen4-35b-a3b-q4kxl-mtp.gturbo \
@@ -37,7 +44,7 @@
 
 use foundation::LogitValue;
 use runtime::{
-    run_raw_completion_chunked, run_raw_completion_speculative,
+    run_raw_completion, run_raw_completion_chunked, run_raw_completion_speculative,
     run_raw_completion_speculative_adaptive, run_raw_completion_speculative_with_depth,
     AdaptiveDepth, ChunkedPrefillRunner, DepthControl, GenerationConfig, LogitProducer,
     Qwen4MtpState, RateControl, RawDecodeProgress, SpeculativeProducer,
@@ -585,7 +592,20 @@ fn first_diff<T: PartialEq>(a: &[T], b: &[T]) -> Option<usize> {
 
 fn assert_same(what: &str, got: &Primed, want: &Primed) {
     // The state first: a wrong prime shows there before it moves a draft.
-    let (g, w) = (&got.state, &want.state);
+    assert_state_same(what, &got.state, &want.state);
+    for (name, a, b) in [
+        ("prefill logits", &got.logits, &want.logits),
+        ("first draft logits", &got.draft, &want.draft),
+    ] {
+        assert_eq!(
+            first_diff(a, b),
+            None,
+            "{what}: {name} differ at that index"
+        );
+    }
+}
+
+fn assert_state_same(what: &str, g: &Qwen4MtpState, w: &Qwen4MtpState) {
     assert_eq!(g.cursor, w.cursor, "{what}: head KV cursor");
     assert_eq!(
         g.pooled_blocks, w.pooled_blocks,
@@ -597,16 +617,6 @@ fn assert_same(what: &str, got: &Primed, want: &Primed) {
         ("head QSA pooled blocks", &g.pooled, &w.pooled),
     ] {
         assert_eq!(first_diff(a, b), None, "{what}: {name} differ at that byte");
-    }
-    for (name, a, b) in [
-        ("prefill logits", &got.logits, &want.logits),
-        ("first draft logits", &got.draft, &want.draft),
-    ] {
-        assert_eq!(
-            first_diff(a, b),
-            None,
-            "{what}: {name} differ at that index"
-        );
     }
 }
 
@@ -889,6 +899,10 @@ fn a_forced_depth_schedule_keeps_the_head_on_the_walk() {
         return;
     };
     runner.set_qwen4_prefill_mma(false);
+    // Prefix reuse on, as the C ABI (the app) opens by default: the head also
+    // follows sequential `produce` calls (`mtp.rs`, "Sequential turns"),
+    // which must stay a no-op inside the loop (plain rounds record first).
+    runner.set_prefix_reuse(true);
     let vocab = runner.vocab_size();
     let config = greedy(GENERATE);
     let ids = prompt(&tokenizer, CODE_PROMPT);
@@ -1011,5 +1025,229 @@ fn a_forced_depth_schedule_keeps_the_head_on_the_walk() {
     runner
         .set_qwen4_mtp_defer(true)
         .expect("restore the default");
+    runner.set_qwen4_prefill_mma(true);
+}
+
+/// A turn decoded by the SEQUENTIAL loops with the head open (a
+/// rate-controlled app turn, a caller that decodes plainly) must leave the
+/// head level for the next turn: one row behind the trunk once its deferred
+/// rows are written (`families/qwen4/mtp.rs`, "Sequential turns"). Before
+/// that, the next turn found the head behind by the whole turn and
+/// re-prefilled the conversation.
+///
+/// Exact arms (prefill and verify), so every head row of a sequential turn
+/// comes from a trunk residual that equals the token walk's, and the healed
+/// head must equal, byte for byte, the walk's priming of the same rows. The
+/// protocol prompt spans a chunk edge (the row the next chunk owes) and the
+/// decode passes the 16 rows a deferring head holds (catch-ups inside the
+/// turn, rows still pending at its end). Then a rewind that drops deferred
+/// rows leaves the head behind, and reuse must refuse rather than accept it.
+#[test]
+#[ignore = "needs a qwen4_exp install with a grafted MTP head"]
+fn a_sequential_turn_keeps_the_head_level_for_the_next_turn() {
+    let Some((mut runner, tokenizer)) = open() else {
+        eprintln!("qwen4exp_mtp_gate: no install; skipping");
+        return;
+    };
+    runner.set_prefix_reuse(true);
+    runner.set_qwen4_prefill_mma(false);
+    let vocab = runner.vocab_size();
+    let case = PROTOCOL_CASES
+        .iter()
+        .find(|c| c.id == "medium-review")
+        .expect("protocol has the medium case");
+    let first = prompt(&tokenizer, case.content);
+    assert!(first.len() > CHUNK, "the protocol prompt spans chunks");
+    let turn1 = greedy(40);
+    let turn2 = greedy(24);
+
+    for chunked in [true, false] {
+        let what = if chunked {
+            "chunked loop"
+        } else {
+            "token-walk loop"
+        };
+        let mut events = Vec::new();
+        let seq = if chunked {
+            run_raw_completion_chunked(
+                &mut runner,
+                &tokenizer,
+                &first,
+                &turn1,
+                4096,
+                vocab,
+                CHUNK,
+                |e| events.push(e),
+            )
+        } else {
+            run_raw_completion(&mut runner, &tokenizer, &first, &turn1, 4096, vocab, |e| {
+                events.push(e)
+            })
+        }
+        .expect("sequential turn");
+        let head = runner.qwen4_mtp_state().expect("head open").cursor;
+        let deferred = runner.qwen4_mtp_deferred_rows().expect("head open");
+        assert_eq!(
+            head + deferred + 1,
+            seq.kv_position,
+            "{what}: the head (with {deferred} deferred rows) does not end one row behind the \
+             trunk"
+        );
+        assert!(deferred > 0, "{what}: no rows left for the reuse to write");
+
+        let mut next = first.clone();
+        next.extend(tokens_of(&events));
+        next.extend(tokenizer.encode("\nNow say that again in one sentence.", false));
+        let keep = runner.try_reuse_prefix(&next);
+        assert!(
+            keep > first.len(),
+            "{what}: the next turn should reuse the first turn and its reply, got {keep}"
+        );
+        assert_eq!(keep, seq.kv_position, "{what}: reuse point");
+        assert_eq!(runner.qwen4_mtp_deferred_rows(), Some(0), "{what}");
+        let healed = runner.qwen4_mtp_state().expect("head open");
+        assert_eq!(healed.cursor, keep, "{what}: head cursor after the heal");
+
+        // The next turn speculates from the healed head (it is level, so the
+        // loop's own reuse takes the whole prefix) and stays lossless.
+        let mut spec_events = Vec::new();
+        let spec = run_raw_completion_speculative(
+            &mut runner,
+            &tokenizer,
+            &next,
+            &turn2,
+            4096,
+            vocab,
+            2,
+            |e| spec_events.push(e),
+        )
+        .expect("speculative next turn");
+        assert_eq!(spec.reused_prefix_tokens, keep, "{what}: speculative reuse");
+        let want = plain_greedy(&mut runner, &tokenizer, &next, &turn2);
+        assert_eq!(
+            tokens_of(&spec_events),
+            want,
+            "{what}: the next turn differs from plain greedy"
+        );
+
+        // The reference: the token walk primes the same rows, row `keep - 1`
+        // with the next turn's first new token.
+        runner.reset();
+        let mut logits = vec![LogitValue::from_f32(0.0); vocab];
+        for i in 0..keep {
+            runner.produce(next[i], i, &mut logits).expect("walk");
+            SpeculativeProducer::prime_drafter(&mut runner, next[i + 1], i).expect("walk prime");
+        }
+        let walk = runner.qwen4_mtp_state().expect("head open");
+        assert_state_same(
+            &format!("{what}: healed head vs the token walk's priming"),
+            &healed,
+            &walk,
+        );
+        eprintln!(
+            "{what}: turn 1 {} tokens, head level with {deferred} rows deferred, next turn \
+             reused {keep} of {}",
+            seq.new_tokens,
+            next.len()
+        );
+
+        if chunked {
+            // Plain steps past the level head defer rows again; a rewind
+            // drops the deferred tail first, then written rows. The head is
+            // then behind by two, which reuse must refuse.
+            for (i, &token) in next.iter().enumerate().skip(keep).take(4) {
+                runner.produce(token, i, &mut logits).expect("decode");
+            }
+            assert_eq!(runner.qwen4_mtp_deferred_rows(), Some(3));
+            runner
+                .rewind_drafter(keep + 2)
+                .expect("rewind into the deferred rows");
+            assert_eq!(runner.qwen4_mtp_deferred_rows(), Some(2));
+            assert_eq!(runner.qwen4_mtp_state().expect("head").cursor, keep);
+            runner
+                .rewind_drafter(keep - 1)
+                .expect("rewind past the deferred rows");
+            assert_eq!(runner.qwen4_mtp_deferred_rows(), Some(0));
+            assert_eq!(runner.qwen4_mtp_state().expect("head").cursor, keep - 1);
+            let mut later = next[..keep + 4].to_vec();
+            later.extend(tokenizer.encode(" And once more.", false));
+            assert_eq!(
+                runner.try_reuse_prefix(&later),
+                0,
+                "a head two rows behind must not be reused"
+            );
+        }
+    }
+    runner.set_qwen4_prefill_mma(true);
+}
+
+/// A SAMPLED speculative turn (rejection sampling against the head's
+/// distribution, the app's ordinary chat turn since the C ABI speculates
+/// sampled turns on the step drafter) ends with the head one row behind the
+/// trunk, and the next turn reuses the prefix. A fixed seed reproduces the
+/// turn, and on the exact arms the reused trunk must decode the next turn as
+/// plain greedy does.
+#[test]
+#[ignore = "needs a qwen4_exp install with a grafted MTP head"]
+fn a_sampled_speculative_turn_reuses_the_prefix() {
+    let Some((mut runner, tokenizer)) = open() else {
+        eprintln!("qwen4exp_mtp_gate: no install; skipping");
+        return;
+    };
+    runner.set_prefix_reuse(true);
+    runner.set_qwen4_prefill_mma(false);
+    let vocab = runner.vocab_size();
+    let sampled = GenerationConfig {
+        shaping: ShapingConfig::new(0.7, 0, None, 1.0, Some(7)).unwrap(),
+        max_new_tokens: 32,
+        stop_strings: Vec::new(),
+        extra_stop_tokens: Vec::new(),
+        rate: RateControl::default(),
+    };
+    let first = prompt(&tokenizer, "List three prime numbers.");
+    let spec_run = |runner: &mut runtime::RealForwardRunner, ids: &[i32], config| {
+        let mut events = Vec::new();
+        let result =
+            run_raw_completion_speculative(runner, &tokenizer, ids, config, 4096, vocab, 2, |e| {
+                events.push(e)
+            })
+            .expect("speculative turn");
+        (tokens_of(&events), result)
+    };
+    let (again, _) = spec_run(&mut runner, &first, &sampled);
+    let (turn, result) = spec_run(&mut runner, &first, &sampled);
+    assert_eq!(result.reused_prefix_tokens, 0, "the repeat re-prefills");
+    assert_eq!(turn, again, "a seeded sampled turn is reproducible");
+    assert_eq!(runner.qwen4_mtp_deferred_rows(), Some(0));
+    assert_eq!(
+        runner.qwen4_mtp_state().expect("head open").cursor + 1,
+        result.kv_position,
+        "the head does not end one row behind the trunk"
+    );
+
+    let mut next = first.clone();
+    next.extend(&turn);
+    next.extend(tokenizer.encode("\nThree more, please.", false));
+    let keep = runner.try_reuse_prefix(&next);
+    assert!(
+        keep > first.len(),
+        "the next turn should reuse the sampled turn, got {keep}"
+    );
+    assert_eq!(keep, result.kv_position, "reuse point");
+    assert_eq!(runner.qwen4_mtp_state().expect("head open").cursor, keep);
+
+    let config = greedy(24);
+    let (continued, result) = spec_run(&mut runner, &next, &config);
+    assert_eq!(result.reused_prefix_tokens, keep, "speculative reuse");
+    assert_eq!(
+        continued,
+        plain_greedy(&mut runner, &tokenizer, &next, &config),
+        "the next turn differs from plain greedy"
+    );
+    eprintln!(
+        "sampled turn: {} tokens; next turn reused {keep} of {}",
+        turn.len(),
+        next.len()
+    );
     runner.set_qwen4_prefill_mma(true);
 }
