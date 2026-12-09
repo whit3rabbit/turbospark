@@ -203,11 +203,8 @@ pub fn qwen4_mtp_request_for_install(
     if depth == 0 || arch.family != crate::ModelFamily::Qwen4Exp {
         return None;
     }
+    let head_expert_stride = qwen4_mtp_head_expert_stride(model_dir)?;
     let max = crate::PACKED_EXPERTS_LAYOUT_DEFAULT_MAX_BYTES;
-    let entries = crate::load_packed_experts_mtp_layers(model_dir, max).ok()?;
-    let [entry] = entries.as_slice() else {
-        return None;
-    };
     let per_slot: u64 = crate::load_packed_experts_layout(model_dir, max)
         .ok()?
         .layers
@@ -218,7 +215,44 @@ pub fn qwen4_mtp_request_for_install(
     Some(Qwen4MtpRequest {
         depth,
         expert_slots,
-        head_expert_stride: entry.expert_stride,
+        head_expert_stride,
+    })
+}
+
+/// The per-expert stride of the install's one `mtpLayers` entry, or `None`
+/// when the layout carries no head (or not exactly one entry, which the open
+/// refuses by name). Shared by the open's request and the catalog fit, so the
+/// two read the head from the same place.
+pub fn qwen4_mtp_head_expert_stride(model_dir: &Path) -> Option<u64> {
+    let max = crate::PACKED_EXPERTS_LAYOUT_DEFAULT_MAX_BYTES;
+    let entries = crate::load_packed_experts_mtp_layers(model_dir, max).ok()?;
+    let [entry] = entries.as_slice() else {
+        return None;
+    };
+    Some(entry.expert_stride)
+}
+
+/// [`crate::largest_context_within_with`] with the drafter counted: the
+/// head's fixed terms come off `budget` first, and its KV and QSA rows join
+/// the trunk's per-context cost, exactly as
+/// [`resolve_max_context_with_qwen4_mtp`] charges them. Equal to the
+/// trunk-only answer at depth 0 or off qwen4_exp.
+pub fn largest_context_within_with_qwen4_mtp(
+    arch: &ArchConfig,
+    budget: u64,
+    quant: KvQuant,
+    mtp: Qwen4MtpRequest,
+) -> u32 {
+    if mtp.depth == 0 || arch.family != crate::ModelFamily::Qwen4Exp {
+        return crate::largest_context_within_with(arch, budget, quant);
+    }
+    let fixed =
+        qwen4_mtp_draft_bytes(arch, mtp.depth, mtp.expert_slots, mtp.head_expert_stride, 0).fixed();
+    crate::context_policy::largest_context_within_by(budget.saturating_sub(fixed), &|context| {
+        let (kv, qsa) = qwen4_mtp_head_context_bytes(arch, context);
+        kv_bytes_for_context_with(arch, context, quant)
+            .saturating_add(kv)
+            .saturating_add(qsa)
     })
 }
 

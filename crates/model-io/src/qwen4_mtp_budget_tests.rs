@@ -257,3 +257,36 @@ fn auto_shrinks_to_hold_the_head() {
     let comfortable = (available as f64 * policy.guard.budget().budget_fraction) as u64;
     assert!(with.plan.kv_bytes <= comfortable);
 }
+
+/// The fit's largest window with the head counted: the fixed terms come off
+/// the budget and the head's rows join the per-token cost, so at the window
+/// it returns the trunk KV plus the head's whole draft bytes fit, and one
+/// granule more does not. Depth 0 is the trunk-only answer exactly.
+#[test]
+fn largest_context_with_the_head_holds_the_head() {
+    let arch = qwen4_35b();
+    let budget = 2 * GIB;
+    let req = request();
+    let trunk = crate::largest_context_within_with(&arch, budget, KvQuant::Off);
+    let with = largest_context_within_with_qwen4_mtp(&arch, budget, KvQuant::Off, req);
+    assert!(with > 0 && with < trunk, "{with} vs {trunk}");
+    let cost = |context: u32| {
+        kv_bytes_for_context_with(&arch, context, KvQuant::Off).saturating_add(
+            qwen4_mtp_draft_bytes(
+                &arch,
+                req.depth,
+                req.expert_slots,
+                req.head_expert_stride,
+                context,
+            )
+            .total(),
+        )
+    };
+    assert!(cost(with) <= budget);
+    assert!(cost(with + crate::context_policy::CONTEXT_GRANULARITY) > budget);
+    let off = Qwen4MtpRequest { depth: 0, ..req };
+    assert_eq!(
+        largest_context_within_with_qwen4_mtp(&arch, budget, KvQuant::Off, off),
+        trunk
+    );
+}

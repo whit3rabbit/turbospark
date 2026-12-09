@@ -160,6 +160,7 @@ fn consider(
         expert_stride: report.expert_stride,
         arch: report.arch.clone(),
         measured_counted: None,
+        mtp_draft: None,
     };
     let mut fitted = fit(
         &shape,

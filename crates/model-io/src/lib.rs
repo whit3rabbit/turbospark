@@ -113,10 +113,11 @@ pub use packed_experts_layout::{
     PACKED_VISION_DIR,
 };
 pub use qwen4_mtp_budget::{
-    qwen4_mtp_draft_bytes, qwen4_mtp_head_arch, qwen4_mtp_head_context_bytes,
-    qwen4_mtp_request_for_install, qwen4_row_state_row_bytes, resolve_max_context_with_qwen4_mtp,
-    Qwen4MtpBytes, Qwen4MtpPlan, Qwen4MtpRefused, Qwen4MtpRequest, QWEN4_MTP_SCRATCH_ROWS,
-    QWEN4_PLE_CONV_HISTORY, QWEN4_ROW_STATE_MAX_ROWS,
+    largest_context_within_with_qwen4_mtp, qwen4_mtp_draft_bytes, qwen4_mtp_head_arch,
+    qwen4_mtp_head_context_bytes, qwen4_mtp_head_expert_stride, qwen4_mtp_request_for_install,
+    qwen4_row_state_row_bytes, resolve_max_context_with_qwen4_mtp, Qwen4MtpBytes, Qwen4MtpPlan,
+    Qwen4MtpRefused, Qwen4MtpRequest, QWEN4_MTP_SCRATCH_ROWS, QWEN4_PLE_CONV_HISTORY,
+    QWEN4_ROW_STATE_MAX_ROWS,
 };
 pub use resident_buffer::ResidentBuffer;
 pub use resident_index::{

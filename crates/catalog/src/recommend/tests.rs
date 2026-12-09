@@ -233,3 +233,61 @@ fn discovered_install_targets_quote_untrusted_shell_syntax() {
         "--repo 'publisher/model name' --file 'model-Q4_K-$(touch /tmp/pwn)-it'\"'\"'s.gguf'"
     );
 }
+
+/// A measured peak was taken without the MTP head, so once a draft depth
+/// counts the head the peak is reported rather than applied, and the note
+/// says why. Without a draft the same row still takes its measurement.
+#[test]
+fn a_measured_peak_is_not_applied_once_the_mtp_head_is_counted() {
+    let catalog = Catalog::embedded().unwrap();
+    let entry = catalog.get("qwen4-reap288").expect("qwen4-reap288 row");
+    let measured = entry
+        .measured_for("Apple M4 Max")
+        .expect("a frozen M4 Max row")
+        .clone();
+    let report = ProbeReport {
+        repo: crate::RepoRef::new(&entry.source.repo, &entry.source.revision),
+        kind: entry.source.kind,
+        file: entry.source.file.clone(),
+        download_bytes: Some(entry.download_bytes),
+        architecture: Some("qwen4exp".to_string()),
+        family: Some(model_io::ModelFamily::Qwen4Exp),
+        arch: Some(model_io::qwen4_exp_125b_a6b()),
+        types: Vec::new(),
+        affine: None,
+        mxfp4: false,
+        expert_stride: Some(1 << 20),
+        trained_context: None,
+        sidecars_present: Vec::new(),
+        sidecars_missing: Vec::new(),
+        chat_template: None,
+        verdict: crate::probe::Verdict::Runnable,
+        adapter: None,
+        speculation: None,
+        warnings: Vec::new(),
+    };
+    let slots = model_io::ExpertCacheSlots::Fixed(measured.expert_cache_slots as usize);
+    let plain = from_entry(entry, &m4_max(), measured.context, slots, Some(&report));
+    assert_eq!(plain.fit.counted_source, CountedSource::Measured);
+    let draft = MtpDraft {
+        depth: 3,
+        head_expert_stride: 3_342_336,
+    };
+    let with = from_entry_with_draft(
+        entry,
+        &m4_max(),
+        measured.context,
+        slots,
+        Some(&report),
+        Some(draft),
+    );
+    assert!(with.fit.mtp_bytes > 0);
+    assert_eq!(with.fit.counted_source, CountedSource::Estimated);
+    assert!(
+        with.notes
+            .iter()
+            .any(|n| n.contains("without the MTP drafter")),
+        "{:?}",
+        with.notes
+    );
+}

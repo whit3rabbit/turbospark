@@ -59,7 +59,9 @@ fn power_profile(name: &str) -> Result<runtime::PowerProfile, String> {
 /// The allowed range is READ from `foundation` rather than restated, exactly
 /// as `turbospark-server`'s parser reads it, so the three front ends cannot
 /// come to accept different blocks (AGENTS.md Gotcha 2).
-fn speculation(value: &Option<serde_json::Value>) -> Result<runtime::Speculation, String> {
+pub(crate) fn speculation(
+    value: &Option<serde_json::Value>,
+) -> Result<runtime::Speculation, String> {
     let allowed = foundation::runtime_config::ALLOWED_SPECULATION_BLOCKS;
     let block = |n: u64| {
         u32::try_from(n)
@@ -110,7 +112,7 @@ fn speculation(value: &Option<serde_json::Value>) -> Result<runtime::Speculation
 }
 
 /// Maps the wire spelling of a drafter.
-fn drafter(name: Option<&str>) -> Result<runtime::SpeculativeDrafter, String> {
+pub(crate) fn drafter(name: Option<&str>) -> Result<runtime::SpeculativeDrafter, String> {
     match name {
         None | Some("auto") => Ok(runtime::SpeculativeDrafter::Auto),
         Some("mtp") => Ok(runtime::SpeculativeDrafter::Mtp),

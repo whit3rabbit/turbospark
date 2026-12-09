@@ -103,6 +103,27 @@ fn meta_u64(header: &GgufHeader, key: &str) -> Result<u64, String> {
         .ok_or_else(|| format!("head GGUF lacks qwen4exp.{key}"))
 }
 
+/// The `mtpLayers` stride a graft of the head GGUF `raw_header` onto a
+/// trunk of `arch` writes, read off the header alone (no tensor bytes). The
+/// same metadata check, defuse, classification and stride arithmetic
+/// [`graft_qwen4exp_mtp_head_from`] runs, so a fit that sizes the head before
+/// it is installed reads the number the graft will record.
+pub fn qwen4exp_mtp_head_stride(raw_header: &GgufHeader, arch: &ArchConfig) -> Result<u64, String> {
+    if arch.family != ModelFamily::Qwen4Exp {
+        return Err(format!(
+            "a {} trunk takes no qwen4exp head",
+            arch.family.as_str()
+        ));
+    }
+    check_head_metadata(raw_header, arch)?;
+    let header = defuse::split_merged_weights(raw_header).map_err(|e| e.to_string())?;
+    let n = arch.num_layers as usize;
+    let plan = plan::classify(&header, ModelFamily::Qwen4Exp, n).map_err(|e| e.to_string())?;
+    plan::mtp_layer_stride(&header, arch, &plan)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("the head GGUF carries no qwen4exp head block {n} experts"))
+}
+
 /// Refuses a head GGUF whose metadata does not describe the install's trunk.
 /// Every value the head's tensors are sized by, and every value its layer
 /// shares with the trunk, must match the manifest.

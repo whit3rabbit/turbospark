@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use turbospark_repack::{
     build_synthetic_qwen4exp_gguf, graft_qwen4exp_mtp_head, orchestrate_gguf_checkpoint,
-    parse_gguf_header, GgufRepackOutput, MemoryRangeSource, ResidentEntrySpec,
-    StreamingGturboWriter,
+    parse_gguf_header, qwen4exp_mtp_head_stride, GgufRepackOutput, MemoryRangeSource,
+    ResidentEntrySpec, StreamingGturboWriter,
 };
 
 fn scratch(name: &str) -> PathBuf {
@@ -293,6 +293,18 @@ fn grafting_a_head_file_onto_a_headless_install_matches_a_headed_walk() {
 
     let report = graft_qwen4exp_mtp_head(&source, &head_file, &out, |_| {}).expect("graft");
     assert_eq!(hash_tree(&source), before, "source install untouched");
+    // The header-only stride a fit reads before installing is the one the
+    // graft recorded, and a headless file has none.
+    let head_bytes = std::fs::read(&head_file).unwrap();
+    let head_header = parse_gguf_header(&head_bytes, head_bytes.len() as u64).unwrap();
+    let trunk_arch = turbospark_repack::peek_manifest_arch(&source).unwrap();
+    assert_eq!(
+        qwen4exp_mtp_head_stride(&head_header, &trunk_arch),
+        Ok(report.expert_stride)
+    );
+    let headless = build_synthetic_qwen4exp_gguf(true, false, 0);
+    let headless = parse_gguf_header(&headless, headless.len() as u64).unwrap();
+    assert!(qwen4exp_mtp_head_stride(&headless, &trunk_arch).is_err());
     assert_eq!(report.resident.len(), 28);
     assert_eq!(report.expert_file, "layer_01.bin");
     assert_eq!(

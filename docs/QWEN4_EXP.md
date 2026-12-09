@@ -723,14 +723,36 @@ without speculative drafting. An open that names no depth, any other family,
 and an install with no `mtpLayers` entry take the trunk-only resolver
 unchanged. The per-row cap is not lowered to fit: the refusal comes first.
 
-Not counted: `ts_recommend_json`, `ts_probe_json` and the context ladder
-(`catalog::fit`) take no speculation input, so the Swift fit UI still shows
-trunk-only figures; an `open_with_slot_policy` open driven by
-`TURBOSPARK_MTP_DRAFT` alone has no context check at all (as for the trunk);
-the auto slot count and the wire limit do not include the head's unwired
-slots. Tests: `qwen4_mtp_budget_tests.rs` (hand counts at the 35B and a tiny
-shape, exact-budget and one-byte-short decisions, Auto shrink) and
-`qwen4exp_mtp_preflight.rs` (`resolve_open_context` on a synthetic install).
+The fit UI counts it too (2026-12-08). `catalog::fit` takes an optional
+`MtpDraft` (depth, head stride) and adds `qwen4_mtp_draft_bytes` at the
+slot count it resolved, and its largest window comes from
+`model_io::largest_context_within_with_qwen4_mtp`; with no draft the fit is
+byte for byte the trunk-only one. `ts_context_ladder_json` and
+`ts_recommend_json` take the open's own `speculation` and
+`speculativeDrafter` (parsed by the open's parsers; absent is `auto`, which
+builds no qwen4_exp head) and report `mtpBytes` inside the counted figures,
+plus `mtpDraftDepth` on the ladder. The ladder asks the install's resident
+index the open's way (`resolve_drafter`, `draft_policies`) and reads the
+`mtpLayers` stride; an adaptive open is counted at its cap. The ranking
+counts the head only on its probed arm, for a row that pins a head file,
+with the stride read off the head GGUF's header by
+`repack::qwen4exp_mtp_head_stride` (the graft's own arithmetic); the
+offline arm has no shape for any row. The app passes the speculation it
+opens with to every fit, and the fit caches key on it.
+
+Not counted: `ts_probe_json` (a repository that is not installed has no
+`mtpLayers` entry, and its speculation fields are ignored); an
+`open_with_slot_policy` open driven by `TURBOSPARK_MTP_DRAFT` alone has no
+context check at all (as for the trunk); the auto slot count and the wire
+limit do not include the head's unwired slots. Tests:
+`qwen4_mtp_budget_tests.rs` (hand counts at the 35B and a tiny shape,
+exact-budget and one-byte-short decisions, Auto shrink, the head-counted
+largest window), `qwen4exp_mtp_preflight.rs` (`resolve_open_context` on a
+synthetic install), `catalog`'s `fit_tests.rs` (the 409.0 MiB total above at
+64 slots, 4,096 and depth 3, the depth cap, the ladder, no change without a
+draft), `ffi`'s `models/fit_tests.rs` (the ladder on a synthetic headed and
+headless install, block, adaptive cap, auto, off and a block drafter) and
+`repack`'s `qwen4exp_mtp_head.rs` (the header stride equals the graft's).
 
 ### MTP sweep across five prompts (2026-12-07)
 

@@ -479,13 +479,25 @@ pub fn plan_mtp_layer(
     plan: &Plan<'_>,
     layer: usize,
 ) -> Result<Option<(LayerBlobs, u64)>, GgufRepackError> {
+    let Some(stride) = mtp_layer_stride(header, arch, plan)? else {
+        return Ok(None);
+    };
+    let (blobs, _) = blobs_from_sources(header, Some(source), arch, &plan.mtp_routed, layer)?;
+    Ok(Some((blobs, stride)))
+}
+
+/// The stride [`plan_mtp_layer`] writes the head's experts at, from the
+/// header alone. `None` when the plan has no head experts.
+pub fn mtp_layer_stride(
+    header: &GgufHeader,
+    arch: &ArchConfig,
+    plan: &Plan<'_>,
+) -> Result<Option<u64>, GgufRepackError> {
     if plan.mtp_routed.is_empty() {
         return Ok(None);
     }
     let used = per_expert_blob_bytes(header, &plan.mtp_routed, arch)?;
-    let stride = page_align(used)?;
-    let (blobs, _) = blobs_from_sources(header, Some(source), arch, &plan.mtp_routed, layer)?;
-    Ok(Some((blobs, stride)))
+    Ok(Some(page_align(used)?))
 }
 
 fn blobs_from_sources(

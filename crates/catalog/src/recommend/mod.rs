@@ -36,7 +36,7 @@ mod rank;
 pub use discover::{
     discover, gguf_variants, gguf_variants_from_files, DiscoverOptions, GgufVariant, GgufVariants,
 };
-pub use fit::{context_ladder, fit, CountedSource, Fit, FitVerdict, LadderRung, Shape};
+pub use fit::{context_ladder, fit, CountedSource, Fit, FitVerdict, LadderRung, MtpDraft, Shape};
 pub use rank::{name_params_hint, rank, Evidence, Key};
 
 use crate::entry::{CatalogEntry, Measured};
@@ -247,6 +247,30 @@ pub fn recommend_catalog_probed_with_progress<F>(
     machine: &Machine,
     context: u32,
     slots: model_io::ExpertCacheSlots,
+    on_progress: F,
+) -> Result<Vec<Recommendation>, String>
+where
+    F: FnMut(usize, usize),
+{
+    recommend_catalog_probed_with_draft(entries, client, machine, context, slots, 0, on_progress)
+}
+
+/// [`recommend_catalog_probed_with_progress`] for a host that opens with a
+/// draft depth (`draft_depth`, an adaptive open's cap; 0 is none).
+///
+/// A row that pins a standalone qwen4_exp MTP head file (`mtp.file`) gets
+/// that head counted at the trunk's resolved slot count: its stride is read
+/// off the head GGUF's header with the graft's own arithmetic
+/// (`repack::qwen4exp_mtp_head_stride`), one more header read per such row.
+/// A head that cannot be read leaves the row trunk-only and says so in its
+/// notes rather than guessing a stride.
+pub fn recommend_catalog_probed_with_draft<F>(
+    entries: &[&CatalogEntry],
+    client: &crate::Client,
+    machine: &Machine,
+    context: u32,
+    slots: model_io::ExpertCacheSlots,
+    draft_depth: usize,
     mut on_progress: F,
 ) -> Result<Vec<Recommendation>, String>
 where
@@ -268,7 +292,15 @@ where
             let handles: Vec<_> = batch
                 .iter()
                 .copied()
-                .map(|entry| (entry, scope.spawn(move || probe_entry(client, entry))))
+                .map(|entry| {
+                    let worker = move || {
+                        probe_entry(client, entry).map(|report| {
+                            let head = probe_mtp_head(client, entry, &report, draft_depth);
+                            (report, head)
+                        })
+                    };
+                    (entry, scope.spawn(worker))
+                })
                 .collect();
             handles
                 .into_iter()
@@ -290,9 +322,23 @@ where
     let mut out: Vec<Recommendation> = probed
         .into_iter()
         .map(|(entry, result)| match result {
-            Ok(report) => {
+            Ok((report, head)) => {
                 successful_probes += 1;
-                from_entry(entry, machine, context, slots, Some(&report))
+                let (draft, note) = match head {
+                    Some(Ok(draft)) => (Some(draft), None),
+                    Some(Err(error)) => (
+                        None,
+                        Some(format!(
+                            "the MTP head is not counted: its header could not be read \
+                             ({error})"
+                        )),
+                    ),
+                    None => (None, None),
+                };
+                let mut recommendation =
+                    from_entry_with_draft(entry, machine, context, slots, Some(&report), draft);
+                recommendation.notes.extend(note);
+                recommendation
             }
             Err(error) => {
                 first_error.get_or_insert_with(|| error.clone());
@@ -327,6 +373,35 @@ pub fn probe_entry(client: &crate::Client, entry: &CatalogEntry) -> Result<Probe
     crate::probe::probe(client, &repo, entry.source.file.as_deref(), Some(&sidecars))
 }
 
+/// The MTP head a speculative open of `entry` would build, read off the
+/// head file's header: `None` when nothing is asked (depth 0), the row pins
+/// no head file, or the trunk is not qwen4_exp (no other family's head is
+/// counted at open either).
+fn probe_mtp_head(
+    client: &crate::Client,
+    entry: &CatalogEntry,
+    report: &ProbeReport,
+    draft_depth: usize,
+) -> Option<Result<MtpDraft, String>> {
+    let arch = report.arch.as_ref()?;
+    let mtp = entry.mtp.as_ref()?;
+    let file = mtp.file.as_deref()?;
+    if draft_depth == 0 || arch.family != model_io::ModelFamily::Qwen4Exp {
+        return None;
+    }
+    let url = crate::RepoRef::new(&mtp.repo, &mtp.revision).file_url(file);
+    let source = crate::stream::range_source(url, None, client, None, None);
+    Some(
+        repack::fetch_gguf_header(&source)
+            .map_err(|e| format!("{file}: {e}"))
+            .and_then(|header| repack::qwen4exp_mtp_head_stride(&header, arch))
+            .map(|head_expert_stride| MtpDraft {
+                depth: draft_depth,
+                head_expert_stride,
+            }),
+    )
+}
+
 /// Build a candidate from a curated row, optionally with a probe's shape.
 ///
 /// `probed` is what `--probe` supplies: the checkpoint's real `ArchConfig`
@@ -338,12 +413,27 @@ pub fn from_entry(
     slots: model_io::ExpertCacheSlots,
     probed: Option<&ProbeReport>,
 ) -> Recommendation {
+    from_entry_with_draft(entry, machine, context, slots, probed, None)
+}
+
+/// [`from_entry`] with the MTP drafter a speculative open would build
+/// counted. A measured peak was taken without a head, so it is reported
+/// rather than applied whenever the drafter adds bytes.
+pub fn from_entry_with_draft(
+    entry: &CatalogEntry,
+    machine: &Machine,
+    context: u32,
+    slots: model_io::ExpertCacheSlots,
+    probed: Option<&ProbeReport>,
+    mtp_draft: Option<MtpDraft>,
+) -> Recommendation {
     let measured = entry.measured_for(&machine.chip).cloned();
     let shape = Shape {
         install_bytes: entry.install_bytes,
         expert_stride: probed.and_then(|p| p.expert_stride),
         arch: probed.and_then(|p| p.arch.clone()),
         measured_counted: None,
+        mtp_draft,
     };
     let mut notes = probed.map(|p| p.warnings.clone()).unwrap_or_default();
 
@@ -377,6 +467,7 @@ pub fn from_entry(
     match &measured {
         Some(m)
             if m.context == context
+                && fitted.mtp_bytes == 0
                 && (!shape_known || m.expert_cache_slots as usize == fitted.slots) =>
         {
             fitted.counted = m.peak_footprint_mib * 1024 * 1024;
@@ -402,6 +493,9 @@ pub fn from_entry(
                     "at {} expert-cache slots, and this machine resolves {}",
                     m.expert_cache_slots, fitted.slots
                 ));
+            }
+            if fitted.mtp_bytes > 0 {
+                why.push("without the MTP drafter this open would build".to_string());
             }
             notes.push(format!(
                 "its measured peak of {} MiB was taken {}, so it is reported rather than \

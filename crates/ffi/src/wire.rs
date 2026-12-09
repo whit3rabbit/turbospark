@@ -154,6 +154,15 @@ pub struct RecommendOptions {
     /// cannot establish a single runnable model.
     #[serde(default)]
     pub probe: bool,
+    /// The `speculation` the host will open with, in `OpenOptions`'
+    /// spellings (`off`, `auto`, a block, `adaptive`, `adaptive:N`). Absent
+    /// means `auto`, which builds no qwen4_exp MTP head, so the fit is the
+    /// trunk-only fit it was before this field existed. A block or an
+    /// adaptive cap sizes the head and its saved verify rows into the fit.
+    pub speculation: Option<serde_json::Value>,
+    /// `OpenOptions::speculative_drafter`; absent means `auto`. A block
+    /// drafter (`dflash`, `dflash2`) builds no MTP head.
+    pub speculative_drafter: Option<String>,
 }
 
 /// Arguments to `ts_probe_json`. The same two knobs as [`RecommendOptions`]
@@ -165,6 +174,13 @@ pub struct ProbeOptions {
     pub context_window: Option<u32>,
     pub load_guard: Option<serde_json::Value>,
     pub expert_cache_slots: Option<serde_json::Value>,
+    /// As [`RecommendOptions::speculation`]. Read by
+    /// `ts_context_ladder_json` only: `ts_probe_json` ignores it and counts
+    /// no head, since a repository that is not installed has no `mtpLayers`
+    /// entry to size one from.
+    pub speculation: Option<serde_json::Value>,
+    /// As [`RecommendOptions::speculative_drafter`]; ladder only.
+    pub speculative_drafter: Option<String>,
 }
 
 /// Arguments to `ts_hub_search_json`.

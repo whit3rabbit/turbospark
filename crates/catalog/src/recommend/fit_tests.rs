@@ -23,6 +23,7 @@ fn gemma4_shape() -> Shape {
         expert_stride: Some(3_355_443),
         arch: Some(arch(ModelFamily::Gemma4)),
         measured_counted: None,
+        mtp_draft: None,
     }
 }
 
@@ -66,6 +67,7 @@ fn the_counted_terms_reproduce_the_three_frozen_peaks() {
         expert_stride: Some(3_355_443),
         arch: Some(arch(ModelFamily::Gemma4)),
         measured_counted: None,
+        mtp_draft: None,
     };
     // qwen38-27b: dense, so no slot cache at all. Peak 661 MiB, of which
     // the oracle attributes 256 MiB to KV at 4,096.
@@ -74,6 +76,7 @@ fn the_counted_terms_reproduce_the_three_frozen_peaks() {
         expert_stride: None,
         arch: Some(arch(ModelFamily::QwenGdnDense)),
         measured_counted: None,
+        mtp_draft: None,
     };
     // mistral7b: dense GGUF at 8,192, where the oracle attributes
     // 1,024 MiB of the 1,203 MiB peak to KV.
@@ -82,6 +85,7 @@ fn the_counted_terms_reproduce_the_three_frozen_peaks() {
         expert_stride: None,
         arch: Some(arch(ModelFamily::Llama)),
         measured_counted: None,
+        mtp_draft: None,
     };
 
     for (name, shape, context, peak_mib, slot_cache_expected) in [
@@ -142,6 +146,7 @@ fn the_estimate_tracks_the_slot_count_a_recommendation_resolves_to() {
         expert_stride: Some(3_355_443),
         arch: Some(arch(ModelFamily::Gemma4)),
         measured_counted: None,
+        mtp_draft: None,
     };
     let auto = fit(
         &gemma,
@@ -195,6 +200,7 @@ fn a_coarse_grained_moe_is_refused_on_the_slot_cache_and_not_on_its_size() {
         expert_stride: Some(108 * MIB + 900 * 1024),
         arch: Some(arch(ModelFamily::Llama)),
         measured_counted: None,
+        mtp_draft: None,
     };
     let f = fit(
         &mixtral,
@@ -237,6 +243,7 @@ fn a_large_install_on_a_small_machine_streams_rather_than_being_refused() {
         expert_stride: Some(3_355_443),
         arch: Some(arch(ModelFamily::Gemma4)),
         measured_counted: None,
+        mtp_draft: None,
     };
     assert_eq!(
         fit(
@@ -273,6 +280,7 @@ fn a_measured_peak_wins_over_the_estimate() {
         expert_stride: Some(3_355_443),
         arch: Some(arch(ModelFamily::Gemma4)),
         measured_counted: Some(2175 * MIB),
+        mtp_draft: None,
     };
     let f = fit(
         &shape,
@@ -324,6 +332,7 @@ fn the_tight_threshold_decides_the_verdict_at_the_boundary() {
         expert_stride: None,
         arch: Some(arch(ModelFamily::Llama)),
         measured_counted: None,
+        mtp_draft: None,
     };
     // Llama's KV at 8,192 is exactly 1,024 MiB (the mistral oracle's own
     // subtraction). Budget is `physical - 4 GiB`, so a 5 GiB machine has
@@ -374,6 +383,7 @@ fn the_largest_context_is_the_one_the_engine_would_resolve() {
         expert_stride: None,
         arch: Some(arch(ModelFamily::Llama)),
         measured_counted: None,
+        mtp_draft: None,
     };
     let f = fit(
         &dense,
@@ -528,6 +538,7 @@ fn the_context_ladder_is_not_linear_and_the_two_families_prove_it() {
             expert_stride: None,
             arch: Some(arch),
             measured_counted: None,
+            mtp_draft: None,
         };
         let rungs = context_ladder(
             &shape,
@@ -577,6 +588,7 @@ fn the_ladder_marks_the_trained_window_and_reports_past_it() {
         expert_stride: None,
         arch: Some(model_io::known_architecture(model_io::ModelFamily::Llama)),
         measured_counted: None,
+        mtp_draft: None,
     };
     let rungs = context_ladder(
         &shape,
@@ -620,6 +632,7 @@ fn an_unprobed_shape_has_no_ladder_rather_than_a_guessed_one() {
         expert_stride: None,
         arch: None,
         measured_counted: None,
+        mtp_draft: None,
     };
     assert!(context_ladder(
         &shape,
@@ -629,4 +642,177 @@ fn an_unprobed_shape_has_no_ladder_rather_than_a_guessed_one() {
         Some(40_960),
     )
     .is_empty());
+}
+
+/// The Qwen4-35B-A3B shape `docs/QWEN4_EXP.md` prices the MTP head at (the
+/// same fixture `model-io`'s `qwen4_mtp_budget_tests.rs` hand-counts): 40
+/// layers (10 full), hidden 2048, 4 hyper-connection streams, 2 full KV heads
+/// of 256, GDN 16 K / 32 V heads of 128, QSA ratio 4, vocab 248,320.
+fn qwen4_35b_shape(mtp_draft: Option<MtpDraft>) -> Shape {
+    let mut a = model_io::qwen4_exp_125b_a6b();
+    a.hidden_size = 2048;
+    a.num_layers = 40;
+    a.full_attention_layer_mask = (0..40).map(|i| if i % 4 == 3 { 1 } else { 2 }).collect();
+    a.num_full_kv_heads = 2;
+    a.full_head_dim = 256;
+    a.linear_attention.num_k_heads = 16;
+    a.linear_attention.num_v_heads = 32;
+    a.linear_attention.key_head_dim = 128;
+    a.linear_attention.value_head_dim = 128;
+    a.linear_attention.conv_kernel_size = 4;
+    a.hyper_connections.mult = 4;
+    a.compressed_attention.csa_compress_rate = 4;
+    a.compressed_attention.index_head_dim = 128;
+    a.compressed_attention.index_kv_heads = 1;
+    a.compressed_attention.index_top_k = 512;
+    a.vocab_size = 248_320;
+    Shape {
+        install_bytes: 36_300_000_000,
+        expert_stride: Some(1_769_472),
+        arch: Some(a),
+        measured_counted: None,
+        mtp_draft,
+    }
+}
+
+/// The 35B head's `mtpLayers` stride (Q8_0), per `docs/QWEN4_EXP.md`.
+const HEAD_STRIDE_35B: u64 = 3_342_336;
+
+/// **THE FIT COUNTS THE HEAD BY THE DOC'S OWN TABLE.** At 64 slots, the
+/// 4,096 window and depth 3, `docs/QWEN4_EXP.md` ("MTP memory counted at
+/// open") totals 428,905,496 bytes (409.0 MiB): head KV 8,388,608, head QSA
+/// 1,323,032, head scratch 1,179,648, head expert slots 64 x 3,342,336 =
+/// 213,909,504, verify scratch 10,494,976, per-row verify state
+/// 3 x 64,536,576 = 193,609,728. The fit adds exactly that to `counted`, at
+/// the slot count it resolved, and moves nothing else.
+#[test]
+fn the_mtp_head_adds_the_documented_bytes_at_the_resolved_slots() {
+    let slots = model_io::ExpertCacheSlots::Fixed(64);
+    let without = fit(&qwen4_35b_shape(None), M4_MAX, 4096, slots, DEFAULT_GUARD);
+    let draft = MtpDraft {
+        depth: 3,
+        head_expert_stride: HEAD_STRIDE_35B,
+    };
+    let with = fit(
+        &qwen4_35b_shape(Some(draft)),
+        M4_MAX,
+        4096,
+        slots,
+        DEFAULT_GUARD,
+    );
+    let doc_total: u64 =
+        8_388_608 + 1_323_032 + 1_179_648 + 64 * HEAD_STRIDE_35B + 10_494_976 + 3 * 64_536_576;
+    assert_eq!(doc_total, 428_905_496);
+    assert_eq!(without.mtp_bytes, 0);
+    assert_eq!(with.slots, 64);
+    assert_eq!(with.mtp_bytes, doc_total);
+    assert_eq!(with.counted, without.counted + doc_total);
+    assert_eq!(with.counted_source, CountedSource::Estimated);
+    // The trunk terms are the trunk's.
+    assert_eq!(with.slot_cache_bytes, without.slot_cache_bytes);
+    assert_eq!(with.kv_bytes, without.kv_bytes);
+    // The head's fixed terms and per-token rows take room from the window:
+    // the largest window is model-io's head-counted answer for the room the
+    // trunk leaves (never larger than the trunk-only one).
+    let shape = qwen4_35b_shape(Some(draft));
+    let room = with
+        .budget
+        .saturating_sub(with.resident_bytes + with.slot_cache_bytes);
+    let expected = model_io::largest_context_within_with_qwen4_mtp(
+        shape.arch.as_ref().unwrap(),
+        room,
+        model_io::KvQuant::Off,
+        model_io::Qwen4MtpRequest {
+            depth: 3,
+            expert_slots: 64,
+            head_expert_stride: HEAD_STRIDE_35B,
+        },
+    );
+    assert_eq!(with.largest_context, expected);
+    assert!(with.largest_context <= without.largest_context);
+    // Depth 4 and up count four saved verify rows, never more: past 4 a
+    // depth adds only its host logits row, while 3 -> 4 also adds one
+    // 64,536,576-byte row state (the doc's per-row figure).
+    let deep = |depth| {
+        let d = MtpDraft { depth, ..draft };
+        fit(
+            &qwen4_35b_shape(Some(d)),
+            M4_MAX,
+            4096,
+            slots,
+            DEFAULT_GUARD,
+        )
+        .mtp_bytes
+    };
+    let logits_row = deep(5) - deep(4);
+    assert_eq!(deep(8) - deep(4), 4 * logits_row);
+    assert_eq!(deep(4) - deep(3), logits_row + 64_536_576);
+    assert_eq!(deep(3), with.mtp_bytes);
+}
+
+/// No draft, a depth of 0, or a family the open counts no head for: the fit
+/// is the trunk-only fit, field for field.
+#[test]
+fn no_draft_depth_or_another_family_leaves_the_fit_unchanged() {
+    let slots = model_io::ExpertCacheSlots::Fixed(64);
+    let same = |a: &Fit, b: &Fit| {
+        assert_eq!(a.counted, b.counted);
+        assert_eq!(a.mtp_bytes, b.mtp_bytes);
+        assert_eq!(a.largest_context, b.largest_context);
+        assert_eq!(a.verdict, b.verdict);
+        assert_eq!(a.slots, b.slots);
+    };
+    let base = fit(&qwen4_35b_shape(None), M4_MAX, 4096, slots, DEFAULT_GUARD);
+    let zero = MtpDraft {
+        depth: 0,
+        head_expert_stride: HEAD_STRIDE_35B,
+    };
+    same(
+        &base,
+        &fit(
+            &qwen4_35b_shape(Some(zero)),
+            M4_MAX,
+            4096,
+            slots,
+            DEFAULT_GUARD,
+        ),
+    );
+    let mut gemma = gemma4_shape();
+    let gemma_base = fit(&gemma, M4_MAX, 4096, slots, DEFAULT_GUARD);
+    gemma.mtp_draft = Some(MtpDraft { depth: 3, ..zero });
+    same(
+        &gemma_base,
+        &fit(&gemma, M4_MAX, 4096, slots, DEFAULT_GUARD),
+    );
+}
+
+/// Every ladder rung carries the head at its own window, inside `counted`.
+#[test]
+fn the_ladder_counts_the_head_on_every_rung() {
+    let slots = model_io::ExpertCacheSlots::Fixed(64);
+    let draft = MtpDraft {
+        depth: 3,
+        head_expert_stride: HEAD_STRIDE_35B,
+    };
+    let plain = context_ladder(&qwen4_35b_shape(None), M4_MAX, slots, DEFAULT_GUARD, None);
+    let with = context_ladder(
+        &qwen4_35b_shape(Some(draft)),
+        M4_MAX,
+        slots,
+        DEFAULT_GUARD,
+        None,
+    );
+    let at = |rungs: &[LadderRung], context| {
+        rungs
+            .iter()
+            .find(|r| r.context == context)
+            .cloned()
+            .unwrap()
+    };
+    let (p, w) = (at(&plain, 4096), at(&with, 4096));
+    assert_eq!(p.mtp_bytes, 0);
+    assert_eq!(w.mtp_bytes, 428_905_496);
+    assert_eq!(w.counted, p.counted + w.mtp_bytes);
+    // The head's rows grow with the window like the trunk's KV does.
+    assert!(at(&with, 8192).mtp_bytes > w.mtp_bytes);
 }
