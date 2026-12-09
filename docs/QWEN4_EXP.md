@@ -896,11 +896,12 @@ trunk is where plain decode leaves it. The per-row capture and
 `last_verify` of the previous verify are left stale but unreachable: the
 next drafting round's verify replaces both before any rollback reads them,
 and a retaining rollback refuses when the trunk cursor is not the verify's.
-The head refuses a rewind while rows are pending, `reset` drops them, and
-prefix reuse heals at most one lagging row, so a head left behind (an error
-mid-run) costs a re-prefill rather than a wrong reuse; every normal run
-ends level. A block drafter has no plain-round sync, and the loop refuses
-depth 0 for one by name.
+A rewind drops the pending rows at or past its target (it refused while
+rows were pending until 2026-12-09, below), `reset` drops them all, and
+prefix reuse writes the pending rows and then heals at most one lagging
+row, so a head left behind (an error mid-run) costs a re-prefill rather
+than a wrong reuse; every normal run ends level. A block drafter has no
+plain-round sync, and the loop refuses depth 0 for one by name.
 
 `TURBOSPARK_SPEC_STATS=1` on an adaptive run: `rounds=` and
 `committed/round` count drafting rounds only, `rounds per depth` lists
@@ -1330,6 +1331,39 @@ model process at a time; correctness only, not a timing measurement):
   (experiment `qwen4exp-mtp-default-pin-20261209`, dirty host, engagement
   only): the plain arm engages no `qwen4_mtp_*` or `qwen4_verify_*` lane,
   and the knob-less `~mtp:2` arm does not engage `qwen4_verify_mma`.
+
+Two follow-ups the same day keep the default reaching ordinary app chat:
+
+- **Sampled app turns draft.** The C ABI speculated only on deterministic
+  turns, so the app's default temperature (0.2) never drafted. A turn now
+  speculates when its drafter serves its shaping, the server's rule: the MTP
+  head (a step drafter; rejection sampling is exact in distribution) at any
+  temperature, a block drafter (DFlash2, DSpark) only at temperature 0, and
+  never a rate-controlled turn (`maxTokensPerSec`, or a pacing power
+  profile such as Low Power Mode's Efficiency), which stays sequential
+  (`turn_block` in `crates/ffi/src/generate/mod.rs`).
+- **The head follows sequential turns.** A turn the speculative loop does
+  not run (rate-controlled, or a plain decode with the head open) used to
+  leave the head behind by the whole turn, so the next turn's prefix reuse
+  refused and re-prefilled the conversation. With prefix reuse on (the C
+  ABI's default), `produce` now takes the head row it owes the way a depth-0
+  plain round does (deferred to the host, batch-primed at 16 rows or on
+  sync; eager under `TURBOSPARK_QWEN4_MTP_DEFER=0`), a sequential chunked
+  prefill primes the head per micro-batch as the speculative prefill does,
+  `try_reuse_prefix` writes pending rows before it reads the head cursor,
+  and a rewind drops deferred rows past its target instead of refusing
+  (`mtp.rs`, "Sequential turns"). `TURBOSPARK_QWEN4_MTP_FOLLOW=0` restores
+  the old behavior. Cost on plain decode, a quick ABBA check of
+  `TURBOSPARK_QWEN4_MTP_FOLLOW` on and off (chunked sequential loop, depth-2
+  head open, default arms, 16 slots, 33-token prompt, 192 tokens, 10 pairs,
+  Apple M4 Max on a dirty host): paired median -0.6%, medians 38.74 against
+  38.84 ms/token, within noise; not a measurement row.
+  Gates (exact arms pinned):
+  `a_sequential_turn_keeps_the_head_level_for_the_next_turn` (chunked loop
+  and token walk; the next turn reuses the prefix, the healed head equals
+  the token walk's priming byte for byte, the next speculative turn equals
+  plain greedy; dropping the `produce` hook fails it) and
+  `a_sampled_speculative_turn_reuses_the_prefix`.
 
 ## Evidence map
 
