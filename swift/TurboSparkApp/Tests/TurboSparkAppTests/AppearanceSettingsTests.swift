@@ -479,7 +479,7 @@ final class AppearanceSettingsTests: XCTestCase {
         // Menu order is preserved rather than being whatever the set iterates in.
         XCTAssertEqual(
             AppFontCatalog.availableUIFamilies(installed: ["Avenir", "Inter"]),
-            ["System default", "SF Pro", "Inter", "Avenir"])
+            ["System default", "SF Pro", "Inter", "Avenir", "New York"])
 
         let withSerifs = AppFontCatalog.availableUIFamilies(installed: ["Georgia", "Palatino", "Charter"])
         XCTAssertTrue(withSerifs.contains("Georgia"))
@@ -552,6 +552,40 @@ final class AppearanceSettingsTests: XCTestCase {
                 family: family, weight: .regular, size: 13, isCode: true)
             XCTAssertEqual(descriptor.customFamilyName, family)
         }
+    }
+
+    /// New York is the system serif and has no family name lookup, so it must
+    /// draw as `Font.system(design: .serif)` everywhere, including MarkdownUI
+    /// and a site that asks for its own design.
+    func testNewYorkDrawsAsTheSystemSerifEverywhere() {
+        let descriptor = AppFontDescriptor(
+            family: AppFontCatalog.newYork, weight: .regular, size: 13, isCode: false)
+        XCTAssertNil(descriptor.customFamilyName)
+        XCTAssertEqual(descriptor.font, Font.system(size: 13, weight: .regular, design: .serif))
+        XCTAssertEqual(
+            descriptor.resolved(size: 13, weight: .regular, systemDesign: .monospaced),
+            Font.system(size: 13, weight: .regular, design: .serif))
+        XCTAssertEqual(descriptor.markdownFamily, .system(.serif))
+        XCTAssertTrue(
+            AppFontCatalog.availableUIFamilies(installed: []).contains(AppFontCatalog.newYork),
+            "a system face must survive the installed filter with nothing installed")
+
+        // The default face still honors a site's own design.
+        let system = AppFontDescriptor(family: "System default", weight: .regular, size: 13, isCode: false)
+        XCTAssertEqual(
+            system.resolved(size: 13, weight: .regular, systemDesign: .monospaced),
+            Font.system(size: 13, weight: .regular, design: .monospaced))
+        XCTAssertEqual(system.markdownFamily, .system(.default))
+    }
+
+    /// Courier New is no longer offered for code. A config that names it falls
+    /// back to the system face by name even where Courier New is installed.
+    func testCourierNewIsNotOfferedForCode() {
+        XCTAssertFalse(AppFontCatalog.offeredCodeFamilies.contains("Courier New"))
+        XCTAssertEqual(
+            AppFontCatalog.resolveFamily(
+                "Courier New", offered: AppFontCatalog.offeredCodeFamilies, installed: ["Courier New"]),
+            AppFontCatalog.systemDefault)
     }
 
     func testFontStepsScaleFromTheConfiguredBaseSize() {
@@ -639,7 +673,7 @@ final class AppearanceSettingsTests: XCTestCase {
         let code = AppFontCatalog.availableCodeFamilies(installed: installed)
 
         XCTAssertTrue(ui.contains("Inter"))
-        XCTAssertTrue(ui.contains("Geist"))
+        XCTAssertTrue(ui.contains("Atkinson Hyperlegible Next"))
         XCTAssertTrue(code.contains("JetBrains Mono"))
         XCTAssertTrue(code.contains("Fira Code"))
         XCTAssertTrue(code.contains("Iosevka"))

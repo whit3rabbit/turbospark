@@ -343,7 +343,7 @@
   --status-dot: 7px;
   --progress-compact: 4px;
   --progress-regular: 8px;
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Geist", system-ui, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Atkinson Hyperlegible Next", system-ui, sans-serif;
   --font-mono: "Hack", ui-monospace, "SF Mono", "Geist Mono", Menlo, monospace;
   --font-serif: ui-serif, "New York", Georgia, serif;
   --font-inter: "Inter", -apple-system, system-ui, sans-serif;
@@ -353,9 +353,9 @@
   --font-hack: "Hack", ui-monospace, monospace;
   --font-sourcecode: "Source Code Pro", ui-monospace, monospace;
 }
-@font-face { font-family: 'Geist'; src: url('../../swift/TurboSparkApp/Sources/TurboSparkAppResources/Resources/Fonts/Geist-Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; }
-@font-face { font-family: 'Geist'; src: url('../../swift/TurboSparkApp/Sources/TurboSparkAppResources/Resources/Fonts/Geist-Medium.ttf') format('truetype'); font-weight: 500; font-style: normal; }
-@font-face { font-family: 'Geist'; src: url('../../swift/TurboSparkApp/Sources/TurboSparkAppResources/Resources/Fonts/Geist-SemiBold.ttf') format('truetype'); font-weight: 600; font-style: normal; }
+@font-face { font-family: 'Atkinson Hyperlegible Next'; src: url('../../swift/TurboSparkApp/Sources/TurboSparkAppResources/Resources/Fonts/AtkinsonHyperlegibleNext-Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; }
+@font-face { font-family: 'Atkinson Hyperlegible Next'; src: url('../../swift/TurboSparkApp/Sources/TurboSparkAppResources/Resources/Fonts/AtkinsonHyperlegibleNext-Medium.ttf') format('truetype'); font-weight: 500; font-style: normal; }
+@font-face { font-family: 'Atkinson Hyperlegible Next'; src: url('../../swift/TurboSparkApp/Sources/TurboSparkAppResources/Resources/Fonts/AtkinsonHyperlegibleNext-SemiBold.ttf') format('truetype'); font-weight: 600; font-style: normal; }
 @font-face { font-family: 'Geist Mono'; src: url('../../swift/TurboSparkApp/Sources/TurboSparkAppResources/Resources/Fonts/GeistMono-Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; }
 @font-face { font-family: 'Geist Mono'; src: url('../../swift/TurboSparkApp/Sources/TurboSparkAppResources/Resources/Fonts/GeistMono-Medium.ttf') format('truetype'); font-weight: 500; font-style: normal; }
 @font-face { font-family: 'Inter'; src: url('../../swift/TurboSparkApp/Sources/TurboSparkAppResources/Resources/Fonts/Inter-Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; }

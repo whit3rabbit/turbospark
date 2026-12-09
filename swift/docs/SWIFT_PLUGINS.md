@@ -417,8 +417,9 @@ Two ways in:
   stays code) and the program renders something drawable; otherwise it
   stays a code block. A Card/Code toggle shows the source. The prompt
   section that teaches the language is sent only when Settings > General >
-  Interactive cards in replies is on (`genUiCardsEnabled`, off by default);
-  it costs about 2,300 tokens per request (2,347 measured on the Qwen4 35B
+  Interactive cards in replies is on (`genUiCardsEnabled`, off by default;
+  the composer's icon chip beside Tools, `GenUiCardsChip`, flips the same
+  setting); it costs about 2,300 tokens per request (2,347 measured on the Qwen4 35B
   tokenizer, 2,308 on unlimited-svg).
 - **`gen_ui_render(source)`**, the fallback for agent profiles. The executor
   renders with `isFinal: true` and returns genui's error lines (code,

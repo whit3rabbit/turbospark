@@ -450,6 +450,8 @@ struct MessageRowView: View {
                         // person pasted stays code. The card's button fills
                         // the composer and never sends.
                         .environment(\.genUiComposeDraft, { model.composeInChat($0) })
+                        // Card control values survive this row being rebuilt.
+                        .environment(\.genUiCardScope, message.id.uuidString)
                     }
 
                     imageAttachments

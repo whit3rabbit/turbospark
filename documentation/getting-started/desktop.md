@@ -139,4 +139,4 @@ The API & Decision Models workspace configures the local server:
 * **Local Inference**: All model computations run on device with zero telemetry or cloud dependencies.
 * **Encrypted Profiles**: User chats, notes, audio takes, and settings are saved in an encrypted local database.
 * **Keychain Storage**: API keys and external credentials are saved only in the macOS Keychain upon explicit user request, per credential.
-* **Appearance**: A Small text size joins the appearance settings. The factory defaults are the 14pt UI size with Hack as the code font. Bundled open-source fonts for code and UI include Iosevka, Geist, Geist Mono, Cascadia Code, Hack, and Source Code Pro.
+* **Appearance**: A Small text size joins the appearance settings. The factory defaults are the 14pt UI size with Hack as the code font. Bundled open-source fonts for code and UI include Iosevka, Atkinson Hyperlegible Next, Geist Mono, Cascadia Code, Hack, and Source Code Pro.
