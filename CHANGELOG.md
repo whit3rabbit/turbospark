@@ -13,28 +13,7 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
-### Added
-- A composer chip beside Tools turns Interactive cards in replies on and off
-  without opening Settings. Its tooltip says what the cards are and what they
-  cost per request.
-- New York (the system serif) and Atkinson Hyperlegible Next (bundled, built
-  for legibility) are interface font choices in Appearance.
-
-### Changed
-- The composer's left controls wrap to a second line instead of squeezing
-  when the window is narrow or the text size is large.
-- Interactive cards in the transcript: one border instead of a card inside
-  the code block frame, steppers beside their value, no tick marks on sliders
-  with many stops, grouped control values (300,000), whole bar values without
-  decimals, and a row of controls that stacks instead of truncating.
-- An interactive card keeps the values you set when its reply is redrawn
-  (text size change, scrolling, switching chats) for the rest of the app
-  session, instead of snapping back to the model's defaults.
-- Atkinson Hyperlegible Next replaces Geist as a bundled interface font, and
-  Courier New is no longer offered as a code font. A profile that chose either
-  falls back to System default.
-
-## [0.15.0] - 2026-12-07
+## [0.15.0] - 2026-12-09
 
 ### Added
 - Gen UI cards now use OpenUI Lang (through the `genui-lang` crate). A reply
@@ -95,6 +74,11 @@ when this file gets updated relative to the version bump and the tag.
 - `TURBOSPARK_QWEN4_PREFILL_Q8_MMA` (opt-in, experimental): the same Q8_0
   GEMMs on matrix units. It is slower than the scalar kernel and fails its
   KL gate's top-1 bound; kept for kernel work, see `docs/QWEN4_EXP.md`.
+- A composer chip beside Tools turns Interactive cards in replies on and off
+  without opening Settings. Its tooltip says what the cards are and what they
+  cost per request.
+- New York (the system serif) and Atkinson Hyperlegible Next (bundled, built
+  for legibility) are interface font choices in Appearance.
 
 ### Changed
 - Qwen4 chunked prefill takes the batched routed half, the batched GEMMs
@@ -115,6 +99,21 @@ when this file gets updated relative to the version bump and the tag.
   recorded path.
 - `gen_ui_render` takes an OpenUI Lang `source` instead of the JSON `spec`.
   Cards saved from the old argument show as a plain tool row.
+- The composer's left controls wrap to a second line instead of squeezing
+  when the window is narrow or the text size is large.
+- Interactive cards in the transcript: one border instead of a card inside
+  the code block frame, steppers beside their value, no tick marks on sliders
+  with many stops, grouped control values (300,000), whole bar values without
+  decimals, and a row of controls that stacks instead of truncating.
+- An interactive card keeps the values you set when its reply is redrawn
+  (text size change, scrolling, switching chats) for the rest of the app
+  session, instead of snapping back to the model's defaults.
+- Atkinson Hyperlegible Next replaces Geist as a bundled interface font, and
+  Courier New is no longer offered as a code font. A profile that chose either
+  falls back to System default.
+- `genui-lang` 0.2.0 (from 0.1.0). The update adds a runtime for actions,
+  queries and mutations; the app uses the same parser, validator and
+  evaluator calls as before.
 
 ### Fixed
 - `Cargo.lock` moves off the yanked `pin-project-lite` 0.2.17 to 0.2.19.

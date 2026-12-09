@@ -768,9 +768,9 @@ dependencies = [
 
 [[package]]
 name = "genui-lang"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "160820aa98febf49296b27c26d0203f07312ee87ec9d78b7629eb03a355cd858"
+checksum = "dfca0e08f022fb60c14a52e327a0d59119517518d57142052559222f05b90140"
 dependencies = [
  "indexmap",
  "regex",
