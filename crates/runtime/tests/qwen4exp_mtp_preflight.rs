@@ -190,3 +190,59 @@ fn the_open_context_counts_the_drafter_only_when_a_depth_is_named() {
     std::fs::remove_dir_all(&dir).ok();
     std::fs::remove_dir_all(&headless).ok();
 }
+
+/// An adaptive open (`--speculative adaptive:N`, tslab `~mtp:Na`) may run a
+/// round as deep as its cap, so the open counts the head at the cap: the
+/// same plan as a fixed depth N, never the controller's starting depth or
+/// its depth-0 floor. Layout and index reads only.
+#[test]
+fn an_adaptive_open_is_counted_at_its_cap() {
+    use turbospark_runtime::{
+        draft_policies, resolve_drafter, resolve_open_context, DraftPolicies, ExpertCacheSlots,
+        KvQuant, LoadPolicy, MaxContext, MtpDraftPolicy, ResolvedExpertResidency, Speculation,
+        SpeculativeDrafter,
+    };
+    let (dir, arch) = install("adaptive-cap", true);
+    let physical = 64u64 << 30;
+    let policy = LoadPolicy::default();
+    let committed = model_io::committed_breakdown_with_wiring(
+        &dir,
+        physical,
+        ExpertCacheSlots::Fixed(16),
+        ResolvedExpertResidency::Streamed,
+        model_io::ExpertSlotWiring::Off,
+    );
+    let resolve = |policies: DraftPolicies| {
+        resolve_open_context(
+            MaxContext::Fixed(4096),
+            &dir,
+            &arch,
+            None,
+            4096,
+            physical,
+            committed,
+            &policy,
+            KvQuant::Off,
+            &policies,
+        )
+        .unwrap()
+    };
+    let choice = resolve_drafter(SpeculativeDrafter::Mtp, &dir);
+    assert_eq!(choice.install_has_mtp_head, Some(true));
+    for cap in [3u32, 5] {
+        let adaptive = draft_policies(&choice, Speculation::Adaptive(cap));
+        assert_eq!(adaptive.mtp, MtpDraftPolicy::Fixed(cap as usize));
+        let open = resolve(adaptive);
+        let fixed = resolve(DraftPolicies::mtp(MtpDraftPolicy::Fixed(cap as usize)));
+        assert_eq!(open, fixed, "adaptive:{cap} is not counted as depth {cap}");
+        assert!(open.mtp.is_some(), "adaptive:{cap} counted no head");
+    }
+    // The cap is what is counted: a deeper cap commits more than a shallower one.
+    let three = resolve(draft_policies(&choice, Speculation::Adaptive(3)));
+    let five = resolve(draft_policies(&choice, Speculation::Adaptive(5)));
+    assert!(
+        five.mtp.unwrap().fixed() + five.plan.kv_bytes
+            > three.mtp.unwrap().fixed() + three.plan.kv_bytes
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

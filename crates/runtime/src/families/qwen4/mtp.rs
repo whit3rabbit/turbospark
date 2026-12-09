@@ -45,6 +45,25 @@
 //! ([`RealForwardRunner::qwen4_mtp_prime_rows`]): the same per-row kernels
 //! with the projections as M-row GEMMs, bit-exact against the per-row step.
 //!
+//! # Plain rounds (adaptive depth 0)
+//!
+//! An adaptive run (`EstimatedDepth`, priced by [`qwen4_depth_costs`]) may
+//! decode a round with no draft: the trunk's `produce` alone. The head must
+//! still write its row at `base - 1`, pairing the trunk's `h` there (row 0
+//! of `wide_x` at the round's start, which that `produce` overwrites) with
+//! the token the round decodes, or the next drafting round steps off its
+//! cursor. By default the row is DEFERRED: the plain round copies `h` to
+//! the host (one 16 KiB read on the 35B-A3B) beside the token, and the
+//! rows are primed together in one batched pass
+//! ([`RealForwardRunner::qwen4_mtp_catch_up`], the chunked prefill's
+//! `qwen4_mtp_prime_rows`, bit-exact against the per-row step) before the
+//! next drafting round, when 16 are pending, or when the run ends. A plain
+//! round therefore costs one `produce` plus a host copy, and the catch-up
+//! one command buffer per 16 rows. `TURBOSPARK_QWEN4_MTP_DEFER=0` primes the
+//! row in its own step instead, before the `produce`: a separate command
+//! buffer and wait per plain round. The gate holds both to the token walk
+//! (`a_forced_depth_schedule_keeps_the_head_on_the_walk`).
+//!
 //! Opened only under an explicit depth (`--speculative N` with
 //! `--speculative-drafter mtp`, `speculation` on the C ABI, or
 //! `TURBOSPARK_MTP_DRAFT=N`): `Auto` builds nothing for this family, so an
@@ -71,6 +90,60 @@ const NORM_EMBEDDING: &str = "mtp.pre_fc_norm_embedding.weight";
 const NORM_HIDDEN: &str = "mtp.pre_fc_norm_hidden.weight";
 const MIXER: &str = "mtp.hyper_connection_mixer";
 
+/// Round costs for the adaptive controller, in plain decode steps, by
+/// depth (`[d - 1]`). **UNMEASURED per round**: derived from the
+/// 2026-12-07 five-prompt sweep verdicts and acceptance (64 slots streamed,
+/// M4 Max, `docs/QWEN4_EXP.md`), solving `committed / cost = 1 + gain` per
+/// workload. Exact: depth 2 about 2.3 (chat lost 10.5% at 2.02 committed,
+/// reasoning won 12.2% at 2.61, code 16.0% at 2.70); depth 1 about 2.1
+/// (code at 1.98 committed was noise, -6.3%); depth 3 from the profile's
+/// 101 to 106 ms 4-row verify plus three draft steps (about 3.2). Matrix-unit
+/// verify: depth 1 about 1.6, depth 2 about 1.8, depth 3 about 2.3.
+/// `TURBOSPARK_QWEN4_DEPTH_COSTS` overrides the drafting rounds.
+const DEPTH_COSTS_EXACT: [f64; 3] = [2.1, 2.3, 3.2];
+const DEPTH_COSTS_MMA: [f64; 3] = [1.6, 1.8, 2.3];
+/// A plain round: one `produce`, plus the head's row. Deferred, that row is
+/// a host copy and a sixteenth of a batched prime (counted as nothing here);
+/// eager, it is its own priming step and wait, about 0.08 of a decode step
+/// on the round profile (block 1 and block 3 draft times), unmeasured.
+const PLAIN_COST_DEFERRED: f64 = 1.0;
+const PLAIN_COST_EAGER: f64 = 1.08;
+
+/// `TURBOSPARK_QWEN4_DEPTH_COSTS=C1,C2,...`: the drafting rounds' costs in
+/// plain decode steps, read once; an unparseable value says so once and
+/// keeps the defaults.
+fn depth_costs_override() -> Option<&'static [f64]> {
+    static COSTS: std::sync::OnceLock<Option<Vec<f64>>> = std::sync::OnceLock::new();
+    COSTS
+        .get_or_init(|| {
+            let v = std::env::var("TURBOSPARK_QWEN4_DEPTH_COSTS").ok()?;
+            let parsed: Option<Vec<f64>> = v
+                .split(',')
+                .map(|c| {
+                    c.trim()
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|c| c.is_finite() && *c > 0.0)
+                })
+                .collect();
+            if parsed.is_none() {
+                eprintln!(
+                    "TURBOSPARK_QWEN4_DEPTH_COSTS={v:?} is not C1,C2,... (each a positive \
+                     number of plain decode steps); using the default costs"
+                );
+            }
+            parsed
+        })
+        .as_deref()
+}
+
+/// A plain round's deferred head row: the trunk's `h` at the row's position
+/// (`wide_x` row 0 before that round's `produce`) and the token after it.
+struct DeferredRow {
+    h: Vec<u8>,
+    token: i32,
+}
+
 /// Whether the resident index carries a qwen4_exp MTP head.
 pub(crate) fn install_has_qwen4_mtp_head(index: &model_io::ResidentIndex) -> bool {
     index.entries.contains_key(FC)
@@ -92,11 +165,17 @@ pub(crate) struct Qwen4MtpHead {
     e_norm: gpu::MetalBuffer,
     /// `[rows][hc * hidden]`: the head's residual stream. A step uses row 0.
     wide: gpu::MetalBuffer,
+    /// Rows plain rounds deferred, in position order from the KV cursor.
+    deferred: Vec<DeferredRow>,
+    /// `TURBOSPARK_QWEN4_MTP_DEFER` (unset or anything but `0`: on), seeded
+    /// at open; `set_qwen4_mtp_defer` flips it.
+    defer: bool,
 }
 
 impl Qwen4MtpHead {
     /// Back to position 0 with the trunk's `reset`.
     pub(crate) fn reset(&mut self) {
+        self.deferred.clear();
         self.kv.reset();
         self.qsa
             .as_mut()
@@ -180,6 +259,8 @@ impl Qwen4MtpHead {
             e_raw: rows(hidden),
             e_norm: rows(hidden),
             wide: rows(hc * hidden),
+            deferred: Vec::new(),
+            defer: std::env::var("TURBOSPARK_QWEN4_MTP_DEFER").as_deref() != Ok("0"),
         }))
     }
 }
@@ -217,12 +298,163 @@ impl RealForwardRunner {
                 "MTP rewind target {position} is ahead of the head's cursor {cursor}"
             )));
         }
+        // A rewind past deferred rows would drop rows nobody wrote yet; the
+        // loop syncs before every drafting round, so this is a caller bug.
+        if !head.deferred.is_empty() {
+            return Err(RealForwardError::Unsupported(format!(
+                "MTP rewind with {} deferred head rows pending; sync the head first",
+                head.deferred.len()
+            )));
+        }
         head.kv.rewind_by(cursor - position);
         head.qsa
             .as_mut()
             .expect("the head's QSA state is home between steps")
             .rewind_to_position(position);
         Ok(())
+    }
+
+    /// The round costs [`crate::EstimatedDepth`] weighs on this head: the
+    /// matrix-unit table when the verify takes that pair
+    /// (`TURBOSPARK_QWEN4_VERIFY_MMA`), the exact one otherwise, and the
+    /// plain round by how this head keeps level through it.
+    pub(crate) fn qwen4_depth_costs(&self) -> Option<crate::DepthCosts> {
+        let qwen4 = self.real_qwen4.as_ref()?;
+        let head = qwen4.mtp.as_ref()?;
+        let plain = if head.defer {
+            PLAIN_COST_DEFERRED
+        } else {
+            PLAIN_COST_EAGER
+        };
+        let round = match depth_costs_override() {
+            Some(costs) => {
+                foundation::engaged!("qwen4_depth_costs_tuned");
+                costs.to_vec()
+            }
+            None if qwen4.verify_mma => DEPTH_COSTS_MMA.to_vec(),
+            None => DEPTH_COSTS_EXACT.to_vec(),
+        };
+        crate::DepthCosts::new(plain, round)
+    }
+
+    /// Sets `TURBOSPARK_QWEN4_MTP_DEFER` for this runner: off, a plain
+    /// round primes its head row in its own step. Bit-exact either way;
+    /// the gate's reference and A/B runs. Writes any deferred rows first.
+    #[doc(hidden)]
+    pub fn set_qwen4_mtp_defer(&mut self, on: bool) -> Result<(), RealForwardError> {
+        self.qwen4_mtp_catch_up()?;
+        if let Some(head) = self.real_qwen4.as_mut().and_then(|q| q.mtp.as_mut()) {
+            head.defer = on;
+        }
+        Ok(())
+    }
+
+    /// Head rows plain rounds have deferred and not yet written; `None`
+    /// without an open head.
+    #[doc(hidden)]
+    pub fn qwen4_mtp_deferred_rows(&self) -> Option<usize> {
+        let head = self.real_qwen4.as_ref()?.mtp.as_ref()?;
+        Some(head.deferred.len())
+    }
+
+    /// A plain round's head row at `position`: the trunk's `h` there, in
+    /// `wide_x` row 0 until the round's `produce`, paired with `next_token`.
+    /// Deferred (the default) it is copied to the host for
+    /// [`Self::qwen4_mtp_catch_up`], which runs first when 16 rows are
+    /// already pending; eager it is primed now. Call before the `produce`.
+    pub(crate) fn qwen4_mtp_plain_row(
+        &mut self,
+        next_token: i32,
+        position: usize,
+    ) -> Result<(), RealForwardError> {
+        let vocab = self.arch.vocab_size as usize;
+        let defer = self
+            .real_qwen4
+            .as_ref()
+            .and_then(|q| q.mtp.as_ref())
+            .ok_or_else(|| RealForwardError::Unsupported("no MTP head state".to_string()))?
+            .defer;
+        if !defer {
+            return self.qwen4_mtp_step(next_token, position, 0, None);
+        }
+        if (next_token as usize) >= vocab {
+            return Err(RealForwardError::Unsupported(format!(
+                "plain-round token id {next_token} outside vocab {vocab}"
+            )));
+        }
+        let full = self
+            .real_qwen4
+            .as_ref()
+            .and_then(|q| q.mtp.as_ref())
+            .is_some_and(|h| h.deferred.len() >= MAX_PREFILL_BATCH);
+        if full {
+            self.qwen4_mtp_catch_up()?;
+        }
+        let width = self.qwen4_wide_row_bytes();
+        let qwen4 = self.real_qwen4.as_mut().expect("checked above");
+        let head = qwen4.mtp.as_mut().expect("checked above");
+        let expected = head.kv.position() + head.deferred.len();
+        if position != expected {
+            return Err(RealForwardError::Unsupported(format!(
+                "plain-round head row at position {position}, but the head covers [0, {}) with \
+                 {} rows deferred",
+                head.kv.position(),
+                head.deferred.len()
+            )));
+        }
+        // The previous pass has completed (every pass waits), so row 0 holds
+        // the trunk's residual at `position`.
+        let h = gpu::read_buffer_bytes(&qwen4.wide_x, 0, width);
+        head.deferred.push(DeferredRow {
+            h,
+            token: next_token,
+        });
+        foundation::engaged!("qwen4_mtp_deferred_prime");
+        Ok(())
+    }
+
+    /// Writes the head rows plain rounds deferred: each row's `h` back into
+    /// `wide_x` rows `0..k` (16 at a time) and one batched prime over them
+    /// (per-row steps under `TURBOSPARK_MTP_BATCHED_PRIME=0`), then the live
+    /// row 0 restored, where the next draft step reads it. A no-op with
+    /// nothing deferred or no head.
+    pub(crate) fn qwen4_mtp_catch_up(&mut self) -> Result<(), RealForwardError> {
+        let width = self.qwen4_wide_row_bytes();
+        let Some(head) = self.real_qwen4.as_mut().and_then(|q| q.mtp.as_mut()) else {
+            return Ok(());
+        };
+        if head.deferred.is_empty() {
+            return Ok(());
+        }
+        let rows = std::mem::take(&mut head.deferred);
+        let mut start = head.kv.position();
+        let live =
+            gpu::read_buffer_bytes(&self.real_qwen4.as_ref().expect("qwen4").wide_x, 0, width);
+        for chunk in rows.chunks(MAX_PREFILL_BATCH) {
+            let wide_x = &self.real_qwen4.as_ref().expect("qwen4").wide_x;
+            for (t, row) in chunk.iter().enumerate() {
+                gpu::write_buffer_bytes(wide_x, t * width, &row.h);
+            }
+            let tokens: Vec<i32> = chunk.iter().map(|r| r.token).collect();
+            if self.mtp_batched_prime {
+                self.qwen4_mtp_prime_rows(&tokens, start, None)?;
+            } else {
+                for (t, &token) in tokens.iter().enumerate() {
+                    self.qwen4_mtp_step(token, start + t, t, None)?;
+                }
+            }
+            start += chunk.len();
+        }
+        gpu::write_buffer_bytes(&self.real_qwen4.as_ref().expect("qwen4").wide_x, 0, &live);
+        foundation::engaged!("qwen4_mtp_catch_up");
+        Ok(())
+    }
+
+    /// Bytes of one `wide_x` row: `[hc][hidden]` halves.
+    fn qwen4_wide_row_bytes(&self) -> usize {
+        self.real_qwen4
+            .as_ref()
+            .map_or(0, |q| q.hc_count * self.arch.hidden_size as usize * 2)
     }
 
     /// One head step at `position` (where `h` came from), embedding

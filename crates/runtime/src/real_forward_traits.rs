@@ -498,6 +498,41 @@ impl SpeculativeProducer for RealForwardRunner {
         })
     }
 
+    // Only qwen4_exp's head prices its rounds, so only it reaches a plain
+    // round through the runtime's adaptive entry (`families/qwen4/mtp.rs`).
+    fn depth_costs(&self) -> Option<crate::DepthCosts> {
+        self.qwen4_depth_costs()
+    }
+
+    fn plain_step(
+        &mut self,
+        token: i32,
+        position: usize,
+        logits: &mut [LogitValue],
+    ) -> Result<(), String> {
+        let row = position
+            .checked_sub(1)
+            .ok_or("a plain round at position 0 has no drafter row to write")?;
+        // The head row reads `wide_x` row 0 / `scratch.x`, which the
+        // `produce` below overwrites: before it, deferred or not.
+        if self.qwen4_mtp_open() {
+            gpu::autorelease_pool(|| {
+                self.qwen4_mtp_plain_row(token, row)
+                    .map_err(|e| e.to_string())
+            })?;
+        } else {
+            SpeculativeProducer::prime_drafter(self, token, row)?;
+        }
+        self.produce(token, position, logits)
+    }
+
+    fn sync_drafter(&mut self) -> Result<(), String> {
+        if !self.qwen4_mtp_open() {
+            return Ok(());
+        }
+        gpu::autorelease_pool(|| self.qwen4_mtp_catch_up().map_err(|e| e.to_string()))
+    }
+
     fn draft_step(
         &mut self,
         token: i32,
