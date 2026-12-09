@@ -129,13 +129,24 @@ impl RealForwardRunner {
     /// micro-batches of at most [`MAX_PREFILL_BATCH`]; only the final token
     /// of the final micro-batch runs the output head, exactly as
     /// `produce_prefill` skips it for every prompt token but the last.
+    ///
+    /// With an MTP head open and following (`mtp.rs`, "Sequential turns"),
+    /// the chunk primes it as the speculative prefill does, ending with the
+    /// last row's residual in `wide_x` row 0 for the row the next pass owes.
+    /// The trunk runs the same arms either way.
     pub(crate) fn prefill_chunk_real_qwen4(
         &mut self,
         tokens: &[i32],
         start_position: usize,
         logits: &mut [LogitValue],
     ) -> Result<(), RealForwardError> {
-        self.prefill_chunk_real_qwen4_inner(tokens, start_position, logits, Priming::None)
+        let priming = match tokens.first() {
+            Some(&first) if self.qwen4_mtp_follow_chunk(first, start_position)? => {
+                Priming::Mtp(None)
+            }
+            _ => Priming::None,
+        };
+        self.prefill_chunk_real_qwen4_inner(tokens, start_position, logits, priming)
     }
 
     /// Whether a speculative prompt can take [`Self::prefill_chunk_real_qwen4_priming_mtp`]:

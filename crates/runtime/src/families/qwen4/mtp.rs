@@ -64,6 +64,28 @@
 //! buffer and wait per plain round. The gate holds both to the token walk
 //! (`a_forced_depth_schedule_keeps_the_head_on_the_walk`).
 //!
+//! # Sequential turns (the head follows the trunk)
+//!
+//! A turn the speculative loop does not run (a rate-controlled turn, a
+//! caller that decodes plainly with the head open) still keeps the head
+//! level, so the next turn can reuse the prefix instead of re-prefilling the
+//! conversation. `produce` owes the head row at `position - 1` whenever the
+//! head covers exactly `[0, position - 1)`, and takes it the way a plain
+//! round does ([`RealForwardRunner::qwen4_mtp_follow`], before the trunk
+//! pass): deferred by default, eager under `TURBOSPARK_QWEN4_MTP_DEFER=0`.
+//! The speculative loop's own `produce` calls find the head already level
+//! (its prefill walk primes after each token, a plain round records first),
+//! so they record nothing. A sequential chunked prefill primes each
+//! micro-batch as the speculative prefill does, after taking the row at the
+//! chunk's start ([`RealForwardRunner::qwen4_mtp_follow_chunk`]). Rows still
+//! pending at the turn's end are written by `try_reuse_prefix` before it
+//! reads the head's cursor (or dropped by `reset`). A head that fell further
+//! behind (a pass that cannot prime it: a tapped run, a prefill experiment,
+//! a verify outside the loop) stays behind and the next turn re-prefills.
+//! The head follows only with prefix reuse on (`set_prefix_reuse`), since
+//! without it every turn resets the head. `TURBOSPARK_QWEN4_MTP_FOLLOW=0`
+//! turns the following off (the head is left behind, as before 2026-12-09).
+//!
 //! Opened at a named depth (`--speculative N`, `speculation` on the C ABI,
 //! or `TURBOSPARK_MTP_DRAFT=N`), and under `Auto` (no depth named, the
 //! default) at [`MtpDraftPolicy::AUTO_DEPTH`] when the install carries a
@@ -72,8 +94,9 @@
 //! and declined with the reason under `Auto`
 //! ([`RealForwardRunner::qwen4_open_mtp_head`]): a vision tower (the verify
 //! is vision-blind), mapped or resident expert residency (the head's experts
-//! stream), and a head that does not build. Prefix reuse across turns heals
-//! at most the one row the head lags (`try_reuse_prefix`).
+//! stream), and a head that does not build. Prefix reuse across turns writes
+//! the pending rows, then heals at most the one row the head lags
+//! (`try_reuse_prefix`).
 //!
 //! [`MtpDraftPolicy::AUTO_DEPTH`]: crate::families::qwen::MtpDraftPolicy::AUTO_DEPTH
 
@@ -197,6 +220,10 @@ pub(crate) struct Qwen4MtpHead {
     /// `TURBOSPARK_QWEN4_MTP_DEFER` (unset or anything but `0`: on), seeded
     /// at open; `set_qwen4_mtp_defer` flips it.
     defer: bool,
+    /// `TURBOSPARK_QWEN4_MTP_FOLLOW` (unset or anything but `0`: on), seeded
+    /// at open; `set_qwen4_mtp_follow` flips it. On, sequential trunk passes
+    /// keep the head level (module doc).
+    follow: bool,
 }
 
 impl Qwen4MtpHead {
@@ -290,6 +317,7 @@ impl Qwen4MtpHead {
             wide: rows(hc * hidden),
             deferred: Vec::new(),
             defer: std::env::var("TURBOSPARK_QWEN4_MTP_DEFER").as_deref() != Ok("0"),
+            follow: std::env::var("TURBOSPARK_QWEN4_MTP_FOLLOW").as_deref() != Ok("0"),
         }))
     }
 }
@@ -313,8 +341,10 @@ impl RealForwardRunner {
             .map_or(0, |m| m.kv_position())
     }
 
-    /// Drops head rows at `[position, cursor)`: its KV cursor and its QSA
-    /// pooled blocks, as the trunk's rollback does.
+    /// Drops head rows at `[position, covered)`, where `covered` counts the
+    /// deferred rows past the KV cursor: deferred rows at or past `position`
+    /// first, then the KV cursor and the QSA pooled blocks, as the trunk's
+    /// rollback does. Deferred rows below `position` are kept, still owed.
     pub(crate) fn qwen4_mtp_rewind_to(&mut self, position: usize) -> Result<(), RealForwardError> {
         let head = self
             .real_qwen4
@@ -322,19 +352,21 @@ impl RealForwardRunner {
             .and_then(|q| q.mtp.as_mut())
             .ok_or_else(|| RealForwardError::Unsupported("no MTP head to rewind".to_string()))?;
         let cursor = head.kv.position();
-        if position > cursor {
+        let covered = cursor + head.deferred.len();
+        if position > covered {
             return Err(RealForwardError::Unsupported(format!(
-                "MTP rewind target {position} is ahead of the head's cursor {cursor}"
-            )));
-        }
-        // A rewind past deferred rows would drop rows nobody wrote yet; the
-        // loop syncs before every drafting round, so this is a caller bug.
-        if !head.deferred.is_empty() {
-            return Err(RealForwardError::Unsupported(format!(
-                "MTP rewind with {} deferred head rows pending; sync the head first",
+                "MTP rewind target {position} is ahead of the head's cursor {cursor} ({} rows \
+                 deferred)",
                 head.deferred.len()
             )));
         }
+        // Deferred rows sit at `cursor + i`, so only the tail past
+        // `position` goes; none of them is in the KV yet.
+        if position >= cursor {
+            head.deferred.truncate(position - cursor);
+            return Ok(());
+        }
+        head.deferred.clear();
         head.kv.rewind_by(cursor - position);
         head.qsa
             .as_mut()
@@ -385,6 +417,75 @@ impl RealForwardRunner {
     pub fn qwen4_mtp_deferred_rows(&self) -> Option<usize> {
         let head = self.real_qwen4.as_ref()?.mtp.as_ref()?;
         Some(head.deferred.len())
+    }
+
+    /// Sets `TURBOSPARK_QWEN4_MTP_FOLLOW` for this runner: off, sequential
+    /// trunk passes leave the head behind (the next turn re-prefills). For
+    /// A/B runs.
+    #[doc(hidden)]
+    pub fn set_qwen4_mtp_follow(&mut self, on: bool) {
+        if let Some(head) = self.real_qwen4.as_mut().and_then(|q| q.mtp.as_mut()) {
+            head.follow = on;
+        }
+    }
+
+    /// The rows the head covers: written, then deferred. `None` without an
+    /// open head, or when it is not following sequential passes: switched
+    /// off, or prefix reuse off (`set_prefix_reuse`), where every turn
+    /// resets the head and a level one buys nothing.
+    fn qwen4_mtp_follow_covered(&self) -> Option<usize> {
+        let head = self.real_qwen4.as_ref()?.mtp.as_ref()?;
+        (head.follow && self.prefix_reuse_enabled).then(|| head.kv.position() + head.deferred.len())
+    }
+
+    /// Called before a sequential trunk pass feeds `token` at `position`
+    /// (`produce`, and a chunk's first token): when the head covers exactly
+    /// `[0, position - 1)`, takes its row at `position - 1` the way a plain
+    /// round does ([`Self::qwen4_mtp_plain_row`]: `wide_x` row 0, which holds
+    /// the trunk's residual there until this pass, paired with `token`).
+    /// A head already level (the speculative loop primes before its own
+    /// `produce` calls) or further behind (nothing left to pair) is left
+    /// alone; a head behind by more than one makes the next turn re-prefill.
+    pub(crate) fn qwen4_mtp_follow(
+        &mut self,
+        token: i32,
+        position: usize,
+    ) -> Result<(), RealForwardError> {
+        let Some(covered) = self.qwen4_mtp_follow_covered() else {
+            return Ok(());
+        };
+        if position == 0 || covered + 1 != position {
+            return Ok(());
+        }
+        foundation::engaged!("qwen4_mtp_follow");
+        self.qwen4_mtp_plain_row(token, position - 1)
+    }
+
+    /// The chunked half of [`Self::qwen4_mtp_follow`]: takes the row before
+    /// the chunk, writes every pending row, and answers whether the chunk can
+    /// prime the head over its own rows (the head level at `start` and the
+    /// default chunked driver, `qwen4_chunked_drafter_prefill`). `false`
+    /// leaves the head where it is, as does the speculative prefill's kill
+    /// switch `TURBOSPARK_MTP_CHUNKED_PREFILL=0` (the chunked prime is the
+    /// same code).
+    pub(crate) fn qwen4_mtp_follow_chunk(
+        &mut self,
+        first: i32,
+        start: usize,
+    ) -> Result<bool, RealForwardError> {
+        if self.qwen4_mtp_follow_covered().is_none()
+            || !self.qwen4_chunked_drafter_prefill()
+            || std::env::var("TURBOSPARK_MTP_CHUNKED_PREFILL").as_deref() == Ok("0")
+        {
+            return Ok(false);
+        }
+        self.qwen4_mtp_follow(first, start)?;
+        if self.qwen4_mtp_follow_covered() != Some(start) {
+            return Ok(false);
+        }
+        // The chunk's prime starts at the KV cursor.
+        self.qwen4_mtp_catch_up()?;
+        Ok(true)
     }
 
     /// A plain round's head row at `position`: the trunk's `h` there, in

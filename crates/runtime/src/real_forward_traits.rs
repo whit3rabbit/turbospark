@@ -125,6 +125,14 @@ impl LogitProducer for RealForwardRunner {
         // at the block start while the KV moves on -- fluent wrong output on
         // every later token. Refuse by name instead.
         self.refuse_uncommitted_lazy_tape()?;
+        // qwen4_exp's MTP head follows a sequential decode: the row it owes
+        // at `position - 1` reads `wide_x` row 0, which this pass
+        // overwrites, so it is taken first. A no-op when the speculative
+        // loop already primed it, and without a following head.
+        if self.qwen4_mtp_open() {
+            gpu::autorelease_pool(|| self.qwen4_mtp_follow(token, position))
+                .map_err(|e| e.to_string())?;
+        }
         // An eager advance: any outstanding snapshot-less round checkpoint
         // gets its deferred snapshot, and the state is no longer a committed
         // boundary a later round checkpoint could skip snapshotting.
@@ -196,16 +204,23 @@ impl LogitProducer for RealForwardRunner {
             return 0;
         }
         let back = cursor - keep;
-        // qwen4_exp's MTP head ends a speculative run one row behind the
-        // trunk (the loop rewinds it to the last accepted proposal). That row
-        // pairs the turn's last trunk residual, still in `wide_x` row 0 where
-        // the next draft would read it, with the prompt token at `keep`, so
-        // a pure continuation heals it with one priming step before the new
-        // prompt's first micro-batch overwrites row 0. Anything else (a
-        // rewind, a swap, a head further behind after plain steps) refuses
-        // and the turn re-prefills.
+        // qwen4_exp's MTP head ends a turn one row behind the trunk: a
+        // speculative run rewinds it to the last accepted proposal, and a
+        // sequential one keeps it there (`families/qwen4/mtp.rs`, "Sequential
+        // turns"), possibly with rows still deferred, which are written
+        // first. The lagging row pairs the turn's last trunk residual, still
+        // in `wide_x` row 0 (the catch-up restores it), with the prompt
+        // token at `keep`, so a pure continuation heals it with one priming
+        // step before the new prompt's first micro-batch overwrites row 0.
+        // Anything else (a rewind, a swap, a head further behind, a failed
+        // catch-up) refuses and the turn re-prefills; its `reset` drops
+        // whatever the head held.
         if self.qwen4_mtp_open() {
             if back != 0 || swapped {
+                return 0;
+            }
+            if let Err(e) = gpu::autorelease_pool(|| self.qwen4_mtp_catch_up()) {
+                eprintln!("[qwen4-mtp] prefix reuse refused: deferred head rows failed: {e}");
                 return 0;
             }
             let head_at = self.qwen4_mtp_kv_position();
