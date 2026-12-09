@@ -211,10 +211,15 @@ impl RealChatModel {
             committed,
             &load_policy,
             kv_bits,
+            resolved_expert_residency,
             &policies,
         )
         .map_err(|e| e.to_string())?;
         let context = open_context.plan;
+        // The policies the check settled on: an `auto` qwen4_exp head it
+        // declined is `Off`, so the open does not build what was not counted.
+        let policies = open_context.policies;
+        let mtp_declined = open_context.mtp_declined;
         // With an MTP head this carries the drafter's fixed bytes too, for
         // the `--session-slots` check and the vision pixel budget below.
         let committed = open_context.committed;
@@ -461,7 +466,13 @@ impl RealChatModel {
                 // The note outranks the engine's blocker where there is one,
                 // for `crates/cli/CLAUDE.md` Gotcha 10's reason: both are true
                 // of a DFlash2-only install and only one names a flag.
-                _ => choice.note.clone().or_else(|| runner.speculation_blocker()),
+                // A head the context check declined comes next: the runner
+                // opened without it and cannot know why.
+                _ => choice
+                    .note
+                    .clone()
+                    .or(mtp_declined)
+                    .or_else(|| runner.speculation_blocker()),
             },
             true,
         )?;

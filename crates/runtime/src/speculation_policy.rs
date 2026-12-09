@@ -399,12 +399,12 @@ pub fn install_speculation_blocker(
         Ok(index) => index,
         Err(e) => return Some(format!("the resident index could not be read: {e}")),
     };
-    // qwen4_exp has its own head and its own rule: `auto` builds no head on
-    // this family (`families/qwen4/mtp.rs`), so a default session never
-    // speculates. The qwen35 arms below would blame the MoE trunk, which is
-    // the wrong reason here.
+    // qwen4_exp has its own head and its own rule: `auto` builds the head at
+    // depth 2 when the install carries one and the open can serve it
+    // (`families/qwen4/mtp.rs`, user decision 2026-12-09). The qwen35 arms
+    // below would blame the MoE trunk, which is the wrong reason here.
     if arch.family == model_io::ModelFamily::Qwen4Exp {
-        return Some(qwen4_install_blocker(&index, arch));
+        return qwen4_install_blocker(&index, arch, model_dir);
     }
     let choice = resolve_drafter(SpeculativeDrafter::Auto, model_dir);
     // `auto` only ever resolves to the MTP drafter (a DFlash2-only install
@@ -424,27 +424,66 @@ pub fn install_speculation_blocker(
     }
 }
 
-/// Why a default-options session on a qwen4_exp install does not speculate.
-/// Always a reason: the head is opt-in on this family.
-fn qwen4_install_blocker(index: &model_io::ResidentIndex, arch: &model_io::ArchConfig) -> String {
+/// Why a default-options session on a qwen4_exp install would not
+/// speculate, or `None` when `auto` opens the head (depth 2, by user
+/// decision, docs/QWEN4_EXP.md 2026-12-09). The same checks the open's
+/// `Auto` makes before building it, from the install alone: a vision tower,
+/// the expert residency a default open resolves, and the head's expert
+/// layout. Not modeled: a window the head does not fit beside (the window is
+/// the host's choice; `resolve_open_context` drops the head there).
+fn qwen4_install_blocker(
+    index: &model_io::ResidentIndex,
+    arch: &model_io::ArchConfig,
+    model_dir: &Path,
+) -> Option<String> {
     // The vision arm first, for the reason it is first in
     // `MtpState::speculation_blocker`: a named depth would still be refused.
     if arch.vision.is_active() {
         if let Some(vision) = MtpState::speculation_blocker(index, arch, true) {
-            return vision;
+            return Some(vision);
         }
     }
-    if install_has_mtp_head(index) {
-        "qwen4_exp drafts with its multi-token-prediction head only when a depth is named \
-         (--speculative N, speculation N on the C ABI); auto leaves it off because, as wired, \
-         it decodes slower than plain decode (docs/QWEN4_EXP.md)"
-            .to_string()
-    } else {
-        "this qwen4_exp install carries no multi-token-prediction head; graft one with \
-         `turbospark-model graft-mtp`, or pull a catalog row that names an mtp head \
-         (docs/QWEN4_EXP.md)"
-            .to_string()
+    if !install_has_mtp_head(index) {
+        return Some(crate::families::qwen4::QWEN4_HEADLESS_BLOCKER.to_string());
     }
+    if let Some(why) = qwen4_auto_residency_blocker(model_dir, arch, None) {
+        return Some(why);
+    }
+    if model_io::qwen4_mtp_head_expert_stride(model_dir).is_none() {
+        return Some(QWEN4_HEAD_LAYOUT_BLOCKER.to_string());
+    }
+    None
+}
+
+/// A head in the resident index whose expert layout (`packed_experts/
+/// layout.json`'s one `mtpLayers` entry) cannot be read: the open could not
+/// attach it, so `auto` leaves it closed.
+const QWEN4_HEAD_LAYOUT_BLOCKER: &str =
+    "auto left the qwen4_exp multi-token-prediction head closed: the install's \
+     packed_experts/layout.json carries no single readable mtpLayers entry for it \
+     (re-run `turbospark-model graft-mtp`, docs/QWEN4_EXP.md)";
+
+/// Why `auto` leaves a present qwen4_exp head closed for residency: the head
+/// streams its experts. `resolved` is the open's resolved residency when the
+/// caller has it; `None` resolves what a default (`auto`) open would.
+fn qwen4_auto_residency_blocker(
+    model_dir: &Path,
+    arch: &model_io::ArchConfig,
+    resolved: Option<model_io::ResolvedExpertResidency>,
+) -> Option<String> {
+    let resolved = match resolved {
+        Some(r) => r,
+        None => match crate::resolve_expert_residency_for_install(
+            model_dir,
+            arch.family,
+            model_io::ExpertResidency::Auto,
+            crate::physical_memory(),
+        ) {
+            Ok(r) => r,
+            Err(e) => return Some(e),
+        },
+    };
+    crate::families::qwen4::qwen4_auto_residency_blocker(resolved)
 }
 
 /// A context window resolved for an open, with the drafter that open builds
@@ -460,17 +499,47 @@ pub struct OpenContextPlan {
     /// The qwen4_exp MTP drafter's bytes at `plan.resolved`; `None` when this
     /// open builds no such head.
     pub mtp: Option<model_io::Qwen4MtpBytes>,
+    /// The policies the open must be called with: the caller's, except that
+    /// an `auto` qwen4_exp head this check declined is `MtpDraftPolicy::Off`,
+    /// so the open does not build what was not counted.
+    pub policies: DraftPolicies,
+    /// Why `auto` left a present qwen4_exp head closed, when it did. A front
+    /// end reports it as the speculation reason, ahead of the runner's own
+    /// blocker (which cannot know the head was dropped for the window).
+    pub mtp_declined: Option<String>,
 }
 
 /// [`model_io::resolve_max_context_with`] for an open with `policies`.
 ///
-/// A qwen4_exp open that names an MTP depth (`MtpDraftPolicy::Fixed`, the
-/// only policy that builds that head) is resolved by
-/// [`model_io::resolve_max_context_with_qwen4_mtp`]: the head's KV, QSA,
-/// scratch, expert slots, verify scratch and per-row verify state are
-/// counted, so `Auto` shrinks to hold them and a named window that no longer
-/// fits is refused naming the drafter. Every other open takes the trunk-only
-/// resolver with the same arguments it always had.
+/// A qwen4_exp open that names an MTP depth (`MtpDraftPolicy::Fixed`) is
+/// resolved by [`model_io::resolve_max_context_with_qwen4_mtp`]: the head's
+/// KV, QSA, scratch, expert slots, verify scratch and per-row verify state
+/// are counted, so `Auto` shrinks to hold them and a named window that no
+/// longer fits is refused naming the drafter.
+///
+/// A qwen4_exp open under `MtpDraftPolicy::Auto` (no depth named, the
+/// default) builds the head at [`MtpDraftPolicy::AUTO_DEPTH`] when the
+/// install carries one, by user decision (docs/QWEN4_EXP.md, 2026-12-09),
+/// and is counted at that depth here. **Auto never refuses and never moves
+/// the window for the head; it drops the head instead.** The window is
+/// resolved trunk-only first, exactly as before (the caller's number, or the
+/// trunk's own `auto` window), and the head is then counted at that same
+/// window under the same refusal rules a named window gets (the guard's
+/// `available` line and a custom cap). If it fits, the head is kept and the
+/// plan carries its bytes; if not, or if the head cannot be served at all
+/// (a vision tower, `residency` other than streamed, no readable `mtpLayers`
+/// entry), the open is plain at the trunk-only plan, `policies.mtp` comes
+/// back `Off` and [`OpenContextPlan::mtp_declined`] says why. Why the head
+/// yields rather than the window: the window is what the user sees and
+/// sizes prompts against, and the drafter is an optional speed-up, so
+/// trading context for it unasked (or refusing an open the trunk alone can
+/// serve) would make the default worse than plain decode for the one thing
+/// the user did choose. Under `--max-context auto` the head is therefore
+/// paid from the headroom between the guard's auto share and its refusal
+/// line, never from the window.
+///
+/// Every other open (other families, `Off`, a headless install) takes the
+/// trunk-only resolver with the same arguments it always had.
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_open_context(
     request: model_io::MaxContext,
@@ -482,16 +551,11 @@ pub fn resolve_open_context(
     committed: model_io::CommittedBytes,
     policy: &model_io::LoadPolicy,
     quant: model_io::KvQuant,
+    residency: model_io::ResolvedExpertResidency,
     policies: &DraftPolicies,
 ) -> Result<OpenContextPlan, model_io::ContextRefused> {
-    let mtp = match policies.mtp {
-        MtpDraftPolicy::Fixed(depth) => {
-            model_io::qwen4_mtp_request_for_install(model_dir, arch, depth, &committed)
-        }
-        MtpDraftPolicy::Off | MtpDraftPolicy::Auto => None,
-    };
-    let Some(mtp) = mtp else {
-        let plan = model_io::resolve_max_context_with(
+    let trunk = |request| {
+        model_io::resolve_max_context_with(
             request,
             arch,
             trained,
@@ -500,29 +564,106 @@ pub fn resolve_open_context(
             committed,
             policy,
             quant,
-        )?;
-        return Ok(OpenContextPlan {
-            plan,
-            committed,
-            mtp: None,
-        });
+        )
     };
-    let resolved = model_io::resolve_max_context_with_qwen4_mtp(
-        request,
-        arch,
-        trained,
-        default_context,
-        physical,
+    let plain = |plan| OpenContextPlan {
+        plan,
         committed,
-        policy,
-        quant,
-        mtp,
-    )?;
-    Ok(OpenContextPlan {
-        plan: resolved.plan,
-        committed: resolved.committed,
-        mtp: Some(resolved.mtp),
-    })
+        mtp: None,
+        policies: *policies,
+        mtp_declined: None,
+    };
+    let with_head = |request, mtp| {
+        model_io::resolve_max_context_with_qwen4_mtp(
+            request,
+            arch,
+            trained,
+            default_context,
+            physical,
+            committed,
+            policy,
+            quant,
+            mtp,
+        )
+    };
+    match policies.mtp {
+        MtpDraftPolicy::Fixed(depth) => {
+            match model_io::qwen4_mtp_request_for_install(model_dir, arch, depth, &committed) {
+                Some(mtp) => {
+                    let resolved = with_head(request, mtp)?;
+                    Ok(OpenContextPlan {
+                        plan: resolved.plan,
+                        committed: resolved.committed,
+                        mtp: Some(resolved.mtp),
+                        policies: *policies,
+                        mtp_declined: None,
+                    })
+                }
+                None => trunk(request).map(plain),
+            }
+        }
+        MtpDraftPolicy::Auto if arch.family == model_io::ModelFamily::Qwen4Exp => {
+            let base = trunk(request)?;
+            let declined = |why: String| OpenContextPlan {
+                policies: DraftPolicies {
+                    mtp: MtpDraftPolicy::Off,
+                    ..*policies
+                },
+                mtp_declined: Some(why),
+                ..plain(base.clone())
+            };
+            // Headless, or an index nobody could read: nothing to count and
+            // nothing to decline. The open's own `Auto` builds nothing on
+            // such an install and its blocker names the missing head.
+            let index = model_io::load_resident_index(&model_dir.join("model_weights.bin")).ok();
+            let Some(index) = index.filter(install_has_mtp_head) else {
+                return Ok(plain(base));
+            };
+            if arch.vision.is_active() {
+                if let Some(why) = MtpState::speculation_blocker(&index, arch, true) {
+                    return Ok(declined(why));
+                }
+            }
+            if let Some(why) = qwen4_auto_residency_blocker(model_dir, arch, Some(residency)) {
+                return Ok(declined(why));
+            }
+            let Some(mtp) = model_io::qwen4_mtp_request_for_install(
+                model_dir,
+                arch,
+                MtpDraftPolicy::AUTO_DEPTH,
+                &committed,
+            ) else {
+                return Ok(declined(QWEN4_HEAD_LAYOUT_BLOCKER.to_string()));
+            };
+            match with_head(model_io::MaxContext::Fixed(base.resolved), mtp) {
+                Ok(resolved) => Ok(OpenContextPlan {
+                    // The window and its suggestion are the trunk's: auto
+                    // did not move them for the head.
+                    plan: model_io::ContextPlan {
+                        suggested: base.suggested,
+                        ..resolved.plan
+                    },
+                    committed: resolved.committed,
+                    mtp: Some(resolved.mtp),
+                    policies: *policies,
+                    mtp_declined: None,
+                }),
+                Err(refused) => {
+                    let bytes = match &refused {
+                        model_io::ContextRefused::Qwen4Mtp(e) => e.mtp.to_string(),
+                        other => other.to_string(),
+                    };
+                    Ok(declined(format!(
+                        "auto left the qwen4_exp multi-token-prediction head closed: the \
+                         {}-token window has no room for it beside the trunk ({bytes}); a \
+                         smaller --max-context or fewer expert-cache slots makes room",
+                        base.resolved
+                    )))
+                }
+            }
+        }
+        MtpDraftPolicy::Off | MtpDraftPolicy::Auto => trunk(request).map(plain),
+    }
 }
 
 #[cfg(test)]

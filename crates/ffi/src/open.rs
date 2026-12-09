@@ -381,10 +381,16 @@ pub(crate) fn open_with_failure(
         committed,
         &load_policy,
         kv_quant,
+        resolved_expert_residency,
         &policies,
     )
     .map_err(OpenFailure::ContextRefused)?;
     let plan = open_context.plan;
+    // The policies the check settled on: an `auto` qwen4_exp head it
+    // declined (no room beside the window, residency, vision) is `Off`, so
+    // the open does not build what was not counted.
+    let policies = open_context.policies;
+    let mtp_declined = open_context.mtp_declined;
     // With an MTP head this carries the drafter's fixed bytes too, for the
     // prefill-bank limit and the vision pixel budget below.
     let committed = open_context.committed;
@@ -565,7 +571,13 @@ pub(crate) fn open_with_failure(
             // The note outranks the engine's own blocker where there is
             // one: both are true of a DFlash2-only install under `auto`,
             // and only one names something the caller can act on.
-            _ => choice.note.clone().or_else(|| runner.speculation_blocker()),
+            // A head the context check declined comes next: the runner
+            // opened without it and cannot know why.
+            _ => choice
+                .note
+                .clone()
+                .or(mtp_declined)
+                .or_else(|| runner.speculation_blocker()),
         },
         true,
     )?;

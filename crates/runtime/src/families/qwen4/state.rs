@@ -979,13 +979,19 @@ pub(crate) struct RealQwen4State {
     /// The verify's per-row recurrent state, which a partial round restores
     /// instead of replaying its kept rows (`verify.rs`).
     pub(crate) row_states: super::verify::Qwen4RowStates,
-    /// `TURBOSPARK_QWEN4_VERIFY_MMA=1`: the verify takes the matrix-unit
-    /// grouped pair when the prefill does (`verify.rs`). KL-bounded, so off
-    /// by default; seeded at open, `set_qwen4_verify_mma` flips it.
+    /// The verify takes the matrix-unit grouped pair when the prefill does
+    /// (`verify.rs`). KL-bounded, and on by default by user decision
+    /// (docs/QWEN4_EXP.md, 2026-12-09); `TURBOSPARK_QWEN4_VERIFY_MMA=0` is
+    /// the exact verify. Seeded at open, `set_qwen4_verify_mma` flips it.
     pub(crate) verify_mma: bool,
-    /// The multi-token-prediction head (`mtp.rs`), built by the open only
-    /// under an explicit `TURBOSPARK_MTP_DRAFT` depth.
+    /// The multi-token-prediction head (`mtp.rs`): built at a named depth,
+    /// or at `MtpDraftPolicy::AUTO_DEPTH` under `Auto` when the install
+    /// carries one and this runner can serve it.
     pub(crate) mtp: Option<super::mtp::Qwen4MtpHead>,
+    /// Why an `Auto` open left a present head closed (expert residency, a
+    /// vision tower, a head that would not build). Read by
+    /// `speculation_blocker`, so the front ends report it.
+    pub(crate) mtp_declined: Option<String>,
     /// The n-gram table's own addressing (multipliers, per-head vocab
     /// sizes and offsets), read from `ngram_table/header.json`.
     /// `None` exactly when [`Self::ple_layer`] is.
@@ -1526,8 +1532,11 @@ impl RealQwen4State {
             verify_normed: None,
             last_verify: None,
             row_states: super::verify::Qwen4RowStates::new(),
-            verify_mma: std::env::var("TURBOSPARK_QWEN4_VERIFY_MMA").as_deref() == Ok("1"),
+            verify_mma: super::verify::verify_mma_from_env(
+                std::env::var("TURBOSPARK_QWEN4_VERIFY_MMA").ok().as_deref(),
+            ),
             mtp: None,
+            mtp_declined: None,
             ngram_context: NgramContext::new(ngram_context_len, arch.ple.eos_token_id),
             ngram_context_len,
             eos_token_id: arch.ple.eos_token_id,

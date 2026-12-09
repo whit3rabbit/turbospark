@@ -1,14 +1,15 @@
 //! `qwen4_exp` speculative verify and rollback.
 //!
 //! The verify is one prefill micro-batch (`prefill.rs`) over the confirmed
-//! token plus the proposals, with the output head run on EVERY row. It takes
-//! only the exact chunked arms by default: the matrix-unit routed pair
-//! (`TURBOSPARK_QWEN4_PREFILL_MMA`, a prefill default) is KL-bounded, and a
-//! verify that is not bit-identical to sequential decode changes greedy
-//! output. Row `r` computes what `produce` computes at `base + r`.
-//! `TURBOSPARK_QWEN4_VERIFY_MMA=1` (opt-in) lets the verify take that pair
-//! when the prefill does; speculative greedy then equals plain greedy only
-//! within the prefill gate's KL bound (`qwen4exp_verify_mma_kl_gate.rs`).
+//! token plus the proposals, with the output head run on EVERY row. By
+//! default (user decision, docs/QWEN4_EXP.md 2026-12-09) it takes the
+//! matrix-unit routed pair when the prefill does
+//! (`TURBOSPARK_QWEN4_PREFILL_MMA`, a prefill default). That pair is
+//! KL-bounded, so speculative greedy equals plain greedy only within the
+//! prefill gate's KL bound (`qwen4exp_verify_mma_kl_gate.rs`,
+//! `qwen4exp_mtp_mma_quality_gate.rs`). `TURBOSPARK_QWEN4_VERIFY_MMA=0` keeps
+//! the exact chunked arms: row `r` then computes what `produce` computes at
+//! `base + r` bit for bit, and speculative greedy is plain greedy.
 //!
 //! State a rejected row leaves behind and how [`Qwen4Checkpoint`] undoes it:
 //! - KV and the QSA raw-key history: written at their own position, so the
@@ -63,6 +64,14 @@ use crate::real_forward_types::{RealForwardError, MAX_PREFILL_BATCH};
 /// The memory budget counts these rows (`model_io::qwen4_mtp_budget`), so the
 /// value lives there.
 pub(crate) const ROW_STATE_MAX_ROWS: usize = model_io::QWEN4_ROW_STATE_MAX_ROWS;
+
+/// `TURBOSPARK_QWEN4_VERIFY_MMA` as the open reads it: on unless `0`. The
+/// matrix-unit verify is the default by user decision (docs/QWEN4_EXP.md,
+/// "MTP on by default for headed installs", 2026-12-09); `0` is the exact
+/// verify every losslessness gate pins.
+pub(crate) fn verify_mma_from_env(raw: Option<&str>) -> bool {
+    raw.map(str::trim) != Some("0")
+}
 
 /// The recurrent state after each of a verify's first rows, so a partial
 /// round restores the state after its last kept row instead of replaying.
@@ -327,8 +336,8 @@ impl RealForwardRunner {
         rs.armed = Some((base, rows));
     }
 
-    /// The verify's micro-batch on the exact arms, then the last row's
-    /// residual copied to row 0.
+    /// The verify's micro-batch, then the last row's residual copied to
+    /// row 0.
     fn qwen4_verify_trunk(
         &mut self,
         tokens: &[i32],
@@ -338,9 +347,9 @@ impl RealForwardRunner {
     ) -> Result<(), RealForwardError> {
         let m = tokens.len();
         let mut arms = self.qwen4_prefill_arms();
-        // The matrix-unit pair only under its own opt-in; chunking
-        // independent, so a retaining rollback's re-run reproduces the
-        // verify's kept rows.
+        // The matrix-unit pair only under its own switch (on unless
+        // `TURBOSPARK_QWEN4_VERIFY_MMA=0`); chunking independent, so a
+        // retaining rollback's re-run reproduces the verify's kept rows.
         arms.mma &= self.real_qwen4.as_ref().is_some_and(|q| q.verify_mma);
         if arms.mma {
             foundation::engaged!("qwen4_verify_mma");
@@ -368,13 +377,26 @@ impl RealForwardRunner {
         Ok(())
     }
 
-    /// Sets `TURBOSPARK_QWEN4_VERIFY_MMA` for this runner: the verify takes
-    /// the matrix-unit grouped pair when the prefill does. KL-bounded.
+    /// Sets `TURBOSPARK_QWEN4_VERIFY_MMA` for this runner: `true` (the
+    /// default) lets the verify take the matrix-unit grouped pair when the
+    /// prefill does, KL-bounded; `false` is the exact, lossless verify.
     #[doc(hidden)]
     pub fn set_qwen4_verify_mma(&mut self, on: bool) {
         if let Some(qwen4) = self.real_qwen4.as_mut() {
             qwen4.verify_mma = on;
         }
+    }
+
+    /// Whether this runner's qwen4_exp verify takes the matrix-unit pair:
+    /// `None` with no qwen4_exp MTP head open, otherwise the switch above
+    /// AND the prefill qualifying for the pair (the verify takes it only
+    /// when the prefill does). For the startup line a front end prints.
+    pub fn qwen4_verify_takes_mma(&self) -> Option<bool> {
+        if !self.qwen4_mtp_open() {
+            return None;
+        }
+        let on = self.real_qwen4.as_ref().is_some_and(|q| q.verify_mma);
+        Some(on && self.qwen4_prefill_arms().mma)
     }
 
     /// Sets `TURBOSPARK_QWEN4_ROW_STATE` for this runner: off, a partial
@@ -566,5 +588,28 @@ impl RealForwardRunner {
         self.kv_prefix.rewind_to(base + keep_rows);
         foundation::engaged!("qwen4_row_state");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::verify_mma_from_env;
+
+    /// The matrix-unit verify is the default (unset, empty, `1`, anything
+    /// but `0`), and `0` is the exact verify the losslessness gates pin.
+    #[test]
+    fn the_matrix_unit_verify_is_the_default_and_zero_is_exact() {
+        for raw in [None, Some(""), Some("1"), Some("on"), Some(" 1 ")] {
+            assert!(
+                verify_mma_from_env(raw),
+                "{raw:?} must take the matrix-unit verify"
+            );
+        }
+        for raw in [Some("0"), Some(" 0"), Some("0 ")] {
+            assert!(
+                !verify_mma_from_env(raw),
+                "{raw:?} must be the exact verify"
+            );
+        }
     }
 }

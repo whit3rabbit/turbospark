@@ -181,7 +181,9 @@ mod produce;
 mod state;
 mod verify;
 
-pub(crate) use mtp::Qwen4MtpHead;
+pub(crate) use mtp::{
+    install_has_qwen4_mtp_head, qwen4_auto_residency_blocker, QWEN4_HEADLESS_BLOCKER,
+};
 pub use mtp::{Qwen4MtpProbe, Qwen4MtpState};
 pub(crate) use state::RealQwen4State;
 pub(crate) use verify::Qwen4Checkpoint;

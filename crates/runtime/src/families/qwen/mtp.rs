@@ -730,14 +730,26 @@ impl RealForwardRunner {
     pub fn speculation_blocker(&self) -> Option<String> {
         // qwen4_exp has its own head and verify (`families/qwen4/mtp.rs`,
         // `verify.rs`); the vision arm below still applies to it first.
-        if self.real_qwen4.is_some() && !self.arch.vision.is_active() {
-            return (!self.qwen4_mtp_open()).then(|| {
-                "qwen4_exp speculates only with its multi-token-prediction head open: name \
-                 a depth (--speculative N --speculative-drafter mtp on the CLI, \
-                 `speculation` N on the C ABI, or TURBOSPARK_MTP_DRAFT=N) on an install \
-                 with a grafted head (docs/QWEN4_EXP.md)"
-                    .to_string()
-            });
+        if let Some(qwen4) = self.real_qwen4.as_ref() {
+            if !self.arch.vision.is_active() {
+                if qwen4.mtp.is_some() {
+                    return None;
+                }
+                // Why `Auto` left a present head closed, when it did.
+                if let Some(why) = &qwen4.mtp_declined {
+                    return Some(why.clone());
+                }
+                return Some(
+                    if crate::families::qwen4::install_has_qwen4_mtp_head(&self.index) {
+                        "qwen4_exp drafts with its multi-token-prediction head, and this open \
+                         built none (speculation off, or TURBOSPARK_MTP_DRAFT=0); open with \
+                         speculation auto or a depth to draft (docs/QWEN4_EXP.md)"
+                            .to_string()
+                    } else {
+                        crate::families::qwen4::QWEN4_HEADLESS_BLOCKER.to_string()
+                    },
+                );
+            }
         }
         MtpState::speculation_blocker(&self.index, &self.arch, self.real_mtp.is_some())
     }

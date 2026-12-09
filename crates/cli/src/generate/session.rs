@@ -174,10 +174,16 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
         committed,
         &load_policy,
         kv_quant,
+        resolved_residency,
         &policies,
     )
     .map_err(|e| e.to_string())?;
     let plan = open_context.plan;
+    // The policies the check settled on: an `auto` qwen4_exp head it
+    // declined (no room beside the window, residency, vision) is `Off`, so
+    // the open does not build what was not counted.
+    let policies = open_context.policies;
+    let mtp_declined = open_context.mtp_declined;
     // Read by the vision pixel budget below: with an MTP head it carries the
     // drafter's fixed bytes too.
     let committed = open_context.committed;
@@ -395,7 +401,11 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
             // NAMED block this is what turns into the hard error, which is
             // right: `--speculative 2` alone does not say which drafter, and
             // the message says which flag would.
-            _ => drafter_note.or_else(|| runner.speculation_blocker()),
+            // A head the context check declined comes next: the runner
+            // opened without it and cannot know why.
+            _ => drafter_note
+                .or(mtp_declined)
+                .or_else(|| runner.speculation_blocker()),
         },
         shaping.is_deterministic(),
     )?;
@@ -418,7 +428,10 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
                         runtime::AdaptiveDepth::DEFAULT_FLOOR
                     );
                 } else {
-                    eprintln!("speculative decoding: on, {which}, block {block}");
+                    eprintln!(
+                        "speculative decoding: on, {which}, block {block}{}",
+                        qwen4_verify_label(&runner)
+                    );
                 }
             }
             // A WARNING and not silence. An install carrying a drafter and
@@ -464,6 +477,20 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
 /// most of the KV footprint, and a reader comparing a peak or a prompt
 /// refusal against another run needs to see both what was asked for and what
 /// the machine and the checkpoint would have allowed.
+/// The qwen4_exp verify a speculative run takes, for the startup line:
+/// empty on any other runner. The matrix-unit verify is the default (user
+/// decision, docs/QWEN4_EXP.md 2026-12-09) and KL-bounded, so the line names
+/// the switch back to the exact one.
+fn qwen4_verify_label(runner: &RealForwardRunner) -> &'static str {
+    match runner.qwen4_verify_takes_mma() {
+        Some(true) => {
+            ", matrix-unit verify (KL-bounded; TURBOSPARK_QWEN4_VERIFY_MMA=0 for the exact verify)"
+        }
+        Some(false) => ", exact verify",
+        None => "",
+    }
+}
+
 fn report_context(
     plan: &runtime::ContextPlan,
     requested: invocation::MaxContext,

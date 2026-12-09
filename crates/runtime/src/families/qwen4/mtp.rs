@@ -64,13 +64,18 @@
 //! buffer and wait per plain round. The gate holds both to the token walk
 //! (`a_forced_depth_schedule_keeps_the_head_on_the_walk`).
 //!
-//! Opened only under an explicit depth (`--speculative N` with
-//! `--speculative-drafter mtp`, `speculation` on the C ABI, or
-//! `TURBOSPARK_MTP_DRAFT=N`): `Auto` builds nothing for this family, so an
-//! install with a head is byte-identical to one without until asked.
-//! Refused by name: an image prompt (the verify is vision-blind), mapped or
-//! resident expert residency (the head's experts stream), and prefix reuse
-//! across turns (`try_reuse_prefix`: nothing heals the row the head lags).
+//! Opened at a named depth (`--speculative N`, `speculation` on the C ABI,
+//! or `TURBOSPARK_MTP_DRAFT=N`), and under `Auto` (no depth named, the
+//! default) at [`MtpDraftPolicy::AUTO_DEPTH`] when the install carries a
+//! head: on by default by user decision (docs/QWEN4_EXP.md, 2026-12-09).
+//! A headless install opens as before. Refused by name at a named depth,
+//! and declined with the reason under `Auto`
+//! ([`RealForwardRunner::qwen4_open_mtp_head`]): a vision tower (the verify
+//! is vision-blind), mapped or resident expert residency (the head's experts
+//! stream), and a head that does not build. Prefix reuse across turns heals
+//! at most the one row the head lags (`try_reuse_prefix`).
+//!
+//! [`MtpDraftPolicy::AUTO_DEPTH`]: crate::families::qwen::MtpDraftPolicy::AUTO_DEPTH
 
 use foundation::LogitValue;
 
@@ -149,6 +154,28 @@ pub(crate) fn install_has_qwen4_mtp_head(index: &model_io::ResidentIndex) -> boo
     index.entries.contains_key(FC)
 }
 
+/// Why `Auto` leaves a present head closed for expert residency: the head
+/// streams its experts, so anything but streamed declines.
+pub(crate) fn qwen4_auto_residency_blocker(
+    resolved: model_io::ResolvedExpertResidency,
+) -> Option<String> {
+    (resolved != model_io::ResolvedExpertResidency::Streamed).then(|| {
+        format!(
+            "the qwen4_exp multi-token-prediction head streams its experts, and this open \
+             resolved {} expert residency, so auto left it closed; open with \
+             --expert-residency streamed (`expertResidency` on the C ABI) to draft",
+            resolved.as_str()
+        )
+    })
+}
+
+/// Why a headless qwen4_exp install does not speculate: the one sentence
+/// the open's blocker and the install-only preflight both report.
+pub(crate) const QWEN4_HEADLESS_BLOCKER: &str =
+    "this qwen4_exp install carries no multi-token-prediction head; graft one with \
+     `turbospark-model graft-mtp`, or pull a catalog row that names an mtp head \
+     (docs/QWEN4_EXP.md)";
+
 pub(crate) struct Qwen4MtpHead {
     /// The head's layer index: the trunk's `num_layers`.
     pub(crate) layer: usize,
@@ -188,8 +215,10 @@ impl Qwen4MtpHead {
         self.kv.position()
     }
 
-    /// `None` unless a depth was named. Errors when one was named and the
-    /// install has no head, or a partial one.
+    /// `None` unless a depth is given: `Auto` resolves to
+    /// `MtpDraftPolicy::AUTO_DEPTH` before this, in
+    /// `RealForwardRunner::qwen4_open_mtp_head`. Errors when a depth is given
+    /// and the install has no head, or a partial one.
     pub(crate) fn build(
         context: &mut gpu::MetalContext,
         index: &model_io::ResidentIndex,
@@ -315,8 +344,9 @@ impl RealForwardRunner {
     }
 
     /// The round costs [`crate::EstimatedDepth`] weighs on this head: the
-    /// matrix-unit table when the verify takes that pair
-    /// (`TURBOSPARK_QWEN4_VERIFY_MMA`), the exact one otherwise, and the
+    /// matrix-unit table when the verify takes that pair (the default;
+    /// `TURBOSPARK_QWEN4_VERIFY_MMA=0` is exact), the exact one otherwise,
+    /// and the
     /// plain round by how this head keeps level through it.
     pub(crate) fn qwen4_depth_costs(&self) -> Option<crate::DepthCosts> {
         let qwen4 = self.real_qwen4.as_ref()?;
@@ -1163,6 +1193,81 @@ fn encode_head_attention_rows(
 }
 
 impl RealForwardRunner {
+    /// Builds the head the open's `policy` asks for, after the trunk state.
+    ///
+    /// A named depth (`Fixed`) must be served: every failure is the open's
+    /// error, as before. `Auto` (no depth named, the default) builds at
+    /// [`crate::families::qwen::MtpDraftPolicy::AUTO_DEPTH`] when the
+    /// install carries a head, by user decision (docs/QWEN4_EXP.md,
+    /// 2026-12-09), and NEVER fails the open: a head this runner cannot
+    /// serve (a vision tower, expert residency other than streamed, a head
+    /// that does not build or attach) leaves it closed and records why in
+    /// `mtp_declined`, which `speculation_blocker` reports. A headless
+    /// install under `Auto` builds nothing and records nothing.
+    pub(crate) fn qwen4_open_mtp_head(
+        &mut self,
+        dir: &std::path::Path,
+        max_context: usize,
+        policy: crate::families::qwen::MtpDraftPolicy,
+        max_layout_bytes: u64,
+    ) -> Result<(), RealForwardError> {
+        use crate::families::qwen::MtpDraftPolicy;
+        let auto = policy == MtpDraftPolicy::Auto;
+        let policy = if auto {
+            if !install_has_qwen4_mtp_head(&self.index) {
+                return Ok(());
+            }
+            if let Some(why) = self.qwen4_auto_mtp_blocker() {
+                self.real_qwen4.as_mut().expect("built above").mtp_declined = Some(why);
+                return Ok(());
+            }
+            MtpDraftPolicy::Fixed(MtpDraftPolicy::AUTO_DEPTH)
+        } else {
+            policy
+        };
+        let built = Qwen4MtpHead::build(
+            &mut self.context,
+            &self.index,
+            &self.arch,
+            max_context,
+            policy,
+        )
+        .and_then(|head| match head {
+            // The attach pushes onto the runner's expert vectors only after
+            // every check and allocation passed, so a failure here leaves the
+            // trunk exactly as it was and the head is dropped with it.
+            Some(head) => self
+                .qwen4_attach_mtp_experts(dir, max_layout_bytes)
+                .map(|()| Some(head)),
+            None => Ok(None),
+        });
+        let qwen4 = self.real_qwen4.as_mut().expect("built above");
+        match built {
+            Ok(head) => qwen4.mtp = head,
+            Err(e) if auto => {
+                qwen4.mtp_declined = Some(format!(
+                    "auto left the qwen4_exp multi-token-prediction head closed: {e}"
+                ));
+            }
+            Err(e) => return Err(e),
+        }
+        Ok(())
+    }
+
+    /// Why `Auto` must not open this runner's head, checked before building
+    /// it. The named-depth paths refuse the same conditions by name: the
+    /// vision arm at `resolve_speculation`, the residency one at the attach.
+    fn qwen4_auto_mtp_blocker(&self) -> Option<String> {
+        if self.arch.vision.is_active() {
+            return crate::families::qwen::MtpState::speculation_blocker(
+                &self.index,
+                &self.arch,
+                true,
+            );
+        }
+        qwen4_auto_residency_blocker(self.resolved_residency)
+    }
+
     /// Appends the head's routed experts (`layout.json`'s `mtpLayers`) to
     /// the runner's per-layer expert vectors at index `num_layers`. Streamed
     /// residency only: the mapped and resident modes size their buffers at
