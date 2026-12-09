@@ -1365,6 +1365,30 @@ Two follow-ups the same day keep the default reaching ordinary app chat:
   plain greedy; dropping the `produce` hook fails it) and
   `a_sampled_speculative_turn_reuses_the_prefix`.
 
+### The default against plain at the default slot count (2026-12-09)
+
+The sweeps above pinned 64 streamed slots on every arm. This one checks the
+default open instead: auto slots (wired, `expert_slots_wired` engaged), plain
+against `mtp2m~mtp:2:qwen4_verify_mma=1` (what the default resolves to),
+tree at `86786135`, 128 decode tokens, one experiment per workload,
+`qwen4exp-mtp-default-20261209h-<tag>`. Preflight was clean before each
+workload, but other sessions' compiles (rustc, node, foreign CPU over 150%)
+dirtied most runs after chat, so only chat got a null floor and several
+verdicts kept fewer than 3 clean pairs.
+
+| Workload | Verdict (decode_tok_s vs plain) | 95% CI | Ledger id |
+| --- | --- | --- | --- |
+| chat (null `1796855884498-21560-20`, floor 4.64%) | win, +14.5%, 3 pairs | [+11.3, +15.3] | `1796856009484-56075-20` |
+| code (null inconclusive) | win, +34.0%, 3 pairs | [+23.4, +58.5] | `1796858367671-74573-16` |
+| medium-review (null inconclusive) | win, +13.3%, 3 pairs | [+11.2, +19.2] | `1796858785933-57030-16` |
+| reasoning (null inconclusive) | noise, +24.1%, 3 pairs (2 better, 1 worse) | [-6.0, +30.9] | `1796856392155-35847-20` |
+| long-synthesis (null inconclusive) | inconclusive, 1 clean pair (+9.6%) | | `1796857977067-94520-28` |
+
+Plain at the default slots ran about the same as plain at 64 streamed on
+these prompts (chat 25 to 28 tok/s, review 27 to 33), so the 64-slot sweeps
+did not flatter MTP. Reasoning and long-synthesis need a clean re-run before
+they are quoted; chat, code and review agree with the quiet-host sweep.
+
 ## Evidence map
 
 | Date | Landed | Commit(s) |
