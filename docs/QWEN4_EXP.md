@@ -1250,6 +1250,87 @@ at the gate's protocol (2,048 context, 16 slots).
   plain path fails the same bound by 6 beyond the slack on the same rows.
 - Its greedy output is not plain greedy's on eight of nine prompts.
 
+### MTP on by default for headed installs, matrix-unit verify (2026-12-09), by user decision
+
+By user decision, with the evidence above in hand, a qwen4_exp install that
+carries an MTP head now drafts by default. This is a default by user
+decision, like qwen4_exp's GQA decode attention, not a measured verdict: the
+matrix-unit verify fails the family's top-1 bound ("Matrix-unit verify
+quality at depth 2" above), and its greedy output is not plain greedy's.
+
+What changed:
+
+- **`auto` opens the head at depth 2.** `Speculation::Auto` (no
+  `--speculative`, `speculation` absent or `"auto"` on the C ABI, the app's
+  default) on a qwen4_exp install with a grafted head builds it at
+  `MtpDraftPolicy::AUTO_DEPTH` (2). Every other family, and a headless
+  qwen4_exp install, opens exactly as before.
+- **The verify takes the matrix-unit pair by default** whenever the head
+  drafts, at `auto` or a named depth: `TURBOSPARK_QWEN4_VERIFY_MMA` is on
+  unless `0`. It still needs the prefill's matrix-unit pair
+  (`TURBOSPARK_QWEN4_PREFILL_MMA`).
+- **`auto` never fails the open for the head.** A head the open cannot serve
+  (a vision tower, expert residency other than streamed, no readable
+  `mtpLayers` entry, a head that does not build) is left closed, the open is
+  plain, and the speculation line names the reason. A named depth keeps its
+  hard failure.
+- **Memory.** `resolve_open_context` counts the head at depth 2. The window is
+  resolved trunk-only first, as before, and the head is then counted at that
+  window under the same refusal rules a named window gets. If it does not
+  fit, `auto` drops the head and opens plain at the trunk-only window: the
+  window is what the user sizes prompts against, so it never shrinks, and the
+  open never refuses for an optional speed-up. The catalog fit,
+  `ts_recommend_json` and `ts_context_ladder_json` count `auto`'s head the
+  same way (`catalog::MtpDraft::optional`): counted where it fits, dropped
+  where it would refuse, never shrinking `largestContext`. The app opens with
+  `auto` by default, so its fit screen counts what its open builds.
+- **Measurement paths are pinned.** tslab's plain arms open with speculation
+  off (unchanged), and every tslab open (worker, `chain-capture`,
+  `tree-replay`) pins the exact verify unless an arm sets the
+  `qwen4_verify_mma` knob, so existing `~mtp` ledgers keep their meaning.
+  `qwen4exp_mtp_gate.rs` and `qwen4exp_verify_gate.rs` pin the exact verify;
+  `qwen4exp_mtp_mma_quality_gate.rs` pins the matrix-unit one. The bench
+  crate's measuring openers already pin drafting off.
+
+Evidence the decision rests on:
+
+- Speed: "MTP sweep across five prompts (2026-12-07)" above. Matrix-unit
+  block 2 against plain: win on chat (+13.2%), reasoning (+36.8%) and code
+  (+32.2%); noise on long-synthesis and medium-review. Exact block 2 lost on
+  chat (-10.5%) in the same sweep.
+- Quality: "Matrix-unit verify quality at depth 2 (2026-12-09)" above.
+  Perplexity within the 2% tolerance (-0.66%), golden answers 8 of 8, KL
+  median and p90 within the bound, top-1 7 rows beyond the slack (the shipped
+  plain path misses the same bound by 6).
+
+How to get the previous behavior:
+
+- Exact (lossless) verify, still drafting: `TURBOSPARK_QWEN4_VERIFY_MMA=0`.
+- Plain decode: `--speculative off` on `turbospark run`, `turbospark-check`
+  and `turbospark-server`; `speculation: "off"` on the C ABI; the
+  Speculation setting Off in the app.
+
+Real-install check (`qwen4-35b-a3b-q4kxl-mtp.gturbo`, Apple M4 Max, one
+model process at a time; correctness only, not a timing measurement):
+
+- `turbospark-check` with no speculative flag, `--max-context auto`, greedy:
+  `context: 220160 tokens (auto)`, the same window `--speculative off`
+  resolves; `mtp: the qwen4_exp draft head counts 1039.2 MiB ... against this
+  window`; `speculative decoding: on, mtp head (step drafter), block 2,
+  matrix-unit verify (KL-bounded; TURBOSPARK_QWEN4_VERIFY_MMA=0 for the exact
+  verify)`, with `qwen4_verify_mma` engaged. With
+  `TURBOSPARK_QWEN4_VERIFY_MMA=0` the line says `exact verify` and
+  `qwen4_verify_mma` is not engaged. All three runs emitted the same 64 tokens
+  on `code.messages.json`.
+- `qwen4exp_mtp_gate` `speculative_greedy_equals_plain_greedy` and
+  `adaptive_greedy_equals_plain_greedy`, and `qwen4exp_verify_gate`
+  `verify_rows_and_rollback_are_bit_identical_on_the_real_install`, with the
+  exact verify pinned: pass.
+- `tslab profile --arm plain@64/streamed --arm mtp2@64/streamed~mtp:2`
+  (experiment `qwen4exp-mtp-default-pin-20261209`, dirty host, engagement
+  only): the plain arm engages no `qwen4_mtp_*` or `qwen4_verify_*` lane,
+  and the knob-less `~mtp:2` arm does not engage `qwen4_verify_mma`.
+
 ## Evidence map
 
 | Date | Landed | Commit(s) |
