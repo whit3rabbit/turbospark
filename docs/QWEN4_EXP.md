@@ -1050,6 +1050,38 @@ the exact path, the controller's next levers are the deferred catch-up cost
 less pessimistic exact cost table; both are tuning on unmeasured constants
 and need their own A/B.
 
+### Exact-verify tuning parked (2026-12-09)
+
+By user decision, tuning of the exact (lossless) MTP path stops here. What
+ships stays as built and opt-in: fixed `~mtp:N` exact and the exact adaptive
+controller (`~mtp:Na`, depth 0 to the cap), both gated token for token
+against plain greedy. Measured state when parked (the quiet-host sweep
+above): exact block 2 wins on code (+15.1%) and reasoning (+9.8%), is noise
+on long-synthesis, and loses on chat (-10.5%) and review (-8.2%); exact
+adaptive narrows the losses to -4.0% and -4.9% and gives up part of the
+wins.
+
+Open levers, not started, each needing its own paired A/B on a quiet host:
+
+- **The drafter catch-up after plain rounds.** A drafted round that follows
+  plain rounds pays about 12 ms of drafter sync (the deferred head priming,
+  `drafter_sync_ms` 12.1 on chat, 12.7 on review), about a third of a
+  decode step. The controller does not price it: depth 0 is costed as a free
+  plain round, so probes and re-entries look cheaper than they are. Options:
+  add the pending catch-up to the cost of the next drafted round, or prime
+  eagerly (`TURBOSPARK_QWEN4_MTP_DEFER=0`) when a probe is due.
+- **The exact cost table** (`TURBOSPARK_QWEN4_DEPTH_COSTS`, 2.1/2.3/3.2
+  decode steps for depths 1 to 3, unmeasured). It reads too pessimistic early
+  in a run: on reasoning the controller spent 32 rounds plain where fixed
+  block 2 wins. A table fitted to the measured verify and draft times per
+  round (70 to 106 ms verify, about 10 ms a draft step, against 35 to 37 ms
+  plain) is the first thing to try.
+- The estimator's prior, alpha and probe gaps (4 to 32 plain rounds) trade
+  slow recovery against wasted probes; untuned.
+
+The matrix-unit verify path is not parked: its quality gate is the next
+step before any default discussion.
+
 ## Evidence map
 
 | Date | Landed | Commit(s) |
