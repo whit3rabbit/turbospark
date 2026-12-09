@@ -100,7 +100,9 @@ extension AppModel {
     /// with too, for `activeLoadGuard`'s reason: a qwen4_exp open that names
     /// a draft depth (a block, or an adaptive cap) builds the MTP head and
     /// its saved verify rows, so a fit asked without it shows trunk-only
-    /// figures the open then exceeds. `.auto` builds no qwen4_exp head.
+    /// figures the open then exceeds. `.auto` (the default) builds a present
+    /// qwen4_exp head at depth 2 where it fits beside the window, and the fit
+    /// counts it the same way (docs/QWEN4_EXP.md, 2026-12-09).
     public var activeSpeculation: OpenOptions.Speculation {
         runtimeOptions.speculation.speculation
     }

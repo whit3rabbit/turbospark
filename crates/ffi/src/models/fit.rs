@@ -161,9 +161,10 @@ pub(crate) fn context_ladder_json(
     Ok(json!({
         "path": path,
         "trainedContext": trained,
-        // The MTP draft depth the rungs count (an adaptive open's cap), 0
-        // when none: no depth asked, a block drafter, another family, or an
-        // install without a head.
+        // The MTP draft depth the rungs count (an adaptive open's cap, or
+        // `auto`'s 2), 0 when none: `off`, a block drafter, another family,
+        // or an install without a head. Under `auto` a rung the head does not
+        // fit beside counts none (`mtpBytes` 0): the open drops it there.
         "mtpDraftDepth": mtp_draft.map_or(0, |d| d.depth),
         "rungs": ladder_json(&rungs),
     })
@@ -190,21 +191,32 @@ impl DraftRequest {
         })
     }
 
-    /// The MTP depth an open would build a head at when the install carries
+    /// The MTP draft an open would build a head at when the install carries
     /// one, without an install to ask: a block, or an adaptive open's CAP
-    /// (the head's state is sized by the deepest round), and 0 for `off`,
-    /// `auto` (which builds no qwen4_exp head) and a block drafter. For an
-    /// install, [`install_mtp_draft`] asks the open's own policy instead.
-    pub(crate) fn catalog_depth(&self) -> usize {
+    /// (the head's state is sized by the deepest round); `auto` at
+    /// `MtpDraftPolicy::AUTO_DEPTH`, optional (on by default for a headed
+    /// qwen4_exp install, docs/QWEN4_EXP.md 2026-12-09, and dropped where it
+    /// does not fit); depth 0 for `off` and a block drafter. For an install,
+    /// [`install_mtp_draft`] asks the open's own policy instead.
+    pub(crate) fn catalog_draft(&self) -> catalog::DraftAsk {
         if matches!(
             self.drafter,
             runtime::SpeculativeDrafter::Dflash | runtime::SpeculativeDrafter::Dflash2
         ) {
-            return 0;
+            return catalog::DraftAsk::default();
         }
         match self.speculation {
-            runtime::Speculation::Block(n) | runtime::Speculation::Adaptive(n) => n as usize,
-            _ => 0,
+            runtime::Speculation::Block(n) | runtime::Speculation::Adaptive(n) => {
+                catalog::DraftAsk {
+                    depth: n as usize,
+                    optional: false,
+                }
+            }
+            runtime::Speculation::Auto => catalog::DraftAsk {
+                depth: runtime::MtpDraftPolicy::AUTO_DEPTH,
+                optional: true,
+            },
+            runtime::Speculation::Off => catalog::DraftAsk::default(),
         }
     }
 }
@@ -218,18 +230,25 @@ fn install_mtp_draft(
     arch: &model_io::ArchConfig,
     draft: &DraftRequest,
 ) -> Option<catalog::MtpDraft> {
-    if arch.family != model_io::ModelFamily::Qwen4Exp || draft.catalog_depth() == 0 {
+    if arch.family != model_io::ModelFamily::Qwen4Exp || draft.catalog_draft().depth == 0 {
         return None;
     }
     let choice = runtime::resolve_drafter(draft.drafter, dir);
-    let runtime::MtpDraftPolicy::Fixed(depth) =
-        runtime::draft_policies(&choice, draft.speculation).mtp
-    else {
-        return None;
+    let (depth, optional) = match runtime::draft_policies(&choice, draft.speculation).mtp {
+        runtime::MtpDraftPolicy::Fixed(depth) => (depth, false),
+        // `auto` opens a present head at depth 2 unless the open declines it
+        // (`runtime::resolve_open_context`): a vision tower always does, and
+        // a window it does not fit beside does, which the fit models with
+        // `optional`. Headless installs fall out below (no stride).
+        runtime::MtpDraftPolicy::Auto if !arch.vision.is_active() => {
+            (runtime::MtpDraftPolicy::AUTO_DEPTH, true)
+        }
+        _ => return None,
     };
     Some(catalog::MtpDraft {
         depth,
         head_expert_stride: model_io::qwen4_mtp_head_expert_stride(dir)?,
+        optional,
     })
 }
 
@@ -322,7 +341,7 @@ where
             &machine,
             context_val,
             slots,
-            draft.catalog_depth(),
+            draft.catalog_draft(),
             |done, total| on_progress(done as u32, total as u32),
         )?
     } else {

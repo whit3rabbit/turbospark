@@ -1,7 +1,8 @@
 //! `ts_context_ladder_json`'s speculation input on a synthetic qwen4_exp
 //! install: the rungs count the MTP head exactly as `model_io` prices it,
-//! only when a depth is named and the install carries a head. Manifest and
-//! index reads only: no GPU, no open.
+//! at a named depth, and under `auto` (the default, no input) at depth 2 by
+//! user decision (docs/QWEN4_EXP.md, 2026-12-09), when the install carries a
+//! head. Manifest and index reads only: no GPU, no open.
 
 use super::*;
 use repack::{
@@ -61,29 +62,51 @@ fn rung(ladder: &Value, context: u64) -> &Value {
 }
 
 #[test]
-fn the_ladder_counts_the_head_only_for_a_named_depth_on_a_headed_install() {
+fn the_ladder_counts_the_head_for_auto_and_a_named_depth_on_a_headed_install() {
     let dir = install("headed", true);
     let arch = repack::peek_manifest_arch(&dir).unwrap();
     let head_stride = model_io::qwen4_mtp_head_expert_stride(&dir).expect("a grafted head");
+    let slots = SLOTS.resolve(0, 0, 0);
+    let expected = |depth: usize, context: u64| {
+        model_io::qwen4_mtp_draft_bytes(&arch, depth, slots, head_stride, context as u32).total()
+    };
 
-    // No speculation input: the trunk-only ladder, byte for byte.
-    let plain = ladder(&dir, Value::Null, None);
+    // `off`: the trunk-only ladder.
+    let plain = ladder(&dir, serde_json::json!("off"), None);
     assert_eq!(plain["mtpDraftDepth"], 0);
     assert_eq!(rung(&plain, 4096)["mtpBytes"], 0);
+
+    // No speculation input is `auto`, and `auto` on a headed install counts
+    // the head at depth 2, exactly as a named 2 does, on every rung it fits.
+    let named_two = ladder(&dir, serde_json::json!(2), None);
+    for auto in [
+        ladder(&dir, Value::Null, None),
+        ladder(&dir, serde_json::json!("auto"), None),
+        ladder(&dir, serde_json::json!("auto"), Some("mtp")),
+    ] {
+        assert_eq!(auto["mtpDraftDepth"], 2);
+        for context in [4096u64, 8192] {
+            let (p, a) = (rung(&plain, context), rung(&auto, context));
+            assert!(expected(2, context) > 0);
+            assert_eq!(a["mtpBytes"], expected(2, context));
+            assert_eq!(
+                a["counted"].as_u64().unwrap(),
+                p["counted"].as_u64().unwrap() + expected(2, context)
+            );
+            assert_eq!(a["kvBytes"], p["kvBytes"]);
+            assert_eq!(a["counted"], rung(&named_two, context)["counted"]);
+        }
+    }
 
     // A block of 3 counts the head at the resolved slots and each window.
     let with = ladder(&dir, serde_json::json!(3), None);
     assert_eq!(with["mtpDraftDepth"], 3);
-    let slots = SLOTS.resolve(0, 0, 0);
     for context in [4096u64, 8192] {
-        let expected =
-            model_io::qwen4_mtp_draft_bytes(&arch, 3, slots, head_stride, context as u32).total();
-        assert!(expected > 0);
         let (p, w) = (rung(&plain, context), rung(&with, context));
-        assert_eq!(w["mtpBytes"], expected);
+        assert_eq!(w["mtpBytes"], expected(3, context));
         assert_eq!(
             w["counted"].as_u64().unwrap(),
-            p["counted"].as_u64().unwrap() + expected
+            p["counted"].as_u64().unwrap() + expected(3, context)
         );
         assert_eq!(w["kvBytes"], p["kvBytes"]);
     }
@@ -92,11 +115,11 @@ fn the_ladder_counts_the_head_only_for_a_named_depth_on_a_headed_install() {
     let adaptive = ladder(&dir, serde_json::json!("adaptive:4"), Some("mtp"));
     assert_eq!(adaptive["mtpDraftDepth"], 4);
 
-    // `auto` builds no qwen4_exp head, `off` none, and a block drafter none.
+    // `off` none, and a block drafter none.
     for (speculation, drafter) in [
-        (serde_json::json!("auto"), None),
         (serde_json::json!("off"), None),
         (serde_json::json!(3), Some("dflash")),
+        (serde_json::json!("auto"), Some("dflash")),
     ] {
         let l = ladder(&dir, speculation, drafter);
         assert_eq!(l["mtpDraftDepth"], 0);
@@ -119,6 +142,23 @@ fn a_headless_install_counts_no_head_whatever_the_depth() {
 fn a_bad_speculation_spelling_is_refused_by_the_open_parser() {
     assert!(DraftRequest::parse(&Some(serde_json::json!("sometimes")), None).is_err());
     assert!(DraftRequest::parse(&None, Some("eagle")).is_err());
+    // No input is `auto`: the catalog counts an optional depth-2 head.
     let none = DraftRequest::parse(&None, None).unwrap();
-    assert_eq!(none.catalog_depth(), 0);
+    assert_eq!(
+        none.catalog_draft(),
+        catalog::DraftAsk {
+            depth: 2,
+            optional: true
+        }
+    );
+    let off = DraftRequest::parse(&Some(serde_json::json!("off")), None).unwrap();
+    assert_eq!(off.catalog_draft(), catalog::DraftAsk::default());
+    let named = DraftRequest::parse(&Some(serde_json::json!(3)), None).unwrap();
+    assert_eq!(
+        named.catalog_draft(),
+        catalog::DraftAsk {
+            depth: 3,
+            optional: false
+        }
+    );
 }

@@ -619,7 +619,9 @@ public enum TurboSparkCatalog {
     /// will open with**, for the slot count's reason: a qwen4_exp open that
     /// names a draft depth (a block, or an adaptive cap) builds the MTP head,
     /// and every rung then counts it (`mtpBytes`, inside `counted`). `nil`
-    /// is `auto`, which builds no qwen4_exp head.
+    /// is `auto`, which builds a present qwen4_exp head at depth 2 and
+    /// counts it on every rung it fits beside (`mtpBytes` 0 where the open
+    /// would drop it).
     public static func contextLadder(
         modelPath: String,
         expertCacheSlots: OpenOptions.Sizing? = nil,
@@ -735,7 +737,8 @@ public enum TurboSparkCatalog {
     /// than one approximation. **`speculation` and `speculativeDrafter` must
     /// match as well**: with a draft depth named, a probed row that pins a
     /// qwen4_exp MTP head file counts the head (`mtpBytes`, inside
-    /// `countedBytes`). `nil` is `auto`, which builds no qwen4_exp head.
+    /// `countedBytes`). `nil` is `auto`, which counts such a head at depth 2
+    /// where it fits and drops it where it would refuse, as the open does.
     public static func recommend(
         context: UInt32 = 4096,
         expertCacheSlots: OpenOptions.Sizing? = nil,

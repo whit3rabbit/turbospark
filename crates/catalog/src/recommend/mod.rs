@@ -36,7 +36,9 @@ mod rank;
 pub use discover::{
     discover, gguf_variants, gguf_variants_from_files, DiscoverOptions, GgufVariant, GgufVariants,
 };
-pub use fit::{context_ladder, fit, CountedSource, Fit, FitVerdict, LadderRung, MtpDraft, Shape};
+pub use fit::{
+    context_ladder, fit, CountedSource, DraftAsk, Fit, FitVerdict, LadderRung, MtpDraft, Shape,
+};
 pub use rank::{name_params_hint, rank, Evidence, Key};
 
 use crate::entry::{CatalogEntry, Measured};
@@ -252,11 +254,21 @@ pub fn recommend_catalog_probed_with_progress<F>(
 where
     F: FnMut(usize, usize),
 {
-    recommend_catalog_probed_with_draft(entries, client, machine, context, slots, 0, on_progress)
+    recommend_catalog_probed_with_draft(
+        entries,
+        client,
+        machine,
+        context,
+        slots,
+        DraftAsk::default(),
+        on_progress,
+    )
 }
 
 /// [`recommend_catalog_probed_with_progress`] for a host that opens with a
-/// draft depth (`draft_depth`, an adaptive open's cap; 0 is none).
+/// draft (`draft.depth`, an adaptive open's cap; 0 is none). `auto`'s head
+/// (`draft.optional`) is counted where it fits and dropped where it would
+/// refuse, as the open does.
 ///
 /// A row that pins a standalone qwen4_exp MTP head file (`mtp.file`) gets
 /// that head counted at the trunk's resolved slot count: its stride is read
@@ -270,7 +282,7 @@ pub fn recommend_catalog_probed_with_draft<F>(
     machine: &Machine,
     context: u32,
     slots: model_io::ExpertCacheSlots,
-    draft_depth: usize,
+    draft: DraftAsk,
     mut on_progress: F,
 ) -> Result<Vec<Recommendation>, String>
 where
@@ -295,7 +307,7 @@ where
                 .map(|entry| {
                     let worker = move || {
                         probe_entry(client, entry).map(|report| {
-                            let head = probe_mtp_head(client, entry, &report, draft_depth);
+                            let head = probe_mtp_head(client, entry, &report, draft);
                             (report, head)
                         })
                     };
@@ -375,18 +387,21 @@ pub fn probe_entry(client: &crate::Client, entry: &CatalogEntry) -> Result<Probe
 
 /// The MTP head a speculative open of `entry` would build, read off the
 /// head file's header: `None` when nothing is asked (depth 0), the row pins
-/// no head file, or the trunk is not qwen4_exp (no other family's head is
-/// counted at open either).
+/// no head file, the trunk is not qwen4_exp (no other family's head is
+/// counted at open either), or `auto` meets a vision tower (it declines).
 fn probe_mtp_head(
     client: &crate::Client,
     entry: &CatalogEntry,
     report: &ProbeReport,
-    draft_depth: usize,
+    draft: DraftAsk,
 ) -> Option<Result<MtpDraft, String>> {
     let arch = report.arch.as_ref()?;
     let mtp = entry.mtp.as_ref()?;
     let file = mtp.file.as_deref()?;
-    if draft_depth == 0 || arch.family != model_io::ModelFamily::Qwen4Exp {
+    if draft.depth == 0 || arch.family != model_io::ModelFamily::Qwen4Exp {
+        return None;
+    }
+    if draft.optional && arch.vision.is_active() {
         return None;
     }
     let url = crate::RepoRef::new(&mtp.repo, &mtp.revision).file_url(file);
@@ -396,8 +411,9 @@ fn probe_mtp_head(
             .map_err(|e| format!("{file}: {e}"))
             .and_then(|header| repack::qwen4exp_mtp_head_stride(&header, arch))
             .map(|head_expert_stride| MtpDraft {
-                depth: draft_depth,
+                depth: draft.depth,
                 head_expert_stride,
+                optional: draft.optional,
             }),
     )
 }

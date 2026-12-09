@@ -111,9 +111,9 @@ pub use recommend::{
     context_ladder, discover, fit, from_entry, from_entry_with_draft, gguf_variants,
     gguf_variants_from_files, name_params_hint, probe_entry, rank_recommendations,
     recommend_catalog, recommend_catalog_probed, recommend_catalog_probed_with_draft,
-    recommend_catalog_probed_with_progress, CountedSource, DiscoverOptions, Evidence, Fit,
-    FitVerdict, GgufVariant, GgufVariants, LadderRung, Machine, MtpDraft, Origin, Recommendation,
-    Shape, ThroughputBand,
+    recommend_catalog_probed_with_progress, CountedSource, DiscoverOptions, DraftAsk, Evidence,
+    Fit, FitVerdict, GgufVariant, GgufVariants, LadderRung, Machine, MtpDraft, Origin,
+    Recommendation, Shape, ThroughputBand,
 };
 pub use speech::{
     embedded_entries as embedded_speech_entries, embedded_entry as embedded_speech_entry,

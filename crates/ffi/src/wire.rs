@@ -156,8 +156,9 @@ pub struct RecommendOptions {
     pub probe: bool,
     /// The `speculation` the host will open with, in `OpenOptions`'
     /// spellings (`off`, `auto`, a block, `adaptive`, `adaptive:N`). Absent
-    /// means `auto`, which builds no qwen4_exp MTP head, so the fit is the
-    /// trunk-only fit it was before this field existed. A block or an
+    /// means `auto`, which builds a present qwen4_exp MTP head at depth 2
+    /// (docs/QWEN4_EXP.md, 2026-12-09), so the fit counts it where it fits
+    /// and drops it where it would refuse, as the open does. A block or an
     /// adaptive cap sizes the head and its saved verify rows into the fit.
     pub speculation: Option<serde_json::Value>,
     /// `OpenOptions::speculative_drafter`; absent means `auto`. A block

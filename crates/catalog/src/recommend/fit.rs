@@ -87,6 +87,22 @@ pub struct Shape {
 pub struct MtpDraft {
     pub depth: usize,
     pub head_expert_stride: u64,
+    /// `auto`'s head (no depth named; on by default for a headed qwen4_exp
+    /// install, docs/QWEN4_EXP.md 2026-12-09). The open drops it rather than
+    /// refuse a window the trunk alone fits
+    /// (`runtime::resolve_open_context`), so the fit does the same: counted
+    /// where it fits, dropped where it would refuse, and never the reason a
+    /// window is smaller. A named depth (`false`) is counted everywhere.
+    pub optional: bool,
+}
+
+/// The draft a host's open asks for, before a head says what it costs: the
+/// depth (an adaptive open's cap, 0 for none) and whether the head is
+/// `auto`'s optional one ([`MtpDraft::optional`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DraftAsk {
+    pub depth: usize,
+    pub optional: bool,
 }
 
 /// Where [`Fit::counted`] came from, so a caller never prints an estimate as
@@ -154,7 +170,8 @@ pub struct Fit {
     pub kv_bytes: u64,
     /// The MTP drafter's bytes at this window and slot count (head KV and
     /// QSA, scratch, the head's expert slots, verify scratch and the
-    /// `min(depth, 4)` per-row verify states). Zero with no [`MtpDraft`].
+    /// `min(depth, 4)` per-row verify states). Zero with no [`MtpDraft`],
+    /// and zero where an optional ([`MtpDraft::optional`]) head is dropped.
     pub mtp_bytes: u64,
     /// `slot cache + KV + MTP drafter`, or the measured peak when one
     /// applies. The resident core is deliberately NOT here; see the module
@@ -274,21 +291,48 @@ pub fn fit(
         _ => 0,
     };
 
-    let estimated = slot_cache_bytes
-        .saturating_add(kv_bytes)
-        .saturating_add(mtp_bytes);
-    let (counted, counted_source) = match (shape.measured_counted, shape.arch.is_some()) {
-        (Some(m), _) => (m, CountedSource::Measured),
-        (None, true) => (estimated, CountedSource::Estimated),
-        (None, false) => (0, CountedSource::Unknown),
+    let counted_with = |mtp_bytes: u64| {
+        let estimated = slot_cache_bytes
+            .saturating_add(kv_bytes)
+            .saturating_add(mtp_bytes);
+        match (shape.measured_counted, shape.arch.is_some()) {
+            (Some(m), _) => (m, CountedSource::Measured),
+            (None, true) => (estimated, CountedSource::Estimated),
+            (None, false) => (0, CountedSource::Unknown),
+        }
     };
+    let (mut counted, mut counted_source) = counted_with(mtp_bytes);
+    let mut verdict = verdict_for(
+        counted,
+        counted_source,
+        shape.install_bytes,
+        budget,
+        &guard_budget,
+    );
+    // `auto`'s head yields where it would refuse: the open drops it and
+    // opens plain at this window (`runtime::resolve_open_context`).
+    let optional = shape.mtp_draft.is_some_and(|d| d.optional);
+    let mut mtp_bytes = mtp_bytes;
+    if optional && mtp_bytes > 0 && verdict == FitVerdict::Refused {
+        mtp_bytes = 0;
+        (counted, counted_source) = counted_with(0);
+        verdict = verdict_for(
+            counted,
+            counted_source,
+            shape.install_bytes,
+            budget,
+            &guard_budget,
+        );
+    }
 
     let largest_context = shape
         .arch
         .as_ref()
         .map(|a| {
             let room = budget.saturating_sub(resident_bytes.saturating_add(slot_cache_bytes));
-            match mtp_request {
+            // An optional head never shrinks the window: it is dropped
+            // instead, so the largest window is the trunk's.
+            match mtp_request.filter(|_| !optional) {
                 Some(r) => model_io::largest_context_within_with_qwen4_mtp(
                     a,
                     room,
@@ -299,14 +343,6 @@ pub fn fit(
             }
         })
         .unwrap_or(0);
-
-    let verdict = verdict_for(
-        counted,
-        counted_source,
-        shape.install_bytes,
-        budget,
-        &guard_budget,
-    );
 
     Fit {
         resident_bytes,

@@ -272,6 +272,7 @@ fn a_measured_peak_is_not_applied_once_the_mtp_head_is_counted() {
     let draft = MtpDraft {
         depth: 3,
         head_expert_stride: 3_342_336,
+        optional: false,
     };
     let with = from_entry_with_draft(
         entry,

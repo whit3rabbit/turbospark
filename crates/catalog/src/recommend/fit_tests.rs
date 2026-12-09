@@ -692,6 +692,7 @@ fn the_mtp_head_adds_the_documented_bytes_at_the_resolved_slots() {
     let draft = MtpDraft {
         depth: 3,
         head_expert_stride: HEAD_STRIDE_35B,
+        optional: false,
     };
     let with = fit(
         &qwen4_35b_shape(Some(draft)),
@@ -766,6 +767,7 @@ fn no_draft_depth_or_another_family_leaves_the_fit_unchanged() {
     let zero = MtpDraft {
         depth: 0,
         head_expert_stride: HEAD_STRIDE_35B,
+        optional: false,
     };
     same(
         &base,
@@ -793,6 +795,7 @@ fn the_ladder_counts_the_head_on_every_rung() {
     let draft = MtpDraft {
         depth: 3,
         head_expert_stride: HEAD_STRIDE_35B,
+        optional: false,
     };
     let plain = context_ladder(&qwen4_35b_shape(None), M4_MAX, slots, DEFAULT_GUARD, None);
     let with = context_ladder(
@@ -815,4 +818,55 @@ fn the_ladder_counts_the_head_on_every_rung() {
     assert_eq!(w.counted, p.counted + w.mtp_bytes);
     // The head's rows grow with the window like the trunk's KV does.
     assert!(at(&with, 8192).mtp_bytes > w.mtp_bytes);
+}
+
+/// `auto`'s head (`MtpDraft::optional`) is counted exactly like a named one
+/// where it fits, and where counting it would refuse a window the trunk
+/// alone fits it is dropped (as `runtime::resolve_open_context` drops it):
+/// the trunk-only fit, never a refusal. It never shrinks the largest window.
+#[test]
+fn an_optional_head_is_counted_where_it_fits_and_dropped_where_it_would_refuse() {
+    let slots = model_io::ExpertCacheSlots::Fixed(64);
+    let named = MtpDraft {
+        depth: 2,
+        head_expert_stride: HEAD_STRIDE_35B,
+        optional: false,
+    };
+    let auto = MtpDraft {
+        optional: true,
+        ..named
+    };
+    let at = |draft, physical| {
+        fit(
+            &qwen4_35b_shape(draft),
+            physical,
+            4096,
+            slots,
+            DEFAULT_GUARD,
+        )
+    };
+
+    // Room for both: auto is the named depth 2, byte for byte.
+    let (n, a) = (at(Some(named), M4_MAX), at(Some(auto), M4_MAX));
+    assert!(n.mtp_bytes > 0);
+    assert_eq!(a.mtp_bytes, n.mtp_bytes);
+    assert_eq!(a.counted, n.counted);
+    assert_eq!(a.verdict, n.verdict);
+    // The window is the trunk's, not the head-counted one.
+    let trunk = at(None, M4_MAX);
+    assert_eq!(a.largest_context, trunk.largest_context);
+
+    // Room for the trunk and half the head: named refuses, auto drops it.
+    let physical = M4_MAX - trunk.budget + trunk.counted + n.mtp_bytes / 2;
+    let trunk = at(None, physical);
+    assert!(trunk.verdict.runs(), "{:?}", trunk.verdict);
+    let n = at(Some(named), physical);
+    assert_eq!(n.verdict, FitVerdict::Refused);
+    let a = at(Some(auto), physical);
+    assert_eq!(a.mtp_bytes, 0);
+    assert_eq!(a.counted, trunk.counted);
+    assert_eq!(a.verdict, trunk.verdict);
+    // A named head takes its room from the window; the optional one never.
+    assert!(n.largest_context < trunk.largest_context);
+    assert_eq!(a.largest_context, trunk.largest_context);
 }
