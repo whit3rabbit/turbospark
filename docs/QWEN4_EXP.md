@@ -1082,6 +1082,174 @@ Open levers, not started, each needing its own paired A/B on a quiet host:
 The matrix-unit verify path is not parked: its quality gate is the next
 step before any default discussion.
 
+### Matrix-unit verify quality at depth 2 (2026-12-09)
+
+A real-install quality check of `TURBOSPARK_QWEN4_VERIFY_MMA=1` at fixed
+depth 2 with the MTP head on, run before any default decision. No default
+changed. The install is `qwen4-35b-a3b-q4kxl-mtp.gturbo` (UD-Q4_K_XL plus the
+grafted head), on an Apple M4 Max on AC power, one model-holding process at a
+time. The gate is `crates/bench/tests/qwen4exp_mtp_mma_quality_gate.rs`
+(`d7867325`, ignored, one test per process).
+
+**KL of the rows the loop commits.** The test
+`spec_loop_mma_verify_rows_stay_within_the_kl_bound` runs
+`run_raw_completion_speculative` at block 2 (64 slots, 8,192 context, greedy,
+128 tokens) through a recording wrapper. For every committed position it
+keeps the verify row that chose the token.
+
+- Reference: the token walk (`produce` from position 0) over the same
+  committed history.
+- Floor and bound: those of `qwen4exp_verify_mma_kl_gate.rs` and the prefill
+  mma gate. The floor is the same walk under
+  `TURBOSPARK_ATTN_DECODE_KERNEL=barrier`. The bound is a pooled median and
+  p90 KL at most 2x the floor's, and a pooled top-1 at most 1 row below it.
+- Prompts: the five sweep prompts through the chat template
+  (`short-explanation`, `reasoning.messages.json`, `long-synthesis` at 2,951
+  prompt tokens, `code.messages.json`, `medium-review`), plus the four
+  512-token raw-text fixtures in `crates/runtime/tests/fixtures/inkling2_kl`.
+  Each gives 127 decode rows, 1,143 pooled.
+- Controls, all of which passed:
+  - the wrapper changes no token;
+  - an exact-verify run commits plain chunked greedy's tokens, and its rows
+    equal the plain loop's bit for bit on every prompt;
+  - every candidate row was fed the committed history;
+  - the speculative priming prefill row equals the plain chunked prefill
+    row.
+
+| Rows against the walk, pooled (1,143) | Median KL | p90 KL | Max KL | Top-1 |
+|---|---|---|---|---|
+| Matrix-unit verify loop (candidate) | 4.97e-4 | 1.84e-2 | 0.564 | 1,111 |
+| Floor (barrier walk) | 5.25e-4 | 1.30e-2 | 0.766 | 1,119 |
+| Shipped plain (chunked matrix-unit prefill, then decode) | 5.68e-4 | 1.68e-2 | 0.795 | 1,112 |
+
+**The gate fails on top-1.** The candidate's median (0.95x the floor's) and
+p90 (1.41x) are within the bound. Its top-1 is 1,111 against the floor's
+1,119, which is 8 rows below with a slack of 1.
+
+The shipped plain path, a default today, misses the same top-1 bound on the
+same rows: it scores 1,112, 7 below the floor, with median 1.08x and p90
+1.29x. The walk feeds the prompt one token at a time, while both the loop and
+the shipped plain path start from the chunked matrix-unit prefill. That
+prefill's last prompt row is already 0.72 nats from the walk on chat and 0.44
+on reasoning (the barrier floor is at 0.26 and 0.41).
+
+The numbers point to most of the top-1 gap coming from the shipped prefill
+rather than the verify. That is a reading, not a measurement of the split.
+Against the shipped plain path on the same history, the verify's own drift
+is:
+
+- pooled median KL 6.7e-5 and p90 6.2e-3;
+- top-1 1,115 of 1,143, so 28 rows choose a different top token;
+- max KL 1.44, on one code-rust row.
+
+The bound is not widened, and the result stands as a fail.
+
+Per prompt:
+
+- Top-1 for the candidate / floor / shipped plain path:
+
+  | Prompt | Candidate | Floor | Shipped plain |
+  |---|---|---|---|
+  | chat | 121 | 123 | 121 |
+  | reasoning | 125 | 125 | 125 |
+  | long-synthesis | 125 | 125 | 122 |
+  | code | 127 | 127 | 127 |
+  | medium-review | 123 | 124 | 124 |
+  | prose-notes | 121 | 121 | 122 |
+  | prose-lamq | 121 | 124 | 124 |
+  | code-rust | 125 | 126 | 124 |
+  | code-metal | 123 | 124 | 123 |
+
+- The candidate's p90 is over 2x the floor's on two prompts: chat (2.25x)
+  and long-synthesis (2.31x). The shipped plain path is at 1.76x and 2.19x on
+  those two. The bound itself is pooled.
+- The matrix-unit loop first leaves plain chunked greedy at these tokens:
+  chat 18, reasoning 27, long-synthesis 52, medium-review 90, prose-notes 16,
+  prose-lamq 18, code-rust 94, code-metal 30. Code is identical through all
+  128 tokens.
+- Committed tokens per round, matrix-unit / exact verify (counts only; the
+  histories differ after the first divergence): chat 2.02 / 2.02, reasoning
+  2.70 / 2.59, long-synthesis 2.19 / 2.40, code 2.65 / 2.70, medium-review
+  2.12 / 2.12, prose-notes 2.23 / 2.31, prose-lamq 2.15 / 2.35, code-rust
+  2.76 / 2.76, code-metal 2.05 / 1.98.
+
+**35B-A3B quality gate, MTP on and off.** The test
+`quality_gate_with_mtp_depth_2_on_and_off` uses the `quality_common` corpus
+at the gate's protocol (2,048 context, 16 slots).
+
+- Perplexity is of the reference answer, teacher-forced. On the head side it
+  runs through verify blocks of 3, with no drafting, so every row comes from
+  the verify.
+- Digests are over 256 tokens after a discarded warmup, greedy and sampled
+  (T 0.2, top-k 64, top-p 0.95).
+
+| Arm | Perplexity | Greedy | First diff | Sampled | First diff |
+|---|---|---|---|---|---|
+| Off, token walk | 5.6292 | `094c0121` | 0 | `50ca196e` | 21 |
+| Off, chunked plain (reference) | 5.5995 | `79df1e19` | none | `505eae62` | none |
+| On, chunked plain, head open | 5.5995, rows bit-equal | `79df1e19` | none | `505eae62` | none |
+| On, depth 2, exact verify | 5.5995, rows bit-equal | `79df1e19` | none | `4803661d` | 30 |
+| On, depth 2, matrix-unit verify | 5.5627 (-0.66%) | `22d5f642` | 18 | `55315e83` | 30 |
+
+- **The exact control matches plain greedy exactly.** Its sampled digest
+  differs from token 30, and that is by design. The speculative sampler
+  accepts drafts by rejection sampling, which is exact in distribution but
+  does not reproduce the plain sampler token for token. The matrix-unit
+  sampled run diverges at the same token.
+- **The matrix-unit verify passes the perplexity check.** Its perplexity is
+  0.66% below chunked plain, inside the gate's 2% tolerance. Its
+  teacher-forced rows against chunked plain have median KL 4.6e-3, p90
+  3.9e-2, max 0.37, and top-1 492 of 512. Its greedy output diverges at token
+  18, the same position as the chat prompt in the KL gate.
+- The token walk differs from chunked plain at the first greedy token. That
+  comes from the shipped matrix-unit prefill, not from anything in this
+  section.
+
+**Golden answers.** `tslab sanity --arm plain@64/streamed --candidate
+'mtp2m@64/streamed~mtp:2:qwen4_verify_mma=1'` (experiment
+`qwen4exp-mtp-mma-sanity-20261209`):
+
+- Both arms pass 8 of 8, and the functional gate passes with nothing lost or
+  gained. The worker log shows `qwen4_verify_mma` engaged.
+- The answer tokens are identical on every case up to the end-of-turn token.
+  The plain arm decodes on past end of turn to 512 tokens and the speculative
+  arm stops there, so their decode digests are not comparable.
+- Ledger ids: plain run `1796816170150-61314-1`, candidate run
+  `1796816331254-61314-3`, sanity record `1796816339314-61314-5`.
+
+**Mutation checks.** Each mutant went into `qwen4_verify_trunk` in
+`crates/runtime/src/families/qwen4/verify.rs`. For each one: confirm it in
+`git diff`, rebuild, run both tests, restore.
+
+- **M1: the verify never takes the matrix-unit pair** (`arms.mma = false`).
+  Both tests fail on their engagement checks. The KL gate on chat finds the
+  exact verify's bits on every shared row. In the quality gate the matrix-unit
+  rows equal the exact rows (perplexity 5.5995, KL 0) and the engagement
+  assertion fires.
+- **M2: under the matrix-unit verify, the last fed row gets the previous
+  row's token.**
+  - The KL gate fails all three bounds on chat and reasoning: median 62.9x
+    and p90 201.9x the floor's, top-1 163 against 243.
+  - It also fails them on reasoning and code: median 4.6e-1 against the
+    floor's 4.1e-3, top-1 160 against 247.
+  - The quality gate fails on perplexity: 113.8, +1,933%.
+- **Restored.** The runtime diff is clean and rebuilt.
+  - The KL gate passes on reasoning and code: median 1.20x, p90 0.68x, top-1
+    252 against 252.
+  - The quality gate passes again, with perplexities and digests identical
+    to the first run.
+  - At HEAD the full prompt set fails on top-1 (above), so the restored check
+    uses `QWEN4_MTP_KL_PROMPTS=reasoning,code`, two prompts that pass at
+    HEAD.
+
+**Reading.** This is not a default decision; the user decides.
+
+- Matrix-unit verify at depth 2 passes the perplexity check, the golden
+  answers, and the KL gate's median and p90.
+- It fails the family's top-1 bound by 7 rows beyond the slack. The shipped
+  plain path fails the same bound by 6 beyond the slack on the same rows.
+- Its greedy output is not plain greedy's on eight of nine prompts.
+
 ## Evidence map
 
 | Date | Landed | Commit(s) |
