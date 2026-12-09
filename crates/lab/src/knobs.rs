@@ -417,6 +417,35 @@ pub const KNOBS: &[Knob] = &[
         engagement: &[on("1", "qwen4_verify_mma")],
     },
     Knob {
+        // An adaptive arm's plain rounds (`~mtp:Na`, depth 0): the head row
+        // each one owes is primed in its own step ("0") instead of batched
+        // before the next drafting round. Bit-exact either way
+        // (`qwen4exp_mtp_gate.rs`); only the plain round's cost moves.
+        name: "qwen4_mtp_defer",
+        env: "TURBOSPARK_QWEN4_MTP_DEFER",
+        values: &["<unset>", "0"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::BitExact,
+        families: &["qwen4exp"],
+        quotable: true,
+        doc: "docs/QWEN4_EXP.md",
+        engagement: &[off("0", "qwen4_mtp_deferred_prime")],
+    },
+    Knob {
+        // The adaptive controller's round costs on qwen4_exp, in plain
+        // decode steps by depth. Only changes which depth each round
+        // proposes, so output is identical at any setting.
+        name: "qwen4_depth_costs",
+        env: "TURBOSPARK_QWEN4_DEPTH_COSTS",
+        values: &["<unset>", "1.6,1.8,2.3"],
+        read_at: ReadAt::ProcessCached,
+        exactness: Exactness::BitExact,
+        families: &["qwen4exp"],
+        quotable: true,
+        doc: "docs/QWEN4_EXP.md",
+        engagement: &[on("*", "qwen4_depth_costs_tuned")],
+    },
+    Knob {
         // The routed batch's read-ahead: the next sub-batch's pread under
         // the GPU running the previous one. Slot choice only, so exact. The
         // line prints only when a sub-batch actually read ahead, so an arm

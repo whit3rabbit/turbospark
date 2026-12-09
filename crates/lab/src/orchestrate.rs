@@ -332,6 +332,34 @@ pub fn parse_spec_stats(stderr: &str) -> Value {
                 "per_position_acceptance".into(),
                 json!(curve.split_whitespace().map(num).collect::<Vec<_>>()),
             );
+        } else if let (Some(cur), Some(depths)) =
+            (calls.last_mut(), rest.strip_prefix("rounds per depth: "))
+        {
+            // `depth:rounds` pairs; depth 0 is an adaptive run's plain rounds.
+            let mut m = serde_json::Map::new();
+            for kv in depths.split_whitespace() {
+                if let Some((d, n)) = kv.split_once(':') {
+                    if let Some(x) = num(n) {
+                        m.insert(d.to_string(), json!(x));
+                    }
+                }
+            }
+            cur.insert("rounds_per_depth".into(), Value::Object(m));
+        } else if let (Some(cur), Some(plain)) =
+            (calls.last_mut(), rest.strip_prefix("plain rounds="))
+        {
+            let mut fields = plain.split_whitespace();
+            if let Some(x) = fields.next().and_then(num) {
+                cur.insert("plain_rounds".into(), json!(x));
+            }
+            for kv in fields {
+                if let Some((k, v)) = kv.split_once('=') {
+                    if let Some(x) = num(v) {
+                        let k = k.replace("ms/", "ms_per_").replace('-', "_");
+                        cur.insert(k, json!(x));
+                    }
+                }
+            }
         } else if let (Some(cur), Some(ms)) = (calls.last_mut(), rest.strip_prefix("ms/round: ")) {
             let mut m = serde_json::Map::new();
             for kv in ms.split_whitespace() {
@@ -1104,7 +1132,26 @@ mod tests {
         assert_eq!(calls[0]["rollbacks"], 6.0);
         assert_eq!(calls[0]["ms_per_round"]["verify"], 62.4);
         assert_eq!(calls[0]["per_position_acceptance"][2], Value::Null);
+        assert_eq!(calls[0]["rounds_per_depth"]["2"], 10.0);
+        assert!(calls[0].get("plain_rounds").is_none());
         assert!(calls[1].get("ms_per_round").is_none());
+    }
+
+    #[test]
+    fn an_adaptive_call_reports_its_plain_rounds() {
+        let err = "[spec-stats] rounds=4 accepted/round=1.50 committed/round=2.50 rollbacks=2\n\
+                   [spec-stats] per-position acceptance: 0.75 0.67\n\
+                   [spec-stats] rounds per depth: 0:52 2:4\n\
+                   [spec-stats] plain rounds=52 ms/plain-round=37.20 drafter-sync-ms=11.50\n\
+                   [spec-stats] ms/round: draft=11.10 verify=62.40\n";
+        let v = parse_spec_stats(err);
+        let call = &v.as_array().unwrap()[0];
+        assert_eq!(call["rounds_per_depth"]["0"], 52.0);
+        assert_eq!(call["rounds_per_depth"]["2"], 4.0);
+        assert_eq!(call["plain_rounds"], 52.0);
+        assert_eq!(call["ms_per_plain_round"], 37.2);
+        assert_eq!(call["drafter_sync_ms"], 11.5);
+        assert_eq!(call["ms_per_round"]["verify"], 62.4);
     }
 }
 
