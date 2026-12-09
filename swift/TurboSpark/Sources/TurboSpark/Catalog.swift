@@ -589,7 +589,9 @@ public enum TurboSparkCatalog {
         let options = ProbeOptions(
             contextWindow: context == 0 ? nil : context,
             loadGuard: loadGuard,
-            expertCacheSlots: expertCacheSlots)
+            expertCacheSlots: expertCacheSlots,
+            speculation: nil,
+            speculativeDrafter: nil)
         let json = try encodeOptions(options)
         let raw = try takeString { out in
             repo.withCString { r in
@@ -612,15 +614,25 @@ public enum TurboSparkCatalog {
     /// a sliding-window family. `rungs` is EMPTY when the install's shape
     /// could not be read, which is a question nothing answered rather than a
     /// model with no memory cost.
+    ///
+    /// **`speculation` and `speculativeDrafter` must be what the session
+    /// will open with**, for the slot count's reason: a qwen4_exp open that
+    /// names a draft depth (a block, or an adaptive cap) builds the MTP head,
+    /// and every rung then counts it (`mtpBytes`, inside `counted`). `nil`
+    /// is `auto`, which builds no qwen4_exp head.
     public static func contextLadder(
         modelPath: String,
         expertCacheSlots: OpenOptions.Sizing? = nil,
-        loadGuard: OpenOptions.LoadGuard? = nil
+        loadGuard: OpenOptions.LoadGuard? = nil,
+        speculation: OpenOptions.Speculation? = nil,
+        speculativeDrafter: OpenOptions.SpeculativeDrafter? = nil
     ) throws -> ContextLadder {
         let json = try encodeOptions(
             ProbeOptions(
                 contextWindow: nil, loadGuard: loadGuard,
-                expertCacheSlots: expertCacheSlots))
+                expertCacheSlots: expertCacheSlots,
+                speculation: speculation,
+                speculativeDrafter: speculativeDrafter))
         return try decode(
             ContextLadder.self,
             from: try takeString { out in
@@ -720,18 +732,25 @@ public enum TurboSparkCatalog {
     /// **`expertCacheSlots` must match too**, for the same reason one term
     /// over: a footprint is `slots x layers x expert stride`, so a ranking at
     /// one slot count and an open at another are two configurations rather
-    /// than one approximation.
+    /// than one approximation. **`speculation` and `speculativeDrafter` must
+    /// match as well**: with a draft depth named, a probed row that pins a
+    /// qwen4_exp MTP head file counts the head (`mtpBytes`, inside
+    /// `countedBytes`). `nil` is `auto`, which builds no qwen4_exp head.
     public static func recommend(
         context: UInt32 = 4096,
         expertCacheSlots: OpenOptions.Sizing? = nil,
         loadGuard: OpenOptions.LoadGuard? = nil,
-        probe: Bool = false
+        probe: Bool = false,
+        speculation: OpenOptions.Speculation? = nil,
+        speculativeDrafter: OpenOptions.SpeculativeDrafter? = nil
     ) throws -> [ModelRecommendation] {
         let json = try encodeOptions(
             RecommendOptions(
                 loadGuard: loadGuard,
                 expertCacheSlots: expertCacheSlots,
-                probe: probe ? true : nil))
+                probe: probe ? true : nil,
+                speculation: speculation,
+                speculativeDrafter: speculativeDrafter))
         return try decode(
             [ModelRecommendation].self,
             from: try takeString { out in
@@ -746,7 +765,9 @@ public enum TurboSparkCatalog {
         context: UInt32 = 4096,
         expertCacheSlots: OpenOptions.Sizing? = nil,
         loadGuard: OpenOptions.LoadGuard? = nil,
-        probe: Bool = true
+        probe: Bool = true,
+        speculation: OpenOptions.Speculation? = nil,
+        speculativeDrafter: OpenOptions.SpeculativeDrafter? = nil
     ) -> AsyncThrowingStream<RecommendationEvent, Error> {
         AsyncThrowingStream { continuation in
             let thread = Thread {
@@ -758,7 +779,9 @@ public enum TurboSparkCatalog {
                         RecommendOptions(
                             loadGuard: loadGuard,
                             expertCacheSlots: expertCacheSlots,
-                            probe: probe ? true : nil))
+                            probe: probe ? true : nil,
+                            speculation: speculation,
+                            speculativeDrafter: speculativeDrafter))
                     let result = try takeString { out in
                         withOptionalCString(json) {
                             ts_recommend_progress_json(
@@ -802,6 +825,10 @@ public enum TurboSparkCatalog {
         /// Omitted for the fast offline path so existing callers keep the
         /// byte-for-byte options shape they used before probing was exposed.
         let probe: Bool?
+        /// Omitted when nil, so a caller that names no speculation sends the
+        /// options it sent before these fields existed.
+        let speculation: OpenOptions.Speculation?
+        let speculativeDrafter: OpenOptions.SpeculativeDrafter?
     }
 
     /// The options bag `ts_probe_json` takes: `RecommendOptions` plus the
@@ -811,6 +838,9 @@ public enum TurboSparkCatalog {
         let contextWindow: UInt32?
         let loadGuard: OpenOptions.LoadGuard?
         let expertCacheSlots: OpenOptions.Sizing?
+        /// Read by `ts_context_ladder_json` only; `probe` sends nil.
+        let speculation: OpenOptions.Speculation?
+        let speculativeDrafter: OpenOptions.SpeculativeDrafter?
     }
 
     /// Installs a catalog row, streaming progress.

@@ -44,6 +44,21 @@ final class SurfaceTests: XCTestCase {
         XCTAssertEqual(row.mtp?.revision, "252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c")
     }
 
+    /// The fit's speculation input reaches the engine's own parser: a named
+    /// block and an adaptive cap are accepted, a block outside 1...15 is
+    /// refused rather than ignored.
+    func testRecommendTakesTheOpensSpeculationSpellings() throws {
+        let plain = try TurboSparkCatalog.recommend(context: 4096)
+        let block = try TurboSparkCatalog.recommend(
+            context: 4096, speculation: .block(3), speculativeDrafter: .mtp)
+        let adaptive = try TurboSparkCatalog.recommend(
+            context: 4096, speculation: .adaptive(), speculativeDrafter: .auto)
+        // The offline arm has no shape, so it has no head to count.
+        XCTAssertEqual(block.map(\.alias), plain.map(\.alias))
+        XCTAssertEqual(adaptive.map(\.countedBytes), plain.map(\.countedBytes))
+        XCTAssertThrowsError(try TurboSparkCatalog.recommend(context: 4096, speculation: .block(99)))
+    }
+
     /// Tests that install and download costs are reported for a catalog entry.
     func testInstallCostIsReportedForACatalogRow() throws {
         let alias = try XCTUnwrap(TurboSparkCatalog.available().first).alias

@@ -226,7 +226,7 @@ struct InstalledModelDetailPaneView: View {
     /// Everything the ladder depends on. `OpenOptions` values are not
     /// Equatable, so their descriptions stand in for them.
     private var ladderKey: String {
-        "\(installedModel.path)|\(model.activeCacheSlots)|\(model.activeLoadGuard)"
+        "\(installedModel.path)|\(model.activeCacheSlots)|\(model.activeLoadGuard)|\(model.fitSpeculationKey)"
     }
 
     /// Reads the ladder off this install's own manifest.
@@ -246,9 +246,12 @@ struct InstalledModelDetailPaneView: View {
         let path = installedModel.path
         let slots = model.activeCacheSlots
         let guard_ = model.activeLoadGuard
+        let speculation = model.activeSpeculation
+        let drafter = model.activeSpeculativeDrafter
         let found = await Task.detached(priority: .userInitiated) {
             try? TurboSparkCatalog.contextLadder(
-                modelPath: path, expertCacheSlots: slots, loadGuard: guard_)
+                modelPath: path, expertCacheSlots: slots, loadGuard: guard_,
+                speculation: speculation, speculativeDrafter: drafter)
         }.value
         // A changed key cancels this task; never publish a stale result.
         if !Task.isCancelled { ladder = found }

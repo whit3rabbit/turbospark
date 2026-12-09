@@ -11,7 +11,7 @@ The right-hand "Model Settings" inspector of the macOS app. `InspectorView` stac
   - `usageDashboardSection` (wraps private `UsageDashboardSectionView`: totals, 12-week heatmap, 30-day Charts bar chart, top 5 chats) [UsageDashboardSection.swift:usageDashboardSection]. `InspectorView.weekday(of:)` is the testable weekday helper [UsageDashboardSection.swift:weekday].
 - Sections that are their own structs (they hold `@State`):
   - `InspectorEssentialsSection` (thinking level, context window) [InspectorEssentialsSection.swift:InspectorEssentialsSection].
-  - `ContextLadderPicker` plus `static ladderKey(path:slots:loadGuard:)` [InspectorEssentialsSection.swift:ContextLadderPicker].
+  - `ContextLadderPicker` plus `static ladderKey(path:slots:loadGuard:speculation:)` [InspectorEssentialsSection.swift:ContextLadderPicker].
   - `ContextSelectionButton`, which opens the file-private priced popover [ContextSelectionPopover.swift:ContextSelectionButton].
   - `GenerationSamplingSection` (scope picker, sampling knobs, preset registry) [GenerationSamplingSection.swift:GenerationSamplingSection].
   - `RunnerDiagnosticsSection` with `stopReasonText(_:)`, `compactionBoundaryRows(for:)` and value type `RunnerDiagnosticValue` [RunnerDiagnosticsSection.swift:RunnerDiagnosticsSection].
@@ -24,7 +24,7 @@ The right-hand "Model Settings" inspector of the macOS app. `InspectorView` stac
 - The context ladder is rendered, never computed: no figure is scaled from another, because KV cost is not linear in the window (sliding-window rings stop growing). An empty ladder shows no priced rows and no zeros, and falls back to the unpriced `AppContextLengthOption` presets. Auto and Custom are always offered [InspectorEssentialsSection.swift:ContextLadderPicker, ContextSelectionPopover.swift:ContextSelectionPopover].
 - Rungs with verdict `.refused` are disabled in the popover; rungs past the trained window only warn, they are not refused [ContextSelectionPopover.swift:rungRow, InspectorEssentialsSection.swift].
 - `maxContextTokens == 0` means Auto. `isCustom` is a sticky stored flag: while Custom and tokens are non-zero, `syncIsCustom` never clears it. Every explicit row tap clears it. The custom slider snaps to 256/512/1024 steps and clamps to 512...131072 [InspectorEssentialsSection.swift:syncIsCustom, customSizeRow].
-- The ladder task id must include model path, cache slots and load guard (`ladderKey`), otherwise a slots or guard change leaves a stale ladder. The ladder is priced with the same trio the loader uses, so verdicts match the open decision [InspectorEssentialsSection.swift:ladderKey, loadLadder].
+- The ladder task id must include model path, cache slots, load guard and speculation (`ladderKey`), otherwise a change leaves a stale ladder. The ladder is priced with the same settings the loader uses (a draft depth counts the qwen4_exp MTP head), so verdicts match the open decision [InspectorEssentialsSection.swift:ladderKey, loadLadder].
 - Sampling edits go through one `scopeSettings` binding: scope `.thisChat` writes `setChatSamplingOverride`, `.appDefaults` writes `applyGlobalSampling`. Reasoning stays app-wide, since overrides cover sampling only. A preset is applied to the scope being edited, never the other. Saving under an existing name replaces that preset, a new name mints a new `UUID` [GenerationSamplingSection.swift:scopeSettings, applyPreset, savePreset].
 - Scope re-syncs on appear and on `selectedChatID` change: a chat with an override opens on "This chat" [GenerationSamplingSection.swift:syncScopeWithSelection].
 - Controls are disabled while `model.isRunning` (sampling, open options, steering) and, for model and Essentials sections, also while `isInstallingModel` [InspectorOptionsSection.swift, GenerationSamplingSection.swift, InspectorEssentialsSection.swift].
@@ -37,7 +37,7 @@ The right-hand "Model Settings" inspector of the macOS app. `InspectorView` stac
 - Every user-visible string is a bundled `Text(..., bundle: .module)` catalog key (localization parity gates apply).
 
 ## Side Effects
-- FFI: `TurboSparkCatalog.contextLadder(modelPath:expertCacheSlots:loadGuard:)` walks the install directory, run in `Task.detached(priority: .userInitiated)` [InspectorEssentialsSection.swift:loadLadder].
+- FFI: `TurboSparkCatalog.contextLadder(modelPath:expertCacheSlots:loadGuard:speculation:speculativeDrafter:)` walks the install directory, run in `Task.detached(priority: .userInitiated)` [InspectorEssentialsSection.swift:loadLadder].
 - stderr: a failed ladder load writes "context ladder unavailable for <path>" to `FileHandle.standardError` [InspectorEssentialsSection.swift:loadLadder].
 - Pasteboard: the copy-path button clears and sets `NSPasteboard.general` [InspectorOptionsSection.swift:modelSection].
 - Panel: `ModelLocationPicker.choose(for:)` opens a folder picker [InspectorOptionsSection.swift:modelSection].

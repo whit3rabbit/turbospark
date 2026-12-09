@@ -140,3 +140,36 @@ final class RecommendationExtraFieldsTests: XCTestCase {
         XCTAssertFalse(older.isSuspicious, "an engine that does not say is not accused")
     }
 }
+
+/// The MTP drafter fields a fit gained: present when an engine counts the
+/// head, absent (nil) from an older engine, never a decode failure.
+final class MtpFitFieldsTests: XCTestCase {
+    func testRecommendationMtpBytesDecodesAndDefaultsToNil() throws {
+        let base = #"""
+        "alias":"a","name":"A","family":null,"verdict":"resident","verdictSummary":"s","runs":true,
+        "countedBytes":1,"countedSource":"estimated","installBytes":2,"slotCacheSlots":64,
+        "largestContext":8192,"notes":[],"toksPerSecondMin":null,"toksPerSecondMax":null,"throughput":null
+        """#
+        let counted = try JSONDecoder().decode(
+            ModelRecommendation.self, from: Data("{\(base),\"mtpBytes\":428905496}".utf8))
+        XCTAssertEqual(counted.mtpBytes, 428_905_496)
+        let older = try JSONDecoder().decode(
+            ModelRecommendation.self, from: Data("{\(base)}".utf8))
+        XCTAssertNil(older.mtpBytes)
+    }
+
+    func testLadderMtpFieldsDecodeAndDefaultToNil() throws {
+        let rung = #"""
+        {"context":4096,"kvBytes":10,"mtpBytes":428905496,"counted":428905506,"verdict":"resident",
+         "runs":true,"pastTrained":false,"isTrainedMax":false,"isLargestFitting":false}
+        """#
+        let json = #"{"path":"/m","trainedContext":null,"mtpDraftDepth":3,"rungs":["# + rung + "]}"
+        let ladder = try JSONDecoder().decode(ContextLadder.self, from: Data(json.utf8))
+        XCTAssertEqual(ladder.mtpDraftDepth, 3)
+        XCTAssertEqual(ladder.rungs.first?.mtpBytes, 428_905_496)
+        let older = try JSONDecoder().decode(
+            ContextLadder.self,
+            from: Data(#"{"path":"/m","trainedContext":null,"rungs":[]}"#.utf8))
+        XCTAssertNil(older.mtpDraftDepth)
+    }
+}
