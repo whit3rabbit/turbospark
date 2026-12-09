@@ -21,6 +21,14 @@
 //! - `mma_verify_speculative_agreement_with_plain_greedy` reports how far
 //!   speculative greedy with `TURBOSPARK_QWEN4_VERIFY_MMA=1` agrees with plain
 //!   greedy; that arm is KL-bounded (`qwen4exp_verify_mma_kl_gate.rs`).
+//! - `adaptive_greedy_equals_plain_greedy` is the losslessness gate for the
+//!   adaptive depth (`EstimatedDepth`, depth 0 a plain round) on a code and
+//!   a chat prompt, plus a matrix-unit adaptive run that must complete.
+//! - `a_forced_depth_schedule_keeps_the_head_on_the_walk` drives the loop
+//!   through 2, 0 (a stretch past 16 rows), 1, 2 and 3 on the exact arms,
+//!   deferred and eager, and holds the tokens to plain greedy, the trunk to
+//!   the token walk, and every head row written from a trunk residual to the
+//!   walk's row.
 //!
 //! ```sh
 //! TURBOSPARK_QWEN4EXP_MTP_INSTALL_DIR=~/.turbospark/models/text/qwen4-35b-a3b-q4kxl-mtp.gturbo \
@@ -29,9 +37,10 @@
 
 use foundation::LogitValue;
 use runtime::{
-    run_raw_completion_chunked, run_raw_completion_speculative, ChunkedPrefillRunner,
-    GenerationConfig, LogitProducer, Qwen4MtpState, RateControl, RawDecodeProgress,
-    SpeculativeProducer,
+    run_raw_completion_chunked, run_raw_completion_speculative,
+    run_raw_completion_speculative_adaptive, run_raw_completion_speculative_with_depth,
+    AdaptiveDepth, ChunkedPrefillRunner, DepthControl, GenerationConfig, LogitProducer,
+    Qwen4MtpState, RateControl, RawDecodeProgress, SpeculativeProducer,
 };
 use selection::ShapingConfig;
 use tokenizer::{Message, Role};
@@ -677,4 +686,326 @@ fn chunked_priming_matches_the_token_walk() {
             ids.len() as f64 / primed
         );
     }
+}
+
+fn greedy(max_new_tokens: u32) -> GenerationConfig {
+    GenerationConfig {
+        shaping: ShapingConfig::new(0.0, 0, None, 1.0, None).unwrap(),
+        max_new_tokens,
+        stop_strings: Vec::new(),
+        extra_stop_tokens: Vec::new(),
+        rate: RateControl::default(),
+    }
+}
+
+fn tokens_of(events: &[RawDecodeProgress]) -> Vec<i32> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            RawDecodeProgress::Token { id, .. } => Some(*id),
+            _ => None,
+        })
+        .collect()
+}
+
+const CODE_PROMPT: &str = "Write a Python function that merges two sorted lists, then explain \
+                           its time and space complexity.";
+
+fn chat_prompt() -> &'static str {
+    PROTOCOL_CASES
+        .iter()
+        .find(|c| c.id == "short-explanation")
+        .expect("protocol has the short case")
+        .content
+}
+
+fn plain_greedy(
+    runner: &mut runtime::RealForwardRunner,
+    tokenizer: &tokenizer::MfTokenizer,
+    ids: &[i32],
+    config: &GenerationConfig,
+) -> Vec<i32> {
+    let vocab = runner.vocab_size();
+    let mut events = Vec::new();
+    run_raw_completion_chunked(runner, tokenizer, ids, config, 4096, vocab, CHUNK, |e| {
+        events.push(e)
+    })
+    .expect("plain chunked run");
+    tokens_of(&events)
+}
+
+/// The adaptive entry on an open head takes the priced controller, whose
+/// floor is a plain round. Greedy on the default (exact) verify must equal
+/// plain greedy token for token at caps 2 and 3, on a prompt it drafts
+/// (code) and one it mostly decodes plain (chat), and the head must end
+/// level with nothing deferred. `TURBOSPARK_SPEC_STATS=1` prints the rounds
+/// per depth. The matrix-unit verify (`TURBOSPARK_QWEN4_VERIFY_MMA=1`)
+/// composes: its own cost table, and a run that completes (KL-bounded, so
+/// agreement is reported, not asserted).
+#[test]
+#[ignore = "needs a qwen4_exp install with a grafted MTP head"]
+fn adaptive_greedy_equals_plain_greedy() {
+    let Some((mut runner, tokenizer)) = open() else {
+        eprintln!("qwen4exp_mtp_gate: no install; skipping");
+        return;
+    };
+    let vocab = runner.vocab_size();
+    let config = greedy(GENERATE);
+    let exact = SpeculativeProducer::depth_costs(&runner).expect("an open head prices its rounds");
+    for (label, text) in [("code", CODE_PROMPT), ("chat", chat_prompt())] {
+        let ids = prompt(&tokenizer, text);
+        let want = plain_greedy(&mut runner, &tokenizer, &ids, &config);
+        for cap in [2usize, 3] {
+            let mut events = Vec::new();
+            let spec = run_raw_completion_speculative_adaptive(
+                &mut runner,
+                &tokenizer,
+                &ids,
+                &config,
+                4096,
+                vocab,
+                cap,
+                AdaptiveDepth::DEFAULT_FLOOR.min(cap),
+                |e| events.push(e),
+            )
+            .expect("adaptive run");
+            eprintln!(
+                "{label} adaptive:{cap}: {} tokens, {:.2} tok/s (not a measurement)",
+                spec.new_tokens,
+                spec.new_tokens as f64 / spec.decode_seconds
+            );
+            assert_eq!(
+                tokens_of(&events),
+                want,
+                "{label} adaptive:{cap}: adaptive greedy differs from plain greedy"
+            );
+            assert_eq!(runner.qwen4_mtp_deferred_rows(), Some(0), "{label}");
+            assert_eq!(
+                runner.qwen4_mtp_state().expect("head open").cursor + 1,
+                spec.kv_position,
+                "{label} adaptive:{cap}: the head does not end one row behind the trunk"
+            );
+        }
+    }
+
+    runner.set_qwen4_verify_mma(true);
+    let mma = SpeculativeProducer::depth_costs(&runner).expect("priced");
+    assert_ne!(
+        mma, exact,
+        "the matrix-unit verify keeps the exact cost table"
+    );
+    let ids = prompt(&tokenizer, chat_prompt());
+    runner.set_qwen4_verify_mma(false);
+    let want = plain_greedy(&mut runner, &tokenizer, &ids, &config);
+    runner.set_qwen4_verify_mma(true);
+    let mut events = Vec::new();
+    run_raw_completion_speculative_adaptive(
+        &mut runner,
+        &tokenizer,
+        &ids,
+        &config,
+        4096,
+        vocab,
+        3,
+        AdaptiveDepth::DEFAULT_FLOOR,
+        |e| events.push(e),
+    )
+    .expect("adaptive matrix-unit run");
+    let got = tokens_of(&events);
+    let same = got.iter().zip(&want).take_while(|(a, b)| a == b).count();
+    eprintln!(
+        "chat adaptive:3 matrix-unit verify: {same} of {} tokens agree with plain greedy \
+         before the first difference (KL-bounded arm)",
+        want.len()
+    );
+    assert_eq!(runner.qwen4_mtp_deferred_rows(), Some(0));
+    runner.set_qwen4_verify_mma(false);
+}
+
+/// A cycled depth schedule, logging what each round committed.
+struct Forced {
+    depths: &'static [usize],
+    at: usize,
+    /// `(offered, accepted)` per observed round; `(0, 0)` a plain round.
+    log: Vec<(usize, usize)>,
+}
+
+impl DepthControl for Forced {
+    fn depth(&self) -> usize {
+        self.depths[self.at % self.depths.len()]
+    }
+    fn observe(&mut self, offered: usize, accepted: usize) {
+        self.log.push((offered, accepted));
+        self.at += 1;
+    }
+    fn observe_plain(&mut self) {
+        self.log.push((0, 0));
+        self.at += 1;
+    }
+}
+
+/// Drafting at 2, a plain stretch past the 16 rows a deferring head holds
+/// (so it flushes once on its own and once before the next draft), back to
+/// depth 1, then 2, a short plain stretch, 3, and single plain rounds
+/// between drafting ones: every switch between plain and depths 1 to 3 in
+/// one cycle.
+const SCHEDULE: [usize; 33] = [
+    2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 3, 0, 2, 1, 1, 0, 3,
+    0,
+];
+
+/// Head rows the run wrote from a trunk residual: the prompt's, and each
+/// round's row at `base - 1` (its first draft step's, or a plain round's).
+/// Accepted proposals' rows come from chained draft steps, which read the
+/// head's own residual, so they are never the walk's. A round the loop did
+/// not observe (cut by the budget) can only be the last; its base is the
+/// last pushed and its chained rows lie past it.
+fn trunk_rows(prompt: usize, log: &[(usize, usize)], cursor: usize) -> Vec<usize> {
+    let mut base = prompt;
+    let mut rows: Vec<usize> = (0..base).collect();
+    for &(_, accepted) in log {
+        base += 1 + accepted;
+        rows.push(base - 1);
+    }
+    rows.retain(|&p| p < cursor);
+    rows
+}
+
+/// The depth switches on the real head. Exact arms (prefill and verify), so
+/// the verify's rows equal the token walk's (`qwen4exp_verify_gate.rs`)
+/// and every head row written from a trunk residual must equal the row the
+/// walk (`produce` then `prime_drafter` per token) writes. Deferred (the
+/// default) and eager plain rounds are both held to the walk, so to each
+/// other on those rows.
+#[test]
+#[ignore = "needs a qwen4_exp install with a grafted MTP head"]
+fn a_forced_depth_schedule_keeps_the_head_on_the_walk() {
+    let Some((mut runner, tokenizer)) = open() else {
+        eprintln!("qwen4exp_mtp_gate: no install; skipping");
+        return;
+    };
+    runner.set_qwen4_prefill_mma(false);
+    let vocab = runner.vocab_size();
+    let config = greedy(GENERATE);
+    let ids = prompt(&tokenizer, CODE_PROMPT);
+    let n = ids.len();
+    let want = plain_greedy(&mut runner, &tokenizer, &ids, &config);
+
+    for defer in [true, false] {
+        let what = if defer { "deferred" } else { "eager" };
+        runner
+            .set_qwen4_mtp_defer(defer)
+            .expect("set the plain-round mode");
+        let mut forced = Forced {
+            depths: &SCHEDULE,
+            at: 0,
+            log: Vec::new(),
+        };
+        let mut events = Vec::new();
+        let result = run_raw_completion_speculative_with_depth(
+            &mut runner,
+            &tokenizer,
+            &ids,
+            &config,
+            4096,
+            vocab,
+            3,
+            &mut forced,
+            |e| events.push(e),
+        )
+        .expect("scheduled run");
+        assert_eq!(
+            tokens_of(&events),
+            want,
+            "{what}: the scheduled run differs from plain greedy"
+        );
+        assert_eq!(runner.qwen4_mtp_deferred_rows(), Some(0), "{what}");
+        let plain = forced.log.iter().filter(|r| r.0 == 0).count();
+        let mut per_depth = [0usize; 4];
+        for &(offered, _) in &forced.log {
+            per_depth[offered] += 1;
+        }
+        assert!(
+            per_depth[1] > 0 && per_depth[2] > 0 && per_depth[3] > 0 && plain > 30,
+            "{what}: the schedule did not run every depth: {per_depth:?}"
+        );
+        // Every switch the schedule names happened: plain to each depth
+        // and each depth to plain.
+        for d in 1..=3 {
+            assert!(
+                forced.log.windows(2).any(|w| w[0].0 == 0 && w[1].0 == d),
+                "{what}: never climbed from plain to {d}"
+            );
+        }
+
+        let run_head = runner.qwen4_mtp_state().expect("head open");
+        let run_trunk = runner.qwen4_recurrent_state().expect("qwen4_exp");
+        let kv_ids = result.kv_backed_token_ids.clone();
+        assert_eq!(
+            run_head.cursor + 1,
+            kv_ids.len(),
+            "{what}: the head does not end one row behind the trunk"
+        );
+
+        // The walk over the same committed stream.
+        runner.reset();
+        let mut logits = vec![LogitValue::from_f32(0.0); vocab];
+        for i in 0..kv_ids.len() {
+            runner.produce(kv_ids[i], i, &mut logits).expect("walk");
+            if i + 1 < kv_ids.len() {
+                SpeculativeProducer::prime_drafter(&mut runner, kv_ids[i + 1], i)
+                    .expect("walk prime");
+            }
+        }
+        let walk_head = runner.qwen4_mtp_state().expect("head open");
+        assert_eq!(walk_head.cursor, run_head.cursor, "{what}: head cursor");
+        // Field by field, so a failure names what moved. `wide_x` row 0 is
+        // the residual the next draft (or a continued turn's heal) reads.
+        let walk_trunk = runner.qwen4_recurrent_state().expect("qwen4_exp");
+        for (name, same) in [
+            ("position", walk_trunk.position == run_trunk.position),
+            ("GDN state", walk_trunk.gdn == run_trunk.gdn),
+            ("PLE tail", walk_trunk.ple_tail == run_trunk.ple_tail),
+            ("n-gram context", walk_trunk.ngram == run_trunk.ngram),
+            ("QSA pooled blocks", walk_trunk.qsa == run_trunk.qsa),
+            ("wide_x row 0", walk_trunk.wide_row0 == run_trunk.wide_row0),
+        ] {
+            assert!(same, "{what}: the trunk's {name} is not the walk's");
+        }
+        let rows = trunk_rows(n, &forced.log, run_head.cursor);
+        let kv_row = run_head.kv.len() / run_head.cursor;
+        let key_row = run_head.raw_keys.len() / run_head.cursor;
+        for &p in &rows {
+            assert_eq!(
+                first_diff(
+                    &run_head.kv[p * kv_row..(p + 1) * kv_row],
+                    &walk_head.kv[p * kv_row..(p + 1) * kv_row]
+                ),
+                None,
+                "{what}: head KV row {p} is not the walk's"
+            );
+            assert_eq!(
+                first_diff(
+                    &run_head.raw_keys[p * key_row..(p + 1) * key_row],
+                    &walk_head.raw_keys[p * key_row..(p + 1) * key_row]
+                ),
+                None,
+                "{what}: head QSA raw key {p} is not the walk's"
+            );
+        }
+        eprintln!(
+            "{what}: {} rounds (plain {plain}, depth 1/2/3 {}/{}/{}), {} of {} head rows \
+             checked against the walk",
+            forced.log.len(),
+            per_depth[1],
+            per_depth[2],
+            per_depth[3],
+            rows.len(),
+            run_head.cursor
+        );
+    }
+    runner
+        .set_qwen4_mtp_defer(true)
+        .expect("restore the default");
+    runner.set_qwen4_prefill_mma(true);
 }
