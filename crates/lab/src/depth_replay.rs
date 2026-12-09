@@ -534,6 +534,7 @@ pub fn chain_capture_cmd(mut args: crate::args::Args) -> Result<(), String> {
         runtime::ExpertResidency::Auto,
     )
     .map_err(|e| e.to_string())?;
+    crate::worker::pin_exact_qwen4_verify_unless_asked(&mut runner);
     let ids = crate::worker::workload_ids(&tokenizer, &prompts)?;
     for (source, prompt) in prompts.iter().zip(&ids) {
         if prompt.len() + tokens + depth + 1 > context {

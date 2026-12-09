@@ -894,7 +894,7 @@ fn open(
         }
     };
     let kv_quant = runtime::kv_quant_from_env()?;
-    let runner = RealForwardRunner::open_with_residency(
+    let mut runner = RealForwardRunner::open_with_residency(
         dir,
         arch,
         req.workload.max_context as usize,
@@ -906,7 +906,20 @@ fn open(
         residency,
     )
     .map_err(|e| e.to_string())?;
+    pin_exact_qwen4_verify_unless_asked(&mut runner);
     Ok((runner, tokenizer, family))
+}
+
+/// The qwen4_exp verify takes the matrix-unit pair by default since
+/// 2026-12-09 (docs/QWEN4_EXP.md). A lab open that does not set the
+/// `qwen4_verify_mma` knob keeps the exact verify it measured before that
+/// default, so `~mtp` and replay ledger rows stay comparable across it and
+/// the matrix-unit verify is measured only when an arm asks for it. A no-op
+/// on every other family.
+pub(crate) fn pin_exact_qwen4_verify_unless_asked(runner: &mut RealForwardRunner) {
+    if std::env::var_os("TURBOSPARK_QWEN4_VERIFY_MMA").is_none() {
+        runner.set_qwen4_verify_mma(false);
+    }
 }
 
 /// Swap read once a second while the install opens: a spike that is gone by

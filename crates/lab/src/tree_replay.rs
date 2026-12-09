@@ -144,6 +144,7 @@ pub fn tree_replay_cmd(mut args: Args) -> Result<(), String> {
     };
     let (mut runner, tokenizer) =
         turbospark_bench::real_model::open_model_runner_speculative(&dir, slots, policies)?;
+    crate::worker::pin_exact_qwen4_verify_unless_asked(&mut runner);
     let ids = crate::worker::workload_ids(&tokenizer, &prompts)?;
     eprintln!(
         "tslab tree-replay: {} ({}), {drafter:?} depth {depth}, {generate} tokens x {} prompt(s); ledger {}",

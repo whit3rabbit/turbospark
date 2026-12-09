@@ -1,7 +1,8 @@
 #![cfg(target_os = "macos")]
 //! Quality of the qwen4_exp speculative loop with the MTP head at depth 2
-//! and the matrix-unit verify (`TURBOSPARK_QWEN4_VERIFY_MMA=1`, opt-in), on a
-//! real install with a grafted head. Measured before any default decision.
+//! and the matrix-unit verify (the default since 2026-12-09 by user decision,
+//! docs/QWEN4_EXP.md; `TURBOSPARK_QWEN4_VERIFY_MMA=0` is exact), on a real
+//! install with a grafted head. Measured before that default decision.
 //!
 //! `qwen4exp_verify_mma_kl_gate.rs` holds the matrix-unit verify to the
 //! family's bound on hand-built blocks over an exact prefill. This gate reads
@@ -122,7 +123,7 @@ fn install_dir() -> Option<PathBuf> {
 fn open_with_head(dir: &Path, slots: usize, max_context: u32) -> (RealForwardRunner, MfTokenizer) {
     let arch = repack::peek_manifest_arch(dir).expect("manifest");
     let tokenizer = MfTokenizer::load_from_dir(dir).expect("tokenizer");
-    let runner = RealForwardRunner::open_with_options_and_speculation(
+    let mut runner = RealForwardRunner::open_with_options_and_speculation(
         dir,
         arch,
         max_context as usize,
@@ -131,6 +132,9 @@ fn open_with_head(dir: &Path, slots: usize, max_context: u32) -> (RealForwardRun
     )
     .expect("install opens with its head");
     assert_eq!(runner.mtp_draft_depth(), DEPTH, "the head did not open");
+    // Pinned, not inherited from the default: this gate measures the
+    // matrix-unit verify, and each test flips to exact where it compares.
+    runner.set_qwen4_verify_mma(true);
     (runner, tokenizer)
 }
 

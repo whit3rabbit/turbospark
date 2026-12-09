@@ -403,9 +403,12 @@ pub const KNOBS: &[Knob] = &[
     },
     Knob {
         // The qwen4_exp speculative verify on the matrix-unit grouped pair
-        // when the prefill takes it (the default). Changes nothing without
-        // an MTP head, so pair it with an `~mtp:N` arm. KL-bounded at the
-        // prefill gate's bar: crates/bench/tests/qwen4exp_verify_mma_kl_gate.rs.
+        // when the prefill takes it (a prefill default). Changes nothing
+        // without an MTP head, so pair it with an `~mtp:N` arm. KL-bounded at
+        // the prefill gate's bar: crates/bench/tests/qwen4exp_verify_mma_kl_gate.rs.
+        // The runtime takes it by default since 2026-12-09 (user decision,
+        // docs/QWEN4_EXP.md); the worker pins `<unset>` to the exact verify
+        // (`worker::open`) so ledgers recorded before that keep their meaning.
         name: "qwen4_verify_mma",
         env: "TURBOSPARK_QWEN4_VERIFY_MMA",
         values: &["<unset>", "1"],

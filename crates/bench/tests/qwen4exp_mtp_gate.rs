@@ -65,13 +65,17 @@ fn install_dir() -> Option<std::path::PathBuf> {
 
 fn open() -> Option<(runtime::RealForwardRunner, tokenizer::MfTokenizer)> {
     let dir = install_dir()?;
-    let (runner, tokenizer) = open_model_runner_speculative(
+    let (mut runner, tokenizer) = open_model_runner_speculative(
         &dir,
         SLOTS,
         runtime::DraftPolicies::mtp(runtime::MtpDraftPolicy::Fixed(DEPTH)),
     )
     .expect("install opens with its head");
     assert!(runner.mtp_draft_depth() > 0, "the head did not open");
+    // These gates are losslessness gates: the exact verify, pinned, since
+    // the matrix-unit verify became the default (docs/QWEN4_EXP.md,
+    // 2026-12-09). A test that measures the matrix-unit verify sets it.
+    runner.set_qwen4_verify_mma(false);
     Some((runner, tokenizer))
 }
 

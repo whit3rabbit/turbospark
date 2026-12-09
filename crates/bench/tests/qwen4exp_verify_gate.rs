@@ -110,8 +110,11 @@ fn verify_rows_and_rollback_are_bit_identical_on_the_real_install() {
     for slots in [PROTOCOL_EXPERT_CACHE_SLOTS, 64] {
         let (mut runner, tokenizer) =
             open_model_runner_with_context(&dir, slots, MAX_CONTEXT).expect("real install opens");
-        // Chunked prefill must reach the base on the walk's exact state.
+        // Chunked prefill must reach the base on the walk's exact state,
+        // and the verify is the exact one (the matrix-unit verify is the
+        // default since 2026-12-09; it already needs the prefill's pair).
         runner.set_qwen4_prefill_mma(false);
+        runner.set_qwen4_verify_mma(false);
         let case = PROTOCOL_CASES
             .iter()
             .find(|c| c.id == "medium-review")
@@ -241,6 +244,7 @@ fn row_state_restore_is_bit_identical_on_the_real_install() {
     let (mut runner, tokenizer) =
         open_model_runner_with_context(&dir, slots, MAX_CONTEXT).expect("real install opens");
     runner.set_qwen4_prefill_mma(false);
+    runner.set_qwen4_verify_mma(false);
     let case = PROTOCOL_CASES
         .iter()
         .find(|c| c.id == "medium-review")
