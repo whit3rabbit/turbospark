@@ -33,6 +33,17 @@ final class SurfaceTests: XCTestCase {
         XCTAssertGreaterThan(first.downloadBytes, 0)
     }
 
+    /// The grafted qwen4exp MTP row reaches the app's catalog listing, under
+    /// the catalog's own `caveat` status and with its head pinned at its own
+    /// revision.
+    func testTheQwen4MtpRowIsListedWithItsCaveatStatus() throws {
+        let row = try XCTUnwrap(
+            TurboSparkCatalog.available().first { $0.alias == "qwen4-35b-a3b-q4kxl-mtp" })
+        XCTAssertEqual(row.status, "caveat")
+        XCTAssertEqual(row.kind, "model")
+        XCTAssertEqual(row.mtp?.revision, "252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c")
+    }
+
     /// Tests that install and download costs are reported for a catalog entry.
     func testInstallCostIsReportedForACatalogRow() throws {
         let alias = try XCTUnwrap(TurboSparkCatalog.available().first).alias
