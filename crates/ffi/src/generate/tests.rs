@@ -4,26 +4,40 @@ use super::*;
 use crate::generate::prompt::collect_image_parts;
 use crate::wire::WireMessage;
 
-/// The per-turn half of the speculation decision, in all eight states.
+/// The per-turn half of the speculation decision, in all sixteen states
+/// (block, greedy, rate cap, step drafter).
 ///
-/// Cheap enough to be exhaustive, and worth being: seven of the eight
-/// cells are "decode sequentially" and the one that is not is the only
-/// path in this crate that reaches a batched verify.
+/// Cheap enough to be exhaustive, and worth being: these cells are the only
+/// path in this crate that reaches a batched verify, and the app's default
+/// sampling (T=0.2) lands on the sampled ones.
 #[test]
-fn a_turn_speculates_only_when_the_session_can_and_the_turn_is_greedy() {
-    assert_eq!(turn_block(Some(2), true, false), Some(2));
-    // Sampled: the session's block is DISCARDED rather than honoured,
-    // because acceptance is exact only at temperature 0.
-    assert_eq!(turn_block(Some(2), false, false), None);
-    // Rate-controlled: speculation cannot silently bypass the cap or its
-    // thermal and memory-pressure probes.
-    assert_eq!(turn_block(Some(2), true, true), None);
-    assert_eq!(turn_block(Some(2), false, true), None);
-    // No drafter: greedy does not conjure one.
-    assert_eq!(turn_block(None, true, false), None);
-    assert_eq!(turn_block(None, false, false), None);
-    assert_eq!(turn_block(None, true, true), None);
-    assert_eq!(turn_block(None, false, true), None);
+fn a_turn_speculates_when_its_drafter_serves_its_shaping_and_no_cap_is_active() {
+    const MTP: bool = true;
+    const DFLASH2: bool = false;
+    // Greedy: either drafter serves it.
+    assert_eq!(turn_block(Some(2), true, false, MTP), Some(2));
+    assert_eq!(turn_block(Some(2), true, false, DFLASH2), Some(2));
+    // Sampled on the step drafter (MTP): exact rejection sampling, so the
+    // turn speculates. This is the app's ordinary chat turn.
+    assert_eq!(turn_block(Some(2), false, false, MTP), Some(2));
+    // Sampled on a block drafter: no distribution to ratio against, so the
+    // session's block is DISCARDED and the turn decodes sequentially.
+    assert_eq!(turn_block(Some(2), false, false, DFLASH2), None);
+    // Rate-controlled: sequential whatever the drafter and shaping, so
+    // speculation cannot silently bypass the cap or its thermal and
+    // memory-pressure probes.
+    for step in [MTP, DFLASH2] {
+        assert_eq!(turn_block(Some(2), true, true, step), None);
+        assert_eq!(turn_block(Some(2), false, true, step), None);
+    }
+    // No drafter: no shaping conjures one.
+    for step in [MTP, DFLASH2] {
+        for greedy in [true, false] {
+            for capped in [true, false] {
+                assert_eq!(turn_block(None, greedy, capped, step), None);
+            }
+        }
+    }
 }
 
 fn parse(json: &str) -> Vec<WireMessage> {

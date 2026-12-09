@@ -589,6 +589,10 @@ pub(crate) fn open_with_failure(
     // cap to adapt under, and `info` must not report one.
     let speculation_adaptive =
         speculation_block.is_some() && matches!(asked, runtime::Speculation::Adaptive(_));
+    // Which drafter decides whether a SAMPLED turn may speculate
+    // (`generate::turn_block`): the step drafter yes, a block drafter no.
+    let speculation_step_drafter =
+        speculation_block.is_some() && !choice.drafter.is_block_drafter();
 
     let profile = runtime::resolve_profile(requested_profile);
     let rate = runtime::rate_control_for(profile, options.max_tokens_per_sec);
@@ -705,6 +709,7 @@ pub(crate) fn open_with_failure(
         rate,
         speculation_block,
         speculation_adaptive,
+        speculation_step_drafter,
         info,
         load_policy,
         committed_bytes: committed.total(),

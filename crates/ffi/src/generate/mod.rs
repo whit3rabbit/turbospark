@@ -116,28 +116,32 @@ fn clamp_max_new(session: &Session, asked: u32, prompt_len: usize) -> Result<u32
     Ok(asked.min(session.max_context - prompt_len as u32))
 }
 
-/// The block THIS TURN drafts by: the session's, kept only when the turn is
-/// deterministic.
+/// The block THIS TURN drafts by: the session's, kept when the drafter can
+/// serve the turn's shaping and no rate cap is active.
 ///
 /// **THE SECOND HALF OF THE SPECULATION DECISION IS PER TURN, and it is the
-/// one thing this binding cannot settle at open.** Acceptance is
-/// `argmax(target) == proposal`, which is exact speculative decoding at
-/// temperature 0 and biased at any other, so a sampled turn takes the
-/// sequential loop however the session resolved. That is the SERVER's shape
-/// rather than the CLI's, and for the server's reason: the CLI has one
-/// shaping per process and can settle both halves at open, while here the
-/// temperature belongs to the request.
+/// one thing this binding cannot settle at open.** Whether the speculative
+/// loop serves a turn exactly depends on the turn's temperature AND on the
+/// drafter, the server's rule (`crates/server/src/real_model.rs`
+/// `run_completion`). The STEP drafter (an MTP head) serves any
+/// temperature: a sampled round is Leviathan/Chen rejection sampling against
+/// the head's shaped distribution (`crates/runtime/src/speculative.rs`), exact
+/// in distribution. A BLOCK drafter (DFlash2, DSpark) selects by a greedy
+/// structured search with no distribution to ratio against, so it serves
+/// temperature 0 only and a sampled turn takes the sequential loop. The CLI
+/// has one shaping per process and settles both halves at open; here, as on
+/// the server, the temperature belongs to the request.
 ///
-/// It falls back SILENTLY rather than failing. This binding's own sampling
-/// default is T=0.2, so sampled is the NORMAL case -- a GUI would be told
-/// off once per turn for a setting it never sent, and refusing would turn a
-/// valid request into an error. What the caller is owed instead is the
-/// session-level answer, and that is in `sessionInfo.speculation`, said
-/// once.
+/// This binding's own sampling default is T=0.2, so sampled is the NORMAL
+/// turn: on a block drafter it falls back SILENTLY rather than failing (a GUI
+/// would be told off once per turn for a setting it never sent, and refusing
+/// would turn a valid request into an error); the session-level answer is in
+/// `sessionInfo.speculation`, said once.
 ///
-/// Active rate control also takes the sequential path. The speculative loop
-/// does not pace commits or poll pressure, so routing a capped turn through it
-/// would silently bypass the session's resource policy.
+/// Active rate control takes the sequential path whatever the drafter. The
+/// speculative loop does not pace commits or poll pressure, so routing a
+/// capped turn through it would silently bypass the session's resource
+/// policy.
 ///
 /// A free function taking all inputs rather than a method, so the decision
 /// is pinnable without a session and without a 14 GB install.
@@ -145,8 +149,9 @@ pub(crate) fn turn_block(
     session_block: Option<usize>,
     deterministic: bool,
     rate_controlled: bool,
+    step_drafter: bool,
 ) -> Option<usize> {
-    session_block.filter(|_| deterministic && !rate_controlled)
+    session_block.filter(|_| !rate_controlled && (deterministic || step_drafter))
 }
 
 /// Runs one turn, calling `emit(kind, text, a, b)` per event.
@@ -308,6 +313,7 @@ pub(crate) fn run_turn(
         session.speculation_block,
         config.shaping.is_deterministic(),
         config.rate.is_active(),
+        session.speculation_step_drafter,
     );
     let decoded: Result<RawDecodeResult, _> = match (vision_scope.engine_mut(), block) {
         // The CONCRETE runner, which is why this sits inside the match:
