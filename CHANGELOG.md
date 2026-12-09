@@ -117,6 +117,8 @@ when this file gets updated relative to the version bump and the tag.
 
 ### Fixed
 - `Cargo.lock` moves off the yanked `pin-project-lite` 0.2.17 to 0.2.19.
+- `Cargo.lock` moves `serde_json` to 1.0.157 (RUSTSEC-2026-0649, -0650,
+  -0659) and `serde` to 1.0.230, off the yanked 1.0.229.
 - Qwen4-35B-A3B GGUF files with BF16 attention (unsloth's UD-Q8_K_XL) install
   and run. The install declared the attention and shared-expert slots as
   GGUF `BF16`, which has no kernel, and was refused after the download; they
