@@ -983,6 +983,73 @@ acceptance is high and 2 to 3% under it on chat and review, where noise in
 the estimate drops it to plain rounds it then leaves slowly. The probe gaps
 and alpha are the knobs that trade those two errors.
 
+### Adaptive against fixed block 2, five prompts on a quiet host (2026-12-08)
+
+Tree at `40bc1071`. One experiment per workload,
+`qwen4exp-mtp-sweep-20261208g-<tag>`, each with its own null floor first;
+the grafted UD-Q4_K_XL install, 128 decode tokens, every arm 64 slots
+streamed, Apple M4 Max on AC, preflight clean before each workload, swap 0
+(the 2026-12-07 sweeps ran at about 10 GB). Review and long-synthesis asked
+for 6 pairs, the others 3; the pair counts below are the clean ones.
+Arms: `mtp2` (`~mtp:2`, exact), `mtp2a` (`~mtp:2a`, exact adaptive), `mtp2m`
+(`~mtp:2` + `qwen4_verify_mma=1`), `mtp3am` (`~mtp:3a` + `qwen4_verify_mma=1`).
+Depth distributions come from a separate `spec_stats=1` profile
+(`<experiment>-accept`).
+
+| Workload (null id, floor) | `mtp2` exact | `mtp2a` exact adaptive | `mtp2m` mma | `mtp3am` mma adaptive |
+| --- | --- | --- | --- | --- |
+| chat (`1796786089554-7702-20`, 3.85%) | loss -10.5% [-12.5, -10.1] `1796786384356-95667-58` | loss -4.0% [-7.5, -2.4] `1796786384360-95667-59` | win +12.9% [+10.9, +17.3] `1796786384365-95667-60` | win +13.4% [+13.1, +16.5] `1796786384369-95667-61` |
+| reasoning (`1796786563078-77510-16`, 2.05%) | win +9.8% [+9.4, +11.0] `1796786916370-99823-66` | win +3.6% [+3.1, +5.4] `1796786916375-99823-67` | win +33.3% [+31.3, +35.4] `1796786916379-99823-68` | win +34.3% [+31.6, +34.3] `1796786916383-99823-69` |
+| long-synthesis (`1796788041669-91531-28`, 2%) | noise +1.4% [+0.5, +1.9], 3 pairs `1796791932914-44932-106` | inconclusive, 2 clean pairs `1796791932919-44932-107` | win +5.5% [+4.4, +9.0], 4 pairs `1796791932923-44932-108` | noise +2.3% [-25.3, +9.7], 3 pairs `1796791932926-44932-109` |
+| code (`1796792602394-76555-16`, 2%) | win +15.1% [+15.1, +15.2] `1796792861347-98305-58` | win +13.2% [+11.8, +15.2] `1796792861352-98305-59` | win +32.3% [+32.1, +32.4] `1796792861357-98305-60` | win +30.8% [+30.8, +33.6] `1796792861360-98305-61` |
+| medium-review (`1796793156272-73292-28`, 2%) | loss -8.2% [-9.1, -7.3], 6 pairs `1796793943325-21207-106` | loss -4.9% [-5.9, -2.6], 6 pairs `1796793943330-21207-107` | win +13.3% [+12.8, +15.0], 6 pairs `1796793943334-21207-108` | win +6.0% [+4.0, +11.7], 6 pairs `1796793943338-21207-109` |
+
+Where the adaptive arms sat (decode rounds of the profile; plain rounds are
+depth 0):
+
+| Workload | `~mtp:2a` exact | `~mtp:3a` mma |
+| --- | --- | --- |
+| chat | 100 plain, 13 drafted, sync 12.1 ms | 12 plain, 56 drafted |
+| reasoning | 32 plain, 38 drafted | 0 plain, 47 drafted |
+| long-synthesis | 22 plain, 43 drafted | 19 plain, 52 drafted |
+| code | 0 plain, 47 drafted | 0 plain, 48 drafted |
+| medium-review | 84 plain, 20 drafted, sync 12.7 ms | 43 plain, 41 drafted |
+
+Reading:
+
+- **Matrix-unit fixed block 2 wins on all five prompts** on this quiet
+  host, including chat (+12.9%) and review (+13.3%, 6 of 6 pairs), where the
+  2026-12-07 sweeps were a win and noise under 10 GB of swap. It is the
+  best or tied-best arm everywhere. It is KL-bounded, not lossless.
+- **Exact adaptive halves the exact losses but does not remove them**, and
+  gives up part of the wins: chat -4.0% (fixed -10.5%), review -4.9% (fixed
+  -8.2%), reasoning +3.6% (fixed +9.8%), code +13.2% (fixed +15.1%). On chat
+  it ran 100 plain rounds of 113 and still lost: its plain rounds cost 34.5
+  ms against plain decode's 35 to 37, but each drafted round after plain
+  ones pays a drafter sync of about 12 ms (the deferred head catch-up), and
+  the probe rounds are drafted at an acceptance that does not pay. On
+  reasoning it spent 32 rounds plain where fixed block 2 wins, so the
+  estimate or the exact cost table is too pessimistic early in the run.
+- **Matrix-unit adaptive adds nothing over matrix-unit fixed block 2**: tied
+  on chat, reasoning and code, worse on review (+6.0% against +13.3%, 43
+  plain rounds where drafting wins) and noise on long-synthesis where fixed
+  won.
+- Long-synthesis: the exact adaptive arm had two slow runs (18.1, 19.8 tok/s
+  against about 24) and kept only 2 clean pairs, so tslab returned
+  inconclusive; its other runs sat at plain speed. No claim either way.
+
+Does exact block 2 hold outside code? On a quiet host: it wins on code and
+reasoning, is noise on long-synthesis, and loses on chat and review. Adaptive
+depth as built does not turn the exact losses into a safe default.
+
+Recommendation: MTP stays opt-in. The strongest candidate for a future
+default is matrix-unit fixed block 2 (it won every prompt here), but it is
+KL-bounded, so a default needs its quality gate and the user's decision. For
+the exact path, the controller's next levers are the deferred catch-up cost
+(price the sync into depth 0 or prime eagerly when a probe is due) and a
+less pessimistic exact cost table; both are tuning on unmeasured constants
+and need their own A/B.
+
 ## Evidence map
 
 | Date | Landed | Commit(s) |
