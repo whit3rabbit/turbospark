@@ -79,6 +79,15 @@ when this file gets updated relative to the version bump and the tag.
   cost per request.
 - New York (the system serif) and Atkinson Hyperlegible Next (bundled, built
   for legibility) are interface font choices in Appearance.
+- Qwen4-35B-A3B speculative decoding through its multi-token-prediction
+  head. Catalog row `qwen4-35b-a3b-q4kxl-mtp` (status `caveat`) pulls the
+  pinned head GGUF and grafts it onto the UD-Q4_K_XL install;
+  `turbospark-model graft-mtp` grafts a head onto an existing install.
+  Context sizing and the catalog fit count the head where it fits and drop
+  it where it would not.
+- Sampled turns (the app's T=0.2 default) speculate on step drafters such as
+  the MTP head, through exact rejection sampling. Block drafters (DFlash2,
+  DSpark) stay greedy-only.
 
 ### Changed
 - Qwen4 chunked prefill takes the batched routed half, the batched GEMMs
@@ -114,6 +123,13 @@ when this file gets updated relative to the version bump and the tag.
 - `genui-lang` 0.2.0 (from 0.1.0). The update adds a runtime for actions,
   queries and mutations; the app uses the same parser, validator and
   evaluator calls as before.
+- A qwen4_exp install that carries an MTP head opens it by default at depth
+  2 with the matrix-unit verify (decode about +13% to +34% over plain on
+  chat, code and review prompts; see `docs/QWEN4_EXP.md`). That verify
+  fails its KL gate's top-1 bound: `TURBOSPARK_QWEN4_VERIFY_MMA=0` gives the
+  exact verify and `--speculative off` gives plain decode. The default never
+  fails an open: when the head cannot fit or build, the open is plain and
+  says why. Other families and installs without a head are unchanged.
 
 ### Fixed
 - `Cargo.lock` moves off the yanked `pin-project-lite` 0.2.17 to 0.2.19.
