@@ -1,0 +1,6 @@
+[
+ {
+  "role": "user",
+  "content": "A train leaves city A at 9:00 traveling toward city B at 80 km/h. A second train leaves city B at 9:30 traveling toward city A at 100 km/h. The cities are 400 km apart. At what time do the trains meet, and how far from city A? Work through the problem step by step, check your answer by substituting it back, and then state the final answer on its own line."
+ }
+]

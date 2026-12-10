@@ -16,6 +16,7 @@ use std::path::Path;
 use crate::resident_writer::{
     RawTensorSpec, ResidentEntrySpec, ResidentTensorSpec, DTYPE_BF16, DTYPE_FP16, DTYPE_FP32,
     DTYPE_INT1_AFFINE, DTYPE_INT2_AFFINE, DTYPE_INT4_AFFINE, DTYPE_INT8_AFFINE, DTYPE_LAMQ,
+    GGUF_BLOCK_DTYPES,
 };
 
 fn le_u16s(bytes: &[u8]) -> Vec<u16> {
@@ -29,10 +30,9 @@ fn le_u16s(bytes: &[u8]) -> Vec<u16> {
 /// (file-offset) order, as the specs that would rebuild it byte for byte
 /// through [`crate::resident_writer::build_resident_weights_bin_mixed`].
 ///
-/// Refuses a GGUF-block dtype by name: those have no [`ResidentEntrySpec`]
-/// variant to round-trip through. An INT4/INT8/INT1/INT2-affine or raw
-/// BF16/FP16/FP32 tensor is the whole set this reads, which is exactly the
-/// set an MLX-sourced install (`SourceKind::Mlx`) ever writes.
+/// Reads INT4/INT8/INT1/INT2-affine, LAMQ, raw BF16/FP16/FP32 and GGUF block
+/// entries (the last as `Raw` with the block tag, which the writer emits
+/// unchanged). Anything else is refused by name.
 pub fn read_resident_entries(dir: &Path) -> Result<Vec<ResidentEntrySpec>, String> {
     let weights_path = dir.join("model_weights.bin");
     let index = model_io::load_resident_index(&weights_path).map_err(|e| e.to_string())?;
@@ -58,12 +58,22 @@ pub fn read_resident_entries(dir: &Path) -> Result<Vec<ResidentEntrySpec>, Strin
     for e in entries {
         let bytes = read_at(e.file_offset, e.size_bytes)?;
         let spec = match e.dtype {
-            DTYPE_BF16 | DTYPE_FP16 | DTYPE_FP32 => ResidentEntrySpec::Raw(RawTensorSpec {
-                name: e.name,
-                dtype: e.dtype,
-                bytes,
-                shape: e.shape,
-            }),
+            // A GGUF block entry is self-contained (scale inline, no
+            // companions), which is exactly what the writer emits for a
+            // `Raw` spec carrying the block tag, so it round-trips byte for
+            // byte through `Raw` (the `qwen4exp` head graft relies on it).
+            tag if tag == DTYPE_BF16
+                || tag == DTYPE_FP16
+                || tag == DTYPE_FP32
+                || (GGUF_BLOCK_DTYPES.contains(&tag) && e.scale_size == 0 && e.bias_size == 0) =>
+            {
+                ResidentEntrySpec::Raw(RawTensorSpec {
+                    name: e.name,
+                    dtype: e.dtype,
+                    bytes,
+                    shape: e.shape,
+                })
+            }
             tag @ (DTYPE_INT4_AFFINE | DTYPE_INT8_AFFINE | DTYPE_INT1_AFFINE
             | DTYPE_INT2_AFFINE | DTYPE_LAMQ) => {
                 let scales = le_u16s(&read_at(e.scale_offset, e.scale_size)?);

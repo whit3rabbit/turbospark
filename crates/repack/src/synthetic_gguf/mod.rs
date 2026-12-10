@@ -29,6 +29,12 @@ pub use minimax::build_synthetic_minimax_gguf;
 mod qwen2;
 pub use qwen2::build_synthetic_qwen2_gguf;
 
+mod qwen4exp;
+pub use qwen4exp::{
+    build_synthetic_qwen4exp_gguf, QWEN4EXP_GGUF_EXPERTS, QWEN4EXP_GGUF_EXPERT_WIDTH,
+    QWEN4EXP_GGUF_HC, QWEN4EXP_GGUF_HC_RANK, QWEN4EXP_GGUF_HIDDEN,
+};
+
 mod qwen35;
 pub use qwen35::{
     build_synthetic_qwen35_dense_gguf, QWEN35_GGUF_HIDDEN, QWEN35_GGUF_LAYERS, QWEN35_GGUF_VOCAB,

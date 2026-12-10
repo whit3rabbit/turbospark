@@ -268,3 +268,167 @@ fn custom_params_change_when_the_controller_climbs() {
     c.observe(3, 2);
     assert_eq!(c.depth(), 2);
 }
+
+// -- EstimatedDepth: the priced controller with depth 0 as its floor.
+
+/// The exact-verify table the qwen4_exp head ships (`families/qwen4/mtp.rs`),
+/// copied so these tests pin the decision boundary they were written for.
+fn exact_costs() -> DepthCosts {
+    DepthCosts::new(1.0, vec![2.1, 2.3, 3.2]).unwrap()
+}
+
+/// Feeds `n` rounds at whatever depth the controller picks, accepting each
+/// proposal at position `i` iff `keep(i)`; plain rounds are reported as such.
+/// Returns how many of those rounds were plain.
+fn run_estimate(c: &mut EstimatedDepth, n: usize, keep: impl Fn(usize, usize) -> bool) -> usize {
+    let mut plain = 0;
+    for round in 0..n {
+        let d = c.depth();
+        if d == 0 {
+            c.observe_plain();
+            plain += 1;
+            continue;
+        }
+        let accepted = (0..d).take_while(|&i| keep(round, i)).count();
+        c.observe(d, accepted);
+    }
+    plain
+}
+
+#[test]
+fn depth_costs_refuse_an_unpriced_or_nonsense_table() {
+    assert!(DepthCosts::new(1.0, vec![]).is_none(), "no drafting depth");
+    assert!(
+        DepthCosts::new(0.0, vec![2.0]).is_none(),
+        "free plain round"
+    );
+    assert!(DepthCosts::new(1.0, vec![2.0, f64::NAN]).is_none());
+    assert!(DepthCosts::new(1.0, vec![2.0, -1.0]).is_none());
+    let c = DepthCosts::new(1.0, vec![2.0, 3.0]).unwrap();
+    assert_eq!(c.round_cost(0), 1.0);
+    assert_eq!(c.round_cost(2), 3.0);
+    assert_eq!(c.max_depth(), 2);
+}
+
+#[test]
+fn the_estimate_cap_is_clamped_to_the_priced_table_and_never_to_zero() {
+    assert_eq!(EstimatedDepth::new(8, exact_costs()).cap(), 3);
+    assert_eq!(EstimatedDepth::new(2, exact_costs()).cap(), 2);
+    assert_eq!(
+        EstimatedDepth::new(0, exact_costs()).cap(),
+        1,
+        "a cap of 0 would open a drafter for nothing"
+    );
+    // A perfect stream climbs no further than the clamped cap.
+    let mut c = EstimatedDepth::new(8, DepthCosts::new(1.0, vec![1.1, 1.2, 1.3]).unwrap());
+    run_estimate(&mut c, 200, |_, _| true);
+    assert_eq!(c.depth(), 3);
+}
+
+#[test]
+fn the_prior_starts_a_run_drafting() {
+    // Prior 0.8: E(2) = 2.44 against a cost of 2.3, so the first round
+    // drafts and has something to learn from.
+    assert_eq!(EstimatedDepth::new(3, exact_costs()).depth(), 2);
+}
+
+/// Independent per-position acceptance at rate `p`, from a fixed-seed
+/// xorshift so a test sees a Bernoulli stream and not an arithmetic pattern
+/// (whose positions correlate).
+fn bernoulli(p: f64, seed: u64) -> impl Fn(usize, usize) -> bool {
+    move |round, i| {
+        let mut x = seed ^ ((round as u64) << 8 | i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        for _ in 0..3 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+        }
+        ((x >> 11) as f64 / (1u64 << 53) as f64) < p
+    }
+}
+
+#[test]
+fn chat_like_acceptance_falls_to_depth_zero_and_code_like_stays_drafting() {
+    // Per-position acceptance from docs/QWEN4_EXP.md's five-prompt sweep at
+    // exact block 2: chat about 0.6 (2.02 committed, a loss), code about
+    // 0.9 (2.70, a win).
+    for seed in 1..=8u64 {
+        let mut chat = EstimatedDepth::new(3, exact_costs());
+        let plain = run_estimate(&mut chat, 200, bernoulli(0.6, seed));
+        assert!(
+            plain > 150,
+            "seed {seed}: chat-like stream drafted: {plain} of 200 plain"
+        );
+
+        let mut code = EstimatedDepth::new(3, exact_costs());
+        let plain = run_estimate(&mut code, 200, bernoulli(0.9, seed));
+        assert!(
+            plain < 50,
+            "seed {seed}: code-like stream fell to plain: {plain} of 200"
+        );
+        assert_ne!(
+            code.depth(),
+            3,
+            "seed {seed}: exact depth 3 does not pay at 0.9"
+        );
+    }
+}
+
+#[test]
+fn exact_depth_one_never_pays_but_matrix_unit_depth_one_can() {
+    // Exact: a depth-1 round costs 2.1 plain steps and commits at most 2.
+    let mut c = EstimatedDepth::new(1, exact_costs());
+    run_estimate(&mut c, 100, |_, _| true);
+    assert_eq!(c.best(0), 0, "a perfect depth-1 exact round still loses");
+    // A cheaper verify: depth 1 at 1.6 pays from 0.6 acceptance.
+    let mut c = EstimatedDepth::new(1, DepthCosts::new(1.0, vec![1.6]).unwrap());
+    run_estimate(&mut c, 100, |_, _| true);
+    assert_eq!(c.best(0), 1);
+}
+
+#[test]
+fn depth_zero_probes_and_backs_off_then_recovers() {
+    let p = EstimateParams::default();
+    let mut c = EstimatedDepth::new(2, exact_costs());
+    // One total miss from the prior is enough to leave drafting.
+    assert_eq!(c.depth(), 2);
+    c.observe(2, 0);
+    assert_eq!(c.best(0), 0);
+    // Exactly probe_min plain rounds, then a probe at the best drafting depth.
+    for _ in 0..p.probe_min {
+        assert_eq!(c.depth(), 0);
+        c.observe_plain();
+    }
+    assert_eq!(c.depth(), 2, "the probe drafts at the best depth above 0");
+    c.observe(2, 0);
+    // A failed probe doubles the interval.
+    for _ in 0..2 * p.probe_min {
+        assert_eq!(c.depth(), 0, "probed again before the doubled interval");
+        c.observe_plain();
+    }
+    assert_ne!(c.depth(), 0);
+    // A stream that turns perfect: successful probes keep the interval at
+    // probe_min and the estimate climbs back out of depth 0.
+    let plain = run_estimate(&mut c, 400, |_, _| true);
+    assert!(c.depth() > 0, "never recovered");
+    assert!(plain < 100, "{plain} plain rounds before recovering");
+}
+
+#[test]
+fn the_estimate_ignores_empty_rounds_and_unobserved_positions() {
+    let mut c = EstimatedDepth::new(3, exact_costs());
+    let before = c.estimates().to_vec();
+    c.observe(0, 0);
+    assert_eq!(
+        c.estimates(),
+        &before[..],
+        "an empty round moved the estimate"
+    );
+    // A miss at position 0 says nothing about positions 1 and 2.
+    c.observe(3, 0);
+    assert!(c.estimates()[0] < before[0]);
+    assert_eq!(&c.estimates()[1..], &before[1..]);
+    // Accepted beyond offered is clamped by the offer.
+    c.observe(1, 5);
+    assert_eq!(&c.estimates()[1..], &before[1..]);
+}

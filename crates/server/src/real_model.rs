@@ -191,11 +191,19 @@ impl RealChatModel {
             // The request the open below reads, environment override included.
             runtime::effective_expert_slot_wiring(),
         );
-        let context = runtime::resolve_max_context_with(
+        // The drafter before the context: a qwen4_exp open that names an MTP
+        // depth allocates the head's KV, scratch, expert slots and per-row
+        // verify state on top of the trunk, and the window is sized with
+        // them counted (`runtime::resolve_open_context`). See the drafter
+        // comment at the open for why it is resolved before the open at all.
+        let choice = runtime::resolve_drafter(drafter, model_dir);
+        let policies = runtime::draft_policies(&choice, speculation);
+        let open_context = runtime::resolve_open_context(
             match max_context {
                 Some(n) => runtime::MaxContext::Fixed(n),
                 None => runtime::MaxContext::Auto,
             },
+            model_dir,
             &arch,
             repack::trained_context_meta::peek(model_dir),
             foundation::runtime_config::DEFAULT_MAX_CONTEXT,
@@ -203,8 +211,21 @@ impl RealChatModel {
             committed,
             &load_policy,
             kv_bits,
+            resolved_expert_residency,
+            &policies,
         )
         .map_err(|e| e.to_string())?;
+        let context = open_context.plan;
+        // The policies the check settled on: an `auto` qwen4_exp head it
+        // declined is `Off`, so the open does not build what was not counted.
+        let policies = open_context.policies;
+        let mtp_declined = open_context.mtp_declined;
+        // With an MTP head this carries the drafter's fixed bytes too, for
+        // the `--session-slots` check and the vision pixel budget below.
+        let committed = open_context.committed;
+        if let Some(mtp) = open_context.mtp {
+            eprintln!("mtp: the qwen4_exp draft head counts {mtp} against this window");
+        }
         // Parked session caches are allocated by the runner at open, so they
         // are spoken for both by the admission check below and by the vision
         // scratch budget resolved after the runner opens.
@@ -274,13 +295,12 @@ impl RealChatModel {
         // with the CLI rather than reimplemented (`runtime::speculation_policy`)
         // -- two copies would name different causes the first time they
         // disagreed.
-        let choice = runtime::resolve_drafter(drafter, model_dir);
         let mut runner = RealForwardRunner::open_with_residency(
             model_dir,
             arch,
             context.resolved as usize,
             expert_cache_slots_policy,
-            runtime::draft_policies(&choice, speculation),
+            policies,
             steering,
             session_slots as usize,
             kv_bits,
@@ -446,7 +466,13 @@ impl RealChatModel {
                 // The note outranks the engine's blocker where there is one,
                 // for `crates/cli/CLAUDE.md` Gotcha 10's reason: both are true
                 // of a DFlash2-only install and only one names a flag.
-                _ => choice.note.clone().or_else(|| runner.speculation_blocker()),
+                // A head the context check declined comes next: the runner
+                // opened without it and cannot know why.
+                _ => choice
+                    .note
+                    .clone()
+                    .or(mtp_declined)
+                    .or_else(|| runner.speculation_blocker()),
             },
             true,
         )?;

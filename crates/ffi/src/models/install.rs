@@ -613,6 +613,7 @@ mod cancel_tests {
             install_bytes: 0,
             status: "unlisted".to_string(),
             mtp: None,
+            mtp_file: None,
             reuse_trunk_from: None,
             adapter: None,
             vision_only: false,

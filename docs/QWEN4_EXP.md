@@ -287,6 +287,1108 @@ GDN, PLE conv and n-gram state have no rollback. MTP needs verify to cost
 well under a decode step per token first, which means a batched routed
 prefill that wins on this install, not just one that runs.
 
+### Verify cost after the batched prefill defaults (2026-12-07)
+
+The premise above no longer holds. Qwen also updated the MTP weights on
+2026-12-07 (unsloth's llama.cpp reading, B200, 3 drafts: acceptance 0.85 /
+0.68 / 0.54, mean accepted length 2.51 to 3.07). Only `blk.40` changed in
+unsloth's GGUFs: the header at `85a51187` and `main` is byte-identical, so
+the pinned rows are unaffected and need no repin. Wiring MTP should source
+the updated head (`main`, or `MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf`).
+
+`TURBOSPARK_QWEN4_PREFILL_ROWS=N` (1 to 16, diagnostic, unquotable) narrows
+the default prefill micro-batch so an N-row verify can be priced. Readings
+(experiment `qwen4-verify-rows-20261207b`, UD-Q4_K_XL, medium-review 438
+tokens, 64 slots streamed, AC power, 11 of 12 runs clean, no null floor):
+
+| Rows per micro-batch | ms per prompt token | One N-row verify |
+| --- | --- | --- |
+| 16 (default) | 12.3 to 13.3 | |
+| 4 | 15.8 to 16.4 | about 64 ms |
+| 3 | 18.2 to 18.8 | about 55 ms |
+| 2 | 22.4 to 23.0 | about 45 ms |
+| decode | 33.0 to 36.8 per token | |
+
+A 4-row verify is about 1.9 decode steps, not 4. A projection, not a
+measurement: with the head free and no replay the ceiling is about 1.65x at
+3 drafts and 1.4x at 1. With estimated head steps (a full MoE layer plus the
+output head), per-row logits and replay on rejection (GDN, PLE conv and
+n-gram state still have no rollback), it is about 1.1 to 1.2x, and 1 or 2
+drafts do at least as well as 3. Porting the head is now worth pricing for
+real; acceptance on this engine is unmeasured.
+
+### MTP wired: verify, rollback and the head (2026-12-07)
+
+Opt-in, no default changed. Graft the updated head onto an install, then open
+with an explicit depth:
+
+```sh
+turbospark-model graft-mtp ~/.turbospark/models/text/qwen4-35b-a3b-q4kxl.gturbo \
+  ~/models/qwen4-mtp/mtp-Qwen4-35B-A3B-Q8_0.gguf \
+  --out ~/.turbospark/models/text/qwen4-35b-a3b-q4kxl-mtp.gturbo
+TURBOSPARK_MTP_DRAFT=3 ...   # or DraftPolicies::mtp(Fixed(n)), tslab arm ~mtp:n
+```
+
+The head source is unsloth `MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf` at
+`252c8a4e`. The graft clones the source install copy-on-write (about
+3.7 GiB new on disk) and leaves the source byte-identical. Unset or `Auto`
+builds no head on this family.
+
+How it runs (`crates/runtime/src/families/qwen4/{verify,mtp}.rs`):
+
+- Verify is one prefill micro-batch of k+1 rows with the head on every row.
+  It takes the exact chunked arms only (the matrix-unit routed pair is
+  KL-bounded), so every row equals sequential `produce` bit for bit.
+- Rollback restores GDN (snapshot), the PLE conv tail and the n-gram context,
+  and rewinds the KV and QSA pooled-block cursors. A partial round restores
+  the block start and re-verifies the kept rows; there is no retaining
+  rollback yet.
+- The head is trunk layer 40 with its own one-layer KV, its own QSA indexer
+  state, its own wide residual, and its routed Q8_0 experts from
+  `layout.json`'s `mtpLayers`. It needs streamed expert residency.
+
+Correctness, all on UD-Q4_K_XL with the grafted head:
+
+- `crates/bench/tests/qwen4exp_verify_gate.rs`: verify rows at widths 1 to 5,
+  from the prompt's last token and from inside decode, and a rolled-back
+  wrong tail followed by decode, are bit-identical to sequential decode at 16
+  and 64 slots.
+- Oracle parity (`scripts/qwen4_mtp_reference.py`, written from llama.cpp
+  `321f8bba` and the GGUF alone): 36 head steps on the runtime's own `h` and
+  embedding rows (33 primed over a 34-token prompt, 3 chained). Top-1 agrees
+  at every step, top-10 overlap 8 to 10, relative L2 on the head mixer's
+  output median 0.0027. Steps 0 and 21 read 0.093 and 0.080. A routing flip
+  near a tie (INT8 router here, F32 in the oracle) would explain them; the
+  oracle records only the top 8 experts, so this is not checked.
+- `crates/bench/tests/qwen4exp_mtp_gate.rs`: speculative greedy emits plain
+  greedy's 96 tokens exactly at blocks 1, 2 and 3.
+
+Acceptance from that gate (one coding prompt, 41 tokens, 96 greedy tokens;
+counts, not timings):
+
+| Block | Per-position acceptance | Committed per round |
+| --- | --- | --- |
+| 1 | 0.98 | 1.98 |
+| 2 | 0.91, 0.88 | 2.71 |
+| 3 | 0.93, 0.92, 0.91 | 3.56 |
+
+No throughput is quoted yet. The gate's tok/s lines came from a host running
+another session's gate on battery, where plain decode itself moved from
+11.9 to 7.1 tok/s between runs.
+
+Known costs not yet removed: the drafter has no chunked prompt prefill on this
+family, so a speculative run walks the prompt one token at a time with a head
+step per token; and verify forgoes the matrix-unit routed pair.
+
+Update (2026-12-07): the drafter now primes from the chunked prompt prefill.
+The trunk runs its default chunked arms and the head primes each micro-batch
+in one batched pass (`qwen4_mtp_prime_rows`), attention half only.
+`qwen4exp_mtp_gate.rs`'s `chunked_priming_matches_the_token_walk` checks head
+KV, QSA state and logits against the token walk with the exact arms, and
+against a plain chunked prefill and the per-row prime with mma on.
+`TURBOSPARK_MTP_CHUNKED_PREFILL=0` keeps the walk.
+
+Refusals by name: an image prompt (the verify is vision-blind), mapped or
+resident expert residency (`--expert-residency streamed`), and prefix reuse
+across turns with the head open (the head ends a run one row behind the
+trunk and nothing heals it, so the turn re-prefills; before this guard the
+second turn failed). The verify gate now also covers widths 9 and 16, so every
+block `--speculative` accepts (1 to 15) has a gated width.
+
+Verify head work (2026-12-07). The MTP head does not run in verify: "the head
+on every row" above is the output head (mixer plus lm_head). A partial round
+now keeps its rows by restoring the block start and re-running them through
+the trunk without the output head (a retaining rollback;
+`TURBOSPARK_QWEN4_RETAINING_ROLLBACK=0` restores the full re-verify), and the
+verify runs the lm_head as one GEMM per 16 rows instead of one GEMV per row
+(`TURBOSPARK_QWEN4_VERIFY_BATCHED_HEAD=0` restores the GEMV). Both are
+bit-exact: the verify gate (widths 1 to 5, 9 and 16, rollback, retaining
+rollback) and the lossless gate pass. Lossless gate, 16 slots, two
+interleaved pairs, counts only (block 3 verify / rollback ms per round):
+before 114.8 / 17.8 and 121.6 / 18.6, after 111.3 / 17.0 and 125.0 / 17.0.
+Within noise: verify time is the trunk micro-batch, not the head.
+
+`TURBOSPARK_QWEN4_VERIFY_MMA=1` (opt-in, default off; tslab knob
+`qwen4_verify_mma`) lets the verify take the matrix-unit grouped pair when
+the prefill does. It is KL-bounded, so the lossless gate does not apply.
+`qwen4exp_verify_mma_kl_gate.rs` holds it to the prefill mma gate's floor and
+bounds (barrier attention kernel, 2x pooled median and p90, top-1 slack 1):
+four prompts, 512 tokens, four width-8 verifies each, 128 rows. Candidate
+median 9.7e-6, p90 3.1e-3, top-1 126; floor median 1.0e-3, p90 1.6e-2,
+top-1 124. In the lossless gate's prompt, speculative greedy with it emitted
+plain greedy's 96 tokens at blocks 1 and 3, and verify ms per round did not
+move (block 3: 114.5, counts only).
+
+### MTP decode throughput: a loss as wired (2026-12-07)
+
+tslab experiment `qwen4exp-mtp-sweep-20261207`, the grafted UD-Q4_K_XL
+install, `protocol:medium-review`, 128 decode tokens, slots and residency
+auto, Apple M4 Max on AC, swap about 9 GB throughout. Null floor 6.39%
+(`1796683363269-66294-24`). Many runs were dirty from system daemons
+(corespotlightd, ANECompilerService, foreign CPU); verdicts use clean pairs
+only.
+
+| Arm | Verdict (decode_tok_s vs plain) | Ledger id |
+| --- | --- | --- |
+| `~mtp:3` | loss, median -42.0%, 95% CI [-51.5%, -38.5%], 3 of 3 pairs worse | `1796684385047-16517-78` |
+| `~mtp:2` | inconclusive, 1 clean pair (-33.5%) | `1796684385039-16517-77` |
+| `~mtp:1` | inconclusive, 0 clean pairs | `1796684385034-16517-76` |
+
+Not verdicts, for direction only: every clean MTP run decoded below every
+clean plain run (mtp1 22.3 to 23.6, mtp2 20.7 to 21.3, mtp3 12.1 to 15.0,
+plain 22.7 to 32.7 tok/s), and deeper drafts lose more despite 0.9+
+acceptance. Plain itself drifted 22.7 to 32.7 over the sweep, so the
+per-pair deltas, not the absolute numbers, carry the result.
+
+The cost is verify, not the head. Per round in the lossless gate (busy host,
+counts only): draft 19 to 32 ms, verify 200 to 520 ms, rollback 4 to 65 ms,
+against about 33 ms per plain decode step. The `engaged` lists point at the
+cause (not profiled): the speculative arms run without `qwen4_grouped_moe`,
+`routed_batch` and `qwen4_prefill_mma`, so a k+1 row verify likely misses the
+batched routed prefill priced in the section above. Bringing the grouped and
+batched routed arms into verify (they must stay bit-exact, or the lossless
+gate needs a KL bound instead) is the prerequisite for any MTP win here.
+Prompt prefill on the speculative arms also drops from about 85 to about
+25 tok/s (no chunked drafter prefill). Recommendation: keep MTP opt-in and
+off; do not add it to the family profile's sweeps until verify is batched.
+
+Root cause, confirmed: attaching the head appended its Q8_0 expert layout to
+`routed_layouts`, and `qwen4_prefill_arms` qualified the batched arms over
+every entry, so the head turned off routed, grouped and mma for the whole
+trunk (arms with the head `(false, false, true, false)`, without
+`(true, true, true, true)`). Fixed in `c1628f67` (trunk layers only), with
+`head_leaves_trunk_prefill_arms_unchanged` in `qwen4exp_mtp_gate.rs`, which
+failed on the old code. The lossless gate and the verify gate still pass on
+the grafted install; acceptance is unchanged. Gate verify cost per round fell
+to 71 / 103 / 123 ms at blocks 1 / 2 / 3 (gate timings, not measurements).
+
+Rerun after the fix, experiment `qwen4exp-mtp-sweep-20261207b`, same
+workload and host conditions (swap about 9 GB, daemons dirtying runs). Null
+floor 4.26% (`1796685111680-92727-16`). Speculative runs now engage
+`qwen4_grouped_moe`; verify runs the exact grouped arm (mma stays off):
+
+| Arm | Verdict (decode_tok_s vs plain) | Ledger id |
+| --- | --- | --- |
+| `~mtp:1` | inconclusive, 2 clean pairs, both worse, median -17.2% | `1796686233720-22381-80` |
+| `~mtp:2` | inconclusive, 2 clean pairs, both worse, median -37.0% | `1796686233724-22381-81` |
+| `~mtp:3` | inconclusive, 2 clean pairs, both worse, median -47.4% | `1796686233728-22381-82` |
+
+No verdict, but every clean pair is a loss and deeper drafts lose more.
+Arithmetic from the gate counts (not a measurement): at block 1 a round costs
+about 5 ms draft plus 71 ms verify for 1.98 tokens, about 38 ms per token,
+against about 31 ms per plain decode step. A 2-row verify still costs more
+than two decode steps, so even 0.98 acceptance cannot pay. Verify runs the
+head on every row and lm_head on every row in addition to the trunk batch;
+which of those dominates is not profiled. The recommendation above stands.
+(Correction: verify does not run the MTP head, only the output head, mixer
+plus lm_head, on every row.)
+
+### MTP after chunked priming, cheaper verify and matrix-unit verify (2026-12-07)
+
+What changed since the sections above, all opt-in, no default moved:
+
+- `5b0c86bf`: a speculative prompt prefill runs the trunk's default chunked
+  arms and primes the head once per micro-batch in one batched pass that
+  stops after the attention block. Bit-exact against the per-row prime and,
+  on the exact arms, against the token walk
+  (`chunked_priming_matches_the_token_walk`).
+- `6a836337`: a partial round keeps the verify's accepted rows by re-running
+  them with no output head (`TURBOSPARK_QWEN4_RETAINING_ROLLBACK=0` restores
+  restore-and-re-verify), and the verify's lm_head runs as one GEMM per up to
+  16 rows (`TURBOSPARK_QWEN4_VERIFY_BATCHED_HEAD=0`). Both bit-exact.
+- `4aa5746e`: `TURBOSPARK_QWEN4_VERIFY_MMA=1` (tslab knob `qwen4_verify_mma`)
+  lets verify take the matrix-unit grouped pair. KL gate
+  `qwen4exp_verify_mma_kl_gate.rs`: candidate median KL 9.7e-6, p90 3.1e-3,
+  top-1 126/128, against the shipped prefill floor (median 1.0e-3, p90
+  1.6e-2, top-1 124/128). Speculative greedy matched plain greedy 96 of 96 at
+  blocks 1 and 3 under it, which the KL bound does not promise.
+- `c71434e9`: prefix reuse with the head open heals the head's one trailing
+  row with one priming step (from `wide_x` row 0 and the prompt token at the
+  reuse point) instead of re-prefilling the conversation. A rewind, a session
+  swap, or a head further behind (a run that ended on plain steps) still
+  refuses, and that turn re-prefills everything: a known cost. Head rows from
+  a speculative decode come from chained draft steps (the head's own
+  residual), so they never equal a fresh prefill's; the gate
+  (`a_continued_turn_reuses_the_prefix_with_the_head_open`) checks the
+  residual the catch-up reads against the token walk, the primed token and
+  position, reuse, and losslessness.
+
+Throughput, experiment `qwen4exp-mtp-sweep-20261207d`: the grafted
+UD-Q4_K_XL install, `protocol:medium-review`, 128 decode tokens, 64 slots
+streamed on every arm, Apple M4 Max on AC, preflight clean, swap about
+9 to 10 GB, 3 clean pairs per verdict. Null floor 4.76%
+(`1796690891568-66761-16`). Every arm's `engaged` list matches its claim
+(the speculative arms add `qwen4_mtp_chunked_prefill`,
+`qwen4_mtp_batched_prime`, `qwen4_retaining_rollback`,
+`qwen4_verify_batched_lm_head`, and `qwen4_verify_mma` where set).
+
+| Arm | Verdict (decode_tok_s vs plain) | 95% CI | Ledger id |
+| --- | --- | --- | --- |
+| `~mtp:1` + `qwen4_verify_mma=1` | win, +7.9% | [+4.5%, +7.9%] | `1796691541955-93739-79` |
+| `~mtp:1` | loss, -17.1% | [-22.8%, -16.7%] | `1796691541942-93739-76` |
+| `~mtp:2` | loss, -24.5% | [-32.4%, -13.2%] | `1796691541946-93739-77` |
+| `~mtp:3` | loss, -43.1% | [-47.9%, -39.6%] | `1796691541951-93739-78` |
+| `~mtp:3` + `qwen4_verify_mma=1` | loss, -20.8% | [-23.6%, -19.6%] | `1796691541959-93739-80` |
+
+The one win is KL-bounded, not lossless, and its interval sits just above
+the floor while plain itself drifted 20 to 30 tok/s across rounds. Prompt
+prefill on the speculative arms is now about 80 tok/s against about 81
+plain (was about 25 before chunked priming).
+
+Where a round goes, experiment `qwen4exp-mtp-verify-profile-20261207`
+(`tslab profile` and `spec-rounds`, same install and workload, 64 slots
+streamed, 64 decode tokens, `round_cost` records; diagnostics, not
+verdicts):
+
+| Block | Committed per round | draft ms | verify ms | rollback ms | ms per round | ms per committed token |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1.78 | 7 to 8 | 72 to 79 | 10 to 11 | 91 to 97 | about 53 |
+| 3 | 2.29 | 17 | 101 to 106 | 50 to 52 | 169 to 177 | about 75 |
+
+Plain decode in the same profile ran 22.8 tok/s (about 44 ms per token).
+The 4-row reference arm (`TURBOSPARK_QWEN4_PREFILL_ROWS=4`, default arms,
+mma on) prefilled at 56.5 tok/s, about 17.7 ms per token, so four rows cost
+about 71 ms; the exact 4-row verify at block 3 costs about 105 ms, about
+1.5x. Its prefill phase split (per token: layer cb1 wait 11.0 ms, expert
+pread 5.1 ms, routed GPU busy 4.4 ms, host loop under 1 ms, expert hit rate
+79%) is the closest available picture of a verify row; tslab does not yet
+split a speculative arm's decode into phases, so the verify-specific split
+is not measured. The matrix-unit verify closing part of that gap is
+consistent with an earlier reading (not re-measured here) that the exact grouped pair runs about
+25 to 35% slower than mma at 16 rows.
+
+Two findings change the picture:
+
+- Acceptance on this protocol prompt is much lower than on the gate's
+  coding prompt: 1.78 committed per round at block 1 (gate 1.98) and 2.29 at
+  block 3 (gate 3.56). Deeper drafts therefore mostly end in partial rounds.
+- The retaining rollback re-runs the kept rows through the trunk, a second
+  trunk pass: about 51 ms per round at block 3, half the verify again. That
+  is the largest removable cost. Keeping the GDN and PLE state per verify row
+  (so a partial round restores the state after its last kept row instead of
+  re-running) would remove it; not built.
+
+Recommendation: MTP stays opt-in and off. Only block 1 with the matrix-unit
+verify wins, by a margin near the floor and KL-bounded. Next levers, in
+order of measured cost: per-row recurrent state in verify to drop the
+rollback re-run, then the exact verify's gap to the mma pair. tslab
+`capabilities` does not tag a grafted qwen4exp install with the `mtp`
+drafter (`families.rs` lists no drafter for qwen4exp), so no profile sweep
+targets it yet. (Fixed in `0a0c38bd`: the head check already matched, since
+both families name the head `mtp.fc.weight`; only the drafter list was
+empty. A grafted install now gets `drafter` and `mtp`, and the profile's
+`spec_block` sweep applies to it.)
+
+### Per-row recurrent state in verify (2026-12-07)
+
+A partial round no longer re-runs its kept rows. During the verify
+micro-batch a raw 32-bit copy (`gpu::encode_copy_u32`, dispatched in the
+same serial pass) saves each linear layer's delta-rule state and conv tail
+right after the row's update, and the PLE conv tail and n-gram context after
+the row's PLE step. A partial round copies the last kept row's state back in
+one pass, rewinds the KV and QSA pooled-block cursors, and moves that row's
+residual to `wide_x` row 0 for the head (`families/qwen4/verify.rs`,
+`Qwen4RowStates`). The conv and delta kernels are unchanged.
+`TURBOSPARK_QWEN4_ROW_STATE=0` keeps the replay;
+`TURBOSPARK_QWEN4_RETAINING_ROLLBACK=0` still restores and re-verifies, and
+captures nothing.
+
+Memory, 35B-A3B: 61.5 MiB per captured row (30 linear layers of 2 MiB state
+and 48 KiB conv tail, a 144 KiB PLE tail). A verify of width `w` can need
+`w - 1` rows: 923 MiB at width 16 (block 15). Capture is capped at 4 rows
+(246 MiB, allocated on first use for the rows a verify needs); a round that
+keeps more than 4 rows takes the replay.
+
+Correctness, UD-Q4_K_XL with the grafted head:
+
+- `qwen4exp_verify_gate.rs`'s `row_state_restore_is_bit_identical_on_the_real_install`:
+  at (width, keep) (2,1), (3,2), (4,1), (4,2), (4,3), (5,4), (9,3), (16,4)
+  the restored state, and at (9,5) and (16,8) the replayed state, equal the
+  sequential walk's byte for byte (every GDN state and conv tail, PLE tail,
+  n-gram context, QSA pooled blocks, `wide_x` row 0, position), and three
+  decode steps after each match plain decode. The existing verify test and
+  `qwen4exp_mtp_gate.rs` (6 of 6, lossless at blocks 1 to 3) pass.
+- Synthetic: `real_forward_qwen4_verify.rs`'s
+  `row_state_restore_equals_sequential_state` covers every keep at widths 2
+  to 6, capture on and off, also with `TURBOSPARK_BATCHED_GEMV=0`.
+- Mutations: restoring row `keep - 2` instead of `keep - 1`, skipping the PLE
+  tail, the n-gram context or the saved row 0 residual, or rewinding the QSA
+  cursor to the wrong position, each fail the synthetic test;
+  restoring row `keep - 2` fails the real gate at (3,2) on the GDN state,
+  and skipping the PLE tail fails it at (2,1).
+
+Lossless gate rollback ms per round, two interleaved pairs (replay with
+`TURBOSPARK_QWEN4_ROW_STATE=0`, then default). Gate timings, not
+measurements: another session's Swift build and tests ran throughout, swap
+was about 9.9 GB, and plain greedy in the same runs ranged 6.1 to 20.2 tok/s.
+
+| Block | Rounds with a rollback | Replay | Row state |
+| --- | --- | --- | --- |
+| 1 | 1 of 48 | 1.05, 1.00 | 0.03, 0.03 |
+| 2 | 9 of 36 | 16.26, 16.28 | 0.24, 0.35 |
+| 3 | 7 of 27 | 48.44, 18.41 | 1.07, 0.59 |
+
+Per rollback that is about 50 to 70 ms of replay (187 ms in the noisiest
+run) against 1 to 4 ms of restore. Verify ms per round ranged 94 to 428 across these runs, so what the
+captures add to the verify is not priced here; the copies move about twice
+the captured bytes (about 123 MiB per captured row). The
+`qwen4exp-mtp-verify-profile` round costs and the medium-review sweep were
+not re-run.
+
+### MTP sweep with per-row restore, two prompts (2026-12-07)
+
+Tree at `68a89117` (chunked priming, batched verify lm_head, per-row
+restore, opt-in matrix-unit verify). Two experiments, one per workload, each
+with its own null floor first: the grafted UD-Q4_K_XL install, 128 decode
+tokens, every arm 64 slots streamed, Apple M4 Max on AC, preflight clean,
+swap about 9 to 10 GB, 3 clean pairs per verdict. Every speculative arm's
+`engaged` list shows the per-row restore. The effect floor tslab applied is
+its 2% minimum: both null floors came out below it (1.40% and 0.91%).
+
+`qwen4exp-mtp-sweep-20261207e-review`, `protocol:medium-review`, null floor
+`1796694634911-9195-16`:
+
+| Arm | Verdict (decode_tok_s vs plain) | 95% CI | Ledger id |
+| --- | --- | --- | --- |
+| `~mtp:2` + `qwen4_verify_mma=1` | win, +11.7% | [+10.6%, +12.5%] | `1796695248178-37463-79` |
+| `~mtp:1` + `qwen4_verify_mma=1` | noise, +9.5% | [-13.2%, +32.3%] | `1796695248174-37463-78` |
+| `~mtp:3` + `qwen4_verify_mma=1` | noise, -1.6% | [-3.8%, +0.7%] | `1796695248182-37463-80` |
+| `~mtp:1` | noise, -3.9% | [-6.3%, +26.6%] | `1796695248166-37463-76` |
+| `~mtp:2` | noise, -8.6% | [-11.4%, +25.3%] | `1796695248170-37463-77` |
+
+`qwen4exp-mtp-sweep-20261207e-code`, `messages:crates/lab/workloads/code.messages.json`
+(merge two sorted lists in Python, then explain the complexity), null floor
+`1796695340381-52358-16`:
+
+| Arm | Verdict (decode_tok_s vs plain) | 95% CI | Ledger id |
+| --- | --- | --- | --- |
+| `~mtp:3` + `qwen4_verify_mma=1` | win, +52.4% | [+14.2%, +55.2%] | `1796695772137-74347-84` |
+| `~mtp:2` + `qwen4_verify_mma=1` | win, +36.6% | [+29.3%, +63.8%] | `1796695772133-74347-83` |
+| `~mtp:1` + `qwen4_verify_mma=1` | win, +26.0% | [+18.2%, +60.8%] | `1796695772129-74347-82` |
+| `~mtp:2` (exact, lossless) | win, +15.8% | [+15.8%, +58.1%] | `1796695772125-74347-81` |
+| `~mtp:1` (exact, lossless) | noise, -6.3% | [-7.6%, +6.4%] | `1796695772121-74347-80` |
+
+Read with care. Plain decode drifted widely inside each sweep (review 22.2
+to 29.8, code 14.4 to 25.5 tok/s), which is why several intervals are
+wide and asymmetric; the wins hold in every clean pair, but the medians
+carry that drift. Against the 64-slot sweep before the per-row restore
+(`qwen4exp-mtp-sweep-20261207d`, same review workload), exact block 2 moved
+from a 24.5% loss to noise and mma block 2 from untested to a win, consistent
+with the restore removing the 16 to 50 ms replay per partial round.
+Acceptance depends on the prompt: code is predictable enough that deeper
+drafts pay, a review is not. The `qwen4_verify_mma` arms are KL-bounded, not
+lossless; exact block 2 on code is the first lossless win.
+
+Recommendation: MTP stays opt-in and off by default. For a code-heavy
+workload, block 2 with the exact verify is a lossless win on this install,
+and block 2 or 3 with the matrix-unit verify is faster still within the KL
+bound. A default needs the user's decision, a wider prompt set, and a quiet
+host for tighter intervals.
+
+### MTP memory counted at open (2026-12-07)
+
+Before this, no memory check counted the head. The open-time context check
+(`runtime::resolve_open_context`, called by `turbospark-check`, the server
+and `ts_session_open` before the runner opens) now resolves a qwen4_exp open
+that names an MTP depth with `model_io::resolve_max_context_with_qwen4_mtp`.
+The head's KV and QSA rows join the trunk's per-token cost, and its fixed
+terms join the commitment (in the `slot_cache` term, so a custom
+`--load-guard` ceiling counts them). The terms come from
+`model_io::qwen4_mtp_draft_bytes`, derived from the arch and the install's
+`mtpLayers` stride. At the 35B-A3B shape, 64 slots, the 4,096 default
+context and depth 3:
+
+| Term | Bytes | Derivation |
+| --- | --- | --- |
+| Head KV | 8,388,608 (8.0 MiB) | 1 full layer x 2 KV heads x 256 x 2 B x K and V x 4,096 (FP16 whatever `--kv-bits` says) |
+| Head QSA | 1,323,032 (1.3 MiB) | one layer of the indexer at 4,096, no score buffer |
+| Head scratch | 1,179,648 (1.1 MiB) | 16 rows x (4 x 4 x 2,048 + 2 x 2,048) halves |
+| Head expert slots | 213,909,504 (204.0 MiB) | 64 slots x 3,342,336 (Q8_0 `mtpLayers` stride) |
+| Verify scratch | 10,494,976 (10.0 MiB) | GPU all-rows logits and normed (16 rows), host round logits ((depth + 2) x vocab) |
+| Per-row verify state | 193,609,728 (184.6 MiB) | 3 rows x 64,536,576 (30 x (2 MiB + 48 KiB) + 144 KiB PLE tail) |
+| Total | 428,905,496 (409.0 MiB) | |
+
+The per-row state is counted at `min(depth, 4)` rows, the most a verify of
+`depth + 1` rows captures, so depth 4 and up count 246.2 MiB. On this 36 GB
+M4 Max the default open resolves 128 wired slots, so the head's slots are
+408.0 MiB and the real open printed
+`mtp: the qwen4_exp draft head counts 613.0 MiB (...)` at `--max-context
+4096 --speculative 3`.
+
+Behavior, by the check's own rules: `--max-context auto` resolves a smaller
+window that holds the head too (never larger than without it), and a named
+window that no longer fits is refused as `ContextRefused::Qwen4Mtp`, naming
+the drafter, its depth, the per-term bytes, and whether the request fits
+without speculative drafting. An open that names no depth, any other family,
+and an install with no `mtpLayers` entry take the trunk-only resolver
+unchanged. The per-row cap is not lowered to fit: the refusal comes first.
+
+The fit UI counts it too (2026-12-08). `catalog::fit` takes an optional
+`MtpDraft` (depth, head stride) and adds `qwen4_mtp_draft_bytes` at the
+slot count it resolved, and its largest window comes from
+`model_io::largest_context_within_with_qwen4_mtp`; with no draft the fit is
+byte for byte the trunk-only one. `ts_context_ladder_json` and
+`ts_recommend_json` take the open's own `speculation` and
+`speculativeDrafter` (parsed by the open's parsers; absent is `auto`, which
+builds no qwen4_exp head) and report `mtpBytes` inside the counted figures,
+plus `mtpDraftDepth` on the ladder. The ladder asks the install's resident
+index the open's way (`resolve_drafter`, `draft_policies`) and reads the
+`mtpLayers` stride; an adaptive open is counted at its cap. The ranking
+counts the head only on its probed arm, for a row that pins a head file,
+with the stride read off the head GGUF's header by
+`repack::qwen4exp_mtp_head_stride` (the graft's own arithmetic); the
+offline arm has no shape for any row. The app passes the speculation it
+opens with to every fit, and the fit caches key on it.
+
+Not counted: `ts_probe_json` (a repository that is not installed has no
+`mtpLayers` entry, and its speculation fields are ignored); an
+`open_with_slot_policy` open driven by `TURBOSPARK_MTP_DRAFT` alone has no
+context check at all (as for the trunk); the auto slot count and the wire
+limit do not include the head's unwired slots. Tests:
+`qwen4_mtp_budget_tests.rs` (hand counts at the 35B and a tiny shape,
+exact-budget and one-byte-short decisions, Auto shrink, the head-counted
+largest window), `qwen4exp_mtp_preflight.rs` (`resolve_open_context` on a
+synthetic install), `catalog`'s `fit_tests.rs` (the 409.0 MiB total above at
+64 slots, 4,096 and depth 3, the depth cap, the ladder, no change without a
+draft), `ffi`'s `models/fit_tests.rs` (the ladder on a synthetic headed and
+headless install, block, adaptive cap, auto, off and a block drafter) and
+`repack`'s `qwen4exp_mtp_head.rs` (the header stride equals the graft's).
+
+### MTP sweep across five prompts (2026-12-07)
+
+Tree at `79a28901` (per-row restore plus the memory accounting). One
+experiment per workload, `qwen4exp-mtp-sweep-20261207f-<tag>`, each with its
+own null floor first, then plain against exact block 2, matrix-unit block 2
+and matrix-unit block 3. The grafted UD-Q4_K_XL install, 128 decode tokens,
+every arm 64 slots streamed, Apple M4 Max on AC, preflight clean before each
+workload, swap about 10 GB, 3 clean pairs per verdict. Every speculative
+arm's `engaged` list shows `qwen4_row_state`, `qwen4_retaining_rollback`,
+`qwen4_mtp_chunked_prefill`, `qwen4_mtp_batched_prime` and
+`qwen4_verify_batched_lm_head` (plus `qwen4_verify_mma` on the m arms).
+Acceptance comes from a separate `spec_stats=1` profile per workload
+(`<experiment>-accept`, 4 runs per arm, identical across runs), so it does
+not touch the verdict arms. The reasoning workload is
+`crates/lab/workloads/reasoning.messages.json` (a two-train meeting problem,
+step by step, checked by substitution); long-synthesis ran at
+`--context 8192` (2,951 prompt tokens).
+
+| Workload | Null (id, floor) | `~mtp:2` exact | `~mtp:2` mma | `~mtp:3` mma |
+| --- | --- | --- | --- | --- |
+| chat (`protocol:short-explanation`) | `1796698028456-13457-16`, 2% (see below) | loss, -10.5% [-10.6, -8.4] `1796698251344-60415-44` | win, +13.2% [+10.9, +14.0] `1796698251348-60415-45` | noise, -2.2% [-4.9, +4.2] `1796698251352-60415-46` |
+| reasoning | `1796698428496-27945-16`, 2.76% | win, +12.2% [+11.3, +12.5] `1796698680512-49942-48` | win, +36.8% [+34.8, +38.0] `1796698680516-49942-49` | win, +38.2% [+36.9, +46.2] `1796698680520-49942-50` |
+| long-synthesis | `1796699467166-23167-20`, 20.26% | noise, +2.0% [-9.2, +4.3] `1796701311616-28235-52` | noise, +4.1% [-2.6, +7.5] `1796701311620-28235-53` | noise, -1.5% [-4.0, +1.5] `1796701311625-28235-54` |
+| code | `1796701971221-73434-16`, 2% | win, +16.0% [+14.1, +20.9] `1796702170902-95624-44` | win, +32.2% [+30.1, +32.6] `1796702170906-95624-45` | win, +41.2% [+39.7, +45.6] `1796702170910-95624-46` |
+| medium-review | `1796702499425-58547-24`, 33.76% | noise, -11.2% [-17.4, -3.8] `1796702913561-7137-52` | noise, +10.0% [+7.2, +15.8] `1796702913565-7137-53` | noise, +0.2% [-28.6, +2.9] `1796702913569-7137-54` |
+
+Acceptance (decode rounds of the `spec_stats` profile; committed tokens per
+round, per-position acceptance, verify ms per round):
+
+| Workload | block 2 exact | block 3 mma |
+| --- | --- | --- |
+| chat | 2.02, [0.65, 0.56], 70 ms | 2.10, [0.59, 0.60, 0.48], 62 ms |
+| reasoning | 2.61, [0.84, 0.95], 78 ms | 3.28, [0.87, 0.88, 0.90], 74 ms |
+| long-synthesis | 2.42, [0.83, 0.72], 106 ms | 2.56, [0.74, 0.68, 0.67], 106 ms |
+| code | 2.70, [0.89, 0.90], 86 ms | 3.34, [0.87, 0.91, 0.87], 83 ms |
+| medium-review | 2.13, [0.75, 0.51], 92 ms | 2.25, [0.75, 0.40, 0.65], 80 ms |
+
+Read with care:
+
+- Chat's null was itself a WIN (+6.6%, 3 of 3): the first plain and
+  plain-again runs were cold (16.9 and 17.8 tok/s against 26 to 28 after).
+  Its 2 x MAD floor came out 0.11%, so tslab applied its 2% minimum. The
+  sweep's own plain runs were steady (26.3 to 28.0), so the chat verdicts
+  stand, but against a null that did not behave like one.
+- Long-synthesis and medium-review had wide nulls (20% and 34%): plain on
+  review was bimodal inside the run (21 to 23 against 29 to 31 tok/s, the
+  same drift the earlier review sweep saw), and long had cold first runs.
+  Their verdicts are noise by the floor, not by the arms agreeing with
+  plain. Raw medians: long plain about 20.6, every MTP arm 20 to 21.5
+  tok/s; review mma block 2 beat plain in all 3 pairs (+7 to +16%), as in
+  `qwen4exp-mtp-sweep-20261207e-review`, but it is not a verdict here.
+- Long-synthesis has no visible gain at any arm: the verify round costs
+  about 106 ms at 2.95 k tokens of context (70 to 90 ms on the short
+  prompts) and acceptance falls.
+
+Does exact block 2 hold outside code? Partly. It wins on reasoning
+(+12.2%) as well as code (+16.0%), loses on chat (-10.5%), and is no gain on
+long-synthesis and review. It tracks acceptance: plain decode is about 37
+ms a token, an exact block 2 round costs about 80 to 105 ms, so it needs
+roughly 2.4 or more committed tokens a round. Reasoning (2.61) and code
+(2.70) clear that; chat (2.02) and review (2.13) do not. The matrix-unit
+verify lowers the round cost enough that block 2 mma won on chat, reasoning
+and code and block 3 mma on reasoning and code, within its KL bound.
+
+Recommendation, unchanged in kind: MTP stays opt-in. Exact block 2 is a
+lossless win only on predictable output (code, worked reasoning) and a loss
+on short chat, so it is not a safe blanket default. The defaults decision
+is the user's.
+
+### Adaptive draft depth with a plain-round floor (2026-12-08)
+
+Opt-in, and no default moves: `--speculative adaptive:N` (CLI, server and
+C ABI, N at least 3) or a tslab `~mtp:Na` arm (any N) on an install with a
+grafted head. `auto` still leaves the head closed. The sweep above says why
+a fixed depth cannot be the answer: exact block 2 needs about 2.4 committed
+tokens a round to pay, chat commits 2.02 and code 2.70. The adaptive run
+picks 0, 1, 2 or 3 per round from a running acceptance estimate, and depth
+0 is a plain decode round, so a prompt that stops paying falls back to
+plain decode instead of losing 10%.
+
+**The controller** (`EstimatedDepth`, `crates/runtime/src/speculative_adaptive.rs`).
+It keeps a per-position acceptance estimate `p[i]` (EWMA, alpha 1/8, prior
+0.8, updated on each observed round up to its first miss), takes the
+expected committed tokens of a depth-d round as `E(d) = 1 + p0 + p0 p1 +
+...`, and proposes the depth with the largest `E(d) / cost(d)` over `0..=cap`
+(the shallower on a tie), where a plain round commits 1 at cost 1. While it
+sits at 0 it learns nothing, so every 4th plain round is a probe at the best
+positive depth; a probe that loses doubles the gap up to 32, one that pays
+or accepts everything resets it to 4. Prior, alpha and the probe gaps are
+UNMEASURED. The qwen35 MTP head keeps the hysteresis controller
+(`AdaptiveDepth`, floor 2, `TURBOSPARK_ADAPTIVE_DEPTH`) unchanged: the
+priced controller is taken only when the producer reports round costs
+(`SpeculativeProducer::depth_costs`), which only an open qwen4_exp head does.
+The caller's floor does not apply to it.
+
+**Round costs**, in plain decode steps by depth, UNMEASURED per round and
+derived from the five-prompt verdicts above by `committed / cost = 1 +
+gain`: exact `[2.1, 2.3, 3.2]` (depth 2 solves to 2.26 on chat, 2.33 on
+reasoning and code; depth 1 to 2.11 from the code block 1 noise verdict;
+depth 3 from the 101 to 106 ms four-row verify plus three draft steps),
+matrix-unit (`TURBOSPARK_QWEN4_VERIFY_MMA=1`, read at open) `[1.6, 1.8,
+2.3]` (depth 2 solves to 1.78 to 2.04, depth 3 to 2.15 to 2.37). A plain
+round costs 1.0 deferred, 1.08 eager (below). `TURBOSPARK_QWEN4_DEPTH_COSTS`
+replaces the drafting entries; the cap is clamped to the table, so on
+qwen4_exp an `adaptive:4` or deeper open (counted at its cap by
+`resolve_open_context`) drafts at most 3 deep unless the override names a
+fourth cost. Consequences of the exact table: depth 1 never pays (`E(1) <=
+2 < 2.1`), and depth 3 never beats depth 2 (at full acceptance `4 / 3.2 <
+3 / 2.3`), so an exact run moves between 0 and 2 and `~mtp:3a` chooses as
+`~mtp:2a` does; depth 2 breaks even at a per-position rate of about 0.75.
+On the matrix-unit table depth 3 overtakes depth 2 from about 0.91, and
+depth 1 is chosen only when the second position's estimate is far below
+the first.
+
+**Depth 0.** At a round start the trunk covers `[0, base)`, the head
+`[0, base - 1)`, and `wide_x` row 0 holds the trunk's residual at
+`base - 1`. A drafting round's first draft step writes the head's row at
+`base - 1` from that residual and the token at `base`. A plain round runs
+`produce(next, base)`, the single-token decode path plain decode runs (not
+a one-row prefill micro-batch, whose arms differ), and that `produce`
+overwrites row 0. The head row it owes must therefore be taken first, or the
+next drafting round finds the head behind its cursor and the row's input
+gone. Two ways, both bit-exact against the token walk:
+
+- Deferred (default): before the `produce`, copy row 0 to the host
+  (`hc_count * hidden * 2` = 16 KiB on the 35B-A3B) beside the token. The
+  pending rows are primed in one batched pass (`qwen4_mtp_catch_up`: the
+  rows written back into `wide_x` rows `0..k`, `qwen4_mtp_prime_rows` over
+  them, row 0 restored) before the next drafting round, when 16 are pending,
+  and when the run ends. `wide_x` rows 1 to 15 are scratch between rounds;
+  the next verify rewrites them.
+- Eager (`TURBOSPARK_QWEN4_MTP_DEFER=0`): a priming step per plain round
+  before the `produce`, its own command buffer and wait. Priced at 0.08 of
+  a decode step from the round profile (block 1 and block 3 draft times put
+  one priming step at about 2.75 ms), unmeasured.
+
+A plain round has no checkpoint, verify, rollback or record:
+`produce` records its own row and advances the n-gram context, so the
+trunk is where plain decode leaves it. The per-row capture and
+`last_verify` of the previous verify are left stale but unreachable: the
+next drafting round's verify replaces both before any rollback reads them,
+and a retaining rollback refuses when the trunk cursor is not the verify's.
+A rewind drops the pending rows at or past its target (it refused while
+rows were pending until 2026-12-09, below), `reset` drops them all, and
+prefix reuse writes the pending rows and then heals at most one lagging
+row, so a head left behind (an error mid-run) costs a re-prefill rather
+than a wrong reuse; every normal run ends level. A block drafter has no
+plain-round sync, and the loop refuses depth 0 for one by name.
+
+`TURBOSPARK_SPEC_STATS=1` on an adaptive run: `rounds=` and
+`committed/round` count drafting rounds only, `rounds per depth` lists
+plain rounds as depth `0`, and a new line gives `plain rounds=N
+ms/plain-round=X drafter-sync-ms=Y` (tslab: `rounds_per_depth`,
+`plain_rounds`, `ms_per_plain_round`, `drafter_sync_ms` in `spec_stats`).
+
+**Gates.**
+
+All on the grafted UD-Q4_K_XL install at the gate's 16 streamed slots,
+Apple M4 Max. Timings below are not measurements (no warmup, no protocol,
+a build running beside some of them).
+
+- `adaptive_greedy_equals_plain_greedy` (`qwen4exp_mtp_gate.rs`, default
+  arms): `adaptive:2` and `adaptive:3` equal plain greedy token for token
+  over 96 tokens on the code prompt (36 rounds, all at depth 2,
+  acceptance 0.89 and 0.88) and on `short-explanation` (75 plain rounds and
+  10 at depth 2, acceptance 0.60 and 0.67), and the head ends one row
+  behind the trunk with nothing deferred. With
+  `TURBOSPARK_QWEN4_VERIFY_MMA=1` the chat `adaptive:3` run takes the
+  matrix-unit table and keeps drafting (43 rounds at depth 2, 1 at depth 1,
+  acceptance 0.77 and 0.55); it agrees with plain greedy for 18 of 96
+  tokens before its first difference, a KL-bounded arm as at fixed blocks.
+- `a_forced_depth_schedule_keeps_the_head_on_the_walk` (exact prefill and
+  verify; schedule 2, 2, eighteen 0s, 1, 2, 0, 0, 0, 3, 0, 2, 1, 1, 0, 3,
+  0, cycled): 64 observed rounds, 47 plain and 6, 8 and 3 at depths 1, 2
+  and 3. Deferred and eager both: tokens equal plain greedy; the trunk's
+  GDN state, PLE tail, n-gram context, QSA pooled blocks and `wide_x` row 0
+  equal the token walk's; the head ends one row behind; and 105 of its 135
+  rows (every prompt row and every round's `base - 1` row; the other 30
+  are accepted proposals, written by chained draft steps) equal the walk's
+  KV and QSA raw-key rows byte for byte.
+- Mutation checks, each confirmed in the diff, run, then restored by file
+  copy and the gate rerun green: the plain round reading the residual
+  after its `produce` instead of before keeps the tokens equal and fails
+  at "head KV row 46 is not the walk's" (the first plain row); the
+  catch-up leaving row 0 unrestored fails at the trunk's state (row 0 is
+  part of it; the gate now names the field). The mock loop test
+  (`a_forced_depth_schedule_is_lossless_and_keeps_the_drafter_level`,
+  `crates/runtime/tests/speculative.rs`) fails when the loop skips the sync
+  before a drafting round.
+- Unit and mock: `EstimatedDepth` in `speculative_adaptive_tests.rs` (cap
+  clamped to the table and never to 0, the prior drafts, Bernoulli 0.6
+  acceptance falls to plain and 0.9 keeps drafting over 8 seeds, exact
+  depth 1 never pays, probe back-off and recovery, empty rounds ignored);
+  forced schedules on three drafter qualities, deferred and eager, with and
+  without retaining rollback; depth 0 refused for a block drafter; a
+  priced producer through the ordinary adaptive entry; and
+  `an_adaptive_open_is_counted_at_its_cap` (`qwen4exp_mtp_preflight.rs`:
+  `adaptive:3` and `adaptive:5` resolve the same open context as fixed
+  depths 3 and 5; `draft_policies` already opened the head at the cap).
+
+Depth 0's cost, observed in those runs and not measured: a plain round took
+39 to 41 ms on the chat runs, a plain decode step at 16 slots, and the
+deferred catch-up 9.8 to 13.6 ms in total for 75 rows, about 0.15 ms a row
+or 0.4% of a step. The eager price above stays an estimate.
+
+tslab sanity (`tslab profile`, 64 decode tokens,
+`a2@64/streamed~mtp:2a:spec_stats=1`, 3 runs each; every run dirty, AC not
+observed and a compile running, so no throughput is quoted): on
+`messages:crates/lab/workloads/code.messages.json`, 23 rounds, all at depth 2, no
+plain round, acceptance 0.91 and 0.90; on `protocol:short-explanation`, 44
+plain rounds and 9 at depth 2, acceptance 0.67 and 0.67. Engaged:
+`adaptive_depth_estimate`, `qwen4_mtp_deferred_prime`,
+`qwen4_mtp_catch_up`. `rounds per depth` counts a budget-cut last round at
+the depth it ran (the warm pass's `1:1`).
+
+**What the sweep should measure.** The adaptive arms are in the
+`spec_block` sweep of `crates/lab/families/qwen4exp.json`:
+`mtp2a@64/streamed~mtp:2a` (exact; a cap of 3 chooses the same) and
+`mtp3am@64/streamed~mtp:3a:qwen4_verify_mma=1` (matrix-unit), each against
+plain on all five workloads. Knobs: `qwen4_mtp_defer=0` (the eager A/B) and
+`qwen4_depth_costs` (the table). Expectation from simulating the controller
+against independent acceptance at the sweep's per-position rates, with the
+cost table taken as true (a model of the controller, not a measurement):
+exact adaptive about -3% on chat and -2% on review where fixed block 2 is
+-12% and -7%, and within 1 to 2% of fixed block 2 on long-synthesis,
+reasoning and code; matrix-unit adaptive equal to fixed block 2 where
+acceptance is high and 2 to 3% under it on chat and review, where noise in
+the estimate drops it to plain rounds it then leaves slowly. The probe gaps
+and alpha are the knobs that trade those two errors.
+
+### Adaptive against fixed block 2, five prompts on a quiet host (2026-12-08)
+
+Tree at `40bc1071`. One experiment per workload,
+`qwen4exp-mtp-sweep-20261208g-<tag>`, each with its own null floor first;
+the grafted UD-Q4_K_XL install, 128 decode tokens, every arm 64 slots
+streamed, Apple M4 Max on AC, preflight clean before each workload, swap 0
+(the 2026-12-07 sweeps ran at about 10 GB). Review and long-synthesis asked
+for 6 pairs, the others 3; the pair counts below are the clean ones.
+Arms: `mtp2` (`~mtp:2`, exact), `mtp2a` (`~mtp:2a`, exact adaptive), `mtp2m`
+(`~mtp:2` + `qwen4_verify_mma=1`), `mtp3am` (`~mtp:3a` + `qwen4_verify_mma=1`).
+Depth distributions come from a separate `spec_stats=1` profile
+(`<experiment>-accept`).
+
+| Workload (null id, floor) | `mtp2` exact | `mtp2a` exact adaptive | `mtp2m` mma | `mtp3am` mma adaptive |
+| --- | --- | --- | --- | --- |
+| chat (`1796786089554-7702-20`, 3.85%) | loss -10.5% [-12.5, -10.1] `1796786384356-95667-58` | loss -4.0% [-7.5, -2.4] `1796786384360-95667-59` | win +12.9% [+10.9, +17.3] `1796786384365-95667-60` | win +13.4% [+13.1, +16.5] `1796786384369-95667-61` |
+| reasoning (`1796786563078-77510-16`, 2.05%) | win +9.8% [+9.4, +11.0] `1796786916370-99823-66` | win +3.6% [+3.1, +5.4] `1796786916375-99823-67` | win +33.3% [+31.3, +35.4] `1796786916379-99823-68` | win +34.3% [+31.6, +34.3] `1796786916383-99823-69` |
+| long-synthesis (`1796788041669-91531-28`, 2%) | noise +1.4% [+0.5, +1.9], 3 pairs `1796791932914-44932-106` | inconclusive, 2 clean pairs `1796791932919-44932-107` | win +5.5% [+4.4, +9.0], 4 pairs `1796791932923-44932-108` | noise +2.3% [-25.3, +9.7], 3 pairs `1796791932926-44932-109` |
+| code (`1796792602394-76555-16`, 2%) | win +15.1% [+15.1, +15.2] `1796792861347-98305-58` | win +13.2% [+11.8, +15.2] `1796792861352-98305-59` | win +32.3% [+32.1, +32.4] `1796792861357-98305-60` | win +30.8% [+30.8, +33.6] `1796792861360-98305-61` |
+| medium-review (`1796793156272-73292-28`, 2%) | loss -8.2% [-9.1, -7.3], 6 pairs `1796793943325-21207-106` | loss -4.9% [-5.9, -2.6], 6 pairs `1796793943330-21207-107` | win +13.3% [+12.8, +15.0], 6 pairs `1796793943334-21207-108` | win +6.0% [+4.0, +11.7], 6 pairs `1796793943338-21207-109` |
+
+Where the adaptive arms sat (decode rounds of the profile; plain rounds are
+depth 0):
+
+| Workload | `~mtp:2a` exact | `~mtp:3a` mma |
+| --- | --- | --- |
+| chat | 100 plain, 13 drafted, sync 12.1 ms | 12 plain, 56 drafted |
+| reasoning | 32 plain, 38 drafted | 0 plain, 47 drafted |
+| long-synthesis | 22 plain, 43 drafted | 19 plain, 52 drafted |
+| code | 0 plain, 47 drafted | 0 plain, 48 drafted |
+| medium-review | 84 plain, 20 drafted, sync 12.7 ms | 43 plain, 41 drafted |
+
+Reading:
+
+- **Matrix-unit fixed block 2 wins on all five prompts** on this quiet
+  host, including chat (+12.9%) and review (+13.3%, 6 of 6 pairs), where the
+  2026-12-07 sweeps were a win and noise under 10 GB of swap. It is the
+  best or tied-best arm everywhere. It is KL-bounded, not lossless.
+- **Exact adaptive halves the exact losses but does not remove them**, and
+  gives up part of the wins: chat -4.0% (fixed -10.5%), review -4.9% (fixed
+  -8.2%), reasoning +3.6% (fixed +9.8%), code +13.2% (fixed +15.1%). On chat
+  it ran 100 plain rounds of 113 and still lost: its plain rounds cost 34.5
+  ms against plain decode's 35 to 37, but each drafted round after plain
+  ones pays a drafter sync of about 12 ms (the deferred head catch-up), and
+  the probe rounds are drafted at an acceptance that does not pay. On
+  reasoning it spent 32 rounds plain where fixed block 2 wins, so the
+  estimate or the exact cost table is too pessimistic early in the run.
+- **Matrix-unit adaptive adds nothing over matrix-unit fixed block 2**: tied
+  on chat, reasoning and code, worse on review (+6.0% against +13.3%, 43
+  plain rounds where drafting wins) and noise on long-synthesis where fixed
+  won.
+- Long-synthesis: the exact adaptive arm had two slow runs (18.1, 19.8 tok/s
+  against about 24) and kept only 2 clean pairs, so tslab returned
+  inconclusive; its other runs sat at plain speed. No claim either way.
+
+Does exact block 2 hold outside code? On a quiet host: it wins on code and
+reasoning, is noise on long-synthesis, and loses on chat and review. Adaptive
+depth as built does not turn the exact losses into a safe default.
+
+Recommendation: MTP stays opt-in. The strongest candidate for a future
+default is matrix-unit fixed block 2 (it won every prompt here), but it is
+KL-bounded, so a default needs its quality gate and the user's decision. For
+the exact path, the controller's next levers are the deferred catch-up cost
+(price the sync into depth 0 or prime eagerly when a probe is due) and a
+less pessimistic exact cost table; both are tuning on unmeasured constants
+and need their own A/B.
+
+### Exact-verify tuning parked (2026-12-09)
+
+By user decision, tuning of the exact (lossless) MTP path stops here. What
+ships stays as built and opt-in: fixed `~mtp:N` exact and the exact adaptive
+controller (`~mtp:Na`, depth 0 to the cap), both gated token for token
+against plain greedy. Measured state when parked (the quiet-host sweep
+above): exact block 2 wins on code (+15.1%) and reasoning (+9.8%), is noise
+on long-synthesis, and loses on chat (-10.5%) and review (-8.2%); exact
+adaptive narrows the losses to -4.0% and -4.9% and gives up part of the
+wins.
+
+Open levers, not started, each needing its own paired A/B on a quiet host:
+
+- **The drafter catch-up after plain rounds.** A drafted round that follows
+  plain rounds pays about 12 ms of drafter sync (the deferred head priming,
+  `drafter_sync_ms` 12.1 on chat, 12.7 on review), about a third of a
+  decode step. The controller does not price it: depth 0 is costed as a free
+  plain round, so probes and re-entries look cheaper than they are. Options:
+  add the pending catch-up to the cost of the next drafted round, or prime
+  eagerly (`TURBOSPARK_QWEN4_MTP_DEFER=0`) when a probe is due.
+- **The exact cost table** (`TURBOSPARK_QWEN4_DEPTH_COSTS`, 2.1/2.3/3.2
+  decode steps for depths 1 to 3, unmeasured). It reads too pessimistic early
+  in a run: on reasoning the controller spent 32 rounds plain where fixed
+  block 2 wins. A table fitted to the measured verify and draft times per
+  round (70 to 106 ms verify, about 10 ms a draft step, against 35 to 37 ms
+  plain) is the first thing to try.
+- The estimator's prior, alpha and probe gaps (4 to 32 plain rounds) trade
+  slow recovery against wasted probes; untuned.
+
+The matrix-unit verify path is not parked: its quality gate is the next
+step before any default discussion.
+
+### Matrix-unit verify quality at depth 2 (2026-12-09)
+
+A real-install quality check of `TURBOSPARK_QWEN4_VERIFY_MMA=1` at fixed
+depth 2 with the MTP head on, run before any default decision. No default
+changed. The install is `qwen4-35b-a3b-q4kxl-mtp.gturbo` (UD-Q4_K_XL plus the
+grafted head), on an Apple M4 Max on AC power, one model-holding process at a
+time. The gate is `crates/bench/tests/qwen4exp_mtp_mma_quality_gate.rs`
+(`d7867325`, ignored, one test per process).
+
+**KL of the rows the loop commits.** The test
+`spec_loop_mma_verify_rows_stay_within_the_kl_bound` runs
+`run_raw_completion_speculative` at block 2 (64 slots, 8,192 context, greedy,
+128 tokens) through a recording wrapper. For every committed position it
+keeps the verify row that chose the token.
+
+- Reference: the token walk (`produce` from position 0) over the same
+  committed history.
+- Floor and bound: those of `qwen4exp_verify_mma_kl_gate.rs` and the prefill
+  mma gate. The floor is the same walk under
+  `TURBOSPARK_ATTN_DECODE_KERNEL=barrier`. The bound is a pooled median and
+  p90 KL at most 2x the floor's, and a pooled top-1 at most 1 row below it.
+- Prompts: the five sweep prompts through the chat template
+  (`short-explanation`, `reasoning.messages.json`, `long-synthesis` at 2,951
+  prompt tokens, `code.messages.json`, `medium-review`), plus the four
+  512-token raw-text fixtures in `crates/runtime/tests/fixtures/inkling2_kl`.
+  Each gives 127 decode rows, 1,143 pooled.
+- Controls, all of which passed:
+  - the wrapper changes no token;
+  - an exact-verify run commits plain chunked greedy's tokens, and its rows
+    equal the plain loop's bit for bit on every prompt;
+  - every candidate row was fed the committed history;
+  - the speculative priming prefill row equals the plain chunked prefill
+    row.
+
+| Rows against the walk, pooled (1,143) | Median KL | p90 KL | Max KL | Top-1 |
+|---|---|---|---|---|
+| Matrix-unit verify loop (candidate) | 4.97e-4 | 1.84e-2 | 0.564 | 1,111 |
+| Floor (barrier walk) | 5.25e-4 | 1.30e-2 | 0.766 | 1,119 |
+| Shipped plain (chunked matrix-unit prefill, then decode) | 5.68e-4 | 1.68e-2 | 0.795 | 1,112 |
+
+**The gate fails on top-1.** The candidate's median (0.95x the floor's) and
+p90 (1.41x) are within the bound. Its top-1 is 1,111 against the floor's
+1,119, which is 8 rows below with a slack of 1.
+
+The shipped plain path, a default today, misses the same top-1 bound on the
+same rows: it scores 1,112, 7 below the floor, with median 1.08x and p90
+1.29x. The walk feeds the prompt one token at a time, while both the loop and
+the shipped plain path start from the chunked matrix-unit prefill. That
+prefill's last prompt row is already 0.72 nats from the walk on chat and 0.44
+on reasoning (the barrier floor is at 0.26 and 0.41).
+
+The numbers point to most of the top-1 gap coming from the shipped prefill
+rather than the verify. That is a reading, not a measurement of the split.
+Against the shipped plain path on the same history, the verify's own drift
+is:
+
+- pooled median KL 6.7e-5 and p90 6.2e-3;
+- top-1 1,115 of 1,143, so 28 rows choose a different top token;
+- max KL 1.44, on one code-rust row.
+
+The bound is not widened, and the result stands as a fail.
+
+Per prompt:
+
+- Top-1 for the candidate / floor / shipped plain path:
+
+  | Prompt | Candidate | Floor | Shipped plain |
+  |---|---|---|---|
+  | chat | 121 | 123 | 121 |
+  | reasoning | 125 | 125 | 125 |
+  | long-synthesis | 125 | 125 | 122 |
+  | code | 127 | 127 | 127 |
+  | medium-review | 123 | 124 | 124 |
+  | prose-notes | 121 | 121 | 122 |
+  | prose-lamq | 121 | 124 | 124 |
+  | code-rust | 125 | 126 | 124 |
+  | code-metal | 123 | 124 | 123 |
+
+- The candidate's p90 is over 2x the floor's on two prompts: chat (2.25x)
+  and long-synthesis (2.31x). The shipped plain path is at 1.76x and 2.19x on
+  those two. The bound itself is pooled.
+- The matrix-unit loop first leaves plain chunked greedy at these tokens:
+  chat 18, reasoning 27, long-synthesis 52, medium-review 90, prose-notes 16,
+  prose-lamq 18, code-rust 94, code-metal 30. Code is identical through all
+  128 tokens.
+- Committed tokens per round, matrix-unit / exact verify (counts only; the
+  histories differ after the first divergence): chat 2.02 / 2.02, reasoning
+  2.70 / 2.59, long-synthesis 2.19 / 2.40, code 2.65 / 2.70, medium-review
+  2.12 / 2.12, prose-notes 2.23 / 2.31, prose-lamq 2.15 / 2.35, code-rust
+  2.76 / 2.76, code-metal 2.05 / 1.98.
+
+**35B-A3B quality gate, MTP on and off.** The test
+`quality_gate_with_mtp_depth_2_on_and_off` uses the `quality_common` corpus
+at the gate's protocol (2,048 context, 16 slots).
+
+- Perplexity is of the reference answer, teacher-forced. On the head side it
+  runs through verify blocks of 3, with no drafting, so every row comes from
+  the verify.
+- Digests are over 256 tokens after a discarded warmup, greedy and sampled
+  (T 0.2, top-k 64, top-p 0.95).
+
+| Arm | Perplexity | Greedy | First diff | Sampled | First diff |
+|---|---|---|---|---|---|
+| Off, token walk | 5.6292 | `094c0121` | 0 | `50ca196e` | 21 |
+| Off, chunked plain (reference) | 5.5995 | `79df1e19` | none | `505eae62` | none |
+| On, chunked plain, head open | 5.5995, rows bit-equal | `79df1e19` | none | `505eae62` | none |
+| On, depth 2, exact verify | 5.5995, rows bit-equal | `79df1e19` | none | `4803661d` | 30 |
+| On, depth 2, matrix-unit verify | 5.5627 (-0.66%) | `22d5f642` | 18 | `55315e83` | 30 |
+
+- **The exact control matches plain greedy exactly.** Its sampled digest
+  differs from token 30, and that is by design. The speculative sampler
+  accepts drafts by rejection sampling, which is exact in distribution but
+  does not reproduce the plain sampler token for token. The matrix-unit
+  sampled run diverges at the same token.
+- **The matrix-unit verify passes the perplexity check.** Its perplexity is
+  0.66% below chunked plain, inside the gate's 2% tolerance. Its
+  teacher-forced rows against chunked plain have median KL 4.6e-3, p90
+  3.9e-2, max 0.37, and top-1 492 of 512. Its greedy output diverges at token
+  18, the same position as the chat prompt in the KL gate.
+- The token walk differs from chunked plain at the first greedy token. That
+  comes from the shipped matrix-unit prefill, not from anything in this
+  section.
+
+**Golden answers.** `tslab sanity --arm plain@64/streamed --candidate
+'mtp2m@64/streamed~mtp:2:qwen4_verify_mma=1'` (experiment
+`qwen4exp-mtp-mma-sanity-20261209`):
+
+- Both arms pass 8 of 8, and the functional gate passes with nothing lost or
+  gained. The worker log shows `qwen4_verify_mma` engaged.
+- The answer tokens are identical on every case up to the end-of-turn token.
+  The plain arm decodes on past end of turn to 512 tokens and the speculative
+  arm stops there, so their decode digests are not comparable.
+- Ledger ids: plain run `1796816170150-61314-1`, candidate run
+  `1796816331254-61314-3`, sanity record `1796816339314-61314-5`.
+
+**Mutation checks.** Each mutant went into `qwen4_verify_trunk` in
+`crates/runtime/src/families/qwen4/verify.rs`. For each one: confirm it in
+`git diff`, rebuild, run both tests, restore.
+
+- **M1: the verify never takes the matrix-unit pair** (`arms.mma = false`).
+  Both tests fail on their engagement checks. The KL gate on chat finds the
+  exact verify's bits on every shared row. In the quality gate the matrix-unit
+  rows equal the exact rows (perplexity 5.5995, KL 0) and the engagement
+  assertion fires.
+- **M2: under the matrix-unit verify, the last fed row gets the previous
+  row's token.**
+  - The KL gate fails all three bounds on chat and reasoning: median 62.9x
+    and p90 201.9x the floor's, top-1 163 against 243.
+  - It also fails them on reasoning and code: median 4.6e-1 against the
+    floor's 4.1e-3, top-1 160 against 247.
+  - The quality gate fails on perplexity: 113.8, +1,933%.
+- **Restored.** The runtime diff is clean and rebuilt.
+  - The KL gate passes on reasoning and code: median 1.20x, p90 0.68x, top-1
+    252 against 252.
+  - The quality gate passes again, with perplexities and digests identical
+    to the first run.
+  - At HEAD the full prompt set fails on top-1 (above), so the restored check
+    uses `QWEN4_MTP_KL_PROMPTS=reasoning,code`, two prompts that pass at
+    HEAD.
+
+**Reading.** This is not a default decision; the user decides.
+
+- Matrix-unit verify at depth 2 passes the perplexity check, the golden
+  answers, and the KL gate's median and p90.
+- It fails the family's top-1 bound by 7 rows beyond the slack. The shipped
+  plain path fails the same bound by 6 beyond the slack on the same rows.
+- Its greedy output is not plain greedy's on eight of nine prompts.
+
+### MTP on by default for headed installs, matrix-unit verify (2026-12-09), by user decision
+
+By user decision, with the evidence above in hand, a qwen4_exp install that
+carries an MTP head now drafts by default. This is a default by user
+decision, like qwen4_exp's GQA decode attention, not a measured verdict: the
+matrix-unit verify fails the family's top-1 bound ("Matrix-unit verify
+quality at depth 2" above), and its greedy output is not plain greedy's.
+
+What changed:
+
+- **`auto` opens the head at depth 2.** `Speculation::Auto` (no
+  `--speculative`, `speculation` absent or `"auto"` on the C ABI, the app's
+  default) on a qwen4_exp install with a grafted head builds it at
+  `MtpDraftPolicy::AUTO_DEPTH` (2). Every other family, and a headless
+  qwen4_exp install, opens exactly as before.
+- **The verify takes the matrix-unit pair by default** whenever the head
+  drafts, at `auto` or a named depth: `TURBOSPARK_QWEN4_VERIFY_MMA` is on
+  unless `0`. It still needs the prefill's matrix-unit pair
+  (`TURBOSPARK_QWEN4_PREFILL_MMA`).
+- **`auto` never fails the open for the head.** A head the open cannot serve
+  (a vision tower, expert residency other than streamed, no readable
+  `mtpLayers` entry, a head that does not build) is left closed, the open is
+  plain, and the speculation line names the reason. A named depth keeps its
+  hard failure.
+- **Memory.** `resolve_open_context` counts the head at depth 2. The window is
+  resolved trunk-only first, as before, and the head is then counted at that
+  window under the same refusal rules a named window gets. If it does not
+  fit, `auto` drops the head and opens plain at the trunk-only window: the
+  window is what the user sizes prompts against, so it never shrinks, and the
+  open never refuses for an optional speed-up. The catalog fit,
+  `ts_recommend_json` and `ts_context_ladder_json` count `auto`'s head the
+  same way (`catalog::MtpDraft::optional`): counted where it fits, dropped
+  where it would refuse, never shrinking `largestContext`. The app opens with
+  `auto` by default, so its fit screen counts what its open builds.
+- **Measurement paths are pinned.** tslab's plain arms open with speculation
+  off (unchanged), and every tslab open (worker, `chain-capture`,
+  `tree-replay`) pins the exact verify unless an arm sets the
+  `qwen4_verify_mma` knob, so existing `~mtp` ledgers keep their meaning.
+  `qwen4exp_mtp_gate.rs` and `qwen4exp_verify_gate.rs` pin the exact verify;
+  `qwen4exp_mtp_mma_quality_gate.rs` pins the matrix-unit one. The bench
+  crate's measuring openers already pin drafting off.
+
+Evidence the decision rests on:
+
+- Speed: "MTP sweep across five prompts (2026-12-07)" above. Matrix-unit
+  block 2 against plain: win on chat (+13.2%), reasoning (+36.8%) and code
+  (+32.2%); noise on long-synthesis and medium-review. Exact block 2 lost on
+  chat (-10.5%) in the same sweep.
+- Quality: "Matrix-unit verify quality at depth 2 (2026-12-09)" above.
+  Perplexity within the 2% tolerance (-0.66%), golden answers 8 of 8, KL
+  median and p90 within the bound, top-1 7 rows beyond the slack (the shipped
+  plain path misses the same bound by 6).
+
+How to get the previous behavior:
+
+- Exact (lossless) verify, still drafting: `TURBOSPARK_QWEN4_VERIFY_MMA=0`.
+- Plain decode: `--speculative off` on `turbospark run`, `turbospark-check`
+  and `turbospark-server`; `speculation: "off"` on the C ABI; the
+  Speculation setting Off in the app.
+
+Real-install check (`qwen4-35b-a3b-q4kxl-mtp.gturbo`, Apple M4 Max, one
+model process at a time; correctness only, not a timing measurement):
+
+- `turbospark-check` with no speculative flag, `--max-context auto`, greedy:
+  `context: 220160 tokens (auto)`, the same window `--speculative off`
+  resolves; `mtp: the qwen4_exp draft head counts 1039.2 MiB ... against this
+  window`; `speculative decoding: on, mtp head (step drafter), block 2,
+  matrix-unit verify (KL-bounded; TURBOSPARK_QWEN4_VERIFY_MMA=0 for the exact
+  verify)`, with `qwen4_verify_mma` engaged. With
+  `TURBOSPARK_QWEN4_VERIFY_MMA=0` the line says `exact verify` and
+  `qwen4_verify_mma` is not engaged. All three runs emitted the same 64 tokens
+  on `code.messages.json`.
+- `qwen4exp_mtp_gate` `speculative_greedy_equals_plain_greedy` and
+  `adaptive_greedy_equals_plain_greedy`, and `qwen4exp_verify_gate`
+  `verify_rows_and_rollback_are_bit_identical_on_the_real_install`, with the
+  exact verify pinned: pass.
+- `tslab profile --arm plain@64/streamed --arm mtp2@64/streamed~mtp:2`
+  (experiment `qwen4exp-mtp-default-pin-20261209`, dirty host, engagement
+  only): the plain arm engages no `qwen4_mtp_*` or `qwen4_verify_*` lane,
+  and the knob-less `~mtp:2` arm does not engage `qwen4_verify_mma`.
+
+Two follow-ups the same day keep the default reaching ordinary app chat:
+
+- **Sampled app turns draft.** The C ABI speculated only on deterministic
+  turns, so the app's default temperature (0.2) never drafted. A turn now
+  speculates when its drafter serves its shaping, the server's rule: the MTP
+  head (a step drafter; rejection sampling is exact in distribution) at any
+  temperature, a block drafter (DFlash2, DSpark) only at temperature 0, and
+  never a rate-controlled turn (`maxTokensPerSec`, or a pacing power
+  profile such as Low Power Mode's Efficiency), which stays sequential
+  (`turn_block` in `crates/ffi/src/generate/mod.rs`).
+- **The head follows sequential turns.** A turn the speculative loop does
+  not run (rate-controlled, or a plain decode with the head open) used to
+  leave the head behind by the whole turn, so the next turn's prefix reuse
+  refused and re-prefilled the conversation. With prefix reuse on (the C
+  ABI's default), `produce` now takes the head row it owes the way a depth-0
+  plain round does (deferred to the host, batch-primed at 16 rows or on
+  sync; eager under `TURBOSPARK_QWEN4_MTP_DEFER=0`), a sequential chunked
+  prefill primes the head per micro-batch as the speculative prefill does,
+  `try_reuse_prefix` writes pending rows before it reads the head cursor,
+  and a rewind drops deferred rows past its target instead of refusing
+  (`mtp.rs`, "Sequential turns"). `TURBOSPARK_QWEN4_MTP_FOLLOW=0` restores
+  the old behavior. Cost on plain decode, a quick ABBA check of
+  `TURBOSPARK_QWEN4_MTP_FOLLOW` on and off (chunked sequential loop, depth-2
+  head open, default arms, 16 slots, 33-token prompt, 192 tokens, 10 pairs,
+  Apple M4 Max on a dirty host): paired median -0.6%, medians 38.74 against
+  38.84 ms/token, within noise; not a measurement row.
+  Gates (exact arms pinned):
+  `a_sequential_turn_keeps_the_head_level_for_the_next_turn` (chunked loop
+  and token walk; the next turn reuses the prefix, the healed head equals
+  the token walk's priming byte for byte, the next speculative turn equals
+  plain greedy; dropping the `produce` hook fails it) and
+  `a_sampled_speculative_turn_reuses_the_prefix`.
+
+### The default against plain at the default slot count (2026-12-09)
+
+The sweeps above pinned 64 streamed slots on every arm. This one checks the
+default open instead: auto slots (wired, `expert_slots_wired` engaged), plain
+against `mtp2m~mtp:2:qwen4_verify_mma=1` (what the default resolves to),
+tree at `86786135`, 128 decode tokens, one experiment per workload,
+`qwen4exp-mtp-default-20261209h-<tag>`. Preflight was clean before each
+workload, but other sessions' compiles (rustc, node, foreign CPU over 150%)
+dirtied most runs after chat, so only chat got a null floor and several
+verdicts kept fewer than 3 clean pairs.
+
+| Workload | Verdict (decode_tok_s vs plain) | 95% CI | Ledger id |
+| --- | --- | --- | --- |
+| chat (null `1796855884498-21560-20`, floor 4.64%) | win, +14.5%, 3 pairs | [+11.3, +15.3] | `1796856009484-56075-20` |
+| code (null inconclusive) | win, +34.0%, 3 pairs | [+23.4, +58.5] | `1796858367671-74573-16` |
+| medium-review (null inconclusive) | win, +13.3%, 3 pairs | [+11.2, +19.2] | `1796858785933-57030-16` |
+| reasoning (null inconclusive) | noise, +24.1%, 3 pairs (2 better, 1 worse) | [-6.0, +30.9] | `1796856392155-35847-20` |
+| long-synthesis (null inconclusive) | inconclusive, 1 clean pair (+9.6%) | | `1796857977067-94520-28` |
+
+Plain at the default slots ran about the same as plain at 64 streamed on
+these prompts (chat 25 to 28 tok/s, review 27 to 33), so the 64-slot sweeps
+did not flatter MTP. Reasoning and long-synthesis need a clean re-run before
+they are quoted; chat, code and review agree with the quiet-host sweep.
+
 ## Evidence map
 
 | Date | Landed | Commit(s) |

@@ -52,8 +52,10 @@
 //!
 //! Matches `produce.rs`'s current feature set rather than gemma4's: no
 //! steering, no residual capture (this family's sequential decode calls
-//! neither), no drafter -- out of scope for this cut, `mod.rs`'s own doc.
-//! An image prompt carries its own copy of `produce.rs`'s two vision halves,
+//! neither). The one drafter, the MTP head, primes after each micro-batch
+//! from the rows it leaves in `wide_x`
+//! (`prefill_chunk_real_qwen4_priming_mtp`, `mtp.rs`). An image prompt
+//! carries its own copy of `produce.rs`'s two vision halves,
 //! the tower-row blit and the mRoPE angle, and
 //! `tests/qwen4exp_vision_synthetic.rs` holds the two drivers together.
 //!
@@ -77,8 +79,11 @@ use super::{batched, moe, moe_batch, prefill_bank};
 use super::{layer_tensor, TRUNK_PREFIX};
 use crate::moe_prefill_pipeline::routed_pipeline_banks;
 use crate::real_forward::RealForwardRunner;
-use crate::real_forward_dispatch::{encode_embed_any, encode_gemv_any};
-use crate::real_forward_layout::RoutedBlobLayout;
+use crate::real_forward_dispatch::{encode_embed_any, encode_gemm_any, encode_gemv_any};
+use crate::real_forward_layout::{
+    RoutedBlobLayout, DTYPE_GGUF_Q4_K, DTYPE_GGUF_Q5_K, DTYPE_GGUF_Q6_K, DTYPE_GGUF_Q8_0,
+    DTYPE_RAW_BF16,
+};
 use crate::real_forward_types::{RealForwardError, MAX_PREFILL_BATCH};
 use crate::vision::RopePosition;
 
@@ -97,17 +102,102 @@ pub(crate) struct Qwen4PrefillArms {
     pub(crate) mma: bool,
 }
 
+/// What a chunk primes beside the trunk, after each micro-batch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Priming {
+    None,
+    /// The MTP head over the micro-batch's rows; the prompt token after
+    /// this chunk, `None` when the chunk ends the prompt.
+    Mtp(Option<i32>),
+}
+
+/// Which rows of a micro-batch run the output head.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Qwen4Head {
+    /// A prompt micro-batch that does not end the chunk.
+    None,
+    /// The last row only, into `scratch.logits`: the chunk's final token.
+    Last,
+    /// Every row, into `RealQwen4State::verify_logits`: the speculative
+    /// verify (`verify.rs`).
+    AllRows,
+}
+
 impl RealForwardRunner {
     /// Runs a whole prefill chunk through the qwen4_exp flow, writing the
     /// logits for the position after its last token. The chunk is walked in
     /// micro-batches of at most [`MAX_PREFILL_BATCH`]; only the final token
     /// of the final micro-batch runs the output head, exactly as
     /// `produce_prefill` skips it for every prompt token but the last.
+    ///
+    /// With an MTP head open and following (`mtp.rs`, "Sequential turns"),
+    /// the chunk primes it as the speculative prefill does, ending with the
+    /// last row's residual in `wide_x` row 0 for the row the next pass owes.
+    /// The trunk runs the same arms either way.
     pub(crate) fn prefill_chunk_real_qwen4(
         &mut self,
         tokens: &[i32],
         start_position: usize,
         logits: &mut [LogitValue],
+    ) -> Result<(), RealForwardError> {
+        let priming = match tokens.first() {
+            Some(&first) if self.qwen4_mtp_follow_chunk(first, start_position)? => {
+                Priming::Mtp(None)
+            }
+            _ => Priming::None,
+        };
+        self.prefill_chunk_real_qwen4_inner(tokens, start_position, logits, priming)
+    }
+
+    /// Whether a speculative prompt can take [`Self::prefill_chunk_real_qwen4_priming_mtp`]:
+    /// an open MTP head, a text prompt, and the default driver (a tapped run
+    /// walks `produce`; the bank and wide experiments are measuring arms).
+    pub(crate) fn qwen4_chunked_drafter_prefill(&self) -> bool {
+        self.prompt_vision.is_none()
+            && self.real_qwen4.as_ref().is_some_and(|q| {
+                q.mtp.is_some() && q.tap_capture.is_none() && q.prefill_experiment.is_none()
+            })
+    }
+
+    /// [`Self::prefill_chunk_real_qwen4`] with the MTP head open, priming it
+    /// after each micro-batch over every position whose next token is known,
+    /// the pairs the token walk primes with `prime_drafter`. `next_token` is
+    /// the prompt token after this chunk, `None` when the chunk ends the
+    /// prompt. The trunk runs exactly the arms a plain chunk runs.
+    pub(crate) fn prefill_chunk_real_qwen4_priming_mtp(
+        &mut self,
+        tokens: &[i32],
+        start_position: usize,
+        logits: &mut [LogitValue],
+        next_token: Option<i32>,
+    ) -> Result<(), RealForwardError> {
+        if !self.qwen4_mtp_open() {
+            return Err(RealForwardError::Unsupported(
+                "MTP-priming chunked prefill needs an open MTP head".to_string(),
+            ));
+        }
+        if !self.qwen4_chunked_drafter_prefill() {
+            return Err(RealForwardError::Unsupported(
+                "the qwen4_exp MTP head primes from the default chunked prefill only: not an \
+                 image prompt, a tapped run or a prefill experiment"
+                    .to_string(),
+            ));
+        }
+        foundation::engaged!("qwen4_mtp_chunked_prefill");
+        self.prefill_chunk_real_qwen4_inner(
+            tokens,
+            start_position,
+            logits,
+            Priming::Mtp(next_token),
+        )
+    }
+
+    fn prefill_chunk_real_qwen4_inner(
+        &mut self,
+        tokens: &[i32],
+        start_position: usize,
+        logits: &mut [LogitValue],
+        priming: Priming,
     ) -> Result<(), RealForwardError> {
         if tokens.is_empty() {
             return Err(RealForwardError::Unsupported(
@@ -170,6 +260,7 @@ impl RealForwardRunner {
                             rows,
                             resources.bank.as_mut(),
                             arms,
+                            priming,
                         )
                     });
                     let footprint = gpu::process_footprint();
@@ -190,9 +281,10 @@ impl RealForwardRunner {
             tokens,
             start_position,
             logits,
-            MAX_PREFILL_BATCH,
+            qwen4_prefill_rows(),
             None,
             arms,
+            priming,
         )
     }
 
@@ -210,7 +302,11 @@ impl RealForwardRunner {
         // tapped run walks `produce`, so neither gets a default.
         let plain =
             state.is_some_and(|s| s.prefill_experiment.is_none() && s.tap_capture.is_none());
-        let layouts = &self.routed_layouts;
+        // Trunk layers only: an attached MTP head appends its own (Q8_0)
+        // layout at index `num_layers`, and the head runs its own per-token
+        // path, so it must not disqualify the trunk's arms.
+        let trunk = (self.arch.num_layers as usize).min(self.routed_layouts.len());
+        let layouts = &self.routed_layouts[..trunk];
         let routed_ok = plain
             && !layouts.is_empty()
             && layouts.iter().all(|&l| {
@@ -253,6 +349,7 @@ impl RealForwardRunner {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn walk_qwen4_prefill(
         &mut self,
         tokens: &[i32],
@@ -261,6 +358,7 @@ impl RealForwardRunner {
         rows: usize,
         mut bank: Option<&mut prefill_bank::PrefillBank>,
         arms: Qwen4PrefillArms,
+        priming: Priming,
     ) -> Result<(), RealForwardError> {
         let mut offset = 0usize;
         while offset < tokens.len() {
@@ -269,34 +367,47 @@ impl RealForwardRunner {
             self.prefill_micro_batch_qwen4(
                 &tokens[offset..offset + take],
                 start_position + offset,
-                last,
+                if last {
+                    Qwen4Head::Last
+                } else {
+                    Qwen4Head::None
+                },
                 logits,
                 bank.as_deref_mut(),
                 arms,
             )?;
+            if let Priming::Mtp(chunk_next) = priming {
+                // The micro-batch has completed and left one pre-mixer row
+                // per token in `wide_x`; the token after its last row is the
+                // next micro-batch's first, or the chunk's `next`.
+                let after = if last {
+                    chunk_next
+                } else {
+                    Some(tokens[offset + take])
+                };
+                self.qwen4_mtp_prime_micro_batch(
+                    &tokens[offset..offset + take],
+                    start_position + offset,
+                    after,
+                )?;
+            }
             offset += take;
         }
         Ok(())
     }
 
-    fn prefill_micro_batch_qwen4(
+    pub(super) fn prefill_micro_batch_qwen4(
         &mut self,
         tokens: &[i32],
         start_position: usize,
-        want_head: bool,
+        head: Qwen4Head,
         logits: &mut [LogitValue],
         bank: Option<&mut prefill_bank::PrefillBank>,
         arms: Qwen4PrefillArms,
     ) -> Result<(), RealForwardError> {
         let started = Instant::now();
-        let result = self.prefill_micro_batch_qwen4_inner(
-            tokens,
-            start_position,
-            want_head,
-            logits,
-            bank,
-            arms,
-        );
+        let result =
+            self.prefill_micro_batch_qwen4_inner(tokens, start_position, head, logits, bank, arms);
         // One forward pass per TOKEN, not per micro-batch, matching every
         // other chunked driver's phase divisor (`crates/runtime/CLAUDE.md`
         // Gotcha 6).
@@ -309,7 +420,7 @@ impl RealForwardRunner {
         &mut self,
         tokens: &[i32],
         start_position: usize,
-        want_head: bool,
+        head: Qwen4Head,
         logits: &mut [LogitValue],
         mut bank: Option<&mut prefill_bank::PrefillBank>,
         arms: Qwen4PrefillArms,
@@ -325,6 +436,12 @@ impl RealForwardRunner {
         let use_silu = arch.hidden_activation.contains("silu");
         let gpu_err = RealForwardError::Gpu;
         let m = tokens.len();
+        // Any trunk pass ends what a retaining rollback could re-run or
+        // restore.
+        if let Some(qwen4) = self.real_qwen4.as_mut() {
+            qwen4.last_verify = None;
+            qwen4.row_states.captured = None;
+        }
 
         if start_position != self.kv.position() {
             return Err(RealForwardError::Unsupported(format!(
@@ -460,6 +577,7 @@ impl RealForwardRunner {
                             emb_off,
                             None,
                         )?;
+                        super::verify::capture_ple_row(context, &pass, qwen4, start_position + t)?;
                     }
                 }
 
@@ -789,9 +907,37 @@ impl RealForwardRunner {
         }
         self.retire_routed(&mut pending_routed);
 
-        if want_head {
+        let head_name = "language_model.lm_head.weight";
+        // A verify streams the lm_head once for all its rows (one GEMM per
+        // `gpu::MAX_BATCH_ROWS` rows) instead of once per row.
+        let batched_lm_head = head == Qwen4Head::AllRows
+            && m > 1
+            && verify_batched_lm_head()
+            && lm_head_batches(&self.index, head_name);
+        if head == Qwen4Head::AllRows {
+            let qwen4 = self.real_qwen4.as_mut().expect("checked above");
+            if qwen4.verify_logits.is_none() {
+                qwen4.verify_logits = Some(
+                    self.context
+                        .new_output_buffer((MAX_PREFILL_BATCH * vocab * 2) as u64),
+                );
+            }
+            if batched_lm_head && qwen4.verify_normed.is_none() {
+                qwen4.verify_normed = Some(
+                    self.context
+                        .new_output_buffer((MAX_PREFILL_BATCH * hidden * 2) as u64),
+                );
+            }
+        }
+        let head_rows = match head {
+            Qwen4Head::None => 0..0,
+            Qwen4Head::Last => m - 1..m,
+            Qwen4Head::AllRows => 0..m,
+        };
+        if head == Qwen4Head::None {
+            pass.relabel("final cb (chunk, no head)");
+        } else {
             pass.relabel("final cb (head)");
-            let last_off = ((m - 1) * wide_dim * 2) as u64;
             let (context, weights, index, scratch, qwen4) = (
                 &mut self.context,
                 &self.weights,
@@ -799,37 +945,79 @@ impl RealForwardRunner {
                 &self.scratch,
                 self.real_qwen4.as_ref().expect("checked above"),
             );
-            // Exit: hyper_connection_mixer collapses the LAST token's wide
-            // stream to `hidden`, INCLUDING its own hc_norm. No softcap
-            // (`RealQwen4State::build` refuses an install that declares
-            // one, matching the sequential flow).
-            encode_hyper_connection(
-                context,
-                &pass,
-                weights,
-                index,
-                qwen4,
-                (&qwen4.wide_x, last_off),
-                &format!("{TRUNK_PREFIX}.hyper_connection_mixer"),
-                hidden,
-                (&scratch.normed, 0),
-                false,
-                0,
-            )?;
-            let head_name = "language_model.lm_head.weight";
-            encode_gemv_any(
-                context,
-                &pass,
-                weights,
-                index,
-                head_name,
-                vocab,
-                hidden,
-                (&scratch.normed, 0),
-                (&scratch.logits, 0),
-            )?;
-        } else {
-            pass.relabel("final cb (chunk, no head)");
+            for t in head_rows {
+                let row_off = (t * wide_dim * 2) as u64;
+                // Exit: hyper_connection_mixer collapses the row's wide
+                // stream to `hidden`, INCLUDING its own hc_norm. No softcap
+                // (`RealQwen4State::build` refuses an install that declares
+                // one, matching the sequential flow). Rows reuse
+                // `scratch.normed` in dispatch order, as the layers do,
+                // unless the lm_head is batched: then each row keeps its own.
+                let normed = if batched_lm_head {
+                    (
+                        qwen4.verify_normed.as_ref().expect("allocated above"),
+                        (t * hidden * 2) as u64,
+                    )
+                } else {
+                    (&scratch.normed, 0)
+                };
+                encode_hyper_connection(
+                    context,
+                    &pass,
+                    weights,
+                    index,
+                    qwen4,
+                    (&qwen4.wide_x, row_off),
+                    &format!("{TRUNK_PREFIX}.hyper_connection_mixer"),
+                    hidden,
+                    normed,
+                    false,
+                    0,
+                )?;
+                if batched_lm_head {
+                    continue;
+                }
+                let out = match head {
+                    Qwen4Head::AllRows => (
+                        qwen4.verify_logits.as_ref().expect("allocated above"),
+                        (t * vocab * 2) as u64,
+                    ),
+                    _ => (&scratch.logits, 0),
+                };
+                encode_gemv_any(
+                    context,
+                    &pass,
+                    weights,
+                    index,
+                    head_name,
+                    vocab,
+                    hidden,
+                    (&scratch.normed, 0),
+                    out,
+                )?;
+            }
+            if batched_lm_head {
+                foundation::engaged!("qwen4_verify_batched_lm_head");
+                let normed = qwen4.verify_normed.as_ref().expect("allocated above");
+                let out = qwen4.verify_logits.as_ref().expect("allocated above");
+                let mut s = 0;
+                while s < m {
+                    let rows = (m - s).min(gpu::MAX_BATCH_ROWS);
+                    encode_gemm_any(
+                        context,
+                        &pass,
+                        weights,
+                        index,
+                        head_name,
+                        vocab,
+                        hidden,
+                        (normed, (s * hidden * 2) as u64),
+                        (out, (s * vocab * 2) as u64),
+                        rows,
+                    )?;
+                    s += rows;
+                }
+            }
         }
         let t_wait = Instant::now();
         self.phases.final_cb_gpu_nanos += (pass
@@ -846,19 +1034,52 @@ impl RealForwardRunner {
         }
         self.kv.advance_by(m);
 
-        if !want_head {
-            return Ok(());
+        match head {
+            Qwen4Head::None => Ok(()),
+            Qwen4Head::Last => {
+                if vocab != logits.len() {
+                    return Err(RealForwardError::Unsupported(format!(
+                        "vocab mismatch: model has {}, caller expected {}",
+                        vocab,
+                        logits.len()
+                    )));
+                }
+                gpu::read_buffer_f16_into(&self.scratch.logits, 0, logits);
+                Ok(())
+            }
+            Qwen4Head::AllRows => {
+                if m * vocab != logits.len() {
+                    return Err(RealForwardError::Unsupported(format!(
+                        "verify logits hold {}, expected {m} rows of {vocab}",
+                        logits.len()
+                    )));
+                }
+                let buf = qwen4.verify_logits.as_ref().expect("allocated above");
+                gpu::read_buffer_f16_into(buf, 0, logits);
+                Ok(())
+            }
         }
-        if vocab != logits.len() {
-            return Err(RealForwardError::Unsupported(format!(
-                "vocab mismatch: model has {}, caller expected {}",
-                vocab,
-                logits.len()
-            )));
-        }
-        gpu::read_buffer_f16_into(&self.scratch.logits, 0, logits);
-        Ok(())
     }
+}
+
+/// `TURBOSPARK_QWEN4_VERIFY_BATCHED_HEAD=0` runs a verify's lm_head one
+/// GEMV per row, the path before the batched head, for A/B runs.
+fn verify_batched_lm_head() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TURBOSPARK_QWEN4_VERIFY_BATCHED_HEAD").as_deref() != Ok("0"))
+}
+
+/// Whether `encode_gemm_any` serves the lm_head bit-exactly against the
+/// GEMV `produce` runs: the K-quant and BF16 arms, each held to its GEMV
+/// by a parity test (`dequant_kquant_gemm_parity.rs`,
+/// `gemv_bf16_gemm_parity.rs`). Other dtypes keep the per-row GEMV.
+fn lm_head_batches(index: &model_io::ResidentIndex, name: &str) -> bool {
+    crate::real_forward_utils::entry(index, name).is_ok_and(|e| {
+        matches!(
+            e.dtype,
+            DTYPE_GGUF_Q4_K | DTYPE_GGUF_Q5_K | DTYPE_GGUF_Q6_K | DTYPE_GGUF_Q8_0 | DTYPE_RAW_BF16
+        )
+    })
 }
 
 /// A thin wrapper matching `encode_embed_any`'s shape at a fixed scale of
@@ -880,4 +1101,16 @@ fn encode_embed_any_qwen4(
     encode_embed_any(
         context, pass, weights, index, name, out, token, hidden, vocab, 1.0,
     )
+}
+
+/// Rows per default-path micro-batch. `TURBOSPARK_QWEN4_PREFILL_ROWS=N`
+/// (1..=16) narrows it, a diagnostic for pricing a speculative verify of N
+/// rows on the prefill path (docs/QWEN4_EXP.md, MTP). Unset or out of range
+/// keeps `MAX_PREFILL_BATCH`. Unquotable: not a default candidate.
+fn qwen4_prefill_rows() -> usize {
+    std::env::var("TURBOSPARK_QWEN4_PREFILL_ROWS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|rows| (1..=MAX_PREFILL_BATCH).contains(rows))
+        .unwrap_or(MAX_PREFILL_BATCH)
 }

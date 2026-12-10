@@ -72,6 +72,37 @@ pub struct Shape {
     /// machine's chip AND was taken at the context being asked about. Beats
     /// every estimate below and replaces them outright.
     pub measured_counted: Option<u64>,
+    /// The qwen4_exp MTP drafter an open will build, when the host asks for a
+    /// draft depth and the install carries a head. `None` (the default) is
+    /// trunk-only, byte for byte the fit before this field existed.
+    pub mtp_draft: Option<MtpDraft>,
+}
+
+/// What a speculative open adds to [`Shape`]: the draft depth (an adaptive
+/// open's CAP, which is what the head's state is sized by) and the head's
+/// per-expert stride (`layout.json`'s `mtpLayers` entry, or what the graft
+/// will record). The bytes are `model_io::qwen4_mtp_draft_bytes`, the same
+/// call the open-time check makes; zero off qwen4_exp.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MtpDraft {
+    pub depth: usize,
+    pub head_expert_stride: u64,
+    /// `auto`'s head (no depth named; on by default for a headed qwen4_exp
+    /// install, docs/QWEN4_EXP.md 2026-12-09). The open drops it rather than
+    /// refuse a window the trunk alone fits
+    /// (`runtime::resolve_open_context`), so the fit does the same: counted
+    /// where it fits, dropped where it would refuse, and never the reason a
+    /// window is smaller. A named depth (`false`) is counted everywhere.
+    pub optional: bool,
+}
+
+/// The draft a host's open asks for, before a head says what it costs: the
+/// depth (an adaptive open's cap, 0 for none) and whether the head is
+/// `auto`'s optional one ([`MtpDraft::optional`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DraftAsk {
+    pub depth: usize,
+    pub optional: bool,
 }
 
 /// Where [`Fit::counted`] came from, so a caller never prints an estimate as
@@ -137,8 +168,14 @@ pub struct Fit {
     pub slots: usize,
     pub slot_cache_bytes: u64,
     pub kv_bytes: u64,
-    /// `slot cache + KV`, or the measured peak when one applies. The
-    /// resident core is deliberately NOT here; see the module header.
+    /// The MTP drafter's bytes at this window and slot count (head KV and
+    /// QSA, scratch, the head's expert slots, verify scratch and the
+    /// `min(depth, 4)` per-row verify states). Zero with no [`MtpDraft`],
+    /// and zero where an optional ([`MtpDraft::optional`]) head is dropped.
+    pub mtp_bytes: u64,
+    /// `slot cache + KV + MTP drafter`, or the measured peak when one
+    /// applies. The resident core is deliberately NOT here; see the module
+    /// header.
     pub counted: u64,
     pub counted_source: CountedSource,
     /// The whole install on disk, resident core and expert table alike.
@@ -232,37 +269,87 @@ pub fn fit(
         .map(|a| model_io::kv_bytes_for_context(a, context))
         .unwrap_or(0);
 
-    let estimated = slot_cache_bytes.saturating_add(kv_bytes);
-    let (counted, counted_source) = match (shape.measured_counted, shape.arch.is_some()) {
-        (Some(m), _) => (m, CountedSource::Measured),
-        (None, true) => (estimated, CountedSource::Estimated),
-        (None, false) => (0, CountedSource::Unknown),
+    // The head takes the trunk's resolved slot count, as the open's request
+    // does (`model_io::qwen4_mtp_request_for_install`).
+    let mtp_request = match (&shape.arch, shape.mtp_draft) {
+        (Some(_), Some(d)) => Some(model_io::Qwen4MtpRequest {
+            depth: d.depth,
+            expert_slots: slots,
+            head_expert_stride: d.head_expert_stride,
+        }),
+        _ => None,
+    };
+    let mtp_bytes = match (&shape.arch, mtp_request) {
+        (Some(arch), Some(r)) => model_io::qwen4_mtp_draft_bytes(
+            arch,
+            r.depth,
+            r.expert_slots,
+            r.head_expert_stride,
+            context,
+        )
+        .total(),
+        _ => 0,
     };
 
-    let largest_context = shape
-        .arch
-        .as_ref()
-        .map(|a| {
-            model_io::largest_context_within(
-                a,
-                budget.saturating_sub(resident_bytes.saturating_add(slot_cache_bytes)),
-            )
-        })
-        .unwrap_or(0);
-
-    let verdict = verdict_for(
+    let counted_with = |mtp_bytes: u64| {
+        let estimated = slot_cache_bytes
+            .saturating_add(kv_bytes)
+            .saturating_add(mtp_bytes);
+        match (shape.measured_counted, shape.arch.is_some()) {
+            (Some(m), _) => (m, CountedSource::Measured),
+            (None, true) => (estimated, CountedSource::Estimated),
+            (None, false) => (0, CountedSource::Unknown),
+        }
+    };
+    let (mut counted, mut counted_source) = counted_with(mtp_bytes);
+    let mut verdict = verdict_for(
         counted,
         counted_source,
         shape.install_bytes,
         budget,
         &guard_budget,
     );
+    // `auto`'s head yields where it would refuse: the open drops it and
+    // opens plain at this window (`runtime::resolve_open_context`).
+    let optional = shape.mtp_draft.is_some_and(|d| d.optional);
+    let mut mtp_bytes = mtp_bytes;
+    if optional && mtp_bytes > 0 && verdict == FitVerdict::Refused {
+        mtp_bytes = 0;
+        (counted, counted_source) = counted_with(0);
+        verdict = verdict_for(
+            counted,
+            counted_source,
+            shape.install_bytes,
+            budget,
+            &guard_budget,
+        );
+    }
+
+    let largest_context = shape
+        .arch
+        .as_ref()
+        .map(|a| {
+            let room = budget.saturating_sub(resident_bytes.saturating_add(slot_cache_bytes));
+            // An optional head never shrinks the window: it is dropped
+            // instead, so the largest window is the trunk's.
+            match mtp_request.filter(|_| !optional) {
+                Some(r) => model_io::largest_context_within_with_qwen4_mtp(
+                    a,
+                    room,
+                    model_io::KvQuant::Off,
+                    r,
+                ),
+                None => model_io::largest_context_within(a, room),
+            }
+        })
+        .unwrap_or(0);
 
     Fit {
         resident_bytes,
         slots,
         slot_cache_bytes,
         kv_bytes,
+        mtp_bytes,
         counted,
         counted_source,
         mapped: shape.install_bytes,
@@ -342,7 +429,10 @@ const LADDER_WINDOWS: [u32; 6] = [4_096, 8_192, 16_384, 32_768, 65_536, 131_072]
 pub struct LadderRung {
     pub context: u32,
     pub kv_bytes: u64,
-    /// Slot cache plus this window's KV. The slot cache term does NOT move
+    /// The MTP drafter's bytes at this window, already inside `counted`.
+    pub mtp_bytes: u64,
+    /// Slot cache plus this window's KV (plus the drafter, when one is
+    /// counted). The slot cache term does NOT move
     /// with the window, which is why a long-context question is really a
     /// question about the KV alone on a streamed MoE.
     pub counted: u64,
@@ -400,6 +490,7 @@ pub fn context_ladder(
             LadderRung {
                 context,
                 kv_bytes: rung.kv_bytes,
+                mtp_bytes: rung.mtp_bytes,
                 counted: rung.counted,
                 verdict: rung.verdict,
                 past_trained: trained.is_some_and(|t| context > t),

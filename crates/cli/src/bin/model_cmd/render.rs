@@ -28,10 +28,18 @@ pub fn entry(entry: &CatalogEntry, is_user_row: bool, store: &Store) {
         println!("  file        {file}");
     }
     if let Some(mtp) = &entry.mtp {
-        println!(
-            "  mtp head    {} @ {} (source's own conversion has none)",
-            mtp.repo, mtp.revision
-        );
+        match &mtp.file {
+            // A head GGUF grafted after the walk, often from the trunk's
+            // own repository at a later revision.
+            Some(file) => println!(
+                "  mtp head    {} @ {}: {file} (grafted onto the trunk)",
+                mtp.repo, mtp.revision
+            ),
+            None => println!(
+                "  mtp head    {} @ {} (source's own conversion has none)",
+                mtp.repo, mtp.revision
+            ),
+        }
     }
     if let Some(draft) = &entry.dflash2 {
         println!("  dflash2     {} @ {}", draft.repo, draft.revision);

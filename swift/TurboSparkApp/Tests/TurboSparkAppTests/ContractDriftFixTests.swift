@@ -45,6 +45,31 @@ final class ContractDriftFixTests: XCTestCase {
             base, ContextLadderPicker.ladderKey(path: "/other", slots: .auto, loadGuard: .relaxed))
         XCTAssertEqual(
             base, ContextLadderPicker.ladderKey(path: "/m", slots: .auto, loadGuard: .relaxed))
+        // A draft depth sizes the MTP head into the rungs, so changing the
+        // speculation must reload the ladder.
+        XCTAssertNotEqual(
+            ContextLadderPicker.ladderKey(
+                path: "/m", slots: .auto, loadGuard: .relaxed, speculation: "auto/auto"),
+            ContextLadderPicker.ladderKey(
+                path: "/m", slots: .auto, loadGuard: .relaxed, speculation: "4/auto"))
+    }
+
+    /// The ranking's cache key follows the open's speculation, and the open
+    /// and the fit read it through the same accessor.
+    @MainActor
+    func testFitConfigurationFollowsTheOpensSpeculation() throws {
+        let appModel = AppModel()
+        appModel.runtimeOptions.speculation = .auto
+        appModel.runtimeOptions.speculativeDrafter = .auto
+        let before = appModel.fitRecommendationConfigurationID
+        appModel.runtimeOptions.speculation = .block4
+        XCTAssertNotEqual(before, appModel.fitRecommendationConfigurationID)
+        let afterBlock = appModel.fitRecommendationConfigurationID
+        appModel.runtimeOptions.speculativeDrafter = .dflash
+        XCTAssertNotEqual(afterBlock, appModel.fitRecommendationConfigurationID)
+        let open = String(
+            decoding: try JSONEncoder().encode(appModel.buildOpenOptions()), as: UTF8.self)
+        XCTAssertTrue(open.contains(#""speculation":4"#), open)
     }
 
     // MARK: - Timestamps follow the passed locale

@@ -44,6 +44,10 @@ public struct ModelRecommendation: Codable, Sendable, Identifiable, Equatable {
     public let countedBytes: UInt64
     /// Whether `countedBytes` was measured, computed, or never established.
     public let countedSource: CountedSource
+    /// The qwen4_exp MTP drafter's bytes, already inside `countedBytes`.
+    /// Nonzero only for a probed row that pins a head file, when the
+    /// recommendation was asked with a draft depth. Nil from an older engine.
+    public let mtpBytes: UInt64?
     /// Total on-disk footprint in bytes.
     public let installBytes: UInt64
     /// Recommended slot cache slot count for MoE models.

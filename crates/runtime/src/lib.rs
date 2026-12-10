@@ -125,6 +125,8 @@ pub use model_io::{
     LoadPolicy, MaxContext, ResolvedExpertResidency, CONTEXT_BUDGET_FRACTION, CONTEXT_GRANULARITY,
     CONTEXT_RESERVE_BYTES, HEADROOM_FRACTION, HEADROOM_RESERVE_BYTES, MAX_SUPPORTED_CONTEXT,
 };
+#[cfg(target_os = "macos")]
+pub use model_io::{Qwen4MtpBytes, Qwen4MtpRefused};
 
 #[cfg(target_os = "macos")]
 pub use dflash_tree::{
@@ -143,6 +145,8 @@ pub use families::qwen::{
     DraftPolicies, MtpDraftPolicy, DFLASH_BLOCK, DFLASH_SERVING_BLOCK, DFLASH_SERVING_BLOCK_TILE,
     MOE_SPECULATION_BLOCKER_MARKER, VISION_SPECULATION_BLOCKER_MARKER,
 };
+#[cfg(target_os = "macos")]
+pub use families::qwen4::{Qwen4MtpProbe, Qwen4MtpState, Qwen4RecurrentState};
 /// Static dispatch and command-buffer counts (`TURBOSPARK_LAUNCH_COUNT=1`),
 /// re-exported so a caller holding a runner needs no `gpu` dependency.
 #[cfg(target_os = "macos")]
@@ -175,10 +179,10 @@ pub use real_forward::{
 pub use real_forward_api::IdleProbeAction;
 #[cfg(target_os = "macos")]
 pub use real_forward_init::{
-    effective_expert_slot_wiring, install_resident_experts_supported, mapped_residency_refusal,
-    mapped_residency_supported, resident_experts_decision, resident_residency_supported,
-    resolve_expert_residency, resolve_expert_residency_for_install, set_expert_slot_wiring,
-    ExpertSlotWiringOutcome,
+    effective_expert_slot_wiring, install_resident_experts_supported, kv_quant_from_env,
+    mapped_residency_refusal, mapped_residency_supported, resident_experts_decision,
+    resident_residency_supported, resolve_expert_residency, resolve_expert_residency_for_install,
+    set_expert_slot_wiring, ExpertSlotWiringOutcome,
 };
 #[cfg(target_os = "macos")]
 pub use startup::{ExpertPrefetchStats, StartupStats};
@@ -188,15 +192,19 @@ pub use startup::{ExpertPrefetchStats, StartupStats};
 // for why it is here rather than copied.
 #[cfg(target_os = "macos")]
 pub use speculation_policy::{
-    draft_policies, install_speculation_blocker, resolve_drafter, resolve_speculation,
-    DrafterChoice, Speculation, SpeculationPlan, SpeculativeDrafter,
+    draft_policies, install_speculation_blocker, resolve_drafter, resolve_open_context,
+    resolve_speculation, DrafterChoice, OpenContextPlan, Speculation, SpeculationPlan,
+    SpeculativeDrafter,
 };
 pub use speculative::{
     run_raw_completion_speculative, run_raw_completion_speculative_adaptive,
     run_raw_completion_speculative_adaptive_cancellable,
-    run_raw_completion_speculative_cancellable, DEFAULT_SPECULATION_BLOCK,
+    run_raw_completion_speculative_cancellable, run_raw_completion_speculative_with_depth,
+    DEFAULT_SPECULATION_BLOCK,
 };
-pub use speculative_adaptive::{AdaptiveDepth, AdaptiveParams};
+pub use speculative_adaptive::{
+    AdaptiveDepth, AdaptiveParams, DepthControl, DepthCosts, EstimateParams, EstimatedDepth,
+};
 #[cfg(target_os = "macos")]
 pub use steering::{family_dispatches_steering, SteeringPolicy, SteeringVector, MAX_STEER_ROWS};
 pub use turn_stream::{TurnEvent, TurnSplitter};

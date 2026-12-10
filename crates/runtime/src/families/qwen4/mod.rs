@@ -156,8 +156,9 @@
 //!
 //! ## Deliberately unsupported in this cut
 //!
-//! Speculative decoding: there is no rollback for this family's recurrent
-//! state, so no verify pass can attach, with or without an image.
+//! Speculative decoding with an image prompt: the verify (`verify.rs`)
+//! embeds every row from the token table, so it refuses a vision prompt.
+//! A text verify and its rollback are wired; see `verify.rs`.
 //!
 //! **Chunked prefill is wired** (`prefill.rs`, since the QSA indexer landed):
 //! `prefill_chunk_real_qwen4` loops the same per-token encoders sequential
@@ -172,17 +173,25 @@ mod cb1_trace;
 pub(crate) mod hc;
 pub(crate) mod moe;
 mod moe_batch;
+mod mtp;
 pub(crate) mod ple;
 pub(crate) mod prefill;
 mod prefill_bank;
 mod produce;
 mod state;
+mod verify;
 
+pub(crate) use mtp::{
+    install_has_qwen4_mtp_head, qwen4_auto_residency_blocker, QWEN4_HEADLESS_BLOCKER,
+};
+pub use mtp::{Qwen4MtpProbe, Qwen4MtpState};
 pub(crate) use state::RealQwen4State;
+pub(crate) use verify::Qwen4Checkpoint;
+pub use verify::Qwen4RecurrentState;
 
-/// The trunk's tensor-name prefix. Unlike `families/qwen`, there is no MTP
-/// prefix constant here: this family's MTP head (`docs/QWEN4_PHASE0.md`
-/// item 8) is out of scope for this cut, so nothing under `mtp.` is read.
+/// The trunk's tensor-name prefix. The MTP head's layer tensors use it too,
+/// at layer index `num_layers`; only its `nextn` adapters are under `mtp.`
+/// (`mtp.rs`).
 pub(crate) const TRUNK_PREFIX: &str = "language_model.model";
 
 pub(crate) const RMS_EPS: f32 = 1e-6;

@@ -125,6 +125,14 @@ impl LogitProducer for RealForwardRunner {
         // at the block start while the KV moves on -- fluent wrong output on
         // every later token. Refuse by name instead.
         self.refuse_uncommitted_lazy_tape()?;
+        // qwen4_exp's MTP head follows a sequential decode: the row it owes
+        // at `position - 1` reads `wide_x` row 0, which this pass
+        // overwrites, so it is taken first. A no-op when the speculative
+        // loop already primed it, and without a following head.
+        if self.qwen4_mtp_open() {
+            gpu::autorelease_pool(|| self.qwen4_mtp_follow(token, position))
+                .map_err(|e| e.to_string())?;
+        }
         // An eager advance: any outstanding snapshot-less round checkpoint
         // gets its deferred snapshot, and the state is no longer a committed
         // boundary a later round checkpoint could skip snapshotting.
@@ -196,6 +204,40 @@ impl LogitProducer for RealForwardRunner {
             return 0;
         }
         let back = cursor - keep;
+        // qwen4_exp's MTP head ends a turn one row behind the trunk: a
+        // speculative run rewinds it to the last accepted proposal, and a
+        // sequential one keeps it there (`families/qwen4/mtp.rs`, "Sequential
+        // turns"), possibly with rows still deferred, which are written
+        // first. The lagging row pairs the turn's last trunk residual, still
+        // in `wide_x` row 0 (the catch-up restores it), with the prompt
+        // token at `keep`, so a pure continuation heals it with one priming
+        // step before the new prompt's first micro-batch overwrites row 0.
+        // Anything else (a rewind, a swap, a head further behind, a failed
+        // catch-up) refuses and the turn re-prefills; its `reset` drops
+        // whatever the head held.
+        if self.qwen4_mtp_open() {
+            if back != 0 || swapped {
+                return 0;
+            }
+            if let Err(e) = gpu::autorelease_pool(|| self.qwen4_mtp_catch_up()) {
+                eprintln!("[qwen4-mtp] prefix reuse refused: deferred head rows failed: {e}");
+                return 0;
+            }
+            let head_at = self.qwen4_mtp_kv_position();
+            if head_at == keep {
+                return keep;
+            }
+            if head_at + 1 != keep {
+                return 0;
+            }
+            return match self.qwen4_mtp_step(prompt_ids[keep], keep - 1, 0, None) {
+                Ok(()) => keep,
+                Err(e) => {
+                    eprintln!("[qwen4-mtp] prefix reuse refused: head catch-up failed: {e}");
+                    0
+                }
+            };
+        }
         // THE DRAFTER'S CONTINUITY GUARD. A drafter's context KV is
         // target-derived rows for exactly the span its own cursor covers,
         // and it is NOT part of a session slot, so neither a rewind nor a
@@ -358,9 +400,10 @@ impl SpeculativeProducer for RealForwardRunner {
     // one is ever open in practice: the CLI refuses a request that names
     // both. If both somehow are, the BLOCK drafter wins here, which keeps
     // `drafts_block_passes` and the priming/rewind pair in one branch.
-    // Exactly one drafter open, on the dense qwen flow only: the MTP head
-    // primes per row, the DFlash2 drafter from the per-layer aux captures the
-    // driver encodes beside the trunk. An image prompt already keeps the
+    // Exactly one drafter open, on the dense qwen flow: the MTP head primes
+    // per row, the DFlash2 drafter from the per-layer aux captures the driver
+    // encodes beside the trunk. qwen4_exp's MTP head primes once per
+    // micro-batch of its own driver. An image prompt already keeps the
     // speculative loop off (the verify is vision-blind).
     // `TURBOSPARK_MTP_CHUNKED_PREFILL=0` / `TURBOSPARK_DFLASH_CHUNKED_PREFILL=0`
     // keep the token-at-a-time walk, for A/B runs and as kill switches.
@@ -371,9 +414,13 @@ impl SpeculativeProducer for RealForwardRunner {
             return crate::families::qwen::dflash_chunked_prefill()
                 && self.inkling2_chunked_drafter_prefill();
         }
-        let mtp = std::env::var("TURBOSPARK_MTP_CHUNKED_PREFILL").as_deref() != Ok("0")
-            && self.real_mtp.is_some()
-            && self.real_dflash.is_none();
+        let mtp_chunked = std::env::var("TURBOSPARK_MTP_CHUNKED_PREFILL").as_deref() != Ok("0");
+        // qwen4_exp's head primes from its own chunked driver
+        // (`families/qwen4/prefill.rs`).
+        if self.real_qwen4.is_some() {
+            return mtp_chunked && self.qwen4_chunked_drafter_prefill();
+        }
+        let mtp = mtp_chunked && self.real_mtp.is_some() && self.real_dflash.is_none();
         let dflash = crate::families::qwen::dflash_chunked_prefill()
             && self.real_dflash.is_some()
             && self.real_mtp.is_none();
@@ -416,6 +463,13 @@ impl SpeculativeProducer for RealForwardRunner {
                     logits,
                     next_token.is_none(),
                 )
+            } else if self.real_qwen4.is_some() {
+                self.prefill_chunk_real_qwen4_priming_mtp(
+                    tokens,
+                    start_position,
+                    logits,
+                    next_token,
+                )
             } else if self.real_dflash.is_some() {
                 self.prefill_chunk_real_qwen_dense_priming_dflash(
                     tokens,
@@ -457,6 +511,41 @@ impl SpeculativeProducer for RealForwardRunner {
                     .map_err(|e| e.to_string())
             }
         })
+    }
+
+    // Only qwen4_exp's head prices its rounds, so only it reaches a plain
+    // round through the runtime's adaptive entry (`families/qwen4/mtp.rs`).
+    fn depth_costs(&self) -> Option<crate::DepthCosts> {
+        self.qwen4_depth_costs()
+    }
+
+    fn plain_step(
+        &mut self,
+        token: i32,
+        position: usize,
+        logits: &mut [LogitValue],
+    ) -> Result<(), String> {
+        let row = position
+            .checked_sub(1)
+            .ok_or("a plain round at position 0 has no drafter row to write")?;
+        // The head row reads `wide_x` row 0 / `scratch.x`, which the
+        // `produce` below overwrites: before it, deferred or not.
+        if self.qwen4_mtp_open() {
+            gpu::autorelease_pool(|| {
+                self.qwen4_mtp_plain_row(token, row)
+                    .map_err(|e| e.to_string())
+            })?;
+        } else {
+            SpeculativeProducer::prime_drafter(self, token, row)?;
+        }
+        self.produce(token, position, logits)
+    }
+
+    fn sync_drafter(&mut self) -> Result<(), String> {
+        if !self.qwen4_mtp_open() {
+            return Ok(());
+        }
+        gpu::autorelease_pool(|| self.qwen4_mtp_catch_up().map_err(|e| e.to_string()))
     }
 
     fn draft_step(
@@ -609,8 +698,9 @@ impl SpeculativeProducer for RealForwardRunner {
         // the GDN flow; `produce_batched` refuses everything else anyway,
         // so a verify -- the only thing that records a tape -- cannot have
         // run without it. Inkling 2 keeps per-row conv-tail snapshots
-        // instead (`families/inkling2/verify.rs`).
-        self.real_qwen.is_some() || self.real_inkling2.is_some()
+        // instead (`families/inkling2/verify.rs`), and qwen4_exp re-runs the
+        // kept rows without the output head (`families/qwen4/verify.rs`).
+        self.real_qwen.is_some() || self.real_inkling2.is_some() || self.qwen4_retains_on_rollback()
     }
 
     fn rollback_retaining(

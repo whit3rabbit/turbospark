@@ -250,6 +250,9 @@ pub enum ContextRefused {
     FloorUnmet(ContextFloorUnmet),
     /// A [`crate::LoadGuard::Custom`] ceiling on allocated bytes was exceeded.
     OverCap(ContextOverCap),
+    /// One of the above, with the qwen4_exp MTP drafter's bytes counted.
+    /// Only an open that names a draft depth on that family gets this arm.
+    Qwen4Mtp(Box<crate::Qwen4MtpRefused>),
 }
 
 impl std::fmt::Display for ContextRefused {
@@ -258,6 +261,7 @@ impl std::fmt::Display for ContextRefused {
             Self::TooLarge(e) => e.fmt(f),
             Self::FloorUnmet(e) => e.fmt(f),
             Self::OverCap(e) => e.fmt(f),
+            Self::Qwen4Mtp(e) => e.fmt(f),
         }
     }
 }
@@ -346,9 +350,25 @@ pub fn kv_bytes_for_context_with(arch: &ArchConfig, context: u32, quant: KvQuant
 /// that went uncounted before 2026-12-03, when no qwen4exp install declared a
 /// window above 2048.
 pub fn qsa_indexer_bytes(arch: &ArchConfig, context: u64) -> u64 {
+    let Some((per_layer, scores)) = qsa_indexer_terms(arch, context) else {
+        return 0;
+    };
+    let full_layers = arch
+        .full_attention_layer_mask
+        .iter()
+        .filter(|&&m| m == 1)
+        .count() as u64;
+    per_layer.saturating_mul(full_layers).saturating_add(scores)
+}
+
+/// [`qsa_indexer_bytes`]'s two terms: one full-attention layer's
+/// `QsaIndexerCacheManager` bytes, and the family state's shared score
+/// buffer. `None` off qwen4exp. Split so the MTP head's own manager (one
+/// layer, no score buffer: `crate::qwen4_mtp_budget`) prices the same rows.
+pub(crate) fn qsa_indexer_terms(arch: &ArchConfig, context: u64) -> Option<(u64, u64)> {
     let ca = &arch.compressed_attention;
     if arch.family != crate::ModelFamily::Qwen4Exp || ca.csa_compress_rate <= 0 {
-        return 0;
+        return None;
     }
     let ratio = ca.csa_compress_rate as u64;
     let blocks = context / ratio;
@@ -368,13 +388,8 @@ pub fn qsa_indexer_bytes(arch: &ArchConfig, context: u64) -> u64 {
         .saturating_add(ranks)
         .saturating_add(selected)
         .saturating_add(8);
-    let full_layers = arch
-        .full_attention_layer_mask
-        .iter()
-        .filter(|&&m| m == 1)
-        .count() as u64;
     let scores = blocks.max(1).saturating_mul(4);
-    per_layer.saturating_mul(full_layers).saturating_add(scores)
+    Some((per_layer, scores))
 }
 
 /// Bytes `GdnStateManager::new` will allocate for one session's recurrent
@@ -462,11 +477,19 @@ pub fn largest_context_within(arch: &ArchConfig, budget: u64) -> u32 {
 /// it is under FP16 (quantizing a row never makes it bigger), so the same
 /// bisection applies unchanged.
 pub fn largest_context_within_with(arch: &ArchConfig, budget: u64, quant: KvQuant) -> u32 {
-    if kv_bytes_for_context_with(arch, CONTEXT_GRANULARITY, quant) > budget {
+    largest_context_within_by(budget, &|context| {
+        kv_bytes_for_context_with(arch, context, quant)
+    })
+}
+
+/// [`largest_context_within_with`] over any per-context cost that is
+/// monotone non-decreasing in the context, for [`resolve_max_context_by`].
+pub(crate) fn largest_context_within_by(budget: u64, kv_at: &dyn Fn(u32) -> u64) -> u32 {
+    if kv_at(CONTEXT_GRANULARITY) > budget {
         return 0;
     }
     let (mut lo, mut hi) = (CONTEXT_GRANULARITY, MAX_SUPPORTED_CONTEXT);
-    if kv_bytes_for_context_with(arch, hi, quant) <= budget {
+    if kv_at(hi) <= budget {
         return hi;
     }
     // Invariant: `lo` fits and `hi` does not.
@@ -476,7 +499,7 @@ pub fn largest_context_within_with(arch: &ArchConfig, budget: u64, quant: KvQuan
         if mid <= lo {
             break;
         }
-        if kv_bytes_for_context_with(arch, mid, quant) <= budget {
+        if kv_at(mid) <= budget {
             lo = mid;
         } else {
             hi = mid;
@@ -560,6 +583,29 @@ pub fn resolve_max_context_with(
     policy: &LoadPolicy,
     quant: KvQuant,
 ) -> Result<ContextPlan, ContextRefused> {
+    resolve_max_context_by(
+        request,
+        trained,
+        default_context,
+        physical,
+        committed,
+        policy,
+        &|context| kv_bytes_for_context_with(arch, context, quant),
+    )
+}
+
+/// [`resolve_max_context_with`] over any per-context cost `kv_at` (monotone
+/// non-decreasing in the context). Every term `kv_at` prices is reported as
+/// KV in the plan and the refusals.
+pub(crate) fn resolve_max_context_by(
+    request: MaxContext,
+    trained: Option<u32>,
+    default_context: u32,
+    physical: u64,
+    committed: CommittedBytes,
+    policy: &LoadPolicy,
+    kv_at: &dyn Fn(u32) -> u64,
+) -> Result<ContextPlan, ContextRefused> {
     // **`physical == 0` means the probe is unavailable, not that the machine
     // has no memory**, which is what `runtime::physical_memory` answers off
     // macOS. Reading it as an empty budget would refuse every explicit
@@ -576,7 +622,7 @@ pub fn resolve_max_context_with(
     let ceiling = trained
         .unwrap_or(default_context)
         .min(MAX_SUPPORTED_CONTEXT);
-    let by_memory = largest_context_within_with(arch, comfortable, quant);
+    let by_memory = largest_context_within_by(comfortable, kv_at);
     let suggested = if known_machine {
         by_memory.min(ceiling)
     } else {
@@ -588,7 +634,7 @@ pub fn resolve_max_context_with(
         MaxContext::Auto => suggested,
     };
 
-    let kv_bytes = kv_bytes_for_context_with(arch, resolved, quant);
+    let kv_bytes = kv_at(resolved);
 
     // The `LoadGuard::Custom` ceiling is checked BEFORE the budget and
     // regardless of headroom -- mirroring `catalog::recommend::fit::
@@ -629,7 +675,7 @@ pub fn resolve_max_context_with(
             reserve: budget.reserve_bytes,
             physical,
             committed: committed_total,
-            largest_fitting: largest_context_within_with(arch, available, quant),
+            largest_fitting: largest_context_within_by(available, kv_at),
         }));
     }
 
@@ -651,7 +697,7 @@ pub fn resolve_max_context_with(
             resolved,
             capped_by,
             largest_fitting: if known_machine {
-                largest_context_within_with(arch, available, quant)
+                largest_context_within_by(available, kv_at)
             } else {
                 MAX_SUPPORTED_CONTEXT
             },

@@ -560,6 +560,7 @@ impl RealForwardRunner {
                 "layer {layer}: QSA indexer produced a NaN block score"
             )));
         }
+        qwen4.record_qsa_lookahead_step(position);
         qwen4.flush_gdn_norm_capture();
         qwen4.flush_layer_boundary_capture();
         qwen4.flush_attention_intermediate_capture();

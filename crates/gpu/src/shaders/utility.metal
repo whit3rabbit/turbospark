@@ -485,3 +485,19 @@ void steer_direction_fp16(
         xr[i] = half(gamma * fma(scale, float(d[i]), float(xr[i])));
     }
 }
+
+// Port-local addition: `dst[i] = src[i]` over 32-bit words as raw bits, with
+// no float load or store, so every pattern (NaN payloads, subnormals) copies
+// exactly. qwen4_exp's speculative verify copies each row's recurrent state
+// (FP32 delta-rule state, FP16 conv tails) with it inside a pass, where a
+// blit encoder cannot run (`families/qwen4/verify.rs`).
+[[kernel, max_total_threads_per_threadgroup(256)]]
+void copy_u32(
+    device const uint* src   [[buffer(0)]],
+    device uint*       dst   [[buffer(1)]],
+    constant uint&     count [[buffer(2)]],
+    uint               tid   [[thread_position_in_grid]]
+) {
+    if (tid >= count) return;
+    dst[tid] = src[tid];
+}

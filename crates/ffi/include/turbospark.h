@@ -582,10 +582,13 @@ void ts_image_buffer_free(uint8_t *bytes, size_t len);
  * configuration. Each prompt still needs to pass memory admission.
  *
  * A NON-NULL BLOCK IS A STATEMENT ABOUT THE SESSION, NOT THE NEXT TURN.
- * Acceptance is argmax(target) == proposal, exact only at temperature 0, so
- * a sampled turn decodes sequentially whatever this says -- silently, and
- * by design: this binding's own sampling default is 0.2, so a per-turn
- * warning would fire on the normal case. Send temperature 0 to speculate.
+ * The mtp drafter speculates at any temperature (a sampled round is exact
+ * rejection sampling). A block drafter ("dflash", "dflash2") speculates only
+ * at temperature 0, so on one a sampled turn decodes sequentially whatever
+ * this says -- silently, and by design: this binding's own sampling default
+ * is 0.2, so a per-turn warning would fire on the normal case. A turn under
+ * active rate control (maxTokensPerSec, or a power profile that paces or
+ * steps) decodes sequentially on either drafter.
  *
  * kvBits is the RESOLVED "off" | "2" | "3" | "4" | "3.5 (K3/V4)", and unlike
  * speculation there is no auto-detect to report here: a named width either

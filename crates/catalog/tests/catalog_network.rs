@@ -216,6 +216,26 @@ fn every_row_still_names_files_that_exist_at_the_size_it_records() {
             }
             Err(e) => findings.push(format!("{}: cannot list {sidecars}: {e}", entry.alias)),
         }
+
+        // A grafted head GGUF, at the revision the row pins for it.
+        if let Some((mtp, file)) = entry
+            .mtp
+            .as_ref()
+            .and_then(|m| m.file.as_ref().map(|f| (m, f)))
+        {
+            let head = RepoRef::new(&mtp.repo, &mtp.revision);
+            match client.file_list(&head) {
+                Ok(have) if have.iter().any(|h| h == file) => {
+                    eprintln!("  mtp head  {file} in {head}");
+                }
+                Ok(_) => findings.push(format!(
+                    "{}: {file:?} is gone from {head}; a pull would stream the trunk and \
+                     then fail on the head",
+                    entry.alias
+                )),
+                Err(e) => findings.push(format!("{}: cannot list {head}: {e}", entry.alias)),
+            }
+        }
     }
 
     assert!(

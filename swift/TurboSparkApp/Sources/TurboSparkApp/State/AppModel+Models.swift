@@ -96,6 +96,28 @@ extension AppModel {
             ? .fixed(UInt32(runtimeOptions.expertCacheSlots)) : .auto
     }
 
+    /// The speculation sessions open with, which every fit must be asked
+    /// with too, for `activeLoadGuard`'s reason: a qwen4_exp open that names
+    /// a draft depth (a block, or an adaptive cap) builds the MTP head and
+    /// its saved verify rows, so a fit asked without it shows trunk-only
+    /// figures the open then exceeds. `.auto` (the default) builds a present
+    /// qwen4_exp head at depth 2 where it fits beside the window, and the fit
+    /// counts it the same way (docs/QWEN4_EXP.md, 2026-12-09).
+    public var activeSpeculation: OpenOptions.Speculation {
+        runtimeOptions.speculation.speculation
+    }
+
+    /// The drafter sessions open with; see `activeSpeculation`.
+    public var activeSpeculativeDrafter: OpenOptions.SpeculativeDrafter {
+        runtimeOptions.speculativeDrafter.drafter
+    }
+
+    /// `activeSpeculation` and `activeSpeculativeDrafter` as a cache-key
+    /// term, so a ladder or ranking reloads when either changes.
+    public var fitSpeculationKey: String {
+        "\(runtimeOptions.speculation.rawValue)/\(runtimeOptions.speculativeDrafter.rawValue)"
+    }
+
     /// The context window a fit should be computed at.
     ///
     /// **Read off the SESSION when there is one.** `SessionInfo` holds what
@@ -126,7 +148,9 @@ extension AppModel {
             context: activeFitContext,
             expertCacheSlots: activeCacheSlots,
             loadGuard: activeLoadGuard,
-            probe: probe)) ?? []
+            probe: probe,
+            speculation: activeSpeculation,
+            speculativeDrafter: activeSpeculativeDrafter)) ?? []
     }
 
     /// Reuse this machine's saved ranking. On a cache miss, try the offline
@@ -140,6 +164,8 @@ extension AppModel {
         let context = activeFitContext
         let slots = activeCacheSlots
         let guardTier = activeLoadGuard
+        let speculation = activeSpeculation
+        let drafter = activeSpeculativeDrafter
         let key = ModelRecommendationCache.Key(
             telemetry: telemetry ?? TurboSparkSession.systemTelemetry,
             configuration: fitRecommendationConfigurationID,
@@ -150,14 +176,18 @@ extension AppModel {
                 try TurboSparkCatalog.recommend(
                     context: context,
                     expertCacheSlots: slots,
-                    loadGuard: guardTier)
+                    loadGuard: guardTier,
+                    speculation: speculation,
+                    speculativeDrafter: drafter)
             }.value
             guard probeIfNeeded, !offline.contains(where: \.runs) else { return offline }
 
             for try await event in TurboSparkCatalog.recommendWithProgress(
                 context: context,
                 expertCacheSlots: slots,
-                loadGuard: guardTier
+                loadGuard: guardTier,
+                speculation: speculation,
+                speculativeDrafter: drafter
             ) {
                 switch event {
                 case .progress(let completed, let total):
@@ -181,6 +211,7 @@ extension AppModel {
             String(runtimeOptions.expertCacheSlots),
             runtimeOptions.loadGuard.rawValue,
             String(runtimeOptions.loadGuardCustomBytes),
+            fitSpeculationKey,
         ].joined(separator: ":")
     }
 
@@ -217,8 +248,9 @@ extension AppModel {
         if runtimeOptions.minAutoContextTokens > 0 {
             options.minAutoContext = runtimeOptions.minAutoContextTokens
         }
-        options.speculation = runtimeOptions.speculation.speculation
-        options.speculativeDrafter = runtimeOptions.speculativeDrafter.drafter
+        // The same accessors every fit is asked with.
+        options.speculation = activeSpeculation
+        options.speculativeDrafter = activeSpeculativeDrafter
         // `.auto` asks for 4-bit ONLY on a checkpoint the manifest itself
         // says would accept it (`ModelFeatureDescriptor.kvQuantEligible`,
         // mirroring the engine's own `--kv-bits` refusal rule) -- an

@@ -100,7 +100,7 @@ pub(crate) use state::RealQwenState;
 /// model -- but nothing here enforces that, because the interesting
 /// failure (both asked for) is better refused where the drafter is chosen,
 /// with the caller's names in the message.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DraftPolicies {
     pub mtp: MtpDraftPolicy,
     pub dflash: DflashDraftPolicy,

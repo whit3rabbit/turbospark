@@ -1619,9 +1619,9 @@ request metadata powers deterministic regeneration and the Gallery carousel.
 | `ts_model_move(install_id, library_id, free_bytes, cb, ud, out)` | blocking move between libraries, byte progress only. Swift: `async move(installId:to:freeBytes:progress:)` |
 | `ts_model_move_cancel()` | stop the move in flight. Swift: `cancelMove()` |
 | `ts_store_import_moved_root(root, out)` | register a moved store as a library. Swift: `importMovedRoot(_:)` |
-| `ts_recommend_json(context, options_json, out)` | rank curated models by hardware fit; `options_json` takes `loadGuard` and may be NULL; each row also carries `evidence` (`discovered` / `caveat` / `runs` / `verified`) and `suspicious` |
+| `ts_recommend_json(context, options_json, out)` | rank curated models by hardware fit; `options_json` takes `loadGuard`, `speculation` and `speculativeDrafter` (the open's spellings) and may be NULL; each row also carries `evidence` (`discovered` / `caveat` / `runs` / `verified`), `suspicious`, and `mtpBytes` (the qwen4_exp MTP head inside `countedBytes`, probed rows with a head file only) |
 | `ts_probe_json(repo, file, sidecar, out)` | header-only, no download |
-| `ts_context_ladder_json(model_path, options_json, out)` | memory cost per context rung for installed model |
+| `ts_context_ladder_json(model_path, options_json, out)` | memory cost per context rung for installed model; with a draft depth in `speculation`, a qwen4_exp install with a head counts it per rung (`mtpBytes`, `mtpDraftDepth`) |
 | `ts_repo_variants_json(repo, out)` | list all GGUF variants published by repository |
 | `ts_hub_search_json(query, options_json, out)` | live Hugging Face text-model search, one list request, advisory metadata only (`archHint` is "architecture recognized", never "compatible"). A failed request is a `status`, not an error code. Swift: `hubSearch(query:limit:sort:format:refresh:)` |
 | `ts_hub_check_json(repo, options_json, out)` | compatibility verdict for ONE repository as a `state` (`runnable`, `refused`, `needsAuth`, `unavailable`); never fails for several or zero GGUF files. `file` re-reads that quantization's header for its own fit. Swift: `hubCheck(repo:sidecarHint:file:context:...)` |

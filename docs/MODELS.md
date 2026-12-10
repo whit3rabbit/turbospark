@@ -439,6 +439,15 @@ streams through -- one install, one resident index, no second artifact.
 Leave the field out entirely for every other row -- it exists only where the
 weights repository and the head repository genuinely differ.
 
+A GGUF row may instead name a head FILE: `mtp.file` is a standalone head GGUF
+in `mtp.repo` at `mtp.revision`, which may be the trunk's own repository at a
+later revision. The walk installs the trunk, then
+`repack::graft_qwen4exp_mtp_head_from` grafts the head onto it (read over HTTP
+ranges, no staged copy). With `pull --reuse-trunk-from <alias>` only the head
+is fetched and the named install is cloned, never written.
+`qwen4-35b-a3b-q4kxl-mtp` is the one such row; validation refuses a file on a
+non-GGUF row or a name that does not end in `.gguf`.
+
 ---
 
 ## The `measured` block

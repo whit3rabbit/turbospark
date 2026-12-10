@@ -60,6 +60,67 @@ pub fn map_qwen4_exp_layer(suffix: &str, layer: usize) -> Option<GgufMapping> {
     }
 }
 
+/// The `qwen4exp` multi-token-prediction head's `nextn.*` tensors (suffixes
+/// of the one `blk.<num_layers>.` block), mapped to the `mtp.*` names the
+/// head contract fixes. Every OTHER tensor of that block is an ordinary
+/// trunk-shaped layer and maps through [`map_qwen4_exp_layer`] at index
+/// `num_layers`, so the runtime can run the head as layer `num_layers` with
+/// the trunk's encoders. Read off `unsloth/Qwen4-35B-A3B-GGUF`'s
+/// `MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf` header (2026-12-07). The mixer's three
+/// names mirror the trunk's `hyper_connection_mixer.*` (`output_hc_*`).
+pub fn map_qwen4_exp_mtp_nextn(suffix: &str) -> Option<String> {
+    let name = match suffix {
+        "nextn.eh_proj.weight" => "mtp.fc.weight",
+        "nextn.enorm.weight" => "mtp.pre_fc_norm_embedding.weight",
+        "nextn.hnorm.weight" => "mtp.pre_fc_norm_hidden.weight",
+        "nextn.hc_head_norm.weight" => "mtp.hyper_connection_mixer.hc_norm.weight",
+        "nextn.hc_head_down.weight" => "mtp.hyper_connection_mixer.input_mix_weight_down.weight",
+        "nextn.hc_head_up.weight" => "mtp.hyper_connection_mixer.input_mix_weight_up.weight",
+        _ => return None,
+    };
+    Some(name.to_string())
+}
+
+/// The exact suffix set of a `qwen4exp` head block AFTER `defuse.rs` split
+/// `hc_{attn,ffn}_down_inject`. A head block is ingested only when it holds
+/// exactly these; anything else is skipped whole and the trunk installs as
+/// before. No PLE, GDN or norm-sandwich tensor: the head is one full
+/// attention (QSA) layer plus the `nextn` adapters.
+pub const QWEN4EXP_MTP_HEAD_SUFFIXES: [&str; 32] = [
+    "attn_q.weight",
+    "attn_k.weight",
+    "attn_v.weight",
+    "attn_output.weight",
+    "attn_q_norm.weight",
+    "attn_k_norm.weight",
+    "indexer.q_proj.weight",
+    "indexer.k_proj.weight",
+    "indexer.q_norm.weight",
+    "indexer.k_norm.weight",
+    "ffn_gate_inp.weight",
+    "ffn_gate_inp_shexp.weight",
+    "ffn_gate_shexp.weight",
+    "ffn_up_shexp.weight",
+    "ffn_down_shexp.weight",
+    "ffn_gate_exps.weight",
+    "ffn_up_exps.weight",
+    "ffn_down_exps.weight",
+    "hc_attn_norm.weight",
+    "hc_attn_down.weight",
+    "hc_attn_up.weight",
+    "hc_attn_inject.weight",
+    "hc_ffn_norm.weight",
+    "hc_ffn_down.weight",
+    "hc_ffn_up.weight",
+    "hc_ffn_inject.weight",
+    "nextn.eh_proj.weight",
+    "nextn.enorm.weight",
+    "nextn.hnorm.weight",
+    "nextn.hc_head_norm.weight",
+    "nextn.hc_head_down.weight",
+    "nextn.hc_head_up.weight",
+];
+
 /// The final hyper-connection mixer lives at model scope in the runtime.
 pub fn map_qwen4_exp_top_level(name: &str) -> Option<GgufMapping> {
     let prefix = "language_model.model.hyper_connection_mixer.";

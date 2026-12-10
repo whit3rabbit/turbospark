@@ -31,6 +31,7 @@ mod mtp_verify;
 mod ngram_hash;
 mod ngram_table;
 mod packed_experts_layout;
+mod qwen4_mtp_budget;
 mod resident_buffer;
 mod resident_index;
 pub mod safetensors;
@@ -105,10 +106,18 @@ pub use ngram_table::{
     NGRAM_HEADER_MAX_BYTES, NGRAM_TABLE_BLOB, NGRAM_TABLE_DIR, NGRAM_TABLE_HEADER,
 };
 pub use packed_experts_layout::{
-    load as load_packed_experts_layout, load_from as load_packed_layout_from, ExpertEntry,
-    LayerLayout, PackedExpertsLayout, SubTensorEntry,
+    load as load_packed_experts_layout, load_from as load_packed_layout_from,
+    load_mtp_layers as load_packed_experts_mtp_layers, ExpertEntry, LayerLayout,
+    PackedExpertsLayout, SubTensorEntry,
     DEFAULT_MAX_BYTES as PACKED_EXPERTS_LAYOUT_DEFAULT_MAX_BYTES, PACKED_EXPERTS_DIR,
     PACKED_VISION_DIR,
+};
+pub use qwen4_mtp_budget::{
+    largest_context_within_with_qwen4_mtp, qwen4_mtp_draft_bytes, qwen4_mtp_head_arch,
+    qwen4_mtp_head_context_bytes, qwen4_mtp_head_expert_stride, qwen4_mtp_request_for_install,
+    qwen4_row_state_row_bytes, resolve_max_context_with_qwen4_mtp, Qwen4MtpBytes, Qwen4MtpPlan,
+    Qwen4MtpRefused, Qwen4MtpRequest, QWEN4_MTP_SCRATCH_ROWS, QWEN4_PLE_CONV_HISTORY,
+    QWEN4_ROW_STATE_MAX_ROWS,
 };
 pub use resident_buffer::ResidentBuffer;
 pub use resident_index::{

@@ -36,6 +36,7 @@ pub(super) fn probe_fit(
         // substituted by `recommend::from_entry`, which is a different
         // question and a different call.
         measured_counted: None,
+        mtp_draft: None,
     };
     let fit = catalog::fit(&shape, physical, context, slots, guard);
     let ladder = catalog::context_ladder(&shape, physical, slots, guard, trained);
@@ -72,6 +73,9 @@ pub(super) fn ladder_json(rungs: &[catalog::LadderRung]) -> Vec<serde_json::Valu
             json!({
                 "context": r.context,
                 "kvBytes": r.kv_bytes,
+                // The MTP drafter's bytes at this window, already inside
+                // `counted`. 0 when no draft depth is counted.
+                "mtpBytes": r.mtp_bytes,
                 "counted": r.counted,
                 "verdict": verdict_name(r.verdict),
                 "runs": r.verdict.runs(),
@@ -136,6 +140,7 @@ pub(crate) fn context_ladder_json(
     path: &str,
     slots: model_io::ExpertCacheSlots,
     guard: model_io::LoadGuard,
+    draft: &DraftRequest,
 ) -> Result<String, String> {
     let dir = std::path::Path::new(path);
     let arch = repack::peek_manifest_arch(dir)?;
@@ -144,19 +149,107 @@ pub(crate) fn context_ladder_json(
     if physical == 0 {
         return Err("no physical memory probe available on this platform".to_string());
     }
+    let mtp_draft = install_mtp_draft(dir, &arch, draft);
     let shape = catalog::Shape {
         install_bytes: catalog::directory_bytes(dir),
         expert_stride: expert_stride_of(dir, &arch),
         arch: Some(arch),
         measured_counted: None,
+        mtp_draft,
     };
     let rungs = catalog::context_ladder(&shape, physical, slots, guard, trained);
     Ok(json!({
         "path": path,
         "trainedContext": trained,
+        // The MTP draft depth the rungs count (an adaptive open's cap, or
+        // `auto`'s 2), 0 when none: `off`, a block drafter, another family,
+        // or an install without a head. Under `auto` a rung the head does not
+        // fit beside counts none (`mtpBytes` 0): the open drops it there.
+        "mtpDraftDepth": mtp_draft.map_or(0, |d| d.depth),
         "rungs": ladder_json(&rungs),
     })
     .to_string())
+}
+
+/// The speculation a host will open with, as the fit reads it: the open's
+/// own `speculation` and `speculativeDrafter`, parsed by the open's own
+/// parsers so the two cannot accept different spellings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct DraftRequest {
+    pub speculation: runtime::Speculation,
+    pub drafter: runtime::SpeculativeDrafter,
+}
+
+impl DraftRequest {
+    pub(crate) fn parse(
+        speculation: &Option<serde_json::Value>,
+        drafter: Option<&str>,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            speculation: crate::open::speculation(speculation)?,
+            drafter: crate::open::drafter(drafter)?,
+        })
+    }
+
+    /// The MTP draft an open would build a head at when the install carries
+    /// one, without an install to ask: a block, or an adaptive open's CAP
+    /// (the head's state is sized by the deepest round); `auto` at
+    /// `MtpDraftPolicy::AUTO_DEPTH`, optional (on by default for a headed
+    /// qwen4_exp install, docs/QWEN4_EXP.md 2026-12-09, and dropped where it
+    /// does not fit); depth 0 for `off` and a block drafter. For an install,
+    /// [`install_mtp_draft`] asks the open's own policy instead.
+    pub(crate) fn catalog_draft(&self) -> catalog::DraftAsk {
+        if matches!(
+            self.drafter,
+            runtime::SpeculativeDrafter::Dflash | runtime::SpeculativeDrafter::Dflash2
+        ) {
+            return catalog::DraftAsk::default();
+        }
+        match self.speculation {
+            runtime::Speculation::Block(n) | runtime::Speculation::Adaptive(n) => {
+                catalog::DraftAsk {
+                    depth: n as usize,
+                    optional: false,
+                }
+            }
+            runtime::Speculation::Auto => catalog::DraftAsk {
+                depth: runtime::MtpDraftPolicy::AUTO_DEPTH,
+                optional: true,
+            },
+            runtime::Speculation::Off => catalog::DraftAsk::default(),
+        }
+    }
+}
+
+/// The MTP head an open of the install at `dir` would build, decided by the
+/// open's own `resolve_drafter` and `draft_policies` (the resident index,
+/// kilobytes) and sized by its `mtpLayers` stride: what
+/// `runtime::resolve_open_context` counts, so the ladder and the open agree.
+fn install_mtp_draft(
+    dir: &std::path::Path,
+    arch: &model_io::ArchConfig,
+    draft: &DraftRequest,
+) -> Option<catalog::MtpDraft> {
+    if arch.family != model_io::ModelFamily::Qwen4Exp || draft.catalog_draft().depth == 0 {
+        return None;
+    }
+    let choice = runtime::resolve_drafter(draft.drafter, dir);
+    let (depth, optional) = match runtime::draft_policies(&choice, draft.speculation).mtp {
+        runtime::MtpDraftPolicy::Fixed(depth) => (depth, false),
+        // `auto` opens a present head at depth 2 unless the open declines it
+        // (`runtime::resolve_open_context`): a vision tower always does, and
+        // a window it does not fit beside does, which the fit models with
+        // `optional`. Headless installs fall out below (no stride).
+        runtime::MtpDraftPolicy::Auto if !arch.vision.is_active() => {
+            (runtime::MtpDraftPolicy::AUTO_DEPTH, true)
+        }
+        _ => return None,
+    };
+    Some(catalog::MtpDraft {
+        depth,
+        head_expert_stride: model_io::qwen4_mtp_head_expert_stride(dir)?,
+        optional,
+    })
 }
 
 /// One routed expert's bytes for an install on disk, or `None` when it is
@@ -229,6 +322,7 @@ pub(crate) fn recommend_json_with_progress<F>(
     slots: model_io::ExpertCacheSlots,
     guard: model_io::LoadGuard,
     probe: bool,
+    draft: &DraftRequest,
     mut on_progress: F,
 ) -> Result<String, String>
 where
@@ -239,12 +333,15 @@ where
     let entries: Vec<&catalog::CatalogEntry> = catalog.entries().collect();
     let context_val = context.unwrap_or(4096);
     let recommendations = if probe {
-        catalog::recommend_catalog_probed_with_progress(
+        // The offline arm below has no shape for any row, so it has no head
+        // to count either; only the probed arm sizes one.
+        catalog::recommend_catalog_probed_with_draft(
             &entries,
             &catalog::Client::with_timeout(std::time::Duration::from_secs(15)),
             &machine,
             context_val,
             slots,
+            draft.catalog_draft(),
             |done, total| on_progress(done as u32, total as u32),
         )?
     } else {
@@ -270,6 +367,10 @@ where
                 // the distinction `CountedSource` exists for and the one the
                 // detail pane presented as "Zero KB" before it had this.
                 "countedSource": counted_source(r.fit.counted_source),
+                // The qwen4_exp MTP drafter's bytes, already inside
+                // `countedBytes`: nonzero only on the probed arm, for a row
+                // that pins a head file, when the options name a depth.
+                "mtpBytes": r.fit.mtp_bytes,
                 "installBytes": r.fit.mapped,
                 "slotCacheSlots": r.fit.slots,
                 "largestContext": r.fit.largest_context,
@@ -295,3 +396,7 @@ where
         .collect();
     serde_json::to_string(&rows).map_err(|e| e.to_string())
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "fit_tests.rs"]
+mod tests;

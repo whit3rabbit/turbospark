@@ -402,6 +402,53 @@ pub const KNOBS: &[Knob] = &[
         engagement: &[on("1", "qwen4_prefill_q8_mma")],
     },
     Knob {
+        // The qwen4_exp speculative verify on the matrix-unit grouped pair
+        // when the prefill takes it (a prefill default). Changes nothing
+        // without an MTP head, so pair it with an `~mtp:N` arm. KL-bounded at
+        // the prefill gate's bar: crates/bench/tests/qwen4exp_verify_mma_kl_gate.rs.
+        // The runtime takes it by default since 2026-12-09 (user decision,
+        // docs/QWEN4_EXP.md); the worker pins `<unset>` to the exact verify
+        // (`worker::open`) so ledgers recorded before that keep their meaning.
+        name: "qwen4_verify_mma",
+        env: "TURBOSPARK_QWEN4_VERIFY_MMA",
+        values: &["<unset>", "1"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::KlBounded,
+        families: &["qwen4exp"],
+        quotable: true,
+        doc: "docs/QWEN4_EXP.md",
+        engagement: &[on("1", "qwen4_verify_mma")],
+    },
+    Knob {
+        // An adaptive arm's plain rounds (`~mtp:Na`, depth 0): the head row
+        // each one owes is primed in its own step ("0") instead of batched
+        // before the next drafting round. Bit-exact either way
+        // (`qwen4exp_mtp_gate.rs`); only the plain round's cost moves.
+        name: "qwen4_mtp_defer",
+        env: "TURBOSPARK_QWEN4_MTP_DEFER",
+        values: &["<unset>", "0"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::BitExact,
+        families: &["qwen4exp"],
+        quotable: true,
+        doc: "docs/QWEN4_EXP.md",
+        engagement: &[off("0", "qwen4_mtp_deferred_prime")],
+    },
+    Knob {
+        // The adaptive controller's round costs on qwen4_exp, in plain
+        // decode steps by depth. Only changes which depth each round
+        // proposes, so output is identical at any setting.
+        name: "qwen4_depth_costs",
+        env: "TURBOSPARK_QWEN4_DEPTH_COSTS",
+        values: &["<unset>", "1.6,1.8,2.3"],
+        read_at: ReadAt::ProcessCached,
+        exactness: Exactness::BitExact,
+        families: &["qwen4exp"],
+        quotable: true,
+        doc: "docs/QWEN4_EXP.md",
+        engagement: &[on("*", "qwen4_depth_costs_tuned")],
+    },
+    Knob {
         // The routed batch's read-ahead: the next sub-batch's pread under
         // the GPU running the previous one. Slot choice only, so exact. The
         // line prints only when a sub-batch actually read ahead, so an arm
@@ -979,6 +1026,51 @@ pub const KNOBS: &[Knob] = &[
         quotable: true,
         doc: "docs/QWEN4_EXP.md",
         engagement: &[on("1", "qsa_force_dense")],
+    },
+    Knob {
+        // TurboQuant KV-cache quantization width read by tslab-worker at open.
+        name: "kv_bits",
+        env: "TURBOSPARK_KV_BITS",
+        values: &["<unset>", "off", "2", "3", "3.5", "4"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::KlBounded,
+        families: &[],
+        quotable: true,
+        doc: "docs/ENV.md",
+        engagement: &[
+            on("2", "kv_bits_2"),
+            on("3", "kv_bits_3"),
+            on("3.5", "kv_bits_3_5"),
+            on("4", "kv_bits_4"),
+            off("off", "kv_bits_2"),
+            off("off", "kv_bits_3"),
+            off("off", "kv_bits_3_5"),
+            off("off", "kv_bits_4"),
+        ],
+    },
+    Knob {
+        // Pool-then-discard raw-key ring mode for QSA indexer (qwen4_exp).
+        name: "qsa_index_pool",
+        env: "TURBOSPARK_QSA_INDEX_POOL",
+        values: &["<unset>", "0", "1"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::KlBounded,
+        families: &["qwen4exp"],
+        quotable: true,
+        doc: "docs/ENV.md",
+        engagement: &[on("1", "qsa_index_pool"), off("0", "qsa_index_pool")],
+    },
+    Knob {
+        // Diagnostic: log per-step temporal and cross-layer QSA block Jaccard.
+        name: "qsa_lookahead_diag",
+        env: "TURBOSPARK_QSA_LOOKAHEAD_DIAG",
+        values: &["<unset>", "1"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::KlBounded,
+        families: &["qwen4exp"],
+        quotable: false,
+        doc: "docs/ENV.md",
+        engagement: &[on("1", "qsa_lookahead_diag")],
     },
     Knob {
         name: "read_qos",
@@ -1560,11 +1652,21 @@ mod tests {
             ("mapped_demand_prep", "advice", "mapped_demand_advice"),
             ("mapped_demand_prep", "touch", "mapped_demand_touch"),
             ("qsa_force_dense", "1", "qsa_force_dense"),
+            ("kv_bits", "4", "kv_bits_4"),
+            ("kv_bits", "3.5", "kv_bits_3_5"),
+            ("qsa_index_pool", "1", "qsa_index_pool"),
+            ("qsa_lookahead_diag", "1", "qsa_lookahead_diag"),
         ] {
             let env = env(by_name(name).unwrap().env, value);
             let v = engagement_violations(&env, &[], &[]);
             assert_eq!(v.len(), 1, "{name}={value} with no line: {v:?}");
             assert!(engagement_violations(&env, &[], &[line.into()]).is_empty());
+        }
+        {
+            let env = env(by_name("kv_bits").unwrap().env, "off");
+            assert!(engagement_violations(&env, &[], &[]).is_empty());
+            let v = engagement_violations(&env, &[], &["kv_bits_4".into()]);
+            assert_eq!(v.len(), 1, "kv_bits=off with kv_bits_4 active: {v:?}");
         }
         for name in [
             "batched_gemv",

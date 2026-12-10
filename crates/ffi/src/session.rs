@@ -86,9 +86,10 @@ pub struct SessionCore {
     /// session does not draft ahead. Resolved at open, where the drafter's
     /// state is allocated.
     ///
-    /// **A block here is necessary and not sufficient**: acceptance is
-    /// `argmax(target) == proposal`, exact only at temperature 0, so
-    /// `generate` gates on the TURN's shaping as well. A plain `usize`
+    /// **A block here is necessary and not sufficient**: `generate` also
+    /// gates on the TURN (`generate::turn_block`): a block drafter serves
+    /// temperature 0 only, and a rate-capped turn decodes sequentially. A
+    /// plain `usize`
     /// rather than a `runtime::SpeculationPlan` because that type is
     /// macOS-only and this struct is not; the human-readable half of the
     /// plan is already carried in `info.speculation`.
@@ -98,6 +99,12 @@ pub struct SessionCore {
     /// block is `Some`; kept beside it as a plain `bool` for the same reason
     /// the block is a plain `usize`.
     pub(crate) speculation_adaptive: bool,
+    /// Whether `speculation_block` drafts with the STEP drafter (an MTP
+    /// head), whose sampled rounds are exact rejection sampling, so a
+    /// sampled turn speculates too. `false` for a block drafter (temperature
+    /// 0 only) and when there is no block. A plain `bool` for the same
+    /// reason the block is a plain `usize`.
+    pub(crate) speculation_step_drafter: bool,
     /// The guard tier this session actually opened under (vision memory
     /// sidecar Part B3). Carried so a later image's pixel-budget clamp
     /// resolves against the SAME tier `maxContext` did, never a second,

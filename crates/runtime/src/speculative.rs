@@ -33,7 +33,7 @@ use crate::producer::SpeculativeProducer;
 use crate::raw_completion::{
     CancelFlag, RawDecodeProgress, RawDecodeResult, StopReason, TokenSink, NEVER,
 };
-use crate::speculative_adaptive::AdaptiveDepth;
+use crate::speculative_adaptive::{AdaptiveDepth, DepthControl, EstimatedDepth};
 
 /// How many tokens a round proposes. Block 2 is the measured optimum on the
 /// one real drafter (`docs/MTP.md`: 1.44x, against 1.03x at 4 and 0.71x at
@@ -142,6 +142,12 @@ pub fn run_raw_completion_speculative_adaptive<P: SpeculativeProducer>(
 
 /// [`run_raw_completion_speculative_adaptive`], polling `cancel` the way
 /// [`run_raw_completion_speculative_cancellable`] does.
+///
+/// A producer that prices its rounds (`SpeculativeProducer::depth_costs`,
+/// qwen4_exp's MTP head) gets [`EstimatedDepth`] instead of the hysteresis
+/// controller: its floor is depth 0, a plain decode round, so `floor` (the
+/// hysteresis controller's, the measured fixed optimum of another drafter)
+/// does not apply to it.
 #[allow(clippy::too_many_arguments)]
 pub fn run_raw_completion_speculative_adaptive_cancellable<P: SpeculativeProducer>(
     producer: &mut P,
@@ -155,6 +161,20 @@ pub fn run_raw_completion_speculative_adaptive_cancellable<P: SpeculativeProduce
     cancel: CancelFlag<'_>,
     on_progress: impl FnMut(RawDecodeProgress),
 ) -> Result<RawDecodeResult, RuntimeError> {
+    let cap_held = AdaptiveDepth::tile_cap(cap, verify_tile_rows());
+    let mut estimate;
+    let mut hysteresis;
+    let controller: &mut dyn DepthControl = match producer.depth_costs() {
+        Some(costs) => {
+            foundation::engaged!("adaptive_depth_estimate");
+            estimate = EstimatedDepth::new(cap_held, costs);
+            &mut estimate
+        }
+        None => {
+            hysteresis = AdaptiveDepth::new(floor, cap_held);
+            &mut hysteresis
+        }
+    };
     run_speculative(
         producer,
         tokenizer,
@@ -163,11 +183,39 @@ pub fn run_raw_completion_speculative_adaptive_cancellable<P: SpeculativeProduce
         max_context,
         vocab_size,
         cap,
-        Some(AdaptiveDepth::new(
-            floor,
-            AdaptiveDepth::tile_cap(cap, verify_tile_rows()),
-        )),
+        Some(controller),
         cancel,
+        on_progress,
+    )
+}
+
+/// The adaptive loop with the caller's own [`DepthControl`]: the gates'
+/// forced depth schedules, and a lab arm that wants a controller the
+/// runtime does not pick. `cap` is the deepest round (the drafter must be
+/// open at least that deep); every depth the controller returns is clamped
+/// to it, and 0 is a plain round.
+#[allow(clippy::too_many_arguments)]
+pub fn run_raw_completion_speculative_with_depth<P: SpeculativeProducer>(
+    producer: &mut P,
+    tokenizer: &MfTokenizer,
+    prompt_ids: &[TokenId],
+    config: &GenerationConfig,
+    max_context: u32,
+    vocab_size: usize,
+    cap: usize,
+    controller: &mut dyn DepthControl,
+    on_progress: impl FnMut(RawDecodeProgress),
+) -> Result<RawDecodeResult, RuntimeError> {
+    run_speculative(
+        producer,
+        tokenizer,
+        prompt_ids,
+        config,
+        max_context,
+        vocab_size,
+        cap,
+        Some(controller),
+        NEVER,
         on_progress,
     )
 }
@@ -199,7 +247,7 @@ fn run_speculative<P: SpeculativeProducer>(
     max_context: u32,
     vocab_size: usize,
     block: usize,
-    mut adaptive: Option<AdaptiveDepth>,
+    mut adaptive: Option<&mut dyn DepthControl>,
     cancel: CancelFlag<'_>,
     mut on_progress: impl FnMut(RawDecodeProgress),
 ) -> Result<RawDecodeResult, RuntimeError> {
@@ -451,7 +499,13 @@ fn run_speculative<P: SpeculativeProducer>(
     // Draft and verify wall time of the copy rounds alone.
     let mut copy_ph = [std::time::Duration::ZERO; 2];
     // Rounds per proposed depth, so an adaptive run shows where it sat.
+    // Index 0 counts plain rounds (adaptive depth 0).
     let mut stat_depth = vec![0usize; widest + 1];
+    // Plain rounds: their count, their wall time, and the time the producer
+    // spent bringing a deferring drafter level (`sync_drafter`).
+    let mut stat_plain = 0usize;
+    let mut plain_time = std::time::Duration::ZERO;
+    let mut sync_time = std::time::Duration::ZERO;
 
     'rounds: loop {
         // `next` was sampled but not yet fed. Committing it first is what
@@ -475,6 +529,64 @@ fn run_speculative<P: SpeculativeProducer>(
         let budget_room = (config.max_new_tokens as usize).saturating_sub(sink.generated);
         let context_room = (max_context as usize).saturating_sub(position);
         let wanted = adaptive.as_ref().map_or(block, |a| a.depth().min(block));
+
+        // -- A PLAIN round (adaptive depth 0): the target decodes `next`
+        //    alone, as the sequential loop would, and the producer keeps its
+        //    drafter level (`plain_step`: the drafter row at `base - 1`,
+        //    written now or deferred to `sync_drafter`). Nothing is proposed
+        //    or verified, so there is no checkpoint, rollback or record: the
+        //    target's `produce` records its own row. The invariants every
+        //    round ends on still hold: the target covers `[0, base + 1)`,
+        //    the drafter `[0, base)` once synced, and `position` is the
+        //    history's length.
+        if wanted == 0 {
+            if producer.drafts_block_passes() {
+                return Err(RuntimeError::SpeculationUnavailable(
+                    "a plain round (adaptive depth 0) keeps a step drafter level; the block \
+                     drafter has no plain-round sync"
+                        .to_string(),
+                ));
+            }
+            let t_plain = Instant::now();
+            producer
+                .plain_step(next, base, &mut logits)
+                .map_err(RuntimeError::Producer)?;
+            plain_time += t_plain.elapsed();
+            stat_plain += 1;
+            stat_depth[0] += 1;
+            position = sink.history.len();
+            if let Some(a) = adaptive.as_mut() {
+                a.observe_plain();
+            }
+            next_margin = row_margin(&logits);
+            next = if sampled {
+                let p = shaped_distribution(
+                    LogitsView::new(&logits),
+                    &config.shaping,
+                    &sink.history,
+                    sink.generated as u64,
+                )?;
+                let token = p.draw(config.shaping.seed(), draw_step) as TokenId;
+                draw_step += 1;
+                token
+            } else {
+                select(
+                    LogitsView::new(&logits),
+                    &config.shaping,
+                    &sink.history,
+                    sink.generated as u64,
+                )?
+            };
+            continue 'rounds;
+        }
+        // A drafting round needs the drafter level first: plain rounds may
+        // have deferred its rows. A no-op when none did.
+        let t_sync = Instant::now();
+        producer.sync_drafter().map_err(RuntimeError::Producer)?;
+        let synced = t_sync.elapsed();
+        sync_time += synced;
+        ph[0] += synced;
+
         let round_block = wanted.min(budget_room).min(context_room);
         // A round shortened by the budget or the window says nothing about
         // acceptance, so it must not feed the controller.
@@ -961,6 +1073,13 @@ fn run_speculative<P: SpeculativeProducer>(
         ph[6] += t_bonus.elapsed();
     }
 
+    // A run that ended after plain rounds leaves the drafter behind by the
+    // rows they deferred. Level it, so a continued turn can reuse the prefix
+    // with the drafter open (`try_reuse_prefix` heals at most one row).
+    let t_sync = Instant::now();
+    producer.sync_drafter().map_err(RuntimeError::Producer)?;
+    sync_time += t_sync.elapsed();
+
     if stats {
         let per_round = stat_accepted as f64 / stat_rounds.max(1) as f64;
         eprintln!(
@@ -987,6 +1106,16 @@ fn run_speculative<P: SpeculativeProducer>(
             .map(|(d, n)| format!("{d}:{n}"))
             .collect();
         eprintln!("[spec-stats] rounds per depth: {}", depths.join(" "));
+        // An adaptive run's plain rounds (depth 0) are not in `rounds=` or
+        // `committed/round`, which describe drafting rounds only.
+        if adaptive.is_some() {
+            eprintln!(
+                "[spec-stats] plain rounds={stat_plain} ms/plain-round={:.2} \
+                 drafter-sync-ms={:.2}",
+                plain_time.as_secs_f64() * 1000.0 / stat_plain.max(1) as f64,
+                sync_time.as_secs_f64() * 1000.0
+            );
+        }
         eprintln!(
             "[spec-stats] prompt-copy rounds={} accepted={} (cap {copy_max}) ms/copy-round: \
              sync={:.2} verify={:.2}",

@@ -295,11 +295,17 @@ unsafe fn recommend_json_impl(
             .map_err(|e| (abi::TS_ERR_INVALID_ARGUMENT, e))?;
         let slots = crate::wire::expert_cache_slots(&options.expert_cache_slots)
             .map_err(|e| (abi::TS_ERR_INVALID_ARGUMENT, e))?;
+        let draft = models::DraftRequest::parse(
+            &options.speculation,
+            options.speculative_drafter.as_deref(),
+        )
+        .map_err(|e| (abi::TS_ERR_INVALID_ARGUMENT, e))?;
         let json = models::recommend_json_with_progress(
             ctx,
             slots,
             guard,
             options.probe,
+            &draft,
             |done, total| {
                 if let Some(f) = cb {
                     unsafe { f(userdata, done, total) };
@@ -427,7 +433,12 @@ pub unsafe extern "C" fn ts_context_ladder_json(
             .map_err(|e| (abi::TS_ERR_INVALID_ARGUMENT, e))?;
         let slots = crate::wire::expert_cache_slots(&options.expert_cache_slots)
             .map_err(|e| (abi::TS_ERR_INVALID_ARGUMENT, e))?;
-        let json = models::context_ladder_json(path, slots, guard)
+        let draft = models::DraftRequest::parse(
+            &options.speculation,
+            options.speculative_drafter.as_deref(),
+        )
+        .map_err(|e| (abi::TS_ERR_INVALID_ARGUMENT, e))?;
+        let json = models::context_ladder_json(path, slots, guard, &draft)
             .map_err(|e| (abi::TS_ERR_INVALID_ARGUMENT, e))?;
         strings::emit(&json, out).map_err(|e| (abi::TS_ERR_INVALID_ARGUMENT, e))
     })

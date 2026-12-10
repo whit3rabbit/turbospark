@@ -1828,6 +1828,7 @@ fn variant_fit_summary(probe: &ProbeReport, total_bytes: u64, hub: &HubClient<'_
         expert_stride: probe.expert_stride,
         arch: probe.arch.clone(),
         measured_counted: None,
+        mtp_draft: None,
     };
     let mut fit = calculate_fit(
         &shape,

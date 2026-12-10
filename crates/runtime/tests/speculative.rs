@@ -23,8 +23,9 @@ use selection::ShapingConfig;
 use tokenizer::MfTokenizer;
 use turbospark_runtime::{
     run_raw_completion, run_raw_completion_speculative, run_raw_completion_speculative_adaptive,
-    run_raw_completion_speculative_cancellable, GenerationConfig, LogitProducer, RawDecodeProgress,
-    RawDecodeResult, RuntimeError, SpeculativeProducer, StopReason,
+    run_raw_completion_speculative_cancellable, run_raw_completion_speculative_with_depth,
+    DepthControl, DepthCosts, GenerationConfig, LogitProducer, RawDecodeProgress, RawDecodeResult,
+    RuntimeError, SpeculativeProducer, StopReason,
 };
 
 fn load_tokenizer() -> MfTokenizer {
@@ -116,6 +117,15 @@ struct ScriptedTarget {
     turn_snapshots: Cell<Vec<(usize, usize, usize)>>,
     /// Take the prompt through `prefill_chunk_priming_drafter`.
     chunked_prefill: bool,
+    /// `depth_costs`' answer: `Some` makes the adaptive entry run the
+    /// priced controller, whose floor is a plain round.
+    costs: Option<DepthCosts>,
+    /// Plain rounds defer their drafter row to `sync_drafter`, as
+    /// qwen4_exp's head does, instead of priming it at once.
+    defer_plain: bool,
+    /// Drafter rows deferred and not yet written.
+    deferred: Cell<usize>,
+    plain_steps: Cell<usize>,
 }
 
 impl ScriptedTarget {
@@ -140,7 +150,21 @@ impl ScriptedTarget {
             turn_cut: None,
             turn_snapshots: Cell::new(Vec::new()),
             chunked_prefill: false,
+            costs: None,
+            defer_plain: false,
+            deferred: Cell::new(0),
+            plain_steps: Cell::new(0),
         }
+    }
+
+    fn with_costs(mut self, costs: DepthCosts) -> Self {
+        self.costs = Some(costs);
+        self
+    }
+
+    fn with_deferred_plain_rounds(mut self) -> Self {
+        self.defer_plain = true;
+        self
     }
 
     fn with_turn_cut(mut self, cut: usize) -> Self {
@@ -504,6 +528,39 @@ impl SpeculativeProducer for ScriptedTarget {
         let mut rec = self.recorded_committed.take();
         rec.push((tokens.to_vec(), pos0));
         self.recorded_committed.set(rec);
+    }
+
+    fn depth_costs(&self) -> Option<DepthCosts> {
+        self.costs.clone()
+    }
+
+    /// The trait's contract, policed: at a round start the drafter is one
+    /// row behind the target, and that row is written now (the default's
+    /// eager prime) or counted as deferred until `sync_drafter`.
+    fn plain_step(
+        &mut self,
+        token: i32,
+        position: usize,
+        logits: &mut [LogitValue],
+    ) -> Result<(), String> {
+        self.plain_steps.set(self.plain_steps.get() + 1);
+        assert_eq!(position, self.cursor, "plain round off the target's cursor");
+        if self.defer_plain {
+            assert_eq!(
+                self.drafter_cursor + self.deferred.get() + 1,
+                position,
+                "a plain round's drafter row is not the next one"
+            );
+            self.deferred.set(self.deferred.get() + 1);
+        } else {
+            self.prime_drafter(token, position - 1)?;
+        }
+        self.produce(token, position, logits)
+    }
+
+    fn sync_drafter(&mut self) -> Result<(), String> {
+        self.drafter_cursor += self.deferred.take();
+        Ok(())
     }
 }
 
@@ -1571,4 +1628,175 @@ fn the_probe_records_without_changing_output_and_synthetic_acceptance_is_obeyed(
     let record = turbospark_runtime::spec_probe::take().expect("record");
     assert!(record.rounds.iter().all(|r| r.accepted == 0));
     assert_eq!(none, plain);
+}
+
+/// A forced, cycled depth schedule: the gates' instrument for depth
+/// switches, independent of any controller's judgment.
+struct Schedule {
+    depths: Vec<usize>,
+    next: usize,
+}
+
+impl Schedule {
+    fn new(depths: &[usize]) -> Self {
+        Self {
+            depths: depths.to_vec(),
+            next: 0,
+        }
+    }
+}
+
+impl DepthControl for Schedule {
+    fn depth(&self) -> usize {
+        self.depths[self.next % self.depths.len()]
+    }
+    fn observe(&mut self, _offered: usize, _accepted: usize) {
+        self.next += 1;
+    }
+    fn observe_plain(&mut self) {
+        self.next += 1;
+    }
+}
+
+/// Every switch the adaptive loop can make: drafting to plain, a long plain
+/// stretch (past 16 rows, where a deferring head flushes on its own), plain
+/// back to each depth, and depth to depth.
+const SWITCHES: [usize; 31] = [
+    2, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 2, 1, 0, 3, 3, 0,
+];
+
+#[test]
+fn a_forced_depth_schedule_is_lossless_and_keeps_the_drafter_level() {
+    let tokenizer = load_tokenizer();
+    let vocab = tokenizer.vocab_size;
+    let truth = plain_truth(&tokenizer);
+    let prompt = tokenizer.encode("hi", false);
+    let config = greedy_config(150);
+    let (seq, reference) = run_sequential(&tokenizer, &truth, &prompt, &config, vocab);
+
+    for drafter in [Drafter::Perfect, Drafter::Useless, Drafter::Alternating] {
+        for defer in [false, true] {
+            for retaining in [false, true] {
+                let what = format!("{drafter:?}, defer {defer}, retaining {retaining}");
+                let mut producer = ScriptedTarget::new(vocab, truth.clone(), drafter);
+                if defer {
+                    producer = producer.with_deferred_plain_rounds();
+                }
+                if retaining {
+                    producer = producer.with_retaining_rollback();
+                }
+                let mut schedule = Schedule::new(&SWITCHES);
+                let mut events = Vec::new();
+                let result = run_raw_completion_speculative_with_depth(
+                    &mut producer,
+                    &tokenizer,
+                    &prompt,
+                    &config,
+                    4096,
+                    vocab,
+                    3,
+                    &mut schedule,
+                    |e| events.push(e),
+                )
+                .expect("scheduled run");
+                assert_eq!(collect_tokens(&events), reference, "{what}");
+                assert_eq!(result.reason, seq.reason, "{what}");
+                assert_eq!(
+                    result.kv_backed_token_ids, seq.kv_backed_token_ids,
+                    "{what}"
+                );
+                assert_eq!(producer.cursor, result.kv_position, "{what}");
+                assert!(
+                    producer.plain_steps.get() > 60,
+                    "{what}: too few plain rounds"
+                );
+                assert!(
+                    schedule.next > SWITCHES.len(),
+                    "{what}: schedule not cycled"
+                );
+                // The run ends level: nothing deferred, drafter one row behind.
+                assert_eq!(producer.deferred.get(), 0, "{what}: rows left deferred");
+                assert_eq!(producer.drafter_cursor + 1, producer.cursor, "{what}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_plain_round_on_a_block_drafter_is_refused_by_name() {
+    let tokenizer = load_tokenizer();
+    let vocab = tokenizer.vocab_size;
+    let truth = plain_truth(&tokenizer);
+    let prompt = tokenizer.encode("hi", false);
+    let mut producer = ScriptedTarget::new(vocab, truth, Drafter::Perfect).with_block_drafter();
+    let err = run_raw_completion_speculative_with_depth(
+        &mut producer,
+        &tokenizer,
+        &prompt,
+        &greedy_config(8),
+        4096,
+        vocab,
+        2,
+        &mut Schedule::new(&[0]),
+        |_| {},
+    )
+    .expect_err("a block drafter has no plain-round sync");
+    assert!(
+        matches!(err, RuntimeError::SpeculationUnavailable(ref m) if m.contains("plain round"))
+    );
+}
+
+/// A producer that prices its rounds gets the priced controller from the
+/// ordinary adaptive entry: a useless drafter falls to plain rounds (a few
+/// probes aside) and a perfect one never leaves drafting, both lossless.
+#[test]
+fn a_priced_producer_falls_to_plain_rounds_only_when_drafting_does_not_pay() {
+    let tokenizer = load_tokenizer();
+    let vocab = tokenizer.vocab_size;
+    let truth = plain_truth(&tokenizer);
+    let prompt = tokenizer.encode("hi", false);
+    let config = greedy_config(120);
+    let (_, reference) = run_sequential(&tokenizer, &truth, &prompt, &config, vocab);
+    let costs = DepthCosts::new(1.0, vec![2.1, 2.3, 3.2]).unwrap();
+
+    let run = |drafter| {
+        let mut producer = ScriptedTarget::new(vocab, truth.clone(), drafter)
+            .with_costs(costs.clone())
+            .with_deferred_plain_rounds()
+            .with_retaining_rollback();
+        let mut events = Vec::new();
+        run_raw_completion_speculative_adaptive(
+            &mut producer,
+            &tokenizer,
+            &prompt,
+            &config,
+            4096,
+            vocab,
+            3,
+            // The hysteresis floor; a priced producer does not take it.
+            2,
+            |e| events.push(e),
+        )
+        .expect("adaptive run");
+        assert_eq!(collect_tokens(&events), reference, "{drafter:?}");
+        assert_eq!(producer.drafter_cursor + 1, producer.cursor, "{drafter:?}");
+        producer
+    };
+    let useless = run(Drafter::Useless);
+    assert!(
+        useless.plain_steps.get() > 100,
+        "a useless drafter kept drafting: {} plain rounds",
+        useless.plain_steps.get()
+    );
+    assert!(
+        useless.verify_calls.get() < 12,
+        "{} probes",
+        useless.verify_calls.get()
+    );
+    let perfect = run(Drafter::Perfect);
+    assert_eq!(
+        perfect.plain_steps.get(),
+        0,
+        "a perfect drafter fell to plain"
+    );
 }

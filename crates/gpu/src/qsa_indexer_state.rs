@@ -349,6 +349,20 @@ impl QsaIndexerCacheManager {
         self.pooled_block_count[layer] = new_count;
     }
 
+    /// Lowers every layer's pooled-block cursor to the blocks complete at
+    /// `position`, for a rollback that rewinds the shared KV cursor there.
+    /// A block a rejected row completed was pooled from that row's raw key,
+    /// so it must be pooled again once the position is re-reached; a block
+    /// complete before `position` is a function of keys the rollback keeps
+    /// and stays. Raw keys need nothing: they are addressed by position and
+    /// rewritten in place.
+    pub fn rewind_to_position(&mut self, position: usize) {
+        let complete = position / self.compress_ratio;
+        for count in &mut self.pooled_block_count {
+            *count = (*count).min(complete);
+        }
+    }
+
     /// Drops all cached raw keys and pooled blocks and returns their pages
     /// to the OS via `MADV_DONTNEED`/zeroing, matching
     /// [`crate::kv_cache::KvCacheManager::reset`]'s and

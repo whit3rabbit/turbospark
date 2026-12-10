@@ -196,6 +196,9 @@ pub(crate) fn encode_linear_block(
         (&qwen4.gdn_y, 0),
     )
     .map_err(gpu_err)?;
+    // A capturing verify keeps this row's state (conv tail and recurrence
+    // are both final here) for a partial round's restore (`verify.rs`).
+    super::verify::capture_gdn_row(context, pass, qwen4, layer, position)?;
 
     let gated_norm = norm_view(
         weights,
@@ -496,6 +499,9 @@ pub(crate) fn encode_full_attention_block(
     let sparse = complete_blocks > qwen4.idx_block_topk && !qwen4.qsa_force_dense;
     if qwen4.qsa_force_dense && complete_blocks > qwen4.idx_block_topk {
         foundation::engaged!("qsa_force_dense");
+    }
+    if qwen4.qsa_index_pool {
+        foundation::engaged!("qsa_index_pool");
     }
     if sparse {
         // The indexer query: per-head scaled norm, then the trunk's own

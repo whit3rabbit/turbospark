@@ -127,6 +127,13 @@ pub struct MtpSource {
     pub repo: String,
     /// A commit sha; see [`Source::revision`]'s note on floating pins.
     pub revision: String,
+    /// A standalone head GGUF in `repo` at `revision`, grafted onto the
+    /// trunk install after the walk (`repack::graft_qwen4exp_mtp_head_from`)
+    /// rather than merged into it as safetensors shards. GGUF rows only. With
+    /// a file, `repo` may be [`Source::repo`]: the head is a separate file
+    /// there, usually at a later revision than the trunk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 /// Where the tokenizer sidecars live, and which ones exist there.
@@ -460,7 +467,15 @@ impl CatalogEntry {
                     self.alias, mtp.repo
                 ));
             }
-            if mtp.repo == self.source.repo {
+            if let Some(file) = &mtp.file {
+                if self.source.kind != SourceKind::Gguf || !file.ends_with(".gguf") {
+                    return Err(format!(
+                        "{}: mtp.file {file:?} names a head GGUF, which only a gguf row \
+                         grafts",
+                        self.alias
+                    ));
+                }
+            } else if mtp.repo == self.source.repo {
                 return Err(format!(
                     "{}: mtp.repo is the same repository as source.repo; a checkpoint \
                      whose own conversion carries a head needs no separate mtp source",

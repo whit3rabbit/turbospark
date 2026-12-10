@@ -926,12 +926,39 @@ const FROZEN_LOGITS: [f32; VOCAB as usize] = [
     -2.046875f32, -6.140625f32, 5.578125f32, -1.4384766f32, -2.4804688f32, -2.09375f32, 11.5625f32, -4.4726563f32,
 ];
 
+/// A rollback over sequential `produce` steps restores decode exactly: the
+/// replayed steps give the logits they gave the first time. Rollback used to
+/// be refused for this family; the verify's own cases live in
+/// `real_forward_qwen4_verify.rs`.
 #[test]
-#[should_panic(expected = "checkpoint/rollback is not implemented for qwen4_exp")]
-fn checkpoint_and_rollback_panic_on_qwen4_exp() {
+fn checkpoint_and_rollback_replay_qwen4_exp_decode() {
     let (dir, arch) = qwen4_install();
-    let runner = RealForwardRunner::open(&dir, arch).expect("open");
-    let _ = runner.checkpoint();
+    let vocab = arch.vocab_size as usize;
+    let mut runner = RealForwardRunner::open(&dir, arch).expect("open");
+    runner.reset();
+    let tokens: Vec<i32> = (0..12).map(|p| ((p * 37 + 11) % vocab) as i32).collect();
+    let mut logits = vec![f16::from_f32(0.0); vocab];
+    for (position, &token) in tokens[..6].iter().enumerate() {
+        runner
+            .produce(token, position, &mut logits)
+            .expect("produce");
+    }
+    let point = runner.checkpoint();
+    let mut first = Vec::new();
+    for (position, &token) in tokens.iter().enumerate().skip(6) {
+        runner
+            .produce(token, position, &mut logits)
+            .expect("produce");
+        first.push(logits.iter().map(|v| v.to_bits()).collect::<Vec<u16>>());
+    }
+    runner.rollback(&point);
+    for (i, (position, &token)) in tokens.iter().enumerate().skip(6).enumerate() {
+        runner
+            .produce(token, position, &mut logits)
+            .expect("replay");
+        let bits: Vec<u16> = logits.iter().map(|v| v.to_bits()).collect();
+        assert_eq!(bits, first[i], "replayed step at {position} differs");
+    }
 }
 
 /// Decodes a fixed token sequence with the two opt-in decode lanes set as

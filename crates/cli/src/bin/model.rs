@@ -57,6 +57,12 @@ COMMANDS:
                                 LookAtMyQuant release directory or an Inkling
                                 2 GGUF (a GGUF needs --tokenizer-from, a
                                 directory holding its tokenizer.json)
+    graft-mtp <INSTALL_DIR> <HEAD_GGUF> --out <DIR>
+                                write a NEW qwen4exp install: INSTALL_DIR plus
+                                the multi-token-prediction head in a
+                                standalone head GGUF; unchanged files are
+                                cloned (copy-on-write on APFS) and
+                                INSTALL_DIR is never modified
     pull-vision <ALIAS>         install a curated vision-tower sidecar
     pull-vision --repo <REPO>[@REV] --alias <NAME>
                                 install any repo's vision tower directly,
@@ -379,6 +385,39 @@ fn run(args: &[String]) -> Result<(), Error> {
         "pull-local" => {
             options.reject_unused(&["out", "library", "alias", "tokenizer-from"])?;
             model_cmd::pull_local(&store, &positionals, &options)
+        }
+        "graft-mtp" => {
+            options.reject_unused(&["out"])?;
+            let [install, gguf] = positionals.as_slice() else {
+                return Err(Error::Usage(
+                    "graft-mtp needs <INSTALL_DIR> <HEAD_GGUF> --out <DIR>".to_string(),
+                ));
+            };
+            let out = options
+                .out
+                .as_deref()
+                .ok_or_else(|| Error::Usage("graft-mtp needs --out <DIR>".to_string()))?;
+            let report = repack::graft_qwen4exp_mtp_head(
+                std::path::Path::new(install),
+                std::path::Path::new(gguf),
+                std::path::Path::new(out),
+                |line| eprintln!("{line}"),
+            )?;
+            for t in &report.resident {
+                println!("resident {} dtype {} shape {:?}", t.name, t.dtype, t.shape);
+            }
+            for (role, dtype, shape) in &report.expert_roles {
+                println!(
+                    "expert packed_experts/{} role {role} dtype {dtype} shape {shape:?} \
+                     (stride {})",
+                    report.expert_file, report.expert_stride
+                );
+            }
+            for note in &report.skipped {
+                println!("skipped {note}");
+            }
+            println!("wrote {}", report.out_dir.display());
+            Ok(())
         }
         "pull-vision" => {
             options.reject_unused(&["out", "library", "alias", "file", "force"])?;

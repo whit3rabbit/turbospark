@@ -526,7 +526,10 @@ pub use qsa_indexer::{
 #[cfg(target_os = "macos")]
 pub use qsa_indexer_state::QsaIndexerCacheManager;
 #[cfg(target_os = "macos")]
-pub use qsa_topk::encode_qsa_topk_positions;
+pub use qsa_topk::{
+    encode_qsa_topk_positions, encode_qsa_topk_positions_histogram,
+    encode_qsa_topk_positions_radix, QSA_TOPK_HIST2048_SCRATCH_U32S,
+};
 #[cfg(target_os = "macos")]
 pub use resident_metal::{wrap_page_aligned_no_copy, ResidentGpuWeights};
 #[cfg(target_os = "macos")]
@@ -550,7 +553,7 @@ pub use short_conv::{encode_short_conv_decode, encode_short_conv_prefill};
 pub use short_conv_state::ShortConvStateManager;
 #[cfg(target_os = "macos")]
 pub use utility::{
-    encode_bias_add, encode_gelu_erf_mul, encode_gelu_mul, encode_logit_softcap,
+    encode_bias_add, encode_copy_u32, encode_gelu_erf_mul, encode_gelu_mul, encode_logit_softcap,
     encode_residual_add, encode_scalar_mul, encode_sigmoid, encode_sigmoid_gate_mul,
     encode_sigmoid_head_gate_mul, encode_sigmoid_scalar_mul, encode_silu, encode_silu_mul,
     encode_split_q_gate, encode_split_qkv, encode_steer_direction, SteerParams,

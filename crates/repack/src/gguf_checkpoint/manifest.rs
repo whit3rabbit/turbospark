@@ -198,6 +198,7 @@ mod tests {
             ignored: Vec::new(),
             rope_freqs: None,
             muse_qk_norms: Vec::new(),
+            mtp_routed: Vec::new(),
         };
         gguf_manifest_quant(header, &plan)
     }

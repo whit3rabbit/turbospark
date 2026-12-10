@@ -344,6 +344,89 @@ fn an_mtp_source_names_a_different_repository_from_the_trunk() {
     );
 }
 
+/// **A GGUF head file is the one case `mtp.repo` may equal `source.repo`.**
+/// unsloth ships the qwen4exp head as its own GGUF in the trunk's repository,
+/// at a later revision, so the row pins both revisions and the file; the
+/// trunk stays the headless row's, byte for byte.
+#[test]
+fn the_qwen4_mtp_row_pins_the_head_file_at_its_own_revision() {
+    let catalog = Catalog::embedded().unwrap();
+    let row = catalog
+        .get("qwen4-35b-a3b-q4kxl-mtp")
+        .expect("qwen4-35b-a3b-q4kxl-mtp row");
+    let mtp = row.mtp.as_ref().expect("the row names an mtp source");
+    assert_eq!(mtp.repo, row.source.repo);
+    assert_eq!(mtp.revision, "252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c");
+    assert_ne!(mtp.revision, row.source.revision);
+    assert_eq!(mtp.file.as_deref(), Some("MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf"));
+    assert_eq!(row.source.kind, SourceKind::Gguf);
+    let headless = catalog
+        .get("qwen4-35b-a3b-q4kxl")
+        .expect("qwen4-35b-a3b-q4kxl row");
+    assert_eq!(row.source, headless.source);
+    assert_eq!(row.sidecars, headless.sidecars);
+    assert!(headless.mtp.is_none());
+    // The plan carries the file, so the GGUF walk grafts rather than merges.
+    let plan = turbospark_catalog::InstallPlan::from_entry(row);
+    assert_eq!(plan.mtp_file, mtp.file);
+    assert_eq!(
+        plan.mtp.as_ref().map(|m| m.revision.as_str()),
+        Some(mtp.revision.as_str())
+    );
+    // A row without a file keeps the different-repository rule.
+    let plain = turbospark_catalog::InstallPlan::from_entry(
+        catalog.get("qwen38-27b-mtp").expect("qwen38-27b-mtp row"),
+    );
+    assert!(plain.mtp.is_some() && plain.mtp_file.is_none());
+}
+
+/// A head file is a GGUF graft: refused on an MLX row and on a non-GGUF name,
+/// and without a file the same-repository rule still holds.
+#[test]
+fn an_mtp_file_is_validated_against_the_row_kind() {
+    let row = |kind: &str, file: Option<&str>, mtp_repo: &str| {
+        let file_field = match file {
+            Some(f) => format!(r#", "file": "{f}""#),
+            None => String::new(),
+        };
+        let source_file = if kind == "gguf" {
+            r#", "file": "m.gguf""#
+        } else {
+            ""
+        };
+        format!(
+            r#"{{"schema_version": 1, "models": [{{
+                "alias": "custom-mtp-row",
+                "name": "x",
+                "family": "qwen4exp",
+                "source": {{"kind": "{kind}", "repo": "o/trunk", "revision": "main"{source_file}}},
+                "sidecars": {{"repo": "o/trunk", "revision": "main", "files": ["tokenizer.json"]}},
+                "download_bytes": 1,
+                "install_bytes": 1,
+                "status": "runs",
+                "mtp": {{"repo": "{mtp_repo}", "revision": "main"{file_field}}}
+            }}]}}"#
+        )
+    };
+    let load = |text: String| {
+        let dir = TempDir(std::env::temp_dir().join(format!(
+            "turbospark-catalog-mtp-file-{}-{}",
+            std::process::id(),
+            text.len()
+        )));
+        std::fs::create_dir_all(&*dir).unwrap();
+        std::fs::write(dir.join("models.json"), text).unwrap();
+        Catalog::load(&dir).map(|_| ())
+    };
+    assert!(load(row("gguf", Some("MTP/h.gguf"), "o/trunk")).is_ok());
+    let mlx = load(row("mlx", Some("MTP/h.gguf"), "o/trunk")).unwrap_err();
+    assert!(mlx.contains("only a gguf row"), "{mlx}");
+    let not_gguf = load(row("gguf", Some("MTP/h.bin"), "o/trunk")).unwrap_err();
+    assert!(not_gguf.contains("only a gguf row"), "{not_gguf}");
+    let same_repo = load(row("gguf", None, "o/trunk")).unwrap_err();
+    assert!(same_repo.contains("same repository"), "{same_repo}");
+}
+
 /// A user override merges by alias and is held to the same validation.
 #[test]
 fn a_user_override_replaces_a_row_and_is_validated() {

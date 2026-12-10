@@ -65,6 +65,10 @@ public struct ContextLadderRung: Decodable, Sendable, Equatable, Identifiable {
     /// with the window, so on a streamed MoE a long-context question is
     /// really a question about the KV alone.
     public let counted: UInt64
+    /// The qwen4_exp MTP drafter's bytes at this window, already inside
+    /// `counted`: nonzero only when the ladder was asked with a draft depth
+    /// and the install carries a head. Nil from an older engine.
+    public let mtpBytes: UInt64?
     public let verdict: ModelRecommendation.FitVerdict
     public let runs: Bool
     /// Past the checkpoint's trained window. A WARNING and not a refusal:
@@ -81,6 +85,9 @@ public struct ContextLadder: Decodable, Sendable, Equatable {
     /// The window the checkpoint was trained at, or `nil` when it declares
     /// none. Never 0.
     public let trainedContext: UInt32?
+    /// The MTP draft depth the rungs count (an adaptive open's cap), 0 when
+    /// none. Nil from an older engine.
+    public let mtpDraftDepth: UInt32?
     /// **Empty when the install's shape could not be read.** That is a
     /// question nothing answered, not a model with no memory cost.
     public let rungs: [ContextLadderRung]

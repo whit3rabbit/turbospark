@@ -208,7 +208,7 @@ struct ContextLadderPicker: View {
             }
         }
         .padding(.vertical, 2)
-        .task(id: Self.ladderKey(path: model.selected?.path, slots: model.activeCacheSlots, loadGuard: model.activeLoadGuard)) {
+        .task(id: Self.ladderKey(path: model.selected?.path, slots: model.activeCacheSlots, loadGuard: model.activeLoadGuard, speculation: model.fitSpeculationKey)) {
             await loadLadder()
         }
         .onAppear { syncIsCustom() }
@@ -277,9 +277,10 @@ struct ContextLadderPicker: View {
     /// Equatable, so their descriptions stand in; without the slots and guard
     /// in the task id, changing either would leave a stale ladder.
     static func ladderKey(
-        path: String?, slots: OpenOptions.Sizing, loadGuard: OpenOptions.LoadGuard
+        path: String?, slots: OpenOptions.Sizing, loadGuard: OpenOptions.LoadGuard,
+        speculation: String = ""
     ) -> String {
-        "\(path ?? "")|\(slots)|\(loadGuard)"
+        "\(path ?? "")|\(slots)|\(loadGuard)|\(speculation)"
     }
 
     /// Reads the INSTALLED model's own manifest through the same trio
@@ -289,6 +290,8 @@ struct ContextLadderPicker: View {
     private func loadLadder() async {
         let slots = model.activeCacheSlots
         let loadGuard = model.activeLoadGuard
+        let speculation = model.activeSpeculation
+        let drafter = model.activeSpeculativeDrafter
         guard let path = model.selected?.path, !path.isEmpty else {
             ladder = nil
             loadFailed = false
@@ -300,7 +303,8 @@ struct ContextLadderPicker: View {
             // view is MainActor-inferred.
             let found = try await Task.detached(priority: .userInitiated) {
                 try TurboSparkCatalog.contextLadder(
-                    modelPath: path, expertCacheSlots: slots, loadGuard: loadGuard)
+                    modelPath: path, expertCacheSlots: slots, loadGuard: loadGuard,
+                    speculation: speculation, speculativeDrafter: drafter)
             }.value
             if Task.isCancelled { return }
             ladder = found

@@ -123,6 +123,48 @@ pub fn encode_residual_add(
     )
 }
 
+/// `dst = src` over `bytes` bytes as raw 32-bit words (no float load or
+/// store, so the copy is exact for every bit pattern), encoded into `pass`
+/// rather than a blit, so it orders between that pass's dispatches. Both
+/// offsets and `bytes` must be multiples of 4, the ranges in bounds and not
+/// overlapping.
+pub fn encode_copy_u32(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    src: (&metal::Buffer, u64),
+    dst: (&metal::Buffer, u64),
+    bytes: u64,
+) -> Result<(), GpuError> {
+    let fits = |(buffer, offset): (&metal::Buffer, u64)| {
+        offset % 4 == 0
+            && offset
+                .checked_add(bytes)
+                .is_some_and(|end| end <= buffer.length())
+    };
+    let words = u32::try_from(bytes / 4).ok().filter(|_| bytes % 4 == 0);
+    let Some(words) = words.filter(|_| fits(src) && fits(dst)) else {
+        return Err(GpuError::InvalidInput(format!(
+            "copy_u32 of {bytes} bytes from offset {} ({} byte buffer) to offset {} ({} byte \
+             buffer): offsets and length must be 4-byte multiples within the buffers",
+            src.1,
+            src.0.length(),
+            dst.1,
+            dst.0.length()
+        )));
+    };
+    if words == 0 {
+        return Ok(());
+    }
+    encode_elementwise(
+        context,
+        pass,
+        "copy_u32",
+        &[(src.0, 0, src.1), (dst.0, 1, dst.1)],
+        words,
+        2,
+    )
+}
+
 /// `x[i] *= half(scalar)`, in place — Gemma 4's per-layer `layer_scalar`
 /// multiply on the residual stream (see the shader's port-local note).
 pub fn encode_scalar_mul(

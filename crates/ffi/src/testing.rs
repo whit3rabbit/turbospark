@@ -57,6 +57,7 @@ pub fn session_for_testing_named(
         // choice, which is why the reported `reason` is null too.
         speculation_block: None,
         speculation_adaptive: false,
+        speculation_step_drafter: false,
         info: wire::SessionInfo {
             model_path: model_path.to_string(),
             family: "<scripted>".to_string(),

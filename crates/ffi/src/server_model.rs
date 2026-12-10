@@ -517,10 +517,11 @@ impl ChatModel for FfiChatModel {
     }
 
     /// The speculative loop when this session resolved a block AND the
-    /// request is deterministic (acceptance is exact only at temperature 0,
-    /// same per-turn gate as `generate::turn_block`); chunked prefill
-    /// when the install's family supports it and neither of the above
-    /// applies; the sequential loop otherwise.
+    /// drafter can serve the request's shaping (greedy on any drafter,
+    /// sampled on the step drafter only, as `generate::turn_block` and
+    /// `crates/server` decide); chunked prefill when the install's family
+    /// supports it and neither of the above applies; the sequential loop
+    /// otherwise.
     fn run_completion(
         &self,
         prompt_ids: &[foundation::TokenId],
@@ -545,10 +546,13 @@ impl ChatModel for FfiChatModel {
             ));
         }
         let vocab_size = self.vocab_size();
+        // The drafter half of `generate::turn_block`, as `crates/server`'s
+        // `RealChatModel::run_completion` applies it. The rate half is not
+        // applied here, as it never was on this path.
         let block = self
             .core
             .speculation_block
-            .filter(|_| config.shaping.is_deterministic());
+            .filter(|_| config.shaping.is_deterministic() || self.core.speculation_step_drafter);
         let combined = self.cancel_or_stopped(cancel);
         let mut engine = self.lock_engine()?;
         match (&mut *engine, block) {

@@ -87,7 +87,7 @@ target/release/tslab serve --open
 - Kernel benches at the install's own shapes (`tslab kernel --list`):
   `int4_matmul`, `int8_matmul`, `attn_decode`, `attn_decode_gemma4`, `attn_decode_qwen4`,
   `gdn_delta`, `gdn_trajectory`, `rows_attn`,
-  `moe_routed`, `qkv_concurrent`, `verify_ladder`, `music3_grid`,
+  `moe_routed`, `qkv_concurrent`, `qsa_indexer`, `verify_ladder`, `music3_grid`,
   `whisper_linear`, `vision_encode` (the vision tower per stage on three
   synthetic pages, `--vision-sidecar DIR` for a tower-only sidecar), and, with `--features ane-prefill`, `ane_matmul` (Steel
   against the ANE, the row split, baked INT4 `ane_c4` and `split_c4` arms,

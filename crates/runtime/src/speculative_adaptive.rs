@@ -18,6 +18,15 @@
 //! Nothing in this module is a performance claim until the paired gate in
 //! `crates/bench` has been run; an adaptive run that does not beat fixed
 //! block 2 on code, or that loses on prose, ships nothing.
+//!
+//! [`EstimatedDepth`] is the second controller, for a producer that prices
+//! its rounds (`SpeculativeProducer::depth_costs`, qwen4_exp's MTP head
+//! today): a running per-position acceptance estimate and the producer's
+//! cost table pick the depth with the most committed tokens per unit cost,
+//! and depth 0 (a plain decode round) is its floor. It exists because on
+//! that family a drafting round is a fixed verify cost of about two plain
+//! steps, so the right answer on chat-like text is not a shallower draft
+//! but no draft (`docs/QWEN4_EXP.md`, "Adaptive draft depth").
 
 use std::sync::OnceLock;
 
@@ -225,6 +234,225 @@ impl AdaptiveDepth {
                 }
             }
         }
+    }
+}
+
+/// Where an adaptive run's per-round depth comes from. The speculative loop
+/// asks [`Self::depth`] before every round, clamps it to the cap it was
+/// given, and reports what the round did.
+///
+/// Depth 0 is a PLAIN round: the target decodes one token through
+/// `SpeculativeProducer::plain_step` (its `produce`), nothing is proposed or
+/// verified, and the drafter is kept level so a later round can draft. Only
+/// a controller that prices its rounds ([`EstimatedDepth`]) or a test's
+/// forced schedule returns 0; [`AdaptiveDepth`] never does.
+pub trait DepthControl {
+    /// The depth the next round should propose; 0 is a plain round.
+    fn depth(&self) -> usize;
+    /// A verified drafting round: `offered` proposals, the first `accepted`
+    /// kept. Not called for a round the budget or window shortened, one a
+    /// stop cut short, or a prompt-copy round (none is an acceptance signal).
+    fn observe(&mut self, offered: usize, accepted: usize);
+    /// A plain round ran.
+    fn observe_plain(&mut self) {}
+}
+
+impl DepthControl for AdaptiveDepth {
+    fn depth(&self) -> usize {
+        AdaptiveDepth::depth(self)
+    }
+
+    fn observe(&mut self, offered: usize, accepted: usize) {
+        AdaptiveDepth::observe(self, offered, accepted)
+    }
+}
+
+/// What a round costs, in plain decode steps (one `produce`), for the
+/// producer that offers it (`SpeculativeProducer::depth_costs`). The
+/// producer knows its verify kind (exact or matrix-unit) and how it keeps
+/// its drafter level through a plain round, so the table is its to give.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DepthCosts {
+    /// A plain round, including the drafter's share of staying level.
+    pub plain: f64,
+    /// `round[d - 1]`: a drafting round at depth `d`: its draft steps, its
+    /// verify of `d + 1` rows and its expected rollback. The table's length
+    /// is the deepest round the producer prices, and caps the controller.
+    pub round: Vec<f64>,
+}
+
+impl DepthCosts {
+    /// `None` unless every cost is finite and positive and at least one
+    /// drafting depth is priced.
+    pub fn new(plain: f64, round: Vec<f64>) -> Option<Self> {
+        let ok = |c: f64| c.is_finite() && c > 0.0;
+        (ok(plain) && !round.is_empty() && round.iter().all(|&c| ok(c)))
+            .then_some(Self { plain, round })
+    }
+
+    /// The deepest priced round.
+    pub fn max_depth(&self) -> usize {
+        self.round.len()
+    }
+
+    /// The cost of a round at `depth` (0 is plain). Past the table: the
+    /// deepest priced round's cost, which [`EstimatedDepth`] never asks for
+    /// because its cap is clamped to the table.
+    pub fn round_cost(&self, depth: usize) -> f64 {
+        match depth {
+            0 => self.plain,
+            d => self.round[(d - 1).min(self.round.len() - 1)],
+        }
+    }
+}
+
+/// [`EstimatedDepth`]'s tuning.
+///
+/// **UNMEASURED HYPOTHESES**, like [`AdaptiveParams`]: picked so a chat-like
+/// stream (per-position acceptance about 0.6, `docs/QWEN4_EXP.md`) leaves
+/// drafting within a handful of rounds and a code-like one (about 0.9) does
+/// not, and so the probes cost a few percent on the former. No paired gate
+/// has tuned them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EstimateParams {
+    /// Every per-position estimate starts here, so a fresh run drafts and
+    /// learns rather than sitting at depth 0 with nothing to learn from.
+    pub prior: f64,
+    /// EWMA weight of one observation (1/8: about eight rounds of memory).
+    pub alpha: f64,
+    /// Plain rounds before the first probe of a depth-0 stretch.
+    pub probe_min: usize,
+    /// The probe interval doubles after each probe that leaves the estimate
+    /// at depth 0, up to this.
+    pub probe_max: usize,
+}
+
+impl Default for EstimateParams {
+    fn default() -> Self {
+        Self {
+            prior: 0.8,
+            alpha: 0.125,
+            probe_min: 4,
+            probe_max: 32,
+        }
+    }
+}
+
+/// A per-round depth from a running acceptance estimate and a cost table,
+/// with depth 0 (a plain round) as its floor.
+///
+/// Per draft position `i` it keeps an EWMA of the conditional acceptance
+/// `p_i` (the chance the target keeps proposal `i` given it kept the ones
+/// before; a position past a round's first miss is not observed). A round at
+/// depth `d` then commits `E(d) = 1 + p_0 + p_0 p_1 + ...` tokens in
+/// expectation, and the next round takes the `d` in `0..=cap` with the most
+/// tokens per unit cost, `E(d) / DepthCosts::round_cost(d)`, the shallower
+/// on a tie. That is the break-even the sweep measured, in the controller:
+/// on this family an exact depth-2 round costs about 2.3 plain steps, so it
+/// pays from about 2.3 committed tokens a round.
+///
+/// A plain round observes nothing, so a depth-0 stretch would freeze the
+/// estimate. After `probe_min` plain rounds the controller runs one round at
+/// the best drafting depth (a probe); a probe that leaves the estimate at 0
+/// doubles the interval (to `probe_max`), one that does not, or that
+/// accepted everything, resets it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EstimatedDepth {
+    cap: usize,
+    costs: DepthCosts,
+    accept: Vec<f64>,
+    plain_streak: usize,
+    probe_every: usize,
+    params: EstimateParams,
+}
+
+impl EstimatedDepth {
+    /// `cap` is clamped to `1..=costs.max_depth()`: a round deeper than the
+    /// table has no price, and a cap of 0 would be plain decode with a
+    /// drafter open for nothing.
+    pub fn new(cap: usize, costs: DepthCosts) -> Self {
+        Self::with_params(cap, costs, EstimateParams::default())
+    }
+
+    /// [`Self::new`] with explicit tuning.
+    pub fn with_params(cap: usize, costs: DepthCosts, params: EstimateParams) -> Self {
+        let cap = cap.clamp(1, costs.max_depth());
+        Self {
+            cap,
+            accept: vec![params.prior; cap],
+            costs,
+            plain_streak: 0,
+            probe_every: params.probe_min.max(1),
+            params,
+        }
+    }
+
+    /// The clamped cap.
+    pub fn cap(&self) -> usize {
+        self.cap
+    }
+
+    /// The per-position acceptance estimates.
+    pub fn estimates(&self) -> &[f64] {
+        &self.accept
+    }
+
+    /// Expected committed tokens of a round at `depth`.
+    fn expected(&self, depth: usize) -> f64 {
+        let (mut total, mut reach) = (1.0, 1.0);
+        for p in &self.accept[..depth] {
+            reach *= p;
+            total += reach;
+        }
+        total
+    }
+
+    /// The best depth in `from..=cap` by expected tokens per unit cost.
+    fn best(&self, from: usize) -> usize {
+        let mut best = (from, f64::NEG_INFINITY);
+        for d in from..=self.cap {
+            let rate = self.expected(d) / self.costs.round_cost(d);
+            if rate > best.1 {
+                best = (d, rate);
+            }
+        }
+        best.0
+    }
+}
+
+impl DepthControl for EstimatedDepth {
+    fn depth(&self) -> usize {
+        match self.best(0) {
+            0 if self.plain_streak >= self.probe_every => self.best(1),
+            d => d,
+        }
+    }
+
+    fn observe(&mut self, offered: usize, accepted: usize) {
+        if offered == 0 {
+            return;
+        }
+        let probe = self.best(0) == 0;
+        let alpha = self.params.alpha;
+        for (i, p) in self.accept.iter_mut().take(offered).enumerate() {
+            let hit = i < accepted;
+            *p += alpha * (f64::from(u8::from(hit)) - *p);
+            if !hit {
+                break;
+            }
+        }
+        self.plain_streak = 0;
+        if probe {
+            self.probe_every = if self.best(0) > 0 || accepted >= offered {
+                self.params.probe_min.max(1)
+            } else {
+                (self.probe_every * 2).min(self.params.probe_max.max(1))
+            };
+        }
+    }
+
+    fn observe_plain(&mut self) {
+        self.plain_streak += 1;
     }
 }
 

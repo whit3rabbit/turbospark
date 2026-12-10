@@ -181,6 +181,45 @@ pub trait SpeculativeProducer: LogitProducer {
     /// verdict about speculation rather than as a bug.
     fn prime_drafter(&mut self, next: TokenId, position: usize) -> Result<(), String>;
 
+    /// Round costs, in plain decode steps, when this producer prices its
+    /// rounds. An adaptive run then takes [`crate::EstimatedDepth`], whose
+    /// floor is depth 0 (a plain round, [`Self::plain_step`]), instead of
+    /// [`crate::AdaptiveDepth`]. `None` by default.
+    fn depth_costs(&self) -> Option<crate::DepthCosts> {
+        None
+    }
+
+    /// A plain round (adaptive depth 0): `token` through the target at
+    /// `position`, writing its logits, with the drafter kept level.
+    ///
+    /// At a round start the target covers `[0, position)` and the drafter
+    /// `[0, position - 1)`: its row at `position - 1` pairs the target's
+    /// state there with `token`, and the round's first draft step writes
+    /// it. A plain round has no draft step, so it writes that row itself,
+    /// or defers it to [`Self::sync_drafter`]; skipping it leaves the next
+    /// drafting round stepping off the drafter's cursor. The default primes
+    /// it now with [`Self::prime_drafter`], BEFORE the target step: on an
+    /// MTP head that step overwrites the hidden state the row reads.
+    fn plain_step(
+        &mut self,
+        token: TokenId,
+        position: usize,
+        logits: &mut [LogitValue],
+    ) -> Result<(), String> {
+        let row = position
+            .checked_sub(1)
+            .ok_or("a plain round at position 0 has no drafter row to write")?;
+        self.prime_drafter(token, row)?;
+        self.produce(token, position, logits)
+    }
+
+    /// Writes the drafter rows plain rounds deferred, so the drafter covers
+    /// one row less than the target again. The loop calls it before every
+    /// drafting round and once when a run ends. A no-op by default.
+    fn sync_drafter(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Whether [`Self::prefill_chunk_priming_drafter`] can take the prompt in
     /// chunks with the drafter open, priming it as it goes. The default is
     /// no, and the speculative loop then prefills one token at a time.

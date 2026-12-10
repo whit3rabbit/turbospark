@@ -32,7 +32,7 @@ pub(crate) use catalog::{
     install_bytes, installed_json, DeleteError,
 };
 pub use control_vector::control_vector_info_json;
-pub(crate) use fit::{context_ladder_json, recommend_json_with_progress};
+pub(crate) use fit::{context_ladder_json, recommend_json_with_progress, DraftRequest};
 pub(crate) use hub::{hub_check_json, hub_search_json};
 pub(crate) use image_install::{catalog_json as image_catalog_json, install as image_install};
 pub(crate) use install::{

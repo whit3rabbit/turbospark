@@ -59,7 +59,9 @@ fn power_profile(name: &str) -> Result<runtime::PowerProfile, String> {
 /// The allowed range is READ from `foundation` rather than restated, exactly
 /// as `turbospark-server`'s parser reads it, so the three front ends cannot
 /// come to accept different blocks (AGENTS.md Gotcha 2).
-fn speculation(value: &Option<serde_json::Value>) -> Result<runtime::Speculation, String> {
+pub(crate) fn speculation(
+    value: &Option<serde_json::Value>,
+) -> Result<runtime::Speculation, String> {
     let allowed = foundation::runtime_config::ALLOWED_SPECULATION_BLOCKS;
     let block = |n: u64| {
         u32::try_from(n)
@@ -110,7 +112,7 @@ fn speculation(value: &Option<serde_json::Value>) -> Result<runtime::Speculation
 }
 
 /// Maps the wire spelling of a drafter.
-fn drafter(name: Option<&str>) -> Result<runtime::SpeculativeDrafter, String> {
+pub(crate) fn drafter(name: Option<&str>) -> Result<runtime::SpeculativeDrafter, String> {
     match name {
         None | Some("auto") => Ok(runtime::SpeculativeDrafter::Auto),
         Some("mtp") => Ok(runtime::SpeculativeDrafter::Mtp),
@@ -352,11 +354,19 @@ pub(crate) fn open_with_failure(
         resolved_expert_residency,
         runtime::effective_expert_slot_wiring(),
     );
-    let plan = runtime::resolve_max_context_with(
+    // The drafter before the context: a qwen4_exp open that names an MTP
+    // depth allocates the head's KV, scratch, expert slots and per-row
+    // verify state on top of the trunk, and the window is sized with them
+    // counted (`runtime::resolve_open_context`). See the drafter comment
+    // further down for why it is resolved before the open at all.
+    let choice = runtime::resolve_drafter(requested_drafter, dir);
+    let policies = runtime::draft_policies(&choice, asked);
+    let open_context = runtime::resolve_open_context(
         match max_context {
             Some(n) => runtime::MaxContext::Fixed(n),
             None => runtime::MaxContext::Auto,
         },
+        dir,
         &arch,
         trained,
         // The window an install declaring NO trained context resolves to.
@@ -371,8 +381,19 @@ pub(crate) fn open_with_failure(
         committed,
         &load_policy,
         kv_quant,
+        resolved_expert_residency,
+        &policies,
     )
     .map_err(OpenFailure::ContextRefused)?;
+    let plan = open_context.plan;
+    // The policies the check settled on: an `auto` qwen4_exp head it
+    // declined (no room beside the window, residency, vision) is `Off`, so
+    // the open does not build what was not counted.
+    let policies = open_context.policies;
+    let mtp_declined = open_context.mtp_declined;
+    // With an MTP head this carries the drafter's fixed bytes too, for the
+    // prefill-bank limit and the vision pixel budget below.
+    let committed = open_context.committed;
 
     // Steering policy is loaded before open, following CLI and server pattern.
     // The FFI wire shape carries ONE vector; the runtime's policy is a list,
@@ -411,13 +432,12 @@ pub(crate) fn open_with_failure(
     // restated here: a second copy names the wrong cause the first time two
     // front ends disagree, which is why that module left `crates/cli` when
     // the server needed it.
-    let choice = runtime::resolve_drafter(requested_drafter, dir);
     let mut runner = runtime::RealForwardRunner::open_with_residency(
         dir,
         arch,
         plan.resolved as usize,
         expert_cache_slots,
-        runtime::draft_policies(&choice, asked),
+        policies,
         steering_policy.clone(),
         1,
         kv_quant,
@@ -551,7 +571,13 @@ pub(crate) fn open_with_failure(
             // The note outranks the engine's own blocker where there is
             // one: both are true of a DFlash2-only install under `auto`,
             // and only one names something the caller can act on.
-            _ => choice.note.clone().or_else(|| runner.speculation_blocker()),
+            // A head the context check declined comes next: the runner
+            // opened without it and cannot know why.
+            _ => choice
+                .note
+                .clone()
+                .or(mtp_declined)
+                .or_else(|| runner.speculation_blocker()),
         },
         true,
     )?;
@@ -563,6 +589,10 @@ pub(crate) fn open_with_failure(
     // cap to adapt under, and `info` must not report one.
     let speculation_adaptive =
         speculation_block.is_some() && matches!(asked, runtime::Speculation::Adaptive(_));
+    // Which drafter decides whether a SAMPLED turn may speculate
+    // (`generate::turn_block`): the step drafter yes, a block drafter no.
+    let speculation_step_drafter =
+        speculation_block.is_some() && !choice.drafter.is_block_drafter();
 
     let profile = runtime::resolve_profile(requested_profile);
     let rate = runtime::rate_control_for(profile, options.max_tokens_per_sec);
@@ -679,6 +709,7 @@ pub(crate) fn open_with_failure(
         rate,
         speculation_block,
         speculation_adaptive,
+        speculation_step_drafter,
         info,
         load_policy,
         committed_bytes: committed.total(),

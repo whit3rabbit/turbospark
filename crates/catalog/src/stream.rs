@@ -85,6 +85,45 @@ pub(crate) fn stream_gguf(
         .file
         .as_deref()
         .ok_or_else(|| "a gguf install needs a filename".to_string())?;
+    // A standalone head GGUF, grafted after the trunk is in place
+    // (`gguf_head_graft`). Streamed over ranges with no persistent cache:
+    // the cache lives inside the directory the graft clones.
+    let head = match (&plan.mtp, &plan.mtp_file) {
+        (Some(repo), Some(head_file)) => Some((
+            range_source(
+                repo.file_url(head_file),
+                byte_progress,
+                client,
+                cancel,
+                None,
+            ),
+            format!("{repo} {head_file}"),
+        )),
+        (None, Some(head_file)) => {
+            return Err(format!(
+                "mtp file {head_file:?} names no repository to fetch it from"
+            ))
+        }
+        _ => None,
+    };
+    if let Some(existing) = &plan.reuse_trunk_from {
+        // Only the head crosses the network. `--reuse-trunk-from` (the CLI)
+        // has already matched the install's recorded repo and revision.
+        let Some((source, label)) = &head else {
+            return Err(format!(
+                "{}: reusing an existing trunk needs a row whose mtp source names a head \
+                 GGUF file to graft",
+                plan.weights
+            ));
+        };
+        progress(PHASE_TRANSFER);
+        progress(&format!(
+            "reusing the trunk already installed at {}",
+            existing.display()
+        ));
+        crate::gguf_head_graft::graft_head_into(existing, dir, source, label, progress)?;
+        return repack::peek_manifest_arch(dir);
+    }
     progress(PHASE_TRANSFER);
     let cache = download_cache_for_install(dir, &plan.weights, download_cache_disabled());
     if download_cache_disabled() {
@@ -136,6 +175,17 @@ pub(crate) fn stream_gguf(
         repack::trained_context_meta::from_gguf(header),
         progress,
     );
+    if let Some((source, label)) = &head {
+        // The trunk is complete, so its retained ranges are not needed, and
+        // left in place the graft would clone them with the install.
+        if let Some(trunk_cache) = &cache {
+            if trunk_cache.exists() {
+                std::fs::remove_dir_all(trunk_cache)
+                    .map_err(|e| format!("clearing {}: {e}", trunk_cache.display()))?;
+            }
+        }
+        crate::gguf_head_graft::graft_head_into(dir, dir, source, label, progress)?;
+    }
     Ok(arch)
 }
 
