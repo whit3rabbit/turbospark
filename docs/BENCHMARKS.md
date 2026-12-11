@@ -233,7 +233,27 @@ run-to-run variation.
 | Qwen3.8-Flash-Next REAP-288, MLX INT4 (`qwen4_exp`) | 68 GB | **2,048** | 2,503 - 2,509 MiB | 3,000 | 6.870 - 7.530 | yes, 288 experts (top-10) |
 | Swift-1.5 Qwen3.8-Flash-Next, GGUF IQ2_XS (`qwen4exp-swift-iq2-xs`) | 64.3 GiB (69 GB install budget) | **2,048** | 1,633.7 - 1,633.8 MiB (frozen pass: 1,472) | 2,000 | 12.23 - 12.77 | yes, 512 experts (top-10) |
 | Qwen4-35B-A3B, GGUF UD-Q4_K_XL (`qwen4-35b-a3b-q4kxl`) | 33.8 GiB | **2,048** | 1,712 MiB (both readings) | -- (no chip row; 12,000 unknown-chip bound) | 24.00 - 26.36 | yes, 256 experts (top-8) |
+| Inkling 2 Mini, original NVFP4 and MXFP8 experts (`inkling2-mini`) | 18.8 GiB | 8,192 | 2,651 - 2,662 MiB | 2,800 | 14.511 - 17.977 | yes, 128 experts (top-8) |
+| Inkling 2 Mini, MLX 4-bit dense (`inkling2-mini-mlx4`) | 17.6 GiB | 8,192 | 2,661 - 2,663 MiB | 2,800 | 17.937 - 20.516 | yes, 128 experts (top-8) |
+| Inkling 2 Mini, GGUF UD-Q4_K_XL (`inkling2-mini-ud-q4kxl`) | 17.6 GiB | 8,192 | 2,701 - 2,705 MiB | 2,870 | 16.360 - 19.675 | yes, 128 experts (top-8) |
+| Inkling 2 Mini, LookAtMyQuant 5.4 GB (`inkling2-mini-lamq54`) | 7.1 GiB | 8,192 | 1,573 - 1,587 MiB | 1,680 | 16.513 - 18.947 | yes, 128 experts (top-8) |
 | Fish Audio Drama 3 (`fish_drama3`), 4-bit routed experts, headless 35B-A3B trunk + Metal tower and codec | 22 GB | 8,192 trunk rows | 6,106 / 6,296 MiB (plain request only: 5,391 / 5,554) | 6,411 | -- (audio; see below) | yes, 256 experts (top-8) |
+
+**Inkling 2 Mini drift check (2026-12-10).** The four rows above are the
+frozen oracle rows (2026-11-22/23). One re-run of each oracle, Apple M4 Max,
+AC, fresh install pulled from the catalog row then deleted. The host was
+not clean: 7.7 GB of the 8 GB swap in use throughout (left over, about 69
+percent of memory free), load 2 to 3 (8.6 at the start of the mlx4 run).
+All four passed their ceilings and floors. Peaks sit 8 to 18 MiB over the
+frozen range; decode sits at or under its low end, on every install, which
+matches the swap rather than a regression. The frozen rows are unchanged.
+
+| Install | Peak (MiB) | short / medium / long tok/s |
+| --- | ---: | --- |
+| `inkling2-mini` | 2,680 | 16.95 / 14.12 / 14.16 |
+| `inkling2-mini-mlx4` | 2,671 | 20.23 / 19.09 / 16.74 |
+| `inkling2-mini-ud-q4kxl` | 2,701 | 19.03 / 17.38 / 15.71 |
+| `inkling2-mini-lamq54` | 1,601 | 16.94 / 15.52 / -- (two cases) |
 
 **The Drama 3 row is a different workload from every other row**
 (`fish_drama3_memory_oracle`, `crates/bench/tests/`). It runs requests, not

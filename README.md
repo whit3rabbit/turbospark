@@ -250,6 +250,7 @@ is faster and takes about 17.7 GiB:
 | Original (NVFP4 and MXFP8 experts, BF16 dense) | ~18 GB | 2,662 MiB | 14.5-18.0 tok/s | 34.2 tok/s |
 | MLX 4-bit (`mlx-community/Inkling-2-Mini-4bit`) | ~16 GB | 2,663 MiB | 17.9-20.5 tok/s | 45.6 tok/s |
 | LookAtMyQuant 5.4 GB release | ~6.9 GB | 1,587 MiB | 16.5-18.9 tok/s | 30.5 tok/s |
+| unsloth GGUF UD-Q4_K_XL (`inkling2-mini-ud-q4kxl`) | ~17.6 GiB | 2,705 MiB | 16.4-19.7 tok/s | about 29 tok/s |
 
 The streamed columns are the frozen oracle rows (`crates/bench/tests/
 inkling2*_memory_oracle.rs`, two sessions each, AC); `recommend --context
@@ -313,6 +314,10 @@ These rows are measured `phys_footprint` process peaks on one Apple M4 Max with 
 | Qwen3-30B-A3B, GGUF Q4_K_M | 4,096 | 2,748 MiB | 16.0-27.3 tok/s | about 18.6 GB |
 | Swift-1.5 Qwen3.8-Flash-Next, GGUF IQ2_XS | 2,048 | 1,634 MiB | 12.23-12.77 tok/s | about 69 GB reserved |
 | Qwen4-35B-A3B, GGUF UD-Q4_K_XL | 2,048 | 1,712 MiB | 24.0-26.4 tok/s | about 36.3 GB |
+| Inkling 2 Mini, original NVFP4 and MXFP8 experts | 8,192 | 2,662 MiB | 14.5-18.0 tok/s | about 20.2 GB |
+| Inkling 2 Mini, MLX 4-bit dense | 8,192 | 2,663 MiB | 17.9-20.5 tok/s | about 18.9 GB |
+| Inkling 2 Mini, GGUF UD-Q4_K_XL | 8,192 | 2,705 MiB | 16.4-19.7 tok/s | about 18.9 GB |
+| Inkling 2 Mini, LookAtMyQuant 5.4 GB (two shorter cases) | 8,192 | 1,587 MiB | 16.5-18.9 tok/s | about 7.6 GB |
 | Qwen 3.8 27B, MLX INT4, dense | 4,096 | 661 MiB | 16.8-19.0 tok/s | about 15.2 GB |
 | Qwen 3.8 27B + MTP head, MLX INT4, dense (greedy, MTP speculation) | 4,096 | 872 MiB | 21.9-28.7 tok/s | about 15.4 GB |
 | gpt-oss 20B, GGUF MXFP4 | 8,192 | 5,422 MiB | 23.4-31.3 tok/s | about 12.2 GB |
