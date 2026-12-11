@@ -182,9 +182,12 @@ fn consider(
         },
         name: format!("{} ({})", listed.id, quant_label(&file.name)),
         family: report.architecture.clone(),
+        // A discovered repository's date is not one this table can vouch for.
+        released: None,
         fit: fitted,
         evidence: Evidence::Discovered,
         measured: None,
+        chip_measured: None,
         suspicious: suspicious(&listed.id, install_bytes),
         // A discovered repository has no frozen row anywhere, on any chip.
         throughput: None,

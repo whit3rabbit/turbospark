@@ -2663,6 +2663,7 @@
     },
     {
       "alias": "inkling2-mini",
+      "released": "2026-11-20",
       "name": "Inkling 2 Mini (original checkpoint: NVFP4 and MXFP8 experts, BF16 dense)",
       "family": "inkling2_loop",
       "source": {
@@ -2704,6 +2705,7 @@
     },
     {
       "alias": "inkling2-mini-mlx4",
+      "released": "2026-11-20",
       "featured_rank": 9,
       "name": "Inkling 2 Mini (MLX 4-bit dense weights, native NVFP4 and MXFP8 experts)",
       "family": "inkling2_loop",
@@ -2754,6 +2756,7 @@
     },
     {
       "alias": "inkling2-mini-lamq54",
+      "released": "2026-11-20",
       "name": "Inkling 2 Mini (LookAtMyQuant 5.4 GB, 1.65 bits per weight)",
       "family": "inkling2_loop",
       "source": {
@@ -2795,6 +2798,7 @@
     },
     {
       "alias": "inkling2-mini-ud-q4kxl",
+      "released": "2026-11-20",
       "name": "Inkling 2 Mini (unsloth UD-Q4_K_XL GGUF: original NVFP4 experts, Q8_0 on layers 20-23)",
       "family": "inkling2_loop",
       "source": {

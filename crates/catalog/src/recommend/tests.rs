@@ -292,3 +292,53 @@ fn a_measured_peak_is_not_applied_once_the_mtp_head_is_counted() {
         with.notes
     );
 }
+
+/// `--newest` lists only rows that fit AND carry a confirmed date. Offline, the
+/// Inkling rows report `unknown` (their headers are unread), so the list may be
+/// empty here; `recommend --newest --probe` is the path that fills it. What this
+/// pins is the filter: every listed row fits, is dated, and no undated Qwen4
+/// row appears.
+#[test]
+fn newest_lists_only_dated_rows_that_fit() {
+    let rows = ranked(&m4_max(), 4096);
+    let newest = newest_that_fits(&rows);
+
+    for row in &newest {
+        assert!(row.fit.verdict.runs(), "{} does not fit", row.name);
+        assert_eq!(row.released.as_deref(), Some("2026-11-20"), "{}", row.name);
+        assert!(
+            !row.name.to_lowercase().contains("qwen4"),
+            "{} has no confirmed release date and must not be listed",
+            row.name
+        );
+    }
+    // Dates sort newest first, and every listed row is dated.
+    assert!(newest.windows(2).all(|w| w[0].released >= w[1].released));
+}
+
+/// The chip's frozen peak is carried on the row even when the fit cannot apply
+/// it. The Inkling UD-Q4_K_XL row is measured at 8192 context, the table fits
+/// at 4096, so `measured` stays unapplied and `chip_measured` must still hold
+/// the 2,705 MiB peak for this chip.
+#[test]
+fn a_chip_peak_is_reported_even_when_the_fit_cannot_apply_it() {
+    let rows = ranked(&m4_max(), 4096);
+    let row = rows
+        .iter()
+        .find(|r| matches!(&r.origin, Origin::Catalog(a) if a == "inkling2-mini-ud-q4kxl"))
+        .expect("the Inkling UD-Q4_K_XL row is in the catalog");
+
+    // `measured` is kept for the reader; what must not happen is the fit
+    // counting the peak as its own.
+    assert_ne!(
+        row.fit.counted_source,
+        CountedSource::Measured,
+        "a peak at another context must not be counted"
+    );
+    let peak = row
+        .chip_measured
+        .as_ref()
+        .expect("the chip's peak is reported");
+    assert_eq!(peak.peak_footprint_mib, 2705);
+    assert_eq!(peak.context, 8192);
+}

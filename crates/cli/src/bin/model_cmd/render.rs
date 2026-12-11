@@ -297,23 +297,25 @@ pub fn recommendations(rows: &[catalog::Recommendation], machine: &catalog::Mach
         .unwrap_or(8)
         .clamp(8, 40);
     println!(
-        "  {:<width$}  {:<9}  {:>10}  {:>9}  {:>9}  VERDICT",
+        "  {:<width$}  {:<9}  {:>10}  {:>9}  {:>9}  {:>13}  VERDICT",
         "MODEL",
         "EVIDENCE",
         "ALLOCS",
         "ON DISK",
         "TOK/S",
+        "PEAK",
         width = width
     );
     for row in rows {
         let target = row.origin.install_target();
         println!(
-            "  {:<width$}  {:<9}  {:>10}  {:>9}  {:>9}  {}",
+            "  {:<width$}  {:<9}  {:>10}  {:>9}  {:>9}  {:>13}  {}",
             truncate(&target, width),
             row.evidence.as_str(),
             counted_column(&row.fit),
             human_bytes(row.fit.mapped),
             tok_s_column(row),
+            peak_column(row),
             verdict_column(row),
             width = width
         );
@@ -343,6 +345,30 @@ pub fn recommendations(rows: &[catalog::Recommendation], machine: &catalog::Mach
     }
 
     print_notes(rows);
+}
+
+/// The `--newest` section: fitting rows that carry a confirmed release date,
+/// newest first. Printed after the table, never instead of it, so the table's
+/// text and its ranking stay what the docs quote.
+pub fn newest(rows: &[catalog::Recommendation]) {
+    println!("\nnewest that fits (rows with a confirmed release date only):");
+    let picks = catalog::newest_that_fits(rows);
+    if picks.is_empty() {
+        println!(
+            "  none. Rows report `unknown` until their headers are read, so try \
+             `recommend --newest --probe`."
+        );
+        return;
+    }
+    for row in picks {
+        println!(
+            "  {}  {}  {:>13}  {}",
+            row.released.as_deref().unwrap_or("-"),
+            truncate(&row.origin.install_target(), 40),
+            peak_column(row),
+            row.fit.verdict.as_str()
+        );
+    }
 }
 
 /// Per-row notes, with anything said about more than one row lifted into a
@@ -417,6 +443,22 @@ fn verdict_column(row: &catalog::Recommendation) -> String {
         )
     } else {
         row.fit.verdict.as_str().to_string()
+    }
+}
+
+/// The chip's frozen peak and the context it was taken at, e.g. `2.6 GiB @8k`.
+///
+/// Shown even when the fit could not apply it (different context or slot
+/// count), because the number is the evidence a reader needs. A dash means
+/// nothing was measured on this chip.
+fn peak_column(row: &catalog::Recommendation) -> String {
+    match &row.chip_measured {
+        Some(m) => format!(
+            "{} @{}k",
+            human_bytes(m.peak_footprint_mib * 1024 * 1024),
+            m.context / 1024
+        ),
+        None => "-".to_string(),
     }
 }
 

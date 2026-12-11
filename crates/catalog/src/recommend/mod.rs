@@ -157,10 +157,17 @@ pub struct Recommendation {
     /// one model differ only there.
     pub name: String,
     pub family: Option<String>,
+    /// The upstream release date from the catalog row, `YYYY-MM-DD`. `None`
+    /// for a discovered repository and for any row with no confirmed date.
+    pub released: Option<String>,
     pub fit: Fit,
     pub evidence: Evidence,
     /// The measured row this machine's chip matched, if any.
     pub measured: Option<Measured>,
+    /// The chip's frozen peak, whatever context it was taken at. Display only:
+    /// it is NOT applied to the fit unless the context and slot count match
+    /// (see `measured`), but a reader still wants the number it was measured at.
+    pub chip_measured: Option<Measured>,
     /// True when the artifact is far smaller than its own name claims.
     pub suspicious: bool,
     /// Advisory lines: the probe's warnings, plus anything the fit turned up.
@@ -182,6 +189,23 @@ impl Recommendation {
             suspicious: self.suspicious,
         }
     }
+}
+
+/// The rows `recommend --newest` lists: those that fit here AND carry a
+/// confirmed release date, newest first.
+///
+/// Ties keep the order [`rank_recommendations`] gave them, because the sort is
+/// stable. A row with no date is left out instead of sorted last: a guessed
+/// date would reorder the list, and a missing one is more honest than a wrong
+/// one.
+pub fn newest_that_fits(rows: &[Recommendation]) -> Vec<&Recommendation> {
+    let mut out: Vec<&Recommendation> = rows
+        .iter()
+        .filter(|r| r.fit.verdict.runs() && r.released.is_some())
+        .collect();
+    // `YYYY-MM-DD` sorts correctly as a string.
+    out.sort_by(|a, b| b.released.cmp(&a.released));
+    out
 }
 
 /// Sort a mixed set of candidates in place.
@@ -444,6 +468,7 @@ pub fn from_entry_with_draft(
     mtp_draft: Option<MtpDraft>,
 ) -> Recommendation {
     let measured = entry.measured_for(&machine.chip).cloned();
+    let chip_measured = measured.clone();
     let shape = Shape {
         install_bytes: entry.install_bytes,
         expert_stride: probed.and_then(|p| p.expert_stride),
@@ -534,9 +559,11 @@ pub fn from_entry_with_draft(
         origin: Origin::Catalog(entry.alias.clone()),
         name: entry.name.clone(),
         family: Some(entry.family.clone()),
+        released: entry.released.clone(),
         fit: fitted,
         evidence: Evidence::of(entry.status),
         measured,
+        chip_measured,
         suspicious: false,
         throughput: entry
             .any_measured(&machine.chip)

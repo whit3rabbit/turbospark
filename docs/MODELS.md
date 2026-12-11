@@ -247,12 +247,18 @@ turbospark-model recommend --discover 20    # and Hugging Face at large
 machine: 36.0 GiB of memory on Apple M4 Max, 28.1 GiB of Metal working set
 fitting against a 4096-token context
 
-  MODEL        EVIDENCE       ALLOCS    ON DISK      TOK/S  VERDICT
-  gemma4       verified     ~3.3 GiB   12.1 GiB      33-46  fits, fully resident
-  qwen36       verified     ~2.2 GiB   16.8 GiB      33-38  fits, fully resident
+  MODEL        EVIDENCE       ALLOCS    ON DISK      TOK/S          PEAK  VERDICT
+  gemma4       verified     ~3.3 GiB   12.1 GiB      33-46   2.1 GiB @4k  fits, fully resident
+  qwen36       verified     ~2.2 GiB   16.8 GiB      33-38   1.6 GiB @4k  fits, fully resident
   ...
-  mixtral      caveat      ~55.0 GiB   27.0 GiB          -  does not fit
+  mixtral      caveat      ~55.0 GiB   27.0 GiB          -             -  does not fit
 ```
+
+**PEAK** is the frozen peak this chip was measured at, with its context. It
+is shown even when the fit cannot apply it (a different context or slot
+count, so ALLOCS stays `?` or `~`), because the number is the evidence a
+reader needs. It is never counted into ALLOCS. A dash means nothing was
+measured on this chip.
 
 **The two size columns answer different questions and that is the point.**
 

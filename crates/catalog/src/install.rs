@@ -1157,6 +1157,7 @@ mod vision_gate_tests {
             gates: Vec::new(),
             measured: Vec::new(),
             notes: None,
+            released: None,
             mtp: None,
             dflash2: None,
             featured_rank: None,

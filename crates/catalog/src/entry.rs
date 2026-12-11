@@ -277,6 +277,11 @@ pub struct CatalogEntry {
     pub measured: Vec<Measured>,
     #[serde(default)]
     pub notes: Option<String>,
+    /// The upstream release date of this model, `YYYY-MM-DD`, when a public
+    /// source confirms it. Absent means unconfirmed, and `recommend --newest`
+    /// leaves the row out rather than sort it on a guessed date.
+    #[serde(default)]
+    pub released: Option<String>,
     /// A separate repository to pull this checkpoint's multi-token-prediction
     /// head from, when `source`'s own conversion carries none. See
     /// [`MtpSource`].
@@ -600,6 +605,7 @@ mod entry_kind_tests {
             gates: Vec::new(),
             measured: Vec::new(),
             notes: None,
+            released: None,
             mtp: None,
             dflash2: None,
             featured_rank: None,

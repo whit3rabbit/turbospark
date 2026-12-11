@@ -144,6 +144,8 @@ OPTIONS:
     --probe                     read every curated row's header too, which is
                                 what turns `recommend`'s unknowns into
                                 arithmetic. Slower: one header per row
+    --newest                    also list the fitting rows with a confirmed
+                                release date, newest first (`recommend` only)
     --clear                     clear saved Hugging Face token (for `auth`)
     --status                    verify and show authentication status (for `auth`)
     --set                       read and save a Hugging Face token (for `auth`)
@@ -218,6 +220,9 @@ pub struct Options {
     pub load_guard: model_io::LoadGuard,
     pub discover: Option<usize>,
     pub probe: bool,
+    /// `recommend --newest`: also list the fitting rows that carry a
+    /// confirmed release date, newest first.
+    pub newest: bool,
     pub alias: Option<String>,
     /// The name for `library add`.
     pub name: Option<String>,
@@ -336,7 +341,14 @@ fn run(args: &[String]) -> Result<(), Error> {
             model_cmd::probe(&client, &repo, options.file.as_deref(), sidecars.as_ref())
         }
         "recommend" => {
-            options.reject_unused(&["context", "budget", "load-guard", "discover", "probe"])?;
+            options.reject_unused(&[
+                "context",
+                "budget",
+                "load-guard",
+                "discover",
+                "probe",
+                "newest",
+            ])?;
             if !positionals.is_empty() {
                 return Err(Error::Usage(
                     "recommend takes no arguments; it describes this machine".to_string(),
@@ -643,6 +655,10 @@ fn parse(args: &[String]) -> Result<(Vec<String>, Options), Error> {
             "--probe" => {
                 options.probe = true;
                 seen.push("probe");
+            }
+            "--newest" => {
+                options.newest = true;
+                seen.push("newest");
             }
             "--force" => {
                 options.force = true;

@@ -1096,6 +1096,9 @@ pub fn recommend(catalog: &Catalog, client: &Client, options: &Options) -> Resul
     // it is an intentionally harmless repeat of the same deterministic sort.
     catalog::rank_recommendations(&mut rows);
     render::recommendations(&rows, &machine, context);
+    if options.newest {
+        render::newest(&rows);
+    }
     Ok(())
 }
 
