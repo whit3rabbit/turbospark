@@ -1887,7 +1887,6 @@ impl Music3Weight {
         )
     }
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     fn conv_plan(
         &self,
         input_len: usize,

@@ -254,8 +254,8 @@ impl NgramTableWriter {
         })?;
         self.append(label, rows_usize, weight, scales, biases)?;
         // Shard bookkeeping follows the rows so `finish`'s count check holds.
-        if self.spec.rows_per_shard > 0 {
-            self.next_shard = end / self.spec.rows_per_shard;
+        if let Some(shard) = end.checked_div(self.spec.rows_per_shard) {
+            self.next_shard = shard;
         }
         Ok(())
     }

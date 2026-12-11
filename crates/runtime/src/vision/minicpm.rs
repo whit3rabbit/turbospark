@@ -946,6 +946,9 @@ impl MiniCpmVisionTower {
             }
 
             let mut rows = seq;
+            // The index also drives the expert slot and the insert layer; indexing keeps a length
+            // mismatch a panic instead of a silently shorter loop.
+            #[allow(clippy::needless_range_loop)]
             for n in 0..d.depth {
                 let slot = n % VISION_SLOTS;
                 streamer.load_expert_into_slot(0, n, slot).map_err(|err| {

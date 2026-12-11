@@ -77,6 +77,7 @@ impl<'a> Inkling2Rows<'a> {
 }
 
 /// `dst[r][0..n] = src[r][0..n]` for `n_rows` rows.
+#[allow(clippy::too_many_arguments)]
 pub fn encode_inkling2_copy_rows(
     context: &mut MetalContext,
     pass: &PassEncoder,

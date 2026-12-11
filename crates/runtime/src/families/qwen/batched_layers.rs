@@ -383,6 +383,9 @@ pub(crate) fn encode_full_attention_core_batched(
                     .to_string(),
             ));
         }
+        // The index also drives the row offsets; indexing keeps a length
+        // mismatch a panic instead of a silently shorter loop.
+        #[allow(clippy::needless_range_loop)]
         for m in 0..batch {
             let served = gpu::encode_attention_decode_tree(
                 context,

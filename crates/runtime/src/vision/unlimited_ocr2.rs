@@ -420,6 +420,9 @@ impl Uocr2Tower {
             c.patch = gpu::read_half_buffer(&x, hw * SAM_DIM);
         }
 
+        // The index also drives tensor names and the global-block check; indexing keeps a length
+        // mismatch a panic instead of a silently shorter loop.
+        #[allow(clippy::needless_range_loop)]
         for block in 0..SAM_DEPTH {
             let name = |suffix: &str| format!("sam.blocks.{block}.{suffix}");
             let global = SAM_GLOBAL.contains(&block);
