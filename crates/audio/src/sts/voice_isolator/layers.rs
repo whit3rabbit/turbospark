@@ -163,6 +163,7 @@ impl Exec {
     /// Non-causal self attention on the device over position-major
     /// `[batch, len, heads, dim]` inputs, or `None` without a device (or on
     /// a device error, counted).
+    #[allow(clippy::too_many_arguments)]
     fn attention(
         &self,
         q: &[f32],
@@ -1118,6 +1119,10 @@ fn flip(x: &[f32], seqs: usize, len: usize, width: usize) -> Vec<f32> {
 }
 
 /// One block of the backbone.
+//
+// Not boxed: blocks are built once at load and held in a Vec, never moved on
+// a hot path, so the size gap costs a little memory per Mamba block only.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum Block {
     Attention { time: TimeBlock, band: BandBlock },
     Mamba { time: BiMamba, band: BiMamba },

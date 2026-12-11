@@ -760,7 +760,6 @@ impl FlowLoss {
     /// full-sequence DiT call over the doubled inputs.
     #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn block_probe(
         &self,
         x: &[f32],

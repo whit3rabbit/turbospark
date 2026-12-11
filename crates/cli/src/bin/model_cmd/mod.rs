@@ -381,8 +381,8 @@ fn walk_and_record(
 /// `pull`'s two argument forms, read without any network request, so the
 /// destination is settled before the probe a `--repo` pull makes.
 enum PullSource {
-    /// A curated row's plan.
-    Row(InstallPlan),
+    /// A curated row's plan, boxed: it dwarfs the `--repo` variant.
+    Row(Box<InstallPlan>),
     /// `--repo`, planned from its probe.
     Repo {
         alias: String,
@@ -441,7 +441,7 @@ impl PullSource {
                 }
                 let mut plan = InstallPlan::from_probe(&alias, &report, sidecars);
                 plan.quantize_bits = options.quantize;
-                Ok(Planned::Walk(plan))
+                Ok(Planned::Walk(Box::new(plan)))
             }
         }
     }
@@ -449,7 +449,8 @@ impl PullSource {
 
 /// What a pull does: the streamed walk, or the whole-file Inkling route.
 enum Planned {
-    Walk(InstallPlan),
+    // Boxed for the same reason as `PullSource::Row`.
+    Walk(Box<InstallPlan>),
     Inkling2(catalog::Inkling2RepoSource),
 }
 
@@ -482,7 +483,7 @@ pub fn pull(
         }
     }
     let mut plan = match source.plan(client, options)? {
-        Planned::Walk(plan) => plan,
+        Planned::Walk(plan) => *plan,
         Planned::Inkling2(inkling) => {
             return inkling2_local::pull_repo(store, client, &inkling, &alias, destination);
         }
@@ -963,7 +964,7 @@ fn pull_source(
                      `turbospark-model pull-vision {alias}` installs it."
                 )));
             }
-            Ok(PullSource::Row(InstallPlan::from_entry(entry)))
+            Ok(PullSource::Row(Box::new(InstallPlan::from_entry(entry))))
         }
         (None, 0) => Err(Error::Usage(
             "pull needs <ALIAS> or --repo <REPO> --alias <NAME>".to_string(),

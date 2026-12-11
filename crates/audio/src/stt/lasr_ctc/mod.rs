@@ -315,8 +315,7 @@ impl FftF64 {
     }
 
     fn forward(&self, re: &mut [f64], im: &mut [f64]) {
-        for index in 0..self.n {
-            let target = self.reversal[index];
+        for (index, &target) in self.reversal.iter().enumerate().take(self.n) {
             if target > index {
                 re.swap(index, target);
                 im.swap(index, target);
