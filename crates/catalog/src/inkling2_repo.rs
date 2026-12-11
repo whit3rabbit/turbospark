@@ -639,6 +639,18 @@ pub fn install_inkling2_repo(
         ));
     }
 
+    // Every file is now whole at its listed size, so the range cache (kept
+    // only to resume a failed download) is a second copy of the weights.
+    // Left in place it doubles the folder the install sizes its free-space
+    // need from, and refused the 19.5 GB original with ~21 GiB really needed.
+    if let Some(cache) = &range_cache {
+        if let Err(e) = std::fs::remove_dir_all(cache) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                progress(&format!("could not remove {}: {e}", cache.display()));
+            }
+        }
+    }
+
     let local = match source.kind {
         Inkling2RepoKind::Lamq => Inkling2LocalSource::Lamq(dl.clone()),
         Inkling2RepoKind::Hf => Inkling2LocalSource::Hf(dl.clone()),
