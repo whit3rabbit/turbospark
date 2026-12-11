@@ -72,7 +72,7 @@ and video is not ported ([MAGE_VL_VISION_PHASE0.md](MAGE_VL_VISION_PHASE0.md)).
 | Server | `/v1/chat/completions` and `/v1/messages` serve base64 data URLs on a real vision install. Remote URLs are refused, and the server uses the sequential image path. A text-only backend reports the dropped image instead of silently claiming to have seen it. |
 | FFI and Swift | `ts_generate` accepts ordered image parts, and the Swift-facing open options expose the sidecar. Actual encoding requires the macOS Metal runtime; scripted and non-macOS sessions cannot serve images. |
 | Image modes | Still images only. The manifest carries video token fields for tokenizer compatibility, but there is no video preprocessing or video runtime path. |
-| Prefill and speculation | Dense Qwen image prompts can use chunked prefill. Qwen GDN MoE remains sequential, `TURBOSPARK_BATCHED_GEMV` with an image is refused, and MTP/DFlash2 verify is refused for vision rather than run with unverified positions. Qwen4Exp (sidecar CLI gate and tower parity, `docs/QWEN4EXP_VISION_PHASE0.md`) chunks image prompts, refuses them where QSA selection could run, and has no speculation path. |
+| Prefill and speculation | Dense Qwen image prompts use chunked prefill, on the batched arm since 2026-12-11. Qwen GDN MoE keeps image prompts on its per-token arm, and MTP/DFlash2 verify is refused for vision rather than run with unverified positions. Qwen4Exp (sidecar CLI gate and tower parity, `docs/QWEN4EXP_VISION_PHASE0.md`) chunks image prompts, refuses them where QSA selection could run, and has no speculation path. |
 
 **THE FRONT-END GAP WAS THE LAST ONE AND IT WAS INVISIBLE FROM THIS PAGE.**
 Every milestone through M-V9 was true of the engine and of two front ends,
@@ -1071,8 +1071,10 @@ only embedding call site -- so the one family with a tower could not chunk
 the prompts that need it most. A real page is over a thousand merged tokens
 of a ~1,300-token prompt. `families/qwen/prefill.rs` mirrors both halves
 now, the blit and the mRoPE angle, and `crates/runtime/AGENTS.md` Gotchas
-14 and 27 carry the design. `TURBOSPARK_BATCHED_GEMV` plus an image prompt
-is still refused, about the ANGLE rather than the embedding.
+14 and 27 carry the design. Since 2026-12-11 the dense batched arm
+(`TURBOSPARK_BATCHED_GEMV`, the default) serves an image prompt too: the
+driver hands the batched attention block each row's `(t, h, w)` and
+`rope_mrope_interleaved_rows` rotates by it (`docs/BATCHED_PREFILL.md`).
 
 **The MTP / DFlash2 verify pass is still vision-blind, and the combination
 is now REFUSED rather than silently wrong (2026-09-10, ROADMAP P1 item 2).**

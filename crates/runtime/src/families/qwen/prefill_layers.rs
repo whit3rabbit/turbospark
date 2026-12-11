@@ -36,6 +36,7 @@ pub(crate) fn encode_qwen_dense_layer_batched_prefill(
     inter: usize,
     use_silu: bool,
     start_position: usize,
+    rope: Option<&[RopePosition]>,
     m: usize,
 ) -> Result<(), RealForwardError> {
     encode_qwen_dense_layer_batched_pre_ffn(
@@ -52,6 +53,7 @@ pub(crate) fn encode_qwen_dense_layer_batched_prefill(
         layer,
         hidden,
         start_position,
+        rope,
         m,
     )?;
     let batched = qwen.batched_prefill();
@@ -101,6 +103,7 @@ pub(crate) fn encode_qwen_dense_layer_batched_pre_ffn(
     layer: usize,
     hidden: usize,
     start_position: usize,
+    rope: Option<&[RopePosition]>,
     m: usize,
 ) -> Result<(), RealForwardError> {
     let is_linear = arch.layer_is_linear(layer);
@@ -131,6 +134,7 @@ pub(crate) fn encode_qwen_dense_layer_batched_pre_ffn(
             layer,
             QkNormConvention::Plain,
             start_position,
+            rope,
             m,
         )?;
     }

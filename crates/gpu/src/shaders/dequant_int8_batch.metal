@@ -18,14 +18,10 @@
 // test asserts. First carrier: the dense humanizer Gemma 4 12B, whose
 // every projection is INT8 affine at group 64.
 //
-// MEASUREMENTS: no sweep of its own. Unlike the INT4 sibling -- whose header
-// is a record of swept unroll counts and a row-block table -- this kernel
-// ships with the sibling's SHAPES (unroll_count(4), best_row_block's steps)
-// and no numbers. The R table next door is a throughput choice
-// proven not to move bits, so borrowing it is safe for correctness and
-// unproven for speed; a `c(M)` sweep on the real shapes (gate/up 15360x3840,
-// down 3840x15360, q 8192x3840) is the named follow-up before anyone
-// quotes a prefill win.
+// MEASUREMENTS: unroll_count(4) is still the sibling's. The R table is this
+// kernel's own (`best_row_block_int8`, swept 2026-12-11 at Qwen3.5-9B's
+// shapes by `tests/int8_prefill_gemm_probe.rs`): R = 4 spills `acc[4][16]`
+// badly enough to run at the 16-GEMV rate, so the table never picks it.
 
 // Concatenated AFTER dequant_int8.metal (crate Gotcha 4), which supplies
 // the includes and kInt8GroupSize. Never dispatch this file's own constant.

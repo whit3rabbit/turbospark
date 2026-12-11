@@ -219,6 +219,9 @@ pub(crate) fn encode_qwen_layer_attn_and_norms_batched(
             layer,
             QkNormConvention::Plain,
             start_position,
+            // Vision-blind: a vision runner refuses speculation, so no
+            // verify round ever follows an image.
+            None,
             batch,
         )?;
     }

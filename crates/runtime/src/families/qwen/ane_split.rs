@@ -1422,6 +1422,8 @@ fn run_micro_batch(
                 layer,
                 QkNormConvention::Plain,
                 start_position,
+                // The split declines an image prompt.
+                None,
                 m,
             )?;
             sp.point(
