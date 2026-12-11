@@ -888,6 +888,10 @@ pub fn resident_entries(
     Ok((out, lossy))
 }
 
+/// A fused tensor's split: the resident entries, then the parts that were
+/// stored narrower than the source (callers name them `narrowed` / `lossy`).
+type FusedSplit = (Vec<ResidentEntrySpec>, Vec<(String, usize)>);
+
 /// Splits `phi3`'s fused projections by ROWS, which is exact for every
 /// row-addressable type (a row is a whole number of blocks).
 ///
@@ -903,7 +907,7 @@ fn split_phi3_fused(
     dims: &[u64],
     bytes: &[u8],
     arch: &ArchConfig,
-) -> Result<(Vec<ResidentEntrySpec>, Vec<(String, usize)>), GgufRepackError> {
+) -> Result<FusedSplit, GgufRepackError> {
     let shape_err = |detail: String| GgufRepackError::ShapeMismatch {
         tensor: name.to_string(),
         detail,
@@ -996,7 +1000,7 @@ fn split_fused_ba(
     dims: &[u64],
     bytes: &[u8],
     arch: &ArchConfig,
-) -> Result<(Vec<ResidentEntrySpec>, Vec<(String, usize)>), GgufRepackError> {
+) -> Result<FusedSplit, GgufRepackError> {
     let shape_err = |detail: String| GgufRepackError::ShapeMismatch {
         tensor: name.to_string(),
         detail,
@@ -1410,7 +1414,7 @@ mod tests {
         let row_bytes = 34usize; // one Q8_0 block, so cols = 32
         let mut bytes = Vec::new();
         for r in 0..rows {
-            bytes.extend(std::iter::repeat(r as u8).take(row_bytes));
+            bytes.extend(std::iter::repeat_n(r as u8, row_bytes));
         }
         let (specs, lossy) = split_fused_ba(
             "blk.0.ssm_ba.weight",

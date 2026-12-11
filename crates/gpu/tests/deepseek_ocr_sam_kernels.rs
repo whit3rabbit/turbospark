@@ -136,6 +136,7 @@ fn conv_direct(
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_conv_through_im2col(
     context: &mut MetalContext,
     img: &[f32],

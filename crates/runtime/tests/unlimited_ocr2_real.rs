@@ -79,13 +79,13 @@ fn the_decoder_reads_the_page_mlx_vlm_reads() {
 
     let started = std::time::Instant::now();
     let mut got = Vec::new();
-    let mut position = ids.len();
     let mut top_mismatch = 0;
     let mut wide_mismatch = 0;
     let mut logit_gap = 0.0f32;
     let (mut gap_sum, mut gap_count) = (0.0f64, 0u64);
     let allocations = runner.gpu_buffer_allocations();
-    for (step, top) in reference["top"].as_array().unwrap().iter().enumerate() {
+    let steps = reference["top"].as_array().unwrap().iter().enumerate();
+    for (position, (step, top)) in (ids.len()..).zip(steps) {
         let want_top = ints(&top["ids"]);
         let ours = top5(&logits);
         let want_logits: Vec<f32> = top["logits"]
@@ -125,7 +125,6 @@ fn the_decoder_reads_the_page_mlx_vlm_reads() {
         runner
             .produce(forced, position, &mut logits)
             .expect("decode");
-        position += 1;
     }
     println!(
         "decode {} tokens at {:.1} tok/s",

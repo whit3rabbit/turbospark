@@ -689,13 +689,14 @@ fn write_per_head_table(
     Ok(())
 }
 
+/// `(layer_multipliers, ngram_heads_vocab_sizes, ngram_heads_offsets)`.
+type NgramBuffers = (Vec<i64>, Vec<i64>, Vec<i64>);
+
 /// The three hashing buffers as the reference derives them from the config:
 /// `(layer_multipliers, ngram_heads_vocab_sizes, ngram_heads_offsets)`, heads
 /// ordered bigram first. The multiplier layer index is the position in the
 /// PLE layer list, so a one-PLE-layer model derives at 0.
-pub(crate) fn derive_ngram_buffers(
-    arch: &ArchConfig,
-) -> Result<(Vec<i64>, Vec<i64>, Vec<i64>), Gemma4Error> {
+pub(crate) fn derive_ngram_buffers(arch: &ArchConfig) -> Result<NgramBuffers, Gemma4Error> {
     let ple = &arch.ple;
     let [_] = ple.layer_ids[..] else {
         return Err(Gemma4Error::Config(format!(

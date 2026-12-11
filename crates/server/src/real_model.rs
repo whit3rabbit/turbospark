@@ -524,8 +524,7 @@ impl RealChatModel {
                         "token id {id} is {:?} in this tokenizer but the MiniCPM-V prompt \
                          layout needs {want:?}",
                         tokenizer.id_to_token(id)
-                    )
-                    .into());
+                    ));
                 }
             }
             let path = runner.vision_dir().join("preprocessor_config.json");

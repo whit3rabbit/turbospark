@@ -94,6 +94,8 @@ pub fn best_first_nodes(lattice: &Lattice, nodes: usize) -> Vec<Node> {
 /// only a rank-0 node can be walked through.
 pub fn accepted(lattice: &Lattice, tree: &[Node], stream: &[i32], i: usize) -> usize {
     let mut n = 0;
+    // The index also offsets the stream and matches node.depth.
+    #[allow(clippy::needless_range_loop)]
     for depth in 0.. {
         let Some(&target) = stream.get(i + 1 + depth) else {
             break;
@@ -309,6 +311,8 @@ pub fn edge_accepted(
 ) -> usize {
     let mut parent: Option<usize> = None;
     let mut n = 0;
+    // The index also offsets the stream and matches node.depth.
+    #[allow(clippy::needless_range_loop)]
     for depth in 0..l.candidates.len() {
         let Some(&target) = stream.get(i + 1 + depth) else {
             break;

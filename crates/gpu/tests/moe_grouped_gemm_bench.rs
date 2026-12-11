@@ -37,10 +37,6 @@ fn deterministic(seed: u64, n: usize, scale: f32) -> Vec<f32> {
         .collect()
 }
 
-fn half_bytes(v: &[half::f16]) -> Vec<u8> {
-    v.iter().flat_map(|x| x.to_bits().to_le_bytes()).collect()
-}
-
 /// One expert's packed INT4 weights, `[rows, cols]` at the shared-expert /
 /// routed-expert prefill shape of Qwen 3.6 35B-A3B (moe_inter 512, hidden
 /// 2048) and of the 27B dense FFN tail for the wide arm.
@@ -147,8 +143,6 @@ fn grouped_gemm_ratio_against_gemv_per_route() {
         );
     }
 
-    let weight_bytes = |r: usize, c: usize| (r * c / 2 + r * c / 64 * 4) as u64;
-
     // Warmup + fault-in.
     for (si, (_, _, g, _, _)) in cases.iter().enumerate() {
         let set = &expert_sets[si];
@@ -173,9 +167,8 @@ fn grouped_gemm_ratio_against_gemv_per_route() {
     }
 
     println!("\ncase                     gemm/gemv  (5 interleaved rounds)");
-    for (si, (label, experts, g, rows, cols)) in cases.iter().enumerate() {
+    for (si, (label, _, g, _, _)) in cases.iter().enumerate() {
         let set = &expert_sets[si];
-        let routes = experts * g;
         let mut ratios = Vec::new();
         for _ in 0..ROUNDS {
             let a = autorelease_pool(|| {

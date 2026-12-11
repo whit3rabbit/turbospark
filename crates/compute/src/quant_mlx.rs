@@ -194,6 +194,8 @@ mod tests {
         let q = quantize_int2_affine_mlx(&r);
         assert_eq!(q.packed.len(), 64);
         let d = crate::quant_2bit::dequantize_int2_affine(&q, r.len());
+        // g also indexes d and r through i.
+        #[allow(clippy::needless_range_loop)]
         for g in 0..r.len() / INT2_GROUP_SIZE {
             let step = crate::quant_1bit::f16_to_f32(q.scales[g]).abs();
             for k in 0..INT2_GROUP_SIZE {
@@ -263,6 +265,8 @@ mod tests {
         let r = row(7, 256);
         let q = quantize_int4_affine_mlx(&r);
         let d = dequantize_int4_affine(&q, r.len());
+        // g also indexes d and r through i.
+        #[allow(clippy::needless_range_loop)]
         for g in 0..r.len() / GROUP_SIZE {
             let step = bf16_to_f32(q.scales[g]).abs();
             for k in 0..GROUP_SIZE {
@@ -278,6 +282,8 @@ mod tests {
         let r = row(11, 192);
         let q = quantize_int8_affine_mlx(&r);
         let d = dequantize_int8_affine(&q, r.len());
+        // g also indexes d and r through i.
+        #[allow(clippy::needless_range_loop)]
         for g in 0..r.len() / GROUP_SIZE {
             let step = bf16_to_f32(q.scales[g]).abs();
             for k in 0..GROUP_SIZE {

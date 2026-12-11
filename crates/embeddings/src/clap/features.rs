@@ -293,8 +293,7 @@ impl Fft64 {
 
     fn forward(&self, buf: &mut [(f64, f64)]) {
         let n = self.n;
-        for i in 0..n {
-            let j = self.rev[i];
+        for (i, &j) in self.rev.iter().enumerate().take(n) {
             if i < j {
                 buf.swap(i, j);
             }

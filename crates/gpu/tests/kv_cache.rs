@@ -178,6 +178,8 @@ fn real_gemma4_shape_kv_bytes_match_swift_budget() {
     let cache = KvCacheManager::new(context.device(), &arch, 4096, true, None, 128, None).unwrap();
 
     let mut total = 0usize;
+    // layer also queries the cache, not just the mask.
+    #[allow(clippy::needless_range_loop)]
     for layer in 0..30 {
         if arch.full_attention_layer_mask[layer] == 0 {
             assert_eq!(cache.ring_capacity(layer), 1152);

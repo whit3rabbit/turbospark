@@ -98,6 +98,8 @@ fn the_four_interpolation_weights_sum_to_one() {
     for (h, w) in [(2usize, 2usize), (4, 6), (8, 8), (12, 10), (1, 1), (16, 3)] {
         let table = pos_embed_weights(GridThw::new(1, h, w), pos_embed_oracle::SIDE, &params(1))
             .expect("interpolates");
+        // row indexes all four weight tables.
+        #[allow(clippy::needless_range_loop)]
         for row in 0..table.len() {
             let sum: f32 = (0..4).map(|k| table.weights[k][row]).sum();
             assert!((sum - 1.0).abs() < 1e-6, "grid {h}x{w} row {row}: {sum}");
@@ -123,8 +125,8 @@ fn a_single_patch_axis_reads_the_tables_first_row_not_its_centre() {
         [0, 1, pos_embed_oracle::SIDE, pos_embed_oracle::SIDE + 1]
     );
     assert_eq!(table.weights[0][0], 1.0);
-    for k in 1..4 {
-        assert_eq!(table.weights[k][0], 0.0);
+    for weights in &table.weights[1..4] {
+        assert_eq!(weights[0], 0.0);
     }
 }
 

@@ -142,8 +142,7 @@ fn the_whole_pipeline_reads_the_page() {
     }
     // Free running: this is what a caller gets.
     let mut got = Vec::new();
-    let mut position = ids.len();
-    for _ in 0..400 {
+    for position in (ids.len()..).take(400) {
         let next = logits
             .iter()
             .enumerate()
@@ -155,7 +154,6 @@ fn the_whole_pipeline_reads_the_page() {
             break;
         }
         runner.produce(next, position, &mut logits).unwrap();
-        position += 1;
     }
     let tok =
         tokenizer::MfTokenizer::load_from_dir(&env_dir("TURBOSPARK_UOCR2_INSTALL_DIR")).unwrap();

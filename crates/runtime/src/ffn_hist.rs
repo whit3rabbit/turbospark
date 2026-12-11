@@ -328,8 +328,8 @@ mod tests {
         let row: Vec<f32> = (0..64).map(|i| i as f32 * 0.25).collect();
         acc.record_pass(&row);
         acc.record_pass(&row);
-        for layer in 0..2 {
-            let total: u64 = acc.hist_count[layer].iter().sum();
+        for counts in &acc.hist_count[..2] {
+            let total: u64 = counts.iter().sum();
             assert_eq!(total, 2 * 32);
         }
         assert_eq!(acc.decode_passes, 2);

@@ -23,6 +23,8 @@ pub struct OcrSession {
 }
 
 #[cfg(target_os = "macos")]
+// Not boxed: one per open OCR handle, never moved on a hot path.
+#[allow(clippy::large_enum_variant)]
 enum OcrModel {
     CoreMl(runtime::coreml::UnlimitedOcrCoreMl),
     // A read needs the runner mutably, and `ts_ocr_read_json` takes `*const`

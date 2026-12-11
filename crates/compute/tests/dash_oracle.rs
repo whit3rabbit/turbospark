@@ -237,9 +237,8 @@ fn decode_state_walks_upstreams_pages() {
     for (n, case) in ORACLE.pages.iter().enumerate() {
         let pages = PromptPages::new(case.ids, &p);
         let mut state = DashDecodeState::start(&pages);
-        let mut offset = case.ids.len();
         let mut row = Vec::new();
-        for (s, step) in case.steps.iter().enumerate() {
+        for (offset, (s, step)) in (case.ids.len()..).zip(case.steps.iter().enumerate()) {
             let coords = state.advance(step.token, &pages, &p);
             let want = (step.tok >= 0).then_some((step.tok, step.page));
             assert_eq!(coords, want, "case {n} step {s}: coords");
@@ -262,7 +261,6 @@ fn decode_state_walks_upstreams_pages() {
                 assert_close(&c, &cos[..64], 1e-5, "cos");
                 assert_close(&s_, &sin[..64], 1e-5, "sin");
             }
-            offset += 1;
         }
     }
 }

@@ -54,7 +54,8 @@ enum Work {
         reply: oneshot::Sender<Result<Transcription, AudioError>>,
     },
     Speak {
-        request: runtime::native_audio::AudioRequest,
+        // Boxed: the request dwarfs the other variants' fields.
+        request: Box<runtime::native_audio::AudioRequest>,
         /// The reference voice when cloning, else empty.
         samples: Vec<f32>,
         chunks: mpsc::Sender<Result<Vec<f32>, AudioError>>,
@@ -336,7 +337,7 @@ fn run(engine: Engine, queue: Receiver<Work>) {
                 let signal = cancel.clone();
                 // Cloning runs long stretches with no audio, so a client that
                 // went away is noticed at progress events too.
-                let outcome = engine.execute(request, samples, cancel, |event| match event {
+                let outcome = engine.execute(*request, samples, cancel, |event| match event {
                     AudioEvent::Pcm(pcm) => {
                         if chunks.blocking_send(Ok(pcm)).is_err() {
                             signal.cancel();
@@ -638,7 +639,7 @@ impl AudioProvider for RealAudioProvider {
             // socket without buffering a whole paragraph.
             let (chunks, rx) = mpsc::channel(2);
             worker.submit(Work::Speak {
-                request: native,
+                request: Box::new(native),
                 samples,
                 chunks,
             })?;
