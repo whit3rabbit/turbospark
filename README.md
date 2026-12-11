@@ -209,6 +209,7 @@ The process peak is measured `phys_footprint` on a 36 GB M4 Max with 16 expert-c
 | Unlimited-OCR-2, OCR only (`unlimited-ocr-2-4bit`) | INT4 language model, FP16 towers | MLX | ~2.5 GB | - |
 | Qwen3.8-Flash-Next REAP-288 | INT4 | MLX | ~74 GB | ~2.5 GB @ 2k ctx |
 | Qwen3.8-Flash-Next Swift-1.5 (`qwen4exp-swift-iq2-xs`) | IQ2_XS | GGUF | ~69 GB reserve | ~1.60 GiB @ 2k ctx |
+| Qwen4-35B-A3B (`qwen4-35b-a3b-q4kxl`) | UD-Q4_K_XL | GGUF | ~36 GB | ~1.7 GB @ 2k ctx |
 | Qwen3-30B-A3B | Q4_K_M | GGUF | ~19 GB | ~2.7 GB @ 4k ctx |
 | Gemma 4 26B-A4B | INT4 (group 64) | MLX | ~13 GB | ~2.1 GB @ 4k ctx |
 | Gemma 4 26B-A4B, with vision tower | INT4 (group 64) | MLX | ~13 GB plus the tower | image input (280-token default budget) on an install repacked with its tower, not a catalog alias; see [`docs/GEMMA4_VISION_PHASE0.md`](docs/GEMMA4_VISION_PHASE0.md) |
@@ -311,6 +312,7 @@ These rows are measured `phys_footprint` process peaks on one Apple M4 Max with 
 | MiniCPM-V 4.7 35B-A3B text trunk, MLX mxfp4 | 4,096 | 1,491 MiB | 24.0-25.6 tok/s | about 22.0 GB |
 | Qwen3-30B-A3B, GGUF Q4_K_M | 4,096 | 2,748 MiB | 16.0-27.3 tok/s | about 18.6 GB |
 | Swift-1.5 Qwen3.8-Flash-Next, GGUF IQ2_XS | 2,048 | 1,634 MiB | 12.23-12.77 tok/s | about 69 GB reserved |
+| Qwen4-35B-A3B, GGUF UD-Q4_K_XL | 2,048 | 1,712 MiB | 24.0-26.4 tok/s | about 36.3 GB |
 | Qwen 3.8 27B, MLX INT4, dense | 4,096 | 661 MiB | 16.8-19.0 tok/s | about 15.2 GB |
 | Qwen 3.8 27B + MTP head, MLX INT4, dense (greedy, MTP speculation) | 4,096 | 872 MiB | 21.9-28.7 tok/s | about 15.4 GB |
 | gpt-oss 20B, GGUF MXFP4 | 8,192 | 5,422 MiB | 23.4-31.3 tok/s | about 12.2 GB |
@@ -319,6 +321,8 @@ These rows are measured `phys_footprint` process peaks on one Apple M4 Max with 
 | Humanizer 12B, MLX INT8, dense (raw completion) | 8,192 | 774-924 MiB | 6.5-13.4 tok/s | about 12.7 GB |
 
 The MTP row uses greedy decoding with MTP speculation (block 2), measured with other sessions running on the host. In the same capture, the same install read 14.7-17.9 tok/s without speculation.
+
+The Qwen4-35B-A3B row is plain decode at 16 slots. With its MTP head (`qwen4-35b-a3b-q4kxl-mtp`) the default open uses auto slots and depth-2 speculation, which decoded 7% faster on long synthesis and 35% faster on a reasoning prompt than plain at the same slots, at about 0.6 GB more peak memory. See [`docs/QWEN4_EXP.md`](docs/QWEN4_EXP.md).
 
 LFM3's MLX decode reads either about 180 to 198 or about 68 to 71 tok/s from run to run, so its range is wide. The Q8_0 row matches llama.cpp token for token on the same bytes (greedy, 600 tokens on one prompt). See [`docs/LFM3_PHASE0.md`](docs/LFM3_PHASE0.md).
 

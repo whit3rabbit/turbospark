@@ -1503,6 +1503,18 @@
       "install_bytes": 36300000000,
       "status": "runs",
       "gates": [],
+      "measured": [
+        {
+          "chip": "Apple M4 Max",
+          "context": 2048,
+          "expert_cache_slots": 16,
+          "peak_footprint_mib": 1712,
+          "decode_tok_s_min": 24.002,
+          "decode_tok_s_max": 26.355,
+          "measured_on": "2026-12-10",
+          "source": "this port, qwen4_35b_a3b_memory_oracle, two fresh processes (short-explanation and medium-review), both peaking at 1712 MiB, AC, 3.9 GB swap in use; readings, no chip row frozen in the oracle (docs/QWEN4_EXP.md)"
+        }
+      ],
       "notes": "Qwen4-35B-A3B (qwen4_moe) is the qwen4_exp graph at 40 layers, 256 experts, top-8, with PLE on layer 2 and the n-gram table (IQ4_NL, shard 2) in the install's ngram_table. The GGUF's merged weights (attn_qkv_gate, ssm_beta_alpha, hc_*_down_inject) are split back into halves at repack, and the MTP block (blk.40) is ignored, so the measured install is 35.66 GB, under the download; install_bytes declares the download size, as the field allows. token_embd ships IQ4_NL. The GGUF's qwen4 pre-tokenizer is not implemented, so the tokenizer and chat template come from unsloth's MLX repo; ids and template renders matched the Python tokenizers and jinja2 references here (off, low, high, xhigh; the template refuses medium). Generated coherent text and found two needles at 7,527 tokens (past the 2,048 QSA budget) on Apple M4 Max. No quality-gate or memory-oracle row yet. Trained context is 1,048,576; auto sizes the window from memory, and the KV figure includes the QSA indexer cache."
     },
     {

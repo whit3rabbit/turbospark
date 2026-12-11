@@ -1389,6 +1389,26 @@ these prompts (chat 25 to 28 tok/s, review 27 to 33), so the 64-slot sweeps
 did not flatter MTP. Reasoning and long-synthesis need a clean re-run before
 they are quoted; chat, code and review agree with the quiet-host sweep.
 
+**Re-run of reasoning and long-synthesis (2026-12-10).** Same arms, auto
+slots (128 wired, streamed residency), 128 decode tokens, tree at `99b9be2a`
+(uncommitted catalog-only edits in the checkout), release `tslab`, Apple M4
+Max, AC, preflight clean with 3.9 GB of swap already in use. Experiments
+`qwen4exp-mtp-default-20261210-<tag>`, each with its own null calibration.
+Every arm's `engaged` list matched its claim (`qwen4_verify_mma` and the
+`qwen4_mtp_*` paths on `mtp2m` only).
+
+| Workload | Null floor | Verdict (decode_tok_s vs plain) | 95% CI | Plain / MTP tok/s | Ledger id |
+| --- | --- | --- | --- | --- | --- |
+| reasoning (122 prompt tokens) | 1.55% (`1796913895575-45697-16`) | win, +34.6%, 3 of 3 clean pairs | [+33.6, +41.1] | 27.3 to 28.6 / 34.7 to 38.5 | `1796913996310-65932-16` |
+| long-synthesis (2,951 prompt tokens) | 0.68% (`1796913208998-75299-20`) | win, +7.1%, 3 clean pairs (1 dirty) | [+6.4, +7.9] | 25.2 to 27.2 / 28.8 to 29.0 | `1796913759048-61235-20` |
+
+Both sweeps report the candidate's memory check as failed: the MTP arm's
+peak is about 620 MiB above plain (about 11.4 GB against 10.8 GB at 128
+slots), which is the grafted head and its row state, not growth over the
+run. Prompt prefill reads 2 to 4% lower on the MTP arm, as in the earlier
+sweeps. With this re-run all five workloads measure a decode win for the
+default at auto slots.
+
 ## Evidence map
 
 | Date | Landed | Commit(s) |
@@ -3922,3 +3942,24 @@ gave this family's group of 12 the GQA-shared decode attention as two
 sub-groups of 6 on 2026-12-04, after the readings above. That is a +1.6%
 reference-answer perplexity on this install, recorded here as a reading;
 whether it changes the family's attention default is a separate decision.
+
+## UD-Q4_K_XL memory oracle readings (2026-12-10)
+
+`qwen4_35b_a3b_memory_oracle` on the grafted install
+(`qwen4-35b-a3b-q4kxl-mtp.gturbo`; the oracle opens the trunk plain, and the
+trunk is the `qwen4-35b-a3b-q4kxl` bytes), tree at `99b9be2a`, release,
+Apple M4 Max, AC, 3.9 GB of swap in use, 2,048 context, 16 expert slots,
+`short-explanation` and `medium-review`. Two fresh processes, both passing,
+every case stopping `endOfTurn`:
+
+| Reading | Session peak | short-explanation | medium-review | Replay growth |
+| --- | --- | --- | --- | --- |
+| 1 | 1,712 MiB | 25.207 tok/s | 24.002 tok/s | +0.00 MiB |
+| 2 | 1,712 MiB | 26.355 tok/s | 24.002 tok/s | +0.52 MiB |
+
+These are readings, not a frozen chip row: `BASELINES` in the oracle is
+still empty, so the 12,000 MiB ceiling is the loose unknown-chip bound and
+tok/s is not asserted. The catalog row `qwen4-35b-a3b-q4kxl` carries them as
+its `measured` row for `turbospark-model recommend`. The default open
+differs: auto slots (128 wired here) peak at about 10.8 GB plain and 11.4 GB
+with the MTP head (re-run above).

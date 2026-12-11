@@ -232,6 +232,7 @@ run-to-run variation.
 | Bonsai-27B, MLX 1-bit | 3.9 GB | -- | not measured | -- | ~18.3 | no, dense |
 | Qwen3.8-Flash-Next REAP-288, MLX INT4 (`qwen4_exp`) | 68 GB | **2,048** | 2,503 - 2,509 MiB | 3,000 | 6.870 - 7.530 | yes, 288 experts (top-10) |
 | Swift-1.5 Qwen3.8-Flash-Next, GGUF IQ2_XS (`qwen4exp-swift-iq2-xs`) | 64.3 GiB (69 GB install budget) | **2,048** | 1,633.7 - 1,633.8 MiB (frozen pass: 1,472) | 2,000 | 12.23 - 12.77 | yes, 512 experts (top-10) |
+| Qwen4-35B-A3B, GGUF UD-Q4_K_XL (`qwen4-35b-a3b-q4kxl`) | 33.8 GiB | **2,048** | 1,712 MiB (both readings) | -- (no chip row; 12,000 unknown-chip bound) | 24.00 - 26.36 | yes, 256 experts (top-8) |
 | Fish Audio Drama 3 (`fish_drama3`), 4-bit routed experts, headless 35B-A3B trunk + Metal tower and codec | 22 GB | 8,192 trunk rows | 6,106 / 6,296 MiB (plain request only: 5,391 / 5,554) | 6,411 | -- (audio; see below) | yes, 256 experts (top-8) |
 
 **The Drama 3 row is a different workload from every other row**
@@ -337,6 +338,20 @@ means most tokens miss and stream 2.6 GiB of resident core plus 36 GiB of
 packed experts. The row pins 16 slots by design. The default cache since
 2026-10-31 is 96 wired slots on this machine (see "Qwen4Exp at default
 settings" below).
+
+**The Qwen4-35B-A3B row (2026-12-10) is readings, not a frozen chip row.**
+`qwen4_35b_a3b_memory_oracle`, two fresh processes, the same two cases at
+2,048 context and 16 slots, AC, 3.9 GB of swap already in use, tree at
+`99b9be2a`. Both passed at a 1,712 MiB session peak with +0.00 and +0.52 MiB
+replay growth; `short-explanation` read 25.21 and 26.36 tok/s,
+`medium-review` 24.00 both times. The oracle's `BASELINES` is still empty, so
+its ceiling is the loose 12,000 MiB unknown-chip bound and tok/s is not
+asserted. Measured on the grafted `-mtp` install with speculation off (the
+trunk bytes are the plain row's). The default open differs: auto slots (128
+wired) peak at about 10.8 GB plain and 11.4 GB with the MTP head, and the
+default MTP depth-2 speculation measured +7.1% decode on `long-synthesis`
+and +34.6% on reasoning over plain (`docs/QWEN4_EXP.md`, "The default
+against plain at the default slot count").
 
 **The frozen-protocol binary (`turbospark-bench --model`) confirms the
 oracle's reading and widens the known range.** Two interleaved runs
