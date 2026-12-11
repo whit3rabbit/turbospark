@@ -1,5 +1,6 @@
 use model_io::{ArchConfig, ResidentIndex};
 
+use super::attn::RopePosition;
 use super::batched::BatchedScratch;
 use crate::families::qwen::{
     layer_tensor, prefixed_layer_tensor, QkNormConvention, RealQwenState, RMS_EPS,
@@ -52,6 +53,7 @@ pub(crate) fn encode_full_attention_block_batched(
     layer: usize,
     qk_norms: QkNormConvention,
     start_position: usize,
+    rope: Option<&[RopePosition]>,
     batch: usize,
 ) -> Result<(), RealForwardError> {
     let slots = full_attention_kv_slots(arch, kv, layer, start_position)?;
@@ -72,6 +74,7 @@ pub(crate) fn encode_full_attention_block_batched(
         layer,
         qk_norms,
         start_position,
+        rope,
         batch,
     )?;
     encode_full_attention_o_proj_batched(
@@ -193,6 +196,7 @@ pub(crate) fn encode_full_attention_core_batched(
     layer: usize,
     qk_norms: QkNormConvention,
     start_position: usize,
+    rope: Option<&[RopePosition]>,
     batch: usize,
 ) -> Result<(), RealForwardError> {
     let gpu_err = RealForwardError::Gpu;
@@ -232,6 +236,35 @@ pub(crate) fn encode_full_attention_core_batched(
     }
     let position_of =
         |m: usize| -> usize { start_position + tree.as_ref().map_or(m, |t| t.depth[m] as usize) };
+    // THE mRoPE ANGLE of an image prompt's chunked prefill: one `(t, h, w)`
+    // per row, resolved by the driver (`prefill.rs`), exactly the triples
+    // the per-token arm rotates by. `None` (text prompts, the MTP head, the
+    // verify pass) keeps the scalar `position_of` path untouched. The KV slot
+    // and the attention span stay the row INDEX: only the angle differs.
+    if let Some(r) = rope {
+        if r.len() != batch {
+            return Err(RealForwardError::Unsupported(format!(
+                "{} mRoPE positions for a batch of {batch} rows",
+                r.len()
+            )));
+        }
+        if tree.is_some() {
+            return Err(RealForwardError::Unsupported(
+                "a tree verify carries no image rows, so it takes no mRoPE positions".to_string(),
+            ));
+        }
+    }
+    let triple_of = |m: usize| -> (u32, u32, u32) {
+        match rope.map(|r| r[m]) {
+            Some(RopePosition::Triple(t, h, w)) => (t as u32, h as u32, w as u32),
+            Some(RopePosition::Sequential) | None => {
+                let p = position_of(m) as u32;
+                (p, p, p)
+            }
+        }
+    };
+    let section = arch.vision.mrope_section;
+    let section = (section[0] as u32, section[1] as u32, section[2] as u32);
     if row_batched_ops() {
         gpu::encode_split_q_gate(
             context,
@@ -266,7 +299,33 @@ pub(crate) fn encode_full_attention_core_batched(
             RMS_EPS,
         )
         .map_err(gpu_err)?;
+        // An image prompt's rows: the multi-row mRoPE kernel, bit-identical
+        // per row to the per-token arm's choice (`attn.rs`), in table-sized
+        // slices because a wider ANE-split scratch can exceed the table.
+        let triples: Option<Vec<(u32, u32, u32)>> =
+            rope.map(|_| (0..batch).map(triple_of).collect());
         for (data, heads) in [((&batched.q, 0), num_heads), (k_rows, num_kv)] {
+            if let Some(triples) = triples.as_ref() {
+                let row_bytes = (heads * head_dim) as u64 * 2;
+                for (i, chunk) in triples.chunks(gpu::ROPE_POSITION_ROWS_MAX).enumerate() {
+                    gpu::encode_rope_mrope_interleaved_rows(
+                        context,
+                        pass,
+                        (
+                            data.0,
+                            data.1 + (i * gpu::ROPE_POSITION_ROWS_MAX) as u64 * row_bytes,
+                        ),
+                        chunk,
+                        heads,
+                        head_dim,
+                        qwen.rotary_dim,
+                        section,
+                        theta,
+                    )
+                    .map_err(gpu_err)?;
+                }
+                continue;
+            }
             match tree.as_ref() {
                 Some(_) => {
                     let positions: Vec<u32> = (0..batch).map(|m| position_of(m) as u32).collect();
@@ -317,17 +376,37 @@ pub(crate) fn encode_full_attention_core_batched(
                 encode_qk_norm(context, pass, data, weight, data, heads, head_dim, RMS_EPS)
                     .map_err(gpu_err)?;
             }
+            // The per-token arm's own choice (`attn.rs`): the pre-vision
+            // kernel wherever `t == h == w`, the mRoPE one elsewhere.
+            let (t, h, w) = match rope {
+                Some(_) => triple_of(m),
+                None => (position as u32, position as u32, position as u32),
+            };
             for (data, heads) in [(q_row, num_heads), (k_row, num_kv)] {
-                gpu::encode_rope_neox_subdim(
-                    context,
-                    pass,
-                    data,
-                    position as u32,
-                    heads,
-                    head_dim,
-                    qwen.rotary_dim,
-                    theta,
-                )
+                if t == h && h == w {
+                    gpu::encode_rope_neox_subdim(
+                        context,
+                        pass,
+                        data,
+                        t,
+                        heads,
+                        head_dim,
+                        qwen.rotary_dim,
+                        theta,
+                    )
+                } else {
+                    gpu::encode_rope_mrope_interleaved(
+                        context,
+                        pass,
+                        data,
+                        (t, h, w),
+                        heads,
+                        head_dim,
+                        qwen.rotary_dim,
+                        section,
+                        theta,
+                    )
+                }
                 .map_err(gpu_err)?;
             }
         }

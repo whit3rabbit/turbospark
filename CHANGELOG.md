@@ -13,6 +13,16 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Changed
+- Dense Qwen GDN (`qwen3_5`) chunked prefill now takes the batched arm for
+  INT8-affine installs and for image prompts, which used to prefill one
+  token at a time. On Lumine2 (Qwen3.5-9B, 6-bit MLX installed as INT8) a
+  1,830-token image prompt prefills in 9.0 s instead of 51.7 s.
+  `TURBOSPARK_BATCHED_GEMV=0` keeps the per-token arm.
+- The INT8 batched GEMM picks its row block from its own measurement
+  instead of the INT4 kernel's table, about 4x faster at 16 rows. Outputs
+  are unchanged.
+
 ## [0.15.0] - 2026-12-09
 
 ### Added

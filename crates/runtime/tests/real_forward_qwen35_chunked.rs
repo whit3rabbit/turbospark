@@ -246,6 +246,38 @@ fn the_batched_gemv_arm_is_span_invariant() {
     }
 }
 
+/// The batched arm on an INT8-affine install (the lossless form of a 6-bit
+/// MLX checkpoint): its GEMMs run `dequant_int8_gemm` in 16-row slices,
+/// bit-exact against the GEMV the per-token arm runs, so on this fixture the
+/// arm must reproduce the sequential logits at every span, including spans
+/// that cross the 64-row Steel-sized micro-batch (INT8 never takes Steel).
+///
+/// MUTATION: refuse dtype 5 again in `qwen_dense_batched_prefill_refusal`.
+/// The forced arm then errors and this case reddens by name.
+#[test]
+fn the_batched_gemv_arm_serves_an_int8_install_at_every_span() {
+    let dir = temp_dir("batched-gemv-int8");
+    build_synthetic_qwen_gdn_dense_install_at_bits(&dir, VOCAB, LAYERS, "tiny-int8", 8)
+        .expect("an INT8 dense qwen3_5 install builds");
+    let peeked = turbospark_repack::peek_manifest_arch(&dir).expect("peeks");
+    let mut runner = RealForwardRunner::open(&dir, peeked).expect("an INT8 install opens");
+    let prompt = long_prompt();
+
+    let expected = sequential_prefill(&mut runner, &prompt);
+    assert!(
+        expected.iter().any(|&v| v != expected[0]),
+        "degenerate reference logits: this fixture cannot discriminate"
+    );
+    runner.set_batched_gemv_prefill(true);
+    for chunk in [1usize, 3, 16, 17, prompt.len()] {
+        let actual = chunked_prefill(&mut runner, &prompt, chunk);
+        assert_eq!(
+            actual, expected,
+            "chunk span {chunk}: the INT8 batched arm moved the sequential logits"
+        );
+    }
+}
+
 /// The batched arm's KV-wrap backstop, reached by shrinking the context
 /// until a micro-batch cannot fit below it.
 ///

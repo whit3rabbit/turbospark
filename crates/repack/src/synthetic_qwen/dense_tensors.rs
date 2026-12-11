@@ -64,7 +64,13 @@ pub(crate) fn packed_triple(
                 let q = compute::quantize_int4_affine(&row);
                 (q.packed, q.scales, q.biases)
             }
-            other => panic!("this fixture builds 1-, 2- or 4-bit installs, not {other}"),
+            // The width a 6-bit MLX checkpoint is re-expressed at losslessly
+            // (Lumine2), and the batched arm's second GEMM width.
+            8 => {
+                let q = compute::quantize_int8_affine(&row);
+                (q.packed, q.scales, q.biases)
+            }
+            other => panic!("this fixture builds 1-, 2-, 4- or 8-bit installs, not {other}"),
         };
         packed.extend_from_slice(&p);
         scales.extend_from_slice(&s);

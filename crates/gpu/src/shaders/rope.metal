@@ -215,6 +215,45 @@ kernel void rope_mrope_interleaved(
                     float(selected), theta);
 }
 
+// `rope_mrope_interleaved` over M contiguous rows, row `gid.z` taking its
+// (t, h, w) from `positions[3 * row ..]`: a batched prefill micro-batch of an
+// image prompt pays one dispatch per tensor instead of one per row. Same
+// selector, same `apply_neox_pair`, same `float(selected)`, so each row is
+// bit-identical to the single-row dispatch at its triple, and a row with
+// t == h == w is bit-identical to `rope_neox_subdim` at t.
+kernel void rope_mrope_interleaved_rows(
+    device half* data [[buffer(0)]],
+    constant uint* positions [[buffer(1)]],
+    constant uint& head_dim [[buffer(2)]],
+    constant uint& num_heads [[buffer(3)]],
+    constant float& theta [[buffer(4)]],
+    constant uint& rotary_dim [[buffer(5)]],
+    constant uint& section_h [[buffer(8)]],
+    constant uint& section_w [[buffer(9)]],
+    uint3 gid [[thread_position_in_grid]]
+) {
+    const uint pair = gid.x;
+    const uint head_index = gid.y;
+    const uint token_index = gid.z;
+    const uint dimension = rope_head_dim(head_dim);
+    const uint heads = rope_num_heads(num_heads);
+    const uint half_rotary = rotary_dim / 2u;
+    if (pair >= half_rotary || head_index >= heads) return;
+
+    uint selected = positions[3u * token_index];
+    if (pair % 3u == 1u && pair < min(section_h * 3u, half_rotary)) {
+        selected = positions[3u * token_index + 1u];
+    } else if (pair % 3u == 2u && pair < min(section_w * 3u, half_rotary)) {
+        selected = positions[3u * token_index + 2u];
+    }
+
+    device half* head = data
+        + token_index * heads * dimension
+        + head_index * dimension;
+    apply_neox_pair(head, pair, half_rotary, rotary_dim,
+                    float(selected), theta);
+}
+
 // Qwen2-VL / Qwen2.5-VL's CHUNKED mRoPE (`docs/QWEN25_VL_VISION_PHASE0.md`).
 // The same per-pair choice among (t, h, w) as `rope_mrope_interleaved`, with
 // the reference's other selector: `mrope_section` [16, 24, 24] splits the

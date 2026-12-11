@@ -334,6 +334,9 @@ impl RealForwardRunner {
                 0,
                 QkNormConvention::Centered,
                 start,
+                // The head runs only with speculation, which a vision
+                // runner refuses (`speculation_policy`).
+                None,
                 k,
             )?;
             let post_attn = norm_view(

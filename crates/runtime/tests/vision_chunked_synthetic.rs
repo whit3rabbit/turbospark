@@ -508,35 +508,35 @@ fn an_image_span_that_straddles_a_micro_batch_boundary_reproduces_sequential() {
 // The refusal that stays, and the lifetime rule
 // ---------------------------------------------------------------------------
 
-/// `TURBOSPARK_BATCHED_GEMV` plus an image prompt is refused by name. The
-/// refusal is about the ANGLE: `encode_full_attention_block_batched` rotates
-/// at the raw position and takes no `RopePosition`, so the blit would land
-/// correctly and every image position would then be rotated by its index.
+/// The batched arm serves an image prompt since 2026-12-11: the driver hands
+/// `encode_full_attention_block_batched` each row's `(t, h, w)` and
+/// `rope_mrope_interleaved_rows` rotates by it, bit-identical per row to the
+/// per-token arm's dispatch. At INT4 with Steel off (the scalar GEMM, exact
+/// against the GEMV) the arm must reproduce the SEQUENTIAL logits on both the
+/// inside and the straddling prompt at every span.
 ///
-/// Needs INT4, because that arm's `encode_gemm_any` has no kernel at one bit
-/// and would refuse on the WIDTH first, testing nothing about vision.
-///
-/// MUTATION: delete the refusal. PREDICTED result, recorded so nobody reads a
-/// green run as evidence the arm works: this case reddens and nothing else
-/// does, because no other case sets the seam. The arm would then RUN, the
-/// blit would land, and the logits would diverge from sequential at every
-/// position whose rope triple is not its index.
+/// MUTATION: pass `None` for the batched arm's positions in `prefill.rs`, so
+/// it rotates every row at its index. MEASURED: this case reddens. The
+/// batched arm's Steel default is held to a distribution bound on the real
+/// install instead (`qwen_gdn_dense_prefill_arm_probe`).
 #[test]
-fn the_batched_gemv_arm_refuses_an_image_prompt_by_name() {
-    let mut runner = open_vision("batched-refusal", INT4);
-    let ids = prompt_inside();
-    inject(&mut runner, &ids);
-    runner.set_batched_gemv_prefill(true);
-
-    let mut logits = vec![F16::from_f32(0.0); VOCAB as usize];
-    let Err(err) = runner.prefill_chunk(&ids, 0, &mut logits) else {
-        panic!("the batched arm must refuse an image prompt");
-    };
-    let text = err.to_string();
-    assert!(
-        text.contains("TURBOSPARK_BATCHED_GEMV") && text.contains("angle"),
-        "the refusal must name the seam and the reason; got {text}"
-    );
+fn the_batched_gemv_arm_rotates_an_image_prompt_by_its_position_table() {
+    let mut runner = open_vision("batched-image", INT4);
+    runner.set_prefill_steel(false);
+    for ids in [prompt_inside(), prompt_straddling()] {
+        inject(&mut runner, &ids);
+        runner.set_batched_gemv_prefill(false);
+        let reference = sequential_prefill(&mut runner, &ids);
+        runner.set_batched_gemv_prefill(true);
+        for chunk in SPANS {
+            inject(&mut runner, &ids);
+            let got = chunked_prefill(&mut runner, &ids, chunk);
+            assert_eq!(
+                got, reference,
+                "chunk {chunk}: the batched arm moved an image prompt's logits"
+            );
+        }
+    }
 }
 
 /// The injection map survives the CHUNKED generation loop's own `reset()`,

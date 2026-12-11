@@ -308,3 +308,91 @@ fn the_selector_reproduces_the_declared_section_counts() {
     let count = |c: u8| selector.iter().filter(|&&s| s == c).count();
     assert_eq!([count(0), count(1), count(2)], [11, 11, 10]);
 }
+
+/// `rope_mrope_interleaved_rows` (the batched prefill of an image prompt)
+/// against the per-token arm's own choice, row by row, BIT for bit: an image
+/// row's single-row `rope_mrope_interleaved` at its triple, and a text row's
+/// (`t == h == w`, which the per-token arm sends to the pre-vision kernel)
+/// `rope_neox_subdim` at `t`. The text rows sit at t far below their index,
+/// as text after an image does, and rows 2 and 6 share a triple so a kernel
+/// that read the row index instead of the table would make them differ.
+#[test]
+fn rows_dispatch_is_bit_identical_to_the_per_token_choice_at_each_row() {
+    let mut context = MetalContext::new().expect("Metal device available on this machine");
+    let num_heads = 4u32;
+    let triples: Vec<(u32, u32, u32)> = vec![
+        (7, 7, 7),
+        (8, 8, 8),
+        (9, 9, 12),
+        (9, 10, 9),
+        (9, 10, 12),
+        (19, 19, 19),
+        (9, 9, 12),
+        (20, 20, 20),
+    ];
+    let row_len = (num_heads * HEAD_DIM) as usize;
+    let one_row = to_f16(&ramp(row_len));
+    let bytes: Vec<u8> = (0..triples.len())
+        .flat_map(|_| one_row.iter().flat_map(|x| x.to_bits().to_le_bytes()))
+        .collect();
+
+    let per_row = context.new_buffer_with_data(&bytes);
+    let pass = context.begin_pass();
+    for (m, &(t, h, w)) in triples.iter().enumerate() {
+        let data = (&per_row, (m * row_len * 2) as u64);
+        if t == h && h == w {
+            turbospark_gpu::encode_rope_neox_subdim(
+                &mut context,
+                &pass,
+                data,
+                t,
+                num_heads,
+                HEAD_DIM,
+                ROTARY_DIM,
+                THETA,
+            )
+        } else {
+            turbospark_gpu::encode_rope_mrope_interleaved(
+                &mut context,
+                &pass,
+                data,
+                (t, h, w),
+                num_heads,
+                HEAD_DIM,
+                ROTARY_DIM,
+                SECTION,
+                THETA,
+            )
+        }
+        .expect("per-row dispatch");
+    }
+    pass.commit_and_wait();
+
+    let rows = context.new_buffer_with_data(&bytes);
+    let pass = context.begin_pass();
+    turbospark_gpu::encode_rope_mrope_interleaved_rows(
+        &mut context,
+        &pass,
+        (&rows, 0),
+        &triples,
+        num_heads,
+        HEAD_DIM,
+        ROTARY_DIM,
+        SECTION,
+        THETA,
+    )
+    .expect("rows dispatch");
+    pass.commit_and_wait();
+
+    let total = row_len * triples.len();
+    let bits = |v: &[f16]| v.iter().map(|x| x.to_bits()).collect::<Vec<u16>>();
+    let want = bits(&turbospark_gpu::read_buffer_f16(&per_row, 0, total));
+    let got = bits(&turbospark_gpu::read_buffer_f16(&rows, 0, total));
+    assert_eq!(got, want);
+    let row = |r: usize| &got[r * row_len..(r + 1) * row_len];
+    assert_eq!(row(2), row(6));
+    // h and w each move a different pair set, or the selector is untested.
+    assert_ne!(row(2), row(3));
+    assert_ne!(row(2), row(4));
+    assert_ne!(row(0), row(1));
+}

@@ -455,36 +455,29 @@ impl RealForwardRunner {
                     .to_string(),
             ));
         }
-        // INT4-affine weights only, so an install with INT8 weights on the
-        // dense HALF of THIS SAME ARCHITECTURE (which have no batched kernel
-        // at all) learns it before any KV row is written. One probe cannot
-        // see a mixed-width install; that is what the backstop is for.
+        // INT4-affine (Steel from 32 rows, else 16-row scalar slices) or
+        // INT8-affine (16-row scalar slices of `dequant_int8_gemm`, bit-exact
+        // against its GEMV), so an install at another width learns it before
+        // any KV row is written. `encode_gemm_any` refuses any other dtype
+        // by name as the backstop for a mixed-width install this one probe
+        // cannot see. INT8 is the lossless form of a 6-bit MLX checkpoint
+        // (Lumine2), measured in `docs/BATCHED_PREFILL.md`.
         let probe = layer_tensor(0, "mlp.gate_proj.weight");
         let dtype = crate::real_forward_utils::entry(&self.index, &probe)?.dtype;
-        if dtype != 4 {
+        if dtype != 4 && dtype != 5 {
             return Ok(Some(format!(
-                "TURBOSPARK_BATCHED_GEMV needs INT4-affine (dtype 4) weights and {probe} is \
-                 dtype {dtype}: the M-row GEMM has no kernel at this width, and looping the \
-                 per-token GEMVs anyway would measure the unbatched engine under the \
-                 batched arm's label"
+                "TURBOSPARK_BATCHED_GEMV needs INT4-affine (dtype 4) or INT8-affine (dtype 5) \
+                 weights and {probe} is dtype {dtype}: the M-row GEMM has no kernel at this \
+                 width, and looping the per-token GEMVs anyway would measure the unbatched \
+                 engine under the batched arm's label"
             )));
         }
-        // THE ANGLE, NOT THE EMBEDDING. `encode_full_attention_block_batched`
-        // calls `gpu::encode_rope_neox_subdim` at the raw position and has no
-        // `RopePosition` parameter, so every image position would be rotated
-        // by its INDEX rather than by its `(t, h, w)` triple -- fluent,
-        // finite, and a different picture. That encoder is shared with the
-        // MTP/DFlash2 verify pass, which is vision-blind in both halves;
-        // close that gap first, then both callers get the parameter together.
-        if self.prompt_vision.is_some() {
-            return Ok(Some(
-                "TURBOSPARK_BATCHED_GEMV cannot serve an image prompt: the batched \
-                 attention block rotates at the raw position and takes no mRoPE triple, \
-                 so every image position would get the wrong angle. Unset it to chunk \
-                 this prompt, or prefill sequentially"
-                    .to_string(),
-            ));
-        }
+        // An image prompt takes the batched arm: the driver hands
+        // `encode_full_attention_block_batched` each row's `(t, h, w)`, which
+        // `rope_mrope_interleaved_rows` rotates by, bit-identical per row to
+        // the per-token arm's dispatch. The verify pass stays vision-blind
+        // (it passes `None`), which is why a vision runner still refuses
+        // speculation.
         // `--kv-bits` is not wired to the M-row K/V projections, which write
         // the cache directly (`batched_layers.rs` refuses it too, deeper).
         let arch = &self.arch;
@@ -735,6 +728,10 @@ impl RealForwardRunner {
             super::ane_split::AneMicroBatch::Declined(pass) => pass,
         };
 
+        // The batched arm takes the triples only for an image prompt, so a
+        // text prompt keeps its scalar-position RoPE dispatch unchanged.
+        let batched_rope: Option<&[RopePosition]> =
+            self.prompt_vision.is_some().then_some(rope.as_slice());
         let (context, weights, index, scratch, kv, qwen, resid_capture, steering, dflash) = (
             &mut self.context,
             &self.weights,
@@ -781,6 +778,7 @@ impl RealForwardRunner {
                     inter,
                     use_silu,
                     start_position,
+                    batched_rope,
                     m,
                 )?;
             } else {

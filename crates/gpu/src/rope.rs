@@ -372,6 +372,70 @@ pub fn encode_rope_mrope_interleaved(
     Ok(())
 }
 
+/// [`encode_rope_mrope_interleaved`] over `positions.len()` contiguous
+/// `[num_heads, head_dim]` rows, row `r` rotated at its own `(t, h, w)`, in
+/// one dispatch. Each row is bit-identical to the single-row dispatch at its
+/// triple (same selector, same `apply_neox_pair`), so a row with
+/// `t == h == w` is bit-identical to [`encode_rope_neox_subdim`] at `t`.
+/// At most [`ROPE_POSITION_ROWS_MAX`] rows: the table rides `setBytes`.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_rope_mrope_interleaved_rows(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    data: (&metal::Buffer, u64),
+    positions: &[(u32, u32, u32)],
+    num_heads: u32,
+    head_dim: u32,
+    rotary_dim: u32,
+    section: (u32, u32, u32),
+    theta: f32,
+) -> Result<(), GpuError> {
+    if rotary_dim % 2 != 0 || rotary_dim > head_dim {
+        return Err(GpuError::PipelineCreate(format!(
+            "rope_mrope_interleaved_rows rotary_dim {rotary_dim} must be even and at most \
+             head_dim {head_dim}"
+        )));
+    }
+    if positions.is_empty() || positions.len() > ROPE_POSITION_ROWS_MAX {
+        return Err(GpuError::PipelineCreate(format!(
+            "rope_mrope_interleaved_rows takes 1..={ROPE_POSITION_ROWS_MAX} rows, got {}",
+            positions.len()
+        )));
+    }
+    let pipeline = context.pipeline(
+        SOURCE,
+        "rope_mrope_interleaved_rows",
+        &unused_function_constants(),
+        b"",
+    )?;
+    let table: Vec<u8> = positions
+        .iter()
+        .flat_map(|&(t, h, w)| [t, h, w])
+        .flat_map(|p| p.to_le_bytes())
+        .collect();
+    let (_section_t, section_h, section_w) = section;
+    pass.encode_threads_3d(
+        &pipeline,
+        &[(data.0, 0, data.1)],
+        &[
+            (&table[..], 1),
+            (u32_bytes(&head_dim), 2),
+            (u32_bytes(&num_heads), 3),
+            (f32_bytes(&theta), 4),
+            (u32_bytes(&rotary_dim), 5),
+            (u32_bytes(&section_h), 8),
+            (u32_bytes(&section_w), 9),
+        ],
+        (
+            (rotary_dim / 2).max(1) as u64,
+            num_heads.max(1) as u64,
+            positions.len() as u64,
+        ),
+        (1, 1, 1),
+    );
+    Ok(())
+}
+
 /// Encoder-level `rope_mrope_chunked`: Qwen2-VL and Qwen2.5-VL's mRoPE, where
 /// `section` splits the rotary pairs into three contiguous runs (t, then h,
 /// then w) instead of interleaving them. At `t == h == w` this is

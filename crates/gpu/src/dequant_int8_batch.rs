@@ -9,12 +9,11 @@
 //! `dequant_int8_gemv_resident` calls, which is what the parity test
 //! asserts, and through that `turbospark_compute::dequant_int8_gemv`.
 //!
-//! The row-block table is the INT4 sibling's, borrowed rather than
-//! re-measured: `FC_GEMM_R` is proven not to move a bit at any width (that
-//! proof lives on the sibling and its argument carries over -- only which
-//! SIMD group owns a row changes), so borrowing the table cannot move a
-//! byte. Whether it is the right THROUGHPUT table for INT8 is a named
-//! open question (see the shader header); nothing here claims it.
+//! `FC_GEMM_R` is proven not to move a bit at any width (only which SIMD
+//! group owns a row changes), so the row-block table is a throughput choice.
+//! It used to be the INT4 sibling's, borrowed unmeasured; the 2026-12-11
+//! sweep showed that table's R = 4 was 4-6x slower than R = 2 at 16 rows, so
+//! [`best_row_block_int8`] now carries this kernel's own measurement.
 
 use metal::{FunctionConstantValues, MTLDataType};
 
@@ -41,14 +40,21 @@ pub const INT8_MAX_BATCH_ROWS: usize = 16;
 /// shader's `kInt8MaxRowBlock`. Bit-exact at every width; see the sibling.
 pub const INT8_MAX_GEMM_ROW_BLOCK: usize = 4;
 
-/// The INT8 sibling's [`best_row_block`]: the same steps the INT4
-/// measurement produced. NOT a measurement of this kernel; see the module
-/// doc and the shader header.
+/// This kernel's own row-block table, measured 2026-12-11 on an M4 Max at
+/// Qwen3.5-9B's projection shapes (`tests/int8_prefill_gemm_probe.rs`, GPU
+/// time, M = 2, 4, 8, 12 and 16). R = 4, the INT4 sibling's choice that this
+/// table used to borrow, never won: at 16 rows it ran 0.35-0.81 TFLOPS
+/// against 2.7-3.3 at R = 2, no faster than 16 separate GEMVs. R = 1 led at
+/// M = 4 on every shape; R = 2 led from M = 8 up and tied or led at M = 2.
+/// M = 3 and 5-7 are unmeasured and take the neighbour's choice. Every R is
+/// bit-exact (`dequant_int8_gemm_parity.rs` walks the whole grid), so this
+/// is a throughput choice only.
 pub fn best_row_block_int8(batch: usize) -> usize {
     match batch {
         0 | 1 => 1,
-        2..=4 => 2,
-        _ => 4,
+        2 => 2,
+        3..=7 => 1,
+        _ => 2,
     }
 }
 
@@ -220,7 +226,7 @@ mod tests {
         )));
     }
 
-    /// The borrowed width table stays dispatchable at every reachable batch.
+    /// The width table stays dispatchable at every reachable batch.
     #[test]
     fn every_reachable_batch_chooses_a_dispatchable_width() {
         for batch in 1..=INT8_MAX_BATCH_ROWS {
