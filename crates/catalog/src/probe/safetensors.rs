@@ -234,18 +234,25 @@ pub fn evaluate_config(
     // qwen4_exp has its own reader too: its MLX conversions mix 3/5/6/8-bit
     // widths and group-128 tensors, which the install rewrites losslessly
     // (`repack::reexpressed_affine_bits`) or reads with wide routed pairs.
+    //
+    // The qwen3_5 dense family reads through its own reader for the same
+    // lossless rewrite: Lumine2's MLX build is 6-bit on every matrix.
     let flint = family == ModelFamily::Flint;
     let qwen4 = family == ModelFamily::Qwen4Exp;
+    let gdn_dense = family == ModelFamily::QwenGdnDense;
     let parsed_quant = if flint {
         repack::parse_flint_quantization(config_text)
     } else if qwen4 {
         repack::parse_qwen4_quantization(config_text)
+    } else if gdn_dense {
+        repack::parse_qwen_gdn_dense_quantization(config_text)
     } else {
         repack::parse_gemma4_quantization(config_text)
     };
     let family_admits = |name: &str, bits: u32, gs: u32| {
         (flint && repack::flint_admits_affine_shape(name, bits, gs))
             || (qwen4 && repack::qwen4_admits_affine_shape(name, bits, gs))
+            || (gdn_dense && repack::qwen_gdn_dense_admits_affine_shape(name, bits, gs))
     };
     match parsed_quant {
         Ok(quant) => {

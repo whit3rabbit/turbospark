@@ -392,3 +392,30 @@ mod qwen4_written_width_tests {
         assert_eq!(m["router"]["weightBits"], 8);
     }
 }
+
+#[cfg(test)]
+mod qwen_gdn_dense_written_width_tests {
+    use super::manifest_quant_for;
+    use crate::gemma4_checkpoint::config::parse_qwen_gdn_dense_quantization;
+    use model_io::ModelFamily;
+
+    /// Lumine2's 6-bit build is written at INT8 group 64, so every slot,
+    /// the embedding included, must say 8 or `validate_quant` refuses the
+    /// install at load.
+    #[test]
+    fn six_bit_dense_slots_state_int8() {
+        let json = r#"{"quantization": {"group_size": 64, "bits": 6, "mode": "affine"}}"#;
+        let quant = parse_qwen_gdn_dense_quantization(json).expect("admitted");
+        let m = manifest_quant_for(&quant, ModelFamily::QwenGdnDense, false);
+        for slot in [
+            "embedding",
+            "attention",
+            "router",
+            "sharedExpert",
+            "routedExpert",
+        ] {
+            assert_eq!(m[slot]["weightBits"], 8, "{slot}");
+            assert_eq!(m[slot]["groupSize"], 64, "{slot}");
+        }
+    }
+}

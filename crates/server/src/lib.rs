@@ -100,6 +100,7 @@ mod guardrails;
 mod handler;
 mod host_check;
 mod images;
+pub mod lumine;
 mod messages;
 mod metrics;
 mod model;
@@ -245,6 +246,8 @@ pub struct ServerState {
     pub(crate) image_provider: Option<Arc<dyn ImageProvider>>,
     pub(crate) audio: Option<audio::AudioState>,
     pub(crate) text_metrics: Arc<metrics::TextMetrics>,
+    /// The Lumine2 agent session, when `--lumine-window` enabled it.
+    pub(crate) lumine: Option<Arc<lumine::LumineSession>>,
 }
 
 impl ServerState {
@@ -257,7 +260,14 @@ impl ServerState {
             image_provider: None,
             audio: None,
             text_metrics: Arc::default(),
+            lumine: None,
         }
+    }
+
+    /// Serves the Lumine2 agent API under `/lumine` ([`lumine`]).
+    pub fn with_lumine(mut self, session: lumine::LumineSession) -> Self {
+        self.lumine = Some(Arc::new(session));
+        self
     }
 
     pub fn with_image_provider(mut self, provider: Arc<dyn ImageProvider>) -> Self {
@@ -356,7 +366,15 @@ pub fn build_router_with_options(state: impl Into<ServerState>, options: RouterO
         .route("/api/embeddings", post(embeddings::ollama_embeddings))
         .route("/api/embed", post(embeddings::ollama_embed))
         // Text series always; the audio series join them when attached.
-        .route("/v1/metrics", get(metrics::metrics_endpoint))
+        .route("/v1/metrics", get(metrics::metrics_endpoint));
+    // Only with `--lumine-window`: its routes hold one agent session's state.
+    // Inside `protected`, so the key or loopback check covers them.
+    let protected = if state.lumine.is_some() {
+        protected.merge(lumine::router())
+    } else {
+        protected
+    };
+    let protected = protected
         // Explicit rather than left at axum's 2 MiB default -- see
         // `MAX_REQUEST_BODY_BYTES`'s own doc. `/health` is unaffected: it
         // carries no body and is never a member of this router.

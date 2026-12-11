@@ -500,6 +500,54 @@ pub struct MfTokenizer {
     /// Set by the host for a vision install whose template only renders
     /// list-typed content ([`Self::set_string_content_as_parts`]).
     pub(crate) string_content_as_parts: bool,
+    /// Special tokens other than [`VISIBLE_PROTOCOL_TOKENS`], filled only
+    /// when this vocabulary carries at least one of those. `decode(_, true)`
+    /// then drops exactly these and keeps the protocol tokens as text. Empty
+    /// for every other checkpoint, which keeps their decode byte-identical.
+    hidden_special_ids: BTreeSet<i32>,
+}
+
+/// Special tokens that are a model's OUTPUT PROTOCOL rather than framing,
+/// so `decode(_, skip_special_tokens = true)` must keep them as text.
+///
+/// Lumine2 (a Qwen3.5 game-agent fine-tune) writes every reply as
+/// `<|thought_start|>..<|thought_end|><|action_start|>dx dy wheel<|action_sep|>
+/// keys..<|action_end|>`. All five are flagged special in its tokenizer, so
+/// the default skip would hand a client `0 0 0 W` with the slice boundaries
+/// gone and nothing left to parse. Its upstream server and mlx-vlm both
+/// decode with `skip_special_tokens=False` for this reason. Keyed on the
+/// token strings, which no other checkpoint here defines.
+pub const VISIBLE_PROTOCOL_TOKENS: [&str; 5] = [
+    "<|action_start|>",
+    "<|action_end|>",
+    "<|action_sep|>",
+    "<|thought_start|>",
+    "<|thought_end|>",
+];
+
+/// Every special token except the protocol ones, or nothing when the
+/// vocabulary has none of [`VISIBLE_PROTOCOL_TOKENS`].
+fn hidden_special_ids(tokenizer: &Tokenizer) -> BTreeSet<i32> {
+    let added = tokenizer.get_added_vocabulary();
+    let visible: BTreeSet<u32> = VISIBLE_PROTOCOL_TOKENS
+        .iter()
+        .filter_map(|t| tokenizer.token_to_id(t))
+        .filter(|&id| {
+            added
+                .get_added_tokens_decoder()
+                .get(&id)
+                .is_some_and(|t| t.special)
+        })
+        .collect();
+    if visible.is_empty() {
+        return BTreeSet::new();
+    }
+    added
+        .get_added_tokens_decoder()
+        .iter()
+        .filter(|(id, t)| t.special && !visible.contains(id))
+        .map(|(&id, _)| id as i32)
+        .collect()
 }
 
 impl MfTokenizer {
@@ -571,6 +619,7 @@ impl MfTokenizer {
                 resolved.stop_token_ids.insert(id as i32);
             }
         }
+        let hidden_special_ids = hidden_special_ids(&tokenizer);
         Ok(Self {
             dialect,
             bos_id: resolved.bos_id,
@@ -595,6 +644,7 @@ impl MfTokenizer {
             chat_template_source,
             image_part_marker: None,
             string_content_as_parts: false,
+            hidden_special_ids,
         })
     }
 
@@ -637,7 +687,19 @@ impl MfTokenizer {
 
     /// Decode token IDs to text. `skip_special_tokens` strips BOS/EOS/turn
     /// markers from the output.
+    ///
+    /// The tokens in [`VISIBLE_PROTOCOL_TOKENS`] are kept even when skipping:
+    /// every other special token is dropped and the rest decoded verbatim,
+    /// which is what skipping means token by token.
     pub fn decode(&self, ids: &[i32], skip_special_tokens: bool) -> String {
+        if skip_special_tokens && !self.hidden_special_ids.is_empty() {
+            let kept: Vec<u32> = ids
+                .iter()
+                .filter(|id| !self.hidden_special_ids.contains(id))
+                .map(|&id| id as u32)
+                .collect();
+            return self.tokenizer.decode(&kept, false).unwrap_or_default();
+        }
         let ids_u32: Vec<u32> = ids.iter().map(|&id| id as u32).collect();
         self.tokenizer
             .decode(&ids_u32, skip_special_tokens)

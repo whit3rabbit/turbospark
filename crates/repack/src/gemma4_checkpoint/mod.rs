@@ -49,8 +49,9 @@ pub use classify::{
 pub(crate) use config::parse_quantization_admitting;
 pub use config::{
     is_supported_affine_shape, parse_gemma4_config, parse_gemma4_quantization,
-    parse_qwen4_quantization, qwen4_admits_affine_shape, reexpressed_affine_bits, Gemma4Error,
-    Gemma4Quant, QuantMode, AFFINE_1BIT_GROUP_SIZE, AFFINE_2BIT_GROUP_SIZE, AFFINE_GROUP_SIZE,
+    parse_qwen4_quantization, parse_qwen_gdn_dense_quantization, qwen4_admits_affine_shape,
+    qwen_gdn_dense_admits_affine_shape, reexpressed_affine_bits, Gemma4Error, Gemma4Quant,
+    QuantMode, AFFINE_1BIT_GROUP_SIZE, AFFINE_2BIT_GROUP_SIZE, AFFINE_GROUP_SIZE,
 };
 pub use expert_blobs::{expert_stride_from_headers, plan_one_expert_layer};
 pub use hadamard::{parse_prism_hadamard, PrismHadamard};

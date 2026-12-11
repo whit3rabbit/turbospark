@@ -326,6 +326,9 @@ pub(crate) fn stream_mlx(
     } else if family == ModelFamily::Qwen4Exp {
         repack::parse_qwen4_quantization(&config_text)
             .map_err(|e| format!("parsing the quantization block: {e}"))?
+    } else if family == ModelFamily::QwenGdnDense {
+        repack::parse_qwen_gdn_dense_quantization(&config_text)
+            .map_err(|e| format!("parsing the quantization block: {e}"))?
     } else {
         repack::parse_gemma4_quantization(&config_text)
             .map_err(|e| format!("parsing the quantization block: {e}"))?
@@ -1857,6 +1860,8 @@ pub(crate) fn stream_vision_sidecar(
     // dtype at the read.
     let quant = if family == ModelFamily::Qwen4Exp {
         repack::parse_qwen4_quantization(&config_text).ok()
+    } else if family == ModelFamily::QwenGdnDense {
+        repack::parse_qwen_gdn_dense_quantization(&config_text).ok()
     } else {
         repack::parse_gemma4_quantization(&config_text).ok()
     };

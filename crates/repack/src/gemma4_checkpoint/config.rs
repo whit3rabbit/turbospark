@@ -345,6 +345,23 @@ pub fn qwen4_admits_affine_shape(name: &str, bits: u32, group: u32) -> bool {
     reexpressed_affine_bits(bits, group).is_some()
 }
 
+/// The `qwen3_5` dense family's quantization block. Its MLX conversions are
+/// not all 4- or 8-bit: `VisualInference/Lumine2-MLX-6bit` (a Qwen3.5-9B
+/// fine-tune) is 6-bit group 64 on every matrix, embedding and head included,
+/// because its publisher measured every 4-bit recipe shifting the agent to
+/// idle actions. A dense family has no routed experts or n-gram table, so the
+/// only extra shapes admitted are the ones [`reexpressed_affine_bits`]
+/// rewrites losslessly to INT4/INT8 group 64.
+pub fn parse_qwen_gdn_dense_quantization(json: &str) -> Result<Gemma4Quant, Gemma4Error> {
+    parse_quantization_with(json, qwen_gdn_dense_admits_affine_shape, true)
+}
+
+/// `(name, bits, group)` shapes [`parse_qwen_gdn_dense_quantization`] admits
+/// beyond [`is_supported_affine_shape`].
+pub fn qwen_gdn_dense_admits_affine_shape(_name: &str, bits: u32, group: u32) -> bool {
+    reexpressed_affine_bits(bits, group).is_some()
+}
+
 /// The resident width a `(bits, group)` MLX affine tensor is rewritten to
 /// without loss: each code is copied unchanged into a wider slot, and each
 /// group's scale and bias is repeated over the group-64 groups it covers.
@@ -564,5 +581,35 @@ mod qwen4_quant_tests {
         let resident32 = r#"{"quantization": {"group_size": 64, "bits": 4,
             "language_model.model.layers.0.self_attn.q_proj": {"group_size": 32, "bits": 4}}}"#;
         assert!(parse_qwen4_quantization(resident32).is_err());
+    }
+}
+
+#[cfg(test)]
+mod qwen_gdn_dense_quant_tests {
+    use super::{parse_gemma4_quantization, parse_qwen_gdn_dense_quantization};
+
+    /// `VisualInference/Lumine2-MLX-6bit`'s block, verbatim.
+    const LUMINE2_6BIT: &str =
+        r#"{"quantization": {"group_size": 64, "bits": 6, "mode": "affine"}}"#;
+
+    #[test]
+    fn dense_parser_admits_a_six_bit_checkpoint_the_shared_parser_refuses() {
+        let q = parse_qwen_gdn_dense_quantization(LUMINE2_6BIT).expect("admitted");
+        assert_eq!((q.default_bits, q.group_size), (6, 64));
+        assert!(parse_gemma4_quantization(LUMINE2_6BIT).is_err());
+    }
+
+    /// Only shapes with a lossless INT4/INT8 group-64 form are widened.
+    #[test]
+    fn dense_parser_refuses_widths_with_no_lossless_form() {
+        for bits in [7, 9] {
+            let json = format!(r#"{{"quantization": {{"group_size": 64, "bits": {bits}}}}}"#);
+            assert!(
+                parse_qwen_gdn_dense_quantization(&json).is_err(),
+                "{bits}-bit"
+            );
+        }
+        let group32 = r#"{"quantization": {"group_size": 32, "bits": 6}}"#;
+        assert!(parse_qwen_gdn_dense_quantization(group32).is_err());
     }
 }

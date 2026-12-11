@@ -435,7 +435,7 @@ async fn main() -> std::process::ExitCode {
         return std::process::ExitCode::SUCCESS;
     }
 
-    let (registry, port, bind, api_key, audio) = match parse_model_args(&args) {
+    let (registry, port, bind, api_key, audio, lumine_window) = match parse_model_args(&args) {
         Err(e) => {
             eprintln!("{e}");
             return std::process::ExitCode::from(2);
@@ -489,7 +489,7 @@ async fn main() -> std::process::ExitCode {
                         return std::process::ExitCode::from(2);
                     }
                 };
-                (reg, parsed.port, host, api_key, audio)
+                (reg, parsed.port, host, api_key, audio, parsed.lumine_window)
             }
             #[cfg(not(target_os = "macos"))]
             {
@@ -511,6 +511,7 @@ async fn main() -> std::process::ExitCode {
                     "127.0.0.1".to_string(),
                     None,
                     None,
+                    None,
                 ),
                 Err(e) => {
                     eprintln!("{e}");
@@ -524,6 +525,15 @@ async fn main() -> std::process::ExitCode {
     let mut state = turbospark_server::ServerState::from(registry);
     if let Some(audio) = audio {
         state = state.with_audio_provider(audio);
+    }
+    if let Some(window) = lumine_window {
+        match turbospark_server::lumine::LumineSession::new(window) {
+            Ok(session) => state = state.with_lumine(session),
+            Err(e) => {
+                eprintln!("{e}");
+                return std::process::ExitCode::from(2);
+            }
+        }
     }
     let router = turbospark_server::build_router_with_options(
         state,
