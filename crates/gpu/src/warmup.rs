@@ -19,6 +19,8 @@ pub enum KernelWarmup {
     Int4Embedding,
     Int8Gemv,
     MoeRouter,
+    /// Qwen 3.6 resident experts' GPU top-k and blob bind.
+    QwenRouterTopkBind,
     Bf16Gemv,
     GdnInProjection {
         qkv: u32,
@@ -184,6 +186,14 @@ impl KernelWarmup {
                 context.pipeline(
                     crate::moe_decode::moe_decode_source(),
                     "router_gemv_gemma4_r4",
+                    &crate::moe_decode::moe_function_constants(false),
+                    &crate::moe_decode::constants_key(false),
+                )?;
+            }
+            QwenRouterTopkBind => {
+                context.pipeline(
+                    crate::moe_decode::moe_decode_source(),
+                    "qwen_router_softmax_topk_bind",
                     &crate::moe_decode::moe_function_constants(false),
                     &crate::moe_decode::constants_key(false),
                 )?;

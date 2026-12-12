@@ -74,9 +74,10 @@ pub use disk_space::available_bytes;
 pub use encoder_config::{EncoderConfig, EncoderQuantization};
 pub use error::ModelError;
 pub use expert_cache_policy::{
-    auto_residency_prefers_mapped, mapped_residency_fits, wiring_default_for, ExpertCacheSlots,
-    ExpertResidency, ExpertSlotWiring, ResolvedExpertResidency, HEADROOM_FRACTION,
-    HEADROOM_RESERVE_BYTES, MAPPED_WIRED_RESERVE_BYTES, WIRED_HEADROOM_FRACTION,
+    auto_residency_prefers_mapped, mapped_residency_fits, resident_auto_headroom_fits,
+    wiring_default_for, ExpertCacheSlots, ExpertResidency, ExpertSlotWiring,
+    ResolvedExpertResidency, HEADROOM_FRACTION, HEADROOM_RESERVE_BYTES, MAPPED_WIRED_RESERVE_BYTES,
+    RESIDENT_AUTO_HEADROOM_BYTES, WIRED_HEADROOM_FRACTION,
 };
 pub use install_receipt::{
     load as load_install_receipt, validate as validate_install_receipt,

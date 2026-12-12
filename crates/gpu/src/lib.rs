@@ -512,7 +512,8 @@ pub use nemotron_diar::encode_rope_neox_rows as encode_nemotron_rope_neox;
 pub use ple::encode_ple_gate;
 #[cfg(target_os = "macos")]
 pub use power_state::{
-    low_power_mode_enabled, memory_pressure_raw, physical_memory, thermal_state_raw,
+    committed_memory_bytes, low_power_mode_enabled, memory_pressure_raw, physical_memory,
+    thermal_state_raw,
 };
 #[cfg(target_os = "macos")]
 pub use prefill_scratch::{

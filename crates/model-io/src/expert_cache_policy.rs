@@ -154,6 +154,44 @@ pub fn mapped_residency_fits(
         <= working_set_bytes
 }
 
+/// Free memory `auto` leaves beyond what other processes hold and what
+/// resident experts wire, before it picks resident on a family that asks for
+/// the check (`runtime::resident_auto_needs_headroom`).
+///
+/// From the 2026-12-12 memory-pressure test on a 36 GB M4 Max
+/// (`docs/EXPERT_RESIDENCY.md`): with about 11.4 GiB held by other processes
+/// (anonymous, wired and compressed) Qwen 3.6's resident decode beat streamed
+/// 1.15x, and with about 15.4 GiB it lost 0.72x and pushed the system into
+/// the warn pressure level. 5 GiB on top of the 18.6 GiB it wires admits the
+/// first and refuses the second. Provisional: one machine, two points.
+pub const RESIDENT_AUTO_HEADROOM_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+
+/// Whether memory measured at open leaves room for resident experts: what
+/// other processes hold (`committed_bytes`: anonymous, wired and compressed),
+/// plus what resident wires (`resident_bytes`, weights and expert table),
+/// plus [`RESIDENT_AUTO_HEADROOM_BYTES`], within installed memory.
+///
+/// Unlike [`mapped_residency_fits`] this reads a number that moves with the
+/// rest of the machine, on purpose: the measured loss under pressure is what
+/// the check exists for. So the same install can resolve differently on two
+/// opens, and every measuring caller pins its residency rather than taking
+/// `auto`. An unknown reading (`None`) or unknown installed memory never
+/// fits.
+pub fn resident_auto_headroom_fits(
+    physical_bytes: u64,
+    committed_bytes: Option<u64>,
+    resident_bytes: u64,
+) -> bool {
+    let Some(committed) = committed_bytes else {
+        return false;
+    };
+    physical_bytes != 0
+        && committed
+            .saturating_add(resident_bytes)
+            .saturating_add(RESIDENT_AUTO_HEADROOM_BYTES)
+            <= physical_bytes
+}
+
 /// Routed-expert cache sizing, as it reaches `runtime::RealForwardRunner`.
 ///
 /// The mirror of `turbospark_invocation::ExpertCacheSlots`, spelled again
@@ -417,6 +455,32 @@ mod tests {
             M4_MAX_36_WORKING_SET,
             2 * GIB,
             12_300_000_000
+        ));
+    }
+
+    /// The two bracketing points of the 2026-12-12 pressure test, on a 36 GB
+    /// M4 Max with Qwen 3.6's 18.6 GiB of weights and table.
+    #[test]
+    fn resident_auto_headroom_admits_the_win_and_refuses_the_loss() {
+        let physical = 36 * GIB;
+        let need = 1_868_457_216 + 18_119_393_280;
+        let gib = |g: f64| (g * GIB as f64) as u64;
+        assert!(resident_auto_headroom_fits(physical, Some(gib(11.4)), need));
+        assert!(!resident_auto_headroom_fits(
+            physical,
+            Some(gib(15.4)),
+            need
+        ));
+        // Inclusive at the edge, and unknowns never fit.
+        let edge = physical - need - RESIDENT_AUTO_HEADROOM_BYTES;
+        assert!(resident_auto_headroom_fits(physical, Some(edge), need));
+        assert!(!resident_auto_headroom_fits(physical, Some(edge + 1), need));
+        assert!(!resident_auto_headroom_fits(physical, None, need));
+        assert!(!resident_auto_headroom_fits(0, Some(0), need));
+        assert!(!resident_auto_headroom_fits(
+            physical,
+            Some(u64::MAX),
+            u64::MAX
         ));
     }
 

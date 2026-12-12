@@ -410,12 +410,17 @@ pub fn resolve_expert_residency_for_install(
     )
     .ok();
     let (bytes_per_slot, table_bytes) = layout.as_ref().map(expert_table_bytes).unwrap_or((0, 0));
+    // Admission does not know whether the open will attach a DFlash2
+    // drafter, so it answers as if not; the open below decides with it and
+    // falls to streamed when a verify will run. Headroom is read live here
+    // and again at the open, so the two can also differ if memory moves.
     if resident_experts_for(
         requested,
         family,
         layout.as_ref(),
         resident_bytes,
         table_bytes,
+        false,
     )? {
         return Ok(model_io::ResolvedExpertResidency::Resident);
     }
@@ -586,11 +591,24 @@ pub fn resident_residency_supported(family: model_io::ModelFamily) -> bool {
 }
 
 /// Whether `Auto` may pick resident experts for `family`. A measured default
-/// needs the family's own verdict (root `AGENTS.md`): Inkling 2 has one,
-/// `QwenGdnMoe` does not yet (`docs/EXPERT_RESIDENCY.md`), so there it is
-/// served only when asked for by name.
+/// needs the family's own verdict (root `AGENTS.md`). Inkling 2 has one.
+/// `QwenGdnMoe` takes it by user decision (2026-12-12) on its KL gate, memory
+/// oracle, paired runs and pressure test, and only where
+/// [`resident_auto_needs_headroom`] passes (`docs/EXPERT_RESIDENCY.md`).
 pub fn resident_auto_eligible(family: model_io::ModelFamily) -> bool {
-    matches!(family, model_io::ModelFamily::Inkling2Loop)
+    matches!(
+        family,
+        model_io::ModelFamily::Inkling2Loop | model_io::ModelFamily::QwenGdnMoe
+    )
+}
+
+/// Whether `Auto` also checks memory measured at open before picking
+/// resident for `family` (`model_io::resident_auto_headroom_fits`). Qwen 3.6
+/// resident lost to streamed once other processes held about 4 GiB more than
+/// an ordinary desktop load, so `auto` takes it only with headroom. An
+/// explicit request is not checked.
+pub fn resident_auto_needs_headroom(family: model_io::ModelFamily) -> bool {
+    matches!(family, model_io::ModelFamily::QwenGdnMoe)
 }
 
 /// Whether `family`'s resident flow reads the experts in place from the
@@ -678,6 +696,21 @@ fn resident_blobs_supported(
     family: model_io::ModelFamily,
     layout: Option<&model_io::PackedExpertsLayout>,
 ) -> bool {
+    // Qwen 3.6's GPU routing feeds the INT4-affine pair only
+    // (`families::qwen::QwenGpuRouting::build` refuses the rest), so an
+    // install with GGUF or MXFP4 experts streams. Judged by the open's own
+    // layout derivation so the two cannot disagree.
+    if family == model_io::ModelFamily::QwenGdnMoe {
+        use crate::real_forward_layout::{routed_layouts_from_layout, RoutedBlobLayout};
+        return layout.is_some_and(|l| {
+            routed_layouts_from_layout(l, family).is_ok_and(|layers| {
+                !layers.is_empty()
+                    && layers.iter().all(|r| {
+                        r.phase1 == RoutedBlobLayout::Affine && r.phase2 == RoutedBlobLayout::Affine
+                    })
+            })
+        });
+    }
     if family != model_io::ModelFamily::Inkling2Loop {
         return true;
     }
@@ -708,12 +741,29 @@ pub fn install_resident_experts_supported(dir: &Path, family: model_io::ModelFam
     resident_residency_supported(family) && resident_blobs_supported(family, layout.as_ref())
 }
 
+/// The `Auto` gates beyond fit: the family's verdict, no DFlash2 verify, and
+/// headroom where the family asks for it. `headroom_fits` reads live memory,
+/// so it runs only when its answer matters.
+fn resident_auto_allowed(
+    family: model_io::ModelFamily,
+    will_verify: bool,
+    headroom_fits: impl FnOnce() -> bool,
+) -> bool {
+    resident_auto_eligible(family)
+        && !will_verify
+        && (!resident_auto_needs_headroom(family) || headroom_fits())
+}
+
+/// `will_verify`: the open attaches a DFlash2 drafter whose batched verify
+/// needs a slot cache, so `Auto` must not pick resident (the open refuses
+/// that combination by name).
 fn resident_experts_for(
     requested: model_io::ExpertResidency,
     family: model_io::ModelFamily,
     layout: Option<&model_io::PackedExpertsLayout>,
     resident_bytes: u64,
     table_bytes: u64,
+    will_verify: bool,
 ) -> Result<bool, String> {
     let supported =
         resident_residency_supported(family) && resident_blobs_supported(family, layout);
@@ -722,11 +772,24 @@ fn resident_experts_for(
     } else {
         0
     };
+    let env_requested = resident_residency_env_requested();
+    // Only an Auto open consults the auto gates; an explicit request (the
+    // mode or the env seam) ignores them.
+    let auto_ok = requested == model_io::ExpertResidency::Auto
+        && !env_requested
+        && supported
+        && resident_auto_allowed(family, will_verify, || {
+            model_io::resident_auto_headroom_fits(
+                gpu::physical_memory(),
+                gpu::committed_memory_bytes(),
+                resident_bytes.saturating_add(table_bytes),
+            )
+        });
     resident_experts_decision(
         requested,
-        resident_residency_env_requested(),
+        env_requested,
         supported,
-        resident_auto_eligible(family),
+        auto_ok,
         family.as_str(),
         working_set,
         resident_bytes,
@@ -814,6 +877,7 @@ fn open_expert_streamers_with(
         Some(&layout),
         resident_bytes,
         table_bytes,
+        max_slots.is_some(),
     )
     .map_err(RealForwardError::Unsupported)?;
     let (expert_cache_slots, resolved_residency) = if resident {
@@ -1356,16 +1420,35 @@ mod tests {
         ));
     }
 
-    /// Qwen 3.6's resident flow has no default verdict: served by name where
-    /// it fits, never picked by `Auto`.
+    /// Qwen 3.6's resident flow: `Auto` takes it only with headroom measured
+    /// at open and no DFlash2 verify; Inkling 2's skips the headroom check.
     #[test]
-    fn qwen_resident_experts_are_explicit_only() {
+    fn qwen_resident_experts_auto_needs_headroom_and_no_verify() {
         use model_io::{ExpertResidency as R, ModelFamily as F};
         let gib = |g: f64| (g * (1u64 << 30) as f64) as u64;
         let (weights, table, big) = (gib(1.74), gib(16.88), gib(64.0));
         assert!(super::resident_residency_supported(F::QwenGdnMoe));
-        assert!(!super::resident_auto_eligible(F::QwenGdnMoe));
+        assert!(super::resident_auto_eligible(F::QwenGdnMoe));
         assert!(super::resident_auto_eligible(F::Inkling2Loop));
+        assert!(super::resident_auto_needs_headroom(F::QwenGdnMoe));
+        assert!(!super::resident_auto_needs_headroom(F::Inkling2Loop));
+        assert!(super::resident_auto_allowed(F::QwenGdnMoe, false, || true));
+        assert!(!super::resident_auto_allowed(F::QwenGdnMoe, false, || {
+            false
+        }));
+        assert!(
+            !super::resident_auto_allowed(F::QwenGdnMoe, true, || true),
+            "a DFlash2 verify needs slots"
+        );
+        assert!(super::resident_auto_allowed(
+            F::Inkling2Loop,
+            false,
+            || panic!("Inkling 2 reads no headroom")
+        ));
+        assert!(!super::resident_auto_allowed(F::Inkling2Loop, true, || {
+            true
+        }));
+        assert!(!super::resident_auto_allowed(F::Qwen3Moe, false, || true));
         assert!(super::resident_maps_experts(F::QwenGdnMoe));
         assert!(!super::resident_maps_experts(F::Inkling2Loop));
         let d = |req| {

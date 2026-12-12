@@ -1809,7 +1809,8 @@ int32_t ts_kv_quant_supported(int64_t full_head_dim, const uint8_t *layer_mask,
  *     "anePrefillSupported": false, "mappedResidencySupported": true,
  *     "mappedResidencyMeasured": true, "residentResidencySupported": false }
  * residentResidencySupported: the family can open with expertResidency
- * "resident" (inkling2_loop; qwen36 when asked for by name, never by auto), false off macOS.
+ * "resident" (inkling2_loop, qwen36), false off macOS. Auto picks it on
+ * qwen36 only with headroom measured at open and no DFlash2 drafter.
  * mappedResidencyMeasured: a real-install memory and speed measurement exists
  * for mapped residency on this family, not only a correctness check.
  * A family this build does not recognise is "known": false with every

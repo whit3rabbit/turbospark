@@ -80909,6 +80909,137 @@
         }
       }
     },
+    "Auto keeps this model's experts streamed for now: Resident fits this Mac's GPU, but other apps are using memory it would need.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يُبقي «تلقائي» خبراء هذا النموذج «مبثوث» حاليًا: يتسع «مقيم في الذاكرة» لوحدة GPU في هذا الـMac، لكن تطبيقات أخرى تستخدم ذاكرة سيحتاج إليها."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatisch lässt die Experten dieses Modells vorerst gestreamt: Resident passt auf die GPU dieses Mac, aber andere Apps belegen Speicher, den es bräuchte."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto keeps this model's experts streamed for now: Resident fits this Mac's GPU, but other apps are using memory it would need."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automático mantiene transmitidos por ahora los expertos de este modelo: Residente cabe en la GPU de este Mac, pero otras apps usan memoria que necesitaría."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto garde pour l'instant les experts de ce modèle en diffusion continue : Résident tient dans le GPU de ce Mac, mais d'autres apps utilisent la mémoire dont il aurait besoin."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "אוטומטי משאיר כרגע את המומחים של המודל הזה במצב משודר בזרימה: תושב זיכרון נכנס ב-GPU של ה-Mac הזה, אבל אפליקציות אחרות משתמשות בזיכרון שהוא יצטרך."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "स्वतः अभी इस मॉडल के एक्सपर्ट को स्ट्रीम किया गया रखता है: रेजिडेंट इस Mac के GPU में फ़िट होता है, लेकिन दूसरे ऐप वह मेमोरी इस्तेमाल कर रहे हैं जिसकी इसे ज़रूरत होगी।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otomatis untuk sementara tetap men-streaming pakar model ini: Residen muat di GPU Mac ini, tetapi aplikasi lain sedang memakai memori yang dibutuhkannya."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatico per ora mantiene in streaming gli esperti di questo modello: Residente rientra nella GPU di questo Mac, ma altre app stanno usando la memoria di cui avrebbe bisogno."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「自動」は今のところこのモデルのエキスパートをストリーミングのままにします。常駐はこの Mac の GPU に収まりますが、必要なメモリをほかのアプリが使用しています。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "자동은 당분간 이 모델의 전문가를 스트리밍 상태로 유지합니다. 상주는 이 Mac의 GPU에 맞지만, 다른 앱이 필요한 메모리를 사용하고 있습니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatisch houdt de experts van dit model voorlopig gestreamd: Resident past op de GPU van deze Mac, maar andere apps gebruiken geheugen dat het nodig zou hebben."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatycznie na razie pozostawia ekspertów tego modelu jako strumieniowane: Rezydentny mieści się w GPU tego Maca, ale inne aplikacje używają pamięci, której by potrzebował."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automático mantém por enquanto os especialistas deste modelo transmitidos: Residente cabe na GPU deste Mac, mas outros apps estão usando a memória de que ele precisaria."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«Авто» пока оставляет экспертов этой модели в режиме потоковой передачи: «В памяти» помещается в GPU этого Mac, но другие приложения занимают нужную ему память."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatisk låter tills vidare den här modellens experter vara strömmade: Resident ryms i den här Macens GPU, men andra appar använder minne som det skulle behöva."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otomatik şimdilik bu modelin uzmanlarını akışla bırakır: Yerleşik bu Mac'in GPU'suna sığar, ancak diğer uygulamalar gereken belleği kullanıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«Авто» поки залишає експертів цієї моделі в режимі потокової передачі: «В пам'яті» вміщується в GPU цього Mac, але інші застосунки займають потрібну йому пам'ять."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tự động tạm thời giữ chuyên gia của mô hình này ở chế độ truyền trực tiếp: Thường trú vừa với GPU của máy Mac này, nhưng các ứng dụng khác đang dùng bộ nhớ mà nó cần."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“自动”暂时让此模型的专家保持流式：常驻内存可容纳于此 Mac 的 GPU，但其他应用正在使用它所需的内存。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「自動」暫時讓此模型的專家維持串流：常駐可容納於這台 Mac 的 GPU，但其他 App 正在使用它所需的記憶體。"
+          }
+        }
+      }
+    },
     "Auto keeps this model's experts streamed: Resident needs %@ plus a %@ reserve, and this Mac's GPU can use %@.": {
       "extractionState": "manual",
       "localizations": {

@@ -110,6 +110,53 @@ pub fn memory_pressure_raw() -> i64 {
     }
 }
 
+/// One unsigned integer sysctl by name, `None` when it is unavailable or a
+/// different width. Read-only, as [`memory_pressure_raw`]'s.
+fn sysctl_u64(name: &std::ffi::CStr) -> Option<u64> {
+    let mut value: u64 = 0;
+    let mut size = std::mem::size_of::<u64>();
+    // SAFETY: `name` is NUL-terminated, the output pointer is a live local of
+    // `size` bytes, and no new value is written (null pointer, zero length).
+    // A 32-bit counter writes 4 bytes and reports it in `size`; it is widened
+    // below, so `value` is never read with bytes the kernel did not write.
+    #[allow(unsafe_code)]
+    let rc = unsafe {
+        libc::sysctlbyname(
+            name.as_ptr(),
+            (&mut value as *mut u64).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    match (rc, size) {
+        (0, 8) => Some(value),
+        (0, 4) => Some(u64::from(value as u32)),
+        _ => None,
+    }
+}
+
+/// Memory other processes hold that the kernel cannot simply drop: anonymous
+/// pages, wired pages and the compressor's store, in bytes. The same three
+/// figures `vm_stat` prints as "Anonymous pages", "Pages wired down" and
+/// (in pages) "occupied by compressor". `None` when any is unreadable.
+///
+/// A WATCHER'S NUMBER, LIKE [`memory_pressure_raw`], NOT A BUDGET: it moves
+/// with the rest of the machine, which is why it exists. Its one caller is
+/// `auto` deciding whether resident experts leave headroom at open
+/// (`model_io::resident_auto_headroom_fits`); measuring callers pin their
+/// residency so this never decides a frozen row.
+pub fn committed_memory_bytes() -> Option<u64> {
+    let page = sysctl_u64(c"vm.pagesize")?;
+    let anonymous = sysctl_u64(c"vm.page_pageable_internal_count")?;
+    let wired = sysctl_u64(c"vm.page_wired_count")?;
+    let compressor = sysctl_u64(c"vm.compressor_bytes_used")?;
+    anonymous
+        .checked_add(wired)?
+        .checked_mul(page)?
+        .checked_add(compressor)
+}
+
 // See `thermal_state_raw` for the allow.
 #[allow(unexpected_cfgs)]
 /// `NSProcessInfo.processInfo.isLowPowerModeEnabled`.
@@ -121,5 +168,28 @@ pub fn low_power_mode_enabled() -> bool {
         let info: *mut Object = msg_send![class!(NSProcessInfo), processInfo];
         let flag: BOOL = msg_send![info, isLowPowerModeEnabled];
         flag != NO
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A live Mac always holds some anonymous and wired memory, and never more
+    /// than it has installed plus a compressed store bounded by the same.
+    #[test]
+    fn committed_memory_is_read_and_plausible() {
+        let committed = super::committed_memory_bytes().expect("the three sysctls read");
+        let physical = super::physical_memory();
+        assert!(
+            committed > 256 << 20,
+            "{committed} bytes is too small to be real"
+        );
+        assert!(
+            committed <= physical * 2,
+            "{committed} of {physical} installed"
+        );
+        // Apple Silicon pages are 16 KiB; a misread width would not be.
+        #[cfg(target_arch = "aarch64")]
+        assert_eq!(super::sysctl_u64(c"vm.pagesize"), Some(16384));
+        assert_eq!(super::sysctl_u64(c"vm.no_such_counter"), None);
     }
 }

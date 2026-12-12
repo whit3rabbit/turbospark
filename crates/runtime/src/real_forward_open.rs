@@ -948,18 +948,24 @@ fn qwen4_quant_is_gguf_intake(quant: Option<&model_io::ManifestQuant>) -> bool {
 
 /// Whether this open will build a DFlash2 drafter that verifies through the
 /// batched ROUTED pass: a Qwen MoE trunk, a drafter in the install, and a
-/// policy that names it while the MTP head is not named (a named head wins
-/// and turns the drafter off, see the policy match in the open).
+/// policy that names it or leaves it to `Auto`, while the MTP head is not
+/// named (a named head wins and turns the drafter off, see the policy match
+/// in the open). Over-reporting only caps the slot cache; under-reporting
+/// fails the first verify.
 fn dflash_batched_verify_opens(
     arch: &ArchConfig,
     index: &model_io::ResidentIndex,
     speculation: &crate::families::qwen::DraftPolicies,
 ) -> bool {
     use crate::families::qwen::{DflashDraftPolicy, MtpDraftPolicy};
+    // `Auto` counts: `DflashState::build` opens the drafter for it whenever
+    // the install carries one, which is what `--speculative-drafter dflash`
+    // at `--speculative auto` asks for. Leaving it out let that open size the
+    // cache above the bound and fail at the first verify.
     arch.family == model_io::ModelFamily::QwenGdnMoe
         && matches!(
             speculation.dflash,
-            DflashDraftPolicy::Fixed(_) | DflashDraftPolicy::Dflash2(_)
+            DflashDraftPolicy::Fixed(_) | DflashDraftPolicy::Dflash2(_) | DflashDraftPolicy::Auto
         )
         && !matches!(speculation.mtp, MtpDraftPolicy::Fixed(_))
         && crate::families::qwen::install_has_dflash(index)
