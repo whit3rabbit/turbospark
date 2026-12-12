@@ -1470,10 +1470,19 @@ removes the `pread` (64.2 tok/s) but keeps the round trips.
   the install fits on 36 GB. It is one constant for every family, so the
   change can admit other installs whose table plus resident weights land
   in that 1 GiB band.
-- **Memory pressure is the open risk.** Under desktop load at this reserve,
-  mapped collapsed to about 0.13 tok/s (2026-12-11), and resident reads the
-  same wired table. `auto` therefore never picks resident on this family
-  until a loaded-host test decides the rule.
+- **Memory pressure decides the default, not quality.** Under desktop load
+  at this reserve, mapped collapsed to about 0.13 tok/s (2026-12-11). A
+  ballast test on resident (2026-12-12, battery, one run per point, a
+  collapse test and not a benchmark) found it degrades instead: 39.1, 22.1
+  and 12.1 tok/s with 0, 4 and 8 GiB held, against streamed's 34.0, 30.9
+  and 27.0, so it loses to streamed from about 4 GiB of extra pressure. The
+  extra time is the wait after each token's submission, not GPU work, and
+  only resident pushed the system to the warn level (swap to 6.7 GB). A fit
+  check cannot see what other processes hold, and a check at open cannot
+  follow pressure that arrives later, so `auto` keeps streamed on this
+  family. The candidate rule is resident only when non-reclaimable memory
+  at open plus the table leaves about 5 GiB of physical memory free, which
+  is a two-point bracket from one afternoon and needs its own sweep on AC.
 - **DFlash2 does not compose yet.** The batched verify binds at most 32
   cache slots and a block of 8 can touch 64 experts per layer, so a
   resident verify needs routes that carry the expert id. It is refused at
@@ -1498,8 +1507,8 @@ pointer write. In order:
 4. Gate it: the synthetic engagement test (every layer GPU-routed), a KL
    gate against streamed with that family's shipped prefill as the floor,
    the memory oracle with wired memory sampled, and paired rotated speed
-   rounds. Keep `auto` off until the family has its own verdict and the
-   loaded-host question is answered.
+   rounds, plus a ballast run at 0, 4 and 8 GiB against streamed. Keep
+   `auto` off until the family has its own verdict.
 
 ### MTP and other drafters
 
