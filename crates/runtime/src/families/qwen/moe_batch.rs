@@ -100,10 +100,9 @@ pub(crate) fn encode_qwen_layer_moe_batched(
     // MAPPED RESIDENCY AND THE BATCHED VERIFY PASS CANNOT BOTH RUN, the same
     // structural conflict `families/gemma4/moe_batch.rs` refuses: this driver
     // binds `slot_buffers[layer]` ONCE per layer, an array indexed by CACHE
-    // SLOT, and mapped residency has no slot cache at all. No published MoE
-    // conversion of this architecture carries an ingestible speculative head
-    // (`crates/runtime/CLAUDE.md` Gotcha 0), so a real install can never
-    // reach this combination -- but a synthetic MoE+MTP fixture can, and an
+    // SLOT, and mapped residency has no slot cache at all. The open refuses
+    // a DFlash2 drafter on mapped residency (`dflash_batched_verify_opens`),
+    // but a synthetic MoE+MTP fixture can still reach this; an
     // unrefused combination would bind an empty `slot_buffers[layer]` and
     // trip a plain `assert!` several frames downstream in `gpu`'s argument
     // encoder, naming neither seam.

@@ -31,12 +31,8 @@ pub(crate) use select::read_f16_rows;
 
 use foundation::{LogitValue, TokenId};
 
-use super::dflash::{DFLASH_MASK_TOKEN, DFLASH_RESIDUAL_SCALE};
+use super::dflash::DFLASH_RESIDUAL_SCALE;
 use crate::real_forward::{RealForwardError, RealForwardRunner};
-
-/// The drafter's RoPE: full-head NeoX at theta 1e7 (`rope_type: default` in
-/// the published config), rotated_pairs = head_dim / 2.
-pub(crate) const DFLASH_THETA: f32 = 1e7;
 
 /// What the embedding rows and every `finish` conv output are multiplied by,
 /// so the residual stream they build fits FP16. The reciprocal of
@@ -166,10 +162,10 @@ impl RealForwardRunner {
             ));
         };
         let block = d.block;
-        if anchor < 0 || anchor as usize >= vocab || DFLASH_MASK_TOKEN as usize >= vocab {
+        let mask = d.config.mask_token;
+        if anchor < 0 || anchor as usize >= vocab || mask < 0 || mask as usize >= vocab {
             return Err(RealForwardError::Unsupported(format!(
-                "DFlash2 needs token ids {anchor} (anchor) and {DFLASH_MASK_TOKEN} (mask) inside \
-                 vocab {vocab}"
+                "DFlash2 needs token ids {anchor} (anchor) and {mask} (mask) inside vocab {vocab}"
             )));
         }
 

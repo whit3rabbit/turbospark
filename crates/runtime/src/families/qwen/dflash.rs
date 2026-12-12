@@ -41,10 +41,9 @@ use model_io::{ArchConfig, ResidentIndex};
 use super::batched::BatchedScratch;
 pub use super::dflash_state::{dflash_speculation_blocker, install_has_dflash};
 pub(crate) use super::dflash_state::{
-    DflashDraftPolicy, DflashShape, DFLASH_AUX_LAYERS, DFLASH_MASK_TOKEN, DFLASH_RESIDUAL_EPS,
-    DFLASH_RESIDUAL_SCALE, DFLASH_RING_SLACK, DFLASH_TOP_K, DFLASH_WINDOW,
+    DflashConfig, DflashDraftPolicy, DflashShape, DFLASH_RESIDUAL_EPS, DFLASH_RESIDUAL_SCALE,
+    DFLASH_RING_SLACK, DFLASH_TOP_K, DFLASH_WINDOW,
 };
-use super::MOE_SPECULATION_BLOCKER_MARKER;
 use crate::real_forward::{RealForwardError, RealForwardRunner};
 use crate::real_forward_types::QWEN_STEEL_PREFILL_BATCH;
 
@@ -83,6 +82,9 @@ pub(crate) struct DflashState {
     /// Proposals per round.
     pub(crate) block: usize,
     pub(crate) shape: DflashShape,
+    /// The drafter's taps, mask id, rope theta and depth, from the install's
+    /// sidecar or the 27B defaults ([`DflashConfig::for_install`]).
+    pub(crate) config: DflashConfig,
     /// The M-row scratch the trunk's verify pass runs on, owned here so a
     /// dflash-only install (no MTP head) can still verify batched.
     pub(crate) batched: BatchedScratch,
@@ -108,18 +110,6 @@ pub(crate) struct DflashState {
     pub(crate) logits: gpu::MetalBuffer,
 }
 
-/// The DFlash2 MoE-refusal message, shared by the `Auto` and `Fixed` arms of
-/// `DflashState::build`: no published MoE checkpoint of this architecture
-/// ships a DFlash2 drafter, whatever block was asked for.
-fn dflash_moe_unsupported(num_experts: i64) -> String {
-    format!(
-        "{MOE_SPECULATION_BLOCKER_MARKER}: this install routes to {num_experts} experts, and no \
-         published MoE checkpoint of this architecture ships a DFlash2 drafter (the \
-         published one targets the dense half). The batched routed verify itself \
-         runs, so this is a checkpoint gap and not a missing kernel"
-    )
-}
-
 impl DflashState {
     /// Returns `None` when no drafter was asked for; ERRORS when one was
     /// asked for and the install cannot serve it, exactly `MtpState`'s
@@ -128,6 +118,7 @@ impl DflashState {
         context: &mut gpu::MetalContext,
         index: &ResidentIndex,
         arch: &ArchConfig,
+        install_dir: &std::path::Path,
         max_context: usize,
         policy: DflashDraftPolicy,
         gdn_shape: gpu::GdnShape,
@@ -138,18 +129,17 @@ impl DflashState {
                 if !install_has_dflash(index) {
                     return Ok(None);
                 }
-                if arch.num_experts != 0 {
-                    return Err(RealForwardError::Unsupported(dflash_moe_unsupported(
-                        arch.num_experts,
-                    )));
-                }
                 super::dflash_state::dflash_serving_block()
             }
             DflashDraftPolicy::Fixed(block) | DflashDraftPolicy::Dflash2(block) => {
-                if arch.num_experts != 0 {
-                    return Err(RealForwardError::Unsupported(dflash_moe_unsupported(
-                        arch.num_experts,
-                    )));
+                // A drafterless MoE install gets the MoE reason, not the
+                // generic advice below, which names the 27B drafter that
+                // cannot run on this trunk.
+                if arch.num_experts != 0 && !install_has_dflash(index) {
+                    return Err(RealForwardError::Unsupported(
+                        dflash_speculation_blocker(index, arch, false)
+                            .expect("a drafterless MoE install is always blocked"),
+                    ));
                 }
                 if !install_has_dflash(index) {
                     return Err(RealForwardError::Unsupported(format!(
@@ -183,14 +173,17 @@ impl DflashState {
 
         let hidden = arch.hidden_size as usize;
         let vocab = arch.vocab_size as usize;
-        let shape = DflashShape::derive(index, hidden, vocab)?;
+        let config = DflashConfig::for_install(install_dir, arch)?;
+        let shape = DflashShape::derive(index, hidden, vocab, config.layers)?;
         // The install-side half of the aux contract: fc fuses as many
-        // states as there are taps below.
-        if shape.aux_count != DFLASH_AUX_LAYERS.len() {
+        // states as the config names taps.
+        if shape.aux_count != config.aux_layers.len() {
             return Err(RealForwardError::Unsupported(format!(
-                "dflash.fc.weight fuses {} aux states but this drafter taps {} trunk layers",
+                "dflash.fc.weight fuses {} aux states but this drafter taps {} trunk layers \
+                 ({:?})",
                 shape.aux_count,
-                DFLASH_AUX_LAYERS.len()
+                config.aux_layers.len(),
+                config.aux_layers
             )));
         }
 
@@ -278,6 +271,7 @@ impl DflashState {
             hproj: context.new_output_buffer(rows * shape.rank as u64 * 2),
             logits: halfs(vocab),
             shape,
+            config,
         };
         Ok(Some(state))
     }
@@ -317,7 +311,7 @@ impl DflashState {
     /// Which capture column trunk `layer` feeds, or `None` when the
     /// drafter does not tap it.
     pub(crate) fn aux_slot(&self, layer: usize) -> Option<usize> {
-        DFLASH_AUX_LAYERS.iter().position(|&l| l == layer)
+        self.config.aux_layers.iter().position(|&l| l == layer)
     }
 }
 

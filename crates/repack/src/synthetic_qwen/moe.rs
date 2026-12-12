@@ -117,7 +117,64 @@ pub fn build_synthetic_qwen_gdn_moe_install(
         num_experts,
         model_id,
         false,
+        false,
     )
+}
+
+/// The same install PLUS a DFlash2 drafter and its `dflash2/config.json`
+/// sidecar, the shape `incoai/Qwen3.6-35B-A3B-DFlash2` installs take
+/// (`docs/DFLASH2.md`).
+///
+/// The drafter's hidden is the trunk's 64 while its attention is 4 x 32
+/// heads, so q is WIDER than hidden, as on the real 35B-A3B drafter. The
+/// sidecar taps five trunk layers spread over the depth (strictly
+/// increasing, so `num_layers` must be at least 5) and masks with the last
+/// vocab id. Returns the arch and the taps the sidecar names.
+pub fn build_synthetic_qwen_gdn_moe_install_with_dflash(
+    dir: &std::path::Path,
+    vocab_size: i64,
+    num_layers: i64,
+    num_experts: i64,
+    model_id: &str,
+) -> Result<(ArchConfig, Vec<usize>), Box<dyn std::error::Error>> {
+    if num_layers < 5 {
+        return Err(format!("the drafter taps 5 trunk layers; num_layers is {num_layers}").into());
+    }
+    let arch = build_synthetic_qwen_gdn_moe_install_inner(
+        dir,
+        vocab_size,
+        num_layers,
+        num_experts,
+        model_id,
+        false,
+        true,
+    )?;
+    let last = num_layers as usize - 1;
+    let taps: Vec<usize> = (0..5).map(|i| i * last / 4).collect();
+    let config = serde_json::json!({
+        "architectures": ["DFlash2DraftModel"],
+        "dflash_config": {
+            "block_size": 8,
+            "conv_group_size": 16,
+            "conv_kernel_size": 2,
+            "mask_token_id": vocab_size - 1,
+            "selector_rank": super::dense_arch::DFLASH_RANK,
+            "selector_top_k": 16,
+            "target_layer_ids": taps,
+        },
+        "is_causal": false,
+        "num_hidden_layers": super::dense_arch::DFLASH_LAYERS,
+        "num_target_layers": num_layers,
+        "rope_parameters": {"rope_theta": 10_000_000, "rope_type": "default"},
+        "sliding_window": 2048,
+        "vocab_size": vocab_size,
+    });
+    std::fs::create_dir_all(dir.join("dflash2"))?;
+    std::fs::write(
+        dir.join("dflash2/config.json"),
+        serde_json::to_vec_pretty(&config)?,
+    )?;
+    Ok((arch, taps))
 }
 
 /// The same install PLUS a multi-token-prediction head, which is what
@@ -147,6 +204,7 @@ pub fn build_synthetic_qwen_gdn_moe_install_with_mtp(
         num_experts,
         model_id,
         true,
+        false,
     )
 }
 
@@ -157,9 +215,17 @@ fn build_synthetic_qwen_gdn_moe_install_inner(
     num_experts: i64,
     model_id: &str,
     with_mtp: bool,
+    with_dflash: bool,
 ) -> Result<ArchConfig, Box<dyn std::error::Error>> {
     let arch = tiny_qwen_gdn_moe_arch(vocab_size, num_layers, num_experts);
-    let (ts, overrides) = trunk_tensors(&arch, with_mtp);
+    let (mut ts, overrides) = trunk_tensors(&arch, with_mtp);
+    if with_dflash {
+        ts.extend(super::dense_tensors::dflash_drafter_tensors_at(
+            vocab_size as usize,
+            HIDDEN,
+            super::dense_arch::DFLASH_LAYERS,
+        ));
+    }
     let blob = assemble_safetensors(&ts);
     let source = MemoryRangeSource::new(&blob);
     let header = parse_header(&blob, crate::safetensors_header::DEFAULT_MAX_HEADER_BYTES)?;

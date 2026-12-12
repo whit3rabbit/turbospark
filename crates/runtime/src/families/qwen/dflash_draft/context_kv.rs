@@ -1,4 +1,4 @@
-use super::{ring_spans, DFLASH_THETA};
+use super::ring_spans;
 use crate::families::qwen::RMS_EPS;
 use crate::real_forward::{RealForwardError, RealForwardRunner};
 use crate::real_forward_dispatch::encode_gemm_any;
@@ -171,7 +171,7 @@ impl RealForwardRunner {
                     num_kv as u32,
                     head_dim as u32,
                     (head_dim / 2) as u32,
-                    DFLASH_THETA,
+                    dflash.config.theta,
                 )
                 .map_err(RealForwardError::Gpu)?;
             }

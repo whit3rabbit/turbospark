@@ -249,27 +249,34 @@ pub(crate) fn mtp_head_tensors_at(
 /// which no other tensor in any checkpoint here is. The rank is the whole
 /// point of the helper -- a rank-2 stand-in would route down the projection
 /// arm and the fixture could not see the rank-3 ingest at all.
-pub(crate) fn bf16_base_kernel(name: &str, seed: u64) -> Tensor {
-    let flat = bf16_vector(name, 2 * 2 * HIDDEN, 1.0, seed);
+fn bf16_base_kernel(name: &str, hidden: usize, seed: u64) -> Tensor {
+    let flat = bf16_vector(name, 2 * 2 * hidden, 1.0, seed);
     Tensor {
         name: flat.name,
         dtype: flat.dtype,
-        shape: vec![2, 2, HIDDEN as u64],
+        shape: vec![2, 2, hidden as u64],
         bytes: flat.bytes,
     }
 }
 
 pub(crate) fn dflash_drafter_tensors(vocab: usize) -> Vec<Tensor> {
+    dflash_drafter_tensors_at(vocab, HIDDEN, DFLASH_LAYERS)
+}
+
+/// The drafter at another trunk width and depth: the MoE fixture's hidden is
+/// 64, and the drafter's hidden must equal the trunk's. Seeds and order are
+/// the dense fixture's, so [`dflash_drafter_tensors`] is byte-identical.
+pub(crate) fn dflash_drafter_tensors_at(vocab: usize, hidden: usize, layers: usize) -> Vec<Tensor> {
     let q_out = NUM_HEADS * HEAD_DIM;
     let kv_out = NUM_KV_HEADS * HEAD_DIM;
-    let groups = HIDDEN / 16;
+    let groups = hidden / 16;
     let conv_rows = 2 * 2 * groups;
-    let mut ts: Vec<Tensor> = Vec::with_capacity(6 + 15 * DFLASH_LAYERS);
+    let mut ts: Vec<Tensor> = Vec::with_capacity(6 + 15 * layers);
 
     ts.push(bf16_matrix(
         "dflash.candidate_selector.hidden_projection.weight",
         DFLASH_RANK,
-        HIDDEN,
+        hidden,
         20_000,
     ));
     ts.push(bf16_matrix(
@@ -286,68 +293,70 @@ pub(crate) fn dflash_drafter_tensors(vocab: usize) -> Vec<Tensor> {
     ));
     ts.push(bf16_matrix(
         "dflash.fc.weight",
-        HIDDEN,
-        DFLASH_LAYERS * HIDDEN,
+        hidden,
+        layers * hidden,
         20_003,
     ));
     ts.push(bf16_vector(
         "dflash.hidden_norm.weight",
-        HIDDEN,
+        hidden,
         1.0,
         20_004,
     ));
-    ts.push(bf16_vector("dflash.norm.weight", HIDDEN, 1.0, 20_005));
+    ts.push(bf16_vector("dflash.norm.weight", hidden, 1.0, 20_005));
 
-    for l in 0..DFLASH_LAYERS {
+    for l in 0..layers {
         let p = format!("dflash.layers.{l}");
         let seed = 21_000 + 100 * l as u64;
         ts.push(bf16_base_kernel(
             &format!("{p}.attention_conv.base_kernel"),
+            hidden,
             seed,
         ));
         ts.push(bf16_matrix(
             &format!("{p}.attention_conv.kernel_projection.weight"),
             conv_rows,
-            HIDDEN,
+            hidden,
             seed + 1,
         ));
         ts.push(bf16_vector(
             &format!("{p}.input_layernorm.weight"),
-            HIDDEN,
+            hidden,
             1.0,
             seed + 2,
         ));
         ts.push(bf16_matrix(
             &format!("{p}.mlp.down_proj.weight"),
-            HIDDEN,
+            hidden,
             INTER,
             seed + 3,
         ));
         ts.push(bf16_matrix(
             &format!("{p}.mlp.gate_proj.weight"),
             INTER,
-            HIDDEN,
+            hidden,
             seed + 4,
         ));
         ts.push(bf16_matrix(
             &format!("{p}.mlp.up_proj.weight"),
             INTER,
-            HIDDEN,
+            hidden,
             seed + 5,
         ));
         ts.push(bf16_base_kernel(
             &format!("{p}.mlp_conv.base_kernel"),
+            hidden,
             seed + 6,
         ));
         ts.push(bf16_matrix(
             &format!("{p}.mlp_conv.kernel_projection.weight"),
             conv_rows,
-            HIDDEN,
+            hidden,
             seed + 7,
         ));
         ts.push(bf16_vector(
             &format!("{p}.post_attention_layernorm.weight"),
-            HIDDEN,
+            hidden,
             1.0,
             seed + 8,
         ));
@@ -360,12 +369,12 @@ pub(crate) fn dflash_drafter_tensors(vocab: usize) -> Vec<Tensor> {
         ts.push(bf16_matrix(
             &format!("{p}.self_attn.k_proj.weight"),
             kv_out,
-            HIDDEN,
+            hidden,
             seed + 10,
         ));
         ts.push(bf16_matrix(
             &format!("{p}.self_attn.o_proj.weight"),
-            HIDDEN,
+            hidden,
             q_out,
             seed + 11,
         ));
@@ -378,13 +387,13 @@ pub(crate) fn dflash_drafter_tensors(vocab: usize) -> Vec<Tensor> {
         ts.push(bf16_matrix(
             &format!("{p}.self_attn.q_proj.weight"),
             q_out,
-            HIDDEN,
+            hidden,
             seed + 13,
         ));
         ts.push(bf16_matrix(
             &format!("{p}.self_attn.v_proj.weight"),
             kv_out,
-            HIDDEN,
+            hidden,
             seed + 14,
         ));
     }

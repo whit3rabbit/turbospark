@@ -1,7 +1,7 @@
 use foundation::TokenId;
 
 use super::{ring_spans, RESIDUAL_RESCALE};
-use crate::families::qwen::dflash::{DFLASH_MASK_TOKEN, DFLASH_RESIDUAL_EPS};
+use crate::families::qwen::dflash::DFLASH_RESIDUAL_EPS;
 use crate::real_forward::{RealForwardError, RealForwardRunner};
 use crate::real_forward_dispatch::{encode_embed_any, encode_gemm_any};
 use crate::real_forward_utils::norm_view;
@@ -62,7 +62,7 @@ impl RealForwardRunner {
                 index,
                 embed_name,
                 (&dflash.x, r as u64 * row_bytes),
-                DFLASH_MASK_TOKEN as u32,
+                dflash.config.mask_token as u32,
                 hidden as u32,
                 vocab,
                 RESIDUAL_RESCALE,

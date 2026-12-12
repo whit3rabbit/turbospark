@@ -507,6 +507,26 @@ impl RealForwardRunner {
             // once that call returns -- the same boundary the dense branch
             // captures at, reached by a different route.
             encode_steering(context, &pass, scratch, steering, layer, hidden, 1, 0)?;
+            // THE DFLASH2 AUX CAPTURE on the MoE half, same point and same
+            // order (after steering) as the dense branch above. It was
+            // missing while no MoE drafter could open; without it a
+            // drafter on a Qwen 3.6 trunk conditions on an all-zero
+            // capture, which verification keeps lossless and which shows
+            // up only as acceptance collapsing.
+            if let Some(d) = dflash {
+                if let Some(aux) = d.aux_slot(layer) {
+                    gpu::encode_dflash_copy_rows(
+                        context,
+                        &pass,
+                        (&scratch.x, 0),
+                        (&d.capture, (aux * hidden) as u64 * 2),
+                        1,
+                        hidden as u32,
+                        (d.shape.aux_count * hidden) as u32,
+                    )
+                    .map_err(gpu_err)?;
+                }
+            }
             encode_resid_capture(context, &pass, scratch, resid_capture, layer, hidden, 0)?;
         }
 

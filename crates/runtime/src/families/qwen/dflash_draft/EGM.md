@@ -11,7 +11,7 @@ The DFlash2 block-diffusion drafter for the Qwen family (`docs/DFLASH2.md`). A r
 - `RealForwardRunner::dflash_probe_logits` [mod.rs:dflash_probe_logits]: reads one row of drafter logits
 - `RealForwardRunner::dflash_probe_buffers` [mod.rs:dflash_probe_buffers]: NaN/min/max scan of persistent draft buffers
 - `RealForwardRunner::dflash_handoff_state` [mod.rs:dflash_handoff_state]: `(cursor, capture_base, capture_rows)`
-- `DFLASH_THETA`, `RESIDUAL_RESCALE` [mod.rs:DFLASH_THETA]: RoPE theta 1e7 and embedding rescale (reciprocal of `DFLASH_RESIDUAL_SCALE`)
+- `RESIDUAL_RESCALE` [mod.rs:RESIDUAL_RESCALE]: embedding rescale (reciprocal of `DFLASH_RESIDUAL_SCALE`). The RoPE theta and mask id come from `DflashConfig` (`dflash_state.rs`; 27B defaults 1e7 and 248070)
 - `dflash_context_write` [context_kv.rs:dflash_context_write]: fc, hidden norm, per-layer k/v projection into ring slots, k_norm, RoPE
 - `dflash_forward_block` [forward.rs:dflash_forward_block]: embeddings, layers, final norm, trunk head GEMM and hidden projection GEMM
 - `encode_dflash_layer` [layer.rs:encode_dflash_layer]: attention conv, non-causal attention, MLP conv for one layer

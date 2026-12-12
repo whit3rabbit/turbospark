@@ -265,6 +265,24 @@ impl RealForwardRunner {
         startup_stats.kv_scratch_ms = phase_started.elapsed().as_secs_f64() * 1000.0;
         let phase_started = std::time::Instant::now();
 
+        // A DFlash2 drafter on a Qwen MoE trunk verifies through the batched
+        // routed pass, which binds at most `MAX_PREFILL_EXPERT_BINDINGS`
+        // cache slots and needs a slot cache at all (no mapped residency).
+        // Both used to surface only at the FIRST verify, with the generation
+        // already under way; they are decided here instead, before any
+        // allocation: an explicit slot count above the bound is refused by
+        // name, and `Auto` is capped to it.
+        let dflash_verify_slots = dflash_batched_verify_opens(&expecting, &index, &speculation)
+            .then_some(gpu::MAX_PREFILL_EXPERT_BINDINGS);
+        if let (Some(cap), ExpertCacheSlots::Fixed(n)) = (dflash_verify_slots, expert_cache_slots) {
+            if n > cap {
+                return Err(RealForwardError::Unsupported(format!(
+                    "the DFlash2 drafter on this MoE install verifies through the batched \
+                     routed pass, which binds at most {cap} expert cache slots; {n} were \
+                     asked for. Pass --expert-cache-slots {cap} or fewer, or `auto`"
+                )));
+            }
+        }
         let (
             streamers,
             slot_buffers,
@@ -280,8 +298,20 @@ impl RealForwardRunner {
             residency,
             index.header.resident_size,
             PACKED_LAYOUT_MAX_BYTES,
+            dflash_verify_slots,
             &mut context,
         )?;
+        if dflash_verify_slots.is_some()
+            && resolved_residency == model_io::ResolvedExpertResidency::Mapped
+        {
+            return Err(RealForwardError::Unsupported(
+                "the DFlash2 drafter on this MoE install verifies through the batched routed \
+                 pass, which needs a slot cache, and this open resolved mapped expert \
+                 residency (it has none). Pass --expert-residency streamed, or turn the \
+                 drafter off"
+                    .to_string(),
+            ));
+        }
 
         let use_silu = expecting.hidden_activation.contains("silu");
         let (moe_offsets, routed_layouts, routed_blobs, routed_blobs_banks) = match &experts_layout
@@ -528,6 +558,7 @@ impl RealForwardRunner {
                     &mut runner.context,
                     &runner.index,
                     &runner.arch,
+                    &runner.install_dir,
                     max_context,
                     dflash_policy,
                     gdn_shape,
@@ -892,6 +923,25 @@ fn qwen4_quant_is_gguf_intake(quant: Option<&model_io::ManifestQuant>) -> bool {
     quant.is_some_and(|quant| {
         quant.attention.scheme == "gguf" || quant.routed_expert.scheme == "gguf"
     })
+}
+
+/// Whether this open will build a DFlash2 drafter that verifies through the
+/// batched ROUTED pass: a Qwen MoE trunk, a drafter in the install, and a
+/// policy that names it while the MTP head is not named (a named head wins
+/// and turns the drafter off, see the policy match in the open).
+fn dflash_batched_verify_opens(
+    arch: &ArchConfig,
+    index: &model_io::ResidentIndex,
+    speculation: &crate::families::qwen::DraftPolicies,
+) -> bool {
+    use crate::families::qwen::{DflashDraftPolicy, MtpDraftPolicy};
+    arch.family == model_io::ModelFamily::QwenGdnMoe
+        && matches!(
+            speculation.dflash,
+            DflashDraftPolicy::Fixed(_) | DflashDraftPolicy::Dflash2(_)
+        )
+        && !matches!(speculation.mtp, MtpDraftPolicy::Fixed(_))
+        && crate::families::qwen::install_has_dflash(index)
 }
 
 #[cfg(test)]

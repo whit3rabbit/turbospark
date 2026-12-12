@@ -54,14 +54,12 @@
 //! steered generation is byte-identical to a sequential steered one
 //! (`docs/OBLITERATION.md`).
 //!
-//! **NOTHING REACHES THE ROUTED HALF END TO END YET**, and that is a
-//! property of the checkpoints rather than of this file:
-//! `speculation_policy`'s `speculation_blocker` still refuses a MoE
-//! install, because drafting needs a HEAD and no published MoE
-//! conversion of this architecture carries an ingestible one (Ornith's
+//! **ONE DRAFTER REACHES THE ROUTED HALF END TO END**: the DFlash2 drafter
+//! for Qwen3.6-35B-A3B (`incoai/Qwen3.6-35B-A3B-DFlash2`), opened from its
+//! `dflash2/config.json` sidecar. The MTP head still cannot: no published
+//! MoE conversion of this architecture carries an ingestible one (Ornith's
 //! lives in its BF16 repo's last shard and is itself MoE, where
-//! `MtpState::REQUIRED` names dense FFN tensors). The path is reached by
-//! tests calling `produce_batched` directly.
+//! `MtpState::REQUIRED` names dense FFN tensors).
 
 use foundation::LogitValue;
 

@@ -30,8 +30,8 @@ pub use drama3::{
     write_synthetic_fish_drama3, Drama3NormStorage, SyntheticDrama3, DRAMA3_FIXTURE_LAYERS,
 };
 pub use moe::{
-    build_synthetic_qwen_gdn_moe_install, build_synthetic_qwen_gdn_moe_install_with_mtp,
-    tiny_qwen_gdn_moe_arch,
+    build_synthetic_qwen_gdn_moe_install, build_synthetic_qwen_gdn_moe_install_with_dflash,
+    build_synthetic_qwen_gdn_moe_install_with_mtp, tiny_qwen_gdn_moe_arch,
 };
 pub use moe_mxfp4::build_synthetic_qwen_gdn_moe_mxfp4_install;
 pub use qwen4::{

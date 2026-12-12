@@ -240,9 +240,10 @@ impl MtpState {
     /// INTERCHANGEABLE.** `produce_batched` was dense-only until ROADMAP
     /// Phase 3 (`5640c3f`) landed the routed half, so that arm no longer
     /// reports a capability the engine lacks: it reports that nothing can
-    /// DRIVE the verify, since no published MoE conversion of this
-    /// architecture carries an ingestible drafter. Lifting it is a checkpoint
-    /// question rather than a kernel one, which is why the message says so.
+    /// DRIVE the verify unless the install carries a drafter, and the only
+    /// published one for this architecture is the Qwen3.6-35B-A3B DFlash2
+    /// drafter. Lifting it is a checkpoint question rather than a kernel one,
+    /// which is why the message says so.
     ///
     /// Note this says nothing about whether a model DECODES: every one of
     /// those installs decodes normally, and the batched pass is used by

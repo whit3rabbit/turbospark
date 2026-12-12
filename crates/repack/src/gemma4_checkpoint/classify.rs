@@ -855,11 +855,16 @@ pub fn classify_for_family(name: &str, num_layers: usize, family: ModelFamily) -
         return Gemma4Bucket::ExcludedMultimodal;
     }
     // THE DFLASH2 DRAFTER, gated the same way and for the same reason: the
-    // one published checkpoint (`incoai/Qwen3.8-27B-DFlash2`) targets this
-    // family's 27B model, and a `dflash.` tensor under any other family is a
-    // pairing this walk has never seen, which `Unknown` refuses by name
-    // rather than ingesting a drafter no decode flow would look for.
-    if name.starts_with(DFLASH_PREFIX) && family == ModelFamily::QwenGdnDense {
+    // published checkpoints target this family's 27B model
+    // (`incoai/Qwen3.8-27B-DFlash2`) and the MoE half's 35B-A3B
+    // (`incoai/Qwen3.6-35B-A3B-DFlash2`), and a `dflash.` tensor under any
+    // other family is a pairing this walk has never seen, which `Unknown`
+    // refuses by name rather than ingesting a drafter no decode flow would
+    // look for. The drafter's taps and mask id are NOT tensors: the caller
+    // writes its config.json beside the install (`dflash2/config.json`).
+    if name.starts_with(DFLASH_PREFIX)
+        && matches!(family, ModelFamily::QwenGdnDense | ModelFamily::QwenGdnMoe)
+    {
         return Gemma4Bucket::DflashDrafter;
     }
     // THE VISION TOWER (ROADMAP M-V3), and it must come BEFORE the drop list

@@ -13,6 +13,20 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Added
+- DFlash2 speculative decoding on Qwen3.6-35B-A3B (MoE) with
+  `incoai/Qwen3.6-35B-A3B-DFlash2`. Drafter taps, mask token, RoPE theta and
+  layer count now come from the install's `dflash2/config.json`; a dense
+  install without one keeps the Qwen3.8-27B values, and a causal drafter is
+  refused by name. Greedy output is identical to plain decode. With the
+  drafter on, `auto` expert cache sizing is capped at 32 slots, and a named
+  count above 32 or mapped expert residency is refused at open. See
+  `docs/DFLASH2.md` section 10.
+
+### Fixed
+- The per-token MoE layer now writes the DFlash2 aux capture. Before this
+  fix, a drafter on an MoE trunk read zeros.
+
 ### Changed
 - Dense Qwen GDN (`qwen3_5`) chunked prefill now takes the batched arm for
   INT8-affine installs and for image prompts, which used to prefill one

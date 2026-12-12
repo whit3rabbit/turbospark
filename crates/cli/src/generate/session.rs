@@ -383,9 +383,10 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
     // 1-bit or 2-bit install carrying a head would pass a head-presence check
     // and then fail at the first verify with the generation already under way.
     // A MoE install is refused too, but as a POLICY rather than a capability
-    // since ROADMAP Phase 3 landed the routed verify: no published MoE
-    // conversion of this architecture ships a drafter to drive it. The runner
-    // owns that list because the runner owns the refusals it mirrors.
+    // since ROADMAP Phase 3 landed the routed verify: it is refused unless it
+    // carries a drafter (the DFlash2 drafter for Qwen3.6-35B-A3B, with its
+    // `dflash2/config.json`). The runner owns that list because the runner
+    // owns the refusals it mirrors.
     let speculation = resolve_speculation(
         asked,
         // The RESOLVED drafter, because `auto` takes its block from the

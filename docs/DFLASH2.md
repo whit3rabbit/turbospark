@@ -1097,3 +1097,78 @@ each (acceptance only; the host was not quiet, so no speed is quoted):
 DFlash2 leads under the window and trails past it. One likely reason, not
 tested: all five DFlash2 layers are windowed, while DSpark's middle layer sees
 the whole context.
+
+## 10. Qwen3.6-35B-A3B (`incoai/Qwen3.6-35B-A3B-DFlash2`), and the config sidecar
+
+Every incoai DFlash2 drafter shares the 27B's tensor layout. What differs
+between them lives in the drafter's `config.json`: the tapped target layers,
+the mask token, the RoPE theta, the layer count, and whether the block is
+causal. The runtime used to pin the 27B's values. It now reads them from
+`dflash2/config.json` in the install (`DflashConfig` in
+`families/qwen/dflash_state.rs`):
+
+| drafter | taps | layers | mask | theta | causal | read |
+| :--- | :--- | ---: | ---: | ---: | :--- | :--- |
+| Qwen3.8-27B | 5, 19, 33, 47, 61 | 5 | 248070 | 1e7 | no | yes (default when the sidecar is missing) |
+| Qwen3.6-35B-A3B | 1, 6, 11, 16, 22, 27, 32, 37 | 6 | 248077 | 1e7 | no | yes |
+| Qwen4-35B-A3B | 19, 23, 27, 31, 35 | 5 | 248077 | 1e7 | yes | refused by name: the drafter attention is bidirectional only |
+
+Rules:
+
+- A dense trunk without the sidecar gets the 27B values, so existing 27B
+  installs open unchanged. An MoE trunk without it is refused and the error
+  names the sidecar, because no default fits every MoE drafter.
+- Taps must be strictly increasing and inside the trunk. A drafter whose
+  `sliding_window` is not 2048 is refused, since the kernels bake that window.
+- The MoE refusal in `dflash_speculation_blocker` now applies only to MoE
+  installs that carry no drafter.
+- The 35B-A3B drafter's q projection is wider than hidden (4096 vs 2048).
+  The shape check allows q up to 4x hidden, since q and the attention output
+  are sized from num_heads * head_dim.
+- The per-token MoE layer was missing the aux capture: only the dense branch
+  of `produce.rs` wrote it. Without it the drafter conditions on zeros, which
+  verification keeps lossless and only shows up as acceptance collapsing.
+  `tests/real_forward_qwen36_dflash.rs` (`the_sidecar_taps_reach_the_drafter`)
+  guards it, and was mutation-checked against removing the capture.
+
+The install is built by the ignored network test
+`crates/repack/tests/dflash2_qwen36_network.rs`. It pins the
+`mlx-community/Qwen3.6-35B-A3B-4bit` trunk and the drafter revision, and
+writes the sidecar beside `dflash.*` tensors. Run it with
+`TURBOSPARK_QWEN36_DFLASH2_INSTALL_DIR=<dir>`.
+
+Synthetic coverage (`tests/real_forward_qwen36_dflash.rs`, MoE fixture
+`build_synthetic_qwen_gdn_moe_install_with_dflash`): speculative rounds
+through the batched routed verify commit the sequential stream, sidecar taps
+reach the capture, and a missing sidecar is refused by name.
+
+Limits:
+
+- The batched routed verify binds at most 32 expert cache slots and needs a
+  slot cache. When the drafter opens on an MoE install, `auto` slot sizing is
+  capped at 32 (it picks 96 on a 36 GB Mac otherwise), a named count above 32
+  is refused at open, and mapped residency (named or resolved by `auto`) is
+  refused at open. Before this, both failed at the first verify with the
+  generation under way. The guards are `dflash_batched_verify_opens` in
+  `real_forward_open.rs`, tested and mutation-checked in
+  `tests/real_forward_qwen36_dflash.rs`.
+- MoE prefill falls back to the per-token path while a drafter is open
+  (`moe_prefill` refuses), so long prompts prefill slower with the drafter on.
+
+Real-install gate, 2026-12-11, M4 Max 36 GB: `turbospark-check
+--messages-file`, temperature 0, 128 new tokens, `--expert-residency
+streamed --expert-cache-slots 32` (now what `auto` resolves to), plain (`--speculative off`) against
+`--speculative 8 --speculative-drafter dflash` (tree verify on, the default).
+Stdout was byte-identical on all three prompts. One run each; the host was not
+quiet, so the decode rates are a reading, not a benchmark row:
+
+| prompt | committed/round | plain tok/s | DFlash2 tok/s |
+| :--- | ---: | ---: | ---: |
+| prose (lighthouse stripes) | 2.04 | 42.1 | 21.3 |
+| code (iterative Fibonacci) | 7.11 | 39.1 | 62.5 |
+| math (17 * 23 with steps) | 5.57 | 39.8 | 52.0 |
+
+A round's verify costs about 82 to 95 ms against about 25 ms per plain token,
+so a round needs about 4 committed tokens to break even. Prose falls short and
+runs at half speed, so `auto` should keep not enabling DFlash2 on this
+install, the same verdict the 27B has on prose.

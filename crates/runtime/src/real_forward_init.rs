@@ -709,6 +709,10 @@ fn resident_experts_for(
     )
 }
 
+/// `max_slots` caps what `Auto` resolves to: the batched routed verify a
+/// DFlash2 drafter drives binds at most `gpu::MAX_PREFILL_EXPERT_BINDINGS`
+/// slots, so an open that will verify must not size the cache above it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn open_expert_streamers(
     dir: &Path,
     expecting: &ArchConfig,
@@ -716,6 +720,7 @@ pub(crate) fn open_expert_streamers(
     residency: model_io::ExpertResidency,
     resident_bytes: u64,
     max_bytes: u64,
+    max_slots: Option<usize>,
     context: &mut gpu::MetalContext,
 ) -> Result<ExpertStreamersResult, RealForwardError> {
     open_expert_streamers_with(
@@ -725,6 +730,7 @@ pub(crate) fn open_expert_streamers(
         residency,
         resident_bytes,
         max_bytes,
+        max_slots,
         context,
         None,
     )
@@ -742,6 +748,7 @@ fn open_expert_streamers_with(
     residency: model_io::ExpertResidency,
     resident_bytes: u64,
     max_bytes: u64,
+    max_slots: Option<usize>,
     context: &mut gpu::MetalContext,
     force_unwired: Option<ExpertSlotWiringOutcome>,
 ) -> Result<ExpertStreamersResult, RealForwardError> {
@@ -914,6 +921,7 @@ fn open_expert_streamers_with(
                 wired,
             )
             .min(experts_per_layer)
+            .min(max_slots.unwrap_or(usize::MAX))
     };
     // Detection before allocation: a wired cache the OS limit cannot hold is
     // never allocated at the wired budget. Only `Auto` degrades; `On` goes on
@@ -1039,6 +1047,7 @@ fn open_expert_streamers_with(
                         residency,
                         resident_bytes,
                         max_bytes,
+                        max_slots,
                         context,
                         Some(ExpertSlotWiringOutcome::inactive(wiring.requested, reason)),
                     );

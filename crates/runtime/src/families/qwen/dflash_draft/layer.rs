@@ -1,6 +1,6 @@
 //! Per-layer sublayer encoding (attention + MLP) for the DFlash drafter.
 
-use super::{DFLASH_THETA, RESIDUAL_RESCALE};
+use super::RESIDUAL_RESCALE;
 use crate::families::qwen::dflash::{DflashState, DFLASH_RESIDUAL_EPS, DFLASH_WINDOW};
 use crate::families::qwen::RMS_EPS;
 use crate::real_forward::RealForwardError;
@@ -192,7 +192,7 @@ pub(crate) fn encode_dflash_layer(
                 heads,
                 s.head_dim as u32,
                 (s.head_dim / 2) as u32,
-                DFLASH_THETA,
+                dflash.config.theta,
             )
             .map_err(gpu_err)?;
         }
