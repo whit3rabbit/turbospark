@@ -15,7 +15,7 @@ the code it names before trusting a claim here; dates mark when each was true.
 | 6-bit MLX weights | rewritten losslessly to INT8 group 64 at intake (manifest says `weightBits: 8`) | `reexpressed_affine_bits` |
 | Vision tower | packed in the install (`packed_vision/`), no sidecar | manifest `vision*` fields |
 | Action/thought markers | kept as text on decode | `crates/tokenizer/src/dialect/mod.rs` (`VISIBLE_PROTOCOL_TOKENS`) |
-| Upstream agent API | opt-in `--lumine-window N` on `turbospark-server`, instant mode only | `crates/server/src/lumine.rs` |
+| Upstream agent API | opt-in `--lumine-window N` on `turbospark-server`, instant mode only; driven end to end by the unmodified upstream client | `crates/server/src/lumine.rs` |
 | Batched chunked prefill (INT8 + image prompts) | default on, about 5.8x the per-token arm | `docs/BATCHED_PREFILL.md`, "INT8 installs and image prompts" |
 | Reasoning mode (thought history) | not implemented | `lumine.rs` module doc |
 | Speculative decoding | refused for vision runners | `speculation_policy` |
@@ -109,6 +109,31 @@ Output was byte-identical across arms. Drift of the batched arm against the
 per-token arm, from `crates/bench/tests/qwen_gdn_dense_prefill_arm_probe.rs`:
 mean KL 2.2e-5 nats on text and 2.5e-5 on images, top-1 equal on every
 prompt (bound 1e-3). Full tables are in `docs/BATCHED_PREFILL.md`.
+
+### Server steps through the upstream client
+
+Measured 2026-12-11 on main at merge `210fc7de` (batched prefill plus the
+Lumine server), release `turbospark-server --model lumine2-6bit
+--max-context 32768 --lumine-window 2`, driven by the unmodified upstream
+`ModelClient` (`client/lumine2_client/model/client.py`: `check_server_config`,
+`reset`, then `complete` with `action_only`). 800x448 PNG frames, wall clock
+per `complete()` call, one run, load average about 5 at start. Unfrozen:
+
+| step | frame | stored frames | wall clock |
+| --- | --- | ---: | ---: |
+| 0 | corridor | 0 | 12.9 s |
+| 1 | room | 1 | 11.8 s |
+| 2 | corridor | 2 | 13.8 s |
+
+Replies were identical, step for step, to a run before the batched-prefill
+merge: step 0 is `<|action_start|>0 0 0` with six key slices of ` W` and
+`<|action_end|>`, steps 1 and 2 hold W on all six slices. A concurrent
+request got 409, and `/lumine/health` reported `history_frames` 2.
+
+The pre-merge run of the same three steps read 118.6 / 145.3 / 201.7 s, but
+at load average about 60 from other sessions, so that pair is not an A/B.
+Do not quote it as a speedup ratio; the paired prefill A/B above is the
+evidence for the speedup.
 
 What this means for 5 Hz play: a step is nowhere near 200 ms today. Where
 the time goes and what would cut it:
