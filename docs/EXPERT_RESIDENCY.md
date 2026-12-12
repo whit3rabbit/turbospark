@@ -675,6 +675,68 @@ All 15 outputs, warmups included, share one digest. Peak wired system-wide
 was 21.8 GiB on mapped and resident, 10.1 to 10.8 GiB on streamed (its
 96-slot cache).
 
+### Memory-pressure test: degrades, does not collapse (2026-12-12)
+
+**Not a benchmark: on battery (100%, discharging), on a loaded host**, which
+is the point. The question was whether resident collapses under memory
+pressure as mapped did on 2026-12-11 (about 0.13 tok/s). Same shipped
+binary (`dc3542fb` runtime, 9 GiB reserve), code prompt, 128 new tokens,
+greedy, one process at a time. A ballast process held 0, 4 or 8 GiB of
+incompressible anonymous memory and re-read every page every 2 s. Each run
+had a 180 s hard kill (recorded as collapsed). Start of test: 85% free by
+`memory_pressure`, 3.8 GiB wired, 1.3 GiB compressor, 0.6 GB swap, about
+6.3 GiB anonymous, load 3.4, Brave, the Claude app and an IDE open. Wired,
+swap, compressor and `kern.memorystatus_vm_pressure_level` are the peaks
+sampled each second during the run.
+
+| ballast | arm | tok/s | peak wired | swap used | compressor | pressure level | final wait |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 0 | streamed | 34.0 | 10.9 GiB | 0.6 GB | 3.6 GiB | 1 | |
+| 0 | resident | 39.1 | 22.4 GiB | 0.6 GB | 4.0 GiB | 1 | 17.5 ms/token |
+| 4 GiB | streamed | 30.9 | 10.4 GiB | 0.6 GB | 6.5 GiB | 1 | |
+| 4 GiB | resident | 22.1 | 22.4 GiB | 1.7 GB | 8.5 GiB | 2 (warn) | |
+| 8 GiB | streamed | 27.0 | 10.9 GiB | 1.7 GB | 8.7 GiB | 1 | |
+| 8 GiB | resident | 12.1 | 23.3 GiB | 6.7 GB | 11.1 GiB | 2 (warn) | 55.9 ms/token |
+
+- **No collapse.** Every run finished well inside the kill, and all six
+  produced the same text. Resident degrades smoothly: 39, 22, 12 tok/s,
+  roughly halving per 4 GiB of ballast. It never approached the mapped
+  cliff, so the GPU-routed flow does not turn a short squeeze into a
+  hang the way 40 per-layer host waits did.
+- **But it degrades much faster than streamed, and loses to it under
+  pressure.** Streamed went 34, 31, 27 (its pread grows as the page cache
+  shrinks). Resident beat it only at the starting load (1.15x, against
+  1.85x on the freed host this morning) and was 0.72x and 0.45x with the
+  ballast in place.
+- **Where the time goes.** GPU busy is unchanged under pressure (final
+  buffer 6.2 ms/token at 0 and 8 GiB, per-layer wait about 1.5 ms). The
+  end-of-token wait grows from about 6 (freed host) to 17.5 (loaded) to
+  55.9 ms/token (8 GiB): time between commit and completion, outside GPU
+  work, which fits the driver re-wiring or paging the table while the
+  system compresses and swaps around 19 GiB it cannot touch. Only resident
+  pushed the system into the warn pressure level and grew swap (to 6.7 GB
+  at 8 GiB), so it also costs the rest of the machine.
+- Not tested: a 12 GiB level. Swap was already 6.7 GB at 8 GiB, and a
+  heavier squeeze with 19 GiB wired risks the machine (two large resident
+  processes at once likely rebooted it in November).
+
+**Recommended `auto` rule: not "resident whenever it fits".** Fits is a
+static check against Metal's working set and says nothing about the
+memory other processes hold, and the data shows the win reverses with
+about 4 GiB of extra pressure. Resident should be picked only when memory
+measured at open leaves headroom: on this 36 GB machine, roughly
+non-reclaimable memory (anonymous + wired + compressor) plus the resident
+need (19.7 GiB here) at most physical memory minus about 5 GiB. That is the
+starting load above (about 11.5 + 19.7 = 31 of 36 GiB, a 1.15x win) and
+excludes the 4 GiB level (about 35, a 0.72x loss). Provisional: one
+machine, one afternoon, a two-point bracket, and the anonymous figure was
+read after the runs rather than before each. The freed-host morning run
+(about 14.4 GiB non-reclaimable by that note's accounting, 1.85x) does not
+sit cleanly on the same line, so the number needs its own sweep on AC
+before it becomes code. Even a correct rule at open cannot protect a
+session from pressure that arrives later; streamed's gentler curve is the
+argument for keeping it the default meanwhile.
+
 **Before any default:** these rows come from one 36 GB machine with its
 memory mostly free. A default would still need the loaded-host behavior
 answered (mapped collapsed under desktop load at this reserve) and a
