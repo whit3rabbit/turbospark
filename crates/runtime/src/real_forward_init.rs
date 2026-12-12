@@ -470,7 +470,7 @@ fn check_routing_fits_slots(
 
 /// Whether mapped residency was asked for by name (the flag or the
 /// `TURBOSPARK_EXPERT_RESIDENCY=mapped` seam) rather than picked by `Auto`.
-fn mapped_explicitly(requested: model_io::ExpertResidency) -> bool {
+pub(crate) fn mapped_explicitly(requested: model_io::ExpertResidency) -> bool {
     match requested {
         model_io::ExpertResidency::Mapped => true,
         model_io::ExpertResidency::Auto => mapped_residency_requested(),
