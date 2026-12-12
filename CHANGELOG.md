@@ -20,14 +20,24 @@ when this file gets updated relative to the version bump and the tag.
   install without one keeps the Qwen3.8-27B values, and a causal drafter is
   refused by name. Greedy output is identical to plain decode. With the
   drafter on, `auto` expert cache sizing is capped at 32 slots, and a named
-  count above 32 or mapped expert residency is refused at open. See
-  `docs/DFLASH2.md` section 10.
+  count above 32 or any expert residency other than streamed is refused at
+  open. See `docs/DFLASH2.md` section 10.
+- `--expert-residency resident` on Qwen3.6-35B-A3B: experts stay in the
+  mapped buffers and decode routes on the GPU, one command buffer per token.
+  About 1.85x streamed decode on an M4 Max 36 GB with memory free (100.1
+  against 54.1 tok/s). Opt-in by name; `auto` keeps streamed. Not
+  bit-identical to streamed over long outputs (GPU `exp` rounding in the
+  routing weights); it passes a KL gate against streamed. See
+  `docs/EXPERT_RESIDENCY.md`.
 
 ### Fixed
 - The per-token MoE layer now writes the DFlash2 aux capture. Before this
   fix, a drafter on an MoE trunk read zeros.
 
 ### Changed
+- The mapped and resident expert reserve is 9 GiB, down from 10, so
+  Qwen3.6-35B-A3B fits on a 36 GB Mac. Drama 3 and MiniCPM-V are still
+  refused.
 - Dense Qwen GDN (`qwen3_5`) chunked prefill now takes the batched arm for
   INT8-affine installs and for image prompts, which used to prefill one
   token at a time. On Lumine2 (Qwen3.5-9B, 6-bit MLX installed as INT8) a
