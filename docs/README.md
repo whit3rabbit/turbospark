@@ -65,6 +65,7 @@ reproduction commands when you need to verify a claim.
 - [`MINICPM.md`](MINICPM.md)
 - [`MINIMAX_M2_PHASE0.md`](MINIMAX_M2_PHASE0.md)
 - [`QWEN3VL_PHASE0.md`](QWEN3VL_PHASE0.md)
+- [`LUMINE2.md`](LUMINE2.md)
 - [`QWEN4_EXP.md`](QWEN4_EXP.md)
 - [`QWEN4_PHASE0.md`](QWEN4_PHASE0.md)
 - [`QWEN4EXP_VISION_PHASE0.md`](QWEN4EXP_VISION_PHASE0.md)
