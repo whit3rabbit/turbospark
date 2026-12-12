@@ -463,10 +463,24 @@ one code prompt (52 prompt tokens, 128 new), `TURBOSPARK_PHASES=1`.
   holding the table. The 10 GiB reserve is evidence-based for this table
   size: the probe above (calm host fast, ordinary load collapses at 40
   layers) and this run agree. Do not lower it.
-- **More resident memory is slower, not faster, on this host.** Raising the
-  slot count lifts the hit rate but not the pread time, and throughput falls.
-  Pinned slots evict the page cache that misses read from. A design that
-  pins the whole table is the limit of that trend.
+- **More resident memory is slower, not faster, on this host, and the loss
+  is not in pread.** A second pass with `TURBOSPARK_EXPERT_DISK_IO=1`, run
+  ABAB (96, 192, 96, 192 slots; 35.2, 31.4, 35.8, 31.4 tok/s):
+
+  | slots | requested | physical (disk) | pread | layer cb1 wait | GPU busy cb1 |
+  |---:|---:|---:|---:|---:|---:|
+  | 96 | 85.3 MiB/token | 58.8 to 60.5 MiB/token (0.69 to 0.71x) | 16.6 to 17.3 ms | 11.1 ms | 5.71 ms |
+  | 192 | 59.0 MiB/token | 50.1 to 50.3 MiB/token (0.85x) | 14.6 ms | 14.3 ms | 5.84 ms |
+
+  Even at the default, about 70% of the pread bytes come from disk: the page
+  cache does not hold the table on this host. 192 slots cut pread by about
+  2.3 ms/token and added about 3.2 ms/token of layer sync wait, with the
+  same GPU busy time. So the extra cost sits between commit and completion,
+  outside measured GPU work. The cause is not established. Residency or
+  paging cost that scales with the process's pinned GPU memory under
+  pressure would fit, and would hit a design that wires the whole table
+  harder. The per-token figures divide by 179 forward passes (prefill
+  included), as the phase footer does.
 - **The headroom is real on a machine with room.** GPU busy was about
   7.1 ms/token (cb1 5.70, routed 0.81, final 0.58), roughly 140 tok/s of GPU
   work, against 26 to 29 ms/token wall. The gap is pread plus 40 host syncs
