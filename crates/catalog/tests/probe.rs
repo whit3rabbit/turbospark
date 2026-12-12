@@ -287,9 +287,14 @@ fn qwen2_mlx_config_is_runnable_and_reports_the_dense_family() {
 /// **The affine shape is a CONJUNCTION, not two independent lists.** 2-bit
 /// exists and group 64 exists, and `(2, 64)` is a pair no kernel implements.
 /// A probe that checked the two axes separately would wave it through.
+///
+/// `qwen3_5` dense also admits 3/4/5/6/8-bit at any multiple of group 64,
+/// which the install rewrites losslessly to INT4/INT8 group 64
+/// (`repack::reexpressed_affine_bits`), so `(4, 128)` and `(3, 128)` are
+/// controls here, and the refused group-32 shapes are not multiples of 64.
 #[test]
 fn an_affine_shape_no_kernel_implements_is_refused_even_though_both_axes_exist() {
-    for (bits, group) in [(2, 64), (4, 128), (1, 64), (3, 128)] {
+    for (bits, group) in [(2, 64), (1, 64), (4, 32), (3, 32)] {
         let report =
             evaluate_config(&qwen35_config(bits, group), &repo(), None).expect("the config parses");
         match &report.verdict {
@@ -301,7 +306,7 @@ fn an_affine_shape_no_kernel_implements_is_refused_even_though_both_axes_exist()
         }
     }
     // The controls: every shape that DOES have kernels passes.
-    for (bits, group) in [(4, 64), (8, 64), (1, 128), (2, 128)] {
+    for (bits, group) in [(4, 64), (8, 64), (1, 128), (2, 128), (4, 128), (3, 128)] {
         let report = evaluate_config(&qwen35_config(bits, group), &repo(), None).unwrap();
         assert_eq!(
             report.verdict,
@@ -636,7 +641,8 @@ fn flints_three_bit_routed_experts_probe_as_runnable_and_nothing_else_does() {
         report.verdict
     );
 
-    let report = evaluate_config(&qwen35_config(3, 64), &repo(), None).unwrap();
+    // Not `qwen3_5`: its dense reader rewrites 3-bit to INT4 losslessly.
+    let report = evaluate_config(&qwen2_config(3, 64), &repo(), None).unwrap();
     assert!(
         matches!(&report.verdict, Verdict::Refused(why) if why.contains("3-bit at group 64")),
         "{:?}",
