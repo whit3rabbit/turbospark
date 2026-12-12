@@ -422,8 +422,9 @@ because the collapse depends on load the open cannot see.
 A third mode, `resident`: the family copies every expert into its own GPU
 buffers at open, routes on the GPU and reads the selected experts in place,
 so a token needs no host round trip per layer. Inkling 2 and, since
-2026-12-12, `QwenGdnMoe` (by name only, reading the mapped buffers in place;
-see the Qwen 3.6 section) have the flow
+2026-12-12, `QwenGdnMoe` (reading the mapped buffers in place; `auto` takes
+it only with headroom at open and no DFlash2 drafter; see the Qwen 3.6
+section) have the flow
 (`runtime::resident_residency_supported`); other families refuse an explicit
 request by name. `auto` picks it there when the resident weights,
 the whole expert table and the mapped reserve fit Metal's working set
@@ -448,7 +449,8 @@ the remaining wall time is mostly the 40 per-layer host syncs. GPU routing
 them: about 101 tok/s against 55 streamed, 1.8x, with a greedy stream that
 differs from streamed only through routing-weight rounding. Under ordinary
 desktop memory load, mapped collapses and even streamed loses a third of its
-speed. Resident is opt-in by name, never picked by `auto`. The reserve was
+speed. Since the pressure test, `auto` picks resident only with headroom
+measured at open and no DFlash2 drafter (section below). The reserve was
 lowered from 10 to 9 GiB on 2026-12-12 (user decision) so the guard admits
 this install, mapped or resident, on a 36 GB Mac.
 
@@ -559,10 +561,10 @@ commits or waits; a token is one command buffer. Prefill keeps the
 host-routed mapped arm. An open with `TURBOSPARK_ROUTER_HIST` or the pilot
 probe keeps host routing, since those read logits on the host.
 
-Admission is the existing resident decision, with one change:
-`resident_auto_eligible` keeps `auto` from picking it on this family, so the
-default stays streamed until a verdict. Every number below was taken before
-the reserve change, with a local patch setting the same 9 GiB.
+Admission is the existing resident decision. At first `auto` never picked
+it on this family; since the pressure test below it does under the headroom
+rule there. Every number in this subsection up to the memory oracle was
+taken before the reserve change, with a local patch setting the same 9 GiB.
 
 **Performance**, same host state as "Memory freed" (the Claude app and one
 agent session open, load average about 3), one discarded warmup per arm,
@@ -737,11 +739,51 @@ before it becomes code. Even a correct rule at open cannot protect a
 session from pressure that arrives later; streamed's gentler curve is the
 argument for keeping it the default meanwhile.
 
-**Before any default:** these rows come from one 36 GB machine with its
-memory mostly free. A default would still need the loaded-host behavior
-answered (mapped collapsed under desktop load at this reserve) and a
-family verdict. A family-specific measured default needs its own
-verdict (root `AGENTS.md`).
+**Implemented (2026-12-12, user decision): the headroom rule is `auto`'s.**
+`auto` on `QwenGdnMoe` picks resident experts only when all of these hold:
+
+1. They fit the residency guard (resident weights + table + the 9 GiB
+   reserve within Metal's working set).
+2. Memory held at open by everything else
+   (`gpu::committed_memory_bytes`: anonymous + wired pages, plus the
+   compressor's bytes, read from `vm.page_pageable_internal_count`,
+   `vm.page_wired_count` and `vm.compressor_bytes_used`, which match
+   `vm_stat`), plus the resident weights and table, plus
+   `model_io::RESIDENT_AUTO_HEADROOM_BYTES` (5 GiB), is within installed
+   memory (`model_io::resident_auto_headroom_fits`). On a 36 GB Mac that
+   admits up to about 12.4 GiB held elsewhere: the starting load above
+   (about 11.4) passes, the 4 GiB level (about 15.4) does not.
+3. No DFlash2 drafter will verify (the open refuses resident with one), so
+   with this install's drafter attached `auto` stays streamed.
+
+Anything else resolves as before (streamed here). An explicit
+`--expert-residency resident` skips 2 and still refuses 3 by name, and
+Inkling 2 keeps its fit-only rule. The gates are a pure function
+(`resident_auto_allowed`) with unit tests, mutation-checked on both the
+headroom and the verify gate.
+
+Known limits, kept as they are:
+
+- The 5 GiB is a two-point bracket from one machine. The freed-host
+  morning run (1.85x) would itself have been refused at 14.4 GiB held, so
+  the rule errs toward streamed. Re-measure on AC and on other memory sizes
+  before trusting it there.
+- It is read once at open. Pressure that arrives later degrades resident
+  (it does not collapse, per the test above) and nothing moves the session
+  back to streamed.
+- The same install can resolve differently on two opens. Every measuring
+  caller pins its residency (`open_with_options` pins streamed), so no
+  frozen row depends on it. Admission (`resolve_expert_residency_for_install`)
+  reads memory separately and does not know about the drafter, so it can
+  report resident for an open that then streams.
+- The verify gate rides on `dflash_batched_verify_opens`, which on this
+  install (drafter config in the `dflash2/` sidecar) does not fire for
+  `--speculative-drafter dflash`: the open never caps the slots, and
+  generation fails at the first verify ("batched routed verify needs slot
+  indices below 32; this install has 96 slots"). That predates this change
+  (reproduced on `dc3542fb`). With headroom the same request would now
+  resolve resident and fail at the same verify. Fixing the predicate fixes
+  both.
 
 ## Not done
 

@@ -114,7 +114,11 @@ The root references are:
   also takes it, by user decision on noise-level evidence (`docs/QWEN4_EXP.md`),
   not a measured verdict. qwen4_exp `auto` speculation also opens a present MTP
   head at depth 2 with the KL-bounded matrix-unit verify, by user decision
-  against a failed top-1 bound (`docs/QWEN4_EXP.md`). Another family needs its own real-model
+  against a failed top-1 bound (`docs/QWEN4_EXP.md`). Qwen 3.6 (`QwenGdnMoe`)
+  `auto` expert residency picks resident experts (GPU routing) only when they
+  fit, memory measured at open leaves `RESIDENT_AUTO_HEADROOM_BYTES`, and no
+  DFlash2 verify will run, by user decision on its KL, memory, paired and
+  pressure gates (`docs/EXPERT_RESIDENCY.md`). Another family needs its own real-model
   quality, memory, and paired performance gates before it takes Steel, the
   GQA decode attention, or any other measured default; a family without its
   own verdict keeps the previous path.
