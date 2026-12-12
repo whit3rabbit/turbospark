@@ -2009,8 +2009,10 @@ text prompts, which ran after an image prompt, were blitted with that
 image's rows. The probe calls `clear_prompt_vision()` per prompt. A real
 regression would not fall off with prompt length like that.
 
-**Timing.** CLI `run` on `lumine2-6bit`, greedy, 48 new tokens, arms
-interleaved over two rounds. M4 Max, 2026-12-11, load average 3-5, but
+**Timing.** CLI `run` on `lumine2-6bit`, greedy, at most 48 new tokens (the
+replies stop at 15 and 20), arms interleaved over two rounds. The figures are
+the prefill time from the CLI footer (`prefill=Ntok/Ts`), not whole-run time;
+decode ran about 33 tok/s on both arms. M4 Max, 2026-12-11, load average 3-5, but
 12-16 GB of swap held by other sessions, so this is a paired comparison and
 not a frozen row:
 

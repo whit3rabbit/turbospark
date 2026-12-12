@@ -96,10 +96,11 @@ MODEL_API_URL=http://127.0.0.1:8080/lumine/v1/chat/completions
 ## Performance
 
 Measured 2026-12-11, M4 Max, paired and interleaved, host with 12-16 GB swap
-held by other sessions, so not a frozen row. CLI `run`, greedy, 48 new
-tokens, whole-run wall time:
+held by other sessions, so not a frozen row. CLI `run`, greedy, prefill time
+as the CLI footer reports it (`prefill=Ntok/Ts`). Decode is separate: the
+corridor action is 15 tokens in about 0.45 s (33 tok/s) on both arms.
 
-| prompt | per-token arm (`TURBOSPARK_BATCHED_GEMV=0`) | batched (default) |
+| prompt | prefill, per-token arm (`TURBOSPARK_BATCHED_GEMV=0`) | prefill, batched (default) |
 | --- | ---: | ---: |
 | corridor frame, 1,830 tokens (350 image rows) | about 52 s | about 9 s |
 | text, 4,411 tokens | about 125 s | about 21.5 s |
