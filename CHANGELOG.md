@@ -42,6 +42,12 @@ when this file gets updated relative to the version bump and the tag.
 - macOS app: when Resident fits Qwen 3.6 but `auto` keeps it streamed
   because other apps hold memory, the Engine pane says so, instead of
   saying Resident needs more than the GPU can use.
+- Gemma 4 GGUF installs work again. Every Gemma 4 GGUF carries
+  `rope_freqs.weight`, which had been refused by name since 2026-08-10. It
+  is now checked by value as llama.cpp's zero-tail partial-rotation encoding
+  (as for LFM3) and refused if it is anything else. The catalog probe now
+  runs the install's header-only name pass, so it no longer reports RUNNABLE
+  for a GGUF whose tensor names the install refuses.
 
 ### Changed
 - The mapped and resident expert reserve is 9 GiB, down from 10, so

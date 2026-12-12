@@ -283,6 +283,20 @@ impl RealForwardRunner {
                 )));
             }
         }
+        let dflash_residency_refusal = |residency: &str| {
+            RealForwardError::Unsupported(format!(
+                "the DFlash2 drafter on this MoE install verifies through the batched routed \
+                 pass, which needs a slot cache, and this open resolved {residency} expert \
+                 residency (it has none). Pass --expert-residency streamed, or turn the \
+                 drafter off"
+            ))
+        };
+        // Mapped asked for by name is refused here, before the streamers
+        // open: otherwise a host whose working set is too small for mapped
+        // gets the generic mapped-memory refusal instead of the conflict.
+        if dflash_verify_slots.is_some() && crate::real_forward_init::mapped_explicitly(residency) {
+            return Err(dflash_residency_refusal("mapped"));
+        }
         let (
             streamers,
             slot_buffers,
@@ -307,13 +321,7 @@ impl RealForwardRunner {
         if dflash_verify_slots.is_some()
             && resolved_residency != model_io::ResolvedExpertResidency::Streamed
         {
-            return Err(RealForwardError::Unsupported(format!(
-                "the DFlash2 drafter on this MoE install verifies through the batched routed \
-                 pass, which needs a slot cache, and this open resolved {} expert \
-                 residency (it has none). Pass --expert-residency streamed, or turn the \
-                 drafter off",
-                resolved_residency.as_str()
-            )));
+            return Err(dflash_residency_refusal(resolved_residency.as_str()));
         }
 
         let use_silu = expecting.hidden_activation.contains("silu");
