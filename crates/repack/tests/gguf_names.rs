@@ -191,12 +191,12 @@ fn maps_top_level_tensors_for_both_families() {
 /// Asserted per family because the check sits ahead of the per-family
 /// tables, so no family can grow a row for it by accident. `llama` is the
 /// one exception (below): its flow binds the vector as per-pair rope
-/// divisors. The families that SHARE that flow (Qwen2/Qwen3/MiniMax) still
-/// refuse it, since none of them publishes one.
+/// divisors. `lfm3` and `gemma4` map it to the zero-tail encoding, checked
+/// by value at the walk. The families that SHARE the llama flow
+/// (Qwen2/Qwen3/MiniMax) still refuse it, since none of them publishes one.
 #[test]
 fn refuses_a_learned_rope_frequency_scaling_for_every_other_family() {
     for family in [
-        ModelFamily::Gemma4,
         ModelFamily::QwenGdnMoe,
         ModelFamily::Qwen3Moe,
         ModelFamily::Qwen3Dense,
@@ -219,6 +219,18 @@ fn llama_maps_rope_freqs_to_its_per_pair_divisors() {
     assert_eq!(
         map_gguf_name("rope_freqs.weight", ModelFamily::Llama).unwrap(),
         turbospark_repack::GgufMapping::LlamaRopeFreqFactors
+    );
+}
+
+/// Gemma 4's `rope_freqs.weight` is llama.cpp's zero-tail encoding of the
+/// full layers' partial rotation (64 ones, then 192 x 1e30 on the 26B and
+/// 31B files), not learned scaling. Refusing it by name broke every Gemma 4
+/// GGUF install; mapping it to `ZeroTailRopeFreqs` keeps the by-value check.
+#[test]
+fn gemma4_maps_rope_freqs_to_the_zero_tail_encoding() {
+    assert_eq!(
+        map_gguf_name("rope_freqs.weight", ModelFamily::Gemma4).unwrap(),
+        GgufMapping::ZeroTailRopeFreqs
     );
 }
 

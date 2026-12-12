@@ -71,6 +71,43 @@ fn the_transcoded_types_do_not_block_an_install_and_are_labelled_as_such() {
     assert_eq!(report.verdict, Verdict::Runnable);
 }
 
+/// The probe must refuse a tensor name the install walk refuses. It used to
+/// skip any name `map_gguf_name` rejected, so it printed RUNNABLE for
+/// Gemma 4 GGUFs whose `rope_freqs.weight` the install then refused by name.
+/// Header-only: the probe never reads tensor bytes, so the injected entry
+/// needs no data.
+#[test]
+fn a_tensor_name_the_install_refuses_is_refused_by_the_probe() {
+    let (bytes, _) = build_synthetic_gemma4_gguf(SyntheticGgufShape::default());
+    let mut header = header_of(&bytes);
+    let template = header.tensors["output_norm.weight"].clone();
+    header
+        .tensors
+        .insert("blk.0.something_new.weight".to_string(), template);
+    let report = evaluate_gguf(&header, &repo(), "f.gguf", None);
+    match &report.verdict {
+        Verdict::Refused(why) => assert!(why.contains("blk.0.something_new.weight"), "{why}"),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+/// The same pass must not refuse what the install accepts: Gemma 4's
+/// `rope_freqs.weight` maps to the zero-tail encoding, whose VALUES the
+/// install checks (the probe cannot, having no bytes).
+#[test]
+fn a_gemma4_rope_freqs_tensor_does_not_block_the_probe() {
+    let (bytes, _) = build_synthetic_gemma4_gguf(SyntheticGgufShape::default());
+    let mut header = header_of(&bytes);
+    let mut template = header.tensors["output_norm.weight"].clone();
+    template.ggml_type = 0;
+    template.dims = vec![16];
+    header
+        .tensors
+        .insert("rope_freqs.weight".to_string(), template);
+    let report = evaluate_gguf(&header, &repo(), "f.gguf", None);
+    assert_eq!(report.verdict, Verdict::Runnable, "{:?}", report.verdict);
+}
+
 /// A mixed K-quant file is the normal case, not the exotic one.
 #[test]
 fn a_mixed_k_quant_fixture_reports_every_type_it_carries() {

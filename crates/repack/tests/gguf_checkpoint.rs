@@ -767,7 +767,9 @@ fn reports_ignored_tensors_rather_than_dropping_them_silently() {
             turbospark_repack::GgufValue::Array(vec![GgufValue::Bool(true)]),
         )
         .q8_0_tensor("token_embd.weight", &[64, 128], 1)
-        .tensor("rope_freqs.weight", 0, &[16], vec![0u8; 64])
+        // Right length for this fixture's head (16 wide, so 8 pairs), wrong
+        // values, so the refusal is the by-value one and not a size check.
+        .tensor("rope_freqs.weight", 0, &[8], vec![0u8; 32])
         .build();
     let h = parse_gguf_header(&bytes, GGUF_DEFAULT_MAX_HEADER_BYTES).unwrap();
     // `rope_freqs.weight` USED TO BE THIS TEST'S EXEMPLAR of an ignored
@@ -780,14 +782,87 @@ fn reports_ignored_tensors_rather_than_dropping_them_silently() {
     // The `ignored` channel above is still the thing under test and still
     // has no rows; it now has no exemplar either, and the next tensor that
     // is genuinely safe to drop should be asserted here.
+    //
+    // Gemma 4 now maps the name to the zero-tail encoding (its real files
+    // carry 1.0 / 1e30, `a_gemma4_gguf_with_zero_tail_rope_freqs_installs`),
+    // so this all-zero vector is refused by VALUE rather than by name.
     let err = orchestrate_gguf_checkpoint(&h, &MemoryRangeSource::new(&bytes))
         .err()
         .expect("a learned rope scaling must be refused, not dropped");
     let text = err.to_string();
     assert!(
-        text.contains("rope_freqs.weight") && text.contains("scalar theta"),
+        text.contains("rope_freqs.weight") && text.contains("learned rope scaling"),
         "the refusal must say why the tensor cannot be carried: {text}"
     );
+}
+
+/// The synthetic Gemma 4 fixture with a top-level `rope_freqs.weight` (F32)
+/// appended to its data region, as the real 26B and 31B files carry one.
+/// Injected into the parsed header rather than added to the shared builder,
+/// which many crates' tests count tensors of.
+fn gemma4_with_rope_freqs(values: &[f32]) -> (Vec<u8>, turbospark_repack::GgufHeader) {
+    let f = Fixture::new();
+    let mut bytes = f.bytes.clone();
+    let align = f.header.alignment as usize;
+    bytes.resize(bytes.len().div_ceil(align) * align, 0);
+    let offset = bytes.len() as u64 - f.header.data_region_start;
+    bytes.extend(values.iter().flat_map(|v| v.to_le_bytes()));
+    let mut header = f.header.clone();
+    header.tensors.insert(
+        "rope_freqs.weight".to_string(),
+        turbospark_repack::GgufTensorInfo {
+            ggml_type: 0,
+            dims: vec![values.len() as u64],
+            offset,
+        },
+    );
+    (bytes, header)
+}
+
+/// The zero-tail vector for the default fixture: `full_head_dim` 32 is 16
+/// pairs, and Gemma 4's `partial_rotary_factor` 0.25 rotates the first 4.
+fn gemma4_zero_tail() -> Vec<f32> {
+    let mut v = vec![1.0f32; 4];
+    v.extend(std::iter::repeat_n(1e30f32, 12));
+    v
+}
+
+/// Regression: every Gemma 4 GGUF carries `rope_freqs.weight`, and the name
+/// was refused for every family but Llama and LFM3, so no Gemma 4 GGUF could
+/// install. The zero-tail vector installs, and the drop is reported.
+#[test]
+fn a_gemma4_gguf_with_zero_tail_rope_freqs_installs() {
+    let (bytes, h) = gemma4_with_rope_freqs(&gemma4_zero_tail());
+    let out = orchestrate_gguf_checkpoint(&h, &MemoryRangeSource::new(&bytes))
+        .expect("the zero-tail encoding must install");
+    assert_eq!(out.arch.partial_rotary_factor, 0.25);
+    assert!(
+        out.ignored
+            .iter()
+            .any(|n| n.starts_with("rope_freqs.weight")),
+        "the drop must be visible: {:?}",
+        out.ignored
+    );
+    let dir = tempdir();
+    write_gguf_install_streamed(&dir, &h, &MemoryRangeSource::new(&bytes), "g4", |_| {})
+        .expect("the streamed walk installs it too");
+}
+
+/// Anything but the exact pattern is refused by value, so a Gemma 4 file
+/// that carried real scaling under the same name cannot install as a model
+/// that is wrong only at long context.
+#[test]
+fn a_gemma4_gguf_with_non_zero_tail_rope_freqs_is_refused() {
+    let mut scaled = gemma4_zero_tail();
+    scaled[1] = 1.5;
+    let short = &gemma4_zero_tail()[..8];
+    for values in [scaled.as_slice(), short, &[0.0f32; 16]] {
+        let (bytes, h) = gemma4_with_rope_freqs(values);
+        let err = orchestrate_gguf_checkpoint(&h, &MemoryRangeSource::new(&bytes))
+            .err()
+            .expect("a non-zero-tail vector must be refused");
+        assert!(err.to_string().contains("rope_freqs.weight"), "{err}");
+    }
 }
 
 /// The written install must be readable as a layout and an index, and its

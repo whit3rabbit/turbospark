@@ -14,7 +14,7 @@ The GGUF repack walk: takes a parsed `GgufHeader` plus a `RangeSource` and produ
 - `FUSED_GATE_FIRST` [types.rs:FUSED_GATE_FIRST]: fused `ffn_gate_up_exps` halves are gate then up
 - `gguf_manifest_quant` [manifest.rs:gguf_manifest_quant]: builds the `manifest.json` `quant` object (five slots)
 - `minimax_gguf_sizing` / `MiniMaxSizing` [sizing.rs:minimax_gguf_sizing]: header-only storage and KV sizing for MiniMax M2
-- `verify_plan` / `zero_tail_pattern` [rope_freqs.rs:zero_tail_pattern]: pure check of the LFM3 `rope_freqs.weight` zero-tail encoding
+- `verify_plan` / `zero_tail_pattern` [rope_freqs.rs:zero_tail_pattern]: pure check of the LFM3 and Gemma 4 `rope_freqs.weight` zero-tail encoding
 - `qwen4exp_tensor_is_transcoded` [transcode.rs:qwen4exp_tensor_is_transcoded]: whether Qwen4Exp converts a resident tensor to BF16 (shared with catalog probe)
 - `gguf_speculation` / `GgufSpeculation` [speculation.rs:gguf_speculation]: whether a dense `qwen35` file's install would speculate, from the header and `classify`, with the runtime gate's rules (`model_io::mtp_verify`); `None` for other families. Its per-tensor dtype prediction is held against the walk by `predicted_dtypes_match_the_walk`
 - Internal: `plan::classify`, `expert_stride`, `plan_one_layer`, `plan_one_layer_shape`, `layer_file_bytes` [plan.rs]; `resident_entries`, `transcode_f32` [transcode.rs]; `apply_source_convention(_bytes)` [conventions.rs]; `write_gguf_ngram_table` [ngram.rs]
@@ -31,6 +31,7 @@ The GGUF repack walk: takes a parsed `GgufHeader` plus a `RangeSource` and produ
 - Expert stride is the page-aligned max per-expert blob over all routed layers, known from the header alone [plan.rs:expert_stride]
 - `logical_shape` panics when a dim exceeds `u32::MAX` rather than truncate [types.rs:logical_shape]
 - LFM3 `rope_freqs.weight` is required, F32, and must be exactly 1.0 over the rotated pairs and >= 1e29 over the rest, checked before any byte is written [rope_freqs.rs:verify_plan]
+- Gemma 4 `rope_freqs.weight` gets the same by-value check when present but is not required: its partial factor comes from the family baseline [rope_freqs.rs:verify_plan]
 - MiniMax router and correction bias must be F32 and are kept FP32 raw; other families' F32 router tensors become INT8 affine, other F32 becomes BF16 [plan.rs:classify] [transcode.rs:transcode_f32]
 - V-head de-tiling (Qwen GDN families) and Llama q/k rotary row unpermute are applied to resident tensors; V/K head counts must divide evenly [conventions.rs:apply_source_convention] [conventions.rs:needs_rotary_unpermute]
 - Qwen4Exp QSA indexer parts must be BF16 with exact shapes and are concatenated into one `index_qk_proj` entry [transcode.rs:resident_entries]

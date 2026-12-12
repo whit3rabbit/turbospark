@@ -96,6 +96,13 @@ pub fn evaluate_gguf(
     match repack::arch_from_gguf(header) {
         Ok(arch) => {
             report.expert_stride = gguf_expert_stride(header, &arch);
+            // The install's own name pass, so a name it refuses is refused
+            // here too. The loops below skip any name that does not map, and
+            // without this the probe said RUNNABLE for every Gemma 4 GGUF
+            // while the install refused its `rope_freqs.weight`.
+            if let Err(e) = repack::gguf_plan_refusal(header) {
+                report.refuse(e.to_string());
+            }
             // Types alone said RUNNABLE for an Ornith `qwen3_5` whose Q4_K
             // `ssm_out` the install walk then refused: the V-head reorder
             // cannot split a 256-element block across 128-column heads.

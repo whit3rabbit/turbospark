@@ -14,8 +14,9 @@
 
 use model_io::ModelFamily;
 use turbospark_repack::{
-    arch_from_gguf, fetch_gguf_header, ggml_type_block, ggml_type_name, map_gguf_name,
-    peek_manifest_arch, GgufHeader, GgufMapping, HttpRangeSource,
+    arch_from_gguf, fetch_gguf_header, ggml_type_block, ggml_type_name,
+    lfm3_rope_freqs_are_zero_tail, map_gguf_name, peek_manifest_arch, GgufHeader, GgufMapping,
+    HttpRangeSource, RangeSource,
 };
 
 const GEMMA4_Q8_0: &str = "https://huggingface.co/ggml-org/gemma-4-26B-A4B-it-GGUF/resolve/main/gemma-4-26B-A4B-it-Q8_0.gguf";
@@ -299,6 +300,49 @@ fn reads_the_real_gemma4_q8_0_header() {
     assert_every_name_maps(&h, ModelFamily::Gemma4);
     assert_mapped_names_exist_in_install(&h, ModelFamily::Gemma4, "TURBOSPARK_GEMMA4_INSTALL_DIR");
     assert_arch_matches_install(&h, "TURBOSPARK_GEMMA4_INSTALL_DIR");
+}
+
+/// The dense Gemma 4 31B fine-tune `docs/GEMMA4_31B_PERSONA_VOICE.md`
+/// records, pinned to the revision that note read.
+const GEMMA4_31B_PERSONA_VOICE_Q4_K_M: &str = "https://huggingface.co/ego-ai/Gemma-4-31B-Persona-Voice-GGUF/resolve/9791d4282fa7ccd5ef5b24818fbcf7b20f8c50e2/Gemma-4-31B-Persona-Voice-Q4_K_M.gguf";
+
+/// Every Gemma 4 GGUF carries `rope_freqs.weight`, and the name was refused
+/// for this family from 2026-08-10 until it was mapped to the zero-tail
+/// encoding, which no CI test saw because these reads are ignored. This
+/// reads the vector's real bytes (1 KiB each) and runs the walk's by-value
+/// check on them, against the arch the header derives.
+#[test]
+#[ignore = "network: reads a few MB off a 27 GB and an 18.7 GB remote checkpoint"]
+fn real_gemma4_rope_freqs_are_the_zero_tail_encoding() {
+    for url in [GEMMA4_Q8_0, GEMMA4_31B_PERSONA_VOICE_Q4_K_M] {
+        let source = HttpRangeSource::new(url);
+        let h = fetch_gguf_header(&source).expect("fetch GGUF header");
+        assert_eq!(
+            map_gguf_name("rope_freqs.weight", ModelFamily::Gemma4).unwrap(),
+            GgufMapping::ZeroTailRopeFreqs
+        );
+        assert_every_name_maps(&h, ModelFamily::Gemma4);
+        let arch = arch_from_gguf(&h).expect("arch");
+        let (start, end) = h
+            .absolute_range("rope_freqs.weight")
+            .expect("the file carries rope_freqs.weight")
+            .expect("sized");
+        let bytes = source.read_range(start, end).expect("ranged read");
+        assert_eq!(
+            lfm3_rope_freqs_are_zero_tail(&bytes, &arch),
+            Ok(()),
+            "{url}: full_head_dim {}, partial_rotary_factor {}",
+            arch.full_head_dim,
+            arch.partial_rotary_factor
+        );
+        println!(
+            "{url}: {} layers, full_head_dim {}, partial {}, rope_freqs {} values pass",
+            arch.num_layers,
+            arch.full_head_dim,
+            arch.partial_rotary_factor,
+            bytes.len() / 4
+        );
+    }
 }
 
 /// ROADMAP Phase S, the scoping step. Deliberately asserts almost nothing:

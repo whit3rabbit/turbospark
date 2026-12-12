@@ -1,4 +1,4 @@
-//! `lfm3`'s `rope_freqs.weight`, checked by VALUE.
+//! `lfm3`'s and `gemma4`'s `rope_freqs.weight`, checked by VALUE.
 //!
 //! The tensor name is a refusal for every other family
 //! (`GgufNameError::UnsupportedRopeScaling`): in Llama 3.1 it is a LEARNED
@@ -27,24 +27,32 @@ const UNROTATED_FACTOR_FLOOR: f32 = 1e29;
 
 const GGML_TYPE_F32: u32 = 0;
 
-/// Verifies the plan's `rope_freqs.weight` for an `lfm3` install, and
-/// requires it: the partial factor this port applies is the one the vector
-/// encodes, and a conversion without it would mean the converter rotated
-/// the whole head, which the flow would then get wrong.
+/// Verifies the plan's `rope_freqs.weight` for an `lfm3` or `gemma4`
+/// install.
+///
+/// `lfm3` requires it: the partial factor this port applies is the one the
+/// vector encodes, and a conversion without it would mean the converter
+/// rotated the whole head, which the flow would then get wrong.
+///
+/// `gemma4` checks it only when present. Its partial factor comes from the
+/// family baseline (HF's `partial_rotary_factor` 0.25 on full layers), and
+/// installs that predate the vector ran with it, so a file without one is
+/// not evidence of a different rotation.
 pub fn verify_plan(
     header: &GgufHeader,
     source: &dyn RangeSource,
     arch: &ArchConfig,
     plan: &Plan<'_>,
 ) -> Result<(), GgufRepackError> {
-    if arch.family != ModelFamily::Lfm3 {
-        return Ok(());
-    }
-    let name = plan
-        .rope_freqs
-        .ok_or_else(|| GgufRepackError::MissingTensor {
-            name: "rope_freqs.weight".to_string(),
-        })?;
+    let name = match (arch.family, plan.rope_freqs) {
+        (ModelFamily::Lfm3 | ModelFamily::Gemma4, Some(name)) => name,
+        (ModelFamily::Lfm3, None) => {
+            return Err(GgufRepackError::MissingTensor {
+                name: "rope_freqs.weight".to_string(),
+            })
+        }
+        _ => return Ok(()),
+    };
     let mismatch = |detail: String| GgufRepackError::ShapeMismatch {
         tensor: name.to_string(),
         detail,
@@ -228,6 +236,17 @@ mod tests {
         let mut v = vec![1.0f32; 16];
         v.extend(std::iter::repeat_n(1e30f32, 48));
         assert!(zero_tail_pattern(&encode(&v), &arch).is_err());
+    }
+
+    /// The vector read off the Gemma 4 26B-A4B and 31B GGUFs: full head 512
+    /// is 256 pairs, `partial_rotary_factor` 0.25 rotates the first 64. The
+    /// file stores 1.0000000150474662e30, which is `1e30f32` exactly.
+    #[test]
+    fn the_gemma4_vector_is_accepted() {
+        let arch = model_io::gemma4_26b_a4b();
+        let mut v = vec![1.0f32; 64];
+        v.extend(std::iter::repeat_n(1e30f32, 192));
+        assert_eq!(zero_tail_pattern(&encode(&v), &arch), Ok(()));
     }
 
     #[test]

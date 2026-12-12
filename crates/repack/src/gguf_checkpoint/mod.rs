@@ -38,6 +38,19 @@ use crate::gguf_config::arch_from_gguf;
 use crate::gguf_header::GgufHeader;
 use crate::ranged_download::RangeSource;
 
+/// The install walk's header-only refusals: the merged-weight split, the
+/// arch derivation, and the per-tensor name pass, run exactly as both
+/// install entry points run them, with no tensor bytes read. The catalog
+/// probe calls this so it cannot print RUNNABLE for a file whose names the
+/// install refuses. Value checks (`rope_freqs`, the Muse q/k norms) need
+/// bytes and stay with the walk.
+pub fn gguf_plan_refusal(header: &GgufHeader) -> Result<(), GgufRepackError> {
+    let header = &*defuse::split_merged_weights(header)?;
+    let arch = arch_from_gguf(header)?;
+    plan::classify(header, arch.family, arch.num_layers as usize)?;
+    Ok(())
+}
+
 /// Plan a whole GGUF repack in memory. Fine for a fixture; use
 /// [`write_gguf_install_streamed`] for a real multi-GB checkpoint.
 pub fn orchestrate_gguf_checkpoint(

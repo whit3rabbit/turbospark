@@ -159,7 +159,7 @@ pub enum GgufMapping {
     /// Recognized and deliberately not carried. `reason` is reported so a
     /// dropped tensor is a visible decision rather than a silent omission.
     Ignored { reason: &'static str },
-    /// `lfm3`'s `rope_freqs.weight`: llama.cpp's encoding of a zero-tail
+    /// `lfm3`'s and `gemma4`'s `rope_freqs.weight`: llama.cpp's encoding of a zero-tail
     /// partial rotation (ones over the rotated pairs, 1e30 over the rest),
     /// which this port expresses as `partial_rotary_factor`. Not carried,
     /// and not accepted by NAME either: the walk reads the vector and
@@ -275,13 +275,18 @@ pub fn map_gguf_name(name: &str, family: ModelFamily) -> Result<GgufMapping, Ggu
         .ok_or_else(unmapped);
     }
 
-    // `lfm3`'s own top-level rows come first, and they are the ONE place
-    // `rope_freqs.weight` is not refused by name: there it maps to
-    // `ZeroTailRopeFreqs`, whose bytes the walk verifies before writing.
+    // `lfm3`'s own top-level rows come first. There `rope_freqs.weight` maps
+    // to `ZeroTailRopeFreqs`, whose bytes the walk verifies before writing.
     if family == ModelFamily::Lfm3 {
         if let Some(mapping) = lfm3::map_lfm3_top_level(name) {
             return Ok(mapping);
         }
+    }
+    // `gemma4` carries the same zero-tail encoding as `lfm3`, for its full
+    // layers' partial rotation (read off the 26B and 31B files: 64 ones,
+    // then 192 x 1e30). The walk verifies the bytes before dropping it.
+    if family == ModelFamily::Gemma4 && name == "rope_freqs.weight" {
+        return Ok(GgufMapping::ZeroTailRopeFreqs);
     }
     // `llama` (Llama 3.x) carries it as per-pair rope divisors, read by
     // value at the walk. Only the `Llama` family: Qwen2/Qwen3/MiniMax share
