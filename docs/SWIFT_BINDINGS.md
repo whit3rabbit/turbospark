@@ -1778,7 +1778,10 @@ no floor.
 streamed cache cannot fit the measured headroom, and picks resident (every
 expert in GPU memory, routed on the GPU) on a family with a resident flow when
 the resident weights, the expert table and a 9 GiB reserve fit Metal's
-working set. `TurboSparkCapabilities.expertResidency(forInstallAt:requested:)`
+working set. On Qwen 3.6 auto also needs memory held by other processes at
+open to leave 5 GiB of headroom, and no DFlash2 drafter attached, so a
+preflight that resolves resident can still open streamed; read
+`sessionInfo.expertResidency` for the outcome. `TurboSparkCapabilities.expertResidency(forInstallAt:requested:)`
 reports `residentBytes` and `workingSetBytes` for such a family, and
 `FamilyCapabilities.residentResidencySupported` names the families; the mode the session actually opened with is
 `sessionInfo.expertResidency`. A misspelling is refused before the install is

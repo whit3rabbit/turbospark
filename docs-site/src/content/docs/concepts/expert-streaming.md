@@ -1,6 +1,6 @@
 ---
 title: Expert Streaming and the Memory Model
-description: Why MoE routed experts are never fully resident, where the ~2 GiB footprint figure comes from (and where it does not), and how the slot cache, the mapped-residency alternative, and the load guard decide what a session may commit.
+description: Why MoE routed experts are streamed by default rather than fully resident, where the ~2 GiB footprint figure comes from (and where it does not), and how the slot cache, the mapped-residency alternative, and the load guard decide what a session may commit.
 diataxisType: explanation
 ---
 
@@ -10,9 +10,11 @@ install is the expert table (`crates/streaming/src/mapped_experts.rs`,
 module header). This engine targets machines with 16 to 36 GB of unified
 memory, so the design question is not "how do we load the model" but "how
 do we run a model whose weights do not fit". The answer is that routed
-experts are never made fully resident: a bounded slot cache holds a working
-set, a `pread` streamer fills it on demand, and everything else in this
-page is the arithmetic and the policy around that one idea.
+experts are not made fully resident by default: a bounded slot cache holds a
+working set, a `pread` streamer fills it on demand, and everything else in
+this page is the arithmetic and the policy around that one idea. The
+exception is the `resident` mode (Inkling 2 and Qwen 3.6), for a machine
+that can hold the whole expert table; see `docs/EXPERT_RESIDENCY.md`.
 
 That is also where the frequently quoted "~2 GiB" footprint figure comes
 from. It is the size of a 16-slot expert cache on the fine-grained MoE

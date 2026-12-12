@@ -35,6 +35,13 @@ when this file gets updated relative to the version bump and the tag.
 ### Fixed
 - The per-token MoE layer now writes the DFlash2 aux capture. Before this
   fix, a drafter on an MoE trunk read zeros.
+- `--speculative-drafter dflash` at the default `--speculative auto` on
+  Qwen3.6-35B-A3B no longer fails at the first verify. That open took the
+  drafter's auto policy, which skipped the 32-slot cap, so `auto` sizing
+  kept 96 slots; the cap and the streamed-only rule now apply to it too.
+- macOS app: when Resident fits Qwen 3.6 but `auto` keeps it streamed
+  because other apps hold memory, the Engine pane says so, instead of
+  saying Resident needs more than the GPU can use.
 
 ### Changed
 - The mapped and resident expert reserve is 9 GiB, down from 10, so

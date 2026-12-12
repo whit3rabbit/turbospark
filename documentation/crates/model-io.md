@@ -63,7 +63,7 @@ The entry points you will reach for most often:
 | `hash_file`, `hash_data`, `verify_file` | `src/sha256.rs` | Streaming hashing and checksum verification |
 | `load_install_receipt`, `validate_install_receipt_manifest_binding`, `VerifiedInstallReceipt`, `ModelIntegrityPolicy` | `src/install_receipt.rs` | The trusted install receipt (`FullSha256` or `SizeCheckTrustedReceipt` policy) |
 | `kv_bytes_for_context`, `resolve_max_context`, `largest_context_within`, `session_pool_bytes` | `src/context_policy.rs` | KV byte math, context caps, and refusal types (`ContextTooLarge`, `ContextRefused`) |
-| `ExpertCacheSlots`, `mapped_residency_fits`, `ExpertResidency` | `src/expert_cache_policy.rs` | How many expert slots fit and whether mapped residency is preferred |
+| `ExpertCacheSlots`, `mapped_residency_fits`, `resident_auto_headroom_fits`, `ExpertResidency` | `src/expert_cache_policy.rs` | How many expert slots fit, whether mapped or resident residency fits, and whether `auto` may pick resident given memory in use |
 | `LoadGuard`, `LoadPolicy`, `GuardBudget` | `src/load_guard.rs` | Memory guardrails applied at model open |
 | `KvQuant`, `kv_layer_strides`, `tq_row_bytes` | `src/kv_quant.rs` | TurboQuant KV row sizing per layer |
 | `probe_cgroup_memory`, `available_bytes` | `src/cgroup.rs`, `src/disk_space.rs` | Environment limits an install path must respect |

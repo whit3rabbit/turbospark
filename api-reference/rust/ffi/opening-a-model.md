@@ -24,7 +24,7 @@ int32_t ts_session_open(const char *model_dir, const char *options_json,
 | --- | --- | --- |
 | `maxContext` | number, `"auto"`, or `null` | Context window in tokens. Default is `"auto"`. |
 | `expertCacheSlots` | number, `"auto"`, or `null` | Routed-expert cache size. A number must be one of 8, 16, 24, 32, 48, 64, 96, 128. |
-| `expertResidency` | `"auto"`, `"streamed"`, `"mapped"`, or `null` | Where routed experts live. The mode actually used is reported back. |
+| `expertResidency` | `"auto"`, `"streamed"`, `"mapped"`, `"resident"`, or `null` | Where routed experts live. `"resident"` is for Inkling 2 and Qwen 3.6 only. The mode actually used is reported back. |
 | `powerProfile` | `"performance"`, `"balanced"`, `"efficiency"`, or `null` | `null` asks the OS, so Low Power Mode selects efficiency. Name a profile when you measure. |
 | `loadGuard` | `"off"`, `"relaxed"`, `"balanced"`, `"strict"`, a byte number, or `null` | How much memory the engine may commit. `null` means `"relaxed"`. |
 | `minAutoContext` | number or `null` | Refuse an automatic window that resolves below this many tokens. Does not apply to an explicit `maxContext`. |

@@ -1489,7 +1489,8 @@ removes the `pread` (64.2 tok/s) but keeps the round trips.
 - **DFlash2 does not compose yet.** The batched verify binds at most 32
   cache slots and a block of 8 can touch 64 experts per layer, so a
   resident verify needs routes that carry the expert id. It is refused at
-  open by name.
+  open by name, and `auto` streams whenever a drafter will verify, including
+  `--speculative-drafter dflash` at `--speculative auto`.
 
 **Applying it to another family.** Mapped residency already exists for
 Gemma 4, Qwen3 MoE, gpt-oss and Llama-flow MoE

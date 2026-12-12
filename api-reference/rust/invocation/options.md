@@ -47,7 +47,7 @@ The `--reasoning` set is a union across checkpoints. Each checkpoint accepts its
 | `--min-auto-context` | Yes | `0` | Non-negative integer. `0` sets no floor. | `min_auto_context` |
 | `--load-guard` | Yes | `relaxed` | `off`, `relaxed`, `balanced`, `strict`, or a positive byte count | `load_guard` |
 | `--expert-cache-slots` | Yes | `auto` | `8`, `16`, `24`, `32`, `48`, `64`, `96`, `128`, or `auto` | `expert_cache_slots` |
-| `--expert-residency` | Yes | `auto` | `auto`, `streamed`, `mapped` (case-insensitive) | `expert_residency` |
+| `--expert-residency` | Yes | `auto` | `auto`, `streamed`, `mapped`, `resident` (case-insensitive) | `expert_residency` |
 | `--kv-bits` | Yes | `off` | `off`, `2`, `3`, `3.5`, `4` | `kv_bits` |
 | `--prefill-chunk` | Yes | `128` | `32`, `64`, `128`, `256`, `512`, `1024`, `2048`, `4096`, or `auto` | `prefill_chunk` |
 | `--rdadvise` | Yes | `off` | `off`, `normal`, `aggressive` | `rdadvise` |
