@@ -595,9 +595,29 @@ table is wired and uncounted, exactly as mapped.
   DFlash2 refusal each fail it.
 
 So the quality gate this mode can pass is a tolerance gate, not stream
-identity. That is a decision for the mode's owner before any default: KL
-against streamed on the real install, as `docs/QWEN4_EXP.md` did for its
-verify, is the measurement that would support it.
+identity.
+
+**KL gate: passes** (`crates/bench/tests/qwen36_resident_kl_gate.rs`,
+ignored, 2026-12-12, same host, 9 GiB reserve patch). Reference: streamed,
+prompt walked one token at a time, then 64 greedy tokens. Candidate:
+resident, same walk, reference tokens teacher-forced, every layer
+GPU-routed (asserted). Floor: this family's shipped chunked prefill
+(128-token chunks) on streamed, the deviation it already ships. Bounds as
+the qwen4_exp gates: pooled median and p90 at most 2x the floor's, top-1 at
+most 1 row below. Four 1,100-token fixtures (`inkling2_kl`, two prose, two
+code), 65 rows each:
+
+| pooled, 260 rows | median KL | p90 KL | max KL | top-1 |
+|---|---:|---:|---:|---:|
+| resident (candidate) | 9.73e-5 | 2.04e-3 | 1.42e-2 | 257 |
+| floor (chunked prefill) | 1.51e-4 | 3.24e-3 | 1.56e-2 | 256 |
+
+The candidate sits below the floor on every pooled measure (0.65x median,
+0.63x p90). No candidate row is bit-equal to the reference, so the drift
+is present on every row and small on all of them.
+
+This clears the quality bar; it does not make resident a default. The
+memory oracle and a reserve that admits the install are still open.
 
 **DFlash2.** `dflash_batched_verify_opens` now refuses any non-streamed
 residency by name at open. The batched verify binds `slot_buffers[layer]`
@@ -608,8 +628,7 @@ does not fit. A resident verify needs routes that carry the expert id, a
 kernel that computes the blob address from one layer buffer plus the offset
 table built here, and GPU-written routes for all rows of the block.
 
-**Before any default:** a KL or golden-answer gate against streamed on the
-real install, the memory oracle with the wired table counted, the same
+**Before any default:** the memory oracle with the wired table counted, the same
 pairs on a quieter host, and a reserve that admits the install (or a
 machine with more memory). A family-specific measured default needs its own
 verdict (root `AGENTS.md`).
