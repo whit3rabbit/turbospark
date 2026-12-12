@@ -395,13 +395,19 @@ mod tests {
         }
     }
 
+    /// The counter keeps the name unique within the process: macOS reports
+    /// `SystemTime` in microseconds, so two tests on parallel threads can read
+    /// the same "nanos", share a directory, and one's cleanup deletes the
+    /// other's table mid-write.
     fn temp_install_dir() -> std::path::PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!(
-            "turbospark-gguf-ple-{}-{nonce}",
+            "turbospark-gguf-ple-{}-{nonce}-{seq}",
             std::process::id()
         ))
     }
