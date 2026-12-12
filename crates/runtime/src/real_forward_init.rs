@@ -1316,7 +1316,7 @@ mod tests {
 
     /// The resident decision on the Inkling 2 Mini's numbers: 3.01 GiB
     /// resident weights and a 14.62 GiB table against a 36 GB M4 Max's
-    /// 28.08 GiB working set (fits with the 10 GiB reserve) and a 24 GB
+    /// 28.08 GiB working set (fits with the 9 GiB reserve) and a 24 GB
     /// machine's 16 GiB (does not).
     #[test]
     fn resident_experts_auto_takes_it_only_where_it_fits_and_explicit_refuses_by_name() {
@@ -1373,19 +1373,22 @@ mod tests {
         };
         assert_eq!(d(R::Auto), Ok(false));
         assert_eq!(d(R::Resident), Ok(true));
-        // The same fit guard as mapped: 1.74 + 16.88 + 10 > 28.08.
-        assert!(super::resident_experts_decision(
-            R::Resident,
-            false,
-            true,
-            false,
-            "q",
-            gib(28.08),
-            weights,
-            table
-        )
-        .unwrap_err()
-        .contains("working set"));
+        // The same fit guard as mapped: 1.74 + 16.88 + 9 <= 28.08 on a 36 GB
+        // M4 Max, but not on a machine with 24 GiB of working set.
+        let at = |ws| {
+            super::resident_experts_decision(
+                R::Resident,
+                false,
+                true,
+                false,
+                "q",
+                ws,
+                weights,
+                table,
+            )
+        };
+        assert_eq!(at(gib(28.08)), Ok(true));
+        assert!(at(gib(24.0)).unwrap_err().contains("working set"));
     }
 
     #[test]

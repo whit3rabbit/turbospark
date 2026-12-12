@@ -269,7 +269,7 @@ void ts_string_free(char *s);
  *                       measured headroom, and picks "resident" (every expert
  *                       copied into GPU memory, routed on the GPU) on a family
  *                       with a resident flow when the resident weights, the
- *                       expert table and a 10 GiB reserve fit Metal's
+ *                       expert table and a 9 GiB reserve fit Metal's
  *                       recommended working set. The
  *                       mode the session ACTUALLY opened with is reported as
  *                       sessionInfo.expertResidency. A misspelling is refused

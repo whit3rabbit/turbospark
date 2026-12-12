@@ -124,7 +124,14 @@ pub fn auto_residency_prefers_mapped(
 /// the driver unwiring layers once a Fish Audio Drama 3 process (19.3 GiB
 /// mapped, about 2.6 GiB more of its own) neared the 28.1 GiB working set
 /// (`docs/EXPERT_RESIDENCY.md`).
-pub const MAPPED_WIRED_RESERVE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+///
+/// 9 GiB since 2026-12-12 (was 10), by user decision, so Qwen 3.6 35B-A3B
+/// (18.6 GiB resident plus table) fits a 36 GB Mac: mapped and resident held
+/// its table at 21.4 to 22.3 GiB wired system-wide on a freed host and
+/// decoded 1.2x and 1.8x streamed. Under heavy desktop memory load the same
+/// mapped run collapsed (about 0.13 tok/s), which this reserve cannot see.
+/// Both installs that thrashed are still refused at 9 GiB.
+pub const MAPPED_WIRED_RESERVE_BYTES: u64 = 9 * 1024 * 1024 * 1024;
 
 /// Whether mapped residency's mappings fit what the GPU will keep wired.
 ///
@@ -396,6 +403,14 @@ mod tests {
                 "{name} decoded 70 to 180 times slower mapped and must not fit"
             );
         }
+        // Qwen 3.6 35B-A3B (model_weights.bin, 40 x 256 x 1,769,472-byte
+        // experts): held wired and decoded faster mapped and resident on a
+        // freed host. The 9 GiB reserve exists to admit it.
+        assert!(mapped_residency_fits(
+            M4_MAX_36_WORKING_SET,
+            1_868_457_216,
+            18_119_393_280
+        ));
         // Gemma 4 26B-A4B's 12.3 GB table decoded faster mapped than streamed.
         // Its resident size is assumed (2 GiB): that install is no longer here.
         assert!(mapped_residency_fits(

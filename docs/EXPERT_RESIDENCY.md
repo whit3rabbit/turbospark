@@ -363,8 +363,9 @@ this host, which is why its rows above held.
 
 **The guard.** `model_io::mapped_residency_fits` admits mapped residency only
 when resident weights plus the expert table plus `MAPPED_WIRED_RESERVE_BYTES`
-(10 GiB: 5.4 GiB wired at idle here, plus the rest of the process and a
-margin) fit in the working set. `runtime::real_forward_init` applies it in
+(10 GiB until 2026-12-12, now 9 GiB: 5.4 GiB wired at idle here, plus the
+rest of the process and a margin; the change and its risk are in the Qwen 3.6
+section) fit in the working set. `runtime::real_forward_init` applies it in
 both `open_expert_streamers` and `resolve_expert_residency_for_install`, so
 admission and the open agree. Mapped asked for by name (the flag or
 `TURBOSPARK_EXPERT_RESIDENCY=mapped`) past it is refused with the reason, and
@@ -427,7 +428,7 @@ see the Qwen 3.6 section) have the flow
 request by name. `auto` picks it there when the resident weights,
 the whole expert table and the mapped reserve fit Metal's working set
 (`model_io::mapped_residency_fits`, the same wiring bound; the Mini needs
-3.0 + 14.6 + 10 GiB of a 36 GB M4 Max's 28.1 GiB), and otherwise falls to
+3.0 + 14.6 + 9 GiB of a 36 GB M4 Max's 28.1 GiB), and otherwise falls to
 the streamed rule. The streamer is still opened, at top-k slots, and never
 read. Measurements and the exactness caveat are in
 `docs/INKLING2_PHASE0.md` and `crates/lab/families/inkling2_loop.json`.
@@ -447,8 +448,9 @@ the remaining wall time is mostly the 40 per-layer host syncs. GPU routing
 them: about 101 tok/s against 55 streamed, 1.8x, with a greedy stream that
 differs from streamed only through routing-weight rounding. Under ordinary
 desktop memory load, mapped collapses and even streamed loses a third of its
-speed. Resident is opt-in by name, never picked by `auto`, and the fit guard
-still refuses it (and mapped) on this install at its 10 GiB reserve.
+speed. Resident is opt-in by name, never picked by `auto`. The reserve was
+lowered from 10 to 9 GiB on 2026-12-12 (user decision) so the guard admits
+this install, mapped or resident, on a 36 GB Mac.
 
 ### Memory-loaded host (2026-12-11)
 
@@ -534,6 +536,16 @@ patch; streamed is the default 96 auto slots.
   loaded-host collapse above and Drama 3's probe. It does not license
   lowering the reserve. Lowering it, or adding an opt-in to go past it, is
   the user's call (decided 2026-10-15: refused by name past the budget).
+- **Reserve lowered to 9 GiB (2026-12-12, user decision)** after the
+  resident results below. Qwen 3.6 now fits with 0.46 GB of working set to
+  spare. Drama 3 (refused by 0.18 GiB) and MiniCPM-V 4.7 (by 1.4 GiB), the
+  installs that thrashed, stay refused, and
+  `mapped_residency_fits_the_installs_it_was_measured_on` asserts all three.
+  `auto` does not move for Qwen 3.6: it maps only when 16 streamed slots
+  overrun a quarter of free memory (about 1 GiB of slots here), and never
+  picks resident on this family. The accepted risk is the loaded-host
+  collapse above: an explicit mapped or resident open on a Mac whose memory
+  is already full can run very slowly, and the guard cannot see that.
 
 ### GPU routing built: `--expert-residency resident` (2026-12-12)
 
@@ -549,9 +561,8 @@ probe keeps host routing, since those read logits on the host.
 
 Admission is the existing resident decision, with one change:
 `resident_auto_eligible` keeps `auto` from picking it on this family, so the
-default stays streamed until a verdict. The fit guard is unchanged and
-refuses this install on a 36 GB Mac. Every number below used the local,
-uncommitted 9 GiB reserve patch.
+default stays streamed until a verdict. Every number below was taken before
+the reserve change, with a local patch setting the same 9 GiB.
 
 **Performance**, same host state as "Memory freed" (the Claude app and one
 agent session open, load average about 3), one discarded warmup per arm,
@@ -629,8 +640,7 @@ kernel that computes the blob address from one layer buffer plus the offset
 table built here, and GPU-written routes for all rows of the block.
 
 **Before any default:** the memory oracle with the wired table counted, the same
-pairs on a quieter host, and a reserve that admits the install (or a
-machine with more memory). A family-specific measured default needs its own
+pairs on a quieter host. A family-specific measured default needs its own
 verdict (root `AGENTS.md`).
 
 ## Not done
@@ -659,7 +669,7 @@ verdict (root `AGENTS.md`).
 - A real `QwenGdnMoe` install whose table FITS the guard, to verify the arm
   end to end on a mapped decode that the guard admits. The two real installs
   measured (below) are both past it.
-- The guard's 10 GiB reserve and its working-set basis come from one 36 GiB
+- The guard's 9 GiB reserve and its working-set basis come from one 36 GiB
   machine. Another memory size needs its own probe run before the number is
   trusted there.
 - A mapped arm that degrades instead of collapsing. One no-copy buffer per

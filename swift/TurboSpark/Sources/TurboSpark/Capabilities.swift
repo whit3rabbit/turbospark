@@ -88,7 +88,7 @@ public struct ExpertResidencyPreflight: Decodable, Sendable, Equatable {
     public let residentBytes: UInt64?
     /// Metal's recommended working set on this Mac, only when
     /// `residentSupported`. Auto picks resident when `residentBytes` plus a
-    /// 10 GiB reserve fits it.
+    /// 9 GiB reserve fits it.
     public let workingSetBytes: UInt64?
 
     public init(
@@ -107,7 +107,7 @@ public struct ExpertResidencyPreflight: Decodable, Sendable, Equatable {
 
     /// The reserve the engine keeps beside resident or mapped experts
     /// (`model_io::MAPPED_WIRED_RESERVE_BYTES`).
-    public static let residencyReserveBytes: UInt64 = 10 * 1024 * 1024 * 1024
+    public static let residencyReserveBytes: UInt64 = 9 * 1024 * 1024 * 1024
 }
 
 /// Whether an install, or a GGUF before its download, would speculate (MTP)

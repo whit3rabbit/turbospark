@@ -1777,7 +1777,7 @@ no floor.
 `null` or absence (auto). Auto maps the routed experts only when the minimum
 streamed cache cannot fit the measured headroom, and picks resident (every
 expert in GPU memory, routed on the GPU) on a family with a resident flow when
-the resident weights, the expert table and a 10 GiB reserve fit Metal's
+the resident weights, the expert table and a 9 GiB reserve fit Metal's
 working set. `TurboSparkCapabilities.expertResidency(forInstallAt:requested:)`
 reports `residentBytes` and `workingSetBytes` for such a family, and
 `FamilyCapabilities.residentResidencySupported` names the families; the mode the session actually opened with is
