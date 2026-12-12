@@ -102,6 +102,25 @@ final class ExpertResidencySettingsTests: XCTestCase {
         XCTAssertEqual(decoded.workingSetBytes, 30_150_000_000)
     }
 
+    /// Auto streaming a model that fits is a memory-in-use answer (Qwen 3.6's
+    /// headroom rule), never "needs more than the GPU can use".
+    func testDetectionRowTellsMemoryInUseFromTooLarge() {
+        let gib: UInt64 = 1 << 30
+        let reserve = 9 * gib
+        let explain = ExpertResidencyDetectionRow.explanation
+        XCTAssertEqual(
+            explain("resident", 18 * gib, 28 * gib, reserve), .resident)
+        // 18.6 + 9 fits 28.08: streamed because of memory in use.
+        XCTAssertEqual(
+            explain("streamed", 19_987_850_496, 30_150_000_000, reserve),
+            .streamedForMemoryInUse)
+        // Inclusive at the edge, too large one byte past it.
+        XCTAssertEqual(explain("streamed", 19 * gib, 28 * gib, reserve), .streamedForMemoryInUse)
+        XCTAssertEqual(
+            explain("streamed", 19 * gib + 1, 28 * gib, reserve), .streamedTooLarge)
+        XCTAssertEqual(explain(nil, UInt64.max, UInt64.max, reserve), .streamedTooLarge)
+    }
+
     /// An engine built before the resident flag answers without it; that
     /// reads as unsupported rather than failing the whole decode.
     func testFamilyCapabilitiesWithoutTheResidentKeyDecodeAsUnsupported() throws {
