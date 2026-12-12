@@ -177,6 +177,8 @@ public struct MacAppSettings: Codable, Equatable, Sendable {
     /// default. A UID that is not connected uses the default and the
     /// setting says so (`MicrophoneSelection`).
     public var voiceCallMicrophoneUID: String?
+    /// The call's voice, echo cancellation and persona mode (OC-08 follow-up).
+    var voiceCallVoice: VoiceCallVoiceSettings
     /// Whether the app opens a temporary (Ghost Mode) chat on launch.
     public var alwaysStartInGhostMode: Bool
     /// Whether queued off-peak tasks may run (admission gate). Off by default.
@@ -394,6 +396,7 @@ public struct MacAppSettings: Codable, Equatable, Sendable {
         voiceCallAutoSendEnabled: Bool = false,
         voiceCallDeciderModelID: String? = nil,
         voiceCallMicrophoneUID: String? = nil,
+        voiceCallVoice: VoiceCallVoiceSettings = VoiceCallVoiceSettings(),
         alwaysStartInGhostMode: Bool = false,
         offPeakEnabled: Bool = false,
         rootlessPermissionMode: String = "auto",
@@ -498,6 +501,7 @@ public struct MacAppSettings: Codable, Equatable, Sendable {
         self.voiceCallAutoSendEnabled = voiceCallAutoSendEnabled
         self.voiceCallDeciderModelID = voiceCallDeciderModelID
         self.voiceCallMicrophoneUID = voiceCallMicrophoneUID
+        self.voiceCallVoice = voiceCallVoice
         self.alwaysStartInGhostMode = alwaysStartInGhostMode
         self.offPeakEnabled = offPeakEnabled
         self.rootlessPermissionMode = rootlessPermissionMode
@@ -664,6 +668,8 @@ public struct MacAppSettings: Codable, Equatable, Sendable {
         // New optional key: files written before it load as the default.
         self.voiceCallMicrophoneUID = c.decodeLenient(
             String?.self, forKey: .voiceCallMicrophoneUID, fallback: nil)
+        self.voiceCallVoice = c.decodeLenient(
+            VoiceCallVoiceSettings.self, forKey: .voiceCallVoice, fallback: VoiceCallVoiceSettings())
         self.alwaysStartInGhostMode = c.decodeLenient(
             Bool.self, forKey: .alwaysStartInGhostMode, fallback: false)
         self.offPeakEnabled = c.decodeLenient(

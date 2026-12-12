@@ -56,7 +56,8 @@ extension AppModel {
         chatIndex: Int, project: AppProject?, availableTools: TurnAvailableTools? = nil,
         reasoning: GenerateOptions.Reasoning? = nil,
         mediaCapability: AppToolMediaCapability = .textOnly,
-        nativeToolLane: Bool = false
+        nativeToolLane: Bool = false,
+        callPlan: VoiceCallTurnPlan? = nil
     ) -> AppChatHistoryProjection {
         var history: [ChatMessage] = []
         var sourceRowIndexByMessage: [Int?] = []
@@ -67,7 +68,7 @@ extension AppModel {
 
         let systemContent = buildSystemPrompt(
             for: project,
-            userPrompt: resolvedUserSystemPrompt(chatIndex: chatIndex),
+            userPrompt: callPlan?.systemPrompt ?? resolvedUserSystemPrompt(chatIndex: chatIndex),
             availableTools: availableTools,
             recalledClaims: memoryRecall(for: chats[chatIndex].id, project: project),
             nativeToolCalling: nativeToolLane)
@@ -126,6 +127,17 @@ extension AppModel {
             if let lastUser = history.lastIndex(where: { $0.role == .user }) {
                 history[lastUser].content += "\n\n\(reminder)"
             }
+        }
+        // **A PERSONA CALL'S NOTE AND CUE ARE ASSEMBLY-TIME TOO.** The note
+        // rides on the caller's line like a reminder; a cue (a turn the
+        // caller did not speak) is a transient caller-side message, so the
+        // prompt still ends on a user turn. Neither is stored, and a nil
+        // plan leaves this projection byte-identical.
+        if let note = callPlan?.note, let lastUser = history.lastIndex(where: { $0.role == .user }) {
+            history[lastUser].content += "\n\n\(note)"
+        }
+        if let cue = callPlan?.cue {
+            append(ChatMessage(role: .user, content: cue.text), sourceRowIndex: nil)
         }
         var rebuiltHistory = insertingSummaryInjection(history, summary: compaction.summary)
         var rebuiltSourceRows = sourceRowIndexByMessage

@@ -10,7 +10,7 @@ import TurboSpark
 /// accounting are exactly the composer's.
 @MainActor
 final class AppModelVoiceCallPort: VoiceCallChatPort {
-    private unowned let model: AppModel
+    unowned let model: AppModel
     var onEvent: (@MainActor (VoiceCallChatEvent) -> Void)?
     private var cancellables = Set<AnyCancellable>()
     private var busy = false
@@ -134,10 +134,23 @@ extension AppModel {
     private func makeVoiceCallControllerCore(
         port: AppModelVoiceCallPort, environment: VoiceCallEnvironment
     ) -> VoiceCallController {
+        // One engine is both the microphone and the speaker, so voice
+        // processing can cancel the reply's echo.
+        let engine = VoiceCallAudioEngine(
+            echoCancellation: { [weak self] in self?.voiceCallVoice.echoCancellation ?? false },
+            microphoneID: { [weak self] in self?.voiceCallMicrophoneResolution().deviceID })
+        let system = SystemSentenceSynth()
+        let speaker = VoiceCallPlaybackSpeaker(
+            synth: system, output: engine, fallback: system,
+            prepare: { [weak self] in
+                guard let self else { return (system, nil) }
+                return await self.voiceCallPrepareVoice(system: system)
+            },
+            release: { [weak self] in self?.voiceCallReleaseVoice() })
         let controller = VoiceCallController(
             chat: port,
-            audio: AudioCaptureVoiceSource(microphoneID: { [weak self] in self?.voiceCallMicrophoneResolution().deviceID }),
-            speaker: VoiceCallSpeaker(),
+            audio: engine,
+            speaker: speaker,
             environment: environment,
             makeTranscriber: { [weak self] onEvent in
                 let path = self?.voiceCallSpeechModelPath()
@@ -154,7 +167,8 @@ extension AppModel {
             autoSendEnabled: { [weak self] in
                 guard let self else { return false }
                 return self.voiceCallEnabled && self.voiceCallAutoSendEnabled
-            })
+            },
+            persona: port)
         // Per decision: a dedicated model has its own budget, and a dropped
         // decision (turn, End, Mute, approval) stops its generation.
         controller.decisionTimeoutProvider = { [weak self] in
@@ -163,7 +177,95 @@ extension AppModel {
             }
         }
         controller.onDecisionCancelled = { [weak self] in self?.voiceCallDeciderHost.cancelInFlight() }
+        speaker.onNotice = { [weak controller] note in controller?.addNote(note) }
+        controller.makeDetector = { [weak self] in self?.voiceCallDetector() ?? VoiceCallEnergyDetector() }
         return controller
+    }
+
+    /// Streaming Silero when its model is installed, else the energy
+    /// detector. Either reports the end of speech after the endpointer's
+    /// shortest wait; the endpointer adds the rest.
+    func voiceCallDetector() -> VoiceCallSpeechDetecting {
+        let silence = VoiceCallEndpointer.sentenceEndSeconds
+        if audioWorkspaceCreated,
+           let profile = audioWorkspace.profiles.first(where: { $0.family == FluidAudioFamily.sileroVAD.rawValue }),
+           let path = audioWorkspace.installedPaths[profile.identity.alias],
+           let source = try? FluidAudioSileroProbability(installRoot: URL(fileURLWithPath: path, isDirectory: true)) {
+            return VoiceCallSileroDetector(source: source, silenceSeconds: silence)
+        }
+        var tuning = VoiceCallEnergyDetector.Tuning()
+        tuning.silenceSeconds = silence
+        return VoiceCallEnergyDetector(tuning: tuning)
+    }
+
+    // MARK: Call voice
+
+    /// Resolves the call's voice at call start. A model voice that is not
+    /// installed, does not fit beside the chat model or fails to load falls
+    /// back to the system voice, and the call says so.
+    func voiceCallPrepareVoice(system: VoiceCallSentenceSynth) async -> (VoiceCallSentenceSynth, String?) {
+        let settings = voiceCallVoice
+        guard settings.engine != .system else { return (system, nil) }
+        let unavailable = AppStrings.localized("The chosen call voice is not available. Replies use the system voice.")
+        let workspace = audioWorkspace
+        guard !workspace.isBusy,
+              let profile = VoiceCallVoiceChoice.profile(
+                  for: settings.engine, profiles: workspace.profiles, installed: workspace.installedPaths),
+              let path = workspace.installedPaths[profile.identity.alias], !isMoving(path: path)
+        else { return (system, unavailable) }
+        let chatBytes = loadedModelPath.flatMap { loaded in
+            voiceCallDeciderCandidates.first { $0.path == loaded }?.bytes
+        } ?? 0
+        guard VoiceCallVoiceChoice.fits(
+            voiceBytes: VoiceCallVoiceChoice.weightBytes(at: path), chatBytes: chatBytes,
+            physicalMemory: ProcessInfo.processInfo.physicalMemory)
+        else {
+            return (system, AppStrings.localized(
+                "The call voice does not fit in memory beside the chat model. Replies use the system voice."))
+        }
+        do {
+            switch settings.engine {
+            case .system:
+                return (system, nil)
+            case .qwen3:
+                guard let voice = VoiceCallVoiceChoice.qwenVoice(
+                    saved: settings.qwenVoice, available: profile.capabilities.voices)
+                else { return (system, unavailable) }
+                let model = try await workspace.residentQwenSession(for: profile)
+                workspace.voiceCallHoldsModel = true
+                return (Qwen3SentenceSynth(model: model, voice: voice), nil)
+            case .breeze:
+                let model = try await workspace.residentBreezeSession(for: profile)
+                workspace.voiceCallHoldsModel = true
+                return (BreezeSentenceSynth(model: model, speaker: settings.breezeSpeaker), nil)
+            }
+        } catch {
+            return (system, unavailable)
+        }
+    }
+
+    /// The call ended: the resident voice model goes back to the ordinary
+    /// five-minute idle unload.
+    func voiceCallReleaseVoice() {
+        guard audioWorkspaceCreated, audioWorkspace.voiceCallHoldsModel else { return }
+        audioWorkspace.voiceCallHoldsModel = false
+        audioWorkspace.scheduleUnload()
+    }
+
+    /// The installed Qwen3-TTS preset voices, for the Settings picker. Read
+    /// only from an audio workspace that already exists: opening Settings
+    /// never creates one.
+    func voiceCallQwenVoices() -> [String] {
+        guard audioWorkspaceCreated else { return [] }
+        let workspace = audioWorkspace
+        return VoiceCallVoiceChoice.profile(
+            for: .qwen3, profiles: workspace.profiles, installed: workspace.installedPaths)?.capabilities.voices ?? []
+    }
+
+    func setVoiceCallVoice(_ settings: VoiceCallVoiceSettings) {
+        guard voiceCallVoice != settings else { return }
+        voiceCallVoice = settings
+        persistSettings()
     }
 
     /// The decider runs on the local model that is already loaded: no

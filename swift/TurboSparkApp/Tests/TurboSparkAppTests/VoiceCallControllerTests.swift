@@ -393,10 +393,24 @@ final class VoiceCallControllerTests: XCTestCase {
         let port = try XCTUnwrap(seams.range(of: "protocol VoiceCallChatPort")).lowerBound
         // The one allowed entry (auto-send) is named here and pinned by
         // VoiceCallSubmitDeciderTests.testTheAutoSubmitHasExactlyOneCallSite.
-        let portBody = String(seams[port...]).replacingOccurrences(of: "func submitAutoVoiceUtterance", with: "")
+        // Only the port's own body: persona mode's separately gated port
+        // (`VoiceCallPersonaPort`) follows it in the same file.
+        let tail = seams[port...]
+        let end = try XCTUnwrap(tail.range(of: "\n}\n")).lowerBound
+        let portBody = String(tail[..<end]).replacingOccurrences(of: "func submitAutoVoiceUtterance", with: "")
         for forbidden in ["func send", "func run", "func submit", "func generate"] {
             XCTAssertFalse(portBody.contains(forbidden), "the chat port offers \(forbidden)")
         }
+        // The persona port's sends are exactly these two, each behind
+        // `VoiceCallPersonaSubmitGate` (VoiceCallPersonaTests).
+        let persona = try XCTUnwrap(seams.range(of: "protocol VoiceCallPersonaPort")).lowerBound
+        let personaTail = seams[persona...]
+        let personaBody = String(personaTail[..<(try XCTUnwrap(personaTail.range(of: "\n}\n")).lowerBound)])
+        let personaFuncs = personaBody.components(separatedBy: "func ").dropFirst().map {
+            String($0.prefix { $0 != "(" })
+        }
+        XCTAssertEqual(Set(personaFuncs),
+                       ["beginPersonaCall", "submitPersonaUtterance", "startCallTurn", "endPersonaCall"])
         for forbidden in [".run()", ".send(", ".submit(", "generate("] {
             XCTAssertFalse(controller.contains(forbidden), "the controller calls \(forbidden)")
         }

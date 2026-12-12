@@ -29,6 +29,7 @@ struct VoiceCallSettingsSection: View {
             .foregroundStyle(.appSecondary)
             .fixedSize(horizontal: false, vertical: true)
             microphonePicker
+            callVoiceSettings
 
             Toggle(isOn: Binding(
                 get: { model.voiceCallAutoSendEnabled },
@@ -109,6 +110,95 @@ struct VoiceCallSettingsSection: View {
                     "To test the input level, allow microphone access first. TurboSpark asks when you start a call.",
                     bundle: .module))
         }
+    }
+
+    /// Echo cancellation, the reply voice, and persona mode. Each writes the
+    /// whole `VoiceCallVoiceSettings` value back through one setter.
+    @ViewBuilder
+    private var callVoiceSettings: some View {
+        let voice = model.voiceCallVoice
+        Toggle(isOn: voiceBinding(\.echoCancellation)) {
+            Text("Echo cancellation", bundle: .module)
+        }
+        .disabled(!model.voiceCallEnabled)
+        .settingsControl("Echo cancellation", pane: .general, timing: .immediate)
+        Text(
+            "Uses macOS voice processing so the call does not hear its own reply and you can talk over it. It works with the default microphone. With another microphone, use headphones.",
+            bundle: .module
+        )
+        .font(theme.ui(.small))
+        .foregroundStyle(.appSecondary)
+        .fixedSize(horizontal: false, vertical: true)
+
+        Picker(selection: voiceBinding(\.engine)) {
+            Text("System voice", bundle: .module).tag(VoiceCallVoiceEngine.system)
+            Text(verbatim: "Qwen3-TTS").tag(VoiceCallVoiceEngine.qwen3)
+            Text(verbatim: "Breeze TTS 2").tag(VoiceCallVoiceEngine.breeze)
+        } label: {
+            Text("Call voice", bundle: .module)
+        }
+        .disabled(!model.voiceCallEnabled)
+        .settingsControl("Call voice", pane: .general, timing: .immediate)
+        switch voice.engine {
+        case .system:
+            EmptyView()
+        case .qwen3:
+            let voices = model.voiceCallQwenVoices()
+            if voices.isEmpty {
+                note(Text(
+                    "The installed Qwen3-TTS voices are listed after the Audio workspace has been opened. Until then the call uses the first preset voice.",
+                    bundle: .module))
+            } else {
+                Picker(selection: Binding(
+                    get: { VoiceCallVoiceChoice.qwenVoice(saved: voice.qwenVoice, available: voices) ?? "" },
+                    set: { var next = model.voiceCallVoice; next.qwenVoice = $0; model.setVoiceCallVoice(next) })
+                ) {
+                    ForEach(voices, id: \.self) { name in Text(verbatim: name).tag(name) }
+                } label: {
+                    Text("Voice", bundle: .module)
+                }
+                .disabled(!model.voiceCallEnabled)
+            }
+        case .breeze:
+            Picker(selection: voiceBinding(\.breezeSpeaker)) {
+                ForEach(0..<10, id: \.self) { speaker in Text(verbatim: "S\(speaker)").tag(speaker) }
+            } label: {
+                Text("Speaker", bundle: .module)
+            }
+            .disabled(!model.voiceCallEnabled)
+            note(Text("Breeze TTS 2 may be used only for research and non-commercial purposes.", bundle: .module))
+        }
+        if voice.engine != .system {
+            note(Text(
+                "The model voice reads each sentence after the reply has finished, and stays loaded only while a call is open. Install it in Audio first. If it is missing or does not fit in memory beside the chat model, the call uses the system voice.",
+                bundle: .module))
+        }
+
+        Toggle(isOn: voiceBinding(\.persona)) {
+            Text("Persona call mode", bundle: .module)
+        }
+        .disabled(!model.voiceCallEnabled)
+        .settingsControl("Persona call mode", pane: .general, timing: .immediate)
+        Text(
+            "Experimental. The call becomes a conversation: the model answers first, keeps its replies short, and asks whether you are still there after a long silence. Each finished sentence is sent without pressing Send, with tools turned off, so nothing runs on this Mac. It works in a local chat outside a project, and the chat's system prompt sets the character.",
+            bundle: .module
+        )
+        .font(theme.ui(.small))
+        .foregroundStyle(.appSecondary)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func voiceBinding<Value>(_ keyPath: WritableKeyPath<VoiceCallVoiceSettings, Value>) -> Binding<Value> {
+        Binding(
+            get: { model.voiceCallVoice[keyPath: keyPath] },
+            set: { var next = model.voiceCallVoice; next[keyPath: keyPath] = $0; model.setVoiceCallVoice(next) })
+    }
+
+    private func note(_ text: Text) -> some View {
+        text
+            .font(theme.ui(.small))
+            .foregroundStyle(.appSecondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     /// The model that answers the auto-send check. Automatic is the loaded

@@ -723172,6 +723172,1709 @@
           }
         }
       }
+    },
+    "Echo cancellation": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إلغاء الصدى"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Echounterdrückung"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Echo cancellation"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelación de eco"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Annulation de l'écho"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ביטול הד"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इको रद्दीकरण"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Peredam gema"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancellazione dell'eco"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "エコーキャンセル"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "에코 제거"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Echo-onderdrukking"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usuwanie echa"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelamento de eco"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подавление эха"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ekoreducering"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yankı giderme"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Придушення луни"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khử tiếng vọng"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回声消除"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回音消除"
+          }
+        }
+      }
+    },
+    "Uses macOS voice processing so the call does not hear its own reply and you can talk over it. It works with the default microphone. With another microphone, use headphones.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يستخدم معالجة الصوت في macOS حتى لا تسمع المكالمة ردها، ويمكنك التحدث فوقه. يعمل مع الميكروفون الافتراضي. مع ميكروفون آخر، استخدم سماعات الرأس."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nutzt die Sprachverarbeitung von macOS, damit der Anruf seine eigene Antwort nicht hört und du hineinsprechen kannst. Funktioniert mit dem Standardmikrofon. Mit einem anderen Mikrofon verwende Kopfhörer."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uses macOS voice processing so the call does not hear its own reply and you can talk over it. It works with the default microphone. With another microphone, use headphones."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usa el procesamiento de voz de macOS para que la llamada no oiga su propia respuesta y puedas hablar encima. Funciona con el micrófono predeterminado. Con otro micrófono, usa auriculares."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utilise le traitement de la voix de macOS pour que l'appel n'entende pas sa propre réponse et que vous puissiez parler par-dessus. Fonctionne avec le micro par défaut. Avec un autre micro, utilisez un casque."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "משתמש בעיבוד הקול של macOS כדי שהשיחה לא תשמע את התשובה שלה ותוכלו לדבר מעליה. עובד עם המיקרופון ברירת המחדל. עם מיקרופון אחר, השתמשו באוזניות."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS की वॉइस प्रोसेसिंग का उपयोग करता है ताकि कॉल अपना ही जवाब न सुने और आप उसके बीच बोल सकें। यह डिफ़ॉल्ट माइक्रोफ़ोन के साथ काम करता है। किसी दूसरे माइक्रोफ़ोन के साथ हेडफ़ोन का उपयोग करें।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memakai pemrosesan suara macOS agar panggilan tidak mendengar balasannya sendiri dan Anda bisa menyela. Berfungsi dengan mikrofon bawaan. Dengan mikrofon lain, gunakan headphone."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usa l'elaborazione vocale di macOS così la chiamata non sente la propria risposta e puoi parlarci sopra. Funziona con il microfono predefinito. Con un altro microfono, usa le cuffie."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS の音声処理を使い、通話が自分の返答を拾わず、返答中でも話しかけられるようにします。デフォルトのマイクで動作します。ほかのマイクではヘッドフォンを使ってください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 음성 처리를 사용해 통화가 자기 응답을 듣지 않고, 응답 중에도 말할 수 있게 합니다. 기본 마이크에서 작동합니다. 다른 마이크를 쓸 때는 헤드폰을 사용하세요."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gebruikt de spraakverwerking van macOS zodat het gesprek zijn eigen antwoord niet hoort en je erdoorheen kunt praten. Werkt met de standaardmicrofoon. Gebruik bij een andere microfoon een koptelefoon."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Używa przetwarzania głosu macOS, aby rozmowa nie słyszała własnej odpowiedzi i można było jej przerwać. Działa z domyślnym mikrofonem. Przy innym mikrofonie używaj słuchawek."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usa o processamento de voz do macOS para que a chamada não ouça a própria resposta e você possa falar por cima. Funciona com o microfone padrão. Com outro microfone, use fones de ouvido."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Использует обработку голоса macOS, чтобы звонок не слышал собственный ответ и его можно было перебить. Работает с микрофоном по умолчанию. С другим микрофоном используйте наушники."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Använder röstbehandlingen i macOS så att samtalet inte hör sitt eget svar och du kan prata i det. Fungerar med standardmikrofonen. Använd hörlurar med en annan mikrofon."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aramanın kendi yanıtını duymaması ve yanıtın üzerine konuşabilmeniz için macOS ses işlemeyi kullanır. Varsayılan mikrofonla çalışır. Başka bir mikrofonla kulaklık kullanın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Використовує обробку голосу macOS, щоб дзвінок не чув власної відповіді й ви могли її перебити. Працює з мікрофоном за замовчуванням. З іншим мікрофоном використовуйте навушники."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dùng xử lý giọng nói của macOS để cuộc gọi không nghe lại câu trả lời của chính nó và bạn có thể nói chen vào. Hoạt động với micrô mặc định. Với micrô khác, hãy dùng tai nghe."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 macOS 语音处理，让通话听不到自己的回复，你也可以随时插话。适用于默认麦克风。使用其他麦克风时，请戴耳机。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 macOS 語音處理，讓通話聽不到自己的回覆，你也可以隨時插話。適用於預設麥克風。使用其他麥克風時，請戴耳機。"
+          }
+        }
+      }
+    },
+    "Call voice": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "صوت المكالمة"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anrufstimme"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Call voice"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voz de la llamada"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voix de l'appel"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "קול השיחה"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "कॉल की आवाज़"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suara panggilan"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voce della chiamata"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通話の音声"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "통화 음성"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gespreksstem"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Głos rozmowy"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voz da chamada"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Голос звонка"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Samtalsröst"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arama sesi"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Голос дзвінка"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giọng cuộc gọi"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通话语音"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通話語音"
+          }
+        }
+      }
+    },
+    "The installed Qwen3-TTS voices are listed after the Audio workspace has been opened. Until then the call uses the first preset voice.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تظهر أصوات Qwen3-TTS المثبتة بعد فتح مساحة عمل الصوت. حتى ذلك الحين تستخدم المكالمة أول صوت مُعد مسبقًا."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die installierten Qwen3-TTS-Stimmen werden angezeigt, sobald der Audio-Arbeitsbereich geöffnet wurde. Bis dahin nutzt der Anruf die erste voreingestellte Stimme."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The installed Qwen3-TTS voices are listed after the Audio workspace has been opened. Until then the call uses the first preset voice."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Las voces de Qwen3-TTS instaladas aparecen después de abrir el espacio de Audio. Hasta entonces, la llamada usa la primera voz predefinida."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les voix Qwen3-TTS installées s'affichent une fois l'espace Audio ouvert. D'ici là, l'appel utilise la première voix prédéfinie."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "קולות Qwen3-TTS המותקנים מופיעים אחרי שנפתח מרחב העבודה של השמע. עד אז השיחה משתמשת בקול המוגדר הראשון."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इंस्टॉल की गई Qwen3-TTS आवाज़ें ऑडियो वर्कस्पेस खोलने के बाद दिखती हैं। तब तक कॉल पहली प्रीसेट आवाज़ का उपयोग करती है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suara Qwen3-TTS yang terpasang muncul setelah ruang kerja Audio dibuka. Sampai saat itu, panggilan memakai suara preset pertama."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le voci Qwen3-TTS installate compaiono dopo aver aperto l'area Audio. Fino ad allora la chiamata usa la prima voce predefinita."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "インストール済みの Qwen3-TTS の音声は、オーディオワークスペースを一度開くと表示されます。それまでは最初のプリセット音声を使います。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "설치된 Qwen3-TTS 음성은 오디오 작업 공간을 연 뒤에 표시됩니다. 그전까지 통화는 첫 번째 프리셋 음성을 사용합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De geïnstalleerde Qwen3-TTS-stemmen verschijnen nadat de Audio-werkruimte is geopend. Tot die tijd gebruikt het gesprek de eerste vooraf ingestelde stem."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zainstalowane głosy Qwen3-TTS pojawią się po otwarciu obszaru Audio. Do tego czasu rozmowa używa pierwszego gotowego głosu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As vozes do Qwen3-TTS instaladas aparecem depois que o espaço de Áudio é aberto. Até lá, a chamada usa a primeira voz predefinida."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Установленные голоса Qwen3-TTS появятся после открытия раздела «Аудио». До этого звонок использует первый готовый голос."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De installerade Qwen3-TTS-rösterna visas när ljudarbetsytan har öppnats. Tills dess använder samtalet den första förinställda rösten."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yüklü Qwen3-TTS sesleri, Ses çalışma alanı açıldıktan sonra listelenir. O zamana kadar arama ilk hazır sesi kullanır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Встановлені голоси Qwen3-TTS з'являться після відкриття розділу «Аудіо». Доти дзвінок використовує перший готовий голос."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Các giọng Qwen3-TTS đã cài sẽ hiện sau khi mở không gian Âm thanh. Trước đó, cuộc gọi dùng giọng có sẵn đầu tiên."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开音频工作区后会列出已安装的 Qwen3-TTS 语音。在此之前，通话使用第一个预设语音。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟音訊工作區後會列出已安裝的 Qwen3-TTS 語音。在此之前，通話使用第一個預設語音。"
+          }
+        }
+      }
+    },
+    "Breeze TTS 2 may be used only for research and non-commercial purposes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يجوز استخدام Breeze TTS 2 إلا لأغراض البحث وغير التجارية."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Breeze TTS 2 darf nur für Forschung und nicht kommerzielle Zwecke verwendet werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Breeze TTS 2 may be used only for research and non-commercial purposes."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Breeze TTS 2 solo puede usarse con fines de investigación y no comerciales."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Breeze TTS 2 ne peut être utilisé qu'à des fins de recherche et non commerciales."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מותר להשתמש ב-Breeze TTS 2 רק למטרות מחקר ולמטרות לא מסחריות."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Breeze TTS 2 का उपयोग केवल शोध और गैर-व्यावसायिक उद्देश्यों के लिए किया जा सकता है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Breeze TTS 2 hanya boleh digunakan untuk riset dan tujuan nonkomersial."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Breeze TTS 2 può essere usato solo per ricerca e scopi non commerciali."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Breeze TTS 2 は研究および非商用目的でのみ使用できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Breeze TTS 2는 연구 및 비상업적 목적으로만 사용할 수 있습니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Breeze TTS 2 mag alleen voor onderzoek en niet-commerciële doeleinden worden gebruikt."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Breeze TTS 2 można używać wyłącznie do celów badawczych i niekomercyjnych."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Breeze TTS 2 só pode ser usado para pesquisa e fins não comerciais."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Breeze TTS 2 можно использовать только для исследований и некоммерческих целей."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Breeze TTS 2 får bara användas för forskning och icke-kommersiella ändamål."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Breeze TTS 2 yalnızca araştırma ve ticari olmayan amaçlarla kullanılabilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Breeze TTS 2 можна використовувати лише для досліджень і некомерційних цілей."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Breeze TTS 2 chỉ được dùng cho nghiên cứu và mục đích phi thương mại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Breeze TTS 2 仅可用于研究和非商业用途。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Breeze TTS 2 僅可用於研究和非商業用途。"
+          }
+        }
+      }
+    },
+    "The model voice reads each sentence after the reply has finished, and stays loaded only while a call is open. Install it in Audio first. If it is missing or does not fit in memory beside the chat model, the call uses the system voice.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يقرأ صوت النموذج كل جملة بعد انتهاء الرد، ويبقى محمّلًا فقط أثناء فتح المكالمة. ثبّته في الصوت أولًا. إذا كان غير موجود أو لا يتسع في الذاكرة بجانب نموذج الدردشة، فستستخدم المكالمة صوت النظام."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Modellstimme liest jeden Satz, nachdem die Antwort fertig ist, und bleibt nur geladen, solange ein Anruf offen ist. Installiere sie zuerst unter Audio. Fehlt sie oder passt sie neben dem Chatmodell nicht in den Speicher, nutzt der Anruf die Systemstimme."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The model voice reads each sentence after the reply has finished, and stays loaded only while a call is open. Install it in Audio first. If it is missing or does not fit in memory beside the chat model, the call uses the system voice."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La voz del modelo lee cada frase cuando la respuesta ha terminado y solo permanece cargada mientras hay una llamada abierta. Instálala primero en Audio. Si falta o no cabe en la memoria junto al modelo de chat, la llamada usa la voz del sistema."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La voix du modèle lit chaque phrase une fois la réponse terminée et ne reste chargée que pendant un appel. Installez-la d'abord dans Audio. Si elle est absente ou ne tient pas en mémoire à côté du modèle de discussion, l'appel utilise la voix du système."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "קול המודל מקריא כל משפט אחרי שהתשובה הסתיימה, ונשאר טעון רק כל עוד שיחה פתוחה. התקינו אותו קודם בשמע. אם הוא חסר או לא נכנס לזיכרון לצד מודל הצ'אט, השיחה משתמשת בקול המערכת."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "मॉडल की आवाज़ जवाब पूरा होने के बाद हर वाक्य पढ़ती है, और केवल कॉल खुली रहने तक लोड रहती है। पहले इसे ऑडियो में इंस्टॉल करें। अगर यह मौजूद नहीं है या चैट मॉडल के साथ मेमोरी में नहीं समाती, तो कॉल सिस्टम आवाज़ का उपयोग करती है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suara model membaca setiap kalimat setelah balasan selesai, dan hanya dimuat selama panggilan terbuka. Pasang dulu di Audio. Jika tidak ada atau tidak muat di memori bersama model obrolan, panggilan memakai suara sistem."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La voce del modello legge ogni frase quando la risposta è finita e resta caricata solo mentre una chiamata è aperta. Installala prima in Audio. Se manca o non entra in memoria accanto al modello di chat, la chiamata usa la voce di sistema."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モデルの音声は返答が終わってから各文を読み上げ、通話中だけ読み込まれます。先にオーディオでインストールしてください。見つからない場合やチャットモデルと並べてメモリに収まらない場合は、システムの音声を使います。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모델 음성은 응답이 끝난 뒤 각 문장을 읽고, 통화가 열려 있는 동안에만 로드됩니다. 먼저 오디오에서 설치하세요. 없거나 채팅 모델과 함께 메모리에 들어가지 않으면 통화는 시스템 음성을 사용합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De modelstem leest elke zin voor nadat het antwoord klaar is en blijft alleen geladen zolang er een gesprek open is. Installeer hem eerst bij Audio. Ontbreekt hij of past hij niet naast het chatmodel in het geheugen, dan gebruikt het gesprek de systeemstem."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Głos modelu czyta każde zdanie po zakończeniu odpowiedzi i pozostaje załadowany tylko podczas otwartej rozmowy. Najpierw zainstaluj go w Audio. Jeśli go brakuje lub nie mieści się w pamięci obok modelu czatu, rozmowa używa głosu systemowego."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A voz do modelo lê cada frase depois que a resposta termina e só fica carregada enquanto uma chamada está aberta. Instale-a primeiro em Áudio. Se ela estiver ausente ou não couber na memória junto com o modelo de chat, a chamada usa a voz do sistema."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Голос модели читает каждое предложение после завершения ответа и остаётся загруженным только во время звонка. Сначала установите его в разделе «Аудио». Если его нет или он не помещается в память рядом с моделью чата, звонок использует системный голос."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modellrösten läser varje mening när svaret är klart och är bara inläst medan ett samtal pågår. Installera den först under Ljud. Om den saknas eller inte får plats i minnet bredvid chattmodellen använder samtalet systemrösten."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model sesi, yanıt bittikten sonra her cümleyi okur ve yalnızca bir arama açıkken yüklü kalır. Önce Ses bölümünden yükleyin. Yoksa ya da sohbet modelinin yanında belleğe sığmazsa arama sistem sesini kullanır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Голос моделі читає кожне речення після завершення відповіді й залишається завантаженим лише під час дзвінка. Спочатку встановіть його в розділі «Аудіо». Якщо його немає або він не вміщується в пам'ять поряд із моделлю чату, дзвінок використовує системний голос."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giọng mô hình đọc từng câu sau khi câu trả lời kết thúc và chỉ được tải khi cuộc gọi đang mở. Hãy cài đặt trong Âm thanh trước. Nếu thiếu hoặc không đủ bộ nhớ bên cạnh mô hình trò chuyện, cuộc gọi dùng giọng hệ thống."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模型语音会在回复结束后逐句朗读，并且只在通话期间保持加载。请先在音频中安装。如果缺失或无法与聊天模型一起放入内存，通话将使用系统语音。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模型語音會在回覆結束後逐句朗讀，並且只在通話期間保持載入。請先在音訊中安裝。如果缺少或無法與聊天模型一起放入記憶體，通話將使用系統語音。"
+          }
+        }
+      }
+    },
+    "Persona call mode": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "وضع مكالمة الشخصية"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona-Anrufmodus"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona call mode"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modo de llamada con personaje"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mode d'appel avec personnage"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מצב שיחה עם דמות"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "पर्सोना कॉल मोड"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mode panggilan persona"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modalità chiamata con personaggio"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペルソナ通話モード"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "페르소나 통화 모드"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personagesprekmodus"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tryb rozmowy z postacią"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modo de chamada com persona"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Режим звонка с персонажем"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personasamtalsläge"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona arama modu"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Режим дзвінка з персонажем"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chế độ gọi với nhân vật"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "角色通话模式"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "角色通話模式"
+          }
+        }
+      }
+    },
+    "Experimental. The call becomes a conversation: the model answers first, keeps its replies short, and asks whether you are still there after a long silence. Each finished sentence is sent without pressing Send, with tools turned off, so nothing runs on this Mac. It works in a local chat outside a project, and the chat's system prompt sets the character.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تجريبي. تصبح المكالمة محادثة: يرد النموذج أولًا، ويُبقي ردوده قصيرة، ويسأل إن كنت لا تزال موجودًا بعد صمت طويل. تُرسل كل جملة مكتملة دون الضغط على إرسال، مع إيقاف الأدوات، فلا يُشغَّل شيء على هذا الـ Mac. يعمل في دردشة محلية خارج أي مشروع، وتحدد مطالبة النظام للدردشة الشخصية."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Experimentell. Der Anruf wird zum Gespräch: Das Modell meldet sich zuerst, antwortet kurz und fragt nach langer Stille, ob du noch da bist. Jeder fertige Satz wird ohne Klick auf Senden gesendet, mit ausgeschalteten Werkzeugen, sodass auf diesem Mac nichts ausgeführt wird. Funktioniert in einem lokalen Chat außerhalb eines Projekts, und der Systemprompt des Chats legt die Figur fest."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Experimental. The call becomes a conversation: the model answers first, keeps its replies short, and asks whether you are still there after a long silence. Each finished sentence is sent without pressing Send, with tools turned off, so nothing runs on this Mac. It works in a local chat outside a project, and the chat's system prompt sets the character."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Experimental. La llamada se convierte en una conversación: el modelo contesta primero, da respuestas breves y pregunta si sigues ahí tras un silencio largo. Cada frase terminada se envía sin pulsar Enviar, con las herramientas desactivadas, así que no se ejecuta nada en este Mac. Funciona en un chat local fuera de un proyecto, y la instrucción del sistema del chat define el personaje."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expérimental. L'appel devient une conversation : le modèle répond en premier, garde des réponses courtes et demande si vous êtes toujours là après un long silence. Chaque phrase terminée est envoyée sans appuyer sur Envoyer, avec les outils désactivés, donc rien ne s'exécute sur ce Mac. Fonctionne dans une discussion locale hors projet, et l'invite système de la discussion définit le personnage."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ניסיוני. השיחה הופכת לשיחה של ממש: המודל עונה ראשון, שומר על תשובות קצרות ושואל אם אתם עדיין שם אחרי שקט ארוך. כל משפט שהסתיים נשלח בלי ללחוץ על שליחה, כשהכלים כבויים, כך ששום דבר לא רץ ב-Mac הזה. עובד בצ'אט מקומי מחוץ לפרויקט, והנחיית המערכת של הצ'אט קובעת את הדמות."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "प्रयोगात्मक। कॉल एक बातचीत बन जाती है: मॉडल पहले जवाब देता है, अपने जवाब छोटे रखता है, और लंबी चुप्पी के बाद पूछता है कि क्या आप अभी भी वहाँ हैं। हर पूरा वाक्य भेजें दबाए बिना भेजा जाता है, टूल बंद रहते हैं, इसलिए इस Mac पर कुछ भी नहीं चलता। यह किसी प्रोजेक्ट के बाहर स्थानीय चैट में काम करता है, और चैट का सिस्टम प्रॉम्प्ट किरदार तय करता है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eksperimental. Panggilan menjadi percakapan: model menjawab lebih dulu, menjaga balasannya singkat, dan bertanya apakah Anda masih ada setelah hening lama. Setiap kalimat yang selesai dikirim tanpa menekan Kirim, dengan alat dimatikan, jadi tidak ada yang dijalankan di Mac ini. Berfungsi di obrolan lokal di luar proyek, dan prompt sistem obrolan menentukan karakternya."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sperimentale. La chiamata diventa una conversazione: il modello risponde per primo, tiene le risposte brevi e chiede se ci sei ancora dopo un lungo silenzio. Ogni frase finita viene inviata senza premere Invia, con gli strumenti disattivati, quindi su questo Mac non viene eseguito nulla. Funziona in una chat locale fuori da un progetto, e il prompt di sistema della chat definisce il personaggio."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "実験的機能です。通話が会話になります。モデルが先に話し、返答を短く保ち、長い沈黙のあとはまだいるかを尋ねます。言い終えた文は送信を押さなくても送られますが、ツールはオフなので、この Mac で何かが実行されることはありません。プロジェクト外のローカルチャットで動作し、チャットのシステムプロンプトがキャラクターを決めます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "실험적 기능입니다. 통화가 대화가 됩니다. 모델이 먼저 말하고, 답을 짧게 하며, 오랫동안 조용하면 아직 있는지 묻습니다. 끝난 문장은 보내기를 누르지 않아도 전송되지만 도구가 꺼져 있어 이 Mac에서 아무것도 실행되지 않습니다. 프로젝트 밖의 로컬 채팅에서 작동하며, 채팅의 시스템 프롬프트가 캐릭터를 정합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Experimenteel. Het gesprek wordt een echt gesprek: het model neemt op, houdt zijn antwoorden kort en vraagt na een lange stilte of je er nog bent. Elke afgemaakte zin wordt verstuurd zonder op Verstuur te drukken, met tools uitgeschakeld, zodat er niets op deze Mac wordt uitgevoerd. Werkt in een lokale chat buiten een project, en de systeemprompt van de chat bepaalt het personage."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eksperymentalne. Rozmowa staje się pogawędką: model odzywa się pierwszy, odpowiada krótko i po długiej ciszy pyta, czy nadal tam jesteś. Każde dokończone zdanie jest wysyłane bez naciskania Wyślij, z wyłączonymi narzędziami, więc na tym Macu nic się nie uruchamia. Działa w lokalnym czacie poza projektem, a prompt systemowy czatu określa postać."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Experimental. A chamada vira uma conversa: o modelo atende primeiro, mantém as respostas curtas e pergunta se você ainda está aí depois de um longo silêncio. Cada frase terminada é enviada sem apertar Enviar, com as ferramentas desativadas, então nada é executado neste Mac. Funciona em um chat local fora de um projeto, e o prompt de sistema do chat define o personagem."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экспериментально. Звонок становится разговором: модель отвечает первой, говорит коротко и после долгой тишины спрашивает, на связи ли вы. Каждое законченное предложение отправляется без нажатия «Отправить», с выключенными инструментами, поэтому на этом Mac ничего не запускается. Работает в локальном чате вне проекта, а системный промпт чата задаёт персонажа."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Experimentellt. Samtalet blir ett riktigt samtal: modellen svarar först, håller svaren korta och frågar om du är kvar efter en lång tystnad. Varje färdig mening skickas utan att du trycker på Skicka, med verktygen avstängda, så att inget körs på den här Macen. Fungerar i en lokal chatt utanför ett projekt, och chattens systemprompt bestämmer karaktären."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deneysel. Arama bir sohbete dönüşür: model önce konuşur, yanıtlarını kısa tutar ve uzun bir sessizlikten sonra hâlâ orada olup olmadığınızı sorar. Biten her cümle Gönder'e basmadan gönderilir, araçlar kapalıdır, bu yüzden bu Mac'te hiçbir şey çalıştırılmaz. Bir projenin dışındaki yerel bir sohbette çalışır ve sohbetin sistem istemi karakteri belirler."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Експериментально. Дзвінок стає розмовою: модель відповідає першою, говорить коротко й після довгої тиші питає, чи ви ще на зв'язку. Кожне закінчене речення надсилається без натискання «Надіслати», з вимкненими інструментами, тож на цьому Mac нічого не запускається. Працює в локальному чаті поза проєктом, а системний промпт чату задає персонажа."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thử nghiệm. Cuộc gọi trở thành một cuộc trò chuyện: mô hình lên tiếng trước, trả lời ngắn gọn và hỏi bạn còn đó không sau một khoảng lặng dài. Mỗi câu nói xong được gửi mà không cần bấm Gửi, với công cụ đã tắt, nên không có gì chạy trên máy Mac này. Hoạt động trong cuộc trò chuyện cục bộ ngoài dự án, và lời nhắc hệ thống của cuộc trò chuyện quyết định nhân vật."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实验性功能。通话变成一场对话：模型先开口，回复保持简短，长时间沉默后会问你是否还在。每句说完的话无需按发送就会发出，且工具已关闭，因此这台 Mac 上不会运行任何东西。适用于项目之外的本地聊天，由聊天的系统提示词决定角色。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "實驗性功能。通話變成一場對話：模型先開口，回覆保持簡短，長時間沉默後會問你是否還在。每句說完的話無需按傳送就會送出，且工具已關閉，因此這台 Mac 上不會執行任何東西。適用於專案之外的本機聊天，由聊天的系統提示詞決定角色。"
+          }
+        }
+      }
+    },
+    "Echo cancellation is off for this microphone. Use headphones to avoid the reply interrupting itself.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إلغاء الصدى متوقف لهذا الميكروفون. استخدم سماعات الرأس حتى لا يقاطع الرد نفسه."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Echounterdrückung ist für dieses Mikrofon aus. Verwende Kopfhörer, damit sich die Antwort nicht selbst unterbricht."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Echo cancellation is off for this microphone. Use headphones to avoid the reply interrupting itself."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La cancelación de eco está desactivada para este micrófono. Usa auriculares para que la respuesta no se interrumpa a sí misma."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L'annulation de l'écho est désactivée pour ce micro. Utilisez un casque pour que la réponse ne s'interrompe pas elle-même."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ביטול ההד כבוי למיקרופון הזה. השתמשו באוזניות כדי שהתשובה לא תקטע את עצמה."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इस माइक्रोफ़ोन के लिए इको रद्दीकरण बंद है। जवाब खुद को बीच में न रोके, इसके लिए हेडफ़ोन का उपयोग करें।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Peredam gema mati untuk mikrofon ini. Gunakan headphone agar balasan tidak memotong dirinya sendiri."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La cancellazione dell'eco è disattivata per questo microfono. Usa le cuffie perché la risposta non si interrompa da sola."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このマイクではエコーキャンセルがオフです。返答が自分自身をさえぎらないよう、ヘッドフォンを使ってください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 마이크에서는 에코 제거가 꺼져 있습니다. 응답이 스스로를 끊지 않도록 헤드폰을 사용하세요."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Echo-onderdrukking staat uit voor deze microfoon. Gebruik een koptelefoon zodat het antwoord zichzelf niet onderbreekt."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usuwanie echa jest wyłączone dla tego mikrofonu. Używaj słuchawek, aby odpowiedź nie przerywała samej siebie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O cancelamento de eco está desativado para este microfone. Use fones de ouvido para que a resposta não interrompa a si mesma."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подавление эха выключено для этого микрофона. Используйте наушники, чтобы ответ не перебивал сам себя."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ekoreduceringen är av för den här mikrofonen. Använd hörlurar så att svaret inte avbryter sig självt."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu mikrofon için yankı giderme kapalı. Yanıtın kendi kendini kesmemesi için kulaklık kullanın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Придушення луни вимкнено для цього мікрофона. Використовуйте навушники, щоб відповідь не перебивала сама себе."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khử tiếng vọng đang tắt với micrô này. Hãy dùng tai nghe để câu trả lời không tự ngắt chính nó."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此麦克风的回声消除已关闭。请戴耳机，以免回复打断自己。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此麥克風的回音消除已關閉。請戴耳機，以免回覆打斷自己。"
+          }
+        }
+      }
+    },
+    "The call voice stopped working. Replies use the system voice.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "توقف صوت المكالمة عن العمل. تستخدم الردود صوت النظام."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Anrufstimme funktioniert nicht mehr. Antworten nutzen die Systemstimme."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The call voice stopped working. Replies use the system voice."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La voz de la llamada dejó de funcionar. Las respuestas usan la voz del sistema."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La voix de l'appel ne fonctionne plus. Les réponses utilisent la voix du système."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "קול השיחה הפסיק לעבוד. התשובות משתמשות בקול המערכת."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "कॉल की आवाज़ ने काम करना बंद कर दिया। जवाब सिस्टम आवाज़ का उपयोग करते हैं।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suara panggilan berhenti bekerja. Balasan memakai suara sistem."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La voce della chiamata ha smesso di funzionare. Le risposte usano la voce di sistema."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通話の音声が動作しなくなりました。返答にはシステムの音声を使います。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "통화 음성이 작동을 멈췄습니다. 응답에는 시스템 음성을 사용합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De gespreksstem werkt niet meer. Antwoorden gebruiken de systeemstem."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Głos rozmowy przestał działać. Odpowiedzi używają głosu systemowego."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A voz da chamada parou de funcionar. As respostas usam a voz do sistema."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Голос звонка перестал работать. Ответы озвучиваются системным голосом."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Samtalsrösten slutade fungera. Svaren använder systemrösten."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arama sesi çalışmayı durdurdu. Yanıtlar sistem sesini kullanıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Голос дзвінка перестав працювати. Відповіді озвучуються системним голосом."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giọng cuộc gọi đã ngừng hoạt động. Câu trả lời dùng giọng hệ thống."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通话语音已停止工作。回复将使用系统语音。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通話語音已停止運作。回覆將使用系統語音。"
+          }
+        }
+      }
+    },
+    "The call voice does not fit in memory beside the chat model. Replies use the system voice.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يتسع صوت المكالمة في الذاكرة بجانب نموذج الدردشة. تستخدم الردود صوت النظام."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Anrufstimme passt neben dem Chatmodell nicht in den Speicher. Antworten nutzen die Systemstimme."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The call voice does not fit in memory beside the chat model. Replies use the system voice."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La voz de la llamada no cabe en la memoria junto al modelo de chat. Las respuestas usan la voz del sistema."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La voix de l'appel ne tient pas en mémoire à côté du modèle de discussion. Les réponses utilisent la voix du système."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "קול השיחה לא נכנס לזיכרון לצד מודל הצ'אט. התשובות משתמשות בקול המערכת."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "कॉल की आवाज़ चैट मॉडल के साथ मेमोरी में नहीं समाती। जवाब सिस्टम आवाज़ का उपयोग करते हैं।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suara panggilan tidak muat di memori bersama model obrolan. Balasan memakai suara sistem."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La voce della chiamata non entra in memoria accanto al modello di chat. Le risposte usano la voce di sistema."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通話の音声はチャットモデルと並べてメモリに収まりません。返答にはシステムの音声を使います。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "통화 음성이 채팅 모델과 함께 메모리에 들어가지 않습니다. 응답에는 시스템 음성을 사용합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De gespreksstem past niet naast het chatmodel in het geheugen. Antwoorden gebruiken de systeemstem."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Głos rozmowy nie mieści się w pamięci obok modelu czatu. Odpowiedzi używają głosu systemowego."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A voz da chamada não cabe na memória junto com o modelo de chat. As respostas usam a voz do sistema."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Голос звонка не помещается в память рядом с моделью чата. Ответы озвучиваются системным голосом."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Samtalsrösten får inte plats i minnet bredvid chattmodellen. Svaren använder systemrösten."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arama sesi, sohbet modelinin yanında belleğe sığmıyor. Yanıtlar sistem sesini kullanıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Голос дзвінка не вміщується в пам'ять поряд із моделлю чату. Відповіді озвучуються системним голосом."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giọng cuộc gọi không đủ bộ nhớ bên cạnh mô hình trò chuyện. Câu trả lời dùng giọng hệ thống."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通话语音无法与聊天模型一起放入内存。回复将使用系统语音。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通話語音無法與聊天模型一起放入記憶體。回覆將使用系統語音。"
+          }
+        }
+      }
+    },
+    "The chosen call voice is not available. Replies use the system voice.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "صوت المكالمة المختار غير متاح. تستخدم الردود صوت النظام."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die gewählte Anrufstimme ist nicht verfügbar. Antworten nutzen die Systemstimme."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The chosen call voice is not available. Replies use the system voice."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La voz de llamada elegida no está disponible. Las respuestas usan la voz del sistema."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La voix d'appel choisie n'est pas disponible. Les réponses utilisent la voix du système."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "קול השיחה שנבחר אינו זמין. התשובות משתמשות בקול המערכת."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "चुनी गई कॉल आवाज़ उपलब्ध नहीं है। जवाब सिस्टम आवाज़ का उपयोग करते हैं।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suara panggilan yang dipilih tidak tersedia. Balasan memakai suara sistem."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La voce di chiamata scelta non è disponibile. Le risposte usano la voce di sistema."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選んだ通話の音声は使用できません。返答にはシステムの音声を使います。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "선택한 통화 음성을 사용할 수 없습니다. 응답에는 시스템 음성을 사용합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De gekozen gespreksstem is niet beschikbaar. Antwoorden gebruiken de systeemstem."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wybrany głos rozmowy jest niedostępny. Odpowiedzi używają głosu systemowego."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A voz de chamada escolhida não está disponível. As respostas usam a voz do sistema."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выбранный голос звонка недоступен. Ответы озвучиваются системным голосом."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den valda samtalsrösten är inte tillgänglig. Svaren använder systemrösten."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seçilen arama sesi kullanılamıyor. Yanıtlar sistem sesini kullanıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вибраний голос дзвінка недоступний. Відповіді озвучуються системним голосом."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giọng cuộc gọi đã chọn không có sẵn. Câu trả lời dùng giọng hệ thống."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所选的通话语音不可用。回复将使用系统语音。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所選的通話語音無法使用。回覆將使用系統語音。"
+          }
+        }
+      }
+    },
+    "Persona mode works in a local chat outside a project. This call uses the composer.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يعمل وضع الشخصية في دردشة محلية خارج أي مشروع. تستخدم هذه المكالمة مربع الرسالة."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Persona-Modus funktioniert in einem lokalen Chat außerhalb eines Projekts. Dieser Anruf nutzt das Eingabefeld."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona mode works in a local chat outside a project. This call uses the composer."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El modo de personaje funciona en un chat local fuera de un proyecto. Esta llamada usa el cuadro de mensaje."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le mode personnage fonctionne dans une discussion locale hors projet. Cet appel utilise la zone de message."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מצב הדמות עובד בצ'אט מקומי מחוץ לפרויקט. השיחה הזו משתמשת בתיבת ההודעה."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "पर्सोना मोड किसी प्रोजेक्ट के बाहर स्थानीय चैट में काम करता है। यह कॉल संदेश बॉक्स का उपयोग करती है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mode persona berfungsi di obrolan lokal di luar proyek. Panggilan ini memakai kotak pesan."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La modalità personaggio funziona in una chat locale fuori da un progetto. Questa chiamata usa la casella del messaggio."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペルソナモードはプロジェクト外のローカルチャットで動作します。この通話はメッセージ欄を使います。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "페르소나 모드는 프로젝트 밖의 로컬 채팅에서 작동합니다. 이 통화는 메시지 입력란을 사용합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De personagemodus werkt in een lokale chat buiten een project. Dit gesprek gebruikt het berichtvak."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tryb postaci działa w lokalnym czacie poza projektem. Ta rozmowa używa pola wiadomości."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O modo persona funciona em um chat local fora de um projeto. Esta chamada usa a caixa de mensagem."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Режим персонажа работает в локальном чате вне проекта. Этот звонок использует поле сообщения."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personaläget fungerar i en lokal chatt utanför ett projekt. Det här samtalet använder meddelanderutan."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona modu bir projenin dışındaki yerel bir sohbette çalışır. Bu arama mesaj kutusunu kullanıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Режим персонажа працює в локальному чаті поза проєктом. Цей дзвінок використовує поле повідомлення."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chế độ nhân vật hoạt động trong cuộc trò chuyện cục bộ ngoài dự án. Cuộc gọi này dùng ô soạn tin."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "角色模式适用于项目之外的本地聊天。此通话使用输入框。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "角色模式適用於專案之外的本機聊天。此通話使用輸入框。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -22,6 +22,9 @@ protocol VoiceCallSpeechDetecting {
     ///   own output does not read as the user (half-duplex barge-in).
     mutating func process(_ samples: [Float], onsetScale: Float) -> [VoiceCallSpeechEvent]
     mutating func reset()
+    /// The silence after speech that makes this detector report `speechEnded`.
+    /// The call's endpointer may wait longer than this, never shorter.
+    var endSilenceSeconds: Double { get }
 }
 
 /// Constants for the call. Not settings in v1: a setting would be a
@@ -42,6 +45,9 @@ enum VoiceCallTuning {
     /// speaking, about +10 dB above the quiet-room onset. A sustained voice
     /// over headphones clears it, speaker bleed at normal volume does not.
     static let bargeInScale: Float = 3.0
+    /// The barge-in multiplier when voice processing removes the reply from
+    /// the input: what is left is mostly the user, so a smaller margin.
+    static let echoCancelledBargeInScale: Float = 1.5
     /// Audio the controller keeps while no recognizer is open and nobody is
     /// speaking, so the first words after an onset survive the recognizer
     /// opening.
@@ -52,6 +58,9 @@ enum VoiceCallTuning {
     static let deferredUtteranceSeconds: Double = 30
     /// Recent utterances shown in the panel.
     static let captionLimit = 4
+    /// Persona mode: silence on both sides before the next step of the
+    /// silence ladder (open-cascade's default).
+    static let silenceNudgeSeconds: Double = 8
 }
 
 struct VoiceCallEnergyDetector: VoiceCallSpeechDetecting {
@@ -74,6 +83,8 @@ struct VoiceCallEnergyDetector: VoiceCallSpeechDetecting {
         self.tuning = tuning
         frame.reserveCapacity(tuning.frameSamples)
     }
+
+    var endSilenceSeconds: Double { tuning.silenceSeconds }
 
     private var framesPerSecond: Double { Double(tuning.sampleRate) / Double(tuning.frameSamples) }
     private var onsetFrames: Int { max(1, Int((tuning.onsetSeconds * framesPerSecond).rounded(.up))) }

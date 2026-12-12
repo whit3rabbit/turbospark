@@ -60,7 +60,7 @@ final class VoiceCallNoPromptAtLaunchTests: XCTestCase {
         for name in ["State/AppModel+Persistence.swift", "App/TurboSparkApp.swift"] {
             let text = try String(contentsOf: sources.appendingPathComponent(name), encoding: .utf8)
             XCTAssertFalse(text.contains("voiceCall.start"), name)
-            XCTAssertFalse(text.contains("AudioCaptureVoiceSource("), name)
+            XCTAssertFalse(text.contains("VoiceCallAudioEngine("), name)
         }
     }
 

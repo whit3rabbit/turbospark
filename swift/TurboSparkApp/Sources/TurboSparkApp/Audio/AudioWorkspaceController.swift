@@ -45,6 +45,9 @@ final class AudioWorkspaceController: ObservableObject {
     @Published var familyCapabilities: [AudioFamilyCapability] = []
     @Published var search = ""
     @Published var isBusy = false
+    /// A voice call reads replies with the resident Qwen3-TTS or Breeze
+    /// model, so the idle unload leaves it loaded until the call ends.
+    var voiceCallHoldsModel = false
     @Published var isInstalling = false
     @Published var isRecording = false
     @Published var recordingSetupStatus: String?
@@ -1196,7 +1199,7 @@ final class AudioWorkspaceController: ObservableObject {
         idleTask?.cancel()
         idleTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(300))
-            guard !Task.isCancelled, let self, !self.isBusy, !self.isRecording else { return }
+            guard !Task.isCancelled, let self, !self.isBusy, !self.isRecording, !self.voiceCallHoldsModel else { return }
             let old = self.session; let oldAccess = self.modelAccessURL
             let oldQwen = self.qwenModel != nil || self.breezeModel != nil
             let oldIsolator = self.voiceIsolatorModel != nil || self.liveVoiceIsolator != nil

@@ -35,6 +35,7 @@ final class FakeCallAudio: VoiceCallAudioSource {
     var startError: Error?
     var onSamples: (@Sendable ([Float]) -> Void)?
     var onFailure: (@Sendable (String) -> Void)?
+    var echoCancelled = false
     func start(onSamples: @escaping @Sendable ([Float]) -> Void,
                onFailure: @escaping @Sendable (String) -> Void) async throws {
         starts += 1
@@ -92,6 +93,7 @@ final class CallHarness {
         code: "Code block skipped.", path: "a file path", link: "a link")
 
     init(decider: VoiceCallSubmitDeciding? = nil, autoSend: Bool = false,
+         persona: VoiceCallPersonaPort? = nil,
          sleep: @escaping VoiceCallDecisionRace.Sleep = { _ in try await Task.sleep(for: .seconds(3_600)) }) {
         autoSendOn = autoSend
         talkSwitch = VoiceCallTalkSwitch(now: { [unowned self] in self.clock })
@@ -112,7 +114,8 @@ final class CallHarness {
             placeholders: Self.placeholders,
             submitDecider: decider,
             autoSendEnabled: { [unowned self] in self.autoSendOn },
-            decisionTimeout: .milliseconds(10), decisionSleep: sleep, talk: talkSwitch)
+            decisionTimeout: .milliseconds(10), decisionSleep: sleep, talk: talkSwitch,
+            persona: persona)
     }
 
     /// Polls for a condition that depends on unstructured tasks.

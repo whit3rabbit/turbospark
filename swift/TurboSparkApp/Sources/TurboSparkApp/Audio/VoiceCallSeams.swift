@@ -124,6 +124,32 @@ protocol VoiceCallChatPort: AnyObject {
         _ text: String, chatID: UUID, decision: VoiceCallSubmitDecision, addressed: Bool) -> Bool
 }
 
+// MARK: Persona
+
+/// Whether a call runs in persona mode.
+enum VoiceCallPersonaStart: Equatable, Sendable {
+    /// The setting is off: the call is draft-first as before.
+    case off
+    /// Persona mode applies to the bound chat for this call.
+    case on
+    /// The setting is on but this chat cannot use it; the reason is shown.
+    case refused(String)
+}
+
+/// Persona call mode (tools off, short spoken replies). Separate from
+/// `VoiceCallChatPort` so normal mode keeps its "no general send" contract:
+/// these sends exist only while persona mode is on for the bound chat, and
+/// each is re-checked by `VoiceCallPersonaSubmitGate` at the moment it sends.
+@MainActor
+protocol VoiceCallPersonaPort: AnyObject {
+    func beginPersonaCall(chatID: UUID) -> VoiceCallPersonaStart
+    /// Starts a turn from the caller's line. Returns whether one started.
+    func submitPersonaUtterance(_ text: String, chatID: UUID) -> Bool
+    /// Starts a turn the caller did not speak (hello, silence ladder).
+    func startCallTurn(_ cue: VoiceCallCue, chatID: UUID) -> Bool
+    func endPersonaCall(chatID: UUID)
+}
+
 // MARK: Audio
 
 /// The microphone, as 16 kHz mono float blocks. A call persists no audio.
@@ -133,6 +159,27 @@ protocol VoiceCallAudioSource: AnyObject {
                onFailure: @escaping @Sendable (String) -> Void) async throws
     /// Releases the microphone. Safe to call when not started.
     func stop() async
+    /// The running capture removes the call's own playback from the input
+    /// (macOS voice processing), so barge-in can use a lower threshold.
+    var echoCancelled: Bool { get }
+    /// Why echo cancellation is off although the setting asked for it.
+    var echoCancellationNote: String? { get }
+}
+
+extension VoiceCallAudioSource {
+    var echoCancelled: Bool { false }
+    var echoCancellationNote: String? { nil }
+}
+
+/// The call's playback, on the same engine as the microphone so voice
+/// processing has the reference it cancels.
+@MainActor
+protocol VoiceCallAudioOutput: AnyObject {
+    /// Queues mono samples. `played` runs once they finished playing or were
+    /// dropped by `stopPlayback`, so a caller never waits forever.
+    func schedule(_ samples: [Float], sampleRate: Double, played: @escaping @MainActor () -> Void)
+    /// Drops everything queued and cuts what is playing.
+    func stopPlayback()
 }
 
 enum VoiceCallTranscriberEvent: Equatable, Sendable {
@@ -140,6 +187,9 @@ enum VoiceCallTranscriberEvent: Equatable, Sendable {
     case ready
     /// The recognizer died; the reason is user-facing.
     case stopped(String)
+    /// Everything committed so far this utterance, and the word still open.
+    /// The endpointer reads it; it is never shown or sent.
+    case partial(committed: String, openWord: String)
 }
 
 /// One utterance's recognizer. Created per turn and closed before any
@@ -168,4 +218,14 @@ protocol VoiceCallSpeaking: AnyObject {
     func speak(_ sentence: String)
     /// Cuts playback and drops the queue.
     func stop()
+    /// Called once per call before listening starts: loads a voice model.
+    /// Returns a user-facing note when the chosen voice is not used.
+    func prepareForCall() async -> String?
+    /// Called when the call ends or fails: releases what `prepareForCall` held.
+    func endCall()
+}
+
+extension VoiceCallSpeaking {
+    func prepareForCall() async -> String? { nil }
+    func endCall() {}
 }

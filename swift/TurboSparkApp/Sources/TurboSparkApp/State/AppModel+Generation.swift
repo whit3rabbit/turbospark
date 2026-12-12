@@ -96,9 +96,15 @@ extension AppModel {
         let turnMediaCapability = AppToolMediaCapability(
             supportsImageBearingToolResults: session.info.vision.active,
             maximumPixelCount: session.info.vision.maxPixels)
-        let turnAvailableTools = captureTurnTools(project: turnProject, session: session)
-        let turnAllowsToolCalls = (interactionMode == .projects && turnProject != nil)
-            || (interactionMode == .chat && chatToolsEnabled)
+        // Persona call mode (`AppModel+VoiceCallPersona`): read once, like
+        // the policy above. Its turns start without a press of Send, so they
+        // run with no tools at all; nil leaves every read below as it was.
+        let callPlan = voiceCallTurnPlan(chatID: chatID)
+        let turnAvailableTools = callPlan != nil
+            ? TurnAvailableTools(definitions: []) : captureTurnTools(project: turnProject, session: session)
+        let turnAllowsToolCalls = callPlan == nil
+            && ((interactionMode == .projects && turnProject != nil)
+                || (interactionMode == .chat && chatToolsEnabled))
         // **THE NATIVE LANE IS DECIDED ONCE PER TURN** (`AppModel+NativeToolCalling`).
         // When on, the engine renders the offered tools' full definitions and
         // parses the checkpoint's own call markup; the prompt does not also
@@ -137,7 +143,7 @@ extension AppModel {
             // meter refresh or an ordinary transcript redraw.
             prepareToolOutputProjectionsForPrompt(chatID: chatID)
         }
-        let turnReasoning = reasoning
+        let turnReasoning: GenerateOptions.Reasoning = callPlan != nil ? .off : reasoning
 
         // Per-chat sampling: the chat's own override when it carries one,
         // the app-wide settings otherwise. Resolved from `chatID`, never the
@@ -148,6 +154,7 @@ extension AppModel {
         var options = samplingOptions(chatID: chatID)
         options.reasoning = turnReasoning
         options.tools = nativeToolSpecs
+        if callPlan != nil { options.temperature = VoiceCallTurnPlan.temperature }
         let requestedNewTokens = options.maxNewTokens
         let continuationEnabled = autoContinuationEnabled
 
@@ -188,7 +195,7 @@ extension AppModel {
                         chatIndex: chatIndex, project: turnProject,
                         availableTools: turnAvailableTools,
                         reasoning: turnReasoning, mediaCapability: turnMediaCapability,
-                        nativeToolLane: nativeLane)
+                        nativeToolLane: nativeLane, callPlan: callPlan)
                 }
                 // **AUTO-COMPACTION, BEFORE THE FIT.** Near the window the
                 // choice used to be the no-room error below or `fitWindow`'s
@@ -213,7 +220,8 @@ extension AppModel {
                     turnHistoryProjection = self.buildAppendOnlyHistoryProjection(
                         chatIndex: currentChatIndex, project: turnProject,
                         availableTools: turnAvailableTools, reasoning: turnReasoning,
-                        mediaCapability: turnMediaCapability, nativeToolLane: nativeLane)
+                        mediaCapability: turnMediaCapability, nativeToolLane: nativeLane,
+                        callPlan: callPlan)
 
                     let compacted = await self.runAutoCompactionIfNeeded(
                         chatID: turnChatID, project: turnProject,
@@ -231,7 +239,8 @@ extension AppModel {
                         turnHistoryProjection = self.buildAppendOnlyHistoryProjection(
                             chatIndex: refreshed, project: turnProject,
                             availableTools: turnAvailableTools, reasoning: turnReasoning,
-                            mediaCapability: turnMediaCapability, nativeToolLane: nativeLane)
+                            mediaCapability: turnMediaCapability, nativeToolLane: nativeLane,
+                            callPlan: callPlan)
                     }
                 }
                 // **THE PROMPT BUDGET IS THE WINDOW MINUS WHAT GENERATION

@@ -509,6 +509,16 @@ public final class AppModel: ObservableObject {
     @Published var voiceCallDeciderModelID: String?
     /// The call's microphone by Core Audio UID, or nil for the system default.
     @Published var voiceCallMicrophoneUID: String?
+    /// The call's voice, echo cancellation and persona mode.
+    @Published var voiceCallVoice = VoiceCallVoiceSettings()
+    /// The chat a persona call is running on, nil when none. In memory
+    /// only: persona mode lasts one call (`AppModel+VoiceCallPersona`).
+    var voiceCallPersonaChatID: UUID?
+    /// The caller's lines so far this call, seeding the reply-length draw.
+    var voiceCallPersonaTurnIndex = 0
+    /// The next persona turn's transient note and cue, consumed by it.
+    var voiceCallPendingNote: String?
+    var voiceCallPendingCue: VoiceCallCue?
     /// The second resident session for a dedicated decider model. Built on
     /// first use and empty until a call with auto-send on asks for it.
     lazy var voiceCallDeciderHost: VoiceCallDeciderHost = makeVoiceCallDeciderHost()

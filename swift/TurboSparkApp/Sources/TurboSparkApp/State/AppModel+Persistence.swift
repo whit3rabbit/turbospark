@@ -112,6 +112,7 @@ extension AppModel {
         self.voiceCallAutoSendEnabled = settings.voiceCallAutoSendEnabled
         self.voiceCallDeciderModelID = settings.voiceCallDeciderModelID
         self.voiceCallMicrophoneUID = settings.voiceCallMicrophoneUID
+        self.voiceCallVoice = settings.voiceCallVoice
         self.browserSettings = settings.browser
         self.computerUseSettings = settings.computerUse
         self.networkPolicy = settings.networkPolicy
@@ -305,6 +306,7 @@ extension AppModel {
             voiceCallAutoSendEnabled: voiceCallAutoSendEnabled,
             voiceCallDeciderModelID: voiceCallDeciderModelID,
             voiceCallMicrophoneUID: voiceCallMicrophoneUID,
+            voiceCallVoice: voiceCallVoice,
             alwaysStartInGhostMode: alwaysStartInGhostMode,
             offPeakEnabled: offPeakEnabled,
             rootlessPermissionMode: activePermissionMode.rawValue,

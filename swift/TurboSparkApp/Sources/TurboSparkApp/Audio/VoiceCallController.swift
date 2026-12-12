@@ -68,6 +68,9 @@ final class VoiceCallController: ObservableObject {
     var decisionTimeoutProvider: (@MainActor () -> Duration?)?
     var onDecisionCancelled: (@MainActor () -> Void)?
     private var detector: VoiceCallSpeechDetecting
+    /// Builds the detector for each call, so a VAD installed after the
+    /// controller was made is used. nil keeps the one given at init.
+    var makeDetector: (@MainActor () -> VoiceCallSpeechDetecting)?
     private var planner: VoiceCallSpeechPlanner
 
     private var transcriber: VoiceCallTranscribing?
@@ -80,9 +83,27 @@ final class VoiceCallController: ObservableObject {
 
     private enum Utterance { case none, active, ended }
     private var utterance: Utterance = .none
+    /// The detector heard the end of speech, and the endpointer wants more
+    /// silence before the turn ends (samples heard so far). nil otherwise.
+    private var endHold: Int?
+    /// The open recognizer's committed text and open word, for the endpointer.
+    private var partialCommitted = ""
+    private var partialOpenWord = ""
     private var finishInFlight = false
     /// Recent 16 kHz audio while no recognizer is open (see `VoiceCallTuning`).
     private var rollingBuffer: [Float] = []
+
+    /// Persona mode (nil: normal draft-first mode only).
+    private let persona: VoiceCallPersonaPort?
+    private var personaActive = false
+    private var greeted = false
+    /// Silence on both sides while listening, in samples, for the ladder.
+    private var quietSamples = 0
+    /// The next ladder step; reset when the caller speaks.
+    private var nextCue: VoiceCallCue = .nextWord
+    /// The give-up line was asked for: the call ends once it has been read.
+    private var hangUpAfterReply = false
+    var silenceNudgeSeconds = VoiceCallTuning.silenceNudgeSeconds
 
     private var turnRunning = false
     /// The running turn started while the call was listening, so its reply
@@ -101,7 +122,9 @@ final class VoiceCallController: ObservableObject {
          autoSendEnabled: @escaping @MainActor () -> Bool = { false },
          decisionTimeout: Duration = VoiceCallTuning.decisionTimeout,
          decisionSleep: @escaping VoiceCallDecisionRace.Sleep = { try await Task.sleep(for: $0) },
-         talk: VoiceCallTalkSwitch? = nil) {
+         talk: VoiceCallTalkSwitch? = nil,
+         persona: VoiceCallPersonaPort? = nil) {
+        self.persona = persona
         let talk = talk ?? VoiceCallTalkSwitch()
         self.talk = talk
         self.submitDecider = submitDecider
@@ -177,8 +200,21 @@ final class VoiceCallController: ObservableObject {
             return
         }
         boundChatID = chat.selectedChatID
+        if let makeDetector { detector = makeDetector() }
         resetSession()
+        switch persona?.beginPersonaCall(chatID: chat.selectedChatID) ?? .off {
+        case .off: personaActive = false
+        case .on: personaActive = true
+        case .refused(let reason):
+            personaActive = false
+            addCaption(.note, reason)
+        }
         notice = AppStrings.localized("Preparing live text. The first time on this Mac can take a few minutes.")
+        // The voice loads before listening, so the first reply is not the
+        // one that pays for it. A voice that cannot load says why.
+        let voiceNote = await speaker.prepareForCall()
+        guard epoch == mine, state == .preparing else { speaker.endCall(); return }
+        if let voiceNote { addCaption(.note, voiceNote) }
         openTranscriber()
         do {
             try await audio.start(
@@ -194,19 +230,26 @@ final class VoiceCallController: ObservableObject {
             return
         }
         // End was pressed while the microphone was opening.
-        if epoch != mine { await audio.stop() }
+        if epoch != mine { await audio.stop(); return }
+        if let note = audio.echoCancellationNote { addCaption(.note, note) }
     }
 
     /// Ends the call from any state and releases the microphone.
     func end() {
         guard state.isActive else { refusal = nil; return }
         epoch += 1
-        speaker.stop()
+        speaker.endCall()
+        endPersona()
         cancelTranscriber()
         releaseMicrophone()
         resetSession()
         notice = nil
         setState(.idle)
+    }
+
+    private func endPersona() {
+        if personaActive, let boundChatID { persona?.endPersonaCall(chatID: boundChatID) }
+        personaActive = false
     }
 
     func dismissRefusal() { refusal = nil }
@@ -215,6 +258,11 @@ final class VoiceCallController: ObservableObject {
         talk.clear()
         decisionToken = nil
         utterance = .none
+        endHold = nil
+        greeted = false
+        quietSamples = 0
+        nextCue = .nextWord
+        hangUpAfterReply = false
         finishInFlight = false
         rollingBuffer.removeAll()
         turnRunning = false
@@ -233,7 +281,8 @@ final class VoiceCallController: ObservableObject {
         guard state.isActive else { return }
         talk.clear()
         decisionToken = nil
-        speaker.stop()
+        speaker.endCall()
+        endPersona()
         cancelTranscriber()
         releaseMicrophone()
         utterance = .none
@@ -340,10 +389,58 @@ final class VoiceCallController: ObservableObject {
         case .idle, .paused, .failed: return
         case .preparing, .listening, .thinking, .speaking: break
         }
-        let scale: Float = state == .speaking ? VoiceCallTuning.bargeInScale : 1
+        let scale: Float = state == .speaking
+            ? (audio.echoCancelled ? VoiceCallTuning.echoCancelledBargeInScale : VoiceCallTuning.bargeInScale)
+            : 1
         let events = detector.process(samples, onsetScale: scale)
         if let transcriber { transcriber.feed(samples) } else { appendRolling(samples) }
+        let holding = endHold != nil
         for event in events { handle(event) }
+        if holding { holdEnd(samples.count) }
+        countSilence(samples.count)
+    }
+
+    /// Persona mode's silence ladder: after a long silence on both sides,
+    /// ask the model for the next step (whose turn, are you there, goodbye).
+    private func countSilence(_ samples: Int) {
+        guard personaActive, state == .listening, utterance == .none, !finishInFlight,
+              !speaker.isSpeaking, !turnRunning, !chat.isTurnBusy, let boundChatID else {
+            quietSamples = 0
+            return
+        }
+        quietSamples += samples
+        guard quietSamples >= Int(silenceNudgeSeconds * 16_000) else { return }
+        quietSamples = 0
+        let cue = nextCue
+        guard persona?.startCallTurn(cue, chatID: boundChatID) == true else { return }
+        if cue == .giveUp { hangUpAfterReply = true }
+        nextCue = cue.next ?? .giveUp
+    }
+
+    /// Counts silence after a detected end until the endpointer's wait is
+    /// met. The wait is re-read each block: text committed late can shorten
+    /// or lengthen it.
+    private func holdEnd(_ samples: Int) {
+        guard let heard = endHold else { return }
+        guard utterance == .active, state == .listening || state == .preparing else { endHold = nil; return }
+        let total = heard + samples
+        if total >= extraEndSilenceSamples() {
+            endHold = nil
+            endUtterance()
+        } else {
+            endHold = total
+        }
+    }
+
+    /// Silence the endpointer wants beyond what the detector already waited.
+    private func extraEndSilenceSamples() -> Int {
+        let required = VoiceCallEndpointer.requiredSilence(committed: partialCommitted, openWord: partialOpenWord)
+        return max(0, Int(((required - detector.endSilenceSeconds) * 16_000).rounded()))
+    }
+
+    private func endUtterance() {
+        utterance = .ended
+        finishUtteranceIfPossible()
     }
 
     private func appendRolling(_ samples: [Float]) {
@@ -362,6 +459,11 @@ final class VoiceCallController: ObservableObject {
                 // utterance that already was (never stale: `.none` means new).
                 utteranceAddressed = talk.isTalking || (utterance != .none && utteranceAddressed)
                 talk.speechOnset()
+                // Speech resumed inside the endpointer's wait: same utterance.
+                endHold = nil
+                // The caller is here: the silence ladder starts over.
+                nextCue = .nextWord
+                hangUpAfterReply = false
                 utterance = .active
             case .thinking:
                 // Speech while a turn runs is dropped, never queued.
@@ -373,8 +475,11 @@ final class VoiceCallController: ObservableObject {
             }
         case .speechEnded:
             guard utterance == .active else { return }
-            utterance = .ended
-            finishUtteranceIfPossible()
+            if extraEndSilenceSamples() > 0 {
+                endHold = 0
+            } else {
+                endUtterance()
+            }
         }
     }
 
@@ -401,6 +506,8 @@ final class VoiceCallController: ObservableObject {
         let token = UUID()
         transcriberToken = token
         transcriberReady = false
+        partialCommitted = ""
+        partialOpenWord = ""
         let created = makeTranscriber { [weak self] event in self?.transcriberEvent(event, token: token) }
         transcriber = created
         if utterance != .none, !rollingBuffer.isEmpty { created.feed(rollingBuffer) }
@@ -428,8 +535,16 @@ final class VoiceCallController: ObservableObject {
                 setState(.listening)
             }
             finishUtteranceIfPossible()
+            // Persona mode answers the phone: the model speaks first, once.
+            if personaActive, !greeted, state == .listening, utterance == .none, let boundChatID {
+                greeted = true
+                _ = persona?.startCallTurn(.hello, chatID: boundChatID)
+            }
         case .stopped(let reason):
             fail(reason)
+        case .partial(let committed, let openWord):
+            partialCommitted = committed
+            partialOpenWord = openWord
         }
     }
 
@@ -455,6 +570,7 @@ final class VoiceCallController: ObservableObject {
         if utterance == .ended { utterance = .none }
         // Mute, a turn or a failure can land while the recognizer closes.
         guard state == .listening || state == .preparing else { return }
+        if personaActive, sendPersona(text) { return }
         let candidate = deliver(text)
         if let candidate, beginDecision(candidate, addressed: addressed, epoch: mine) { return }
         openTranscriber()
@@ -476,6 +592,16 @@ final class VoiceCallController: ObservableObject {
         chat.draft = existing.isEmpty ? trimmed : existing + " " + trimmed
         draftReady = true
         return existing.isEmpty ? trimmed : nil
+    }
+
+    /// Persona mode sends the caller's line as a turn at once (tools are off
+    /// for it). A refused send falls back to the composer, as normal mode.
+    private func sendPersona(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let boundChatID, chat.selectedChatID == boundChatID,
+              persona?.submitPersonaUtterance(trimmed, chatID: boundChatID) == true else { return false }
+        addCaption(.you, trimmed)
+        return true
     }
 
     // MARK: Auto-send
@@ -604,6 +730,11 @@ final class VoiceCallController: ObservableObject {
     private func returnToListening() {
         callTurn = false
         replySuppressed = false
+        quietSamples = 0
+        if hangUpAfterReply {
+            end()
+            return
+        }
         if state == .listening {
             // A barge-in whose recognition waited for this turn to end.
             openTranscriber()
@@ -635,6 +766,12 @@ final class VoiceCallController: ObservableObject {
     private func releaseMicrophone() {
         let source = audio
         Task { await source.stop() }
+    }
+
+    /// A note from a seam (the speaker fell back to the system voice).
+    func addNote(_ text: String) {
+        guard state.isActive else { return }
+        addCaption(.note, text)
     }
 
     private func addCaption(_ speaker: VoiceCallCaption.Speaker, _ text: String) {
