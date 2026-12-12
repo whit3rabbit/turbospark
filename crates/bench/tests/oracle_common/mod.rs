@@ -145,6 +145,15 @@ pub fn run_oracle_over_cases(
     )
 }
 
+/// The row this chip takes from `baselines`, printed as every oracle does.
+#[allow(dead_code)]
+pub fn chip_baseline(baselines: &[ChipBaseline]) -> Option<&ChipBaseline> {
+    let brand = chip_brand_string();
+    brand
+        .as_deref()
+        .and_then(|b| baselines.iter().find(|row| b.contains(row.brand_substr)))
+}
+
 /// Same protocol with an explicit cache size for large expert families.
 #[allow(dead_code, clippy::too_many_arguments)]
 pub fn run_oracle_over_cases_with_slots(
@@ -178,8 +187,32 @@ pub fn run_oracle_over_cases_with_slots(
     }
 
     eprintln!("memory_oracle: {max_new} max_new, {slots} expert slots");
-    let (mut runner, tokenizer) =
+    let (runner, tokenizer) =
         open_model_runner_with_context(dir, slots, max_context).expect("real install should open");
+    run_oracle_on_runner(
+        runner,
+        &tokenizer,
+        baseline,
+        unknown_ceiling_mib,
+        max_context,
+        max_new,
+        cases,
+    );
+}
+
+/// The oracle body on a runner the caller opened, for an arm the shared
+/// opener cannot reach (Qwen 3.6's resident experts, which are explicit-only
+/// and never picked by `auto`). Same assertions as every other oracle.
+#[allow(dead_code)]
+pub fn run_oracle_on_runner(
+    mut runner: runtime::RealForwardRunner,
+    tokenizer: &tokenizer::MfTokenizer,
+    baseline: Option<&ChipBaseline>,
+    unknown_ceiling_mib: u64,
+    max_context: u32,
+    max_new: u32,
+    cases: &[ProtocolCase],
+) {
     let mut sampler = AppMemorySampler::new();
 
     let mut measured = Vec::new();

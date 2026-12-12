@@ -639,8 +639,46 @@ does not fit. A resident verify needs routes that carry the expert id, a
 kernel that computes the blob address from one layer buffer plus the offset
 table built here, and GPU-written routes for all rows of the block.
 
-**Before any default:** the memory oracle with the wired table counted, the same
-pairs on a quieter host. A family-specific measured default needs its own
+**Memory oracle** (`qwen36_memory_oracle.rs`, 2026-12-12, shipped 9 GiB
+reserve, no override; frozen three-case protocol, 16 slots, 4,096 context).
+`real_qwen36_resident_install_peak_footprint_and_throughput_hold` opens
+resident by name and runs the shared oracle body (`run_oracle_on_runner`).
+Wired memory was sampled from `vm_stat` every second beside each run, idle
+about 2.35 GiB. Host: AC, load about 2, 89% memory free, the Claude app
+open.
+
+| | streamed | resident |
+|---|---:|---:|
+| peak `phys_footprint` | 1,588 MiB | 485 MiB |
+| system wired, peak above idle | +3.3 GiB | +19.2 GiB |
+| steady-state replay growth | +0.00 MiB | +0.00 MiB |
+| decode tok/s, short / medium / long | 46.5 / 44.4 / 41.0 | 90.0 / 86.6 / 77.8 |
+| long-synthesis prefill (2,940 tokens) | 65.0 s | 28.1 s |
+
+Both pass (every case `endOfTurn`, under the 1,700 MiB ceiling and the 25
+tok/s floor); the resident run printed `[engaged] qwen_gpu_routing`. Its
+real cost is the wired table: about 19.7 GiB in all against about 4.9 GiB
+streamed at 16 slots, which `phys_footprint` does not show.
+
+**Paired performance on the shipped build** (same day and host, HEAD
+`dc3542fb`, code prompt, 128 new tokens, one discarded warmup per arm, four
+rounds in rotated order SMR, RMS, MRS, SRM):
+
+| arm | tok/s, four rounds | median |
+|---|---|---:|
+| streamed (96 auto slots) | 53.9, 54.2, 54.1, 55.1 | 54.1 |
+| mapped | 64.1, 63.5, 64.4, 64.2 | 64.2 |
+| resident | 100.5, 99.8, 100.0, 100.1 | 100.1 |
+
+1.85x streamed and 1.56x mapped, reproducing the earlier set within 1%.
+All 15 outputs, warmups included, share one digest. Peak wired system-wide
+was 21.8 GiB on mapped and resident, 10.1 to 10.8 GiB on streamed (its
+96-slot cache).
+
+**Before any default:** these rows come from one 36 GB machine with its
+memory mostly free. A default would still need the loaded-host behavior
+answered (mapped collapsed under desktop load at this reserve) and a
+family verdict. A family-specific measured default needs its own
 verdict (root `AGENTS.md`).
 
 ## Not done
