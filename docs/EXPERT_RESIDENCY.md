@@ -430,16 +430,22 @@ the streamed rule. The streamer is still opened, at top-k slots, and never
 read. Measurements and the exactness caveat are in
 `docs/INKLING2_PHASE0.md` and `crates/lab/families/inkling2_loop.json`.
 
-## Qwen 3.6 35B-A3B: GPU-resident routing not built (2026-12-11)
+## Qwen 3.6 35B-A3B: mapped residency and GPU routing (2026-12-11, 2026-12-12)
 
 Question: llama.cpp and Splash keep every expert in GPU memory and route on
 the GPU. Should `QwenGdnMoe` get a `resident` flow like Inkling 2's?
 
-**Not on a 36 GB Mac in ordinary use, and not built.** The install
-(`~/models/qwen36-35b-a3b-dflash2.gturbo`, 40 layers, 256 INT4 g64 experts of
-1.69 MiB, 16.88 GiB table, 1.74 GiB resident) is the same table size as Drama
-3's trunk above. A resident or GPU-routed design needs all of it wired, and
-on this machine that is the state the guard exists to refuse.
+**Verdict: the lever is real and the host decides whether it is usable.**
+The install (`~/models/qwen36-35b-a3b-dflash2.gturbo`, 40 layers, 256 INT4
+g64 experts of 1.69 MiB, 16.88 GiB table, 1.74 GiB resident) is the same
+table size as Drama 3's trunk above. With desktop memory freed, mapped
+decodes about 1.2x faster than streamed with an identical greedy stream, and
+the remaining wall time is mostly the 40 per-layer host syncs that GPU
+routing would remove. Under ordinary desktop memory load, mapped collapses
+and even streamed loses a third of its speed. Nothing here is built yet; the
+fit guard still refuses mapped on this install at its 10 GiB reserve.
+
+### Memory-loaded host (2026-12-11)
 
 **Host state, so none of the numbers below is a benchmark.** Apple M4 Max,
 36 GB, AC power, CPU quiet (load from the measuring build decayed, no compile
@@ -456,13 +462,11 @@ one code prompt (52 prompt tokens, 128 new), `TURBOSPARK_PHASES=1`.
 | streamed, 192 slots | 30.4 | 15.6 ms/token | 14.9 ms/token | 89.1% | 13.4 GiB |
 | mapped, reserve forced to 9 GiB | about 0.13 (80 tokens in 10 min, stopped) | | | | |
 
-- **The mapped ceiling could not be measured here.** With the reserve
-  lowered by a local, uncommitted patch (mapped fits at a 9 GiB reserve:
+- **Mapped collapsed under this load.** With the reserve lowered by a
+  local, uncommitted patch (mapped fits at a 9 GiB reserve:
   16.88 + 1.74 + 9 <= 28.08), the run reproduced the 2026-10-15 collapse.
   Only 8.6 GiB was wired system-wide while it ran, so the driver was not
-  holding the table. The 10 GiB reserve is evidence-based for this table
-  size: the probe above (calm host fast, ordinary load collapses at 40
-  layers) and this run agree. Do not lower it.
+  holding the table.
 - **More resident memory is slower, not faster, on this host, and the loss
   is not in pread.** A second pass with `TURBOSPARK_EXPERT_DISK_IO=1`, run
   ABAB (96, 192, 96, 192 slots; 35.2, 31.4, 35.8, 31.4 tok/s):
@@ -481,13 +485,52 @@ one code prompt (52 prompt tokens, 128 new), `TURBOSPARK_PHASES=1`.
   pressure would fit, and would hit a design that wires the whole table
   harder. The per-token figures divide by 179 forward passes (prefill
   included), as the phase footer does.
-- **The headroom is real on a machine with room.** GPU busy was about
-  7.1 ms/token (cb1 5.70, routed 0.81, final 0.58), roughly 140 tok/s of GPU
-  work, against 26 to 29 ms/token wall. The gap is pread plus 40 host syncs
-  per token. On Drama 3's identical table a calm host decoded mapped at
-  29.5 ms per frame against 48 ms streamed (above).
 
-**What a resident flow would take, for a 48 GB or larger Mac.** The GPU
+### Memory freed (2026-12-12)
+
+Same machine, binary, prompt and flags, after the MCP servers of about ten
+agent sessions, Brave and other desktop apps were closed: 9.6 GiB free, swap
+0.6 GB, compressor 0.9 GiB, about 14.4 GiB non-reclaimable (anonymous,
+compressor and wired). AC power, load average about 2.9, no compile running.
+Still not an idle machine (the Claude app and one agent session were open),
+so these are interleaved ratios, not frozen rows. A discarded mapped run
+(cold page cache: 58.0 tok/s, prefill 7.5 s) and a discarded streamed run
+came first, then four pairs in ABBA order. Mapped uses the 9 GiB reserve
+patch; streamed is the default 96 auto slots.
+
+| pair | streamed tok/s | mapped tok/s | ratio |
+|---|---:|---:|---:|
+| 1 (S then M) | 54.8 | *57.7* | *1.05* |
+| 2 (M then S) | 51.0 | 66.2 | 1.30 |
+| 3 (S then M) | 55.0 | 64.4 | 1.17 |
+| 4 (M then S) | 54.1 | 66.4 | 1.23 |
+
+- **Mapped about 1.2x.** Median 54.5 streamed against 65.3 mapped. Pair 1's
+  mapped arm is set apart: its prefill read 2.06 s against 0.60 to 1.33 s
+  for the other mapped arms, so its page cache was still warming after the
+  streamed runs; its decode is in the table for completeness.
+- **Engaged and exact.** Every mapped arm read `expert io (pread): 0.0 ms`
+  and a 100% hit rate, and wired memory peaked at 22.3 GiB system-wide (the
+  table held). All ten runs, warmups included, produced one greedy output
+  digest.
+- **Streamed itself is memory-bound under load.** The same streamed arm went
+  from 35 to 39 tok/s (loaded) to 51 to 55 tok/s (freed). Its pread fell from
+  about 15 to 2.7 to 4.2 ms/token, since the page cache now holds the table.
+  Any qwen36 streamed number taken on a loaded host understates the engine.
+- **What GPU routing would remove.** Mapped decode is 15.1 ms/token wall
+  (66 tok/s) against 6.7 ms/token of GPU busy (cb1 5.5, routed 0.6, final
+  0.6). The layer cb1 wait is 9.3 ms/token, so about 8 ms/token is host
+  round trips, not GPU work. GPU routing removes those 40 waits. That gap is
+  an upper bound on the gain, not a forecast: the submissions it merges also
+  carry encode cost.
+- **The reserve.** On this host the table held at 22.3 GiB wired, under the
+  28.08 GiB working set, while the guard's 10 GiB reserve refuses the
+  install by 0.54 GiB. That is one run on one freed host, against the
+  loaded-host collapse above and Drama 3's probe. It does not license
+  lowering the reserve. Lowering it, or adding an opt-in to go past it, is
+  the user's call (decided 2026-10-15: refused by name past the budget).
+
+**What a GPU-routed flow would take.** The GPU
 parts exist. `inkling2_gguf_bind_rows` already writes `RoutedBlobs` device
 pointers (`layer + e * stride`) from GPU-selected ids, and `moe.metal`'s
 INT4 phase kernels read the same `RoutedBlobs` struct. Missing pieces:
