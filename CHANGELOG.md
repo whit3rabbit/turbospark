@@ -26,6 +26,12 @@ when this file gets updated relative to the version bump and the tag.
 ### Fixed
 - The per-token MoE layer now writes the DFlash2 aux capture. Before this
   fix, a drafter on an MoE trunk read zeros.
+- Gemma 4 GGUF installs work again. Every Gemma 4 GGUF carries
+  `rope_freqs.weight`, which had been refused by name since 2026-08-10. It
+  is now checked by value as llama.cpp's zero-tail partial-rotation encoding
+  (as for LFM3) and refused if it is anything else. The catalog probe now
+  runs the install's header-only name pass, so it no longer reports RUNNABLE
+  for a GGUF whose tensor names the install refuses.
 
 ### Changed
 - Dense Qwen GDN (`qwen3_5`) chunked prefill now takes the batched arm for
