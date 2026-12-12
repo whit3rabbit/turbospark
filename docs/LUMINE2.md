@@ -126,8 +126,8 @@ per `complete()` call, one run, load average about 5 at start. Unfrozen:
 | 2 | corridor | 2 | 13.8 s |
 
 Replies were identical, step for step, to a run before the batched-prefill
-merge: step 0 is `<|action_start|>0 0 0` with six key slices of ` W` and
-`<|action_end|>`, steps 1 and 2 hold W on all six slices. A concurrent
+merge: step 0 is `<|action_start|>0 0 0`, five empty key slices, then ` W`
+in the sixth and `<|action_end|>`; steps 1 and 2 hold W on all six slices. A concurrent
 request got 409, and `/lumine/health` reported `history_frames` 2.
 
 The pre-merge run of the same three steps read 118.6 / 145.3 / 201.7 s, but
