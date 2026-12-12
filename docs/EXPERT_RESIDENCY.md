@@ -776,14 +776,24 @@ Known limits, kept as they are:
   frozen row depends on it. Admission (`resolve_expert_residency_for_install`)
   reads memory separately and does not know about the drafter, so it can
   report resident for an open that then streams.
-- The verify gate rides on `dflash_batched_verify_opens`, which on this
-  install (drafter config in the `dflash2/` sidecar) does not fire for
-  `--speculative-drafter dflash`: the open never caps the slots, and
-  generation fails at the first verify ("batched routed verify needs slot
-  indices below 32; this install has 96 slots"). That predates this change
-  (reproduced on `dc3542fb`). With headroom the same request would now
-  resolve resident and fail at the same verify. Fixing the predicate fixes
-  both.
+- The verify gate rides on `dflash_batched_verify_opens`. Before
+  2026-12-12 it counted only a named drafter block (`Fixed`, `Dflash2`), but
+  `--speculative-drafter dflash` at the default `--speculative auto` opens
+  the drafter through `DflashDraftPolicy::Auto`. That open never capped the
+  slots and failed at the first verify ("batched routed verify needs slot
+  indices below 32; this install has 96 slots"), reproduced on `dc3542fb`.
+  The predicate now counts `Auto` too
+  (`the_auto_drafter_policy_is_held_to_the_verify_bound`), and the real
+  install opens streamed with 32 auto slots and generates. A CLI, server or
+  app open with no drafter flag builds no drafter (`draft_policies` pins the
+  DFlash arm off when `resolve_drafter` picks MTP), so it keeps its full slot
+  count and can still pick resident. `open_with_slot_policy` (the steering
+  commands) reads `DflashDraftPolicy::Auto` from the environment and does
+  build the drafter on a carrying install, so it is capped too.
+- The app's Engine pane says Auto keeps experts streamed "for now" when
+  Resident fits the GPU but the engine declined it (memory in use or a
+  drafter). Its pre-open answer has no drafter, so the drafter case shows
+  that line only after an open.
 
 ## Not done
 
