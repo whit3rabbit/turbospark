@@ -89,6 +89,7 @@ pub use dflash_state::{
     DFLASH_SERVING_BLOCK, DFLASH_SERVING_BLOCK_TILE,
 };
 pub(crate) use hadamard::HadamardPlan;
+pub(crate) use moe::QwenGpuRouting;
 pub(crate) use mtp_state::MtpState;
 pub use mtp_state::{install_has_mtp_head, MtpDraftPolicy};
 pub(crate) use state::RealQwenState;

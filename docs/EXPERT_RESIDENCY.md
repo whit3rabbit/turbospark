@@ -420,9 +420,11 @@ because the collapse depends on load the open cannot see.
 
 A third mode, `resident`: the family copies every expert into its own GPU
 buffers at open, routes on the GPU and reads the selected experts in place,
-so a token needs no host round trip per layer. Only Inkling 2
-(`runtime::resident_residency_supported`) has the flow; other families refuse
-an explicit request by name. `auto` picks it there when the resident weights,
+so a token needs no host round trip per layer. Inkling 2 and, since
+2026-12-12, `QwenGdnMoe` (by name only, reading the mapped buffers in place;
+see the Qwen 3.6 section) have the flow
+(`runtime::resident_residency_supported`); other families refuse an explicit
+request by name. `auto` picks it there when the resident weights,
 the whole expert table and the mapped reserve fit Metal's working set
 (`model_io::mapped_residency_fits`, the same wiring bound; the Mini needs
 3.0 + 14.6 + 10 GiB of a 36 GB M4 Max's 28.1 GiB), and otherwise falls to
@@ -440,10 +442,13 @@ The install (`~/models/qwen36-35b-a3b-dflash2.gturbo`, 40 layers, 256 INT4
 g64 experts of 1.69 MiB, 16.88 GiB table, 1.74 GiB resident) is the same
 table size as Drama 3's trunk above. With desktop memory freed, mapped
 decodes about 1.2x faster than streamed with an identical greedy stream, and
-the remaining wall time is mostly the 40 per-layer host syncs that GPU
-routing would remove. Under ordinary desktop memory load, mapped collapses
-and even streamed loses a third of its speed. Nothing here is built yet; the
-fit guard still refuses mapped on this install at its 10 GiB reserve.
+the remaining wall time is mostly the 40 per-layer host syncs. GPU routing
+(`--expert-residency resident`, built 2026-12-12, section below) removes
+them: about 101 tok/s against 55 streamed, 1.8x, with a greedy stream that
+differs from streamed only through routing-weight rounding. Under ordinary
+desktop memory load, mapped collapses and even streamed loses a third of its
+speed. Resident is opt-in by name, never picked by `auto`, and the fit guard
+still refuses it (and mapped) on this install at its 10 GiB reserve.
 
 ### Memory-loaded host (2026-12-11)
 
@@ -530,41 +535,84 @@ patch; streamed is the default 96 auto slots.
   lowering the reserve. Lowering it, or adding an opt-in to go past it, is
   the user's call (decided 2026-10-15: refused by name past the budget).
 
-**What a GPU-routed flow would take.** The GPU
-parts exist. `inkling2_gguf_bind_rows` already writes `RoutedBlobs` device
-pointers (`layer + e * stride`) from GPU-selected ids, and `moe.metal`'s
-INT4 phase kernels read the same `RoutedBlobs` struct. Missing pieces:
+### GPU routing built: `--expert-residency resident` (2026-12-12)
 
-1. A softmax top-k select kernel matching `router_topk_gemma4` (rank by
-   logit, ties to the lower index, weights `exp(l - max) / sum` over the
-   top-k, written as f16 into `routing_w`). Inkling's select is sigmoid plus
-   bias, so it does not fit. Weight bits can differ from the host's `exp` by
-   an ulp before the f16 cast, so the quality gate must compare greedy
-   streams, not assume them equal.
-2. In `families/qwen/produce.rs`, under the resident mode: no per-layer
-   `commit_checked().wait_with_gpu_time()`, and `pass.use_read_buffer` on
-   each layer's buffer. The router histogram, pilot probe and prefetch read
-   the host and must be off in that mode.
-3. Residency itself: reuse the mapped buffers (no copy, same wiring) rather
-   than Inkling's copies, which add 16.88 GiB of anonymous footprint.
-   `resident_residency_supported` and `resident_experts_decision` already
-   apply the same fit guard, so it would be refused here automatically.
-4. **The DFlash2 batched verify.** It binds `slot_buffers[layer]` once per
-   layer into a `RoutedBlobsWide` of `gpu::MAX_PREFILL_EXPERT_BINDINGS` (32)
-   entries, and `MoePrefillRoute::slot` indexes that array. This install's
-   drafter verifies blocks of 8 tokens (`block_size` 8), which can touch up
-   to 64 distinct experts per layer, so a per-pass union does not fit 32
-   bindings. The resident verify needs routes that carry the
-   expert id and a kernel that computes `base + e * stride` from one layer
-   buffer (the `Inkling2ResidentLayer` indexed shape), plus GPU-written
-   routes so the verify also avoids the per-layer host read. Until then
-   `dflash_batched_verify_opens` must keep refusing it.
+On `QwenGdnMoe`, `resident` opens the same mapped layer buffers as `mapped`
+(no copy, no anonymous footprint) and decode routes on the GPU. The router
+GEMV writes logits, `qwen_router_softmax_topk_bind` (`moe.metal`) ranks them
+and writes the f16 weights and the `RoutedBlobs` pointers (layer buffer plus
+a per-expert offset table the open builds from the mapping's bounds-checked
+`expert_offset`), and the unchanged INT4-affine pair reads them. No layer
+commits or waits; a token is one command buffer. Prefill keeps the
+host-routed mapped arm. An open with `TURBOSPARK_ROUTER_HIST` or the pilot
+probe keeps host routing, since those read logits on the host.
 
-**Gates before it could become a default on any machine:** greedy stream
-identical to streamed on the real install, the memory oracle with the wired
-table counted (`phys_footprint` does not see it), and paired interleaved
-performance on a host where the 10 GiB reserve holds. A family-specific
-measured default needs its own verdict (root `AGENTS.md`).
+Admission is the existing resident decision, with one change:
+`resident_auto_eligible` keeps `auto` from picking it on this family, so the
+default stays streamed until a verdict. The fit guard is unchanged and
+refuses this install on a 36 GB Mac. Every number below used the local,
+uncommitted 9 GiB reserve patch.
+
+**Performance**, same host state as "Memory freed" (the Claude app and one
+agent session open, load average about 3), one discarded warmup per arm,
+then four rounds in rotated order (SMR, RMS, MRS, SRM), 128 new tokens:
+
+| arm | tok/s, four rounds | median |
+|---|---|---:|
+| streamed (default) | 54.6, 54.8, 55.8, 56.9 | 55.3 |
+| mapped | 64.3, 64.5, 64.7, 68.0 | 64.6 |
+| resident (GPU routing) | 99.9, 100.0, 102.2, 102.6 | 101.1 |
+
+1.83x streamed, 1.56x mapped, spread 2.8% on the resident arm. The layer
+wait fell from 9.7 to 0.7 ms/token, and the GPU work moved into the one
+end-of-token buffer (6.2 ms/token busy over all 179 passes). Wired memory
+peaked at 21.4 to 21.8 GiB system-wide, `phys_footprint` at 0.55 GiB: the
+table is wired and uncounted, exactly as mapped.
+
+**Exactness: not bit-identical, and the cause is isolated.**
+
+- Selection and padding match the host rule exactly
+  (`crates/gpu/tests/qwen_gpu_route_parity.rs`: 4,000 random 256/8 cases,
+  ties, and other shapes; the tie-break was mutation-checked).
+- Weights: 4 of 32,000 differ from the host by one f16 ulp. The kernel uses
+  `precise::exp` and `precise::divide`; the host's macOS libm `expf` is not
+  correctly rounded either (1.13 million of the 1.11 billion f32 inputs in
+  [-40, 0] miss the correctly rounded value), so no GPU `exp` can be made
+  to match it bit for bit.
+- 128 new tokens: same greedy digest as streamed and mapped. 400 new tokens,
+  on a code and a prose prompt: resident diverges (the code prompt at
+  character 855 of 1,092, a near-tie between two equally valid `print`
+  lines); streamed and mapped agree with each other and with themselves.
+- **Proof the weights are the whole cause:** a temporary diagnostic build
+  (reverted, not committed) kept GPU selection, pointers and the single
+  command buffer but fed phase 2 host-computed weights. It reproduced the
+  streamed 400-token digest on both prompts.
+- `crates/runtime/tests/resident_expert_routing_qwen.rs` (synthetic install)
+  asserts that resident opens and reports itself, that every decode layer
+  takes the GPU arm (`qwen_gpu_routed_layers`), that greedy picks and logits
+  track mapped within 2% of the logit scale, and that a DFlash2 drafter is
+  refused at open. Mutation-checked: forcing host routing and narrowing the
+  DFlash2 refusal each fail it.
+
+So the quality gate this mode can pass is a tolerance gate, not stream
+identity. That is a decision for the mode's owner before any default: KL
+against streamed on the real install, as `docs/QWEN4_EXP.md` did for its
+verify, is the measurement that would support it.
+
+**DFlash2.** `dflash_batched_verify_opens` now refuses any non-streamed
+residency by name at open. The batched verify binds `slot_buffers[layer]`
+into a `RoutedBlobsWide` of `gpu::MAX_PREFILL_EXPERT_BINDINGS` (32) entries,
+indexed by `MoePrefillRoute::slot`. This drafter verifies blocks of 8 tokens
+(`block_size` 8), up to 64 distinct experts per layer, so a per-pass union
+does not fit. A resident verify needs routes that carry the expert id, a
+kernel that computes the blob address from one layer buffer plus the offset
+table built here, and GPU-written routes for all rows of the block.
+
+**Before any default:** a KL or golden-answer gate against streamed on the
+real install, the memory oracle with the wired table counted, the same
+pairs on a quieter host, and a reserve that admits the install (or a
+machine with more memory). A family-specific measured default needs its own
+verdict (root `AGENTS.md`).
 
 ## Not done
 

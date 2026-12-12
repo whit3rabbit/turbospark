@@ -573,11 +573,32 @@ pub fn mapped_residency_refusal(family: model_io::ModelFamily) -> Result<(), Rea
 }
 
 /// Whether `family` has a resident-expert flow: every routed expert in GPU
-/// memory, routing and the MoE on the GPU, one command buffer per token. The
-/// one flow is `families/inkling2`; widening it is that family's own arm plus
+/// memory, routing and the MoE on the GPU, one command buffer per token.
+/// `families/inkling2` copies the experts into its own buffers;
+/// `QwenGdnMoe` reads them in place from the mapped layer buffers
+/// ([`resident_maps_experts`]). Widening it is that family's own arm plus
 /// this list.
 pub fn resident_residency_supported(family: model_io::ModelFamily) -> bool {
+    matches!(
+        family,
+        model_io::ModelFamily::Inkling2Loop | model_io::ModelFamily::QwenGdnMoe
+    )
+}
+
+/// Whether `Auto` may pick resident experts for `family`. A measured default
+/// needs the family's own verdict (root `AGENTS.md`): Inkling 2 has one,
+/// `QwenGdnMoe` does not yet (`docs/EXPERT_RESIDENCY.md`), so there it is
+/// served only when asked for by name.
+pub fn resident_auto_eligible(family: model_io::ModelFamily) -> bool {
     matches!(family, model_io::ModelFamily::Inkling2Loop)
+}
+
+/// Whether `family`'s resident flow reads the experts in place from the
+/// mapped layer buffers (the mapped open, then GPU routing) instead of
+/// copying them. No copy means no 16.9 GiB of anonymous footprint on Qwen
+/// 3.6 35B-A3B; the wiring cost is the same either way.
+pub(crate) fn resident_maps_experts(family: model_io::ModelFamily) -> bool {
+    matches!(family, model_io::ModelFamily::QwenGdnMoe)
 }
 
 /// Whether a measuring arm or a script asked for resident experts through
@@ -600,13 +621,16 @@ fn resident_residency_env_requested() -> bool {
 ///
 /// - `Resident` (or the env request): refused by name on a family without a
 ///   resident flow, and refused with the numbers when it does not fit.
-/// - `Auto`: resident when the family has the flow and it fits, unless the
-///   mapped seam is set; otherwise the caller's mapped/streamed rule runs.
+/// - `Auto`: resident when the family has the flow, is `auto_eligible` and it
+///   fits, unless the mapped seam is set; otherwise the caller's
+///   mapped/streamed rule runs.
 /// - `Streamed` and `Mapped`: never resident.
+#[allow(clippy::too_many_arguments)]
 pub fn resident_experts_decision(
     requested: model_io::ExpertResidency,
     env_requested: bool,
     supported: bool,
+    auto_eligible: bool,
     family_name: &str,
     working_set_bytes: u64,
     resident_bytes: u64,
@@ -621,7 +645,7 @@ pub fn resident_experts_decision(
     };
     let fits = model_io::mapped_residency_fits(working_set_bytes, resident_bytes, table_bytes);
     if !explicit {
-        return Ok(supported && fits && !mapped_residency_requested());
+        return Ok(supported && auto_eligible && fits && !mapped_residency_requested());
     }
     if !supported {
         return Err(format!(
@@ -702,6 +726,7 @@ fn resident_experts_for(
         requested,
         resident_residency_env_requested(),
         supported,
+        resident_auto_eligible(family),
         family.as_str(),
         working_set,
         resident_bytes,
@@ -826,7 +851,12 @@ fn open_expert_streamers_with(
     // than 0, because it is what a caller printing a startup line has always
     // shown and a 0 there would read as "the cache is broken" rather than
     // "there is no cache".
-    if resolved_residency == model_io::ResolvedExpertResidency::Mapped && layout.num_layers > 0 {
+    // A resident flow that reads in place (`resident_maps_experts`) opens
+    // exactly these mappings; the family's decode then routes on the GPU.
+    let maps_experts = resolved_residency == model_io::ResolvedExpertResidency::Mapped
+        || (resolved_residency == model_io::ResolvedExpertResidency::Resident
+            && resident_maps_experts(expecting.family));
+    if maps_experts && layout.num_layers > 0 {
         mapped_residency_refusal(expecting.family)?;
         // Router indices span the architecture's expert count. Every mapped
         // index must therefore name a complete blob in this layout before it
@@ -1295,7 +1325,9 @@ mod tests {
         let (weights, table) = (gib(3.01), gib(14.62));
         let (big, small) = (gib(28.08), gib(16.0));
         let d = |req, env, supported, ws| {
-            super::resident_experts_decision(req, env, supported, "f", ws, weights, table)
+            super::resident_experts_decision(
+                req, env, supported, supported, "f", ws, weights, table,
+            )
         };
         // Auto: resident where the family has the flow and it fits.
         assert_eq!(d(R::Auto, false, true, big), Ok(true));
@@ -1322,6 +1354,38 @@ mod tests {
         assert!(!super::resident_residency_supported(
             model_io::ModelFamily::Gemma4
         ));
+    }
+
+    /// Qwen 3.6's resident flow has no default verdict: served by name where
+    /// it fits, never picked by `Auto`.
+    #[test]
+    fn qwen_resident_experts_are_explicit_only() {
+        use model_io::{ExpertResidency as R, ModelFamily as F};
+        let gib = |g: f64| (g * (1u64 << 30) as f64) as u64;
+        let (weights, table, big) = (gib(1.74), gib(16.88), gib(64.0));
+        assert!(super::resident_residency_supported(F::QwenGdnMoe));
+        assert!(!super::resident_auto_eligible(F::QwenGdnMoe));
+        assert!(super::resident_auto_eligible(F::Inkling2Loop));
+        assert!(super::resident_maps_experts(F::QwenGdnMoe));
+        assert!(!super::resident_maps_experts(F::Inkling2Loop));
+        let d = |req| {
+            super::resident_experts_decision(req, false, true, false, "q", big, weights, table)
+        };
+        assert_eq!(d(R::Auto), Ok(false));
+        assert_eq!(d(R::Resident), Ok(true));
+        // The same fit guard as mapped: 1.74 + 16.88 + 10 > 28.08.
+        assert!(super::resident_experts_decision(
+            R::Resident,
+            false,
+            true,
+            false,
+            "q",
+            gib(28.08),
+            weights,
+            table
+        )
+        .unwrap_err()
+        .contains("working set"));
     }
 
     #[test]

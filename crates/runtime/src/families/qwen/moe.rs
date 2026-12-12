@@ -353,6 +353,179 @@ pub(crate) fn encode_qwen_layer_moe(
     ))
 }
 
+/// GPU routing for resident experts: one u64 offset per (layer, expert),
+/// each taken from the mapping's own bounds-checked `expert_offset`, so the
+/// kernel never derives an address the host did not validate.
+pub(crate) struct QwenGpuRouting {
+    pub(crate) offsets: gpu::MetalBuffer,
+    pub(crate) num_experts: usize,
+    /// Layers decoded through [`encode_qwen_layer_moe_gpu_routed`]: proof
+    /// the GPU arm ran rather than the host-routed one over the same
+    /// mappings, which would produce the same tokens.
+    pub(crate) encoded_layers: std::cell::Cell<u64>,
+}
+
+impl QwenGpuRouting {
+    /// Refuses by name anything the GPU route kernel or the INT4-affine pair
+    /// cannot serve, so a resident open fails at open, not mid-decode.
+    pub(crate) fn build(
+        context: &gpu::MetalContext,
+        mapped: &MappedResidency,
+        routed_layouts: &[RoutedLayerLayout],
+        routed_blobs: Option<&gpu::RoutedBlobsBuffer>,
+        num_layers: usize,
+        num_experts: usize,
+        top_k: usize,
+    ) -> Result<Self, RealForwardError> {
+        use crate::real_forward_layout::RoutedBlobLayout;
+        let refuse = |why: String| {
+            RealForwardError::Unsupported(format!("resident experts on Qwen 3.6: {why}"))
+        };
+        if num_experts == 0 || num_experts as u32 > gpu::QWEN_GPU_ROUTE_MAX_EXPERTS {
+            return Err(refuse(format!(
+                "{num_experts} experts; the GPU router ranks at most {}",
+                gpu::QWEN_GPU_ROUTE_MAX_EXPERTS
+            )));
+        }
+        if top_k == 0 || top_k > gpu::MAX_STREAMED_EXPERTS || top_k > num_experts {
+            return Err(refuse(format!("top-{top_k} of {num_experts}")));
+        }
+        if routed_blobs.is_none() {
+            return Err(refuse("the install has no routed argument buffer".into()));
+        }
+        let mut bytes = Vec::with_capacity(num_layers * num_experts * 8);
+        for layer in 0..num_layers {
+            let (Some(_), Some(mapping)) = (
+                mapped.buffers.get(layer).and_then(Option::as_ref),
+                mapped.layers.get(layer).and_then(Option::as_ref),
+            ) else {
+                return Err(refuse(format!("layer {layer} has no mapped expert buffer")));
+            };
+            let layout = routed_layouts
+                .get(layer)
+                .ok_or_else(|| refuse(format!("layer {layer} has no routed layout")))?;
+            if layout.phase1 != RoutedBlobLayout::Affine
+                || layout.phase2 != RoutedBlobLayout::Affine
+            {
+                return Err(refuse(format!(
+                    "layer {layer} is {:?}/{:?}; GPU routing is wired for INT4-affine blobs",
+                    layout.phase1, layout.phase2
+                )));
+            }
+            for expert in 0..num_experts {
+                let offset = mapping
+                    .expert_offset(expert)
+                    .map_err(|e| refuse(format!("layer {layer}, expert {expert}: {e}")))?;
+                bytes.extend_from_slice(&offset.to_le_bytes());
+            }
+        }
+        Ok(Self {
+            offsets: context.new_buffer_with_data(&bytes),
+            num_experts,
+            encoded_layers: std::cell::Cell::new(0),
+        })
+    }
+}
+
+/// The resident decode's routed half for one layer: router logits (already
+/// encoded in `pass`) to top-k, weights and blob pointers on the GPU, then
+/// the shared expert, the INT4-affine pair and the residual add, all in the
+/// same pass. The host never reads the logits, so the caller does not commit
+/// or wait between layers.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn encode_qwen_layer_moe_gpu_routed(
+    context: &mut gpu::MetalContext,
+    pass: &gpu::PassEncoder,
+    weights: &gpu::ResidentGpuWeights,
+    index: &ResidentIndex,
+    scratch: &DecodeScratch,
+    qwen: &RealQwenState,
+    routing: &QwenGpuRouting,
+    mapped: &MappedResidency,
+    routed_blobs: &gpu::RoutedBlobsBuffer,
+    moe_offsets: &[gpu::MoeExpertOffsets],
+    routed_layouts: &[RoutedLayerLayout],
+    layer: usize,
+    hidden: usize,
+    inter: usize,
+    moe_inter: u32,
+    top_k: usize,
+    use_silu: bool,
+) -> Result<(), RealForwardError> {
+    let gpu_err = RealForwardError::Gpu;
+    let layer_buffer = mapped
+        .buffers
+        .get(layer)
+        .and_then(Option::as_ref)
+        .ok_or_else(|| {
+            RealForwardError::Unsupported(format!("resident layer {layer} has no mapped buffer"))
+        })?;
+    let n = routing.num_experts;
+    gpu::encode_qwen_router_topk_bind(
+        context,
+        pass,
+        (&qwen.router_logits_f32, 0),
+        layer_buffer,
+        (&routing.offsets, (layer * n * 8) as u64),
+        routed_blobs,
+        (&scratch.routing_w, 0),
+        n as u32,
+        top_k as u32,
+    )
+    .map_err(gpu_err)?;
+    // The pair reads the layer only through the pointers written above.
+    pass.use_read_buffer(layer_buffer);
+    encode_shared_expert(
+        context,
+        pass,
+        weights,
+        index,
+        scratch,
+        qwen,
+        &qwen.moe_x,
+        0,
+        layer,
+        hidden,
+        inter,
+        use_silu,
+    )?;
+    let offsets = &moe_offsets[layer];
+    encode_moe_phase1_any(
+        routed_layouts[layer],
+        context,
+        pass,
+        routed_blobs,
+        offsets,
+        (&qwen.moe_x, 0),
+        (&scratch.moe_acts, 0),
+        hidden as u32,
+        moe_inter,
+        top_k as u32,
+        use_silu,
+    )
+    .map_err(gpu_err)?;
+    encode_moe_phase2_any(
+        routed_layouts[layer].phase2,
+        context,
+        pass,
+        routed_blobs,
+        offsets,
+        (&scratch.moe_acts, 0),
+        (&scratch.routing_w, 0),
+        (&qwen.h1, 0),
+        (&qwen.h2, 0),
+        hidden as u32,
+        moe_inter,
+        top_k as u32,
+        use_silu,
+    )
+    .map_err(gpu_err)?;
+    gpu::encode_residual_add(context, pass, (&scratch.x, 0), (&qwen.h2, 0), hidden as u32)
+        .map_err(gpu_err)?;
+    routing.encoded_layers.set(routing.encoded_layers.get() + 1);
+    Ok(())
+}
+
 /// The router weight's three resident offsets, after the shape check both the
 /// production router and the pilot probe make of it. Shared so the probe
 /// cannot accept a tensor the production encoder refuses.

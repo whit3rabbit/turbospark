@@ -1834,3 +1834,82 @@ kernel void dsv4_prefill_moe_reduce_pairs_k6(
     acc += partials[base + 5u * DD];
     y[row] = half(acc);
 }
+
+// --- Qwen 3.6 decode routing on the GPU --------------------------------------
+//
+// `--expert-residency resident` on `QwenGdnMoe`: the host rule
+// `router_topk_gemma4` applies to f32 router logits without a host read. Rank
+// by logit, ties to the lower expert index; weights are exp(l - max) / sum
+// over the selected k, summed in rank order, as f16. Slot i's blob pointer
+// is the layer's mapped buffer plus the host-built, bounds-checked offset of
+// expert sel[i]; slots past top_k repeat the last one, as
+// `RoutedBlobsBuffer::bind_for` pads. One SIMD group, up to 32 * 16 experts.
+constant constexpr uint kQwenRouteMaxPerLane = 16;
+
+kernel void qwen_router_softmax_topk_bind(
+    device const float*   logits      [[buffer(0)]],
+    device const uint8_t* layer       [[buffer(1)]],
+    device const ulong*   offsets     [[buffer(2)]],
+    device RoutedBlobs*   table       [[buffer(3)]],
+    device half*          routing_w   [[buffer(4)]],
+    constant uint&        num_experts [[buffer(5)]],
+    constant uint&        top_k       [[buffer(6)]],
+    uint                  sg_idx      [[simdgroup_index_in_threadgroup]],
+    uint                  lane        [[thread_index_in_simdgroup]]
+) {
+    const uint NE = num_experts;
+    if (sg_idx != 0u || NE == 0u || NE > 32u * kQwenRouteMaxPerLane
+        || top_k == 0u || top_k > kMaxStreamedExperts) {
+        return;
+    }
+    const uint per = (NE + 31u) / 32u;
+    const uint base = lane * per;
+    float v[kQwenRouteMaxPerLane];
+    for (uint j = 0; j < kQwenRouteMaxPerLane; ++j) {
+        const uint e = base + j;
+        v[j] = (j < per && e < NE) ? logits[e] : -INFINITY;
+    }
+    uint taken = 0u;
+    uint sel[kMaxStreamedExperts];
+    float sl[kMaxStreamedExperts];
+    for (uint k = 0; k < top_k; ++k) {
+        float best = -INFINITY;
+        uint bi = 0xffffffffu;
+        for (uint j = 0; j < per; ++j) {
+            const uint e = base + j;
+            if (e >= NE || (taken & (1u << j)) != 0u) continue;
+            if (bi == 0xffffffffu || v[j] > best) {
+                best = v[j];
+                bi = e;
+            }
+        }
+        for (uint off = 16u; off > 0u; off >>= 1u) {
+            const float ov = simd_shuffle_xor(best, off);
+            const uint oi = simd_shuffle_xor(bi, off);
+            if (oi != 0xffffffffu
+                && (bi == 0xffffffffu || ov > best || (ov == best && oi < bi))) {
+                best = ov;
+                bi = oi;
+            }
+        }
+        if (bi / per == lane) {
+            taken |= 1u << (bi - base);
+        }
+        sel[k] = bi;
+        sl[k] = best;
+    }
+    if (lane != 0u) return;
+    const float mx = sl[0];
+    float ex[kMaxStreamedExperts];
+    float sum = 0.0f;
+    for (uint i = 0; i < top_k; ++i) {
+        ex[i] = precise::exp(sl[i] - mx);
+        sum += ex[i];
+    }
+    for (uint i = 0; i < kMaxStreamedExperts; ++i) {
+        // `precise::` on both: the library builds with fast math, whose
+        // divide and exp miss the host's rounding by an f16 ulp.
+        routing_w[i] = i < top_k ? half(precise::divide(ex[i], sum)) : half(0.0f);
+        table->blob[i] = layer + offsets[sel[min(i, top_k - 1u)]];
+    }
+}

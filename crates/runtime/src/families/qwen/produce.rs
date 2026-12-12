@@ -415,92 +415,128 @@ impl RealForwardRunner {
                 0,
             )?;
 
-            // Env-gated and absent from a normal run: `pilot_target` is `None`
-            // unless `TURBOSPARK_PILOT_PROBE` built a histogram with storage.
-            let pilot_target = router_hist.as_ref().and_then(|h| h.pilot_target(layer));
-            // The prefetch experiment wants layer+1's guess, and only when a
-            // streamer holds that layer's slots (mapped residency has none).
-            let next = layer + 1;
-            let prefetch_target = (qwen.prefetch.is_some()
-                && next < arch.num_layers as usize
-                && streamers.get(next).is_some_and(Option::is_some)
-                && !mapped.buffers.get(next).is_some_and(Option::is_some))
-            .then_some(next);
-            let probe_target = pilot_target.or(prefetch_target);
-            if let Some(target) = probe_target {
-                moe::encode_qwen_pilot_probe(
+            // RESIDENT EXPERTS ROUTE ON THE GPU: top-k, weights and blob
+            // pointers come from the logits already in this pass, so there is
+            // no commit and wait here and the next layer encodes straight on.
+            // The router histogram (and the pilot probe it drives) reads
+            // logits on the host, so an open that asked for it keeps the
+            // host-routed arm below.
+            let gpu_routed = match (qwen.gpu_routing.as_ref(), routed_blobs.as_ref()) {
+                (Some(routing), Some(blobs)) if router_hist.is_none() => {
+                    foundation::engaged!("qwen_gpu_routing");
+                    phases.expert_requests += top_k as u64;
+                    phases.expert_hits += top_k as u64;
+                    moe::encode_qwen_layer_moe_gpu_routed(
+                        context,
+                        &pass,
+                        weights,
+                        index,
+                        scratch,
+                        qwen,
+                        routing,
+                        mapped,
+                        blobs,
+                        moe_offsets,
+                        routed_layouts,
+                        layer,
+                        hidden,
+                        inter,
+                        moe_inter,
+                        top_k,
+                        use_silu,
+                    )?;
+                    true
+                }
+                _ => false,
+            };
+            if !gpu_routed {
+                // Env-gated and absent from a normal run: `pilot_target` is `None`
+                // unless `TURBOSPARK_PILOT_PROBE` built a histogram with storage.
+                let pilot_target = router_hist.as_ref().and_then(|h| h.pilot_target(layer));
+                // The prefetch experiment wants layer+1's guess, and only when a
+                // streamer holds that layer's slots (mapped residency has none).
+                let next = layer + 1;
+                let prefetch_target = (qwen.prefetch.is_some()
+                    && next < arch.num_layers as usize
+                    && streamers.get(next).is_some_and(Option::is_some)
+                    && !mapped.buffers.get(next).is_some_and(Option::is_some))
+                .then_some(next);
+                let probe_target = pilot_target.or(prefetch_target);
+                if let Some(target) = probe_target {
+                    moe::encode_qwen_pilot_probe(
+                        context,
+                        &pass,
+                        weights,
+                        index,
+                        qwen,
+                        (&scratch.x, 0),
+                        target,
+                        hidden,
+                        num_experts,
+                    )?;
+                }
+
+                let t_wait = Instant::now();
+                phases.cb1_gpu_nanos += (pass
+                    .commit_checked()
+                    .map_err(RealForwardError::Gpu)?
+                    .wait_with_gpu_time()
+                    * 1e9) as u64;
+                phases.gpu_wait_nanos += t_wait.elapsed().as_nanos() as u64;
+                if pilot_target.is_some() {
+                    if let Some(hist) = router_hist.as_mut() {
+                        moe::record_qwen_pilot(qwen, hist, layer, num_experts, top_k);
+                    }
+                }
+                // The worker may still hold THIS layer's streamer from the
+                // previous layer's lookahead. It must be back before this layer
+                // plans, and before the next job goes out (one in flight).
+                if let Some(prefetch) = qwen.prefetch.as_ref() {
+                    prefetch.join(streamers);
+                }
+                // Self-test aims the probe at this layer, so its buffer is not
+                // layer+1's guess and must not feed the prefetch.
+                if let (Some(prefetch), Some(target)) = (qwen.prefetch.as_ref(), prefetch_target) {
+                    if probe_target == Some(target) {
+                        if let Some(logits) = moe::read_qwen_pilot_logits(qwen, num_experts) {
+                            foundation::engaged!("qwen_prefetch");
+                            prefetch.submit(target, streamers, logits);
+                        }
+                    }
+                }
+
+                pass = context.begin_pass_labeled("routed cb");
+                // Token 0, bank 0, nothing protected: the sequential decode path,
+                // whose bytes this signature must not move.
+                let (shared, _bound_slots) = moe::encode_qwen_layer_moe(
                     context,
                     &pass,
                     weights,
                     index,
+                    scratch,
                     qwen,
-                    (&scratch.x, 0),
-                    target,
+                    streamers,
+                    slot_buffers,
+                    mapped,
+                    routed_blobs.as_ref(),
+                    routed_blobs_banks,
+                    moe_offsets,
+                    routed_layouts,
+                    router_hist,
+                    phases,
+                    layer,
                     hidden,
+                    inter,
+                    moe_inter,
                     num_experts,
+                    top_k,
+                    use_silu,
+                    &moe::RoutedSlot::sequential(),
+                    &moe::MoeRowSources::per_token(qwen),
                 )?;
-            }
-
-            let t_wait = Instant::now();
-            phases.cb1_gpu_nanos += (pass
-                .commit_checked()
-                .map_err(RealForwardError::Gpu)?
-                .wait_with_gpu_time()
-                * 1e9) as u64;
-            phases.gpu_wait_nanos += t_wait.elapsed().as_nanos() as u64;
-            if pilot_target.is_some() {
-                if let Some(hist) = router_hist.as_mut() {
-                    moe::record_qwen_pilot(qwen, hist, layer, num_experts, top_k);
+                if let Some(shared) = shared {
+                    shared_submissions.push(shared);
                 }
-            }
-            // The worker may still hold THIS layer's streamer from the
-            // previous layer's lookahead. It must be back before this layer
-            // plans, and before the next job goes out (one in flight).
-            if let Some(prefetch) = qwen.prefetch.as_ref() {
-                prefetch.join(streamers);
-            }
-            // Self-test aims the probe at this layer, so its buffer is not
-            // layer+1's guess and must not feed the prefetch.
-            if let (Some(prefetch), Some(target)) = (qwen.prefetch.as_ref(), prefetch_target) {
-                if probe_target == Some(target) {
-                    if let Some(logits) = moe::read_qwen_pilot_logits(qwen, num_experts) {
-                        foundation::engaged!("qwen_prefetch");
-                        prefetch.submit(target, streamers, logits);
-                    }
-                }
-            }
-
-            pass = context.begin_pass_labeled("routed cb");
-            // Token 0, bank 0, nothing protected: the sequential decode path,
-            // whose bytes this signature must not move.
-            let (shared, _bound_slots) = moe::encode_qwen_layer_moe(
-                context,
-                &pass,
-                weights,
-                index,
-                scratch,
-                qwen,
-                streamers,
-                slot_buffers,
-                mapped,
-                routed_blobs.as_ref(),
-                routed_blobs_banks,
-                moe_offsets,
-                routed_layouts,
-                router_hist,
-                phases,
-                layer,
-                hidden,
-                inter,
-                moe_inter,
-                num_experts,
-                top_k,
-                use_silu,
-                &moe::RoutedSlot::sequential(),
-                &moe::MoeRowSources::per_token(qwen),
-            )?;
-            if let Some(shared) = shared {
-                shared_submissions.push(shared);
             }
             // The MoE half's post-FFN residual add happens INSIDE
             // `encode_qwen_layer_moe`, so this layer's output exists only

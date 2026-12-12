@@ -279,10 +279,12 @@ pub enum ExpertResidency {
     /// cache, no streamer (families wired for it are admitted by
     /// `mapped_residency_refusal`, the rest are refused by name).
     Mapped,
-    /// Copy every routed expert into GPU memory at open and route on the GPU,
-    /// so a token needs no host round trip per layer. Only families with a
-    /// resident flow take it (`runtime::resident_residency_supported`); the
-    /// rest are refused by name. Costs the whole expert table in memory.
+    /// Every routed expert addressable by the GPU and routing on the GPU, so
+    /// a token needs no host round trip per layer. Inkling 2 copies the
+    /// experts at open; `QwenGdnMoe` reads the mapped layer buffers in place.
+    /// Only families with a resident flow take it
+    /// (`runtime::resident_residency_supported`); the rest are refused by
+    /// name. Costs the whole expert table in wired memory.
     Resident,
 }
 

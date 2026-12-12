@@ -301,16 +301,19 @@ impl RealForwardRunner {
             dflash_verify_slots,
             &mut context,
         )?;
+        // Resident experts on this family are the mapped buffers plus GPU
+        // routing, so they have no slot cache either. A resident verify needs
+        // routes that carry the expert id (`docs/EXPERT_RESIDENCY.md`).
         if dflash_verify_slots.is_some()
-            && resolved_residency == model_io::ResolvedExpertResidency::Mapped
+            && resolved_residency != model_io::ResolvedExpertResidency::Streamed
         {
-            return Err(RealForwardError::Unsupported(
+            return Err(RealForwardError::Unsupported(format!(
                 "the DFlash2 drafter on this MoE install verifies through the batched routed \
-                 pass, which needs a slot cache, and this open resolved mapped expert \
+                 pass, which needs a slot cache, and this open resolved {} expert \
                  residency (it has none). Pass --expert-residency streamed, or turn the \
-                 drafter off"
-                    .to_string(),
-            ));
+                 drafter off",
+                resolved_residency.as_str()
+            )));
         }
 
         let use_silu = expecting.hidden_activation.contains("silu");
@@ -506,6 +509,24 @@ impl RealForwardRunner {
                     hadamard,
                     headless,
                 )?);
+                // Resident experts on this family: the mapped layer buffers
+                // the residency open made, plus decode routing on the GPU.
+                if runner.resolved_residency == model_io::ResolvedExpertResidency::Resident {
+                    let routing = crate::families::qwen::QwenGpuRouting::build(
+                        &runner.context,
+                        &runner.mapped,
+                        &runner.routed_layouts,
+                        runner.routed_blobs.as_ref(),
+                        runner.arch.num_layers as usize,
+                        runner.arch.num_experts as usize,
+                        runner.arch.top_k_experts as usize,
+                    )?;
+                    runner
+                        .real_qwen
+                        .as_mut()
+                        .expect("real Qwen state built above")
+                        .gpu_routing = Some(routing);
+                }
                 // The speculative drafter, and it builds NOTHING unless a
                 // depth was asked for -- so an install that has a head is
                 // byte-identical and footprint-identical to one that does
