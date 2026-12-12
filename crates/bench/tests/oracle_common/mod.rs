@@ -220,7 +220,7 @@ pub fn run_oracle_on_runner(
         // Frozen protocol: one discarded warmup, then the measured run.
         run_protocol_case_with_budget(
             &mut runner,
-            &tokenizer,
+            tokenizer,
             case,
             &mut sampler,
             Default::default(),
@@ -230,7 +230,7 @@ pub fn run_oracle_on_runner(
         .unwrap_or_else(|e| panic!("{} warmup failed: {e}", case.id));
         let result = run_protocol_case_with_budget(
             &mut runner,
-            &tokenizer,
+            tokenizer,
             case,
             &mut sampler,
             Default::default(),
@@ -283,7 +283,7 @@ pub fn run_oracle_on_runner(
     while round < STEADY_STATE_ROUNDS && growth > STEADY_STATE_SLACK_BYTES {
         run_protocol_case_with_budget(
             &mut runner,
-            &tokenizer,
+            tokenizer,
             warm_case,
             &mut sampler,
             Default::default(),
