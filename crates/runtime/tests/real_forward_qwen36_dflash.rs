@@ -351,3 +351,53 @@ fn mapped_residency_with_the_moe_drafter_is_refused_at_open() {
         "{text}"
     );
 }
+
+/// What `--speculative-drafter dflash` at the default `--speculative auto`
+/// opens with: the drafter's `Auto` policy, which builds it whenever the
+/// install carries one. The verify bound has to apply to it as to a named
+/// block; it did not, and the real install failed at the first verify with
+/// 96 auto slots.
+const DFLASH_AUTO: DraftPolicies = DraftPolicies {
+    mtp: MtpDraftPolicy::Off,
+    dflash: DflashDraftPolicy::Auto,
+};
+
+#[test]
+fn the_auto_drafter_policy_is_held_to_the_verify_bound() {
+    let (dir, _) = build_with_experts(64);
+    let auto_slots = open_slots(
+        &dir.0,
+        ExpertCacheSlots::Auto,
+        ExpertResidency::Streamed,
+        DFLASH_AUTO,
+    )
+    .expect("auto slots with the auto drafter open");
+    assert!(
+        auto_slots.expert_cache_slots() <= 32,
+        "auto resolved {} slots with the drafter on",
+        auto_slots.expert_cache_slots()
+    );
+    drop(auto_slots);
+    // Auto residency never picks resident under a verify (no slot cache).
+    let auto_residency = open_slots(
+        &dir.0,
+        ExpertCacheSlots::Fixed(16),
+        ExpertResidency::Auto,
+        DFLASH_AUTO,
+    )
+    .expect("auto residency with the auto drafter opens");
+    assert_eq!(
+        auto_residency.resolved_expert_residency(),
+        model_io::ResolvedExpertResidency::Streamed
+    );
+    drop(auto_residency);
+    let err = open_slots(
+        &dir.0,
+        ExpertCacheSlots::Fixed(16),
+        ExpertResidency::Mapped,
+        DFLASH_AUTO,
+    )
+    .err()
+    .expect("mapped residency with the auto drafter must not open");
+    assert!(err.to_string().contains("DFlash2"), "{err}");
+}

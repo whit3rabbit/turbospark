@@ -36,6 +36,7 @@ Two memory-side knobs refine the policy:
 
 * `TURBOSPARK_EXPERT_CACHE_DECAY=N` (a positive integer) halves every LFU count each N plans, so a workload change is not shadowed by stale favorites. Output is unchanged; only which experts stay resident moves.
 * `TURBOSPARK_EXPERT_RESIDENCY=mapped` reads routed experts straight from the page cache instead of the slot cache. A mapped residency that would exceed Metal's wired budget is refused with the reason rather than opened: under memory pressure the driver unwires layers, and an in-order decode then re-wires a whole layer on every pass, which measured 70 to 180 times slower for Drama 3 and MiniCPM-V. `auto` resolves down to `streamed`.
+* `--expert-residency resident` (Inkling 2 and Qwen 3.6) keeps every routed expert in GPU memory and, on Qwen 3.6, routes on the GPU. It needs the resident weights, the expert table and a 9 GiB reserve to fit Metal's working set. `auto` picks it when that fits on Inkling 2. On Qwen 3.6 `auto` also needs memory held by other processes at open to leave 5 GiB of headroom, and no DFlash2 drafter, because under memory pressure resident decode slows below streamed (`docs/EXPERT_RESIDENCY.md`).
 
 ### Why Expert Granularity Matters
 

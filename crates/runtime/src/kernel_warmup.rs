@@ -57,6 +57,10 @@ impl RealForwardRunner {
         ] {
             plan.register(kernel);
         }
+        // Resident experts route on the GPU, one more kernel per layer.
+        if qwen.gpu_routing.is_some() {
+            plan.register(K::QwenRouterTopkBind);
+        }
         let silu = self.arch.hidden_activation.contains("silu");
         plan.register(if silu { K::SiluMul } else { K::GeluMul });
         for phase2 in [false, true] {

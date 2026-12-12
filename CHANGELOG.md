@@ -20,12 +20,28 @@ when this file gets updated relative to the version bump and the tag.
   install without one keeps the Qwen3.8-27B values, and a causal drafter is
   refused by name. Greedy output is identical to plain decode. With the
   drafter on, `auto` expert cache sizing is capped at 32 slots, and a named
-  count above 32 or mapped expert residency is refused at open. See
-  `docs/DFLASH2.md` section 10.
+  count above 32 or any expert residency other than streamed is refused at
+  open. See `docs/DFLASH2.md` section 10.
+- `--expert-residency resident` on Qwen3.6-35B-A3B: experts stay in the
+  mapped buffers and decode routes on the GPU, one command buffer per token.
+  About 1.85x streamed decode on an M4 Max 36 GB with memory free (100.1
+  against 54.1 tok/s). `auto` picks it only when memory held by other
+  processes at open still leaves 5 GiB of headroom and no DFlash2 drafter
+  will verify; otherwise it streams. Not
+  bit-identical to streamed over long outputs (GPU `exp` rounding in the
+  routing weights); it passes a KL gate against streamed. See
+  `docs/EXPERT_RESIDENCY.md`.
 
 ### Fixed
 - The per-token MoE layer now writes the DFlash2 aux capture. Before this
   fix, a drafter on an MoE trunk read zeros.
+- `--speculative-drafter dflash` at the default `--speculative auto` on
+  Qwen3.6-35B-A3B no longer fails at the first verify. That open took the
+  drafter's auto policy, which skipped the 32-slot cap, so `auto` sizing
+  kept 96 slots; the cap and the streamed-only rule now apply to it too.
+- macOS app: when Resident fits Qwen 3.6 but `auto` keeps it streamed
+  because other apps hold memory, the Engine pane says so, instead of
+  saying Resident needs more than the GPU can use.
 - Gemma 4 GGUF installs work again. Every Gemma 4 GGUF carries
   `rope_freqs.weight`, which had been refused by name since 2026-08-10. It
   is now checked by value as llama.cpp's zero-tail partial-rotation encoding
@@ -34,6 +50,9 @@ when this file gets updated relative to the version bump and the tag.
   for a GGUF whose tensor names the install refuses.
 
 ### Changed
+- The mapped and resident expert reserve is 9 GiB, down from 10, so
+  Qwen3.6-35B-A3B fits on a 36 GB Mac. Drama 3 and MiniCPM-V are still
+  refused.
 - Dense Qwen GDN (`qwen3_5`) chunked prefill now takes the batched arm for
   INT8-affine installs and for image prompts, which used to prefill one
   token at a time. On Lumine2 (Qwen3.5-9B, 6-bit MLX installed as INT8) a

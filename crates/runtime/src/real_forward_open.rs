@@ -283,20 +283,19 @@ impl RealForwardRunner {
                 )));
             }
         }
-        let dflash_mapped_refusal = || {
-            RealForwardError::Unsupported(
+        let dflash_residency_refusal = |residency: &str| {
+            RealForwardError::Unsupported(format!(
                 "the DFlash2 drafter on this MoE install verifies through the batched routed \
-                 pass, which needs a slot cache, and this open resolved mapped expert \
+                 pass, which needs a slot cache, and this open resolved {residency} expert \
                  residency (it has none). Pass --expert-residency streamed, or turn the \
                  drafter off"
-                    .to_string(),
-            )
+            ))
         };
         // Mapped asked for by name is refused here, before the streamers
         // open: otherwise a host whose working set is too small for mapped
         // gets the generic mapped-memory refusal instead of the conflict.
         if dflash_verify_slots.is_some() && crate::real_forward_init::mapped_explicitly(residency) {
-            return Err(dflash_mapped_refusal());
+            return Err(dflash_residency_refusal("mapped"));
         }
         let (
             streamers,
@@ -316,10 +315,13 @@ impl RealForwardRunner {
             dflash_verify_slots,
             &mut context,
         )?;
+        // Resident experts on this family are the mapped buffers plus GPU
+        // routing, so they have no slot cache either. A resident verify needs
+        // routes that carry the expert id (`docs/EXPERT_RESIDENCY.md`).
         if dflash_verify_slots.is_some()
-            && resolved_residency == model_io::ResolvedExpertResidency::Mapped
+            && resolved_residency != model_io::ResolvedExpertResidency::Streamed
         {
-            return Err(dflash_mapped_refusal());
+            return Err(dflash_residency_refusal(resolved_residency.as_str()));
         }
 
         let use_silu = expecting.hidden_activation.contains("silu");
@@ -515,6 +517,24 @@ impl RealForwardRunner {
                     hadamard,
                     headless,
                 )?);
+                // Resident experts on this family: the mapped layer buffers
+                // the residency open made, plus decode routing on the GPU.
+                if runner.resolved_residency == model_io::ResolvedExpertResidency::Resident {
+                    let routing = crate::families::qwen::QwenGpuRouting::build(
+                        &runner.context,
+                        &runner.mapped,
+                        &runner.routed_layouts,
+                        runner.routed_blobs.as_ref(),
+                        runner.arch.num_layers as usize,
+                        runner.arch.num_experts as usize,
+                        runner.arch.top_k_experts as usize,
+                    )?;
+                    runner
+                        .real_qwen
+                        .as_mut()
+                        .expect("real Qwen state built above")
+                        .gpu_routing = Some(routing);
+                }
                 // The speculative drafter, and it builds NOTHING unless a
                 // depth was asked for -- so an install that has a head is
                 // byte-identical and footprint-identical to one that does
@@ -936,18 +956,24 @@ fn qwen4_quant_is_gguf_intake(quant: Option<&model_io::ManifestQuant>) -> bool {
 
 /// Whether this open will build a DFlash2 drafter that verifies through the
 /// batched ROUTED pass: a Qwen MoE trunk, a drafter in the install, and a
-/// policy that names it while the MTP head is not named (a named head wins
-/// and turns the drafter off, see the policy match in the open).
+/// policy that names it or leaves it to `Auto`, while the MTP head is not
+/// named (a named head wins and turns the drafter off, see the policy match
+/// in the open). Over-reporting only caps the slot cache; under-reporting
+/// fails the first verify.
 fn dflash_batched_verify_opens(
     arch: &ArchConfig,
     index: &model_io::ResidentIndex,
     speculation: &crate::families::qwen::DraftPolicies,
 ) -> bool {
     use crate::families::qwen::{DflashDraftPolicy, MtpDraftPolicy};
+    // `Auto` counts: `DflashState::build` opens the drafter for it whenever
+    // the install carries one, which is what `--speculative-drafter dflash`
+    // at `--speculative auto` asks for. Leaving it out let that open size the
+    // cache above the bound and fail at the first verify.
     arch.family == model_io::ModelFamily::QwenGdnMoe
         && matches!(
             speculation.dflash,
-            DflashDraftPolicy::Fixed(_) | DflashDraftPolicy::Dflash2(_)
+            DflashDraftPolicy::Fixed(_) | DflashDraftPolicy::Dflash2(_) | DflashDraftPolicy::Auto
         )
         && !matches!(speculation.mtp, MtpDraftPolicy::Fixed(_))
         && crate::families::qwen::install_has_dflash(index)

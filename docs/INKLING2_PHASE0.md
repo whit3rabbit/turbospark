@@ -649,7 +649,7 @@ Stage B: speed and memory (after A's gates, each with a kill switch)
   swaps at llama.cpp margins 0.04 to 0.19), mean KL 5.6e-4 against 7.5e-4.
   Since 2026-11-21 it is the `resident` expert residency mode
   (`--expert-residency resident`, the app's Engine settings): `auto` takes it
-  where the resident weights, the table and the 10 GiB reserve fit Metal's
+  where the resident weights, the table and the reserve (10 GiB, 9 GiB since 2026-12-12) fit Metal's
   working set (yes on a 36 GB M4 Max, no below about 30 GB of working set),
   so `auto` opens of this family are resident there and no longer bit-exact
   with the host-routed path. A quality gate at its exactness is still owed.

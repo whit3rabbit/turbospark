@@ -1422,6 +1422,99 @@ position (or any per-row scalar) from the grid with the same float
 expression, and a dispatch that crosses a speculative-verify boundary needs a
 bitwise test against the per-row form, not a tolerance.
 
+### GPU-routed resident experts, other MoE families
+
+Qwen3.6-35B-A3B decode went from 54.1 to 100.1 tok/s (median of four
+rotated rounds, 1.85x) with `--expert-residency resident`, on the M4 Max
+36 GB with its memory mostly free (2026-12-12; the full record is
+`docs/EXPERT_RESIDENCY.md`, "Qwen 3.6 35B-A3B: mapped residency and GPU
+routing"). The lever is not a faster kernel. It removes the host from the
+routed half of every layer.
+
+**Why streamed decode was slow.** `TURBOSPARK_PHASES=1` on the streamed arm
+put about half of each token in expert `pread` and most of the rest in the
+per-layer commit and wait that the host's top-k readback needs: 40 host
+round trips per token. The GPU was busy only about 7 ms per token. More
+cache slots did not help: hit rate rose and throughput fell, since pinned
+slots push out the file cache that misses read from. Mapped residency
+removes the `pread` (64.2 tok/s) but keeps the round trips.
+
+**What resident does.**
+
+- Reuses the mapped no-copy layer buffers, so the expert table is wired by
+  the GPU but not copied (process footprint 485 MiB against 1,588 MiB
+  streamed; system wired about 19.7 GiB against about 4.9 GiB).
+- The router GEMV writes logits, and one kernel
+  (`qwen_router_softmax_topk_bind`, `moe.metal`) ranks them, writes the
+  weights, and writes the expert pointers that the unchanged expert
+  kernels read. A token is one command buffer. The layer wait fell from 9.7
+  to 0.7 ms per token.
+- Prefill keeps host routing. `TURBOSPARK_ROUTER_HIST` and the pilot probe
+  keep host routing, because they read logits on the host.
+
+**Qualification it needed, and why.**
+
+- **Not bit-identical, so a tolerance gate.** The selection rule matched
+  the host exactly (parity test with ties, mutation-checked), but about 1
+  in 8,000 routing weights differs by one f16 ulp: the GPU `exp` and macOS
+  libm `expf` round differently, and libm is not correctly rounded, so no
+  GPU kernel can match it bit for bit. Streams agree at 128 tokens and
+  diverge on near-ties by 400. Feeding the GPU path host-computed weights
+  reproduced the streamed stream, which isolated the cause. The KL gate
+  (qwen4_exp bounds, chunked prefill as the floor) passed below the floor:
+  median KL 9.7e-5 against 1.5e-4, top-1 257 against 256 of 260 rows.
+- **Memory oracle with wired memory sampled.** `phys_footprint` does not
+  see the wired table, so the oracle alone would report resident as the
+  cheaper mode. Sample `vm_stat` wired pages beside it.
+- **Admission.** The shared mapped reserve was lowered from 10 to 9 GiB so
+  the install fits on 36 GB. It is one constant for every family, so the
+  change can admit other installs whose table plus resident weights land
+  in that 1 GiB band.
+- **Memory pressure decides the default, not quality.** Under desktop load
+  at this reserve, mapped collapsed to about 0.13 tok/s (2026-12-11). A
+  ballast test on resident (2026-12-12, battery, one run per point, a
+  collapse test and not a benchmark) found it degrades instead: 39.1, 22.1
+  and 12.1 tok/s with 0, 4 and 8 GiB held, against streamed's 34.0, 30.9
+  and 27.0, so it loses to streamed from about 4 GiB of extra pressure. The
+  extra time is the wait after each token's submission, not GPU work, and
+  only resident pushed the system to the warn level (swap to 6.7 GB). A fit
+  check cannot see what other processes hold, so `auto` checks memory at
+  open: it takes resident only when memory held elsewhere (anonymous, wired
+  and compressed, `gpu::committed_memory_bytes`) plus the weights, the table
+  and 5 GiB fits installed memory (`model_io::resident_auto_headroom_fits`),
+  and no DFlash2 verify will run. On 36 GB that admits about 12.4 GiB held
+  elsewhere, which passes the pressure test's winning point and excludes its
+  losing one. The 5 GiB is a two-point bracket from one afternoon, and a
+  check at open cannot follow pressure that arrives later in a session.
+- **DFlash2 does not compose yet.** The batched verify binds at most 32
+  cache slots and a block of 8 can touch 64 experts per layer, so a
+  resident verify needs routes that carry the expert id. It is refused at
+  open by name, and `auto` streams whenever a drafter will verify, including
+  `--speculative-drafter dflash` at `--speculative auto`.
+
+**Applying it to another family.** Mapped residency already exists for
+Gemma 4, Qwen3 MoE, gpt-oss and Llama-flow MoE
+(`mapped_residency_supported`), so the new part is the GPU top-k and
+pointer write. In order:
+
+1. Profile streamed with `TURBOSPARK_PHASES=1`. Expect a gain only where
+   `pread` plus layer wait dominate and GPU busy time is well below the
+   token time.
+2. Check the fit: resident weights plus expert table plus the reserve
+   against Metal's recommended working set. Gemma 4 26B-A4B (13 GB on disk)
+   fits with a wide margin on 36 GB and is the first candidate. Mixtral's
+   coarse experts generally do not fit.
+3. Port the family's host routing rule exactly (scoring function,
+   normalization, which weights are renormalized, tie-break to the lower
+   index) into a kernel, with a parity test against the host function
+   including ties.
+4. Gate it: the synthetic engagement test (every layer GPU-routed), a KL
+   gate against streamed with that family's shipped prefill as the floor,
+   the memory oracle with wired memory sampled, and paired rotated speed
+   rounds, plus a ballast run at 0, 4 and 8 GiB against streamed. Keep
+   `auto` off until the family has its own verdict, and then gate it on
+   headroom at open as Qwen3.6 does, not on fit alone.
+
 ### MTP and other drafters
 
 - **Skip work whose result is discarded.** The row-only draft step was paying

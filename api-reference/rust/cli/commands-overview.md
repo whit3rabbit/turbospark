@@ -60,7 +60,7 @@ With no mode flag, the run is refused with a missing-mode error. A mode flag can
 | `--load-guard TIER or BYTES` | `relaxed` | `off`, `relaxed`, `balanced`, `strict`, or a byte ceiling. Ranking in `turbospark-model recommend` must use the same tier the session opens with. |
 | `--rdadvise MODE` | `off` | `off`, `normal`, `aggressive`. |
 | `--expert-cache-slots N or auto` | `auto` | `8`, `16`, `24`, `32`, `48`, `64`, `96`, `128`, or `auto`. |
-| `--expert-residency MODE` | `auto` | `auto`, `streamed`, `mapped`. |
+| `--expert-residency MODE` | `auto` | `auto`, `streamed`, `mapped`, `resident` (Inkling 2 and Qwen 3.6 only). |
 | `--prefill-chunk N or auto` | `128` | Chunk sizes the runtime accepts, or `auto`. |
 | `--power-profile PROFILE` | `performance`, or `efficiency` under Low Power Mode | `performance`, `balanced`, `efficiency`. |
 | `--max-tokens-per-sec X` | uncapped | Greater than `0`. |

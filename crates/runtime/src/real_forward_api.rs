@@ -234,6 +234,15 @@ impl RealForwardRunner {
         self.resolved_residency
     }
 
+    /// Qwen 3.6 resident experts: how many routed layers decode has encoded
+    /// with GPU routing since open. `None` when this open has no GPU routing.
+    pub fn qwen_gpu_routed_layers(&self) -> Option<u64> {
+        self.real_qwen
+            .as_ref()
+            .and_then(|q| q.gpu_routing.as_ref())
+            .map(|r| r.encoded_layers.get())
+    }
+
     /// What became of the slot-wiring request at open: whether the cache is
     /// wired, how many bytes, and why not when it is not.
     pub fn expert_slot_wiring(&self) -> &crate::ExpertSlotWiringOutcome {

@@ -72,6 +72,11 @@ pub(crate) struct RealQwenState {
     /// `TURBOSPARK_QWEN_PREFETCH=<k>`: read the next layer's guessed experts
     /// early on a worker. An experiment (see `prefetch.rs`).
     pub(crate) prefetch: Option<super::prefetch::Prefetcher>,
+    /// Resident experts (`--expert-residency resident`): decode routes on
+    /// the GPU over the mapped layer buffers, with no per-layer host wait.
+    /// `None` on every other open; set by the open after this state is built
+    /// ([`super::moe::QwenGpuRouting::build`]).
+    pub(crate) gpu_routing: Option<super::moe::QwenGpuRouting>,
 
     /// `[2 * num_heads * full_head_dim]`: q_proj's packed query/gate rows.
     pub(crate) q_packed: gpu::MetalBuffer,
@@ -370,6 +375,7 @@ impl RealQwenState {
             moe_chunked_prefill,
             mapped_demand_preparation,
             router_ones,
+            gpu_routing: None,
             per_expert_ones: vec![1.0; num_experts],
             // `new_output_buffer(0)` is not a thing worth finding out about at
             // the first dispatch, and a dense flow never binds this.

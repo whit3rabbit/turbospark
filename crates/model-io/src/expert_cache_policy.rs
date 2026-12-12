@@ -124,7 +124,14 @@ pub fn auto_residency_prefers_mapped(
 /// the driver unwiring layers once a Fish Audio Drama 3 process (19.3 GiB
 /// mapped, about 2.6 GiB more of its own) neared the 28.1 GiB working set
 /// (`docs/EXPERT_RESIDENCY.md`).
-pub const MAPPED_WIRED_RESERVE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+///
+/// 9 GiB since 2026-12-12 (was 10), by user decision, so Qwen 3.6 35B-A3B
+/// (18.6 GiB resident plus table) fits a 36 GB Mac: mapped and resident held
+/// its table at 21.4 to 22.3 GiB wired system-wide on a freed host and
+/// decoded 1.2x and 1.8x streamed. Under heavy desktop memory load the same
+/// mapped run collapsed (about 0.13 tok/s), which this reserve cannot see.
+/// Both installs that thrashed are still refused at 9 GiB.
+pub const MAPPED_WIRED_RESERVE_BYTES: u64 = 9 * 1024 * 1024 * 1024;
 
 /// Whether mapped residency's mappings fit what the GPU will keep wired.
 ///
@@ -145,6 +152,44 @@ pub fn mapped_residency_fits(
         .saturating_add(table_bytes)
         .saturating_add(MAPPED_WIRED_RESERVE_BYTES)
         <= working_set_bytes
+}
+
+/// Free memory `auto` leaves beyond what other processes hold and what
+/// resident experts wire, before it picks resident on a family that asks for
+/// the check (`runtime::resident_auto_needs_headroom`).
+///
+/// From the 2026-12-12 memory-pressure test on a 36 GB M4 Max
+/// (`docs/EXPERT_RESIDENCY.md`): with about 11.4 GiB held by other processes
+/// (anonymous, wired and compressed) Qwen 3.6's resident decode beat streamed
+/// 1.15x, and with about 15.4 GiB it lost 0.72x and pushed the system into
+/// the warn pressure level. 5 GiB on top of the 18.6 GiB it wires admits the
+/// first and refuses the second. Provisional: one machine, two points.
+pub const RESIDENT_AUTO_HEADROOM_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+
+/// Whether memory measured at open leaves room for resident experts: what
+/// other processes hold (`committed_bytes`: anonymous, wired and compressed),
+/// plus what resident wires (`resident_bytes`, weights and expert table),
+/// plus [`RESIDENT_AUTO_HEADROOM_BYTES`], within installed memory.
+///
+/// Unlike [`mapped_residency_fits`] this reads a number that moves with the
+/// rest of the machine, on purpose: the measured loss under pressure is what
+/// the check exists for. So the same install can resolve differently on two
+/// opens, and every measuring caller pins its residency rather than taking
+/// `auto`. An unknown reading (`None`) or unknown installed memory never
+/// fits.
+pub fn resident_auto_headroom_fits(
+    physical_bytes: u64,
+    committed_bytes: Option<u64>,
+    resident_bytes: u64,
+) -> bool {
+    let Some(committed) = committed_bytes else {
+        return false;
+    };
+    physical_bytes != 0
+        && committed
+            .saturating_add(resident_bytes)
+            .saturating_add(RESIDENT_AUTO_HEADROOM_BYTES)
+            <= physical_bytes
 }
 
 /// Routed-expert cache sizing, as it reaches `runtime::RealForwardRunner`.
@@ -279,10 +324,12 @@ pub enum ExpertResidency {
     /// cache, no streamer (families wired for it are admitted by
     /// `mapped_residency_refusal`, the rest are refused by name).
     Mapped,
-    /// Copy every routed expert into GPU memory at open and route on the GPU,
-    /// so a token needs no host round trip per layer. Only families with a
-    /// resident flow take it (`runtime::resident_residency_supported`); the
-    /// rest are refused by name. Costs the whole expert table in memory.
+    /// Every routed expert addressable by the GPU and routing on the GPU, so
+    /// a token needs no host round trip per layer. Inkling 2 copies the
+    /// experts at open; `QwenGdnMoe` reads the mapped layer buffers in place.
+    /// Only families with a resident flow take it
+    /// (`runtime::resident_residency_supported`); the rest are refused by
+    /// name. Costs the whole expert table in wired memory.
     Resident,
 }
 
@@ -394,12 +441,46 @@ mod tests {
                 "{name} decoded 70 to 180 times slower mapped and must not fit"
             );
         }
+        // Qwen 3.6 35B-A3B (model_weights.bin, 40 x 256 x 1,769,472-byte
+        // experts): held wired and decoded faster mapped and resident on a
+        // freed host. The 9 GiB reserve exists to admit it.
+        assert!(mapped_residency_fits(
+            M4_MAX_36_WORKING_SET,
+            1_868_457_216,
+            18_119_393_280
+        ));
         // Gemma 4 26B-A4B's 12.3 GB table decoded faster mapped than streamed.
         // Its resident size is assumed (2 GiB): that install is no longer here.
         assert!(mapped_residency_fits(
             M4_MAX_36_WORKING_SET,
             2 * GIB,
             12_300_000_000
+        ));
+    }
+
+    /// The two bracketing points of the 2026-12-12 pressure test, on a 36 GB
+    /// M4 Max with Qwen 3.6's 18.6 GiB of weights and table.
+    #[test]
+    fn resident_auto_headroom_admits_the_win_and_refuses_the_loss() {
+        let physical = 36 * GIB;
+        let need = 1_868_457_216 + 18_119_393_280;
+        let gib = |g: f64| (g * GIB as f64) as u64;
+        assert!(resident_auto_headroom_fits(physical, Some(gib(11.4)), need));
+        assert!(!resident_auto_headroom_fits(
+            physical,
+            Some(gib(15.4)),
+            need
+        ));
+        // Inclusive at the edge, and unknowns never fit.
+        let edge = physical - need - RESIDENT_AUTO_HEADROOM_BYTES;
+        assert!(resident_auto_headroom_fits(physical, Some(edge), need));
+        assert!(!resident_auto_headroom_fits(physical, Some(edge + 1), need));
+        assert!(!resident_auto_headroom_fits(physical, None, need));
+        assert!(!resident_auto_headroom_fits(0, Some(0), need));
+        assert!(!resident_auto_headroom_fits(
+            physical,
+            Some(u64::MAX),
+            u64::MAX
         ));
     }
 

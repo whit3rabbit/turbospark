@@ -448,9 +448,9 @@ pub use mla::{
 #[cfg(target_os = "macos")]
 pub use moe_decode::{
     encode_moe_phase1, encode_moe_phase1_affine_wide, encode_moe_phase1_int3, encode_moe_phase2,
-    encode_moe_phase2_affine_wide, encode_moe_phase2_int3, encode_router_gemv_gemma4,
-    moe_decode_source, router_gemv_gemma4, MoeExpertOffsets, RoutedBlobsBuffer,
-    MAX_STREAMED_EXPERTS,
+    encode_moe_phase2_affine_wide, encode_moe_phase2_int3, encode_qwen_router_topk_bind,
+    encode_router_gemv_gemma4, moe_decode_source, qwen_router_topk_bind, router_gemv_gemma4,
+    MoeExpertOffsets, RoutedBlobsBuffer, MAX_STREAMED_EXPERTS, QWEN_GPU_ROUTE_MAX_EXPERTS,
 };
 #[cfg(target_os = "macos")]
 pub use moe_gguf::{
@@ -512,7 +512,8 @@ pub use nemotron_diar::encode_rope_neox_rows as encode_nemotron_rope_neox;
 pub use ple::encode_ple_gate;
 #[cfg(target_os = "macos")]
 pub use power_state::{
-    low_power_mode_enabled, memory_pressure_raw, physical_memory, thermal_state_raw,
+    committed_memory_bytes, low_power_mode_enabled, memory_pressure_raw, physical_memory,
+    thermal_state_raw,
 };
 #[cfg(target_os = "macos")]
 pub use prefill_scratch::{

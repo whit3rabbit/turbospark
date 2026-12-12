@@ -269,7 +269,7 @@ void ts_string_free(char *s);
  *                       measured headroom, and picks "resident" (every expert
  *                       copied into GPU memory, routed on the GPU) on a family
  *                       with a resident flow when the resident weights, the
- *                       expert table and a 10 GiB reserve fit Metal's
+ *                       expert table and a 9 GiB reserve fit Metal's
  *                       recommended working set. The
  *                       mode the session ACTUALLY opened with is reported as
  *                       sessionInfo.expertResidency. A misspelling is refused
@@ -1809,7 +1809,8 @@ int32_t ts_kv_quant_supported(int64_t full_head_dim, const uint8_t *layer_mask,
  *     "anePrefillSupported": false, "mappedResidencySupported": true,
  *     "mappedResidencyMeasured": true, "residentResidencySupported": false }
  * residentResidencySupported: the family can open with expertResidency
- * "resident" (inkling2_loop only), false off macOS.
+ * "resident" (inkling2_loop, qwen36), false off macOS. Auto picks it on
+ * qwen36 only with headroom measured at open and no DFlash2 drafter.
  * mappedResidencyMeasured: a real-install memory and speed measurement exists
  * for mapped residency on this family, not only a correctness check.
  * A family this build does not recognise is "known": false with every

@@ -588,6 +588,122 @@ pub fn encode_router_gemv_gemma4(
     Ok(())
 }
 
+/// Experts the GPU top-k select can rank: one SIMD group of 32 lanes, 16
+/// candidates per lane (`kQwenRouteMaxPerLane` in `moe.metal`).
+pub const QWEN_GPU_ROUTE_MAX_EXPERTS: u32 = 32 * 16;
+
+/// Qwen 3.6 decode routing on the GPU (`qwen_router_softmax_topk_bind`): the
+/// host `router_topk_gemma4` rule over `logits`, writing `top_k` f16 weights
+/// (zeros up to [`MAX_STREAMED_EXPERTS`]) at `routing_w` and every slot of
+/// `table`'s `RoutedBlobs` as `layer + offsets[expert]`. Replaces the host
+/// read, sort and [`RoutedBlobsBuffer::bind_for`] of one routed layer, so no
+/// host round trip separates the router from the expert pair.
+///
+/// `offsets` holds one u64 per expert, each already bounds-checked against
+/// `layer` by the caller. The caller must also `use_read_buffer(layer)`: the
+/// pair reads it only through the pointers written here.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_qwen_router_topk_bind(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    logits: (&metal::Buffer, u64),
+    layer: &metal::Buffer,
+    offsets: (&metal::Buffer, u64),
+    table: &RoutedBlobsBuffer,
+    routing_w: (&metal::Buffer, u64),
+    num_experts: u32,
+    top_k: u32,
+) -> Result<(), GpuError> {
+    if num_experts == 0
+        || num_experts > QWEN_GPU_ROUTE_MAX_EXPERTS
+        || top_k == 0
+        || top_k as usize > MAX_STREAMED_EXPERTS
+        || top_k > num_experts
+    {
+        return Err(GpuError::InvalidInput(format!(
+            "GPU routing: top-{top_k} of {num_experts} experts is outside 1..={} of \
+             1..={QWEN_GPU_ROUTE_MAX_EXPERTS}",
+            MAX_STREAMED_EXPERTS
+        )));
+    }
+    // The kernel writes plain device pointers; that is the argument buffer's
+    // layout only when it encodes to exactly one u64 per slot.
+    if table.buffer().length() < (MAX_STREAMED_EXPERTS * 8) as u64 {
+        return Err(GpuError::ArgumentBufferMismatch(format!(
+            "GPU routing: routed argument buffer is {} bytes, needs {}",
+            table.buffer().length(),
+            MAX_STREAMED_EXPERTS * 8
+        )));
+    }
+    let pipeline = context.pipeline(
+        SOURCE,
+        "qwen_router_softmax_topk_bind",
+        &moe_function_constants(false),
+        &constants_key(false),
+    )?;
+    pass.encode_threadgroups(
+        &pipeline,
+        &[
+            (logits.0, 0, logits.1),
+            (layer, 1, 0),
+            (offsets.0, 2, offsets.1),
+            (table.buffer(), 3, 0),
+            (routing_w.0, 4, routing_w.1),
+        ],
+        &[(u32_bytes(&num_experts), 5), (u32_bytes(&top_k), 6)],
+        1,
+        32,
+    );
+    Ok(())
+}
+
+/// One-shot [`encode_qwen_router_topk_bind`] for the parity tests: returns
+/// the selected expert per slot (read back from the written pointers) and the
+/// f16 weights, both [`MAX_STREAMED_EXPERTS`] long.
+pub fn qwen_router_topk_bind(
+    context: &mut MetalContext,
+    logits: &[f32],
+    top_k: u32,
+) -> Result<(Vec<u64>, Vec<half::f16>), GpuError> {
+    let n = logits.len() as u32;
+    let stride = 4096u64;
+    let layer = context.new_output_buffer(stride * u64::from(n.max(1)));
+    let offsets: Vec<u8> = (0..u64::from(n))
+        .flat_map(|e| (e * stride).to_le_bytes())
+        .collect();
+    let offsets = context.new_buffer_with_data(&offsets);
+    let logits_bytes: Vec<u8> = logits.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let logits_buffer = context.new_buffer_with_data(&logits_bytes);
+    let table = RoutedBlobsBuffer::new(context, false)?;
+    let routing = context.new_output_buffer((MAX_STREAMED_EXPERTS * 2) as u64);
+    let pass = context.begin_pass();
+    pass.use_read_buffer(&layer);
+    encode_qwen_router_topk_bind(
+        context,
+        &pass,
+        (&logits_buffer, 0),
+        &layer,
+        (&offsets, 0),
+        &table,
+        (&routing, 0),
+        n,
+        top_k,
+    )?;
+    pass.commit_and_wait();
+    let base = layer.gpu_address();
+    // Each slot is one u64 device pointer; read it as two f32 bit patterns.
+    let words = crate::bytes::read_f32_buffer(table.buffer(), MAX_STREAMED_EXPERTS * 2);
+    let ptrs = words
+        .chunks_exact(2)
+        .map(|w| {
+            let ptr = u64::from(w[0].to_bits()) | (u64::from(w[1].to_bits()) << 32);
+            ptr.wrapping_sub(base) / stride
+        })
+        .collect();
+    let weights = crate::bytes::read_half_buffer(&routing, MAX_STREAMED_EXPERTS);
+    Ok((ptrs, weights))
+}
+
 /// One-shot [`encode_router_gemv_gemma4`] over host slices, for the parity
 /// tests: `w_bytes` is `[num_experts, d]` INT8 weight bytes,
 /// `scale_bits`/`bias_bits` are `[num_experts, d/64]` BF16 bit patterns,

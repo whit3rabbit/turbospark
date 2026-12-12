@@ -363,8 +363,9 @@ this host, which is why its rows above held.
 
 **The guard.** `model_io::mapped_residency_fits` admits mapped residency only
 when resident weights plus the expert table plus `MAPPED_WIRED_RESERVE_BYTES`
-(10 GiB: 5.4 GiB wired at idle here, plus the rest of the process and a
-margin) fit in the working set. `runtime::real_forward_init` applies it in
+(10 GiB until 2026-12-12, now 9 GiB: 5.4 GiB wired at idle here, plus the
+rest of the process and a margin; the change and its risk are in the Qwen 3.6
+section) fit in the working set. `runtime::real_forward_init` applies it in
 both `open_expert_streamers` and `resolve_expert_residency_for_install`, so
 admission and the open agree. Mapped asked for by name (the flag or
 `TURBOSPARK_EXPERT_RESIDENCY=mapped`) past it is refused with the reason, and
@@ -420,15 +421,379 @@ because the collapse depends on load the open cannot see.
 
 A third mode, `resident`: the family copies every expert into its own GPU
 buffers at open, routes on the GPU and reads the selected experts in place,
-so a token needs no host round trip per layer. Only Inkling 2
-(`runtime::resident_residency_supported`) has the flow; other families refuse
-an explicit request by name. `auto` picks it there when the resident weights,
+so a token needs no host round trip per layer. Inkling 2 and, since
+2026-12-12, `QwenGdnMoe` (reading the mapped buffers in place; `auto` takes
+it only with headroom at open and no DFlash2 drafter; see the Qwen 3.6
+section) have the flow
+(`runtime::resident_residency_supported`); other families refuse an explicit
+request by name. `auto` picks it there when the resident weights,
 the whole expert table and the mapped reserve fit Metal's working set
 (`model_io::mapped_residency_fits`, the same wiring bound; the Mini needs
-3.0 + 14.6 + 10 GiB of a 36 GB M4 Max's 28.1 GiB), and otherwise falls to
+3.0 + 14.6 + 9 GiB of a 36 GB M4 Max's 28.1 GiB), and otherwise falls to
 the streamed rule. The streamer is still opened, at top-k slots, and never
 read. Measurements and the exactness caveat are in
 `docs/INKLING2_PHASE0.md` and `crates/lab/families/inkling2_loop.json`.
+
+## Qwen 3.6 35B-A3B: mapped residency and GPU routing (2026-12-11, 2026-12-12)
+
+Question: llama.cpp and Splash keep every expert in GPU memory and route on
+the GPU. Should `QwenGdnMoe` get a `resident` flow like Inkling 2's?
+
+**Verdict: the lever is real and the host decides whether it is usable.**
+The install (`~/models/qwen36-35b-a3b-dflash2.gturbo`, 40 layers, 256 INT4
+g64 experts of 1.69 MiB, 16.88 GiB table, 1.74 GiB resident) is the same
+table size as Drama 3's trunk above. With desktop memory freed, mapped
+decodes about 1.2x faster than streamed with an identical greedy stream, and
+the remaining wall time is mostly the 40 per-layer host syncs. GPU routing
+(`--expert-residency resident`, built 2026-12-12, section below) removes
+them: about 101 tok/s against 55 streamed, 1.8x, with a greedy stream that
+differs from streamed only through routing-weight rounding. Under ordinary
+desktop memory load, mapped collapses and even streamed loses a third of its
+speed. Since the pressure test, `auto` picks resident only with headroom
+measured at open and no DFlash2 drafter (section below). The reserve was
+lowered from 10 to 9 GiB on 2026-12-12 (user decision) so the guard admits
+this install, mapped or resident, on a 36 GB Mac.
+
+### Memory-loaded host (2026-12-11)
+
+**Host state, so none of the numbers below is a benchmark.** Apple M4 Max,
+36 GB, AC power, CPU quiet (load from the measuring build decayed, no compile
+running). Memory was NOT quiet: desktop apps and several agent sessions held
+about 2.8 GB of swap and 4.8 GiB of compressor pages, with 0.6 GiB free.
+That is this machine's ordinary working state, which is the point: the
+collapse below is what a user on it would get. Greedy, `--speculative off`,
+one code prompt (52 prompt tokens, 128 new), `TURBOSPARK_PHASES=1`.
+
+| arm | tok/s | expert io (pread) | layer cb1 wait | hit rate | peak footprint |
+|---|---:|---:|---:|---:|---:|
+| streamed, 96 slots (auto), 3 runs | 35.1 / 35.5 / 38.8 | 14.6 to 15.1 ms/token | 10.2 to 11.6 ms/token | 84.2% | 7.0 GiB |
+| streamed, 128 slots | 32.3 | 15.2 ms/token | 13.2 ms/token | 87.4% | 9.1 GiB |
+| streamed, 192 slots | 30.4 | 15.6 ms/token | 14.9 ms/token | 89.1% | 13.4 GiB |
+| mapped, reserve forced to 9 GiB | about 0.13 (80 tokens in 10 min, stopped) | | | | |
+
+- **Mapped collapsed under this load.** With the reserve lowered by a
+  local, uncommitted patch (mapped fits at a 9 GiB reserve:
+  16.88 + 1.74 + 9 <= 28.08), the run reproduced the 2026-10-15 collapse.
+  Only 8.6 GiB was wired system-wide while it ran, so the driver was not
+  holding the table.
+- **More resident memory is slower, not faster, on this host, and the loss
+  is not in pread.** A second pass with `TURBOSPARK_EXPERT_DISK_IO=1`, run
+  ABAB (96, 192, 96, 192 slots; 35.2, 31.4, 35.8, 31.4 tok/s):
+
+  | slots | requested | physical (disk) | pread | layer cb1 wait | GPU busy cb1 |
+  |---:|---:|---:|---:|---:|---:|
+  | 96 | 85.3 MiB/token | 58.8 to 60.5 MiB/token (0.69 to 0.71x) | 16.6 to 17.3 ms | 11.1 ms | 5.71 ms |
+  | 192 | 59.0 MiB/token | 50.1 to 50.3 MiB/token (0.85x) | 14.6 ms | 14.3 ms | 5.84 ms |
+
+  Even at the default, about 70% of the pread bytes come from disk: the page
+  cache does not hold the table on this host. 192 slots cut pread by about
+  2.3 ms/token and added about 3.2 ms/token of layer sync wait, with the
+  same GPU busy time. So the extra cost sits between commit and completion,
+  outside measured GPU work. The cause is not established. Residency or
+  paging cost that scales with the process's pinned GPU memory under
+  pressure would fit, and would hit a design that wires the whole table
+  harder. The per-token figures divide by 179 forward passes (prefill
+  included), as the phase footer does.
+
+### Memory freed (2026-12-12)
+
+Same machine, binary, prompt and flags, after the MCP servers of about ten
+agent sessions, Brave and other desktop apps were closed: 9.6 GiB free, swap
+0.6 GB, compressor 0.9 GiB, about 14.4 GiB non-reclaimable (anonymous,
+compressor and wired). AC power, load average about 2.9, no compile running.
+Still not an idle machine (the Claude app and one agent session were open),
+so these are interleaved ratios, not frozen rows. A discarded mapped run
+(cold page cache: 58.0 tok/s, prefill 7.5 s) and a discarded streamed run
+came first, then four pairs in ABBA order. Mapped uses the 9 GiB reserve
+patch; streamed is the default 96 auto slots.
+
+| pair | streamed tok/s | mapped tok/s | ratio |
+|---|---:|---:|---:|
+| 1 (S then M) | 54.8 | *57.7* | *1.05* |
+| 2 (M then S) | 51.0 | 66.2 | 1.30 |
+| 3 (S then M) | 55.0 | 64.4 | 1.17 |
+| 4 (M then S) | 54.1 | 66.4 | 1.23 |
+
+- **Mapped about 1.2x.** Median 54.5 streamed against 65.3 mapped. Pair 1's
+  mapped arm is set apart: its prefill read 2.06 s against 0.60 to 1.33 s
+  for the other mapped arms, so its page cache was still warming after the
+  streamed runs; its decode is in the table for completeness.
+- **Engaged and exact.** Every mapped arm read `expert io (pread): 0.0 ms`
+  and a 100% hit rate, and wired memory peaked at 22.3 GiB system-wide (the
+  table held). All ten runs, warmups included, produced one greedy output
+  digest.
+- **Streamed itself is memory-bound under load.** The same streamed arm went
+  from 35 to 39 tok/s (loaded) to 51 to 55 tok/s (freed). Its pread fell from
+  about 15 to 2.7 to 4.2 ms/token, since the page cache now holds the table.
+  Any qwen36 streamed number taken on a loaded host understates the engine.
+- **What GPU routing would remove.** Mapped decode is 15.1 ms/token wall
+  (66 tok/s) against 6.7 ms/token of GPU busy (cb1 5.5, routed 0.6, final
+  0.6). The layer cb1 wait is 9.3 ms/token, so about 8 ms/token is host
+  round trips, not GPU work. GPU routing removes those 40 waits. That gap is
+  an upper bound on the gain, not a forecast: the submissions it merges also
+  carry encode cost.
+- **The reserve.** On this host the table held at 22.3 GiB wired, under the
+  28.08 GiB working set, while the guard's 10 GiB reserve refuses the
+  install by 0.54 GiB. That is one run on one freed host, against the
+  loaded-host collapse above and Drama 3's probe. It does not license
+  lowering the reserve. Lowering it, or adding an opt-in to go past it, is
+  the user's call (decided 2026-10-15: refused by name past the budget).
+- **Reserve lowered to 9 GiB (2026-12-12, user decision)** after the
+  resident results below. Qwen 3.6 now fits with 0.46 GB of working set to
+  spare. Drama 3 (refused by 0.18 GiB) and MiniCPM-V 4.7 (by 1.4 GiB), the
+  installs that thrashed, stay refused, and
+  `mapped_residency_fits_the_installs_it_was_measured_on` asserts all three.
+  `auto` does not move for Qwen 3.6: it maps only when 16 streamed slots
+  overrun a quarter of free memory (about 1 GiB of slots here), and never
+  picks resident on this family. The accepted risk is the loaded-host
+  collapse above: an explicit mapped or resident open on a Mac whose memory
+  is already full can run very slowly, and the guard cannot see that.
+
+### GPU routing built: `--expert-residency resident` (2026-12-12)
+
+On `QwenGdnMoe`, `resident` opens the same mapped layer buffers as `mapped`
+(no copy, no anonymous footprint) and decode routes on the GPU. The router
+GEMV writes logits, `qwen_router_softmax_topk_bind` (`moe.metal`) ranks them
+and writes the f16 weights and the `RoutedBlobs` pointers (layer buffer plus
+a per-expert offset table the open builds from the mapping's bounds-checked
+`expert_offset`), and the unchanged INT4-affine pair reads them. No layer
+commits or waits; a token is one command buffer. Prefill keeps the
+host-routed mapped arm. An open with `TURBOSPARK_ROUTER_HIST` or the pilot
+probe keeps host routing, since those read logits on the host.
+
+Admission is the existing resident decision. At first `auto` never picked
+it on this family; since the pressure test below it does under the headroom
+rule there. Every number in this subsection up to the memory oracle was
+taken before the reserve change, with a local patch setting the same 9 GiB.
+
+**Performance**, same host state as "Memory freed" (the Claude app and one
+agent session open, load average about 3), one discarded warmup per arm,
+then four rounds in rotated order (SMR, RMS, MRS, SRM), 128 new tokens:
+
+| arm | tok/s, four rounds | median |
+|---|---|---:|
+| streamed (default) | 54.6, 54.8, 55.8, 56.9 | 55.3 |
+| mapped | 64.3, 64.5, 64.7, 68.0 | 64.6 |
+| resident (GPU routing) | 99.9, 100.0, 102.2, 102.6 | 101.1 |
+
+1.83x streamed, 1.56x mapped, spread 2.8% on the resident arm. The layer
+wait fell from 9.7 to 0.7 ms/token, and the GPU work moved into the one
+end-of-token buffer (6.2 ms/token busy over all 179 passes). Wired memory
+peaked at 21.4 to 21.8 GiB system-wide, `phys_footprint` at 0.55 GiB: the
+table is wired and uncounted, exactly as mapped.
+
+**Exactness: not bit-identical, and the cause is isolated.**
+
+- Selection and padding match the host rule exactly
+  (`crates/gpu/tests/qwen_gpu_route_parity.rs`: 4,000 random 256/8 cases,
+  ties, and other shapes; the tie-break was mutation-checked).
+- Weights: 4 of 32,000 differ from the host by one f16 ulp. The kernel uses
+  `precise::exp` and `precise::divide`; the host's macOS libm `expf` is not
+  correctly rounded either (1.13 million of the 1.11 billion f32 inputs in
+  [-40, 0] miss the correctly rounded value), so no GPU `exp` can be made
+  to match it bit for bit.
+- 128 new tokens: same greedy digest as streamed and mapped. 400 new tokens,
+  on a code and a prose prompt: resident diverges (the code prompt at
+  character 855 of 1,092, a near-tie between two equally valid `print`
+  lines); streamed and mapped agree with each other and with themselves.
+- **Proof the weights are the whole cause:** a temporary diagnostic build
+  (reverted, not committed) kept GPU selection, pointers and the single
+  command buffer but fed phase 2 host-computed weights. It reproduced the
+  streamed 400-token digest on both prompts.
+- `crates/runtime/tests/resident_expert_routing_qwen.rs` (synthetic install)
+  asserts that resident opens and reports itself, that every decode layer
+  takes the GPU arm (`qwen_gpu_routed_layers`), that greedy picks and logits
+  track mapped within 2% of the logit scale, and that a DFlash2 drafter is
+  refused at open. Mutation-checked: forcing host routing and narrowing the
+  DFlash2 refusal each fail it.
+
+So the quality gate this mode can pass is a tolerance gate, not stream
+identity.
+
+**KL gate: passes** (`crates/bench/tests/qwen36_resident_kl_gate.rs`,
+ignored, 2026-12-12, same host, 9 GiB reserve patch). Reference: streamed,
+prompt walked one token at a time, then 64 greedy tokens. Candidate:
+resident, same walk, reference tokens teacher-forced, every layer
+GPU-routed (asserted). Floor: this family's shipped chunked prefill
+(128-token chunks) on streamed, the deviation it already ships. Bounds as
+the qwen4_exp gates: pooled median and p90 at most 2x the floor's, top-1 at
+most 1 row below. Four 1,100-token fixtures (`inkling2_kl`, two prose, two
+code), 65 rows each:
+
+| pooled, 260 rows | median KL | p90 KL | max KL | top-1 |
+|---|---:|---:|---:|---:|
+| resident (candidate) | 9.73e-5 | 2.04e-3 | 1.42e-2 | 257 |
+| floor (chunked prefill) | 1.51e-4 | 3.24e-3 | 1.56e-2 | 256 |
+
+The candidate sits below the floor on every pooled measure (0.65x median,
+0.63x p90). No candidate row is bit-equal to the reference, so the drift
+is present on every row and small on all of them.
+
+This clears the quality bar; it does not make resident a default. The
+memory oracle and a reserve that admits the install are still open.
+
+**DFlash2.** `dflash_batched_verify_opens` now refuses any non-streamed
+residency by name at open. The batched verify binds `slot_buffers[layer]`
+into a `RoutedBlobsWide` of `gpu::MAX_PREFILL_EXPERT_BINDINGS` (32) entries,
+indexed by `MoePrefillRoute::slot`. This drafter verifies blocks of 8 tokens
+(`block_size` 8), up to 64 distinct experts per layer, so a per-pass union
+does not fit. A resident verify needs routes that carry the expert id, a
+kernel that computes the blob address from one layer buffer plus the offset
+table built here, and GPU-written routes for all rows of the block.
+
+**Memory oracle** (`qwen36_memory_oracle.rs`, 2026-12-12, shipped 9 GiB
+reserve, no override; frozen three-case protocol, 16 slots, 4,096 context).
+`real_qwen36_resident_install_peak_footprint_and_throughput_hold` opens
+resident by name and runs the shared oracle body (`run_oracle_on_runner`).
+Wired memory was sampled from `vm_stat` every second beside each run, idle
+about 2.35 GiB. Host: AC, load about 2, 89% memory free, the Claude app
+open.
+
+| | streamed | resident |
+|---|---:|---:|
+| peak `phys_footprint` | 1,588 MiB | 485 MiB |
+| system wired, peak above idle | +3.3 GiB | +19.2 GiB |
+| steady-state replay growth | +0.00 MiB | +0.00 MiB |
+| decode tok/s, short / medium / long | 46.5 / 44.4 / 41.0 | 90.0 / 86.6 / 77.8 |
+| long-synthesis prefill (2,940 tokens) | 65.0 s | 28.1 s |
+
+Both pass (every case `endOfTurn`, under the 1,700 MiB ceiling and the 25
+tok/s floor); the resident run printed `[engaged] qwen_gpu_routing`. Its
+real cost is the wired table: about 19.7 GiB in all against about 4.9 GiB
+streamed at 16 slots, which `phys_footprint` does not show.
+
+**Paired performance on the shipped build** (same day and host, HEAD
+`dc3542fb`, code prompt, 128 new tokens, one discarded warmup per arm, four
+rounds in rotated order SMR, RMS, MRS, SRM):
+
+| arm | tok/s, four rounds | median |
+|---|---|---:|
+| streamed (96 auto slots) | 53.9, 54.2, 54.1, 55.1 | 54.1 |
+| mapped | 64.1, 63.5, 64.4, 64.2 | 64.2 |
+| resident | 100.5, 99.8, 100.0, 100.1 | 100.1 |
+
+1.85x streamed and 1.56x mapped, reproducing the earlier set within 1%.
+All 15 outputs, warmups included, share one digest. Peak wired system-wide
+was 21.8 GiB on mapped and resident, 10.1 to 10.8 GiB on streamed (its
+96-slot cache).
+
+### Memory-pressure test: degrades, does not collapse (2026-12-12)
+
+**Not a benchmark: on battery (100%, discharging), on a loaded host**, which
+is the point. The question was whether resident collapses under memory
+pressure as mapped did on 2026-12-11 (about 0.13 tok/s). Same shipped
+binary (`dc3542fb` runtime, 9 GiB reserve), code prompt, 128 new tokens,
+greedy, one process at a time. A ballast process held 0, 4 or 8 GiB of
+incompressible anonymous memory and re-read every page every 2 s. Each run
+had a 180 s hard kill (recorded as collapsed). Start of test: 85% free by
+`memory_pressure`, 3.8 GiB wired, 1.3 GiB compressor, 0.6 GB swap, about
+6.3 GiB anonymous, load 3.4, Brave, the Claude app and an IDE open. Wired,
+swap, compressor and `kern.memorystatus_vm_pressure_level` are the peaks
+sampled each second during the run.
+
+| ballast | arm | tok/s | peak wired | swap used | compressor | pressure level | final wait |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 0 | streamed | 34.0 | 10.9 GiB | 0.6 GB | 3.6 GiB | 1 | |
+| 0 | resident | 39.1 | 22.4 GiB | 0.6 GB | 4.0 GiB | 1 | 17.5 ms/token |
+| 4 GiB | streamed | 30.9 | 10.4 GiB | 0.6 GB | 6.5 GiB | 1 | |
+| 4 GiB | resident | 22.1 | 22.4 GiB | 1.7 GB | 8.5 GiB | 2 (warn) | |
+| 8 GiB | streamed | 27.0 | 10.9 GiB | 1.7 GB | 8.7 GiB | 1 | |
+| 8 GiB | resident | 12.1 | 23.3 GiB | 6.7 GB | 11.1 GiB | 2 (warn) | 55.9 ms/token |
+
+- **No collapse.** Every run finished well inside the kill, and all six
+  produced the same text. Resident degrades smoothly: 39, 22, 12 tok/s,
+  roughly halving per 4 GiB of ballast. It never approached the mapped
+  cliff, so the GPU-routed flow does not turn a short squeeze into a
+  hang the way 40 per-layer host waits did.
+- **But it degrades much faster than streamed, and loses to it under
+  pressure.** Streamed went 34, 31, 27 (its pread grows as the page cache
+  shrinks). Resident beat it only at the starting load (1.15x, against
+  1.85x on the freed host this morning) and was 0.72x and 0.45x with the
+  ballast in place.
+- **Where the time goes.** GPU busy is unchanged under pressure (final
+  buffer 6.2 ms/token at 0 and 8 GiB, per-layer wait about 1.5 ms). The
+  end-of-token wait grows from about 6 (freed host) to 17.5 (loaded) to
+  55.9 ms/token (8 GiB): time between commit and completion, outside GPU
+  work, which fits the driver re-wiring or paging the table while the
+  system compresses and swaps around 19 GiB it cannot touch. Only resident
+  pushed the system into the warn pressure level and grew swap (to 6.7 GB
+  at 8 GiB), so it also costs the rest of the machine.
+- Not tested: a 12 GiB level. Swap was already 6.7 GB at 8 GiB, and a
+  heavier squeeze with 19 GiB wired risks the machine (two large resident
+  processes at once likely rebooted it in November).
+
+**Recommended `auto` rule: not "resident whenever it fits".** Fits is a
+static check against Metal's working set and says nothing about the
+memory other processes hold, and the data shows the win reverses with
+about 4 GiB of extra pressure. Resident should be picked only when memory
+measured at open leaves headroom: on this 36 GB machine, roughly
+non-reclaimable memory (anonymous + wired + compressor) plus the resident
+need (19.7 GiB here) at most physical memory minus about 5 GiB. That is the
+starting load above (about 11.5 + 19.7 = 31 of 36 GiB, a 1.15x win) and
+excludes the 4 GiB level (about 35, a 0.72x loss). Provisional: one
+machine, one afternoon, a two-point bracket, and the anonymous figure was
+read after the runs rather than before each. The freed-host morning run
+(about 14.4 GiB non-reclaimable by that note's accounting, 1.85x) does not
+sit cleanly on the same line, so the number needs its own sweep on AC
+before it becomes code. Even a correct rule at open cannot protect a
+session from pressure that arrives later; streamed's gentler curve is the
+argument for keeping it the default meanwhile.
+
+**Implemented (2026-12-12, user decision): the headroom rule is `auto`'s.**
+`auto` on `QwenGdnMoe` picks resident experts only when all of these hold:
+
+1. They fit the residency guard (resident weights + table + the 9 GiB
+   reserve within Metal's working set).
+2. Memory held at open by everything else
+   (`gpu::committed_memory_bytes`: anonymous + wired pages, plus the
+   compressor's bytes, read from `vm.page_pageable_internal_count`,
+   `vm.page_wired_count` and `vm.compressor_bytes_used`, which match
+   `vm_stat`), plus the resident weights and table, plus
+   `model_io::RESIDENT_AUTO_HEADROOM_BYTES` (5 GiB), is within installed
+   memory (`model_io::resident_auto_headroom_fits`). On a 36 GB Mac that
+   admits up to about 12.4 GiB held elsewhere: the starting load above
+   (about 11.4) passes, the 4 GiB level (about 15.4) does not.
+3. No DFlash2 drafter will verify (the open refuses resident with one), so
+   with this install's drafter attached `auto` stays streamed.
+
+Anything else resolves as before (streamed here). An explicit
+`--expert-residency resident` skips 2 and still refuses 3 by name, and
+Inkling 2 keeps its fit-only rule. The gates are a pure function
+(`resident_auto_allowed`) with unit tests, mutation-checked on both the
+headroom and the verify gate.
+
+Known limits, kept as they are:
+
+- The 5 GiB is a two-point bracket from one machine. The freed-host
+  morning run (1.85x) would itself have been refused at 14.4 GiB held, so
+  the rule errs toward streamed. Re-measure on AC and on other memory sizes
+  before trusting it there.
+- It is read once at open. Pressure that arrives later degrades resident
+  (it does not collapse, per the test above) and nothing moves the session
+  back to streamed.
+- The same install can resolve differently on two opens. Every measuring
+  caller pins its residency (`open_with_options` pins streamed), so no
+  frozen row depends on it. Admission (`resolve_expert_residency_for_install`)
+  reads memory separately and does not know about the drafter, so it can
+  report resident for an open that then streams.
+- The verify gate rides on `dflash_batched_verify_opens`. Before
+  2026-12-12 it counted only a named drafter block (`Fixed`, `Dflash2`), but
+  `--speculative-drafter dflash` at the default `--speculative auto` opens
+  the drafter through `DflashDraftPolicy::Auto`. That open never capped the
+  slots and failed at the first verify ("batched routed verify needs slot
+  indices below 32; this install has 96 slots"), reproduced on `dc3542fb`.
+  The predicate now counts `Auto` too
+  (`the_auto_drafter_policy_is_held_to_the_verify_bound`), and the real
+  install opens streamed with 32 auto slots and generates. A CLI, server or
+  app open with no drafter flag builds no drafter (`draft_policies` pins the
+  DFlash arm off when `resolve_drafter` picks MTP), so it keeps its full slot
+  count and can still pick resident. `open_with_slot_policy` (the steering
+  commands) reads `DflashDraftPolicy::Auto` from the environment and does
+  build the drafter on a carrying install, so it is capped too.
+- The app's Engine pane says Auto keeps experts streamed "for now" when
+  Resident fits the GPU but the engine declined it (memory in use or a
+  drafter). Its pre-open answer has no drafter, so the drafter case shows
+  that line only after an open.
 
 ## Not done
 
@@ -456,7 +821,7 @@ read. Measurements and the exactness caveat are in
 - A real `QwenGdnMoe` install whose table FITS the guard, to verify the arm
   end to end on a mapped decode that the guard admits. The two real installs
   measured (below) are both past it.
-- The guard's 10 GiB reserve and its working-set basis come from one 36 GiB
+- The guard's 9 GiB reserve and its working-set basis come from one 36 GiB
   machine. Another memory size needs its own probe run before the number is
   trusted there.
 - A mapped arm that degrades instead of collapsing. One no-copy buffer per

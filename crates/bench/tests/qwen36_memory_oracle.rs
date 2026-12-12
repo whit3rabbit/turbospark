@@ -98,6 +98,56 @@ fn real_qwen36_install_peak_footprint_and_throughput_hold() {
     oracle_common::run_oracle(&dir, BASELINES, UNKNOWN_CHIP_FOOTPRINT_CEILING_MIB);
 }
 
+/// The same oracle on resident experts (`--expert-residency resident`):
+/// mapped layer buffers and GPU routing, opened by name because `auto` never
+/// picks it on this family. Same rows and assertions as streamed.
+///
+/// `phys_footprint` does NOT count the 16.88 GiB expert table: it is a
+/// no-copy mapping the GPU wires. Read system-wide wired memory beside the
+/// run (`vm_stat`) for that half; `docs/EXPERT_RESIDENCY.md` has the
+/// numbers. Needs a Mac where the residency fit guard admits the install.
+#[test]
+#[ignore = "needs a real ~18 GB Qwen 3.6 .gturbo install (TURBOSPARK_QWEN36_INSTALL_DIR)"]
+fn real_qwen36_resident_install_peak_footprint_and_throughput_hold() {
+    use turbospark_bench::protocol::{
+        PROTOCOL_CASES, PROTOCOL_EXPERT_CACHE_SLOTS, PROTOCOL_MAX_CONTEXT, PROTOCOL_MAX_NEW,
+    };
+    let Some(dir) = install_dir() else {
+        eprintln!("qwen36_memory_oracle: TURBOSPARK_QWEN36_INSTALL_DIR is not set; skipping.");
+        return;
+    };
+    let arch = repack::peek_manifest_arch(&dir).expect("manifest");
+    let tokenizer = tokenizer::MfTokenizer::load_from_dir(&dir).expect("tokenizer");
+    let runner = runtime::RealForwardRunner::open_with_residency(
+        &dir,
+        arch,
+        PROTOCOL_MAX_CONTEXT as usize,
+        runtime::ExpertCacheSlots::Fixed(PROTOCOL_EXPERT_CACHE_SLOTS),
+        runtime::DraftPolicies::off(),
+        runtime::SteeringPolicy::off(),
+        1,
+        runtime::KvQuant::Off,
+        runtime::ExpertResidency::Resident,
+    )
+    .expect("resident opens (the install must fit the residency guard)");
+    assert_eq!(
+        runner.resolved_expert_residency(),
+        model_io::ResolvedExpertResidency::Resident
+    );
+    let before = runner.qwen_gpu_routed_layers().expect("GPU routing state");
+    assert_eq!(before, 0);
+    eprintln!("memory_oracle: resident experts, GPU routing");
+    oracle_common::run_oracle_on_runner(
+        runner,
+        &tokenizer,
+        oracle_common::chip_baseline(BASELINES),
+        UNKNOWN_CHIP_FOOTPRINT_CEILING_MIB,
+        PROTOCOL_MAX_CONTEXT,
+        PROTOCOL_MAX_NEW,
+        &PROTOCOL_CASES,
+    );
+}
+
 /// The catalog half of this row, checked offline on every `cargo test`.
 ///
 /// NOT `#[ignore]`d and needs no install: it asserts that the ceiling and

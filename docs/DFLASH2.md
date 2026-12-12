@@ -1147,9 +1147,13 @@ Limits:
 - The batched routed verify binds at most 32 expert cache slots and needs a
   slot cache. When the drafter opens on an MoE install, `auto` slot sizing is
   capped at 32 (it picks 96 on a 36 GB Mac otherwise), a named count above 32
-  is refused at open, and mapped residency (named or resolved by `auto`) is
-  refused at open. Before this, both failed at the first verify with the
-  generation under way. The guards are `dflash_batched_verify_opens` in
+  is refused at open, and any residency other than streamed (mapped, or
+  resident on Qwen 3.6) is refused at open when named; `auto` residency
+  streams instead. Before this, both failed at the first verify with the
+  generation under way. The guard counts the drafter's `Auto` policy as well
+  as a named block: `--speculative-drafter dflash` at the default
+  `--speculative auto` opens through `Auto`, and until 2026-12-12 that open
+  kept 96 slots and failed at the first verify. The guards are `dflash_batched_verify_opens` in
   `real_forward_open.rs`, tested and mutation-checked in
   `tests/real_forward_qwen36_dflash.rs`.
 - MoE prefill falls back to the per-token path while a drafter is open
