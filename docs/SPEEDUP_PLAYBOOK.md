@@ -1478,11 +1478,14 @@ removes the `pread` (64.2 tok/s) but keeps the round trips.
   and 27.0, so it loses to streamed from about 4 GiB of extra pressure. The
   extra time is the wait after each token's submission, not GPU work, and
   only resident pushed the system to the warn level (swap to 6.7 GB). A fit
-  check cannot see what other processes hold, and a check at open cannot
-  follow pressure that arrives later, so `auto` keeps streamed on this
-  family. The candidate rule is resident only when non-reclaimable memory
-  at open plus the table leaves about 5 GiB of physical memory free, which
-  is a two-point bracket from one afternoon and needs its own sweep on AC.
+  check cannot see what other processes hold, so `auto` checks memory at
+  open: it takes resident only when memory held elsewhere (anonymous, wired
+  and compressed, `gpu::committed_memory_bytes`) plus the weights, the table
+  and 5 GiB fits installed memory (`model_io::resident_auto_headroom_fits`),
+  and no DFlash2 verify will run. On 36 GB that admits about 12.4 GiB held
+  elsewhere, which passes the pressure test's winning point and excludes its
+  losing one. The 5 GiB is a two-point bracket from one afternoon, and a
+  check at open cannot follow pressure that arrives later in a session.
 - **DFlash2 does not compose yet.** The batched verify binds at most 32
   cache slots and a block of 8 can touch 64 experts per layer, so a
   resident verify needs routes that carry the expert id. It is refused at
@@ -1508,7 +1511,8 @@ pointer write. In order:
    gate against streamed with that family's shipped prefill as the floor,
    the memory oracle with wired memory sampled, and paired rotated speed
    rounds, plus a ballast run at 0, 4 and 8 GiB against streamed. Keep
-   `auto` off until the family has its own verdict.
+   `auto` off until the family has its own verdict, and then gate it on
+   headroom at open as Qwen3.6 does, not on fit alone.
 
 ### MTP and other drafters
 

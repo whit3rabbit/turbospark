@@ -25,7 +25,9 @@ when this file gets updated relative to the version bump and the tag.
 - `--expert-residency resident` on Qwen3.6-35B-A3B: experts stay in the
   mapped buffers and decode routes on the GPU, one command buffer per token.
   About 1.85x streamed decode on an M4 Max 36 GB with memory free (100.1
-  against 54.1 tok/s). Opt-in by name; `auto` keeps streamed. Not
+  against 54.1 tok/s). `auto` picks it only when memory held by other
+  processes at open still leaves 5 GiB of headroom and no DFlash2 drafter
+  will verify; otherwise it streams. Not
   bit-identical to streamed over long outputs (GPU `exp` rounding in the
   routing weights); it passes a KL gate against streamed. See
   `docs/EXPERT_RESIDENCY.md`.
