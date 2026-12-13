@@ -83,6 +83,15 @@ enum AudioInstalledCatalog {
         }.map(\.element)
     }
 
+    /// The header's numbers. Every model on this Mac counts, not only the
+    /// Installed group, and a broken install is counted apart: "Audio
+    /// models: 0" over four listed rows read as a contradiction.
+    static func summary(_ entries: [AudioInstalledEntry]) -> (models: Int, needsAttention: Int, bytes: UInt64) {
+        let onMac = entries.filter { [.installed, .local, .needsAdoption, .otherAudio].contains($0.group) }
+        return (onMac.count, entries.filter { $0.group == .needsAttention }.count,
+                onMac.reduce(UInt64(0)) { $0 + ($1.installBytes ?? 0) })
+    }
+
     static func grouped(_ entries: [AudioInstalledEntry]) -> [(group: AudioInstalledEntry.Group, entries: [AudioInstalledEntry])] {
         AudioInstalledEntry.Group.allCases.compactMap { group in
             let rows = entries.filter { $0.group == group }

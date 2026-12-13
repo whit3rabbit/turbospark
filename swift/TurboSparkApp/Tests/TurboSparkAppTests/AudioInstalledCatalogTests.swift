@@ -93,4 +93,23 @@ final class AudioInstalledCatalogTests: XCTestCase {
         XCTAssertEqual(offered.map(\.alias), ["parakeet-ja-coreml"], "only a row with a runtime is offered for download")
         XCTAssertEqual(offered.first?.runtimeUnsupported, false)
     }
+
+    /// Every model on this Mac counts in the header, a broken install is
+    /// counted apart, and only working installs add to the disk total.
+    func testSummaryCountsEveryModelOnThisMacAndAttentionApart() throws {
+        let installed = try decode(AudioInstalledRecord.self, record("a"))
+        let broken = try decode(AudioInstalledRecord.self, record("b"))
+        let entries = [
+            AudioInstalledEntry(group: .installed, alias: "a", record: installed),
+            AudioInstalledEntry(group: .local, alias: "l"),
+            AudioInstalledEntry(group: .otherAudio, alias: "o", record: installed),
+            AudioInstalledEntry(group: .needsAttention, alias: "b", record: broken),
+            AudioInstalledEntry(group: .needsAttention, alias: "c"),
+            AudioInstalledEntry(group: .available, alias: "d"),
+        ]
+        let summary = AudioInstalledCatalog.summary(entries)
+        XCTAssertEqual(summary.models, 3)
+        XCTAssertEqual(summary.needsAttention, 2)
+        XCTAssertEqual(summary.bytes, 2_000)
+    }
 }

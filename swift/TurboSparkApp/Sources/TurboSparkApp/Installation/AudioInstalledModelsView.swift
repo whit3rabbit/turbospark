@@ -145,9 +145,16 @@ struct AudioInstalledRow: View {
                     .frame(width: tileSize, height: tileSize)
                     .background(.appElevated, in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
                     .accessibilityHidden(true)
+                // The state sits beside the size, not in a trailing column:
+                // there it took the name's width and cut "Parakeet Unified
+                // EN (Core ML, live)" to "Parakeet Unified EN (Core...".
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: entry.name).themedFont(.callout, weight: .semibold).lineLimit(1)
-                    if let size = sizeText { Text(verbatim: size).themedFont(.tiny).monospacedDigit().foregroundStyle(.appSecondary) }
+                    Text(verbatim: entry.name).themedFont(.callout, weight: .semibold).lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    FlowLayout(spacing: 8, lineSpacing: 2) {
+                        if let size = sizeText { Text(verbatim: size).themedFont(.tiny).monospacedDigit().foregroundStyle(.appSecondary) }
+                        AudioModelStateLabel(state: controller.entryState(entry, download: entry.profile.flatMap { model.audioDownload(for: $0) }))
+                    }
                     if let usedBy { usedBy.themedFont(.tiny).foregroundStyle(.appSecondary).lineLimit(2) }
                     if entry.runtimeUnsupported {
                         Label { Text("Not usable in this app version", bundle: .module) } icon: {
@@ -156,8 +163,7 @@ struct AudioInstalledRow: View {
                         .themedFont(.tiny).foregroundStyle(.appSecondary).lineLimit(1)
                     }
                 }
-                Spacer(minLength: 4)
-                AudioModelStateLabel(state: controller.entryState(entry, download: entry.profile.flatMap { model.audioDownload(for: $0) }))
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 8).padding(.vertical, 6)
             .contentShape(RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
@@ -235,10 +241,10 @@ struct AudioInstalledHeaderView: View {
     }
 
     private var summary: Text {
-        let onDisk = entries.filter { $0.group == .installed }
-        let bytes = onDisk.reduce(UInt64(0)) { $0 + ($1.installBytes ?? 0) }
+        let (count, attention, bytes) = AudioInstalledCatalog.summary(entries)
         let separator = Text(verbatim: " \u{2022} ")
-        var line = Text("Audio models: \(onDisk.count)", bundle: .module)
+        var line = Text("Audio models: \(count)", bundle: .module)
+        if attention > 0 { line = line + separator + Text("Needs attention: \(attention)", bundle: .module) }
         if bytes > 0 { line = line + separator + Text("On disk: \(MetricFormat.storage(bytes))", bundle: .module) }
         if let alias = controller.loadedModelAlias { line = line + separator + Text("Active: \(alias)", bundle: .module) }
         return line
