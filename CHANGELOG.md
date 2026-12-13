@@ -13,6 +13,8 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-12
+
 ### Added
 - DFlash2 speculative decoding on Qwen3.6-35B-A3B (MoE) with
   `incoai/Qwen3.6-35B-A3B-DFlash2`. Drafter taps, mask token, RoPE theta and
