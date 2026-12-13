@@ -88,7 +88,7 @@ struct WelcomePickFacts {
     // MARK: Context
 
     var context: Text {
-        guard let tokens = pick.context else { return Text("Not sized", bundle: .module) }
+        guard let tokens = pick.context else { return Text("Unknown", bundle: .module) }
         return Text(Int(tokens).formatted(.number.notation(.compactName)))
     }
 

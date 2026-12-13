@@ -179,6 +179,18 @@ extension AppModel {
             catalog: try TurboSparkCatalog.recommendationCatalogFingerprint(),
             probeIfNeeded: probeIfNeeded,
             probeAlways: probeAlways)
+        // A finished every-header pass (the welcome screen runs one) sizes
+        // more rows than this caller would, so the hub and pickers reuse it
+        // instead of showing Qwen4 or Inkling "Unsized" beside a welcome
+        // screen that already sized them.
+        if !probeAlways, let full = try ModelRecommendationCache.shared.cached(key: ModelRecommendationCache.Key(
+            telemetry: telemetry ?? TurboSparkSession.systemTelemetry,
+            configuration: fitRecommendationConfigurationID,
+            catalog: try TurboSparkCatalog.recommendationCatalogFingerprint(),
+            probeIfNeeded: true,
+            probeAlways: true)) {
+            return full
+        }
         return try await ModelRecommendationCache.shared.load(key: key, onProgress: onProgress) { progress in
             let offline = try await Task.detached(priority: .userInitiated) {
                 try TurboSparkCatalog.recommend(

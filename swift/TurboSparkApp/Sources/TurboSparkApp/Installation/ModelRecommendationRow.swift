@@ -84,7 +84,11 @@ struct WelcomeModelIdentity: View {
                         // give way first in a narrow column.
                         .layoutPriority(1)
                     WelcomeMoEBadge(pick: pick)
-                    ModelFitVerdictPill(verdict: rec.verdict, compact: true)
+                    // Every listed row runs, and most fully in memory, so
+                    // only a verdict worth noticing (streams, tight) is shown.
+                    if rec.verdict != .resident {
+                        ModelFitVerdictPill(verdict: rec.verdict, compact: true)
+                    }
                 }
                 Text(verbatim: rec.name)
                     .themedFont(.tiny)

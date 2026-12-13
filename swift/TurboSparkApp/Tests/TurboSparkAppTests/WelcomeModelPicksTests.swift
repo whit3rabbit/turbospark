@@ -197,4 +197,46 @@ final class WelcomeModelPicksTests: XCTestCase {
         XCTAssertFalse(offJSON.contains("probeAlways"), offJSON)
         XCTAssertNotEqual(try off.fingerprint, try on.fingerprint)
     }
+
+    /// While the first check runs, the unsized models newer than the top pick
+    /// are named, one per upstream and newest first; older ones, refused
+    /// ones and task models are not.
+    func testUncheckedNewerNamesOnlyNewerUnsizedModels() throws {
+        let catalog = [
+            try entry("qwen4-a", status: "runs", released: "2026-12-03", upstream: "Qwen/Qwen4-35B-A3B"),
+            try entry("qwen4-b", status: "runs", released: "2026-12-03", upstream: "Qwen/Qwen4-35B-A3B"),
+            try entry("inkling", released: "2026-11-20", upstream: "thinkingmachines/Inkling-2-Mini"),
+            try entry("big", released: "2026-11-30", upstream: "o/Too-Big"),
+            try entry("old", released: "2026-01-01", upstream: "o/Old"),
+            try entry("undated"),
+            try entry(VectorizeController.modelAlias, released: "2026-11-25", upstream: "o/Svg"),
+        ]
+        let recs = [
+            try rec("qwen4-a", runs: false, verdict: "unknown", counted: "unknown"),
+            try rec("qwen4-b", runs: false, verdict: "unknown", counted: "unknown"),
+            try rec("inkling", runs: false, verdict: "unknown", counted: "unknown"),
+            try rec("big", runs: false, verdict: "refused"),
+            try rec("old", runs: false, verdict: "unknown", counted: "unknown"),
+            try rec("undated", runs: false, verdict: "unknown", counted: "unknown"),
+            try rec(VectorizeController.modelAlias, runs: false, verdict: "unknown", counted: "unknown"),
+        ]
+        XCTAssertEqual(
+            WelcomeModelPicks.uncheckedNewer(recommendations: recs, catalog: catalog, than: "2026-10-07"),
+            ["Qwen4-35B-A3B", "Inkling-2-Mini"])
+        XCTAssertEqual(
+            WelcomeModelPicks.uncheckedNewer(recommendations: recs, catalog: catalog, than: "2026-12-03"), [],
+            "nothing newer than the pick is unsized, so the pick stands")
+        XCTAssertEqual(
+            WelcomeModelPicks.uncheckedNewer(recommendations: recs, catalog: catalog, than: nil, limit: 10),
+            ["Qwen4-35B-A3B", "Inkling-2-Mini", "Old"])
+    }
+
+    func testDisplayNamePrefersTheUpstreamName() throws {
+        XCTAssertEqual(WelcomeModelPicks.displayName(try entry("a", upstream: "Qwen/Qwen4-35B-A3B")), "Qwen4-35B-A3B")
+        let named = try JSONDecoder().decode(CatalogEntry.self, from: Data("""
+        {"alias": "m", "name": "MiniCPM-V 4.7 (MLX mxfp4, group 32)", "family": "x", "kind": "model",
+         "download_bytes": 1, "install_bytes": 1, "status": "verified", "installed": false}
+        """.utf8))
+        XCTAssertEqual(WelcomeModelPicks.displayName(named), "MiniCPM-V 4.7")
+    }
 }

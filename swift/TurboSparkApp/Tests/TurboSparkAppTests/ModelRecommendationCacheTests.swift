@@ -146,4 +146,16 @@ final class ModelRecommendationCacheTests: XCTestCase {
         }
         XCTAssertEqual(reloaded, rows)
     }
+
+    /// `cached` answers from a saved result only: it never calculates, and
+    /// another key's result is not an answer.
+    func testCachedReturnsOnlyASavedResultForThatKey() async throws {
+        let directory = try directory()
+        let saved = try key()
+        XCTAssertNil(try ModelRecommendationCache(directory: directory).cached(key: saved))
+        let rows = try rows()
+        _ = try await ModelRecommendationCache(directory: directory).load(key: saved) { _ in rows }
+        XCTAssertEqual(try ModelRecommendationCache(directory: directory).cached(key: saved), rows)
+        XCTAssertNil(try ModelRecommendationCache(directory: directory).cached(key: try key(probe: false)))
+    }
 }

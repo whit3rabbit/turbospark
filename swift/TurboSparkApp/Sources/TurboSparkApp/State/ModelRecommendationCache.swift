@@ -57,21 +57,28 @@ final class ModelRecommendationCache {
 
     init(directory: URL) { self.directory = directory }
 
+    /// A finished result for `key`, from memory or disk, without calculating.
+    func cached(key: Key) throws -> [ModelRecommendation]? {
+        let fingerprint = try key.fingerprint
+        if let rows = rowsByKey[fingerprint] { return rows }
+        let file = directory.appendingPathComponent(fingerprint + ".json")
+        guard let data = try? Data(contentsOf: file),
+              let rows = try? JSONDecoder().decode([ModelRecommendation].self, from: data),
+              !rows.isEmpty
+        else { return nil }
+        rowsByKey[fingerprint] = rows
+        return rows
+    }
+
     func load(
         key: Key,
         onProgress: @escaping Progress = { _, _ in },
         calculate: @escaping Calculate
     ) async throws -> [ModelRecommendation] {
         let fingerprint = try key.fingerprint
-        if let rows = rowsByKey[fingerprint] { return rows }
-        let file = directory.appendingPathComponent(fingerprint + ".json")
         // Cache files contain no user data. An unreadable entry is a miss.
-        if let data = try? Data(contentsOf: file),
-           let rows = try? JSONDecoder().decode([ModelRecommendation].self, from: data),
-           !rows.isEmpty {
-            rowsByKey[fingerprint] = rows
-            return rows
-        }
+        if let rows = try cached(key: key) { return rows }
+        let file = directory.appendingPathComponent(fingerprint + ".json")
 
         let observerID = UUID()
         observers[fingerprint, default: [:]][observerID] = onProgress

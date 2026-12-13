@@ -167,6 +167,44 @@ enum WelcomeModelPicks {
         sorted(picks, by: WelcomeSort(.released)).first { $0.evidence != "caveat" }
     }
 
+    /// Models newer than `date` that the engine has not sized yet, one name
+    /// per upstream, newest first. While the first header check runs, these
+    /// are why the top pick is not final: on a fresh install Qwen4 and
+    /// Inkling stay unsized for minutes, and naming an older model "newest"
+    /// in the meantime is wrong. `date` nil means no pick yet.
+    static func uncheckedNewer(
+        recommendations: [ModelRecommendation],
+        catalog: [CatalogEntry],
+        than date: String?,
+        limit: Int = 3
+    ) -> [String] {
+        let entries = Dictionary(catalog.map { ($0.alias, $0) }, uniquingKeysWith: { a, _ in a })
+        var seen = Set<String>()
+        var found: [(released: String, name: String)] = []
+        for rec in recommendations where rec.verdict == .unknown && !rec.isSuspicious {
+            guard let entry = entries[rec.alias], !entry.isVisionTower,
+                  !taskModelAliases.contains(rec.alias),
+                  let released = entry.released
+            else { continue }
+            if let date, released <= date { continue }
+            let group = entry.upstream ?? entry.alias
+            guard seen.insert(group).inserted else { continue }
+            found.append((released, displayName(entry)))
+        }
+        return found.sorted { $0.released > $1.released }.prefix(limit).map(\.name)
+    }
+
+    /// The upstream repo's name ("Qwen4-35B-A3B"), else the catalog name
+    /// without its format note in parentheses.
+    static func displayName(_ entry: CatalogEntry) -> String {
+        if let upstream = entry.upstream, let name = upstream.split(separator: "/").last {
+            return String(name)
+        }
+        let head = entry.name.split(separator: "(", maxSplits: 1).first.map(String.init) ?? entry.name
+        let trimmed = head.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? entry.name : trimmed
+    }
+
     /// A sortable value for one key; nil means unknown. Dates compare as
     /// `YYYY-MM-DD` strings, mapped into a number so one comparison serves.
     static func value(_ pick: WelcomeModelPick, _ key: WelcomeSortKey) -> Double? {

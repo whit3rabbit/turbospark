@@ -154,7 +154,12 @@ struct ModelInstallView: View {
                 .padding(.vertical, 24)
             } else {
                 let library = model.installDestinations.libraryForInstall(selection: destination)
-                if let top = WelcomeModelPicks.topPick(picks) {
+                let top = WelcomeModelPicks.topPick(picks)
+                let unchecked = backgroundProbe == nil ? [] : WelcomeModelPicks.uncheckedNewer(
+                    recommendations: recommendations, catalog: model.catalog, than: top?.released)
+                if let backgroundProbe, !unchecked.isEmpty {
+                    WelcomePendingTopPickCard(names: unchecked, progress: backgroundProbe)
+                } else if let top {
                     WelcomeTopPickCard(pick: top, model: model, library: library)
                 }
                 WelcomeModelTable(

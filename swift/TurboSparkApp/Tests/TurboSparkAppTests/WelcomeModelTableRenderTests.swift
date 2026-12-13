@@ -154,6 +154,14 @@ final class WelcomeModelTableRenderTests: XCTestCase {
             heights[name] = hosted.bounds.height
             XCTAssertTrue(drewSomething(try draw(hosted, name: name)), "\(name) drew nothing")
         }
+        for (name, width, locale) in [("pending", CGFloat(1_000), "en"), ("pending-narrow-de", CGFloat(560), "de")] {
+            let card = AnyView(WelcomePendingTopPickCard(
+                names: ["Qwen4-35B-A3B", "Inkling-2-Mini"],
+                progress: ModelRecommendationProbeProgress(completed: 40, total: 150)).padding(24))
+            let hosted = await host(card, width: width, locale: locale)
+            XCTAssertEqual(hosted.fittingSize.width, width, accuracy: 1, "\(name) must not widen past its frame")
+            XCTAssertTrue(drewSomething(try draw(hosted, name: name)), "\(name) drew nothing")
+        }
         XCTAssertGreaterThan(heights["narrow"] ?? 0, heights["wide"] ?? 0, "a narrow window stacks rows instead of clipping")
         XCTAssertGreaterThan(heights["wide-largest"] ?? 0, heights["wide"] ?? 0, "larger text grows the list")
     }

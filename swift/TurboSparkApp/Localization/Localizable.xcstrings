@@ -729198,6 +729198,268 @@
           }
         }
       }
+    },
+    "Checking the newest models for your Mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جارٍ فحص أحدث النماذج لجهاز Mac الخاص بك"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die neuesten Modelle für deinen Mac werden geprüft"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking the newest models for your Mac"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comprobando los modelos más recientes para tu Mac"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vérification des modèles les plus récents pour votre Mac"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "בודק את המודלים החדשים ביותר ל-Mac שלך"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "आपके Mac के लिए सबसे नए मॉडल जाँचे जा रहे हैं"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memeriksa model terbaru untuk Mac Anda"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verifica dei modelli più recenti per il tuo Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お使いの Mac 向けの最新モデルを確認しています"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "내 Mac에 맞는 최신 모델을 확인하는 중"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De nieuwste modellen voor je Mac worden gecontroleerd"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sprawdzanie najnowszych modeli dla Twojego Maca"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verificando os modelos mais recentes para o seu Mac"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверка новейших моделей для вашего Mac"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontrollerar de nyaste modellerna för din Mac"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac'iniz için en yeni modeller kontrol ediliyor"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Перевірка найновіших моделей для вашого Mac"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang kiểm tra các mô hình mới nhất cho máy Mac của bạn"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在检查适合你的 Mac 的最新模型"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在檢查適合你的 Mac 的最新模型"
+          }
+        }
+      }
+    },
+    "These are newer than the models confirmed below. The first check reads each model's header and can take a few minutes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "هذه أحدث من النماذج المؤكدة أدناه. يقرأ الفحص الأول ترويسة كل نموذج وقد يستغرق بضع دقائق."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese sind neuer als die unten bestätigten Modelle. Die erste Prüfung liest den Header jedes Modells und kann einige Minuten dauern."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These are newer than the models confirmed below. The first check reads each model's header and can take a few minutes."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Son más recientes que los modelos confirmados abajo. La primera comprobación lee el encabezado de cada modelo y puede tardar unos minutos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ils sont plus récents que les modèles confirmés ci-dessous. La première vérification lit l'en-tête de chaque modèle et peut prendre quelques minutes."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "אלה חדשים יותר מהמודלים שאושרו למטה. הבדיקה הראשונה קוראת את הכותרת של כל מודל ועשויה להימשך כמה דקות."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ये नीचे पुष्टि किए गए मॉडलों से नए हैं। पहली जाँच हर मॉडल का हेडर पढ़ती है और इसमें कुछ मिनट लग सकते हैं।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model ini lebih baru dari model yang sudah dikonfirmasi di bawah. Pemeriksaan pertama membaca header setiap model dan bisa memakan waktu beberapa menit."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sono più recenti dei modelli confermati qui sotto. Il primo controllo legge l'intestazione di ogni modello e può richiedere alcuni minuti."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以下で確認済みのモデルより新しいモデルです。初回の確認では各モデルのヘッダーを読み込むため、数分かかることがあります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아래에서 확인된 모델보다 최신 모델입니다. 첫 확인은 각 모델의 헤더를 읽으므로 몇 분 걸릴 수 있습니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze zijn nieuwer dan de hieronder bevestigde modellen. De eerste controle leest de header van elk model en kan enkele minuten duren."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Są nowsze niż modele potwierdzone poniżej. Pierwsze sprawdzenie odczytuje nagłówek każdego modelu i może potrwać kilka minut."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "São mais recentes que os modelos confirmados abaixo. A primeira verificação lê o cabeçalho de cada modelo e pode levar alguns minutos."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Они новее моделей, подтверждённых ниже. Первая проверка читает заголовок каждой модели и может занять несколько минут."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De är nyare än modellerna som bekräftats nedan. Den första kontrollen läser varje modells huvud och kan ta några minuter."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bunlar aşağıda doğrulanan modellerden daha yeni. İlk kontrol her modelin başlığını okur ve birkaç dakika sürebilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вони новіші за моделі, підтверджені нижче. Перша перевірка читає заголовок кожної моделі й може тривати кілька хвилин."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Các mô hình này mới hơn những mô hình đã được xác nhận bên dưới. Lần kiểm tra đầu tiên đọc phần đầu của từng mô hình và có thể mất vài phút."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些模型比下方已确认的模型更新。首次检查会读取每个模型的文件头，可能需要几分钟。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這些模型比下方已確認的模型更新。首次檢查會讀取每個模型的檔頭，可能需要幾分鐘。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

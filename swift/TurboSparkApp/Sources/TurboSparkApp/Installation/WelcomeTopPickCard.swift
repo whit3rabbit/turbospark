@@ -74,3 +74,45 @@ struct WelcomeTopPickCard: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+/// Stands in for the top pick while the first header check is still sizing
+/// models newer than any confirmed one, so the screen never names an older
+/// model "newest" and then swaps it minutes later. It names what is being
+/// checked; the confirmed models stay listed below.
+struct WelcomePendingTopPickCard: View {
+    let names: [String]
+    let progress: ModelRecommendationProbeProgress
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label {
+                Text("Checking the newest models for your Mac", bundle: .module)
+            } icon: {
+                Image(systemName: "sparkles")
+            }
+            .themedFont(.small, weight: .semibold)
+            .foregroundStyle(.appAccentText)
+            .accessibilityAddTraits(.isHeader)
+
+            Text(verbatim: names.formatted(.list(type: .and)))
+                .themedFont(.base, weight: .semibold)
+                .fixedSize(horizontal: false, vertical: true)
+
+            AppProgressBar(
+                value: progress.total > 0 ? progress.fraction : nil,
+                label: Text("Checking the newest models for your Mac", bundle: .module),
+                size: .compact)
+
+            Text("These are newer than the models confirmed below. The first check reads each model's header and can take a few minutes.", bundle: .module)
+                .themedFont(.tiny)
+                .foregroundStyle(.appSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .appCardSurface(padding: 16)
+        .overlay(
+            RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
+                .stroke(.appAccent, lineWidth: 1)
+        )
+    }
+}
