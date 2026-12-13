@@ -293,27 +293,31 @@ fn a_measured_peak_is_not_applied_once_the_mtp_head_is_counted() {
     );
 }
 
-/// `--newest` lists only rows that fit AND carry a confirmed date. Offline, the
-/// Inkling rows report `unknown` (their headers are unread), so the list may be
-/// empty here; `recommend --newest --probe` is the path that fills it. What this
-/// pins is the filter: every listed row fits, is dated, and no undated Qwen4
-/// row appears.
+/// `--newest` lists only rows that fit AND carry a confirmed date, newest
+/// first. Offline, rows whose frozen row does not match the asked context
+/// report `unknown`, so which rows appear depends on the context; what this
+/// pins is the filter and the order.
 #[test]
 fn newest_lists_only_dated_rows_that_fit() {
     let rows = ranked(&m4_max(), 4096);
     let newest = newest_that_fits(&rows);
 
+    assert!(!newest.is_empty(), "no dated row fits a 36 GB M4 Max");
     for row in &newest {
         assert!(row.fit.verdict.runs(), "{} does not fit", row.name);
-        assert_eq!(row.released.as_deref(), Some("2026-11-20"), "{}", row.name);
-        assert!(
-            !row.name.to_lowercase().contains("qwen4"),
-            "{} has no confirmed release date and must not be listed",
-            row.name
-        );
+        assert!(row.released.is_some(), "{} is undated", row.name);
     }
     // Dates sort newest first, and every listed row is dated.
     assert!(newest.windows(2).all(|w| w[0].released >= w[1].released));
+    // An undated row that fits is left out rather than sorted last.
+    let undated_fit = rows
+        .iter()
+        .filter(|r| r.fit.verdict.runs() && r.released.is_none())
+        .count();
+    assert_eq!(
+        newest.len(),
+        rows.iter().filter(|r| r.fit.verdict.runs()).count() - undated_fit
+    );
 }
 
 /// The chip's frozen peak is carried on the row even when the fit cannot apply

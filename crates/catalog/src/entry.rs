@@ -280,8 +280,21 @@ pub struct CatalogEntry {
     /// The upstream release date of this model, `YYYY-MM-DD`, when a public
     /// source confirms it. Absent means unconfirmed, and `recommend --newest`
     /// leaves the row out rather than sort it on a guessed date.
+    ///
+    /// Rows dated with `upstream` take the Hugging Face `createdAt` of that
+    /// repository. That is when the repo was created, which can precede public
+    /// availability by days or weeks (Gemma 4's repo is three weeks older than
+    /// its first public conversion), so a host should present it at month
+    /// precision and as a repository date, not as a launch announcement.
     #[serde(default)]
     pub released: Option<String>,
+    /// The upstream repository this artifact was converted from, `owner/name`
+    /// (the original publisher's repo, not a quantizer's). Rows that share it
+    /// are quantizations of one model, which a host lists once, and it is the
+    /// repository `released` was read from. Absent when no public upstream is
+    /// confirmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<String>,
     /// A separate repository to pull this checkpoint's multi-token-prediction
     /// head from, when `source`'s own conversion carries none. See
     /// [`MtpSource`].
@@ -606,6 +619,7 @@ mod entry_kind_tests {
             measured: Vec::new(),
             notes: None,
             released: None,
+            upstream: None,
             mtp: None,
             dflash2: None,
             featured_rank: None,

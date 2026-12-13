@@ -18,14 +18,22 @@ final class ModelRecommendationCache {
         let configuration: String
         let catalog: String
         let probeIfNeeded: Bool
+        /// Probe every header even when the offline table already has a fit.
+        /// Optional and `nil` unless set, so keys written before it existed
+        /// keep their fingerprints (a synthesized encoder omits a nil).
+        let probeAlways: Bool?
 
-        init(telemetry: SystemTelemetry?, configuration: String, catalog: String, probeIfNeeded: Bool) {
+        init(
+            telemetry: SystemTelemetry?, configuration: String, catalog: String,
+            probeIfNeeded: Bool, probeAlways: Bool = false
+        ) {
             chip = telemetry?.chip
             physicalMemoryBytes = telemetry?.physicalMemoryBytes ?? ProcessInfo.processInfo.physicalMemory
             recommendedWorkingSetBytes = telemetry?.recommendedWorkingSetBytes
             self.configuration = configuration
             self.catalog = catalog
             self.probeIfNeeded = probeIfNeeded
+            self.probeAlways = probeAlways ? true : nil
         }
 
         var fingerprint: String {

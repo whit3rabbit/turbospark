@@ -93,6 +93,13 @@ public struct CatalogEntry: Decodable, Sendable, Identifiable, Equatable {
     /// Position in the Featured list, lowest first; `nil` is not featured.
     /// Optional on the wire, so an engine older than the field decodes.
     public let featuredRank: Int?
+    /// Upstream date, `YYYY-MM-DD`, or `nil` when unconfirmed. For rows with
+    /// an `upstream`, the Hub `createdAt` of that repository, which can
+    /// precede public availability: show it at month precision.
+    public let released: String?
+    /// The original publisher's repository, `owner/name`. Rows that share it
+    /// are quantizations of one model. `nil` when unconfirmed.
+    public let upstream: String?
     /// Whether this row is already installed, so a list needs one call
     /// rather than two and a join. Added by the binding, not by the
     /// catalog file.
@@ -106,6 +113,7 @@ public struct CatalogEntry: Decodable, Sendable, Identifiable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case alias, name, family, kind, source, status, gates, measured, mtp, notes, installed
+        case released, upstream
         case featuredRank = "featured_rank"
         case includeVision = "include_vision"
         case downloadBytes = "download_bytes"
@@ -128,6 +136,8 @@ public struct CatalogEntry: Decodable, Sendable, Identifiable, Equatable {
         mtp = try c.decodeIfPresent(CatalogMtpSource.self, forKey: .mtp)
         notes = try c.decodeIfPresent(String.self, forKey: .notes)
         featuredRank = try c.decodeIfPresent(Int.self, forKey: .featuredRank)
+        released = try c.decodeIfPresent(String.self, forKey: .released)
+        upstream = try c.decodeIfPresent(String.self, forKey: .upstream)
         installed = try c.decode(Bool.self, forKey: .installed)
     }
 }

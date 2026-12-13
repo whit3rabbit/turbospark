@@ -67,6 +67,75 @@ fn the_featured_rows_exist_and_have_distinct_ranks() {
     }
 }
 
+/// `upstream` groups quantizations of one model, and `released` is read from
+/// it, so two rows naming one upstream must carry one date. A row that names
+/// an upstream must be dated, and every date must be a real `YYYY-MM-DD`
+/// (string order is what `recommend --newest` sorts by).
+#[test]
+fn rows_sharing_an_upstream_share_one_valid_release_date() {
+    let catalog = Catalog::embedded().expect("the embedded models.json parses");
+    let mut by_upstream: std::collections::BTreeMap<&str, (&str, &str)> = Default::default();
+    for entry in catalog.entries() {
+        if let Some(date) = entry.released.as_deref() {
+            let parts: Vec<&str> = date.split('-').collect();
+            let valid = parts.len() == 3
+                && parts[0].len() == 4
+                && parts[1].len() == 2
+                && parts[2].len() == 2
+                && parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit()))
+                && (1..=12).contains(&parts[1].parse::<u32>().unwrap_or(0))
+                && (1..=31).contains(&parts[2].parse::<u32>().unwrap_or(0));
+            assert!(
+                valid,
+                "{}: released {date:?} is not YYYY-MM-DD",
+                entry.alias
+            );
+        }
+        let Some(upstream) = entry.upstream.as_deref() else {
+            continue;
+        };
+        assert!(
+            upstream.split('/').count() == 2 && !upstream.contains(' '),
+            "{}: upstream {upstream:?} is not owner/name",
+            entry.alias
+        );
+        let date = entry
+            .released
+            .as_deref()
+            .unwrap_or_else(|| panic!("{} names an upstream but no date", entry.alias));
+        if let Some((first, seen)) = by_upstream.insert(upstream, (entry.alias.as_str(), date)) {
+            assert_eq!(
+                seen, date,
+                "{first} and {} share {upstream} but not a release date",
+                entry.alias
+            );
+        }
+    }
+}
+
+/// The two newest families the welcome screen leads with must be dated, or
+/// its Latest order silently drops them below every dated row.
+#[test]
+fn the_newest_families_are_dated() {
+    let catalog = Catalog::embedded().expect("the embedded models.json parses");
+    for (prefix, upstream) in [
+        ("qwen4-35b-a3b", "Qwen/Qwen4-35B-A3B"),
+        ("inkling2-mini", "thinkingmachines/Inkling-2-Mini"),
+    ] {
+        let rows: Vec<_> = catalog
+            .entries()
+            .filter(|e| {
+                e.alias.starts_with(prefix) && e.kind == turbospark_catalog::EntryKind::Model
+            })
+            .collect();
+        assert!(!rows.is_empty(), "no {prefix} rows");
+        for row in rows {
+            assert_eq!(row.upstream.as_deref(), Some(upstream), "{}", row.alias);
+            assert!(row.released.is_some(), "{} is undated", row.alias);
+        }
+    }
+}
+
 /// The family string is what `list` and `info` print and what a reader will
 /// match against `docs/MODEL_FAMILY.md`. A typo there is invisible until
 /// somebody greps for it, so it is pinned against the real enum.

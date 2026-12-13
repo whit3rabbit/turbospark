@@ -1,198 +1,146 @@
 import SwiftUI
 import TurboSpark
 
-/// Row view displaying a model recommendation, hardware fit specs, and install action.
+/// One welcome-screen model as a stacked row: the layout the table falls back
+/// to when the scaled columns do not fit (narrow window, Extra Large text).
 struct ModelRecommendationRow: View {
-    let recommendation: ModelRecommendation
+    let pick: WelcomeModelPick
     @ObservedObject var model: AppModel
     /// The library the install goes into (nil is This Mac). The list above the
     /// rows owns the menu that chose it.
     var library: String? = nil
 
-    private var isMoE: Bool {
-        ModelRecommendationRow.isMoEModel(recommendation)
-    }
-
     var body: some View {
-        let visuals = ModelFamilyVisuals.resolve(
-            alias: recommendation.alias,
-            family: recommendation.family ?? "",
-            name: recommendation.name
-        )
-
-        HStack(alignment: .center, spacing: 12) {
-            // Icon
-            ModelLogoView(visuals: visuals, size: 40, cornerRadius: 10)
-
-            // Info
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(verbatim: recommendation.alias)
-                        .themedFont(.base, weight: .bold)
-
-                    if isMoE {
-                        HStack(spacing: 3) {
-                            Image(systemName: "bolt.fill")
-                                .themedFont(.tiny)
-                                .accessibilityHidden(true)
-                            Text("MoE Streaming", bundle: .module)
-                        }
-                        .themedFont(.tiny, weight: .bold)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Color.purple.opacity(0.18), in: RoundedRectangle(cornerRadius: 4))
-                        .foregroundStyle(Color.purple)
-                        .help(Text("Streams weights dynamically with minimal RAM footprint", bundle: .module))
-                    }
-
-                    RecommendationVerdictBadge(verdict: recommendation.verdict)
+        let facts = WelcomePickFacts(pick: pick)
+        VStack(alignment: .leading, spacing: 6) {
+            // The button moves under the name when both do not fit on one
+            // line, so a narrow window never truncates the model name.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 12) {
+                    WelcomeModelIdentity(pick: pick, logoSize: 36)
+                        // Ahead of the Spacer, which otherwise takes an equal
+                        // share and truncates a name that fits.
+                        .layoutPriority(1)
+                    Spacer(minLength: 8)
+                    WelcomeInstallButton(pick: pick, model: model, library: library, prominent: false)
                 }
-
-                Text(verbatim: recommendation.name)
-                    .themedFont(.small)
-                    .foregroundStyle(.appSecondary)
-                    .lineLimit(1)
-
-                HStack(spacing: 8) {
-                    HStack(spacing: 3) {
-                        Image(systemName: "memorychip")
-                            .themedFont(.tiny)
-                            .accessibilityHidden(true)
-                        if isMoE {
-                            Text("RAM: ~\(MetricFormat.storage(recommendation.countedBytes)) (Cache)", bundle: .module)
-                        } else {
-                            Text("RAM: ~\(MetricFormat.storage(recommendation.countedBytes))", bundle: .module)
-                        }
-                    }
-                    .themedFont(.tiny, weight: .medium)
-                    .foregroundStyle(.appSecondary)
-                    .help(Text("Estimated unified memory footprint", bundle: .module))
-
-                    Text(verbatim: "-")
-                        .themedFont(.tiny)
-                        .foregroundStyle(.appSecondary)
-
-                    HStack(spacing: 3) {
-                        Image(systemName: "internaldrive")
-                            .themedFont(.tiny)
-                        Text("Disk: \(MetricFormat.storage(recommendation.installBytes))", bundle: .module)
-                    }
-                    .themedFont(.tiny, weight: .medium)
-                    .foregroundStyle(.appSecondary)
-                    .help(Text("On-disk installation size", bundle: .module))
-
-                    if let minRate = recommendation.toksPerSecondMin, let maxRate = recommendation.toksPerSecondMax {
-                        Text(verbatim: "-")
-                            .themedFont(.tiny)
-                            .foregroundStyle(.appSecondary)
-                        Text(verbatim: "\(Int(minRate))-\(Int(maxRate)) tok/s")
-                            .themedFont(.tiny).monospacedDigit()
-                            .foregroundStyle(.appSecondary)
-                    }
+                VStack(alignment: .leading, spacing: 8) {
+                    WelcomeModelIdentity(pick: pick, logoSize: 36)
+                    WelcomeInstallButton(pick: pick, model: model, library: library, prominent: false)
                 }
             }
-
-            Spacer(minLength: 8)
-
-            // Install Button
-            Button {
-                model.installModel(alias: recommendation.alias, library: library)
-            } label: {
-                Label { Text("Install & Start", bundle: .module) } icon: { Image(systemName: "arrow.down.circle.fill") }
+            // Labelled facts: one line when they fit, otherwise one per line.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { factItems(facts) }
+                VStack(alignment: .leading, spacing: 3) { factItems(facts) }
             }
-            .appAction(.secondary)
-            .disabled(model.isRunning || !model.canInstall(alias: recommendation.alias))
-            .help(Text("Downloads the model and starts a new chat with it", bundle: .module))
-            .accessibilityLabel(Text("Install and start \(recommendation.alias)", bundle: .module))
+            .themedFont(.tiny, weight: .medium)
+            .foregroundStyle(.appSecondary)
         }
-        .padding(12)
-        .background(
-            .appSurface,
-            in: RoundedRectangle(cornerRadius: 12)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(
-                    isMoE ? AnyShapeStyle(Color.purple.opacity(0.3)) : AnyShapeStyle(.appBorder),
-                    lineWidth: isMoE ? 1 : 0.5
-                )
-        )
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
     }
 
-    /// Determines whether a recommendation refers to a Mixture-of-Experts architecture.
-    static func isMoEModel(_ rec: ModelRecommendation) -> Bool {
-        // One source of truth: the descriptor's exact family set. Alias
-        // substrings mislabeled dense models (ornith, ternary) as MoE.
-        // `slotCacheSlots` is not a signal: the fit reports 16 slots for a
-        // dense install too (inert there), which tagged qwen3vl-4b as MoE.
-        return ModelFeatureDescriptor.isKnownMoEFamily(rec.family)
+    @ViewBuilder
+    private func factItems(_ facts: WelcomePickFacts) -> some View {
+        fact("calendar", Text("Released", bundle: .module), facts.released, facts.releasedHelp)
+        fact("memorychip", Text("Memory", bundle: .module), facts.memory, facts.memoryHelp)
+        fact("internaldrive", Text("Disk", bundle: .module), facts.disk, facts.diskHelp)
+        fact("speedometer", Text("Speed", bundle: .module), facts.speed, facts.speedHelp)
+        fact("text.alignleft", Text("Context", bundle: .module), facts.context, facts.contextHelp)
+    }
+
+    private func fact(_ symbol: String, _ title: Text, _ value: Text, _ help: Text) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: symbol).accessibilityHidden(true)
+            title
+            value.monospacedDigit()
+        }
+        .lineLimit(1)
+        .help(help)
     }
 }
 
-/// Visual badge reflecting the hardware fit verdict of a model recommendation.
-struct RecommendationVerdictBadge: View {
-    let verdict: ModelRecommendation.FitVerdict
-
-    /// The same words the fit pill uses, so a verdict reads the same in
-    /// every surface (`ModelFitPresentation` owns the mapping).
-    private var verdictHelp: Text {
-        Text(LocalizedStringKey(ModelFitPresentation.of(verdict).help), bundle: .module)
-    }
+/// Logo, alias, display name and badges: the leading cell of every
+/// welcome-screen row.
+struct WelcomeModelIdentity: View {
+    let pick: WelcomeModelPick
+    var logoSize: CGFloat = 32
 
     var body: some View {
-        switch verdict {
-        case .resident:
-            HStack(spacing: 3) {
-                Image(systemName: "checkmark.circle.fill")
-                    .themedFont(.micro, weight: .bold)
-                    .accessibilityHidden(true)
-                Text("Fits Memory", bundle: .module)
+        let rec = pick.recommendation
+        let visuals = ModelFamilyVisuals.resolve(alias: rec.alias, family: rec.family ?? "", name: rec.name)
+        HStack(alignment: .center, spacing: 10) {
+            ModelLogoView(visuals: visuals, size: logoSize, cornerRadius: logoSize / 4)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(verbatim: rec.alias)
+                        .themedFont(.small, weight: .bold)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(Text(verbatim: rec.alias))
+                        // The name is what the user picks by, so the badges
+                        // give way first in a narrow column.
+                        .layoutPriority(1)
+                    WelcomeMoEBadge(pick: pick)
+                    ModelFitVerdictPill(verdict: rec.verdict, compact: true)
+                }
+                Text(verbatim: rec.name)
+                    .themedFont(.tiny)
+                    .foregroundStyle(.appSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(Text(verbatim: rec.name))
+                if pick.isUngated || pick.variantCount > 1 {
+                    // Kept off the name line so a long label never squeezes
+                    // the model name in the column layout.
+                    HStack(spacing: 8) {
+                        WelcomeEvidenceLabel(pick: pick)
+                        if pick.variantCount > 1 {
+                            Text("Other versions in the Model Hub: \(pick.variantCount - 1)", bundle: .module)
+                                .themedFont(.micro)
+                                .foregroundStyle(.appSecondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
             }
-            .themedFont(.tiny, weight: .semibold)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1.5)
-            .background(.appSuccessTint, in: RoundedRectangle(cornerRadius: 4))
-            .foregroundStyle(.appSuccess)
-            .help(verdictHelp)
-        case .streams:
-            HStack(spacing: 3) {
-                Image(systemName: "bolt.fill")
-                    .themedFont(.micro, weight: .bold)
-                    .accessibilityHidden(true)
-                Text("Streams Fast", bundle: .module)
-            }
-            .themedFont(.tiny, weight: .semibold)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1.5)
-            .background(Color.blue.opacity(0.18), in: RoundedRectangle(cornerRadius: 4))
-            .foregroundStyle(.blue)
-            .help(verdictHelp)
-        case .tight:
-            HStack(spacing: 3) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .themedFont(.micro, weight: .bold)
-                Text("Tight Fit", bundle: .module)
-            }
-            .themedFont(.tiny, weight: .semibold)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1.5)
-            .background(.appWarningTint, in: RoundedRectangle(cornerRadius: 4))
-            .foregroundStyle(.appWarning)
-            .help(verdictHelp)
-        case .refused:
-            HStack(spacing: 3) {
-                Image(systemName: "xmark.octagon.fill")
-                    .themedFont(.micro, weight: .bold)
-                Text("Too Large", bundle: .module)
-            }
-            .themedFont(.tiny, weight: .semibold)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1.5)
-            .background(.appDangerTint, in: RoundedRectangle(cornerRadius: 4))
-            .foregroundStyle(.appDanger)
-            .help(verdictHelp)
-        case .unknown:
-            EmptyView()
+        }
+    }
+}
+
+/// Install & Start for one pick. `prominent` is the screen's single primary
+/// action (the top pick); every list row is secondary and small
+/// (DESIGN.md, Action hierarchy).
+struct WelcomeInstallButton: View {
+    let pick: WelcomeModelPick
+    @ObservedObject var model: AppModel
+    var library: String?
+    var prominent: Bool
+
+    private var alias: String { pick.recommendation.alias }
+    private var disabled: Bool { model.isRunning || !model.canInstall(alias: alias) }
+
+    var body: some View {
+        let button = Button {
+            model.installModel(alias: alias, library: library)
+        } label: {
+            Label { Text("Install & Start", bundle: .module) } icon: { Image(systemName: "arrow.down.circle.fill") }
+        }
+        .disabled(disabled)
+        .help(disabled
+            ? Text("Unavailable while this model is already downloading or a reply is being generated", bundle: .module)
+            : Text("Downloads the model and starts a new chat with it", bundle: .module))
+        .accessibilityLabel(Text("Install and start \(alias)", bundle: .module))
+
+        if prominent {
+            button
+                .appAction(.primary)
+                .appPrimaryGlow(!disabled)
+        } else {
+            button
+                .appAction(.secondary, size: .small)
         }
     }
 }

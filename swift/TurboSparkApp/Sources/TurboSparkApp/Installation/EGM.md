@@ -28,13 +28,15 @@ Discover hub (text catalog):
 - `ModelHubFilterBarView` [ModelHubFilterBarView.swift:ModelHubFilterBarView]
 - `ModelCardView` [ModelCardView.swift:ModelCardView]
 - `ModelDetailPaneView(model:entry:installedModel:recommendation:)` [ModelDetailPaneView.swift:ModelDetailPaneView]
-- `ModelRecommendationRow`, `RecommendationVerdictBadge` [ModelRecommendationRow.swift:ModelRecommendationRow]
 - `RecommendedSectionHeader(verdict:)` [RecommendedSectionHeader.swift:RecommendedSectionHeader]
 - `CatalogSheet(model:)` [CatalogSheet.swift:CatalogSheet]
 
 Welcome screen:
 - `ModelInstallView`, `ModelRecommendationProbeProgress`, `ModelRecommendationLoadingView` [ModelInstallView.swift:ModelInstallView]
-- `HardwareScanCard`, `MoESpotlightCard`, `ActiveInstallCard` [ModelInstallCards.swift:ActiveInstallCard]
+- `HardwareScanCard`, `ActiveInstallCard` [ModelInstallCards.swift:ActiveInstallCard]
+- `WelcomeModelPicks` (one runnable chat model per `upstream`, sort keys, lenses, `topPick`) [WelcomeModelPicks.swift:WelcomeModelPicks]
+- `WelcomeTopPickCard`, `WelcomeModelTable`, `ModelRecommendationRow` (stacked fallback), `WelcomeModelIdentity`, `WelcomeInstallButton` [WelcomeModelTable.swift:WelcomeModelTable] [ModelRecommendationRow.swift:ModelRecommendationRow]
+- `WelcomePickFacts`, `WelcomeEvidenceLabel`, `WelcomeMoEBadge` [WelcomePickFacts.swift:WelcomePickFacts]
 
 Installed workspace (text models):
 - `ModelManagerView(model:)` [ModelManagerView.swift:ModelManagerView]
@@ -90,11 +92,12 @@ Audio and image models:
 - Nothing hits the network on its own: Hugging Face search runs only on an explicit request, queries under `minimumQueryLength` reset, and a generation counter drops stale results. Header-read checks and probe results are keyed so late results cannot land on another repo. [HubSearchController.swift:search] [ModelHubView.swift:runHubSearch] [ModelProbeSheet.swift:runProbe]
 - Blocking network and FFI calls run in `Task.detached`, never on the main actor; fit and ladder loads are cached in state, not computed in `body`, and dropped when `fitRecommendationConfigurationID` changes. [ModelProbeSheet.swift:runProbe] [InstalledModelDetailPaneView.swift:loadLadder] [ModelInstallView.swift:loadRecommendations]
 - Fit and memory figures are engine-derived: the UI never multiplies or extrapolates the context ladder, guards figures on `countedSource != .unknown` (not on non-zero), and shows "unknown"/not-sized instead of zeros. [ContextLadderView.swift:ContextLadderView] [ProbeReportCardView.swift:fitSection] [InstalledModelMemoryFitCardView.swift:body] [ModelHardwareFitCardView.swift:fitIsKnown]
-- MoE-ness comes from manifest `numExperts > 1` or an exact family in `knownMoEFamilies`, never alias substrings; unknown tool-call support stays nil (not true) and an unreadable manifest yields `supportsKvQuant` false. [ModelFeatureDescriptor.swift:isMoE] [ModelRecommendationRow.swift:isMoEModel]
+- MoE-ness comes from manifest `numExperts > 1` or an exact family in `knownMoEFamilies`, never alias substrings; unknown tool-call support stays nil (not true) and an unreadable manifest yields `supportsKvQuant` false. [ModelFeatureDescriptor.swift:isMoE] [WelcomePickFacts.swift:WelcomeMoEBadge]
 - `ManifestFactsCache` trusts an entry only while manifest mtime and size match, is capped at 256 entries and is guarded by NSLock. [ModelFeatureDescriptor.swift:ManifestFactsCache]
 - `ModelLogoAssetCache` is an unsynchronized dictionary: main thread only. Monochrome marks are an explicit allowlist. [ModelLogoView.swift:ModelLogoAssetCache]
 - The Featured tab (the default) shows only rows with a catalog `featured_rank` unless the engine refuses its fit (unknown fit stays, under "Not checked on this Mac yet"); inside a fit group the rank orders rows before evidence, format and name. Unranked rows are listed under All models. [ModelHubFilter.swift:apply] [ModelHubFilter.swift:recommendedPrecedes]
-- Fit verdict wording lives only in `ModelFitPresentation`; the `.unknown` verdict must render a pill in the shared pill (the recommendation badge intentionally renders nothing). Filter spellings are persisted and stay a separate string set. [ModelFitPresentation.swift:ModelFitVerdictPill] [ModelRecommendationRow.swift:RecommendationVerdictBadge]
+- The welcome list shows only rows the engine says run, one per `upstream`; a missing value (undated, unsized, unmeasured on this chip) sorts last in both directions, a `runs`-tier row carries the "Not fully tested" label, and the top pick is never a `caveat` row. When any row is unsized the view re-loads with `probeAlways` so rows like Qwen4 get a header-read verdict. [WelcomeModelPicks.swift:sorted] [WelcomeModelPicks.swift:topPick] [ModelInstallView.swift:probeUnsizedRows]
+- Fit verdict wording lives only in `ModelFitPresentation`; the `.unknown` verdict must render a pill in the shared pill. Filter spellings are persisted and stay a separate string set. [ModelFitPresentation.swift:ModelFitVerdictPill]
 - Format and capability filter options derive from `ModelFamilyVisuals`, the same table badges read; the format label is parsed from the catalog name, not hardcoded per family. [ModelHubFilter.swift:visuals] [ModelFamilyVisuals.swift:formatLabel]
 - Status and warnings pair a glyph with text, never color alone; rows and badges are single accessibility elements; every UI string is a catalog key via LocalizedStringKey, while data (names, sizes, quant) renders verbatim. [InstalledModelRowView.swift:body] [ModelFeatureBadgeView.swift:titleText]
 - Delete and remove always confirm. Removing a local folder, away model or list-only entry never deletes files; delete is disabled while a load maps the file or an install changes. [InstalledModelDetailPaneView.swift:removeDialog] [ImageModelManagerView.swift:installedRow] [AudioInstalledModelDetailView.swift:delete]

@@ -155,8 +155,15 @@ extension AppModel {
 
     /// Reuse this machine's saved ranking. On a cache miss, try the offline
     /// catalog before probing checkpoint headers, without blocking the UI.
+    ///
+    /// `probeAlways` reads every header even when an offline row already
+    /// fits. The offline arm sizes only rows whose frozen row matches this
+    /// context, so a newer family measured at another context (Qwen4 at 2,048)
+    /// stays `unknown` there. A failed probe throws and is never cached, so a
+    /// caller can keep the offline rows it already has.
     public func loadFitRecommendations(
         probeIfNeeded: Bool = true,
+        probeAlways: Bool = false,
         onProgress: @escaping (UInt32, UInt32) -> Void = { _, _ in }
     ) async throws
         -> [ModelRecommendation]
@@ -170,7 +177,8 @@ extension AppModel {
             telemetry: telemetry ?? TurboSparkSession.systemTelemetry,
             configuration: fitRecommendationConfigurationID,
             catalog: try TurboSparkCatalog.recommendationCatalogFingerprint(),
-            probeIfNeeded: probeIfNeeded)
+            probeIfNeeded: probeIfNeeded,
+            probeAlways: probeAlways)
         return try await ModelRecommendationCache.shared.load(key: key, onProgress: onProgress) { progress in
             let offline = try await Task.detached(priority: .userInitiated) {
                 try TurboSparkCatalog.recommend(
@@ -180,7 +188,9 @@ extension AppModel {
                     speculation: speculation,
                     speculativeDrafter: drafter)
             }.value
-            guard probeIfNeeded, !offline.contains(where: \.runs) else { return offline }
+            if !probeAlways {
+                guard probeIfNeeded, !offline.contains(where: \.runs) else { return offline }
+            }
 
             for try await event in TurboSparkCatalog.recommendWithProgress(
                 context: context,

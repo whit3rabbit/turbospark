@@ -5,8 +5,8 @@ import TurboSpark
 // Isolated explicitly: only `body` is isolated by the protocol on the
 // macOS 14 SDK (swift/CLAUDE.md Gotcha 45).
 /// Welcome and initial setup view displayed when no local models are detected.
-/// Scans system hardware, displays memory limits, highlights MoE streaming advantages,
-/// and presents hardware-tailored recommendations.
+/// Scans system hardware, leads with the newest model that runs here, and
+/// lists the rest in a sortable table.
 @MainActor
 struct ModelInstallView: View {
     @ObservedObject var model: AppModel
@@ -15,17 +15,14 @@ struct ModelInstallView: View {
     @State private var isLoadingRecommendations = true
     @State private var recommendationProgress: ModelRecommendationProbeProgress?
     @State private var recommendationError: String?
-    @State private var selectedFilter: RecommendationFilter = .recommended
+    /// Header probing that runs after the offline rows are shown, so rows the
+    /// offline table cannot size (a frozen row at another context) still get
+    /// a verdict. Nil when it is not running.
+    @State private var backgroundProbe: ModelRecommendationProbeProgress?
+    @State private var sort = WelcomeLens.latest.sort
     /// The library the user picked for the install. Nil follows the default
     /// (requirement 2.2). Per install: it is not remembered across launches.
     @State private var destination: String?
-
-    enum RecommendationFilter: String, CaseIterable, Identifiable {
-        case recommended = "Best Fit (MoE & Fast)"
-        case all = "All Catalog Models"
-
-        var id: String { rawValue }
-    }
 
     var body: some View {
         ScrollView {
@@ -35,7 +32,6 @@ struct ModelInstallView: View {
                     lmStudioDetectedBanner
                 }
                 HardwareScanCard(telemetry: model.telemetry)
-                MoESpotlightCard()
 
                 if model.isInstallingModel {
                     ActiveInstallCard(model: model)
@@ -115,28 +111,7 @@ struct ModelInstallView: View {
     // MARK: - Recommendations Section
 
     private var recommendationsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            AppAdaptiveHeader {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Recommended Models for Your Mac", bundle: .module)
-                        .themedFont(.base, weight: .semibold)
-                        .accessibilityAddTraits(.isHeader)
-                    Group {
-                        if let chip = model.telemetry?.chip {
-                            Text("Ranked by compatibility with your \(chip) memory budget.", bundle: .module)
-                        } else {
-                            Text("Ranked by compatibility with this Mac's memory budget.", bundle: .module)
-                        }
-                    }
-                        .themedFont(.small)
-                        .foregroundStyle(.appSecondary)
-                }
-            } actions: {
-                recommendationFilterPicker
-            } compactActions: {
-                recommendationFilterPicker
-            }
-
+        VStack(alignment: .leading, spacing: 16) {
             // Where an install from this list goes: only when there is a choice
             // (requirement 2.1). A drive with no models yet is a library too.
             InstallDestinationPicker(model: model, selection: $destination)
@@ -163,28 +138,28 @@ struct ModelInstallView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
-            } else if displayedRecommendations.isEmpty {
+            } else if picks.isEmpty {
                 AppEmptyState(
                     systemImage: "sparkles",
-                    title: Text("No recommended models", bundle: .module)
+                    title: Text("No model in the catalog fits this Mac yet", bundle: .module)
                 ) {
                     Button {
-                        selectedFilter = .all
+                        model.openModelHub()
                     } label: {
-                        Text("All models", bundle: .module)
+                        Text("Browse Full Model Hub", bundle: .module)
                     }
                     .appAction(.secondary, size: .small)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
             } else {
-                VStack(spacing: 10) {
-                    ForEach(displayedRecommendations) { rec in
-                        ModelRecommendationRow(
-                            recommendation: rec, model: model,
-                            library: model.installDestinations.libraryForInstall(selection: destination))
-                    }
+                let library = model.installDestinations.libraryForInstall(selection: destination)
+                if let top = WelcomeModelPicks.topPick(picks) {
+                    WelcomeTopPickCard(pick: top, model: model, library: library)
                 }
+                WelcomeModelTable(
+                    picks: picks, sort: $sort, model: model, library: library,
+                    probing: backgroundProbe)
             }
         }
     }
@@ -225,22 +200,9 @@ struct ModelInstallView: View {
 
     // MARK: - Helpers
 
-    private var displayedRecommendations: [ModelRecommendation] {
-        if selectedFilter == .recommended {
-            // Prioritize runnable MoE and high-performance models
-            return recommendations.filter { $0.runs }
-        }
-        return recommendations
-    }
-
-    private var recommendationFilterPicker: some View {
-        AppPillPicker(
-            selection: $selectedFilter,
-            items: [
-                AppPillItem(value: RecommendationFilter.recommended, label: Text("Recommended", bundle: .module)),
-                AppPillItem(value: RecommendationFilter.all, label: Text("All models", bundle: .module)),
-            ],
-            label: Text("Recommendations filter", bundle: .module))
+    /// One row per model that runs here, in the engine's order.
+    private var picks: [WelcomeModelPick] {
+        WelcomeModelPicks.picks(recommendations: recommendations, catalog: model.catalog)
     }
 
     private func loadRecommendations() async {
@@ -260,6 +222,7 @@ struct ModelInstallView: View {
             recommendations = rows
             recommendationProgress = nil
             isLoadingRecommendations = false
+            await probeUnsizedRows(after: rows, configurationID: configurationID)
         } catch {
             guard !Task.isCancelled,
                   configurationID == model.fitRecommendationConfigurationID else { return }
@@ -267,6 +230,28 @@ struct ModelInstallView: View {
             recommendationProgress = nil
             recommendationError = error.localizedDescription
             isLoadingRecommendations = false
+        }
+    }
+
+    /// Reads every checkpoint header when the offline table left a row
+    /// unsized, and swaps in the result. The offline rows stay on screen
+    /// meanwhile; a failed probe (no network) keeps them and says nothing,
+    /// because what is shown is still true.
+    private func probeUnsizedRows(after rows: [ModelRecommendation], configurationID: String) async {
+        guard rows.contains(where: { $0.verdict == .unknown }) else { return }
+        backgroundProbe = ModelRecommendationProbeProgress(completed: 0, total: 0)
+        defer { backgroundProbe = nil }
+        do {
+            let probed = try await model.loadFitRecommendations(probeAlways: true) { completed, total in
+                guard configurationID == model.fitRecommendationConfigurationID else { return }
+                backgroundProbe = ModelRecommendationProbeProgress(completed: completed, total: total)
+            }
+            guard !Task.isCancelled,
+                  configurationID == model.fitRecommendationConfigurationID,
+                  !probed.isEmpty else { return }
+            recommendations = probed
+        } catch {
+            // Keep the offline rows. A cancelled task is a newer load's turn.
         }
     }
 }

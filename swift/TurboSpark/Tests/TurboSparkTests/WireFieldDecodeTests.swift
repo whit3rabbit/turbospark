@@ -44,7 +44,7 @@ final class WireFieldDecodeTests: XCTestCase {
            "peak_footprint_mib":9000,"decode_tok_s_min":10.5,"decode_tok_s_max":12.5,
            "measured_on":"2026-01-01","source":"AC"}],
          "mtp":{"repo":"o/mtp","revision":"def"},
-         "featured_rank":3,
+         "featured_rank":3,"released":"2026-12-03","upstream":"Qwen/Qwen4-35B-A3B",
          "notes":null,"installed":false}
         """#
         let e = try JSONDecoder().decode(CatalogEntry.self, from: Data(json.utf8))
@@ -56,6 +56,8 @@ final class WireFieldDecodeTests: XCTestCase {
         XCTAssertEqual(e.mtp?.repo, "o/mtp")
         XCTAssertEqual(e.featuredRank, 3)
         XCTAssertTrue(e.isFeatured)
+        XCTAssertEqual(e.released, "2026-12-03")
+        XCTAssertEqual(e.upstream, "Qwen/Qwen4-35B-A3B")
     }
 
     func testCatalogEntryFromOlderEngineDefaultsToTrunkModel() throws {
@@ -70,6 +72,8 @@ final class WireFieldDecodeTests: XCTestCase {
         XCTAssertNil(e.source)
         XCTAssertNil(e.featuredRank)
         XCTAssertFalse(e.isFeatured)
+        XCTAssertNil(e.released)
+        XCTAssertNil(e.upstream)
     }
 
     func testInstalledModelCarriesStatusKindAndVariant() throws {
