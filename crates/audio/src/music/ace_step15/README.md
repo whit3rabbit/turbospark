@@ -125,7 +125,10 @@ in the repository `NOTICE`.
    flow-edit and repaint are not started.
 5. Swift Music page Restyle and Repaint modes. The catalog row, the
    text2music page and Restyle are **done**; Repaint is not started.
-6. Server text2music with per-family limits.
+6. Server text2music with per-family limits. `POST /v1/audio/generate`
+   now checks a request against the loaded family (ACE-Step: steps 8 only,
+   up to 600 s), so its refusals are 400s. The route still has no fields
+   for bpm, key, meter, shift, dcw, restyle or variation.
 
 Later: base checkpoint, the 5Hz LM planner (Qwen3), quantized DiT, XL.
 
