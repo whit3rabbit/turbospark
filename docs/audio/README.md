@@ -60,6 +60,7 @@ crates/audio/
 ## Role Documentation
 
 - [Music Generation Guide](music.md)
+- [ACE Music v1 Flash roadmap](ace_music_flash.md) (not shipped)
 - [Speech-to-Text (STT) Guide](stt.md)
 - [Text-to-Speech (TTS) Guide](tts.md)
 - [Voice Activity Detection & Diarization Guide](vad.md)
