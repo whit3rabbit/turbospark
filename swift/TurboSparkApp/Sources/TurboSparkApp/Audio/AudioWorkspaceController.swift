@@ -783,6 +783,9 @@ final class AudioWorkspaceController: ObservableObject {
     }
     func restoreRecipe(_ value: AudioRecipe, replaying: Bool = false) {
         recipe = value
+        // The editor has no variation control, so a restored variation would
+        // ride along unseen on every later take. runAgain carries it itself.
+        recipe.aceSettings.variation = nil
         if recipe.experimentalBackend != nil { page = .advanced; return }
         switch AudioTask(rawValue: recipe.task) {
         case .textToSpeech: page = value.speech?.mode == .clone ? .voiceClone : value.speech?.mode == .design ? .voiceDesign : .voiceover
@@ -812,7 +815,7 @@ final class AudioWorkspaceController: ObservableObject {
         default: page = .advanced
         }
     }
-    func runAgain(_ item: AudioLibraryItem) {
+    func runAgain(_ item: AudioLibraryItem, variation: AudioMusicVariation? = nil) {
         guard !isBusy, !hasRecordingActivity else { return }
         select(item)
         restoreRecipe(item.recipe, replaying: true)
@@ -821,14 +824,7 @@ final class AudioWorkspaceController: ObservableObject {
                 preferences.localModels[profile.identity.alias] = try modelBookmark(for: profile, source: item)
             }
         } catch { fail(error); return }
-        // ACE-Step drew a seed for a take that asked for 0; replaying uses it
-        // and leaves the editor's 0 alone.
-        var inputs = recipe
-        if inputs.seed == 0, item.modelFamily == MusicModelDescriptor.aceStepFamily,
-           let seed = item.resolvedSeed {
-            inputs.seed = seed
-        }
-        beginRun(inputs)
+        beginRun(Self.replayInputs(recipe, of: item, variation: variation))
     }
     func modelBookmark(for profile: AudioProfile, source: AudioLibraryItem? = nil) throws -> Data? {
         guard let source else { return preferences.localModels[profile.identity.alias] }

@@ -121,7 +121,8 @@ in the repository `NOTICE`.
    become runnable.
 4. Cover (restyle), flow-edit and repaint, and their request fields. The
    text2music and cover fields, FFI header and CLI are **done** (see
-   Restyle below); flow-edit and repaint are not started.
+   Restyle below), as is the retake variation (see Variation);
+   flow-edit and repaint are not started.
 5. Swift Music page Restyle and Repaint modes. The catalog row, the
    text2music page and Restyle are **done**; Repaint is not started.
 6. Server text2music with per-family limits.
@@ -170,7 +171,8 @@ is missing upstream silently skips DCW; the reference generator refuses
 that.
 
 Remaining gap against upstream's handler: the initial noise is our seeded
-generator, not torch's (same seed, different song).
+generator, not torch's (same seed, different song). A variation's second
+draw comes from the same generator.
 
 ## Restyle (upstream "cover" / Remix)
 
@@ -254,6 +256,29 @@ Chroma shows the source at strength 0.5 and 1.0 on both seeds; the envelope
 only on seed 7. Strength 0 is as unrelated as text2music. A noise strength
 keeps far more of the source. Two seeds and two coarse measures say nothing
 about how it sounds; nobody has listened yet.
+
+## Variation (upstream "retake")
+
+`Text2Music::variation` takes a second seed and a strength `v` (0 to 1).
+The initial noise becomes `cos(v * pi/2) * noise(seed) + sin(v * pi/2) *
+noise(variation seed)` (`vary`), as upstream's turbo modeling file does
+before a restyle renoises. `v` 0 skips the second draw and repeats the
+seed's take; 1 is the variation seed's take. The blend keeps unit
+variance, so a small `v` is a take near the original. It applies to
+text2music and restyle alike.
+
+Request fields: `variation_seed` (u64) and `variation_strength` (0 to 1),
+set together or not at all, refused by other families. CLI
+`--variation-seed` and `--variation-strength`. The app's **Make a
+variation** take action offers Subtle (0.1) and Strong (0.5), after the
+hint on upstream's retake slider (0.05 to 0.15 subtle, 0.5 up strong).
+
+Verification: `variation_follows_the_retake_formula` checks the identity
+at 0, the swap at 1, the exact `FRAC_1_SQRT_2` mix at 0.5, and unit
+variance at 0.3; replacing the mix with a linear blend fails it. No
+end-to-end run against upstream was made: the blend acts on the noise
+alone, before the steps that the text2music and restyle parity gates
+already replay.
 
 ## Runtime session (`crates/runtime/src/ace_step15.rs`)
 

@@ -394,4 +394,77 @@ final class AudioAceStepMusicTests: XCTestCase {
             XCTAssertEqual(controller.orderedMusicTakes.map(\.id), [favorite.id, newest.id, draftCopy.id])
         }
     }
+
+    // MARK: - Variations
+
+    func testVariationReachesTheRequestOnlyForAceStep() {
+        var recipe = AudioRecipe()
+        recipe.seed = 31
+        recipe.aceSettings.variation = AudioMusicVariation(seed: 9, strength: 0.1)
+        let request = shaped(recipe, family: "ace_step15")
+        XCTAssertEqual(request.seed, 31)
+        XCTAssertEqual(request.variationSeed, 9)
+        XCTAssertEqual(request.variationStrength, 0.1)
+        let plain = shaped(AudioRecipe(), family: "ace_step15")
+        XCTAssertNil(plain.variationSeed)
+        XCTAssertNil(plain.variationStrength)
+        let miniMax = shaped(recipe, family: "minimax_music3")
+        XCTAssertNil(miniMax.variationSeed, "MiniMax refuses the variation keys")
+        XCTAssertNil(miniMax.variationStrength)
+    }
+
+    func testReplayFixesTheSeedAVariationVaries() {
+        var take = musicTake(seconds: 30)
+        take.modelFamily = MusicModelDescriptor.aceStepFamily
+        take.resolvedSeed = 77
+        let editor = take.recipe
+        let plain = AudioWorkspaceController.replayInputs(editor, of: take, variation: nil)
+        XCTAssertEqual(plain.seed, 77)
+        XCTAssertNil(plain.ace?.variation)
+
+        let new = AudioMusicVariation(seed: 5, strength: AudioMusicVariation.subtle)
+        let varied = AudioWorkspaceController.replayInputs(editor, of: take, variation: new)
+        XCTAssertEqual(varied.seed, 77, "The variation mixes into the take's own noise")
+        XCTAssertEqual(varied.ace?.variation, new)
+
+        // Run again on the variation take replays its variation, which the
+        // editor dropped on restore.
+        var variationTake = take
+        variationTake.recipe = varied
+        var restored = varied
+        restored.aceSettings.variation = nil
+        let replayed = AudioWorkspaceController.replayInputs(restored, of: variationTake, variation: nil)
+        XCTAssertEqual(replayed.seed, 77)
+        XCTAssertEqual(replayed.ace?.variation, new)
+
+        var miniMaxTake = take
+        miniMaxTake.modelFamily = "minimax_music3"
+        XCTAssertEqual(AudioWorkspaceController.replayInputs(editor, of: miniMaxTake, variation: new).seed, 0)
+    }
+
+    func testMakeVariationNeedsAnAceStepTakeWithAKnownSeed() async throws {
+        try await withController { controller in
+            var take = musicTake(seconds: 30)
+            XCTAssertFalse(controller.canMakeVariation(take), "No model family")
+            take.modelFamily = MusicModelDescriptor.aceStepFamily
+            XCTAssertFalse(controller.canMakeVariation(take), "Seed 0 with none drawn")
+            take.resolvedSeed = 12
+            XCTAssertTrue(controller.canMakeVariation(take))
+            take.recipe.modelID = nil
+            XCTAssertFalse(controller.canMakeVariation(take), "Run again cannot replay it")
+        }
+    }
+
+    func testRestoringAVariationTakeLeavesTheEditorWithoutOne() async throws {
+        try await withController { controller in
+            var take = musicTake(seconds: 30)
+            take.recipe.seed = 77
+            take.recipe.aceSettings.bpm = 90
+            take.recipe.aceSettings.variation = AudioMusicVariation(seed: 5, strength: 0.5)
+            controller.useSettings(of: take)
+            XCTAssertNil(controller.recipe.aceSettings.variation, "The editor has no control to show or clear it")
+            XCTAssertEqual(controller.recipe.aceSettings.bpm, 90)
+            XCTAssertEqual(controller.recipe.seed, 77)
+        }
+    }
 }

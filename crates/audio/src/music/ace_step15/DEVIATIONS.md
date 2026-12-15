@@ -65,6 +65,10 @@ bit for bit, and why that is accepted.
   (it rounds kernel phase offsets through f32; the shared resampler does
   not).
 - `cover_strength` defaults to 0.5; upstream's API default is 1.0.
+- Variation (upstream `retake_variance`): the second draw comes from our
+  generator, and the variation seed is required. Upstream draws a random
+  one when `retake_seed` is empty; the app draws it instead and saves it
+  with the take, so Run again repeats the variation.
 
 ## Tokenizer and cover
 

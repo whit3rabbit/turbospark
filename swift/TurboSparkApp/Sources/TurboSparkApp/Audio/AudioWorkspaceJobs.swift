@@ -49,6 +49,8 @@ extension AudioWorkspaceController {
         request.timeSignature = ace.timeSignature
         request.shift = ace.shift.map(Double.init)
         request.dcw = ace.dcw
+        request.variationSeed = ace.variation?.seed
+        request.variationStrength = ace.variation?.strength
         // Seed 0 is a new take each run, as on Voiceover. The take saves the
         // seed it used.
         if (request.seed ?? 0) == 0 { request.seed = freshSeed() }

@@ -2251,8 +2251,8 @@ typedef struct TsAudioJob TsAudioJob;
  * duration_seconds, steps, seed, instruction, reference_text, p_w, t_w,
  * temperature, top_p, top_k, max_frames, reference_sample_rate,
  * input_sample_rate, input_channels, consent, bpm, key_scale,
- * time_signature, shift, dcw, cover_strength, cover_noise_strength; an
- * unrecognised key is refused. Voice
+ * time_signature, shift, dcw, cover_strength, cover_noise_strength,
+ * variation_seed, variation_strength; an unrecognised key is refused. Voice
  * cloning requires consent: true (the caller has the right to use the
  * reference voice), reference_sample_rate, and English text; p_w (0.1 to 5)
  * and t_w (0.1 to 10) weigh intelligibility and similarity. Send steps (1 to
@@ -2296,7 +2296,11 @@ typedef struct TsAudioJob TsAudioJob;
  * and max_frames are refused. Optional, and refused by every other family: bpm (30 through 300; unset puts N/A in the prompt), key_scale
  * (non-blank, at most 32 bytes, no control characters), time_signature ("2",
  * "3", "4" or "6"), shift (exactly 1, 2 or 3; unset 3) and dcw (bool, the
- * sampler correction; unset true). The result's caption_truncated and
+ * sampler correction; unset true). variation_seed (u64) and
+ * variation_strength (0 through 1) come as a pair: the run's noise becomes
+ * cos(s*pi/2) * seed noise + sin(s*pi/2) * variation_seed noise (upstream
+ * retake_variance), so a small strength gives a close variation of the
+ * seed's take and 0 repeats it. The result's caption_truncated and
  * lyrics_truncated say the text was cut to the model's token limit. A long
  * duration can still be refused by memory admission when the job runs.
  *

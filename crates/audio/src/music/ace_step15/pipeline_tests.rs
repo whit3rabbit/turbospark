@@ -57,6 +57,7 @@ fn run_e2e(refdir_var: &str, dcw: Option<super::dcw::Dcw>, wav: &str, audio_tol:
                 shift: req["shift"].as_f64().unwrap() as f32,
                 seed: 0,
                 noise: Some(&noise),
+                variation: None,
                 dcw,
                 source: None,
             },
@@ -170,6 +171,7 @@ fn real_restyle_matches_reference() {
                     shift: req["shift"].as_f64().unwrap() as f32,
                     seed: 0,
                     noise: Some(&noise),
+                    variation: None,
                     dcw: Some(super::dcw::Dcw::TURBO),
                     source: Some(Source {
                         pcm: &pcm,
@@ -217,4 +219,37 @@ fn real_restyle_matches_reference() {
     for (error, tol) in worst.iter().zip(COVER_TOL) {
         assert!(*error <= tol, "worst {worst:?} against {COVER_TOL:?}");
     }
+}
+
+/// Upstream's retake mix (`retake_variance`): 0 keeps the noise, 1 is
+/// the other draw, and the blend keeps unit variance.
+#[test]
+fn variation_follows_the_retake_formula() {
+    use super::pipeline::vary;
+    let base = gaussian(3, 200_000);
+    let other = gaussian(4, 200_000);
+
+    let mut kept = base.clone();
+    vary(&mut kept, &other, 0.0);
+    assert_eq!(kept, base);
+
+    let mut swapped = base.clone();
+    vary(&mut swapped, &other, 1.0);
+    for (got, want) in swapped.iter().zip(&other) {
+        assert!(
+            (got - want).abs() <= 1e-6 * want.abs().max(1.0),
+            "{got} vs {want}"
+        );
+    }
+
+    // cos(pi/4) = sin(pi/4) = 0.70710677 in f32.
+    let mut half = vec![1.0f32, -2.0];
+    vary(&mut half, &[3.0, 0.5], 0.5);
+    let w = std::f32::consts::FRAC_1_SQRT_2;
+    assert_eq!(half, vec![w * 1.0 + w * 3.0, w * -2.0 + w * 0.5]);
+
+    let mut blend = base.clone();
+    vary(&mut blend, &other, 0.3);
+    let var = blend.iter().map(|&v| (v as f64).powi(2)).sum::<f64>() / blend.len() as f64;
+    assert!((var - 1.0).abs() < 0.02, "variance {var}");
 }

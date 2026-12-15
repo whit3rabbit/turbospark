@@ -112,8 +112,9 @@ use the same native service without changing their public result shape.
   both 0 through 1, are refused without PCM. `steps` is
   unset or 8; `context_size` and `max_frames` are refused. Optional `bpm` (30
   through 300), `key_scale` (at most 32 bytes), `time_signature` (2, 3, 4, or
-  6), `shift` (1, 2, or 3), `dcw` and the two cover strengths are refused
-  by every other family. It
+  6), `shift` (1, 2, or 3), `dcw`, the two cover strengths and the
+  `variation_seed` / `variation_strength` pair (strength 0 through 1, both
+  or neither) are refused by every other family. It
   emits interleaved 48 kHz stereo under its own output bound (600 s of
   stereo), not the six-minute one. Memory admission still limits length. The
   result's `caption_truncated` and `lyrics_truncated` report a cut at 256

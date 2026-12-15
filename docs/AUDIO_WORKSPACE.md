@@ -286,6 +286,16 @@ MiniMax keeps its frame, context, seed, and step settings. ACE-Step differs:
 - Generation settings hold the seed, timestep shift (1, 2, or 3; default 3),
   and DCW (on by default). The step count is fixed at 8. Seed 0 draws a new
   seed for each take, and Run again reuses the drawn one.
+- Take details show the seed a take ran with and its musical settings. Each
+  take's menu has **Use these settings** (back into the editor without
+  running) and, when the take is 6 to 300 s, **Restyle this take**. The Takes
+  list can show favorites first, and a Duplicate with changes copy stays
+  listed as a draft.
+- **Make a variation** (Subtle or Strong) runs a take again with its own seed
+  plus a new variation seed mixed in at strength 0.1 or 0.5 (upstream's
+  retake). The new take saves both, and Run again repeats it. Restoring a
+  variation take into the editor drops the variation, because the editor has
+  no control for it.
 - If the model cut the caption or lyrics to its token limit, the page says so
   after saving the take.
 

@@ -374,6 +374,12 @@ public struct AudioRequest: Codable, Sendable, Equatable {
     /// ACE-Step restyle: how much the song starts from the source instead of
     /// noise, 0 through 1 (nil: 0).
     public var coverNoiseStrength: Double?
+    /// ACE-Step 1.5 variation, set together with `variationStrength`: a
+    /// second noise seed mixed into `seed`'s noise (upstream retake).
+    public var variationSeed: UInt64?
+    /// How far a variation moves from `seed`'s take, 0 through 1 (0 repeats
+    /// it). Other models refuse both.
+    public var variationStrength: Double?
 
     public init(task: AudioTask, language: String? = nil) {
         self.task = task

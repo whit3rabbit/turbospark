@@ -34,7 +34,8 @@ pub use dit::{
     Conditioning, Dit, StepCondition,
 };
 pub use pipeline::{
-    gaussian, AceStep15, Generated, Source, Stage, Text2Music, Timings, SAMPLE_RATE,
+    gaussian, vary, AceStep15, Generated, Source, Stage, Text2Music, Timings, Variation,
+    SAMPLE_RATE,
 };
 pub use prompt::{caption_prompt, lyric_prompt, Metas, PromptTokenizer, Task};
 pub use text::TextEncoder;

@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 /// How the Music page lists its takes.
 enum MusicTakeOrder: Hashable, Sendable { case newest, favorites }
@@ -32,11 +32,66 @@ extension AudioWorkspaceController {
         setRestyleSource(item)
     }
 
+    /// What Run again runs: the restored editor recipe, with the take's real
+    /// seed and variation, which the editor does not hold.
+    nonisolated static func replayInputs(_ restored: AudioRecipe, of item: AudioLibraryItem,
+                                         variation: AudioMusicVariation?) -> AudioRecipe {
+        var inputs = restored
+        guard item.modelFamily == MusicModelDescriptor.aceStepFamily else { return inputs }
+        // ACE-Step drew a seed for a take that asked for 0; replaying uses it
+        // and leaves the editor's 0 alone.
+        if inputs.seed == 0, let seed = item.resolvedSeed { inputs.seed = seed }
+        // A variation, the take's own or a new one, needs the noise seed it
+        // varies fixed. A variation of a variation varies the same base seed.
+        if let variation = variation ?? item.recipe.ace?.variation {
+            inputs.seed = item.displaySeed
+            inputs.aceSettings.variation = variation
+        }
+        return inputs
+    }
+
+    /// An ACE-Step take that Run again can replay and whose seed is known.
+    func canMakeVariation(_ item: AudioLibraryItem) -> Bool {
+        item.kind == .music && item.modelFamily == MusicModelDescriptor.aceStepFamily
+            && item.recipe.modelID != nil && item.displaySeed != 0
+    }
+
+    /// Runs the take again with a second, new noise seed mixed in at
+    /// `strength`: a new take close to this one.
+    func makeVariation(of item: AudioLibraryItem, strength: Double,
+                       variationSeed: UInt64 = .random(in: 1...UInt64(UInt32.max))) {
+        guard !isBusy, !hasRecordingActivity, canMakeVariation(item) else { return }
+        runAgain(item, variation: AudioMusicVariation(seed: variationSeed, strength: strength))
+    }
+
     /// `musicTakes` in the chosen order. Favorites first keeps newest first
     /// within each group.
     var orderedMusicTakes: [AudioLibraryItem] {
         let takes = musicTakes
         guard musicTakeOrder == .favorites else { return takes }
         return takes.filter(\.favorite) + takes.filter { !$0.favorite }
+    }
+}
+
+/// Make a variation, in both take menus: Subtle stays near the take, Strong
+/// moves further. Each choice starts a run at once.
+struct MusicVariationMenu: View {
+    @ObservedObject var controller: AudioWorkspaceController
+    let item: AudioLibraryItem
+
+    var body: some View {
+        if controller.canMakeVariation(item) {
+            Menu {
+                Button { controller.makeVariation(of: item, strength: AudioMusicVariation.subtle) } label: {
+                    Text("Subtle", bundle: .module)
+                }
+                Button { controller.makeVariation(of: item, strength: AudioMusicVariation.strong) } label: {
+                    Text("Strong", bundle: .module)
+                }
+            } label: {
+                Text("Make a variation", bundle: .module)
+            }
+            .disabled(controller.isBusy || controller.hasRecordingActivity)
+        }
     }
 }

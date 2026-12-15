@@ -690,6 +690,7 @@ fn metal_e2e(
         shift: req["shift"].as_f64().unwrap() as f32,
         seed: 0,
         noise: Some(&noise),
+        variation: None,
         dcw,
         source: None,
     };
@@ -762,6 +763,7 @@ fn real_metal_restyle_matches_reference() {
                     shift: req["shift"].as_f64().unwrap() as f32,
                     seed: 0,
                     noise: Some(&noise),
+                    variation: None,
                     dcw: Some(audio::music::ace_step15::Dcw::TURBO),
                     source: Some(Source {
                         pcm: &pcm,

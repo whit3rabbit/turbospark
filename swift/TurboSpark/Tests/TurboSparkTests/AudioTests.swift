@@ -47,7 +47,7 @@ final class AudioTests: XCTestCase {
         clean.transcriptStyle = "clean"
         XCTAssertEqual(try wire(clean)["transcript_style"] as? String, "clean")
     }
-    /// The runtime refuses unknown keys and refuses these five for every
+    /// The runtime refuses unknown keys and refuses these seven for every
     /// family but ACE-Step, so both the spelling and the omission matter.
     func testAceStepSettingsCrossTheWireInSnakeCaseAndAreOmittedWhenNil() throws {
         let encoder = JSONEncoder()
@@ -57,7 +57,7 @@ final class AudioTests: XCTestCase {
         }
         var request = AudioRequest(task: .music)
         let plain = try wire(request)
-        for key in ["bpm", "key_scale", "time_signature", "shift", "dcw"] {
+        for key in ["bpm", "key_scale", "time_signature", "shift", "dcw", "variation_seed", "variation_strength"] {
             XCTAssertNil(plain[key], key)
         }
         request.bpm = 96
@@ -65,12 +65,16 @@ final class AudioTests: XCTestCase {
         request.timeSignature = "6"
         request.shift = 1
         request.dcw = false
+        request.variationSeed = UInt64.max
+        request.variationStrength = 0.25
         let set = try wire(request)
         XCTAssertEqual(set["bpm"] as? Int, 96)
         XCTAssertEqual(set["key_scale"] as? String, "F# minor")
         XCTAssertEqual(set["time_signature"] as? String, "6")
         XCTAssertEqual((set["shift"] as? NSNumber)?.doubleValue, 1)
         XCTAssertEqual(set["dcw"] as? Bool, false)
+        XCTAssertEqual((set["variation_seed"] as? NSNumber)?.uint64Value, UInt64.max)
+        XCTAssertEqual((set["variation_strength"] as? NSNumber)?.doubleValue, 0.25)
     }
     func testVoiceCloneCapabilityAndAcknowledgmentsDecode() throws {
         let clone = AudioCapabilities(operations: ["synthesize", "voice_clone"], backend: "portable_cpu",

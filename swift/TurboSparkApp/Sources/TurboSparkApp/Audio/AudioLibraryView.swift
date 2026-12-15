@@ -214,6 +214,13 @@ struct AudioItemDetailView: View {
         if let language = ace.vocalLanguage {
             HStack { Text("Vocal language", bundle: .module); Text(verbatim: language) }
         }
+        if let variation = ace.variation {
+            HStack {
+                Text("Variation strength", bundle: .module)
+                Text(variation.strength, format: .number.precision(.fractionLength(2)))
+            }
+            HStack { Text("Variation seed", bundle: .module); Text(verbatim: String(variation.seed)) }
+        }
     }
 
     private var detailHeader: some View {
@@ -276,6 +283,7 @@ struct AudioItemDetailView: View {
                     Button { controller.restyleTake(item) } label: { Text("Restyle this take", bundle: .module) }
                         .disabled(controller.isBusy || controller.hasRecordingActivity)
                 }
+                MusicVariationMenu(controller: controller, item: item)
             }
             Button { controller.duplicateSelected() } label: { Text("Duplicate with changes", bundle: .module) }
                 .disabled(controller.isBusy || controller.hasRecordingActivity)

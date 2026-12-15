@@ -55,6 +55,17 @@ struct MusicModelDescriptor: Equatable, Sendable {
 
 /// ACE-Step's own request settings. Every member is optional: nil leaves the
 /// model's default, and recipes saved before a setting existed still decode.
+/// A take near another one: the same seed's noise mixed with a second seed's
+/// (upstream ACE-Step `retake_variance`). Strength 0 repeats the take.
+struct AudioMusicVariation: Codable, Equatable, Sendable {
+    var seed: UInt64
+    var strength: Double
+
+    /// Upstream's retake control calls 0.05 to 0.15 subtle and 0.5 up strong.
+    static let subtle = 0.1
+    static let strong = 0.5
+}
+
 struct AudioAceStepSettings: Codable, Equatable, Sendable {
     var bpm: Int? = nil
     /// "C major", "F# minor". Written into the prompt as is.
@@ -67,6 +78,9 @@ struct AudioAceStepSettings: Codable, Equatable, Sendable {
     var shift: Int? = nil
     /// The sampler correction upstream enables for turbo. Nil is on.
     var dcw: Bool? = nil
+    /// Set only by Make a variation, on the take it produces. The editor has
+    /// no control for it, so restoring a recipe drops it.
+    var variation: AudioMusicVariation? = nil
 
     static let bpmRange = 30...300
     static let defaultShift = 3

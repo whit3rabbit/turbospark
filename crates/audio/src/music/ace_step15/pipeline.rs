@@ -122,6 +122,30 @@ pub struct Text2Music<'a> {
     pub dcw: Option<Dcw>,
     /// Restyle this song instead of generating from noise alone.
     pub source: Option<Source<'a>>,
+    /// Blend a second seed's noise into the first (upstream
+    /// `retake_variance`): a take near the one `seed` alone gives.
+    pub variation: Option<Variation>,
+}
+
+/// A seed variation. Strength 0 leaves the noise of `Text2Music::seed`,
+/// 1 is the noise of `seed` alone; in between is upstream's
+/// variance-preserving blend ([`vary`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Variation {
+    pub seed: u64,
+    pub strength: f32,
+}
+
+/// Upstream's retake mix, `cos(v pi/2) noise + sin(v pi/2) other`
+/// (`modeling_acestep_v15_turbo.py`, `retake_variance`). The two scalars
+/// are taken in f64 and rounded once, as a Python float times an f32
+/// tensor is.
+pub fn vary(noise: &mut [f32], other: &[f32], strength: f32) {
+    let angle = f64::from(strength) * std::f64::consts::FRAC_PI_2;
+    let (keep, add) = (angle.cos() as f32, angle.sin() as f32);
+    for (n, o) in noise.iter_mut().zip(other) {
+        *n = keep * *n + add * *o;
+    }
 }
 
 /// Where a run is, for progress and cancellation.
@@ -471,6 +495,13 @@ impl AceStep15 {
                 }
             }
         }
+        if let Some(v) = req.variation {
+            if !(0.0..=1.0).contains(&v.strength) {
+                return Err(SpeechError::Input {
+                    why: format!("variation strength {} must be 0 through 1", v.strength),
+                });
+            }
+        }
         let mut timings = Timings::default();
         let a = self.acoustic;
 
@@ -567,6 +598,16 @@ impl AceStep15 {
                 })
             }
             None => gaussian(req.seed, frames * a),
+        };
+        // Upstream mixes the retake draw in before a restyle renoises, and
+        // skips it at strength 0.
+        let noise = match req.variation {
+            Some(v) if v.strength > 0.0 => {
+                let mut noise = noise;
+                vary(&mut noise, &gaussian(v.seed, frames * a), v.strength);
+                noise
+            }
+            _ => noise,
         };
         // A noise strength starts part way down the schedule, from the
         // source latents themselves (not the FSQ hints).

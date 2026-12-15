@@ -17,8 +17,8 @@ use std::rc::Rc;
 use audio::backend::{
     AttentionShape, ComputeBackend, ConvShape, DType, DeviceWeight, WeightData, WeightEncoding,
 };
-pub use audio::music::ace_step15::Source;
 use audio::music::ace_step15::{AceStep15, Dcw, Stage, Text2Music, SAMPLE_RATE};
+pub use audio::music::ace_step15::{Source, Variation};
 use audio::{Result as AudioResult, SpeechError};
 use gpu::{Music3DType, Music3Device, Music3Encoding, Music3Weight};
 
@@ -203,6 +203,8 @@ pub struct Request<'a> {
     pub dcw: bool,
     /// Restyle this song.
     pub source: Option<Source<'a>>,
+    /// Blend a second seed's noise in (upstream `retake_variance`).
+    pub variation: Option<Variation>,
 }
 
 /// The pipeline request for `req`, apart from the model so the mapping can
@@ -221,6 +223,7 @@ fn text2music_request<'a>(req: &Request<'a>) -> Text2Music<'a> {
         noise: None,
         dcw: req.dcw.then_some(Dcw::TURBO),
         source: req.source,
+        variation: req.variation,
     }
 }
 
@@ -363,6 +366,7 @@ mod tests {
             shift: SHIFT,
             dcw: true,
             source: None,
+            variation: None,
         };
         let got = text2music_request(&unset);
         assert_eq!(
@@ -377,6 +381,7 @@ mod tests {
         assert_eq!(got.dcw, Some(Dcw::TURBO));
         assert!(got.noise.is_none());
         assert!(got.source.is_none());
+        assert!(got.variation.is_none());
 
         let set = Request {
             bpm: Some(96),
@@ -392,6 +397,10 @@ mod tests {
                 noise_strength: 0.75,
                 vae_noise: None,
             }),
+            variation: Some(Variation {
+                seed: 11,
+                strength: 0.25,
+            }),
             ..unset
         };
         let got = text2music_request(&set);
@@ -403,5 +412,12 @@ mod tests {
         let s = got.source.expect("source reaches the pipeline");
         assert_eq!((s.pcm.len(), s.sample_rate, s.channels), (2, 44_100, 2));
         assert_eq!((s.cover_strength, s.noise_strength), (0.25, 0.75));
+        assert_eq!(
+            got.variation,
+            Some(Variation {
+                seed: 11,
+                strength: 0.25
+            })
+        );
     }
 }

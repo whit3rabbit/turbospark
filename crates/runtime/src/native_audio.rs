@@ -106,6 +106,13 @@ pub struct AudioRequest {
     /// ACE-Step 1.5 restyle: 0 starts from noise (unset); higher starts
     /// nearer the source and runs fewer steps, up to 1.
     pub cover_noise_strength: Option<f32>,
+    /// ACE-Step 1.5 seed variation (upstream `retake_variance`): a second
+    /// seed whose noise is blended into `seed`'s. Needs
+    /// `variation_strength`, and the other way round.
+    pub variation_seed: Option<u64>,
+    /// ACE-Step 1.5 seed variation: 0 is the `seed` take, 1 the
+    /// `variation_seed` take, 0 through 1.
+    pub variation_strength: Option<f32>,
 }
 impl Default for AudioRequest {
     fn default() -> Self {
@@ -141,6 +148,8 @@ impl Default for AudioRequest {
             dcw: None,
             cover_strength: None,
             cover_noise_strength: None,
+            variation_seed: None,
+            variation_strength: None,
         }
     }
 }
@@ -175,6 +184,8 @@ impl AudioRequest {
             || self.dcw.is_some()
             || self.cover_strength.is_some()
             || self.cover_noise_strength.is_some()
+            || self.variation_seed.is_some()
+            || self.variation_strength.is_some()
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -561,7 +572,7 @@ pub fn validate_request(
     }
     // Up here so the TTS families that return early are covered too.
     if family != ACE_STEP15_FAMILY && request.ace_step15_set() {
-        return Err("bpm, key_scale, time_signature, shift, dcw, cover_strength and cover_noise_strength are ACE-Step settings; this model does not take them".into());
+        return Err("bpm, key_scale, time_signature, shift, dcw, cover_strength, cover_noise_strength, variation_seed and variation_strength are ACE-Step settings; this model does not take them".into());
     }
     // One guard for every other engine: a setting a model ignores would look
     // like it worked.
@@ -1079,6 +1090,18 @@ fn ace_step15_request<'a>(
     if ![1.0, 2.0, 3.0].contains(&shift) {
         return Err("ACE-Step shift must be 1, 2 or 3".into());
     }
+    let variation = match (r.variation_seed, r.variation_strength) {
+        (None, None) => None,
+        (Some(seed), Some(strength)) if (0.0..=1.0).contains(&strength) => {
+            Some(crate::ace_step15::Variation { seed, strength })
+        }
+        (Some(_), Some(_)) => return Err("ACE-Step variation_strength must be 0 through 1".into()),
+        _ => {
+            return Err(
+                "ACE-Step variation_seed and variation_strength must be set together".into(),
+            )
+        }
+    };
     Ok(crate::ace_step15::Request {
         caption: &r.caption,
         lyrics: &r.lyrics,
@@ -1091,6 +1114,7 @@ fn ace_step15_request<'a>(
         shift,
         dcw: r.dcw.unwrap_or(true),
         source,
+        variation,
     })
 }
 enum Engine {
@@ -3561,7 +3585,7 @@ mod tests {
     }
 
     /// Each ACE-Step setting alone, named for the failure message.
-    fn ace_settings(base: &AudioRequest) -> [(&'static str, AudioRequest); 5] {
+    fn ace_settings(base: &AudioRequest) -> [(&'static str, AudioRequest); 6] {
         let with = |set: fn(&mut AudioRequest)| {
             let mut r = base.clone();
             set(&mut r);
@@ -3576,6 +3600,13 @@ mod tests {
             ),
             ("shift", with(|r| r.shift = Some(3.0))),
             ("dcw", with(|r| r.dcw = Some(true))),
+            (
+                "variation",
+                with(|r| {
+                    r.variation_seed = Some(5);
+                    r.variation_strength = Some(0.25);
+                }),
+            ),
         ]
     }
 
@@ -3667,6 +3698,24 @@ mod tests {
         for key in ["", "   ", "C major\n", "C\u{7}", over.as_str()] {
             refused(&|r| r.key_scale = Some(key.into()), "key_scale");
         }
+        for strength in [0.0, 0.5, 1.0] {
+            let set = |r: &mut AudioRequest| {
+                r.variation_seed = Some(9);
+                r.variation_strength = Some(strength);
+            };
+            assert_eq!(check(&set), Ok(()), "{strength}");
+        }
+        for strength in [-0.01, 1.01, f32::NAN] {
+            refused(
+                &|r| {
+                    r.variation_seed = Some(9);
+                    r.variation_strength = Some(strength);
+                },
+                "variation_strength",
+            );
+        }
+        refused(&|r| r.variation_seed = Some(9), "together");
+        refused(&|r| r.variation_strength = Some(0.5), "together");
     }
 
     #[test]
@@ -3690,6 +3739,21 @@ mod tests {
             (Some(96), "F# minor", "6", 1.0)
         );
         assert!(!got.dcw);
+        assert!(got.variation.is_none());
+        let varied: AudioRequest = serde_json::from_str(
+            r#"{"task":"music","duration_seconds":10,"seed":3,"variation_seed":8,
+                "variation_strength":0.2}"#,
+        )
+        .unwrap();
+        let got = ace_step15_request(&varied, &[]).unwrap();
+        assert_eq!(
+            got.variation,
+            Some(crate::ace_step15::Variation {
+                seed: 8,
+                strength: 0.2
+            })
+        );
+        assert_eq!(got.seed, 3);
     }
 
     #[test]

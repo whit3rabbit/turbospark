@@ -21,7 +21,8 @@ USAGE:
         [--wav-format pcm16|float32] [--timings] [--language CODE] \\
         [--flow-profile fast|exact|turbo] [--flow-uncond-interval N] \\
         [--flow-uncond-warmup N] [--flow-solver euler|ab2] \\
-        [--source WAV [--cover-strength S] [--cover-noise-strength S]]
+        [--source WAV [--cover-strength S] [--cover-noise-strength S]] \\
+        [--variation-seed N --variation-strength S]
 
 The model must be a pinned music profile installed by
 `turbospark-model pull-audio` (minimax-music3-*, ace-step15-turbo), or a
@@ -38,6 +39,9 @@ duplicated, the first two channels are kept, other rates are resampled to
 48 kHz. --cover-strength (0 to 1, default 0.5) is the share of the steps
 that follow the source; --cover-noise-strength (0 to 1, default 0) starts
 nearer the source's sound and runs fewer steps.
+--variation-seed N with --variation-strength S (0 to 1) blends that seed's
+noise into --seed's (upstream's retake variance): 0 is the --seed take, 1 is
+the --variation-seed take, small values give a close variation of it.
 The rest of this text describes MiniMax Music 3 (44.1 kHz stereo).
 Lyrics are required. Use `[instrumental]` explicitly for instrumental output.
 --wav-format pcm16 (default) rounds to 16-bit integers; float32 writes the
@@ -79,6 +83,9 @@ struct GenerateOptions {
     source: Option<PathBuf>,
     cover_strength: Option<f32>,
     cover_noise_strength: Option<f32>,
+    /// ACE-Step seed variation: the second seed and how much of it.
+    variation_seed: Option<u64>,
+    variation_strength: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,6 +148,8 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
     let mut source = None;
     let mut cover_strength = None;
     let mut cover_noise_strength = None;
+    let mut variation_seed = None;
+    let mut variation_strength = None;
     let mut index = 1usize;
     while index < args.len() {
         let flag = args[index].as_str();
@@ -178,12 +187,16 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
                 })?;
                 set_once(&mut steps, parsed, flag)?;
             }
-            "--seed" => {
+            "--seed" | "--variation-seed" => {
                 let text = value()?;
                 let parsed = text.parse::<u64>().map_err(|_| {
-                    Error::Usage(format!("--seed {text:?} is not an unsigned integer"))
+                    Error::Usage(format!("{flag} {text:?} is not an unsigned integer"))
                 })?;
-                set_once(&mut seed, parsed, flag)?;
+                if flag == "--seed" {
+                    set_once(&mut seed, parsed, flag)?;
+                } else {
+                    set_once(&mut variation_seed, parsed, flag)?;
+                }
             }
             "--precision" => {
                 let selected = match value()? {
@@ -248,7 +261,7 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
             "--output" => set_once(&mut output, PathBuf::from(value()?), flag)?,
             "--language" => set_once(&mut language, value()?.to_string(), flag)?,
             "--source" => set_once(&mut source, PathBuf::from(value()?), flag)?,
-            "--cover-strength" | "--cover-noise-strength" => {
+            "--cover-strength" | "--cover-noise-strength" | "--variation-strength" => {
                 let text = value()?;
                 let parsed = text
                     .parse::<f32>()
@@ -257,10 +270,10 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
                     .ok_or_else(|| {
                         Error::Usage(format!("{flag} {text:?} is not a number from 0 to 1"))
                     })?;
-                if flag == "--cover-strength" {
-                    set_once(&mut cover_strength, parsed, flag)?;
-                } else {
-                    set_once(&mut cover_noise_strength, parsed, flag)?;
+                match flag {
+                    "--cover-strength" => set_once(&mut cover_strength, parsed, flag)?,
+                    "--cover-noise-strength" => set_once(&mut cover_noise_strength, parsed, flag)?,
+                    _ => set_once(&mut variation_strength, parsed, flag)?,
                 }
             }
             "--help" | "-h" => return Err(Error::Usage(USAGE.to_string())),
@@ -305,7 +318,14 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
         source,
         cover_strength,
         cover_noise_strength,
+        variation_seed,
+        variation_strength,
     };
+    if options.variation_seed.is_some() != options.variation_strength.is_some() {
+        return Err(Error::Usage(
+            "--variation-seed and --variation-strength go together".to_string(),
+        ));
+    }
     if options.source.is_none()
         && (options.cover_strength.is_some() || options.cover_noise_strength.is_some())
     {
@@ -411,6 +431,11 @@ fn generate_to_file(store: &Store, options: &GenerateOptions) -> Result<(), Erro
     if options.source.is_some() {
         return Err(Error::Usage(
             "--source is an ACE-Step setting; MiniMax Music 3 does not take it".to_string(),
+        ));
+    }
+    if options.variation_seed.is_some() {
+        return Err(Error::Usage(
+            "--variation-seed is an ACE-Step setting; MiniMax Music 3 does not take it".to_string(),
         ));
     }
     let request = text_request(options);
@@ -542,6 +567,10 @@ fn generate_ace(path: &Path, options: &GenerateOptions) -> Result<(), Error> {
                 .unwrap_or(runtime::ace_step15::COVER_NOISE_STRENGTH),
             vae_noise: None,
         }),
+        variation: options
+            .variation_seed
+            .zip(options.variation_strength)
+            .map(|(seed, strength)| runtime::ace_step15::Variation { seed, strength }),
     };
     let started = std::time::Instant::now();
     let rendered = runner
@@ -802,6 +831,34 @@ mod tests {
             let mut invalid = args.clone();
             invalid.extend(bad.map(String::from));
             assert!(parse_args(&invalid).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn variation_flags_come_as_a_pair_with_a_strength_from_0_to_1() {
+        let args = base_args("ace".to_string());
+        let with = |extra: &[&str]| {
+            let mut all = args.clone();
+            all.extend(extra.iter().map(|s| s.to_string()));
+            parse_args(&all)
+        };
+        let plain = with(&[]).unwrap();
+        assert_eq!(
+            (plain.variation_seed, plain.variation_strength),
+            (None, None)
+        );
+        let parsed = with(&["--variation-seed", "42", "--variation-strength", "0.25"]).unwrap();
+        assert_eq!(
+            (parsed.variation_seed, parsed.variation_strength),
+            (Some(42), Some(0.25))
+        );
+        for bad in [
+            &["--variation-seed", "42"][..],
+            &["--variation-strength", "0.5"][..],
+            &["--variation-seed", "-1", "--variation-strength", "0.5"][..],
+            &["--variation-seed", "1", "--variation-strength", "1.5"][..],
+        ] {
+            assert!(with(bad).is_err(), "{bad:?}");
         }
     }
 
