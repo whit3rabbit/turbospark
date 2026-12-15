@@ -16,21 +16,36 @@ struct AudioLibraryList: View {
     @State private var editedName = ""
     @State private var deletingItem: AudioLibraryItem?
 
-    init(controller: AudioWorkspaceController, items: [AudioLibraryItem], selectedID: UUID? = nil) {
+    /// False draws the rows flat in the caller's order. Day groups sort by
+    /// date, which would undo an order the caller chose (Favorites first).
+    var groupsByDay: Bool
+
+    init(controller: AudioWorkspaceController, items: [AudioLibraryItem], selectedID: UUID? = nil,
+         groupsByDay: Bool = true) {
         self.controller = controller
         self.items = items
         self.selectedID = selectedID
+        self.groupsByDay = groupsByDay
+    }
+
+    /// The sections drawn: day groups, or one untitled section in `items` order.
+    static func sections(_ items: [AudioLibraryItem], groupsByDay: Bool)
+        -> [(group: AudioDateGroup?, items: [AudioLibraryItem])] {
+        guard groupsByDay else { return items.isEmpty ? [] : [(nil, items)] }
+        return AudioLibraryOrganizer.grouped(items).map { ($0.group, $0.items) }
     }
 
     private var highlightedID: UUID? { selectedID ?? controller.selectedID }
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 4) {
-            ForEach(AudioLibraryOrganizer.grouped(items), id: \.group) { section in
-                Text(LocalizedStringKey(section.group.titleKey), bundle: .module)
-                    .themedFont(.small, weight: .semibold).foregroundStyle(.appSecondary)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.top, section.group == .today ? 0 : 6)
+            ForEach(Self.sections(items, groupsByDay: groupsByDay), id: \.group) { section in
+                if let group = section.group {
+                    Text(LocalizedStringKey(group.titleKey), bundle: .module)
+                        .themedFont(.small, weight: .semibold).foregroundStyle(.appSecondary)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, group == .today ? 0 : 6)
+                }
                 ForEach(section.items) { item in row(item) }
             }
         }

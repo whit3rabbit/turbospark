@@ -208,8 +208,10 @@ struct AudioItemDetailView: View {
     /// were left to the model and are not shown.
     @ViewBuilder private func aceSettings(_ ace: AudioAceStepSettings) -> some View {
         if let bpm = ace.bpm { HStack { Text("BPM", bundle: .module); Text(verbatim: String(bpm)) } }
-        if let key = ace.keyScale { HStack { Text("Key", bundle: .module); Text(verbatim: key) } }
-        if let meter = ace.timeSignature { HStack { Text("Time signature", bundle: .module); Text(verbatim: meter) } }
+        if let key = ace.keyScale { HStack { Text("Key", bundle: .module); AudioAceStepSettings.keyName(key) } }
+        if let meter = ace.timeSignature {
+            HStack { Text("Time signature", bundle: .module); Text(verbatim: AudioAceStepSettings.meterName(meter)) }
+        }
         if let shift = ace.shift { HStack { Text("Timestep shift", bundle: .module); Text(verbatim: String(shift)) } }
         if let language = ace.vocalLanguage {
             HStack { Text("Vocal language", bundle: .module); Text(verbatim: language) }

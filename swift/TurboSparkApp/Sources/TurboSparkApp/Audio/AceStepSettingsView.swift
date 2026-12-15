@@ -25,14 +25,14 @@ struct AceStepMusicalSettings: View {
                 Picker(selection: $controller.recipe.aceSettings.keyScale) {
                     Text("Auto", bundle: .module).tag(String?.none)
                     ForEach(AudioAceStepSettings.keys, id: \.self) { key in
-                        keyName(key).tag(String?.some(key))
+                        AudioAceStepSettings.keyName(key).tag(String?.some(key))
                     }
                 } label: { Text("Musical key", bundle: .module) }
                     .pickerStyle(.menu).fixedSize()
                 Picker(selection: $controller.recipe.aceSettings.timeSignature) {
                     Text("Auto", bundle: .module).tag(String?.none)
                     ForEach(AudioAceStepSettings.timeSignatures, id: \.self) { beats in
-                        Text(verbatim: beats == "6" ? "6/8" : "\(beats)/4").tag(String?.some(beats))
+                        Text(verbatim: AudioAceStepSettings.meterName(beats)).tag(String?.some(beats))
                     }
                 } label: { Text("Time signature", bundle: .module) }
                     .pickerStyle(.menu).fixedSize()
@@ -46,12 +46,19 @@ struct AceStepMusicalSettings: View {
 
 extension AceStepMusicalSettings {
     /// "F# minor" in the reader's language.
-    private func keyName(_ key: String) -> Text {
+}
+
+/// How the picker and a take's details name a key and a meter, so both read alike.
+extension AudioAceStepSettings {
+    static func keyName(_ key: String) -> Text {
         let note = String(key.prefix { $0 != " " })
         return key.hasSuffix("minor")
             ? Text("\(note) minor", bundle: .module)
             : Text("\(note) major", bundle: .module)
     }
+
+    /// The model takes beats per bar; "6" is the compound 6/8.
+    static func meterName(_ beats: String) -> String { beats == "6" ? "6/8" : "\(beats)/4" }
 }
 
 /// Seed and the two sampler settings ACE-Step turbo takes. Its step count is

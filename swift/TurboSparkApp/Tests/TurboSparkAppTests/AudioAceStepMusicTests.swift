@@ -332,6 +332,12 @@ final class AudioAceStepMusicTests: XCTestCase {
         XCTAssertEqual(item.displaySeed, 5)
     }
 
+    func testDetailsNameTheMeterAsThePickerDoes() {
+        // The model stores beats per bar; details once showed a bare "4".
+        XCTAssertEqual(AudioAceStepSettings.timeSignatures.map(AudioAceStepSettings.meterName),
+                       ["2/4", "3/4", "4/4", "6/8"])
+    }
+
     func testUseSettingsRestoresATakeWithoutRunningIt() async throws {
         try await withController { controller in
             controller.selectPage(.library)
@@ -392,6 +398,16 @@ final class AudioAceStepMusicTests: XCTestCase {
                            "A duplicated take stays on the page; drafts without audio and failures do not")
             controller.musicTakeOrder = .favorites
             XCTAssertEqual(controller.orderedMusicTakes.map(\.id), [favorite.id, newest.id, draftCopy.id])
+            // What the Takes list draws, not just the array it is given: day
+            // groups sort by date and once undid this order on screen.
+            let drawn = AudioLibraryList.sections(controller.orderedMusicTakes,
+                                                  groupsByDay: controller.musicTakesGroupByDay)
+            XCTAssertEqual(drawn.flatMap(\.items).map(\.id), [favorite.id, newest.id, draftCopy.id])
+            XCTAssertEqual(drawn.map(\.group), [nil], "Favorites order draws one untitled section")
+            controller.musicTakeOrder = .newest
+            XCTAssertFalse(AudioLibraryList.sections(controller.orderedMusicTakes,
+                                                     groupsByDay: controller.musicTakesGroupByDay)
+                .contains { $0.group == nil }, "Newest keeps the day headers")
         }
     }
 

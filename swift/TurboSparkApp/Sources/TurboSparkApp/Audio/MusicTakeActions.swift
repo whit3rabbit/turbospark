@@ -71,6 +71,10 @@ extension AudioWorkspaceController {
         guard musicTakeOrder == .favorites else { return takes }
         return takes.filter(\.favorite) + takes.filter { !$0.favorite }
     }
+
+    /// Day headers only for Newest: a favorites-first list drawn by day would
+    /// be re-sorted by date inside each day and split across days.
+    var musicTakesGroupByDay: Bool { musicTakeOrder == .newest }
 }
 
 /// Make a variation, in both take menus: Subtle stays near the take, Strong

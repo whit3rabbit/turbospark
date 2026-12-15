@@ -86,20 +86,32 @@ struct AudioMusicWorkspaceView<PromptActions: View>: View {
                 AppAdaptiveHeader {
                     AppSectionHeader(title: Text("Takes", bundle: .module))
                 } actions: {
-                    AppPillPicker(
-                        selection: $controller.musicTakeOrder,
-                        items: [
-                            AppPillItem(value: MusicTakeOrder.newest, label: Text("Newest", bundle: .module)),
-                            AppPillItem(value: MusicTakeOrder.favorites, label: Text("Favorites", bundle: .module)),
-                        ],
-                        label: Text("Sort", bundle: .module))
-                    if let item = controller.workspaceResult, item.hasPlayableAudio {
-                        let candidates = takes.filter { $0.id != (controller.playbackItemID ?? item.id) }
-                        if !candidates.isEmpty { compareMenu(candidates) }
-                    }
+                    takeOrderPicker
                 }
-                AudioLibraryList(controller: controller, items: takes)
+                // Its own row: beside the sort picker the menu under-reports
+                // its width, so the header kept one row and drew them overlapping.
+                compareMenu(for: takes)
+                AudioLibraryList(controller: controller, items: takes,
+                                 groupsByDay: controller.musicTakesGroupByDay)
             }
+        }
+    }
+
+    private var takeOrderPicker: some View {
+        AppPillPicker(
+            selection: $controller.musicTakeOrder,
+            items: [
+                AppPillItem(value: MusicTakeOrder.newest, label: Text("Newest", bundle: .module)),
+                AppPillItem(value: MusicTakeOrder.favorites, label: Text("Favorites", bundle: .module)),
+            ],
+            label: Text("Sort", bundle: .module))
+    }
+
+    @ViewBuilder
+    private func compareMenu(for takes: [AudioLibraryItem]) -> some View {
+        if let item = controller.workspaceResult, item.hasPlayableAudio {
+            let candidates = takes.filter { $0.id != (controller.playbackItemID ?? item.id) }
+            if !candidates.isEmpty { compareMenu(candidates) }
         }
     }
 
