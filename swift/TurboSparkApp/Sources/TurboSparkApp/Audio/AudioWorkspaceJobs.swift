@@ -232,7 +232,10 @@ extension AudioWorkspaceController {
         var section = recipe; section.text = text
         beginRun(section)
     }
-    func run() { beginRun(recipe) }
+    func run() {
+        if startMusicBatch() { return }
+        beginRun(recipe)
+    }
     var runSource: AudioLibraryItem? {
         guard let selected = selectedItem else { return nil }
         // Switching from a recording to a new script does not make that recording
@@ -292,6 +295,7 @@ extension AudioWorkspaceController {
                     self.isBusy = false; self.progress = nil; self.generationProgress = nil; self.speechRun = nil; self.activeRunID = nil
                     if restyle == nil { self.scheduleUnload() }
                     self.startNextDraft()
+                    self.continueMusicBatch(after: result.id)
                 }
             }
             do {
@@ -421,11 +425,17 @@ extension AudioWorkspaceController {
                             try lifetime.check()
                             let bytes = try AudioMediaIO.wav(samples: audio.samples, sampleRate: Double(audio.format.sampleRate), channels: Int(audio.format.channels))
                             try lifetime.check()
-                            return try assets.store(data: bytes, fileName: "take.wav", mimeType: "audio/wav")
+                            let stored = try assets.store(data: bytes, fileName: "take.wav", mimeType: "audio/wav")
+                            // The PCM is in memory now; decoding a long take
+                            // later to draw it is capped (`waveformPeaks`).
+                            let peaks = AudioMediaIO.peaks(interleaved: audio.samples, channels: Int(audio.format.channels),
+                                                           count: AudioMediaIO.storedPeakCount)
+                            return (stored, peaks)
                         }.value
                         try Task.checkCancellation()
                         guard self.valid(token) else { return }
-                        generatedClip = AudioLibraryClip(assetReference: saved.storedReference, sampleRate: Double(audio.format.sampleRate), channels: Int(audio.format.channels), frameCount: Int64(audio.samples.count / Int(audio.format.channels)))
+                        generatedClip = AudioLibraryClip(assetReference: saved.0.storedReference, sampleRate: Double(audio.format.sampleRate), channels: Int(audio.format.channels), frameCount: Int64(audio.samples.count / Int(audio.format.channels)),
+                                                         peaks: saved.1.count == AudioMediaIO.storedPeakCount ? saved.1 : nil)
                     }
                     try self.persistMutation(result.id) {
                         if let generatedClip { $0.clips = [generatedClip] }
@@ -456,6 +466,8 @@ extension AudioWorkspaceController {
             } catch {
                 guard self.valid(token) else { return }
                 let cancelled = Task.isCancelled
+                // A failed or cancelled take ends its batch.
+                self.endMusicBatch()
                 if synthesis {
                     self.activeGeneration = nil
                     if self.selectedID == result.id { self.selectedID = selected?.id }

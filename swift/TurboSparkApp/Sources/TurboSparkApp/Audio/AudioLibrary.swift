@@ -215,6 +215,10 @@ struct AudioLibraryClip: Codable, Equatable, Identifiable, Sendable {
     var frameCount: Int64
     var offset: Double = 0
     var source = "output"
+    /// Waveform overview saved with a generated clip (`AudioMediaIO.peaks`),
+    /// so a long take draws without decoding it. Nil on older and imported
+    /// clips, which decode as before.
+    var peaks: [Float]? = nil
     var duration: Double { sampleRate > 0 ? Double(frameCount) / sampleRate : 0 }
 }
 
@@ -317,6 +321,7 @@ struct AudioLibraryItem: Codable, Equatable, Identifiable, Sendable {
                       && clip.offset.isFinite && clip.offset >= 0
                       && clip.duration + clip.offset <= 86_400
                       && ManagedAssetStore.assetID(from: clip.assetReference) != nil
+                      && (clip.peaks.map(AudioMediaIO.isValidStoredPeaks) ?? true)
               }),
               transcripts.allSatisfy({ revision in revision.segments.allSatisfy {
                   $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end >= $0.start

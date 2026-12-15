@@ -33,9 +33,32 @@ struct AudioMusicWorkspaceView<PromptActions: View>: View {
         VStack(alignment: .leading, spacing: 14) {
             AudioMusicInputs(controller: controller, showGenerator: showGenerator)
             Divider()
+            batchControls
             AudioRunControls(controller: controller, actions: promptActions)
         }
         .appCardSurface(padding: 16)
+    }
+
+    @ViewBuilder private var batchControls: some View {
+        if controller.canBatchMusic {
+            VStack(alignment: .leading, spacing: 4) {
+                Stepper(value: $controller.musicBatchSize, in: AudioWorkspaceController.musicBatchRange) {
+                    HStack {
+                        Text("Takes per run", bundle: .module)
+                        Text(controller.musicBatchSize, format: .number).monospacedDigit()
+                    }
+                }
+                .disabled(controller.isBusy)
+                if controller.musicBatchSize > 1 && controller.recipe.seed != 0 {
+                    Text("Each take uses the next seed.", bundle: .module)
+                        .themedFont(.small).foregroundStyle(.appSecondary)
+                }
+            }
+        }
+        if let position = controller.musicBatchPosition {
+            Text("Take \(position.index) of \(position.total)", bundle: .module)
+                .themedFont(.small).foregroundStyle(.appSecondary).monospacedDigit()
+        }
     }
 
     private var listening: some View {

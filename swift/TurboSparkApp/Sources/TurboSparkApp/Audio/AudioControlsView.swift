@@ -49,7 +49,7 @@ struct AudioTransportView: View {
         .appCardSurface(padding: 12)
         .task(id: playingItem.clips) {
             let current = playingItem
-            let peaks = try? await controller.waveformPeaks(for: current, count: 64)
+            let peaks = try? await controller.waveformPeaks(for: current, count: AudioMediaIO.storedPeakCount)
             guard !Task.isCancelled else { return }
             waveform = (current.clips, peaks ?? [])
         }

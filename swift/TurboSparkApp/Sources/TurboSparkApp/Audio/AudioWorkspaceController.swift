@@ -373,6 +373,13 @@ final class AudioWorkspaceController: ObservableObject {
     /// the Music page. Nil after another page had the recipe.
     var musicDurationAlias: String?
     @Published var musicTakeOrder: MusicTakeOrder = .newest
+    /// Takes per Generate on the Music page (`musicBatchRange`).
+    @Published var musicBatchSize = 1
+    /// A batch's runs still to start, and its size; empty and 0 outside one.
+    @Published var musicBatchQueue: [AudioRecipe] = []
+    @Published var musicBatchTotal = 0
+    /// The batch's running take. Only its end starts the next one.
+    var musicBatchRunID: UUID?
     var musicSamplingRecommendation: AudioMusicSamplingRecommendation {
         let installed = selectedProfile.flatMap { installedPaths[$0.identity.alias] }
         let modelURL = selectedLocalModelURL ?? installed.map { URL(fileURLWithPath: $0) }
@@ -1211,7 +1218,7 @@ final class AudioWorkspaceController: ObservableObject {
             }
         }
     }
-    func cancel() { jobTask?.cancel(); qwenSpeechJob?.cancel(); session?.cancel(); opening?.cancelOpen() }
+    func cancel() { endMusicBatch(); jobTask?.cancel(); qwenSpeechJob?.cancel(); session?.cancel(); opening?.cancelOpen() }
     /// Takes the resident session out of this controller NOW, whatever is
     /// running on it: the eject of its drive is under way (requirement 6.1).
     /// The caller has already called `cancel()`. The same release

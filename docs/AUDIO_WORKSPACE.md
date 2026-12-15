@@ -24,7 +24,10 @@ top bar's recording badge returns to the page or mode that started the
 capture. Use the Record page for Sound takes and hand-picked sources.
 
 Scrub a saved take's waveform to seek, or use the Playback position slider.
-The slider also works when a waveform preview is unavailable. A transcript
+The slider also works when a waveform preview is unavailable. A generated take
+saves its waveform overview with its audio, so a long take draws without
+decoding; older and imported audio decode as before, up to 300 s and 64 MiB
+of samples. A transcript
 timestamp seeks to its segment, which is highlighted while the playhead is
 within it. The take's Export menu offers the audio file and any available
 transcript formats. Use Play beside a take to audition it from a list.
@@ -322,13 +325,24 @@ description. Restyle renders an existing song again in the described style:
 
 Restyle follows melody, rhythm and arrangement. It is not voice conversion,
 and nothing promises that the singer's voice survives. It has had no listening
-test. Repaint, reference-audio timbre, flow edit, upstream's 5 Hz LM "Simple
-mode", and batch takes are not offered.
+test. Repaint, reference-audio timbre, flow edit, and upstream's 5 Hz LM
+"Simple mode" are not offered, and a restyle runs one take at a time.
+
+**Takes per run** (1 to 4, beside Generate) queues that many takes, one after
+another, with "Take 2 of 4" while they run. Seed 0 gives each take its own
+seed (ACE-Step draws one per run; MiniMax, which reads 0 as a fixed seed, gets
+a drawn one per take). A fixed seed counts up, so a batch can be repeated.
+Cancel or any failed take ends the batch. Restyle is not batched, because each
+restyle run reloads the model.
 
 Presets and Duplicate with changes make experiments repeatable.
 
 WAV export preserves the selected output rate. The video preset resamples to
-48 kHz, and M4A is available for sharing. Text, SRT, WebVTT, and structured JSON
+48 kHz, and M4A is available for sharing. **Match loudness (-16 LUFS)** in the
+save dialog (off by default) measures the rendered file's BS.1770-4
+integrated loudness and applies one gain toward -16 LUFS, lowered so the
+sample peak stays at -1 dBFS, so a very peaky mix can land below -16. There is
+no limiter and no true-peak oversampling. Only the exported copy changes. Text, SRT, WebVTT, and structured JSON
 exports use the selected saved transcript. Individual tracks or sections can be
 exported separately. TurboSpark does not edit or mux video.
 

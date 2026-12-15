@@ -118,6 +118,7 @@ extension AudioWorkspaceController {
     }
 
     func waveformPeaks(for item: AudioLibraryItem, count: Int) async throws -> [Float] {
+        if let stored = AudioMediaIO.storedPeaks(item.clips, count: count) { return stored }
         let assets = self.assets; let lifetime = self.lifetime
         let drawing = AudioOperationLifetime()
         return try await withTaskCancellationHandler {
@@ -165,10 +166,12 @@ extension AudioWorkspaceController {
             return
         }
         let preset = chooser.preset
+        let leveling = chooser.matchesLoudness
         let suffix = preset.fileExtension
         let assets = self.assets; let lifetime = self.lifetime
         do {
             let temporary = try scratchURL(extension: "wav")
+            let leveled = try scratchURL(extension: "wav")
             let encoded = try scratchURL(extension: suffix)
             if !isBusy { status = AppStrings.localized("Exporting audio") }
             exportTask = Task { [weak self] in
@@ -176,8 +179,10 @@ extension AudioWorkspaceController {
                 defer {
                     if scoped { target.stopAccessingSecurityScopedResource() }
                     try? FileManager.default.removeItem(at: temporary)
+                    try? FileManager.default.removeItem(at: leveled)
                     try? FileManager.default.removeItem(at: encoded)
                     self?.scratchURLs.remove(temporary)
+                    self?.scratchURLs.remove(leveled)
                     self?.scratchURLs.remove(encoded)
                     self?.exportTask = nil
                     self?.isExporting = false
@@ -185,14 +190,21 @@ extension AudioWorkspaceController {
                 do {
                     try await Task.detached { try AudioMediaIO.render(clips, store: assets, to: temporary, sampleRate: preset == .videoWAV ? 48_000 : nil, cancel: lifetime.check) }.value
                     try Task.checkCancellation()
+                    // Leveling works on the rendered copy only; the take's
+                    // own audio is never rewritten.
+                    let rendered = leveling ? leveled : temporary
+                    if leveling {
+                        try await Task.detached { try AudioLoudness.level(from: temporary, to: leveled, cancel: lifetime.check) }.value
+                        try Task.checkCancellation()
+                    }
                     switch preset {
-                    case .m4a: try await AudioMediaIO.encodeM4A(from: temporary, to: encoded)
+                    case .m4a: try await AudioMediaIO.encodeM4A(from: rendered, to: encoded)
                     case .flac, .aiff:
-                        try await Task.detached { try AudioMediaIO.encodeLossless(from: temporary, to: encoded, preset: preset, cancel: lifetime.check) }.value
+                        try await Task.detached { try AudioMediaIO.encodeLossless(from: rendered, to: encoded, preset: preset, cancel: lifetime.check) }.value
                     case .nativeWAV, .videoWAV: break
                     }
                     guard let self, self.valid(token), !Task.isCancelled else { return }
-                    let source = preset == .nativeWAV || preset == .videoWAV ? temporary : encoded
+                    let source = preset == .nativeWAV || preset == .videoWAV ? rendered : encoded
                     try AudioMediaIO.commitExport(from: source, to: target)
                     if !self.isBusy { self.status = AppStrings.localized("Audio exported") }
                 } catch {
