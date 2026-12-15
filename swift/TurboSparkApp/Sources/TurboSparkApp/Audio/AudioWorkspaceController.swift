@@ -372,6 +372,7 @@ final class AudioWorkspaceController: ObservableObject {
     /// The model whose duration `recipe.durationSeconds` currently holds on
     /// the Music page. Nil after another page had the recipe.
     var musicDurationAlias: String?
+    @Published var musicTakeOrder: MusicTakeOrder = .newest
     var musicSamplingRecommendation: AudioMusicSamplingRecommendation {
         let installed = selectedProfile.flatMap { installedPaths[$0.identity.alias] }
         let modelURL = selectedLocalModelURL ?? installed.map { URL(fileURLWithPath: $0) }

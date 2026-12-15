@@ -39,7 +39,7 @@ struct AudioMusicWorkspaceView<PromptActions: View>: View {
     }
 
     private var listening: some View {
-        let takes = controller.musicTakes
+        let takes = controller.orderedMusicTakes
         return VStack(alignment: .leading, spacing: 16) {
             if let gate = controller.modelGate {
                 // The model menu stays above the download rows, so either
@@ -63,6 +63,13 @@ struct AudioMusicWorkspaceView<PromptActions: View>: View {
                 AppAdaptiveHeader {
                     AppSectionHeader(title: Text("Takes", bundle: .module))
                 } actions: {
+                    AppPillPicker(
+                        selection: $controller.musicTakeOrder,
+                        items: [
+                            AppPillItem(value: MusicTakeOrder.newest, label: Text("Newest", bundle: .module)),
+                            AppPillItem(value: MusicTakeOrder.favorites, label: Text("Favorites", bundle: .module)),
+                        ],
+                        label: Text("Sort", bundle: .module))
                     if let item = controller.workspaceResult, item.hasPlayableAudio {
                         let candidates = takes.filter { $0.id != (controller.playbackItemID ?? item.id) }
                         if !candidates.isEmpty { compareMenu(candidates) }

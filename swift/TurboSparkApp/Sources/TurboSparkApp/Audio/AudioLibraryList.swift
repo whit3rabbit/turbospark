@@ -88,6 +88,12 @@ struct AudioLibraryList: View {
                         Button { controller.exportAudio(item) } label: { Text("Save As...", bundle: .module) }
                             .disabled(controller.isExporting)
                     }
+                    if item.kind == .music {
+                        Button { controller.useSettings(of: item) } label: { Text("Use these settings", bundle: .module) }
+                        if controller.canRestyle(item) {
+                            Button { controller.restyleTake(item) } label: { Text("Restyle this take", bundle: .module) }
+                        }
+                    }
                     Button { controller.select(item); controller.duplicateSelected() } label: {
                         Text("Duplicate with changes", bundle: .module)
                     }

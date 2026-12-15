@@ -192,7 +192,8 @@ struct AudioItemDetailView: View {
                     if !item.recipe.text.isEmpty { Text(item.recipe.text).textSelection(.enabled) }
                     if !item.recipe.caption.isEmpty { Text(item.recipe.caption).textSelection(.enabled) }
                     if !item.recipe.lyrics.isEmpty { Text(item.recipe.lyrics).textSelection(.enabled) }
-                    HStack { Text("Seed", bundle: .module); Text(verbatim: String(item.recipe.seed)) }
+                    HStack { Text("Seed", bundle: .module); Text(verbatim: String(item.displaySeed)) }
+                    if let ace = item.recipe.ace { aceSettings(ace) }
                     if let parent = controller.items.first(where: { $0.id == item.sourceID }) {
                         Button { controller.select(parent) } label: {
                             Label { Text(parent.title) } icon: { Image(systemName: "arrow.turn.up.left") }
@@ -200,6 +201,18 @@ struct AudioItemDetailView: View {
                     }
                 }.themedFont(.small).padding(.top, 8)
             } label: { Text("Saved settings and source", bundle: .module) }
+        }
+    }
+
+    /// ACE-Step's musical settings as the take asked for them. Unset values
+    /// were left to the model and are not shown.
+    @ViewBuilder private func aceSettings(_ ace: AudioAceStepSettings) -> some View {
+        if let bpm = ace.bpm { HStack { Text("BPM", bundle: .module); Text(verbatim: String(bpm)) } }
+        if let key = ace.keyScale { HStack { Text("Key", bundle: .module); Text(verbatim: key) } }
+        if let meter = ace.timeSignature { HStack { Text("Time signature", bundle: .module); Text(verbatim: meter) } }
+        if let shift = ace.shift { HStack { Text("Timestep shift", bundle: .module); Text(verbatim: String(shift)) } }
+        if let language = ace.vocalLanguage {
+            HStack { Text("Vocal language", bundle: .module); Text(verbatim: language) }
         }
     }
 
@@ -255,6 +268,14 @@ struct AudioItemDetailView: View {
             if item.hasPlayableAudio && item.kind == .voiceover {
                 Button { controller.reuseVoice(item) } label: { Text("Use as reference voice", bundle: .module) }
                     .disabled(controller.isBusy || controller.hasRecordingActivity)
+            }
+            if item.kind == .music {
+                Button { controller.useSettings(of: item) } label: { Text("Use these settings", bundle: .module) }
+                    .disabled(controller.isBusy || controller.hasRecordingActivity)
+                if controller.canRestyle(item) {
+                    Button { controller.restyleTake(item) } label: { Text("Restyle this take", bundle: .module) }
+                        .disabled(controller.isBusy || controller.hasRecordingActivity)
+                }
             }
             Button { controller.duplicateSelected() } label: { Text("Duplicate with changes", bundle: .module) }
                 .disabled(controller.isBusy || controller.hasRecordingActivity)

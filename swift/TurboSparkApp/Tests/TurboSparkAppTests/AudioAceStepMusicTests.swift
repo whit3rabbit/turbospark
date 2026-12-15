@@ -306,4 +306,92 @@ final class AudioAceStepMusicTests: XCTestCase {
         XCTAssertNotNil(lyrics)
         XCTAssertNotEqual(caption, lyrics)
     }
+
+    // MARK: - Take actions
+
+    private func musicTake(seconds: Double, favorite: Bool = false, age: TimeInterval = 0,
+                           status: AudioLibraryItem.Status = .completed) -> AudioLibraryItem {
+        var item = AudioLibraryItem(title: "Take", kind: .music)
+        item.status = status
+        item.favorite = favorite
+        item.createdAt = Date(timeIntervalSince1970: 1_000_000 - age)
+        item.clips = [AudioLibraryClip(assetReference: "fixture", sampleRate: 48_000, channels: 2,
+                                       frameCount: Int64(seconds * 48_000))]
+        item.recipe.task = AudioTask.music.rawValue
+        item.recipe.modelID = ace
+        return item
+    }
+
+    func testTakeDetailsShowTheSeedTheTakeRanWith() {
+        var item = musicTake(seconds: 30)
+        XCTAssertEqual(item.displaySeed, 0)
+        item.resolvedSeed = 77
+        XCTAssertEqual(item.displaySeed, 77, "A take that asked for 0 shows the seed ACE-Step drew")
+        item.recipe.seed = 5
+        item.resolvedSeed = 5
+        XCTAssertEqual(item.displaySeed, 5)
+    }
+
+    func testUseSettingsRestoresATakeWithoutRunningIt() async throws {
+        try await withController { controller in
+            controller.selectPage(.library)
+            var take = musicTake(seconds: 30)
+            take.recipe.caption = "warm lo-fi piano"
+            take.recipe.durationSeconds = 60
+            take.recipe.aceSettings.bpm = 84
+            take.resolvedSeed = 9
+            controller.useSettings(of: take)
+            XCTAssertEqual(controller.page, .music)
+            XCTAssertEqual(controller.recipe.caption, "warm lo-fi piano")
+            XCTAssertEqual(controller.recipe.durationSeconds, 60)
+            XCTAssertEqual(controller.recipe.aceSettings.bpm, 84)
+            XCTAssertEqual(controller.recipe.seed, 0, "The editor keeps asking for a new seed; Run again replays one")
+            XCTAssertFalse(controller.isBusy)
+            XCTAssertNil(controller.activeRunID)
+
+            controller.isBusy = true
+            var other = take
+            other.recipe.caption = "something else"
+            controller.useSettings(of: other)
+            XCTAssertEqual(controller.recipe.caption, "warm lo-fi piano", "A busy workspace keeps its recipe")
+            controller.isBusy = false
+        }
+    }
+
+    func testRestyleThisTakeNeedsAceStepAndARestyleLength() async throws {
+        try await withController { controller in
+            controller.selectPage(.music)
+            XCTAssertEqual(controller.recipe.modelID, ace)
+            let take = musicTake(seconds: 30)
+            XCTAssertTrue(controller.canRestyle(take))
+            XCTAssertFalse(controller.canRestyle(musicTake(seconds: 3)), "Shorter than a restyle accepts")
+            XCTAssertFalse(controller.canRestyle(musicTake(seconds: 301)), "Longer than a restyle accepts")
+
+            controller.restyleTake(take)
+            XCTAssertEqual(controller.recipe.restyling, true)
+            XCTAssertEqual(controller.recipe.restyle?.source?.sourceID, take.id)
+            XCTAssertTrue(controller.isRestyling)
+
+            controller.selectModel(miniMax)
+            XCTAssertFalse(controller.canRestyle(take), "Only ACE-Step restyles")
+        }
+    }
+
+    func testTakesListDraftCopiesAndCanPutFavoritesFirst() async throws {
+        try await withController { controller in
+            controller.selectPage(.music)
+            let newest = musicTake(seconds: 30, age: 0)
+            let favorite = musicTake(seconds: 30, favorite: true, age: 20)
+            let draftCopy = musicTake(seconds: 30, age: 10, status: .draft)
+            var emptyDraft = musicTake(seconds: 30, age: 5, status: .draft)
+            emptyDraft.clips = []
+            let failed = musicTake(seconds: 30, age: 1, status: .failed)
+            controller.items = [favorite, failed, emptyDraft, draftCopy, newest]
+
+            XCTAssertEqual(controller.orderedMusicTakes.map(\.id), [newest.id, draftCopy.id, favorite.id],
+                           "A duplicated take stays on the page; drafts without audio and failures do not")
+            controller.musicTakeOrder = .favorites
+            XCTAssertEqual(controller.orderedMusicTakes.map(\.id), [favorite.id, newest.id, draftCopy.id])
+        }
+    }
 }
