@@ -13,6 +13,30 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-14
+
+### Added
+- macOS app: the welcome screen leads with the newest model that runs on this
+  Mac and lists the others in a table, one row per model, with Released,
+  Memory, Disk, Speed and Context columns. Click a column to sort, or pick
+  Latest, Fastest, Lightest or Most context.
+- Catalog rows carry `upstream` (the source repository) and a `released` date,
+  and the Swift binding decodes both.
+
+### Changed
+- macOS app: the welcome screen no longer has the MoE spotlight card or the
+  Recommended/All filter. A fit label appears only for a model that streams or
+  is tight on memory.
+
+### Fixed
+- macOS app: while newer models are still being checked, the welcome screen
+  says which ones instead of naming an older model as the newest.
+- macOS app: models sized by the welcome screen no longer show as unsized in
+  the Model Hub and model pickers.
+- macOS app: the Audio Models count includes local, found-on-disk and
+  uncatalogued models, with broken installs counted apart, instead of reading
+  0 above listed rows. Long model names wrap instead of being cut off.
+
 ## [0.16.0] - 2026-12-12
 
 ### Added
