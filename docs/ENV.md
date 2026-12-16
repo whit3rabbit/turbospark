@@ -284,10 +284,12 @@ that only exist as a prefix, or that nothing reads, are not listed.
 | `TURBOSPARK_ACE_STEP15_DIT_REF` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Directory of reference DiT tensors the real-checkpoint DiT tests compare against. | unset (test panics) |
 | `TURBOSPARK_ACE_STEP15_E2E_DCW_REF` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Reference output for the end-to-end text2music test run with DCW enabled. | unset (test panics) |
 | `TURBOSPARK_ACE_STEP15_E2E_REF` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Reference output for the end-to-end text2music test without DCW. | unset (test panics) |
+| `TURBOSPARK_ACE_STEP15_REPAINT_REF` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Reference directory from `gen_ace_step15_e2e_reference.py --repaint` for the real repaint tests. | unset (test panics) |
 | `TURBOSPARK_ACE_STEP15_ROOT` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Root of a full ACE-Step 1.5 checkpoint used by the end-to-end, Metal and session tests. | unset (test panics) |
 | `TURBOSPARK_ACE_STEP15_TEXT` | `audio` tests (ACE-Step 1.5) | Test only. Text-encoder checkpoint directory for the prompt and text tests. | unset (test panics) |
 | `TURBOSPARK_ACE_STEP15_TEXT_REF` | `audio` tests (ACE-Step 1.5) | Test only. Reference tensors the text-encoder test compares against. | unset (test panics) |
 | `TURBOSPARK_ACE_STEP15_VAE` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. VAE checkpoint directory for the real-checkpoint VAE parity and timing tests. | unset (test panics) |
+| `TURBOSPARK_ACE_STEP15_VAE_DIR` | `runtime` tests (ACE-Step 1.5) | Test only. A VAE folder (ScragVAE) the Metal end-to-end, restyle and repaint tests load in place of the checkpoint's `vae/`; its references must come from the generator's `--vae` with the same folder. | unset (checkpoint VAE) |
 | `TURBOSPARK_ACE_STEP15_VAE_REF` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Reference VAE fixtures (see `crates/audio/tools/gen_ace_step15_vae_fixtures.py`). | unset (test panics) |
 | `TURBOSPARK_ACP_SMOKE_MODEL` | `cli` tests (ACP agent) | Test only. Installed chat model name used by the ignored ACP smoke tests that need a Metal device. | unset (test panics) |
 | `TURBOSPARK_ALIGNER_GOLDEN` | `audio` tests (MegaTTS3) | Test only. Golden file for the MegaTTS3 aligner test. Both this and `TURBOSPARK_ALIGNER_MODEL` must be set or the test skips. | unset (test skips) |

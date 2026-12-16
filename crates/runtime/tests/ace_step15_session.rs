@@ -149,7 +149,7 @@ fn real_session_renders_a_song() {
     let session = AudioSession::open(root.clone(), AudioTask::Music, false).unwrap();
     let opened = gpu::process_footprint().unwrap();
     assert_eq!(session.family(), ACE_STEP15_FAMILY);
-    let estimate = turbospark_runtime::ace_step15::open_bytes(&root).unwrap();
+    let estimate = turbospark_runtime::ace_step15::open_bytes(&root, None).unwrap();
     let mut stages = Vec::new();
     let mut pcm = 0usize;
     let mut rendered = Vec::new();

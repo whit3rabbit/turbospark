@@ -274,6 +274,18 @@ impl AceStep15 {
     /// convolutions are resident on the device; the text encoder stays on
     /// the host.
     pub fn load(root: &Path, backend: Option<Rc<dyn ComputeBackend>>) -> Result<Self> {
+        Self::load_with_vae(root, None, backend)
+    }
+
+    /// [`Self::load`] with the VAE read from `vae_dir` instead of the
+    /// checkpoint's `vae/`: a drop-in Oobleck VAE such as ScragVAE. It
+    /// encodes restyle and repaint sources and decodes every song, as
+    /// upstream uses one VAE for both. Its config must fit the DiT.
+    pub fn load_with_vae(
+        root: &Path,
+        vae_dir: Option<&Path>,
+        backend: Option<Rc<dyn ComputeBackend>>,
+    ) -> Result<Self> {
         let dit_dir = root.join("acestep-v15-turbo");
         let read_json = |path: &Path| -> Result<serde_json::Value> {
             let text = std::fs::read_to_string(path).map_err(|e| SpeechError::BadConfig {
@@ -339,7 +351,7 @@ impl AceStep15 {
         let cond = ConditionEncoder::load(&loader, &config)?;
         let dit = Dit::load(&loader, &config)?;
 
-        let vae_dir = root.join("vae");
+        let vae_dir = vae_dir.map_or_else(|| root.join("vae"), Path::to_path_buf);
         let vae_config = OobleckConfig::from_json(&read_json(&vae_dir.join("config.json"))?)?;
         if vae_config.sampling_rate != SAMPLE_RATE
             || vae_config.latent_channels() != acoustic

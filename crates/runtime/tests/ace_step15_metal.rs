@@ -659,6 +659,14 @@ fn real_metal_vae_timing() {
     );
 }
 
+/// Loads the checkpoint at `root` on the device, with the VAE from
+/// TURBOSPARK_ACE_STEP15_VAE_DIR when it is set (the ScragVAE gate: the
+/// reference must come from the generator's `--vae` with the same folder).
+fn load_model(root: &std::path::Path, backend: Rc<dyn ComputeBackend>) -> AceStep15 {
+    let vae = std::env::var_os("TURBOSPARK_ACE_STEP15_VAE_DIR").map(PathBuf::from);
+    AceStep15::load_with_vae(root, vae.as_deref(), Some(backend)).unwrap()
+}
+
 /// End to end on the device path: the same request and replayed noise as
 /// `tools/gen_ace_step15_e2e_reference.py`, decoded to a WAV beside the
 /// reference. Needs TURBOSPARK_ACE_STEP15_ROOT (silence latent converted)
@@ -677,7 +685,7 @@ fn metal_e2e(
     let (_, noise) = f32s(&refdir, "noise");
     let backend: Rc<dyn ComputeBackend> = Rc::new(metal());
     let started = Instant::now();
-    let mut model = AceStep15::load(&root, Some(backend)).unwrap();
+    let mut model = load_model(&root, backend);
     let load = started.elapsed();
     let request = Text2Music {
         caption: req["caption"].as_str().unwrap(),
@@ -742,7 +750,7 @@ fn real_metal_restyle_matches_reference() {
     let root = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_ROOT").unwrap());
     let refs = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_COVER_REF").unwrap());
     let backend: Rc<dyn ComputeBackend> = Rc::new(metal());
-    let mut model = AceStep15::load(&root, Some(backend)).unwrap();
+    let mut model = load_model(&root, backend);
     let mut worst = [0.0f32; 4];
     for case in ["s50_n00", "s50_n20"] {
         let dir = refs.join(case);
@@ -822,7 +830,7 @@ fn real_metal_repaint_matches_reference() {
     let root = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_ROOT").unwrap());
     let refs = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_REPAINT_REF").unwrap());
     let backend: Rc<dyn ComputeBackend> = Rc::new(metal());
-    let mut model = AceStep15::load(&root, Some(backend)).unwrap();
+    let mut model = load_model(&root, backend);
     let mut worst = [0.0f32; 3];
     for case in ["r_s50", "x_s30", "r_s100"] {
         let dir = refs.join(case);

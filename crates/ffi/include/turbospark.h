@@ -2419,7 +2419,12 @@ int ts_audio_install_with_options(const char *identity_json, const char *options
 /* options: task, allow_portable (false), allow_experimental_metal (false),
    optional expected_family. A mismatch refuses the loaded model. MegaTTS3
    opens on Metal; allow_portable lets it fall back to the CPU reference path
-   only when Metal cannot open. Drama 3 opens on Metal only. */
+   only when Metal cannot open. Drama 3 opens on Metal only.
+   Optional vae: a VAE folder (config.json, diffusion_pytorch_model.safetensors)
+   that replaces an ACE-Step 1.5 checkpoint's own for encoding sources and
+   decoding songs, such as the "ace-step15-scragvae" install. A managed folder
+   is verified like the model and must be an "ace_step15_vae" install; every
+   other model refuses the option. */
 int ts_audio_session_open(const char *path, const char *options_json, TsAudioSession **out);
 /* A cancel request for one ts_audio_session_open_cancellable call. Create it
  * before the open, press Stop from any thread with _cancel (never blocks, a

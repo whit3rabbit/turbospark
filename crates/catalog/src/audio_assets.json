@@ -3088,6 +3088,46 @@
           "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
         }
       ]
+    },
+    {
+      "alias": "ace-step15-scragvae",
+      "source": {
+        "repository": "scragnog/Ace-Step-1.5-ScragVAE",
+        "revision": "0547ba36ff72b94ca3db3fa9194a59899ca37e5c"
+      },
+      "metadata": {
+        "task": "music",
+        "family": "ace_step15_vae",
+        "display_name": "ScragVAE decoder for ACE-Step 1.5",
+        "required_files": [
+          "README.md",
+          "config.json",
+          "diffusion_pytorch_model.safetensors"
+        ],
+        "sample_rate": 48000,
+        "channels": 2,
+        "languages": [],
+        "voices": [],
+        "max_input_seconds": 600,
+        "acknowledgments": []
+      },
+      "assets": [
+        {
+          "path": "README.md",
+          "size": 7446,
+          "sha256": "0c3ec83f6dcfe1a98342095a28ca437ee7cdaf525393a29cf86773ae223e1eab"
+        },
+        {
+          "path": "config.json",
+          "size": 425,
+          "sha256": "14e019904df567f26df750317a70e2bd08f9f8f3c40ff4a24c97d1cd3f20ccd2"
+        },
+        {
+          "path": "diffusion_pytorch_model.safetensors",
+          "size": 674821856,
+          "sha256": "fa4558a263b230fe480066f2b0c04a1a6fe2d05c0b64d0f432a43e8a8c0379c0"
+        }
+      ]
     }
   ]
 }

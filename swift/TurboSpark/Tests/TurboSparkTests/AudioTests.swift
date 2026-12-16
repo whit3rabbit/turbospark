@@ -201,6 +201,11 @@ final class AudioTests: XCTestCase {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let model = root.appendingPathComponent("crates/audio/testdata/minimax_music3/converted_plain").path
         XCTAssertThrowsError(try AudioSession(modelPath: model, task: .music, expectedFamily: "whisper"))
+        // The VAE choice reaches the runtime under its wire key: a model that
+        // is not ACE-Step refuses it rather than opening without it.
+        XCTAssertThrowsError(try AudioSession(modelPath: model, task: .music, vaePath: model)) {
+            XCTAssertTrue(String(describing: $0).contains("applies only to ACE-Step"), "\($0)")
+        }
         let session = try AudioSession(modelPath: model, task: .music, expectedFamily: "minimax_music3")
         defer { session.close() }
         var request = AudioRequest(task: .music)

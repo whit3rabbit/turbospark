@@ -15,6 +15,9 @@ mod stream;
 pub use multitalker_stream::{MultitalkerStreamSession, SpeakerSegment, SpeakerStreamUpdate};
 pub use stream::AudioStreamSession;
 
+/// A VAE choice swaps an ACE-Step 1.5 checkpoint's decoder; no other model
+/// has one to swap.
+pub const VAE_IS_ACE_STEP_ONLY: &str = "a VAE choice applies only to ACE-Step 1.5";
 /// Parakeet Unified's encoder is a streaming-only export: a batch job would
 /// have nothing to window it, so it is refused rather than run wrong.
 pub const UNIFIED_IS_STREAMING_ONLY: &str =
@@ -333,6 +336,18 @@ impl AudioSession {
         allow_portable: bool,
         allow_experimental_metal: bool,
     ) -> Result<Self, String> {
+        Self::open_with_vae(path, task, allow_portable, allow_experimental_metal, None)
+    }
+    /// [`Self::open_with_options`] with `vae`, a VAE folder that replaces
+    /// an ACE-Step 1.5 checkpoint's own (ScragVAE). Every other model
+    /// refuses one.
+    pub fn open_with_vae(
+        path: PathBuf,
+        task: AudioTask,
+        allow_portable: bool,
+        allow_experimental_metal: bool,
+        vae: Option<PathBuf>,
+    ) -> Result<Self, String> {
         let (tx, rx) = mpsc::sync_channel(1);
         let (ready, opened) = mpsc::sync_channel(1);
         let worker = std::thread::Builder::new()
@@ -343,8 +358,9 @@ impl AudioSession {
                     let _permit = crate::heavy::HeavyWorkGuard::try_acquire().ok_or(
                         "audio device is busy; retry opening the model after the current job finishes",
                     )?;
-                    admit_memory(estimate_open_bytes(&path, task)?)?;
-                    Engine::open(&path, task, allow_portable, allow_experimental_metal)
+                    let vae = vae.as_deref();
+                    admit_memory(estimate_open_bytes(&path, task, vae)?)?;
+                    Engine::open(&path, task, allow_portable, allow_experimental_metal, vae)
                 }))
                 .unwrap_or_else(|_| Err("audio model opening panicked".into()));
                 match engine {
@@ -1247,7 +1263,11 @@ impl Engine {
         task: AudioTask,
         allow_portable: bool,
         allow_experimental_metal: bool,
+        vae: Option<&Path>,
     ) -> Result<Self, String> {
+        if vae.is_some() && !(task == AudioTask::Music && crate::ace_step15::detect(path)) {
+            return Err(VAE_IS_ACE_STEP_ONLY.into());
+        }
         match task {
             AudioTask::SpeechToText => {
                 // Core ML exports ship no `model_type`, so recognize them by
@@ -1358,7 +1378,7 @@ impl Engine {
                             .into(),
                     );
                 };
-                crate::ace_step15::AceStep15Runner::open(path, device)
+                crate::ace_step15::AceStep15Runner::open_with_vae(path, vae, device)
                     .map(|m| Self::AceStep15(std::cell::RefCell::new(Box::new(m))))
                     .map_err(|e| e.to_string())
             }
@@ -2246,10 +2266,10 @@ pub fn tts_model_type(path: &Path) -> Option<String> {
     let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     value.get("model_type")?.as_str().map(str::to_owned)
 }
-fn estimate_open_bytes(path: &Path, task: AudioTask) -> Result<u64, String> {
+fn estimate_open_bytes(path: &Path, task: AudioTask, vae: Option<&Path>) -> Result<u64, String> {
     if task == AudioTask::Music && crate::ace_step15::detect(path) {
         // Weights live in subdirectories the flat scan below never sees.
-        return crate::ace_step15::open_bytes(path);
+        return crate::ace_step15::open_bytes(path, vae);
     }
     if task == AudioTask::TextToSpeech && tts_model_type(path).as_deref() == Some(MEGATTS3_FAMILY) {
         // Metal is tried first, and its device copies are the larger estimate.
@@ -2906,9 +2926,29 @@ mod tests {
         std::fs::write(dir.join("extra.safetensors"), vec![0u8; 7]).unwrap();
         let pcm = (MAX_INPUT_SAMPLES as u64) * 4;
         assert_eq!(
-            estimate_open_bytes(&dir, AudioTask::SpeechToText).unwrap(),
+            estimate_open_bytes(&dir, AudioTask::SpeechToText, None).unwrap(),
             3 * 1100 + pcm + (256 << 20)
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    /// Only an ACE-Step checkpoint takes a VAE choice; every other model
+    /// refuses one before it loads anything.
+    #[test]
+    fn a_vae_choice_is_refused_off_ace_step() {
+        let dir = std::env::temp_dir().join(format!("ts-vae-refusal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for task in [
+            AudioTask::SpeechToText,
+            AudioTask::TextToSpeech,
+            AudioTask::Music,
+            AudioTask::Enhancement,
+        ] {
+            let err = Engine::open(&dir, task, true, false, Some(&dir))
+                .err()
+                .unwrap();
+            assert_eq!(err, VAE_IS_ACE_STEP_ONLY, "{task:?}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
@@ -2944,12 +2984,12 @@ mod tests {
         let metal = 2 * 1000 + 2 * 300 + 2 * 50 + (512 << 20);
         assert_eq!(megatts3_open_bytes(&dir, true).unwrap(), metal);
         assert_eq!(
-            estimate_open_bytes(&dir, AudioTask::TextToSpeech).unwrap(),
+            estimate_open_bytes(&dir, AudioTask::TextToSpeech, None).unwrap(),
             metal
         );
         // No opt-in is needed: the open gets as far as loading the (empty)
         // weights instead of refusing up front.
-        let err = Engine::open(&dir, AudioTask::TextToSpeech, false, false)
+        let err = Engine::open(&dir, AudioTask::TextToSpeech, false, false, None)
             .err()
             .unwrap();
         assert!(!err.contains("opt-in"), "{err}");

@@ -122,7 +122,10 @@ use the same native service without changing their public result shape.
   emits interleaved 48 kHz stereo under its own output bound (600 s of
   stereo), not the six-minute one. Memory admission still limits length. The
   result's `caption_truncated` and `lyrics_truncated` report a cut at 256
-  caption or 2048 lyric tokens.
+  caption or 2048 lyric tokens. The session open option `vae` (a VAE folder,
+  such as the `ace-step15-scragvae` install) replaces the checkpoint's VAE for
+  ACE-Step; every other model refuses it, and a managed folder must be an
+  `ace_step15_vae` install.
 - Alignment, detection, language ID, and codec signatures differ by family. Their linked READMEs own sample
   rates, layouts and evidence. Their operations are discoverable but unavailable
   as native jobs until dedicated adapters implement those contracts.

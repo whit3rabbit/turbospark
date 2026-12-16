@@ -155,8 +155,7 @@ notes](../crates/audio/src/music/minimax_music3/README.md).
 music family that `turbospark-music generate` runs on Metal, 48 kHz stereo. It
 needs `--duration` (up to 600 s) unless `--source` is given, and takes
 `--language CODE` (default `en`). The schedule is fixed at 8 steps, so
-`--precision`, `--flow-*` and `--steps` other than 8 are refused. Repaint is not
-implemented. The CLI has no flags
+`--precision`, `--flow-*` and `--steps` other than 8 are refused. The CLI has no flags
 for BPM, key, time signature, shift or DCW: it runs shift 3 with DCW on (the
 app's Music page and audio sessions take them). The standalone server's
 `/v1/audio/generate` route is documented for MiniMax Music 3 only. See the [module README](../crates/audio/src/music/ace_step15/README.md).
@@ -169,6 +168,18 @@ is duplicated, the first two channels are kept, and other rates are resampled to
 that follow the source. `--cover-noise-strength S` (0 to 1, default 0) starts
 nearer the source's sound and runs fewer steps. Both need `--source`, and
 MiniMax Music 3 refuses all three flags.
+
+`--repaint-start S --repaint-end S` with `--source` regenerates that section
+and keeps the rest; an end past the song's end extends it (up to 600 s).
+`--repaint-strength S` (0 to 1, default 0.5) sets how much of the source the
+section's edges keep. `--variation-seed N --variation-strength S` blends a
+second seed's noise into `--seed`'s for a close variation.
+
+`--vae ALIAS_OR_DIR` decodes (and encodes `--source`) with another VAE:
+`ace-step15-scragvae` (`turbospark-model pull-audio ace-step15-scragvae`, an
+MIT community fine-tune) or a folder holding `config.json` and
+`diffusion_pytorch_model.safetensors`. It changes how the song sounds, not the
+latents. MiniMax Music 3 refuses it.
 
 ```sh
 turbospark-music generate \

@@ -583,8 +583,8 @@ public final class AudioSession: @unchecked Sendable {
     private var handle: OpaquePointer?
     private var job: AudioJob?
     private var stopping = false
-    public convenience init(modelPath: String, task: AudioTask, allowPortable: Bool = false, allowExperimentalMetal: Bool = false, expectedFamily: String? = nil) throws {
-        try self.init(modelPath: modelPath, task: task, allowPortable: allowPortable, allowExperimentalMetal: allowExperimentalMetal, expectedFamily: expectedFamily, openToken: nil, onProgress: nil)
+    public convenience init(modelPath: String, task: AudioTask, allowPortable: Bool = false, allowExperimentalMetal: Bool = false, expectedFamily: String? = nil, vaePath: String? = nil) throws {
+        try self.init(modelPath: modelPath, task: task, allowPortable: allowPortable, allowExperimentalMetal: allowExperimentalMetal, expectedFamily: expectedFamily, vaePath: vaePath, openToken: nil, onProgress: nil)
     }
     /// Opens with a stop request and progress.
     ///
@@ -593,9 +593,13 @@ public final class AudioSession: @unchecked Sendable {
     /// on the opening thread. Block the main actor on nothing in it. A folder
     /// you chose yourself is not verified, so it reports nothing. See
     /// `AudioOpenToken` for what a stop does and does not interrupt.
-    public init(modelPath: String, task: AudioTask, allowPortable: Bool = false, allowExperimentalMetal: Bool = false, expectedFamily: String? = nil, openToken: AudioOpenToken?, onProgress: (@Sendable (AudioProgress) -> Void)?) throws {
-        struct Options: Encodable { let task: AudioTask; let allowPortable: Bool; let allowExperimentalMetal: Bool; let expectedFamily: String? }
-        let json = try audioEncode(Options(task: task, allowPortable: allowPortable, allowExperimentalMetal: allowExperimentalMetal, expectedFamily: expectedFamily))
+    ///
+    /// `vaePath` replaces an ACE-Step 1.5 checkpoint's VAE (the ScragVAE
+    /// install, say); a managed one is verified too. Other models refuse it.
+    public init(modelPath: String, task: AudioTask, allowPortable: Bool = false, allowExperimentalMetal: Bool = false, expectedFamily: String? = nil, vaePath: String? = nil, openToken: AudioOpenToken?, onProgress: (@Sendable (AudioProgress) -> Void)?) throws {
+        struct Options: Encodable { let task: AudioTask; let allowPortable: Bool; let allowExperimentalMetal: Bool; let expectedFamily: String?; let vae: String? }
+        let vae = vaePath.map { NSString(string: $0).expandingTildeInPath }
+        let json = try audioEncode(Options(task: task, allowPortable: allowPortable, allowExperimentalMetal: allowExperimentalMetal, expectedFamily: expectedFamily, vae: vae))
         let path = NSString(string: modelPath).expandingTildeInPath
         var native: OpaquePointer?
         let status: Int32

@@ -439,6 +439,21 @@ mod native {
         allow_experimental_metal: bool,
         #[serde(default)]
         expected_family: Option<String>,
+        /// A VAE folder that replaces an ACE-Step 1.5 checkpoint's own.
+        #[serde(default)]
+        vae: Option<String>,
+    }
+    /// The catalog family of a VAE install an ACE-Step session may load.
+    const ACE_STEP15_VAE_FAMILY: &str = "ace_step15_vae";
+    /// A managed `vae` folder must be a VAE add-on (`family` is its catalog
+    /// family; `None` is a local folder, which the loader checks).
+    pub(crate) fn check_vae_install(family: Option<&str>) -> Result<(), String> {
+        match family {
+            Some(family) if family != ACE_STEP15_VAE_FAMILY => Err(format!(
+                "the vae folder is a {family} install, not an ACE-Step VAE"
+            )),
+            _ => Ok(()),
+        }
     }
     pub type TsAudioCallback =
         Option<unsafe extern "C" fn(*mut c_void, c_int, *const c_char, usize, *const f32, usize)>;
@@ -490,11 +505,18 @@ mod native {
                     .map_err(invalid)?;
             let path = strings::required(path, "path").map_err(invalid)?;
             verify_open(path, token, callback, userdata)?;
-            let session = AudioSession::open_with_options(
+            if let Some(vae) = options.vae.as_deref() {
+                // A managed install here must be a VAE add-on: the ACE-Step
+                // checkpoint or another model is not a decoder to load.
+                let family = verify_managed(vae, token, callback, userdata)?;
+                check_vae_install(family.as_deref()).map_err(invalid)?;
+            }
+            let session = AudioSession::open_with_vae(
                 path.into(),
                 options.task,
                 options.allow_portable,
                 options.allow_experimental_metal,
+                options.vae.map(Into::into),
             )
             .map_err(|e| abi::audio_error(e, false, abi::TS_ERR_OPEN))?;
             if let Some(expected) = options.expected_family.as_deref() {
@@ -522,6 +544,17 @@ mod native {
         callback: TsAudioCallback,
         userdata: *mut c_void,
     ) -> AbiResult<()> {
+        verify_managed(path, token, callback, userdata).map(|_| ())
+    }
+
+    /// [`verify_open`] that also returns the catalog family of a managed
+    /// install, or `None` for a local folder.
+    unsafe fn verify_managed(
+        path: &str,
+        token: Option<&TsAudioOpenToken>,
+        callback: TsAudioCallback,
+        userdata: *mut c_void,
+    ) -> AbiResult<Option<String>> {
         {
             let flag = token.map(|t| t.flag());
             let cancelled = || {
@@ -535,6 +568,7 @@ mod native {
             if cancelled() {
                 return Err(cancelled_error());
             }
+            let mut family = None;
             if model_path.starts_with(store.audio_models_dir()) {
                 let catalog = AudioCatalog::embedded().map_err(invalid)?;
                 let profile = catalog
@@ -565,6 +599,7 @@ mod native {
                             invalid(e)
                         }
                     })?;
+                family = Some(profile.family.clone());
             }
             // The last point a stop is honoured: past here the engine load is
             // not interruptible, so a request that arrived during the final
@@ -572,7 +607,7 @@ mod native {
             if cancelled() {
                 return Err(cancelled_error());
             }
-            Ok(())
+            Ok(family)
         }
     }
     /// Refuses close while jobs reference the session. Close the job after run returns.
@@ -986,5 +1021,48 @@ mod install_cancel_tests {
             !dir.exists(),
             "a cancelled install must not touch the store"
         );
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod vae_option_tests {
+    use super::*;
+    use std::ffi::CString;
+
+    /// A managed `vae` must be a VAE add-on: the ACE-Step checkpoint or any
+    /// other install is refused before it loads. A local folder passes here
+    /// and is checked by the loader.
+    #[test]
+    fn a_managed_vae_must_be_a_vae_install() {
+        assert!(check_vae_install(Some("ace_step15_vae")).is_ok());
+        assert!(check_vae_install(None).is_ok());
+        for family in ["ace_step15", "megatts3", "voice_isolator"] {
+            let err = check_vae_install(Some(family)).unwrap_err();
+            assert!(err.contains(family), "{err}");
+        }
+    }
+
+    /// The option reaches the session: a model that is not ACE-Step refuses
+    /// it instead of opening without it.
+    #[test]
+    fn the_vae_option_is_refused_off_ace_step() {
+        let dir = std::env::temp_dir().join(format!("ts-ffi-vae-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = CString::new(dir.to_str().unwrap()).unwrap();
+        let options = CString::new(format!(
+            r#"{{"task":"music","allow_portable":true,"vae":{:?}}}"#,
+            dir.to_str().unwrap()
+        ))
+        .unwrap();
+        let mut session = std::ptr::null_mut();
+        let rc = unsafe { ts_audio_session_open(path.as_ptr(), options.as_ptr(), &mut session) };
+        assert_ne!(rc, 0);
+        assert!(session.is_null());
+        let mut buf = [0u8; 512];
+        let n = unsafe { crate::ts_last_error(buf.as_mut_ptr().cast(), buf.len()) };
+        let err = String::from_utf8_lossy(&buf[..n.min(buf.len() - 1)]).into_owned();
+        assert!(err.contains("applies only to ACE-Step 1.5"), "{err}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

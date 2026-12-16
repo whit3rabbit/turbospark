@@ -43,6 +43,7 @@ ACE-Step-specific request handling.
 | FSQ reference | vector-quantize-pytorch 1.27.20 `ResidualFSQ` (upstream `uv.lock`) |
 | VAE reference | diffusers 0.37.1 `AutoencoderOobleck` (upstream `uv.lock`) |
 | Second reference | upstream `acestep/models/mlx/` (MLX VAE and DiT ports) and `ServeurpersoCom/acestep.cpp` (MIT, GGML) |
+| ScragVAE (optional decoder) | `scragnog/Ace-Step-1.5-ScragVAE` at `0547ba36ff72b94ca3db3fa9194a59899ca37e5c`, MIT (model card); the pin ACE-Music's `addons.json` uses |
 
 The Apple Silicon fork `clockworksquirrel/ace-step-apple-silicon` is a
 PyTorch MPS fork behind upstream (no XL, old parameter names). It is
@@ -338,6 +339,45 @@ latents, 6.1e-4 audio, and on Metal (`real_metal_repaint_matches_reference`)
 each fails it (latents or audio off by 0.1 or more). Nobody has listened
 to a repaint yet.
 
+## ScragVAE (decoder choice)
+
+ScragVAE is a community fine-tune of the official VAE: the same
+`AutoencoderOobleck`, and a `config.json` byte-identical to the
+checkpoint's. Its card calls it a decoder-only fine-tune with the encoder
+frozen. Checked locally: all 365 tensors match in name and shape. ScragVAE
+stores them in f32 and the official VAE in bf16. The encoder is not
+bit-identical: 181 of 183 encoder tensors differ from the official bf16
+after rounding to bf16 (worst relative 4.6e-3), and every decoder tensor
+differs (median relative 4.2e-2). Upstream ACE-Music uses the chosen VAE
+for both source encoding and decoding, so the port does too:
+`AceStep15::load_with_vae` reads the folder in place of `vae/`. No new
+loading code was needed, because `load_as_f32` already widens f32 and bf16
+alike.
+
+- Catalog: `ace-step15-scragvae` (family `ace_step15_vae`, `can_run`
+  false). It is never a model of its own. The FFI `vae` open option takes
+  its folder and verifies a managed one like the model. It refuses a
+  managed install of any other family, and every model other than ACE-Step
+  refuses the option. CLI `--vae ALIAS_OR_DIR`. In the app it is a
+  **Decoder** choice in Generation settings, kept on the take's recipe.
+- Admission counts a VAE by element count, so the f32 ScragVAE admits like
+  the bf16 official one. Both widen to the same f32 weights. Measured peak
+  footprint for a 20 s song on Metal: 14.49 GB with either decoder (M4 Max,
+  one run each).
+- Gates, with ScragVAE's own diffusers references (`--real` VAE fixtures,
+  and the e2e generator's `--vae`):
+
+  | Gate | CPU | Metal |
+  |---|---|---|
+  | VAE mean / std / sample / decode (2 s) | 2.7e-6 / 3.2e-8 / 2.7e-6 / 2.7e-6 | 2.8e-6 / 2.9e-8 / 2.8e-6 / 3.3e-6 |
+  | Text2music DCW, latents / audio | not run | 1.1e-5 / 3.3e-5 |
+  | Repaint r_s50, x_s30, r_s100 (audio) | not run | 5.5e-5, 2.5e-4, 1.4e-4 |
+
+  The text2music reference's latents are bit-identical to the official
+  run's, because the VAE does not feed sampling. Run against the ScragVAE
+  reference with the official VAE, the same gate fails at 0.21 audio error.
+  Nobody has listened to a ScragVAE take yet.
+
 ## Runtime session (`crates/runtime/src/ace_step15.rs`)
 
 - Detection: a directory with `acestep-v15-turbo/` (config and weights),
@@ -457,6 +497,23 @@ at least 12 s; the generator cuts it to 12 s plus 1000 samples):
 export TURBOSPARK_ACE_STEP15_ROOT=<ckpt> TURBOSPARK_ACE_STEP15_REPAINT_REF=<out>/repaint
 cargo test --release -p turbospark-audio --lib -- --ignored --test-threads=1 real_repaint
 cargo test --release -p turbospark-runtime --test ace_step15_metal -- --ignored --test-threads=1 repaint
+```
+
+ScragVAE (`<scrag>`: its install or download folder). The Metal tests load
+the VAE from `TURBOSPARK_ACE_STEP15_VAE_DIR` when it is set:
+
+```sh
+../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_vae_fixtures.py --real <scrag> <out>/scrag-vae
+../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_e2e_reference.py \
+  ../ACE-Step-1.5 <ckpt> <out>/scrag-t2m --dcw --vae <scrag>
+../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_e2e_reference.py \
+  ../ACE-Step-1.5 <ckpt> <out>/scrag-repaint --repaint <wav> --vae <scrag>
+export TURBOSPARK_ACE_STEP15_VAE=<scrag> TURBOSPARK_ACE_STEP15_VAE_REF=<out>/scrag-vae
+cargo test --release -p turbospark-audio --lib -- --ignored real_checkpoint_matches_diffusers
+export TURBOSPARK_ACE_STEP15_ROOT=<ckpt> TURBOSPARK_ACE_STEP15_VAE_DIR=<scrag>
+TURBOSPARK_ACE_STEP15_E2E_DCW_REF=<out>/scrag-t2m TURBOSPARK_ACE_STEP15_REPAINT_REF=<out>/scrag-repaint \
+  cargo test --release -p turbospark-runtime --test ace_step15_metal -- --ignored --test-threads=1 \
+  real_metal_vae_matches_reference text2music_dcw repaint
 ```
 
 Tiny fixtures (`crates/audio/testdata/ace_step15_vae/`, `ace_step15_dit/`):

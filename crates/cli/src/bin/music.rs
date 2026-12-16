@@ -23,7 +23,8 @@ USAGE:
         [--flow-uncond-warmup N] [--flow-solver euler|ab2] \\
         [--source WAV [--cover-strength S] [--cover-noise-strength S]] \\
         [--variation-seed N --variation-strength S] \\
-        [--source WAV --repaint-start S --repaint-end S [--repaint-strength S]]
+        [--source WAV --repaint-start S --repaint-end S [--repaint-strength S]] \\
+        [--vae ALIAS_OR_DIR]
 
 The model must be a pinned music profile installed by
 `turbospark-model pull-audio` (minimax-music3-*, ace-step15-turbo), or a
@@ -48,6 +49,9 @@ region of the song and keep the rest; an end past the song's end extends it
 (up to 600 s). --repaint-strength (0 to 1, default 0.5) sets how much of the
 source the region's edges keep: 0 the most, 1 the least. The cover strengths
 do not apply to a repaint.
+--vae ALIAS_OR_DIR replaces the checkpoint's VAE, which encodes --source and
+decodes the song: ace-step15-scragvae (installed by `turbospark-model
+pull-audio`) or a folder with config.json and diffusion_pytorch_model.safetensors.
 The rest of this text describes MiniMax Music 3 (44.1 kHz stereo).
 Lyrics are required. Use `[instrumental]` explicitly for instrumental output.
 --wav-format pcm16 (default) rounds to 16-bit integers; float32 writes the
@@ -96,6 +100,8 @@ struct GenerateOptions {
     repaint_start: Option<f64>,
     repaint_end: Option<f64>,
     repaint_strength: Option<f64>,
+    /// ACE-Step VAE replacing the checkpoint's: an alias or a folder.
+    vae: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,6 +169,7 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
     let mut repaint_start = None;
     let mut repaint_end = None;
     let mut repaint_strength = None;
+    let mut vae = None;
     let mut index = 1usize;
     while index < args.len() {
         let flag = args[index].as_str();
@@ -274,6 +281,7 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
             "--output" => set_once(&mut output, PathBuf::from(value()?), flag)?,
             "--language" => set_once(&mut language, value()?.to_string(), flag)?,
             "--source" => set_once(&mut source, PathBuf::from(value()?), flag)?,
+            "--vae" => set_once(&mut vae, value()?.to_string(), flag)?,
             "--cover-strength" | "--cover-noise-strength" | "--variation-strength" => {
                 let text = value()?;
                 let parsed = text
@@ -351,6 +359,7 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
         repaint_start,
         repaint_end,
         repaint_strength,
+        vae,
     };
     if options.variation_seed.is_some() != options.variation_strength.is_some() {
         return Err(Error::Usage(
@@ -472,7 +481,12 @@ fn generate_to_file(store: &Store, options: &GenerateOptions) -> Result<(), Erro
     let model_path = resolve_audio_model(store, &options.model)?;
     #[cfg(target_os = "macos")]
     if runtime::ace_step15::detect(&model_path) {
-        return generate_ace(&model_path, options);
+        let vae = options
+            .vae
+            .as_deref()
+            .map(|vae| resolve_audio_model(store, vae))
+            .transpose()?;
+        return generate_ace(&model_path, vae.as_deref(), options);
     }
     if options.language.is_some() {
         return Err(Error::Usage(
@@ -492,6 +506,11 @@ fn generate_to_file(store: &Store, options: &GenerateOptions) -> Result<(), Erro
     if options.repaint_start.is_some() {
         return Err(Error::Usage(
             "--repaint-start is an ACE-Step setting; MiniMax Music 3 does not take it".to_string(),
+        ));
+    }
+    if options.vae.is_some() {
+        return Err(Error::Usage(
+            "--vae is an ACE-Step setting; MiniMax Music 3 does not take it".to_string(),
         ));
     }
     let request = text_request(options);
@@ -564,7 +583,7 @@ fn ace_refusals(options: &GenerateOptions) -> Result<(), Error> {
 }
 
 #[cfg(target_os = "macos")]
-fn generate_ace(path: &Path, options: &GenerateOptions) -> Result<(), Error> {
+fn generate_ace(path: &Path, vae: Option<&Path>, options: &GenerateOptions) -> Result<(), Error> {
     use audio::music::ace_step15::Stage;
     ace_refusals(options)?;
     // Read and check the source before the long model load.
@@ -596,9 +615,12 @@ fn generate_ace(path: &Path, options: &GenerateOptions) -> Result<(), Error> {
         ));
     }
     let started = std::time::Instant::now();
-    let mut runner =
-        runtime::ace_step15::AceStep15Runner::open(path, runtime::ace_step15::Device::Metal)
-            .map_err(|error| Error::Failed(error.to_string()))?;
+    let mut runner = runtime::ace_step15::AceStep15Runner::open_with_vae(
+        path,
+        vae,
+        runtime::ace_step15::Device::Metal,
+    )
+    .map_err(|error| Error::Failed(error.to_string()))?;
     let loaded = started.elapsed();
     let request = runtime::ace_step15::Request {
         caption: &options.caption,
@@ -1145,6 +1167,27 @@ mod tests {
             .map(|(a, b)| (a - b).abs())
             .fold(0.0f32, f32::max);
         assert!(worst <= 0.5 / 32768.0 + 1e-7, "pcm16 error {worst}");
+    }
+
+    /// --vae parses once and is an ACE-Step flag: MiniMax refuses it
+    /// before generating instead of ignoring it.
+    #[test]
+    fn vae_flag_parses_once_and_music3_refuses_it() {
+        let model = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../audio/testdata/minimax_music3/converted_plain");
+        let mut args = base_args(model.to_string_lossy().into_owned());
+        args.extend(["--vae".into(), "ace-step15-scragvae".into()]);
+        let options = parse_args(&args).unwrap();
+        assert_eq!(options.vae.as_deref(), Some("ace-step15-scragvae"));
+        let mut twice = args.clone();
+        twice.extend(["--vae".into(), "other".into()]);
+        assert!(parse_args(&twice).is_err());
+        let Err(Error::Usage(message)) =
+            generate_to_file(&Store::new(std::env::temp_dir()), &options)
+        else {
+            panic!("MiniMax must refuse --vae");
+        };
+        assert!(message.contains("--vae"), "{message}");
     }
 
     #[test]

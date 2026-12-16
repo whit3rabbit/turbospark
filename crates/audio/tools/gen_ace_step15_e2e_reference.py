@@ -27,6 +27,10 @@ upstream's loader copies over the checkpoint's at load, run with its
 default DCW (double, 0.05 / 0.02, haar; needs pytorch-wavelets 1.3.0).
 No LM planner either way. Writes outside the repository.
 
+`--vae <dir>` (with any mode) loads the VAE from that folder instead of
+the checkpoint's `vae/`, for both encoding and decoding: the ScragVAE
+decoder gate (the Rust side takes the same folder).
+
 With `--cover <pcm16 48 kHz stereo wav>` it instead writes the restyle
 ("cover") reference, always through upstream's turbo file with DCW (what
 upstream runs): the first 10 s (plus 1000 samples) of the wav through
@@ -129,6 +133,15 @@ def upstream_turbo(upstream: Path):
     return load("upstream_turbo_modeling", upstream / "acestep" / "models" / "turbo" / "modeling_acestep_v15_turbo.py")
 
 
+# A VAE folder that replaces the checkpoint's `vae/` for encoding and
+# decoding (`--vae`, e.g. ScragVAE), as ACE-Music swaps the VAE path.
+VAE_DIR: Path | None = None
+
+
+def vae_dir(root: Path) -> Path:
+    return VAE_DIR if VAE_DIR is not None else root / "vae"
+
+
 def main(upstream: Path, root: Path, out: Path, use_dcw: bool) -> None:
     prompts = load("gen_prompt", HERE / "gen_ace_step15_prompt_fixtures.py")
     prompts.stub_modules(upstream)
@@ -201,7 +214,7 @@ def main(upstream: Path, root: Path, out: Path, use_dcw: bool) -> None:
 
     from diffusers import AutoencoderOobleck
 
-    vae = AutoencoderOobleck.from_pretrained(str(root / "vae"), torch_dtype=torch.float32).eval()
+    vae = AutoencoderOobleck.from_pretrained(str(vae_dir(root)), torch_dtype=torch.float32).eval()
     with torch.inference_mode():
         wav = vae.decode(latents.transpose(1, 2).contiguous()).sample
     peak = wav.abs().amax(dim=[1, 2], keepdim=True)
@@ -270,7 +283,7 @@ def cover(upstream: Path, root: Path, out: Path, wav_path: Path) -> None:
     prepared = io_audio.IoAudioMixin()._normalize_audio_to_stereo_48k(torch.from_numpy(pcm.T.copy()), 48000)
     seconds = prepared.shape[-1] / 48000.0
 
-    vae = AutoencoderOobleck.from_pretrained(str(root / "vae"), torch_dtype=torch.float32).eval()
+    vae = AutoencoderOobleck.from_pretrained(str(vae_dir(root)), torch_dtype=torch.float32).eval()
     posterior, windows = tiled.tiled_posterior(encoder_cls, vae, prepared, 30 * 48000, 2 * 48000, 139)
     src = posterior["sample"].transpose(0, 1)[None].contiguous()
     frames = src.shape[1]
@@ -346,7 +359,7 @@ def cover(upstream: Path, root: Path, out: Path, wav_path: Path) -> None:
         print(f"{name}: sampled", flush=True)
     del model
 
-    vae = AutoencoderOobleck.from_pretrained(str(root / "vae"), torch_dtype=torch.float32).eval()
+    vae = AutoencoderOobleck.from_pretrained(str(vae_dir(root)), torch_dtype=torch.float32).eval()
     for name, latents in results.items():
         strength, noise_strength = COVER_CASES[name]
         with torch.inference_mode():
@@ -448,7 +461,7 @@ def repaint(upstream: Path, root: Path, out: Path, wav_path: Path) -> None:
     silence = torch.load(dit_dir / "silence_latent.pt", map_location="cpu", weights_only=True).transpose(1, 2).float()
     prep = Prep()
     cases = {}
-    vae = AutoencoderOobleck.from_pretrained(str(root / "vae"), torch_dtype=torch.float32).eval()
+    vae = AutoencoderOobleck.from_pretrained(str(vae_dir(root)), torch_dtype=torch.float32).eval()
     for name, (start, end, strength) in REPAINT_CASES.items():
         starts, ends, target_wavs = prep.prepare_padding_info(1, prepared, None, start, end, True, False, False, True)
         posterior, windows = tiled.tiled_posterior(encoder_cls, vae, target_wavs[0], 30 * 48000, 2 * 48000, 139)
@@ -512,7 +525,7 @@ def repaint(upstream: Path, root: Path, out: Path, wav_path: Path) -> None:
         print(f"{name}: sampled", flush=True)
     del model
 
-    vae = AutoencoderOobleck.from_pretrained(str(root / "vae"), torch_dtype=torch.float32).eval()
+    vae = AutoencoderOobleck.from_pretrained(str(vae_dir(root)), torch_dtype=torch.float32).eval()
     for name, c in cases.items():
         start, end, strength = REPAINT_CASES[name]
         ratio, cf_frames, wav_cf = c["config"]
@@ -566,12 +579,16 @@ if __name__ == "__main__":
             wav = Path(args[at + 1])
             mode = flag[2:]
             del args[at : at + 2]
+    if "--vae" in args:
+        at = args.index("--vae")
+        VAE_DIR = Path(args[at + 1])
+        del args[at : at + 2]
     use_dcw = "--dcw" in args
     args = [a for a in args if a != "--dcw"]
     if len(args) != 3:
         sys.exit(
             "usage: gen_ace_step15_e2e_reference.py <ACE-Step-1.5> <checkpoint root> <out dir> "
-            "[--dcw | --cover <wav> | --repaint <wav>]"
+            "[--dcw | --cover <wav> | --repaint <wav>] [--vae <dir>]"
         )
     if wav is not None:
         run = repaint if mode == "repaint" else cover

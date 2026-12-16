@@ -251,6 +251,12 @@ impl AceStep15Runner {
     /// Opens `path` on Metal, or on the host when `device` is
     /// [`Device::Cpu`].
     pub fn open(path: &Path, device: Device) -> AudioResult<Self> {
+        Self::open_with_vae(path, None, device)
+    }
+
+    /// [`Self::open`] with the VAE folder `vae` (config.json and
+    /// diffusion_pytorch_model.safetensors) in place of the checkpoint's.
+    pub fn open_with_vae(path: &Path, vae: Option<&Path>, device: Device) -> AudioResult<Self> {
         if !detect(path) {
             return Err(SpeechError::BadConfig {
                 field: path.display().to_string(),
@@ -266,7 +272,7 @@ impl AceStep15Runner {
             })),
         };
         Ok(Self {
-            model: AceStep15::load(path, backend)?,
+            model: AceStep15::load_with_vae(path, vae, backend)?,
             device,
         })
     }
@@ -306,7 +312,7 @@ impl AceStep15Runner {
 /// widened to f32 on the host, the VAE as host f32 plus its device copy and
 /// phase-split transposed weights, and a 512 MiB reserve. Checked against a
 /// measured session footprint in the runtime tests.
-pub fn open_bytes(path: &Path) -> Result<u64, String> {
+pub fn open_bytes(path: &Path, vae: Option<&Path>) -> Result<u64, String> {
     let size = |p: std::path::PathBuf| -> Result<u64, String> {
         std::fs::metadata(&p)
             .map(|m| m.len())
@@ -314,11 +320,31 @@ pub fn open_bytes(path: &Path) -> Result<u64, String> {
     };
     let dit = size(path.join("acestep-v15-turbo").join("model.safetensors"))?;
     let text = size(path.join("Qwen3-Embedding-0.6B").join("model.safetensors"))?;
-    let vae = size(path.join("vae").join("diffusion_pytorch_model.safetensors"))?;
+    let vae_dir = vae.map_or_else(|| path.join("vae"), Path::to_path_buf);
+    let vae = vae_bf16_bytes(&vae_dir.join("diffusion_pytorch_model.safetensors"))?;
     Ok(dit
         .saturating_add(text.saturating_mul(2))
         .saturating_add(vae.saturating_mul(3))
         .saturating_add(512 << 20))
+}
+
+/// The VAE's size as bf16, whatever it is stored as: the official VAE is
+/// bf16 and ScragVAE f32, but both widen to the same f32 weights at load,
+/// so the session they open needs the same memory.
+fn vae_bf16_bytes(file: &Path) -> Result<u64, String> {
+    let st = model_io::safetensors::SafetensorsFile::open(file)
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut elements = 0u64;
+    for name in st.tensor_names() {
+        let desc = st.descriptor(name).ok_or("tensor without a descriptor")?;
+        let count = desc
+            .shape
+            .iter()
+            .try_fold(1u64, |n, &d| n.checked_mul(d as u64))
+            .ok_or_else(|| format!("{}: {name} overflows", file.display()))?;
+        elements = elements.saturating_add(count);
+    }
+    Ok(elements.saturating_mul(2))
 }
 
 /// Run-time memory a restyle of `frames` 48 kHz source frames needs on
@@ -356,6 +382,52 @@ mod tests {
         assert_eq!(at(128), 10.5);
         // A part second counts as a whole one.
         assert_eq!(restyle_run_bytes(1), restyle_run_bytes(48_000));
+    }
+
+    /// Writes a one-tensor safetensors file of `elements` values in `dtype`.
+    fn tiny_safetensors(path: &Path, dtype: &str, width: usize, elements: usize) {
+        let bytes = elements * width;
+        let header = format!(
+            r#"{{"w":{{"dtype":"{dtype}","shape":[{elements}],"data_offsets":[0,{bytes}]}}}}"#
+        );
+        let mut out = (header.len() as u64).to_le_bytes().to_vec();
+        out.extend_from_slice(header.as_bytes());
+        out.resize(out.len() + bytes, 0);
+        std::fs::write(path, out).unwrap();
+    }
+
+    /// The official bf16 VAE and an f32 one of the same shapes (ScragVAE)
+    /// widen to the same weights, so they admit the same session.
+    #[test]
+    fn open_bytes_counts_the_chosen_vae_by_its_elements() {
+        let root = std::env::temp_dir().join(format!("ts-ace-open-bytes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for dir in ["acestep-v15-turbo", "Qwen3-Embedding-0.6B", "vae", "scrag"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("acestep-v15-turbo/model.safetensors"), [0u8; 100]).unwrap();
+        std::fs::write(
+            root.join("Qwen3-Embedding-0.6B/model.safetensors"),
+            [0u8; 10],
+        )
+        .unwrap();
+        let weights = "diffusion_pytorch_model.safetensors";
+        tiny_safetensors(&root.join("vae").join(weights), "BF16", 2, 1000);
+        tiny_safetensors(&root.join("scrag").join(weights), "F32", 4, 1000);
+        let official = open_bytes(&root, None).unwrap();
+        assert_eq!(official, 100 + 2 * 10 + 3 * 2000 + (512 << 20));
+        assert_eq!(
+            open_bytes(&root, Some(&root.join("scrag"))).unwrap(),
+            official
+        );
+        // A bigger VAE counts as bigger.
+        tiny_safetensors(&root.join("scrag").join(weights), "F32", 4, 2000);
+        assert_eq!(
+            open_bytes(&root, Some(&root.join("scrag"))).unwrap(),
+            official + 3 * 2000
+        );
+        assert!(open_bytes(&root, Some(&root.join("missing"))).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
