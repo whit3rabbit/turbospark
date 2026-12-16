@@ -54,6 +54,13 @@ and peak normalization, and `apply_repaint_waveform_splice`:
 
     ../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_e2e_reference.py \
         ../ACE-Step-1.5 <checkpoint root> <out dir> --repaint <wav>
+
+`--dit <dir>` (with any mode) samples with that SFT or base DiT folder
+through upstream's acestep/models/sft file (APG guidance, no DCW, as
+upstream defaults non-turbo models), with `--steps N` (default 50),
+`--guidance S` (default 7) and `--interval START END` (default 0 1).
+A repaint then runs `DIT_REPAINT_CASES`. `--shift S` overrides the
+request's shift 3 in any mode.
 """
 
 from __future__ import annotations
@@ -109,6 +116,9 @@ REPAINT_REQUEST = dict(
 # ends past the source (extend) and its strength puts round(25 * 0.7) on a
 # tie; the third has no crossfade and no injection.
 REPAINT_CASES = {"r_s50": (4.0, 7.5, 0.5), "x_s30": (10.0, 15.0, 0.3), "r_s100": (2.0, 6.0, 1.0)}
+# With --dit: strength 0 injects on every step, which the non-turbo
+# sampler does on its last step too.
+DIT_REPAINT_CASES = {"r_s50": (4.0, 7.5, 0.5), "r_s00": (3.0, 6.5, 0.0)}
 REPAINT_SAMPLES = 12 * 48000 + 1000
 
 
@@ -140,6 +150,41 @@ VAE_DIR: Path | None = None
 
 def vae_dir(root: Path) -> Path:
     return VAE_DIR if VAE_DIR is not None else root / "vae"
+
+
+# A non-turbo DiT folder (`--dit`, the SFT or base checkpoint) and its
+# sampling settings. It runs upstream's acestep/models/sft modeling file
+# (the base file's generate_audio is the same), DCW off as upstream's
+# non-turbo default.
+DIT_DIR: Path | None = None
+GUIDED = dict(infer_steps=50, diffusion_guidance_scale=7.0, cfg_interval_start=0.0, cfg_interval_end=1.0)
+SHIFT: float | None = None
+TURBO_DCW = dict(dcw_enabled=True, dcw_mode="double", dcw_scaler=0.05, dcw_high_scaler=0.02, dcw_wavelet="haar")
+
+
+def upstream_sft(upstream: Path):
+    """Upstream's SFT modeling module (APG guidance), import-wired."""
+    upstream_turbo(upstream)
+    common = upstream / "acestep" / "models" / "common"
+    sys.modules["apg_guidance"] = load("acestep.models.common.apg_guidance", common / "apg_guidance.py")
+    return load("upstream_sft_modeling", upstream / "acestep" / "models" / "sft" / "modeling_acestep_v15_base.py")
+
+
+def sampler(upstream: Path, root: Path, use_dcw: bool = True):
+    """(modeling module, DiT folder, generate_audio kwargs) for this run."""
+    if DIT_DIR is not None:
+        return upstream_sft(upstream), DIT_DIR, dict(GUIDED, dcw_enabled=False, use_progress_bar=False)
+    return upstream_turbo(upstream), root / "acestep-v15-turbo", (TURBO_DCW if use_dcw else {})
+
+
+def shift_of(request: dict) -> float:
+    return SHIFT if SHIFT is not None else request["shift"]
+
+
+def sampling_meta() -> dict:
+    if DIT_DIR is None:
+        return {}
+    return dict(dit=str(DIT_DIR), guided=GUIDED)
 
 
 def main(upstream: Path, root: Path, out: Path, use_dcw: bool) -> None:
@@ -174,10 +219,8 @@ def main(upstream: Path, root: Path, out: Path, use_dcw: bool) -> None:
     del enc_model
 
     dit_mod = load("gen_dit", HERE / "gen_ace_step15_dit_fixtures.py")
-    dit_dir = root / "acestep-v15-turbo"
-    if use_dcw:
-        mod = upstream_turbo(upstream)
-    else:
+    mod, dit_dir, extra = sampler(upstream, root, use_dcw)
+    if DIT_DIR is None and not use_dcw:
         _, mod = dit_mod.import_reference(dit_dir)
     model = mod.AceStepConditionGenerationModel.from_pretrained(str(dit_dir), torch_dtype=torch.float32).eval()
     dit_mod.check_reference(model)
@@ -199,15 +242,11 @@ def main(upstream: Path, root: Path, out: Path, use_dcw: bool) -> None:
             is_covers=torch.zeros(1, dtype=torch.long),
             silence_latent=silence,
             seed=r["seed"],
-            shift=r["shift"],
+            shift=shift_of(r),
             infer_method="ode",
             audio_cover_strength=1.0,
             precomputed_lm_hints_25Hz=src,
-            **(
-                dict(dcw_enabled=True, dcw_mode="double", dcw_scaler=0.05, dcw_high_scaler=0.02, dcw_wavelet="haar")
-                if use_dcw
-                else {}
-            ),
+            **extra,
         )
     latents = result["target_latents"]
     del model
@@ -239,7 +278,9 @@ def main(upstream: Path, root: Path, out: Path, use_dcw: bool) -> None:
                 caption_prompt=text_prompt,
                 lyric_prompt=lyric_prompt,
                 peak=float(peak.max()),
-                dcw=use_dcw,
+                dcw=use_dcw and DIT_DIR is None,
+                shift=shift_of(r),
+                **sampling_meta(),
                 files={f"{k}.npy": hashlib.sha256((out / f"{k}.npy").read_bytes()).hexdigest() for k in arrays},
             ),
             indent=2,
@@ -317,8 +358,7 @@ def cover(upstream: Path, root: Path, out: Path, wav_path: Path) -> None:
     del enc_model
 
     dit_mod = load("gen_dit", HERE / "gen_ace_step15_dit_fixtures.py")
-    dit_dir = root / "acestep-v15-turbo"
-    mod = upstream_turbo(upstream)
+    mod, dit_dir, extra = sampler(upstream, root)
     model = mod.AceStepConditionGenerationModel.from_pretrained(str(dit_dir), torch_dtype=torch.float32).eval()
     dit_mod.check_reference(model)
     silence = torch.load(dit_dir / "silence_latent.pt", map_location="cpu", weights_only=True).transpose(1, 2).float()
@@ -343,17 +383,13 @@ def cover(upstream: Path, root: Path, out: Path, wav_path: Path) -> None:
                 is_covers=torch.ones(1, dtype=torch.long),
                 silence_latent=silence,
                 seed=r["seed"],
-                shift=r["shift"],
+                shift=shift_of(r),
                 infer_method="ode",
                 audio_cover_strength=strength,
                 non_cover_text_hidden_states=plain_hidden,
                 non_cover_text_attention_mask=plain_mask,
                 cover_noise_strength=noise_strength,
-                dcw_enabled=True,
-                dcw_mode="double",
-                dcw_scaler=0.05,
-                dcw_high_scaler=0.02,
-                dcw_wavelet="haar",
+                **extra,
             )
         results[name] = result["target_latents"]
         print(f"{name}: sampled", flush=True)
@@ -389,10 +425,16 @@ def cover(upstream: Path, root: Path, out: Path, wav_path: Path) -> None:
                 encode_windows=windows,
                 caption_prompt=text_inputs[0],
                 peak=float(peak.max()),
-                dcw=True,
+                dcw=DIT_DIR is None,
+                shift=shift_of(r),
+                **sampling_meta(),
             ),
         )
         print(f"{name}: frames {frames}, peak {float(peak.max()):.3f} -> {out / name}")
+
+
+def repaint_cases() -> dict:
+    return DIT_REPAINT_CASES if DIT_DIR is not None else REPAINT_CASES
 
 
 def resolve_repaint_config(upstream: Path):
@@ -457,12 +499,12 @@ def repaint(upstream: Path, root: Path, out: Path, wav_path: Path) -> None:
         lyric_hidden = enc_model.embed_tokens(lyr_ids)
     del enc_model
 
-    dit_dir = root / "acestep-v15-turbo"
+    dit_dir = DIT_DIR if DIT_DIR is not None else root / "acestep-v15-turbo"
     silence = torch.load(dit_dir / "silence_latent.pt", map_location="cpu", weights_only=True).transpose(1, 2).float()
     prep = Prep()
     cases = {}
     vae = AutoencoderOobleck.from_pretrained(str(vae_dir(root)), torch_dtype=torch.float32).eval()
-    for name, (start, end, strength) in REPAINT_CASES.items():
+    for name, (start, end, strength) in repaint_cases().items():
         starts, ends, target_wavs = prep.prepare_padding_info(1, prepared, None, start, end, True, False, False, True)
         posterior, windows = tiled.tiled_posterior(encoder_cls, vae, target_wavs[0], 30 * 48000, 2 * 48000, 139)
         target = posterior["sample"].transpose(0, 1)[None].contiguous()
@@ -489,7 +531,7 @@ def repaint(upstream: Path, root: Path, out: Path, wav_path: Path) -> None:
     del vae
 
     dit_mod = load("gen_dit", HERE / "gen_ace_step15_dit_fixtures.py")
-    mod = upstream_turbo(upstream)
+    mod, dit_dir, extra = sampler(upstream, root)
     model = mod.AceStepConditionGenerationModel.from_pretrained(str(dit_dir), torch_dtype=torch.float32).eval()
     dit_mod.check_reference(model)
     for name, c in cases.items():
@@ -508,18 +550,14 @@ def repaint(upstream: Path, root: Path, out: Path, wav_path: Path) -> None:
                 is_covers=c["is_covers"],
                 silence_latent=silence,
                 seed=r["seed"],
-                shift=r["shift"],
+                shift=shift_of(r),
                 infer_method="ode",
                 audio_cover_strength=1.0,
                 repaint_mask=c["repaint_mask"],
                 clean_src_latents=c["target"],
                 repaint_crossfade_frames=cf_frames,
                 repaint_injection_ratio=ratio,
-                dcw_enabled=True,
-                dcw_mode="double",
-                dcw_scaler=0.05,
-                dcw_high_scaler=0.02,
-                dcw_wavelet="haar",
+                **extra,
             )
         c["latents"] = result["target_latents"]
         print(f"{name}: sampled", flush=True)
@@ -527,7 +565,7 @@ def repaint(upstream: Path, root: Path, out: Path, wav_path: Path) -> None:
 
     vae = AutoencoderOobleck.from_pretrained(str(vae_dir(root)), torch_dtype=torch.float32).eval()
     for name, c in cases.items():
-        start, end, strength = REPAINT_CASES[name]
+        start, end, strength = repaint_cases()[name]
         ratio, cf_frames, wav_cf = c["config"]
         with torch.inference_mode():
             wav = vae.decode(c["latents"].transpose(1, 2).contiguous()).sample
@@ -563,7 +601,9 @@ def repaint(upstream: Path, root: Path, out: Path, wav_path: Path) -> None:
                 encode_windows=c["windows"],
                 caption_prompt=text_inputs[0],
                 peak=float(peak.max()),
-                dcw=True,
+                dcw=DIT_DIR is None,
+                shift=shift_of(r),
+                **sampling_meta(),
             ),
         )
         print(f"{name}: frames {c['frames']}, region {c['span'][1:]}, peak {float(peak.max()):.3f} -> {out / name}")
@@ -583,12 +623,29 @@ if __name__ == "__main__":
         at = args.index("--vae")
         VAE_DIR = Path(args[at + 1])
         del args[at : at + 2]
+    for flag, n in (("--dit", 1), ("--steps", 1), ("--guidance", 1), ("--interval", 2), ("--shift", 1)):
+        if flag not in args:
+            continue
+        at = args.index(flag)
+        vals = args[at + 1 : at + 1 + n]
+        del args[at : at + 1 + n]
+        if flag == "--dit":
+            DIT_DIR = Path(vals[0])
+        elif flag == "--steps":
+            GUIDED["infer_steps"] = int(vals[0])
+        elif flag == "--guidance":
+            GUIDED["diffusion_guidance_scale"] = float(vals[0])
+        elif flag == "--interval":
+            GUIDED["cfg_interval_start"], GUIDED["cfg_interval_end"] = float(vals[0]), float(vals[1])
+        else:
+            SHIFT = float(vals[0])
     use_dcw = "--dcw" in args
     args = [a for a in args if a != "--dcw"]
     if len(args) != 3:
         sys.exit(
             "usage: gen_ace_step15_e2e_reference.py <ACE-Step-1.5> <checkpoint root> <out dir> "
-            "[--dcw | --cover <wav> | --repaint <wav>] [--vae <dir>]"
+            "[--dcw | --cover <wav> | --repaint <wav>] [--vae <dir>] "
+            "[--dit <dir> [--steps N] [--guidance S] [--interval START END]] [--shift S]"
         )
     if wav is not None:
         run = repaint if mode == "repaint" else cover

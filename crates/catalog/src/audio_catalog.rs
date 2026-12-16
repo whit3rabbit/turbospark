@@ -668,6 +668,10 @@ impl AudioCatalog {
                 AudioTask::SpeechToText => (weight_bytes.saturating_mul(2).saturating_add(16_000*1800*4).saturating_add(256<<20),"estimate: twice checkpoint weights, 30-minute PCM, and 256 MiB working reserve"),
                 AudioTask::TextToSpeech => (weight_bytes.saturating_mul(2).saturating_add(256<<20),"estimate: twice checkpoint weights and 256 MiB voice/working reserve"),
                 // Replaces the official VAE's f32 copy in an ACE-Step session.
+                // Replaces the turbo DiT's identical-size weights in an
+                // ACE-Step session; a guided step's second forward reuses the
+                // same activations.
+                AudioTask::Music if family == "ace_step15_dit" => (weight_bytes,"estimate: its bf16 weights, which replace the turbo DiT's weights of the same size in an ACE-Step session; the second (guidance) forward per step adds activations, not weights; not measured"),
                 AudioTask::Music if family == "ace_step15_vae" => (weight_bytes,"estimate: its f32 weights, which replace the official VAE's f32 copy of the same size in an ACE-Step session, so the session needs no more"),
                 AudioTask::Music if family == "ace_step15" => (weight_bytes.saturating_add(9<<29),"estimate: checkpoint weights plus 4.5 GiB for f32 widening, device copies and one song; measured 10.1 GiB footprint after a 10 s song on M4 Max, longer songs unqualified"),
                 AudioTask::Music => (weight_bytes.saturating_add(2<<30),"estimate: packed checkpoint weights and 2 GiB working reserve; full duration peak unqualified"),
@@ -2431,6 +2435,8 @@ fn profile_capabilities(family: &str) -> AudioCapabilities {
         // A decoder for an ACE-Step session (`ace_step15` open option `vae`),
         // never a model of its own.
         "ace_step15_vae" => ("inspect","unavailable","unavailable",false,Some("ScragVAE is a VAE for ACE-Step 1.5: choose it on the ACE-Step model; it does not run alone"),None),
+        // A DiT for an ACE-Step session (`ace_step15` open option `dit`).
+        "ace_step15_dit" => ("inspect","unavailable","unavailable",false,Some("The SFT and base DiTs replace ACE-Step 1.5's turbo DiT: choose one on the ACE-Step model; it does not run alone"),None),
         _ => ("inspect","unavailable","unavailable",false,Some("No native workspace runtime adapter is available"),None),
     };
     AudioCapabilities {
@@ -3606,7 +3612,7 @@ mod tests {
     #[test]
     fn initial_audio_profiles_have_exact_complete_pins_and_wire_metadata() {
         let catalog = AudioCatalog::embedded().unwrap();
-        assert_eq!(catalog.entries().count(), 31);
+        assert_eq!(catalog.entries().count(), 33);
         for (task, alias, repo, revision, rate, channels) in [
             (
                 AudioTask::TextToSpeech,
@@ -3661,6 +3667,22 @@ mod tests {
                 "ace-step15-scragvae",
                 "scragnog/Ace-Step-1.5-ScragVAE",
                 "0547ba36ff72b94ca3db3fa9194a59899ca37e5c",
+                48000,
+                2,
+            ),
+            (
+                AudioTask::Music,
+                "ace-step15-sft",
+                "ACE-Music/acestep-v15-sft",
+                "c410d249e71ea9385a7b586865e65b1473e1098d",
+                48000,
+                2,
+            ),
+            (
+                AudioTask::Music,
+                "ace-step15-base",
+                "ACE-Music/acestep-v15-base",
+                "e432212fec32b8965a14ffa57ae653438d6abd14",
                 48000,
                 2,
             ),
@@ -3794,6 +3816,13 @@ mod tests {
         assert_eq!(scrag.family, "ace_step15_vae");
         assert!(!scrag.capabilities.can_run);
         assert!(!REVIEWED_ADAPTERS.contains(&scrag.family.as_str()));
+        // So are the SFT and base DiTs.
+        for alias in ["ace-step15-sft", "ace-step15-base"] {
+            let dit = catalog.get(alias).unwrap();
+            assert_eq!(dit.family, "ace_step15_dit");
+            assert!(!dit.capabilities.can_run);
+            assert!(!REVIEWED_ADAPTERS.contains(&dit.family.as_str()));
+        }
         let whisper = catalog.get("whisper-base").unwrap();
         for file in crate::embedded_speech_entry("whisper-base")
             .unwrap()

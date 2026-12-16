@@ -19,6 +19,7 @@
 
 pub mod dcw;
 pub mod dit;
+pub mod guidance;
 pub mod pipeline;
 pub mod prompt;
 pub mod repaint;
@@ -31,9 +32,11 @@ pub mod vae;
 
 pub use dcw::{Dcw, DcwMode};
 pub use dit::{
-    cover_noise_start, cover_switch_step, renoise, sample_turbo, sample_turbo_with, turbo_schedule,
-    ConditionEncoder, Conditioning, Dit, Injection, StepCondition,
+    cover_noise_start, cover_noise_start_in, cover_switch_step, renoise, sample, sample_turbo,
+    sample_turbo_with, turbo_schedule, ConditionEncoder, Conditioning, Dit, Guided, Injection,
+    Sampling, StepCondition,
 };
+pub use guidance::{apg, Guidance, Momentum};
 pub use pipeline::{
     gaussian, vary, AceStep15, Generated, Source, Stage, Text2Music, Timings, Variation,
     SAMPLE_RATE,
@@ -57,6 +60,8 @@ mod cover_tests;
 mod dcw_tests;
 #[cfg(test)]
 mod dit_tests;
+#[cfg(test)]
+mod guidance_tests;
 #[cfg(test)]
 mod pipeline_tests;
 #[cfg(test)]

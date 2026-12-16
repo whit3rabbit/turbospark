@@ -75,6 +75,23 @@ bit for bit, and why that is accepted.
   right-pads for them. A repaint takes no cover strengths. Its VAE
   posterior draw comes from the request seed, as for a restyle.
 
+## Guidance (SFT and base DiTs)
+
+- Only upstream's default guided path is ported: APG with the Euler ODE.
+  ADG, Heun, the SDE sampler, velocity norm clamping and velocity EMA are
+  not, and a request cannot select them.
+- The null-condition forward runs as a second call, not a batch of two,
+  and is skipped at steps outside the guidance interval (upstream runs the
+  batch every step and drops the null row). The guided velocity is the
+  same; skipped steps leave the momentum untouched, as upstream does.
+- APG norms accumulate in f64 and are cast to f32 before the clip factor;
+  the projection runs in f64 as upstream's does. Worst difference on the
+  fixtures 1.7e-7.
+- Unset steps default to 32 for both DiTs; upstream's UI presets use 50 for
+  SFT and 32 for base. The app sends its own per-model default.
+- The base DiT's extract, lego and complete tasks and the flow-edit
+  sampler are not ported.
+
 ## Tokenizer and cover
 
 - Single-quantizer FSQ only (`fsq_input_num_quantizers = 1`, the shipped

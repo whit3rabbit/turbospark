@@ -12,12 +12,20 @@
 //! (upstream "cover") defaults to cover strength 0.5 and noise strength 0.
 //! A repaint regenerates one region of the source (or extends it) at
 //! upstream's balanced strength, default 0.5.
+//!
+//! A session can load the SFT or base DiT instead of turbo
+//! ([`AceStep15Runner::open_with_parts`]). Those sample with classifier-free
+//! guidance (APG) over a free step count, at any shift from 1 to 5, with
+//! DCW off by default, as upstream defaults non-turbo models.
 
 use std::path::Path;
 use std::rc::Rc;
 
 use audio::backend::{
     AttentionShape, ComputeBackend, ConvShape, DType, DeviceWeight, WeightData, WeightEncoding,
+};
+pub use audio::music::ace_step15::guidance::{
+    Guidance, BASE_STEPS, DEFAULT_SCALE, MAX_SCALE, MAX_STEPS, SFT_STEPS,
 };
 use audio::music::ace_step15::{AceStep15, Dcw, Stage, Text2Music, SAMPLE_RATE};
 pub use audio::music::ace_step15::{Repaint, Source, Variation};
@@ -36,6 +44,17 @@ pub const COVER_STRENGTH: f32 = 0.5;
 /// A restyle starts from pure noise unless asked otherwise (upstream's
 /// default).
 pub const COVER_NOISE_STRENGTH: f32 = 0.0;
+
+/// The shifts the SFT and base DiTs take (upstream's slider).
+pub const GUIDED_SHIFTS: std::ops::RangeInclusive<f32> = 1.0..=5.0;
+
+/// Whether `dir` holds a DiT that can replace `acestep-v15-turbo/`: its
+/// config, weights and silence latent.
+pub fn detect_dit(dir: &Path) -> bool {
+    ["config.json", "model.safetensors", "silence_latent.pt"]
+        .iter()
+        .all(|f| dir.join(f).is_file())
+}
 
 /// Whether `path` is an ACE-Step 1.5 checkpoint root: the turbo DiT, the
 /// VAE and the text encoder. Loading checks the silence latent.
@@ -199,8 +218,13 @@ pub struct Request<'a> {
     /// Empty renders as `N/A`, as an empty `time_signature` does.
     pub key_scale: &'a str,
     pub time_signature: &'a str,
-    /// One of the trained 1, 2 or 3; [`SHIFT`] is the recommendation.
+    /// Turbo: one of the trained 1, 2 or 3; SFT and base: within
+    /// [`GUIDED_SHIFTS`]. [`SHIFT`] is the recommendation for both.
     pub shift: f32,
+    /// SFT and base only: the step count (unset: the pipeline's default).
+    pub steps: Option<usize>,
+    /// SFT and base only: classifier-free guidance (unset: upstream's).
+    pub guidance: Option<Guidance>,
     /// Apply [`Dcw::TURBO`]; false runs the checkpoint's own sampler.
     pub dcw: bool,
     /// Restyle this song.
@@ -224,6 +248,8 @@ fn text2music_request<'a>(req: &Request<'a>) -> Text2Music<'a> {
         time_signature: req.time_signature,
         duration_seconds: req.duration_seconds,
         shift: req.shift,
+        steps: req.steps,
+        guidance: req.guidance,
         seed: req.seed,
         noise: None,
         dcw: req.dcw.then_some(Dcw::TURBO),
@@ -257,6 +283,25 @@ impl AceStep15Runner {
     /// [`Self::open`] with the VAE folder `vae` (config.json and
     /// diffusion_pytorch_model.safetensors) in place of the checkpoint's.
     pub fn open_with_vae(path: &Path, vae: Option<&Path>, device: Device) -> AudioResult<Self> {
+        Self::open_with_parts(path, vae, None, device)
+    }
+
+    /// [`Self::open_with_vae`] with the DiT folder `dit` ([`detect_dit`])
+    /// in place of `acestep-v15-turbo/`: the SFT or base DiT.
+    pub fn open_with_parts(
+        path: &Path,
+        vae: Option<&Path>,
+        dit: Option<&Path>,
+        device: Device,
+    ) -> AudioResult<Self> {
+        if let Some(dir) = dit.filter(|d| !detect_dit(d)) {
+            return Err(SpeechError::BadConfig {
+                field: dir.display().to_string(),
+                why: "not an ACE-Step 1.5 DiT folder (config.json, model.safetensors, \
+                      silence_latent.pt)"
+                    .into(),
+            });
+        }
         if !detect(path) {
             return Err(SpeechError::BadConfig {
                 field: path.display().to_string(),
@@ -272,13 +317,18 @@ impl AceStep15Runner {
             })),
         };
         Ok(Self {
-            model: AceStep15::load_with_vae(path, vae, backend)?,
+            model: AceStep15::load_with_parts(path, vae, dit, backend)?,
             device,
         })
     }
 
     pub fn device(&self) -> Device {
         self.device
+    }
+
+    /// Whether the loaded DiT is turbo (8 fixed steps, no guidance).
+    pub fn is_turbo(&self) -> bool {
+        self.model.is_turbo()
     }
 
     /// Renders one request. `progress` sees each stage first and cancels
@@ -312,13 +362,14 @@ impl AceStep15Runner {
 /// widened to f32 on the host, the VAE as host f32 plus its device copy and
 /// phase-split transposed weights, and a 512 MiB reserve. Checked against a
 /// measured session footprint in the runtime tests.
-pub fn open_bytes(path: &Path, vae: Option<&Path>) -> Result<u64, String> {
+pub fn open_bytes(path: &Path, vae: Option<&Path>, dit: Option<&Path>) -> Result<u64, String> {
     let size = |p: std::path::PathBuf| -> Result<u64, String> {
         std::fs::metadata(&p)
             .map(|m| m.len())
             .map_err(|e| format!("{}: {e}", p.display()))
     };
-    let dit = size(path.join("acestep-v15-turbo").join("model.safetensors"))?;
+    let dit_dir = dit.map_or_else(|| path.join("acestep-v15-turbo"), Path::to_path_buf);
+    let dit = size(dit_dir.join("model.safetensors"))?;
     let text = size(path.join("Qwen3-Embedding-0.6B").join("model.safetensors"))?;
     let vae_dir = vae.map_or_else(|| path.join("vae"), Path::to_path_buf);
     let vae = vae_bf16_bytes(&vae_dir.join("diffusion_pytorch_model.safetensors"))?;
@@ -414,19 +465,19 @@ mod tests {
         let weights = "diffusion_pytorch_model.safetensors";
         tiny_safetensors(&root.join("vae").join(weights), "BF16", 2, 1000);
         tiny_safetensors(&root.join("scrag").join(weights), "F32", 4, 1000);
-        let official = open_bytes(&root, None).unwrap();
+        let official = open_bytes(&root, None, None).unwrap();
         assert_eq!(official, 100 + 2 * 10 + 3 * 2000 + (512 << 20));
         assert_eq!(
-            open_bytes(&root, Some(&root.join("scrag"))).unwrap(),
+            open_bytes(&root, Some(&root.join("scrag")), None).unwrap(),
             official
         );
         // A bigger VAE counts as bigger.
         tiny_safetensors(&root.join("scrag").join(weights), "F32", 4, 2000);
         assert_eq!(
-            open_bytes(&root, Some(&root.join("scrag"))).unwrap(),
+            open_bytes(&root, Some(&root.join("scrag")), None).unwrap(),
             official + 3 * 2000
         );
-        assert!(open_bytes(&root, Some(&root.join("missing"))).is_err());
+        assert!(open_bytes(&root, Some(&root.join("missing")), None).is_err());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -442,6 +493,8 @@ mod tests {
             key_scale: "",
             time_signature: "",
             shift: SHIFT,
+            steps: None,
+            guidance: None,
             dcw: true,
             source: None,
             variation: None,
@@ -458,6 +511,7 @@ mod tests {
             (None, "", "", 3.0)
         );
         assert_eq!(got.dcw, Some(Dcw::TURBO));
+        assert_eq!((got.steps, got.guidance), (None, None));
         assert!(got.noise.is_none());
         assert!(got.source.is_none());
         assert!(got.variation.is_none());
@@ -467,7 +521,13 @@ mod tests {
             bpm: Some(96),
             key_scale: "F# minor",
             time_signature: "6",
-            shift: 1.0,
+            shift: 1.5,
+            steps: Some(50),
+            guidance: Some(Guidance {
+                scale: 4.0,
+                start: 0.1,
+                end: 0.9,
+            }),
             dcw: false,
             source: Some(Source {
                 pcm: &[0.5, -0.5],
@@ -491,9 +551,18 @@ mod tests {
         let got = text2music_request(&set);
         assert_eq!(
             (got.bpm, got.key_scale, got.time_signature, got.shift),
-            (Some(96), "F# minor", "6", 1.0)
+            (Some(96), "F# minor", "6", 1.5)
         );
         assert_eq!(got.dcw, None);
+        assert_eq!(got.steps, Some(50));
+        assert_eq!(
+            got.guidance,
+            Some(Guidance {
+                scale: 4.0,
+                start: 0.1,
+                end: 0.9
+            })
+        );
         let s = got.source.expect("source reaches the pipeline");
         assert_eq!((s.pcm.len(), s.sample_rate, s.channels), (2, 44_100, 2));
         assert_eq!((s.cover_strength, s.noise_strength), (0.25, 0.75));

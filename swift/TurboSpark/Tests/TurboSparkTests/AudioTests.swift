@@ -206,6 +206,10 @@ final class AudioTests: XCTestCase {
         XCTAssertThrowsError(try AudioSession(modelPath: model, task: .music, vaePath: model)) {
             XCTAssertTrue(String(describing: $0).contains("applies only to ACE-Step"), "\($0)")
         }
+        // So does the DiT choice, under its own key.
+        XCTAssertThrowsError(try AudioSession(modelPath: model, task: .music, ditPath: model)) {
+            XCTAssertTrue(String(describing: $0).contains("DiT choice applies only to ACE-Step"), "\($0)")
+        }
         let session = try AudioSession(modelPath: model, task: .music, expectedFamily: "minimax_music3")
         defer { session.close() }
         var request = AudioRequest(task: .music)

@@ -46,6 +46,12 @@
 //!   latents are blended into the source at the region's edges, and the
 //!   decoded audio outside the region is the source waveform itself.
 //!
+//! The SFT and base DiTs ([`AceStep15::load_with_parts`]) share turbo's
+//! network and differ in sampling (`modeling_acestep_v15_base.py`):
+//! [`Text2Music::steps`] steps of a `linspace` schedule at any shift, and
+//! classifier-free guidance with APG ([`super::guidance`]); a repaint
+//! injects on its last step too.
+//!
 //! Not reproduced: torch's RNG (the initial noise comes from [`gaussian`]
 //! or the caller, so a seed does not give upstream's audio). Upstream's
 //! DCW sampler correction is available ([`Text2Music::dcw`]); upstream
@@ -59,9 +65,10 @@ use turbospark_model_io::safetensors::SafetensorsFile;
 
 use super::dcw::Dcw;
 use super::dit::{
-    cover_noise_start, cover_switch_step, renoise, sample_turbo_with, turbo_schedule,
-    ConditionEncoder, Conditioning, Dit, Injection, StepCondition,
+    cover_noise_start, cover_noise_start_in, cover_switch_step, renoise, sample, turbo_schedule,
+    ConditionEncoder, Conditioning, Dit, Guided, Injection, Sampling, StepCondition,
 };
+use super::guidance::{self, Guidance};
 use super::prompt::{
     caption_prompt, lyric_prompt, Metas, PromptTokenizer, Task, DEFAULT_DIT_INSTRUCTION,
 };
@@ -92,6 +99,9 @@ const DECODE_OVERLAP: usize = 64;
 const ENCODE_CHUNK: usize = 30 * SAMPLE_RATE as usize;
 const ENCODE_OVERLAP: usize = 2 * SAMPLE_RATE as usize;
 /// Separates the VAE posterior draw from the diffusion noise of one seed.
+/// Turbo's fixed step count (`fix_nfe`).
+const TURBO_STEPS: usize = 8;
+
 const VAE_SEED: u64 = 0x5EED_50DA_7A1E_0001;
 
 /// The song a restyle keeps the melody, rhythm and structure of.
@@ -126,8 +136,16 @@ pub struct Text2Music<'a> {
     pub time_signature: &'a str,
     /// Ignored with a `source`, which sets the length.
     pub duration_seconds: f64,
-    /// Turbo shift; rounded to the trained 1, 2 or 3.
+    /// Timestep shift. Turbo rounds it to the trained 1, 2 or 3; the
+    /// SFT and base DiTs take any positive value.
     pub shift: f32,
+    /// Sampling steps. Turbo runs 8 and refuses any other count; SFT and
+    /// base take 1 through [`guidance::MAX_STEPS`] (default
+    /// [`guidance::BASE_STEPS`]).
+    pub steps: Option<usize>,
+    /// Classifier-free guidance, SFT and base only (default
+    /// [`Guidance::default`]); turbo refuses a scale above 1.
+    pub guidance: Option<Guidance>,
     pub seed: u64,
     /// Initial latent noise `[frames, 64]`, replacing the seeded draw
     /// (parity tests replay a reference draw).
@@ -255,6 +273,9 @@ pub struct AceStep15 {
     dit_weights: std::path::PathBuf,
     config: AceConfig,
     backend: Option<Rc<dyn ComputeBackend>>,
+    /// `null_condition_emb` `[hidden]` of a non-turbo DiT, the encoder
+    /// state of guidance's unconditional row; `None` for turbo.
+    null_condition: Option<Vec<f32>>,
 }
 
 /// A restyle's or repaint's encoded source.
@@ -286,7 +307,20 @@ impl AceStep15 {
         vae_dir: Option<&Path>,
         backend: Option<Rc<dyn ComputeBackend>>,
     ) -> Result<Self> {
-        let dit_dir = root.join("acestep-v15-turbo");
+        Self::load_with_parts(root, vae_dir, None, backend)
+    }
+
+    /// [`Self::load_with_vae`] with the DiT read from `dit_dir` instead of
+    /// `acestep-v15-turbo/`: a folder holding `config.json`,
+    /// `model.safetensors` and `silence_latent.pt`, such as the SFT or
+    /// base checkpoint. A non-turbo DiT samples with guidance.
+    pub fn load_with_parts(
+        root: &Path,
+        vae_dir: Option<&Path>,
+        dit_dir: Option<&Path>,
+        backend: Option<Rc<dyn ComputeBackend>>,
+    ) -> Result<Self> {
+        let dit_dir = dit_dir.map_or_else(|| root.join("acestep-v15-turbo"), Path::to_path_buf);
         let read_json = |path: &Path| -> Result<serde_json::Value> {
             let text = std::fs::read_to_string(path).map_err(|e| SpeechError::BadConfig {
                 field: path.display().to_string(),
@@ -298,11 +332,6 @@ impl AceStep15 {
             })
         };
         let config = AceConfig::from_json(&read_json(&dit_dir.join("config.json"))?)?;
-        if !config.is_turbo {
-            return Err(SpeechError::Unsupported {
-                why: "only the turbo checkpoint is ported (8-step schedule, no CFG)".into(),
-            });
-        }
         let acoustic = config.audio_acoustic_hidden_dim;
         // The checkpoint's pickle is read structurally (no unpickling); a
         // trusted conversion to safetensors is accepted when that is all
@@ -333,7 +362,7 @@ impl AceStep15 {
         } else {
             return Err(SpeechError::BadConfig {
                 field: "silence_latent.pt".into(),
-                why: "missing from acestep-v15-turbo/".into(),
+                why: format!("missing from {}", dit_dir.display()),
             });
         };
         if frames < REFERENCE_FRAMES {
@@ -350,6 +379,15 @@ impl AceStep15 {
         };
         let cond = ConditionEncoder::load(&loader, &config)?;
         let dit = Dit::load(&loader, &config)?;
+        let null_condition = if config.is_turbo {
+            None
+        } else {
+            Some(load_tensor(
+                &file,
+                "null_condition_emb",
+                &[1, 1, config.hidden_size],
+            )?)
+        };
 
         let vae_dir = vae_dir.map_or_else(|| root.join("vae"), Path::to_path_buf);
         let vae_config = OobleckConfig::from_json(&read_json(&vae_dir.join("config.json"))?)?;
@@ -389,7 +427,13 @@ impl AceStep15 {
             dit_weights: dit_dir.join("model.safetensors"),
             config,
             backend,
+            null_condition,
         })
+    }
+
+    /// Whether the DiT is the 8-step turbo one (no guidance).
+    pub fn is_turbo(&self) -> bool {
+        self.null_condition.is_none()
     }
 
     /// Prepares and encodes a restyle's or repaint's source, padded with
@@ -518,6 +562,35 @@ impl AceStep15 {
         out
     }
 
+    /// Checks steps, shift and guidance against the loaded DiT. `None`
+    /// for turbo (its fixed schedule), else the step count.
+    fn check_sampling(&self, req: &Text2Music<'_>) -> Result<Option<usize>> {
+        let bad = |why: String| Err(SpeechError::Input { why });
+        if !(req.shift.is_finite() && req.shift > 0.0) {
+            return bad(format!("shift {} must be above 0", req.shift));
+        }
+        if self.is_turbo() {
+            if req.steps.is_some_and(|n| n != TURBO_STEPS) {
+                return bad(format!("the turbo DiT runs {TURBO_STEPS} steps"));
+            }
+            if req.guidance.is_some_and(|g| g.is_active()) {
+                return bad("the turbo DiT takes no guidance".into());
+            }
+            return Ok(None);
+        }
+        let steps = req.steps.unwrap_or(guidance::BASE_STEPS);
+        if !(1..=guidance::MAX_STEPS).contains(&steps) {
+            return bad(format!(
+                "{steps} steps; the SFT and base DiTs take 1 through {}",
+                guidance::MAX_STEPS
+            ));
+        }
+        if let Some(g) = &req.guidance {
+            g.check()?;
+        }
+        Ok(Some(steps))
+    }
+
     /// Latent frames for a duration, as upstream sizes its silent target.
     pub fn frames_for(duration_seconds: f64) -> usize {
         let samples = (duration_seconds * SAMPLE_RATE as f64) as usize;
@@ -554,6 +627,7 @@ impl AceStep15 {
                 }
             }
         }
+        let steps = self.check_sampling(req)?;
         if let Some(v) = req.variation {
             if !(0.0..=1.0).contains(&v.strength) {
                 return Err(SpeechError::Input {
@@ -676,6 +750,22 @@ impl AceStep15 {
             Some(text) => Some((condition(text)?, self.context(&silence))),
             None => None,
         };
+        // Guidance's unconditional rows: every encoder state of each
+        // condition replaced by null_condition_emb, then embedded.
+        let guidance = req.guidance.unwrap_or_default();
+        let null_states = |enc_seq: usize| -> Result<Option<Vec<f32>>> {
+            match (&self.null_condition, guidance.is_active()) {
+                (Some(null), true) => Ok(Some(
+                    self.dit.embed_condition(&null.repeat(enc_seq), enc_seq)?,
+                )),
+                _ => Ok(None),
+            }
+        };
+        let null_primary = null_states(enc_seq)?;
+        let null_plain = match &plain {
+            Some(((_, seq), _)) => null_states(*seq)?,
+            None => None,
+        };
         let noise = match req.noise {
             Some(n) if n.len() == frames * a => n.to_vec(),
             Some(n) => {
@@ -697,10 +787,14 @@ impl AceStep15 {
         };
         // A noise strength starts part way down the schedule, from the
         // source latents themselves (not the FSQ hints).
-        let entry = req
-            .source
-            .as_ref()
-            .and_then(|s| cover_noise_start(req.shift, s.noise_strength));
+        let full_schedule = match steps {
+            None => turbo_schedule(req.shift).to_vec(),
+            Some(n) => guidance::schedule(n, req.shift),
+        };
+        let entry = req.source.as_ref().and_then(|s| match steps {
+            None => cover_noise_start(req.shift, s.noise_strength),
+            Some(_) => cover_noise_start_in(&full_schedule, s.noise_strength),
+        });
         let (noise, skip) = match (entry, &encoded) {
             (Some((skip, t)), Some(e)) => (renoise(&e.latents, &noise, t), skip),
             _ => (noise, 0),
@@ -708,8 +802,7 @@ impl AceStep15 {
         timings.condition = started.elapsed();
 
         let started = Instant::now();
-        let schedule = turbo_schedule(req.shift);
-        let schedule = &schedule[skip..];
+        let schedule = &full_schedule[skip..];
         let total = schedule.len();
         // The switch step counts the steps that remain.
         let switch = req
@@ -737,20 +830,52 @@ impl AceStep15 {
             }),
             _ => None,
         };
+        let guided = null_primary.as_ref().map(|null| Guided {
+            guidance,
+            null_primary: StepCondition {
+                context: &context,
+                enc: null,
+                enc_seq,
+            },
+            null_fallback: match (&plain, &null_plain) {
+                (Some(((_, seq), context)), Some(null)) => Some(StepCondition {
+                    context,
+                    enc: null,
+                    enc_seq: *seq,
+                }),
+                _ => None,
+            },
+        });
+        // A guided run whose switch step lies past the schedule never
+        // uses the fallback; keep both or neither.
+        let (fallback, guided) = match (fallback, guided) {
+            (None, Some(g)) => (
+                None,
+                Some(Guided {
+                    null_fallback: None,
+                    ..g
+                }),
+            ),
+            other => other,
+        };
         let mut cancelled = false;
-        let latents = sample_turbo_with(
+        let latents = sample(
             &self.dit,
             &noise,
             frames,
-            schedule,
-            StepCondition {
-                context: &context,
-                enc: &enc,
-                enc_seq,
+            &Sampling {
+                schedule,
+                primary: StepCondition {
+                    context: &context,
+                    enc: &enc,
+                    enc_seq,
+                },
+                fallback,
+                dcw: req.dcw,
+                inject,
+                guided,
+                inject_last_step: !self.is_turbo(),
             },
-            fallback,
-            req.dcw,
-            inject,
             |index| {
                 let go = progress(Stage::Step { index, total });
                 cancelled |= !go;

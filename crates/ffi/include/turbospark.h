@@ -2252,6 +2252,7 @@ typedef struct TsAudioJob TsAudioJob;
  * temperature, top_p, top_k, max_frames, reference_sample_rate,
  * input_sample_rate, input_channels, consent, bpm, key_scale,
  * time_signature, shift, dcw, cover_strength, cover_noise_strength,
+ * guidance_scale, guidance_interval_start, guidance_interval_end,
  * variation_seed, variation_strength, repaint_start_seconds,
  * repaint_end_seconds, repaint_strength; an unrecognised key is refused. Voice
  * cloning requires consent: true (the caller has the right to use the
@@ -2293,7 +2294,7 @@ typedef struct TsAudioJob TsAudioJob;
  *
  * ACE-STEP 1.5 (task "music", family "ace_step15", stereo 48 kHz out).
  * Without PCM it generates from text: duration_seconds is required, above 0
- * through 600. For both kinds of job steps is unset or 8, and context_size
+ * through 600. For both kinds of job steps is unset or 8 (turbo; see SFT AND BASE), and context_size
  * and max_frames are refused. Optional, and refused by every other family: bpm (30 through 300; unset puts N/A in the prompt), key_scale
  * (non-blank, at most 32 bytes, no control characters), time_signature ("2",
  * "3", "4" or "6"), shift (exactly 1, 2 or 3; unset 3) and dcw (bool, the
@@ -2304,6 +2305,16 @@ typedef struct TsAudioJob TsAudioJob;
  * seed's take and 0 repeats it. The result's caption_truncated and
  * lyrics_truncated say the text was cut to the model's token limit. A long
  * duration can still be refused by memory admission when the job runs.
+ *
+ * ACE-STEP 1.5 SFT AND BASE (a session opened with the dit option). The
+ * turbo rules above for steps, shift and dcw become: steps 1 through 200
+ * (unset 32), shift 1 through 5 (unset 3), dcw unset false. guidance_scale
+ * (1 through 15, unset 7; 1 runs no guidance) sets classifier-free guidance
+ * (APG), applied only at schedule timesteps from guidance_interval_start
+ * through guidance_interval_end (each 0 through 1, start not after end,
+ * unset 0 and 1; 1 is the noisy end). A guided step runs the DiT twice. A
+ * turbo session refuses the three guidance keys and every other family
+ * refuses them.
  *
  * ACE-STEP 1.5 RESTYLE (upstream "cover" / Remix). With PCM appended, the
  * new caption and lyrics render a take that keeps the source song's melody,
@@ -2424,7 +2435,12 @@ int ts_audio_install_with_options(const char *identity_json, const char *options
    that replaces an ACE-Step 1.5 checkpoint's own for encoding sources and
    decoding songs, such as the "ace-step15-scragvae" install. A managed folder
    is verified like the model and must be an "ace_step15_vae" install; every
-   other model refuses the option. */
+   other model refuses the option.
+   Optional dit: a DiT folder (config.json, model.safetensors,
+   silence_latent.pt) that replaces an ACE-Step 1.5 checkpoint's turbo DiT,
+   such as the "ace-step15-sft" or "ace-step15-base" install. A managed
+   folder is verified like the model and must be an "ace_step15_dit"
+   install; every other model refuses the option. */
 int ts_audio_session_open(const char *path, const char *options_json, TsAudioSession **out);
 /* A cancel request for one ts_audio_session_open_cancellable call. Create it
  * before the open, press Stop from any thread with _cancel (never blocks, a

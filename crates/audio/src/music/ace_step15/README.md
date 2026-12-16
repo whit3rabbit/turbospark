@@ -44,6 +44,9 @@ ACE-Step-specific request handling.
 | VAE reference | diffusers 0.37.1 `AutoencoderOobleck` (upstream `uv.lock`) |
 | Second reference | upstream `acestep/models/mlx/` (MLX VAE and DiT ports) and `ServeurpersoCom/acestep.cpp` (MIT, GGML) |
 | ScragVAE (optional decoder) | `scragnog/Ace-Step-1.5-ScragVAE` at `0547ba36ff72b94ca3db3fa9194a59899ca37e5c`, MIT (model card); the pin ACE-Music's `addons.json` uses |
+| SFT DiT (optional) | `ACE-Music/acestep-v15-sft` at `c410d249e71ea9385a7b586865e65b1473e1098d`, MIT (model card) |
+| Base DiT (optional) | `ACE-Music/acestep-v15-base` at `e432212fec32b8965a14ffa57ae653438d6abd14`, MIT (model card) |
+| Guided sampler reference | upstream `acestep/models/sft/modeling_acestep_v15_base.py` (`generate_audio`) and `acestep/models/common/apg_guidance.py` |
 
 The Apple Silicon fork `clockworksquirrel/ace-step-apple-silicon` is a
 PyTorch MPS fork behind upstream (no XL, old parameter names). It is
@@ -132,7 +135,9 @@ in the repository `NOTICE`.
    up to 600 s), so its refusals are 400s. The route still has no fields
    for bpm, key, meter, shift, dcw, restyle or variation.
 
-Later: base checkpoint, the 5Hz LM planner (Qwen3), quantized DiT, XL.
+The SFT and base DiTs with guidance are **done** (see SFT and base DiTs).
+Later: the 5Hz LM planner (Qwen3), the base DiT's extract, lego and
+complete tasks, quantized DiT, XL.
 
 ## Text2music pipeline (`pipeline.rs`, `prompt.rs`)
 
@@ -378,6 +383,75 @@ alike.
   reference with the official VAE, the same gate fails at 0.21 audio error.
   Nobody has listened to a ScragVAE take yet.
 
+## SFT and base DiTs (guidance)
+
+`acestep-v15-sft` and `acestep-v15-base` are the same 2B DiT as turbo: the
+config differs only in `is_turbo: false`, every tensor name and shape
+matches, and the silence latent is byte-identical. Both ship as a bare DiT
+folder (`config.json`, `model.safetensors`, `silence_latent.pt`), which
+`AceStep15::load_with_parts` reads in place of `acestep-v15-turbo/`; the
+text encoder and VAE still come from the turbo install. A non-turbo DiT
+also loads `null_condition_emb` ([1, 1, 2048], present in turbo too).
+
+The guided sampler (`dit::sample` with `Guided`, `guidance.rs`) follows
+upstream's non-turbo `generate_audio` with its UI defaults:
+
+- Schedule: `linspace(1, 0, steps + 1)` in f32 with the shift map
+  `s*t / (1 + (s-1)*t)`, `s - 1` taken in f64 from the typed decimal, as
+  torch does with a Python float. Bit-identical to torch on six
+  (steps, shift) pairs.
+- Classifier-free guidance as a second forward with every encoder state
+  replaced by `null_condition_emb` (same context and masks), combined by
+  APG: momentum -0.75 created once per run and updated only on guided
+  steps, norm threshold 2.5 per channel over time, projection in f64, eta
+  0. Guidance applies only at timesteps inside `[start, end]`; outside,
+  the conditional velocity is used and the null forward is skipped.
+- Euler steps, the last one to t = 0. DCW off by default (upstream's
+  non-turbo default); a request can still turn it on.
+- Repaint injects the noised source on the final step too (t = 0);
+  turbo's sampler does not, and keeps its behavior.
+- Defaults: guidance 7 over 0 to 1, shift 3, steps 32 when unset (upstream's
+  base preset; its SFT preset uses 50). Steps 1 to 200, shift 1 to 5,
+  guidance 1 to 15. Turbo refuses steps other than 8 and any guidance.
+
+- Catalog: `ace-step15-sft` and `ace-step15-base` (family `ace_step15_dit`,
+  `can_run` false, 4 files, 4.79 GB each). The FFI `dit` open option takes
+  the folder, verifies a managed one and refuses another family's install;
+  every model but ACE-Step refuses it. CLI `--dit ALIAS_OR_DIR` with
+  `--guidance`, `--guidance-start`, `--guidance-end` and a free `--steps`.
+- Admission counts the replacing DiT's file, the same size as turbo's.
+  Measured open footprint with the SFT DiT: 7.65 GiB against the 8.12 GiB
+  estimate (M4 Max, one run). A guided step runs the DiT twice, so
+  sampling takes about twice turbo's time per step: SFT at 50 steps
+  rendered 10 s in 39 s of sampling on Metal (host on battery, one run).
+- Gates (M4 Max, upstream references made by `--dit`):
+
+  | Gate | CPU | Metal |
+  |---|---|---|
+  | APG, four cases over momentum steps | worst 1.7e-7 | n/a |
+  | Schedule bits, six (steps, shift) pairs | identical | n/a |
+  | Text2music SFT, 50 steps, guidance 7, latents / audio | not run | 2.0e-5 / 1.4e-4 |
+  | Text2music base, 32 steps, guidance 5.5 over 0.2 to 0.85, shift 2.5 | not run | 8.4e-6 / 2.1e-5 |
+  | Restyle SFT, 20 steps, s50_n00 / s50_n20, latents / audio | not run | 9.9e-5 / 2.1e-4, 2.3e-4 / 1.5e-3 |
+  | Repaint SFT, 2 steps, r_s50 / r_s00, latents / audio | 1.7e-4 / 6.2e-4, 8.3e-5 / 6.3e-4 | 1.3e-4 / 5.7e-4, 7.3e-5 / 6.6e-4 |
+
+  Mutations: dropping the APG momentum, the norm cap or the projection
+  fails the APG fixture (momentum alone moves it by 0.60); dropping the
+  last-step injection moves the 2-step r_s00 repaint latents by 0.28.
+- The guided repaint is gated at 2 steps because the 50-step repaint
+  trajectory amplifies f32 rounding. At 50 steps against upstream, Metal
+  and CPU both land at latents 9.3e-4 (r_s50) and 1.0e-2 (r_s00), while
+  Metal and CPU agree with each other to 2.6e-5. A per-step trace shows the
+  Rust and torch velocities differing by 3e-5 to 5e-5 for 24 steps, then
+  growing 3x to 10x per step over steps 25 to 29 and at step 46. Upstream
+  itself, with its velocity nudged by a random 4e-5, diverges from its own
+  run at the same steps (2.2e-5 to 5.4e-5 over 28 to 29, 8.7e-5 to 2.0e-4
+  over 45 to 47). Feeding upstream's source latents (the VAE encode
+  differs by 1.3e-5) cuts the r_s00 error from 1.0e-2 to 3.2e-3. So the
+  long run measures the model's sensitivity, not the port; the 2-step
+  references check the same logic at turbo's bounds.
+- Nobody has listened to an SFT or base take yet.
+
 ## Runtime session (`crates/runtime/src/ace_step15.rs`)
 
 - Detection: a directory with `acestep-v15-turbo/` (config and weights),
@@ -390,6 +464,10 @@ alike.
   `bpm` (30 to 300), `key_scale` (non-blank, at most 32 bytes, no control
   characters), `time_signature` (`2`, `3`, `4`, `6`), `shift` (1, 2 or 3;
   default 3) and `dcw` (default on). `steps` must be unset or 8;
+  a session opened with the `dit` option (SFT or base) instead takes
+  `steps` 1 to 200, `shift` 1 to 5, `dcw` default off and
+  `guidance_scale`, `guidance_interval_start` and `guidance_interval_end`,
+  which a turbo session refuses;
   `context_size` and `max_frames` are refused, as are the Drama 3 sampler
   fields. PCM means restyle (above).
 - Over-length caption or lyrics are truncated, as upstream does, and the
@@ -514,6 +592,32 @@ export TURBOSPARK_ACE_STEP15_ROOT=<ckpt> TURBOSPARK_ACE_STEP15_VAE_DIR=<scrag>
 TURBOSPARK_ACE_STEP15_E2E_DCW_REF=<out>/scrag-t2m TURBOSPARK_ACE_STEP15_REPAINT_REF=<out>/scrag-repaint \
   cargo test --release -p turbospark-runtime --test ace_step15_metal -- --ignored --test-threads=1 \
   real_metal_vae_matches_reference text2music_dcw repaint
+```
+
+SFT and base (`<sft>`, `<base>`: their install or download folders).
+`gen_ace_step15_guidance_fixtures.py` writes the APG and schedule fixtures
+(`crates/audio/testdata/ace_step15_guidance/`, checked by default). The
+Metal and CPU tests load the DiT from `TURBOSPARK_ACE_STEP15_DIT_DIR`. A
+guided repaint reference uses `--steps 2` (see SFT and base DiTs):
+
+```sh
+../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_guidance_fixtures.py ../ACE-Step-1.5
+../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_e2e_reference.py \
+  ../ACE-Step-1.5 <ckpt> <out>/sft-t2m --dit <sft>
+../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_e2e_reference.py \
+  ../ACE-Step-1.5 <ckpt> <out>/base-t2m --dit <base> --steps 32 --guidance 5.5 --interval 0.2 0.85 --shift 2.5
+../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_e2e_reference.py \
+  ../ACE-Step-1.5 <ckpt> <out>/sft-cover --cover <wav> --dit <sft> --steps 20
+../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_e2e_reference.py \
+  ../ACE-Step-1.5 <ckpt> <out>/sft-repaint --repaint <wav> --dit <sft> --steps 2
+export TURBOSPARK_ACE_STEP15_ROOT=<ckpt> TURBOSPARK_ACE_STEP15_DIT_DIR=<sft>
+TURBOSPARK_ACE_STEP15_GUIDED_REF=<out>/sft-t2m TURBOSPARK_ACE_STEP15_COVER_REF=<out>/sft-cover \
+TURBOSPARK_ACE_STEP15_REPAINT_REF=<out>/sft-repaint \
+  cargo test --release -p turbospark-runtime --test ace_step15_metal -- --ignored --test-threads=1 \
+  guided_text2music restyle_matches repaint_matches
+TURBOSPARK_ACE_STEP15_DIT_DIR=<base> TURBOSPARK_ACE_STEP15_GUIDED_REF=<out>/base-t2m \
+  cargo test --release -p turbospark-runtime --test ace_step15_metal -- --ignored guided_text2music
+cargo test --release -p turbospark-runtime --test ace_step15_session -- --ignored guided
 ```
 
 Tiny fixtures (`crates/audio/testdata/ace_step15_vae/`, `ace_step15_dit/`):

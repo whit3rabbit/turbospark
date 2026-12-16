@@ -55,6 +55,8 @@ fn run_e2e(refdir_var: &str, dcw: Option<super::dcw::Dcw>, wav: &str, audio_tol:
                 time_signature: req["time_signature"].as_str().unwrap(),
                 duration_seconds: req["duration"].as_f64().unwrap(),
                 shift: req["shift"].as_f64().unwrap() as f32,
+                steps: None,
+                guidance: None,
                 seed: 0,
                 noise: Some(&noise),
                 variation: None,
@@ -170,6 +172,8 @@ fn real_restyle_matches_reference() {
                     time_signature: req["time_signature"].as_str().unwrap(),
                     duration_seconds: 0.0,
                     shift: req["shift"].as_f64().unwrap() as f32,
+                    steps: None,
+                    guidance: None,
                     seed: 0,
                     noise: Some(&noise),
                     variation: None,
@@ -223,6 +227,21 @@ fn real_restyle_matches_reference() {
     }
 }
 
+/// The step count of a `--dit` (SFT or base) reference; `None` for turbo.
+fn guided_steps(req: &serde_json::Value) -> Option<usize> {
+    req["guided"]["infer_steps"].as_u64().map(|s| s as usize)
+}
+
+/// The guidance of a `--dit` (SFT or base) reference; `None` for turbo.
+fn guided(req: &serde_json::Value) -> Option<super::guidance::Guidance> {
+    let g = req.get("guided").filter(|g| !g.is_null())?;
+    Some(super::guidance::Guidance {
+        scale: g["diffusion_guidance_scale"].as_f64().unwrap() as f32,
+        start: g["cfg_interval_start"].as_f64().unwrap() as f32,
+        end: g["cfg_interval_end"].as_f64().unwrap() as f32,
+    })
+}
+
 /// Bounds for repaint source latents, final latents and audio, the restyle
 /// gate's. Measured worst on CPU (M4 Max): 1.30e-5, 2.19e-4 (the extend,
 /// x_s30), 6.09e-4.
@@ -234,16 +253,26 @@ const REPAINT_TOL: [f32; 3] = [4e-5, 5e-4, 3e-3];
 /// replayed posterior and diffusion noise, upstream's turbo file with DCW,
 /// one region inside the source at strength 0.5, one extend at 0.3 (a
 /// rounding tie in the crossfade), one region at 1.0 (no blend, no
-/// injection, a hard splice).
+/// injection, a hard splice). A `--dit` reference (TURBOSPARK_ACE_STEP15_DIT_DIR)
+/// holds a region at 0.5 and one at 0.0 (injection on every step, the last
+/// included) and is made with `--steps 2`, as the device gate explains.
+/// Measured on CPU at 2 steps: latents 1.7e-4, audio 6.3e-4.
 #[test]
 #[ignore = "needs TURBOSPARK_ACE_STEP15_ROOT and TURBOSPARK_ACE_STEP15_REPAINT_REF; CPU, minutes"]
 fn real_repaint_matches_reference() {
     let root = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_ROOT").unwrap());
     let refs = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_REPAINT_REF").unwrap());
-    let mut model = AceStep15::load(&root, None).unwrap();
+    // A `--dit` reference (SFT or base) needs that DiT folder.
+    let dit = std::env::var("TURBOSPARK_ACE_STEP15_DIT_DIR")
+        .ok()
+        .map(PathBuf::from);
+    let mut model = AceStep15::load_with_parts(&root, None, dit.as_deref(), None).unwrap();
     let mut worst = [0.0f32; 3];
-    for case in ["r_s50", "x_s30", "r_s100"] {
+    for case in ["r_s50", "x_s30", "r_s100", "r_s00"] {
         let dir = refs.join(case);
+        if !dir.is_dir() {
+            continue;
+        }
         let req: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("request.json")).unwrap())
                 .unwrap();
@@ -287,10 +316,15 @@ fn real_repaint_matches_reference() {
                     time_signature: req["time_signature"].as_str().unwrap(),
                     duration_seconds: 0.0,
                     shift: req["shift"].as_f64().unwrap() as f32,
+                    steps: guided_steps(&req),
+                    guidance: guided(&req),
                     seed: 0,
                     noise: Some(&noise),
                     variation: None,
-                    dcw: Some(super::dcw::Dcw::TURBO),
+                    dcw: req["dcw"]
+                        .as_bool()
+                        .unwrap_or(true)
+                        .then_some(super::dcw::Dcw::TURBO),
                     source: Some(Source {
                         pcm: &pcm,
                         sample_rate: SAMPLE_RATE,

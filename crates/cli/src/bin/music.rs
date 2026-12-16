@@ -12,7 +12,7 @@ use audio::Waveform;
 use catalog::Store;
 
 const USAGE: &str = "\
-turbospark-music: generate music (MiniMax Music 3 or ACE-Step 1.5 Turbo)
+turbospark-music: generate music (MiniMax Music 3 or ACE-Step 1.5)
 
 USAGE:
     turbospark-music generate --model ALIAS_OR_DIR --caption TEXT \\
@@ -24,7 +24,8 @@ USAGE:
         [--source WAV [--cover-strength S] [--cover-noise-strength S]] \\
         [--variation-seed N --variation-strength S] \\
         [--source WAV --repaint-start S --repaint-end S [--repaint-strength S]] \\
-        [--vae ALIAS_OR_DIR]
+        [--vae ALIAS_OR_DIR] \\
+        [--dit ALIAS_OR_DIR [--guidance S] [--guidance-start T] [--guidance-end T]]
 
 The model must be a pinned music profile installed by
 `turbospark-model pull-audio` (minimax-music3-*, ace-step15-turbo), or a
@@ -52,6 +53,13 @@ do not apply to a repaint.
 --vae ALIAS_OR_DIR replaces the checkpoint's VAE, which encodes --source and
 decodes the song: ace-step15-scragvae (installed by `turbospark-model
 pull-audio`) or a folder with config.json and diffusion_pytorch_model.safetensors.
+--dit ALIAS_OR_DIR replaces the turbo DiT: ace-step15-sft, ace-step15-base or
+a folder with config.json, model.safetensors and silence_latent.pt. These run
+classifier-free guidance (APG), two DiT forwards a step: --steps is 1 to 200
+(default 32; upstream's SFT preset uses 50), --guidance 1 to 15 (default 7,
+1 is off), applied at timesteps --guidance-start to --guidance-end (0 to 1,
+default 0 and 1; 1 is the noisy end), and DCW is off. Turbo refuses the
+guidance flags.
 The rest of this text describes MiniMax Music 3 (44.1 kHz stereo).
 Lyrics are required. Use `[instrumental]` explicitly for instrumental output.
 --wav-format pcm16 (default) rounds to 16-bit integers; float32 writes the
@@ -102,6 +110,12 @@ struct GenerateOptions {
     repaint_strength: Option<f64>,
     /// ACE-Step VAE replacing the checkpoint's: an alias or a folder.
     vae: Option<String>,
+    /// ACE-Step DiT replacing turbo (SFT or base): an alias or a folder.
+    dit: Option<String>,
+    /// ACE-Step SFT and base guidance scale and interval.
+    guidance: Option<f32>,
+    guidance_start: Option<f32>,
+    guidance_end: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,6 +184,10 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
     let mut repaint_end = None;
     let mut repaint_strength = None;
     let mut vae = None;
+    let mut dit = None;
+    let mut guidance = None;
+    let mut guidance_start = None;
+    let mut guidance_end = None;
     let mut index = 1usize;
     while index < args.len() {
         let flag = args[index].as_str();
@@ -282,7 +300,23 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
             "--language" => set_once(&mut language, value()?.to_string(), flag)?,
             "--source" => set_once(&mut source, PathBuf::from(value()?), flag)?,
             "--vae" => set_once(&mut vae, value()?.to_string(), flag)?,
-            "--cover-strength" | "--cover-noise-strength" | "--variation-strength" => {
+            "--dit" => set_once(&mut dit, value()?.to_string(), flag)?,
+            "--guidance" => {
+                let text = value()?;
+                let parsed = text
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|v| (1.0..=15.0).contains(v))
+                    .ok_or_else(|| {
+                        Error::Usage(format!("{flag} {text:?} is not a number from 1 to 15"))
+                    })?;
+                set_once(&mut guidance, parsed, flag)?;
+            }
+            "--cover-strength"
+            | "--cover-noise-strength"
+            | "--variation-strength"
+            | "--guidance-start"
+            | "--guidance-end" => {
                 let text = value()?;
                 let parsed = text
                     .parse::<f32>()
@@ -294,6 +328,8 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
                 match flag {
                     "--cover-strength" => set_once(&mut cover_strength, parsed, flag)?,
                     "--cover-noise-strength" => set_once(&mut cover_noise_strength, parsed, flag)?,
+                    "--guidance-start" => set_once(&mut guidance_start, parsed, flag)?,
+                    "--guidance-end" => set_once(&mut guidance_end, parsed, flag)?,
                     _ => set_once(&mut variation_strength, parsed, flag)?,
                 }
             }
@@ -360,6 +396,10 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
         repaint_end,
         repaint_strength,
         vae,
+        dit,
+        guidance,
+        guidance_start,
+        guidance_end,
     };
     if options.variation_seed.is_some() != options.variation_strength.is_some() {
         return Err(Error::Usage(
@@ -486,7 +526,12 @@ fn generate_to_file(store: &Store, options: &GenerateOptions) -> Result<(), Erro
             .as_deref()
             .map(|vae| resolve_audio_model(store, vae))
             .transpose()?;
-        return generate_ace(&model_path, vae.as_deref(), options);
+        let dit = options
+            .dit
+            .as_deref()
+            .map(|dit| resolve_audio_model(store, dit))
+            .transpose()?;
+        return generate_ace(&model_path, vae.as_deref(), dit.as_deref(), options);
     }
     if options.language.is_some() {
         return Err(Error::Usage(
@@ -511,6 +556,12 @@ fn generate_to_file(store: &Store, options: &GenerateOptions) -> Result<(), Erro
     if options.vae.is_some() {
         return Err(Error::Usage(
             "--vae is an ACE-Step setting; MiniMax Music 3 does not take it".to_string(),
+        ));
+    }
+    if options.dit.is_some() || guidance_set(options) {
+        return Err(Error::Usage(
+            "--dit and the guidance flags are ACE-Step settings; MiniMax Music 3 does not take them"
+                .to_string(),
         ));
     }
     let request = text_request(options);
@@ -556,8 +607,13 @@ fn generate_to_file(store: &Store, options: &GenerateOptions) -> Result<(), Erro
     Ok(())
 }
 
+/// Whether any ACE-Step SFT and base guidance flag was given.
+fn guidance_set(options: &GenerateOptions) -> bool {
+    options.guidance.is_some() || options.guidance_start.is_some() || options.guidance_end.is_some()
+}
+
 /// The Music 3 flags ACE-Step would otherwise ignore, which would look
-/// like they worked.
+/// like they worked, and the turbo DiT's own limits.
 fn ace_refusals(options: &GenerateOptions) -> Result<(), Error> {
     let music3_only = [
         (options.precision_explicit, "--precision"),
@@ -574,18 +630,54 @@ fn ace_refusals(options: &GenerateOptions) -> Result<(), Error> {
             "{flag} is a MiniMax Music 3 option; ACE-Step does not take it"
         )));
     }
+    if options.dit.is_some() {
+        let max = audio::music::ace_step15::guidance::MAX_STEPS;
+        if options.steps.is_some_and(|s| s > max) {
+            return Err(Error::Usage(format!(
+                "ACE-Step SFT and base take --steps 1 to {max}"
+            )));
+        }
+        return Ok(());
+    }
     if options.steps.is_some_and(|s| s != 8) {
         return Err(Error::Usage(
             "ACE-Step Turbo runs a fixed 8-step schedule; leave --steps unset or 8".to_string(),
         ));
     }
+    if guidance_set(options) {
+        return Err(Error::Usage(
+            "the guidance flags need --dit (the SFT or base DiT); ACE-Step Turbo runs unguided"
+                .to_string(),
+        ));
+    }
     Ok(())
 }
 
+/// The --dit run's guidance, upstream's default for each unset flag;
+/// `None` for turbo.
+fn ace_guidance(options: &GenerateOptions) -> Option<audio::music::ace_step15::guidance::Guidance> {
+    options.dit.as_ref()?;
+    let defaults = audio::music::ace_step15::guidance::Guidance::default();
+    Some(audio::music::ace_step15::guidance::Guidance {
+        scale: options.guidance.unwrap_or(defaults.scale),
+        start: options.guidance_start.unwrap_or(defaults.start),
+        end: options.guidance_end.unwrap_or(defaults.end),
+    })
+}
+
 #[cfg(target_os = "macos")]
-fn generate_ace(path: &Path, vae: Option<&Path>, options: &GenerateOptions) -> Result<(), Error> {
+fn generate_ace(
+    path: &Path,
+    vae: Option<&Path>,
+    dit: Option<&Path>,
+    options: &GenerateOptions,
+) -> Result<(), Error> {
     use audio::music::ace_step15::Stage;
     ace_refusals(options)?;
+    let guidance = ace_guidance(options);
+    if let Some(g) = guidance {
+        g.check().map_err(|error| Error::Usage(error.to_string()))?;
+    }
     // Read and check the source before the long model load.
     let source = options.source.as_deref().map(read_source).transpose()?;
     let duration = match (&source, options.duration) {
@@ -615,9 +707,10 @@ fn generate_ace(path: &Path, vae: Option<&Path>, options: &GenerateOptions) -> R
         ));
     }
     let started = std::time::Instant::now();
-    let mut runner = runtime::ace_step15::AceStep15Runner::open_with_vae(
+    let mut runner = runtime::ace_step15::AceStep15Runner::open_with_parts(
         path,
         vae,
+        dit,
         runtime::ace_step15::Device::Metal,
     )
     .map_err(|error| Error::Failed(error.to_string()))?;
@@ -632,7 +725,10 @@ fn generate_ace(path: &Path, vae: Option<&Path>, options: &GenerateOptions) -> R
         key_scale: "",
         time_signature: "",
         shift: runtime::ace_step15::SHIFT,
-        dcw: true,
+        steps: guidance.and(options.steps),
+        guidance,
+        // Upstream runs DCW for turbo and not for the SFT and base DiTs.
+        dcw: guidance.is_none(),
         source: source.as_ref().map(|wave| runtime::ace_step15::Source {
             pcm: &wave.samples,
             sample_rate: wave.sample_rate,
@@ -1293,5 +1389,70 @@ mod tests {
         let mut twice = args.clone();
         twice.extend(["--language".to_string(), "en".to_string()]);
         assert!(parse_args(&twice).is_err());
+    }
+
+    /// --dit lifts turbo's fixed steps and takes the guidance flags, which
+    /// turbo and MiniMax refuse; unset flags fall back to upstream's.
+    #[test]
+    fn dit_takes_steps_and_guidance_that_turbo_refuses() {
+        let mut args = base_args("ace".to_string());
+        let at = args.iter().position(|a| a == "--steps").unwrap();
+        args.drain(at..at + 2);
+        let with = |extra: &[&str]| {
+            let mut all = args.clone();
+            all.extend(extra.iter().map(|v| v.to_string()));
+            parse_args(&all)
+        };
+        for extra in [
+            &["--guidance", "5"][..],
+            &["--guidance-start", "0.2"],
+            &["--guidance-end", "0.8"],
+        ] {
+            let turbo = with(extra).unwrap();
+            assert!(ace_refusals(&turbo).is_err(), "{extra:?}");
+            assert!(ace_guidance(&turbo).is_none());
+        }
+        let sft = with(&["--dit", "ace-step15-sft", "--steps", "50"]).unwrap();
+        assert!(ace_refusals(&sft).is_ok());
+        assert_eq!(
+            ace_guidance(&sft),
+            Some(audio::music::ace_step15::guidance::Guidance::default())
+        );
+        let set = with(&[
+            "--dit",
+            "ace-step15-base",
+            "--guidance",
+            "5.5",
+            "--guidance-start",
+            "0.2",
+            "--guidance-end",
+            "0.85",
+        ])
+        .unwrap();
+        assert_eq!(
+            ace_guidance(&set),
+            Some(audio::music::ace_step15::guidance::Guidance {
+                scale: 5.5,
+                start: 0.2,
+                end: 0.85
+            })
+        );
+        let too_many = with(&["--dit", "ace-step15-sft", "--steps", "201"]).unwrap();
+        assert!(ace_refusals(&too_many).is_err());
+        for bad in [
+            &["--guidance", "0.5"][..],
+            &["--guidance", "16"],
+            &["--guidance-start", "-0.1"],
+            &["--guidance-end", "1.5"],
+            &["--dit", "a", "--dit", "b"],
+        ] {
+            assert!(with(bad).is_err(), "{bad:?}");
+        }
+        assert!(parse_args(&{
+            let mut music3 = base_args("minimax".to_string());
+            music3.extend(["--dit".to_string(), "x".to_string()]);
+            music3
+        })
+        .is_ok());
     }
 }

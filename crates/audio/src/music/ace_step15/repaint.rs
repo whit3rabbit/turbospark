@@ -135,13 +135,24 @@ fn py_floordiv(a: f64, b: f64) -> f64 {
 }
 
 /// `torch.linspace(start, end, n + 2)[1:-1]` as torch's CPU kernel
-/// computes it in float32: the first half from `start`, the second half
-/// from `end`, each one fused multiply-add.
+/// computes it in float32 (see [`linspace`]).
 pub fn linspace_inner(start: f32, end: f32, n: usize) -> Vec<f32> {
-    let steps = n + 2;
+    let mut all = linspace(start, end, n + 2);
+    all.truncate(n + 1);
+    all.remove(0);
+    all
+}
+
+/// `torch.linspace(start, end, steps)` as torch's CPU kernel computes it
+/// in float32: the first half from `start`, the second half from `end`,
+/// each one fused multiply-add. `steps` of 0 or 1 give `[]` or `[start]`.
+pub fn linspace(start: f32, end: f32, steps: usize) -> Vec<f32> {
+    if steps < 2 {
+        return vec![start; steps];
+    }
     let step = (end - start) / (steps - 1) as f32;
     let half = steps / 2;
-    (1..=n)
+    (0..steps)
         .map(|i| {
             if i < half {
                 step.mul_add(i as f32, start)

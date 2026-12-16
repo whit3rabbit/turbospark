@@ -20,8 +20,8 @@ use audio::backend::{
 };
 use audio::music::ace_step15::{
     cover_hints, cover_switch_step, sample_turbo, turbo_schedule, AceConfig, AceStep15,
-    AudioDetokenizer, AudioTokenizer, ConditionEncoder, Conditioning, Dit, Loader, OobleckConfig,
-    OobleckVae, Repaint, Source, StepCondition, Text2Music,
+    AudioDetokenizer, AudioTokenizer, ConditionEncoder, Conditioning, Dit, Guidance, Loader,
+    OobleckConfig, OobleckVae, Repaint, Source, StepCondition, Text2Music,
 };
 use audio::SpeechError;
 use gpu::{Music3DType, Music3Device, Music3Encoding, Music3Weight};
@@ -660,11 +660,43 @@ fn real_metal_vae_timing() {
 }
 
 /// Loads the checkpoint at `root` on the device, with the VAE from
-/// TURBOSPARK_ACE_STEP15_VAE_DIR when it is set (the ScragVAE gate: the
-/// reference must come from the generator's `--vae` with the same folder).
+/// TURBOSPARK_ACE_STEP15_VAE_DIR (the ScragVAE gate) and the DiT from
+/// TURBOSPARK_ACE_STEP15_DIT_DIR (the SFT and base gates) when they are
+/// set. Each reference must come from the generator's `--vae` / `--dit`
+/// with the same folder.
 fn load_model(root: &std::path::Path, backend: Rc<dyn ComputeBackend>) -> AceStep15 {
-    let vae = std::env::var_os("TURBOSPARK_ACE_STEP15_VAE_DIR").map(PathBuf::from);
-    AceStep15::load_with_vae(root, vae.as_deref(), Some(backend)).unwrap()
+    let folder = |var: &str| std::env::var_os(var).map(PathBuf::from);
+    let (vae, dit) = (
+        folder("TURBOSPARK_ACE_STEP15_VAE_DIR"),
+        folder("TURBOSPARK_ACE_STEP15_DIT_DIR"),
+    );
+    AceStep15::load_with_parts(root, vae.as_deref(), dit.as_deref(), Some(backend)).unwrap()
+}
+
+/// The steps and guidance a reference was sampled with: `None` for turbo,
+/// the `guided` settings of a `--dit` reference otherwise.
+fn sampling(req: &serde_json::Value) -> (Option<usize>, Option<Guidance>) {
+    let g = &req["guided"];
+    if g.is_null() {
+        return (None, None);
+    }
+    let f = |k: &str| g[k].as_f64().unwrap() as f32;
+    (
+        Some(g["infer_steps"].as_u64().unwrap() as usize),
+        Some(Guidance {
+            scale: f("diffusion_guidance_scale"),
+            start: f("cfg_interval_start"),
+            end: f("cfg_interval_end"),
+        }),
+    )
+}
+
+/// The reference's DCW: upstream's turbo default when it was on.
+fn reference_dcw(req: &serde_json::Value) -> Option<audio::music::ace_step15::Dcw> {
+    req["dcw"]
+        .as_bool()
+        .unwrap_or(false)
+        .then_some(audio::music::ace_step15::Dcw::TURBO)
 }
 
 /// End to end on the device path: the same request and replayed noise as
@@ -675,6 +707,7 @@ fn metal_e2e(
     refdir_var: &str,
     dcw: Option<audio::music::ace_step15::Dcw>,
     wav: &str,
+    latents_tol: f32,
     audio_tol: f32,
 ) {
     let root = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_ROOT").unwrap());
@@ -696,6 +729,8 @@ fn metal_e2e(
         time_signature: req["time_signature"].as_str().unwrap(),
         duration_seconds: req["duration"].as_f64().unwrap(),
         shift: req["shift"].as_f64().unwrap() as f32,
+        steps: sampling(&req).0,
+        guidance: sampling(&req).1,
         seed: 0,
         noise: Some(&noise),
         variation: None,
@@ -703,6 +738,11 @@ fn metal_e2e(
         dcw,
         source: None,
     };
+    assert_eq!(
+        model.is_turbo(),
+        req["guided"].is_null(),
+        "set TURBOSPARK_ACE_STEP15_DIT_DIR exactly when the reference has a DiT"
+    );
     assert_eq!(
         req["dcw"].as_bool().unwrap_or(false),
         dcw.is_some(),
@@ -734,7 +774,7 @@ fn metal_e2e(
     }
     let wave = audio::waveform::Waveform::new(48_000, 2, interleaved).unwrap();
     std::fs::write(refdir.join(wav), audio::wav::write_wav_f32(&wave)).unwrap();
-    assert!(le <= 4e-5, "latents: relative error {le:.3e}");
+    assert!(le <= latents_tol, "latents: relative error {le:.3e}");
     assert!(
         ae <= audio_tol,
         "audio: relative error {ae:.3e} > {audio_tol:.1e}"
@@ -770,11 +810,13 @@ fn real_metal_restyle_matches_reference() {
                     time_signature: req["time_signature"].as_str().unwrap(),
                     duration_seconds: 0.0,
                     shift: req["shift"].as_f64().unwrap() as f32,
+                    steps: sampling(&req).0,
+                    guidance: sampling(&req).1,
                     seed: 0,
                     noise: Some(&noise),
                     variation: None,
                     repaint: None,
-                    dcw: Some(audio::music::ace_step15::Dcw::TURBO),
+                    dcw: reference_dcw(&req),
                     source: Some(Source {
                         pcm: &pcm,
                         sample_rate: 48_000,
@@ -814,7 +856,8 @@ fn real_metal_restyle_matches_reference() {
             *w = w.max(e);
         }
     }
-    // The CPU gate explains the latent and audio bounds.
+    // The CPU gate explains the latent and audio bounds; a guided (SFT or
+    // base) reference takes the same ones.
     for (error, tol) in worst.iter().zip([4e-5, 4e-5, 5e-4, 3e-3]) {
         assert!(*error <= tol, "worst {worst:?}");
     }
@@ -824,6 +867,12 @@ fn real_metal_restyle_matches_reference() {
 /// on the device path: a section, an extend past the source end, and the
 /// strength-1 case with no injection or blend. Needs
 /// TURBOSPARK_ACE_STEP15_ROOT and TURBOSPARK_ACE_STEP15_REPAINT_REF.
+/// A guided reference (`--dit`, with TURBOSPARK_ACE_STEP15_DIT_DIR) is made
+/// with `--steps 2`: at 50 steps the SFT repaint trajectory amplifies f32
+/// rounding (upstream nudged by 4e-5 diverges from itself at the same steps;
+/// the module README has the measurement), so only a short run checks the
+/// guided repaint at these bounds. Measured at 2 steps: latents 1.3e-4,
+/// audio 6.6e-4. Dropping the last-step injection moves latents by 0.28.
 #[test]
 #[ignore = "needs TURBOSPARK_ACE_STEP15_ROOT and TURBOSPARK_ACE_STEP15_REPAINT_REF"]
 fn real_metal_repaint_matches_reference() {
@@ -832,7 +881,10 @@ fn real_metal_repaint_matches_reference() {
     let backend: Rc<dyn ComputeBackend> = Rc::new(metal());
     let mut model = load_model(&root, backend);
     let mut worst = [0.0f32; 3];
-    for case in ["r_s50", "x_s30", "r_s100"] {
+    // Turbo references hold the first three, `--dit` ones the first and
+    // last.
+    let cases = ["r_s50", "x_s30", "r_s100", "r_s00"];
+    for case in cases.into_iter().filter(|c| refs.join(c).is_dir()) {
         let dir = refs.join(case);
         let req: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("request.json")).unwrap())
@@ -850,6 +902,8 @@ fn real_metal_repaint_matches_reference() {
                     time_signature: req["time_signature"].as_str().unwrap(),
                     duration_seconds: 0.0,
                     shift: req["shift"].as_f64().unwrap() as f32,
+                    steps: sampling(&req).0,
+                    guidance: sampling(&req).1,
                     seed: 0,
                     noise: Some(&noise),
                     variation: None,
@@ -858,7 +912,7 @@ fn real_metal_repaint_matches_reference() {
                         end_seconds: req["repaint_end"].as_f64().unwrap(),
                         strength: req["repaint_strength"].as_f64().unwrap(),
                     }),
-                    dcw: Some(audio::music::ace_step15::Dcw::TURBO),
+                    dcw: reference_dcw(&req),
                     source: Some(Source {
                         pcm: &pcm,
                         sample_rate: 48_000,
@@ -896,7 +950,8 @@ fn real_metal_repaint_matches_reference() {
             *w = w.max(e);
         }
     }
-    // The CPU gate (`real_repaint_matches_reference`) explains the bounds.
+    // The CPU gate (`real_repaint_matches_reference`) explains the bounds;
+    // a guided (SFT or base) reference takes the same ones.
     for (error, tol) in worst.iter().zip([4e-5, 5e-4, 3e-3]) {
         assert!(*error <= tol, "worst {worst:?}");
     }
@@ -951,6 +1006,7 @@ fn real_metal_text2music_matches_reference() {
         None,
         "rust_metal.wav",
         4e-5,
+        4e-5,
     );
 }
 
@@ -963,6 +1019,28 @@ fn real_metal_text2music_dcw_matches_reference() {
         "TURBOSPARK_ACE_STEP15_E2E_DCW_REF",
         Some(audio::music::ace_step15::Dcw::TURBO),
         "rust_metal_dcw.wav",
+        4e-5,
         3e-4,
+    );
+}
+
+/// Bounds of the guided (SFT and base) gates: turbo's own, not wider.
+/// Measured on M4 Max: SFT at 50 steps, latents 2.0e-5 and audio 1.4e-4;
+/// base at 32 steps with an interval, 8.4e-6 and 2.1e-5.
+const GUIDED_LATENTS_TOL: f32 = 4e-5;
+const GUIDED_AUDIO_TOL: f32 = 3e-4;
+
+/// The SFT or base DiT with guidance (`--dit` reference). Needs
+/// TURBOSPARK_ACE_STEP15_ROOT, TURBOSPARK_ACE_STEP15_DIT_DIR and
+/// TURBOSPARK_ACE_STEP15_GUIDED_REF.
+#[test]
+#[ignore = "needs TURBOSPARK_ACE_STEP15_ROOT, _DIT_DIR and _GUIDED_REF"]
+fn real_metal_guided_text2music_matches_reference() {
+    metal_e2e(
+        "TURBOSPARK_ACE_STEP15_GUIDED_REF",
+        None,
+        "rust_metal_guided.wav",
+        GUIDED_LATENTS_TOL,
+        GUIDED_AUDIO_TOL,
     );
 }

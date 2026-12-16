@@ -409,7 +409,7 @@ unsafe fn install(
 mod native {
     use super::*;
     use runtime::native_audio::{
-        validate_pcm, AudioCancel, AudioEvent, AudioRequest, AudioSession, AudioTask,
+        validate_pcm, AceStepParts, AudioCancel, AudioEvent, AudioRequest, AudioSession, AudioTask,
     };
     use std::sync::{
         atomic::{AtomicU8, Ordering},
@@ -442,6 +442,10 @@ mod native {
         /// A VAE folder that replaces an ACE-Step 1.5 checkpoint's own.
         #[serde(default)]
         vae: Option<String>,
+        /// A DiT folder (SFT or base) that replaces an ACE-Step 1.5
+        /// checkpoint's turbo DiT.
+        #[serde(default)]
+        dit: Option<String>,
     }
     /// The catalog family of a VAE install an ACE-Step session may load.
     const ACE_STEP15_VAE_FAMILY: &str = "ace_step15_vae";
@@ -451,6 +455,18 @@ mod native {
         match family {
             Some(family) if family != ACE_STEP15_VAE_FAMILY => Err(format!(
                 "the vae folder is a {family} install, not an ACE-Step VAE"
+            )),
+            _ => Ok(()),
+        }
+    }
+    /// The catalog family of a DiT install an ACE-Step session may load.
+    const ACE_STEP15_DIT_FAMILY: &str = "ace_step15_dit";
+    /// A managed `dit` folder must be a DiT add-on (SFT or base), as
+    /// [`check_vae_install`] for the VAE.
+    pub(crate) fn check_dit_install(family: Option<&str>) -> Result<(), String> {
+        match family {
+            Some(family) if family != ACE_STEP15_DIT_FAMILY => Err(format!(
+                "the dit folder is a {family} install, not an ACE-Step DiT"
             )),
             _ => Ok(()),
         }
@@ -511,12 +527,19 @@ mod native {
                 let family = verify_managed(vae, token, callback, userdata)?;
                 check_vae_install(family.as_deref()).map_err(invalid)?;
             }
-            let session = AudioSession::open_with_vae(
+            if let Some(dit) = options.dit.as_deref() {
+                let family = verify_managed(dit, token, callback, userdata)?;
+                check_dit_install(family.as_deref()).map_err(invalid)?;
+            }
+            let session = AudioSession::open_with_parts(
                 path.into(),
                 options.task,
                 options.allow_portable,
                 options.allow_experimental_metal,
-                options.vae.map(Into::into),
+                AceStepParts {
+                    vae: options.vae.map(Into::into),
+                    dit: options.dit.map(Into::into),
+                },
             )
             .map_err(|e| abi::audio_error(e, false, abi::TS_ERR_OPEN))?;
             if let Some(expected) = options.expected_family.as_deref() {
@@ -1036,8 +1059,19 @@ mod vae_option_tests {
     fn a_managed_vae_must_be_a_vae_install() {
         assert!(check_vae_install(Some("ace_step15_vae")).is_ok());
         assert!(check_vae_install(None).is_ok());
-        for family in ["ace_step15", "megatts3", "voice_isolator"] {
+        for family in ["ace_step15", "ace_step15_dit", "megatts3", "voice_isolator"] {
             let err = check_vae_install(Some(family)).unwrap_err();
+            assert!(err.contains(family), "{err}");
+        }
+    }
+
+    /// The same for a managed `dit`: only a DiT add-on loads.
+    #[test]
+    fn a_managed_dit_must_be_a_dit_install() {
+        assert!(check_dit_install(Some("ace_step15_dit")).is_ok());
+        assert!(check_dit_install(None).is_ok());
+        for family in ["ace_step15", "ace_step15_vae", "megatts3"] {
+            let err = check_dit_install(Some(family)).unwrap_err();
             assert!(err.contains(family), "{err}");
         }
     }
@@ -1045,24 +1079,30 @@ mod vae_option_tests {
     /// The option reaches the session: a model that is not ACE-Step refuses
     /// it instead of opening without it.
     #[test]
-    fn the_vae_option_is_refused_off_ace_step() {
+    fn the_vae_and_dit_options_are_refused_off_ace_step() {
         let dir = std::env::temp_dir().join(format!("ts-ffi-vae-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = CString::new(dir.to_str().unwrap()).unwrap();
-        let options = CString::new(format!(
-            r#"{{"task":"music","allow_portable":true,"vae":{:?}}}"#,
-            dir.to_str().unwrap()
-        ))
-        .unwrap();
-        let mut session = std::ptr::null_mut();
-        let rc = unsafe { ts_audio_session_open(path.as_ptr(), options.as_ptr(), &mut session) };
-        assert_ne!(rc, 0);
-        assert!(session.is_null());
-        let mut buf = [0u8; 512];
-        let n = unsafe { crate::ts_last_error(buf.as_mut_ptr().cast(), buf.len()) };
-        let err = String::from_utf8_lossy(&buf[..n.min(buf.len() - 1)]).into_owned();
-        assert!(err.contains("applies only to ACE-Step 1.5"), "{err}");
+        for (key, what) in [("vae", "a VAE choice"), ("dit", "a DiT choice")] {
+            let options = CString::new(format!(
+                r#"{{"task":"music","allow_portable":true,"{key}":{:?}}}"#,
+                dir.to_str().unwrap()
+            ))
+            .unwrap();
+            let mut session = std::ptr::null_mut();
+            let rc =
+                unsafe { ts_audio_session_open(path.as_ptr(), options.as_ptr(), &mut session) };
+            assert_ne!(rc, 0);
+            assert!(session.is_null());
+            let mut buf = [0u8; 512];
+            let n = unsafe { crate::ts_last_error(buf.as_mut_ptr().cast(), buf.len()) };
+            let err = String::from_utf8_lossy(&buf[..n.min(buf.len() - 1)]).into_owned();
+            assert!(
+                err.contains(&format!("{what} applies only to ACE-Step 1.5")),
+                "{err}"
+            );
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

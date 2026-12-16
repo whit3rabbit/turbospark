@@ -181,6 +181,15 @@ MIT community fine-tune) or a folder holding `config.json` and
 `diffusion_pytorch_model.safetensors`. It changes how the song sounds, not the
 latents. MiniMax Music 3 refuses it.
 
+`--dit ALIAS_OR_DIR` replaces the turbo DiT with `ace-step15-sft` or
+`ace-step15-base` (`turbospark-model pull-audio`, MIT) or a folder holding
+`config.json`, `model.safetensors` and `silence_latent.pt`. These sample with
+classifier-free guidance, two DiT forwards a step: `--steps` is 1 to 200
+(default 32; upstream's SFT preset uses 50), `--guidance S` 1 to 15 (default 7,
+1 is off), applied at timesteps `--guidance-start` to `--guidance-end` (0 to 1,
+default 0 and 1; 1 is the noisy end), and DCW is off. Turbo refuses the
+guidance flags.
+
 ```sh
 turbospark-music generate \
   --model ace-step15-turbo \

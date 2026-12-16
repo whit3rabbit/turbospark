@@ -3128,6 +3128,98 @@
           "sha256": "fa4558a263b230fe480066f2b0c04a1a6fe2d05c0b64d0f432a43e8a8c0379c0"
         }
       ]
+    },
+    {
+      "alias": "ace-step15-sft",
+      "source": {
+        "repository": "ACE-Music/acestep-v15-sft",
+        "revision": "c410d249e71ea9385a7b586865e65b1473e1098d"
+      },
+      "metadata": {
+        "task": "music",
+        "family": "ace_step15_dit",
+        "display_name": "ACE-Step 1.5 SFT DiT",
+        "required_files": [
+          "README.md",
+          "config.json",
+          "model.safetensors",
+          "silence_latent.pt"
+        ],
+        "sample_rate": 48000,
+        "channels": 2,
+        "languages": [],
+        "voices": [],
+        "max_input_seconds": 600,
+        "acknowledgments": []
+      },
+      "assets": [
+        {
+          "path": "README.md",
+          "size": 5498,
+          "sha256": "ed42093e8f7903f23bd45ea56bea8f484c8aee47820ae8880d6da752681a1da7"
+        },
+        {
+          "path": "config.json",
+          "size": 1940,
+          "sha256": "9bb4f832f2e5e6c8bf7bddab3c6a6da1b13c01d072efbf0ed3c830536c473359"
+        },
+        {
+          "path": "model.safetensors",
+          "size": 4787825604,
+          "sha256": "d4dd3a93870f06720027965b90771f529ab02094b3d29e2518f1d5e097e1af7e"
+        },
+        {
+          "path": "silence_latent.pt",
+          "size": 3841215,
+          "sha256": "a778e9dd942f5e8b2c09c55370782d318834432b03dabbcdf70e6ed49ad6358b"
+        }
+      ]
+    },
+    {
+      "alias": "ace-step15-base",
+      "source": {
+        "repository": "ACE-Music/acestep-v15-base",
+        "revision": "e432212fec32b8965a14ffa57ae653438d6abd14"
+      },
+      "metadata": {
+        "task": "music",
+        "family": "ace_step15_dit",
+        "display_name": "ACE-Step 1.5 base DiT",
+        "required_files": [
+          "README.md",
+          "config.json",
+          "model.safetensors",
+          "silence_latent.pt"
+        ],
+        "sample_rate": 48000,
+        "channels": 2,
+        "languages": [],
+        "voices": [],
+        "max_input_seconds": 600,
+        "acknowledgments": []
+      },
+      "assets": [
+        {
+          "path": "README.md",
+          "size": 5498,
+          "sha256": "ed42093e8f7903f23bd45ea56bea8f484c8aee47820ae8880d6da752681a1da7"
+        },
+        {
+          "path": "config.json",
+          "size": 1940,
+          "sha256": "9bb4f832f2e5e6c8bf7bddab3c6a6da1b13c01d072efbf0ed3c830536c473359"
+        },
+        {
+          "path": "model.safetensors",
+          "size": 4787825604,
+          "sha256": "4177f600501a6d4bd81cadaa0abac557ffd15c54e5c8cb52053cdb24a0844d6b"
+        },
+        {
+          "path": "silence_latent.pt",
+          "size": 3841215,
+          "sha256": "a778e9dd942f5e8b2c09c55370782d318834432b03dabbcdf70e6ed49ad6358b"
+        }
+      ]
     }
   ]
 }

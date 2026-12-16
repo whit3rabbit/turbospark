@@ -363,10 +363,20 @@ public struct AudioRequest: Codable, Sendable, Equatable {
     public var keyScale: String?
     /// "2", "3", "4" or "6".
     public var timeSignature: String?
-    /// Turbo schedule shift: 1, 2 or 3 (nil: 3).
+    /// Schedule shift (nil: 3): 1, 2 or 3 for turbo, 1 through 5 for the
+    /// SFT and base DiTs (a session opened with `ditPath`).
     public var shift: Double?
-    /// The DCW sampler correction (nil: on).
+    /// The DCW sampler correction (nil: on for turbo, off for SFT and base).
     public var dcw: Bool?
+    /// ACE-Step SFT and base only, like the two below: classifier-free
+    /// guidance, 1 through 15 (nil: 7; 1 is off). A guided step runs the DiT
+    /// twice. A turbo session refuses all three.
+    public var guidanceScale: Double?
+    /// Guidance applies at schedule timesteps from this one through
+    /// `guidanceIntervalEnd`, each 0 through 1 (nil: 0 and 1; 1 is the noisy
+    /// end).
+    public var guidanceIntervalStart: Double?
+    public var guidanceIntervalEnd: Double?
     /// ACE-Step restyle, whose source song is the job's PCM at
     /// `inputSampleRate` and `inputChannels`: the share of steps that follow
     /// the source's structure, 0 through 1 (nil: 0.5).
@@ -583,8 +593,8 @@ public final class AudioSession: @unchecked Sendable {
     private var handle: OpaquePointer?
     private var job: AudioJob?
     private var stopping = false
-    public convenience init(modelPath: String, task: AudioTask, allowPortable: Bool = false, allowExperimentalMetal: Bool = false, expectedFamily: String? = nil, vaePath: String? = nil) throws {
-        try self.init(modelPath: modelPath, task: task, allowPortable: allowPortable, allowExperimentalMetal: allowExperimentalMetal, expectedFamily: expectedFamily, vaePath: vaePath, openToken: nil, onProgress: nil)
+    public convenience init(modelPath: String, task: AudioTask, allowPortable: Bool = false, allowExperimentalMetal: Bool = false, expectedFamily: String? = nil, vaePath: String? = nil, ditPath: String? = nil) throws {
+        try self.init(modelPath: modelPath, task: task, allowPortable: allowPortable, allowExperimentalMetal: allowExperimentalMetal, expectedFamily: expectedFamily, vaePath: vaePath, ditPath: ditPath, openToken: nil, onProgress: nil)
     }
     /// Opens with a stop request and progress.
     ///
@@ -596,10 +606,13 @@ public final class AudioSession: @unchecked Sendable {
     ///
     /// `vaePath` replaces an ACE-Step 1.5 checkpoint's VAE (the ScragVAE
     /// install, say); a managed one is verified too. Other models refuse it.
-    public init(modelPath: String, task: AudioTask, allowPortable: Bool = false, allowExperimentalMetal: Bool = false, expectedFamily: String? = nil, vaePath: String? = nil, openToken: AudioOpenToken?, onProgress: (@Sendable (AudioProgress) -> Void)?) throws {
-        struct Options: Encodable { let task: AudioTask; let allowPortable: Bool; let allowExperimentalMetal: Bool; let expectedFamily: String?; let vae: String? }
+    /// `ditPath` likewise replaces its turbo DiT with the SFT or base DiT,
+    /// whose requests take steps and the guidance fields.
+    public init(modelPath: String, task: AudioTask, allowPortable: Bool = false, allowExperimentalMetal: Bool = false, expectedFamily: String? = nil, vaePath: String? = nil, ditPath: String? = nil, openToken: AudioOpenToken?, onProgress: (@Sendable (AudioProgress) -> Void)?) throws {
+        struct Options: Encodable { let task: AudioTask; let allowPortable: Bool; let allowExperimentalMetal: Bool; let expectedFamily: String?; let vae: String?; let dit: String? }
         let vae = vaePath.map { NSString(string: $0).expandingTildeInPath }
-        let json = try audioEncode(Options(task: task, allowPortable: allowPortable, allowExperimentalMetal: allowExperimentalMetal, expectedFamily: expectedFamily, vae: vae))
+        let dit = ditPath.map { NSString(string: $0).expandingTildeInPath }
+        let json = try audioEncode(Options(task: task, allowPortable: allowPortable, allowExperimentalMetal: allowExperimentalMetal, expectedFamily: expectedFamily, vae: vae, dit: dit))
         let path = NSString(string: modelPath).expandingTildeInPath
         var native: OpaquePointer?
         let status: Int32

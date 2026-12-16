@@ -16,6 +16,7 @@
 //! `[B, T, C]`.
 
 use super::dcw::Dcw;
+use super::guidance::{apg, Guidance, Momentum};
 use super::transformer::{
     active_window, linear, rms, rope_tables, AceConfig, Attention, EncoderStack, Loader, Mlp, Proj,
 };
@@ -442,6 +443,20 @@ pub fn cover_noise_start(shift: f32, strength: f32) -> Option<(usize, f64)> {
         .min_by(|a, b| (a.1 - level).abs().total_cmp(&(b.1 - level).abs()))
 }
 
+/// [`cover_noise_start`] over a non-turbo schedule: upstream searches
+/// `t[:-1].tolist()`, the f32 timesteps as Python floats.
+pub fn cover_noise_start_in(schedule: &[f32], strength: f32) -> Option<(usize, f64)> {
+    if strength.is_nan() || strength <= 0.0 {
+        return None;
+    }
+    let level = 1.0 - f64::from(strength);
+    schedule
+        .iter()
+        .map(|&t| f64::from(t))
+        .enumerate()
+        .min_by(|a, b| (a.1 - level).abs().total_cmp(&(b.1 - level).abs()))
+}
+
 /// `renoise`: `t * noise + (1 - t) * x`, the coefficients computed in
 /// f64 before they meet the f32 tensors.
 pub fn renoise(x: &[f32], noise: &[f32], t: f64) -> Vec<f32> {
@@ -521,10 +536,65 @@ pub fn sample_turbo_with(
     fallback: Option<(usize, StepCondition<'_>)>,
     dcw: Option<Dcw>,
     inject: Option<Injection<'_>>,
+    on_step: impl FnMut(usize) -> bool,
+) -> Result<Option<Vec<f32>>> {
+    sample(
+        dit,
+        noise,
+        frames,
+        &Sampling {
+            schedule,
+            primary,
+            fallback,
+            dcw,
+            inject,
+            guided: None,
+            inject_last_step: false,
+        },
+        on_step,
+    )
+}
+
+/// Classifier-free guidance for one run: the [`Guidance`] and, for each
+/// condition, the same context with every encoder state replaced by the
+/// embedded `null_condition_emb`.
+#[derive(Debug, Clone, Copy)]
+pub struct Guided<'a> {
+    pub guidance: Guidance,
+    pub null_primary: StepCondition<'a>,
+    pub null_fallback: Option<StepCondition<'a>>,
+}
+
+/// One sampling run. Turbo is `guided: None` and `inject_last_step:
+/// false` (its last step returns before the injection); the SFT and base
+/// samplers inject on every step below the cutoff, the last one too.
+#[derive(Debug, Clone, Copy)]
+pub struct Sampling<'a> {
+    pub schedule: &'a [f32],
+    pub primary: StepCondition<'a>,
+    pub fallback: Option<(usize, StepCondition<'a>)>,
+    pub dcw: Option<Dcw>,
+    pub inject: Option<Injection<'a>>,
+    pub guided: Option<Guided<'a>>,
+    pub inject_last_step: bool,
+}
+
+/// The Euler ODE loop shared by turbo and the guided SFT and base
+/// samplers. Each step's velocity is the conditional one, or, while
+/// guidance applies at `t`, [`apg`] of it and the null-conditioned one.
+/// A step outside the guidance interval skips the null forward, which
+/// upstream runs and discards. The last step's `dt` is `t - 0`, which is
+/// the turbo `x0 = x - v * t` too.
+pub fn sample(
+    dit: &Dit,
+    noise: &[f32],
+    frames: usize,
+    run: &Sampling<'_>,
     mut on_step: impl FnMut(usize) -> bool,
 ) -> Result<Option<Vec<f32>>> {
     let a = dit.config().audio_acoustic_hidden_dim;
-    if let Some(j) = &inject {
+    let schedule = run.schedule;
+    if let Some(j) = &run.inject {
         if j.clean.len() != frames * a
             || j.noise.len() != frames * a
             || j.region.0 >= j.region.1
@@ -540,27 +610,48 @@ pub fn sample_turbo_with(
             });
         }
     }
-    let dcw = dcw.filter(Dcw::is_active);
+    if let Some(g) = &run.guided {
+        g.guidance.check()?;
+        if run.fallback.is_some() != g.null_fallback.is_some() {
+            return Err(SpeechError::Input {
+                why: "guidance needs a null condition for each sampling condition".into(),
+            });
+        }
+    }
+    let guided = run.guided.filter(|g| g.guidance.is_active());
+    let mut momentum = Momentum::default();
+    let dcw = run.dcw.filter(Dcw::is_active);
     let mut x = noise.to_vec();
     for (i, &t) in schedule.iter().enumerate() {
         if !on_step(i) {
             return Ok(None);
         }
-        let cond = match fallback {
-            Some((at, f)) if i >= at => f,
-            _ => primary,
+        let switched = matches!(run.fallback, Some((at, _)) if i >= at);
+        let cond = match run.fallback {
+            Some((_, f)) if switched => f,
+            _ => run.primary,
         };
-        let v = dit.forward(&x, cond.context, frames, t, cond.enc, cond.enc_seq)?;
+        let mut v = dit.forward(&x, cond.context, frames, t, cond.enc, cond.enc_seq)?;
+        if let Some(g) = guided.filter(|g| g.guidance.applies(t)) {
+            let null = match g.null_fallback {
+                Some(f) if switched => f,
+                _ => g.null_primary,
+            };
+            let uncond = dit.forward(&x, null.context, frames, t, null.enc, null.enc_seq)?;
+            v = apg(&v, &uncond, g.guidance.scale, &mut momentum, frames, a)?;
+        }
         // denoised = x_before_step - v * t, from the latent before the step.
         let denoised: Option<Vec<f32>> =
             dcw.map(|_| x.iter().zip(&v).map(|(xv, vv)| xv - vv * t).collect());
-        if i + 1 == schedule.len() {
+        let last = i + 1 == schedule.len();
+        if last {
             for (xv, vv) in x.iter_mut().zip(&v) {
                 *xv -= vv * t;
             }
         } else {
             // dt is a Python float difference of the two f32 schedule
-            // values, then cast to f32 by the multiply.
+            // values, then cast to f32 by the multiply (the same bits as
+            // the f32 tensor difference the guided sampler takes).
             let dt = (t as f64 - schedule[i + 1] as f64) as f32;
             for (xv, vv) in x.iter_mut().zip(&v) {
                 *xv -= vv * dt;
@@ -569,10 +660,15 @@ pub fn sample_turbo_with(
         if let (Some(d), Some(den)) = (dcw, denoised) {
             d.apply(&mut x, &den, frames, a, t)?;
         }
-        match &inject {
-            Some(j) if i < j.steps && i + 1 < schedule.len() => {
-                // t_after_step is the next schedule value as a Python float.
-                let t_next = f64::from(schedule[i + 1]);
+        match &run.inject {
+            Some(j) if i < j.steps && (!last || run.inject_last_step) => {
+                // t_after_step is the next schedule value (0 after the
+                // last step).
+                let t_next = if last {
+                    0.0
+                } else {
+                    f64::from(schedule[i + 1])
+                };
                 let (keep, add) = (t_next as f32, (1.0 - t_next) as f32);
                 for f in (0..j.region.0).chain(j.region.1..frames) {
                     let row = f * a..(f + 1) * a;
