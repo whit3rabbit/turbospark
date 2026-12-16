@@ -229,6 +229,14 @@ struct AudioItemDetailView: View {
             }
         }
         if planned { Text("Planned with LM", bundle: .module) }
+        if let lora = ace.lora {
+            HStack {
+                Text("LoRA", bundle: .module)
+                Text(verbatim: (lora as NSString).lastPathComponent)
+                Text(ace.effectiveLoRAStrength, format: .percent.precision(.fractionLength(0)))
+            }
+            .help(Text(verbatim: lora))
+        }
         if let shift = ace.shift { HStack { Text("Timestep shift", bundle: .module); Text(verbatim: String(shift)) } }
         if let language = ace.vocalLanguage {
             HStack { Text("Vocal language", bundle: .module); Text(verbatim: language) }

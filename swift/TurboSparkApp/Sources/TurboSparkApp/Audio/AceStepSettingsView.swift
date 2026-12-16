@@ -269,3 +269,59 @@ struct AceStepVariantSettings: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 }
+
+/// A LoRA the user trained or downloaded: a folder they pick, run beside
+/// the DiT at a strength from 0 (the model alone) to 1. Applies to every
+/// mode, a restyle and repaint included, as upstream applies it.
+@MainActor
+struct AceStepLoRASettings: View {
+    @ObservedObject var controller: AudioWorkspaceController
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("LoRA", bundle: .module)
+                if let folder = controller.recipe.ace?.lora {
+                    SettingsPathText(folder, size: .small)
+                    Button { controller.recipe.aceSettings.removeLoRA() } label: {
+                        Label { Text("Remove", bundle: .module) } icon: { Image(systemName: "minus.circle") }
+                    }
+                    .appAction(.quiet, size: .small)
+                    .disabled(controller.isBusy)
+                } else {
+                    Button { controller.chooseAceStepLoRA() } label: {
+                        Text("Choose LoRA...", bundle: .module)
+                    }
+                    .appAction(.secondary, size: .small)
+                    .disabled(controller.isBusy)
+                }
+            }
+            if controller.recipe.ace?.lora != nil { strength }
+            Text("A LoRA fine-tunes ACE-Step toward a style. Choose the folder holding adapter_config.json and adapter_model.safetensors. Only use LoRAs from sources you trust.", bundle: .module)
+                .themedFont(.small).foregroundStyle(.appSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var strength: some View {
+        let value = Binding(
+            get: { controller.recipe.aceSettings.effectiveLoRAStrength },
+            // The default stores nothing, so an untouched recipe stays empty.
+            set: { controller.recipe.aceSettings.loraStrength = $0 == AudioAceStepSettings.defaultLoRAStrength ? nil : $0 }
+        )
+        let percent = value.wrappedValue.formatted(.percent.precision(.fractionLength(0)))
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("LoRA strength", bundle: .module).themedFont(.small, weight: .medium)
+                Spacer()
+                Text(verbatim: percent).themedFont(.small).foregroundStyle(.appSecondary).monospacedDigit()
+            }
+            Slider(value: value, in: AudioAceStepSettings.loraStrengthRange, step: 0.05) {
+                Text("LoRA strength", bundle: .module)
+            }
+            .labelsHidden()
+            .accessibilityValue(Text(verbatim: percent))
+            .disabled(controller.isBusy)
+        }
+    }
+}

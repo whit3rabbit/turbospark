@@ -402,6 +402,7 @@ final class AudioWorkspaceController: ObservableObject {
         if let message = musicDecoderValidationMessage { return message }
         if let message = musicDiTValidationMessage { return message }
         if let message = musicPlannerValidationMessage { return message }
+        if let message = musicLoRAValidationMessage { return message }
         guard isRestyling else { return MusicMemoryAdvisor.validate(recipe: recipe, profile: selectedProfile) }
         // A restyle is as long as its source; without one there is nothing to size yet.
         guard let source = recipe.restyle?.source else { return nil }
@@ -948,7 +949,7 @@ final class AudioWorkspaceController: ObservableObject {
             }
         }
     }
-    func residentSession(for profile: AudioProfile, portable requestedPortable: Bool = false, experimentalMetal: Bool = false, source: AudioLibraryItem? = nil, vaePath: String? = nil, ditPath: String? = nil, plannerPath: String? = nil) async throws -> AudioSession {
+    func residentSession(for profile: AudioProfile, portable requestedPortable: Bool = false, experimentalMetal: Bool = false, source: AudioLibraryItem? = nil, vaePath: String? = nil, ditPath: String? = nil, plannerPath: String? = nil, loraPath: String? = nil) async throws -> AudioSession {
         // A row whose declared runtime is the CPU opens portable from every
         // caller (the Record final pass included), as `beginRun` does.
         let portable = requestedPortable || Self.runsOnDeclaredCPU(profile)
@@ -969,8 +970,8 @@ final class AudioWorkspaceController: ObservableObject {
             url?.stopAccessingSecurityScopedResource()
             throw AudioWorkspaceError.message(ModelMoveText.modelBeingMoved())
         }
-        // The decoder, DiT and planner are part of the loaded model: another one reopens it.
-        let key = "\(profile.family):\(profile.identity.task.rawValue):\(path):\(portable):\(experimentalMetal):\(vaePath ?? ""):\(ditPath ?? ""):\(plannerPath ?? "")"
+        // The decoder, DiT, planner and LoRA are part of the loaded model: another one reopens it.
+        let key = "\(profile.family):\(profile.identity.task.rawValue):\(path):\(portable):\(experimentalMetal):\(vaePath ?? ""):\(ditPath ?? ""):\(plannerPath ?? ""):\(loraPath ?? "")"
         if sessionKey == key, let session { url?.stopAccessingSecurityScopedResource(); return session }
         if let previous = session { await Task.detached { previous.close() }.value }
         modelAccessURL?.stopAccessingSecurityScopedResource(); modelAccessURL = nil
@@ -992,7 +993,7 @@ final class AudioWorkspaceController: ObservableObject {
                 }
             }
             self.opening = opening
-            let opened = try await Task.detached { try opening.open(path: path, task: profile.identity.task, portable: portable, experimentalMetal: experimentalMetal, expectedFamily: profile.family, vaePath: vaePath, ditPath: ditPath, plannerPath: plannerPath) }.value
+            let opened = try await Task.detached { try opening.open(path: path, task: profile.identity.task, portable: portable, experimentalMetal: experimentalMetal, expectedFamily: profile.family, vaePath: vaePath, ditPath: ditPath, plannerPath: plannerPath, loraPath: loraPath) }.value
             self.opening = nil
             self.progress = nil
             guard valid(token), !Task.isCancelled else {
@@ -1162,7 +1163,8 @@ final class AudioWorkspaceController: ObservableObject {
                         _ = try await self.residentSession(for: profile, portable: portable, experimentalMetal: experimentalMetal,
                                                            vaePath: self.aceStepVAEPath(for: profile),
                                                            ditPath: self.aceStepDiTPath(for: profile),
-                                                           plannerPath: self.aceStepPlannerPath(for: profile))
+                                                           plannerPath: self.aceStepPlannerPath(for: profile),
+                                                           loraPath: self.aceStepLoRAPath(for: profile))
                     }
                 }
                 self.status = AppStrings.localized("Loaded \(profile.displayName)")
@@ -1322,7 +1324,7 @@ final class AudioModelOpening: @unchecked Sendable {
     convenience init() { self.init(token: try? AudioOpenToken()) }
     /// Stops an open in flight. Safe from any thread; does not wait.
     func cancelOpen() { token?.cancel() }
-    func open(path: String, task: AudioTask, portable: Bool, experimentalMetal: Bool, expectedFamily: String, vaePath: String? = nil, ditPath: String? = nil, plannerPath: String? = nil) throws -> AudioSession {
+    func open(path: String, task: AudioTask, portable: Bool, experimentalMetal: Bool, expectedFamily: String, vaePath: String? = nil, ditPath: String? = nil, plannerPath: String? = nil, loraPath: String? = nil) throws -> AudioSession {
         defer { finished.leave() }
         lock.lock(); let cancelled = stopped; lock.unlock()
         guard !cancelled else { throw CancellationError() }
@@ -1332,7 +1334,7 @@ final class AudioModelOpening: @unchecked Sendable {
             session = try AudioSession(
                 modelPath: path, task: task, allowPortable: portable,
                 allowExperimentalMetal: experimentalMetal, expectedFamily: expectedFamily,
-                vaePath: vaePath, ditPath: ditPath, plannerPath: plannerPath, openToken: token,
+                vaePath: vaePath, ditPath: ditPath, plannerPath: plannerPath, loraPath: loraPath, openToken: token,
                 onProgress: { update in
                     guard let total = update.total, total > 0 else { return }
                     report?(min(1, Double(update.completed) / Double(total)))

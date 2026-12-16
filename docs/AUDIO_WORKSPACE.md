@@ -376,6 +376,16 @@ adds time and memory. Turning it on or off reopens the model. The choice is
 kept on the take ("Planned with LM" in its details), and the model menus
 never list the planner as a model.
 
+**LoRA** (ACE-Step, in Generation settings, every mode) runs a LoRA the user
+picks with Choose LoRA..., a folder holding `adapter_config.json` and
+`adapter_model.safetensors`, beside the model. A folder without both files
+is not taken. LoRA strength (0 to 100%, default 100%) scales it per take
+without reopening the model; choosing another folder or Remove reopens it.
+The folder and strength are kept on the take and shown in its details. A
+folder that is gone when a take runs stops the run with "The LoRA folder is
+missing" rather than running without it. The runtime refuses any adapter
+that is not plain LoRA or was trained for the other kind of DiT.
+
 **Takes per run** (1 to 4, beside Generate) queues that many takes, one after
 another, with "Take 2 of 4" while they run. Seed 0 gives each take its own
 seed (ACE-Step draws one per run; MiniMax, which reads 0 as a fixed seed, gets

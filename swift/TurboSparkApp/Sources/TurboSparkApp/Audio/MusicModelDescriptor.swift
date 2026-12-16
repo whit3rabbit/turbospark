@@ -102,6 +102,11 @@ struct AudioAceStepSettings: Codable, Equatable, Sendable {
     /// writes the song's audio codes first and the DiT renders them. Nil is
     /// off. Kept on the take; a restyle or repaint never plans.
     var plan: Bool? = nil
+    /// A PEFT LoRA folder the user chose, run beside the DiT
+    /// (`MusicLoRA.swift`). Nil is none. Kept on the take, with its strength
+    /// (nil is 1, 0 through 1); a folder that is later gone stops the run.
+    var lora: String? = nil
+    var loraStrength: Double? = nil
 
     static let bpmRange = 30...300
     static let defaultShift = 3
