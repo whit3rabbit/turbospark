@@ -49,6 +49,13 @@ extension AudioWorkspaceController {
         request.timeSignature = ace.timeSignature
         request.shift = ace.shift.map(Double.init)
         request.dcw = ace.dcw
+        if ace.isGuided {
+            // The variant's own default, so SFT runs upstream's 50 steps.
+            request.steps = ace.effectiveSteps
+            request.guidanceScale = ace.guidance
+            request.guidanceIntervalStart = ace.guidanceStart
+            request.guidanceIntervalEnd = ace.guidanceEnd
+        }
         request.variationSeed = ace.variation?.seed
         request.variationStrength = ace.variation?.strength
         // Seed 0 is a new take each run, as on Voiceover. The take saves the
@@ -336,7 +343,7 @@ extension AudioWorkspaceController {
                 // The offline Voice Isolator renders on MLX, about 13x faster
                 // than the Rust Metal path; nil keeps the Rust session.
                 let isolator = currentTask == .enhancement ? try await self.offlineVoiceIsolator(for: profile, source: result) : nil
-                let session = provider == .qwenMLX || provider == .breezeMLX || isolator != nil ? nil : try await self.residentSession(for: profile, portable: portable, experimentalMetal: experimentalMetal, source: result, vaePath: try self.requiredAceStepVAEPath(for: profile, recipe: inputs))
+                let session = provider == .qwenMLX || provider == .breezeMLX || isolator != nil ? nil : try await self.residentSession(for: profile, portable: portable, experimentalMetal: experimentalMetal, source: result, vaePath: try self.requiredAceStepVAEPath(for: profile, recipe: inputs), ditPath: try self.requiredAceStepDiTPath(for: profile, recipe: inputs))
                 let request = Self.transcriptionRequest(Self.runRequest(inputs, task: currentTask, profile: profile),
                                                         family: profile.family, clean: cleanTranscript)
                 var labelFailure: String?

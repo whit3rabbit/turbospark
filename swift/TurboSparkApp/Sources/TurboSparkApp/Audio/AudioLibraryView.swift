@@ -212,6 +212,20 @@ struct AudioItemDetailView: View {
         if let meter = ace.timeSignature {
             HStack { Text("Time signature", bundle: .module); Text(verbatim: AudioAceStepSettings.meterName(meter)) }
         }
+        if let dit = ace.dit {
+            HStack { Text("Model variant", bundle: .module); Text(verbatim: AceStepVariantSettings.name(dit)) }
+            HStack { Text("Steps", bundle: .module); Text(verbatim: String(ace.effectiveSteps)) }
+            HStack {
+                Text("Guidance", bundle: .module)
+                Text(ace.guidance ?? AudioAceStepSettings.defaultGuidance, format: .number)
+            }
+            if ace.guidanceStart != nil || ace.guidanceEnd != nil {
+                HStack {
+                    Text("Guidance start", bundle: .module); Text(ace.guidanceStart ?? 0, format: .number)
+                    Text("Guidance end", bundle: .module); Text(ace.guidanceEnd ?? 1, format: .number)
+                }
+            }
+        }
         if let shift = ace.shift { HStack { Text("Timestep shift", bundle: .module); Text(verbatim: String(shift)) } }
         if let language = ace.vocalLanguage {
             HStack { Text("Vocal language", bundle: .module); Text(verbatim: language) }

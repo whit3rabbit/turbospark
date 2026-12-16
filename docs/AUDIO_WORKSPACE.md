@@ -353,6 +353,19 @@ once chosen, and the run waits for it rather than falling back to the official
 decoder. The choice is kept on the take, so Run again decodes the same way. The
 model menus never list it as a model.
 
+**Model variant** (ACE-Step, in Generation settings) picks the DiT that
+samples the song: **Turbo** (the checkpoint's, 8 steps), or the **SFT** or
+**Base** add-on (4.79 GB each, offered for download right there once chosen;
+the run waits for it rather than falling back to Turbo). SFT and Base use
+guidance and run the model twice per step, so a take takes much longer. They
+add **Steps** (1 to 200, starting at 50 for SFT and 32 for Base, upstream's
+presets), **Guidance** (1 to 15, default 7) and **Guidance start** and
+**Guidance end** (0 to 1, the part of the run guidance applies to), and the
+timestep shift goes up to 5. DCW defaults off for them, as upstream. Switching
+back to Turbo drops the guided settings and any shift above 3. The choice and
+its settings are kept on the take and shown in its details, and the model
+menus never list SFT or Base as models.
+
 **Takes per run** (1 to 4, beside Generate) queues that many takes, one after
 another, with "Take 2 of 4" while they run. Seed 0 gives each take its own
 seed (ACE-Step draws one per run; MiniMax, which reads 0 as a fixed seed, gets

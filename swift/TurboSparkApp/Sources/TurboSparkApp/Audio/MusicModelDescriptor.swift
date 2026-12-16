@@ -74,9 +74,10 @@ struct AudioAceStepSettings: Codable, Equatable, Sendable {
     var timeSignature: String? = nil
     /// Lyric language code. Nil is English, the model's default.
     var vocalLanguage: String? = nil
-    /// Timestep shift: 1, 2 or 3. Nil is 3.
+    /// Timestep shift: 1, 2 or 3 for turbo, up to 5 for SFT and base. Nil is 3.
     var shift: Int? = nil
-    /// The sampler correction upstream enables for turbo. Nil is on.
+    /// The sampler correction upstream enables for turbo. Nil is on for
+    /// turbo and off for SFT and base, as upstream defaults them.
     var dcw: Bool? = nil
     /// Set only by Make a variation, on the take it produces. The editor has
     /// no control for it, so restoring a recipe drops it.
@@ -85,6 +86,18 @@ struct AudioAceStepSettings: Codable, Equatable, Sendable {
     /// (`ace-step15-scragvae`). Nil is the checkpoint's own, the official one.
     /// Kept on the take, so Run again and Use these settings decode the same way.
     var vae: String? = nil
+    /// The DiT add-on install that samples in place of turbo
+    /// (`ace-step15-sft`, `ace-step15-base`). Nil is turbo. Kept on the take.
+    var dit: String? = nil
+    /// SFT and base only, like the three below: the step count (nil is the
+    /// variant's default, `defaultSteps(dit:)`).
+    var steps: Int? = nil
+    /// Classifier-free guidance scale (nil is 7; 1 is off).
+    var guidance: Double? = nil
+    /// Guidance applies at schedule timesteps from this one to `guidanceEnd`,
+    /// 0 to 1, 1 being the start of the run (nil is 0 and 1).
+    var guidanceStart: Double? = nil
+    var guidanceEnd: Double? = nil
 
     static let bpmRange = 30...300
     static let defaultShift = 3
