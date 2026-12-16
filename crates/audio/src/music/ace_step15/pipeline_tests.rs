@@ -61,6 +61,7 @@ fn run_e2e(refdir_var: &str, dcw: Option<super::dcw::Dcw>, wav: &str, audio_tol:
                 noise: Some(&noise),
                 variation: None,
                 repaint: None,
+                codes: None,
                 dcw,
                 source: None,
             },
@@ -134,6 +135,91 @@ fn real_text2music_dcw_matches_reference() {
     );
 }
 
+/// Planner codes replayed into text2music against
+/// `gen_ace_step15_e2e_reference.py --codes`: upstream's code decode and
+/// detokenizer, the silence pad (`duration_only`: 52 codes give 260 hint
+/// frames for 262 latent frames; `meta` fits exactly), the cover
+/// instruction and every step on the hints (upstream's turbo file, DCW
+/// on). Bounds are in `PLANNED_TOL`.
+#[test]
+#[ignore = "needs TURBOSPARK_ACE_STEP15_ROOT and TURBOSPARK_ACE_STEP15_PLANNED_REF; CPU, minutes"]
+fn real_planned_codes_match_reference() {
+    let root = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_ROOT").unwrap());
+    let refs = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_PLANNED_REF").unwrap());
+    let mut model = AceStep15::load(&root, None).unwrap();
+    let mut worst = [0.0f32; 3];
+    for case in ["meta", "duration_only"] {
+        let dir = refs.join(case);
+        let req: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("request.json")).unwrap())
+                .unwrap();
+        let npy = |name: &str| read_npy(&dir.join(format!("{name}.npy"))).1;
+        let noise = npy("noise");
+        let codes = super::text_tests::read_i32(&dir.join("codes.npy"));
+        let mut stages = Vec::new();
+        let out = model
+            .text2music(
+                &Text2Music {
+                    caption: req["caption"].as_str().unwrap(),
+                    lyrics: req["lyrics"].as_str().unwrap(),
+                    language: req["language"].as_str().unwrap(),
+                    bpm: req["bpm"].as_u64().map(|b| b as u32),
+                    key_scale: req["key_scale"].as_str().unwrap(),
+                    time_signature: req["time_signature"].as_str().unwrap(),
+                    duration_seconds: req["duration"].as_f64().unwrap(),
+                    shift: req["shift"].as_f64().unwrap() as f32,
+                    steps: None,
+                    guidance: None,
+                    seed: 0,
+                    noise: Some(&noise),
+                    variation: None,
+                    repaint: None,
+                    codes: Some(&codes),
+                    dcw: Some(super::dcw::Dcw::TURBO),
+                    source: None,
+                },
+                |s| {
+                    stages.push(s);
+                    true
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(out.frames, req["frames"].as_u64().unwrap() as usize);
+        assert_eq!(stages.first(), Some(&Stage::Text));
+        let errors = [
+            rel_err(&out.cover_hints, &npy("hints")),
+            rel_err(&out.latents, &npy("latents")),
+            rel_err(&out.audio, &npy("audio")),
+        ];
+        eprintln!(
+            "planned cpu {case}: hints, latents, audio {errors:?}; sampling {:.1} s",
+            out.timings.sampling.as_secs_f64()
+        );
+        let mut interleaved = Vec::with_capacity(out.audio.len());
+        for i in 0..out.samples {
+            interleaved.push(out.audio[i]);
+            interleaved.push(out.audio[out.samples + i]);
+        }
+        let wave = crate::waveform::Waveform::new(SAMPLE_RATE, 2, interleaved).unwrap();
+        std::fs::write(dir.join("rust_cpu.wav"), crate::wav::write_wav_f32(&wave)).unwrap();
+        for (w, e) in worst.iter_mut().zip(errors) {
+            *w = w.max(e);
+        }
+    }
+    for (error, tol) in worst.iter().zip(PLANNED_TOL) {
+        assert!(*error <= tol, "worst {worst:?} against {PLANNED_TOL:?}");
+    }
+}
+
+/// Bounds for planned hints, latents and audio. Measured worst on CPU
+/// (M4 Max): 1.5e-6, 6.2e-5, 3.6e-4, inside the restyle gate's range (the
+/// same cover sampler); about 3x headroom. The text2music instruction in
+/// place of the cover one moves latents 0.49; zeros in place of the
+/// silence pad move `duration_only`'s
+/// hints 1.0 and latents 0.55.
+const PLANNED_TOL: [f32; 3] = [5e-6, 2e-4, 1.2e-3];
+
 /// Bounds for source latents, cover hints, final latents and audio.
 /// Measured worst on CPU and Metal: 1.3e-5, 1.0e-6, 1.7e-4, 9.4e-4. The
 /// last two are far above text2music's because this sampler run amplifies:
@@ -178,6 +264,7 @@ fn real_restyle_matches_reference() {
                     noise: Some(&noise),
                     variation: None,
                     repaint: None,
+                    codes: None,
                     dcw: Some(super::dcw::Dcw::TURBO),
                     source: Some(Source {
                         pcm: &pcm,
@@ -334,6 +421,7 @@ fn real_repaint_matches_reference() {
                         vae_noise: Some(&vae_noise),
                     }),
                     repaint: Some(repaint),
+                    codes: None,
                 },
                 |_| true,
             )

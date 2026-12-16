@@ -92,6 +92,27 @@ bit for bit, and why that is accepted.
 - The base DiT's extract, lego and complete tasks and the flow-edit
   sampler are not ported.
 
+## Planner (5 Hz LM)
+
+- Only the codes phase is ported. Upstream's metadata phase (the LM
+  filling in bpm, key, meter, duration and language under a constrained
+  decoder) is not: a request's unset values stay out of the think block,
+  so they are left to the DiT rather than written by the LM.
+- Draws come from the repository's SplitMix64 generator seeded by the
+  request's seed, not torch's generator, so a seed does not reproduce an
+  upstream take. The gates compare logits teacher-forced on upstream's own
+  codes and then feed those codes to the DiT.
+- The conditional and unconditional rows keep separate KV caches instead
+  of upstream's left-padded batch of two. Each row sees the same tokens at
+  the same positions, so the logits are the same (2e-6 on the gate).
+- The top-p cut accumulates sorted softmax in f64 while torch uses f32.
+  Near the 0.9 crossing the two can keep a different token or two; the
+  probability mass of those edge tokens was at most 4.5e-5 over 48 steps.
+- The planner runs on the host in f32, not on Metal and not in BF16.
+- Upstream's repetition penalty and top-k are off in its UI defaults and
+  are not ported; a request cannot set the planner's temperature, CFG or
+  top-p (fixed at upstream's 0.85, 2.0 and 0.9).
+
 ## Tokenizer and cover
 
 - Single-quantizer FSQ only (`fsq_input_num_quantizers = 1`, the shipped

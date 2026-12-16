@@ -446,6 +446,10 @@ mod native {
         /// checkpoint's turbo DiT.
         #[serde(default)]
         dit: Option<String>,
+        /// The 5 Hz LM planner folder an ACE-Step 1.5 session loads for
+        /// requests with `plan_with_lm`.
+        #[serde(default)]
+        planner: Option<String>,
     }
     /// The catalog family of a VAE install an ACE-Step session may load.
     const ACE_STEP15_VAE_FAMILY: &str = "ace_step15_vae";
@@ -467,6 +471,18 @@ mod native {
         match family {
             Some(family) if family != ACE_STEP15_DIT_FAMILY => Err(format!(
                 "the dit folder is a {family} install, not an ACE-Step DiT"
+            )),
+            _ => Ok(()),
+        }
+    }
+    /// The catalog family of a planner install an ACE-Step session may load.
+    const ACE_STEP15_LM_FAMILY: &str = "ace_step15_lm";
+    /// A managed `planner` folder must be a planner install, as
+    /// [`check_vae_install`] for the VAE.
+    pub(crate) fn check_planner_install(family: Option<&str>) -> Result<(), String> {
+        match family {
+            Some(family) if family != ACE_STEP15_LM_FAMILY => Err(format!(
+                "the planner folder is a {family} install, not an ACE-Step planner"
             )),
             _ => Ok(()),
         }
@@ -531,6 +547,10 @@ mod native {
                 let family = verify_managed(dit, token, callback, userdata)?;
                 check_dit_install(family.as_deref()).map_err(invalid)?;
             }
+            if let Some(planner) = options.planner.as_deref() {
+                let family = verify_managed(planner, token, callback, userdata)?;
+                check_planner_install(family.as_deref()).map_err(invalid)?;
+            }
             let session = AudioSession::open_with_parts(
                 path.into(),
                 options.task,
@@ -539,6 +559,7 @@ mod native {
                 AceStepParts {
                     vae: options.vae.map(Into::into),
                     dit: options.dit.map(Into::into),
+                    planner: options.planner.map(Into::into),
                 },
             )
             .map_err(|e| abi::audio_error(e, false, abi::TS_ERR_OPEN))?;
@@ -1076,6 +1097,17 @@ mod vae_option_tests {
         }
     }
 
+    /// The same for a managed `planner`: only a planner install loads.
+    #[test]
+    fn a_managed_planner_must_be_a_planner_install() {
+        assert!(check_planner_install(Some("ace_step15_lm")).is_ok());
+        assert!(check_planner_install(None).is_ok());
+        for family in ["ace_step15", "ace_step15_dit", "ace_step15_vae", "qwen3"] {
+            let err = check_planner_install(Some(family)).unwrap_err();
+            assert!(err.contains(family), "{err}");
+        }
+    }
+
     /// The option reaches the session: a model that is not ACE-Step refuses
     /// it instead of opening without it.
     #[test]
@@ -1084,7 +1116,11 @@ mod vae_option_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = CString::new(dir.to_str().unwrap()).unwrap();
-        for (key, what) in [("vae", "a VAE choice"), ("dit", "a DiT choice")] {
+        for (key, what) in [
+            ("vae", "a VAE choice"),
+            ("dit", "a DiT choice"),
+            ("planner", "a planner"),
+        ] {
             let options = CString::new(format!(
                 r#"{{"task":"music","allow_portable":true,"{key}":{:?}}}"#,
                 dir.to_str().unwrap()

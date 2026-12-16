@@ -286,6 +286,9 @@ that only exist as a prefix, or that nothing reads, are not listed.
 | `TURBOSPARK_ACE_STEP15_E2E_DCW_REF` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Reference output for the end-to-end text2music test run with DCW enabled. | unset (test panics) |
 | `TURBOSPARK_ACE_STEP15_E2E_REF` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Reference output for the end-to-end text2music test without DCW. | unset (test panics) |
 | `TURBOSPARK_ACE_STEP15_GUIDED_REF` | `runtime` tests (ACE-Step 1.5) | Test only. Reference output from `gen_ace_step15_e2e_reference.py --dit` for the guided (SFT or base) text2music test; needs `TURBOSPARK_ACE_STEP15_DIT_DIR`. | unset (test panics) |
+| `TURBOSPARK_ACE_STEP15_LM` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. The 5 Hz LM planner folder (`ace-step15-lm-06b`) the planner parity and planner session tests load. | unset (test panics) |
+| `TURBOSPARK_ACE_STEP15_PLANNED_REF` | `audio` tests (ACE-Step 1.5) | Test only. Parent of the `meta` and `duration_only` directories from `gen_ace_step15_e2e_reference.py --codes` for the planned-codes text2music test. | unset (test panics) |
+| `TURBOSPARK_ACE_STEP15_PLANNER_REF` | `audio` tests (ACE-Step 1.5) | Test only. Output directory of `gen_ace_step15_planner_reference.py` for the planner logits parity test. | unset (test panics) |
 | `TURBOSPARK_ACE_STEP15_REPAINT_REF` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Reference directory from `gen_ace_step15_e2e_reference.py --repaint` for the real repaint tests. | unset (test panics) |
 | `TURBOSPARK_ACE_STEP15_ROOT` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Root of a full ACE-Step 1.5 checkpoint used by the end-to-end, Metal and session tests. | unset (test panics) |
 | `TURBOSPARK_ACE_STEP15_TEXT` | `audio` tests (ACE-Step 1.5) | Test only. Text-encoder checkpoint directory for the prompt and text tests. | unset (test panics) |

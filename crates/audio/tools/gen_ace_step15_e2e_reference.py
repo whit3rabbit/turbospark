@@ -55,6 +55,19 @@ and peak normalization, and `apply_repaint_waveform_splice`:
     ../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_e2e_reference.py \
         ../ACE-Step-1.5 <checkpoint root> <out dir> --repaint <wav>
 
+With `--codes <planner case dir>` it writes the planner end-to-end
+reference: a case from `gen_ace_step15_planner_reference.py` (its
+`prompt.json` request and `codes.npy`) through what upstream does once the
+LM has written codes for a text2music request: the codes are parsed and
+decoded (`quantizer.get_output_from_indices`, the detokenizer), padded with
+the silence latent's first frames or cut to the latent length
+(`_prepare_precomputed_lm_hints`), and the DiT runs the cover task
+(`TASK_INSTRUCTIONS["cover"]`, `is_covers=1`, `audio_cover_strength` 1.0)
+through upstream's turbo file with DCW:
+
+    ../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_e2e_reference.py \
+        ../ACE-Step-1.5 <checkpoint root> <out dir> --codes <planner case dir>
+
 `--dit <dir>` (with any mode) samples with that SFT or base DiT folder
 through upstream's acestep/models/sft file (APG guidance, no DCW, as
 upstream defaults non-turbo models), with `--steps N` (default 50),
@@ -433,6 +446,143 @@ def cover(upstream: Path, root: Path, out: Path, wav_path: Path) -> None:
         print(f"{name}: frames {frames}, peak {float(peak.max()):.3f} -> {out / name}")
 
 
+def planned(upstream: Path, root: Path, out: Path, case: Path) -> None:
+    prompts = load("gen_prompt", HERE / "gen_ace_step15_prompt_fixtures.py")
+    prompts.stub_modules(upstream)
+    constants = sys.modules["acestep.constants"]
+    handler = upstream / "acestep" / "core" / "generation" / "handler"
+    meta = load("ace_metadata_utils", handler / "metadata_utils.py")
+    prompt = load("ace_prompt_utils", handler / "prompt_utils.py")
+    conditioning = load("ace_conditioning_text", handler / "conditioning_text.py")
+    codes_mod = load("ace_audio_codes", handler / "audio_codes.py")
+    plan = json.loads((case / "prompt.json").read_text())
+    codes = np.load(case / "codes.npy").astype(np.int64)
+    r = dict(
+        caption=plan["caption"],
+        lyrics=plan["lyrics"],
+        language="en",
+        bpm=plan["bpm"],
+        key_scale=plan["keyscale"] or "",
+        time_signature=plan["timesignature"] or "",
+        duration=plan["duration"],
+        seed=2468,
+        shift=3.0,
+    )
+
+    from transformers import AutoModel, AutoTokenizer
+
+    text_dir = root / "Qwen3-Embedding-0.6B"
+
+    class Handler(conditioning.ConditioningTextMixin, meta.MetadataMixin, prompt.PromptMixin):
+        pass
+
+    h = Handler()
+    h.text_tokenizer = AutoTokenizer.from_pretrained(str(text_dir))
+    metas = h._parse_metas([h._build_metadata_dict(r["bpm"], r["key_scale"], r["time_signature"], r["duration"])])
+    prepared_text = h._prepare_text_conditioning_inputs(
+        1,
+        [constants.TASK_INSTRUCTIONS["cover"]],
+        [r["caption"]],
+        [r["lyrics"]],
+        metas,
+        [r["language"]],
+        1.0,
+    )
+    text_inputs, cap_ids, cap_mask, lyr_ids, lyr_mask, _, _ = prepared_text
+    enc_model = AutoModel.from_pretrained(str(text_dir), torch_dtype=torch.float32).eval()
+    with torch.inference_mode():
+        text_hidden = enc_model(input_ids=cap_ids).last_hidden_state
+        lyric_hidden = enc_model.embed_tokens(lyr_ids)
+    del enc_model
+
+    dit_mod = load("gen_dit", HERE / "gen_ace_step15_dit_fixtures.py")
+    mod, dit_dir, extra = sampler(upstream, root)
+    model = mod.AceStepConditionGenerationModel.from_pretrained(str(dit_dir), torch_dtype=torch.float32).eval()
+    dit_mod.check_reference(model)
+    silence = torch.load(dit_dir / "silence_latent.pt", map_location="cpu", weights_only=True).transpose(1, 2).float()
+    frames = max(128, int(r["duration"] * 48000) // 1920)
+
+    # Upstream's own code-string parse and decode, on a handler that
+    # holds only what those two methods read.
+    decoder = codes_mod.AudioCodesMixin()
+    decoder.model = model
+    decoder.device = "cpu"
+    decoder.dtype = torch.float32
+    decoder._load_model_context = lambda _name: __import__("contextlib").nullcontext()
+    code_string = "".join(f"<|audio_code_{int(c)}|>" for c in codes)
+    assert decoder._parse_audio_code_string(code_string) == codes.tolist()
+    with torch.inference_mode():
+        indices = torch.tensor(codes.tolist(), dtype=torch.long)[None, :, None]
+        quantized = model.tokenizer.quantizer.get_output_from_indices(indices)
+        decoded = decoder._decode_audio_codes_to_latents(code_string)
+        assert torch.equal(decoded, model.detokenizer(quantized))
+        # `_prepare_precomputed_lm_hints`: pad with the silence latent's
+        # first frames, or cut.
+        hints = decoded
+        if hints.shape[1] < frames:
+            hints = torch.cat([hints, silence[:, : frames - hints.shape[1], :]], dim=1)
+        elif hints.shape[1] > frames:
+            hints = hints[:, :frames, :]
+    src = silence[:, :frames, :]
+    chunk = torch.ones(1, frames, src.shape[-1])
+    with torch.inference_mode():
+        noise = model.prepare_noise(torch.cat([src, chunk], dim=-1), r["seed"])
+        result = model.generate_audio(
+            text_hidden_states=text_hidden,
+            text_attention_mask=cap_mask.bool(),
+            lyric_hidden_states=lyric_hidden,
+            lyric_attention_mask=lyr_mask.bool(),
+            refer_audio_acoustic_hidden_states_packed=silence[:, :750, :],
+            refer_audio_order_mask=torch.zeros(1, dtype=torch.long),
+            src_latents=src,
+            chunk_masks=chunk,
+            is_covers=torch.ones(1, dtype=torch.long),
+            silence_latent=silence,
+            seed=r["seed"],
+            shift=shift_of(r),
+            infer_method="ode",
+            audio_cover_strength=1.0,
+            precomputed_lm_hints_25Hz=hints,
+            **extra,
+        )
+    latents = result["target_latents"]
+    del model
+
+    from diffusers import AutoencoderOobleck
+
+    vae = AutoencoderOobleck.from_pretrained(str(vae_dir(root)), torch_dtype=torch.float32).eval()
+    with torch.inference_mode():
+        wav = vae.decode(latents.transpose(1, 2).contiguous()).sample
+    peak = wav.abs().amax(dim=[1, 2], keepdim=True)
+    if torch.any(peak > 1.0):
+        wav = wav / peak.clamp(min=1.0)
+    write_case(
+        out,
+        {
+            "codes": codes.astype(np.int32),
+            "quantized": quantized[0].numpy().astype(np.float32),
+            "hints": hints[0].numpy().astype(np.float32),
+            "caption_ids": cap_ids[0].numpy().astype(np.int32),
+            "lyric_ids": lyr_ids[0].numpy().astype(np.int32),
+            "noise": noise[0].numpy().astype(np.float32),
+            "latents": latents[0].numpy().astype(np.float32),
+            "audio": wav[0].numpy().astype(np.float32),
+        },
+        dict(
+            r,
+            frames=frames,
+            hint_frames=int(decoded.shape[1]),
+            caption_prompt=text_inputs[0],
+            peak=float(peak.max()),
+            dcw=DIT_DIR is None,
+            shift=shift_of(r),
+            planner_case=str(case),
+            **sampling_meta(),
+        ),
+    )
+    print(f"codes {len(codes)}, frames {frames} (hints {int(decoded.shape[1])}), peak {float(peak.max()):.3f} -> {out}")
+
+
 def repaint_cases() -> dict:
     return DIT_REPAINT_CASES if DIT_DIR is not None else REPAINT_CASES
 
@@ -613,7 +763,7 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     wav = None
     mode = "cover"
-    for flag in ("--cover", "--repaint"):
+    for flag in ("--cover", "--repaint", "--codes"):
         if flag in args:
             at = args.index(flag)
             wav = Path(args[at + 1])
@@ -644,11 +794,11 @@ if __name__ == "__main__":
     if len(args) != 3:
         sys.exit(
             "usage: gen_ace_step15_e2e_reference.py <ACE-Step-1.5> <checkpoint root> <out dir> "
-            "[--dcw | --cover <wav> | --repaint <wav>] [--vae <dir>] "
+            "[--dcw | --cover <wav> | --repaint <wav> | --codes <planner case>] [--vae <dir>] "
             "[--dit <dir> [--steps N] [--guidance S] [--interval START END]] [--shift S]"
         )
     if wav is not None:
-        run = repaint if mode == "repaint" else cover
+        run = {"repaint": repaint, "codes": planned}.get(mode, cover)
         run(Path(args[0]).resolve(), Path(args[1]), Path(args[2]), wav)
     else:
         main(Path(args[0]).resolve(), Path(args[1]), Path(args[2]), use_dcw)

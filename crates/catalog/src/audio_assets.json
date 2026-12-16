@@ -3220,6 +3220,52 @@
           "sha256": "a778e9dd942f5e8b2c09c55370782d318834432b03dabbcdf70e6ed49ad6358b"
         }
       ]
+    },
+    {
+      "alias": "ace-step15-lm-06b",
+      "source": {
+        "repository": "ACE-Music/acestep-5Hz-lm-0.6B",
+        "revision": "148d8ea0225bdab342ee1ae3a354275ccd60ca80"
+      },
+      "metadata": {
+        "task": "music",
+        "family": "ace_step15_lm",
+        "display_name": "ACE-Step 1.5 5 Hz LM planner (0.6B)",
+        "required_files": [
+          "README.md",
+          "config.json",
+          "model.safetensors",
+          "tokenizer.json"
+        ],
+        "sample_rate": 48000,
+        "channels": 2,
+        "languages": [],
+        "voices": [],
+        "max_input_seconds": 600,
+        "acknowledgments": []
+      },
+      "assets": [
+        {
+          "path": "README.md",
+          "size": 5498,
+          "sha256": "ed42093e8f7903f23bd45ea56bea8f484c8aee47820ae8880d6da752681a1da7"
+        },
+        {
+          "path": "config.json",
+          "size": 1386,
+          "sha256": "873ca63808b74e1e008ab950114765553b898b489b9e077e80db83348a118384"
+        },
+        {
+          "path": "model.safetensors",
+          "size": 1325804024,
+          "sha256": "5d92a60806e2e88c04de58ddc6dde93f2bc8f1336162b3ad5853886c9bcc6b82"
+        },
+        {
+          "path": "tokenizer.json",
+          "size": 24321939,
+          "sha256": "35af56c3f5cb3ea2cc578aa28a8937770981d504f183ac5c8c38baf4bbd4af4d"
+        }
+      ]
     }
   ]
 }

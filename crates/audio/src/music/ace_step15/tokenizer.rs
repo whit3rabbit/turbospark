@@ -72,6 +72,30 @@ impl Fsq {
         }
         Ok((self.project_out.forward(&z, rows)?, indices))
     }
+
+    /// `ResidualFSQ.get_output_from_indices` with one quantizer: each
+    /// codebook index back to its level codes (mixed radix, the
+    /// symmetry-preserving `zhat * 2 / (L - 1) - 1`), then `project_out`.
+    /// `[indices.len(), hidden]`; an index outside the codebook is refused.
+    pub fn decode(&self, indices: &[i32]) -> Result<Vec<f32>> {
+        let size = self.codebook_size();
+        let mut z = Vec::with_capacity(indices.len() * self.levels.len());
+        for &index in indices {
+            let index = usize::try_from(index)
+                .ok()
+                .filter(|&i| i < size)
+                .ok_or_else(|| SpeechError::Input {
+                    why: format!("audio code {index} outside the codebook of {size}"),
+                })?;
+            let mut basis = 1;
+            for &l in &self.levels {
+                let digit = (index / basis) % l;
+                basis *= l;
+                z.push(digit as f32 * (2.0 / (l - 1) as f32) - 1.0);
+            }
+        }
+        self.project_out.forward(&z, indices.len())
+    }
 }
 
 /// `AceStepAudioTokenizer`: acoustic projection, attention pooling of
@@ -267,5 +291,38 @@ pub fn cover_hints(
     let windows = tokens.len() / tokenizer.config.hidden_size;
     let mut hints = detokenizer.detokenize(&tokens, windows)?;
     hints.truncate(frames * tokenizer.config.audio_acoustic_hidden_dim);
+    Ok(hints)
+}
+
+/// Hints from planner codes (`_decode_audio_codes_to_latents`, then
+/// `_prepare_precomputed_lm_hints`): decode, detokenize to 25 Hz, then pad
+/// with the silence latent's first frames or cut to `frames`.
+pub fn code_hints(
+    fsq: &Fsq,
+    detokenizer: &AudioDetokenizer,
+    codes: &[i32],
+    frames: usize,
+    silence: &[f32],
+) -> Result<Vec<f32>> {
+    if codes.is_empty() {
+        return Err(SpeechError::Input {
+            why: "no audio codes".into(),
+        });
+    }
+    let quantized = fsq.decode(codes)?;
+    let mut hints = detokenizer.detokenize(&quantized, codes.len())?;
+    let want = frames * detokenizer.config.audio_acoustic_hidden_dim;
+    if hints.len() < want {
+        let pad = want - hints.len();
+        let fill = silence.get(..pad).ok_or_else(|| SpeechError::Input {
+            why: format!(
+                "{} codes leave {pad} hint values to pad, more than the silence latent holds",
+                codes.len()
+            ),
+        })?;
+        hints.extend_from_slice(fill);
+    } else {
+        hints.truncate(want);
+    }
     Ok(hints)
 }

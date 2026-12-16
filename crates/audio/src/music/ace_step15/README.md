@@ -47,6 +47,8 @@ ACE-Step-specific request handling.
 | SFT DiT (optional) | `ACE-Music/acestep-v15-sft` at `c410d249e71ea9385a7b586865e65b1473e1098d`, MIT (model card) |
 | Base DiT (optional) | `ACE-Music/acestep-v15-base` at `e432212fec32b8965a14ffa57ae653438d6abd14`, MIT (model card) |
 | Guided sampler reference | upstream `acestep/models/sft/modeling_acestep_v15_base.py` (`generate_audio`) and `acestep/models/common/apg_guidance.py` |
+| 5 Hz LM planner (optional) | `ACE-Music/acestep-5Hz-lm-0.6B` at `148d8ea0225bdab342ee1ae3a354275ccd60ca80`, MIT (model card) |
+| Planner reference | upstream `acestep/llm_inference.py` (`LLMHandler`, pt backend) and `acestep/core/generation/handler/audio_codes.py` |
 
 The Apple Silicon fork `clockworksquirrel/ace-step-apple-silicon` is a
 PyTorch MPS fork behind upstream (no XL, old parameter names). It is
@@ -135,9 +137,10 @@ in the repository `NOTICE`.
    up to 600 s), so its refusals are 400s. The route still has no fields
    for bpm, key, meter, shift, dcw, restyle or variation.
 
-The SFT and base DiTs with guidance are **done** (see SFT and base DiTs).
-Later: the 5Hz LM planner (Qwen3), the base DiT's extract, lego and
-complete tasks, quantized DiT, XL.
+The SFT and base DiTs with guidance and the 0.6B 5 Hz LM planner are
+**done** (see SFT and base DiTs, 5 Hz LM planner). Later: the 4B planner,
+the planner's metadata phase, the base DiT's extract, lego and complete
+tasks, quantized DiT, XL.
 
 ## Text2music pipeline (`pipeline.rs`, `prompt.rs`)
 
@@ -452,6 +455,62 @@ upstream's non-turbo `generate_audio` with its UI defaults:
   references check the same logic at turbo's bounds.
 - Nobody has listened to an SFT or base take yet.
 
+## 5 Hz LM planner (`planner.rs`, "Plan with LM")
+
+`acestep-5Hz-lm-0.6B` is a Qwen3 causal LM (hidden 1024, 28 layers, tied
+head, vocab 217,204, BF16) whose vocabulary holds 64,000 audio code tokens
+`<|audio_code_N|>`, one per 200 ms of song. Upstream's LM runs in two
+phases; only the second is ported:
+
+1. (Not ported) The metadata phase lets the LM write the missing bpm, key,
+   meter, duration and language under a constrained decoder.
+2. The codes phase. The prompt is the chat template with `# Instruction`
+   (generate audio semantic tokens), `# Caption`, `# Lyric`, and the
+   assistant turn opened with a `<think>` block holding the request's
+   metadata as sorted YAML (bpm, duration as an integer, keyscale,
+   timesignature; a "/4" meter suffix is dropped). The unconditional row
+   is "NO USER INPUT" with an empty think block. Byte parity with
+   upstream's `build_formatted_prompt_with_cot` on 33 metadata cases
+   (`crates/audio/testdata/ace_step15_planner/`).
+
+Each step runs both rows, applies CFG `u + 2 (c - u)` over EOS and the
+64,000 code ids only, forbids EOS until `int(duration * 5)` codes and
+allows only EOS after, keeps the top-p 0.9 nucleus, divides by temperature
+0.85 and draws one code; both rows then take that code. The codes go
+through the FSQ decode (the inverse of `Fsq::forward`) and the
+detokenizer into 25 Hz hints, padded from the silence latent or cropped
+to the song's length, and the DiT runs upstream's Cover task on every
+step with them (`Text2Music.codes`).
+
+- Catalog: `ace-step15-lm-06b` (family `ace_step15_lm`, `can_run` false,
+  4 files, 1.35 GB). The FFI `planner` open option takes the folder,
+  verifies a managed one and refuses another family's install; every model
+  but ACE-Step refuses it. A request sets `plan_with_lm`; a session without
+  the planner, a source song and every other family refuse it. CLI
+  `--planner ALIAS_OR_DIR`. Progress reports one `plan` stage per code.
+- The planner runs on the CPU in f32 (`qwen3::load`), with one KV cache
+  per row. Admission counts twice its weight file.
+- Measured (M4 Max, one run each, release): about 75 ms a code on the CPU;
+  a session with the planner opened at 10.18 GiB against the 10.59 GiB
+  estimate and reached 13.14 GiB after a planned 10 s song, which took
+  11.2 s from request to audio.
+- Gates (CPU f32, upstream references made by
+  `gen_ace_step15_planner_reference.py` and `gen_ace_step15_e2e_reference.py --codes`):
+
+  | Gate | Result |
+  |---|---|
+  | Prompt ids, both rows, two cases | identical |
+  | Teacher-forced 24 steps, cond / uncond logits | 2.1e-6 / 1.8e-6 |
+  | Filtered logits on the kept set | 0.0; probability mass at the top-p edge 4.5e-5 (see DEVIATIONS) |
+  | Codes to DiT, 60 and 52 codes, hints / latents / audio | 1.5e-6 / 6.2e-5 / 3.6e-4, 1.1e-6 / 5.9e-5 / 2.8e-4 |
+
+  Mutations: a code head offset by one row (edge mass 0.118 at step 0), a
+  reversed FSQ digit order, dropping the Cover task (latents 0.49) and a
+  zero pad in place of the silence latent (hints 1.0) all fail.
+- Not run: a Metal planned-codes gate (the DiT path is the one the Metal
+  text2music and restyle gates cover), the 4B planner, and a listening
+  check.
+
 ## Runtime session (`crates/runtime/src/ace_step15.rs`)
 
 - Detection: a directory with `acestep-v15-turbo/` (config and weights),
@@ -536,7 +595,8 @@ upstream's non-turbo `generate_audio` with its UI defaults:
 Gradio UI, the DJ chat (network keys), LoRA training, PMI scoring,
 vLLM paths, `torch.compile` toggles, the fork's RAM tiers (our memory
 admission decides), `cover-nofsq`, precomputed audio codes, and
-per-device VAE window sizes (the windows are fixed here).
+per-device VAE window sizes (the windows are fixed here). Precomputed
+audio codes reach the pipeline only from the planner, not from a request.
 
 ## Verification
 
@@ -618,6 +678,23 @@ TURBOSPARK_ACE_STEP15_REPAINT_REF=<out>/sft-repaint \
 TURBOSPARK_ACE_STEP15_DIT_DIR=<base> TURBOSPARK_ACE_STEP15_GUIDED_REF=<out>/base-t2m \
   cargo test --release -p turbospark-runtime --test ace_step15_metal -- --ignored guided_text2music
 cargo test --release -p turbospark-runtime --test ace_step15_session -- --ignored guided
+```
+
+Planner (`<lm>`: its install or download folder). The generator needs
+transformers and loguru beside torch; `--grid-only` rewrites only the
+checked-in metadata fixtures and loads no model:
+
+```sh
+../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_planner_reference.py \
+  ../ACE-Step-1.5 <lm> <out>/planner
+../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_e2e_reference.py \
+  ../ACE-Step-1.5 <ckpt> <out>/planner-e2e/meta --codes <out>/planner/meta
+TURBOSPARK_ACE_STEP15_LM=<lm> TURBOSPARK_ACE_STEP15_PLANNER_REF=<out>/planner \
+  cargo test --release -p turbospark-audio --lib -- --ignored real_planner
+TURBOSPARK_ACE_STEP15_ROOT=<ckpt> TURBOSPARK_ACE_STEP15_PLANNED_REF=<out>/planner-e2e \
+  cargo test --release -p turbospark-audio --lib -- --ignored real_planned_codes
+TURBOSPARK_ACE_STEP15_ROOT=<ckpt> TURBOSPARK_ACE_STEP15_LM=<lm> \
+  cargo test --release -p turbospark-runtime --test ace_step15_session -- --ignored real_planner
 ```
 
 Tiny fixtures (`crates/audio/testdata/ace_step15_vae/`, `ace_step15_dit/`):

@@ -17,6 +17,12 @@
 //! ([`AceStep15Runner::open_with_parts`]). Those sample with classifier-free
 //! guidance (APG) over a free step count, at any shift from 1 to 5, with
 //! DCW off by default, as upstream defaults non-turbo models.
+//!
+//! A session can also hold the 5 Hz LM planner
+//! ([`AceStep15Runner::with_planner`]): a text2music request with
+//! `plan_with_lm` first writes audio codes from the caption, lyrics and the
+//! metadata the user set, then the DiT follows their hints on every step
+//! (upstream's text2music with its LM). The planner runs on the host.
 
 use std::path::Path;
 use std::rc::Rc;
@@ -27,6 +33,7 @@ use audio::backend::{
 pub use audio::music::ace_step15::guidance::{
     Guidance, BASE_STEPS, DEFAULT_SCALE, MAX_SCALE, MAX_STEPS, SFT_STEPS,
 };
+use audio::music::ace_step15::planner::{self, PlanRequest, Planner};
 use audio::music::ace_step15::{AceStep15, Dcw, Stage, Text2Music, SAMPLE_RATE};
 pub use audio::music::ace_step15::{Repaint, Source, Variation};
 use audio::{Result as AudioResult, SpeechError};
@@ -52,6 +59,14 @@ pub const GUIDED_SHIFTS: std::ops::RangeInclusive<f32> = 1.0..=5.0;
 /// config, weights and silence latent.
 pub fn detect_dit(dir: &Path) -> bool {
     ["config.json", "model.safetensors", "silence_latent.pt"]
+        .iter()
+        .all(|f| dir.join(f).is_file())
+}
+
+/// Whether `dir` holds a 5 Hz LM planner (`acestep-5Hz-lm-*`): its config,
+/// weights and tokenizer.
+pub fn detect_planner(dir: &Path) -> bool {
+    ["config.json", "model.safetensors", "tokenizer.json"]
         .iter()
         .all(|f| dir.join(f).is_file())
 }
@@ -234,11 +249,14 @@ pub struct Request<'a> {
     /// Regenerate this region of `source` (cover strength 1, noise
     /// strength 0) and keep the rest.
     pub repaint: Option<Repaint>,
+    /// Write audio codes with the session's planner first (text2music
+    /// only).
+    pub plan_with_lm: bool,
 }
 
 /// The pipeline request for `req`, apart from the model so the mapping can
 /// be tested without one.
-fn text2music_request<'a>(req: &Request<'a>) -> Text2Music<'a> {
+fn text2music_request<'a>(req: &Request<'a>, codes: Option<&'a [i32]>) -> Text2Music<'a> {
     Text2Music {
         caption: req.caption,
         lyrics: req.lyrics,
@@ -256,6 +274,24 @@ fn text2music_request<'a>(req: &Request<'a>) -> Text2Music<'a> {
         source: req.source,
         variation: req.variation,
         repaint: req.repaint,
+        codes,
+    }
+}
+
+/// The planner request for `req`, at upstream's LM sampling defaults and
+/// the request's seed.
+fn plan_request<'a>(req: &Request<'a>) -> PlanRequest<'a> {
+    PlanRequest {
+        caption: req.caption,
+        lyrics: req.lyrics,
+        bpm: req.bpm,
+        key_scale: req.key_scale,
+        time_signature: req.time_signature,
+        duration_seconds: req.duration_seconds,
+        temperature: planner::DEFAULT_TEMPERATURE,
+        cfg_scale: planner::DEFAULT_CFG_SCALE,
+        top_p: planner::DEFAULT_TOP_P,
+        seed: req.seed,
     }
 }
 
@@ -270,6 +306,7 @@ pub struct Rendered {
 
 pub struct AceStep15Runner {
     model: AceStep15,
+    planner: Option<Planner>,
     device: Device,
 }
 
@@ -318,8 +355,29 @@ impl AceStep15Runner {
         };
         Ok(Self {
             model: AceStep15::load_with_parts(path, vae, dit, backend)?,
+            planner: None,
             device,
         })
+    }
+
+    /// Loads the 5 Hz LM planner from `dir` ([`detect_planner`]) for
+    /// requests with `plan_with_lm`.
+    pub fn with_planner(mut self, dir: &Path) -> AudioResult<Self> {
+        if !detect_planner(dir) {
+            return Err(SpeechError::BadConfig {
+                field: dir.display().to_string(),
+                why: "not an ACE-Step 1.5 planner folder (config.json, model.safetensors, \
+                      tokenizer.json)"
+                    .into(),
+            });
+        }
+        self.planner = Some(Planner::load(dir, None)?);
+        Ok(self)
+    }
+
+    /// Whether requests can plan with the LM.
+    pub fn has_planner(&self) -> bool {
+        self.planner.is_some()
     }
 
     pub fn device(&self) -> Device {
@@ -336,9 +394,28 @@ impl AceStep15Runner {
     pub fn generate(
         &mut self,
         req: &Request<'_>,
-        progress: impl FnMut(Stage) -> bool,
+        mut progress: impl FnMut(Stage) -> bool,
     ) -> AudioResult<Option<Rendered>> {
-        let request = text2music_request(req);
+        let codes = if req.plan_with_lm {
+            if req.source.is_some() {
+                return Err(SpeechError::Input {
+                    why: "planning with the LM is for text2music, not a restyle or repaint".into(),
+                });
+            }
+            let planner = self.planner.as_mut().ok_or_else(|| SpeechError::Input {
+                why: "this session has no planner; open it with one".into(),
+            })?;
+            let planned = planner.plan(&plan_request(req), |index, total| {
+                progress(Stage::Plan { index, total })
+            })?;
+            let Some(codes) = planned else {
+                return Ok(None);
+            };
+            Some(codes)
+        } else {
+            None
+        };
+        let request = text2music_request(req, codes.as_deref());
         let Some(out) = self.model.text2music(&request, progress)? else {
             return Ok(None);
         };
@@ -362,7 +439,12 @@ impl AceStep15Runner {
 /// widened to f32 on the host, the VAE as host f32 plus its device copy and
 /// phase-split transposed weights, and a 512 MiB reserve. Checked against a
 /// measured session footprint in the runtime tests.
-pub fn open_bytes(path: &Path, vae: Option<&Path>, dit: Option<&Path>) -> Result<u64, String> {
+pub fn open_bytes(
+    path: &Path,
+    vae: Option<&Path>,
+    dit: Option<&Path>,
+    planner: Option<&Path>,
+) -> Result<u64, String> {
     let size = |p: std::path::PathBuf| -> Result<u64, String> {
         std::fs::metadata(&p)
             .map(|m| m.len())
@@ -373,7 +455,13 @@ pub fn open_bytes(path: &Path, vae: Option<&Path>, dit: Option<&Path>) -> Result
     let text = size(path.join("Qwen3-Embedding-0.6B").join("model.safetensors"))?;
     let vae_dir = vae.map_or_else(|| path.join("vae"), Path::to_path_buf);
     let vae = vae_bf16_bytes(&vae_dir.join("diffusion_pytorch_model.safetensors"))?;
+    // The planner's bf16 weights widen to host f32, as the text encoder's.
+    let planner = match planner {
+        Some(dir) => size(dir.join("model.safetensors"))?.saturating_mul(2),
+        None => 0,
+    };
     Ok(dit
+        .saturating_add(planner)
         .saturating_add(text.saturating_mul(2))
         .saturating_add(vae.saturating_mul(3))
         .saturating_add(512 << 20))
@@ -465,19 +553,27 @@ mod tests {
         let weights = "diffusion_pytorch_model.safetensors";
         tiny_safetensors(&root.join("vae").join(weights), "BF16", 2, 1000);
         tiny_safetensors(&root.join("scrag").join(weights), "F32", 4, 1000);
-        let official = open_bytes(&root, None, None).unwrap();
+        let official = open_bytes(&root, None, None, None).unwrap();
         assert_eq!(official, 100 + 2 * 10 + 3 * 2000 + (512 << 20));
         assert_eq!(
-            open_bytes(&root, Some(&root.join("scrag")), None).unwrap(),
+            open_bytes(&root, Some(&root.join("scrag")), None, None).unwrap(),
             official
         );
         // A bigger VAE counts as bigger.
         tiny_safetensors(&root.join("scrag").join(weights), "F32", 4, 2000);
         assert_eq!(
-            open_bytes(&root, Some(&root.join("scrag")), None).unwrap(),
+            open_bytes(&root, Some(&root.join("scrag")), None, None).unwrap(),
             official + 3 * 2000
         );
-        assert!(open_bytes(&root, Some(&root.join("missing")), None).is_err());
+        assert!(open_bytes(&root, Some(&root.join("missing")), None, None).is_err());
+        // The planner widens its bf16 weights to f32.
+        std::fs::create_dir_all(root.join("lm")).unwrap();
+        std::fs::write(root.join("lm/model.safetensors"), [0u8; 50]).unwrap();
+        assert_eq!(
+            open_bytes(&root, None, None, Some(&root.join("lm"))).unwrap(),
+            official + 100
+        );
+        assert!(open_bytes(&root, None, None, Some(&root.join("missing"))).is_err());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -499,8 +595,9 @@ mod tests {
             source: None,
             variation: None,
             repaint: None,
+            plan_with_lm: false,
         };
-        let got = text2music_request(&unset);
+        let got = text2music_request(&unset, None);
         assert_eq!(
             (got.caption, got.lyrics, got.language),
             ("piano", "[Instrumental]", "en")
@@ -516,6 +613,22 @@ mod tests {
         assert!(got.source.is_none());
         assert!(got.variation.is_none());
         assert!(got.repaint.is_none());
+        assert!(got.codes.is_none());
+        let codes = [3, 63_999];
+        assert_eq!(
+            text2music_request(&unset, Some(&codes)).codes,
+            Some(&codes[..])
+        );
+        let plan = plan_request(&unset);
+        assert_eq!((plan.caption, plan.lyrics), ("piano", "[Instrumental]"));
+        assert_eq!(
+            (plan.duration_seconds, plan.seed, plan.bpm),
+            (10.0, 7, None)
+        );
+        assert_eq!(
+            (plan.temperature, plan.cfg_scale, plan.top_p),
+            (0.85, 2.0, 0.9)
+        );
 
         let set = Request {
             bpm: Some(96),
@@ -548,7 +661,12 @@ mod tests {
             }),
             ..unset
         };
-        let got = text2music_request(&set);
+        let plan = plan_request(&set);
+        assert_eq!(
+            (plan.bpm, plan.key_scale, plan.time_signature),
+            (Some(96), "F# minor", "6")
+        );
+        let got = text2music_request(&set, None);
         assert_eq!(
             (got.bpm, got.key_scale, got.time_signature, got.shift),
             (Some(96), "F# minor", "6", 1.5)

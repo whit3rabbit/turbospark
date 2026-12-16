@@ -1,0 +1,282 @@
+[
+ {
+  "metadata": {
+   "duration": 30
+  },
+  "cot": "<think>\nduration: 30\n</think>"
+ },
+ {
+  "metadata": {
+   "duration": 600
+  },
+  "cot": "<think>\nduration: 600\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 30,
+   "duration": 10
+  },
+  "cot": "<think>\nbpm: 30\nduration: 10\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 60,
+   "keyscale": "C major",
+   "timesignature": "2",
+   "duration": 10
+  },
+  "cot": "<think>\nbpm: 60\nduration: 10\nkeyscale: C major\ntimesignature: 2\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 60,
+   "keyscale": "C minor",
+   "timesignature": "2",
+   "duration": 10
+  },
+  "cot": "<think>\nbpm: 60\nduration: 10\nkeyscale: C minor\ntimesignature: 2\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 70,
+   "keyscale": "C# major",
+   "timesignature": "3",
+   "duration": 17
+  },
+  "cot": "<think>\nbpm: 70\nduration: 17\nkeyscale: C# major\ntimesignature: 3\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 70,
+   "keyscale": "C# minor",
+   "timesignature": "3",
+   "duration": 17
+  },
+  "cot": "<think>\nbpm: 70\nduration: 17\nkeyscale: C# minor\ntimesignature: 3\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 80,
+   "keyscale": "D major",
+   "timesignature": "4",
+   "duration": 24
+  },
+  "cot": "<think>\nbpm: 80\nduration: 24\nkeyscale: D major\ntimesignature: 4\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 80,
+   "keyscale": "D minor",
+   "timesignature": "4",
+   "duration": 24
+  },
+  "cot": "<think>\nbpm: 80\nduration: 24\nkeyscale: D minor\ntimesignature: 4\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 90,
+   "keyscale": "Eb major",
+   "timesignature": "6",
+   "duration": 31
+  },
+  "cot": "<think>\nbpm: 90\nduration: 31\nkeyscale: Eb major\ntimesignature: 6\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 90,
+   "keyscale": "Eb minor",
+   "timesignature": "6",
+   "duration": 31
+  },
+  "cot": "<think>\nbpm: 90\nduration: 31\nkeyscale: Eb minor\ntimesignature: 6\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 100,
+   "keyscale": "E major",
+   "timesignature": "2",
+   "duration": 38
+  },
+  "cot": "<think>\nbpm: 100\nduration: 38\nkeyscale: E major\ntimesignature: 2\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 100,
+   "keyscale": "E minor",
+   "timesignature": "2",
+   "duration": 38
+  },
+  "cot": "<think>\nbpm: 100\nduration: 38\nkeyscale: E minor\ntimesignature: 2\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 110,
+   "keyscale": "F major",
+   "timesignature": "3",
+   "duration": 45
+  },
+  "cot": "<think>\nbpm: 110\nduration: 45\nkeyscale: F major\ntimesignature: 3\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 110,
+   "keyscale": "F minor",
+   "timesignature": "3",
+   "duration": 45
+  },
+  "cot": "<think>\nbpm: 110\nduration: 45\nkeyscale: F minor\ntimesignature: 3\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 120,
+   "keyscale": "F# major",
+   "timesignature": "4",
+   "duration": 52
+  },
+  "cot": "<think>\nbpm: 120\nduration: 52\nkeyscale: F# major\ntimesignature: 4\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 120,
+   "keyscale": "F# minor",
+   "timesignature": "4",
+   "duration": 52
+  },
+  "cot": "<think>\nbpm: 120\nduration: 52\nkeyscale: F# minor\ntimesignature: 4\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 130,
+   "keyscale": "G major",
+   "timesignature": "6",
+   "duration": 59
+  },
+  "cot": "<think>\nbpm: 130\nduration: 59\nkeyscale: G major\ntimesignature: 6\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 130,
+   "keyscale": "G minor",
+   "timesignature": "6",
+   "duration": 59
+  },
+  "cot": "<think>\nbpm: 130\nduration: 59\nkeyscale: G minor\ntimesignature: 6\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 140,
+   "keyscale": "Ab major",
+   "timesignature": "2",
+   "duration": 66
+  },
+  "cot": "<think>\nbpm: 140\nduration: 66\nkeyscale: Ab major\ntimesignature: 2\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 140,
+   "keyscale": "Ab minor",
+   "timesignature": "2",
+   "duration": 66
+  },
+  "cot": "<think>\nbpm: 140\nduration: 66\nkeyscale: Ab minor\ntimesignature: 2\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 150,
+   "keyscale": "A major",
+   "timesignature": "3",
+   "duration": 73
+  },
+  "cot": "<think>\nbpm: 150\nduration: 73\nkeyscale: A major\ntimesignature: 3\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 150,
+   "keyscale": "A minor",
+   "timesignature": "3",
+   "duration": 73
+  },
+  "cot": "<think>\nbpm: 150\nduration: 73\nkeyscale: A minor\ntimesignature: 3\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 160,
+   "keyscale": "Bb major",
+   "timesignature": "4",
+   "duration": 80
+  },
+  "cot": "<think>\nbpm: 160\nduration: 80\nkeyscale: Bb major\ntimesignature: 4\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 160,
+   "keyscale": "Bb minor",
+   "timesignature": "4",
+   "duration": 80
+  },
+  "cot": "<think>\nbpm: 160\nduration: 80\nkeyscale: Bb minor\ntimesignature: 4\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 170,
+   "keyscale": "B major",
+   "timesignature": "6",
+   "duration": 87
+  },
+  "cot": "<think>\nbpm: 170\nduration: 87\nkeyscale: B major\ntimesignature: 6\n</think>"
+ },
+ {
+  "metadata": {
+   "bpm": 170,
+   "keyscale": "B minor",
+   "timesignature": "6",
+   "duration": 87
+  },
+  "cot": "<think>\nbpm: 170\nduration: 87\nkeyscale: B minor\ntimesignature: 6\n</think>"
+ },
+ {
+  "metadata": {
+   "timesignature": "3/4",
+   "duration": 45
+  },
+  "cot": "<think>\nduration: 45\ntimesignature: 3\n</think>"
+ },
+ {
+  "metadata": {
+   "timesignature": "6/8",
+   "duration": 45
+  },
+  "cot": "<think>\nduration: 45\ntimesignature: 6/8\n</think>"
+ },
+ {
+  "metadata": {
+   "timesignature": "12/8",
+   "bpm": 300,
+   "duration": 240
+  },
+  "cot": "<think>\nbpm: 300\nduration: 240\ntimesignature: 12/8\n</think>"
+ },
+ {
+  "metadata": {
+   "timesignature": "04",
+   "duration": 20
+  },
+  "cot": "<think>\nduration: 20\ntimesignature: 4\n</think>"
+ },
+ {
+  "metadata": {
+   "keyscale": "B minor",
+   "duration": 300
+  },
+  "cot": "<think>\nduration: 300\nkeyscale: B minor\n</think>"
+ },
+ {
+  "metadata": {
+   "keyscale": "Db major",
+   "timesignature": "4/4",
+   "bpm": 95,
+   "duration": 61
+  },
+  "cot": "<think>\nbpm: 95\nduration: 61\nkeyscale: Db major\ntimesignature: 4\n</think>"
+ }
+]

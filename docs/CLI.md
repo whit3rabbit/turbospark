@@ -190,6 +190,13 @@ classifier-free guidance, two DiT forwards a step: `--steps` is 1 to 200
 default 0 and 1; 1 is the noisy end), and DCW is off. Turbo refuses the
 guidance flags.
 
+`--planner ALIAS_OR_DIR` plans the song with the 5 Hz LM before the DiT:
+`ace-step15-lm-06b` (`turbospark-model pull-audio`, MIT) or a folder holding
+`config.json`, `model.safetensors` and `tokenizer.json`. The LM writes 5
+audio codes a second from the caption, lyrics, `--duration` and the musical
+settings, on the CPU, and the DiT renders the song from them. `--source` and
+MiniMax Music 3 refuse it.
+
 ```sh
 turbospark-music generate \
   --model ace-step15-turbo \

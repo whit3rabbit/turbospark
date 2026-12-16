@@ -75,7 +75,7 @@ use super::prompt::{
 use super::repaint::{boundary_blend, injection_steps, waveform_splice, Repaint};
 use super::source::{check_source, prepare_source};
 use super::text::TextEncoder;
-use super::tokenizer::{cover_hints, AudioDetokenizer, AudioTokenizer};
+use super::tokenizer::{code_hints, cover_hints, AudioDetokenizer, AudioTokenizer};
 use super::transformer::{AceConfig, Loader};
 use super::vae::{OobleckConfig, OobleckVae};
 use crate::backend::ComputeBackend;
@@ -162,6 +162,11 @@ pub struct Text2Music<'a> {
     /// `source` with cover strength 1 and noise strength 0, which a
     /// repaint does not use.
     pub repaint: Option<Repaint>,
+    /// 5 Hz audio codes from the planner ([`super::planner`]): the run
+    /// follows their hints for every step as upstream's text2music does
+    /// once its LM has written codes (the cover task at strength 1). Not
+    /// with a `source`.
+    pub codes: Option<&'a [i32]>,
 }
 
 /// A seed variation. Strength 0 leaves the noise of `Text2Music::seed`,
@@ -188,6 +193,13 @@ pub fn vary(noise: &mut [f32], other: &[f32], strength: f32) {
 /// Where a run is, for progress and cancellation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
+    /// Planner code `index` of `total` ([`super::planner`]). The pipeline
+    /// never emits it; a host that plans first reports it through the same
+    /// progress channel.
+    Plan {
+        index: usize,
+        total: usize,
+    },
     /// Encoding window `index` of `total` of a restyle's source.
     Source {
         index: usize,
@@ -507,6 +519,26 @@ impl AceStep15 {
     /// The 5 Hz FSQ round trip of the source latents (`prepare_condition`
     /// with `is_covers`).
     fn hints(&mut self, source: &EncodedSource) -> Result<Vec<f32>> {
+        self.load_codec()?;
+        let (tokenizer, detokenizer) = self.codec()?;
+        cover_hints(
+            tokenizer,
+            detokenizer,
+            &source.latents,
+            source.frames,
+            &self.silence,
+        )
+    }
+
+    /// Hints from planner codes, `frames` long.
+    fn planned_hints(&mut self, codes: &[i32], frames: usize) -> Result<Vec<f32>> {
+        self.load_codec()?;
+        let (tokenizer, detokenizer) = self.codec()?;
+        code_hints(tokenizer.fsq(), detokenizer, codes, frames, &self.silence)
+    }
+
+    /// Loads the FSQ tokenizer and detokenizer on first use.
+    fn load_codec(&mut self) -> Result<()> {
         if self.codec.is_none() {
             let file = SafetensorsFile::open(&self.dit_weights)?;
             let loader = match &self.backend {
@@ -518,18 +550,14 @@ impl AceStep15 {
                 AudioDetokenizer::load(&loader, &self.config)?,
             ));
         }
-        let Some((tokenizer, detokenizer)) = &self.codec else {
-            return Err(SpeechError::Unsupported {
-                why: "the FSQ tokenizer did not load".into(),
-            });
-        };
-        cover_hints(
-            tokenizer,
-            detokenizer,
-            &source.latents,
-            source.frames,
-            &self.silence,
-        )
+        Ok(())
+    }
+
+    /// The loaded FSQ tokenizer and detokenizer (after [`Self::load_codec`]).
+    fn codec(&self) -> Result<&(AudioTokenizer, AudioDetokenizer)> {
+        self.codec.as_ref().ok_or_else(|| SpeechError::Unsupported {
+            why: "the FSQ tokenizer did not load".into(),
+        })
     }
 
     /// Context channels: `[frames, 64]` latents and an all-ones chunk mask.
@@ -628,6 +656,18 @@ impl AceStep15 {
             }
         }
         let steps = self.check_sampling(req)?;
+        if let Some(codes) = req.codes {
+            if req.source.is_some() {
+                return Err(SpeechError::Input {
+                    why: "planner codes are for text2music, not with a source song".into(),
+                });
+            }
+            if codes.is_empty() {
+                return Err(SpeechError::Input {
+                    why: "no audio codes".into(),
+                });
+            }
+        }
         if let Some(v) = req.variation {
             if !(0.0..=1.0).contains(&v.strength) {
                 return Err(SpeechError::Input {
@@ -680,9 +720,12 @@ impl AceStep15 {
             time_signature: req.time_signature.to_string(),
             duration_seconds: Some(duration),
         };
+        // Upstream switches a text2music request with codes to the cover
+        // task (`generate_music_request.py`).
         let task = match (&encoded, &req.repaint) {
             (Some(_), Some(_)) => Task::Repaint,
             (Some(_), None) => Task::Cover,
+            (None, _) if req.codes.is_some() => Task::Cover,
             (None, _) => Task::Text2Music,
         };
         let caption =
@@ -716,8 +759,9 @@ impl AceStep15 {
             return Ok(None);
         }
         let started = Instant::now();
-        let hints = match (&encoded, &req.repaint) {
-            (Some(e), None) => self.hints(e)?,
+        let hints = match (&encoded, &req.repaint, req.codes) {
+            (Some(e), None, _) => self.hints(e)?,
+            (None, _, Some(codes)) => self.planned_hints(codes, frames)?,
             _ => Vec::new(),
         };
         let silence = self.silence_slice(frames);
@@ -731,6 +775,7 @@ impl AceStep15 {
                 self.masked_context(&src, region)
             }
             (Some(_), None) => self.context(&hints),
+            (None, _) if req.codes.is_some() => self.context(&hints),
             (None, _) => self.context(&silence),
         };
         let refer = &self.silence[..REFERENCE_FRAMES * a];

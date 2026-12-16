@@ -294,3 +294,33 @@ fn real_checkpoint_matches_reference() {
         2e-5,
     );
 }
+
+/// `Fsq::decode` inverts the indices `Fsq::forward` writes: the same
+/// projected codes, bit for bit, on every row of a spread input; indices
+/// outside the codebook are refused. Reading the
+/// mixed radix most significant digit first, or the code formula as
+/// `digit / (L - 1)`, breaks the equality.
+#[test]
+fn fsq_decode_inverts_forward_indices() {
+    let config = tiny_config();
+    let file = SafetensorsFile::open(&testdata("tiny_weights.safetensors")).unwrap();
+    let tokenizer = AudioTokenizer::load(&Loader::cpu(&file), &config).unwrap();
+    let fsq = tokenizer.fsq();
+    assert_eq!(fsq.codebook_size(), 64_000);
+    let d = config.hidden_size;
+    let rows = 64;
+    let x: Vec<f32> = super::pipeline::gaussian(11, rows * d)
+        .iter()
+        .map(|v| v * 4.0)
+        .collect();
+    let (want, indices) = fsq.forward(&x, rows).unwrap();
+    let distinct: std::collections::BTreeSet<_> = indices.iter().collect();
+    assert!(
+        distinct.len() > rows / 2,
+        "too few distinct codes: {distinct:?}"
+    );
+    assert_eq!(fsq.decode(&indices).unwrap(), want);
+    assert_eq!(fsq.decode(&[0, 63_999]).unwrap().len(), 2 * d);
+    assert!(fsq.decode(&[64_000]).is_err());
+    assert!(fsq.decode(&[-1]).is_err());
+}

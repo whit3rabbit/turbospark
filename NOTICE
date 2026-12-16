@@ -191,6 +191,12 @@ either; users download them. Each model card declares `license: mit` and
 neither repository holds a separate license file. The installs keep those
 cards (`README.md`).
 
+The optional 5 Hz LM planner, `ACE-Music/acestep-5Hz-lm-0.6B` at revision
+`148d8ea0225bdab342ee1ae3a354275ccd60ca80`, is not part of this workspace
+either; users download it. Its model card declares `license: mit` and the
+repository holds no separate license file. The install keeps that card
+(`README.md`).
+
 ## diffusers
 
 <https://github.com/huggingface/diffusers>, v0.37.1,

@@ -21,6 +21,7 @@ pub mod dcw;
 pub mod dit;
 pub mod guidance;
 pub mod pipeline;
+pub mod planner;
 pub mod prompt;
 pub mod repaint;
 pub mod silence;
@@ -64,6 +65,8 @@ mod dit_tests;
 mod guidance_tests;
 #[cfg(test)]
 mod pipeline_tests;
+#[cfg(test)]
+mod planner_tests;
 #[cfg(test)]
 mod prompt_tests;
 #[cfg(test)]

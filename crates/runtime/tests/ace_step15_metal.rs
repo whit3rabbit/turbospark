@@ -735,6 +735,7 @@ fn metal_e2e(
         noise: Some(&noise),
         variation: None,
         repaint: None,
+        codes: None,
         dcw,
         source: None,
     };
@@ -816,6 +817,7 @@ fn real_metal_restyle_matches_reference() {
                     noise: Some(&noise),
                     variation: None,
                     repaint: None,
+                    codes: None,
                     dcw: reference_dcw(&req),
                     source: Some(Source {
                         pcm: &pcm,
@@ -912,6 +914,7 @@ fn real_metal_repaint_matches_reference() {
                         end_seconds: req["repaint_end"].as_f64().unwrap(),
                         strength: req["repaint_strength"].as_f64().unwrap(),
                     }),
+                    codes: None,
                     dcw: reference_dcw(&req),
                     source: Some(Source {
                         pcm: &pcm,

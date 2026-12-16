@@ -25,7 +25,8 @@ USAGE:
         [--variation-seed N --variation-strength S] \\
         [--source WAV --repaint-start S --repaint-end S [--repaint-strength S]] \\
         [--vae ALIAS_OR_DIR] \\
-        [--dit ALIAS_OR_DIR [--guidance S] [--guidance-start T] [--guidance-end T]]
+        [--dit ALIAS_OR_DIR [--guidance S] [--guidance-start T] [--guidance-end T]] \\
+        [--planner ALIAS_OR_DIR]
 
 The model must be a pinned music profile installed by
 `turbospark-model pull-audio` (minimax-music3-*, ace-step15-turbo), or a
@@ -60,6 +61,12 @@ classifier-free guidance (APG), two DiT forwards a step: --steps is 1 to 200
 1 is off), applied at timesteps --guidance-start to --guidance-end (0 to 1,
 default 0 and 1; 1 is the noisy end), and DCW is off. Turbo refuses the
 guidance flags.
+--planner ALIAS_OR_DIR plans the song with the 5 Hz LM first:
+ace-step15-lm-06b or a folder with config.json, model.safetensors and
+tokenizer.json. It writes 5 audio codes a second from the caption, lyrics
+and duration (upstream's LM settings: CFG 2, temperature 0.85, top-p 0.9,
+seeded by --seed), and the song follows them on every step. It runs on the
+CPU and is refused with --source.
 The rest of this text describes MiniMax Music 3 (44.1 kHz stereo).
 Lyrics are required. Use `[instrumental]` explicitly for instrumental output.
 --wav-format pcm16 (default) rounds to 16-bit integers; float32 writes the
@@ -112,6 +119,8 @@ struct GenerateOptions {
     vae: Option<String>,
     /// ACE-Step DiT replacing turbo (SFT or base): an alias or a folder.
     dit: Option<String>,
+    /// ACE-Step 5 Hz LM planner: an alias or a folder.
+    planner: Option<String>,
     /// ACE-Step SFT and base guidance scale and interval.
     guidance: Option<f32>,
     guidance_start: Option<f32>,
@@ -185,6 +194,7 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
     let mut repaint_strength = None;
     let mut vae = None;
     let mut dit = None;
+    let mut planner = None;
     let mut guidance = None;
     let mut guidance_start = None;
     let mut guidance_end = None;
@@ -301,6 +311,7 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
             "--source" => set_once(&mut source, PathBuf::from(value()?), flag)?,
             "--vae" => set_once(&mut vae, value()?.to_string(), flag)?,
             "--dit" => set_once(&mut dit, value()?.to_string(), flag)?,
+            "--planner" => set_once(&mut planner, value()?.to_string(), flag)?,
             "--guidance" => {
                 let text = value()?;
                 let parsed = text
@@ -397,6 +408,7 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
         repaint_strength,
         vae,
         dit,
+        planner,
         guidance,
         guidance_start,
         guidance_end,
@@ -531,7 +543,18 @@ fn generate_to_file(store: &Store, options: &GenerateOptions) -> Result<(), Erro
             .as_deref()
             .map(|dit| resolve_audio_model(store, dit))
             .transpose()?;
-        return generate_ace(&model_path, vae.as_deref(), dit.as_deref(), options);
+        let planner = options
+            .planner
+            .as_deref()
+            .map(|planner| resolve_audio_model(store, planner))
+            .transpose()?;
+        return generate_ace(
+            &model_path,
+            vae.as_deref(),
+            dit.as_deref(),
+            planner.as_deref(),
+            options,
+        );
     }
     if options.language.is_some() {
         return Err(Error::Usage(
@@ -562,6 +585,11 @@ fn generate_to_file(store: &Store, options: &GenerateOptions) -> Result<(), Erro
         return Err(Error::Usage(
             "--dit and the guidance flags are ACE-Step settings; MiniMax Music 3 does not take them"
                 .to_string(),
+        ));
+    }
+    if options.planner.is_some() {
+        return Err(Error::Usage(
+            "--planner is an ACE-Step setting; MiniMax Music 3 does not take it".to_string(),
         ));
     }
     let request = text_request(options);
@@ -630,6 +658,11 @@ fn ace_refusals(options: &GenerateOptions) -> Result<(), Error> {
             "{flag} is a MiniMax Music 3 option; ACE-Step does not take it"
         )));
     }
+    if options.planner.is_some() && options.source.is_some() {
+        return Err(Error::Usage(
+            "--planner is for text2music; a restyle or repaint follows its --source".to_string(),
+        ));
+    }
     if options.dit.is_some() {
         let max = audio::music::ace_step15::guidance::MAX_STEPS;
         if options.steps.is_some_and(|s| s > max) {
@@ -670,6 +703,7 @@ fn generate_ace(
     path: &Path,
     vae: Option<&Path>,
     dit: Option<&Path>,
+    planner: Option<&Path>,
     options: &GenerateOptions,
 ) -> Result<(), Error> {
     use audio::music::ace_step15::Stage;
@@ -713,6 +747,10 @@ fn generate_ace(
         dit,
         runtime::ace_step15::Device::Metal,
     )
+    .and_then(|runner| match planner {
+        Some(dir) => runner.with_planner(dir),
+        None => Ok(runner),
+    })
     .map_err(|error| Error::Failed(error.to_string()))?;
     let loaded = started.elapsed();
     let request = runtime::ace_step15::Request {
@@ -764,11 +802,15 @@ fn generate_ace(
                     .unwrap_or(audio::music::ace_step15::repaint::DEFAULT_STRENGTH),
             },
         ),
+        plan_with_lm: planner.is_some(),
     };
     let started = std::time::Instant::now();
     let rendered = runner
         .generate(&request, |stage| {
             match stage {
+                Stage::Plan { index, total } if index % 25 == 0 || index == total => {
+                    eprintln!("[ace-step] plan {index}/{total} codes");
+                }
                 Stage::Source { index, total } => {
                     eprintln!("[ace-step] source {}/{total}", index + 1);
                 }
@@ -1445,9 +1487,20 @@ mod tests {
             &["--guidance-start", "-0.1"],
             &["--guidance-end", "1.5"],
             &["--dit", "a", "--dit", "b"],
+            &["--planner", "a", "--planner", "b"],
         ] {
             assert!(with(bad).is_err(), "{bad:?}");
         }
+        // The planner is for text2music only.
+        let planned = with(&["--planner", "ace-step15-lm-06b"]).unwrap();
+        assert!(ace_refusals(&planned).is_ok());
+        assert_eq!(planned.planner.as_deref(), Some("ace-step15-lm-06b"));
+        let mut restyle = args.clone();
+        let at = restyle.iter().position(|a| a == "--duration").unwrap();
+        restyle.drain(at..at + 2);
+        restyle.extend(["--planner", "x", "--source", "song.wav"].map(String::from));
+        let restyle = parse_args(&restyle).unwrap();
+        assert!(matches!(ace_refusals(&restyle), Err(Error::Usage(m)) if m.contains("--planner")));
         assert!(parse_args(&{
             let mut music3 = base_args("minimax".to_string());
             music3.extend(["--dit".to_string(), "x".to_string()]);

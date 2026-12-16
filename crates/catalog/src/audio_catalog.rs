@@ -672,6 +672,8 @@ impl AudioCatalog {
                 // ACE-Step session; a guided step's second forward reuses the
                 // same activations.
                 AudioTask::Music if family == "ace_step15_dit" => (weight_bytes,"estimate: its bf16 weights, which replace the turbo DiT's weights of the same size in an ACE-Step session; the second (guidance) forward per step adds activations, not weights; not measured"),
+                // Added to an ACE-Step session, not replacing anything.
+                AudioTask::Music if family == "ace_step15_lm" => (weight_bytes.saturating_mul(2),"estimate: its bf16 weights widened to host f32 in an ACE-Step session that plans with it; measured on M4 Max at 0.6B: about 75 ms a code on the CPU; memory not measured"),
                 AudioTask::Music if family == "ace_step15_vae" => (weight_bytes,"estimate: its f32 weights, which replace the official VAE's f32 copy of the same size in an ACE-Step session, so the session needs no more"),
                 AudioTask::Music if family == "ace_step15" => (weight_bytes.saturating_add(9<<29),"estimate: checkpoint weights plus 4.5 GiB for f32 widening, device copies and one song; measured 10.1 GiB footprint after a 10 s song on M4 Max, longer songs unqualified"),
                 AudioTask::Music => (weight_bytes.saturating_add(2<<30),"estimate: packed checkpoint weights and 2 GiB working reserve; full duration peak unqualified"),
@@ -2437,6 +2439,9 @@ fn profile_capabilities(family: &str) -> AudioCapabilities {
         "ace_step15_vae" => ("inspect","unavailable","unavailable",false,Some("ScragVAE is a VAE for ACE-Step 1.5: choose it on the ACE-Step model; it does not run alone"),None),
         // A DiT for an ACE-Step session (`ace_step15` open option `dit`).
         "ace_step15_dit" => ("inspect","unavailable","unavailable",false,Some("The SFT and base DiTs replace ACE-Step 1.5's turbo DiT: choose one on the ACE-Step model; it does not run alone"),None),
+        // A planner for an ACE-Step session (`ace_step15` open option
+        // `planner`).
+        "ace_step15_lm" => ("inspect","unavailable","unavailable",false,Some("The 5 Hz LM plans an ACE-Step 1.5 song before it renders: turn on Plan with LM on the ACE-Step model; it does not run alone"),None),
         _ => ("inspect","unavailable","unavailable",false,Some("No native workspace runtime adapter is available"),None),
     };
     AudioCapabilities {
@@ -3612,7 +3617,7 @@ mod tests {
     #[test]
     fn initial_audio_profiles_have_exact_complete_pins_and_wire_metadata() {
         let catalog = AudioCatalog::embedded().unwrap();
-        assert_eq!(catalog.entries().count(), 33);
+        assert_eq!(catalog.entries().count(), 34);
         for (task, alias, repo, revision, rate, channels) in [
             (
                 AudioTask::TextToSpeech,
@@ -3683,6 +3688,14 @@ mod tests {
                 "ace-step15-base",
                 "ACE-Music/acestep-v15-base",
                 "e432212fec32b8965a14ffa57ae653438d6abd14",
+                48000,
+                2,
+            ),
+            (
+                AudioTask::Music,
+                "ace-step15-lm-06b",
+                "ACE-Music/acestep-5Hz-lm-0.6B",
+                "148d8ea0225bdab342ee1ae3a354275ccd60ca80",
                 48000,
                 2,
             ),
@@ -3823,6 +3836,11 @@ mod tests {
             assert!(!dit.capabilities.can_run);
             assert!(!REVIEWED_ADAPTERS.contains(&dit.family.as_str()));
         }
+        // And the planner.
+        let lm = catalog.get("ace-step15-lm-06b").unwrap();
+        assert_eq!(lm.family, "ace_step15_lm");
+        assert!(!lm.capabilities.can_run);
+        assert!(!REVIEWED_ADAPTERS.contains(&lm.family.as_str()));
         let whisper = catalog.get("whisper-base").unwrap();
         for file in crate::embedded_speech_entry("whisper-base")
             .unwrap()

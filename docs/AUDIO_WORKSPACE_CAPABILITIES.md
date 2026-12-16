@@ -132,6 +132,12 @@ use the same native service without changing their public result shape.
   and `guidance_scale` (1 through 15, unset 7) with
   `guidance_interval_start` and `guidance_interval_end` (0 through 1, start
   not after end), which a turbo session and every other family refuse.
+  The open option `planner` (the 5 Hz LM folder, such as the
+  `ace-step15-lm-06b` install, a managed one an `ace_step15_lm` install)
+  lets a text2music request set `plan_with_lm`: the LM writes 5 audio codes
+  a second first (progress stage `plan`, one event per code) and the DiT
+  follows them. A session without the planner, a restyle or repaint, and
+  every other family refuse `plan_with_lm`.
 - Alignment, detection, language ID, and codec signatures differ by family. Their linked READMEs own sample
   rates, layouts and evidence. Their operations are discoverable but unavailable
   as native jobs until dedicated adapters implement those contracts.
