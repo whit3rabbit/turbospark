@@ -113,6 +113,17 @@ pub struct AudioRequest {
     /// ACE-Step 1.5 seed variation: 0 is the `seed` take, 1 the
     /// `variation_seed` take, 0 through 1.
     pub variation_strength: Option<f32>,
+    /// ACE-Step 1.5 repaint: regenerate the job's PCM (the source song)
+    /// from this second on and keep the rest. Needs `repaint_end_seconds`
+    /// and refuses the two cover strengths.
+    pub repaint_start_seconds: Option<f64>,
+    /// ACE-Step 1.5 repaint: where the region ends. Past the source's end
+    /// extends the song with new music, up to 600 s.
+    pub repaint_end_seconds: Option<f64>,
+    /// ACE-Step 1.5 repaint: 0 keeps the most of the source at the region's
+    /// edges, 1 the least, 0 through 1 (unset: 0.5, upstream's balanced
+    /// default).
+    pub repaint_strength: Option<f64>,
 }
 impl Default for AudioRequest {
     fn default() -> Self {
@@ -150,6 +161,9 @@ impl Default for AudioRequest {
             cover_noise_strength: None,
             variation_seed: None,
             variation_strength: None,
+            repaint_start_seconds: None,
+            repaint_end_seconds: None,
+            repaint_strength: None,
         }
     }
 }
@@ -186,6 +200,14 @@ impl AudioRequest {
             || self.cover_noise_strength.is_some()
             || self.variation_seed.is_some()
             || self.variation_strength.is_some()
+            || self.repaint_set()
+    }
+
+    /// Whether the caller set any ACE-Step 1.5 repaint setting.
+    fn repaint_set(&self) -> bool {
+        self.repaint_start_seconds.is_some()
+            || self.repaint_end_seconds.is_some()
+            || self.repaint_strength.is_some()
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -572,7 +594,7 @@ pub fn validate_request(
     }
     // Up here so the TTS families that return early are covered too.
     if family != ACE_STEP15_FAMILY && request.ace_step15_set() {
-        return Err("bpm, key_scale, time_signature, shift, dcw, cover_strength, cover_noise_strength, variation_seed and variation_strength are ACE-Step settings; this model does not take them".into());
+        return Err("bpm, key_scale, time_signature, shift, dcw, cover_strength, cover_noise_strength, variation_seed, variation_strength and the repaint settings are ACE-Step settings; this model does not take them".into());
     }
     // One guard for every other engine: a setting a model ignores would look
     // like it worked.
@@ -979,7 +1001,20 @@ fn ace_step15_source<'a>(
                     .into(),
             );
         }
+        if r.repaint_set() {
+            return Err(
+                "the repaint settings repaint a source song; send it as the job's PCM".into(),
+            );
+        }
         return Ok(None);
+    }
+    // A repaint follows the source everywhere but its region; the cover
+    // strengths would be ignored.
+    if r.repaint_set() && (r.cover_strength.is_some() || r.cover_noise_strength.is_some()) {
+        return Err(
+            "a repaint takes no cover_strength or cover_noise_strength; they restyle the whole song"
+                .into(),
+        );
     }
     let sample_rate = r
         .input_sample_rate
@@ -1004,22 +1039,64 @@ fn ace_step15_source<'a>(
             Err(format!("ACE-Step {name} must be 0 through 1"))
         }
     };
+    let (cover_strength, noise_strength) = if r.repaint_set() {
+        (1.0, 0.0)
+    } else {
+        (
+            strength(
+                "cover_strength",
+                r.cover_strength,
+                crate::ace_step15::COVER_STRENGTH,
+            )?,
+            strength(
+                "cover_noise_strength",
+                r.cover_noise_strength,
+                crate::ace_step15::COVER_NOISE_STRENGTH,
+            )?,
+        )
+    };
     Ok(Some(crate::ace_step15::Source {
         pcm: samples,
         sample_rate,
         channels,
-        cover_strength: strength(
-            "cover_strength",
-            r.cover_strength,
-            crate::ace_step15::COVER_STRENGTH,
-        )?,
-        noise_strength: strength(
-            "cover_noise_strength",
-            r.cover_noise_strength,
-            crate::ace_step15::COVER_NOISE_STRENGTH,
-        )?,
+        cover_strength,
+        noise_strength,
         vae_noise: None,
     }))
+}
+
+/// A repaint of the job's source song, checked against its length. `None`
+/// when no repaint setting is set.
+fn ace_step15_repaint(
+    r: &AudioRequest,
+    source: Option<&crate::ace_step15::Source<'_>>,
+) -> Result<Option<crate::ace_step15::Repaint>, String> {
+    if !r.repaint_set() {
+        return Ok(None);
+    }
+    let source =
+        source.ok_or("the repaint settings repaint a source song; send it as the job's PCM")?;
+    let (Some(start_seconds), Some(end_seconds)) = (r.repaint_start_seconds, r.repaint_end_seconds)
+    else {
+        return Err(
+            "ACE-Step repaint_start_seconds and repaint_end_seconds must be set together".into(),
+        );
+    };
+    let repaint = crate::ace_step15::Repaint {
+        start_seconds,
+        end_seconds,
+        strength: r
+            .repaint_strength
+            .unwrap_or(audio::music::ace_step15::repaint::DEFAULT_STRENGTH),
+    };
+    let frames = audio::music::ace_step15::source::frames_at_48k(
+        source.pcm.len() / source.channels,
+        source.sample_rate,
+    );
+    repaint
+        .check(frames as f64 / f64::from(audio::music::ace_step15::SAMPLE_RATE))
+        .map_err(|e| format!("ACE-Step {e}"))?;
+    Ok(Some(repaint))
 }
 
 /// An ACE-Step 1.5 turbo music request: text2music, or a restyle of the
@@ -1032,6 +1109,7 @@ fn ace_step15_request<'a>(
     samples: &'a [f32],
 ) -> Result<crate::ace_step15::Request<'a>, String> {
     let source = ace_step15_source(r, samples)?;
+    let repaint = ace_step15_repaint(r, source.as_ref())?;
     // A restyle takes its length from the source, so the duration (which a
     // missing key fills with the shared default) is not read.
     let duration = match source {
@@ -1115,6 +1193,7 @@ fn ace_step15_request<'a>(
         dcw: r.dcw.unwrap_or(true),
         source,
         variation,
+        repaint,
     })
 }
 enum Engine {
@@ -1367,7 +1446,8 @@ impl Engine {
             Self::KokoroPortable(model) => model
                 .activation_reserve_bytes(&kokoro_request(r)?)
                 .map_err(|e| e.to_string()),
-            // A restyle is sized by its source, not by duration_seconds.
+            // A restyle is sized by its source, not by duration_seconds; an
+            // extend by the song it grows into.
             Self::AceStep15(_) if !samples.is_empty() => {
                 let source =
                     ace_step15_source(r, samples)?.ok_or("ACE-Step restyle needs a source")?;
@@ -1375,7 +1455,11 @@ impl Engine {
                     source.pcm.len() / source.channels,
                     source.sample_rate,
                 );
-                Ok(crate::ace_step15::restyle_run_bytes(frames))
+                let extended = ace_step15_repaint(r, Some(&source))?.map_or(0, |p| {
+                    (p.end_seconds * f64::from(audio::music::ace_step15::SAMPLE_RATE)).ceil()
+                        as usize
+                });
+                Ok(crate::ace_step15::restyle_run_bytes(frames.max(extended)))
             }
             _ => Ok(estimate_run_bytes(r)),
         }
@@ -3792,6 +3876,93 @@ mod tests {
             ..AudioRequest::default()
         };
         assert!(ace_step15_request(&text, &[]).unwrap().source.is_none());
+    }
+
+    #[test]
+    fn ace_step_repaint_maps_the_region_and_checks_it() {
+        // 6 s of mono 8 kHz.
+        let pcm = vec![0.25f32; 48_000];
+        let parse = |json: &str| -> AudioRequest {
+            serde_json::from_str(&format!(
+                r#"{{"task":"music","input_sample_rate":8000,"input_channels":1,{json}}}"#
+            ))
+            .unwrap()
+        };
+        let section = parse(r#""repaint_start_seconds":1.5,"repaint_end_seconds":4"#);
+        let got = ace_step15_request(&section, &pcm).unwrap();
+        assert_eq!(
+            got.repaint,
+            Some(crate::ace_step15::Repaint {
+                start_seconds: 1.5,
+                end_seconds: 4.0,
+                strength: 0.5
+            })
+        );
+        let source = got.source.unwrap();
+        assert_eq!((source.cover_strength, source.noise_strength), (1.0, 0.0));
+        // An extend from the end, with a strength.
+        let extend =
+            parse(r#""repaint_start_seconds":6,"repaint_end_seconds":20,"repaint_strength":0.3"#);
+        let got = ace_step15_request(&extend, &pcm).unwrap();
+        assert_eq!(
+            got.repaint.map(|p| (p.end_seconds, p.strength)),
+            Some((20.0, 0.3))
+        );
+        // A restyle has no repaint.
+        assert!(ace_step15_request(&parse(r#""cover_strength":1"#), &pcm)
+            .unwrap()
+            .repaint
+            .is_none());
+        for (needle, json) in [
+            ("together", r#""repaint_start_seconds":1"#),
+            ("together", r#""repaint_end_seconds":2"#),
+            ("together", r#""repaint_strength":0.5"#),
+            (
+                "past",
+                r#""repaint_start_seconds":6.5,"repaint_end_seconds":8"#,
+            ),
+            (
+                "after",
+                r#""repaint_start_seconds":3,"repaint_end_seconds":3"#,
+            ),
+            (
+                "0 or later",
+                r#""repaint_start_seconds":-1,"repaint_end_seconds":3"#,
+            ),
+            (
+                "600",
+                r#""repaint_start_seconds":1,"repaint_end_seconds":601"#,
+            ),
+            (
+                "strength",
+                r#""repaint_start_seconds":1,"repaint_end_seconds":2,"repaint_strength":1.5"#,
+            ),
+            (
+                "cover_strength",
+                r#""repaint_start_seconds":1,"repaint_end_seconds":2,"cover_strength":1"#,
+            ),
+            (
+                "cover_strength",
+                r#""repaint_start_seconds":1,"repaint_end_seconds":2,"cover_noise_strength":0"#,
+            ),
+        ] {
+            let err = validate_request(ACE_STEP15_FAMILY, &parse(json), &pcm).unwrap_err();
+            assert!(err.contains(needle), "{needle}: {err}");
+        }
+        // Without the source song there is nothing to repaint.
+        let err = validate_request(
+            ACE_STEP15_FAMILY,
+            &parse(r#""repaint_start_seconds":1,"repaint_end_seconds":2"#),
+            &[],
+        )
+        .unwrap_err();
+        assert!(err.contains("PCM"), "{err}");
+        // Every other family refuses the repaint settings.
+        let mut music3 = ace_base();
+        music3.steps = Some(30);
+        music3.repaint_start_seconds = Some(1.0);
+        let err = validate_request(MUSIC3_FAMILY, &music3, &[]).unwrap_err();
+        assert!(err.contains("ACE-Step"), "{err}");
     }
 
     #[test]

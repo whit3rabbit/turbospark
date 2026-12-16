@@ -380,6 +380,16 @@ public struct AudioRequest: Codable, Sendable, Equatable {
     /// How far a variation moves from `seed`'s take, 0 through 1 (0 repeats
     /// it). Other models refuse both.
     public var variationStrength: Double?
+    /// ACE-Step repaint, set together with `repaintEndSeconds`: regenerate the
+    /// job's PCM (the source song, as for a restyle) from this second and keep
+    /// the rest. The cover strengths are refused with it.
+    public var repaintStartSeconds: Double?
+    /// Where the repainted region ends; past the source's end extends the song,
+    /// up to 600 s.
+    public var repaintEndSeconds: Double?
+    /// How much of the source the region's edges keep, 0 (most) through 1
+    /// (nil: 0.5). Other models refuse all three.
+    public var repaintStrength: Double?
 
     public init(task: AudioTask, language: String? = nil) {
         self.task = task

@@ -22,7 +22,8 @@ USAGE:
         [--flow-profile fast|exact|turbo] [--flow-uncond-interval N] \\
         [--flow-uncond-warmup N] [--flow-solver euler|ab2] \\
         [--source WAV [--cover-strength S] [--cover-noise-strength S]] \\
-        [--variation-seed N --variation-strength S]
+        [--variation-seed N --variation-strength S] \\
+        [--source WAV --repaint-start S --repaint-end S [--repaint-strength S]]
 
 The model must be a pinned music profile installed by
 `turbospark-model pull-audio` (minimax-music3-*, ace-step15-turbo), or a
@@ -42,6 +43,11 @@ nearer the source's sound and runs fewer steps.
 --variation-seed N with --variation-strength S (0 to 1) blends that seed's
 noise into --seed's (upstream's retake variance): 0 is the --seed take, 1 is
 the --variation-seed take, small values give a close variation of it.
+--repaint-start S and --repaint-end S (seconds) with --source regenerate that
+region of the song and keep the rest; an end past the song's end extends it
+(up to 600 s). --repaint-strength (0 to 1, default 0.5) sets how much of the
+source the region's edges keep: 0 the most, 1 the least. The cover strengths
+do not apply to a repaint.
 The rest of this text describes MiniMax Music 3 (44.1 kHz stereo).
 Lyrics are required. Use `[instrumental]` explicitly for instrumental output.
 --wav-format pcm16 (default) rounds to 16-bit integers; float32 writes the
@@ -86,6 +92,10 @@ struct GenerateOptions {
     /// ACE-Step seed variation: the second seed and how much of it.
     variation_seed: Option<u64>,
     variation_strength: Option<f32>,
+    /// ACE-Step repaint of the --source song: region and strength.
+    repaint_start: Option<f64>,
+    repaint_end: Option<f64>,
+    repaint_strength: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +160,9 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
     let mut cover_noise_strength = None;
     let mut variation_seed = None;
     let mut variation_strength = None;
+    let mut repaint_start = None;
+    let mut repaint_end = None;
+    let mut repaint_strength = None;
     let mut index = 1usize;
     while index < args.len() {
         let flag = args[index].as_str();
@@ -276,6 +289,21 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
                     _ => set_once(&mut variation_strength, parsed, flag)?,
                 }
             }
+            "--repaint-start" | "--repaint-end" | "--repaint-strength" => {
+                let text = value()?;
+                let parsed = text
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .ok_or_else(|| {
+                        Error::Usage(format!("{flag} {text:?} is not a number of 0 or more"))
+                    })?;
+                match flag {
+                    "--repaint-start" => set_once(&mut repaint_start, parsed, flag)?,
+                    "--repaint-end" => set_once(&mut repaint_end, parsed, flag)?,
+                    _ => set_once(&mut repaint_strength, parsed, flag)?,
+                }
+            }
             "--help" | "-h" => return Err(Error::Usage(USAGE.to_string())),
             other if other.starts_with('-') => {
                 return Err(Error::Usage(format!("unknown option {other:?}")))
@@ -320,11 +348,34 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
         cover_noise_strength,
         variation_seed,
         variation_strength,
+        repaint_start,
+        repaint_end,
+        repaint_strength,
     };
     if options.variation_seed.is_some() != options.variation_strength.is_some() {
         return Err(Error::Usage(
             "--variation-seed and --variation-strength go together".to_string(),
         ));
+    }
+    let repaint_set = options.repaint_start.is_some()
+        || options.repaint_end.is_some()
+        || options.repaint_strength.is_some();
+    if repaint_set {
+        if options.repaint_start.is_none() || options.repaint_end.is_none() {
+            return Err(Error::Usage(
+                "--repaint-start and --repaint-end go together".to_string(),
+            ));
+        }
+        if options.source.is_none() {
+            return Err(Error::Usage(
+                "--repaint-start and --repaint-end need --source".to_string(),
+            ));
+        }
+        if options.cover_strength.is_some() || options.cover_noise_strength.is_some() {
+            return Err(Error::Usage(
+                "--cover-strength and --cover-noise-strength do not apply to a repaint".to_string(),
+            ));
+        }
     }
     if options.source.is_none()
         && (options.cover_strength.is_some() || options.cover_noise_strength.is_some())
@@ -436,6 +487,11 @@ fn generate_to_file(store: &Store, options: &GenerateOptions) -> Result<(), Erro
     if options.variation_seed.is_some() {
         return Err(Error::Usage(
             "--variation-seed is an ACE-Step setting; MiniMax Music 3 does not take it".to_string(),
+        ));
+    }
+    if options.repaint_start.is_some() {
+        return Err(Error::Usage(
+            "--repaint-start is an ACE-Step setting; MiniMax Music 3 does not take it".to_string(),
         ));
     }
     let request = text_request(options);
@@ -559,18 +615,37 @@ fn generate_ace(path: &Path, options: &GenerateOptions) -> Result<(), Error> {
             pcm: &wave.samples,
             sample_rate: wave.sample_rate,
             channels: usize::from(wave.channels),
-            cover_strength: options
-                .cover_strength
-                .unwrap_or(runtime::ace_step15::COVER_STRENGTH),
-            noise_strength: options
-                .cover_noise_strength
-                .unwrap_or(runtime::ace_step15::COVER_NOISE_STRENGTH),
+            // A repaint follows the source outside its region and takes
+            // neither strength.
+            cover_strength: if options.repaint_start.is_some() {
+                1.0
+            } else {
+                options
+                    .cover_strength
+                    .unwrap_or(runtime::ace_step15::COVER_STRENGTH)
+            },
+            noise_strength: if options.repaint_start.is_some() {
+                0.0
+            } else {
+                options
+                    .cover_noise_strength
+                    .unwrap_or(runtime::ace_step15::COVER_NOISE_STRENGTH)
+            },
             vae_noise: None,
         }),
         variation: options
             .variation_seed
             .zip(options.variation_strength)
             .map(|(seed, strength)| runtime::ace_step15::Variation { seed, strength }),
+        repaint: options.repaint_start.zip(options.repaint_end).map(
+            |(start_seconds, end_seconds)| runtime::ace_step15::Repaint {
+                start_seconds,
+                end_seconds,
+                strength: options
+                    .repaint_strength
+                    .unwrap_or(audio::music::ace_step15::repaint::DEFAULT_STRENGTH),
+            },
+        ),
     };
     let started = std::time::Instant::now();
     let rendered = runner
@@ -899,6 +974,72 @@ mod tests {
             &["--source", "in.wav", "--cover-noise-strength", "-0.1"],
             &["--source", "in.wav", "--cover-strength", "nan"],
             &["--source", "in.wav", "--duration", "10"],
+        ] {
+            assert!(with(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn repaint_flags_need_a_source_and_both_ends() {
+        let mut args = base_args("ace".to_string());
+        let at = args.iter().position(|a| a == "--duration").unwrap();
+        args.drain(at..at + 2);
+        let with = |extra: &[&str]| {
+            let mut all = args.clone();
+            all.extend(extra.iter().map(|s| s.to_string()));
+            parse_args(&all)
+        };
+        let region = [
+            "--source",
+            "in.wav",
+            "--repaint-start",
+            "4",
+            "--repaint-end",
+            "40.5",
+        ];
+        let parsed = with(&region).unwrap();
+        assert_eq!(
+            (
+                parsed.repaint_start,
+                parsed.repaint_end,
+                parsed.repaint_strength
+            ),
+            (Some(4.0), Some(40.5), None)
+        );
+        let mut strong = region.to_vec();
+        strong.extend(["--repaint-strength", "0.3"]);
+        assert_eq!(with(&strong).unwrap().repaint_strength, Some(0.3));
+        for bad in [
+            &["--repaint-start", "4", "--repaint-end", "8"][..],
+            &["--source", "in.wav", "--repaint-start", "4"],
+            &["--source", "in.wav", "--repaint-end", "8"],
+            &["--source", "in.wav", "--repaint-strength", "0.5"],
+            &[
+                "--source",
+                "in.wav",
+                "--repaint-start",
+                "-1",
+                "--repaint-end",
+                "8",
+            ],
+            &[
+                "--source",
+                "in.wav",
+                "--repaint-start",
+                "nan",
+                "--repaint-end",
+                "8",
+            ],
+            &[
+                "--source",
+                "in.wav",
+                "--repaint-start",
+                "1",
+                "--repaint-end",
+                "8",
+                "--cover-strength",
+                "1",
+            ],
         ] {
             assert!(with(bad).is_err(), "{bad:?}");
         }

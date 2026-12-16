@@ -69,6 +69,11 @@ bit for bit, and why that is accepted.
   generator, and the variation seed is required. Upstream draws a random
   one when `retake_seed` is empty; the app draws it instead and saves it
   with the take, so Run again repeats the variation.
+- Repaint: only upstream's "balanced" strength mode; "aggressive" (no
+  waveform splice) is not exposed. A start before 0 (a left extend) and a
+  start past the source end are refused; upstream left-pads and
+  right-pads for them. A repaint takes no cover strengths. Its VAE
+  posterior draw comes from the request seed, as for a restyle.
 
 ## Tokenizer and cover
 

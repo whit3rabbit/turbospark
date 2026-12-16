@@ -58,6 +58,7 @@ fn run_e2e(refdir_var: &str, dcw: Option<super::dcw::Dcw>, wav: &str, audio_tol:
                 seed: 0,
                 noise: Some(&noise),
                 variation: None,
+                repaint: None,
                 dcw,
                 source: None,
             },
@@ -172,6 +173,7 @@ fn real_restyle_matches_reference() {
                     seed: 0,
                     noise: Some(&noise),
                     variation: None,
+                    repaint: None,
                     dcw: Some(super::dcw::Dcw::TURBO),
                     source: Some(Source {
                         pcm: &pcm,
@@ -218,6 +220,111 @@ fn real_restyle_matches_reference() {
     }
     for (error, tol) in worst.iter().zip(COVER_TOL) {
         assert!(*error <= tol, "worst {worst:?} against {COVER_TOL:?}");
+    }
+}
+
+/// Bounds for repaint source latents, final latents and audio, the restyle
+/// gate's. Measured worst on CPU (M4 Max): 1.30e-5, 2.19e-4 (the extend,
+/// x_s30), 6.09e-4.
+/// Dropping the injection, the boundary blend or the splice moves latents
+/// or audio by 0.1 or more.
+const REPAINT_TOL: [f32; 3] = [4e-5, 5e-4, 3e-3];
+
+/// Repaint and extend against `gen_ace_step15_e2e_reference.py --repaint`:
+/// replayed posterior and diffusion noise, upstream's turbo file with DCW,
+/// one region inside the source at strength 0.5, one extend at 0.3 (a
+/// rounding tie in the crossfade), one region at 1.0 (no blend, no
+/// injection, a hard splice).
+#[test]
+#[ignore = "needs TURBOSPARK_ACE_STEP15_ROOT and TURBOSPARK_ACE_STEP15_REPAINT_REF; CPU, minutes"]
+fn real_repaint_matches_reference() {
+    let root = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_ROOT").unwrap());
+    let refs = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_REPAINT_REF").unwrap());
+    let mut model = AceStep15::load(&root, None).unwrap();
+    let mut worst = [0.0f32; 3];
+    for case in ["r_s50", "x_s30", "r_s100"] {
+        let dir = refs.join(case);
+        let req: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("request.json")).unwrap())
+                .unwrap();
+        let npy = |name: &str| read_npy(&dir.join(format!("{name}.npy"))).1;
+        let (pcm, vae_noise, noise) = (npy("source"), npy("vae_noise"), npy("noise"));
+        let repaint = super::repaint::Repaint {
+            start_seconds: req["repaint_start"].as_f64().unwrap(),
+            end_seconds: req["repaint_end"].as_f64().unwrap(),
+            strength: req["repaint_strength"].as_f64().unwrap(),
+        };
+        let config = repaint.config();
+        assert_eq!(
+            (
+                config.injection_ratio,
+                config.crossfade_frames as u64,
+                config.wav_crossfade_seconds
+            ),
+            (
+                req["injection_ratio"].as_f64().unwrap(),
+                req["crossfade_frames"].as_u64().unwrap(),
+                req["wav_crossfade_seconds"].as_f64().unwrap()
+            )
+        );
+        let frames = req["frames"].as_u64().unwrap() as usize;
+        let region = repaint.latent_region(frames);
+        assert_eq!(
+            [region.0 as u64, region.1 as u64],
+            [
+                req["region"][0].as_u64().unwrap(),
+                req["region"][1].as_u64().unwrap()
+            ]
+        );
+        let out = model
+            .text2music(
+                &Text2Music {
+                    caption: req["caption"].as_str().unwrap(),
+                    lyrics: req["lyrics"].as_str().unwrap(),
+                    language: req["language"].as_str().unwrap(),
+                    bpm: req["bpm"].as_u64().map(|b| b as u32),
+                    key_scale: req["key_scale"].as_str().unwrap(),
+                    time_signature: req["time_signature"].as_str().unwrap(),
+                    duration_seconds: 0.0,
+                    shift: req["shift"].as_f64().unwrap() as f32,
+                    seed: 0,
+                    noise: Some(&noise),
+                    variation: None,
+                    dcw: Some(super::dcw::Dcw::TURBO),
+                    source: Some(Source {
+                        pcm: &pcm,
+                        sample_rate: SAMPLE_RATE,
+                        channels: 2,
+                        cover_strength: 1.0,
+                        noise_strength: 0.0,
+                        vae_noise: Some(&vae_noise),
+                    }),
+                    repaint: Some(repaint),
+                },
+                |_| true,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(out.frames, frames);
+        assert!(out.cover_hints.is_empty());
+        let errors = [
+            rel_err(&out.source_latents, &npy("source_latents")),
+            rel_err(&out.latents, &npy("latents")),
+            rel_err(&out.audio, &npy("audio")),
+        ];
+        eprintln!(
+            "repaint cpu {case}: source latents, latents, audio {errors:?}; source {:.1} s, \
+             sampling {:.1} s, decode {:.1} s",
+            out.timings.source.as_secs_f64(),
+            out.timings.sampling.as_secs_f64(),
+            out.timings.decode.as_secs_f64()
+        );
+        for (w, e) in worst.iter_mut().zip(errors) {
+            *w = w.max(e);
+        }
+    }
+    for (error, tol) in worst.iter().zip(REPAINT_TOL) {
+        assert!(*error <= tol, "worst {worst:?} against {REPAINT_TOL:?}");
     }
 }
 

@@ -10,6 +10,8 @@
 //! Defaults follow upstream's turbo recipe: 8 steps at shift 3 and the
 //! DCW sampler correction upstream enables for turbo. A restyle
 //! (upstream "cover") defaults to cover strength 0.5 and noise strength 0.
+//! A repaint regenerates one region of the source (or extends it) at
+//! upstream's balanced strength, default 0.5.
 
 use std::path::Path;
 use std::rc::Rc;
@@ -18,7 +20,7 @@ use audio::backend::{
     AttentionShape, ComputeBackend, ConvShape, DType, DeviceWeight, WeightData, WeightEncoding,
 };
 use audio::music::ace_step15::{AceStep15, Dcw, Stage, Text2Music, SAMPLE_RATE};
-pub use audio::music::ace_step15::{Source, Variation};
+pub use audio::music::ace_step15::{Repaint, Source, Variation};
 use audio::{Result as AudioResult, SpeechError};
 use gpu::{Music3DType, Music3Device, Music3Encoding, Music3Weight};
 
@@ -205,6 +207,9 @@ pub struct Request<'a> {
     pub source: Option<Source<'a>>,
     /// Blend a second seed's noise in (upstream `retake_variance`).
     pub variation: Option<Variation>,
+    /// Regenerate this region of `source` (cover strength 1, noise
+    /// strength 0) and keep the rest.
+    pub repaint: Option<Repaint>,
 }
 
 /// The pipeline request for `req`, apart from the model so the mapping can
@@ -224,6 +229,7 @@ fn text2music_request<'a>(req: &Request<'a>) -> Text2Music<'a> {
         dcw: req.dcw.then_some(Dcw::TURBO),
         source: req.source,
         variation: req.variation,
+        repaint: req.repaint,
     }
 }
 
@@ -367,6 +373,7 @@ mod tests {
             dcw: true,
             source: None,
             variation: None,
+            repaint: None,
         };
         let got = text2music_request(&unset);
         assert_eq!(
@@ -382,6 +389,7 @@ mod tests {
         assert!(got.noise.is_none());
         assert!(got.source.is_none());
         assert!(got.variation.is_none());
+        assert!(got.repaint.is_none());
 
         let set = Request {
             bpm: Some(96),
@@ -401,6 +409,11 @@ mod tests {
                 seed: 11,
                 strength: 0.25,
             }),
+            repaint: Some(Repaint {
+                start_seconds: 1.5,
+                end_seconds: 4.0,
+                strength: 0.3,
+            }),
             ..unset
         };
         let got = text2music_request(&set);
@@ -417,6 +430,14 @@ mod tests {
             Some(Variation {
                 seed: 11,
                 strength: 0.25
+            })
+        );
+        assert_eq!(
+            got.repaint,
+            Some(Repaint {
+                start_seconds: 1.5,
+                end_seconds: 4.0,
+                strength: 0.3
             })
         );
     }

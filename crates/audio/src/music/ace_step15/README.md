@@ -121,10 +121,11 @@ in the repository `NOTICE`.
    become runnable.
 4. Cover (restyle), flow-edit and repaint, and their request fields. The
    text2music and cover fields, FFI header and CLI are **done** (see
-   Restyle below), as is the retake variation (see Variation);
-   flow-edit and repaint are not started.
+   Restyle below), as are the retake variation (see Variation) and
+   repaint, extend and regenerate-from-here (see Repaint); flow-edit is
+   not started.
 5. Swift Music page Restyle and Repaint modes. The catalog row, the
-   text2music page and Restyle are **done**; Repaint is not started.
+   text2music page, Restyle and Repaint are **done**.
 6. Server text2music with per-family limits. `POST /v1/audio/generate`
    now checks a request against the loaded family (ACE-Step: steps 8 only,
    up to 600 s), so its refusals are 400s. The route still has no fields
@@ -283,6 +284,60 @@ end-to-end run against upstream was made: the blend acts on the noise
 alone, before the steps that the text2music and restyle parity gates
 already replay.
 
+## Repaint (upstream "repaint", also extend)
+
+`Text2Music::repaint` regenerates the source between `start_seconds` and
+`end_seconds` and keeps the rest (`repaint.rs`). An end past the source
+end extends the song: the source is right-padded with zeros to the end
+(upstream `padding_utils`), so the run is `max(source, end)` long. The
+turbo path follows upstream's `generate_audio` with a `repaint_mask`:
+
+1. The source is VAE-encoded (the restyle encoder). The context is those
+   latents with `[start_latent, end_latent)` replaced by the silence
+   latent, plus a 0/1 mask (1 inside), as `conditioning_masks` builds it.
+   `start_latent = floor(start * 48000 / 1920)`, clamped to the frames;
+   `end_latent` is at least one frame past it. No FSQ hints, and the
+   task instruction is the repaint one.
+2. For the first `round(injection_ratio * steps)` steps (Python
+   rounding, ties to even) the latents
+   outside the region are replaced, after DCW, by the source noised to
+   the next timestep: `t * noise + (1 - t) * source`
+   (`_repaint_step_injection`).
+3. After sampling, a soft mask with `crossfade_frames` linear ramps
+   (torch `linspace`, reproduced bit for bit) on each side of the region
+   blends the result into the clean source latents
+   (`_repaint_boundary_blend`).
+4. After decode and peak normalization, the waveform outside the region
+   is the source again, with a `wav_crossfade_seconds` linear crossfade at
+   each edge (`apply_repaint_waveform_splice`). The prediction's tail past
+   the source end is kept.
+
+`strength` (0 to 1, default 0.5) is upstream's "balanced" mode:
+`injection_ratio = 1 - s`, `crossfade_frames = round(25 * (1 - s))`,
+`wav_crossfade_seconds = 0.05 * (1 - s)`. At 1 the region is generated
+with no injection or blend and only the splice remains. Upstream's
+"aggressive" mode (no splice) is not exposed.
+
+Request fields: `repaint_start_seconds` and `repaint_end_seconds` (set
+together), `repaint_strength`, with the source as the job's PCM; no cover
+strengths. Refused by other families. CLI `--repaint-start`,
+`--repaint-end`, `--repaint-strength` with `--source`. The app has a
+**Repaint** mode and three take actions: **Regenerate from here** (the
+playhead to the end), **Repaint a section** (the second half), **Extend
+this take** (30 s past the end, at most 600 s).
+
+Verification: `repaint_tests.rs` covers the config values and their
+ties, the latent region and its clamps, padding, refusals, torch's
+`linspace` bits, the blend and the splice. `real_repaint_matches_reference`
+replays upstream on the real checkpoint for a mid-song section at 0.5
+(`r_s50`), an extend from 10 to 15 s of a 12 s source at 0.3 (`x_s30`)
+and strength 1 (`r_s100`); worst on CPU 1.3e-5 source latents, 2.2e-4
+latents, 6.1e-4 audio, and on Metal (`real_metal_repaint_matches_reference`)
+1.5e-5, 2.5e-4, 5.3e-4, with source encode, sampling and decode of 2.5 to
+3.3 s each for the 12 s source (15 s for the extend, M4 Max, one run). Removing the injection, the blend or the splice
+each fails it (latents or audio off by 0.1 or more). Nobody has listened
+to a repaint yet.
+
 ## Runtime session (`crates/runtime/src/ace_step15.rs`)
 
 - Detection: a directory with `acestep-v15-turbo/` (config and weights),
@@ -391,6 +446,17 @@ export TURBOSPARK_ACE_STEP15_ROOT=<ckpt> TURBOSPARK_ACE_STEP15_VAE=<ckpt>/vae
 export TURBOSPARK_ACE_STEP15_COVER_REF=<out>/cover TURBOSPARK_ACE_STEP15_COVER_TILED_REF=<out>/tiled
 cargo test --release -p turbospark-audio --lib -- --ignored --test-threads=1 real_restyle real_tiled_encode
 cargo test --release -p turbospark-runtime --test ace_step15_metal -- --ignored --test-threads=1 restyle tiled_encode
+```
+
+Repaint on the real checkpoint (`<wav>`: a 48 kHz 16-bit stereo song of
+at least 12 s; the generator cuts it to 12 s plus 1000 samples):
+
+```sh
+../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_e2e_reference.py \
+  ../ACE-Step-1.5 <ckpt> <out>/repaint --repaint <wav>
+export TURBOSPARK_ACE_STEP15_ROOT=<ckpt> TURBOSPARK_ACE_STEP15_REPAINT_REF=<out>/repaint
+cargo test --release -p turbospark-audio --lib -- --ignored --test-threads=1 real_repaint
+cargo test --release -p turbospark-runtime --test ace_step15_metal -- --ignored --test-threads=1 repaint
 ```
 
 Tiny fixtures (`crates/audio/testdata/ace_step15_vae/`, `ace_step15_dit/`):

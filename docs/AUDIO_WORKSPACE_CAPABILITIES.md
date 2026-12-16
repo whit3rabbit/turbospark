@@ -114,7 +114,11 @@ use the same native service without changing their public result shape.
   through 300), `key_scale` (at most 32 bytes), `time_signature` (2, 3, 4, or
   6), `shift` (1, 2, or 3), `dcw`, the two cover strengths and the
   `variation_seed` / `variation_strength` pair (strength 0 through 1, both
-  or neither) are refused by every other family. It
+  or neither) and the repaint fields are refused by every other family. A
+  repaint needs PCM: `repaint_start_seconds` and `repaint_end_seconds` (both
+  or neither; the start in the source, the end after it and at most 600 s,
+  past the source end to extend it) and `repaint_strength` (0 through 1,
+  default 0.5); it takes no cover strengths. It
   emits interleaved 48 kHz stereo under its own output bound (600 s of
   stereo), not the six-minute one. Memory admission still limits length. The
   result's `caption_truncated` and `lyrics_truncated` report a cut at 256

@@ -38,6 +38,18 @@ for the cover prompt and the resized non-cover prompt, and
 
     ../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_e2e_reference.py \
         ../ACE-Step-1.5 <checkpoint root> <out dir> --cover <wav>
+
+With `--repaint <pcm16 48 kHz stereo wav>` it writes the repaint
+references, upstream's turbo file with DCW: the first 12 s (plus 1000
+samples) of the wav, and per entry of `REPAINT_CASES` (start s, end s,
+balanced strength) upstream's own `prepare_padding_info` (an end past the
+source extends it), `tiled_encode` of the padded source (posterior noise
+saved), `_build_chunk_masks_and_src_latents`, `_resolve_repaint_config`,
+`generate_audio` with the repaint mask and clean source latents, the decode
+and peak normalization, and `apply_repaint_waveform_splice`:
+
+    ../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_e2e_reference.py \
+        ../ACE-Step-1.5 <checkpoint root> <out dir> --repaint <wav>
 """
 
 from __future__ import annotations
@@ -78,6 +90,22 @@ COVER_REQUEST = dict(
 # name -> (audio_cover_strength, cover_noise_strength)
 COVER_CASES = {"s50_n00": (0.5, 0.0), "s50_n20": (0.5, 0.2)}
 COVER_SAMPLES = 10 * 48000 + 1000
+
+REPAINT_REQUEST = dict(
+    caption="funk band, wah guitar solo, punchy horn section",
+    lyrics="[Instrumental]",
+    language="en",
+    bpm=None,
+    key_scale="",
+    time_signature="",
+    seed=777,
+    shift=3.0,
+)
+# name -> (repainting_start, repainting_end, repaint_strength). The second
+# ends past the source (extend) and its strength puts round(25 * 0.7) on a
+# tie; the third has no crossfade and no injection.
+REPAINT_CASES = {"r_s50": (4.0, 7.5, 0.5), "x_s30": (10.0, 15.0, 0.3), "r_s100": (2.0, 6.0, 1.0)}
+REPAINT_SAMPLES = 12 * 48000 + 1000
 
 
 def load(name: str, path: Path):
@@ -354,21 +382,199 @@ def cover(upstream: Path, root: Path, out: Path, wav_path: Path) -> None:
         print(f"{name}: frames {frames}, peak {float(peak.max()):.3f} -> {out / name}")
 
 
+def resolve_repaint_config(upstream: Path):
+    """Upstream's `_resolve_repaint_config`, compiled out of
+    `generate_music.py` alone (the module's imports need the whole app)."""
+    import ast
+
+    path = upstream / "acestep" / "core" / "generation" / "handler" / "generate_music.py"
+    tree = ast.parse(path.read_text())
+    (fn,) = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_resolve_repaint_config"]
+    scope: dict = {}
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), str(path), "exec"), scope)
+    return scope["_resolve_repaint_config"]
+
+
+def repaint(upstream: Path, root: Path, out: Path, wav_path: Path) -> None:
+    prompts = load("gen_prompt", HERE / "gen_ace_step15_prompt_fixtures.py")
+    prompts.stub_modules(upstream)
+    tiled = load("gen_cover", HERE / "gen_ace_step15_cover_fixtures.py")
+    encoder_cls = tiled.encoder_mixins(upstream)
+    prompts.stub_modules(upstream)
+    constants = sys.modules["acestep.constants"]
+    handler = upstream / "acestep" / "core" / "generation" / "handler"
+    sys.modules["soundfile"] = __import__("types").ModuleType("soundfile")
+    io_audio = load("ace_io_audio", handler / "io_audio.py")
+    del sys.modules["soundfile"]
+    meta = load("ace_metadata_utils", handler / "metadata_utils.py")
+    prompt = load("ace_prompt_utils", handler / "prompt_utils.py")
+    conditioning = load("ace_conditioning_text", handler / "conditioning_text.py")
+    padding = load("ace_padding_utils", handler / "padding_utils.py")
+    masks = load("ace_conditioning_masks", handler / "conditioning_masks.py")
+    splice = load("ace_repaint_waveform_splice", handler / "repaint_waveform_splice.py")
+    resolve = resolve_repaint_config(upstream)
+    r = REPAINT_REQUEST
+
+    from diffusers import AutoencoderOobleck
+    from transformers import AutoModel, AutoTokenizer
+
+    pcm = tiled.read_pcm16(wav_path, REPAINT_SAMPLES)
+    prepared = io_audio.IoAudioMixin()._normalize_audio_to_stereo_48k(torch.from_numpy(pcm.T.copy()), 48000)
+    # The metadata states the source's own length, before any padding.
+    seconds = prepared.shape[-1] / 48000.0
+
+    class Handler(conditioning.ConditioningTextMixin, meta.MetadataMixin, prompt.PromptMixin):
+        pass
+
+    class Prep(padding.PaddingMixin, masks.ConditioningMaskMixin):
+        device = "cpu"
+        sample_rate = 48000
+
+    text_dir = root / "Qwen3-Embedding-0.6B"
+    h = Handler()
+    h.text_tokenizer = AutoTokenizer.from_pretrained(str(text_dir))
+    metas = h._parse_metas([h._build_metadata_dict(r["bpm"], r["key_scale"], r["time_signature"], seconds)])
+    instruction = constants.TASK_INSTRUCTIONS["repaint"]
+    text_inputs, cap_ids, cap_mask, lyr_ids, lyr_mask, _, _ = h._prepare_text_conditioning_inputs(
+        1, [instruction], [r["caption"]], [r["lyrics"]], metas, [r["language"]], 1.0
+    )
+    enc_model = AutoModel.from_pretrained(str(text_dir), torch_dtype=torch.float32).eval()
+    with torch.inference_mode():
+        text_hidden = enc_model(input_ids=cap_ids).last_hidden_state
+        lyric_hidden = enc_model.embed_tokens(lyr_ids)
+    del enc_model
+
+    dit_dir = root / "acestep-v15-turbo"
+    silence = torch.load(dit_dir / "silence_latent.pt", map_location="cpu", weights_only=True).transpose(1, 2).float()
+    prep = Prep()
+    cases = {}
+    vae = AutoencoderOobleck.from_pretrained(str(root / "vae"), torch_dtype=torch.float32).eval()
+    for name, (start, end, strength) in REPAINT_CASES.items():
+        starts, ends, target_wavs = prep.prepare_padding_info(1, prepared, None, start, end, True, False, False, True)
+        posterior, windows = tiled.tiled_posterior(encoder_cls, vae, target_wavs[0], 30 * 48000, 2 * 48000, 139)
+        target = posterior["sample"].transpose(0, 1)[None].contiguous()
+        frames = target.shape[1]
+        assert frames >= 128
+        chunk_masks, spans, is_covers, src_latents, repaint_mask = prep._build_chunk_masks_and_src_latents(
+            1, frames, [instruction], [None], target_wavs, target, starts, ends, silence[0, :frames, :], None, "repaint"
+        )
+        cases[name] = dict(
+            starts=starts,
+            ends=ends,
+            target_wavs=target_wavs,
+            posterior=posterior,
+            windows=windows,
+            target=target,
+            frames=frames,
+            chunk=chunk_masks.unsqueeze(-1).repeat(1, 1, target.shape[-1]),
+            is_covers=is_covers,
+            src_latents=src_latents,
+            repaint_mask=repaint_mask,
+            span=spans[0],
+            config=resolve("balanced", strength),
+        )
+    del vae
+
+    dit_mod = load("gen_dit", HERE / "gen_ace_step15_dit_fixtures.py")
+    mod = upstream_turbo(upstream)
+    model = mod.AceStepConditionGenerationModel.from_pretrained(str(dit_dir), torch_dtype=torch.float32).eval()
+    dit_mod.check_reference(model)
+    for name, c in cases.items():
+        ratio, cf_frames, _ = c["config"]
+        with torch.inference_mode():
+            c["noise"] = model.prepare_noise(torch.cat([c["src_latents"], c["chunk"].float()], dim=-1), r["seed"])
+            result = model.generate_audio(
+                text_hidden_states=text_hidden,
+                text_attention_mask=cap_mask.bool(),
+                lyric_hidden_states=lyric_hidden,
+                lyric_attention_mask=lyr_mask.bool(),
+                refer_audio_acoustic_hidden_states_packed=silence[:, :750, :],
+                refer_audio_order_mask=torch.zeros(1, dtype=torch.long),
+                src_latents=c["src_latents"],
+                chunk_masks=c["chunk"],
+                is_covers=c["is_covers"],
+                silence_latent=silence,
+                seed=r["seed"],
+                shift=r["shift"],
+                infer_method="ode",
+                audio_cover_strength=1.0,
+                repaint_mask=c["repaint_mask"],
+                clean_src_latents=c["target"],
+                repaint_crossfade_frames=cf_frames,
+                repaint_injection_ratio=ratio,
+                dcw_enabled=True,
+                dcw_mode="double",
+                dcw_scaler=0.05,
+                dcw_high_scaler=0.02,
+                dcw_wavelet="haar",
+            )
+        c["latents"] = result["target_latents"]
+        print(f"{name}: sampled", flush=True)
+    del model
+
+    vae = AutoencoderOobleck.from_pretrained(str(root / "vae"), torch_dtype=torch.float32).eval()
+    for name, c in cases.items():
+        start, end, strength = REPAINT_CASES[name]
+        ratio, cf_frames, wav_cf = c["config"]
+        with torch.inference_mode():
+            wav = vae.decode(c["latents"].transpose(1, 2).contiguous()).sample
+        peak = wav.abs().amax(dim=[1, 2], keepdim=True)
+        if torch.any(peak > 1.0):
+            wav = wav / peak.clamp(min=1.0)
+        spliced = splice.apply_repaint_waveform_splice(wav, c["target_wavs"], c["starts"], c["ends"], 48000, wav_cf)
+        write_case(
+            out / name,
+            {
+                # Interleaved [samples, 2], as a host sends it.
+                "source": pcm.astype(np.float32),
+                "vae_noise": c["posterior"]["noise"].numpy().astype(np.float32),
+                "source_latents": c["target"][0].numpy().astype(np.float32),
+                "context_latents": c["src_latents"][0].numpy().astype(np.float32),
+                "caption_ids": cap_ids[0].numpy().astype(np.int32),
+                "noise": c["noise"][0].numpy().astype(np.float32),
+                "latents": c["latents"][0].numpy().astype(np.float32),
+                "decoded": wav[0].numpy().astype(np.float32),
+                "audio": spliced[0].numpy().astype(np.float32),
+            },
+            dict(
+                r,
+                repaint_start=start,
+                repaint_end=end,
+                repaint_strength=strength,
+                injection_ratio=ratio,
+                crossfade_frames=cf_frames,
+                wav_crossfade_seconds=wav_cf,
+                region=list(c["span"][1:]),
+                padded_samples=int(c["target_wavs"].shape[-1]),
+                frames=c["frames"],
+                encode_windows=c["windows"],
+                caption_prompt=text_inputs[0],
+                peak=float(peak.max()),
+                dcw=True,
+            ),
+        )
+        print(f"{name}: frames {c['frames']}, region {c['span'][1:]}, peak {float(peak.max()):.3f} -> {out / name}")
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     wav = None
-    if "--cover" in args:
-        at = args.index("--cover")
-        wav = Path(args[at + 1])
-        del args[at : at + 2]
+    mode = "cover"
+    for flag in ("--cover", "--repaint"):
+        if flag in args:
+            at = args.index(flag)
+            wav = Path(args[at + 1])
+            mode = flag[2:]
+            del args[at : at + 2]
     use_dcw = "--dcw" in args
     args = [a for a in args if a != "--dcw"]
     if len(args) != 3:
         sys.exit(
             "usage: gen_ace_step15_e2e_reference.py <ACE-Step-1.5> <checkpoint root> <out dir> "
-            "[--dcw | --cover <wav>]"
+            "[--dcw | --cover <wav> | --repaint <wav>]"
         )
     if wav is not None:
-        cover(Path(args[0]).resolve(), Path(args[1]), Path(args[2]), wav)
+        run = repaint if mode == "repaint" else cover
+        run(Path(args[0]).resolve(), Path(args[1]), Path(args[2]), wav)
     else:
         main(Path(args[0]).resolve(), Path(args[1]), Path(args[2]), use_dcw)

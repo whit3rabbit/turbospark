@@ -2252,7 +2252,8 @@ typedef struct TsAudioJob TsAudioJob;
  * temperature, top_p, top_k, max_frames, reference_sample_rate,
  * input_sample_rate, input_channels, consent, bpm, key_scale,
  * time_signature, shift, dcw, cover_strength, cover_noise_strength,
- * variation_seed, variation_strength; an unrecognised key is refused. Voice
+ * variation_seed, variation_strength, repaint_start_seconds,
+ * repaint_end_seconds, repaint_strength; an unrecognised key is refused. Voice
  * cloning requires consent: true (the caller has the right to use the
  * reference voice), reference_sample_rate, and English text; p_w (0.1 to 5)
  * and t_w (0.1 to 10) weigh intelligibility and similarity. Send steps (1 to
@@ -2318,7 +2319,20 @@ typedef struct TsAudioJob TsAudioJob;
  * nearer the source's sound and runs fewer steps. Both are refused without
  * PCM and by every other family.
  *
- * ACE-Step progress stages, in order: "running"; for a restyle "source"
+ * ACE-STEP 1.5 REPAINT (upstream "repaint", balanced mode). With PCM
+ * appended as for a restyle, repaint_start_seconds and repaint_end_seconds
+ * (set together) regenerate that region of the source from the caption and
+ * lyrics and keep the rest: outside the region the output is the source
+ * waveform itself, with a short crossfade at the edges. The start is 0 or
+ * more and at most the source's length; the end is after the start and at
+ * most 600 s. An end past the source extends the song: the source is padded
+ * with silence to the end and the output is that long. repaint_strength (0
+ * through 1, unset 0.5) sets how much of the source the region's edges keep,
+ * 0 the most. cover_strength and cover_noise_strength are refused with a
+ * repaint, and all three keys without PCM and by every other family. The
+ * prompt's duration is the source's own length.
+ *
+ * ACE-Step progress stages, in order: "running"; for a restyle or repaint "source"
  * {"completed":i,"total":n}, one step per 30 s encode window; "text";
  * "condition"; "dit_step" {"completed":i,"total":n}, n being 8 or fewer
  * with a cover_noise_strength; "decode". Cancel is honoured between them.

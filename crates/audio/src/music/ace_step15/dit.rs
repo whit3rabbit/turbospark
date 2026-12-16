@@ -487,9 +487,59 @@ pub fn sample_turbo(
     primary: StepCondition<'_>,
     fallback: Option<(usize, StepCondition<'_>)>,
     dcw: Option<Dcw>,
+    on_step: impl FnMut(usize) -> bool,
+) -> Result<Option<Vec<f32>>> {
+    sample_turbo_with(
+        dit, noise, frames, schedule, primary, fallback, dcw, None, on_step,
+    )
+}
+
+/// A repaint's per-step injection (`_repaint_step_injection`): after each
+/// of the first `steps` steps (and its DCW correction), the frames
+/// outside `region` become [`renoise`]`(clean, noise, t_next)`, the
+/// source noised to the next timestep. The final step never injects.
+#[derive(Debug, Clone, Copy)]
+pub struct Injection<'a> {
+    /// Time-major `[frames, acoustic]` source latents.
+    pub clean: &'a [f32],
+    /// The initial noise, after any variation mix.
+    pub noise: &'a [f32],
+    /// Generated frames `[start, end)`; the rest follows the source.
+    pub region: (usize, usize),
+    /// Steps that inject, counted from the first.
+    pub steps: usize,
+}
+
+/// [`sample_turbo`] with an optional repaint [`Injection`].
+#[allow(clippy::too_many_arguments)]
+pub fn sample_turbo_with(
+    dit: &Dit,
+    noise: &[f32],
+    frames: usize,
+    schedule: &[f32],
+    primary: StepCondition<'_>,
+    fallback: Option<(usize, StepCondition<'_>)>,
+    dcw: Option<Dcw>,
+    inject: Option<Injection<'_>>,
     mut on_step: impl FnMut(usize) -> bool,
 ) -> Result<Option<Vec<f32>>> {
     let a = dit.config().audio_acoustic_hidden_dim;
+    if let Some(j) = &inject {
+        if j.clean.len() != frames * a
+            || j.noise.len() != frames * a
+            || j.region.0 >= j.region.1
+            || j.region.1 > frames
+        {
+            return Err(SpeechError::Input {
+                why: format!(
+                    "repaint injection: {} source and {} noise values, region {:?}, for {frames} frames",
+                    j.clean.len(),
+                    j.noise.len(),
+                    j.region
+                ),
+            });
+        }
+    }
     let dcw = dcw.filter(Dcw::is_active);
     let mut x = noise.to_vec();
     for (i, &t) in schedule.iter().enumerate() {
@@ -518,6 +568,24 @@ pub fn sample_turbo(
         }
         if let (Some(d), Some(den)) = (dcw, denoised) {
             d.apply(&mut x, &den, frames, a, t)?;
+        }
+        match &inject {
+            Some(j) if i < j.steps && i + 1 < schedule.len() => {
+                // t_after_step is the next schedule value as a Python float.
+                let t_next = f64::from(schedule[i + 1]);
+                let (keep, add) = (t_next as f32, (1.0 - t_next) as f32);
+                for f in (0..j.region.0).chain(j.region.1..frames) {
+                    let row = f * a..(f + 1) * a;
+                    for ((xv, &n), &c) in x[row.clone()]
+                        .iter_mut()
+                        .zip(&j.noise[row.clone()])
+                        .zip(&j.clean[row])
+                    {
+                        *xv = keep * n + add * c;
+                    }
+                }
+            }
+            _ => {}
         }
     }
     Ok(Some(x))
