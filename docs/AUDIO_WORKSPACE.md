@@ -291,7 +291,10 @@ MiniMax keeps its frame, context, seed, and step settings. ACE-Step differs:
   seed for each take, and Run again reuses the drawn one.
 - Take details show the seed a take ran with and its musical settings. Each
   take's menu has **Use these settings** (back into the editor without
-  running) and, when the take is 6 to 300 s, **Restyle this take**. The Takes
+  running) and, when the take is 6 to 300 s, **Restyle this take**,
+  **Repaint a section**, **Extend this take** and, while the take plays,
+  **Regenerate from here**. The repaint actions set up Repaint mode and do not
+  run. The Takes
   list can show favorites first, and a Duplicate with changes copy stays
   listed as a draft.
 - **Make a variation** (Subtle or Strong) runs a take again with its own seed
@@ -302,8 +305,9 @@ MiniMax keeps its frame, context, seed, and step settings. ACE-Step differs:
 - If the model cut the caption or lyrics to its token limit, the page says so
   after saving the take.
 
-With ACE-Step selected, a **Create** / **Restyle** switch sits above the
-description. Restyle renders an existing song again in the described style:
+With ACE-Step selected, a **Create** / **Restyle** / **Repaint** switch sits
+above the description. Restyle renders an existing song again in the described
+style:
 
 - The source is dropped on its card, imported (it also lands in the library),
   or picked from the library (finished items with audio, favorites first, then
@@ -325,8 +329,21 @@ description. Restyle renders an existing song again in the described style:
 
 Restyle follows melody, rhythm and arrangement. It is not voice conversion,
 and nothing promises that the singer's voice survives. It has had no listening
-test. Repaint, reference-audio timbre, flow edit, and upstream's 5 Hz LM
-"Simple mode" are not offered, and a restyle runs one take at a time.
+test. Reference-audio timbre, flow edit, and upstream's 5 Hz LM "Simple mode"
+are not offered, and a restyle runs one take at a time.
+
+Repaint uses the same source picker and regenerates one section of the song:
+
+- **Section (seconds)** sets the start and end. A new source starts at its
+  second half. The start may be the song's end and the end may pass it, which
+  extends the song (to at most 600 s); the take is as long as the longer of
+  the two.
+- **Blend into the song** (default 50%) is `1 - repaint_strength`: higher
+  keeps more of the source around the section's edges.
+- Outside the section the take is the source itself: upstream's waveform
+  splice puts the source audio back with a short crossfade.
+- Memory admission sizes an extend by its end. A repaint, like a restyle,
+  runs one take at a time and has had no listening test.
 
 **Takes per run** (1 to 4, beside Generate) queues that many takes, one after
 another, with "Take 2 of 4" while they run. Seed 0 gives each take its own

@@ -285,6 +285,8 @@ struct AudioItemDetailView: View {
                     Button { controller.restyleTake(item) } label: { Text("Restyle this take", bundle: .module) }
                         .disabled(controller.isBusy || controller.hasRecordingActivity)
                 }
+                MusicRepaintActions(controller: controller, item: item)
+                    .disabled(controller.isBusy || controller.hasRecordingActivity)
                 MusicVariationMenu(controller: controller, item: item)
             }
             Button { controller.duplicateSelected() } label: { Text("Duplicate with changes", bundle: .module) }

@@ -101,7 +101,10 @@ struct AudioMusicInputs: View {
                 MusicLyricsSection(controller: controller)
             }
             let advice = controller.musicMemoryAdvice
-            if controller.isRestyling {
+            if controller.isRepainting {
+                Text("Outside the section, the new take is the source song itself.", bundle: .module)
+                    .themedFont(.small).foregroundStyle(.appSecondary)
+            } else if controller.isRestyling {
                 Text("The new take is as long as the source song.", bundle: .module)
                     .themedFont(.small).foregroundStyle(.appSecondary)
             } else if controller.page == .music {

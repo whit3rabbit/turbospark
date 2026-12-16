@@ -108,6 +108,7 @@ struct AudioLibraryList: View {
                         if controller.canRestyle(item) {
                             Button { controller.restyleTake(item) } label: { Text("Restyle this take", bundle: .module) }
                         }
+                        MusicRepaintActions(controller: controller, item: item)
                         MusicVariationMenu(controller: controller, item: item)
                     }
                     Button { controller.select(item); controller.duplicateSelected() } label: {

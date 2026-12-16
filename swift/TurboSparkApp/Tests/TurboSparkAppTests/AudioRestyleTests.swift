@@ -84,6 +84,92 @@ final class AudioRestyleTests: XCTestCase {
         }
     }
 
+    private func repaint(_ region: AudioRepaintRegion) -> AudioRecipe {
+        var value = recipe()
+        value.restyle?.repaint = region
+        return value
+    }
+
+    func testARepaintSendsItsSectionAndNoCoverStrengths() {
+        let request = shaped(repaint(AudioRepaintRegion(start: 2, end: 6.5, strength: 0.3)))
+        XCTAssertEqual(request.repaintStartSeconds, 2)
+        XCTAssertEqual(request.repaintEndSeconds, 6.5)
+        XCTAssertEqual(request.repaintStrength, 0.3)
+        XCTAssertNil(request.coverStrength)
+        XCTAssertNil(request.coverNoiseStrength)
+        XCTAssertEqual(request.inputSampleRate, 48_000)
+        // A restyle sends no section.
+        let restyle = shaped(recipe())
+        XCTAssertNil(restyle.repaintStartSeconds)
+        XCTAssertNil(restyle.repaintEndSeconds)
+        XCTAssertNil(restyle.repaintStrength)
+    }
+
+    func testTheModeFollowsTheSectionAndKeepsTheSource() {
+        var value = recipe()
+        XCTAssertEqual(value.musicMode, .restyle)
+        value.musicMode = .repaint
+        // The fixture source is 10 s: the first section is its second half.
+        XCTAssertEqual(value.restyle?.repaint, AudioRepaintRegion(start: 5, end: 10))
+        XCTAssertEqual(value.musicMode, .repaint)
+        value.musicMode = .restyle
+        XCTAssertNil(value.restyle?.repaint)
+        XCTAssertNotNil(value.restyle?.source)
+        value.musicMode = .create
+        XCTAssertNil(value.restyling)
+        XCTAssertEqual(value.musicMode, .create)
+    }
+
+    func testASectionFitsWhenItStartsInTheSongAndEndsAfterIt() {
+        XCTAssertTrue(AudioRepaintRegion(start: 0, end: 10).fits(duration: 10))
+        // Starting at the end extends the song.
+        XCTAssertTrue(AudioRepaintRegion(start: 10, end: 40).fits(duration: 10))
+        XCTAssertFalse(AudioRepaintRegion(start: 10.5, end: 40).fits(duration: 10))
+        XCTAssertFalse(AudioRepaintRegion(start: 4, end: 4).fits(duration: 10))
+        XCTAssertFalse(AudioRepaintRegion(start: -1, end: 4).fits(duration: 10))
+        XCTAssertFalse(AudioRepaintRegion(start: 4, end: 601).fits(duration: 10))
+        XCTAssertFalse(AudioRepaintRegion(start: 4, end: 8, strength: 1.5).fits(duration: 10))
+        XCTAssertFalse(AudioRepaintRegion(start: .nan, end: 8).fits(duration: 10))
+        XCTAssertEqual(AudioRepaintRegion(start: 10, end: 40).resultDuration(source: 10), 40)
+        XCTAssertEqual(AudioRepaintRegion(start: 2, end: 4).resultDuration(source: 10), 10)
+    }
+
+    func testAnExtendIsSizedByTheSongItGrowsInto() {
+        func problem(end: Double, memory: UInt64) -> String? {
+            MusicMemoryAdvisor.validateRestyle(
+                recipe: recipe(), duration: 30, profile: nil, extendedTo: end, physicalMemoryBytes: memory * gib)
+        }
+        XCTAssertNil(problem(end: 20, memory: 36))
+        XCTAssertNil(problem(end: 60, memory: 36))
+        let longest = MusicMemoryAdvisor.extendMaximumSeconds(physicalMemoryBytes: 36 * gib)
+        XCTAssertGreaterThan(longest, 60)
+        XCTAssertLessThanOrEqual(longest, AudioRepaintRegion.maximumEnd)
+        XCTAssertNil(problem(end: longest, memory: 36))
+        if longest < AudioRepaintRegion.maximumEnd {
+            XCTAssertNotNil(problem(end: longest + 1, memory: 36))
+        }
+        XCTAssertEqual(MusicMemoryAdvisor.extendMaximumSeconds(physicalMemoryBytes: 128 * gib), 600)
+    }
+
+    func testAnExtendStartIsFittedToTheSourceAsRead() {
+        var request = shaped(repaint(AudioRepaintRegion(start: 10, end: 40)))
+        // Read 3 samples short of 10 s: the start moves onto the end.
+        let short = AudioWorkspaceController.fittingRepaint(request, sourceFrames: 480_000 - 3)
+        XCTAssertEqual(short.repaintStartSeconds, Double(480_000 - 3) / 48_000)
+        XCTAssertEqual(short.repaintEndSeconds, 40)
+        // A full read, or a start well past the read, is left alone.
+        XCTAssertEqual(AudioWorkspaceController.fittingRepaint(request, sourceFrames: 480_000).repaintStartSeconds, 10)
+        XCTAssertEqual(AudioWorkspaceController.fittingRepaint(request, sourceFrames: 240_000).repaintStartSeconds, 10)
+        request.repaintStartSeconds = nil
+        XCTAssertNil(AudioWorkspaceController.fittingRepaint(request, sourceFrames: 1).repaintStartSeconds)
+    }
+
+    func testOldSettingsWithoutASectionStillDecode() throws {
+        let data = Data(#"{"strength":0.5,"noiseStrength":0}"#.utf8)
+        let settings = try JSONDecoder().decode(AudioRestyleSettings.self, from: data)
+        XCTAssertNil(settings.repaint)
+    }
+
     func testARunInProgressPinsItsSource() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

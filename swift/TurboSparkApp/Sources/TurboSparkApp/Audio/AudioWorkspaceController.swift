@@ -399,8 +399,10 @@ final class AudioWorkspaceController: ObservableObject {
         guard isRestyling else { return MusicMemoryAdvisor.validate(recipe: recipe, profile: selectedProfile) }
         // A restyle is as long as its source; without one there is nothing to size yet.
         guard let source = recipe.restyle?.source else { return nil }
+        if let message = repaintValidationMessage { return message }
         return MusicMemoryAdvisor.validateRestyle(
-            recipe: recipe, duration: source.duration, profile: selectedProfile)
+            recipe: recipe, duration: source.duration, profile: selectedProfile,
+            extendedTo: isRepainting ? recipe.restyle?.repaint?.end : nil)
     }
     func setMusicContextToMaxIfSupported() {
         let advice = musicMemoryAdvice

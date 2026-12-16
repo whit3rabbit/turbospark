@@ -59,8 +59,16 @@ extension AudioWorkspaceController {
             request.durationSeconds = nil
             request.inputSampleRate = 48_000
             request.inputChannels = 2
-            request.coverStrength = restyle.strength
-            request.coverNoiseStrength = restyle.noiseStrength
+            if let region = restyle.repaint {
+                // A repaint keeps the source outside its section and takes
+                // neither cover strength.
+                request.repaintStartSeconds = region.start
+                request.repaintEndSeconds = region.end
+                request.repaintStrength = region.strength
+            } else {
+                request.coverStrength = restyle.strength
+                request.coverNoiseStrength = restyle.noiseStrength
+            }
         }
         return request
     }
@@ -262,7 +270,7 @@ extension AudioWorkspaceController {
         if restyle == nil { result.recipe.restyling = nil; result.recipe.restyle = nil }
         if let source = restyle?.source {
             result.sourceID = source.sourceID
-            result.recipe.durationSeconds = source.duration
+            result.recipe.durationSeconds = restyle?.repaint?.resultDuration(source: source.duration) ?? source.duration
         }
         result.localModelBookmark = preferences.localModels[profile.identity.alias]
         result.modelFamily = profile.family
@@ -397,7 +405,7 @@ extension AudioWorkspaceController {
                         output = try await isolator.enhance(request, pcm: pcm, progress: report)
                     } else {
                         guard let session else { throw CancellationError() }
-                        var sent = request
+                        var sent = restyle?.repaint == nil ? request : Self.fittingRepaint(request, sourceFrames: pcm.count / 2)
                         output = try await session.execute(sent, pcm: pcm, progress: report)
                         var retakes = 0
                         while let retake = Self.retakeRequest(after: output, sent: sent, recipeSeed: inputs.seed, retakes: retakes) {

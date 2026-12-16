@@ -29,7 +29,33 @@ extension AudioWorkspaceController {
     func restyleTake(_ item: AudioLibraryItem) {
         guard !isBusy, !hasRecordingActivity, canRestyle(item) else { return }
         recipe.restyling = true
+        recipe.restyle?.repaint = nil
         setRestyleSource(item)
+    }
+
+    /// Switches the composer to Repaint with the take as its source and
+    /// `region` as the section, without running.
+    func repaintTake(_ item: AudioLibraryItem, region: AudioRepaintRegion) {
+        guard !isBusy, !hasRecordingActivity, canRestyle(item),
+              region.fits(duration: item.duration) else { return }
+        recipe.restyling = true
+        setRestyleSource(item)
+        recipe.restyleSettings.repaint = region
+        persistPreferences()
+    }
+
+    /// The section Regenerate From Here sets: from the playhead, when it is
+    /// in this take, to the take's end.
+    func regenerateRegion(for item: AudioLibraryItem) -> AudioRepaintRegion? {
+        guard playbackItemID == item.id, playbackTime > 0, playbackTime < item.duration - 1 else { return nil }
+        return AudioRepaintRegion(start: playbackTime.rounded(.down), end: item.duration)
+    }
+
+    /// The section Extend sets: new music after the take's end.
+    func extendRegion(for item: AudioLibraryItem) -> AudioRepaintRegion? {
+        let end = min(item.duration + AudioRepaintRegion.extendSeconds, AudioRepaintRegion.maximumEnd)
+        guard end > item.duration else { return nil }
+        return AudioRepaintRegion(start: item.duration, end: end)
     }
 
     /// What Run again runs: the restored editor recipe, with the take's real
@@ -75,6 +101,31 @@ extension AudioWorkspaceController {
     /// Day headers only for Newest: a favorites-first list drawn by day would
     /// be re-sorted by date inside each day and split across days.
     var musicTakesGroupByDay: Bool { musicTakeOrder == .newest }
+}
+
+/// Repaint actions, in both take menus. Each sets up the composer; Generate
+/// runs it.
+struct MusicRepaintActions: View {
+    @ObservedObject var controller: AudioWorkspaceController
+    let item: AudioLibraryItem
+
+    var body: some View {
+        if controller.canRestyle(item) {
+            if let region = controller.regenerateRegion(for: item) {
+                Button { controller.repaintTake(item, region: region) } label: {
+                    Text("Regenerate from here", bundle: .module)
+                }
+            }
+            Button { controller.repaintTake(item, region: .initial(for: item.duration)) } label: {
+                Text("Repaint a section", bundle: .module)
+            }
+            if let region = controller.extendRegion(for: item) {
+                Button { controller.repaintTake(item, region: region) } label: {
+                    Text("Extend this take", bundle: .module)
+                }
+            }
+        }
+    }
 }
 
 /// Make a variation, in both take menus: Subtle stays near the take, Strong

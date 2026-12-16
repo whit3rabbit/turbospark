@@ -113,9 +113,20 @@ enum MusicMemoryAdvisor {
         return seconds < MusicModelDescriptor.restyleDurations.lowerBound ? 0 : seconds
     }
 
-    /// A restyle is sized by its source, not the recipe's duration.
+    /// The longest song an extend makes on this Mac: the runtime sizes it as
+    /// a restyle of the extended length, up to 600 s.
+    static func extendMaximumSeconds(physicalMemoryBytes: UInt64) -> Double {
+        let budget = admissionBudget(physicalMemoryBytes)
+        let fixed = aceStepOpenBytes + aceStepAppReserveBytes + restyleBaseBytes
+        guard budget > fixed else { return 0 }
+        return min(AudioRepaintRegion.maximumEnd, Double((budget - fixed) / restylePerSecondBytes))
+    }
+
+    /// A restyle is sized by its source, not the recipe's duration; an
+    /// extend (`extendedTo`, a repaint's end) by the song it grows into.
     static func validateRestyle(
         recipe: AudioRecipe, duration: Double, profile: AudioProfile?,
+        extendedTo end: Double? = nil,
         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
     ) -> String? {
         let limit = restyleMaximumSeconds(physicalMemoryBytes: physicalMemoryBytes)
@@ -128,6 +139,12 @@ enum MusicMemoryAdvisor {
         }
         if duration > limit {
             return String(format: AppStrings.localized("On this Mac the source song can be at most %.0f seconds long."), limit)
+        }
+        if let end, end > duration {
+            let longest = extendMaximumSeconds(physicalMemoryBytes: physicalMemoryBytes)
+            if end > longest {
+                return String(format: AppStrings.localized("On this Mac an extended song can be at most %.0f seconds long."), longest)
+            }
         }
         if let bpm = recipe.ace?.bpm, !AudioAceStepSettings.bpmRange.contains(bpm) {
             return AppStrings.localized("BPM must be between 30 and 300.")

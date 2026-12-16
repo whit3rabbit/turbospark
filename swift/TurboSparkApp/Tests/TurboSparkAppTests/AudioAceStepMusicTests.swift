@@ -383,6 +383,43 @@ final class AudioAceStepMusicTests: XCTestCase {
         }
     }
 
+    func testRepaintActionsSetTheSectionWithoutRunning() async throws {
+        try await withController { controller in
+            controller.selectPage(.music)
+            let take = musicTake(seconds: 30)
+            XCTAssertNil(controller.regenerateRegion(for: take), "Only a take that is playing has a playhead")
+            controller.playbackItemID = take.id
+            controller.playbackTime = 12.7
+            XCTAssertEqual(controller.regenerateRegion(for: take), AudioRepaintRegion(start: 12, end: 30))
+            controller.playbackTime = 29.5
+            XCTAssertNil(controller.regenerateRegion(for: take), "Too close to the end to regenerate")
+
+            controller.repaintTake(take, region: AudioRepaintRegion(start: 12, end: 30))
+            XCTAssertTrue(controller.isRepainting)
+            XCTAssertEqual(controller.recipe.musicMode, .repaint)
+            XCTAssertEqual(controller.recipe.restyle?.source?.sourceID, take.id)
+            XCTAssertEqual(controller.recipe.restyle?.repaint, AudioRepaintRegion(start: 12, end: 30))
+            XCTAssertNil(controller.activeRunID)
+
+            let extend = try XCTUnwrap(controller.extendRegion(for: take))
+            XCTAssertEqual(extend, AudioRepaintRegion(start: 30, end: 60))
+            controller.repaintTake(take, region: extend)
+            XCTAssertEqual(controller.recipe.restyle?.repaint, extend)
+            XCTAssertNil(controller.repaintValidationMessage)
+            XCTAssertNil(controller.extendRegion(for: musicTake(seconds: 600)), "Already as long as a repaint allows")
+
+            // A section that does not fit the song is refused, not run.
+            controller.recipe.restyle?.repaint = AudioRepaintRegion(start: 31, end: 40)
+            XCTAssertNotNil(controller.repaintValidationMessage)
+            XCTAssertNotNil(controller.musicValidationMessage)
+
+            // Restyle this take leaves Repaint.
+            controller.restyleTake(take)
+            XCTAssertFalse(controller.isRepainting)
+            XCTAssertNil(controller.recipe.restyle?.repaint)
+        }
+    }
+
     func testTakesListDraftCopiesAndCanPutFavoritesFirst() async throws {
         try await withController { controller in
             controller.selectPage(.music)

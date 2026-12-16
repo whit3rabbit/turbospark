@@ -1,7 +1,8 @@
 import SwiftUI
 import TurboSpark
 
-/// Create a new song, or render an existing one in a new style.
+/// Create a new song, render an existing one in a new style, or regenerate
+/// a section of one.
 @MainActor
 struct MusicModePicker: View {
     @ObservedObject var controller: AudioWorkspaceController
@@ -10,13 +11,11 @@ struct MusicModePicker: View {
         AppAdaptiveHeader(
             leading: {
                 AppPillPicker(
-                    selection: Binding(
-                        get: { controller.recipe.restyling == true },
-                        set: { controller.recipe.restyling = $0 ? true : nil }
-                    ),
+                    selection: $controller.recipe.musicMode,
                     items: [
-                        AppPillItem(value: false, label: Text("Create", bundle: .module)),
-                        AppPillItem(value: true, label: Text("Restyle", bundle: .module)),
+                        AppPillItem(value: MusicMode.create, label: Text("Create", bundle: .module)),
+                        AppPillItem(value: MusicMode.restyle, label: Text("Restyle", bundle: .module)),
+                        AppPillItem(value: MusicMode.repaint, label: Text("Repaint", bundle: .module)),
                     ],
                     label: Text("Music mode", bundle: .module))
                     .disabled(controller.isBusy)
@@ -26,7 +25,8 @@ struct MusicModePicker: View {
     }
 }
 
-/// The source song of a restyle and how closely to follow it.
+/// The source song of a restyle and how closely to follow it, or of a
+/// repaint and the section to regenerate.
 @MainActor
 struct MusicRestyleSection: View {
     @Environment(\.appTheme) private var theme
@@ -71,15 +71,57 @@ struct MusicRestyleSection: View {
                 return controller.importAudio(from: url, asRestyleSource: true)
             } isTargeted: { dropTargeted = $0 && !locked }
 
-            strength(
-                Text("Keep structure", bundle: .module),
-                help: Text("Higher follows the song's melody and rhythm for more of the generation.", bundle: .module),
-                value: $controller.recipe.restyleSettings.strength, step: 0.125)
-            strength(
-                Text("Start from the original", bundle: .module),
-                help: Text("Higher begins from the song's own sound and stays closer to it.", bundle: .module),
-                value: $controller.recipe.restyleSettings.noiseStrength, step: 0.05)
+            if controller.recipe.restyle?.repaint != nil {
+                region
+                strength(
+                    Text("Blend into the song", bundle: .module),
+                    help: Text("Higher keeps more of the song around the section's edges. Lower lets the new music change more.", bundle: .module),
+                    value: Binding(
+                        // Shown as how much is kept, the reverse of the model's strength.
+                        get: { 1 - (controller.recipe.restyle?.repaint?.strength ?? 0.5) },
+                        set: { controller.recipe.restyle?.repaint?.strength = 1 - $0 }
+                    ), step: 0.125)
+            } else {
+                strength(
+                    Text("Keep structure", bundle: .module),
+                    help: Text("Higher follows the song's melody and rhythm for more of the generation.", bundle: .module),
+                    value: $controller.recipe.restyleSettings.strength, step: 0.125)
+                strength(
+                    Text("Start from the original", bundle: .module),
+                    help: Text("Higher begins from the song's own sound and stays closer to it.", bundle: .module),
+                    value: $controller.recipe.restyleSettings.noiseStrength, step: 0.05)
+            }
         }
+    }
+
+    /// The section to regenerate, in seconds of the source. An end past the
+    /// song's end extends it.
+    private var region: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text("Section (seconds)", bundle: .module).themedFont(.small, weight: .medium)
+                seconds(\.start, label: Text("Section start (seconds)", bundle: .module))
+                Text(verbatim: "-").foregroundStyle(.appSecondary)
+                seconds(\.end, label: Text("Section end (seconds)", bundle: .module))
+            }
+            Text("Regenerate this part of the song. An end past the song's end extends it.", bundle: .module)
+                .themedFont(.tiny).foregroundStyle(.appSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func seconds(_ key: WritableKeyPath<AudioRepaintRegion, Double>, label: Text) -> some View {
+        TextField(
+            value: Binding(
+                get: { controller.recipe.restyle?.repaint?[keyPath: key] ?? 0 },
+                set: { controller.recipe.restyle?.repaint?[keyPath: key] = $0 }
+            ),
+            format: .number.precision(.fractionLength(0...1))
+        ) { label }
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .frame(width: 64 * AppMetrics.textScale(theme))
+            .disabled(locked)
     }
 
     private func chosen(_ source: AudioRestyleSource) -> some View {

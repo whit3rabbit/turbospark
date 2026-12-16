@@ -108,6 +108,40 @@ struct AudioRestyleSettings: Codable, Equatable, Sendable {
     var strength: Double = 0.5
     /// How much the song starts from the source's sound instead of noise.
     var noiseStrength: Double = 0
+    /// Set in Repaint mode: regenerate this section of the source and keep
+    /// the rest. Optional so settings saved before it still decode.
+    var repaint: AudioRepaintRegion? = nil
+}
+
+/// The section of a source song a repaint regenerates (ACE-Step), in seconds
+/// of the source. An end past the source extends the song with new music.
+struct AudioRepaintRegion: Codable, Equatable, Sendable {
+    var start: Double
+    var end: Double
+    /// How much of the source the section's edges keep: 0 the most, 1 the
+    /// least. The model's balanced default is 0.5.
+    var strength: Double = 0.5
+
+    /// The longest song a repaint can make, as the runtime allows.
+    static let maximumEnd: Double = 600
+    /// Seconds Extend adds to a take.
+    static let extendSeconds: Double = 30
+
+    /// A first section for a source: its second half, in whole seconds.
+    static func initial(for duration: Double) -> AudioRepaintRegion {
+        guard duration.isFinite, duration > 0 else { return AudioRepaintRegion(start: 0, end: 10) }
+        return AudioRepaintRegion(start: (duration / 2).rounded(.down), end: duration)
+    }
+
+    /// Whether the section fits a source of `duration`: it starts inside the
+    /// song (or at its end, to extend it) and ends after it starts.
+    func fits(duration: Double) -> Bool {
+        start.isFinite && end.isFinite && start >= 0 && start <= duration
+            && end > start && end <= Self.maximumEnd && (0...1).contains(strength)
+    }
+
+    /// The song's length after the run: an extend grows it.
+    func resultDuration(source duration: Double) -> Double { max(duration, end) }
 }
 
 struct AudioMusicSettings: Codable, Equatable, Sendable {
