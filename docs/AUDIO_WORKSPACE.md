@@ -345,6 +345,14 @@ Repaint uses the same source picker and regenerates one section of the song:
 - Memory admission sizes an extend by its end. A repaint, like a restyle,
   runs one take at a time and has had no listening test.
 
+**Decoder** (ACE-Step, in Generation settings) picks the VAE that decodes the
+song and encodes a restyle or repaint source: **Official** (the checkpoint's)
+or **ScragVAE**, a community fine-tune that changes how songs sound, not what
+the model writes. ScragVAE is a separate 674.8 MB download offered right there
+once chosen, and the run waits for it rather than falling back to the official
+decoder. The choice is kept on the take, so Run again decodes the same way. The
+model menus never list it as a model.
+
 **Takes per run** (1 to 4, beside Generate) queues that many takes, one after
 another, with "Take 2 of 4" while they run. Seed 0 gives each take its own
 seed (ACE-Step draws one per run; MiniMax, which reads 0 as a fixed seed, gets

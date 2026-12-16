@@ -31,7 +31,7 @@ struct AudioMusicWorkspaceView<PromptActions: View>: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 14) {
-            AudioMusicInputs(controller: controller, showGenerator: showGenerator)
+            AudioMusicInputs(model: model, controller: controller, showGenerator: showGenerator)
             Divider()
             batchControls
             AudioRunControls(controller: controller, actions: promptActions)

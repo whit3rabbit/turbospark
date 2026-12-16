@@ -55,6 +55,7 @@ struct AudioOperationPicker: View {
 @MainActor
 struct AudioMusicInputs: View {
     @Environment(\.appTheme) private var theme
+    @ObservedObject var model: AppModel
     @ObservedObject var controller: AudioWorkspaceController
     let showGenerator: () -> Void
     @FocusState private var descriptionFocused: Bool
@@ -127,6 +128,7 @@ struct AudioMusicInputs: View {
                         .themedFont(.small).foregroundStyle(.appSecondary)
                         if controller.musicDescriptor.isAceStep {
                             AceStepGenerationSettings(controller: controller)
+                            AceStepDecoderSettings(model: model, controller: controller)
                         } else {
                             miniMaxSettings(advice)
                         }

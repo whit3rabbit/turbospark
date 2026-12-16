@@ -81,6 +81,10 @@ struct AudioAceStepSettings: Codable, Equatable, Sendable {
     /// Set only by Make a variation, on the take it produces. The editor has
     /// no control for it, so restoring a recipe drops it.
     var variation: AudioMusicVariation? = nil
+    /// The VAE add-on install that encodes sources and decodes the song
+    /// (`ace-step15-scragvae`). Nil is the checkpoint's own, the official one.
+    /// Kept on the take, so Run again and Use these settings decode the same way.
+    var vae: String? = nil
 
     static let bpmRange = 30...300
     static let defaultShift = 3
