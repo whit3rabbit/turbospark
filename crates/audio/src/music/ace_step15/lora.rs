@@ -357,16 +357,19 @@ impl Lora {
     }
 
     /// Refuses an adapter trained on a turbo DiT for a guided one, or the
-    /// other way round. SFT and base share every shape and no marker in
-    /// their configs, so an adapter that names neither loads on both.
-    pub fn check_variant(&self, is_turbo: bool) -> Result<()> {
+    /// other way round, and a 2B adapter for an XL DiT or the other way
+    /// round (their widths differ, so it would not fit anyway; this names
+    /// why). SFT and base share every shape and no marker in their
+    /// configs, so an adapter that names neither loads on both.
+    pub fn check_variant(&self, is_turbo: bool, xl: bool) -> Result<()> {
         let Some(v) = &self.variant else {
             return Ok(());
         };
-        if v.ends_with("turbo") != is_turbo {
-            let loaded = if is_turbo { "turbo" } else { "SFT or base" };
+        if v.ends_with("turbo") != is_turbo || v.starts_with("xl-") != xl {
+            let size = if xl { "XL " } else { "" };
+            let kind = if is_turbo { "turbo" } else { "SFT or base" };
             return Err(SpeechError::Unsupported {
-                why: format!("LoRA was trained on acestep-v15-{v}, the loaded DiT is {loaded}"),
+                why: format!("LoRA was trained on acestep-v15-{v}, the loaded DiT is {size}{kind}"),
             });
         }
         Ok(())

@@ -14,7 +14,7 @@
 //! `[frames / pool, hidden]`.
 
 use super::transformer::{linear, rms, rope_tables, AceConfig, EncoderLayer, Loader, Proj};
-use crate::nn::{load_tensor, RmsNorm};
+use crate::nn::RmsNorm;
 use crate::{Result, SpeechError};
 
 /// Single-level finite scalar quantizer with input and output
@@ -28,11 +28,10 @@ pub struct Fsq {
 
 impl Fsq {
     fn load(l: &Loader<'_>, prefix: &str, c: &AceConfig) -> Result<Self> {
-        let file = l.file;
         let n = c.fsq_levels.len();
         // The 6-wide projections are tiny; keep them on the host so the
         // discontinuous floor sees host f32 rounding, as the CPU gate does.
-        let l = &Loader::cpu(file);
+        let l = &l.host();
         Ok(Self {
             project_in: linear(l, &format!("{prefix}.project_in"), c.hidden_size, n, true)?,
             project_out: linear(l, &format!("{prefix}.project_out"), n, c.hidden_size, true)?,
@@ -150,8 +149,10 @@ fn run_groups(
 }
 
 impl AudioTokenizer {
+    /// Built from the encoder config ([`AceConfig::encoder`]), as upstream
+    /// builds `AceStepAudioTokenizer(encoder_config)`.
     pub fn load(l: &Loader<'_>, c: &AceConfig) -> Result<Self> {
-        let file = l.file;
+        let c = &c.encoder();
         let d = c.hidden_size;
         let p = "tokenizer.attention_pooler";
         Ok(Self {
@@ -163,7 +164,7 @@ impl AudioTokenizer {
                 true,
             )?,
             pool_embed: linear(l, &format!("{p}.embed_tokens"), d, d, true)?,
-            pool_token: load_tensor(file, &format!("{p}.special_token"), &[1, 1, d])?,
+            pool_token: l.tensor(&format!("{p}.special_token"), &[1, 1, d])?,
             pool_layers: layers(l, p, c)?,
             pool_norm: rms(l, &format!("{p}.norm"), d, c.rms_norm_eps)?,
             fsq: Fsq::load(l, "tokenizer.quantizer", c)?,
@@ -228,13 +229,14 @@ impl AudioTokenizer {
 }
 
 impl AudioDetokenizer {
+    /// Built from the encoder config, as `AudioTokenDetokenizer(encoder_config)`.
     pub fn load(l: &Loader<'_>, c: &AceConfig) -> Result<Self> {
-        let file = l.file;
+        let c = &c.encoder();
         let (d, pool) = (c.hidden_size, c.pool_window_size);
         let p = "detokenizer";
         Ok(Self {
             embed: linear(l, &format!("{p}.embed_tokens"), d, d, true)?,
-            special: load_tensor(file, &format!("{p}.special_tokens"), &[1, pool, d])?,
+            special: l.tensor(&format!("{p}.special_tokens"), &[1, pool, d])?,
             layers: layers(l, p, c)?,
             norm: rms(l, &format!("{p}.norm"), d, c.rms_norm_eps)?,
             proj_out: linear(

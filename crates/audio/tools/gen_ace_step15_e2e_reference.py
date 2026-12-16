@@ -27,6 +27,10 @@ upstream's loader copies over the checkpoint's at load, run with its
 default DCW (double, 0.05 / 0.02, haar; needs pytorch-wavelets 1.3.0).
 No LM planner either way. Writes outside the repository.
 
+`--dit <dir>` replaces the turbo DiT; the folder's config picks the
+sampler (see DIT_DIR): guided for SFT and base (2B or XL), turbo for XL
+turbo (with or without `--dcw`). XL references are text2music only.
+
 `--vae <dir>` (with any mode) loads the VAE from that folder instead of
 the checkpoint's `vae/`, for both encoding and decoding: the ScragVAE
 decoder gate (the Rust side takes the same folder).
@@ -165,28 +169,58 @@ def vae_dir(root: Path) -> Path:
     return VAE_DIR if VAE_DIR is not None else root / "vae"
 
 
-# A non-turbo DiT folder (`--dit`, the SFT or base checkpoint) and its
-# sampling settings. It runs upstream's acestep/models/sft modeling file
-# (the base file's generate_audio is the same), DCW off as upstream's
-# non-turbo default.
+# A DiT folder that replaces the checkpoint's turbo DiT (`--dit`) and its
+# sampling settings. Its config decides the sampler, as the Rust session
+# does: a non-turbo DiT (SFT or base) runs upstream's acestep/models/sft
+# modeling file (the base file's generate_audio is the same), or
+# acestep/models/xl_base for XL, guided, DCW off as upstream's non-turbo
+# default. An XL turbo DiT runs as turbo does: the checkpoint's own file
+# without --dcw, upstream's acestep/models/xl_turbo file with it. Every
+# DiT's parameters are rounded to bf16 first, as the port loads them (a
+# no-op on the bf16 2B files; XL ships f32).
 DIT_DIR: Path | None = None
 GUIDED = dict(infer_steps=50, diffusion_guidance_scale=7.0, cfg_interval_start=0.0, cfg_interval_end=1.0)
 SHIFT: float | None = None
 TURBO_DCW = dict(dcw_enabled=True, dcw_mode="double", dcw_scaler=0.05, dcw_high_scaler=0.02, dcw_wavelet="haar")
 
 
-def upstream_sft(upstream: Path):
-    """Upstream's SFT modeling module (APG guidance), import-wired."""
+def upstream_sft(upstream: Path, xl: bool = False):
+    """Upstream's SFT (or XL base) modeling module (APG guidance), import-wired."""
     upstream_turbo(upstream)
     common = upstream / "acestep" / "models" / "common"
     sys.modules["apg_guidance"] = load("acestep.models.common.apg_guidance", common / "apg_guidance.py")
+    if xl:
+        return load("upstream_xl_base_modeling", upstream / "acestep" / "models" / "xl_base" / "modeling_acestep_v15_xl_base.py")
     return load("upstream_sft_modeling", upstream / "acestep" / "models" / "sft" / "modeling_acestep_v15_base.py")
+
+
+def upstream_xl_turbo(upstream: Path):
+    """Upstream's XL turbo modeling module (with DCW), import-wired."""
+    upstream_turbo(upstream)
+    return load("upstream_xl_turbo_modeling", upstream / "acestep" / "models" / "xl_turbo" / "modeling_acestep_v15_xl_turbo.py")
+
+
+def dit_config() -> dict:
+    return json.loads((DIT_DIR / "config.json").read_text()) if DIT_DIR is not None else {}
+
+
+def guided() -> bool:
+    """Whether the `--dit` folder samples with guidance (not turbo)."""
+    return DIT_DIR is not None and not dit_config().get("is_turbo", False)
+
+
+def xl() -> bool:
+    return dit_config().get("encoder_hidden_size") is not None
 
 
 def sampler(upstream: Path, root: Path, use_dcw: bool = True):
     """(modeling module, DiT folder, generate_audio kwargs) for this run."""
+    if guided():
+        return upstream_sft(upstream, xl()), DIT_DIR, dict(GUIDED, dcw_enabled=False, use_progress_bar=False)
     if DIT_DIR is not None:
-        return upstream_sft(upstream), DIT_DIR, dict(GUIDED, dcw_enabled=False, use_progress_bar=False)
+        if not xl():
+            sys.exit(f"{DIT_DIR} is a 2B turbo DiT: run without --dit")
+        return upstream_xl_turbo(upstream), DIT_DIR, (TURBO_DCW if use_dcw else {})
     return upstream_turbo(upstream), root / "acestep-v15-turbo", (TURBO_DCW if use_dcw else {})
 
 
@@ -197,7 +231,7 @@ def shift_of(request: dict) -> float:
 def sampling_meta() -> dict:
     if DIT_DIR is None:
         return {}
-    return dict(dit=str(DIT_DIR), guided=GUIDED)
+    return dict(dit=str(DIT_DIR), guided=GUIDED) if guided() else dict(dit=str(DIT_DIR))
 
 
 def main(upstream: Path, root: Path, out: Path, use_dcw: bool) -> None:
@@ -233,10 +267,12 @@ def main(upstream: Path, root: Path, out: Path, use_dcw: bool) -> None:
 
     dit_mod = load("gen_dit", HERE / "gen_ace_step15_dit_fixtures.py")
     mod, dit_dir, extra = sampler(upstream, root, use_dcw)
-    if DIT_DIR is None and not use_dcw:
+    if not guided() and not use_dcw:
+        # The checkpoint's own modeling file (no DCW), the one auto_map names.
         _, mod = dit_mod.import_reference(dit_dir)
     model = mod.AceStepConditionGenerationModel.from_pretrained(str(dit_dir), torch_dtype=torch.float32).eval()
     dit_mod.check_reference(model)
+    dit_mod.round_to_bf16(model)
     silence = torch.load(dit_dir / "silence_latent.pt", map_location="cpu", weights_only=True).transpose(1, 2).float()
     frames = max(128, int(r["duration"] * 48000) // 1920)
     src = silence[:, :frames, :]
@@ -291,7 +327,7 @@ def main(upstream: Path, root: Path, out: Path, use_dcw: bool) -> None:
                 caption_prompt=text_prompt,
                 lyric_prompt=lyric_prompt,
                 peak=float(peak.max()),
-                dcw=use_dcw and DIT_DIR is None,
+                dcw=use_dcw and not guided(),
                 shift=shift_of(r),
                 **sampling_meta(),
                 files={f"{k}.npy": hashlib.sha256((out / f"{k}.npy").read_bytes()).hexdigest() for k in arrays},
@@ -798,6 +834,9 @@ if __name__ == "__main__":
             "[--dit <dir> [--steps N] [--guidance S] [--interval START END]] [--shift S]"
         )
     if wav is not None:
+        if xl():
+            # These modes take a --dit as guided and load it unrounded.
+            sys.exit("XL DiT references are text2music only")
         run = {"repaint": repaint, "codes": planned}.get(mode, cover)
         run(Path(args[0]).resolve(), Path(args[1]), Path(args[2]), wav)
     else:

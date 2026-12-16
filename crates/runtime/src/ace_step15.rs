@@ -56,11 +56,13 @@ pub const COVER_NOISE_STRENGTH: f32 = 0.0;
 pub const GUIDED_SHIFTS: std::ops::RangeInclusive<f32> = 1.0..=5.0;
 
 /// Whether `dir` holds a DiT that can replace `acestep-v15-turbo/`: its
-/// config, weights and silence latent.
+/// config, weights (one file, or XL's shards under an index) and silence
+/// latent.
 pub fn detect_dit(dir: &Path) -> bool {
-    ["config.json", "model.safetensors", "silence_latent.pt"]
-        .iter()
-        .all(|f| dir.join(f).is_file())
+    dir.join("config.json").is_file()
+        && dir.join("silence_latent.pt").is_file()
+        && (dir.join("model.safetensors").is_file()
+            || dir.join("model.safetensors.index.json").is_file())
 }
 
 /// Whether `dir` holds a 5 Hz LM planner (`acestep-5Hz-lm-*`): its config,
@@ -351,8 +353,8 @@ impl AceStep15Runner {
         if let Some(dir) = dit.filter(|d| !detect_dit(d)) {
             return Err(SpeechError::BadConfig {
                 field: dir.display().to_string(),
-                why: "not an ACE-Step 1.5 DiT folder (config.json, model.safetensors, \
-                      silence_latent.pt)"
+                why: "not an ACE-Step 1.5 DiT folder (config.json, model.safetensors or \
+                      model.safetensors.index.json, silence_latent.pt)"
                     .into(),
             });
         }
@@ -466,8 +468,9 @@ impl AceStep15Runner {
     }
 }
 
-/// Open-time memory estimate for admission: the DiT checkpoint (its
-/// projections become device bf16, the rest host f32), the text encoder
+/// Open-time memory estimate for admission: the DiT as bf16 (its
+/// projections become device bf16, the rest host f32; XL's f32 shards are
+/// rounded to bf16 at load, so they count at half their size), the text encoder
 /// widened to f32 on the host, the VAE as host f32 plus its device copy and
 /// phase-split transposed weights, and a 512 MiB reserve. Checked against a
 /// measured session footprint in the runtime tests.
@@ -484,7 +487,7 @@ pub fn open_bytes(
             .map_err(|e| format!("{}: {e}", p.display()))
     };
     let dit_dir = dit.map_or_else(|| path.join("acestep-v15-turbo"), Path::to_path_buf);
-    let dit = size(dit_dir.join("model.safetensors"))?;
+    let dit = dit_bf16_bytes(&dit_dir)?;
     let text = size(path.join("Qwen3-Embedding-0.6B").join("model.safetensors"))?;
     let vae_dir = vae.map_or_else(|| path.join("vae"), Path::to_path_buf);
     let vae = vae_bf16_bytes(&vae_dir.join("diffusion_pytorch_model.safetensors"))?;
@@ -507,6 +510,16 @@ pub fn open_bytes(
         .saturating_add(512 << 20))
 }
 
+/// A DiT folder's weights as bf16, over every shard.
+fn dit_bf16_bytes(dir: &Path) -> Result<u64, String> {
+    let files = audio::nn::open_shards(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut elements = 0u64;
+    for file in &files {
+        elements = elements.saturating_add(file_elements(file)?);
+    }
+    Ok(elements.saturating_mul(2))
+}
+
 /// The VAE's size as bf16, whatever it is stored as: the official VAE is
 /// bf16 and ScragVAE f32, but both widen to the same f32 weights at load,
 /// so the session they open needs the same memory.
@@ -518,6 +531,10 @@ fn vae_bf16_bytes(file: &Path) -> Result<u64, String> {
 fn element_count(file: &Path) -> Result<u64, String> {
     let st = model_io::safetensors::SafetensorsFile::open(file)
         .map_err(|e| format!("{}: {e}", file.display()))?;
+    file_elements(&st).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+fn file_elements(st: &model_io::safetensors::SafetensorsFile) -> Result<u64, String> {
     let mut elements = 0u64;
     for name in st.tensor_names() {
         let desc = st.descriptor(name).ok_or("tensor without a descriptor")?;
@@ -525,7 +542,7 @@ fn element_count(file: &Path) -> Result<u64, String> {
             .shape
             .iter()
             .try_fold(1u64, |n, &d| n.checked_mul(d as u64))
-            .ok_or_else(|| format!("{}: {name} overflows", file.display()))?;
+            .ok_or_else(|| format!("{name} overflows"))?;
         elements = elements.saturating_add(count);
     }
     Ok(elements)
@@ -589,7 +606,12 @@ mod tests {
         for dir in ["acestep-v15-turbo", "Qwen3-Embedding-0.6B", "vae", "scrag"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
-        std::fs::write(root.join("acestep-v15-turbo/model.safetensors"), [0u8; 100]).unwrap();
+        tiny_safetensors(
+            &root.join("acestep-v15-turbo/model.safetensors"),
+            "BF16",
+            2,
+            50,
+        );
         std::fs::write(
             root.join("Qwen3-Embedding-0.6B/model.safetensors"),
             [0u8; 10],
@@ -627,6 +649,21 @@ mod tests {
             official + 8 * 300
         );
         assert!(open_bytes(&root, None, None, None, Some(&root.join("missing"))).is_err());
+        // An XL-style DiT: f32 over two shards under an index counts as the
+        // bf16 it loads as, every shard included.
+        let xl = root.join("xl");
+        std::fs::create_dir_all(&xl).unwrap();
+        tiny_safetensors(&xl.join("a.safetensors"), "F32", 4, 20);
+        tiny_safetensors(&xl.join("b.safetensors"), "F32", 4, 30);
+        std::fs::write(
+            xl.join("model.safetensors.index.json"),
+            r#"{"weight_map": {"w": "a.safetensors", "v": "b.safetensors"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            open_bytes(&root, None, Some(&xl), None, None).unwrap(),
+            official
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 

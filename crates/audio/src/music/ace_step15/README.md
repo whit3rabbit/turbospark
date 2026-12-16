@@ -47,6 +47,9 @@ ACE-Step-specific request handling.
 | SFT DiT (optional) | `ACE-Music/acestep-v15-sft` at `c410d249e71ea9385a7b586865e65b1473e1098d`, MIT (model card) |
 | Base DiT (optional) | `ACE-Music/acestep-v15-base` at `e432212fec32b8965a14ffa57ae653438d6abd14`, MIT (model card) |
 | Guided sampler reference | upstream `acestep/models/sft/modeling_acestep_v15_base.py` (`generate_audio`) and `acestep/models/common/apg_guidance.py` |
+| XL turbo DiT (optional) | `ACE-Music/acestep-v15-xl-turbo` at `d4a0b288b83ebb7e25a8c0b32c573c22e134e8ee`, MIT (model card) |
+| XL SFT DiT (optional) | `ACE-Music/acestep-v15-xl-sft` at `d06de46b4622f781cf07f4a013a67d591ca52819`, MIT (model card) |
+| XL reference | each checkpoint's own `modeling_acestep_v15_xl_turbo.py` / `..._xl_base.py`; upstream `acestep/models/xl_turbo` and `xl_base` for DCW and the guided sampler |
 | 5 Hz LM planner (optional) | `ACE-Music/acestep-5Hz-lm-0.6B` at `148d8ea0225bdab342ee1ae3a354275ccd60ca80`, MIT (model card) |
 | Planner reference | upstream `acestep/llm_inference.py` (`LLMHandler`, pt backend) and `acestep/core/generation/handler/audio_codes.py` |
 
@@ -137,11 +140,11 @@ in the repository `NOTICE`.
    up to 600 s), so its refusals are 400s. The route still has no fields
    for bpm, key, meter, shift, dcw, restyle or variation.
 
-The SFT and base DiTs with guidance, the 0.6B 5 Hz LM planner and DiT
-LoRA adapters are **done** (see SFT and base DiTs, 5 Hz LM planner, LoRA).
-Later: the 4B planner, LoKr,
-the planner's metadata phase, the base DiT's extract, lego and complete
-tasks, quantized DiT, XL.
+The SFT and base DiTs with guidance, the 0.6B 5 Hz LM planner, DiT LoRA
+adapters and the XL turbo and XL SFT DiTs are **done** (see SFT and base
+DiTs, 5 Hz LM planner, LoRA, XL DiTs). Later: the 4B planner, LoKr, the
+planner's metadata phase, the base DiT's extract, lego and complete tasks,
+quantized DiT, the XL base DiT.
 
 ## Text2music pipeline (`pipeline.rs`, `prompt.rs`)
 
@@ -456,6 +459,106 @@ upstream's non-turbo `generate_audio` with its UI defaults:
   references check the same logic at turbo's bounds.
 - Nobody has listened to an SFT or base take yet.
 
+## XL DiTs
+
+`acestep-v15-xl-turbo` and `acestep-v15-xl-sft` are upstream's larger DiT
+(4.99B parameters). The DiT is hidden 2560, intermediate 9728, 32 layers,
+32 query heads of 128 (4096, wider than the hidden size) over 8 KV heads.
+The lyric and timbre encoders, the FSQ tokenizer and detokenizer and
+`null_condition_emb` keep the 2B widths (`encoder_hidden_size` 2048,
+`encoder_intermediate_size` 6144, 16 heads over 8), and
+`condition_embedder` maps 2048 to 2560. `AceConfig` reads the `encoder_*`
+keys (`xl` is set when `encoder_hidden_size` is present) and refuses an
+`auto_map` that disagrees, an `fsq_dim` other than the encoder width, and
+uneven GQA. The XL timbre encoder prepends a learned CLS token
+(`encoder.timbre_encoder.special_token`) and reads position 0; the 2B one
+reads the first frame, as its config has the token commented out.
+
+- Files: f32 in four shards with `model.safetensors.index.json` (19.95 GB
+  each variant); `silence_latent.pt` is byte-identical to the 2B one. The
+  loader opens every shard, refuses a tensor name found in two, and rounds
+  each tensor to bf16 as it loads (`Loader::rounding_to_bf16`, the same
+  rounding as torch): device weights upload as bf16, the CPU path keeps the
+  rounded values in f32. The references round the model's parameters the
+  same way (637 tensors change).
+- The DiT's config decides the sampler: XL turbo is turbo (8 steps, no
+  guidance, DCW on by default), XL SFT is guided like SFT. An adapter whose
+  base model names an XL DiT is refused on the 2B DiT and the other way
+  round.
+- Catalog: `ace-step15-xl-turbo` and `ace-step15-xl-sft` (family
+  `ace_step15_dit`, `can_run` false, 8 files each, every one with size and
+  SHA-256). Admission counts an f32 DiT at half its bytes, as it loads bf16
+  (9.97 GB, 5.19 GB more than the 2B). Measured open footprint (M4 Max,
+  one run each): 12.51 GiB against the 12.95 GiB estimate, with XL turbo
+  and with XL SFT. The CLI rendered 10 s with XL turbo on Metal in 11.0 s
+  (load 34.1 s, whole-process peak 16.7 GB; 2B: 7.2 s), host loaded, one
+  run.
+- Stage gates (`real_checkpoint_matches_reference` and
+  `real_metal_matches_reference` with `TURBOSPARK_ACE_STEP15_DIT` set to
+  the XL turbo folder; reference from `gen_ace_step15_dit_fixtures.py
+  --real`), bound 2e-5 as for the 2B:
+
+  | Stage | CPU | Metal |
+  |---|---|---|
+  | Condition encoder | 5.3e-7 | 4.2e-7 |
+  | DiT, one step | 9.9e-6 | 1.6e-5 |
+  | Turbo text2music, 8 steps (48 frames) | 1.8e-5 | 1.4e-5 |
+  | FSQ indices | exact | exact |
+  | Cover, 8 steps | 1.0e-5 | 7.5e-6 |
+
+  The CPU sampled latents keep only 1.1x headroom. CPU and Metal sit at
+  the same level, so this is f32 reduction order over the deeper, wider
+  model, not a CPU defect; the bound was not widened.
+- End to end (10 s, replayed noise, `gen_ace_step15_e2e_reference.py --dit
+  <xl turbo>`), bounds of their own (`XL_PLAIN_TOL`, `XL_DCW_TOL`):
+
+  | XL turbo | Latents | Audio | Bound |
+  |---|---|---|---|
+  | Metal | 2.9e-5 | 6.4e-5 | 4e-5 / 2e-4 |
+  | CPU | 3.87e-5 | 8.1e-5 | 4e-5 / 2e-4 |
+  | Metal, DCW | 1.37e-4 | 8.0e-4 | 4e-4 / 2.5e-3 |
+  | CPU, DCW | 1.28e-4 | 6.0e-4 | 4e-4 / 2.5e-3 |
+
+  The CPU plain latents keep only 3% headroom under the unchanged 4e-5;
+  this is the same free-running f32 gap (upstream on MPS against itself on
+  CPU: 2.6e-5), and the bound was not widened for it.
+  Why the DCW run is wider than the 2B's 4e-5: fed upstream's own pre-step
+  latents at every step, the port's velocity matches within 2.5e-6 to
+  4.0e-5 (step 4 is the worst; torch on MPS against torch on CPU differs
+  by 2.0e-5 there). Run freely, the gap is 6e-6 entering step 4 (t = 0.75),
+  where upstream's DiT itself moves its velocity by 1.5e-4 when given the
+  port's input instead of its own: a 27x local gain on this trajectory.
+  Without DCW the trajectory avoids it, and the port lands at upstream's
+  own MPS-against-CPU gap (2.9e-5 against 2.6e-5). The audio bounds are
+  wider for the decoder: nudging upstream's own velocities moves its XL
+  audio by 2.7x (plain) to 3.3x (DCW) the latent change, against about 1x
+  for the 2B plain run.
+- XL SFT end to end is gated at 2 guided steps (guidance 7) at the 2B
+  guided bounds, 4e-5 / 3e-4: Metal latents 1.6e-5, audio 9.0e-5. Longer
+  free runs exceed those bounds, and so does upstream against itself:
+
+  | XL SFT, Metal, free run | Port against upstream CPU | Upstream MPS against CPU |
+  |---|---|---|
+  | 8 steps, latents / audio | 2.0e-4 / 9.0e-5 | 8.0e-5 / not run |
+  | 50 steps (upstream's preset) | 4.7e-4 / 2.3e-4 | 5.4e-4 / not run |
+
+  Fed upstream's own pre-step latent at every one of the 50 steps, the
+  port's next latent matches within 1.5e-7 to 3.3e-5 (median 7.4e-7; the
+  worst is the final full step). So the long-run gap is the guided
+  trajectory amplifying f32 rounding, as with the 2B guided repaint, and
+  the 2-step reference checks the same logic at the 2B bounds. 50 steps
+  sampled 10 s in 118 s on Metal (one run, host loaded).
+- Only text2music has an end-to-end upstream reference; restyle and repaint
+  run on XL, with the cover sampler covered by the DiT stage gate. The
+  generator refuses `--cover`, `--repaint` and `--codes` with an XL DiT.
+- Tiny XL fixtures (`testdata/ace_step15_dit_xl/`, two shards and an index,
+  `tiny_xl_matches_reference` and `tiny_xl_metal_matches_reference`): worst
+  velocity 2.8e-6 (CPU) and 2.6e-6 (Metal). Mutations: no bf16 rounding
+  fails at 5.2e-3, never prepending the CLS token fails the encoder at
+  0.96, always prepending it fails the 2B tiny gate at 0.73, and uploading
+  the f32 bytes unconverted fails the Metal gate at 3.7e-3.
+- Nobody has listened to an XL take yet.
+
 ## 5 Hz LM planner (`planner.rs`, "Plan with LM")
 
 `acestep-5Hz-lm-0.6B` is a Qwen3 causal LM (hidden 1024, 28 layers, tied
@@ -598,7 +701,8 @@ without reloading. Strength 0 runs the base alone, exactly.
   `bpm` (30 to 300), `key_scale` (non-blank, at most 32 bytes, no control
   characters), `time_signature` (`2`, `3`, `4`, `6`), `shift` (1, 2 or 3;
   default 3) and `dcw` (default on). `steps` must be unset or 8;
-  a session opened with the `dit` option (SFT or base) instead takes
+  a session opened with the `dit` option on a guided DiT (SFT, base or
+  XL SFT; XL turbo stays turbo) instead takes
   `steps` 1 to 200, `shift` 1 to 5, `dcw` default off and
   `guidance_scale`, `guidance_interval_start` and `guidance_interval_end`,
   which a turbo session refuses;
@@ -753,6 +857,33 @@ TURBOSPARK_ACE_STEP15_REPAINT_REF=<out>/sft-repaint \
 TURBOSPARK_ACE_STEP15_DIT_DIR=<base> TURBOSPARK_ACE_STEP15_GUIDED_REF=<out>/base-t2m \
   cargo test --release -p turbospark-runtime --test ace_step15_metal -- --ignored guided_text2music
 cargo test --release -p turbospark-runtime --test ace_step15_session -- --ignored guided
+```
+
+XL (`<xl-turbo>`, `<xl-sft>`: their install or download folders). The tiny
+fixtures need the XL turbo folder for its modeling file and config shape;
+the real references hold the whole model in f32 (about 21 GB peak), so run
+one at a time and never beside a resident gate:
+
+```sh
+../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_dit_fixtures.py --tiny-xl <xl-turbo>
+../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_dit_fixtures.py --real <xl-turbo> <out>/xl-turbo-dit
+../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_e2e_reference.py \
+  ../ACE-Step-1.5 <ckpt> <out>/xl-turbo-t2m --dit <xl-turbo>
+../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_e2e_reference.py \
+  ../ACE-Step-1.5 <ckpt> <out>/xl-turbo-t2m-dcw --dit <xl-turbo> --dcw
+../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_e2e_reference.py \
+  ../ACE-Step-1.5 <ckpt> <out>/xl-sft-t2m --dit <xl-sft> --steps 2
+TURBOSPARK_ACE_STEP15_DIT=<xl-turbo> TURBOSPARK_ACE_STEP15_DIT_REF=<out>/xl-turbo-dit \
+  cargo test --release -p turbospark-audio --lib -- --ignored real_checkpoint_matches_reference
+TURBOSPARK_ACE_STEP15_DIT=<xl-turbo> TURBOSPARK_ACE_STEP15_DIT_REF=<out>/xl-turbo-dit \
+  cargo test --release -p turbospark-runtime --test ace_step15_metal -- --ignored --exact real_metal_matches_reference
+export TURBOSPARK_ACE_STEP15_ROOT=<ckpt> TURBOSPARK_ACE_STEP15_DIT_DIR=<xl-turbo>
+TURBOSPARK_ACE_STEP15_E2E_REF=<out>/xl-turbo-t2m TURBOSPARK_ACE_STEP15_E2E_DCW_REF=<out>/xl-turbo-t2m-dcw \
+  cargo test --release -p turbospark-runtime --test ace_step15_metal -- --ignored --test-threads=1 text2music
+TURBOSPARK_ACE_STEP15_DIT_DIR=<xl-sft> TURBOSPARK_ACE_STEP15_GUIDED_REF=<out>/xl-sft-t2m \
+  cargo test --release -p turbospark-runtime --test ace_step15_metal -- --ignored guided_text2music
+TURBOSPARK_ACE_STEP15_XL_TURBO_DIR=<xl-turbo> TURBOSPARK_ACE_STEP15_DIT_DIR=<xl-sft> \
+  cargo test --release -p turbospark-runtime --test ace_step15_session -- --ignored --test-threads=1 guided xl_turbo
 ```
 
 Planner (`<lm>`: its install or download folder). The generator needs

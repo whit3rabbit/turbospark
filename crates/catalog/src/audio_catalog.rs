@@ -210,6 +210,10 @@ pub struct AudioCatalog {
     entries: Vec<AudioProfile>,
 }
 const ASSETS: &str = include_str!("audio_assets.json");
+
+/// The ACE-Step DiT rows stored in f32 (the XL DiTs), which load rounded
+/// to bf16 and so need half their download in memory.
+const F32_DITS: &[&str] = &["ace-step15-xl-turbo", "ace-step15-xl-sft"];
 pub(crate) const RECEIPT_FILENAME: &str = "audio-receipt.json";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -671,6 +675,9 @@ impl AudioCatalog {
                 // Replaces the turbo DiT's identical-size weights in an
                 // ACE-Step session; a guided step's second forward reuses the
                 // same activations.
+                // XL ships f32 shards that load rounded to bf16, so it holds
+                // half its download, and is twice the 2B DiT it replaces.
+                AudioTask::Music if family == "ace_step15_dit" && F32_DITS.contains(&row.alias.as_str()) => (weight_bytes / 2,"estimate: its f32 weights rounded to bf16 at load, about twice the turbo DiT's weights they replace in an ACE-Step session; the second (guidance) forward per step adds activations, not weights; not measured"),
                 AudioTask::Music if family == "ace_step15_dit" => (weight_bytes,"estimate: its bf16 weights, which replace the turbo DiT's weights of the same size in an ACE-Step session; the second (guidance) forward per step adds activations, not weights; not measured"),
                 // Added to an ACE-Step session, not replacing anything.
                 AudioTask::Music if family == "ace_step15_lm" => (weight_bytes.saturating_mul(2),"estimate: its bf16 weights widened to host f32 in an ACE-Step session that plans with it; measured on M4 Max at 0.6B: about 75 ms a code on the CPU; memory not measured"),
@@ -3617,7 +3624,7 @@ mod tests {
     #[test]
     fn initial_audio_profiles_have_exact_complete_pins_and_wire_metadata() {
         let catalog = AudioCatalog::embedded().unwrap();
-        assert_eq!(catalog.entries().count(), 34);
+        assert_eq!(catalog.entries().count(), 36);
         for (task, alias, repo, revision, rate, channels) in [
             (
                 AudioTask::TextToSpeech,
@@ -3688,6 +3695,22 @@ mod tests {
                 "ace-step15-base",
                 "ACE-Music/acestep-v15-base",
                 "e432212fec32b8965a14ffa57ae653438d6abd14",
+                48000,
+                2,
+            ),
+            (
+                AudioTask::Music,
+                "ace-step15-xl-turbo",
+                "ACE-Music/acestep-v15-xl-turbo",
+                "d4a0b288b83ebb7e25a8c0b32c573c22e134e8ee",
+                48000,
+                2,
+            ),
+            (
+                AudioTask::Music,
+                "ace-step15-xl-sft",
+                "ACE-Music/acestep-v15-xl-sft",
+                "d06de46b4622f781cf07f4a013a67d591ca52819",
                 48000,
                 2,
             ),
@@ -3829,13 +3852,37 @@ mod tests {
         assert_eq!(scrag.family, "ace_step15_vae");
         assert!(!scrag.capabilities.can_run);
         assert!(!REVIEWED_ADAPTERS.contains(&scrag.family.as_str()));
-        // So are the SFT and base DiTs.
-        for alias in ["ace-step15-sft", "ace-step15-base"] {
+        // So are the SFT, base and XL DiTs. The XL DiTs ship f32 shards
+        // and hold them as bf16: half the download, twice the 2B DiT.
+        for alias in [
+            "ace-step15-sft",
+            "ace-step15-base",
+            "ace-step15-xl-turbo",
+            "ace-step15-xl-sft",
+        ] {
             let dit = catalog.get(alias).unwrap();
             assert_eq!(dit.family, "ace_step15_dit");
             assert!(!dit.capabilities.can_run);
             assert!(!REVIEWED_ADAPTERS.contains(&dit.family.as_str()));
+            let shards = dit
+                .assets
+                .iter()
+                .filter(|a| a.path.ends_with(".safetensors"))
+                .map(|a| a.size)
+                .sum::<u64>();
+            let held = if F32_DITS.contains(&alias) {
+                shards / 2
+            } else {
+                shards
+            };
+            assert_eq!(dit.resident_memory_bytes, held, "{alias}");
         }
+        let two_b = catalog.get("ace-step15-sft").unwrap().resident_memory_bytes;
+        let xl = catalog
+            .get("ace-step15-xl-sft")
+            .unwrap()
+            .resident_memory_bytes;
+        assert!(xl > 2 * two_b && xl < 9 * two_b / 4, "{xl} vs {two_b}");
         // And the planner.
         let lm = catalog.get("ace-step15-lm-06b").unwrap();
         assert_eq!(lm.family, "ace_step15_lm");

@@ -125,13 +125,16 @@ use the same native service without changing their public result shape.
   caption or 2048 lyric tokens. The session open option `vae` (a VAE folder,
   such as the `ace-step15-scragvae` install) replaces the checkpoint's VAE for
   ACE-Step; every other model refuses it, and a managed folder must be an
-  `ace_step15_vae` install. The open option `dit` (an SFT or base DiT
-  folder, such as the `ace-step15-sft` install, a managed one an
-  `ace_step15_dit` install) replaces the turbo DiT; that session takes
-  `steps` 1 through 200 (unset 32), `shift` 1 through 5, `dcw` unset off,
-  and `guidance_scale` (1 through 15, unset 7) with
+  `ace_step15_vae` install. The open option `dit` (a DiT folder, such as
+  the `ace-step15-sft`, `ace-step15-base`, `ace-step15-xl-turbo` or
+  `ace-step15-xl-sft` install, a managed one an `ace_step15_dit` install,
+  a single `model.safetensors` or the XL shards with their index) replaces
+  the turbo DiT. The DiT's own config decides the sampler: an SFT or base
+  DiT (2B or XL) takes `steps` 1 through 200 (unset 32), `shift` 1 through 5,
+  `dcw` unset off, and `guidance_scale` (1 through 15, unset 7) with
   `guidance_interval_start` and `guidance_interval_end` (0 through 1, start
-  not after end), which a turbo session and every other family refuse.
+  not after end), which a turbo session (the checkpoint's or XL turbo) and
+  every other family refuse.
   The open option `planner` (the 5 Hz LM folder, such as the
   `ace-step15-lm-06b` install, a managed one an `ace_step15_lm` install)
   lets a text2music request set `plan_with_lm`: the LM writes 5 audio codes

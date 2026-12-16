@@ -34,15 +34,19 @@ fn frames_follow_upstream_sizing() {
 }
 
 /// One end-to-end run against a reference directory; `dcw` must match
-/// how the reference was made (its request.json records it).
-fn run_e2e(refdir_var: &str, dcw: Option<super::dcw::Dcw>, wav: &str, audio_tol: f32) {
+/// how the reference was made (its request.json records it). The DiT comes
+/// from TURBOSPARK_ACE_STEP15_DIT_DIR when set (the XL turbo gate), which
+/// must be the generator's `--dit` folder.
+fn run_e2e(refdir_var: &str, dcw: Option<super::dcw::Dcw>, wav: &str, tol: (f32, f32)) {
+    let (latents_tol, audio_tol) = tol;
     let root = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_ROOT").unwrap());
     let refdir = PathBuf::from(std::env::var(refdir_var).unwrap());
     let req: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(refdir.join("request.json")).unwrap())
             .unwrap();
     let (_, noise) = read_npy(&refdir.join("noise.npy"));
-    let mut model = AceStep15::load(&root, None).unwrap();
+    let dit = std::env::var_os("TURBOSPARK_ACE_STEP15_DIT_DIR").map(PathBuf::from);
+    let mut model = AceStep15::load_with_parts(&root, None, dit.as_deref(), None, None).unwrap();
     let mut stages = Vec::new();
     let out = model
         .text2music(
@@ -103,19 +107,33 @@ fn run_e2e(refdir_var: &str, dcw: Option<super::dcw::Dcw>, wav: &str, audio_tol:
     std::fs::write(refdir.join(wav), crate::wav::write_wav_f32(&wave)).unwrap();
     // Measured on M4 Max at 10 s (250 frames): latents 1.3e-5 with or
     // without DCW. The latent gap grows with length (5.8e-6 at 48 frames in
-    // the DiT gate); the bound keeps about 3x headroom.
-    assert!(le <= 4e-5, "latents: relative error {le:.3e}");
+    // the DiT gate); the 2B bound keeps about 3x headroom. XL turbo has its
+    // own bounds (`xl_tol`).
+    assert!(le <= latents_tol, "latents: relative error {le:.3e}");
     assert!(
         ae <= audio_tol,
         "audio: relative error {ae:.3e} > {audio_tol:.1e}"
     );
 }
 
+/// The XL turbo bounds, (latents, audio), when TURBOSPARK_ACE_STEP15_DIT_DIR
+/// holds an XL DiT; why they are wider is beside `XL_DCW_TOL` in
+/// `crates/runtime/tests/ace_step15_metal.rs` and in the README.
+fn xl_tol(dcw: bool) -> Option<(f32, f32)> {
+    let dir = PathBuf::from(std::env::var_os("TURBOSPARK_ACE_STEP15_DIT_DIR")?);
+    let text = std::fs::read_to_string(dir.join("config.json")).unwrap();
+    let config = super::AceConfig::from_json(&serde_json::from_str(&text).unwrap()).unwrap();
+    config
+        .xl
+        .then_some(if dcw { (4e-4, 2.5e-3) } else { (4e-5, 2e-4) })
+}
+
 #[test]
 #[ignore = "needs TURBOSPARK_ACE_STEP15_ROOT and TURBOSPARK_ACE_STEP15_E2E_REF; CPU, minutes"]
 fn real_text2music_matches_reference() {
     // Audio measured 9.7e-6.
-    run_e2e("TURBOSPARK_ACE_STEP15_E2E_REF", None, "rust_cpu.wav", 4e-5);
+    let tol = xl_tol(false).unwrap_or((4e-5, 4e-5));
+    run_e2e("TURBOSPARK_ACE_STEP15_E2E_REF", None, "rust_cpu.wav", tol);
 }
 
 /// Upstream's turbo default sampler (DCW double 0.05 / 0.02, haar),
@@ -131,7 +149,7 @@ fn real_text2music_dcw_matches_reference() {
         "TURBOSPARK_ACE_STEP15_E2E_DCW_REF",
         Some(super::dcw::Dcw::TURBO),
         "rust_cpu_dcw.wav",
-        3e-4,
+        xl_tol(true).unwrap_or((4e-5, 3e-4)),
     );
 }
 

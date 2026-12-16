@@ -36,9 +36,21 @@ Outputs into crates/audio/testdata/ace_step15_dit/:
   cover at strength 0.5: 4 steps on hints, 4 on silence context)
 - manifest.json with SHA-256 digests.
 
-With `--real <dit dir> <out dir>` it runs the real bf16 checkpoint in
-f32 on short deterministic inputs and writes the same arrays to
-<out dir>, outside the repository.
+With `--real <dit dir> <out dir>` it runs the real checkpoint in f32 on
+short deterministic inputs and writes the same arrays to <out dir>,
+outside the repository. Every parameter is first rounded to bf16, as
+the port loads it: a no-op on the bf16 2B checkpoints, and the XL
+checkpoints (stored in f32) then run on the weights the port runs.
+The modeling file is the one the folder's config.json `auto_map` names
+(the XL files from the Hugging Face repo at the pinned revision), or the
+turbo file when the folder does not hold it.
+
+`--tiny-xl <xl turbo dir>` writes testdata/ace_step15_dit_xl/: the same
+arrays from a seeded tiny XL model (a DiT wider than the encoder, with
+more query width than DiT width, as XL's 2560 against 32 x 128), its
+weights stored in f32 that bf16 does not hold exactly, split over two
+shards with an index. The reference runs on those weights rounded to
+bf16, so a port that skips the rounding or a shard fails.
 
 `--real <dit dir> <out dir> --lora <adapter dir> --strength S` first
 wraps the decoder with a PEFT LoRA the way upstream's `add_lora` does
@@ -101,14 +113,37 @@ def load_module(name: str, path: Path):
     return module
 
 
+def modeling_name(dit_dir: Path) -> str:
+    """The modeling module config.json's auto_map names, when the folder
+    holds it; otherwise the turbo module (folders made before XL)."""
+    config = json.loads((dit_dir / "config.json").read_text())
+    name = config.get("auto_map", {}).get("AutoModel", "").split(".")[0]
+    return name if name and (dit_dir / f"{name}.py").is_file() else "modeling_acestep_v15_turbo"
+
+
 def import_reference(dit_dir: Path):
     from importlib.metadata import version
 
     if version("vector-quantize-pytorch") != VQ_VERSION:
         sys.exit(f"vector-quantize-pytorch {version('vector-quantize-pytorch')} != {VQ_VERSION}")
     cfg = load_module("configuration_acestep_v15", dit_dir / "configuration_acestep_v15.py")
-    mod = load_module("modeling_acestep_v15_turbo", dit_dir / "modeling_acestep_v15_turbo.py")
+    if (dit_dir / "apg_guidance.py").is_file():
+        load_module("apg_guidance", dit_dir / "apg_guidance.py")
+    name = modeling_name(dit_dir)
+    mod = load_module(name, dit_dir / f"{name}.py")
     return cfg, mod
+
+
+def round_to_bf16(model) -> int:
+    """Rounds every parameter to bf16 and widens it back, in place.
+    Returns how many tensors changed."""
+    changed = 0
+    with torch.no_grad():
+        for p in model.parameters():
+            r = p.data.to(torch.bfloat16).to(torch.float32)
+            changed += int(not torch.equal(r, p.data))
+            p.data.copy_(r)
+    return changed
 
 
 def check_reference(model) -> None:
@@ -228,7 +263,7 @@ def run(model, out: Path, inputs: dict) -> list[str]:
     return files
 
 
-def seeded_state(model, gen: torch.Generator) -> dict:
+def seeded_state(model, gen: torch.Generator, dtype=torch.bfloat16) -> dict:
     state = {}
     for name, value in model.state_dict().items():
         shape = value.shape
@@ -241,7 +276,7 @@ def seeded_state(model, gen: torch.Generator) -> dict:
             t = 0.1 * torch.randn(shape, generator=gen)
         else:
             t = 0.5 * torch.randn(shape, generator=gen)
-        state[name] = t.to(torch.bfloat16).contiguous()
+        state[name] = t.to(dtype).contiguous()
     return state
 
 
@@ -299,6 +334,91 @@ def tiny(dit_dir: Path) -> None:
     print(f"wrote {len(files) + 1} fixture files to {OUT}")
 
 
+OUT_XL = Path(__file__).resolve().parents[1] / "testdata" / "ace_step15_dit_xl"
+TINY_XL = dict(
+    TINY,
+    hidden_size=40,
+    intermediate_size=56,
+    num_attention_heads=6,
+    num_key_value_heads=2,
+    encoder_hidden_size=32,
+    encoder_intermediate_size=48,
+    encoder_num_attention_heads=4,
+    encoder_num_key_value_heads=2,
+    fsq_dim=32,
+)
+XL_MODELING = "modeling_acestep_v15_xl_turbo"
+XL_TURBO_REVISION = "d4a0b288b83ebb7e25a8c0b32c573c22e134e8ee"
+
+
+def tiny_xl(dit_dir: Path) -> None:
+    from safetensors.torch import save_file
+
+    cfgm, mod = import_reference(dit_dir)
+    if mod.__name__ != XL_MODELING:
+        sys.exit(f"{dit_dir} does not hold {XL_MODELING}.py")
+    OUT_XL.mkdir(parents=True, exist_ok=True)
+    cfg = cfgm.AceStepConfig(**TINY_XL)
+    torch.manual_seed(7)
+    model = mod.AceStepConditionGenerationModel(cfg).eval()
+    check_reference(model)
+    state = seeded_state(model, torch.Generator().manual_seed(11), dtype=torch.float32)
+    inexact = sum(int(not torch.equal(v, v.to(torch.bfloat16).float())) for v in state.values())
+    if inexact != len(state):
+        sys.exit(f"only {inexact} of {len(state)} tensors are inexact in bf16")
+    model.load_state_dict({k: v.to(torch.bfloat16).float() for k, v in state.items()})
+    # Two shards: the DiT decoder in the second, everything else first.
+    shards = {"model-00001-of-00002.safetensors": {}, "model-00002-of-00002.safetensors": {}}
+    weight_map = {}
+    for k, v in state.items():
+        shard = "model-0000{}-of-00002.safetensors".format(2 if k.startswith("decoder.") else 1)
+        shards[shard][k] = v
+        weight_map[k] = shard
+    for shard, tensors in shards.items():
+        save_file(tensors, str(OUT_XL / shard))
+    (OUT_XL / "model.safetensors.index.json").write_text(
+        json.dumps({"metadata": {}, "weight_map": dict(sorted(weight_map.items()))}, indent=2) + "\n"
+    )
+    config = dict(
+        TINY_XL,
+        layer_types=list(cfg.layer_types),
+        use_sliding_window=True,
+        fsq_input_levels=list(cfg.fsq_input_levels),
+        fsq_input_num_quantizers=cfg.fsq_input_num_quantizers,
+        auto_map={"AutoModel": f"{XL_MODELING}.AceStepConditionGenerationModel"},
+    )
+    (OUT_XL / "tiny_config.json").write_text(json.dumps(config, indent=2) + "\n")
+
+    g = torch.Generator().manual_seed(13)
+    a = TINY_XL["audio_acoustic_hidden_dim"]
+    inputs = {
+        "text": torch.randn(1, 7, TINY_XL["text_hidden_dim"], generator=g),
+        "lyric": torch.randn(1, 11, TINY_XL["text_hidden_dim"], generator=g),
+        "refer": torch.randn(1, 9, TINY_XL["timbre_hidden_dim"], generator=g),
+        "x": torch.randn(1, 13, a, generator=g),
+        "context": torch.randn(1, 13, 2 * a, generator=g),
+        "src": torch.randn(1, 13, a, generator=g),
+        "chunk": torch.ones(1, 13, a),
+        "silence": torch.randn(1, 20, a, generator=g),
+        "text_nc": torch.randn(1, 5, TINY_XL["text_hidden_dim"], generator=g),
+    }
+    files = ["tiny_config.json", "model.safetensors.index.json", *shards] + run(model, OUT_XL, inputs)
+    manifest = {
+        "generator": "tools/gen_ace_step15_dit_fixtures.py --tiny-xl",
+        "reference": f"ACE-Music/acestep-v15-xl-turbo@{XL_TURBO_REVISION} {XL_MODELING}.py",
+        "torch_version": torch.__version__,
+        "transformers_version": __import__("transformers").__version__,
+        "attn_implementation": model.config._attn_implementation,
+        "t_step": T_STEP,
+        "seed": SEED,
+        "cover_strength": COVER_STRENGTH,
+        "vector_quantize_pytorch_version": VQ_VERSION,
+        "files": {name: digest(OUT_XL / name) for name in files},
+    }
+    (OUT_XL / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    print(f"wrote {len(files) + 1} fixture files to {OUT_XL}")
+
+
 PEFT_VERSION = "0.18.1"
 
 
@@ -335,6 +455,7 @@ def real(dit_dir: Path, out: Path, lora: Path | None = None, strength: float = 1
     out.mkdir(parents=True, exist_ok=True)
     model = mod.AceStepConditionGenerationModel.from_pretrained(str(dit_dir), torch_dtype=torch.float32).eval()
     check_reference(model)
+    rounded = round_to_bf16(model)
     adapted = attach_lora(model, lora, strength) if lora is not None else 0
     cfg = model.config
     silence = torch.load(dit_dir / "silence_latent.pt", map_location="cpu").float()
@@ -363,6 +484,8 @@ def real(dit_dir: Path, out: Path, lora: Path | None = None, strength: float = 1
             {
                 "generator": "tools/gen_ace_step15_dit_fixtures.py --real",
                 "dit_dir": str(dit_dir),
+                "modeling": modeling_name(dit_dir),
+                "bf16_rounded_tensors": rounded,
                 "torch_version": torch.__version__,
                 "transformers_version": __import__("transformers").__version__,
                 "t_step": T_STEP,
@@ -384,10 +507,12 @@ if __name__ == "__main__":
         real(Path(sys.argv[2]), Path(sys.argv[3]))
     elif len(sys.argv) == 8 and sys.argv[1] == "--real" and sys.argv[4] == "--lora" and sys.argv[6] == "--strength":
         real(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[5]), float(sys.argv[7]))
+    elif len(sys.argv) == 3 and sys.argv[1] == "--tiny-xl":
+        tiny_xl(Path(sys.argv[2]))
     elif len(sys.argv) == 2:
         tiny(Path(sys.argv[1]))
     else:
         sys.exit(
-            "usage: gen_ace_step15_dit_fixtures.py <dit dir> | --real <dit dir> <out dir>"
-            " [--lora <adapter dir> --strength S]"
+            "usage: gen_ace_step15_dit_fixtures.py <dit dir> | --tiny-xl <xl turbo dir>"
+            " | --real <dit dir> <out dir> [--lora <adapter dir> --strength S]"
         )

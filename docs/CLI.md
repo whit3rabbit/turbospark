@@ -181,13 +181,17 @@ MIT community fine-tune) or a folder holding `config.json` and
 `diffusion_pytorch_model.safetensors`. It changes how the song sounds, not the
 latents. MiniMax Music 3 refuses it.
 
-`--dit ALIAS_OR_DIR` replaces the turbo DiT with `ace-step15-sft` or
-`ace-step15-base` (`turbospark-model pull-audio`, MIT) or a folder holding
-`config.json`, `model.safetensors` and `silence_latent.pt`. These sample with
-classifier-free guidance, two DiT forwards a step: `--steps` is 1 to 200
-(default 32; upstream's SFT preset uses 50), `--guidance S` 1 to 15 (default 7,
-1 is off), applied at timesteps `--guidance-start` to `--guidance-end` (0 to 1,
-default 0 and 1; 1 is the noisy end), and DCW is off. Turbo refuses the
+`--dit ALIAS_OR_DIR` replaces the turbo DiT with `ace-step15-sft`,
+`ace-step15-base`, `ace-step15-xl-turbo` or `ace-step15-xl-sft`
+(`turbospark-model pull-audio`, MIT) or a folder holding `config.json`,
+`silence_latent.pt` and `model.safetensors` (or the XL shards and
+`model.safetensors.index.json`). The XL DiTs are stored in f32 (19.95 GB each)
+and load as bf16, about 5.2 GB more than the 2B. The DiT's config decides how
+it samples. SFT and base (2B or XL) sample with classifier-free guidance, two
+DiT forwards a step: `--steps` is 1 to 200 (default 32; upstream's SFT preset
+uses 50), `--guidance S` 1 to 15 (default 7, 1 is off), applied at timesteps
+`--guidance-start` to `--guidance-end` (0 to 1, default 0 and 1; 1 is the
+noisy end), and DCW is off. Turbo and XL turbo run 8 steps and refuse the
 guidance flags.
 
 `--planner ALIAS_OR_DIR` plans the song with the 5 Hz LM before the DiT:
@@ -202,7 +206,7 @@ folder holding `adapter_config.json` and `adapter_model.safetensors`.
 `--lora-strength` (0 to 1, default 1) scales it, 0 being the DiT alone; it
 needs `--lora`. Only plain LoRA loads (no DoRA, LoKr, patterns, trained
 biases or extra modules), and an adapter named for the other kind of DiT
-(turbo against SFT or base) is refused. MiniMax Music 3 refuses both flags.
+(turbo against SFT or base, 2B against XL) is refused. MiniMax Music 3 refuses both flags.
 
 ```sh
 turbospark-music generate \

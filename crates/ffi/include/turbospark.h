@@ -2455,11 +2455,14 @@ int ts_audio_install_with_options(const char *identity_json, const char *options
    decoding songs, such as the "ace-step15-scragvae" install. A managed folder
    is verified like the model and must be an "ace_step15_vae" install; every
    other model refuses the option.
-   Optional dit: a DiT folder (config.json, model.safetensors,
-   silence_latent.pt) that replaces an ACE-Step 1.5 checkpoint's turbo DiT,
-   such as the "ace-step15-sft" or "ace-step15-base" install. A managed
-   folder is verified like the model and must be an "ace_step15_dit"
-   install; every other model refuses the option.
+   Optional dit: a DiT folder (config.json, model.safetensors or the shards
+   model.safetensors.index.json lists, silence_latent.pt) that replaces an
+   ACE-Step 1.5 checkpoint's turbo DiT, such as the "ace-step15-sft",
+   "ace-step15-base", "ace-step15-xl-turbo" or "ace-step15-xl-sft" install.
+   Its config decides the sampler: SFT and base take steps and guidance,
+   turbo and XL turbo run the fixed 8 steps. A managed folder is verified
+   like the model and must be an "ace_step15_dit" install; every other
+   model refuses the option.
    Optional planner: a 5 Hz LM planner folder (config.json, model.safetensors,
    tokenizer.json), such as the "ace-step15-lm-06b" install, that an
    ACE-Step 1.5 session loads for plan_with_lm requests. A managed folder is

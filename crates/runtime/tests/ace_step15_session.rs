@@ -301,6 +301,73 @@ fn real_guided_session_takes_steps_and_guidance() {
     );
 }
 
+/// The XL turbo DiT through the session (TURBOSPARK_ACE_STEP15_XL_TURBO_DIR):
+/// it comes as a replacing DiT like SFT, but its config is turbo, so the
+/// session keeps turbo's fixed 8 steps and refuses guidance. The admission
+/// estimate counts its f32 shards as the bf16 they load as.
+#[test]
+#[ignore = "needs TURBOSPARK_ACE_STEP15_ROOT and TURBOSPARK_ACE_STEP15_XL_TURBO_DIR; Metal"]
+fn real_xl_turbo_session_keeps_turbo_limits() {
+    use turbospark_runtime::native_audio::AceStepParts;
+    let root = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_ROOT").unwrap());
+    let dit = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_XL_TURBO_DIR").unwrap());
+    let before = gpu::process_footprint().unwrap();
+    let session = AudioSession::open_with_parts(
+        root.clone(),
+        AudioTask::Music,
+        false,
+        false,
+        AceStepParts {
+            dit: Some(dit.clone()),
+            ..AceStepParts::default()
+        },
+    )
+    .unwrap();
+    let opened = gpu::process_footprint().unwrap();
+    let estimate =
+        turbospark_runtime::ace_step15::open_bytes(&root, None, Some(&dit), None, None).unwrap();
+    let run = |request: AudioRequest| {
+        let mut steps = Vec::new();
+        let result = session.execute(request, Vec::new(), AudioCancel::default(), |event| {
+            if let AudioEvent::Progress(p) = event {
+                if p.stage == "dit_step" {
+                    steps.push(p.completed);
+                }
+            }
+        });
+        (result, steps)
+    };
+    for refused in [
+        AudioRequest {
+            steps: Some(3),
+            ..ace()
+        },
+        AudioRequest {
+            guidance_scale: Some(5.0),
+            ..ace()
+        },
+    ] {
+        assert!(run(refused).0.is_err());
+    }
+    let (result, steps) = run(AudioRequest {
+        duration_seconds: Some(6.0),
+        ..ace()
+    });
+    let result = result.unwrap();
+    assert_eq!(steps, (0..8).collect::<Vec<_>>());
+    assert_eq!(result.sample_count, 2 * 150 * 1920);
+    eprintln!(
+        "xl turbo session: open footprint {:.2} GiB (estimate {:.2} GiB)",
+        (opened - before) as f64 / (1u64 << 30) as f64,
+        estimate as f64 / (1u64 << 30) as f64
+    );
+    assert!(
+        estimate >= opened - before,
+        "admission estimate {estimate} below the measured open footprint {}",
+        opened - before
+    );
+}
+
 /// The planner through the session (TURBOSPARK_ACE_STEP15_LM): a
 /// `plan_with_lm` request reports one `plan` stage per code (5 a second)
 /// before the DiT's stages, renders the requested length, and the

@@ -54,13 +54,15 @@ do not apply to a repaint.
 --vae ALIAS_OR_DIR replaces the checkpoint's VAE, which encodes --source and
 decodes the song: ace-step15-scragvae (installed by `turbospark-model
 pull-audio`) or a folder with config.json and diffusion_pytorch_model.safetensors.
---dit ALIAS_OR_DIR replaces the turbo DiT: ace-step15-sft, ace-step15-base or
-a folder with config.json, model.safetensors and silence_latent.pt. These run
-classifier-free guidance (APG), two DiT forwards a step: --steps is 1 to 200
-(default 32; upstream's SFT preset uses 50), --guidance 1 to 15 (default 7,
-1 is off), applied at timesteps --guidance-start to --guidance-end (0 to 1,
-default 0 and 1; 1 is the noisy end), and DCW is off. Turbo refuses the
-guidance flags.
+--dit ALIAS_OR_DIR replaces the turbo DiT: ace-step15-sft, ace-step15-base,
+ace-step15-xl-turbo, ace-step15-xl-sft or a folder with config.json,
+model.safetensors (or shards listed in model.safetensors.index.json) and
+silence_latent.pt. The SFT and base DiTs (2B or XL) run classifier-free
+guidance (APG), two DiT forwards a step: --steps is 1 to 200 (default 32;
+upstream's SFT preset uses 50), --guidance 1 to 15 (default 7, 1 is off),
+applied at timesteps --guidance-start to --guidance-end (0 to 1, default 0
+and 1; 1 is the noisy end), and DCW is off. Turbo and XL turbo run the fixed
+8 steps and refuse the guidance flags.
 --planner ALIAS_OR_DIR plans the song with the 5 Hz LM first:
 ace-step15-lm-06b or a folder with config.json, model.safetensors and
 tokenizer.json. It writes 5 audio codes a second from the caption, lyrics
@@ -671,7 +673,9 @@ fn guidance_set(options: &GenerateOptions) -> bool {
 
 /// The Music 3 flags ACE-Step would otherwise ignore, which would look
 /// like they worked, and the turbo DiT's own limits.
-fn ace_refusals(options: &GenerateOptions) -> Result<(), Error> {
+/// `guided`: the chosen DiT samples with guidance (SFT or base, 2B or XL).
+/// Turbo and XL turbo do not, whether or not --dit names them.
+fn ace_refusals(options: &GenerateOptions, guided: bool) -> Result<(), Error> {
     let music3_only = [
         (options.precision_explicit, "--precision"),
         (options.flow_profile.is_some(), "--flow-profile"),
@@ -695,7 +699,7 @@ fn ace_refusals(options: &GenerateOptions) -> Result<(), Error> {
             "--planner is for text2music; a restyle or repaint follows its --source".to_string(),
         ));
     }
-    if options.dit.is_some() {
+    if guided {
         let max = audio::music::ace_step15::guidance::MAX_STEPS;
         if options.steps.is_some_and(|s| s > max) {
             return Err(Error::Usage(format!(
@@ -711,23 +715,42 @@ fn ace_refusals(options: &GenerateOptions) -> Result<(), Error> {
     }
     if guidance_set(options) {
         return Err(Error::Usage(
-            "the guidance flags need --dit (the SFT or base DiT); ACE-Step Turbo runs unguided"
+            "the guidance flags need an SFT or base DiT (--dit); ACE-Step Turbo and XL turbo run \
+             unguided"
                 .to_string(),
         ));
     }
     Ok(())
 }
 
-/// The --dit run's guidance, upstream's default for each unset flag;
-/// `None` for turbo.
-fn ace_guidance(options: &GenerateOptions) -> Option<audio::music::ace_step15::guidance::Guidance> {
-    options.dit.as_ref()?;
+/// A guided run's guidance, upstream's default for each unset flag;
+/// `None` for turbo and XL turbo.
+fn ace_guidance(
+    options: &GenerateOptions,
+    guided: bool,
+) -> Option<audio::music::ace_step15::guidance::Guidance> {
+    if !guided {
+        return None;
+    }
     let defaults = audio::music::ace_step15::guidance::Guidance::default();
     Some(audio::music::ace_step15::guidance::Guidance {
         scale: options.guidance.unwrap_or(defaults.scale),
         start: options.guidance_start.unwrap_or(defaults.start),
         end: options.guidance_end.unwrap_or(defaults.end),
     })
+}
+
+/// Whether the DiT folder samples with guidance, from its own config, as
+/// the session decides it: SFT and base do, turbo and XL turbo do not.
+fn dit_is_guided(dir: &Path) -> Result<bool, Error> {
+    let path = dir.join("config.json");
+    let text = std::fs::read_to_string(&path)
+        .map_err(|error| Error::Usage(format!("{}: {error}", path.display())))?;
+    let value: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|error| Error::Usage(format!("{}: {error}", path.display())))?;
+    let config = audio::music::ace_step15::AceConfig::from_json(&value)
+        .map_err(|error| Error::Usage(format!("{}: {error}", path.display())))?;
+    Ok(!config.is_turbo)
 }
 
 #[cfg(target_os = "macos")]
@@ -739,8 +762,9 @@ fn generate_ace(
     options: &GenerateOptions,
 ) -> Result<(), Error> {
     use audio::music::ace_step15::Stage;
-    ace_refusals(options)?;
-    let guidance = ace_guidance(options);
+    let guided = dit.map(dit_is_guided).transpose()?.unwrap_or(false);
+    ace_refusals(options, guided)?;
+    let guidance = ace_guidance(options, guided);
     if let Some(g) = guidance {
         g.check().map_err(|error| Error::Usage(error.to_string()))?;
     }
@@ -1442,7 +1466,7 @@ mod tests {
         let options = parse_args(&args).unwrap();
         assert_eq!(options.language.as_deref(), Some("zh"));
         assert!(!options.precision_explicit);
-        assert!(ace_refusals(&options).is_ok());
+        assert!(ace_refusals(&options, false).is_ok());
         for extra in [
             vec!["--precision", "float32"],
             vec!["--flow-profile", "exact"],
@@ -1455,16 +1479,37 @@ mod tests {
             with.extend(extra.iter().map(|v| v.to_string()));
             let parsed = parse_args(&with).unwrap();
             assert!(
-                ace_refusals(&parsed).is_err(),
+                ace_refusals(&parsed, false).is_err(),
                 "{extra:?} should be refused for ACE"
             );
         }
         let mut eight = args.clone();
         eight.extend(["--steps".to_string(), "8".to_string()]);
-        assert!(ace_refusals(&parse_args(&eight).unwrap()).is_ok());
+        assert!(ace_refusals(&parse_args(&eight).unwrap(), false).is_ok());
         let mut twice = args.clone();
         twice.extend(["--language".to_string(), "en".to_string()]);
         assert!(parse_args(&twice).is_err());
+    }
+
+    /// Guidance follows the DiT's own config: XL turbo is turbo though it
+    /// comes through --dit, XL SFT is guided.
+    #[test]
+    fn dit_guidance_comes_from_its_config() {
+        let tiny = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../audio/testdata/ace_step15_dit_xl/tiny_config.json");
+        let mut config: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(tiny).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("ts-music-dit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (turbo, guided) in [(true, false), (false, true)] {
+            config["is_turbo"] = serde_json::json!(turbo);
+            std::fs::write(dir.join("config.json"), config.to_string()).unwrap();
+            assert_eq!(dit_is_guided(&dir).unwrap(), guided);
+        }
+        std::fs::write(dir.join("config.json"), "{}").unwrap();
+        assert!(dit_is_guided(&dir).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(dit_is_guided(&dir).is_err());
     }
 
     /// --dit lifts turbo's fixed steps and takes the guidance flags, which
@@ -1485,13 +1530,24 @@ mod tests {
             &["--guidance-end", "0.8"],
         ] {
             let turbo = with(extra).unwrap();
-            assert!(ace_refusals(&turbo).is_err(), "{extra:?}");
-            assert!(ace_guidance(&turbo).is_none());
+            assert!(ace_refusals(&turbo, false).is_err(), "{extra:?}");
+            assert!(ace_guidance(&turbo, false).is_none());
+            // XL turbo comes through --dit but is still turbo.
+            let mut xl = extra.to_vec();
+            xl.extend(["--dit", "ace-step15-xl-turbo"]);
+            let xl = with(&xl).unwrap();
+            assert!(
+                matches!(ace_refusals(&xl, false), Err(Error::Usage(m)) if m.contains("XL turbo")),
+                "{extra:?}"
+            );
+            assert!(ace_guidance(&xl, false).is_none());
         }
+        let xl_steps = with(&["--dit", "ace-step15-xl-turbo", "--steps", "50"]).unwrap();
+        assert!(ace_refusals(&xl_steps, false).is_err());
         let sft = with(&["--dit", "ace-step15-sft", "--steps", "50"]).unwrap();
-        assert!(ace_refusals(&sft).is_ok());
+        assert!(ace_refusals(&sft, true).is_ok());
         assert_eq!(
-            ace_guidance(&sft),
+            ace_guidance(&sft, true),
             Some(audio::music::ace_step15::guidance::Guidance::default())
         );
         let set = with(&[
@@ -1506,7 +1562,7 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(
-            ace_guidance(&set),
+            ace_guidance(&set, true),
             Some(audio::music::ace_step15::guidance::Guidance {
                 scale: 5.5,
                 start: 0.2,
@@ -1514,7 +1570,7 @@ mod tests {
             })
         );
         let too_many = with(&["--dit", "ace-step15-sft", "--steps", "201"]).unwrap();
-        assert!(ace_refusals(&too_many).is_err());
+        assert!(ace_refusals(&too_many, true).is_err());
         for bad in [
             &["--guidance", "0.5"][..],
             &["--guidance", "16"],
@@ -1531,21 +1587,25 @@ mod tests {
         }
         // A LoRA and its strength; the strength alone is refused.
         let adapted = with(&["--lora", "my-lora", "--lora-strength", "0.4"]).unwrap();
-        assert!(ace_refusals(&adapted).is_ok());
+        assert!(ace_refusals(&adapted, false).is_ok());
         assert_eq!(adapted.lora.as_deref(), Some("my-lora"));
         assert_eq!(adapted.lora_strength, Some(0.4));
         let alone = with(&["--lora-strength", "0.4"]).unwrap();
-        assert!(matches!(ace_refusals(&alone), Err(Error::Usage(m)) if m.contains("--lora")));
+        assert!(
+            matches!(ace_refusals(&alone, false), Err(Error::Usage(m)) if m.contains("--lora"))
+        );
         // The planner is for text2music only.
         let planned = with(&["--planner", "ace-step15-lm-06b"]).unwrap();
-        assert!(ace_refusals(&planned).is_ok());
+        assert!(ace_refusals(&planned, false).is_ok());
         assert_eq!(planned.planner.as_deref(), Some("ace-step15-lm-06b"));
         let mut restyle = args.clone();
         let at = restyle.iter().position(|a| a == "--duration").unwrap();
         restyle.drain(at..at + 2);
         restyle.extend(["--planner", "x", "--source", "song.wav"].map(String::from));
         let restyle = parse_args(&restyle).unwrap();
-        assert!(matches!(ace_refusals(&restyle), Err(Error::Usage(m)) if m.contains("--planner")));
+        assert!(
+            matches!(ace_refusals(&restyle, false), Err(Error::Usage(m)) if m.contains("--planner"))
+        );
         assert!(parse_args(&{
             let mut music3 = base_args("minimax".to_string());
             music3.extend(["--dit".to_string(), "x".to_string()]);

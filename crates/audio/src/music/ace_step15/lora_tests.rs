@@ -292,20 +292,50 @@ fn the_base_model_variant_must_match_turbo_or_not() {
                 ramp(OUT * RANK, 0.2, 2.0),
             ),
         ],
-        cfg,
+        cfg.clone(),
     );
     let lora = fx.lora().unwrap();
     assert_eq!(lora.variant(), Some("turbo"));
-    lora.check_variant(true).unwrap();
+    lora.check_variant(true, false).unwrap();
     assert!(lora
-        .check_variant(false)
+        .check_variant(false, false)
         .unwrap_err()
         .to_string()
         .contains("acestep-v15-turbo"));
+    // A 2B turbo adapter on XL turbo names the size.
+    assert!(lora
+        .check_variant(true, true)
+        .unwrap_err()
+        .to_string()
+        .contains("XL turbo"));
     // No name: nothing to check.
     Fixture::plain()
         .lora()
         .unwrap()
-        .check_variant(false)
+        .check_variant(false, true)
         .unwrap();
+
+    // An XL adapter loads on XL only, and on its own kind.
+    cfg["base_model_name_or_path"] = json!("ACE-Music/acestep-v15-xl-sft");
+    let xl = Fixture::new(
+        &[
+            (
+                &format!("{KEY}.lora_A.weight"),
+                vec![RANK, IN],
+                ramp(RANK * IN, 0.3, 1.0),
+            ),
+            (
+                &format!("{KEY}.lora_B.weight"),
+                vec![OUT, RANK],
+                ramp(OUT * RANK, 0.2, 2.0),
+            ),
+        ],
+        cfg,
+    )
+    .lora()
+    .unwrap();
+    assert_eq!(xl.variant(), Some("xl-sft"));
+    xl.check_variant(false, true).unwrap();
+    assert!(xl.check_variant(false, false).is_err(), "XL on 2B");
+    assert!(xl.check_variant(true, true).is_err(), "SFT on turbo");
 }

@@ -261,12 +261,13 @@ fn context(src: &[f32], chunk: &[f32], frames: usize, a: usize) -> Vec<f32> {
 /// only, as upstream wraps only the decoder.
 fn check(
     config: &AceConfig,
-    file: &SafetensorsFile,
+    files: &[SafetensorsFile],
     dir: &Path,
     lora: Option<Rc<audio::music::ace_step15::lora::Lora>>,
 ) -> Vec<(&'static str, f32)> {
     let backend: Rc<dyn ComputeBackend> = Rc::new(metal());
-    let l = Loader::with_backend(file, backend);
+    // As the pipeline loads a DiT folder: every shard, XL rounded to bf16.
+    let l = Loader::sharded(files, Some(backend)).rounding_to_bf16(config.xl);
     let enc_model = ConditionEncoder::load(&l, config).unwrap();
     let dit = Dit::load(&l.clone().with_lora(lora.clone()), config).unwrap();
     if let Some(lora) = &lora {
@@ -391,6 +392,14 @@ fn config_at(path: &Path) -> AceConfig {
     AceConfig::from_json(&serde_json::from_str(&text).unwrap()).unwrap()
 }
 
+/// A DiT folder's shards (one `model.safetensors`, or an index), checked
+/// for duplicate names as the pipeline does.
+fn shards(dir: &Path) -> Vec<SafetensorsFile> {
+    let files = audio::nn::open_shards(dir).unwrap();
+    audio::music::ace_step15::check_unique_tensors(&files).unwrap();
+    files
+}
+
 fn tiny_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../audio/testdata/ace_step15_dit")
 }
@@ -411,7 +420,26 @@ fn tiny_metal_matches_reference() {
     let file = SafetensorsFile::open(&dir.join("tiny_weights.safetensors")).unwrap();
     report(
         "tiny metal",
-        &check(&config, &file, &dir, None),
+        &check(&config, std::slice::from_ref(&file), &dir, None),
+        TINY_TOL,
+        0,
+    );
+}
+
+/// The tiny XL model (DiT wider than the encoder, timbre CLS, f32 weights
+/// over two shards rounded to bf16) on the device, same bound.
+#[test]
+fn tiny_xl_metal_matches_reference() {
+    if Music3Device::new().is_err() {
+        eprintln!("no Metal device; skipping");
+        return;
+    }
+    let dir = tiny_dir().with_file_name("ace_step15_dit_xl");
+    let config = config_at(&dir.join("tiny_config.json"));
+    assert!(config.xl);
+    report(
+        "tiny xl metal",
+        &check(&config, &shards(&dir), &dir, None),
         TINY_TOL,
         0,
     );
@@ -432,11 +460,10 @@ fn real_dirs() -> (PathBuf, PathBuf) {
 fn real_metal_matches_reference() {
     let (dit_dir, ref_dir) = real_dirs();
     let config = config_at(&dit_dir.join("config.json"));
-    let file = SafetensorsFile::open(&dit_dir.join("model.safetensors")).unwrap();
     // Measured on M4 Max: worst stage 5.8e-6 (text2music latents).
     report(
         "real metal",
-        &check(&config, &file, &ref_dir, None),
+        &check(&config, &shards(&dit_dir), &ref_dir, None),
         2e-5,
         0,
     );
@@ -466,7 +493,6 @@ fn real_metal_lora_matches_peft() {
         .as_f64()
         .expect("a LoRA reference");
     let config = config_at(&dit_dir.join("config.json"));
-    let file = SafetensorsFile::open(&dit_dir.join("model.safetensors")).unwrap();
     let lora = Rc::new(Lora::load(&adapter).unwrap());
     assert_eq!(
         Some(lora.count() as u64),
@@ -476,7 +502,7 @@ fn real_metal_lora_matches_peft() {
     lora.set_strength(strength).unwrap();
     report(
         &format!("real metal lora {strength}"),
-        &check(&config, &file, &ref_dir, Some(lora)),
+        &check(&config, &shards(&dit_dir), &ref_dir, Some(lora)),
         2e-5,
         0,
     );
@@ -494,10 +520,10 @@ fn real_metal_timing() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(30);
     let config = config_at(&dit_dir.join("config.json"));
-    let file = SafetensorsFile::open(&dit_dir.join("model.safetensors")).unwrap();
+    let files = shards(&dit_dir);
     let backend = Rc::new(metal());
     let started = Instant::now();
-    let l = Loader::with_backend(&file, backend.clone());
+    let l = Loader::sharded(&files, Some(backend.clone())).rounding_to_bf16(config.xl);
     let dit = Dit::load(&l, &config).unwrap();
     let load = started.elapsed();
     let resident = backend.device.resident_weight_bytes();
@@ -513,7 +539,7 @@ fn real_metal_timing() {
     };
     let x: Vec<f32> = (0..frames * a).map(|_| noise()).collect();
     let ctx: Vec<f32> = (0..frames * 2 * a).map(|_| noise()).collect();
-    let enc: Vec<f32> = (0..enc_seq * config.hidden_size)
+    let enc: Vec<f32> = (0..enc_seq * config.encoder_hidden_size)
         .map(|_| noise() * 0.1)
         .collect();
     let enc = dit.embed_condition(&enc, enc_seq).unwrap();
@@ -1060,16 +1086,42 @@ fn real_metal_tiled_encode_matches_reference() {
     );
 }
 
+/// Whether TURBOSPARK_ACE_STEP15_DIT_DIR holds an XL DiT, which the
+/// turbo end-to-end gates bound on their own (see `XL_*_TOL`).
+fn dit_is_xl() -> bool {
+    std::env::var_os("TURBOSPARK_ACE_STEP15_DIT_DIR")
+        .is_some_and(|d| config_at(&PathBuf::from(d).join("config.json")).xl)
+}
+
+/// XL turbo end-to-end bounds, (latents, audio). Teacher-forced on
+/// upstream's own pre-step latents, the port's velocity matches at every
+/// step within 4.0e-5, and plain latents land at upstream's own MPS-vs-CPU
+/// gap (2.9e-5 Metal, 3.9e-5 CPU, against 2.6e-5; the latents bound is the
+/// 2B one, so CPU keeps only 3% headroom). With DCW the trajectory crosses t = 0.75
+/// where upstream's DiT moves its velocity by 1.5e-4 for a 5.8e-6 input
+/// change, so f32 noise from the first steps grows tenfold: latents
+/// measured 1.37e-4 (Metal) and 1.28e-4 (CPU), audio 8.0e-4 and 6.0e-4.
+/// The XL decoder operating point also turns a latent gap into 2.7x to
+/// 3.3x as much audio gap (upstream's own run, nudged). About 3x headroom on each; the 2B bounds are
+/// unchanged.
+const XL_PLAIN_TOL: (f32, f32) = (4e-5, 2e-4);
+const XL_DCW_TOL: (f32, f32) = (4e-4, 2.5e-3);
+
 #[test]
 #[ignore = "needs TURBOSPARK_ACE_STEP15_ROOT and TURBOSPARK_ACE_STEP15_E2E_REF"]
 fn real_metal_text2music_matches_reference() {
-    // Audio measured 6.7e-6.
+    // Audio measured 6.7e-6 (2B), 6.35e-5 (XL turbo).
+    let (latents, audio) = if dit_is_xl() {
+        XL_PLAIN_TOL
+    } else {
+        (4e-5, 4e-5)
+    };
     metal_e2e(
         "TURBOSPARK_ACE_STEP15_E2E_REF",
         None,
         "rust_metal.wav",
-        4e-5,
-        4e-5,
+        latents,
+        audio,
     );
 }
 
@@ -1078,18 +1130,27 @@ fn real_metal_text2music_matches_reference() {
 fn real_metal_text2music_dcw_matches_reference() {
     // Audio measured 9.6e-5; see the CPU DCW gate for why the decoder
     // amplifies the latent gap tenfold at this operating point.
+    let (latents, audio) = if dit_is_xl() {
+        XL_DCW_TOL
+    } else {
+        (4e-5, 3e-4)
+    };
     metal_e2e(
         "TURBOSPARK_ACE_STEP15_E2E_DCW_REF",
         Some(audio::music::ace_step15::Dcw::TURBO),
         "rust_metal_dcw.wav",
-        4e-5,
-        3e-4,
+        latents,
+        audio,
     );
 }
 
 /// Bounds of the guided (SFT and base) gates: turbo's own, not wider.
 /// Measured on M4 Max: SFT at 50 steps, latents 2.0e-5 and audio 1.4e-4;
-/// base at 32 steps with an interval, 8.4e-6 and 2.1e-5.
+/// base at 32 steps with an interval, 8.4e-6 and 2.1e-5. XL SFT is gated
+/// at 2 steps (1.6e-5 and 9.0e-5): from 8 steps up upstream on MPS against
+/// itself on CPU already exceeds these bounds (8.0e-5 at 8, 5.4e-4 at 50),
+/// while every teacher-forced step of the port stays within 3.3e-5
+/// (README, XL DiTs).
 const GUIDED_LATENTS_TOL: f32 = 4e-5;
 const GUIDED_AUDIO_TOL: f32 = 3e-4;
 

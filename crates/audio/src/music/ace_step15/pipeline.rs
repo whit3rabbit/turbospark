@@ -77,7 +77,7 @@ use super::repaint::{boundary_blend, injection_steps, waveform_splice, Repaint};
 use super::source::{check_source, prepare_source};
 use super::text::TextEncoder;
 use super::tokenizer::{code_hints, cover_hints, AudioDetokenizer, AudioTokenizer};
-use super::transformer::{AceConfig, Loader};
+use super::transformer::{check_unique_tensors, AceConfig, Loader};
 use super::vae::{OobleckConfig, OobleckVae};
 use crate::backend::ComputeBackend;
 use crate::nn::load_tensor;
@@ -283,7 +283,8 @@ pub struct AceStep15 {
     /// FSQ tokenizer and detokenizer, loaded at the first restyle so a
     /// text2music session does not pay for them.
     codec: Option<(AudioTokenizer, AudioDetokenizer)>,
-    dit_weights: std::path::PathBuf,
+    /// The DiT folder, reopened for the codec (one file or the shards).
+    dit_dir: std::path::PathBuf,
     config: AceConfig,
     backend: Option<Rc<dyn ComputeBackend>>,
     /// `null_condition_emb` `[hidden]` of a non-turbo DiT, the encoder
@@ -393,26 +394,24 @@ impl AceStep15 {
             });
         }
 
-        let file = SafetensorsFile::open(&dit_dir.join("model.safetensors"))?;
-        let loader = match &backend {
-            Some(b) => Loader::with_backend(&file, b.clone()),
-            None => Loader::cpu(&file),
-        };
+        // One file, or XL's shards under model.safetensors.index.json.
+        let files = crate::nn::open_shards(&dit_dir)?;
+        check_unique_tensors(&files)?;
+        // XL ships f32 weights and runs in bf16 (the user's choice: half
+        // the memory); the reference rounds the same way.
+        let loader = Loader::sharded(&files, backend.clone()).rounding_to_bf16(config.xl);
         let cond = ConditionEncoder::load(&loader, &config)?;
         // Upstream adapts `model.decoder` only, so the encoder never sees it.
         let dit = Dit::load(&loader.clone().with_lora(lora.clone()), &config)?;
         if let Some(lora) = &lora {
             lora.finish()?;
-            lora.check_variant(config.is_turbo)?;
+            lora.check_variant(config.is_turbo, config.xl)?;
         }
+        // An encoder state, so encoder wide (2048 on XL).
         let null_condition = if config.is_turbo {
             None
         } else {
-            Some(load_tensor(
-                &file,
-                "null_condition_emb",
-                &[1, 1, config.hidden_size],
-            )?)
+            Some(loader.tensor("null_condition_emb", &[1, 1, config.encoder_hidden_size])?)
         };
 
         let vae_dir = vae_dir.map_or_else(|| root.join("vae"), Path::to_path_buf);
@@ -450,7 +449,7 @@ impl AceStep15 {
             silence_frames: frames,
             acoustic,
             codec: None,
-            dit_weights: dit_dir.join("model.safetensors"),
+            dit_dir,
             config,
             backend,
             null_condition,
@@ -571,11 +570,9 @@ impl AceStep15 {
     /// Loads the FSQ tokenizer and detokenizer on first use.
     fn load_codec(&mut self) -> Result<()> {
         if self.codec.is_none() {
-            let file = SafetensorsFile::open(&self.dit_weights)?;
-            let loader = match &self.backend {
-                Some(b) => Loader::with_backend(&file, b.clone()),
-                None => Loader::cpu(&file),
-            };
+            let files = crate::nn::open_shards(&self.dit_dir)?;
+            let loader =
+                Loader::sharded(&files, self.backend.clone()).rounding_to_bf16(self.config.xl);
             self.codec = Some((
                 AudioTokenizer::load(&loader, &self.config)?,
                 AudioDetokenizer::load(&loader, &self.config)?,

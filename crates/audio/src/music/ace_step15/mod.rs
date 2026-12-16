@@ -47,7 +47,7 @@ pub use prompt::{caption_prompt, lyric_prompt, Metas, PromptTokenizer, Task};
 pub use repaint::{Repaint, RepaintConfig};
 pub use text::TextEncoder;
 pub use tokenizer::{cover_hints, AudioDetokenizer, AudioTokenizer, Fsq};
-pub use transformer::{AceConfig, Loader};
+pub use transformer::{check_unique_tensors, AceConfig, Loader};
 pub use vae::{Moments, OobleckConfig, OobleckVae};
 
 /// Pinned upstream ACE-Step commit this port is transcribed from.

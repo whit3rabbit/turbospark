@@ -128,6 +128,26 @@ bit for bit, and why that is accepted.
 - One adapter per session. Upstream can hold several named adapters and
   switch between them; here a new adapter reopens the session.
 
+## XL DiTs
+
+- The XL checkpoints store every tensor in f32 (19.95 GB). This port rounds
+  each one to bf16 at load (round to nearest even, NaN kept, overflow to
+  infinity, as torch's `.to(torch.bfloat16)` does) and keeps the rounded
+  values in f32 on the CPU path. Upstream runs them as stored on CPU and in
+  the dtype its handler picks on a GPU. The references round the model's
+  parameters the same way, so the gates measure the port, not the rounding.
+- The reference modeling code is the checkpoint's own file at the pinned
+  revision (`modeling_acestep_v15_xl_turbo.py` or `..._xl_base.py`, as its
+  `auto_map` names), plus upstream's `acestep/models/xl_turbo` copy for the
+  DCW sampler. The git copy adds DCW, retake, flow-edit and an
+  `infer_steps` schedule (at most 20 steps); the references use none of
+  these but DCW, and only in the DCW reference.
+- `auto_map` and `encoder_hidden_size` must agree (an `_xl_` module exactly
+  when the key is present), and a tensor name found in two shards is
+  refused; upstream's loader would take either.
+- An adapter whose base model names an XL DiT is refused on the 2B DiT and
+  the other way round; upstream does not check.
+
 ## Tokenizer and cover
 
 - Single-quantizer FSQ only (`fsq_input_num_quantizers = 1`, the shipped

@@ -20,7 +20,7 @@ use super::guidance::{apg, Guidance, Momentum};
 use super::transformer::{
     active_window, linear, rms, rope_tables, AceConfig, Attention, EncoderStack, Loader, Mlp, Proj,
 };
-use crate::nn::{load_tensor, Linear, RmsNorm};
+use crate::nn::{Linear, RmsNorm};
 use crate::{ops, Result, SpeechError};
 
 /// Sinusoidal width of `TimestepEmbedding` (`in_channels=256`).
@@ -33,6 +33,8 @@ pub struct ConditionEncoder {
     text_projector: Proj,
     lyric: EncoderStack,
     timbre: EncoderStack,
+    /// XL's timbre `special_token` `[hidden]`, prepended before the layers.
+    timbre_cls: Option<Vec<f32>>,
     text_dim: usize,
     timbre_dim: usize,
     hidden: usize,
@@ -53,7 +55,10 @@ pub struct Conditioning<'a> {
 }
 
 impl ConditionEncoder {
+    /// Built from the encoder config ([`AceConfig::encoder`]), as upstream
+    /// builds `AceStepConditionEncoder(encoder_config)`.
     pub fn load(l: &Loader<'_>, c: &AceConfig) -> Result<Self> {
+        let c = &c.encoder();
         Ok(Self {
             text_projector: linear(
                 l,
@@ -76,6 +81,14 @@ impl ConditionEncoder {
                 c.timbre_hidden_dim,
                 c.num_timbre_encoder_hidden_layers,
             )?,
+            timbre_cls: if c.xl {
+                Some(l.tensor(
+                    "encoder.timbre_encoder.special_token",
+                    &[1, 1, c.hidden_size],
+                )?)
+            } else {
+                None
+            },
             text_dim: c.text_hidden_dim,
             timbre_dim: c.timbre_hidden_dim,
             hidden: c.hidden_size,
@@ -100,9 +113,14 @@ impl ConditionEncoder {
         check("refer", cond.refer, cond.refer_len, self.timbre_dim)?;
         let text = self.text_projector.forward(cond.text, cond.text_len)?;
         let lyric = self.lyric.forward(cond.lyric, cond.lyric_len)?;
-        // The timbre encoder's output at position 0 is the timbre token
-        // (the special token prepend is commented out upstream).
-        let timbre = self.timbre.forward(cond.refer, cond.refer_len)?;
+        // The timbre encoder's output at position 0 is the timbre token:
+        // XL's prepended special token, or on 2B (where upstream has the
+        // prepend commented out) the first reference frame.
+        let timbre = self.timbre.forward_with_prefix(
+            cond.refer,
+            cond.refer_len,
+            self.timbre_cls.as_deref(),
+        )?;
         let d = self.hidden;
         let mut packed = Vec::with_capacity((cond.lyric_len + 1 + cond.text_len) * d);
         packed.extend_from_slice(&lyric);
@@ -169,7 +187,6 @@ struct DitLayer {
 
 impl DitLayer {
     fn load(l: &Loader<'_>, prefix: &str, c: &AceConfig, idx: usize) -> Result<Self> {
-        let file = l.file;
         let (d, eps) = (c.hidden_size, c.rms_norm_eps);
         Ok(Self {
             self_norm: rms(l, &format!("{prefix}.self_attn_norm"), d, eps)?,
@@ -178,7 +195,7 @@ impl DitLayer {
             cross_attn: Attention::load(l, &format!("{prefix}.cross_attn"), c)?,
             mlp_norm: rms(l, &format!("{prefix}.mlp_norm"), d, eps)?,
             mlp: Mlp::load(l, &format!("{prefix}.mlp"), c)?,
-            scale_shift: load_tensor(file, &format!("{prefix}.scale_shift_table"), &[1, 6, d])?,
+            scale_shift: l.tensor(&format!("{prefix}.scale_shift_table"), &[1, 6, d])?,
             span: c.span(idx),
         })
     }
@@ -263,12 +280,11 @@ pub struct Dit {
 
 impl Dit {
     pub fn load(l: &Loader<'_>, c: &AceConfig) -> Result<Self> {
-        let file = l.file;
         let (d, p) = (c.hidden_size, c.patch_size);
         let (cin, a) = (c.in_channels, c.audio_acoustic_hidden_dim);
         // Conv1d weight [d, cin, p] -> linear [d, p * cin] with the
         // kernel tap outer, matching a time-major flattened patch.
-        let w = load_tensor(file, "decoder.proj_in.1.weight", &[d, cin, p])?;
+        let w = l.tensor("decoder.proj_in.1.weight", &[d, cin, p])?;
         let mut wl = vec![0.0f32; d * p * cin];
         for o in 0..d {
             for ci in 0..cin {
@@ -277,11 +293,11 @@ impl Dit {
                 }
             }
         }
-        let b = load_tensor(file, "decoder.proj_in.1.bias", &[d])?;
+        let b = l.tensor("decoder.proj_in.1.bias", &[d])?;
         let proj_in = Linear::new(wl, Some(b), p * cin, d);
         // ConvTranspose1d weight [d, a, p]: out[p_idx * patch + k, o] =
         // sum_i h[p_idx, i] * w[i, o, k] + b[o].
-        let w = load_tensor(file, "decoder.proj_out.1.weight", &[d, a, p])?;
+        let w = l.tensor("decoder.proj_out.1.weight", &[d, a, p])?;
         let mut wo = vec![0.0f32; p * a * d];
         for i in 0..d {
             for o in 0..a {
@@ -290,19 +306,27 @@ impl Dit {
                 }
             }
         }
-        let bo = load_tensor(file, "decoder.proj_out.1.bias", &[a])?;
+        let bo = l.tensor("decoder.proj_out.1.bias", &[a])?;
         let bias: Vec<f32> = (0..p).flat_map(|_| bo.iter().copied()).collect();
         let proj_out = Linear::new(wo, Some(bias), d, p * a);
         Ok(Self {
             proj_in,
             time_embed: TimestepEmbedding::load(l, "decoder.time_embed", d)?,
             time_embed_r: TimestepEmbedding::load(l, "decoder.time_embed_r", d)?,
-            condition_embedder: linear(l, "decoder.condition_embedder", d, d, true)?,
+            // XL embeds 2048 wide encoder states into its 2560 wide DiT
+            // (`condition_dim = config.encoder_hidden_size`).
+            condition_embedder: linear(
+                l,
+                "decoder.condition_embedder",
+                c.encoder_hidden_size,
+                d,
+                true,
+            )?,
             layers: (0..c.num_hidden_layers)
                 .map(|i| DitLayer::load(l, &format!("decoder.layers.{i}"), c, i))
                 .collect::<Result<_>>()?,
             norm_out: rms(l, "decoder.norm_out", d, c.rms_norm_eps)?,
-            scale_shift_out: load_tensor(file, "decoder.scale_shift_table", &[1, 2, d])?,
+            scale_shift_out: l.tensor("decoder.scale_shift_table", &[1, 2, d])?,
             proj_out,
             config: c.clone(),
         })
