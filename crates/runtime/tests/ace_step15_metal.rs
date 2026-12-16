@@ -257,11 +257,21 @@ fn context(src: &[f32], chunk: &[f32], frames: usize, a: usize) -> Vec<f32> {
 
 /// Every stage on the device path against the reference arrays in
 /// `dir`, each fed the reference output of the stage before it.
-fn check(config: &AceConfig, file: &SafetensorsFile, dir: &Path) -> Vec<(&'static str, f32)> {
+/// The Metal stages against a reference folder. `lora` adapts the DiT
+/// only, as upstream wraps only the decoder.
+fn check(
+    config: &AceConfig,
+    file: &SafetensorsFile,
+    dir: &Path,
+    lora: Option<Rc<audio::music::ace_step15::lora::Lora>>,
+) -> Vec<(&'static str, f32)> {
     let backend: Rc<dyn ComputeBackend> = Rc::new(metal());
     let l = Loader::with_backend(file, backend);
     let enc_model = ConditionEncoder::load(&l, config).unwrap();
-    let dit = Dit::load(&l, config).unwrap();
+    let dit = Dit::load(&l.clone().with_lora(lora.clone()), config).unwrap();
+    if let Some(lora) = &lora {
+        lora.finish().unwrap();
+    }
     let tokenizer = AudioTokenizer::load(&l, config).unwrap();
     let detokenizer = AudioDetokenizer::load(&l, config).unwrap();
     let a = config.audio_acoustic_hidden_dim;
@@ -399,7 +409,12 @@ fn tiny_metal_matches_reference() {
     let dir = tiny_dir();
     let config = config_at(&dir.join("tiny_config.json"));
     let file = SafetensorsFile::open(&dir.join("tiny_weights.safetensors")).unwrap();
-    report("tiny metal", &check(&config, &file, &dir), TINY_TOL, 0);
+    report(
+        "tiny metal",
+        &check(&config, &file, &dir, None),
+        TINY_TOL,
+        0,
+    );
 }
 
 fn real_dirs() -> (PathBuf, PathBuf) {
@@ -419,7 +434,52 @@ fn real_metal_matches_reference() {
     let config = config_at(&dit_dir.join("config.json"));
     let file = SafetensorsFile::open(&dit_dir.join("model.safetensors")).unwrap();
     // Measured on M4 Max: worst stage 5.8e-6 (text2music latents).
-    report("real metal", &check(&config, &file, &ref_dir), 2e-5, 0);
+    report(
+        "real metal",
+        &check(&config, &file, &ref_dir, None),
+        2e-5,
+        0,
+    );
+}
+
+/// The real DiT with a PEFT LoRA against upstream's PEFT path: the
+/// reference is `gen_ace_step15_dit_fixtures.py --real ... --lora <adapter>
+/// --strength S`, which wraps the decoder with `PeftModel.from_pretrained`
+/// and scales it as `set_lora_scale` does; the strength comes from its
+/// manifest. The encoder, tokenizer and hints stages are the unadapted
+/// model's and must match as the plain gate does.
+#[test]
+#[ignore = "needs TURBOSPARK_ACE_STEP15_DIT, TURBOSPARK_ACE_STEP15_LORA and TURBOSPARK_ACE_STEP15_LORA_REF"]
+fn real_metal_lora_matches_peft() {
+    use audio::music::ace_step15::lora::Lora;
+    let var =
+        |name: &str| PathBuf::from(std::env::var(name).unwrap_or_else(|_| panic!("set {name}")));
+    let (dit_dir, adapter, ref_dir) = (
+        var("TURBOSPARK_ACE_STEP15_DIT"),
+        var("TURBOSPARK_ACE_STEP15_LORA"),
+        var("TURBOSPARK_ACE_STEP15_LORA_REF"),
+    );
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(ref_dir.join("manifest.json")).unwrap())
+            .unwrap();
+    let strength = manifest["lora_strength"]
+        .as_f64()
+        .expect("a LoRA reference");
+    let config = config_at(&dit_dir.join("config.json"));
+    let file = SafetensorsFile::open(&dit_dir.join("model.safetensors")).unwrap();
+    let lora = Rc::new(Lora::load(&adapter).unwrap());
+    assert_eq!(
+        Some(lora.count() as u64),
+        manifest["lora_layers"].as_u64(),
+        "PEFT adapted a different number of layers"
+    );
+    lora.set_strength(strength).unwrap();
+    report(
+        &format!("real metal lora {strength}"),
+        &check(&config, &file, &ref_dir, Some(lora)),
+        2e-5,
+        0,
+    );
 }
 
 /// Timing only, no parity: one DiT forward and the 8-step loop at

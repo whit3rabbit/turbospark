@@ -568,8 +568,23 @@ without reloading. Strength 0 runs the base alone, exactly.
   strength 0 is byte-identical to the same song without the LoRA, strength
   1 differs; the same adapter on the SFT DiT is refused. Generate time
   7.7 s with the LoRA against 7.2 s without (single runs, not a benchmark).
-- Not run: parity against PEFT on the real DiT (the reference venv has no
-  `peft`), any real community adapter, and a listening check.
+- PEFT parity (`real_metal_lora_matches_peft`, M4 Max, Metal, 2026-12-16):
+  the same adapter at strength 0.6 against upstream's own path, peft
+  0.18.1 (upstream's lock) wrapping the f32 decoder with
+  `PeftModel.from_pretrained` and scaling each of its 192 LoRA layers as
+  `set_lora_scale` does. The generator checks that PEFT placed every
+  factor in the file unchanged. Worst relative error: velocity 2.2e-6,
+  text2music latents 9.4e-6, cover latents 4.1e-6 (bound 2e-5, as the
+  plain gate); the LoRA moves the reference by 2.4e-2, 9.6e-2 and 5.5e-2.
+  Mutation: the scaling 1% too high fails it (velocity 2.4e-4).
+- That reference used the modeling file from upstream git (`ca1e85fe`,
+  `acestep/models/turbo/`), whose `generate_audio` defaults
+  `dcw_enabled=True`; `run()` never passes it, so DCW was forced off. A
+  plain reference made the same way passes `real_metal_matches_reference`
+  (latents 5.8e-6), so the harness matches the checkpoint copy's. With
+  DCW left on, both sampled stages miss by 0.3 to 0.5 while velocity still
+  matches: check that first if a reference made from the git copy fails.
+- Not run: any real community adapter, and a listening check.
 
 ## Runtime session (`crates/runtime/src/ace_step15.rs`)
 
@@ -769,11 +784,17 @@ Real checkpoint (ignored tests, references outside the repository):
 ```sh
 ../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_vae_fixtures.py --real <ckpt>/vae <ckpt>/reference/vae
 ../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_dit_fixtures.py --real <ckpt>/acestep-v15-turbo <ckpt>/reference/dit
+# LoRA parity (needs peft 0.18.1 in the venv; adapter_config.json plus
+# adapter_model.safetensors in <adapter>):
+../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_dit_fixtures.py --real <ckpt>/acestep-v15-turbo <ckpt>/reference/lora --lora <adapter> --strength 0.6
 ../.venv-acestep/bin/python -I crates/audio/tools/gen_ace_step15_text_fixtures.py <ckpt>/Qwen3-Embedding-0.6B <ckpt>/reference/text
 TURBOSPARK_ACE_STEP15_VAE=<ckpt>/vae TURBOSPARK_ACE_STEP15_VAE_REF=<ckpt>/reference/vae \
 TURBOSPARK_ACE_STEP15_DIT=<ckpt>/acestep-v15-turbo TURBOSPARK_ACE_STEP15_DIT_REF=<ckpt>/reference/dit \
 TURBOSPARK_ACE_STEP15_TEXT=<ckpt>/Qwen3-Embedding-0.6B TURBOSPARK_ACE_STEP15_TEXT_REF=<ckpt>/reference/text \
   cargo test --release -p turbospark-audio --lib music::ace_step15 -- --ignored --test-threads=1
+TURBOSPARK_ACE_STEP15_DIT=<ckpt>/acestep-v15-turbo TURBOSPARK_ACE_STEP15_LORA=<adapter> \
+TURBOSPARK_ACE_STEP15_LORA_REF=<ckpt>/reference/lora \
+  cargo test --release -p turbospark-runtime --test ace_step15_metal real_metal_lora_matches_peft -- --ignored
 ```
 
 Measured on M4 Max (2026-11-27), worst relative error per stage:

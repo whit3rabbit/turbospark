@@ -40,6 +40,13 @@ With `--real <dit dir> <out dir>` it runs the real bf16 checkpoint in
 f32 on short deterministic inputs and writes the same arrays to
 <out dir>, outside the repository.
 
+`--real <dit dir> <out dir> --lora <adapter dir> --strength S` first
+wraps the decoder with a PEFT LoRA the way upstream's `add_lora` does
+(`PeftModel.from_pretrained(model.decoder, path, is_trainable=False)`)
+and sets its strength the way `set_lora_scale` does (each LoRA layer's
+`scaling` becomes its PEFT base scale times S). Needs peft 0.18.1, the
+version upstream's lockfile pins.
+
 Deterministic: fixed seeds, no network access.
 """
 
@@ -292,11 +299,43 @@ def tiny(dit_dir: Path) -> None:
     print(f"wrote {len(files) + 1} fixture files to {OUT}")
 
 
-def real(dit_dir: Path, out: Path) -> None:
+PEFT_VERSION = "0.18.1"
+
+
+def attach_lora(model, adapter: Path, strength: float) -> int:
+    """Upstream's add_lora and set_lora_scale on an f32 model. Returns the
+    number of adapted layers, after checking that PEFT took every factor
+    in the file (it only warns about keys it cannot place)."""
+    from importlib.metadata import version
+
+    from peft import PeftModel
+    from peft.tuners.lora import LoraLayer
+    from safetensors.torch import load_file
+
+    if version("peft") != PEFT_VERSION:
+        sys.exit(f"peft {version('peft')} != {PEFT_VERSION}")
+    model.decoder = PeftModel.from_pretrained(model.decoder, str(adapter), is_trainable=False).eval()
+    model.decoder = model.decoder.to(torch.float32)
+    layers = [m for m in model.decoder.modules() if isinstance(m, LoraLayer)]
+    for layer in layers:
+        layer.scaling["default"] = layer.scaling["default"] * strength
+    loaded = {k: v for k, v in model.decoder.state_dict().items() if ".lora_" in k}
+    file = load_file(str(adapter / "adapter_model.safetensors"))
+    if len(loaded) != len(file):
+        sys.exit(f"PEFT placed {len(loaded)} LoRA tensors, the file has {len(file)}")
+    for key, value in file.items():
+        placed = key.replace(".weight", ".default.weight")
+        if placed not in loaded or not torch.equal(loaded[placed], value.float()):
+            sys.exit(f"{key} was not loaded as written")
+    return len(layers)
+
+
+def real(dit_dir: Path, out: Path, lora: Path | None = None, strength: float = 1.0) -> None:
     cfgm, mod = import_reference(dit_dir)
     out.mkdir(parents=True, exist_ok=True)
     model = mod.AceStepConditionGenerationModel.from_pretrained(str(dit_dir), torch_dtype=torch.float32).eval()
     check_reference(model)
+    adapted = attach_lora(model, lora, strength) if lora is not None else 0
     cfg = model.config
     silence = torch.load(dit_dir / "silence_latent.pt", map_location="cpu").float()
     if silence.shape[1] == cfg.audio_acoustic_hidden_dim:
@@ -328,6 +367,9 @@ def real(dit_dir: Path, out: Path) -> None:
                 "transformers_version": __import__("transformers").__version__,
                 "t_step": T_STEP,
                 "seed": SEED,
+                "lora": str(lora) if lora is not None else None,
+                "lora_strength": strength if lora is not None else None,
+                "lora_layers": adapted,
                 "files": {name: digest(out / name) for name in files},
             },
             indent=2,
@@ -340,7 +382,12 @@ def real(dit_dir: Path, out: Path) -> None:
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "--real":
         real(Path(sys.argv[2]), Path(sys.argv[3]))
+    elif len(sys.argv) == 8 and sys.argv[1] == "--real" and sys.argv[4] == "--lora" and sys.argv[6] == "--strength":
+        real(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[5]), float(sys.argv[7]))
     elif len(sys.argv) == 2:
         tiny(Path(sys.argv[1]))
     else:
-        sys.exit("usage: gen_ace_step15_dit_fixtures.py <dit dir> | --real <dit dir> <out dir>")
+        sys.exit(
+            "usage: gen_ace_step15_dit_fixtures.py <dit dir> | --real <dit dir> <out dir>"
+            " [--lora <adapter dir> --strength S]"
+        )
