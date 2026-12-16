@@ -98,6 +98,10 @@ struct AudioAceStepSettings: Codable, Equatable, Sendable {
     /// 0 to 1, 1 being the start of the run (nil is 0 and 1).
     var guidanceStart: Double? = nil
     var guidanceEnd: Double? = nil
+    /// Plan with LM: the 5 Hz LM planner add-on (`ace-step15-lm-06b`)
+    /// writes the song's audio codes first and the DiT renders them. Nil is
+    /// off. Kept on the take; a restyle or repaint never plans.
+    var plan: Bool? = nil
 
     static let bpmRange = 30...300
     static let defaultShift = 3

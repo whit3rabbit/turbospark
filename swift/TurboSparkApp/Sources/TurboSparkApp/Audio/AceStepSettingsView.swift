@@ -97,6 +97,35 @@ struct AceStepGenerationSettings: View {
     }
 }
 
+/// Plan with LM: the planner add-on writes the song's structure before the
+/// DiT renders it. Choosing it before the planner is installed offers its
+/// download here, and the run waits for it. A restyle or repaint follows its
+/// source instead, so the choice is hidden there.
+@MainActor
+struct AceStepPlannerSettings: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var controller: AudioWorkspaceController
+
+    var body: some View {
+        if let profile = controller.aceStepPlannerProfile, !controller.isRestyling {
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle(isOn: Binding(
+                    get: { controller.recipe.aceSettings.plan == true },
+                    // Off stores nothing, so an untouched recipe stays empty.
+                    set: { controller.recipe.aceSettings.plan = $0 ? true : nil }
+                )) { Text("Plan with LM", bundle: .module) }
+                    .toggleStyle(.checkbox)
+                Text("A language model plans the song from the caption, lyrics, length and musical settings before it renders. Planning takes extra time and memory.", bundle: .module)
+                    .themedFont(.small).foregroundStyle(.appSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if controller.recipe.ace?.plan == true, controller.installedPaths[profile.identity.alias] == nil {
+                    AceStepAddOnDownload(model: model, controller: controller, profile: profile)
+                }
+            }
+        }
+    }
+}
+
 /// Which VAE decodes the song (and encodes a restyle or repaint source): the
 /// checkpoint's own, or the ScragVAE add-on. Choosing ScragVAE before it is
 /// installed offers its download here, and the run waits for it.

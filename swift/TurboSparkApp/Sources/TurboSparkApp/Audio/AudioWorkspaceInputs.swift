@@ -128,6 +128,7 @@ struct AudioMusicInputs: View {
                         .themedFont(.small).foregroundStyle(.appSecondary)
                         if controller.musicDescriptor.isAceStep {
                             AceStepVariantSettings(model: model, controller: controller)
+                            AceStepPlannerSettings(model: model, controller: controller)
                             AceStepGenerationSettings(controller: controller)
                             AceStepDecoderSettings(model: model, controller: controller)
                         } else {

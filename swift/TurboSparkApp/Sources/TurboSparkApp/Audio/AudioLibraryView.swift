@@ -193,7 +193,9 @@ struct AudioItemDetailView: View {
                     if !item.recipe.caption.isEmpty { Text(item.recipe.caption).textSelection(.enabled) }
                     if !item.recipe.lyrics.isEmpty { Text(item.recipe.lyrics).textSelection(.enabled) }
                     HStack { Text("Seed", bundle: .module); Text(verbatim: String(item.displaySeed)) }
-                    if let ace = item.recipe.ace { aceSettings(ace) }
+                    if let ace = item.recipe.ace {
+                        aceSettings(ace, planned: item.recipe.plansWithLM(family: MusicModelDescriptor.aceStepFamily))
+                    }
                     if let parent = controller.items.first(where: { $0.id == item.sourceID }) {
                         Button { controller.select(parent) } label: {
                             Label { Text(parent.title) } icon: { Image(systemName: "arrow.turn.up.left") }
@@ -206,7 +208,7 @@ struct AudioItemDetailView: View {
 
     /// ACE-Step's musical settings as the take asked for them. Unset values
     /// were left to the model and are not shown.
-    @ViewBuilder private func aceSettings(_ ace: AudioAceStepSettings) -> some View {
+    @ViewBuilder private func aceSettings(_ ace: AudioAceStepSettings, planned: Bool) -> some View {
         if let bpm = ace.bpm { HStack { Text("BPM", bundle: .module); Text(verbatim: String(bpm)) } }
         if let key = ace.keyScale { HStack { Text("Key", bundle: .module); AudioAceStepSettings.keyName(key) } }
         if let meter = ace.timeSignature {
@@ -226,6 +228,7 @@ struct AudioItemDetailView: View {
                 }
             }
         }
+        if planned { Text("Planned with LM", bundle: .module) }
         if let shift = ace.shift { HStack { Text("Timestep shift", bundle: .module); Text(verbatim: String(shift)) } }
         if let language = ace.vocalLanguage {
             HStack { Text("Vocal language", bundle: .module); Text(verbatim: language) }

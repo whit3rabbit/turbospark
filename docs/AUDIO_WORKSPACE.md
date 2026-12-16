@@ -366,6 +366,16 @@ back to Turbo drops the guided settings and any shift above 3. The choice and
 its settings are kept on the take and shown in its details, and the model
 menus never list SFT or Base as models.
 
+**Plan with LM** (ACE-Step, in Generation settings, hidden in Restyle and
+Repaint) has the 5 Hz language model plan the song first, from the caption,
+lyrics, length and musical settings; the model then renders that plan. The
+planner is a separate 1.35 GB download offered right there once chosen, and
+the run waits for it rather than running without a plan. Planning runs on
+the CPU before the steps, shown as "Planning the song" with its own bar, and
+adds time and memory. Turning it on or off reopens the model. The choice is
+kept on the take ("Planned with LM" in its details), and the model menus
+never list the planner as a model.
+
 **Takes per run** (1 to 4, beside Generate) queues that many takes, one after
 another, with "Take 2 of 4" while they run. Seed 0 gives each take its own
 seed (ACE-Step draws one per run; MiniMax, which reads 0 as a fixed seed, gets
