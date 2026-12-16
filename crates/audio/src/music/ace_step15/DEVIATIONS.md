@@ -113,6 +113,21 @@ bit for bit, and why that is accepted.
   are not ported; a request cannot set the planner's temperature, CFG or
   top-p (fixed at upstream's 0.85, 2.0 and 0.9).
 
+## LoRA
+
+- Upstream takes a PEFT folder or a LoKr adapter; only plain PEFT LoRA is
+  ported. Upstream also accepts PEFT features this port refuses (DoRA,
+  rank and alpha patterns, extra trained modules); PEFT would run them,
+  this port refuses them rather than running something different.
+- Upstream does not check which DiT an adapter was trained on; this port
+  refuses an adapter whose `base_model_name_or_path` names a turbo DiT on
+  SFT or base, or the other way round (as ACE-Music's `lora.py` does).
+- The factors run in f32. Upstream casts the PEFT-wrapped decoder to the
+  model dtype (bf16 on its GPU paths), so its LoRA branch rounds to bf16;
+  ours does not.
+- One adapter per session. Upstream can hold several named adapters and
+  switch between them; here a new adapter reopens the session.
+
 ## Tokenizer and cover
 
 - Single-quantizer FSQ only (`fsq_input_num_quantizers = 1`, the shipped

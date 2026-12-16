@@ -138,6 +138,10 @@ use the same native service without changing their public result shape.
   a second first (progress stage `plan`, one event per code) and the DiT
   follows them. A session without the planner, a restyle or repaint, and
   every other family refuse `plan_with_lm`.
+  The open option `lora` (a PEFT LoRA folder, never a managed install) runs
+  the adapter beside the DiT, and a request's `lora_strength` (0 through 1,
+  unset 1) scales it. A session without a LoRA and every other family
+  refuse `lora_strength`.
 - Alignment, detection, language ID, and codec signatures differ by family. Their linked READMEs own sample
   rates, layouts and evidence. Their operations are discoverable but unavailable
   as native jobs until dedicated adapters implement those contracts.

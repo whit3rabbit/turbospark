@@ -407,6 +407,10 @@ public struct AudioRequest: Codable, Sendable, Equatable {
     /// source and by other models. (`Lm`, not `LM`, so the snake-case wire
     /// key `plan_with_lm` decodes back.)
     public var planWithLm: Bool?
+    /// ACE-Step on a session opened with `loraPath`: the LoRA's strength,
+    /// 0 (the DiT alone) through 1 (nil: 1). Refused by a session without
+    /// a LoRA and by other models.
+    public var loraStrength: Double?
 
     public init(task: AudioTask, language: String? = nil) {
         self.task = task
@@ -600,8 +604,8 @@ public final class AudioSession: @unchecked Sendable {
     private var handle: OpaquePointer?
     private var job: AudioJob?
     private var stopping = false
-    public convenience init(modelPath: String, task: AudioTask, allowPortable: Bool = false, allowExperimentalMetal: Bool = false, expectedFamily: String? = nil, vaePath: String? = nil, ditPath: String? = nil, plannerPath: String? = nil) throws {
-        try self.init(modelPath: modelPath, task: task, allowPortable: allowPortable, allowExperimentalMetal: allowExperimentalMetal, expectedFamily: expectedFamily, vaePath: vaePath, ditPath: ditPath, plannerPath: plannerPath, openToken: nil, onProgress: nil)
+    public convenience init(modelPath: String, task: AudioTask, allowPortable: Bool = false, allowExperimentalMetal: Bool = false, expectedFamily: String? = nil, vaePath: String? = nil, ditPath: String? = nil, plannerPath: String? = nil, loraPath: String? = nil) throws {
+        try self.init(modelPath: modelPath, task: task, allowPortable: allowPortable, allowExperimentalMetal: allowExperimentalMetal, expectedFamily: expectedFamily, vaePath: vaePath, ditPath: ditPath, plannerPath: plannerPath, loraPath: loraPath, openToken: nil, onProgress: nil)
     }
     /// Opens with a stop request and progress.
     ///
@@ -616,13 +620,17 @@ public final class AudioSession: @unchecked Sendable {
     /// `ditPath` likewise replaces its turbo DiT with the SFT or base DiT,
     /// whose requests take steps and the guidance fields. `plannerPath`
     /// loads the 5 Hz LM planner (the "ace-step15-lm-06b" install) for
-    /// requests with `planWithLm`.
-    public init(modelPath: String, task: AudioTask, allowPortable: Bool = false, allowExperimentalMetal: Bool = false, expectedFamily: String? = nil, vaePath: String? = nil, ditPath: String? = nil, plannerPath: String? = nil, openToken: AudioOpenToken?, onProgress: (@Sendable (AudioProgress) -> Void)?) throws {
-        struct Options: Encodable { let task: AudioTask; let allowPortable: Bool; let allowExperimentalMetal: Bool; let expectedFamily: String?; let vae: String?; let dit: String?; let planner: String? }
+    /// requests with `planWithLm`. `loraPath` is a PEFT LoRA folder
+    /// (adapter_config.json, adapter_model.safetensors) the DiT runs
+    /// beside it; requests set its `loraStrength`. It is never a managed
+    /// install, and the runtime refuses any adapter that is not plain LoRA.
+    public init(modelPath: String, task: AudioTask, allowPortable: Bool = false, allowExperimentalMetal: Bool = false, expectedFamily: String? = nil, vaePath: String? = nil, ditPath: String? = nil, plannerPath: String? = nil, loraPath: String? = nil, openToken: AudioOpenToken?, onProgress: (@Sendable (AudioProgress) -> Void)?) throws {
+        struct Options: Encodable { let task: AudioTask; let allowPortable: Bool; let allowExperimentalMetal: Bool; let expectedFamily: String?; let vae: String?; let dit: String?; let planner: String?; let lora: String? }
         let vae = vaePath.map { NSString(string: $0).expandingTildeInPath }
         let dit = ditPath.map { NSString(string: $0).expandingTildeInPath }
         let planner = plannerPath.map { NSString(string: $0).expandingTildeInPath }
-        let json = try audioEncode(Options(task: task, allowPortable: allowPortable, allowExperimentalMetal: allowExperimentalMetal, expectedFamily: expectedFamily, vae: vae, dit: dit, planner: planner))
+        let lora = loraPath.map { NSString(string: $0).expandingTildeInPath }
+        let json = try audioEncode(Options(task: task, allowPortable: allowPortable, allowExperimentalMetal: allowExperimentalMetal, expectedFamily: expectedFamily, vae: vae, dit: dit, planner: planner, lora: lora))
         let path = NSString(string: modelPath).expandingTildeInPath
         var native: OpaquePointer?
         let status: Int32

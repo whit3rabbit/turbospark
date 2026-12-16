@@ -69,6 +69,7 @@ use super::dit::{
     ConditionEncoder, Conditioning, Dit, Guided, Injection, Sampling, StepCondition,
 };
 use super::guidance::{self, Guidance};
+use super::lora::Lora;
 use super::prompt::{
     caption_prompt, lyric_prompt, Metas, PromptTokenizer, Task, DEFAULT_DIT_INSTRUCTION,
 };
@@ -288,6 +289,8 @@ pub struct AceStep15 {
     /// `null_condition_emb` `[hidden]` of a non-turbo DiT, the encoder
     /// state of guidance's unconditional row; `None` for turbo.
     null_condition: Option<Vec<f32>>,
+    /// The DiT LoRA, kept to set its strength per request.
+    lora: Option<Rc<Lora>>,
 }
 
 /// A restyle's or repaint's encoded source.
@@ -319,19 +322,25 @@ impl AceStep15 {
         vae_dir: Option<&Path>,
         backend: Option<Rc<dyn ComputeBackend>>,
     ) -> Result<Self> {
-        Self::load_with_parts(root, vae_dir, None, backend)
+        Self::load_with_parts(root, vae_dir, None, None, backend)
     }
 
     /// [`Self::load_with_vae`] with the DiT read from `dit_dir` instead of
     /// `acestep-v15-turbo/`: a folder holding `config.json`,
     /// `model.safetensors` and `silence_latent.pt`, such as the SFT or
-    /// base checkpoint. A non-turbo DiT samples with guidance.
+    /// base checkpoint. A non-turbo DiT samples with guidance. `lora_dir`
+    /// is a PEFT LoRA folder for the DiT ([`super::lora`]), run unmerged
+    /// at the strength [`Self::set_lora_strength`] last set (1 at load).
     pub fn load_with_parts(
         root: &Path,
         vae_dir: Option<&Path>,
         dit_dir: Option<&Path>,
+        lora_dir: Option<&Path>,
         backend: Option<Rc<dyn ComputeBackend>>,
     ) -> Result<Self> {
+        // The adapter is small and untrusted: refuse it before the
+        // checkpoint loads.
+        let lora = lora_dir.map(Lora::load).transpose()?.map(Rc::new);
         let dit_dir = dit_dir.map_or_else(|| root.join("acestep-v15-turbo"), Path::to_path_buf);
         let read_json = |path: &Path| -> Result<serde_json::Value> {
             let text = std::fs::read_to_string(path).map_err(|e| SpeechError::BadConfig {
@@ -390,7 +399,12 @@ impl AceStep15 {
             None => Loader::cpu(&file),
         };
         let cond = ConditionEncoder::load(&loader, &config)?;
-        let dit = Dit::load(&loader, &config)?;
+        // Upstream adapts `model.decoder` only, so the encoder never sees it.
+        let dit = Dit::load(&loader.clone().with_lora(lora.clone()), &config)?;
+        if let Some(lora) = &lora {
+            lora.finish()?;
+            lora.check_variant(config.is_turbo)?;
+        }
         let null_condition = if config.is_turbo {
             None
         } else {
@@ -440,7 +454,24 @@ impl AceStep15 {
             config,
             backend,
             null_condition,
+            lora,
         })
+    }
+
+    /// Whether a DiT LoRA is loaded.
+    pub fn has_lora(&self) -> bool {
+        self.lora.is_some()
+    }
+
+    /// The LoRA strength the following runs use, 0 (the DiT alone) through
+    /// 1, as upstream's `set_lora_scale` takes it. Refused without a LoRA.
+    pub fn set_lora_strength(&self, strength: f64) -> Result<()> {
+        match &self.lora {
+            Some(lora) => lora.set_strength(strength),
+            None => Err(SpeechError::Unsupported {
+                why: "no LoRA is loaded".into(),
+            }),
+        }
     }
 
     /// Whether the DiT is the 8-step turbo one (no guidance).

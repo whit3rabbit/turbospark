@@ -20,6 +20,10 @@ pub use stream::AudioStreamSession;
 pub const VAE_IS_ACE_STEP_ONLY: &str = "a VAE choice applies only to ACE-Step 1.5";
 pub const DIT_IS_ACE_STEP_ONLY: &str = "a DiT choice applies only to ACE-Step 1.5";
 pub const PLANNER_IS_ACE_STEP_ONLY: &str = "a planner applies only to ACE-Step 1.5";
+pub const LORA_IS_ACE_STEP_ONLY: &str = "a LoRA applies only to ACE-Step 1.5";
+/// `lora_strength` on a session opened without a LoRA.
+pub const LORA_STRENGTH_NEEDS_LORA: &str =
+    "ACE-Step lora_strength needs a session opened with a LoRA";
 /// `plan_with_lm` on a session opened without a planner.
 pub const PLAN_NEEDS_PLANNER: &str =
     "ACE-Step plan_with_lm needs a session opened with the 5 Hz LM planner";
@@ -148,6 +152,9 @@ pub struct AudioRequest {
     /// here; the song then follows them. Needs a session opened with a
     /// planner, and no source.
     pub plan_with_lm: Option<bool>,
+    /// ACE-Step 1.5: the strength of the session's DiT LoRA, 0 (the DiT
+    /// alone) through 1 (unset: 1). Needs a session opened with a LoRA.
+    pub lora_strength: Option<f64>,
 }
 impl Default for AudioRequest {
     fn default() -> Self {
@@ -192,6 +199,7 @@ impl Default for AudioRequest {
             repaint_end_seconds: None,
             repaint_strength: None,
             plan_with_lm: None,
+            lora_strength: None,
         }
     }
 }
@@ -231,6 +239,7 @@ impl AudioRequest {
             || self.variation_strength.is_some()
             || self.repaint_set()
             || self.plan_with_lm.is_some()
+            || self.lora_strength.is_some()
     }
 
     /// Whether the caller set any ACE-Step 1.5 guidance setting.
@@ -364,16 +373,20 @@ pub struct AudioSession {
     ace_guided: bool,
     /// An ACE-Step session holding the planner.
     ace_planner: bool,
+    /// An ACE-Step session whose DiT runs a LoRA.
+    ace_lora: bool,
 }
 
 /// Parts that replace or extend an ACE-Step 1.5 checkpoint's own: a VAE
-/// folder (ScragVAE), a DiT folder (the SFT or base DiT) and the 5 Hz LM
-/// planner folder. Every other model refuses each.
+/// folder (ScragVAE), a DiT folder (the SFT or base DiT), the 5 Hz LM
+/// planner folder and a PEFT LoRA folder for the DiT. Every other model
+/// refuses each.
 #[derive(Debug, Clone, Default)]
 pub struct AceStepParts {
     pub vae: Option<PathBuf>,
     pub dit: Option<PathBuf>,
     pub planner: Option<PathBuf>,
+    pub lora: Option<PathBuf>,
 }
 
 impl AudioSession {
@@ -437,6 +450,7 @@ impl AudioSession {
                             engine.family().to_string(),
                             engine.ace_guided(),
                             engine.ace_planner(),
+                            engine.ace_lora(),
                         );
                         if ready.send(Ok(opened)).is_ok() {
                             run_worker(engine, rx);
@@ -448,7 +462,7 @@ impl AudioSession {
                 }
             })
             .map_err(|e| e.to_string())?;
-        let (family, ace_guided, ace_planner) = match opened
+        let (family, ace_guided, ace_planner, ace_lora) = match opened
             .recv()
             .map_err(|_| "audio worker stopped while opening".to_string())?
         {
@@ -466,6 +480,7 @@ impl AudioSession {
             family,
             ace_guided,
             ace_planner,
+            ace_lora,
         })
     }
     pub fn family(&self) -> &str {
@@ -499,6 +514,9 @@ impl AudioSession {
             &request,
             &samples,
         )?;
+        if request.lora_strength.is_some() && !self.ace_lora {
+            return Err(LORA_STRENGTH_NEEDS_LORA.into());
+        }
         cancel.checkpoint()?;
         {
             let mut active = self.active.lock().unwrap_or_else(|p| p.into_inner());
@@ -703,7 +721,7 @@ fn validate(
     }
     // Up here so the TTS families that return early are covered too.
     if family != ACE_STEP15_FAMILY && request.ace_step15_set() {
-        return Err("bpm, key_scale, time_signature, shift, dcw, the guidance settings, cover_strength, cover_noise_strength, variation_seed, variation_strength, the repaint settings and plan_with_lm are ACE-Step settings; this model does not take them".into());
+        return Err("bpm, key_scale, time_signature, shift, dcw, the guidance settings, cover_strength, cover_noise_strength, variation_seed, variation_strength, the repaint settings, plan_with_lm and lora_strength are ACE-Step settings; this model does not take them".into());
     }
     // One guard for every other engine: a setting a model ignores would look
     // like it worked.
@@ -1249,6 +1267,12 @@ fn ace_step15_request<'a>(
     if r.context_size.is_some() {
         return Err("context_size is a MiniMax Music 3 setting; ACE-Step does not take it".into());
     }
+    // Upstream's `set_lora_scale` range.
+    if r.lora_strength
+        .is_some_and(|s| !(0.0..=audio::music::ace_step15::lora::MAX_STRENGTH).contains(&s))
+    {
+        return Err("ACE-Step lora_strength must be 0 through 1".into());
+    }
     let language = r.language.as_deref().unwrap_or("en");
     if language.is_empty()
         || language.len() > 16
@@ -1312,6 +1336,7 @@ fn ace_step15_request<'a>(
         // Upstream turns DCW on for turbo and off for the other DiTs.
         dcw: r.dcw.unwrap_or(!guided),
         plan_with_lm,
+        lora_strength: r.lora_strength,
         source,
         variation,
         repaint,
@@ -1390,6 +1415,10 @@ impl Engine {
     fn ace_planner(&self) -> bool {
         matches!(self, Self::AceStep15(m) if m.borrow().has_planner())
     }
+    /// An ACE-Step engine whose DiT runs a LoRA.
+    fn ace_lora(&self) -> bool {
+        matches!(self, Self::AceStep15(m) if m.borrow().has_lora())
+    }
     fn family(&self) -> &'static str {
         match self {
             Self::Whisper(_) => "whisper",
@@ -1424,6 +1453,9 @@ impl Engine {
         }
         if parts.planner.is_some() && !ace_step {
             return Err(PLANNER_IS_ACE_STEP_ONLY.into());
+        }
+        if parts.lora.is_some() && !ace_step {
+            return Err(LORA_IS_ACE_STEP_ONLY.into());
         }
         match task {
             AudioTask::SpeechToText => {
@@ -1535,10 +1567,11 @@ impl Engine {
                             .into(),
                     );
                 };
-                crate::ace_step15::AceStep15Runner::open_with_parts(
+                crate::ace_step15::AceStep15Runner::open_with_lora(
                     path,
                     parts.vae.as_deref(),
                     parts.dit.as_deref(),
+                    parts.lora.as_deref(),
                     device,
                 )
                 .and_then(|m| match parts.planner.as_deref() {
@@ -2442,6 +2475,7 @@ fn estimate_open_bytes(path: &Path, task: AudioTask, parts: &AceStepParts) -> Re
             parts.vae.as_deref(),
             parts.dit.as_deref(),
             parts.planner.as_deref(),
+            parts.lora.as_deref(),
         );
     }
     if task == AudioTask::TextToSpeech && tts_model_type(path).as_deref() == Some(MEGATTS3_FAMILY) {
@@ -3137,6 +3171,12 @@ mod tests {
                 .err()
                 .unwrap();
             assert_eq!(err, PLANNER_IS_ACE_STEP_ONLY, "{task:?}");
+            let lora = AceStepParts {
+                lora: Some(dir.clone()),
+                ..AceStepParts::default()
+            };
+            let err = Engine::open(&dir, task, true, false, &lora).err().unwrap();
+            assert_eq!(err, LORA_IS_ACE_STEP_ONLY, "{task:?}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -3904,7 +3944,7 @@ mod tests {
     }
 
     /// Each ACE-Step setting alone, named for the failure message.
-    fn ace_settings(base: &AudioRequest) -> [(&'static str, AudioRequest); 10] {
+    fn ace_settings(base: &AudioRequest) -> [(&'static str, AudioRequest); 11] {
         let with = |set: fn(&mut AudioRequest)| {
             let mut r = base.clone();
             set(&mut r);
@@ -3928,6 +3968,8 @@ mod tests {
             ),
             // Needs a session with the planner.
             ("plan_with_lm", with(|r| r.plan_with_lm = Some(true))),
+            // Needs a session with a LoRA (checked by `execute`).
+            ("lora_strength", with(|r| r.lora_strength = Some(0.5))),
             // The last three need an SFT or base session.
             ("guidance_scale", with(|r| r.guidance_scale = Some(5.0))),
             (
@@ -3990,6 +4032,38 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    /// `lora_strength` is upstream's 0 through 1, reaches the runner
+    /// request, and needs a session holding a LoRA.
+    #[test]
+    fn ace_step_lora_strength_range_and_pass_through() {
+        for ok in [0.0, 0.35, 1.0] {
+            let mut r = ace_base();
+            r.lora_strength = Some(ok);
+            assert_eq!(
+                ace_step15_request(&r, &[], false).unwrap().lora_strength,
+                Some(ok)
+            );
+        }
+        assert_eq!(
+            ace_step15_request(&ace_base(), &[], false)
+                .unwrap()
+                .lora_strength,
+            None
+        );
+        for bad in [-0.01, 1.01, f64::NAN, f64::INFINITY] {
+            let mut r = ace_base();
+            r.lora_strength = Some(bad);
+            let err = ace_step15_request(&r, &[], false).unwrap_err();
+            assert!(
+                err.contains("lora_strength must be 0 through 1"),
+                "{bad}: {err}"
+            );
+        }
+        let r: AudioRequest =
+            serde_json::from_str(r#"{"task":"music","lora_strength":0.5}"#).unwrap();
+        assert_eq!(r.lora_strength, Some(0.5));
     }
 
     /// `plan_with_lm` needs a session holding the planner and a text2music

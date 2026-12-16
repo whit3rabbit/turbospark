@@ -22,6 +22,7 @@ use std::rc::Rc;
 
 use turbospark_model_io::safetensors::SafetensorsFile;
 
+use super::lora::SharedLora;
 use crate::backend::{
     AttentionShape, ComputeBackend, DType, DeviceWeight, WeightData, WeightEncoding,
 };
@@ -270,6 +271,8 @@ pub fn window_mask(seq: usize, window: usize) -> Vec<f32> {
 pub struct Loader<'a> {
     pub file: &'a SafetensorsFile,
     pub backend: Option<Rc<dyn ComputeBackend>>,
+    /// A DiT LoRA: every projection it names loads as [`Proj::Adapted`].
+    pub lora: Option<SharedLora>,
 }
 
 impl<'a> Loader<'a> {
@@ -278,6 +281,7 @@ impl<'a> Loader<'a> {
         Self {
             file,
             backend: None,
+            lora: None,
         }
     }
 
@@ -287,7 +291,14 @@ impl<'a> Loader<'a> {
         Self {
             file,
             backend: Some(backend),
+            lora: None,
         }
+    }
+
+    /// The same loader with `lora` applied to the projections it names.
+    pub fn with_lora(mut self, lora: Option<SharedLora>) -> Self {
+        self.lora = lora;
+        self
     }
 }
 
@@ -301,6 +312,15 @@ pub enum Proj {
         input: usize,
         output: usize,
     },
+    /// A base projection with a LoRA beside it, run unmerged as PEFT does:
+    /// `base(x) + b(a(x)) * scaling`, the scaling read from the shared
+    /// adapter on every call so a request can change the strength.
+    Adapted {
+        base: Box<Proj>,
+        a: Box<Proj>,
+        b: Box<Proj>,
+        lora: SharedLora,
+    },
 }
 
 impl std::fmt::Debug for Proj {
@@ -308,6 +328,7 @@ impl std::fmt::Debug for Proj {
         match self {
             Proj::Cpu(l) => write!(f, "Proj::Cpu({}x{})", l.output, l.input),
             Proj::Device { input, output, .. } => write!(f, "Proj::Device({output}x{input})"),
+            Proj::Adapted { base, .. } => write!(f, "Proj::Adapted({base:?})"),
         }
     }
 }
@@ -323,6 +344,17 @@ impl Proj {
                 input,
                 output,
             } => weight.linear(x, bias.as_deref(), rows, *input, *output, DType::F32),
+            Proj::Adapted { base, a, b, lora } => {
+                let mut y = base.forward(x, rows)?;
+                // Strength 0 is the base alone, exactly.
+                if let Some(scaling) = lora.scaling() {
+                    let delta = b.forward(&a.forward(x, rows)?, rows)?;
+                    for (y, d) in y.iter_mut().zip(&delta) {
+                        *y += d * scaling;
+                    }
+                }
+                Ok(y)
+            }
         }
     }
 }
@@ -344,6 +376,69 @@ fn encoding(file: &SafetensorsFile, name: &str) -> Result<WeightEncoding> {
 }
 
 pub(crate) fn linear(
+    l: &Loader<'_>,
+    name: &str,
+    input: usize,
+    output: usize,
+    bias: bool,
+) -> Result<Proj> {
+    let base = base_linear(l, name, input, output, bias)?;
+    let Some(lora) = &l.lora else {
+        return Ok(base);
+    };
+    let Some(pair) = lora.take(name, input, output)? else {
+        return Ok(base);
+    };
+    Ok(Proj::Adapted {
+        base: Box::new(base),
+        a: Box::new(factor(
+            l,
+            &format!("{name}.lora_A"),
+            &pair.a,
+            input,
+            pair.rank,
+        )?),
+        b: Box::new(factor(
+            l,
+            &format!("{name}.lora_B"),
+            &pair.b,
+            pair.rank,
+            output,
+        )?),
+        lora: lora.clone(),
+    })
+}
+
+/// A LoRA factor as a bias-free projection, f32 on the device when there is
+/// one.
+fn factor(l: &Loader<'_>, name: &str, w: &[f32], input: usize, output: usize) -> Result<Proj> {
+    let Some(backend) = &l.backend else {
+        return Ok(Proj::Cpu(Linear::new(w.to_vec(), None, input, output)));
+    };
+    let bytes: Vec<u8> = w.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let weight = backend.load_weight(WeightData {
+        name,
+        shape: &[output, input],
+        bytes: &bytes,
+        encoding: WeightEncoding::F32,
+        dtype: DType::F32,
+        scales_dtype: None,
+        offsets_dtype: None,
+        scales: &[],
+        offsets: &[],
+        block_scales: &[],
+        planned_rows: None,
+        tiled_f32: true,
+    })?;
+    Ok(Proj::Device {
+        weight,
+        bias: None,
+        input,
+        output,
+    })
+}
+
+fn base_linear(
     l: &Loader<'_>,
     name: &str,
     input: usize,

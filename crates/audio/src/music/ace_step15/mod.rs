@@ -20,6 +20,7 @@
 pub mod dcw;
 pub mod dit;
 pub mod guidance;
+pub mod lora;
 pub mod pipeline;
 pub mod planner;
 pub mod prompt;
@@ -63,6 +64,8 @@ mod dcw_tests;
 mod dit_tests;
 #[cfg(test)]
 mod guidance_tests;
+#[cfg(test)]
+mod lora_tests;
 #[cfg(test)]
 mod pipeline_tests;
 #[cfg(test)]

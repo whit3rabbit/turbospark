@@ -252,6 +252,10 @@ pub struct Request<'a> {
     /// Write audio codes with the session's planner first (text2music
     /// only).
     pub plan_with_lm: bool,
+    /// The session's DiT LoRA strength, 0 through 1 (unset: 1, the
+    /// strength upstream loads an adapter at). Needs a session opened with
+    /// a LoRA.
+    pub lora_strength: Option<f64>,
 }
 
 /// The pipeline request for `req`, apart from the model so the mapping can
@@ -331,6 +335,19 @@ impl AceStep15Runner {
         dit: Option<&Path>,
         device: Device,
     ) -> AudioResult<Self> {
+        Self::open_with_lora(path, vae, dit, None, device)
+    }
+
+    /// [`Self::open_with_parts`] with `lora`, a PEFT LoRA folder
+    /// (`adapter_config.json`, `adapter_model.safetensors`) for the DiT.
+    /// Requests set its strength ([`Request::lora_strength`]).
+    pub fn open_with_lora(
+        path: &Path,
+        vae: Option<&Path>,
+        dit: Option<&Path>,
+        lora: Option<&Path>,
+        device: Device,
+    ) -> AudioResult<Self> {
         if let Some(dir) = dit.filter(|d| !detect_dit(d)) {
             return Err(SpeechError::BadConfig {
                 field: dir.display().to_string(),
@@ -354,7 +371,7 @@ impl AceStep15Runner {
             })),
         };
         Ok(Self {
-            model: AceStep15::load_with_parts(path, vae, dit, backend)?,
+            model: AceStep15::load_with_parts(path, vae, dit, lora, backend)?,
             planner: None,
             device,
         })
@@ -380,6 +397,11 @@ impl AceStep15Runner {
         self.planner.is_some()
     }
 
+    /// Whether the DiT runs a LoRA.
+    pub fn has_lora(&self) -> bool {
+        self.model.has_lora()
+    }
+
     pub fn device(&self) -> Device {
         self.device
     }
@@ -396,6 +418,16 @@ impl AceStep15Runner {
         req: &Request<'_>,
         mut progress: impl FnMut(Stage) -> bool,
     ) -> AudioResult<Option<Rendered>> {
+        // Every request sets the strength, so one never inherits the last.
+        match (self.model.has_lora(), req.lora_strength) {
+            (true, strength) => self.model.set_lora_strength(strength.unwrap_or(1.0))?,
+            (false, None) => {}
+            (false, Some(_)) => {
+                return Err(SpeechError::Input {
+                    why: "this session has no LoRA; open it with one".into(),
+                })
+            }
+        }
         let codes = if req.plan_with_lm {
             if req.source.is_some() {
                 return Err(SpeechError::Input {
@@ -444,6 +476,7 @@ pub fn open_bytes(
     vae: Option<&Path>,
     dit: Option<&Path>,
     planner: Option<&Path>,
+    lora: Option<&Path>,
 ) -> Result<u64, String> {
     let size = |p: std::path::PathBuf| -> Result<u64, String> {
         std::fs::metadata(&p)
@@ -460,8 +493,15 @@ pub fn open_bytes(
         Some(dir) => size(dir.join("model.safetensors"))?.saturating_mul(2),
         None => 0,
     };
+    // LoRA factors widen to f32 on the host, then upload as f32: twice
+    // their f32 size while the DiT loads.
+    let lora = match lora {
+        Some(dir) => element_count(&dir.join("adapter_model.safetensors"))?.saturating_mul(8),
+        None => 0,
+    };
     Ok(dit
         .saturating_add(planner)
+        .saturating_add(lora)
         .saturating_add(text.saturating_mul(2))
         .saturating_add(vae.saturating_mul(3))
         .saturating_add(512 << 20))
@@ -471,6 +511,11 @@ pub fn open_bytes(
 /// bf16 and ScragVAE f32, but both widen to the same f32 weights at load,
 /// so the session they open needs the same memory.
 fn vae_bf16_bytes(file: &Path) -> Result<u64, String> {
+    Ok(element_count(file)?.saturating_mul(2))
+}
+
+/// The number of values a safetensors file holds.
+fn element_count(file: &Path) -> Result<u64, String> {
     let st = model_io::safetensors::SafetensorsFile::open(file)
         .map_err(|e| format!("{}: {e}", file.display()))?;
     let mut elements = 0u64;
@@ -483,7 +528,7 @@ fn vae_bf16_bytes(file: &Path) -> Result<u64, String> {
             .ok_or_else(|| format!("{}: {name} overflows", file.display()))?;
         elements = elements.saturating_add(count);
     }
-    Ok(elements.saturating_mul(2))
+    Ok(elements)
 }
 
 /// Run-time memory a restyle of `frames` 48 kHz source frames needs on
@@ -553,27 +598,35 @@ mod tests {
         let weights = "diffusion_pytorch_model.safetensors";
         tiny_safetensors(&root.join("vae").join(weights), "BF16", 2, 1000);
         tiny_safetensors(&root.join("scrag").join(weights), "F32", 4, 1000);
-        let official = open_bytes(&root, None, None, None).unwrap();
+        let official = open_bytes(&root, None, None, None, None).unwrap();
         assert_eq!(official, 100 + 2 * 10 + 3 * 2000 + (512 << 20));
         assert_eq!(
-            open_bytes(&root, Some(&root.join("scrag")), None, None).unwrap(),
+            open_bytes(&root, Some(&root.join("scrag")), None, None, None).unwrap(),
             official
         );
         // A bigger VAE counts as bigger.
         tiny_safetensors(&root.join("scrag").join(weights), "F32", 4, 2000);
         assert_eq!(
-            open_bytes(&root, Some(&root.join("scrag")), None, None).unwrap(),
+            open_bytes(&root, Some(&root.join("scrag")), None, None, None).unwrap(),
             official + 3 * 2000
         );
-        assert!(open_bytes(&root, Some(&root.join("missing")), None, None).is_err());
+        assert!(open_bytes(&root, Some(&root.join("missing")), None, None, None).is_err());
         // The planner widens its bf16 weights to f32.
         std::fs::create_dir_all(root.join("lm")).unwrap();
         std::fs::write(root.join("lm/model.safetensors"), [0u8; 50]).unwrap();
         assert_eq!(
-            open_bytes(&root, None, None, Some(&root.join("lm"))).unwrap(),
+            open_bytes(&root, None, None, Some(&root.join("lm")), None).unwrap(),
             official + 100
         );
-        assert!(open_bytes(&root, None, None, Some(&root.join("missing"))).is_err());
+        assert!(open_bytes(&root, None, None, Some(&root.join("missing")), None).is_err());
+        // A LoRA counts as f32 twice over, whatever it is stored as.
+        std::fs::create_dir_all(root.join("lora")).unwrap();
+        tiny_safetensors(&root.join("lora/adapter_model.safetensors"), "BF16", 2, 300);
+        assert_eq!(
+            open_bytes(&root, None, None, None, Some(&root.join("lora"))).unwrap(),
+            official + 8 * 300
+        );
+        assert!(open_bytes(&root, None, None, None, Some(&root.join("missing"))).is_err());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -596,6 +649,7 @@ mod tests {
             variation: None,
             repaint: None,
             plan_with_lm: false,
+            lora_strength: None,
         };
         let got = text2music_request(&unset, None);
         assert_eq!(

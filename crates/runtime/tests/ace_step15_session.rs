@@ -149,7 +149,8 @@ fn real_session_renders_a_song() {
     let session = AudioSession::open(root.clone(), AudioTask::Music, false).unwrap();
     let opened = gpu::process_footprint().unwrap();
     assert_eq!(session.family(), ACE_STEP15_FAMILY);
-    let estimate = turbospark_runtime::ace_step15::open_bytes(&root, None, None, None).unwrap();
+    let estimate =
+        turbospark_runtime::ace_step15::open_bytes(&root, None, None, None, None).unwrap();
     let mut stages = Vec::new();
     let mut pcm = 0usize;
     let mut rendered = Vec::new();
@@ -258,7 +259,7 @@ fn real_guided_session_takes_steps_and_guidance() {
     .unwrap();
     let opened = gpu::process_footprint().unwrap();
     let estimate =
-        turbospark_runtime::ace_step15::open_bytes(&root, None, Some(&dit), None).unwrap();
+        turbospark_runtime::ace_step15::open_bytes(&root, None, Some(&dit), None, None).unwrap();
     assert_eq!(session.family(), ACE_STEP15_FAMILY);
     let run = |request: AudioRequest| {
         let mut steps = Vec::new();
@@ -326,7 +327,7 @@ fn real_planner_session_plans_then_renders() {
     .unwrap();
     let opened = gpu::process_footprint().unwrap();
     let estimate =
-        turbospark_runtime::ace_step15::open_bytes(&root, None, None, Some(&lm)).unwrap();
+        turbospark_runtime::ace_step15::open_bytes(&root, None, None, Some(&lm), None).unwrap();
     let run = |request: AudioRequest| {
         let mut stages = Vec::new();
         let mut pcm = Vec::new();

@@ -670,7 +670,7 @@ fn load_model(root: &std::path::Path, backend: Rc<dyn ComputeBackend>) -> AceSte
         folder("TURBOSPARK_ACE_STEP15_VAE_DIR"),
         folder("TURBOSPARK_ACE_STEP15_DIT_DIR"),
     );
-    AceStep15::load_with_parts(root, vae.as_deref(), dit.as_deref(), Some(backend)).unwrap()
+    AceStep15::load_with_parts(root, vae.as_deref(), dit.as_deref(), None, Some(backend)).unwrap()
 }
 
 /// The steps and guidance a reference was sampled with: `None` for turbo,
@@ -1046,4 +1046,108 @@ fn real_metal_guided_text2music_matches_reference() {
         GUIDED_LATENTS_TOL,
         GUIDED_AUDIO_TOL,
     );
+}
+
+/// A PEFT adapter folder for `targets` (checkpoint projection names) at
+/// `rank`, with factors drawn from a fixed sine so the test is repeatable.
+fn write_lora(dir: &Path, file: &SafetensorsFile, targets: &[&str], rank: usize) {
+    std::fs::create_dir_all(dir).unwrap();
+    let mut header = serde_json::Map::new();
+    let mut data: Vec<u8> = Vec::new();
+    let mut put = |name: String, shape: [usize; 2], salt: f32| {
+        let n = shape[0] * shape[1];
+        let start = data.len();
+        for i in 0..n {
+            data.extend(((i as f32 * 0.61 + salt).sin() * 0.05).to_le_bytes());
+        }
+        header.insert(
+            name,
+            serde_json::json!({"dtype": "F32", "shape": shape, "data_offsets": [start, data.len()]}),
+        );
+    };
+    for (i, target) in targets.iter().enumerate() {
+        let shape = &file.descriptor(&format!("{target}.weight")).unwrap().shape;
+        let (output, input) = (shape[0], shape[1]);
+        let key = format!(
+            "base_model.model.{}",
+            target.strip_prefix("decoder.").unwrap()
+        );
+        put(format!("{key}.lora_A.weight"), [rank, input], i as f32);
+        put(
+            format!("{key}.lora_B.weight"),
+            [output, rank],
+            i as f32 + 0.5,
+        );
+    }
+    let header = serde_json::to_vec(&header).unwrap();
+    let mut out = (header.len() as u64).to_le_bytes().to_vec();
+    out.extend(header);
+    out.extend(data);
+    std::fs::write(dir.join("adapter_model.safetensors"), out).unwrap();
+    let config =
+        serde_json::json!({"peft_type": "LORA", "r": rank, "lora_alpha": 2 * rank, "bias": "none"});
+    std::fs::write(dir.join("adapter_config.json"), config.to_string()).unwrap();
+}
+
+/// A LoRA runs the same on Metal as on the CPU: its factors upload as f32
+/// device weights beside the bf16 base. Strength 0 on Metal is the base
+/// exactly, and the adapter moves the velocity well past the tolerance, so
+/// the comparison is not of two unadapted passes.
+#[test]
+fn tiny_metal_lora_matches_cpu() {
+    use audio::music::ace_step15::lora::Lora;
+    if Music3Device::new().is_err() {
+        eprintln!("no Metal device; skipping");
+        return;
+    }
+    let dir = tiny_dir();
+    let config = config_at(&dir.join("tiny_config.json"));
+    let file = SafetensorsFile::open(&dir.join("tiny_weights.safetensors")).unwrap();
+    let adapter = std::env::temp_dir().join(format!("ts-ace-lora-metal-{}", std::process::id()));
+    let targets = [
+        "decoder.layers.0.self_attn.q_proj",
+        "decoder.layers.0.self_attn.v_proj",
+        "decoder.layers.0.cross_attn.o_proj",
+        "decoder.layers.1.mlp.up_proj",
+        "decoder.condition_embedder",
+    ];
+    write_lora(&adapter, &file, &targets, 4);
+    let (xs, x) = f32s(&dir, "x");
+    let (_, ctx) = f32s(&dir, "context");
+    let (es, enc) = f32s(&dir, "encoder");
+    let velocity = |loader: &Loader<'_>| {
+        let dit = Dit::load(loader, &config).unwrap();
+        let embedded = dit.embed_condition(&enc, es[0]).unwrap();
+        dit.forward(&x, &ctx, xs[0], 0.75, &embedded, es[0])
+            .unwrap()
+    };
+    let backend: Rc<dyn ComputeBackend> = Rc::new(metal());
+    let base = velocity(&Loader::with_backend(&file, backend.clone()));
+
+    let cpu_lora = Rc::new(Lora::load(&adapter).unwrap());
+    let cpu = velocity(&Loader::cpu(&file).with_lora(Some(cpu_lora.clone())));
+    cpu_lora.finish().unwrap();
+    let metal_lora = Rc::new(Lora::load(&adapter).unwrap());
+    let l = Loader::with_backend(&file, backend).with_lora(Some(metal_lora.clone()));
+    let dit = Dit::load(&l, &config).unwrap();
+    metal_lora.finish().unwrap();
+    // The condition embedder is adapted too, so each strength re-embeds, as
+    // a request does after setting it.
+    let run = |strength: f64| {
+        metal_lora.set_strength(strength).unwrap();
+        let embedded = dit.embed_condition(&enc, es[0]).unwrap();
+        dit.forward(&x, &ctx, xs[0], 0.75, &embedded, es[0])
+            .unwrap()
+    };
+    let adapted = run(1.0);
+    let moved = rel_err(&adapted, &base);
+    let err = rel_err(&adapted, &cpu);
+    eprintln!("tiny metal lora: vs cpu {err:.2e}, moved {moved:.2e}");
+    assert!(
+        moved > 100.0 * TINY_TOL,
+        "the LoRA barely moved the velocity: {moved}"
+    );
+    assert!(err < TINY_TOL, "metal lora vs cpu {err}");
+    assert_eq!(run(0.0), base, "strength 0 is the base exactly");
+    std::fs::remove_dir_all(&adapter).unwrap();
 }

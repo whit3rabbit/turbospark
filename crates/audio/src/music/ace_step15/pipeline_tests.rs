@@ -353,7 +353,7 @@ fn real_repaint_matches_reference() {
     let dit = std::env::var("TURBOSPARK_ACE_STEP15_DIT_DIR")
         .ok()
         .map(PathBuf::from);
-    let mut model = AceStep15::load_with_parts(&root, None, dit.as_deref(), None).unwrap();
+    let mut model = AceStep15::load_with_parts(&root, None, dit.as_deref(), None, None).unwrap();
     let mut worst = [0.0f32; 3];
     for case in ["r_s50", "x_s30", "r_s100", "r_s00"] {
         let dir = refs.join(case);

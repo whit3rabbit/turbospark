@@ -2254,8 +2254,8 @@ typedef struct TsAudioJob TsAudioJob;
  * time_signature, shift, dcw, cover_strength, cover_noise_strength,
  * guidance_scale, guidance_interval_start, guidance_interval_end,
  * variation_seed, variation_strength, repaint_start_seconds,
- * repaint_end_seconds, repaint_strength, plan_with_lm; an unrecognised key is
- * refused. Voice
+ * repaint_end_seconds, repaint_strength, plan_with_lm, lora_strength; an
+ * unrecognised key is refused. Voice
  * cloning requires consent: true (the caller has the right to use the
  * reference voice), reference_sample_rate, and English text; p_w (0.1 to 5)
  * and t_w (0.1 to 10) weigh intelligibility and similarity. Send steps (1 to
@@ -2326,6 +2326,12 @@ typedef struct TsAudioJob TsAudioJob;
  * only as a note A to G with an optional # or b, a space, then major or
  * minor. It runs on the CPU. A session without the planner, a restyle or
  * repaint, and every other family refuse it.
+ *
+ * ACE-STEP 1.5 LORA (a session opened with the lora option).
+ * lora_strength (0 through 1, unset 1) scales the session's DiT LoRA, as
+ * upstream's LoRA scale does: 0 renders with the DiT alone. Each request
+ * sets it, so one never inherits another's. A session without a LoRA and
+ * every other family refuse it.
  *
  * ACE-STEP 1.5 RESTYLE (upstream "cover" / Remix). With PCM appended, the
  * new caption and lyrics render a take that keeps the source song's melody,
@@ -2458,7 +2464,15 @@ int ts_audio_install_with_options(const char *identity_json, const char *options
    tokenizer.json), such as the "ace-step15-lm-06b" install, that an
    ACE-Step 1.5 session loads for plan_with_lm requests. A managed folder is
    verified like the model and must be an "ace_step15_lm" install; every
-   other model refuses the option. */
+   other model refuses the option.
+   Optional lora: a PEFT LoRA folder for an ACE-Step 1.5 DiT
+   (adapter_config.json, adapter_model.safetensors), as upstream's trainer
+   writes it. It runs beside the DiT's projections, unmerged, as PEFT runs
+   it. Only plain LoRA loads: DoRA, rank or alpha patterns, trained biases
+   or extra modules, LoKr, a key that is not a DiT projection, a shape or
+   rank that disagrees, a value that is not finite, and an adapter named
+   for a turbo DiT on SFT or base (or the other way round) are refused. It
+   is never a managed install; every other model refuses the option. */
 int ts_audio_session_open(const char *path, const char *options_json, TsAudioSession **out);
 /* A cancel request for one ts_audio_session_open_cancellable call. Create it
  * before the open, press Stop from any thread with _cancel (never blocks, a

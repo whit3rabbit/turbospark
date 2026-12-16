@@ -26,7 +26,7 @@ USAGE:
         [--source WAV --repaint-start S --repaint-end S [--repaint-strength S]] \\
         [--vae ALIAS_OR_DIR] \\
         [--dit ALIAS_OR_DIR [--guidance S] [--guidance-start T] [--guidance-end T]] \\
-        [--planner ALIAS_OR_DIR]
+        [--planner ALIAS_OR_DIR] [--lora DIR [--lora-strength S]]
 
 The model must be a pinned music profile installed by
 `turbospark-model pull-audio` (minimax-music3-*, ace-step15-turbo), or a
@@ -67,6 +67,12 @@ tokenizer.json. It writes 5 audio codes a second from the caption, lyrics
 and duration (upstream's LM settings: CFG 2, temperature 0.85, top-p 0.9,
 seeded by --seed), and the song follows them on every step. It runs on the
 CPU and is refused with --source.
+--lora DIR runs a PEFT LoRA for the DiT beside it, as upstream does: a folder
+with adapter_config.json and adapter_model.safetensors. --lora-strength (0 to
+1, default 1) scales it; 0 is the DiT alone. Only plain LoRA loads; DoRA,
+LoKr, rank or alpha patterns, trained biases or extra modules, unknown keys
+and an adapter named for the other kind of DiT (turbo against SFT or base)
+are refused.
 The rest of this text describes MiniMax Music 3 (44.1 kHz stereo).
 Lyrics are required. Use `[instrumental]` explicitly for instrumental output.
 --wav-format pcm16 (default) rounds to 16-bit integers; float32 writes the
@@ -121,6 +127,9 @@ struct GenerateOptions {
     dit: Option<String>,
     /// ACE-Step 5 Hz LM planner: an alias or a folder.
     planner: Option<String>,
+    /// ACE-Step DiT LoRA: a PEFT adapter folder, and its strength.
+    lora: Option<String>,
+    lora_strength: Option<f64>,
     /// ACE-Step SFT and base guidance scale and interval.
     guidance: Option<f32>,
     guidance_start: Option<f32>,
@@ -195,6 +204,8 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
     let mut vae = None;
     let mut dit = None;
     let mut planner = None;
+    let mut lora = None;
+    let mut lora_strength = None;
     let mut guidance = None;
     let mut guidance_start = None;
     let mut guidance_end = None;
@@ -312,6 +323,7 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
             "--vae" => set_once(&mut vae, value()?.to_string(), flag)?,
             "--dit" => set_once(&mut dit, value()?.to_string(), flag)?,
             "--planner" => set_once(&mut planner, value()?.to_string(), flag)?,
+            "--lora" => set_once(&mut lora, value()?.to_string(), flag)?,
             "--guidance" => {
                 let text = value()?;
                 let parsed = text
@@ -343,6 +355,15 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
                     "--guidance-end" => set_once(&mut guidance_end, parsed, flag)?,
                     _ => set_once(&mut variation_strength, parsed, flag)?,
                 }
+            }
+            "--lora-strength" => {
+                let text = value()?;
+                let parsed = text
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| (0.0..=1.0).contains(v))
+                    .ok_or_else(|| Error::Usage(format!("{flag} {text:?} is not 0 to 1")))?;
+                set_once(&mut lora_strength, parsed, flag)?;
             }
             "--repaint-start" | "--repaint-end" | "--repaint-strength" => {
                 let text = value()?;
@@ -409,6 +430,8 @@ fn parse_args(args: &[String]) -> Result<GenerateOptions, Error> {
         vae,
         dit,
         planner,
+        lora,
+        lora_strength,
         guidance,
         guidance_start,
         guidance_end,
@@ -592,6 +615,12 @@ fn generate_to_file(store: &Store, options: &GenerateOptions) -> Result<(), Erro
             "--planner is an ACE-Step setting; MiniMax Music 3 does not take it".to_string(),
         ));
     }
+    if options.lora.is_some() || options.lora_strength.is_some() {
+        return Err(Error::Usage(
+            "--lora and --lora-strength are ACE-Step settings; MiniMax Music 3 does not take them"
+                .to_string(),
+        ));
+    }
     let request = text_request(options);
     request
         .validate()
@@ -657,6 +686,9 @@ fn ace_refusals(options: &GenerateOptions) -> Result<(), Error> {
         return Err(Error::Usage(format!(
             "{flag} is a MiniMax Music 3 option; ACE-Step does not take it"
         )));
+    }
+    if options.lora_strength.is_some() && options.lora.is_none() {
+        return Err(Error::Usage("--lora-strength needs --lora".to_string()));
     }
     if options.planner.is_some() && options.source.is_some() {
         return Err(Error::Usage(
@@ -741,10 +773,11 @@ fn generate_ace(
         ));
     }
     let started = std::time::Instant::now();
-    let mut runner = runtime::ace_step15::AceStep15Runner::open_with_parts(
+    let mut runner = runtime::ace_step15::AceStep15Runner::open_with_lora(
         path,
         vae,
         dit,
+        options.lora.as_deref().map(Path::new),
         runtime::ace_step15::Device::Metal,
     )
     .and_then(|runner| match planner {
@@ -803,6 +836,7 @@ fn generate_ace(
             },
         ),
         plan_with_lm: planner.is_some(),
+        lora_strength: options.lora_strength,
     };
     let started = std::time::Instant::now();
     let rendered = runner
@@ -1488,9 +1522,20 @@ mod tests {
             &["--guidance-end", "1.5"],
             &["--dit", "a", "--dit", "b"],
             &["--planner", "a", "--planner", "b"],
+            &["--lora", "a", "--lora", "b"],
+            &["--lora-strength", "1.5"],
+            &["--lora-strength", "-0.1"],
+            &["--lora-strength", "x"],
         ] {
             assert!(with(bad).is_err(), "{bad:?}");
         }
+        // A LoRA and its strength; the strength alone is refused.
+        let adapted = with(&["--lora", "my-lora", "--lora-strength", "0.4"]).unwrap();
+        assert!(ace_refusals(&adapted).is_ok());
+        assert_eq!(adapted.lora.as_deref(), Some("my-lora"));
+        assert_eq!(adapted.lora_strength, Some(0.4));
+        let alone = with(&["--lora-strength", "0.4"]).unwrap();
+        assert!(matches!(ace_refusals(&alone), Err(Error::Usage(m)) if m.contains("--lora")));
         // The planner is for text2music only.
         let planned = with(&["--planner", "ace-step15-lm-06b"]).unwrap();
         assert!(ace_refusals(&planned).is_ok());

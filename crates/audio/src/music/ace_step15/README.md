@@ -137,8 +137,9 @@ in the repository `NOTICE`.
    up to 600 s), so its refusals are 400s. The route still has no fields
    for bpm, key, meter, shift, dcw, restyle or variation.
 
-The SFT and base DiTs with guidance and the 0.6B 5 Hz LM planner are
-**done** (see SFT and base DiTs, 5 Hz LM planner). Later: the 4B planner,
+The SFT and base DiTs with guidance, the 0.6B 5 Hz LM planner and DiT
+LoRA adapters are **done** (see SFT and base DiTs, 5 Hz LM planner, LoRA).
+Later: the 4B planner, LoKr,
 the planner's metadata phase, the base DiT's extract, lego and complete
 tasks, quantized DiT, XL.
 
@@ -510,6 +511,65 @@ step with them (`Text2Music.codes`).
 - Not run: a Metal planned-codes gate (the DiT path is the one the Metal
   text2music and restyle gates cover), the 4B planner, and a listening
   check.
+
+## LoRA (`lora.rs`)
+
+Upstream loads a LoRA with `PeftModel.from_pretrained(model.decoder, path)`
+(`core/generation/handler/lora/lifecycle.py`, `add_lora`) and sets its
+strength by scaling each LoRA layer (`core/lora/scaling.py`; the UI's
+`set_lora_scale` clamps it to 0 through 1). PEFT then runs it unmerged:
+`y = base(x) + lora_B(lora_A(x)) * alpha / r * strength` (`alpha /
+sqrt(r)` with rsLoRA). The port does the same: each targeted DiT
+projection loads as `Proj::Adapted`, the base projection with the two
+factors beside it in f32 (device weights on Metal), and the scaling is read
+from the shared adapter on every call, so a request sets the strength
+without reloading. Strength 0 runs the base alone, exactly.
+
+- Input: the folder upstream's trainer writes, `adapter_config.json`
+  (PEFT, `peft_type` LORA) and `adapter_model.safetensors` with keys
+  `base_model.model.<module>.lora_{A,B}.weight`, the module relative to
+  the decoder (`decoder.` is prefixed to find the checkpoint projection).
+  Upstream's default targets are the attention q, k, v and o projections;
+  any DiT projection loaded through `linear()` can be adapted (the MLP and
+  the time and condition embedders included). The condition encoder is
+  never adapted, as upstream wraps only the decoder.
+- Refused (the adapter is an untrusted file): another `peft_type` (LoKr,
+  LoHa), DoRA, `fan_in_fan_out`, `modules_to_save`, `rank_pattern`,
+  `alpha_pattern`, `layer_replication`, LoRA biases (`bias` other than
+  `none`, `lora_bias`), QALoRA, trainable tokens and target parameters; a
+  rank outside 1 to 1024 or a missing `lora_alpha`; any key that is not a
+  PEFT factor (Diffusers `lora_down`/`lora_up` names included); a dtype
+  other than BF16, F16 and F32; a factor that is not 2-D, is empty, has a
+  rank other than the config's, or holds a value that is not finite; a
+  factor twice for one projection; an A without its B or the other way
+  round; a factor whose shape disagrees with its projection; a target the
+  DiT never loads; and a `base_model_name_or_path` naming a turbo DiT on
+  SFT or base (or the other way round). SFT and base share every shape
+  and no config marker, so an adapter for one loads on the other.
+- Runtime: the open option `lora` (FFI), `AudioSession(loraPath:)`
+  (Swift), `--lora DIR` (CLI). It is never a managed install. A request's
+  `lora_strength` is 0 through 1 (unset 1); each request sets it, so one
+  never inherits another's. A session without a LoRA and every other
+  family refuse `lora_strength`. Admission counts the adapter's values at
+  8 bytes each (host f32 while loading plus the f32 device copy).
+- Gates run: the unit tests in `lora_tests.rs` (config scaling and rsLoRA,
+  every refusal above, the adapted projection against a dense f64 merge
+  within 1e-5 at two strengths, strength 0 equal to the base, a wrong
+  shape and an untaken target refused, the variant check). Mutations: the
+  projection shape guard removed (the wide adapter then panics in
+  `Linear::new`) and the app's strength gate removed both fail.
+- Metal (`tiny_metal_lora_matches_cpu`, tiny DiT, five adapted projections
+  the condition embedder included): velocity 4.4e-7 relative to the CPU
+  path, the adapter moves it by 1.4e-2, and strength 0 equals the base
+  exactly.
+- Real checkpoint (M4 Max, Metal, CLI, one run each): an adapter shaped
+  like upstream's trainer default (r 8, alpha 16, all 192 decoder q, k, v
+  and o projections, random factors) loads on turbo; a 10 s song at
+  strength 0 is byte-identical to the same song without the LoRA, strength
+  1 differs; the same adapter on the SFT DiT is refused. Generate time
+  7.7 s with the LoRA against 7.2 s without (single runs, not a benchmark).
+- Not run: parity against PEFT on the real DiT (the reference venv has no
+  `peft`), any real community adapter, and a listening check.
 
 ## Runtime session (`crates/runtime/src/ace_step15.rs`)
 

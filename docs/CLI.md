@@ -197,6 +197,13 @@ audio codes a second from the caption, lyrics, `--duration` and the musical
 settings, on the CPU, and the DiT renders the song from them. `--source` and
 MiniMax Music 3 refuse it.
 
+`--lora DIR` runs a PEFT LoRA for the DiT beside it, as upstream does: a
+folder holding `adapter_config.json` and `adapter_model.safetensors`.
+`--lora-strength` (0 to 1, default 1) scales it, 0 being the DiT alone; it
+needs `--lora`. Only plain LoRA loads (no DoRA, LoKr, patterns, trained
+biases or extra modules), and an adapter named for the other kind of DiT
+(turbo against SFT or base) is refused. MiniMax Music 3 refuses both flags.
+
 ```sh
 turbospark-music generate \
   --model ace-step15-turbo \

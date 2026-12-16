@@ -450,6 +450,10 @@ mod native {
         /// requests with `plan_with_lm`.
         #[serde(default)]
         planner: Option<String>,
+        /// A PEFT LoRA folder (`adapter_config.json`,
+        /// `adapter_model.safetensors`) for an ACE-Step 1.5 session's DiT.
+        #[serde(default)]
+        lora: Option<String>,
     }
     /// The catalog family of a VAE install an ACE-Step session may load.
     const ACE_STEP15_VAE_FAMILY: &str = "ace_step15_vae";
@@ -485,6 +489,16 @@ mod native {
                 "the planner folder is a {family} install, not an ACE-Step planner"
             )),
             _ => Ok(()),
+        }
+    }
+    /// A `lora` folder is the user's own file, never a catalog install: no
+    /// managed model is an adapter.
+    pub(crate) fn check_lora_install(family: Option<&str>) -> Result<(), String> {
+        match family {
+            Some(family) => Err(format!(
+                "the lora folder is a {family} install, not a LoRA adapter"
+            )),
+            None => Ok(()),
         }
     }
     pub type TsAudioCallback =
@@ -551,6 +565,10 @@ mod native {
                 let family = verify_managed(planner, token, callback, userdata)?;
                 check_planner_install(family.as_deref()).map_err(invalid)?;
             }
+            if let Some(lora) = options.lora.as_deref() {
+                let family = verify_managed(lora, token, callback, userdata)?;
+                check_lora_install(family.as_deref()).map_err(invalid)?;
+            }
             let session = AudioSession::open_with_parts(
                 path.into(),
                 options.task,
@@ -560,6 +578,7 @@ mod native {
                     vae: options.vae.map(Into::into),
                     dit: options.dit.map(Into::into),
                     planner: options.planner.map(Into::into),
+                    lora: options.lora.map(Into::into),
                 },
             )
             .map_err(|e| abi::audio_error(e, false, abi::TS_ERR_OPEN))?;
@@ -1108,6 +1127,16 @@ mod vae_option_tests {
         }
     }
 
+    /// No catalog install is a LoRA adapter.
+    #[test]
+    fn a_lora_is_never_a_managed_install() {
+        assert!(check_lora_install(None).is_ok());
+        for family in ["ace_step15", "ace_step15_dit", "ace_step15_lm", "kokoro"] {
+            let err = check_lora_install(Some(family)).unwrap_err();
+            assert!(err.contains(family), "{err}");
+        }
+    }
+
     /// The option reaches the session: a model that is not ACE-Step refuses
     /// it instead of opening without it.
     #[test]
@@ -1120,6 +1149,7 @@ mod vae_option_tests {
             ("vae", "a VAE choice"),
             ("dit", "a DiT choice"),
             ("planner", "a planner"),
+            ("lora", "a LoRA"),
         ] {
             let options = CString::new(format!(
                 r#"{{"task":"music","allow_portable":true,"{key}":{:?}}}"#,
