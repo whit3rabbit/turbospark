@@ -13,6 +13,8 @@ final class AudioMusicDiTTests: XCTestCase {
     private let miniMax = AudioWorkspaceController.miniMaxMusicAlias
     private let sft = AudioWorkspaceController.sftDiTAlias
     private let base = AudioWorkspaceController.baseDiTAlias
+    private let xlTurbo = AudioWorkspaceController.xlTurboDiTAlias
+    private let xlSFT = AudioWorkspaceController.xlSFTDiTAlias
     private let dit = AudioWorkspaceController.aceStepDiTFamily
 
     private func withController(
@@ -43,7 +45,7 @@ final class AudioMusicDiTTests: XCTestCase {
 
     func testTheDiTAddOnsAreListedButNeverModelChoices() async throws {
         try await withController(installed: [(ace, "ace_step15"), (sft, dit), (base, dit)]) { controller in
-            XCTAssertEqual(controller.aceStepDiTProfiles.map(\.identity.alias), [sft, base])
+            XCTAssertEqual(controller.aceStepDiTProfiles.map(\.identity.alias), [sft, base, xlTurbo, xlSFT])
             XCTAssertTrue(controller.aceStepDiTProfiles.allSatisfy { !$0.capabilities.canRun })
             controller.selectPage(.music)
             XCTAssertEqual(controller.availableProfiles.map(\.identity.alias), [ace, miniMax])
@@ -160,6 +162,68 @@ final class AudioMusicDiTTests: XCTestCase {
         XCTAssertNil(settings.guidanceStart)
         XCTAssertEqual(settings.dcw, true, "an explicit DCW choice is kept")
         XCTAssertEqual(settings, { var s = AudioAceStepSettings(); s.dcw = true; return s }())
+    }
+
+    /// XL turbo replaces the DiT but samples as turbo: no guided settings,
+    /// none sent, turbo's shifts and DCW default. XL SFT is guided like SFT.
+    func testXLTurboIsAReplacingDiTThatStaysTurbo() {
+        var settings = AudioAceStepSettings()
+        settings.selectDiT(sft)
+        settings.shift = 5
+        settings.guidance = 3
+        settings.guidanceStart = 0.2
+        settings.selectDiT(xlTurbo)
+        XCTAssertEqual(settings.dit, xlTurbo)
+        XCTAssertFalse(settings.isGuided)
+        XCTAssertEqual(settings.effectiveSteps, 8)
+        XCTAssertEqual(settings.shiftChoices, [1, 2, 3])
+        XCTAssertTrue(settings.effectiveDCW, "turbo's DCW default")
+        XCTAssertNil(settings.shift)
+        XCTAssertNil(settings.guidance)
+        XCTAssertNil(settings.guidanceStart)
+        XCTAssertNil(settings.guidedSettingsProblem)
+
+        var recipe = AudioRecipe()
+        recipe.aceSettings = settings
+        var turboRequest = AudioRequest(task: .music)
+        turboRequest.steps = 8
+        let request = AudioWorkspaceController.musicRequest(
+            turboRequest, recipe: recipe, family: MusicModelDescriptor.aceStepFamily) { 1 }
+        XCTAssertNil(request.steps)
+        XCTAssertNil(request.guidanceScale)
+        XCTAssertNil(request.guidanceIntervalStart)
+
+        settings.selectDiT(xlSFT)
+        XCTAssertTrue(settings.isGuided)
+        XCTAssertEqual(settings.effectiveSteps, 50)
+        XCTAssertFalse(settings.effectiveDCW)
+        XCTAssertEqual(
+            [sft, base, xlTurbo, xlSFT].map(AceStepVariantSettings.name),
+            ["SFT", "Base", "XL Turbo", "XL SFT"])
+    }
+
+    /// An XL DiT loads about 5.2 GB more than the 2B one, so this Mac's
+    /// longest take and source shrink by that much at 64 MiB and 8 MiB a
+    /// second, and a take turbo admits can be refused on XL.
+    func testAnXLDiTLowersTheMemoryLimits() throws {
+        let gib: UInt64 = 1 << 30
+        let mem = 36 * gib
+        let turbo = MusicMemoryAdvisor.aceStepMaximumSeconds(physicalMemoryBytes: mem)
+        let xl = MusicMemoryAdvisor.aceStepMaximumSeconds(physicalMemoryBytes: mem, dit: xlTurbo)
+        let perSecond = Double(MusicMemoryAdvisor.memoryPerSecondBytes)
+        XCTAssertEqual(turbo - xl, Double(MusicMemoryAdvisor.xlDiTExtraBytes) / perSecond, accuracy: 1)
+        XCTAssertEqual(MusicMemoryAdvisor.aceStepMaximumSeconds(physicalMemoryBytes: mem, dit: sft), turbo)
+        XCTAssertEqual(MusicMemoryAdvisor.aceStepMaximumSeconds(physicalMemoryBytes: mem, dit: xlSFT), xl)
+        // Below the 300 s cap: about 176 s with the 2B DiT, none with XL.
+        XCTAssertEqual(MusicMemoryAdvisor.restyleMaximumSeconds(physicalMemoryBytes: 28 * gib, dit: xlSFT), 0)
+        XCTAssertGreaterThan(MusicMemoryAdvisor.restyleMaximumSeconds(physicalMemoryBytes: 28 * gib), 100)
+
+        let profile = try XCTUnwrap(AudioCatalog.profiles().first { $0.identity.alias == ace })
+        var recipe = AudioRecipe()
+        recipe.durationSeconds = (turbo + xl) / 2
+        XCTAssertNil(MusicMemoryAdvisor.validate(recipe: recipe, profile: profile, physicalMemoryBytes: mem))
+        recipe.aceSettings.selectDiT(xlTurbo)
+        XCTAssertNotNil(MusicMemoryAdvisor.validate(recipe: recipe, profile: profile, physicalMemoryBytes: mem))
     }
 
     func testTheVariantIsKeptOnTheRecipeAndOldRecipesDecode() throws {

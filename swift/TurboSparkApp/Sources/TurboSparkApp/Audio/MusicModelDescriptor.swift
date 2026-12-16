@@ -87,10 +87,11 @@ struct AudioAceStepSettings: Codable, Equatable, Sendable {
     /// Kept on the take, so Run again and Use these settings decode the same way.
     var vae: String? = nil
     /// The DiT add-on install that samples in place of turbo
-    /// (`ace-step15-sft`, `ace-step15-base`). Nil is turbo. Kept on the take.
+    /// (`ace-step15-sft`, `ace-step15-base`, `ace-step15-xl-turbo`,
+    /// `ace-step15-xl-sft`). Nil is turbo. Kept on the take.
     var dit: String? = nil
-    /// SFT and base only, like the three below: the step count (nil is the
-    /// variant's default, `defaultSteps(dit:)`).
+    /// Guided DiTs only (SFT and base, not XL turbo), like the three below:
+    /// the step count (nil is the variant's default, `defaultSteps(dit:)`).
     var steps: Int? = nil
     /// Classifier-free guidance scale (nil is 7; 1 is off).
     var guidance: Double? = nil

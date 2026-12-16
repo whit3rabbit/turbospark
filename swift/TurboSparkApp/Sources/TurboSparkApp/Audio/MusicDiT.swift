@@ -1,19 +1,28 @@
 import Foundation
 import TurboSpark
 
-/// ACE-Step's model variant: the checkpoint's turbo DiT, or the SFT or base
-/// DiT add-on install that the Rust session loads in its place
-/// (`AudioSession(ditPath:)`). Those sample with classifier-free guidance,
-/// two DiT forwards a step, over a step count the user picks.
+/// ACE-Step's model variant: the checkpoint's turbo DiT, or a DiT add-on
+/// install that the Rust session loads in its place
+/// (`AudioSession(ditPath:)`): SFT and base (2B or XL) sample with
+/// classifier-free guidance, two DiT forwards a step, over a step count the
+/// user picks; XL turbo runs turbo's fixed 8 steps on the larger DiT.
 extension AudioWorkspaceController {
     /// The catalog family of a DiT add-on. Never a model of its own.
     nonisolated static let aceStepDiTFamily = "ace_step15_dit"
     nonisolated static let sftDiTAlias = "ace-step15-sft"
     nonisolated static let baseDiTAlias = "ace-step15-base"
+    nonisolated static let xlTurboDiTAlias = "ace-step15-xl-turbo"
+    nonisolated static let xlSFTDiTAlias = "ace-step15-xl-sft"
+    /// The add-on DiTs that sample as turbo does: no guidance, 8 steps. The
+    /// runtime decides it from the DiT's config; this mirrors it for the
+    /// catalog rows the app offers.
+    nonisolated static let turboDiTAliases: Set<String> = [xlTurboDiTAlias]
+    /// The add-on DiTs stored in f32 that load as about twice the 2B DiT.
+    nonisolated static let xlDiTAliases: Set<String> = [xlTurboDiTAlias, xlSFTDiTAlias]
 
-    /// The SFT and base rows the catalog lists, in that order.
+    /// The add-on DiT rows the catalog lists, in this order.
     var aceStepDiTProfiles: [AudioProfile] {
-        [Self.sftDiTAlias, Self.baseDiTAlias].compactMap { alias in
+        [Self.sftDiTAlias, Self.baseDiTAlias, Self.xlTurboDiTAlias, Self.xlSFTDiTAlias].compactMap { alias in
             profiles.first { $0.identity.alias == alias && $0.family == Self.aceStepDiTFamily }
         }
     }
@@ -47,8 +56,8 @@ extension AudioWorkspaceController {
     }
 }
 
-/// The SFT and base DiTs' own settings and limits. Upstream's presets: SFT
-/// 50 steps, base 32, guidance 7 over the whole schedule.
+/// The guided DiTs' own settings and limits. Upstream's presets: SFT (2B or
+/// XL) 50 steps, base 32, guidance 7 over the whole schedule.
 extension AudioAceStepSettings {
     static let turboSteps = 8
     static let stepRange = 1...200
@@ -57,30 +66,34 @@ extension AudioAceStepSettings {
     /// Shifts the guided DiTs take; turbo keeps its trained 1, 2 and 3.
     static let guidedShifts = [1, 2, 3, 4, 5]
 
-    /// Whether the run uses the SFT or base DiT, which takes guidance.
-    var isGuided: Bool { dit != nil }
+    /// Whether the run uses an SFT or base DiT, which takes guidance. XL
+    /// turbo is a replacing DiT but samples as turbo does.
+    var isGuided: Bool {
+        guard let dit else { return false }
+        return !AudioWorkspaceController.turboDiTAliases.contains(dit)
+    }
 
     /// The step count a guided run starts at for `dit`.
     static func defaultSteps(dit: String?) -> Int {
-        dit == AudioWorkspaceController.sftDiTAlias ? 50 : 32
+        [AudioWorkspaceController.sftDiTAlias, AudioWorkspaceController.xlSFTDiTAlias].contains(dit) ? 50 : 32
     }
 
     var effectiveSteps: Int { isGuided ? steps ?? Self.defaultSteps(dit: dit) : Self.turboSteps }
     var effectiveDCW: Bool { dcw ?? !isGuided }
     var shiftChoices: [Int] { isGuided ? Self.guidedShifts : Self.shifts }
 
-    /// Picks a variant, keeping only the settings it takes: turbo drops the
-    /// guided ones and a shift it was not trained on, and a DCW choice that
-    /// matched the old variant's default follows the new one's.
+    /// Picks a variant, keeping only the settings it takes: turbo and XL
+    /// turbo drop the guided ones and a shift they were not trained on, and
+    /// a DCW choice that matched the old variant's default follows the new
+    /// one's.
     mutating func selectDiT(_ alias: String?) {
         guard alias != dit else { return }
         let followsDefault = dcw == nil
         dit = alias
-        if alias == nil {
-            steps = nil; guidance = nil; guidanceStart = nil; guidanceEnd = nil
+        steps = nil
+        if !isGuided {
+            guidance = nil; guidanceStart = nil; guidanceEnd = nil
             if let shift, !Self.shifts.contains(shift) { self.shift = nil }
-        } else {
-            steps = nil
         }
         if followsDefault { dcw = nil }
     }

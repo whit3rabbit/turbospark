@@ -204,7 +204,7 @@ struct AceStepVariantSettings: View {
                     }
                 } label: { Text("Model variant", bundle: .module) }
                     .pickerStyle(.menu).fixedSize()
-                Text("Turbo makes a take in 8 steps. SFT and Base use guidance and run the model twice per step, so a take takes much longer.", bundle: .module)
+                Text("Turbo and XL Turbo make a take in 8 steps. SFT, Base and XL SFT use guidance and run the model twice per step, so a take takes much longer. The XL variants are larger and need about 5 GB more memory.", bundle: .module)
                     .themedFont(.small).foregroundStyle(.appSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let alias = controller.recipe.ace?.dit,
@@ -212,7 +212,7 @@ struct AceStepVariantSettings: View {
                     if controller.installedPaths[alias] == nil {
                         AceStepAddOnDownload(model: model, controller: controller, profile: profile)
                     }
-                    guidedSettings(alias)
+                    if controller.recipe.aceSettings.isGuided { guidedSettings(alias) }
                 }
             }
         }
@@ -220,7 +220,12 @@ struct AceStepVariantSettings: View {
 
     /// The variant's name as upstream's checkpoints spell it.
     static func name(_ alias: String) -> String {
-        alias == AudioWorkspaceController.sftDiTAlias ? "SFT" : "Base"
+        switch alias {
+        case AudioWorkspaceController.sftDiTAlias: "SFT"
+        case AudioWorkspaceController.xlTurboDiTAlias: "XL Turbo"
+        case AudioWorkspaceController.xlSFTDiTAlias: "XL SFT"
+        default: "Base"
+        }
     }
 
     @ViewBuilder

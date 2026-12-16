@@ -736928,133 +736928,133 @@
         }
       }
     },
-    "Turbo makes a take in 8 steps. SFT and Base use guidance and run the model twice per step, so a take takes much longer.": {
+    "Turbo and XL Turbo make a take in 8 steps. SFT, Base and XL SFT use guidance and run the model twice per step, so a take takes much longer. The XL variants are larger and need about 5 GB more memory.": {
       "extractionState": "manual",
       "localizations": {
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يصنع Turbo المقطع في 8 خطوات. يستخدم SFT وBase التوجيه ويشغّلان النموذج مرتين في كل خطوة، لذا يستغرق المقطع وقتًا أطول بكثير."
+            "value": "يصنع Turbo وXL Turbo المقطع في 8 خطوات. تستخدم SFT وBase وXL SFT التوجيه وتشغّل النموذج مرتين في كل خطوة، لذا يستغرق المقطع وقتًا أطول بكثير. متغيرات XL أكبر حجمًا وتحتاج إلى نحو 5 غيغابايت إضافية من الذاكرة."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turbo erstellt einen Take in 8 Schritten. SFT und Base nutzen Guidance und führen das Modell pro Schritt zweimal aus, daher dauert ein Take viel länger."
+            "value": "Turbo und XL Turbo erstellen einen Take in 8 Schritten. SFT, Base und XL SFT nutzen Guidance und führen das Modell pro Schritt zweimal aus, daher dauert ein Take viel länger. Die XL-Varianten sind größer und brauchen etwa 5 GB mehr Speicher."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turbo makes a take in 8 steps. SFT and Base use guidance and run the model twice per step, so a take takes much longer."
+            "value": "Turbo and XL Turbo make a take in 8 steps. SFT, Base and XL SFT use guidance and run the model twice per step, so a take takes much longer. The XL variants are larger and need about 5 GB more memory."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turbo crea una toma en 8 pasos. SFT y Base usan guía y ejecutan el modelo dos veces por paso, así que una toma tarda mucho más."
+            "value": "Turbo y XL Turbo crean una toma en 8 pasos. SFT, Base y XL SFT usan guía y ejecutan el modelo dos veces por paso, así que una toma tarda mucho más. Las variantes XL son más grandes y necesitan unos 5 GB más de memoria."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turbo crée une prise en 8 étapes. SFT et Base utilisent le guidage et exécutent le modèle deux fois par étape, une prise prend donc beaucoup plus de temps."
+            "value": "Turbo et XL Turbo créent une prise en 8 étapes. SFT, Base et XL SFT utilisent le guidage et exécutent le modèle deux fois par étape, une prise prend donc beaucoup plus de temps. Les variantes XL sont plus grandes et demandent environ 5 Go de mémoire en plus."
           }
         },
         "he": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turbo יוצר טייק ב-8 צעדים. SFT ו-Base משתמשים בהנחיה ומריצים את המודל פעמיים בכל צעד, ולכן טייק נמשך הרבה יותר זמן."
+            "value": "Turbo ו-XL Turbo יוצרים טייק ב-8 צעדים. SFT, Base ו-XL SFT משתמשים בהנחיה ומריצים את המודל פעמיים בכל צעד, ולכן טייק נמשך הרבה יותר זמן. גרסאות XL גדולות יותר וצריכות כ-5 GB זיכרון נוסף."
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turbo 8 चरणों में एक टेक बनाता है। SFT और Base मार्गदर्शन का उपयोग करते हैं और हर चरण में मॉडल को दो बार चलाते हैं, इसलिए एक टेक में बहुत अधिक समय लगता है।"
+            "value": "Turbo और XL Turbo 8 चरणों में एक टेक बनाते हैं। SFT, Base और XL SFT मार्गदर्शन का उपयोग करते हैं और हर चरण में मॉडल को दो बार चलाते हैं, इसलिए एक टेक में बहुत अधिक समय लगता है। XL वैरिएंट बड़े हैं और लगभग 5 GB अधिक मेमोरी लेते हैं।"
           }
         },
         "id": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turbo membuat take dalam 8 langkah. SFT dan Base memakai panduan dan menjalankan model dua kali per langkah, jadi satu take jauh lebih lama."
+            "value": "Turbo dan XL Turbo membuat take dalam 8 langkah. SFT, Base, dan XL SFT memakai panduan dan menjalankan model dua kali per langkah, jadi satu take jauh lebih lama. Varian XL lebih besar dan butuh sekitar 5 GB memori lebih banyak."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turbo crea una ripresa in 8 passaggi. SFT e Base usano la guida ed eseguono il modello due volte per passaggio, quindi una ripresa richiede molto più tempo."
+            "value": "Turbo e XL Turbo creano una ripresa in 8 passaggi. SFT, Base e XL SFT usano la guida ed eseguono il modello due volte per passaggio, quindi una ripresa richiede molto più tempo. Le varianti XL sono più grandi e richiedono circa 5 GB di memoria in più."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turbo は 8 ステップでテイクを作ります。SFT と Base はガイダンスを使い、ステップごとにモデルを 2 回実行するため、テイクにかなり時間がかかります。"
+            "value": "Turbo と XL Turbo は 8 ステップでテイクを作ります。SFT、Base、XL SFT はガイダンスを使い、ステップごとにモデルを 2 回実行するため、テイクにかなり時間がかかります。XL 版はサイズが大きく、メモリを約 5 GB 多く使います。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turbo는 8단계로 테이크를 만듭니다. SFT와 Base는 가이던스를 사용하며 단계마다 모델을 두 번 실행하므로 테이크에 훨씬 오래 걸립니다."
+            "value": "Turbo와 XL Turbo는 8단계로 테이크를 만듭니다. SFT, Base, XL SFT는 가이던스를 사용하며 단계마다 모델을 두 번 실행하므로 테이크에 훨씬 오래 걸립니다. XL 변형은 더 크며 메모리가 약 5GB 더 필요합니다."
           }
         },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turbo maakt een take in 8 stappen. SFT en Base gebruiken sturing en draaien het model twee keer per stap, dus een take duurt veel langer."
+            "value": "Turbo en XL Turbo maken een take in 8 stappen. SFT, Base en XL SFT gebruiken sturing en draaien het model twee keer per stap, dus een take duurt veel langer. De XL-varianten zijn groter en hebben ongeveer 5 GB meer geheugen nodig."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turbo tworzy ujęcie w 8 krokach. SFT i Base używają prowadzenia i uruchamiają model dwa razy na krok, więc ujęcie trwa znacznie dłużej."
+            "value": "Turbo i XL Turbo tworzą ujęcie w 8 krokach. SFT, Base i XL SFT używają prowadzenia i uruchamiają model dwa razy na krok, więc ujęcie trwa znacznie dłużej. Warianty XL są większe i potrzebują około 5 GB więcej pamięci."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O Turbo cria uma tomada em 8 passos. SFT e Base usam orientação e executam o modelo duas vezes por passo, então uma tomada demora muito mais."
+            "value": "O Turbo e o XL Turbo criam uma tomada em 8 passos. SFT, Base e XL SFT usam orientação e executam o modelo duas vezes por passo, então uma tomada demora muito mais. As variantes XL são maiores e precisam de cerca de 5 GB a mais de memória."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turbo создает дубль за 8 шагов. SFT и Base используют guidance и запускают модель дважды за шаг, поэтому дубль занимает гораздо больше времени."
+            "value": "Turbo и XL Turbo создают дубль за 8 шагов. SFT, Base и XL SFT используют guidance и запускают модель дважды за шаг, поэтому дубль занимает гораздо больше времени. Варианты XL крупнее и требуют примерно на 5 ГБ больше памяти."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turbo gör en tagning på 8 steg. SFT och Base använder styrning och kör modellen två gånger per steg, så en tagning tar mycket längre tid."
+            "value": "Turbo och XL Turbo gör en tagning på 8 steg. SFT, Base och XL SFT använder styrning och kör modellen två gånger per steg, så en tagning tar mycket längre tid. XL-varianterna är större och behöver ungefär 5 GB mer minne."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turbo bir çekimi 8 adımda üretir. SFT ve Base yönlendirme kullanır ve modeli her adımda iki kez çalıştırır, bu yüzden bir çekim çok daha uzun sürer."
+            "value": "Turbo ve XL Turbo bir çekimi 8 adımda üretir. SFT, Base ve XL SFT yönlendirme kullanır ve modeli her adımda iki kez çalıştırır, bu yüzden bir çekim çok daha uzun sürer. XL varyantları daha büyüktür ve yaklaşık 5 GB daha fazla bellek gerektirir."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turbo створює дубль за 8 кроків. SFT і Base використовують guidance і запускають модель двічі за крок, тому дубль триває значно довше."
+            "value": "Turbo і XL Turbo створюють дубль за 8 кроків. SFT, Base і XL SFT використовують guidance і запускають модель двічі за крок, тому дубль триває значно довше. Варіанти XL більші й потребують приблизно на 5 ГБ більше пам'яті."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turbo tạo một bản thu trong 8 bước. SFT và Base dùng hướng dẫn và chạy mô hình hai lần mỗi bước, nên một bản thu mất nhiều thời gian hơn."
+            "value": "Turbo và XL Turbo tạo một bản thu trong 8 bước. SFT, Base và XL SFT dùng hướng dẫn và chạy mô hình hai lần mỗi bước, nên một bản thu mất nhiều thời gian hơn. Các biến thể XL lớn hơn và cần thêm khoảng 5 GB bộ nhớ."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turbo 用 8 步生成一条音轨。SFT 和 Base 使用引导，每步运行模型两次，因此生成时间长得多。"
+            "value": "Turbo 和 XL Turbo 用 8 步生成一条音轨。SFT、Base 和 XL SFT 使用引导，每步运行模型两次，因此生成时间长得多。XL 版本更大，大约多需要 5 GB 内存。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turbo 以 8 步生成一條音軌。SFT 與 Base 使用引導，每步執行模型兩次，因此生成時間長得多。"
+            "value": "Turbo 與 XL Turbo 以 8 步生成一條音軌。SFT、Base 與 XL SFT 使用引導，每步執行模型兩次，因此生成時間長得多。XL 版本較大，大約多需要 5 GB 記憶體。"
           }
         }
       }

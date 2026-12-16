@@ -216,6 +216,8 @@ struct AudioItemDetailView: View {
         }
         if let dit = ace.dit {
             HStack { Text("Model variant", bundle: .module); Text(verbatim: AceStepVariantSettings.name(dit)) }
+        }
+        if ace.isGuided {
             HStack { Text("Steps", bundle: .module); Text(verbatim: String(ace.effectiveSteps)) }
             HStack {
                 Text("Guidance", bundle: .module)

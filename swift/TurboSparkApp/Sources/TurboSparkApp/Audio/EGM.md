@@ -95,6 +95,7 @@ Children
 - A Music model choice is saved only by a user pick or by restoring a recipe (preset or take), never by the automatic default; its key is separate from Advanced's [AudioWorkspaceMusicModel.swift:selectMusicModel] [AudioWorkspaceController.swift:restoreRecipe].
 - ACE-Step requests carry no frame, context or step settings; seed 0 draws a seed per run, and Run again reuses the take's resolved seed [AudioWorkspaceJobs.swift:musicRequest] [AudioWorkspaceController.swift:runAgain].
 - ACE-Step's duration limit mirrors the Rust memory admission, which stays the authority [MusicMemoryAdvisor.swift:aceStepMaximumSeconds].
+- The recipe's DiT add-on decides guidance and memory: XL turbo samples as turbo (no guided settings sent), and an XL DiT adds its extra resident bytes to every ACE-Step limit [MusicDiT.swift:isGuided] [MusicMemoryAdvisor.swift:aceStepSessionBytes].
 - A run restyles only for ACE-Step, in restyle mode, with a source; otherwise no cover field or PCM is sent. The mode stays in the recipe while another model is picked [MusicRestyle.swift:restyleRun].
 - A restyle sends 48 kHz stereo PCM and no duration; the take records the source's duration and `sourceID` [AudioWorkspaceJobs.swift:musicRequest].
 - A recipe holds the source's asset references, so items, presets and preferences retain the audio after the source item is deleted [AudioLibrary.swift:assetReferences].
