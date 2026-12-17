@@ -148,10 +148,16 @@ mod tests {
         assert_eq!(old.gpu_family, None);
         assert_eq!(old.gpu_neural_accelerators, None);
         #[cfg(target_os = "macos")]
-        if gpu::gpu_caps().is_some() {
+        if let Some(caps) = gpu::gpu_caps() {
+            // The record carries the probe's answer. No floor on the family:
+            // CI's virtual GPU reports Apple5.
             let now = collect();
-            assert!(now.gpu_family.is_some_and(|f| f >= 7), "{now:?}");
-            assert!(now.gpu_neural_accelerators.is_some(), "{now:?}");
+            assert_eq!(now.gpu_family, Some(caps.apple_family), "{now:?}");
+            assert_eq!(
+                now.gpu_neural_accelerators,
+                Some(caps.neural_accelerators),
+                "{now:?}"
+            );
         }
     }
 
