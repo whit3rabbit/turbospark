@@ -192,7 +192,10 @@ struct AudioItemDetailView: View {
                     if !item.recipe.text.isEmpty { Text(item.recipe.text).textSelection(.enabled) }
                     if !item.recipe.caption.isEmpty { Text(item.recipe.caption).textSelection(.enabled) }
                     if !item.recipe.lyrics.isEmpty { Text(item.recipe.lyrics).textSelection(.enabled) }
-                    HStack { Text("Seed", bundle: .module); Text(verbatim: String(item.recipe.seed)) }
+                    HStack { Text("Seed", bundle: .module); Text(verbatim: String(item.displaySeed)) }
+                    if let ace = item.recipe.ace {
+                        aceSettings(ace, planned: item.recipe.plansWithLM(family: MusicModelDescriptor.aceStepFamily))
+                    }
                     if let parent = controller.items.first(where: { $0.id == item.sourceID }) {
                         Button { controller.select(parent) } label: {
                             Label { Text(parent.title) } icon: { Image(systemName: "arrow.turn.up.left") }
@@ -200,6 +203,52 @@ struct AudioItemDetailView: View {
                     }
                 }.themedFont(.small).padding(.top, 8)
             } label: { Text("Saved settings and source", bundle: .module) }
+        }
+    }
+
+    /// ACE-Step's musical settings as the take asked for them. Unset values
+    /// were left to the model and are not shown.
+    @ViewBuilder private func aceSettings(_ ace: AudioAceStepSettings, planned: Bool) -> some View {
+        if let bpm = ace.bpm { HStack { Text("BPM", bundle: .module); Text(verbatim: String(bpm)) } }
+        if let key = ace.keyScale { HStack { Text("Key", bundle: .module); AudioAceStepSettings.keyName(key) } }
+        if let meter = ace.timeSignature {
+            HStack { Text("Time signature", bundle: .module); Text(verbatim: AudioAceStepSettings.meterName(meter)) }
+        }
+        if let dit = ace.dit {
+            HStack { Text("Model variant", bundle: .module); Text(verbatim: AceStepVariantSettings.name(dit)) }
+        }
+        if ace.isGuided {
+            HStack { Text("Steps", bundle: .module); Text(verbatim: String(ace.effectiveSteps)) }
+            HStack {
+                Text("Guidance", bundle: .module)
+                Text(ace.guidance ?? AudioAceStepSettings.defaultGuidance, format: .number)
+            }
+            if ace.guidanceStart != nil || ace.guidanceEnd != nil {
+                HStack {
+                    Text("Guidance start", bundle: .module); Text(ace.guidanceStart ?? 0, format: .number)
+                    Text("Guidance end", bundle: .module); Text(ace.guidanceEnd ?? 1, format: .number)
+                }
+            }
+        }
+        if planned { Text("Planned with LM", bundle: .module) }
+        if let lora = ace.lora {
+            HStack {
+                Text("LoRA", bundle: .module)
+                Text(verbatim: (lora as NSString).lastPathComponent)
+                Text(ace.effectiveLoRAStrength, format: .percent.precision(.fractionLength(0)))
+            }
+            .help(Text(verbatim: lora))
+        }
+        if let shift = ace.shift { HStack { Text("Timestep shift", bundle: .module); Text(verbatim: String(shift)) } }
+        if let language = ace.vocalLanguage {
+            HStack { Text("Vocal language", bundle: .module); Text(verbatim: language) }
+        }
+        if let variation = ace.variation {
+            HStack {
+                Text("Variation strength", bundle: .module)
+                Text(variation.strength, format: .number.precision(.fractionLength(2)))
+            }
+            HStack { Text("Variation seed", bundle: .module); Text(verbatim: String(variation.seed)) }
         }
     }
 
@@ -255,6 +304,17 @@ struct AudioItemDetailView: View {
             if item.hasPlayableAudio && item.kind == .voiceover {
                 Button { controller.reuseVoice(item) } label: { Text("Use as reference voice", bundle: .module) }
                     .disabled(controller.isBusy || controller.hasRecordingActivity)
+            }
+            if item.kind == .music {
+                Button { controller.useSettings(of: item) } label: { Text("Use these settings", bundle: .module) }
+                    .disabled(controller.isBusy || controller.hasRecordingActivity)
+                if controller.canRestyle(item) {
+                    Button { controller.restyleTake(item) } label: { Text("Restyle this take", bundle: .module) }
+                        .disabled(controller.isBusy || controller.hasRecordingActivity)
+                }
+                MusicRepaintActions(controller: controller, item: item)
+                    .disabled(controller.isBusy || controller.hasRecordingActivity)
+                MusicVariationMenu(controller: controller, item: item)
             }
             Button { controller.duplicateSelected() } label: { Text("Duplicate with changes", bundle: .module) }
                 .disabled(controller.isBusy || controller.hasRecordingActivity)

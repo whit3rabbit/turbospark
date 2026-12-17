@@ -1,0 +1,24 @@
+[
+ {
+  "caption": "Upbeat synth-pop with bright analog pads, punchy drums and a catchy female vocal",
+  "lyrics": "[Verse]\nCity lights are calling me tonight\nEvery corner glowing bright\n\n[Chorus]\nWe run, we run until the morning sun",
+  "bpm": 120,
+  "keyscale": "F# minor",
+  "timesignature": "4",
+  "duration": 12.0,
+  "cond_text": "<|im_start|>system\n# Instruction\nGenerate audio semantic tokens based on the given conditions:\n\n<|im_end|>\n<|im_start|>user\n# Caption\nUpbeat synth-pop with bright analog pads, punchy drums and a catchy female vocal\n\n# Lyric\n[Verse]\nCity lights are calling me tonight\nEvery corner glowing bright\n\n[Chorus]\nWe run, we run until the morning sun\n<|im_end|>\n<|im_start|>assistant\n<think>\nbpm: 120\nduration: 12\nkeyscale: F# minor\ntimesignature: 4\n</think>\n\n",
+  "uncond_text": "<|im_start|>system\n# Instruction\nGenerate audio semantic tokens based on the given conditions:\n\n<|im_end|>\n<|im_start|>user\nNO USER INPUT<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+  "name": "meta"
+ },
+ {
+  "caption": "Slow acoustic folk ballad with fingerpicked guitar",
+  "lyrics": "[Instrumental]",
+  "bpm": null,
+  "keyscale": null,
+  "timesignature": null,
+  "duration": 10.5,
+  "cond_text": "<|im_start|>system\n# Instruction\nGenerate audio semantic tokens based on the given conditions:\n\n<|im_end|>\n<|im_start|>user\n# Caption\nSlow acoustic folk ballad with fingerpicked guitar\n\n# Lyric\n[Instrumental]\n<|im_end|>\n<|im_start|>assistant\n<think>\nduration: 10\n</think>\n\n",
+  "uncond_text": "<|im_start|>system\n# Instruction\nGenerate audio semantic tokens based on the given conditions:\n\n<|im_end|>\n<|im_start|>user\nNO USER INPUT<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+  "name": "duration_only"
+ }
+]

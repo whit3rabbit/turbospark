@@ -24,7 +24,10 @@ top bar's recording badge returns to the page or mode that started the
 capture. Use the Record page for Sound takes and hand-picked sources.
 
 Scrub a saved take's waveform to seek, or use the Playback position slider.
-The slider also works when a waveform preview is unavailable. A transcript
+The slider also works when a waveform preview is unavailable. A generated take
+saves its waveform overview with its audio, so a long take draws without
+decoding; older and imported audio decode as before, up to 300 s and 64 MiB
+of samples. A transcript
 timestamp seeks to its segment, which is highlighted while the playhead is
 within it. The take's Export menu offers the audio file and any available
 transcript formats. Use Play beside a take to audition it from a list.
@@ -286,11 +289,25 @@ MiniMax keeps its frame, context, seed, and step settings. ACE-Step differs:
 - Generation settings hold the seed, timestep shift (1, 2, or 3; default 3),
   and DCW (on by default). The step count is fixed at 8. Seed 0 draws a new
   seed for each take, and Run again reuses the drawn one.
+- Take details show the seed a take ran with and its musical settings. Each
+  take's menu has **Use these settings** (back into the editor without
+  running) and, when the take is 6 to 300 s, **Restyle this take**,
+  **Repaint a section**, **Extend this take** and, while the take plays,
+  **Regenerate from here**. The repaint actions set up Repaint mode and do not
+  run. The Takes
+  list can show favorites first, and a Duplicate with changes copy stays
+  listed as a draft.
+- **Make a variation** (Subtle or Strong) runs a take again with its own seed
+  plus a new variation seed mixed in at strength 0.1 or 0.5 (upstream's
+  retake). The new take saves both, and Run again repeats it. Restoring a
+  variation take into the editor drops the variation, because the editor has
+  no control for it.
 - If the model cut the caption or lyrics to its token limit, the page says so
   after saving the take.
 
-With ACE-Step selected, a **Create** / **Restyle** switch sits above the
-description. Restyle renders an existing song again in the described style:
+With ACE-Step selected, a **Create** / **Restyle** / **Repaint** switch sits
+above the description. Restyle renders an existing song again in the described
+style:
 
 - The source is dropped on its card, imported (it also lands in the library),
   or picked from the library (finished items with audio, favorites first, then
@@ -312,13 +329,82 @@ description. Restyle renders an existing song again in the described style:
 
 Restyle follows melody, rhythm and arrangement. It is not voice conversion,
 and nothing promises that the singer's voice survives. It has had no listening
-test. Repaint, reference-audio timbre, flow edit, upstream's 5 Hz LM "Simple
-mode", and batch takes are not offered.
+test. Reference-audio timbre, flow edit, and upstream's 5 Hz LM "Simple mode"
+are not offered, and a restyle runs one take at a time.
+
+Repaint uses the same source picker and regenerates one section of the song:
+
+- **Section (seconds)** sets the start and end. A new source starts at its
+  second half. The start may be the song's end and the end may pass it, which
+  extends the song (to at most 600 s); the take is as long as the longer of
+  the two.
+- **Blend into the song** (default 50%) is `1 - repaint_strength`: higher
+  keeps more of the source around the section's edges.
+- Outside the section the take is the source itself: upstream's waveform
+  splice puts the source audio back with a short crossfade.
+- Memory admission sizes an extend by its end. A repaint, like a restyle,
+  runs one take at a time and has had no listening test.
+
+**Decoder** (ACE-Step, in Generation settings) picks the VAE that decodes the
+song and encodes a restyle or repaint source: **Official** (the checkpoint's)
+or **ScragVAE**, a community fine-tune that changes how songs sound, not what
+the model writes. ScragVAE is a separate 674.8 MB download offered right there
+once chosen, and the run waits for it rather than falling back to the official
+decoder. The choice is kept on the take, so Run again decodes the same way. The
+model menus never list it as a model.
+
+**Model variant** (ACE-Step, in Generation settings) picks the DiT that
+samples the song: **Turbo** (the checkpoint's, 8 steps), or the **SFT**,
+**Base**, **XL Turbo** or **XL SFT** add-on (4.79 GB each for SFT and Base,
+19.95 GB each for the XL pair, offered for download right there once chosen;
+the run waits for it rather than falling back to Turbo). XL Turbo samples as
+Turbo does (8 steps, no guidance) on the larger DiT. SFT, Base and XL SFT use
+guidance and run the model twice per step, so a take takes much longer. The
+XL variants load about 5.2 GB more than the others, which lowers the longest
+take, restyle source and extended song this Mac admits. The guided ones
+add **Steps** (1 to 200, starting at 50 for SFT and XL SFT and 32 for Base,
+upstream's presets), **Guidance** (1 to 15, default 7) and **Guidance start** and
+**Guidance end** (0 to 1, the part of the run guidance applies to), and the
+timestep shift goes up to 5. DCW defaults off for them, as upstream. Switching
+back to Turbo or XL Turbo drops the guided settings and any shift above 3.
+The choice and its settings are kept on the take and shown in its details, and
+the model menus never list the add-on DiTs as models.
+
+**Plan with LM** (ACE-Step, in Generation settings, hidden in Restyle and
+Repaint) has the 5 Hz language model plan the song first, from the caption,
+lyrics, length and musical settings; the model then renders that plan. The
+planner is a separate 1.35 GB download offered right there once chosen, and
+the run waits for it rather than running without a plan. Planning runs on
+the CPU before the steps, shown as "Planning the song" with its own bar, and
+adds time and memory. Turning it on or off reopens the model. The choice is
+kept on the take ("Planned with LM" in its details), and the model menus
+never list the planner as a model.
+
+**LoRA** (ACE-Step, in Generation settings, every mode) runs a LoRA the user
+picks with Choose LoRA..., a folder holding `adapter_config.json` and
+`adapter_model.safetensors`, beside the model. A folder without both files
+is not taken. LoRA strength (0 to 100%, default 100%) scales it per take
+without reopening the model; choosing another folder or Remove reopens it.
+The folder and strength are kept on the take and shown in its details. A
+folder that is gone when a take runs stops the run with "The LoRA folder is
+missing" rather than running without it. The runtime refuses any adapter
+that is not plain LoRA or was trained for the other kind of DiT.
+
+**Takes per run** (1 to 4, beside Generate) queues that many takes, one after
+another, with "Take 2 of 4" while they run. Seed 0 gives each take its own
+seed (ACE-Step draws one per run; MiniMax, which reads 0 as a fixed seed, gets
+a drawn one per take). A fixed seed counts up, so a batch can be repeated.
+Cancel or any failed take ends the batch. Restyle is not batched, because each
+restyle run reloads the model.
 
 Presets and Duplicate with changes make experiments repeatable.
 
 WAV export preserves the selected output rate. The video preset resamples to
-48 kHz, and M4A is available for sharing. Text, SRT, WebVTT, and structured JSON
+48 kHz, and M4A is available for sharing. **Match loudness (-16 LUFS)** in the
+save dialog (off by default) measures the rendered file's BS.1770-4
+integrated loudness and applies one gain toward -16 LUFS, lowered so the
+sample peak stays at -1 dBFS, so a very peaky mix can land below -16. There is
+no limiter and no true-peak oversampling. Only the exported copy changes. Text, SRT, WebVTT, and structured JSON
 exports use the selected saved transcript. Individual tracks or sections can be
 exported separately. TurboSpark does not edit or mux video.
 

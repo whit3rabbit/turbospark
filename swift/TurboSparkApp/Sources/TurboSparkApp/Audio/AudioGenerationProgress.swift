@@ -5,7 +5,7 @@ import TurboSpark
 /// of total runtime. Depth repeats per frame; denoising and decoding repeat
 /// per chunk. Neither may reset the parent progress bar.
 struct AudioGenerationProgress {
-    enum Phase: Int { case preparing, composing, rendering, saving }
+    enum Phase: Int { case preparing, planning, composing, rendering, saving }
     private(set) var phase: Phase = .preparing
     private(set) var completed = 0
     private(set) var total: Int?
@@ -25,6 +25,7 @@ struct AudioGenerationProgress {
     var title: String {
         switch phase {
         case .preparing: return AppStrings.localized("Encoding prompt")
+        case .planning: return AppStrings.localized("Planning the song")
         case .composing: return AppStrings.localized("Generating music")
         case .rendering: return AppStrings.localized("Rendering audio")
         case .saving: return AppStrings.localized("Saving audio")
@@ -32,7 +33,9 @@ struct AudioGenerationProgress {
     }
 
     var counter: String? {
-        guard let total else { return nil }
+        // The planner's count is of audio codes, which mean nothing to read;
+        // the bar alone shows how far it is.
+        guard let total, phase != .planning else { return nil }
         let label = countsSteps
             ? AppStrings.localized("Steps")
             : phase == .composing ? AppStrings.localized("Frames") : AppStrings.localized("Chunks")
@@ -66,11 +69,18 @@ struct AudioGenerationProgress {
                     : AppStrings.localized("Decoding")
                 detail = "\(label): \(max(0, min(count, event.completed))) / \(count)"
             }
-        // ACE-Step: source (restyle), text, condition, dit_step (steps done), decode.
+        // ACE-Step: plan (codes written, Plan with LM), source (restyle),
+        // text, condition, dit_step (steps done), decode.
+        case "plan":
+            guard phase.rawValue <= Phase.planning.rawValue else { return }
+            phase = .planning
+            advance(event.completed, total: event.total)
         case "source", "text", "condition":
             guard phase == .preparing else { return }
         case "dit_step":
             guard phase.rawValue <= Phase.composing.rawValue else { return }
+            // The plan's count is not the steps'.
+            if phase == .planning { completed = 0; total = nil }
             phase = .composing
             countsSteps = true
             advance(event.completed, total: event.total)

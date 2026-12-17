@@ -29,7 +29,10 @@ enum AudioExportPreset: String, CaseIterable, Sendable {
 final class AudioExportPanel: NSObject {
     let panel = NSSavePanel()
     let formatPicker = NSPopUpButton(frame: .zero, pullsDown: false)
+    /// Off by default: a plain export stays the take's own samples.
+    let loudnessToggle = NSButton(checkboxWithTitle: AppStrings.localized("Match loudness (-16 LUFS)"), target: nil, action: nil)
     private(set) var preset: AudioExportPreset
+    var matchesLoudness: Bool { loudnessToggle.state == .on }
 
     init(title: String, preset: AudioExportPreset = .nativeWAV) {
         self.preset = preset
@@ -46,7 +49,9 @@ final class AudioExportPanel: NSObject {
         formatPicker.action = #selector(changeFormat)
         formatPicker.setAccessibilityLabel(AppStrings.localized("Format"))
         let label = NSTextField(labelWithString: AppStrings.localized("Format"))
-        let accessory = NSStackView(views: [label, formatPicker])
+        loudnessToggle.state = .off
+        loudnessToggle.toolTip = AppStrings.localized("Raises or lowers the whole file to a common streaming level, never past -1 dBFS. The saved take is unchanged.")
+        let accessory = NSStackView(views: [label, formatPicker, loudnessToggle])
         accessory.spacing = 12
         accessory.edgeInsets = NSEdgeInsets(top: 12, left: 0, bottom: 12, right: 0)
         accessory.setFrameSize(accessory.fittingSize)

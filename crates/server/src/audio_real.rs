@@ -365,26 +365,11 @@ fn run(engine: Engine, queue: Receiver<Work>) {
                 }
                 let mut samples = Vec::new();
                 let result = engine
-                    .execute(
-                        AudioRequest {
-                            task: native_task(AudioTask::Music),
-                            caption: request.caption,
-                            lyrics: request.lyrics,
-                            duration_seconds: request.duration_seconds,
-                            max_frames: request.max_frames,
-                            context_size: request.context_size,
-                            steps: request.steps,
-                            seed: request.seed,
-                            ..AudioRequest::default()
-                        },
-                        vec![],
-                        cancel,
-                        |event| {
-                            if let AudioEvent::Pcm(pcm) = event {
-                                samples.extend_from_slice(&pcm);
-                            }
-                        },
-                    )
+                    .execute(music_request(&request), vec![], cancel, |event| {
+                        if let AudioEvent::Pcm(pcm) = event {
+                            samples.extend_from_slice(&pcm);
+                        }
+                    })
                     .map_err(failed)
                     .and_then(|r| {
                         let format = r
@@ -433,6 +418,21 @@ fn spawn_worker(id: &str, task: AudioTask, dir: PathBuf) -> Result<Arc<Worker>, 
         },
         tx,
     }))
+}
+
+/// The engine request for `POST /v1/audio/generate`, for every music family.
+fn music_request(text: &TextGenerateRequest) -> runtime::native_audio::AudioRequest {
+    runtime::native_audio::AudioRequest {
+        task: native_task(AudioTask::Music),
+        caption: text.caption.clone(),
+        lyrics: text.lyrics.clone(),
+        duration_seconds: text.duration_seconds,
+        max_frames: text.max_frames,
+        context_size: text.context_size,
+        steps: text.steps,
+        seed: text.seed,
+        ..runtime::native_audio::AudioRequest::default()
+    }
 }
 
 /// What an installed alias does, from the bundled catalogs. Aliases the
@@ -663,9 +663,12 @@ impl AudioProvider for RealAudioProvider {
                 seed: request.seed,
             };
             // The runner validates ranges again; surface its refusal as the
-            // caller's mistake before queueing a minutes-long job.
-            text.validate()
-                .map_err(|e| AudioError::Invalid(e.to_string()))?;
+            // caller's mistake before queueing a minutes-long job. The loaded
+            // family decides: Music 3's ranges, or ACE-Step's (steps 8 only,
+            // no context_size or max_frames, up to 600 s).
+            let family = worker.info.family.clone().unwrap_or_default();
+            runtime::native_audio::validate_request(&family, &music_request(&text), &[])
+                .map_err(AudioError::Invalid)?;
             let (reply, rx) = oneshot::channel();
             let cancellation = CancelOnDrop(runtime::native_audio::AudioCancel::default());
             worker.submit(Work::Generate {
@@ -883,6 +886,34 @@ mod tests {
         assert!(validate(&native, &samples)
             .unwrap_err()
             .contains("1 through 30 seconds"));
+    }
+
+    /// `POST /v1/audio/generate` checks a request against the loaded music
+    /// family, so an ACE-Step install is not held to Music 3's ranges and its
+    /// own refusals arrive as 400s instead of engine failures.
+    #[test]
+    fn generate_requests_are_checked_against_the_loaded_family() {
+        let ace = runtime::native_audio::ACE_STEP15_FAMILY;
+        let music3 = runtime::native_audio::MUSIC3_FAMILY;
+        let check = |family: &str, edit: &dyn Fn(&mut TextGenerateRequest)| {
+            let mut text = TextGenerateRequest::new("warm piano", "[instrumental]");
+            text.duration_seconds = Some(30.0);
+            edit(&mut text);
+            runtime::native_audio::validate_request(family, &music_request(&text), &[])
+        };
+        check(ace, &|_| {}).unwrap();
+        check(music3, &|_| {}).unwrap();
+
+        let steps = |t: &mut TextGenerateRequest| t.steps = Some(20);
+        assert!(check(ace, &steps).is_err(), "ACE-Step runs 8 steps only");
+        check(music3, &steps).unwrap();
+
+        let long = |t: &mut TextGenerateRequest| t.duration_seconds = Some(500.0);
+        check(ace, &long).unwrap();
+        assert!(check(music3, &long).is_err(), "Music 3 stops at 360 s");
+
+        let context = |t: &mut TextGenerateRequest| t.context_size = Some(4_096);
+        assert!(check(ace, &context).is_err());
     }
 
     /// Every other family would ignore a sampler field, so the shared guard

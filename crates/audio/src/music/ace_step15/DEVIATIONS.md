@@ -65,6 +65,88 @@ bit for bit, and why that is accepted.
   (it rounds kernel phase offsets through f32; the shared resampler does
   not).
 - `cover_strength` defaults to 0.5; upstream's API default is 1.0.
+- Variation (upstream `retake_variance`): the second draw comes from our
+  generator, and the variation seed is required. Upstream draws a random
+  one when `retake_seed` is empty; the app draws it instead and saves it
+  with the take, so Run again repeats the variation.
+- Repaint: only upstream's "balanced" strength mode; "aggressive" (no
+  waveform splice) is not exposed. A start before 0 (a left extend) and a
+  start past the source end are refused; upstream left-pads and
+  right-pads for them. A repaint takes no cover strengths. Its VAE
+  posterior draw comes from the request seed, as for a restyle.
+
+## Guidance (SFT and base DiTs)
+
+- Only upstream's default guided path is ported: APG with the Euler ODE.
+  ADG, Heun, the SDE sampler, velocity norm clamping and velocity EMA are
+  not, and a request cannot select them.
+- The null-condition forward runs as a second call, not a batch of two,
+  and is skipped at steps outside the guidance interval (upstream runs the
+  batch every step and drops the null row). The guided velocity is the
+  same; skipped steps leave the momentum untouched, as upstream does.
+- APG norms accumulate in f64 and are cast to f32 before the clip factor;
+  the projection runs in f64 as upstream's does. Worst difference on the
+  fixtures 1.7e-7.
+- Unset steps default to 32 for both DiTs; upstream's UI presets use 50 for
+  SFT and 32 for base. The app sends its own per-model default.
+- The base DiT's extract, lego and complete tasks and the flow-edit
+  sampler are not ported.
+
+## Planner (5 Hz LM)
+
+- Only the codes phase is ported. Upstream's metadata phase (the LM
+  filling in bpm, key, meter, duration and language under a constrained
+  decoder) is not: a request's unset values stay out of the think block,
+  so they are left to the DiT rather than written by the LM.
+- Draws come from the repository's SplitMix64 generator seeded by the
+  request's seed, not torch's generator, so a seed does not reproduce an
+  upstream take. The gates compare logits teacher-forced on upstream's own
+  codes and then feed those codes to the DiT.
+- The conditional and unconditional rows keep separate KV caches instead
+  of upstream's left-padded batch of two. Each row sees the same tokens at
+  the same positions, so the logits are the same (2e-6 on the gate).
+- The top-p cut accumulates sorted softmax in f64 while torch uses f32.
+  Near the 0.9 crossing the two can keep a different token or two; the
+  probability mass of those edge tokens was at most 4.5e-5 over 48 steps.
+- The planner runs on the host in f32, not on Metal and not in BF16.
+- Upstream's repetition penalty and top-k are off in its UI defaults and
+  are not ported; a request cannot set the planner's temperature, CFG or
+  top-p (fixed at upstream's 0.85, 2.0 and 0.9).
+
+## LoRA
+
+- Upstream takes a PEFT folder or a LoKr adapter; only plain PEFT LoRA is
+  ported. Upstream also accepts PEFT features this port refuses (DoRA,
+  rank and alpha patterns, extra trained modules); PEFT would run them,
+  this port refuses them rather than running something different.
+- Upstream does not check which DiT an adapter was trained on; this port
+  refuses an adapter whose `base_model_name_or_path` names a turbo DiT on
+  SFT or base, or the other way round (as ACE-Music's `lora.py` does).
+- The factors run in f32. Upstream casts the PEFT-wrapped decoder to the
+  model dtype (bf16 on its GPU paths), so its LoRA branch rounds to bf16;
+  ours does not.
+- One adapter per session. Upstream can hold several named adapters and
+  switch between them; here a new adapter reopens the session.
+
+## XL DiTs
+
+- The XL checkpoints store every tensor in f32 (19.95 GB). This port rounds
+  each one to bf16 at load (round to nearest even, NaN kept, overflow to
+  infinity, as torch's `.to(torch.bfloat16)` does) and keeps the rounded
+  values in f32 on the CPU path. Upstream runs them as stored on CPU and in
+  the dtype its handler picks on a GPU. The references round the model's
+  parameters the same way, so the gates measure the port, not the rounding.
+- The reference modeling code is the checkpoint's own file at the pinned
+  revision (`modeling_acestep_v15_xl_turbo.py` or `..._xl_base.py`, as its
+  `auto_map` names), plus upstream's `acestep/models/xl_turbo` copy for the
+  DCW sampler. The git copy adds DCW, retake, flow-edit and an
+  `infer_steps` schedule (at most 20 steps); the references use none of
+  these but DCW, and only in the DCW reference.
+- `auto_map` and `encoder_hidden_size` must agree (an `_xl_` module exactly
+  when the key is present), and a tensor name found in two shards is
+  refused; upstream's loader would take either.
+- An adapter whose base model names an XL DiT is refused on the 2B DiT and
+  the other way round; upstream does not check.
 
 ## Tokenizer and cover
 

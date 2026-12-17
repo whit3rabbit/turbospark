@@ -55,6 +55,17 @@ struct MusicModelDescriptor: Equatable, Sendable {
 
 /// ACE-Step's own request settings. Every member is optional: nil leaves the
 /// model's default, and recipes saved before a setting existed still decode.
+/// A take near another one: the same seed's noise mixed with a second seed's
+/// (upstream ACE-Step `retake_variance`). Strength 0 repeats the take.
+struct AudioMusicVariation: Codable, Equatable, Sendable {
+    var seed: UInt64
+    var strength: Double
+
+    /// Upstream's retake control calls 0.05 to 0.15 subtle and 0.5 up strong.
+    static let subtle = 0.1
+    static let strong = 0.5
+}
+
 struct AudioAceStepSettings: Codable, Equatable, Sendable {
     var bpm: Int? = nil
     /// "C major", "F# minor". Written into the prompt as is.
@@ -63,10 +74,40 @@ struct AudioAceStepSettings: Codable, Equatable, Sendable {
     var timeSignature: String? = nil
     /// Lyric language code. Nil is English, the model's default.
     var vocalLanguage: String? = nil
-    /// Timestep shift: 1, 2 or 3. Nil is 3.
+    /// Timestep shift: 1, 2 or 3 for turbo, up to 5 for SFT and base. Nil is 3.
     var shift: Int? = nil
-    /// The sampler correction upstream enables for turbo. Nil is on.
+    /// The sampler correction upstream enables for turbo. Nil is on for
+    /// turbo and off for SFT and base, as upstream defaults them.
     var dcw: Bool? = nil
+    /// Set only by Make a variation, on the take it produces. The editor has
+    /// no control for it, so restoring a recipe drops it.
+    var variation: AudioMusicVariation? = nil
+    /// The VAE add-on install that encodes sources and decodes the song
+    /// (`ace-step15-scragvae`). Nil is the checkpoint's own, the official one.
+    /// Kept on the take, so Run again and Use these settings decode the same way.
+    var vae: String? = nil
+    /// The DiT add-on install that samples in place of turbo
+    /// (`ace-step15-sft`, `ace-step15-base`, `ace-step15-xl-turbo`,
+    /// `ace-step15-xl-sft`). Nil is turbo. Kept on the take.
+    var dit: String? = nil
+    /// Guided DiTs only (SFT and base, not XL turbo), like the three below:
+    /// the step count (nil is the variant's default, `defaultSteps(dit:)`).
+    var steps: Int? = nil
+    /// Classifier-free guidance scale (nil is 7; 1 is off).
+    var guidance: Double? = nil
+    /// Guidance applies at schedule timesteps from this one to `guidanceEnd`,
+    /// 0 to 1, 1 being the start of the run (nil is 0 and 1).
+    var guidanceStart: Double? = nil
+    var guidanceEnd: Double? = nil
+    /// Plan with LM: the 5 Hz LM planner add-on (`ace-step15-lm-06b`)
+    /// writes the song's audio codes first and the DiT renders them. Nil is
+    /// off. Kept on the take; a restyle or repaint never plans.
+    var plan: Bool? = nil
+    /// A PEFT LoRA folder the user chose, run beside the DiT
+    /// (`MusicLoRA.swift`). Nil is none. Kept on the take, with its strength
+    /// (nil is 1, 0 through 1); a folder that is later gone stops the run.
+    var lora: String? = nil
+    var loraStrength: Double? = nil
 
     static let bpmRange = 30...300
     static let defaultShift = 3

@@ -155,8 +155,7 @@ notes](../crates/audio/src/music/minimax_music3/README.md).
 music family that `turbospark-music generate` runs on Metal, 48 kHz stereo. It
 needs `--duration` (up to 600 s) unless `--source` is given, and takes
 `--language CODE` (default `en`). The schedule is fixed at 8 steps, so
-`--precision`, `--flow-*` and `--steps` other than 8 are refused. Repaint is not
-implemented. The CLI has no flags
+`--precision`, `--flow-*` and `--steps` other than 8 are refused. The CLI has no flags
 for BPM, key, time signature, shift or DCW: it runs shift 3 with DCW on (the
 app's Music page and audio sessions take them). The standalone server's
 `/v1/audio/generate` route is documented for MiniMax Music 3 only. See the [module README](../crates/audio/src/music/ace_step15/README.md).
@@ -169,6 +168,45 @@ is duplicated, the first two channels are kept, and other rates are resampled to
 that follow the source. `--cover-noise-strength S` (0 to 1, default 0) starts
 nearer the source's sound and runs fewer steps. Both need `--source`, and
 MiniMax Music 3 refuses all three flags.
+
+`--repaint-start S --repaint-end S` with `--source` regenerates that section
+and keeps the rest; an end past the song's end extends it (up to 600 s).
+`--repaint-strength S` (0 to 1, default 0.5) sets how much of the source the
+section's edges keep. `--variation-seed N --variation-strength S` blends a
+second seed's noise into `--seed`'s for a close variation.
+
+`--vae ALIAS_OR_DIR` decodes (and encodes `--source`) with another VAE:
+`ace-step15-scragvae` (`turbospark-model pull-audio ace-step15-scragvae`, an
+MIT community fine-tune) or a folder holding `config.json` and
+`diffusion_pytorch_model.safetensors`. It changes how the song sounds, not the
+latents. MiniMax Music 3 refuses it.
+
+`--dit ALIAS_OR_DIR` replaces the turbo DiT with `ace-step15-sft`,
+`ace-step15-base`, `ace-step15-xl-turbo` or `ace-step15-xl-sft`
+(`turbospark-model pull-audio`, MIT) or a folder holding `config.json`,
+`silence_latent.pt` and `model.safetensors` (or the XL shards and
+`model.safetensors.index.json`). The XL DiTs are stored in f32 (19.95 GB each)
+and load as bf16, about 5.2 GB more than the 2B. The DiT's config decides how
+it samples. SFT and base (2B or XL) sample with classifier-free guidance, two
+DiT forwards a step: `--steps` is 1 to 200 (default 32; upstream's SFT preset
+uses 50), `--guidance S` 1 to 15 (default 7, 1 is off), applied at timesteps
+`--guidance-start` to `--guidance-end` (0 to 1, default 0 and 1; 1 is the
+noisy end), and DCW is off. Turbo and XL turbo run 8 steps and refuse the
+guidance flags.
+
+`--planner ALIAS_OR_DIR` plans the song with the 5 Hz LM before the DiT:
+`ace-step15-lm-06b` (`turbospark-model pull-audio`, MIT) or a folder holding
+`config.json`, `model.safetensors` and `tokenizer.json`. The LM writes 5
+audio codes a second from the caption, lyrics, `--duration` and the musical
+settings, on the CPU, and the DiT renders the song from them. `--source` and
+MiniMax Music 3 refuse it.
+
+`--lora DIR` runs a PEFT LoRA for the DiT beside it, as upstream does: a
+folder holding `adapter_config.json` and `adapter_model.safetensors`.
+`--lora-strength` (0 to 1, default 1) scales it, 0 being the DiT alone; it
+needs `--lora`. Only plain LoRA loads (no DoRA, LoKr, patterns, trained
+biases or extra modules), and an adapter named for the other kind of DiT
+(turbo against SFT or base, 2B against XL) is refused. MiniMax Music 3 refuses both flags.
 
 ```sh
 turbospark-music generate \

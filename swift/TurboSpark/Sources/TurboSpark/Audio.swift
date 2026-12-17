@@ -363,10 +363,20 @@ public struct AudioRequest: Codable, Sendable, Equatable {
     public var keyScale: String?
     /// "2", "3", "4" or "6".
     public var timeSignature: String?
-    /// Turbo schedule shift: 1, 2 or 3 (nil: 3).
+    /// Schedule shift (nil: 3): 1, 2 or 3 for turbo, 1 through 5 for the
+    /// SFT and base DiTs (a session opened with `ditPath`).
     public var shift: Double?
-    /// The DCW sampler correction (nil: on).
+    /// The DCW sampler correction (nil: on for turbo, off for SFT and base).
     public var dcw: Bool?
+    /// ACE-Step SFT and base only, like the two below: classifier-free
+    /// guidance, 1 through 15 (nil: 7; 1 is off). A guided step runs the DiT
+    /// twice. A turbo session refuses all three.
+    public var guidanceScale: Double?
+    /// Guidance applies at schedule timesteps from this one through
+    /// `guidanceIntervalEnd`, each 0 through 1 (nil: 0 and 1; 1 is the noisy
+    /// end).
+    public var guidanceIntervalStart: Double?
+    public var guidanceIntervalEnd: Double?
     /// ACE-Step restyle, whose source song is the job's PCM at
     /// `inputSampleRate` and `inputChannels`: the share of steps that follow
     /// the source's structure, 0 through 1 (nil: 0.5).
@@ -374,6 +384,33 @@ public struct AudioRequest: Codable, Sendable, Equatable {
     /// ACE-Step restyle: how much the song starts from the source instead of
     /// noise, 0 through 1 (nil: 0).
     public var coverNoiseStrength: Double?
+    /// ACE-Step 1.5 variation, set together with `variationStrength`: a
+    /// second noise seed mixed into `seed`'s noise (upstream retake).
+    public var variationSeed: UInt64?
+    /// How far a variation moves from `seed`'s take, 0 through 1 (0 repeats
+    /// it). Other models refuse both.
+    public var variationStrength: Double?
+    /// ACE-Step repaint, set together with `repaintEndSeconds`: regenerate the
+    /// job's PCM (the source song, as for a restyle) from this second and keep
+    /// the rest. The cover strengths are refused with it.
+    public var repaintStartSeconds: Double?
+    /// Where the repainted region ends; past the source's end extends the song,
+    /// up to 600 s.
+    public var repaintEndSeconds: Double?
+    /// How much of the source the region's edges keep, 0 (most) through 1
+    /// (nil: 0.5). Other models refuse all three.
+    public var repaintStrength: Double?
+    /// ACE-Step text2music on a session opened with `plannerPath`: write
+    /// audio codes with the 5 Hz LM first (from the caption, lyrics,
+    /// duration, bpm, key and meter), then render the song from them. The
+    /// planner takes a key such as "F# minor" or "Bb major". Refused with a
+    /// source and by other models. (`Lm`, not `LM`, so the snake-case wire
+    /// key `plan_with_lm` decodes back.)
+    public var planWithLm: Bool?
+    /// ACE-Step on a session opened with `loraPath`: the LoRA's strength,
+    /// 0 (the DiT alone) through 1 (nil: 1). Refused by a session without
+    /// a LoRA and by other models.
+    public var loraStrength: Double?
 
     public init(task: AudioTask, language: String? = nil) {
         self.task = task
@@ -567,8 +604,8 @@ public final class AudioSession: @unchecked Sendable {
     private var handle: OpaquePointer?
     private var job: AudioJob?
     private var stopping = false
-    public convenience init(modelPath: String, task: AudioTask, allowPortable: Bool = false, allowExperimentalMetal: Bool = false, expectedFamily: String? = nil) throws {
-        try self.init(modelPath: modelPath, task: task, allowPortable: allowPortable, allowExperimentalMetal: allowExperimentalMetal, expectedFamily: expectedFamily, openToken: nil, onProgress: nil)
+    public convenience init(modelPath: String, task: AudioTask, allowPortable: Bool = false, allowExperimentalMetal: Bool = false, expectedFamily: String? = nil, vaePath: String? = nil, ditPath: String? = nil, plannerPath: String? = nil, loraPath: String? = nil) throws {
+        try self.init(modelPath: modelPath, task: task, allowPortable: allowPortable, allowExperimentalMetal: allowExperimentalMetal, expectedFamily: expectedFamily, vaePath: vaePath, ditPath: ditPath, plannerPath: plannerPath, loraPath: loraPath, openToken: nil, onProgress: nil)
     }
     /// Opens with a stop request and progress.
     ///
@@ -577,9 +614,23 @@ public final class AudioSession: @unchecked Sendable {
     /// on the opening thread. Block the main actor on nothing in it. A folder
     /// you chose yourself is not verified, so it reports nothing. See
     /// `AudioOpenToken` for what a stop does and does not interrupt.
-    public init(modelPath: String, task: AudioTask, allowPortable: Bool = false, allowExperimentalMetal: Bool = false, expectedFamily: String? = nil, openToken: AudioOpenToken?, onProgress: (@Sendable (AudioProgress) -> Void)?) throws {
-        struct Options: Encodable { let task: AudioTask; let allowPortable: Bool; let allowExperimentalMetal: Bool; let expectedFamily: String? }
-        let json = try audioEncode(Options(task: task, allowPortable: allowPortable, allowExperimentalMetal: allowExperimentalMetal, expectedFamily: expectedFamily))
+    ///
+    /// `vaePath` replaces an ACE-Step 1.5 checkpoint's VAE (the ScragVAE
+    /// install, say); a managed one is verified too. Other models refuse it.
+    /// `ditPath` likewise replaces its turbo DiT with the SFT or base DiT,
+    /// whose requests take steps and the guidance fields. `plannerPath`
+    /// loads the 5 Hz LM planner (the "ace-step15-lm-06b" install) for
+    /// requests with `planWithLm`. `loraPath` is a PEFT LoRA folder
+    /// (adapter_config.json, adapter_model.safetensors) the DiT runs
+    /// beside it; requests set its `loraStrength`. It is never a managed
+    /// install, and the runtime refuses any adapter that is not plain LoRA.
+    public init(modelPath: String, task: AudioTask, allowPortable: Bool = false, allowExperimentalMetal: Bool = false, expectedFamily: String? = nil, vaePath: String? = nil, ditPath: String? = nil, plannerPath: String? = nil, loraPath: String? = nil, openToken: AudioOpenToken?, onProgress: (@Sendable (AudioProgress) -> Void)?) throws {
+        struct Options: Encodable { let task: AudioTask; let allowPortable: Bool; let allowExperimentalMetal: Bool; let expectedFamily: String?; let vae: String?; let dit: String?; let planner: String?; let lora: String? }
+        let vae = vaePath.map { NSString(string: $0).expandingTildeInPath }
+        let dit = ditPath.map { NSString(string: $0).expandingTildeInPath }
+        let planner = plannerPath.map { NSString(string: $0).expandingTildeInPath }
+        let lora = loraPath.map { NSString(string: $0).expandingTildeInPath }
+        let json = try audioEncode(Options(task: task, allowPortable: allowPortable, allowExperimentalMetal: allowExperimentalMetal, expectedFamily: expectedFamily, vae: vae, dit: dit, planner: planner, lora: lora))
         let path = NSString(string: modelPath).expandingTildeInPath
         var native: OpaquePointer?
         let status: Int32

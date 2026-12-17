@@ -5,7 +5,7 @@ extension AudioWorkspaceController {
         switch task {
         case .speechToText: return "Transcribe"
         case .textToSpeech: return usesSystemVoice ? "Read aloud" : "Generate speech"
-        case .music: return isRestyling ? "Restyle song" : "Generate music"
+        case .music: return isRepainting ? "Repaint song" : isRestyling ? "Restyle song" : "Generate music"
         default: return "Run"
         }
     }
@@ -26,9 +26,11 @@ extension AudioWorkspaceController {
     }
 
     /// Keep the selected take in the Music list so clicking Play preserves
-    /// the row and its keyboard focus.
+    /// the row and its keyboard focus. A copy made with "Duplicate with
+    /// changes" is a draft that still holds the take's audio; it stays listed
+    /// (its row says Draft) rather than leaving the page once deselected.
     var musicTakes: [AudioLibraryItem] {
-        items.filter { $0.kind == .music && $0.status == .completed && $0.hasPlayableAudio }
+        items.filter { $0.kind == .music && ($0.status == .completed || $0.status == .draft) && $0.hasPlayableAudio }
             .sorted { $0.createdAt > $1.createdAt }
     }
 }

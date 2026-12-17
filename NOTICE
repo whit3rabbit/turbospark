@@ -167,14 +167,35 @@ pins and the differences.
 | here | upstream | what changed |
 |---|---|---|
 | `crates/audio/src/music/ace_step15/dit.rs`, `transformer.rs`, `tokenizer.rs`, `text.rs` | `modeling_acestep_v15_turbo.py`, `acestep/core/generation/handler/conditioning_embed.py` | PyTorch to Rust for one unpadded request, with an optional device backend for the large projections |
-| `crates/audio/src/music/ace_step15/pipeline.rs`, `prompt.rs`, `source.rs` | the generation handler, `acestep/constants.py`, `acestep/core/generation/handler/io_audio.py` | the inputs upstream builds for a text2music or restyle request; repaint and reference audio are not ported |
+| `crates/audio/src/music/ace_step15/pipeline.rs`, `prompt.rs`, `source.rs` | the generation handler, `acestep/constants.py`, `acestep/core/generation/handler/io_audio.py` | the inputs upstream builds for a text2music, restyle or repaint request; reference audio is not ported |
+| `crates/audio/src/music/ace_step15/repaint.rs` | `modeling_acestep_v15_turbo.py` (repaint injection and boundary blend), `acestep/core/generation/handler/generate_music.py`, `conditioning_masks.py`, `padding_utils.py`, `repaint_waveform_splice.py` | the balanced strength mode only, for one request |
 | `crates/audio/src/music/ace_step15/dcw.rs` | `acestep/models/common/dcw_correction.py`, `dcw_primitives.py` | the Haar basis only, written per frame pair instead of through a wavelet library |
+| `crates/audio/src/music/ace_step15/guidance.rs`, the guided path of `dit.rs` | `acestep/models/common/apg_guidance.py`, `acestep/models/sft/modeling_acestep_v15_base.py` (`generate_audio`) | APG with its momentum, the guidance interval and the shifted Euler schedule only; ADG, Heun, SDE, velocity clamping and EMA are not ported |
 
 The checkpoint `ACE-Music/Ace-Step1.5` is not part of this workspace; users
 download it. At revision `19671f406d603126926c1b7e2adc169acbcade22` its model
 card declares `license: mit` and the repository root holds no separate license
 file. The install keeps that card (`README.md`). The checkpoint also bundles
 `Qwen3-Embedding-0.6B`, which Qwen publishes under Apache-2.0.
+
+The optional ScragVAE decoder, `scragnog/Ace-Step-1.5-ScragVAE`, is not part
+of this workspace either; users download it. At revision
+`0547ba36ff72b94ca3db3fa9194a59899ca37e5c` its model card declares
+`license: mit` and the repository holds no separate license file. The install
+keeps that card (`README.md`).
+
+The optional SFT and base DiTs, `ACE-Music/acestep-v15-sft` at revision
+`c410d249e71ea9385a7b586865e65b1473e1098d` and `ACE-Music/acestep-v15-base`
+at `e432212fec32b8965a14ffa57ae653438d6abd14`, are not part of this workspace
+either; users download them. Each model card declares `license: mit` and
+neither repository holds a separate license file. The installs keep those
+cards (`README.md`).
+
+The optional 5 Hz LM planner, `ACE-Music/acestep-5Hz-lm-0.6B` at revision
+`148d8ea0225bdab342ee1ae3a354275ccd60ca80`, is not part of this workspace
+either; users download it. Its model card declares `license: mit` and the
+repository holds no separate license file. The install keeps that card
+(`README.md`).
 
 ## diffusers
 

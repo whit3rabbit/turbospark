@@ -47,7 +47,7 @@ final class AudioTests: XCTestCase {
         clean.transcriptStyle = "clean"
         XCTAssertEqual(try wire(clean)["transcript_style"] as? String, "clean")
     }
-    /// The runtime refuses unknown keys and refuses these five for every
+    /// The runtime refuses unknown keys and refuses these ten for every
     /// family but ACE-Step, so both the spelling and the omission matter.
     func testAceStepSettingsCrossTheWireInSnakeCaseAndAreOmittedWhenNil() throws {
         let encoder = JSONEncoder()
@@ -57,7 +57,9 @@ final class AudioTests: XCTestCase {
         }
         var request = AudioRequest(task: .music)
         let plain = try wire(request)
-        for key in ["bpm", "key_scale", "time_signature", "shift", "dcw"] {
+        for key in ["bpm", "key_scale", "time_signature", "shift", "dcw", "variation_seed", "variation_strength",
+                    "repaint_start_seconds", "repaint_end_seconds", "repaint_strength", "plan_with_lm",
+                    "lora_strength"] {
             XCTAssertNil(plain[key], key)
         }
         request.bpm = 96
@@ -65,12 +67,30 @@ final class AudioTests: XCTestCase {
         request.timeSignature = "6"
         request.shift = 1
         request.dcw = false
+        request.variationSeed = UInt64.max
+        request.variationStrength = 0.25
+        request.repaintStartSeconds = 1.5
+        request.repaintEndSeconds = 40
+        request.repaintStrength = 0.3
+        request.planWithLm = true
+        request.loraStrength = 0.6
         let set = try wire(request)
         XCTAssertEqual(set["bpm"] as? Int, 96)
         XCTAssertEqual(set["key_scale"] as? String, "F# minor")
         XCTAssertEqual(set["time_signature"] as? String, "6")
         XCTAssertEqual((set["shift"] as? NSNumber)?.doubleValue, 1)
         XCTAssertEqual(set["dcw"] as? Bool, false)
+        XCTAssertEqual((set["variation_seed"] as? NSNumber)?.uint64Value, UInt64.max)
+        XCTAssertEqual((set["variation_strength"] as? NSNumber)?.doubleValue, 0.25)
+        XCTAssertEqual((set["repaint_start_seconds"] as? NSNumber)?.doubleValue, 1.5)
+        XCTAssertEqual((set["repaint_end_seconds"] as? NSNumber)?.doubleValue, 40)
+        XCTAssertEqual((set["repaint_strength"] as? NSNumber)?.doubleValue, 0.3)
+        XCTAssertEqual(set["plan_with_lm"] as? Bool, true)
+        XCTAssertEqual((set["lora_strength"] as? NSNumber)?.doubleValue, 0.6)
+        // The wire key decodes back to the same field.
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        XCTAssertEqual(try decoder.decode(AudioRequest.self, from: encoder.encode(request)).planWithLm, true)
     }
     func testVoiceCloneCapabilityAndAcknowledgmentsDecode() throws {
         let clone = AudioCapabilities(operations: ["synthesize", "voice_clone"], backend: "portable_cpu",
@@ -190,6 +210,23 @@ final class AudioTests: XCTestCase {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let model = root.appendingPathComponent("crates/audio/testdata/minimax_music3/converted_plain").path
         XCTAssertThrowsError(try AudioSession(modelPath: model, task: .music, expectedFamily: "whisper"))
+        // The VAE choice reaches the runtime under its wire key: a model that
+        // is not ACE-Step refuses it rather than opening without it.
+        XCTAssertThrowsError(try AudioSession(modelPath: model, task: .music, vaePath: model)) {
+            XCTAssertTrue(String(describing: $0).contains("applies only to ACE-Step"), "\($0)")
+        }
+        // So does the DiT choice, under its own key.
+        XCTAssertThrowsError(try AudioSession(modelPath: model, task: .music, ditPath: model)) {
+            XCTAssertTrue(String(describing: $0).contains("DiT choice applies only to ACE-Step"), "\($0)")
+        }
+        // And the planner, under its own key.
+        XCTAssertThrowsError(try AudioSession(modelPath: model, task: .music, plannerPath: model)) {
+            XCTAssertTrue(String(describing: $0).contains("planner applies only to ACE-Step"), "\($0)")
+        }
+        // And a LoRA, under its own key.
+        XCTAssertThrowsError(try AudioSession(modelPath: model, task: .music, loraPath: model)) {
+            XCTAssertTrue(String(describing: $0).contains("LoRA applies only to ACE-Step"), "\($0)")
+        }
         let session = try AudioSession(modelPath: model, task: .music, expectedFamily: "minimax_music3")
         defer { session.close() }
         var request = AudioRequest(task: .music)

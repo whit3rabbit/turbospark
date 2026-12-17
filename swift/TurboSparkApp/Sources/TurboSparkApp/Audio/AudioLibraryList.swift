@@ -16,21 +16,36 @@ struct AudioLibraryList: View {
     @State private var editedName = ""
     @State private var deletingItem: AudioLibraryItem?
 
-    init(controller: AudioWorkspaceController, items: [AudioLibraryItem], selectedID: UUID? = nil) {
+    /// False draws the rows flat in the caller's order. Day groups sort by
+    /// date, which would undo an order the caller chose (Favorites first).
+    var groupsByDay: Bool
+
+    init(controller: AudioWorkspaceController, items: [AudioLibraryItem], selectedID: UUID? = nil,
+         groupsByDay: Bool = true) {
         self.controller = controller
         self.items = items
         self.selectedID = selectedID
+        self.groupsByDay = groupsByDay
+    }
+
+    /// The sections drawn: day groups, or one untitled section in `items` order.
+    static func sections(_ items: [AudioLibraryItem], groupsByDay: Bool)
+        -> [(group: AudioDateGroup?, items: [AudioLibraryItem])] {
+        guard groupsByDay else { return items.isEmpty ? [] : [(nil, items)] }
+        return AudioLibraryOrganizer.grouped(items).map { ($0.group, $0.items) }
     }
 
     private var highlightedID: UUID? { selectedID ?? controller.selectedID }
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 4) {
-            ForEach(AudioLibraryOrganizer.grouped(items), id: \.group) { section in
-                Text(LocalizedStringKey(section.group.titleKey), bundle: .module)
-                    .themedFont(.small, weight: .semibold).foregroundStyle(.appSecondary)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.top, section.group == .today ? 0 : 6)
+            ForEach(Self.sections(items, groupsByDay: groupsByDay), id: \.group) { section in
+                if let group = section.group {
+                    Text(LocalizedStringKey(group.titleKey), bundle: .module)
+                        .themedFont(.small, weight: .semibold).foregroundStyle(.appSecondary)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, group == .today ? 0 : 6)
+                }
                 ForEach(section.items) { item in row(item) }
             }
         }
@@ -87,6 +102,14 @@ struct AudioLibraryList: View {
                     if item.hasPlayableAudio {
                         Button { controller.exportAudio(item) } label: { Text("Save As...", bundle: .module) }
                             .disabled(controller.isExporting)
+                    }
+                    if item.kind == .music {
+                        Button { controller.useSettings(of: item) } label: { Text("Use these settings", bundle: .module) }
+                        if controller.canRestyle(item) {
+                            Button { controller.restyleTake(item) } label: { Text("Restyle this take", bundle: .module) }
+                        }
+                        MusicRepaintActions(controller: controller, item: item)
+                        MusicVariationMenu(controller: controller, item: item)
                     }
                     Button { controller.select(item); controller.duplicateSelected() } label: {
                         Text("Duplicate with changes", bundle: .module)

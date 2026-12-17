@@ -112,12 +112,39 @@ use the same native service without changing their public result shape.
   both 0 through 1, are refused without PCM. `steps` is
   unset or 8; `context_size` and `max_frames` are refused. Optional `bpm` (30
   through 300), `key_scale` (at most 32 bytes), `time_signature` (2, 3, 4, or
-  6), `shift` (1, 2, or 3), `dcw` and the two cover strengths are refused
-  by every other family. It
+  6), `shift` (1, 2, or 3), `dcw`, the two cover strengths and the
+  `variation_seed` / `variation_strength` pair (strength 0 through 1, both
+  or neither) and the repaint fields are refused by every other family. A
+  repaint needs PCM: `repaint_start_seconds` and `repaint_end_seconds` (both
+  or neither; the start in the source, the end after it and at most 600 s,
+  past the source end to extend it) and `repaint_strength` (0 through 1,
+  default 0.5); it takes no cover strengths. It
   emits interleaved 48 kHz stereo under its own output bound (600 s of
   stereo), not the six-minute one. Memory admission still limits length. The
   result's `caption_truncated` and `lyrics_truncated` report a cut at 256
-  caption or 2048 lyric tokens.
+  caption or 2048 lyric tokens. The session open option `vae` (a VAE folder,
+  such as the `ace-step15-scragvae` install) replaces the checkpoint's VAE for
+  ACE-Step; every other model refuses it, and a managed folder must be an
+  `ace_step15_vae` install. The open option `dit` (a DiT folder, such as
+  the `ace-step15-sft`, `ace-step15-base`, `ace-step15-xl-turbo` or
+  `ace-step15-xl-sft` install, a managed one an `ace_step15_dit` install,
+  a single `model.safetensors` or the XL shards with their index) replaces
+  the turbo DiT. The DiT's own config decides the sampler: an SFT or base
+  DiT (2B or XL) takes `steps` 1 through 200 (unset 32), `shift` 1 through 5,
+  `dcw` unset off, and `guidance_scale` (1 through 15, unset 7) with
+  `guidance_interval_start` and `guidance_interval_end` (0 through 1, start
+  not after end), which a turbo session (the checkpoint's or XL turbo) and
+  every other family refuse.
+  The open option `planner` (the 5 Hz LM folder, such as the
+  `ace-step15-lm-06b` install, a managed one an `ace_step15_lm` install)
+  lets a text2music request set `plan_with_lm`: the LM writes 5 audio codes
+  a second first (progress stage `plan`, one event per code) and the DiT
+  follows them. A session without the planner, a restyle or repaint, and
+  every other family refuse `plan_with_lm`.
+  The open option `lora` (a PEFT LoRA folder, never a managed install) runs
+  the adapter beside the DiT, and a request's `lora_strength` (0 through 1,
+  unset 1) scales it. A session without a LoRA and every other family
+  refuse `lora_strength`.
 - Alignment, detection, language ID, and codec signatures differ by family. Their linked READMEs own sample
   rates, layouts and evidence. Their operations are discoverable but unavailable
   as native jobs until dedicated adapters implement those contracts.

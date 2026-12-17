@@ -217,4 +217,96 @@ final class AudioMusicModelTests: XCTestCase {
             XCTAssertEqual(repeated.resolvedSeed, 7)
         }
     }
+
+    // MARK: - Batch
+
+    func testBatchInputsGiveEveryTakeItsOwnSeed() {
+        var recipe = AudioRecipe()
+        var drawn: UInt64 = 100
+        let draw = { () -> UInt64 in drawn += 1; return drawn }
+        XCTAssertEqual(AudioWorkspaceController.musicBatchInputs(recipe, count: 3, family: "ace_step15", freshSeed: draw)
+            .map(\.seed), [0, 0, 0], "ACE-Step draws per run and saves the drawn seed")
+        XCTAssertEqual(AudioWorkspaceController.musicBatchInputs(recipe, count: 3, family: "minimax_music3", freshSeed: draw)
+            .map(\.seed), [101, 102, 103], "MiniMax takes 0 as a fixed seed")
+        recipe.seed = 7
+        XCTAssertEqual(AudioWorkspaceController.musicBatchInputs(recipe, count: 4, family: "ace_step15", freshSeed: draw)
+            .map(\.seed), [7, 8, 9, 10])
+        recipe.seed = .max
+        XCTAssertEqual(AudioWorkspaceController.musicBatchInputs(recipe, count: 3, family: "minimax_music3", freshSeed: draw)
+            .map(\.seed), [.max, 1, 2], "The wrap skips 0, which would draw")
+        XCTAssertEqual(AudioWorkspaceController.musicBatchInputs(recipe, count: 0, family: "ace_step15").count, 1)
+    }
+
+    private func fixtureBatch(_ controller: AudioWorkspaceController, size: Int) throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let model = root.appendingPathComponent("crates/audio/testdata/minimax_music3/converted_plain")
+        controller.selectPage(.music)
+        controller.selectModel(turbo)
+        controller.preferences.localModels[turbo] = try model.bookmarkData(
+            options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        controller.recipe.caption = "piano"
+        controller.recipe.lyrics = "[instrumental]"
+        controller.recipe.durationSeconds = 0.12
+        controller.recipe.musicStepsOverride = 1
+        controller.recipe.seed = 7
+        controller.musicBatchSize = size
+    }
+
+    func testABatchRunsItsTakesOneAfterAnother() async throws {
+        try await withController { controller in
+            try fixtureBatch(controller, size: 3)
+            XCTAssertTrue(controller.canRun, controller.error ?? "")
+            controller.run()
+            XCTAssertEqual(controller.musicBatchPosition?.index, 1)
+            XCTAssertEqual(controller.musicBatchPosition?.total, 3)
+            var waits = 0
+            while controller.isBusy, waits < 50 {
+                await controller.jobTask?.value
+                await Task.yield()
+                waits += 1
+            }
+            XCTAssertNil(controller.error)
+            XCTAssertFalse(controller.isBusy)
+            XCTAssertNil(controller.musicBatchPosition)
+            XCTAssertEqual(controller.musicBatchTotal, 0)
+            let takes = try controller.library.load().filter { $0.kind == .music && $0.status == .completed }
+            XCTAssertEqual(Set(takes.compactMap(\.resolvedSeed)), [7, 8, 9])
+            XCTAssertTrue(takes.allSatisfy { $0.clips.first?.peaks?.count == AudioMediaIO.storedPeakCount },
+                          "A generated take saves its waveform overview")
+            XCTAssertEqual(controller.recipe.seed, 7, "The editor keeps the seed it was given")
+        }
+    }
+
+    func testCancelEndsTheWholeBatch() async throws {
+        try await withController { controller in
+            try fixtureBatch(controller, size: 3)
+            controller.run()
+            XCTAssertTrue(controller.isBusy)
+            controller.cancel()
+            XCTAssertTrue(controller.musicBatchQueue.isEmpty)
+            var waits = 0
+            while controller.isBusy, waits < 50 {
+                await controller.jobTask?.value
+                await Task.yield()
+                waits += 1
+            }
+            XCTAssertFalse(controller.isBusy)
+            let takes = try controller.library.load().filter { $0.kind == .music && $0.status == .completed }
+            XCTAssertLessThanOrEqual(takes.count, 1, "No take starts after Cancel")
+        }
+    }
+
+    func testRestyleAndSingleTakesDoNotBatch() async throws {
+        try await withController { controller in
+            controller.selectPage(.music)
+            controller.musicBatchSize = 1
+            XCTAssertFalse(controller.startMusicBatch())
+            controller.musicBatchSize = 3
+            controller.recipe.restyling = true
+            controller.selectModel(ace)
+            XCTAssertFalse(controller.canBatchMusic, "A restyle reloads the model per run")
+            XCTAssertFalse(controller.startMusicBatch())
+        }
+    }
 }

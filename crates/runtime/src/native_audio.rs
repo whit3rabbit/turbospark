@@ -15,6 +15,18 @@ mod stream;
 pub use multitalker_stream::{MultitalkerStreamSession, SpeakerSegment, SpeakerStreamUpdate};
 pub use stream::AudioStreamSession;
 
+/// A VAE choice swaps an ACE-Step 1.5 checkpoint's decoder; no other model
+/// has one to swap.
+pub const VAE_IS_ACE_STEP_ONLY: &str = "a VAE choice applies only to ACE-Step 1.5";
+pub const DIT_IS_ACE_STEP_ONLY: &str = "a DiT choice applies only to ACE-Step 1.5";
+pub const PLANNER_IS_ACE_STEP_ONLY: &str = "a planner applies only to ACE-Step 1.5";
+pub const LORA_IS_ACE_STEP_ONLY: &str = "a LoRA applies only to ACE-Step 1.5";
+/// `lora_strength` on a session opened without a LoRA.
+pub const LORA_STRENGTH_NEEDS_LORA: &str =
+    "ACE-Step lora_strength needs a session opened with a LoRA";
+/// `plan_with_lm` on a session opened without a planner.
+pub const PLAN_NEEDS_PLANNER: &str =
+    "ACE-Step plan_with_lm needs a session opened with the 5 Hz LM planner";
 /// Parakeet Unified's encoder is a streaming-only export: a batch job would
 /// have nothing to window it, so it is refused rather than run wrong.
 pub const UNIFIED_IS_STREAMING_ONLY: &str =
@@ -95,10 +107,21 @@ pub struct AudioRequest {
     pub key_scale: Option<String>,
     /// ACE-Step 1.5: beats per bar, `2`, `3`, `4` or `6`.
     pub time_signature: Option<String>,
-    /// ACE-Step 1.5: turbo schedule shift, 1, 2 or 3 (unset: 3).
+    /// ACE-Step 1.5: schedule shift (unset: 3). Turbo takes 1, 2 or 3,
+    /// the SFT and base DiTs 1 through 5.
     pub shift: Option<f32>,
-    /// ACE-Step 1.5: the DCW sampler correction (unset: on).
+    /// ACE-Step 1.5: the DCW sampler correction (unset: on for turbo, off
+    /// for the SFT and base DiTs).
     pub dcw: Option<bool>,
+    /// ACE-Step 1.5 SFT and base: classifier-free guidance scale, 1
+    /// through 15 (unset: 7; 1 turns guidance off). Turbo refuses it and
+    /// the interval below.
+    pub guidance_scale: Option<f32>,
+    /// ACE-Step 1.5 SFT and base: guidance applies at timesteps from this
+    /// one (0 is the clean end of the schedule) through
+    /// `guidance_interval_end`, each 0 through 1 (unset: 0 and 1).
+    pub guidance_interval_start: Option<f32>,
+    pub guidance_interval_end: Option<f32>,
     /// ACE-Step 1.5 restyle: share of the steps that follow the source
     /// song, 0 through 1 (unset: 0.5). Needs the source as the job's PCM,
     /// as does `cover_noise_strength`.
@@ -106,6 +129,32 @@ pub struct AudioRequest {
     /// ACE-Step 1.5 restyle: 0 starts from noise (unset); higher starts
     /// nearer the source and runs fewer steps, up to 1.
     pub cover_noise_strength: Option<f32>,
+    /// ACE-Step 1.5 seed variation (upstream `retake_variance`): a second
+    /// seed whose noise is blended into `seed`'s. Needs
+    /// `variation_strength`, and the other way round.
+    pub variation_seed: Option<u64>,
+    /// ACE-Step 1.5 seed variation: 0 is the `seed` take, 1 the
+    /// `variation_seed` take, 0 through 1.
+    pub variation_strength: Option<f32>,
+    /// ACE-Step 1.5 repaint: regenerate the job's PCM (the source song)
+    /// from this second on and keep the rest. Needs `repaint_end_seconds`
+    /// and refuses the two cover strengths.
+    pub repaint_start_seconds: Option<f64>,
+    /// ACE-Step 1.5 repaint: where the region ends. Past the source's end
+    /// extends the song with new music, up to 600 s.
+    pub repaint_end_seconds: Option<f64>,
+    /// ACE-Step 1.5 repaint: 0 keeps the most of the source at the region's
+    /// edges, 1 the least, 0 through 1 (unset: 0.5, upstream's balanced
+    /// default).
+    pub repaint_strength: Option<f64>,
+    /// ACE-Step 1.5 text2music: write audio codes with the session's 5 Hz
+    /// LM planner first, from the caption, lyrics and the metadata set
+    /// here; the song then follows them. Needs a session opened with a
+    /// planner, and no source.
+    pub plan_with_lm: Option<bool>,
+    /// ACE-Step 1.5: the strength of the session's DiT LoRA, 0 (the DiT
+    /// alone) through 1 (unset: 1). Needs a session opened with a LoRA.
+    pub lora_strength: Option<f64>,
 }
 impl Default for AudioRequest {
     fn default() -> Self {
@@ -139,8 +188,18 @@ impl Default for AudioRequest {
             time_signature: None,
             shift: None,
             dcw: None,
+            guidance_scale: None,
+            guidance_interval_start: None,
+            guidance_interval_end: None,
             cover_strength: None,
             cover_noise_strength: None,
+            variation_seed: None,
+            variation_strength: None,
+            repaint_start_seconds: None,
+            repaint_end_seconds: None,
+            repaint_strength: None,
+            plan_with_lm: None,
+            lora_strength: None,
         }
     }
 }
@@ -173,8 +232,28 @@ impl AudioRequest {
             || self.time_signature.is_some()
             || self.shift.is_some()
             || self.dcw.is_some()
+            || self.guidance_set()
             || self.cover_strength.is_some()
             || self.cover_noise_strength.is_some()
+            || self.variation_seed.is_some()
+            || self.variation_strength.is_some()
+            || self.repaint_set()
+            || self.plan_with_lm.is_some()
+            || self.lora_strength.is_some()
+    }
+
+    /// Whether the caller set any ACE-Step 1.5 guidance setting.
+    fn guidance_set(&self) -> bool {
+        self.guidance_scale.is_some()
+            || self.guidance_interval_start.is_some()
+            || self.guidance_interval_end.is_some()
+    }
+
+    /// Whether the caller set any ACE-Step 1.5 repaint setting.
+    fn repaint_set(&self) -> bool {
+        self.repaint_start_seconds.is_some()
+            || self.repaint_end_seconds.is_some()
+            || self.repaint_strength.is_some()
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -289,7 +368,27 @@ pub struct AudioSession {
     active: Mutex<Option<AudioCancel>>,
     task: AudioTask,
     family: String,
+    /// An ACE-Step session with the SFT or base DiT, whose requests take
+    /// steps and guidance.
+    ace_guided: bool,
+    /// An ACE-Step session holding the planner.
+    ace_planner: bool,
+    /// An ACE-Step session whose DiT runs a LoRA.
+    ace_lora: bool,
 }
+
+/// Parts that replace or extend an ACE-Step 1.5 checkpoint's own: a VAE
+/// folder (ScragVAE), a DiT folder (the SFT or base DiT), the 5 Hz LM
+/// planner folder and a PEFT LoRA folder for the DiT. Every other model
+/// refuses each.
+#[derive(Debug, Clone, Default)]
+pub struct AceStepParts {
+    pub vae: Option<PathBuf>,
+    pub dit: Option<PathBuf>,
+    pub planner: Option<PathBuf>,
+    pub lora: Option<PathBuf>,
+}
+
 impl AudioSession {
     pub fn open(path: PathBuf, task: AudioTask, allow_portable: bool) -> Result<Self, String> {
         Self::open_with_options(path, task, allow_portable, false)
@@ -299,6 +398,37 @@ impl AudioSession {
         task: AudioTask,
         allow_portable: bool,
         allow_experimental_metal: bool,
+    ) -> Result<Self, String> {
+        Self::open_with_vae(path, task, allow_portable, allow_experimental_metal, None)
+    }
+    /// [`Self::open_with_options`] with `vae`, a VAE folder that replaces
+    /// an ACE-Step 1.5 checkpoint's own (ScragVAE). Every other model
+    /// refuses one.
+    pub fn open_with_vae(
+        path: PathBuf,
+        task: AudioTask,
+        allow_portable: bool,
+        allow_experimental_metal: bool,
+        vae: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        Self::open_with_parts(
+            path,
+            task,
+            allow_portable,
+            allow_experimental_metal,
+            AceStepParts {
+                vae,
+                ..AceStepParts::default()
+            },
+        )
+    }
+    /// [`Self::open_with_options`] with [`AceStepParts`].
+    pub fn open_with_parts(
+        path: PathBuf,
+        task: AudioTask,
+        allow_portable: bool,
+        allow_experimental_metal: bool,
+        parts: AceStepParts,
     ) -> Result<Self, String> {
         let (tx, rx) = mpsc::sync_channel(1);
         let (ready, opened) = mpsc::sync_channel(1);
@@ -310,13 +440,19 @@ impl AudioSession {
                     let _permit = crate::heavy::HeavyWorkGuard::try_acquire().ok_or(
                         "audio device is busy; retry opening the model after the current job finishes",
                     )?;
-                    admit_memory(estimate_open_bytes(&path, task)?)?;
-                    Engine::open(&path, task, allow_portable, allow_experimental_metal)
+                    admit_memory(estimate_open_bytes(&path, task, &parts)?)?;
+                    Engine::open(&path, task, allow_portable, allow_experimental_metal, &parts)
                 }))
                 .unwrap_or_else(|_| Err("audio model opening panicked".into()));
                 match engine {
                     Ok(engine) => {
-                        if ready.send(Ok(engine.family().to_string())).is_ok() {
+                        let opened = (
+                            engine.family().to_string(),
+                            engine.ace_guided(),
+                            engine.ace_planner(),
+                            engine.ace_lora(),
+                        );
+                        if ready.send(Ok(opened)).is_ok() {
                             run_worker(engine, rx);
                         }
                     }
@@ -326,11 +462,11 @@ impl AudioSession {
                 }
             })
             .map_err(|e| e.to_string())?;
-        let family = match opened
+        let (family, ace_guided, ace_planner, ace_lora) = match opened
             .recv()
             .map_err(|_| "audio worker stopped while opening".to_string())?
         {
-            Ok(family) => family,
+            Ok(opened) => opened,
             Err(e) => {
                 let _ = worker.join();
                 return Err(e);
@@ -342,6 +478,9 @@ impl AudioSession {
             active: Mutex::new(None),
             task,
             family,
+            ace_guided,
+            ace_planner,
+            ace_lora,
         })
     }
     pub fn family(&self) -> &str {
@@ -368,7 +507,16 @@ impl AudioSession {
         if request.task != self.task {
             return Err("request task does not match the loaded model".into());
         }
-        validate_request(&self.family, &request, &samples)?;
+        validate(
+            &self.family,
+            self.ace_guided,
+            self.ace_planner,
+            &request,
+            &samples,
+        )?;
+        if request.lora_strength.is_some() && !self.ace_lora {
+            return Err(LORA_STRENGTH_NEEDS_LORA.into());
+        }
         cancel.checkpoint()?;
         {
             let mut active = self.active.lock().unwrap_or_else(|p| p.into_inner());
@@ -551,6 +699,18 @@ pub fn validate_request(
     request: &AudioRequest,
     samples: &[f32],
 ) -> Result<(), String> {
+    validate(family, false, false, request, samples)
+}
+
+/// [`validate_request`] for a session whose ACE-Step DiT is `ace_guided`
+/// (SFT or base) or turbo, and that holds the planner or not.
+fn validate(
+    family: &str,
+    ace_guided: bool,
+    ace_planner: bool,
+    request: &AudioRequest,
+    samples: &[f32],
+) -> Result<(), String> {
     // A transcript style is a Fluid Speech Pro CPU setting; elsewhere it
     // would be ignored and look like it worked.
     if let Some(style) = request.transcript_style.as_deref() {
@@ -561,7 +721,7 @@ pub fn validate_request(
     }
     // Up here so the TTS families that return early are covered too.
     if family != ACE_STEP15_FAMILY && request.ace_step15_set() {
-        return Err("bpm, key_scale, time_signature, shift, dcw, cover_strength and cover_noise_strength are ACE-Step settings; this model does not take them".into());
+        return Err("bpm, key_scale, time_signature, shift, dcw, the guidance settings, cover_strength, cover_noise_strength, variation_seed, variation_strength, the repaint settings, plan_with_lm and lora_strength are ACE-Step settings; this model does not take them".into());
     }
     // One guard for every other engine: a setting a model ignores would look
     // like it worked.
@@ -629,7 +789,10 @@ pub fn validate_request(
             // ACE-Step reads PCM as the song to restyle; no other music
             // engine takes any.
             if family == ACE_STEP15_FAMILY {
-                ace_step15_request(request, samples)?;
+                let ace = ace_step15_request(request, samples, ace_guided)?;
+                if ace.plan_with_lm && !ace_planner {
+                    return Err(PLAN_NEEDS_PLANNER.into());
+                }
             } else if !samples.is_empty() {
                 return Err("this music model does not accept PCM".into());
             } else {
@@ -968,7 +1131,20 @@ fn ace_step15_source<'a>(
                     .into(),
             );
         }
+        if r.repaint_set() {
+            return Err(
+                "the repaint settings repaint a source song; send it as the job's PCM".into(),
+            );
+        }
         return Ok(None);
+    }
+    // A repaint follows the source everywhere but its region; the cover
+    // strengths would be ignored.
+    if r.repaint_set() && (r.cover_strength.is_some() || r.cover_noise_strength.is_some()) {
+        return Err(
+            "a repaint takes no cover_strength or cover_noise_strength; they restyle the whole song"
+                .into(),
+        );
     }
     let sample_rate = r
         .input_sample_rate
@@ -993,22 +1169,64 @@ fn ace_step15_source<'a>(
             Err(format!("ACE-Step {name} must be 0 through 1"))
         }
     };
+    let (cover_strength, noise_strength) = if r.repaint_set() {
+        (1.0, 0.0)
+    } else {
+        (
+            strength(
+                "cover_strength",
+                r.cover_strength,
+                crate::ace_step15::COVER_STRENGTH,
+            )?,
+            strength(
+                "cover_noise_strength",
+                r.cover_noise_strength,
+                crate::ace_step15::COVER_NOISE_STRENGTH,
+            )?,
+        )
+    };
     Ok(Some(crate::ace_step15::Source {
         pcm: samples,
         sample_rate,
         channels,
-        cover_strength: strength(
-            "cover_strength",
-            r.cover_strength,
-            crate::ace_step15::COVER_STRENGTH,
-        )?,
-        noise_strength: strength(
-            "cover_noise_strength",
-            r.cover_noise_strength,
-            crate::ace_step15::COVER_NOISE_STRENGTH,
-        )?,
+        cover_strength,
+        noise_strength,
         vae_noise: None,
     }))
+}
+
+/// A repaint of the job's source song, checked against its length. `None`
+/// when no repaint setting is set.
+fn ace_step15_repaint(
+    r: &AudioRequest,
+    source: Option<&crate::ace_step15::Source<'_>>,
+) -> Result<Option<crate::ace_step15::Repaint>, String> {
+    if !r.repaint_set() {
+        return Ok(None);
+    }
+    let source =
+        source.ok_or("the repaint settings repaint a source song; send it as the job's PCM")?;
+    let (Some(start_seconds), Some(end_seconds)) = (r.repaint_start_seconds, r.repaint_end_seconds)
+    else {
+        return Err(
+            "ACE-Step repaint_start_seconds and repaint_end_seconds must be set together".into(),
+        );
+    };
+    let repaint = crate::ace_step15::Repaint {
+        start_seconds,
+        end_seconds,
+        strength: r
+            .repaint_strength
+            .unwrap_or(audio::music::ace_step15::repaint::DEFAULT_STRENGTH),
+    };
+    let frames = audio::music::ace_step15::source::frames_at_48k(
+        source.pcm.len() / source.channels,
+        source.sample_rate,
+    );
+    repaint
+        .check(frames as f64 / f64::from(audio::music::ace_step15::SAMPLE_RATE))
+        .map_err(|e| format!("ACE-Step {e}"))?;
+    Ok(Some(repaint))
 }
 
 /// An ACE-Step 1.5 turbo music request: text2music, or a restyle of the
@@ -1019,8 +1237,10 @@ fn ace_step15_source<'a>(
 fn ace_step15_request<'a>(
     r: &'a AudioRequest,
     samples: &'a [f32],
+    guided: bool,
 ) -> Result<crate::ace_step15::Request<'a>, String> {
     let source = ace_step15_source(r, samples)?;
+    let repaint = ace_step15_repaint(r, source.as_ref())?;
     // A restyle takes its length from the source, so the duration (which a
     // missing key fills with the shared default) is not read.
     let duration = match source {
@@ -1036,15 +1256,22 @@ fn ace_step15_request<'a>(
             duration
         }
     };
-    if r.steps.is_some_and(|s| s != crate::ace_step15::STEPS) {
-        return Err(format!(
-            "ACE-Step turbo runs a fixed {}-step schedule; leave steps unset or {}",
-            crate::ace_step15::STEPS,
-            crate::ace_step15::STEPS
-        ));
+    let (steps, guidance) = ace_step15_sampling(r, guided)?;
+    let plan_with_lm = r.plan_with_lm.unwrap_or(false);
+    if plan_with_lm && source.is_some() {
+        return Err(
+            "ACE-Step plan_with_lm is for text2music; a restyle or repaint follows its source"
+                .into(),
+        );
     }
     if r.context_size.is_some() {
         return Err("context_size is a MiniMax Music 3 setting; ACE-Step does not take it".into());
+    }
+    // Upstream's `set_lora_scale` range.
+    if r.lora_strength
+        .is_some_and(|s| !(0.0..=audio::music::ace_step15::lora::MAX_STRENGTH).contains(&s))
+    {
+        return Err("ACE-Step lora_strength must be 0 through 1".into());
     }
     let language = r.language.as_deref().unwrap_or("en");
     if language.is_empty()
@@ -1073,12 +1300,27 @@ fn ace_step15_request<'a>(
         Some(t @ ("2" | "3" | "4" | "6")) => t,
         Some(_) => return Err("ACE-Step time_signature must be 2, 3, 4 or 6".into()),
     };
-    // The pipeline snaps any other value to the nearest trained shift without
-    // saying so.
+    // The turbo pipeline snaps any other value to the nearest trained
+    // shift without saying so.
     let shift = r.shift.unwrap_or(crate::ace_step15::SHIFT);
-    if ![1.0, 2.0, 3.0].contains(&shift) {
-        return Err("ACE-Step shift must be 1, 2 or 3".into());
+    if guided && !crate::ace_step15::GUIDED_SHIFTS.contains(&shift) {
+        return Err("ACE-Step SFT and base shift must be 1 through 5".into());
     }
+    if !guided && ![1.0, 2.0, 3.0].contains(&shift) {
+        return Err("ACE-Step turbo shift must be 1, 2 or 3".into());
+    }
+    let variation = match (r.variation_seed, r.variation_strength) {
+        (None, None) => None,
+        (Some(seed), Some(strength)) if (0.0..=1.0).contains(&strength) => {
+            Some(crate::ace_step15::Variation { seed, strength })
+        }
+        (Some(_), Some(_)) => return Err("ACE-Step variation_strength must be 0 through 1".into()),
+        _ => {
+            return Err(
+                "ACE-Step variation_seed and variation_strength must be set together".into(),
+            )
+        }
+    };
     Ok(crate::ace_step15::Request {
         caption: &r.caption,
         lyrics: &r.lyrics,
@@ -1089,9 +1331,53 @@ fn ace_step15_request<'a>(
         key_scale,
         time_signature,
         shift,
-        dcw: r.dcw.unwrap_or(true),
+        steps,
+        guidance,
+        // Upstream turns DCW on for turbo and off for the other DiTs.
+        dcw: r.dcw.unwrap_or(!guided),
+        plan_with_lm,
+        lora_strength: r.lora_strength,
         source,
+        variation,
+        repaint,
     })
+}
+
+/// Steps and guidance for the loaded DiT: turbo runs its fixed schedule
+/// and refuses guidance; SFT and base take 1 through 200 steps (unset:
+/// the pipeline's 32) and guidance (unset: upstream's 7 over the whole
+/// schedule).
+fn ace_step15_sampling(
+    r: &AudioRequest,
+    guided: bool,
+) -> Result<(Option<usize>, Option<crate::ace_step15::Guidance>), String> {
+    if !guided {
+        if r.steps.is_some_and(|s| s != crate::ace_step15::STEPS) {
+            return Err(format!(
+                "ACE-Step turbo runs a fixed {}-step schedule; leave steps unset or {}",
+                crate::ace_step15::STEPS,
+                crate::ace_step15::STEPS
+            ));
+        }
+        if r.guidance_set() {
+            return Err("guidance_scale and the guidance interval are SFT and base settings; the turbo DiT does not take them".into());
+        }
+        return Ok((None, None));
+    }
+    let max = crate::ace_step15::MAX_STEPS;
+    if r.steps.is_some_and(|s| !(1..=max).contains(&s)) {
+        return Err(format!(
+            "ACE-Step SFT and base steps must be 1 through {max}"
+        ));
+    }
+    let defaults = crate::ace_step15::Guidance::default();
+    let guidance = crate::ace_step15::Guidance {
+        scale: r.guidance_scale.unwrap_or(defaults.scale),
+        start: r.guidance_interval_start.unwrap_or(defaults.start),
+        end: r.guidance_interval_end.unwrap_or(defaults.end),
+    };
+    guidance.check().map_err(|e| format!("ACE-Step {e}"))?;
+    Ok((r.steps, Some(guidance)))
 }
 enum Engine {
     Whisper(Box<crate::WhisperRunner>),
@@ -1121,6 +1407,18 @@ impl Drop for MusicTraceReset<'_> {
     }
 }
 impl Engine {
+    /// An ACE-Step engine on the SFT or base DiT.
+    fn ace_guided(&self) -> bool {
+        matches!(self, Self::AceStep15(m) if !m.borrow().is_turbo())
+    }
+    /// An ACE-Step engine holding the 5 Hz LM planner.
+    fn ace_planner(&self) -> bool {
+        matches!(self, Self::AceStep15(m) if m.borrow().has_planner())
+    }
+    /// An ACE-Step engine whose DiT runs a LoRA.
+    fn ace_lora(&self) -> bool {
+        matches!(self, Self::AceStep15(m) if m.borrow().has_lora())
+    }
     fn family(&self) -> &'static str {
         match self {
             Self::Whisper(_) => "whisper",
@@ -1144,7 +1442,21 @@ impl Engine {
         task: AudioTask,
         allow_portable: bool,
         allow_experimental_metal: bool,
+        parts: &AceStepParts,
     ) -> Result<Self, String> {
+        let ace_step = task == AudioTask::Music && crate::ace_step15::detect(path);
+        if parts.vae.is_some() && !ace_step {
+            return Err(VAE_IS_ACE_STEP_ONLY.into());
+        }
+        if parts.dit.is_some() && !ace_step {
+            return Err(DIT_IS_ACE_STEP_ONLY.into());
+        }
+        if parts.planner.is_some() && !ace_step {
+            return Err(PLANNER_IS_ACE_STEP_ONLY.into());
+        }
+        if parts.lora.is_some() && !ace_step {
+            return Err(LORA_IS_ACE_STEP_ONLY.into());
+        }
         match task {
             AudioTask::SpeechToText => {
                 // Core ML exports ship no `model_type`, so recognize them by
@@ -1255,9 +1567,19 @@ impl Engine {
                             .into(),
                     );
                 };
-                crate::ace_step15::AceStep15Runner::open(path, device)
-                    .map(|m| Self::AceStep15(std::cell::RefCell::new(Box::new(m))))
-                    .map_err(|e| e.to_string())
+                crate::ace_step15::AceStep15Runner::open_with_lora(
+                    path,
+                    parts.vae.as_deref(),
+                    parts.dit.as_deref(),
+                    parts.lora.as_deref(),
+                    device,
+                )
+                .and_then(|m| match parts.planner.as_deref() {
+                    Some(dir) => m.with_planner(dir),
+                    None => Ok(m),
+                })
+                .map(|m| Self::AceStep15(std::cell::RefCell::new(Box::new(m))))
+                .map_err(|e| e.to_string())
             }
             AudioTask::Music => crate::Music3Runner::open(path)
                 .map(|m| Self::Music(Box::new(m)))
@@ -1343,7 +1665,8 @@ impl Engine {
             Self::KokoroPortable(model) => model
                 .activation_reserve_bytes(&kokoro_request(r)?)
                 .map_err(|e| e.to_string()),
-            // A restyle is sized by its source, not by duration_seconds.
+            // A restyle is sized by its source, not by duration_seconds; an
+            // extend by the song it grows into.
             Self::AceStep15(_) if !samples.is_empty() => {
                 let source =
                     ace_step15_source(r, samples)?.ok_or("ACE-Step restyle needs a source")?;
@@ -1351,7 +1674,11 @@ impl Engine {
                     source.pcm.len() / source.channels,
                     source.sample_rate,
                 );
-                Ok(crate::ace_step15::restyle_run_bytes(frames))
+                let extended = ace_step15_repaint(r, Some(&source))?.map_or(0, |p| {
+                    (p.end_seconds * f64::from(audio::music::ace_step15::SAMPLE_RATE)).ceil()
+                        as usize
+                });
+                Ok(crate::ace_step15::restyle_run_bytes(frames.max(extended)))
             }
             _ => Ok(estimate_run_bytes(r)),
         }
@@ -1636,7 +1963,8 @@ impl Engine {
                 result.seed = Some(r.seed.unwrap_or(0));
             }
             Self::AceStep15(model) => {
-                let request = ace_step15_request(r, samples)?;
+                let guided = !model.borrow().is_turbo();
+                let request = ace_step15_request(r, samples, guided)?;
                 let rendered = model
                     .borrow_mut()
                     .generate(&request, |stage| {
@@ -1995,6 +2323,7 @@ const ACE_STEP15_MAX_OUTPUT_SAMPLES: usize =
 fn ace_step15_progress(stage: audio::music::ace_step15::Stage) -> AudioProgress {
     use audio::music::ace_step15::Stage;
     let (stage, completed, total) = match stage {
+        Stage::Plan { index, total } => ("plan", index, Some(total)),
         Stage::Source { index, total } => ("source", index, Some(total)),
         Stage::Text => ("text", 0, None),
         Stage::Condition => ("condition", 0, None),
@@ -2138,10 +2467,16 @@ pub fn tts_model_type(path: &Path) -> Option<String> {
     let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     value.get("model_type")?.as_str().map(str::to_owned)
 }
-fn estimate_open_bytes(path: &Path, task: AudioTask) -> Result<u64, String> {
+fn estimate_open_bytes(path: &Path, task: AudioTask, parts: &AceStepParts) -> Result<u64, String> {
     if task == AudioTask::Music && crate::ace_step15::detect(path) {
         // Weights live in subdirectories the flat scan below never sees.
-        return crate::ace_step15::open_bytes(path);
+        return crate::ace_step15::open_bytes(
+            path,
+            parts.vae.as_deref(),
+            parts.dit.as_deref(),
+            parts.planner.as_deref(),
+            parts.lora.as_deref(),
+        );
     }
     if task == AudioTask::TextToSpeech && tts_model_type(path).as_deref() == Some(MEGATTS3_FAMILY) {
         // Metal is tried first, and its device copies are the larger estimate.
@@ -2798,9 +3133,51 @@ mod tests {
         std::fs::write(dir.join("extra.safetensors"), vec![0u8; 7]).unwrap();
         let pcm = (MAX_INPUT_SAMPLES as u64) * 4;
         assert_eq!(
-            estimate_open_bytes(&dir, AudioTask::SpeechToText).unwrap(),
+            estimate_open_bytes(&dir, AudioTask::SpeechToText, &AceStepParts::default()).unwrap(),
             3 * 1100 + pcm + (256 << 20)
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    /// Only an ACE-Step checkpoint takes a VAE or DiT choice or a planner;
+    /// every other model refuses one before it loads anything.
+    #[test]
+    fn a_vae_or_dit_choice_is_refused_off_ace_step() {
+        let dir = std::env::temp_dir().join(format!("ts-vae-refusal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for task in [
+            AudioTask::SpeechToText,
+            AudioTask::TextToSpeech,
+            AudioTask::Music,
+            AudioTask::Enhancement,
+        ] {
+            let vae = AceStepParts {
+                vae: Some(dir.clone()),
+                ..AceStepParts::default()
+            };
+            let err = Engine::open(&dir, task, true, false, &vae).err().unwrap();
+            assert_eq!(err, VAE_IS_ACE_STEP_ONLY, "{task:?}");
+            let dit = AceStepParts {
+                dit: Some(dir.clone()),
+                ..AceStepParts::default()
+            };
+            let err = Engine::open(&dir, task, true, false, &dit).err().unwrap();
+            assert_eq!(err, DIT_IS_ACE_STEP_ONLY, "{task:?}");
+            let planner = AceStepParts {
+                planner: Some(dir.clone()),
+                ..AceStepParts::default()
+            };
+            let err = Engine::open(&dir, task, true, false, &planner)
+                .err()
+                .unwrap();
+            assert_eq!(err, PLANNER_IS_ACE_STEP_ONLY, "{task:?}");
+            let lora = AceStepParts {
+                lora: Some(dir.clone()),
+                ..AceStepParts::default()
+            };
+            let err = Engine::open(&dir, task, true, false, &lora).err().unwrap();
+            assert_eq!(err, LORA_IS_ACE_STEP_ONLY, "{task:?}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
@@ -2836,14 +3213,20 @@ mod tests {
         let metal = 2 * 1000 + 2 * 300 + 2 * 50 + (512 << 20);
         assert_eq!(megatts3_open_bytes(&dir, true).unwrap(), metal);
         assert_eq!(
-            estimate_open_bytes(&dir, AudioTask::TextToSpeech).unwrap(),
+            estimate_open_bytes(&dir, AudioTask::TextToSpeech, &AceStepParts::default()).unwrap(),
             metal
         );
         // No opt-in is needed: the open gets as far as loading the (empty)
         // weights instead of refusing up front.
-        let err = Engine::open(&dir, AudioTask::TextToSpeech, false, false)
-            .err()
-            .unwrap();
+        let err = Engine::open(
+            &dir,
+            AudioTask::TextToSpeech,
+            false,
+            false,
+            &AceStepParts::default(),
+        )
+        .err()
+        .unwrap();
         assert!(!err.contains("opt-in"), "{err}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -3561,7 +3944,7 @@ mod tests {
     }
 
     /// Each ACE-Step setting alone, named for the failure message.
-    fn ace_settings(base: &AudioRequest) -> [(&'static str, AudioRequest); 5] {
+    fn ace_settings(base: &AudioRequest) -> [(&'static str, AudioRequest); 11] {
         let with = |set: fn(&mut AudioRequest)| {
             let mut r = base.clone();
             set(&mut r);
@@ -3576,6 +3959,27 @@ mod tests {
             ),
             ("shift", with(|r| r.shift = Some(3.0))),
             ("dcw", with(|r| r.dcw = Some(true))),
+            (
+                "variation",
+                with(|r| {
+                    r.variation_seed = Some(5);
+                    r.variation_strength = Some(0.25);
+                }),
+            ),
+            // Needs a session with the planner.
+            ("plan_with_lm", with(|r| r.plan_with_lm = Some(true))),
+            // Needs a session with a LoRA (checked by `execute`).
+            ("lora_strength", with(|r| r.lora_strength = Some(0.5))),
+            // The last three need an SFT or base session.
+            ("guidance_scale", with(|r| r.guidance_scale = Some(5.0))),
+            (
+                "guidance_interval_start",
+                with(|r| r.guidance_interval_start = Some(0.2)),
+            ),
+            (
+                "guidance_interval_end",
+                with(|r| r.guidance_interval_end = Some(0.8)),
+            ),
         ]
     }
 
@@ -3620,12 +4024,175 @@ mod tests {
             }
         }
         for (name, request) in ace_settings(&ace_base()) {
+            let guided = name.starts_with("guidance");
+            let planner = name == "plan_with_lm";
             assert_eq!(
-                validate_request(ACE_STEP15_FAMILY, &request, &[]),
+                validate(ACE_STEP15_FAMILY, guided, planner, &request, &[]),
                 Ok(()),
                 "{name}"
             );
         }
+    }
+
+    /// `lora_strength` is upstream's 0 through 1, reaches the runner
+    /// request, and needs a session holding a LoRA.
+    #[test]
+    fn ace_step_lora_strength_range_and_pass_through() {
+        for ok in [0.0, 0.35, 1.0] {
+            let mut r = ace_base();
+            r.lora_strength = Some(ok);
+            assert_eq!(
+                ace_step15_request(&r, &[], false).unwrap().lora_strength,
+                Some(ok)
+            );
+        }
+        assert_eq!(
+            ace_step15_request(&ace_base(), &[], false)
+                .unwrap()
+                .lora_strength,
+            None
+        );
+        for bad in [-0.01, 1.01, f64::NAN, f64::INFINITY] {
+            let mut r = ace_base();
+            r.lora_strength = Some(bad);
+            let err = ace_step15_request(&r, &[], false).unwrap_err();
+            assert!(
+                err.contains("lora_strength must be 0 through 1"),
+                "{bad}: {err}"
+            );
+        }
+        let r: AudioRequest =
+            serde_json::from_str(r#"{"task":"music","lora_strength":0.5}"#).unwrap();
+        assert_eq!(r.lora_strength, Some(0.5));
+    }
+
+    /// `plan_with_lm` needs a session holding the planner and a text2music
+    /// request; false is the same as unset anywhere on ACE-Step.
+    #[test]
+    fn ace_step_plan_with_lm_needs_the_planner_and_no_source() {
+        let mut planned = ace_base();
+        planned.plan_with_lm = Some(true);
+        for guided in [false, true] {
+            assert_eq!(
+                validate(ACE_STEP15_FAMILY, guided, false, &planned, &[]),
+                Err(PLAN_NEEDS_PLANNER.into())
+            );
+            assert_eq!(
+                validate(ACE_STEP15_FAMILY, guided, true, &planned, &[]),
+                Ok(())
+            );
+        }
+        assert!(
+            ace_step15_request(&planned, &[], false)
+                .unwrap()
+                .plan_with_lm
+        );
+        let mut off = ace_base();
+        off.plan_with_lm = Some(false);
+        assert_eq!(validate(ACE_STEP15_FAMILY, false, false, &off, &[]), Ok(()));
+        assert!(!ace_step15_request(&off, &[], false).unwrap().plan_with_lm);
+        assert!(
+            !ace_step15_request(&ace_base(), &[], false)
+                .unwrap()
+                .plan_with_lm
+        );
+        // A restyle follows its source, so it cannot plan.
+        let pcm = vec![0.25f32; 48_000];
+        let mut restyle: AudioRequest = serde_json::from_str(
+            r#"{"task":"music","input_sample_rate":8000,"input_channels":1,"plan_with_lm":true}"#,
+        )
+        .unwrap();
+        assert_eq!(restyle.plan_with_lm, Some(true));
+        let err = validate(ACE_STEP15_FAMILY, false, true, &restyle, &pcm).unwrap_err();
+        assert!(err.contains("plan_with_lm is for text2music"), "{err}");
+        restyle.plan_with_lm = None;
+        assert_eq!(
+            validate(ACE_STEP15_FAMILY, false, true, &restyle, &pcm),
+            Ok(())
+        );
+    }
+
+    /// Turbo keeps its fixed 8 steps and trained shifts and refuses guidance;
+    /// an SFT or base session takes free steps, any shift from 1 to 5 and
+    /// guidance (upstream's 7 over the whole schedule when unset), and turns
+    /// DCW off unless asked.
+    #[test]
+    fn ace_step_guided_sessions_take_steps_shift_and_guidance() {
+        let request = |set: &dyn Fn(&mut AudioRequest)| {
+            let mut r = ace_base();
+            set(&mut r);
+            r
+        };
+        let turbo = |set: &dyn Fn(&mut AudioRequest)| {
+            validate(ACE_STEP15_FAMILY, false, false, &request(set), &[])
+        };
+        let guided = |set: &dyn Fn(&mut AudioRequest)| {
+            validate(ACE_STEP15_FAMILY, true, false, &request(set), &[])
+        };
+        let refused = |got: Result<(), String>, field: &str| {
+            let err = got.unwrap_err();
+            assert!(err.contains(field), "{field}: {err}");
+        };
+        assert_eq!(turbo(&|r| r.steps = Some(8)), Ok(()));
+        refused(turbo(&|r| r.steps = Some(50)), "8-step");
+        refused(turbo(&|r| r.shift = Some(2.5)), "shift");
+        for set in [
+            &(|r: &mut AudioRequest| r.guidance_scale = Some(7.0)) as &dyn Fn(&mut AudioRequest),
+            &|r| r.guidance_interval_start = Some(0.0),
+            &|r| r.guidance_interval_end = Some(1.0),
+        ] {
+            refused(turbo(set), "turbo");
+        }
+
+        for steps in [1, 50, 200] {
+            assert_eq!(guided(&|r| r.steps = Some(steps)), Ok(()), "{steps}");
+        }
+        for steps in [0, 201] {
+            refused(guided(&|r| r.steps = Some(steps)), "steps");
+        }
+        for shift in [1.0, 2.5, 5.0] {
+            assert_eq!(guided(&|r| r.shift = Some(shift)), Ok(()), "{shift}");
+        }
+        for shift in [0.5, 5.5, f32::NAN] {
+            refused(guided(&|r| r.shift = Some(shift)), "shift");
+        }
+        for scale in [0.5, 15.5, f32::NAN] {
+            refused(guided(&|r| r.guidance_scale = Some(scale)), "guidance");
+        }
+        refused(
+            guided(&|r| {
+                r.guidance_interval_start = Some(0.8);
+                r.guidance_interval_end = Some(0.2);
+            }),
+            "interval",
+        );
+        refused(guided(&|r| r.guidance_interval_end = Some(1.5)), "interval");
+
+        let base = ace_base();
+        let unset = ace_step15_request(&base, &[], true).unwrap();
+        assert_eq!(unset.steps, None);
+        assert_eq!(unset.guidance, Some(crate::ace_step15::Guidance::default()));
+        assert!(!unset.dcw);
+        let set = request(&|r| {
+            r.steps = Some(50);
+            r.shift = Some(2.5);
+            r.dcw = Some(true);
+            r.guidance_scale = Some(5.5);
+            r.guidance_interval_start = Some(0.2);
+            r.guidance_interval_end = Some(0.85);
+        });
+        let got = ace_step15_request(&set, &[], true).unwrap();
+        assert_eq!((got.steps, got.shift, got.dcw), (Some(50), 2.5, true));
+        assert_eq!(
+            got.guidance,
+            Some(crate::ace_step15::Guidance {
+                scale: 5.5,
+                start: 0.2,
+                end: 0.85
+            })
+        );
+        let plain = ace_step15_request(&base, &[], false).unwrap();
+        assert_eq!((plain.steps, plain.guidance, plain.dcw), (None, None, true));
     }
 
     #[test]
@@ -3667,12 +4234,30 @@ mod tests {
         for key in ["", "   ", "C major\n", "C\u{7}", over.as_str()] {
             refused(&|r| r.key_scale = Some(key.into()), "key_scale");
         }
+        for strength in [0.0, 0.5, 1.0] {
+            let set = |r: &mut AudioRequest| {
+                r.variation_seed = Some(9);
+                r.variation_strength = Some(strength);
+            };
+            assert_eq!(check(&set), Ok(()), "{strength}");
+        }
+        for strength in [-0.01, 1.01, f32::NAN] {
+            refused(
+                &|r| {
+                    r.variation_seed = Some(9);
+                    r.variation_strength = Some(strength);
+                },
+                "variation_strength",
+            );
+        }
+        refused(&|r| r.variation_seed = Some(9), "together");
+        refused(&|r| r.variation_strength = Some(0.5), "together");
     }
 
     #[test]
     fn ace_step_settings_default_to_the_turbo_recipe_and_carry_when_set() {
         let unset = ace_base();
-        let got = ace_step15_request(&unset, &[]).unwrap();
+        let got = ace_step15_request(&unset, &[], false).unwrap();
         assert_eq!(
             (got.bpm, got.key_scale, got.time_signature, got.shift),
             (None, "", "", 3.0)
@@ -3684,12 +4269,27 @@ mod tests {
                 "time_signature":"6","shift":1,"dcw":false}"#,
         )
         .unwrap();
-        let got = ace_step15_request(&set, &[]).unwrap();
+        let got = ace_step15_request(&set, &[], false).unwrap();
         assert_eq!(
             (got.bpm, got.key_scale, got.time_signature, got.shift),
             (Some(96), "F# minor", "6", 1.0)
         );
         assert!(!got.dcw);
+        assert!(got.variation.is_none());
+        let varied: AudioRequest = serde_json::from_str(
+            r#"{"task":"music","duration_seconds":10,"seed":3,"variation_seed":8,
+                "variation_strength":0.2}"#,
+        )
+        .unwrap();
+        let got = ace_step15_request(&varied, &[], false).unwrap();
+        assert_eq!(
+            got.variation,
+            Some(crate::ace_step15::Variation {
+                seed: 8,
+                strength: 0.2
+            })
+        );
+        assert_eq!(got.seed, 3);
     }
 
     #[test]
@@ -3702,7 +4302,7 @@ mod tests {
             serde_json::from_str(r#"{"task":"music","input_sample_rate":8000,"input_channels":1}"#)
                 .unwrap();
         assert_eq!(plain.duration_seconds, Some(10.0));
-        let got = ace_step15_request(&plain, &pcm).unwrap();
+        let got = ace_step15_request(&plain, &pcm, false).unwrap();
         assert_eq!(got.duration_seconds, 0.0);
         let source = got.source.unwrap();
         assert_eq!(
@@ -3717,7 +4317,10 @@ mod tests {
                 "cover_strength":1,"cover_noise_strength":0.25,"duration_seconds":null}"#,
         )
         .unwrap();
-        let source = ace_step15_request(&set, &pcm).unwrap().source.unwrap();
+        let source = ace_step15_request(&set, &pcm, false)
+            .unwrap()
+            .source
+            .unwrap();
         assert_eq!((source.cover_strength, source.noise_strength), (1.0, 0.25));
 
         // Without PCM it is text2music, with no source.
@@ -3727,7 +4330,99 @@ mod tests {
             steps: None,
             ..AudioRequest::default()
         };
-        assert!(ace_step15_request(&text, &[]).unwrap().source.is_none());
+        assert!(ace_step15_request(&text, &[], false)
+            .unwrap()
+            .source
+            .is_none());
+    }
+
+    #[test]
+    fn ace_step_repaint_maps_the_region_and_checks_it() {
+        // 6 s of mono 8 kHz.
+        let pcm = vec![0.25f32; 48_000];
+        let parse = |json: &str| -> AudioRequest {
+            serde_json::from_str(&format!(
+                r#"{{"task":"music","input_sample_rate":8000,"input_channels":1,{json}}}"#
+            ))
+            .unwrap()
+        };
+        let section = parse(r#""repaint_start_seconds":1.5,"repaint_end_seconds":4"#);
+        let got = ace_step15_request(&section, &pcm, false).unwrap();
+        assert_eq!(
+            got.repaint,
+            Some(crate::ace_step15::Repaint {
+                start_seconds: 1.5,
+                end_seconds: 4.0,
+                strength: 0.5
+            })
+        );
+        let source = got.source.unwrap();
+        assert_eq!((source.cover_strength, source.noise_strength), (1.0, 0.0));
+        // An extend from the end, with a strength.
+        let extend =
+            parse(r#""repaint_start_seconds":6,"repaint_end_seconds":20,"repaint_strength":0.3"#);
+        let got = ace_step15_request(&extend, &pcm, false).unwrap();
+        assert_eq!(
+            got.repaint.map(|p| (p.end_seconds, p.strength)),
+            Some((20.0, 0.3))
+        );
+        // A restyle has no repaint.
+        assert!(
+            ace_step15_request(&parse(r#""cover_strength":1"#), &pcm, false)
+                .unwrap()
+                .repaint
+                .is_none()
+        );
+        for (needle, json) in [
+            ("together", r#""repaint_start_seconds":1"#),
+            ("together", r#""repaint_end_seconds":2"#),
+            ("together", r#""repaint_strength":0.5"#),
+            (
+                "past",
+                r#""repaint_start_seconds":6.5,"repaint_end_seconds":8"#,
+            ),
+            (
+                "after",
+                r#""repaint_start_seconds":3,"repaint_end_seconds":3"#,
+            ),
+            (
+                "0 or later",
+                r#""repaint_start_seconds":-1,"repaint_end_seconds":3"#,
+            ),
+            (
+                "600",
+                r#""repaint_start_seconds":1,"repaint_end_seconds":601"#,
+            ),
+            (
+                "strength",
+                r#""repaint_start_seconds":1,"repaint_end_seconds":2,"repaint_strength":1.5"#,
+            ),
+            (
+                "cover_strength",
+                r#""repaint_start_seconds":1,"repaint_end_seconds":2,"cover_strength":1"#,
+            ),
+            (
+                "cover_strength",
+                r#""repaint_start_seconds":1,"repaint_end_seconds":2,"cover_noise_strength":0"#,
+            ),
+        ] {
+            let err = validate_request(ACE_STEP15_FAMILY, &parse(json), &pcm).unwrap_err();
+            assert!(err.contains(needle), "{needle}: {err}");
+        }
+        // Without the source song there is nothing to repaint.
+        let err = validate_request(
+            ACE_STEP15_FAMILY,
+            &parse(r#""repaint_start_seconds":1,"repaint_end_seconds":2"#),
+            &[],
+        )
+        .unwrap_err();
+        assert!(err.contains("PCM"), "{err}");
+        // Every other family refuses the repaint settings.
+        let mut music3 = ace_base();
+        music3.steps = Some(30);
+        music3.repaint_start_seconds = Some(1.0);
+        let err = validate_request(MUSIC3_FAMILY, &music3, &[]).unwrap_err();
+        assert!(err.contains("ACE-Step"), "{err}");
     }
 
     #[test]
@@ -3846,6 +4541,13 @@ mod tests {
             ("source".into(), 1, Some(4))
         );
         assert_eq!(wire(Stage::Text), ("text".into(), 0, None));
+        assert_eq!(
+            wire(Stage::Plan {
+                index: 7,
+                total: 150
+            }),
+            ("plan".into(), 7, Some(150))
+        );
         assert_eq!(wire(Stage::Condition), ("condition".into(), 0, None));
         assert_eq!(
             wire(Stage::Step { index: 2, total: 5 }),

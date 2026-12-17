@@ -3088,6 +3088,324 @@
           "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
         }
       ]
+    },
+    {
+      "alias": "ace-step15-scragvae",
+      "source": {
+        "repository": "scragnog/Ace-Step-1.5-ScragVAE",
+        "revision": "0547ba36ff72b94ca3db3fa9194a59899ca37e5c"
+      },
+      "metadata": {
+        "task": "music",
+        "family": "ace_step15_vae",
+        "display_name": "ScragVAE decoder for ACE-Step 1.5",
+        "required_files": [
+          "README.md",
+          "config.json",
+          "diffusion_pytorch_model.safetensors"
+        ],
+        "sample_rate": 48000,
+        "channels": 2,
+        "languages": [],
+        "voices": [],
+        "max_input_seconds": 600,
+        "acknowledgments": []
+      },
+      "assets": [
+        {
+          "path": "README.md",
+          "size": 7446,
+          "sha256": "0c3ec83f6dcfe1a98342095a28ca437ee7cdaf525393a29cf86773ae223e1eab"
+        },
+        {
+          "path": "config.json",
+          "size": 425,
+          "sha256": "14e019904df567f26df750317a70e2bd08f9f8f3c40ff4a24c97d1cd3f20ccd2"
+        },
+        {
+          "path": "diffusion_pytorch_model.safetensors",
+          "size": 674821856,
+          "sha256": "fa4558a263b230fe480066f2b0c04a1a6fe2d05c0b64d0f432a43e8a8c0379c0"
+        }
+      ]
+    },
+    {
+      "alias": "ace-step15-sft",
+      "source": {
+        "repository": "ACE-Music/acestep-v15-sft",
+        "revision": "c410d249e71ea9385a7b586865e65b1473e1098d"
+      },
+      "metadata": {
+        "task": "music",
+        "family": "ace_step15_dit",
+        "display_name": "ACE-Step 1.5 SFT DiT",
+        "required_files": [
+          "README.md",
+          "config.json",
+          "model.safetensors",
+          "silence_latent.pt"
+        ],
+        "sample_rate": 48000,
+        "channels": 2,
+        "languages": [],
+        "voices": [],
+        "max_input_seconds": 600,
+        "acknowledgments": []
+      },
+      "assets": [
+        {
+          "path": "README.md",
+          "size": 5498,
+          "sha256": "ed42093e8f7903f23bd45ea56bea8f484c8aee47820ae8880d6da752681a1da7"
+        },
+        {
+          "path": "config.json",
+          "size": 1940,
+          "sha256": "9bb4f832f2e5e6c8bf7bddab3c6a6da1b13c01d072efbf0ed3c830536c473359"
+        },
+        {
+          "path": "model.safetensors",
+          "size": 4787825604,
+          "sha256": "d4dd3a93870f06720027965b90771f529ab02094b3d29e2518f1d5e097e1af7e"
+        },
+        {
+          "path": "silence_latent.pt",
+          "size": 3841215,
+          "sha256": "a778e9dd942f5e8b2c09c55370782d318834432b03dabbcdf70e6ed49ad6358b"
+        }
+      ]
+    },
+    {
+      "alias": "ace-step15-base",
+      "source": {
+        "repository": "ACE-Music/acestep-v15-base",
+        "revision": "e432212fec32b8965a14ffa57ae653438d6abd14"
+      },
+      "metadata": {
+        "task": "music",
+        "family": "ace_step15_dit",
+        "display_name": "ACE-Step 1.5 base DiT",
+        "required_files": [
+          "README.md",
+          "config.json",
+          "model.safetensors",
+          "silence_latent.pt"
+        ],
+        "sample_rate": 48000,
+        "channels": 2,
+        "languages": [],
+        "voices": [],
+        "max_input_seconds": 600,
+        "acknowledgments": []
+      },
+      "assets": [
+        {
+          "path": "README.md",
+          "size": 5498,
+          "sha256": "ed42093e8f7903f23bd45ea56bea8f484c8aee47820ae8880d6da752681a1da7"
+        },
+        {
+          "path": "config.json",
+          "size": 1940,
+          "sha256": "9bb4f832f2e5e6c8bf7bddab3c6a6da1b13c01d072efbf0ed3c830536c473359"
+        },
+        {
+          "path": "model.safetensors",
+          "size": 4787825604,
+          "sha256": "4177f600501a6d4bd81cadaa0abac557ffd15c54e5c8cb52053cdb24a0844d6b"
+        },
+        {
+          "path": "silence_latent.pt",
+          "size": 3841215,
+          "sha256": "a778e9dd942f5e8b2c09c55370782d318834432b03dabbcdf70e6ed49ad6358b"
+        }
+      ]
+    },
+    {
+      "alias": "ace-step15-xl-turbo",
+      "source": {
+        "repository": "ACE-Music/acestep-v15-xl-turbo",
+        "revision": "d4a0b288b83ebb7e25a8c0b32c573c22e134e8ee"
+      },
+      "metadata": {
+        "task": "music",
+        "family": "ace_step15_dit",
+        "display_name": "ACE-Step 1.5 XL turbo DiT",
+        "required_files": [
+          "README.md",
+          "config.json",
+          "model.safetensors.index.json",
+          "model-00001-of-00004.safetensors",
+          "model-00002-of-00004.safetensors",
+          "model-00003-of-00004.safetensors",
+          "model-00004-of-00004.safetensors",
+          "silence_latent.pt"
+        ],
+        "sample_rate": 48000,
+        "channels": 2,
+        "languages": [],
+        "voices": [],
+        "max_input_seconds": 600,
+        "acknowledgments": []
+      },
+      "assets": [
+        {
+          "path": "README.md",
+          "size": 4106,
+          "sha256": "9cd512227aa80bc7572d09c318d5e3acc584bad1a7b5230ea03fa07220dbb6db"
+        },
+        {
+          "path": "config.json",
+          "size": 2407,
+          "sha256": "e3665376d46477cbd3e76203cd4e241f11a6a6bb5f88464c49f3c6aae51a918b"
+        },
+        {
+          "path": "model.safetensors.index.json",
+          "size": 71471,
+          "sha256": "0a0c7e153a7bb6f6061b155739e9502cf83977bb959186d4df688595302a9474"
+        },
+        {
+          "path": "model-00001-of-00004.safetensors",
+          "size": 4986971456,
+          "sha256": "e54a8413c981797312f53d512dec9944023d03f42f0740cbe86f62582cc27bdc"
+        },
+        {
+          "path": "model-00002-of-00004.safetensors",
+          "size": 4986942776,
+          "sha256": "b45f788b6dc9f15957cfa3d9b403f25f3f64c5211ecaf18dda45b67ea6470664"
+        },
+        {
+          "path": "model-00003-of-00004.safetensors",
+          "size": 4986942808,
+          "sha256": "a4f6bd572eab79cf5f3e4678796f904c6d6c33680a3e6ed09034d6de7cabea4d"
+        },
+        {
+          "path": "model-00004-of-00004.safetensors",
+          "size": 4988483464,
+          "sha256": "a868b05493c73808408f58b33a903371bb2846b53c8b19bd7476991bc8837259"
+        },
+        {
+          "path": "silence_latent.pt",
+          "size": 3841215,
+          "sha256": "a778e9dd942f5e8b2c09c55370782d318834432b03dabbcdf70e6ed49ad6358b"
+        }
+      ]
+    },
+    {
+      "alias": "ace-step15-xl-sft",
+      "source": {
+        "repository": "ACE-Music/acestep-v15-xl-sft",
+        "revision": "d06de46b4622f781cf07f4a013a67d591ca52819"
+      },
+      "metadata": {
+        "task": "music",
+        "family": "ace_step15_dit",
+        "display_name": "ACE-Step 1.5 XL SFT DiT",
+        "required_files": [
+          "README.md",
+          "config.json",
+          "model.safetensors.index.json",
+          "model-00001-of-00004.safetensors",
+          "model-00002-of-00004.safetensors",
+          "model-00003-of-00004.safetensors",
+          "model-00004-of-00004.safetensors",
+          "silence_latent.pt"
+        ],
+        "sample_rate": 48000,
+        "channels": 2,
+        "languages": [],
+        "voices": [],
+        "max_input_seconds": 600,
+        "acknowledgments": []
+      },
+      "assets": [
+        {
+          "path": "README.md",
+          "size": 4113,
+          "sha256": "6cfd536f953f5171283d84baf223c68d88979d8215cac9209324d04c331988e2"
+        },
+        {
+          "path": "config.json",
+          "size": 2525,
+          "sha256": "174cf8c4afc2c41212546b4dca9afb11e7958f8b1e1a770d7cd009a82d72a6f1"
+        },
+        {
+          "path": "model.safetensors.index.json",
+          "size": 71471,
+          "sha256": "0a0c7e153a7bb6f6061b155739e9502cf83977bb959186d4df688595302a9474"
+        },
+        {
+          "path": "model-00001-of-00004.safetensors",
+          "size": 4986971456,
+          "sha256": "1d304b8a34859cd92c349c71ae6c27d50564844c7f7611d2d32913f67508e5a4"
+        },
+        {
+          "path": "model-00002-of-00004.safetensors",
+          "size": 4986942776,
+          "sha256": "94e33648f514fdd00f473f2d2680af959204b58b15f7ab37246ac16d066aac87"
+        },
+        {
+          "path": "model-00003-of-00004.safetensors",
+          "size": 4986942808,
+          "sha256": "befe558365f53bc6c44f3f7e521cb2dd026927a817c36aa05ad94fcd80a533a9"
+        },
+        {
+          "path": "model-00004-of-00004.safetensors",
+          "size": 4988483464,
+          "sha256": "dfbc77aa26e54d0127892d6e7f3c0868bfc4623aa067867f6595c3b2fb7d31a4"
+        },
+        {
+          "path": "silence_latent.pt",
+          "size": 3841215,
+          "sha256": "a778e9dd942f5e8b2c09c55370782d318834432b03dabbcdf70e6ed49ad6358b"
+        }
+      ]
+    },
+    {
+      "alias": "ace-step15-lm-06b",
+      "source": {
+        "repository": "ACE-Music/acestep-5Hz-lm-0.6B",
+        "revision": "148d8ea0225bdab342ee1ae3a354275ccd60ca80"
+      },
+      "metadata": {
+        "task": "music",
+        "family": "ace_step15_lm",
+        "display_name": "ACE-Step 1.5 5 Hz LM planner (0.6B)",
+        "required_files": [
+          "README.md",
+          "config.json",
+          "model.safetensors",
+          "tokenizer.json"
+        ],
+        "sample_rate": 48000,
+        "channels": 2,
+        "languages": [],
+        "voices": [],
+        "max_input_seconds": 600,
+        "acknowledgments": []
+      },
+      "assets": [
+        {
+          "path": "README.md",
+          "size": 5498,
+          "sha256": "ed42093e8f7903f23bd45ea56bea8f484c8aee47820ae8880d6da752681a1da7"
+        },
+        {
+          "path": "config.json",
+          "size": 1386,
+          "sha256": "873ca63808b74e1e008ab950114765553b898b489b9e077e80db83348a118384"
+        },
+        {
+          "path": "model.safetensors",
+          "size": 1325804024,
+          "sha256": "5d92a60806e2e88c04de58ddc6dde93f2bc8f1336162b3ad5853886c9bcc6b82"
+        },
+        {
+          "path": "tokenizer.json",
+          "size": 24321939,
+          "sha256": "35af56c3f5cb3ea2cc578aa28a8937770981d504f183ac5c8c38baf4bbd4af4d"
+        }
+      ]
     }
   ]
 }

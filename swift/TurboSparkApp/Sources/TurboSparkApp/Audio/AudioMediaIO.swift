@@ -152,6 +152,36 @@ enum AudioMediaIO {
         return output
     }
 
+    /// Peaks saved with a generated clip: the transport's bar count.
+    static let storedPeakCount = 64
+
+    static func isValidStoredPeaks(_ peaks: [Float]) -> Bool {
+        peaks.count <= storedPeakCount && peaks.allSatisfy { $0.isFinite && (0...1).contains($0) }
+    }
+
+    /// `count` peaks of interleaved PCM, scaled so the loudest is 1, as
+    /// `waveformPeaks` draws them. Non-finite samples are skipped.
+    static func peaks(interleaved samples: [Float], channels: Int, count: Int) -> [Float] {
+        let frames = channels > 0 ? samples.count / channels : 0
+        guard frames > 0, count > 0 else { return [] }
+        let buckets = min(count, frames)
+        var peaks = [Float](repeating: 0, count: buckets)
+        for (index, sample) in samples.prefix(frames * channels).enumerated() where sample.isFinite {
+            let bucket = Int(Int64(index / channels) * Int64(buckets) / Int64(frames))
+            peaks[bucket] = max(peaks[bucket], abs(sample))
+        }
+        guard let loudest = peaks.max(), loudest > 0 else { return peaks }
+        return peaks.map { $0 / loudest }
+    }
+
+    /// The saved overview when it covers the whole item at the asked size:
+    /// one clip from the start. Anything else decodes.
+    static func storedPeaks(_ clips: [AudioLibraryClip], count: Int) -> [Float]? {
+        guard clips.count == 1, let clip = clips.first, clip.offset == 0,
+              let peaks = clip.peaks, peaks.count == count, isValidStoredPeaks(peaks) else { return nil }
+        return peaks
+    }
+
     /// A playback overview uses the same timeline and mix as playback. Bound the
     /// preview's materialization cost so browsing a long meeting stays cheap.
     static func waveformPeaks(_ clips: [AudioLibraryClip], duration: Double, count: Int,

@@ -14,7 +14,7 @@
 //! `[frames / pool, hidden]`.
 
 use super::transformer::{linear, rms, rope_tables, AceConfig, EncoderLayer, Loader, Proj};
-use crate::nn::{load_tensor, RmsNorm};
+use crate::nn::RmsNorm;
 use crate::{Result, SpeechError};
 
 /// Single-level finite scalar quantizer with input and output
@@ -28,11 +28,10 @@ pub struct Fsq {
 
 impl Fsq {
     fn load(l: &Loader<'_>, prefix: &str, c: &AceConfig) -> Result<Self> {
-        let file = l.file;
         let n = c.fsq_levels.len();
         // The 6-wide projections are tiny; keep them on the host so the
         // discontinuous floor sees host f32 rounding, as the CPU gate does.
-        let l = &Loader::cpu(file);
+        let l = &l.host();
         Ok(Self {
             project_in: linear(l, &format!("{prefix}.project_in"), c.hidden_size, n, true)?,
             project_out: linear(l, &format!("{prefix}.project_out"), n, c.hidden_size, true)?,
@@ -71,6 +70,30 @@ impl Fsq {
             indices.push(index.round() as i32);
         }
         Ok((self.project_out.forward(&z, rows)?, indices))
+    }
+
+    /// `ResidualFSQ.get_output_from_indices` with one quantizer: each
+    /// codebook index back to its level codes (mixed radix, the
+    /// symmetry-preserving `zhat * 2 / (L - 1) - 1`), then `project_out`.
+    /// `[indices.len(), hidden]`; an index outside the codebook is refused.
+    pub fn decode(&self, indices: &[i32]) -> Result<Vec<f32>> {
+        let size = self.codebook_size();
+        let mut z = Vec::with_capacity(indices.len() * self.levels.len());
+        for &index in indices {
+            let index = usize::try_from(index)
+                .ok()
+                .filter(|&i| i < size)
+                .ok_or_else(|| SpeechError::Input {
+                    why: format!("audio code {index} outside the codebook of {size}"),
+                })?;
+            let mut basis = 1;
+            for &l in &self.levels {
+                let digit = (index / basis) % l;
+                basis *= l;
+                z.push(digit as f32 * (2.0 / (l - 1) as f32) - 1.0);
+            }
+        }
+        self.project_out.forward(&z, indices.len())
     }
 }
 
@@ -126,8 +149,10 @@ fn run_groups(
 }
 
 impl AudioTokenizer {
+    /// Built from the encoder config ([`AceConfig::encoder`]), as upstream
+    /// builds `AceStepAudioTokenizer(encoder_config)`.
     pub fn load(l: &Loader<'_>, c: &AceConfig) -> Result<Self> {
-        let file = l.file;
+        let c = &c.encoder();
         let d = c.hidden_size;
         let p = "tokenizer.attention_pooler";
         Ok(Self {
@@ -139,7 +164,7 @@ impl AudioTokenizer {
                 true,
             )?,
             pool_embed: linear(l, &format!("{p}.embed_tokens"), d, d, true)?,
-            pool_token: load_tensor(file, &format!("{p}.special_token"), &[1, 1, d])?,
+            pool_token: l.tensor(&format!("{p}.special_token"), &[1, 1, d])?,
             pool_layers: layers(l, p, c)?,
             pool_norm: rms(l, &format!("{p}.norm"), d, c.rms_norm_eps)?,
             fsq: Fsq::load(l, "tokenizer.quantizer", c)?,
@@ -204,13 +229,14 @@ impl AudioTokenizer {
 }
 
 impl AudioDetokenizer {
+    /// Built from the encoder config, as `AudioTokenDetokenizer(encoder_config)`.
     pub fn load(l: &Loader<'_>, c: &AceConfig) -> Result<Self> {
-        let file = l.file;
+        let c = &c.encoder();
         let (d, pool) = (c.hidden_size, c.pool_window_size);
         let p = "detokenizer";
         Ok(Self {
             embed: linear(l, &format!("{p}.embed_tokens"), d, d, true)?,
-            special: load_tensor(file, &format!("{p}.special_tokens"), &[1, pool, d])?,
+            special: l.tensor(&format!("{p}.special_tokens"), &[1, pool, d])?,
             layers: layers(l, p, c)?,
             norm: rms(l, &format!("{p}.norm"), d, c.rms_norm_eps)?,
             proj_out: linear(
@@ -267,5 +293,38 @@ pub fn cover_hints(
     let windows = tokens.len() / tokenizer.config.hidden_size;
     let mut hints = detokenizer.detokenize(&tokens, windows)?;
     hints.truncate(frames * tokenizer.config.audio_acoustic_hidden_dim);
+    Ok(hints)
+}
+
+/// Hints from planner codes (`_decode_audio_codes_to_latents`, then
+/// `_prepare_precomputed_lm_hints`): decode, detokenize to 25 Hz, then pad
+/// with the silence latent's first frames or cut to `frames`.
+pub fn code_hints(
+    fsq: &Fsq,
+    detokenizer: &AudioDetokenizer,
+    codes: &[i32],
+    frames: usize,
+    silence: &[f32],
+) -> Result<Vec<f32>> {
+    if codes.is_empty() {
+        return Err(SpeechError::Input {
+            why: "no audio codes".into(),
+        });
+    }
+    let quantized = fsq.decode(codes)?;
+    let mut hints = detokenizer.detokenize(&quantized, codes.len())?;
+    let want = frames * detokenizer.config.audio_acoustic_hidden_dim;
+    if hints.len() < want {
+        let pad = want - hints.len();
+        let fill = silence.get(..pad).ok_or_else(|| SpeechError::Input {
+            why: format!(
+                "{} codes leave {pad} hint values to pad, more than the silence latent holds",
+                codes.len()
+            ),
+        })?;
+        hints.extend_from_slice(fill);
+    } else {
+        hints.truncate(want);
+    }
     Ok(hints)
 }

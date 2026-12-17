@@ -195,7 +195,7 @@ struct AudioWorkspaceView: View {
                 if controller.task == .speechToText { languagePicker }
                 if controller.task == .alignment { scriptEditor }
                 if controller.task == .textToSpeech { voiceoverInputs }
-                if controller.task == .music { AudioMusicInputs(controller: controller) { showingGenerator = true } }
+                if controller.task == .music { AudioMusicInputs(model: model, controller: controller) { showingGenerator = true } }
             default: EmptyView()
             }
             experimentActions

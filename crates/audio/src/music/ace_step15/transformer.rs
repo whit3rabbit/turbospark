@@ -22,6 +22,7 @@ use std::rc::Rc;
 
 use turbospark_model_io::safetensors::SafetensorsFile;
 
+use super::lora::SharedLora;
 use crate::backend::{
     AttentionShape, ComputeBackend, DType, DeviceWeight, WeightData, WeightEncoding,
 };
@@ -29,7 +30,8 @@ use crate::nn::{load_tensor, Linear, RmsNorm};
 use crate::{ops, Result, SpeechError};
 
 /// Width and depth bounds for an untrusted `config.json`. The shipped
-/// turbo config is hidden 2048, 24 layers, 16 heads.
+/// turbo config is hidden 2048, 24 layers, 16 heads; XL is a 2560 wide,
+/// 32 layer DiT beside a 2048 wide encoder.
 const MAX_WIDTH: usize = 16384;
 const MAX_LAYERS: usize = 256;
 const MAX_HEADS: usize = 256;
@@ -69,6 +71,18 @@ pub struct AceConfig {
     pub rope_theta: f32,
     pub rms_norm_eps: f32,
     pub is_turbo: bool,
+    /// Width of the condition encoder, tokenizer and detokenizer, and of
+    /// the encoder states the DiT embeds. XL sets it apart from the DiT's
+    /// `hidden_size` (`encoder_hidden_size`); every other checkpoint
+    /// leaves it out and the encoder is as wide as the DiT.
+    pub encoder_hidden_size: usize,
+    pub encoder_intermediate_size: usize,
+    pub encoder_num_attention_heads: usize,
+    pub encoder_num_key_value_heads: usize,
+    /// XL's timbre encoder prepends its learned `special_token` before the
+    /// layers and reads that position out; the 2B modeling files have the
+    /// prepend commented out and read the first reference frame.
+    pub xl: bool,
 }
 
 impl AceConfig {
@@ -155,12 +169,48 @@ impl AceConfig {
         if let Some(scaling) = v.get("rope_scaling").filter(|s| !s.is_null()) {
             return Err(bad("rope_scaling", format!("unsupported {scaling}")));
         }
+        // XL is told apart by its config, never by tensor names: it alone
+        // carries `encoder_hidden_size`, and its `auto_map` must then name
+        // an XL modeling file (and only then), since the two modeling
+        // files run the timbre encoder differently.
+        let xl = v.get("encoder_hidden_size").is_some_and(|x| !x.is_null());
+        if let Some(model) = v
+            .get("auto_map")
+            .and_then(|m| m.get("AutoModel"))
+            .and_then(|m| m.as_str())
+        {
+            if model.contains("_xl_") != xl {
+                return Err(bad(
+                    "auto_map.AutoModel",
+                    format!("{model} disagrees with encoder_hidden_size (XL: {xl})"),
+                ));
+            }
+        }
+        let hidden_size = num("hidden_size", MAX_WIDTH)?;
+        let intermediate_size = num("intermediate_size", 4 * MAX_WIDTH)?;
+        let num_attention_heads = num("num_attention_heads", MAX_HEADS)?;
+        let num_key_value_heads = num("num_key_value_heads", MAX_HEADS)?;
+        let (enc_hidden, enc_inter, enc_heads, enc_kv) = if xl {
+            (
+                num("encoder_hidden_size", MAX_WIDTH)?,
+                num("encoder_intermediate_size", 4 * MAX_WIDTH)?,
+                num("encoder_num_attention_heads", MAX_HEADS)?,
+                num("encoder_num_key_value_heads", MAX_HEADS)?,
+            )
+        } else {
+            (
+                hidden_size,
+                intermediate_size,
+                num_attention_heads,
+                num_key_value_heads,
+            )
+        };
         let c = Self {
-            hidden_size: num("hidden_size", MAX_WIDTH)?,
-            intermediate_size: num("intermediate_size", 4 * MAX_WIDTH)?,
+            hidden_size,
+            intermediate_size,
             num_hidden_layers: num("num_hidden_layers", MAX_LAYERS)?,
-            num_attention_heads: num("num_attention_heads", MAX_HEADS)?,
-            num_key_value_heads: num("num_key_value_heads", MAX_HEADS)?,
+            num_attention_heads,
+            num_key_value_heads,
             head_dim: num("head_dim", 1024)?,
             num_lyric_encoder_hidden_layers: num("num_lyric_encoder_hidden_layers", MAX_LAYERS)?,
             num_timbre_encoder_hidden_layers: num("num_timbre_encoder_hidden_layers", MAX_LAYERS)?,
@@ -180,6 +230,11 @@ impl AceConfig {
             rope_theta,
             rms_norm_eps: float("rms_norm_eps")?,
             is_turbo: v.get("is_turbo").and_then(|x| x.as_bool()).unwrap_or(false),
+            encoder_hidden_size: enc_hidden,
+            encoder_intermediate_size: enc_inter,
+            encoder_num_attention_heads: enc_heads,
+            encoder_num_key_value_heads: enc_kv,
+            xl,
         };
         if c.num_attention_heads % c.num_key_value_heads != 0 {
             return Err(bad(
@@ -187,9 +242,15 @@ impl AceConfig {
                 "must divide num_attention_heads".into(),
             ));
         }
-        // The quantizer projects the pooler output, which is hidden wide.
-        if num("fsq_dim", MAX_WIDTH)? != c.hidden_size {
-            return Err(bad("fsq_dim", "must equal hidden_size".into()));
+        if c.encoder_num_attention_heads % c.encoder_num_key_value_heads != 0 {
+            return Err(bad(
+                "encoder_num_key_value_heads",
+                "must divide encoder_num_attention_heads".into(),
+            ));
+        }
+        // The quantizer projects the pooler output, which is encoder wide.
+        if num("fsq_dim", MAX_WIDTH)? != c.encoder_hidden_size {
+            return Err(bad("fsq_dim", "must equal the encoder width".into()));
         }
         if c.head_dim % 2 != 0 {
             return Err(bad(
@@ -217,6 +278,19 @@ impl AceConfig {
             ));
         }
         Ok(c)
+    }
+
+    /// The config the condition encoder, tokenizer and detokenizer are
+    /// built from: upstream deep-copies the config and swaps in the four
+    /// `encoder_*` sizes. For a 2B checkpoint it is the config itself.
+    pub fn encoder(&self) -> AceConfig {
+        AceConfig {
+            hidden_size: self.encoder_hidden_size,
+            intermediate_size: self.encoder_intermediate_size,
+            num_attention_heads: self.encoder_num_attention_heads,
+            num_key_value_heads: self.encoder_num_key_value_heads,
+            ..self.clone()
+        }
     }
 
     /// The span a layer at `idx` uses: the reference indexes
@@ -265,29 +339,81 @@ pub fn window_mask(seq: usize, window: usize) -> Vec<f32> {
     m
 }
 
-/// Loads checkpoint tensors, optionally as device-resident projections.
+/// Loads checkpoint tensors, optionally as device-resident projections,
+/// from one safetensors file or the shards of one checkpoint.
 #[derive(Clone)]
 pub struct Loader<'a> {
-    pub file: &'a SafetensorsFile,
+    files: &'a [SafetensorsFile],
     pub backend: Option<Rc<dyn ComputeBackend>>,
+    /// A DiT LoRA: every projection it names loads as [`Proj::Adapted`].
+    pub lora: Option<SharedLora>,
+    /// Round every f32 tensor to bf16 as it loads. The XL checkpoints are
+    /// stored in f32 and run in bf16 (half the memory); host tensors are
+    /// rounded too, so the CPU path and the device see the same weights.
+    /// A bf16 tensor is unchanged by it.
+    bf16: bool,
 }
 
 impl<'a> Loader<'a> {
     /// Host-only loading: every projection is a CPU [`Linear`].
     pub fn cpu(file: &'a SafetensorsFile) -> Self {
-        Self {
-            file,
-            backend: None,
-        }
+        Self::sharded(std::slice::from_ref(file), None)
     }
 
     /// Projections become device weights on `backend`; attention without a
     /// window mask runs there too.
     pub fn with_backend(file: &'a SafetensorsFile, backend: Rc<dyn ComputeBackend>) -> Self {
+        Self::sharded(std::slice::from_ref(file), Some(backend))
+    }
+
+    /// The shards of one checkpoint (`nn::open_shards`), on `backend` when
+    /// there is one. Each tensor is read from the shard that holds it; the
+    /// caller checks that no name is in two ([`check_unique_tensors`]).
+    pub fn sharded(files: &'a [SafetensorsFile], backend: Option<Rc<dyn ComputeBackend>>) -> Self {
         Self {
-            file,
-            backend: Some(backend),
+            files,
+            backend,
+            lora: None,
+            bf16: false,
         }
+    }
+
+    /// The same loader rounding f32 tensors to bf16 when `on`.
+    pub fn rounding_to_bf16(mut self, on: bool) -> Self {
+        self.bf16 = on;
+        self
+    }
+
+    /// The same shards and rounding with no device and no LoRA.
+    pub fn host(&self) -> Loader<'a> {
+        Self::sharded(self.files, None).rounding_to_bf16(self.bf16)
+    }
+
+    /// The shard holding `name`.
+    pub fn file(&self, name: &str) -> Result<&'a SafetensorsFile> {
+        self.files
+            .iter()
+            .find(|f| f.contains_tensor(name))
+            .ok_or_else(|| SpeechError::Tensor {
+                name: name.to_string(),
+                why: "tensor is missing".into(),
+            })
+    }
+
+    /// `name` as f32 with shape `shape`, rounded through bf16 when the
+    /// loader rounds.
+    pub fn tensor(&self, name: &str, shape: &[usize]) -> Result<Vec<f32>> {
+        let mut t = load_tensor(self.file(name)?, name, shape)?;
+        if self.bf16 {
+            t.iter_mut().for_each(|v| *v = round_bf16(*v));
+        }
+        Ok(t)
+    }
+
+    /// The same loader with `lora` applied to the projections it names.
+    pub fn with_lora(mut self, lora: Option<SharedLora>) -> Self {
+        self.lora = lora;
+        self
     }
 }
 
@@ -301,6 +427,15 @@ pub enum Proj {
         input: usize,
         output: usize,
     },
+    /// A base projection with a LoRA beside it, run unmerged as PEFT does:
+    /// `base(x) + b(a(x)) * scaling`, the scaling read from the shared
+    /// adapter on every call so a request can change the strength.
+    Adapted {
+        base: Box<Proj>,
+        a: Box<Proj>,
+        b: Box<Proj>,
+        lora: SharedLora,
+    },
 }
 
 impl std::fmt::Debug for Proj {
@@ -308,6 +443,7 @@ impl std::fmt::Debug for Proj {
         match self {
             Proj::Cpu(l) => write!(f, "Proj::Cpu({}x{})", l.output, l.input),
             Proj::Device { input, output, .. } => write!(f, "Proj::Device({output}x{input})"),
+            Proj::Adapted { base, .. } => write!(f, "Proj::Adapted({base:?})"),
         }
     }
 }
@@ -323,8 +459,46 @@ impl Proj {
                 input,
                 output,
             } => weight.linear(x, bias.as_deref(), rows, *input, *output, DType::F32),
+            Proj::Adapted { base, a, b, lora } => {
+                let mut y = base.forward(x, rows)?;
+                // Strength 0 is the base alone, exactly.
+                if let Some(scaling) = lora.scaling() {
+                    let delta = b.forward(&a.forward(x, rows)?, rows)?;
+                    for (y, d) in y.iter_mut().zip(&delta) {
+                        *y += d * scaling;
+                    }
+                }
+                Ok(y)
+            }
         }
     }
+}
+
+/// Refuses a checkpoint whose shards hold one tensor name twice: the
+/// loader reads the first shard that has it, so a duplicate would be
+/// silently ignored.
+pub fn check_unique_tensors(files: &[SafetensorsFile]) -> Result<()> {
+    let mut seen = std::collections::HashSet::new();
+    for name in files.iter().flat_map(|f| f.tensor_names()) {
+        if !seen.insert(name) {
+            return Err(SpeechError::Tensor {
+                name: name.to_string(),
+                why: "in more than one checkpoint shard".into(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// `x` rounded to the nearest bf16 (ties to even), as `tensor.to(bfloat16)`
+/// does. NaN stays NaN; a finite value past the bf16 range becomes
+/// infinite, as in PyTorch.
+pub fn round_bf16(x: f32) -> f32 {
+    if x.is_nan() {
+        return x;
+    }
+    let bits = x.to_bits();
+    f32::from_bits(bits.wrapping_add(0x7FFF + ((bits >> 16) & 1)) & 0xFFFF_0000)
 }
 
 /// The checkpoint dtype of `name` as a device weight encoding.
@@ -350,12 +524,86 @@ pub(crate) fn linear(
     output: usize,
     bias: bool,
 ) -> Result<Proj> {
+    let base = base_linear(l, name, input, output, bias)?;
+    let Some(lora) = &l.lora else {
+        return Ok(base);
+    };
+    let Some(pair) = lora.take(name, input, output)? else {
+        return Ok(base);
+    };
+    Ok(Proj::Adapted {
+        base: Box::new(base),
+        a: Box::new(factor(
+            l,
+            &format!("{name}.lora_A"),
+            &pair.a,
+            input,
+            pair.rank,
+        )?),
+        b: Box::new(factor(
+            l,
+            &format!("{name}.lora_B"),
+            &pair.b,
+            pair.rank,
+            output,
+        )?),
+        lora: lora.clone(),
+    })
+}
+
+/// A LoRA factor as a bias-free projection, f32 on the device when there is
+/// one.
+fn factor(l: &Loader<'_>, name: &str, w: &[f32], input: usize, output: usize) -> Result<Proj> {
     let Some(backend) = &l.backend else {
-        return Ok(Proj::Cpu(Linear::load(l.file, name, input, output, bias)?));
+        return Ok(Proj::Cpu(Linear::new(w.to_vec(), None, input, output)));
+    };
+    let bytes: Vec<u8> = w.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let weight = backend.load_weight(WeightData {
+        name,
+        shape: &[output, input],
+        bytes: &bytes,
+        encoding: WeightEncoding::F32,
+        dtype: DType::F32,
+        scales_dtype: None,
+        offsets_dtype: None,
+        scales: &[],
+        offsets: &[],
+        block_scales: &[],
+        planned_rows: None,
+        tiled_f32: true,
+    })?;
+    Ok(Proj::Device {
+        weight,
+        bias: None,
+        input,
+        output,
+    })
+}
+
+fn base_linear(
+    l: &Loader<'_>,
+    name: &str,
+    input: usize,
+    output: usize,
+    bias: bool,
+) -> Result<Proj> {
+    let bias = if bias {
+        Some(l.tensor(&format!("{name}.bias"), &[output])?)
+    } else {
+        None
     };
     let wname = format!("{name}.weight");
     let shape = [output, input];
-    match l.file.descriptor(&wname) {
+    let Some(backend) = &l.backend else {
+        return Ok(Proj::Cpu(Linear::new(
+            l.tensor(&wname, &shape)?,
+            bias,
+            input,
+            output,
+        )));
+    };
+    let file = l.file(&wname)?;
+    match file.descriptor(&wname) {
         Some(d) if d.shape == shape => {}
         Some(d) => {
             return Err(SpeechError::Tensor {
@@ -370,11 +618,31 @@ pub(crate) fn linear(
             })
         }
     }
+    let stored = encoding(file, &wname)?;
+    // An f32 tensor under a rounding loader goes up as bf16 (the XL memory
+    // saving); every other tensor goes up as stored.
+    let rounded: Option<Vec<u8>> = if l.bf16 && matches!(stored, WeightEncoding::F32) {
+        Some(
+            file.load_as_f32(&wname)?
+                .into_iter()
+                .flat_map(|v| ((round_bf16(v).to_bits() >> 16) as u16).to_le_bytes())
+                .collect(),
+        )
+    } else {
+        None
+    };
     let weight = backend.load_weight(WeightData {
         name: &wname,
         shape: &shape,
-        bytes: l.file.raw_bytes(&wname)?,
-        encoding: encoding(l.file, &wname)?,
+        bytes: match &rounded {
+            Some(b) => b,
+            None => file.raw_bytes(&wname)?,
+        },
+        encoding: if rounded.is_some() {
+            WeightEncoding::Bf16
+        } else {
+            stored
+        },
         dtype: DType::F32,
         scales_dtype: None,
         offsets_dtype: None,
@@ -386,11 +654,6 @@ pub(crate) fn linear(
         // MLX kernel sequence, so tiled float32 accumulation is allowed.
         tiled_f32: true,
     })?;
-    let bias = if bias {
-        Some(load_tensor(l.file, &format!("{name}.bias"), &[output])?)
-    } else {
-        None
-    };
     Ok(Proj::Device {
         weight,
         bias,
@@ -401,7 +664,7 @@ pub(crate) fn linear(
 
 pub(crate) fn rms(l: &Loader<'_>, name: &str, width: usize, eps: f32) -> Result<RmsNorm> {
     Ok(RmsNorm::new(
-        load_tensor(l.file, &format!("{name}.weight"), &[width])?,
+        l.tensor(&format!("{name}.weight"), &[width])?,
         eps,
     ))
 }
@@ -727,7 +990,35 @@ impl EncoderStack {
 
     /// `x [seq, input]` -> `[seq, hidden]`.
     pub fn forward(&self, x: &[f32], seq: usize) -> Result<Vec<f32>> {
+        self.forward_with_prefix(x, seq, None)
+    }
+
+    /// [`Self::forward`] with `prefix [hidden]` prepended after the input
+    /// projection (XL's timbre token): `[seq + 1, hidden]`, the prefix at
+    /// position 0 for RoPE and the window.
+    pub fn forward_with_prefix(
+        &self,
+        x: &[f32],
+        seq: usize,
+        prefix: Option<&[f32]>,
+    ) -> Result<Vec<f32>> {
         let mut h = self.embed.forward(x, seq)?;
+        let seq = match prefix {
+            Some(p) => {
+                if p.len() != self.norm.width() {
+                    return Err(SpeechError::Input {
+                        why: format!(
+                            "prefix has {} values, expected {}",
+                            p.len(),
+                            self.norm.width()
+                        ),
+                    });
+                }
+                h.splice(0..0, p.iter().copied());
+                seq + 1
+            }
+            None => seq,
+        };
         let (cos, sin) = rope_tables(seq, self.head_dim, self.rope_theta);
         for layer in &self.layers {
             layer.forward(&mut h, seq, (&cos, &sin))?;

@@ -22,6 +22,17 @@ enum MusicMemoryAdvisor {
     /// ACE-Step's open estimate, `ace_step15::open_bytes` over the pinned
     /// files: DiT + 2 x text encoder + 3 x VAE + 512 MiB.
     static let aceStepOpenBytes: UInt64 = 8_720_163_512
+    /// What an XL DiT adds to that: its f32 shards load as bf16
+    /// (9_974_670_252 bytes) in place of the 2B DiT (4_787_825_604).
+    /// Measured on M4 Max: XL open footprint 12.51 GiB against the
+    /// runtime's 12.95 GiB estimate.
+    static let xlDiTExtraBytes: UInt64 = 5_186_844_648
+
+    /// The open estimate with `dit` (a recipe's DiT add-on; nil is turbo).
+    static func aceStepSessionBytes(dit: String?) -> UInt64 {
+        let xl = dit.map { AudioWorkspaceController.xlDiTAliases.contains($0) } ?? false
+        return aceStepOpenBytes + (xl ? xlDiTExtraBytes : 0)
+    }
     /// Room for the app's own footprint, which Rust admission counts too.
     static let aceStepAppReserveBytes: UInt64 = 512 * 1024 * 1024
     static let aceStepMinimumDuration = 10.0
@@ -36,9 +47,9 @@ enum MusicMemoryAdvisor {
     /// The longest ACE-Step take this Mac admits, or 0 when even the shortest
     /// one does not fit. Mirrors `admit_memory` in the Rust runtime, which
     /// stays the authority.
-    static func aceStepMaximumSeconds(physicalMemoryBytes: UInt64) -> Double {
+    static func aceStepMaximumSeconds(physicalMemoryBytes: UInt64, dit: String? = nil) -> Double {
         let budget = admissionBudget(physicalMemoryBytes)
-        let fixed = aceStepOpenBytes + baseWorkingReserveBytes + aceStepAppReserveBytes
+        let fixed = aceStepSessionBytes(dit: dit) + baseWorkingReserveBytes + aceStepAppReserveBytes
         guard budget > fixed else { return 0 }
         let seconds = Double((budget - fixed) / memoryPerSecondBytes)
         return seconds < aceStepMinimumDuration ? 0 : min(aceStepMaximumDuration, seconds)
@@ -67,7 +78,7 @@ enum MusicMemoryAdvisor {
 
     private static func validateAceStep(recipe: AudioRecipe, physicalMemoryBytes: UInt64) -> String? {
         let duration = recipe.durationSeconds
-        let limit = aceStepMaximumSeconds(physicalMemoryBytes: physicalMemoryBytes)
+        let limit = aceStepMaximumSeconds(physicalMemoryBytes: physicalMemoryBytes, dit: recipe.ace?.dit)
         guard limit > 0 else {
             return AppStrings.localized("This Mac does not have enough memory to run ACE-Step.")
         }
@@ -104,21 +115,32 @@ enum MusicMemoryAdvisor {
     static let restylePerSecondBytes: UInt64 = 8 * 1024 * 1024
 
     /// The longest source this Mac restyles, or 0 when none fits.
-    static func restyleMaximumSeconds(physicalMemoryBytes: UInt64) -> Double {
+    static func restyleMaximumSeconds(physicalMemoryBytes: UInt64, dit: String? = nil) -> Double {
         let budget = admissionBudget(physicalMemoryBytes)
-        let fixed = aceStepOpenBytes + aceStepAppReserveBytes + restyleBaseBytes
+        let fixed = aceStepSessionBytes(dit: dit) + aceStepAppReserveBytes + restyleBaseBytes
         guard budget > fixed else { return 0 }
         let seconds = min(MusicModelDescriptor.restyleDurations.upperBound,
                           Double((budget - fixed) / restylePerSecondBytes))
         return seconds < MusicModelDescriptor.restyleDurations.lowerBound ? 0 : seconds
     }
 
-    /// A restyle is sized by its source, not the recipe's duration.
+    /// The longest song an extend makes on this Mac: the runtime sizes it as
+    /// a restyle of the extended length, up to 600 s.
+    static func extendMaximumSeconds(physicalMemoryBytes: UInt64, dit: String? = nil) -> Double {
+        let budget = admissionBudget(physicalMemoryBytes)
+        let fixed = aceStepSessionBytes(dit: dit) + aceStepAppReserveBytes + restyleBaseBytes
+        guard budget > fixed else { return 0 }
+        return min(AudioRepaintRegion.maximumEnd, Double((budget - fixed) / restylePerSecondBytes))
+    }
+
+    /// A restyle is sized by its source, not the recipe's duration; an
+    /// extend (`extendedTo`, a repaint's end) by the song it grows into.
     static func validateRestyle(
         recipe: AudioRecipe, duration: Double, profile: AudioProfile?,
+        extendedTo end: Double? = nil,
         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
     ) -> String? {
-        let limit = restyleMaximumSeconds(physicalMemoryBytes: physicalMemoryBytes)
+        let limit = restyleMaximumSeconds(physicalMemoryBytes: physicalMemoryBytes, dit: recipe.ace?.dit)
         guard limit > 0 else {
             return AppStrings.localized("Restyle needs more memory than this Mac has.")
         }
@@ -128,6 +150,12 @@ enum MusicMemoryAdvisor {
         }
         if duration > limit {
             return String(format: AppStrings.localized("On this Mac the source song can be at most %.0f seconds long."), limit)
+        }
+        if let end, end > duration {
+            let longest = extendMaximumSeconds(physicalMemoryBytes: physicalMemoryBytes, dit: recipe.ace?.dit)
+            if end > longest {
+                return String(format: AppStrings.localized("On this Mac an extended song can be at most %.0f seconds long."), longest)
+            }
         }
         if let bpm = recipe.ace?.bpm, !AudioAceStepSettings.bpmRange.contains(bpm) {
             return AppStrings.localized("BPM must be between 30 and 300.")

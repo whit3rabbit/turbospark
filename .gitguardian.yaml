@@ -1,0 +1,7 @@
+version: 2
+secret:
+  # The ACE-Step fixture manifests list the generator, the upstream pin and
+  # the SHA-256 of every fixture file. Those checksums trip the generic
+  # high-entropy detector; the files hold no credentials.
+  ignored_paths:
+    - 'crates/audio/testdata/ace_step15_*/manifest.json'

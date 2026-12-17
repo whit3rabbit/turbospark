@@ -16,10 +16,11 @@
 //! `[B, T, C]`.
 
 use super::dcw::Dcw;
+use super::guidance::{apg, Guidance, Momentum};
 use super::transformer::{
     active_window, linear, rms, rope_tables, AceConfig, Attention, EncoderStack, Loader, Mlp, Proj,
 };
-use crate::nn::{load_tensor, Linear, RmsNorm};
+use crate::nn::{Linear, RmsNorm};
 use crate::{ops, Result, SpeechError};
 
 /// Sinusoidal width of `TimestepEmbedding` (`in_channels=256`).
@@ -32,6 +33,8 @@ pub struct ConditionEncoder {
     text_projector: Proj,
     lyric: EncoderStack,
     timbre: EncoderStack,
+    /// XL's timbre `special_token` `[hidden]`, prepended before the layers.
+    timbre_cls: Option<Vec<f32>>,
     text_dim: usize,
     timbre_dim: usize,
     hidden: usize,
@@ -52,7 +55,10 @@ pub struct Conditioning<'a> {
 }
 
 impl ConditionEncoder {
+    /// Built from the encoder config ([`AceConfig::encoder`]), as upstream
+    /// builds `AceStepConditionEncoder(encoder_config)`.
     pub fn load(l: &Loader<'_>, c: &AceConfig) -> Result<Self> {
+        let c = &c.encoder();
         Ok(Self {
             text_projector: linear(
                 l,
@@ -75,6 +81,14 @@ impl ConditionEncoder {
                 c.timbre_hidden_dim,
                 c.num_timbre_encoder_hidden_layers,
             )?,
+            timbre_cls: if c.xl {
+                Some(l.tensor(
+                    "encoder.timbre_encoder.special_token",
+                    &[1, 1, c.hidden_size],
+                )?)
+            } else {
+                None
+            },
             text_dim: c.text_hidden_dim,
             timbre_dim: c.timbre_hidden_dim,
             hidden: c.hidden_size,
@@ -99,9 +113,14 @@ impl ConditionEncoder {
         check("refer", cond.refer, cond.refer_len, self.timbre_dim)?;
         let text = self.text_projector.forward(cond.text, cond.text_len)?;
         let lyric = self.lyric.forward(cond.lyric, cond.lyric_len)?;
-        // The timbre encoder's output at position 0 is the timbre token
-        // (the special token prepend is commented out upstream).
-        let timbre = self.timbre.forward(cond.refer, cond.refer_len)?;
+        // The timbre encoder's output at position 0 is the timbre token:
+        // XL's prepended special token, or on 2B (where upstream has the
+        // prepend commented out) the first reference frame.
+        let timbre = self.timbre.forward_with_prefix(
+            cond.refer,
+            cond.refer_len,
+            self.timbre_cls.as_deref(),
+        )?;
         let d = self.hidden;
         let mut packed = Vec::with_capacity((cond.lyric_len + 1 + cond.text_len) * d);
         packed.extend_from_slice(&lyric);
@@ -168,7 +187,6 @@ struct DitLayer {
 
 impl DitLayer {
     fn load(l: &Loader<'_>, prefix: &str, c: &AceConfig, idx: usize) -> Result<Self> {
-        let file = l.file;
         let (d, eps) = (c.hidden_size, c.rms_norm_eps);
         Ok(Self {
             self_norm: rms(l, &format!("{prefix}.self_attn_norm"), d, eps)?,
@@ -177,7 +195,7 @@ impl DitLayer {
             cross_attn: Attention::load(l, &format!("{prefix}.cross_attn"), c)?,
             mlp_norm: rms(l, &format!("{prefix}.mlp_norm"), d, eps)?,
             mlp: Mlp::load(l, &format!("{prefix}.mlp"), c)?,
-            scale_shift: load_tensor(file, &format!("{prefix}.scale_shift_table"), &[1, 6, d])?,
+            scale_shift: l.tensor(&format!("{prefix}.scale_shift_table"), &[1, 6, d])?,
             span: c.span(idx),
         })
     }
@@ -262,12 +280,11 @@ pub struct Dit {
 
 impl Dit {
     pub fn load(l: &Loader<'_>, c: &AceConfig) -> Result<Self> {
-        let file = l.file;
         let (d, p) = (c.hidden_size, c.patch_size);
         let (cin, a) = (c.in_channels, c.audio_acoustic_hidden_dim);
         // Conv1d weight [d, cin, p] -> linear [d, p * cin] with the
         // kernel tap outer, matching a time-major flattened patch.
-        let w = load_tensor(file, "decoder.proj_in.1.weight", &[d, cin, p])?;
+        let w = l.tensor("decoder.proj_in.1.weight", &[d, cin, p])?;
         let mut wl = vec![0.0f32; d * p * cin];
         for o in 0..d {
             for ci in 0..cin {
@@ -276,11 +293,11 @@ impl Dit {
                 }
             }
         }
-        let b = load_tensor(file, "decoder.proj_in.1.bias", &[d])?;
+        let b = l.tensor("decoder.proj_in.1.bias", &[d])?;
         let proj_in = Linear::new(wl, Some(b), p * cin, d);
         // ConvTranspose1d weight [d, a, p]: out[p_idx * patch + k, o] =
         // sum_i h[p_idx, i] * w[i, o, k] + b[o].
-        let w = load_tensor(file, "decoder.proj_out.1.weight", &[d, a, p])?;
+        let w = l.tensor("decoder.proj_out.1.weight", &[d, a, p])?;
         let mut wo = vec![0.0f32; p * a * d];
         for i in 0..d {
             for o in 0..a {
@@ -289,19 +306,27 @@ impl Dit {
                 }
             }
         }
-        let bo = load_tensor(file, "decoder.proj_out.1.bias", &[a])?;
+        let bo = l.tensor("decoder.proj_out.1.bias", &[a])?;
         let bias: Vec<f32> = (0..p).flat_map(|_| bo.iter().copied()).collect();
         let proj_out = Linear::new(wo, Some(bias), d, p * a);
         Ok(Self {
             proj_in,
             time_embed: TimestepEmbedding::load(l, "decoder.time_embed", d)?,
             time_embed_r: TimestepEmbedding::load(l, "decoder.time_embed_r", d)?,
-            condition_embedder: linear(l, "decoder.condition_embedder", d, d, true)?,
+            // XL embeds 2048 wide encoder states into its 2560 wide DiT
+            // (`condition_dim = config.encoder_hidden_size`).
+            condition_embedder: linear(
+                l,
+                "decoder.condition_embedder",
+                c.encoder_hidden_size,
+                d,
+                true,
+            )?,
             layers: (0..c.num_hidden_layers)
                 .map(|i| DitLayer::load(l, &format!("decoder.layers.{i}"), c, i))
                 .collect::<Result<_>>()?,
             norm_out: rms(l, "decoder.norm_out", d, c.rms_norm_eps)?,
-            scale_shift_out: load_tensor(file, "decoder.scale_shift_table", &[1, 2, d])?,
+            scale_shift_out: l.tensor("decoder.scale_shift_table", &[1, 2, d])?,
             proj_out,
             config: c.clone(),
         })
@@ -442,6 +467,20 @@ pub fn cover_noise_start(shift: f32, strength: f32) -> Option<(usize, f64)> {
         .min_by(|a, b| (a.1 - level).abs().total_cmp(&(b.1 - level).abs()))
 }
 
+/// [`cover_noise_start`] over a non-turbo schedule: upstream searches
+/// `t[:-1].tolist()`, the f32 timesteps as Python floats.
+pub fn cover_noise_start_in(schedule: &[f32], strength: f32) -> Option<(usize, f64)> {
+    if strength.is_nan() || strength <= 0.0 {
+        return None;
+    }
+    let level = 1.0 - f64::from(strength);
+    schedule
+        .iter()
+        .map(|&t| f64::from(t))
+        .enumerate()
+        .min_by(|a, b| (a.1 - level).abs().total_cmp(&(b.1 - level).abs()))
+}
+
 /// `renoise`: `t * noise + (1 - t) * x`, the coefficients computed in
 /// f64 before they meet the f32 tensors.
 pub fn renoise(x: &[f32], noise: &[f32], t: f64) -> Vec<f32> {
@@ -487,30 +526,156 @@ pub fn sample_turbo(
     primary: StepCondition<'_>,
     fallback: Option<(usize, StepCondition<'_>)>,
     dcw: Option<Dcw>,
+    on_step: impl FnMut(usize) -> bool,
+) -> Result<Option<Vec<f32>>> {
+    sample_turbo_with(
+        dit, noise, frames, schedule, primary, fallback, dcw, None, on_step,
+    )
+}
+
+/// A repaint's per-step injection (`_repaint_step_injection`): after each
+/// of the first `steps` steps (and its DCW correction), the frames
+/// outside `region` become [`renoise`]`(clean, noise, t_next)`, the
+/// source noised to the next timestep. The final step never injects.
+#[derive(Debug, Clone, Copy)]
+pub struct Injection<'a> {
+    /// Time-major `[frames, acoustic]` source latents.
+    pub clean: &'a [f32],
+    /// The initial noise, after any variation mix.
+    pub noise: &'a [f32],
+    /// Generated frames `[start, end)`; the rest follows the source.
+    pub region: (usize, usize),
+    /// Steps that inject, counted from the first.
+    pub steps: usize,
+}
+
+/// [`sample_turbo`] with an optional repaint [`Injection`].
+#[allow(clippy::too_many_arguments)]
+pub fn sample_turbo_with(
+    dit: &Dit,
+    noise: &[f32],
+    frames: usize,
+    schedule: &[f32],
+    primary: StepCondition<'_>,
+    fallback: Option<(usize, StepCondition<'_>)>,
+    dcw: Option<Dcw>,
+    inject: Option<Injection<'_>>,
+    on_step: impl FnMut(usize) -> bool,
+) -> Result<Option<Vec<f32>>> {
+    sample(
+        dit,
+        noise,
+        frames,
+        &Sampling {
+            schedule,
+            primary,
+            fallback,
+            dcw,
+            inject,
+            guided: None,
+            inject_last_step: false,
+        },
+        on_step,
+    )
+}
+
+/// Classifier-free guidance for one run: the [`Guidance`] and, for each
+/// condition, the same context with every encoder state replaced by the
+/// embedded `null_condition_emb`.
+#[derive(Debug, Clone, Copy)]
+pub struct Guided<'a> {
+    pub guidance: Guidance,
+    pub null_primary: StepCondition<'a>,
+    pub null_fallback: Option<StepCondition<'a>>,
+}
+
+/// One sampling run. Turbo is `guided: None` and `inject_last_step:
+/// false` (its last step returns before the injection); the SFT and base
+/// samplers inject on every step below the cutoff, the last one too.
+#[derive(Debug, Clone, Copy)]
+pub struct Sampling<'a> {
+    pub schedule: &'a [f32],
+    pub primary: StepCondition<'a>,
+    pub fallback: Option<(usize, StepCondition<'a>)>,
+    pub dcw: Option<Dcw>,
+    pub inject: Option<Injection<'a>>,
+    pub guided: Option<Guided<'a>>,
+    pub inject_last_step: bool,
+}
+
+/// The Euler ODE loop shared by turbo and the guided SFT and base
+/// samplers. Each step's velocity is the conditional one, or, while
+/// guidance applies at `t`, [`apg`] of it and the null-conditioned one.
+/// A step outside the guidance interval skips the null forward, which
+/// upstream runs and discards. The last step's `dt` is `t - 0`, which is
+/// the turbo `x0 = x - v * t` too.
+pub fn sample(
+    dit: &Dit,
+    noise: &[f32],
+    frames: usize,
+    run: &Sampling<'_>,
     mut on_step: impl FnMut(usize) -> bool,
 ) -> Result<Option<Vec<f32>>> {
     let a = dit.config().audio_acoustic_hidden_dim;
-    let dcw = dcw.filter(Dcw::is_active);
+    let schedule = run.schedule;
+    if let Some(j) = &run.inject {
+        if j.clean.len() != frames * a
+            || j.noise.len() != frames * a
+            || j.region.0 >= j.region.1
+            || j.region.1 > frames
+        {
+            return Err(SpeechError::Input {
+                why: format!(
+                    "repaint injection: {} source and {} noise values, region {:?}, for {frames} frames",
+                    j.clean.len(),
+                    j.noise.len(),
+                    j.region
+                ),
+            });
+        }
+    }
+    if let Some(g) = &run.guided {
+        g.guidance.check()?;
+        if run.fallback.is_some() != g.null_fallback.is_some() {
+            return Err(SpeechError::Input {
+                why: "guidance needs a null condition for each sampling condition".into(),
+            });
+        }
+    }
+    let guided = run.guided.filter(|g| g.guidance.is_active());
+    let mut momentum = Momentum::default();
+    let dcw = run.dcw.filter(Dcw::is_active);
     let mut x = noise.to_vec();
     for (i, &t) in schedule.iter().enumerate() {
         if !on_step(i) {
             return Ok(None);
         }
-        let cond = match fallback {
-            Some((at, f)) if i >= at => f,
-            _ => primary,
+        let switched = matches!(run.fallback, Some((at, _)) if i >= at);
+        let cond = match run.fallback {
+            Some((_, f)) if switched => f,
+            _ => run.primary,
         };
-        let v = dit.forward(&x, cond.context, frames, t, cond.enc, cond.enc_seq)?;
+        let mut v = dit.forward(&x, cond.context, frames, t, cond.enc, cond.enc_seq)?;
+        if let Some(g) = guided.filter(|g| g.guidance.applies(t)) {
+            let null = match g.null_fallback {
+                Some(f) if switched => f,
+                _ => g.null_primary,
+            };
+            let uncond = dit.forward(&x, null.context, frames, t, null.enc, null.enc_seq)?;
+            v = apg(&v, &uncond, g.guidance.scale, &mut momentum, frames, a)?;
+        }
         // denoised = x_before_step - v * t, from the latent before the step.
         let denoised: Option<Vec<f32>> =
             dcw.map(|_| x.iter().zip(&v).map(|(xv, vv)| xv - vv * t).collect());
-        if i + 1 == schedule.len() {
+        let last = i + 1 == schedule.len();
+        if last {
             for (xv, vv) in x.iter_mut().zip(&v) {
                 *xv -= vv * t;
             }
         } else {
             // dt is a Python float difference of the two f32 schedule
-            // values, then cast to f32 by the multiply.
+            // values, then cast to f32 by the multiply (the same bits as
+            // the f32 tensor difference the guided sampler takes).
             let dt = (t as f64 - schedule[i + 1] as f64) as f32;
             for (xv, vv) in x.iter_mut().zip(&v) {
                 *xv -= vv * dt;
@@ -518,6 +683,29 @@ pub fn sample_turbo(
         }
         if let (Some(d), Some(den)) = (dcw, denoised) {
             d.apply(&mut x, &den, frames, a, t)?;
+        }
+        match &run.inject {
+            Some(j) if i < j.steps && (!last || run.inject_last_step) => {
+                // t_after_step is the next schedule value (0 after the
+                // last step).
+                let t_next = if last {
+                    0.0
+                } else {
+                    f64::from(schedule[i + 1])
+                };
+                let (keep, add) = (t_next as f32, (1.0 - t_next) as f32);
+                for f in (0..j.region.0).chain(j.region.1..frames) {
+                    let row = f * a..(f + 1) * a;
+                    for ((xv, &n), &c) in x[row.clone()]
+                        .iter_mut()
+                        .zip(&j.noise[row.clone()])
+                        .zip(&j.clean[row])
+                    {
+                        *xv = keep * n + add * c;
+                    }
+                }
+            }
+            _ => {}
         }
     }
     Ok(Some(x))

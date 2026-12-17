@@ -31,15 +31,38 @@ struct AudioMusicWorkspaceView<PromptActions: View>: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 14) {
-            AudioMusicInputs(controller: controller, showGenerator: showGenerator)
+            AudioMusicInputs(model: model, controller: controller, showGenerator: showGenerator)
             Divider()
+            batchControls
             AudioRunControls(controller: controller, actions: promptActions)
         }
         .appCardSurface(padding: 16)
     }
 
+    @ViewBuilder private var batchControls: some View {
+        if controller.canBatchMusic {
+            VStack(alignment: .leading, spacing: 4) {
+                Stepper(value: $controller.musicBatchSize, in: AudioWorkspaceController.musicBatchRange) {
+                    HStack {
+                        Text("Takes per run", bundle: .module)
+                        Text(controller.musicBatchSize, format: .number).monospacedDigit()
+                    }
+                }
+                .disabled(controller.isBusy)
+                if controller.musicBatchSize > 1 && controller.recipe.seed != 0 {
+                    Text("Each take uses the next seed.", bundle: .module)
+                        .themedFont(.small).foregroundStyle(.appSecondary)
+                }
+            }
+        }
+        if let position = controller.musicBatchPosition {
+            Text("Take \(position.index) of \(position.total)", bundle: .module)
+                .themedFont(.small).foregroundStyle(.appSecondary).monospacedDigit()
+        }
+    }
+
     private var listening: some View {
-        let takes = controller.musicTakes
+        let takes = controller.orderedMusicTakes
         return VStack(alignment: .leading, spacing: 16) {
             if let gate = controller.modelGate {
                 // The model menu stays above the download rows, so either
@@ -63,13 +86,32 @@ struct AudioMusicWorkspaceView<PromptActions: View>: View {
                 AppAdaptiveHeader {
                     AppSectionHeader(title: Text("Takes", bundle: .module))
                 } actions: {
-                    if let item = controller.workspaceResult, item.hasPlayableAudio {
-                        let candidates = takes.filter { $0.id != (controller.playbackItemID ?? item.id) }
-                        if !candidates.isEmpty { compareMenu(candidates) }
-                    }
+                    takeOrderPicker
                 }
-                AudioLibraryList(controller: controller, items: takes)
+                // Its own row: beside the sort picker the menu under-reports
+                // its width, so the header kept one row and drew them overlapping.
+                compareMenu(for: takes)
+                AudioLibraryList(controller: controller, items: takes,
+                                 groupsByDay: controller.musicTakesGroupByDay)
             }
+        }
+    }
+
+    private var takeOrderPicker: some View {
+        AppPillPicker(
+            selection: $controller.musicTakeOrder,
+            items: [
+                AppPillItem(value: MusicTakeOrder.newest, label: Text("Newest", bundle: .module)),
+                AppPillItem(value: MusicTakeOrder.favorites, label: Text("Favorites", bundle: .module)),
+            ],
+            label: Text("Sort", bundle: .module))
+    }
+
+    @ViewBuilder
+    private func compareMenu(for takes: [AudioLibraryItem]) -> some View {
+        if let item = controller.workspaceResult, item.hasPlayableAudio {
+            let candidates = takes.filter { $0.id != (controller.playbackItemID ?? item.id) }
+            if !candidates.isEmpty { compareMenu(candidates) }
         }
     }
 

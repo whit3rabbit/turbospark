@@ -20,8 +20,8 @@ use audio::backend::{
 };
 use audio::music::ace_step15::{
     cover_hints, cover_switch_step, sample_turbo, turbo_schedule, AceConfig, AceStep15,
-    AudioDetokenizer, AudioTokenizer, ConditionEncoder, Conditioning, Dit, Loader, OobleckConfig,
-    OobleckVae, Source, StepCondition, Text2Music,
+    AudioDetokenizer, AudioTokenizer, ConditionEncoder, Conditioning, Dit, Guidance, Loader,
+    OobleckConfig, OobleckVae, Repaint, Source, StepCondition, Text2Music,
 };
 use audio::SpeechError;
 use gpu::{Music3DType, Music3Device, Music3Encoding, Music3Weight};
@@ -257,11 +257,22 @@ fn context(src: &[f32], chunk: &[f32], frames: usize, a: usize) -> Vec<f32> {
 
 /// Every stage on the device path against the reference arrays in
 /// `dir`, each fed the reference output of the stage before it.
-fn check(config: &AceConfig, file: &SafetensorsFile, dir: &Path) -> Vec<(&'static str, f32)> {
+/// The Metal stages against a reference folder. `lora` adapts the DiT
+/// only, as upstream wraps only the decoder.
+fn check(
+    config: &AceConfig,
+    files: &[SafetensorsFile],
+    dir: &Path,
+    lora: Option<Rc<audio::music::ace_step15::lora::Lora>>,
+) -> Vec<(&'static str, f32)> {
     let backend: Rc<dyn ComputeBackend> = Rc::new(metal());
-    let l = Loader::with_backend(file, backend);
+    // As the pipeline loads a DiT folder: every shard, XL rounded to bf16.
+    let l = Loader::sharded(files, Some(backend)).rounding_to_bf16(config.xl);
     let enc_model = ConditionEncoder::load(&l, config).unwrap();
-    let dit = Dit::load(&l, config).unwrap();
+    let dit = Dit::load(&l.clone().with_lora(lora.clone()), config).unwrap();
+    if let Some(lora) = &lora {
+        lora.finish().unwrap();
+    }
     let tokenizer = AudioTokenizer::load(&l, config).unwrap();
     let detokenizer = AudioDetokenizer::load(&l, config).unwrap();
     let a = config.audio_acoustic_hidden_dim;
@@ -381,6 +392,14 @@ fn config_at(path: &Path) -> AceConfig {
     AceConfig::from_json(&serde_json::from_str(&text).unwrap()).unwrap()
 }
 
+/// A DiT folder's shards (one `model.safetensors`, or an index), checked
+/// for duplicate names as the pipeline does.
+fn shards(dir: &Path) -> Vec<SafetensorsFile> {
+    let files = audio::nn::open_shards(dir).unwrap();
+    audio::music::ace_step15::check_unique_tensors(&files).unwrap();
+    files
+}
+
 fn tiny_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../audio/testdata/ace_step15_dit")
 }
@@ -399,7 +418,31 @@ fn tiny_metal_matches_reference() {
     let dir = tiny_dir();
     let config = config_at(&dir.join("tiny_config.json"));
     let file = SafetensorsFile::open(&dir.join("tiny_weights.safetensors")).unwrap();
-    report("tiny metal", &check(&config, &file, &dir), TINY_TOL, 0);
+    report(
+        "tiny metal",
+        &check(&config, std::slice::from_ref(&file), &dir, None),
+        TINY_TOL,
+        0,
+    );
+}
+
+/// The tiny XL model (DiT wider than the encoder, timbre CLS, f32 weights
+/// over two shards rounded to bf16) on the device, same bound.
+#[test]
+fn tiny_xl_metal_matches_reference() {
+    if Music3Device::new().is_err() {
+        eprintln!("no Metal device; skipping");
+        return;
+    }
+    let dir = tiny_dir().with_file_name("ace_step15_dit_xl");
+    let config = config_at(&dir.join("tiny_config.json"));
+    assert!(config.xl);
+    report(
+        "tiny xl metal",
+        &check(&config, &shards(&dir), &dir, None),
+        TINY_TOL,
+        0,
+    );
 }
 
 fn real_dirs() -> (PathBuf, PathBuf) {
@@ -417,9 +460,52 @@ fn real_dirs() -> (PathBuf, PathBuf) {
 fn real_metal_matches_reference() {
     let (dit_dir, ref_dir) = real_dirs();
     let config = config_at(&dit_dir.join("config.json"));
-    let file = SafetensorsFile::open(&dit_dir.join("model.safetensors")).unwrap();
     // Measured on M4 Max: worst stage 5.8e-6 (text2music latents).
-    report("real metal", &check(&config, &file, &ref_dir), 2e-5, 0);
+    report(
+        "real metal",
+        &check(&config, &shards(&dit_dir), &ref_dir, None),
+        2e-5,
+        0,
+    );
+}
+
+/// The real DiT with a PEFT LoRA against upstream's PEFT path: the
+/// reference is `gen_ace_step15_dit_fixtures.py --real ... --lora <adapter>
+/// --strength S`, which wraps the decoder with `PeftModel.from_pretrained`
+/// and scales it as `set_lora_scale` does; the strength comes from its
+/// manifest. The encoder, tokenizer and hints stages are the unadapted
+/// model's and must match as the plain gate does.
+#[test]
+#[ignore = "needs TURBOSPARK_ACE_STEP15_DIT, TURBOSPARK_ACE_STEP15_LORA and TURBOSPARK_ACE_STEP15_LORA_REF"]
+fn real_metal_lora_matches_peft() {
+    use audio::music::ace_step15::lora::Lora;
+    let var =
+        |name: &str| PathBuf::from(std::env::var(name).unwrap_or_else(|_| panic!("set {name}")));
+    let (dit_dir, adapter, ref_dir) = (
+        var("TURBOSPARK_ACE_STEP15_DIT"),
+        var("TURBOSPARK_ACE_STEP15_LORA"),
+        var("TURBOSPARK_ACE_STEP15_LORA_REF"),
+    );
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(ref_dir.join("manifest.json")).unwrap())
+            .unwrap();
+    let strength = manifest["lora_strength"]
+        .as_f64()
+        .expect("a LoRA reference");
+    let config = config_at(&dit_dir.join("config.json"));
+    let lora = Rc::new(Lora::load(&adapter).unwrap());
+    assert_eq!(
+        Some(lora.count() as u64),
+        manifest["lora_layers"].as_u64(),
+        "PEFT adapted a different number of layers"
+    );
+    lora.set_strength(strength).unwrap();
+    report(
+        &format!("real metal lora {strength}"),
+        &check(&config, &shards(&dit_dir), &ref_dir, Some(lora)),
+        2e-5,
+        0,
+    );
 }
 
 /// Timing only, no parity: one DiT forward and the 8-step loop at
@@ -434,10 +520,10 @@ fn real_metal_timing() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(30);
     let config = config_at(&dit_dir.join("config.json"));
-    let file = SafetensorsFile::open(&dit_dir.join("model.safetensors")).unwrap();
+    let files = shards(&dit_dir);
     let backend = Rc::new(metal());
     let started = Instant::now();
-    let l = Loader::with_backend(&file, backend.clone());
+    let l = Loader::sharded(&files, Some(backend.clone())).rounding_to_bf16(config.xl);
     let dit = Dit::load(&l, &config).unwrap();
     let load = started.elapsed();
     let resident = backend.device.resident_weight_bytes();
@@ -453,7 +539,7 @@ fn real_metal_timing() {
     };
     let x: Vec<f32> = (0..frames * a).map(|_| noise()).collect();
     let ctx: Vec<f32> = (0..frames * 2 * a).map(|_| noise()).collect();
-    let enc: Vec<f32> = (0..enc_seq * config.hidden_size)
+    let enc: Vec<f32> = (0..enc_seq * config.encoder_hidden_size)
         .map(|_| noise() * 0.1)
         .collect();
     let enc = dit.embed_condition(&enc, enc_seq).unwrap();
@@ -659,6 +745,46 @@ fn real_metal_vae_timing() {
     );
 }
 
+/// Loads the checkpoint at `root` on the device, with the VAE from
+/// TURBOSPARK_ACE_STEP15_VAE_DIR (the ScragVAE gate) and the DiT from
+/// TURBOSPARK_ACE_STEP15_DIT_DIR (the SFT and base gates) when they are
+/// set. Each reference must come from the generator's `--vae` / `--dit`
+/// with the same folder.
+fn load_model(root: &std::path::Path, backend: Rc<dyn ComputeBackend>) -> AceStep15 {
+    let folder = |var: &str| std::env::var_os(var).map(PathBuf::from);
+    let (vae, dit) = (
+        folder("TURBOSPARK_ACE_STEP15_VAE_DIR"),
+        folder("TURBOSPARK_ACE_STEP15_DIT_DIR"),
+    );
+    AceStep15::load_with_parts(root, vae.as_deref(), dit.as_deref(), None, Some(backend)).unwrap()
+}
+
+/// The steps and guidance a reference was sampled with: `None` for turbo,
+/// the `guided` settings of a `--dit` reference otherwise.
+fn sampling(req: &serde_json::Value) -> (Option<usize>, Option<Guidance>) {
+    let g = &req["guided"];
+    if g.is_null() {
+        return (None, None);
+    }
+    let f = |k: &str| g[k].as_f64().unwrap() as f32;
+    (
+        Some(g["infer_steps"].as_u64().unwrap() as usize),
+        Some(Guidance {
+            scale: f("diffusion_guidance_scale"),
+            start: f("cfg_interval_start"),
+            end: f("cfg_interval_end"),
+        }),
+    )
+}
+
+/// The reference's DCW: upstream's turbo default when it was on.
+fn reference_dcw(req: &serde_json::Value) -> Option<audio::music::ace_step15::Dcw> {
+    req["dcw"]
+        .as_bool()
+        .unwrap_or(false)
+        .then_some(audio::music::ace_step15::Dcw::TURBO)
+}
+
 /// End to end on the device path: the same request and replayed noise as
 /// `tools/gen_ace_step15_e2e_reference.py`, decoded to a WAV beside the
 /// reference. Needs TURBOSPARK_ACE_STEP15_ROOT (silence latent converted)
@@ -667,6 +793,7 @@ fn metal_e2e(
     refdir_var: &str,
     dcw: Option<audio::music::ace_step15::Dcw>,
     wav: &str,
+    latents_tol: f32,
     audio_tol: f32,
 ) {
     let root = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_ROOT").unwrap());
@@ -677,7 +804,7 @@ fn metal_e2e(
     let (_, noise) = f32s(&refdir, "noise");
     let backend: Rc<dyn ComputeBackend> = Rc::new(metal());
     let started = Instant::now();
-    let mut model = AceStep15::load(&root, Some(backend)).unwrap();
+    let mut model = load_model(&root, backend);
     let load = started.elapsed();
     let request = Text2Music {
         caption: req["caption"].as_str().unwrap(),
@@ -688,11 +815,21 @@ fn metal_e2e(
         time_signature: req["time_signature"].as_str().unwrap(),
         duration_seconds: req["duration"].as_f64().unwrap(),
         shift: req["shift"].as_f64().unwrap() as f32,
+        steps: sampling(&req).0,
+        guidance: sampling(&req).1,
         seed: 0,
         noise: Some(&noise),
+        variation: None,
+        repaint: None,
+        codes: None,
         dcw,
         source: None,
     };
+    assert_eq!(
+        model.is_turbo(),
+        req["guided"].is_null(),
+        "set TURBOSPARK_ACE_STEP15_DIT_DIR exactly when the reference has a DiT"
+    );
     assert_eq!(
         req["dcw"].as_bool().unwrap_or(false),
         dcw.is_some(),
@@ -724,7 +861,7 @@ fn metal_e2e(
     }
     let wave = audio::waveform::Waveform::new(48_000, 2, interleaved).unwrap();
     std::fs::write(refdir.join(wav), audio::wav::write_wav_f32(&wave)).unwrap();
-    assert!(le <= 4e-5, "latents: relative error {le:.3e}");
+    assert!(le <= latents_tol, "latents: relative error {le:.3e}");
     assert!(
         ae <= audio_tol,
         "audio: relative error {ae:.3e} > {audio_tol:.1e}"
@@ -740,7 +877,7 @@ fn real_metal_restyle_matches_reference() {
     let root = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_ROOT").unwrap());
     let refs = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_COVER_REF").unwrap());
     let backend: Rc<dyn ComputeBackend> = Rc::new(metal());
-    let mut model = AceStep15::load(&root, Some(backend)).unwrap();
+    let mut model = load_model(&root, backend);
     let mut worst = [0.0f32; 4];
     for case in ["s50_n00", "s50_n20"] {
         let dir = refs.join(case);
@@ -760,9 +897,14 @@ fn real_metal_restyle_matches_reference() {
                     time_signature: req["time_signature"].as_str().unwrap(),
                     duration_seconds: 0.0,
                     shift: req["shift"].as_f64().unwrap() as f32,
+                    steps: sampling(&req).0,
+                    guidance: sampling(&req).1,
                     seed: 0,
                     noise: Some(&noise),
-                    dcw: Some(audio::music::ace_step15::Dcw::TURBO),
+                    variation: None,
+                    repaint: None,
+                    codes: None,
+                    dcw: reference_dcw(&req),
                     source: Some(Source {
                         pcm: &pcm,
                         sample_rate: 48_000,
@@ -802,8 +944,104 @@ fn real_metal_restyle_matches_reference() {
             *w = w.max(e);
         }
     }
-    // The CPU gate explains the latent and audio bounds.
+    // The CPU gate explains the latent and audio bounds; a guided (SFT or
+    // base) reference takes the same ones.
     for (error, tol) in worst.iter().zip([4e-5, 4e-5, 5e-4, 3e-3]) {
+        assert!(*error <= tol, "worst {worst:?}");
+    }
+}
+
+/// The repaint references of `gen_ace_step15_e2e_reference.py --repaint`
+/// on the device path: a section, an extend past the source end, and the
+/// strength-1 case with no injection or blend. Needs
+/// TURBOSPARK_ACE_STEP15_ROOT and TURBOSPARK_ACE_STEP15_REPAINT_REF.
+/// A guided reference (`--dit`, with TURBOSPARK_ACE_STEP15_DIT_DIR) is made
+/// with `--steps 2`: at 50 steps the SFT repaint trajectory amplifies f32
+/// rounding (upstream nudged by 4e-5 diverges from itself at the same steps;
+/// the module README has the measurement), so only a short run checks the
+/// guided repaint at these bounds. Measured at 2 steps: latents 1.3e-4,
+/// audio 6.6e-4. Dropping the last-step injection moves latents by 0.28.
+#[test]
+#[ignore = "needs TURBOSPARK_ACE_STEP15_ROOT and TURBOSPARK_ACE_STEP15_REPAINT_REF"]
+fn real_metal_repaint_matches_reference() {
+    let root = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_ROOT").unwrap());
+    let refs = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_REPAINT_REF").unwrap());
+    let backend: Rc<dyn ComputeBackend> = Rc::new(metal());
+    let mut model = load_model(&root, backend);
+    let mut worst = [0.0f32; 3];
+    // Turbo references hold the first three, `--dit` ones the first and
+    // last.
+    let cases = ["r_s50", "x_s30", "r_s100", "r_s00"];
+    for case in cases.into_iter().filter(|c| refs.join(c).is_dir()) {
+        let dir = refs.join(case);
+        let req: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("request.json")).unwrap())
+                .unwrap();
+        let npy = |name: &str| f32s(&dir, name).1;
+        let (pcm, vae_noise, noise) = (npy("source"), npy("vae_noise"), npy("noise"));
+        let out = model
+            .text2music(
+                &Text2Music {
+                    caption: req["caption"].as_str().unwrap(),
+                    lyrics: req["lyrics"].as_str().unwrap(),
+                    language: req["language"].as_str().unwrap(),
+                    bpm: req["bpm"].as_u64().map(|b| b as u32),
+                    key_scale: req["key_scale"].as_str().unwrap(),
+                    time_signature: req["time_signature"].as_str().unwrap(),
+                    duration_seconds: 0.0,
+                    shift: req["shift"].as_f64().unwrap() as f32,
+                    steps: sampling(&req).0,
+                    guidance: sampling(&req).1,
+                    seed: 0,
+                    noise: Some(&noise),
+                    variation: None,
+                    repaint: Some(Repaint {
+                        start_seconds: req["repaint_start"].as_f64().unwrap(),
+                        end_seconds: req["repaint_end"].as_f64().unwrap(),
+                        strength: req["repaint_strength"].as_f64().unwrap(),
+                    }),
+                    codes: None,
+                    dcw: reference_dcw(&req),
+                    source: Some(Source {
+                        pcm: &pcm,
+                        sample_rate: 48_000,
+                        channels: 2,
+                        cover_strength: 1.0,
+                        noise_strength: 0.0,
+                        vae_noise: Some(&vae_noise),
+                    }),
+                },
+                |_| true,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(out.frames as u64, req["frames"].as_u64().unwrap());
+        let errors = [
+            rel_err(&out.source_latents, &npy("source_latents")),
+            rel_err(&out.latents, &npy("latents")),
+            rel_err(&out.audio, &npy("audio")),
+        ];
+        eprintln!(
+            "repaint metal {case}: source latents, latents, audio {errors:?}; source {:.2} s, \
+             sampling {:.2}, decode {:.2}",
+            out.timings.source.as_secs_f64(),
+            out.timings.sampling.as_secs_f64(),
+            out.timings.decode.as_secs_f64()
+        );
+        let mut interleaved = Vec::with_capacity(out.audio.len());
+        for i in 0..out.samples {
+            interleaved.push(out.audio[i]);
+            interleaved.push(out.audio[out.samples + i]);
+        }
+        let wave = audio::waveform::Waveform::new(48_000, 2, interleaved).unwrap();
+        std::fs::write(dir.join("rust_metal.wav"), audio::wav::write_wav_f32(&wave)).unwrap();
+        for (w, e) in worst.iter_mut().zip(errors) {
+            *w = w.max(e);
+        }
+    }
+    // The CPU gate (`real_repaint_matches_reference`) explains the bounds;
+    // a guided (SFT or base) reference takes the same ones.
+    for (error, tol) in worst.iter().zip([4e-5, 5e-4, 3e-3]) {
         assert!(*error <= tol, "worst {worst:?}");
     }
 }
@@ -848,15 +1086,42 @@ fn real_metal_tiled_encode_matches_reference() {
     );
 }
 
+/// Whether TURBOSPARK_ACE_STEP15_DIT_DIR holds an XL DiT, which the
+/// turbo end-to-end gates bound on their own (see `XL_*_TOL`).
+fn dit_is_xl() -> bool {
+    std::env::var_os("TURBOSPARK_ACE_STEP15_DIT_DIR")
+        .is_some_and(|d| config_at(&PathBuf::from(d).join("config.json")).xl)
+}
+
+/// XL turbo end-to-end bounds, (latents, audio). Teacher-forced on
+/// upstream's own pre-step latents, the port's velocity matches at every
+/// step within 4.0e-5, and plain latents land at upstream's own MPS-vs-CPU
+/// gap (2.9e-5 Metal, 3.9e-5 CPU, against 2.6e-5; the latents bound is the
+/// 2B one, so CPU keeps only 3% headroom). With DCW the trajectory crosses t = 0.75
+/// where upstream's DiT moves its velocity by 1.5e-4 for a 5.8e-6 input
+/// change, so f32 noise from the first steps grows tenfold: latents
+/// measured 1.37e-4 (Metal) and 1.28e-4 (CPU), audio 8.0e-4 and 6.0e-4.
+/// The XL decoder operating point also turns a latent gap into 2.7x to
+/// 3.3x as much audio gap (upstream's own run, nudged). About 3x headroom on each; the 2B bounds are
+/// unchanged.
+const XL_PLAIN_TOL: (f32, f32) = (4e-5, 2e-4);
+const XL_DCW_TOL: (f32, f32) = (4e-4, 2.5e-3);
+
 #[test]
 #[ignore = "needs TURBOSPARK_ACE_STEP15_ROOT and TURBOSPARK_ACE_STEP15_E2E_REF"]
 fn real_metal_text2music_matches_reference() {
-    // Audio measured 6.7e-6.
+    // Audio measured 6.7e-6 (2B), 6.35e-5 (XL turbo).
+    let (latents, audio) = if dit_is_xl() {
+        XL_PLAIN_TOL
+    } else {
+        (4e-5, 4e-5)
+    };
     metal_e2e(
         "TURBOSPARK_ACE_STEP15_E2E_REF",
         None,
         "rust_metal.wav",
-        4e-5,
+        latents,
+        audio,
     );
 }
 
@@ -865,10 +1130,145 @@ fn real_metal_text2music_matches_reference() {
 fn real_metal_text2music_dcw_matches_reference() {
     // Audio measured 9.6e-5; see the CPU DCW gate for why the decoder
     // amplifies the latent gap tenfold at this operating point.
+    let (latents, audio) = if dit_is_xl() {
+        XL_DCW_TOL
+    } else {
+        (4e-5, 3e-4)
+    };
     metal_e2e(
         "TURBOSPARK_ACE_STEP15_E2E_DCW_REF",
         Some(audio::music::ace_step15::Dcw::TURBO),
         "rust_metal_dcw.wav",
-        3e-4,
+        latents,
+        audio,
     );
+}
+
+/// Bounds of the guided (SFT and base) gates: turbo's own, not wider.
+/// Measured on M4 Max: SFT at 50 steps, latents 2.0e-5 and audio 1.4e-4;
+/// base at 32 steps with an interval, 8.4e-6 and 2.1e-5. XL SFT is gated
+/// at 2 steps (1.6e-5 and 9.0e-5): from 8 steps up upstream on MPS against
+/// itself on CPU already exceeds these bounds (8.0e-5 at 8, 5.4e-4 at 50),
+/// while every teacher-forced step of the port stays within 3.3e-5
+/// (README, XL DiTs).
+const GUIDED_LATENTS_TOL: f32 = 4e-5;
+const GUIDED_AUDIO_TOL: f32 = 3e-4;
+
+/// The SFT or base DiT with guidance (`--dit` reference). Needs
+/// TURBOSPARK_ACE_STEP15_ROOT, TURBOSPARK_ACE_STEP15_DIT_DIR and
+/// TURBOSPARK_ACE_STEP15_GUIDED_REF.
+#[test]
+#[ignore = "needs TURBOSPARK_ACE_STEP15_ROOT, _DIT_DIR and _GUIDED_REF"]
+fn real_metal_guided_text2music_matches_reference() {
+    metal_e2e(
+        "TURBOSPARK_ACE_STEP15_GUIDED_REF",
+        None,
+        "rust_metal_guided.wav",
+        GUIDED_LATENTS_TOL,
+        GUIDED_AUDIO_TOL,
+    );
+}
+
+/// A PEFT adapter folder for `targets` (checkpoint projection names) at
+/// `rank`, with factors drawn from a fixed sine so the test is repeatable.
+fn write_lora(dir: &Path, file: &SafetensorsFile, targets: &[&str], rank: usize) {
+    std::fs::create_dir_all(dir).unwrap();
+    let mut header = serde_json::Map::new();
+    let mut data: Vec<u8> = Vec::new();
+    let mut put = |name: String, shape: [usize; 2], salt: f32| {
+        let n = shape[0] * shape[1];
+        let start = data.len();
+        for i in 0..n {
+            data.extend(((i as f32 * 0.61 + salt).sin() * 0.05).to_le_bytes());
+        }
+        header.insert(
+            name,
+            serde_json::json!({"dtype": "F32", "shape": shape, "data_offsets": [start, data.len()]}),
+        );
+    };
+    for (i, target) in targets.iter().enumerate() {
+        let shape = &file.descriptor(&format!("{target}.weight")).unwrap().shape;
+        let (output, input) = (shape[0], shape[1]);
+        let key = format!(
+            "base_model.model.{}",
+            target.strip_prefix("decoder.").unwrap()
+        );
+        put(format!("{key}.lora_A.weight"), [rank, input], i as f32);
+        put(
+            format!("{key}.lora_B.weight"),
+            [output, rank],
+            i as f32 + 0.5,
+        );
+    }
+    let header = serde_json::to_vec(&header).unwrap();
+    let mut out = (header.len() as u64).to_le_bytes().to_vec();
+    out.extend(header);
+    out.extend(data);
+    std::fs::write(dir.join("adapter_model.safetensors"), out).unwrap();
+    let config =
+        serde_json::json!({"peft_type": "LORA", "r": rank, "lora_alpha": 2 * rank, "bias": "none"});
+    std::fs::write(dir.join("adapter_config.json"), config.to_string()).unwrap();
+}
+
+/// A LoRA runs the same on Metal as on the CPU: its factors upload as f32
+/// device weights beside the bf16 base. Strength 0 on Metal is the base
+/// exactly, and the adapter moves the velocity well past the tolerance, so
+/// the comparison is not of two unadapted passes.
+#[test]
+fn tiny_metal_lora_matches_cpu() {
+    use audio::music::ace_step15::lora::Lora;
+    if Music3Device::new().is_err() {
+        eprintln!("no Metal device; skipping");
+        return;
+    }
+    let dir = tiny_dir();
+    let config = config_at(&dir.join("tiny_config.json"));
+    let file = SafetensorsFile::open(&dir.join("tiny_weights.safetensors")).unwrap();
+    let adapter = std::env::temp_dir().join(format!("ts-ace-lora-metal-{}", std::process::id()));
+    let targets = [
+        "decoder.layers.0.self_attn.q_proj",
+        "decoder.layers.0.self_attn.v_proj",
+        "decoder.layers.0.cross_attn.o_proj",
+        "decoder.layers.1.mlp.up_proj",
+        "decoder.condition_embedder",
+    ];
+    write_lora(&adapter, &file, &targets, 4);
+    let (xs, x) = f32s(&dir, "x");
+    let (_, ctx) = f32s(&dir, "context");
+    let (es, enc) = f32s(&dir, "encoder");
+    let velocity = |loader: &Loader<'_>| {
+        let dit = Dit::load(loader, &config).unwrap();
+        let embedded = dit.embed_condition(&enc, es[0]).unwrap();
+        dit.forward(&x, &ctx, xs[0], 0.75, &embedded, es[0])
+            .unwrap()
+    };
+    let backend: Rc<dyn ComputeBackend> = Rc::new(metal());
+    let base = velocity(&Loader::with_backend(&file, backend.clone()));
+
+    let cpu_lora = Rc::new(Lora::load(&adapter).unwrap());
+    let cpu = velocity(&Loader::cpu(&file).with_lora(Some(cpu_lora.clone())));
+    cpu_lora.finish().unwrap();
+    let metal_lora = Rc::new(Lora::load(&adapter).unwrap());
+    let l = Loader::with_backend(&file, backend).with_lora(Some(metal_lora.clone()));
+    let dit = Dit::load(&l, &config).unwrap();
+    metal_lora.finish().unwrap();
+    // The condition embedder is adapted too, so each strength re-embeds, as
+    // a request does after setting it.
+    let run = |strength: f64| {
+        metal_lora.set_strength(strength).unwrap();
+        let embedded = dit.embed_condition(&enc, es[0]).unwrap();
+        dit.forward(&x, &ctx, xs[0], 0.75, &embedded, es[0])
+            .unwrap()
+    };
+    let adapted = run(1.0);
+    let moved = rel_err(&adapted, &base);
+    let err = rel_err(&adapted, &cpu);
+    eprintln!("tiny metal lora: vs cpu {err:.2e}, moved {moved:.2e}");
+    assert!(
+        moved > 100.0 * TINY_TOL,
+        "the LoRA barely moved the velocity: {moved}"
+    );
+    assert!(err < TINY_TOL, "metal lora vs cpu {err}");
+    assert_eq!(run(0.0), base, "strength 0 is the base exactly");
+    std::fs::remove_dir_all(&adapter).unwrap();
 }

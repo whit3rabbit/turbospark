@@ -282,8 +282,11 @@ final class AudioWorkspaceController: ObservableObject {
         }
     }
     var availableProfiles: [AudioProfile] {
+        // VAE, DiT and planner add-ons are choices on the ACE-Step model, never models to run.
         var choices = profiles.filter {
             $0.identity.task == task && speechProfileMatchesPage($0) && AudioRuntimeProvider($0) != .unsupported
+                && $0.family != Self.aceStepVAEFamily && $0.family != Self.aceStepDiTFamily
+                && $0.family != Self.aceStepPlannerFamily
         }
         if page == .music { return Self.curatedMusicProfiles(choices) }
         if page == .voiceClone { return Self.curatedCloneProfiles(choices) }
@@ -372,6 +375,14 @@ final class AudioWorkspaceController: ObservableObject {
     /// The model whose duration `recipe.durationSeconds` currently holds on
     /// the Music page. Nil after another page had the recipe.
     var musicDurationAlias: String?
+    @Published var musicTakeOrder: MusicTakeOrder = .newest
+    /// Takes per Generate on the Music page (`musicBatchRange`).
+    @Published var musicBatchSize = 1
+    /// A batch's runs still to start, and its size; empty and 0 outside one.
+    @Published var musicBatchQueue: [AudioRecipe] = []
+    @Published var musicBatchTotal = 0
+    /// The batch's running take. Only its end starts the next one.
+    var musicBatchRunID: UUID?
     var musicSamplingRecommendation: AudioMusicSamplingRecommendation {
         let installed = selectedProfile.flatMap { installedPaths[$0.identity.alias] }
         let modelURL = selectedLocalModelURL ?? installed.map { URL(fileURLWithPath: $0) }
@@ -388,11 +399,17 @@ final class AudioWorkspaceController: ObservableObject {
     }
     var musicValidationMessage: String? {
         guard task == .music else { return nil }
+        if let message = musicDecoderValidationMessage { return message }
+        if let message = musicDiTValidationMessage { return message }
+        if let message = musicPlannerValidationMessage { return message }
+        if let message = musicLoRAValidationMessage { return message }
         guard isRestyling else { return MusicMemoryAdvisor.validate(recipe: recipe, profile: selectedProfile) }
         // A restyle is as long as its source; without one there is nothing to size yet.
         guard let source = recipe.restyle?.source else { return nil }
+        if let message = repaintValidationMessage { return message }
         return MusicMemoryAdvisor.validateRestyle(
-            recipe: recipe, duration: source.duration, profile: selectedProfile)
+            recipe: recipe, duration: source.duration, profile: selectedProfile,
+            extendedTo: isRepainting ? recipe.restyle?.repaint?.end : nil)
     }
     func setMusicContextToMaxIfSupported() {
         let advice = musicMemoryAdvice
@@ -782,6 +799,9 @@ final class AudioWorkspaceController: ObservableObject {
     }
     func restoreRecipe(_ value: AudioRecipe, replaying: Bool = false) {
         recipe = value
+        // The editor has no variation control, so a restored variation would
+        // ride along unseen on every later take. runAgain carries it itself.
+        recipe.aceSettings.variation = nil
         if recipe.experimentalBackend != nil { page = .advanced; return }
         switch AudioTask(rawValue: recipe.task) {
         case .textToSpeech: page = value.speech?.mode == .clone ? .voiceClone : value.speech?.mode == .design ? .voiceDesign : .voiceover
@@ -811,7 +831,7 @@ final class AudioWorkspaceController: ObservableObject {
         default: page = .advanced
         }
     }
-    func runAgain(_ item: AudioLibraryItem) {
+    func runAgain(_ item: AudioLibraryItem, variation: AudioMusicVariation? = nil) {
         guard !isBusy, !hasRecordingActivity else { return }
         select(item)
         restoreRecipe(item.recipe, replaying: true)
@@ -820,14 +840,7 @@ final class AudioWorkspaceController: ObservableObject {
                 preferences.localModels[profile.identity.alias] = try modelBookmark(for: profile, source: item)
             }
         } catch { fail(error); return }
-        // ACE-Step drew a seed for a take that asked for 0; replaying uses it
-        // and leaves the editor's 0 alone.
-        var inputs = recipe
-        if inputs.seed == 0, item.modelFamily == MusicModelDescriptor.aceStepFamily,
-           let seed = item.resolvedSeed {
-            inputs.seed = seed
-        }
-        beginRun(inputs)
+        beginRun(Self.replayInputs(recipe, of: item, variation: variation))
     }
     func modelBookmark(for profile: AudioProfile, source: AudioLibraryItem? = nil) throws -> Data? {
         guard let source else { return preferences.localModels[profile.identity.alias] }
@@ -936,7 +949,7 @@ final class AudioWorkspaceController: ObservableObject {
             }
         }
     }
-    func residentSession(for profile: AudioProfile, portable requestedPortable: Bool = false, experimentalMetal: Bool = false, source: AudioLibraryItem? = nil) async throws -> AudioSession {
+    func residentSession(for profile: AudioProfile, portable requestedPortable: Bool = false, experimentalMetal: Bool = false, source: AudioLibraryItem? = nil, vaePath: String? = nil, ditPath: String? = nil, plannerPath: String? = nil, loraPath: String? = nil) async throws -> AudioSession {
         // A row whose declared runtime is the CPU opens portable from every
         // caller (the Record final pass included), as `beginRun` does.
         let portable = requestedPortable || Self.runsOnDeclaredCPU(profile)
@@ -957,7 +970,8 @@ final class AudioWorkspaceController: ObservableObject {
             url?.stopAccessingSecurityScopedResource()
             throw AudioWorkspaceError.message(ModelMoveText.modelBeingMoved())
         }
-        let key = "\(profile.family):\(profile.identity.task.rawValue):\(path):\(portable):\(experimentalMetal)"
+        // The decoder, DiT, planner and LoRA are part of the loaded model: another one reopens it.
+        let key = "\(profile.family):\(profile.identity.task.rawValue):\(path):\(portable):\(experimentalMetal):\(vaePath ?? ""):\(ditPath ?? ""):\(plannerPath ?? ""):\(loraPath ?? "")"
         if sessionKey == key, let session { url?.stopAccessingSecurityScopedResource(); return session }
         if let previous = session { await Task.detached { previous.close() }.value }
         modelAccessURL?.stopAccessingSecurityScopedResource(); modelAccessURL = nil
@@ -979,7 +993,7 @@ final class AudioWorkspaceController: ObservableObject {
                 }
             }
             self.opening = opening
-            let opened = try await Task.detached { try opening.open(path: path, task: profile.identity.task, portable: portable, experimentalMetal: experimentalMetal, expectedFamily: profile.family) }.value
+            let opened = try await Task.detached { try opening.open(path: path, task: profile.identity.task, portable: portable, experimentalMetal: experimentalMetal, expectedFamily: profile.family, vaePath: vaePath, ditPath: ditPath, plannerPath: plannerPath, loraPath: loraPath) }.value
             self.opening = nil
             self.progress = nil
             guard valid(token), !Task.isCancelled else {
@@ -1146,7 +1160,11 @@ final class AudioWorkspaceController: ObservableObject {
                     return
                 case .rust, .unsupported:
                     if try await self.offlineVoiceIsolator(for: profile) == nil {
-                        _ = try await self.residentSession(for: profile, portable: portable, experimentalMetal: experimentalMetal)
+                        _ = try await self.residentSession(for: profile, portable: portable, experimentalMetal: experimentalMetal,
+                                                           vaePath: self.aceStepVAEPath(for: profile),
+                                                           ditPath: self.aceStepDiTPath(for: profile),
+                                                           plannerPath: self.aceStepPlannerPath(for: profile),
+                                                           loraPath: self.aceStepLoRAPath(for: profile))
                     }
                 }
                 self.status = AppStrings.localized("Loaded \(profile.displayName)")
@@ -1214,7 +1232,7 @@ final class AudioWorkspaceController: ObservableObject {
             }
         }
     }
-    func cancel() { jobTask?.cancel(); qwenSpeechJob?.cancel(); session?.cancel(); opening?.cancelOpen() }
+    func cancel() { endMusicBatch(); jobTask?.cancel(); qwenSpeechJob?.cancel(); session?.cancel(); opening?.cancelOpen() }
     /// Takes the resident session out of this controller NOW, whatever is
     /// running on it: the eject of its drive is under way (requirement 6.1).
     /// The caller has already called `cancel()`. The same release
@@ -1306,7 +1324,7 @@ final class AudioModelOpening: @unchecked Sendable {
     convenience init() { self.init(token: try? AudioOpenToken()) }
     /// Stops an open in flight. Safe from any thread; does not wait.
     func cancelOpen() { token?.cancel() }
-    func open(path: String, task: AudioTask, portable: Bool, experimentalMetal: Bool, expectedFamily: String) throws -> AudioSession {
+    func open(path: String, task: AudioTask, portable: Bool, experimentalMetal: Bool, expectedFamily: String, vaePath: String? = nil, ditPath: String? = nil, plannerPath: String? = nil, loraPath: String? = nil) throws -> AudioSession {
         defer { finished.leave() }
         lock.lock(); let cancelled = stopped; lock.unlock()
         guard !cancelled else { throw CancellationError() }
@@ -1316,7 +1334,7 @@ final class AudioModelOpening: @unchecked Sendable {
             session = try AudioSession(
                 modelPath: path, task: task, allowPortable: portable,
                 allowExperimentalMetal: experimentalMetal, expectedFamily: expectedFamily,
-                openToken: token,
+                vaePath: vaePath, ditPath: ditPath, plannerPath: plannerPath, loraPath: loraPath, openToken: token,
                 onProgress: { update in
                     guard let total = update.total, total > 0 else { return }
                     report?(min(1, Double(update.completed) / Double(total)))

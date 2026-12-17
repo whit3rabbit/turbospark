@@ -409,7 +409,7 @@ unsafe fn install(
 mod native {
     use super::*;
     use runtime::native_audio::{
-        validate_pcm, AudioCancel, AudioEvent, AudioRequest, AudioSession, AudioTask,
+        validate_pcm, AceStepParts, AudioCancel, AudioEvent, AudioRequest, AudioSession, AudioTask,
     };
     use std::sync::{
         atomic::{AtomicU8, Ordering},
@@ -439,6 +439,67 @@ mod native {
         allow_experimental_metal: bool,
         #[serde(default)]
         expected_family: Option<String>,
+        /// A VAE folder that replaces an ACE-Step 1.5 checkpoint's own.
+        #[serde(default)]
+        vae: Option<String>,
+        /// A DiT folder (SFT or base) that replaces an ACE-Step 1.5
+        /// checkpoint's turbo DiT.
+        #[serde(default)]
+        dit: Option<String>,
+        /// The 5 Hz LM planner folder an ACE-Step 1.5 session loads for
+        /// requests with `plan_with_lm`.
+        #[serde(default)]
+        planner: Option<String>,
+        /// A PEFT LoRA folder (`adapter_config.json`,
+        /// `adapter_model.safetensors`) for an ACE-Step 1.5 session's DiT.
+        #[serde(default)]
+        lora: Option<String>,
+    }
+    /// The catalog family of a VAE install an ACE-Step session may load.
+    const ACE_STEP15_VAE_FAMILY: &str = "ace_step15_vae";
+    /// A managed `vae` folder must be a VAE add-on (`family` is its catalog
+    /// family; `None` is a local folder, which the loader checks).
+    pub(crate) fn check_vae_install(family: Option<&str>) -> Result<(), String> {
+        match family {
+            Some(family) if family != ACE_STEP15_VAE_FAMILY => Err(format!(
+                "the vae folder is a {family} install, not an ACE-Step VAE"
+            )),
+            _ => Ok(()),
+        }
+    }
+    /// The catalog family of a DiT install an ACE-Step session may load.
+    const ACE_STEP15_DIT_FAMILY: &str = "ace_step15_dit";
+    /// A managed `dit` folder must be a DiT add-on (SFT or base), as
+    /// [`check_vae_install`] for the VAE.
+    pub(crate) fn check_dit_install(family: Option<&str>) -> Result<(), String> {
+        match family {
+            Some(family) if family != ACE_STEP15_DIT_FAMILY => Err(format!(
+                "the dit folder is a {family} install, not an ACE-Step DiT"
+            )),
+            _ => Ok(()),
+        }
+    }
+    /// The catalog family of a planner install an ACE-Step session may load.
+    const ACE_STEP15_LM_FAMILY: &str = "ace_step15_lm";
+    /// A managed `planner` folder must be a planner install, as
+    /// [`check_vae_install`] for the VAE.
+    pub(crate) fn check_planner_install(family: Option<&str>) -> Result<(), String> {
+        match family {
+            Some(family) if family != ACE_STEP15_LM_FAMILY => Err(format!(
+                "the planner folder is a {family} install, not an ACE-Step planner"
+            )),
+            _ => Ok(()),
+        }
+    }
+    /// A `lora` folder is the user's own file, never a catalog install: no
+    /// managed model is an adapter.
+    pub(crate) fn check_lora_install(family: Option<&str>) -> Result<(), String> {
+        match family {
+            Some(family) => Err(format!(
+                "the lora folder is a {family} install, not a LoRA adapter"
+            )),
+            None => Ok(()),
+        }
     }
     pub type TsAudioCallback =
         Option<unsafe extern "C" fn(*mut c_void, c_int, *const c_char, usize, *const f32, usize)>;
@@ -490,11 +551,35 @@ mod native {
                     .map_err(invalid)?;
             let path = strings::required(path, "path").map_err(invalid)?;
             verify_open(path, token, callback, userdata)?;
-            let session = AudioSession::open_with_options(
+            if let Some(vae) = options.vae.as_deref() {
+                // A managed install here must be a VAE add-on: the ACE-Step
+                // checkpoint or another model is not a decoder to load.
+                let family = verify_managed(vae, token, callback, userdata)?;
+                check_vae_install(family.as_deref()).map_err(invalid)?;
+            }
+            if let Some(dit) = options.dit.as_deref() {
+                let family = verify_managed(dit, token, callback, userdata)?;
+                check_dit_install(family.as_deref()).map_err(invalid)?;
+            }
+            if let Some(planner) = options.planner.as_deref() {
+                let family = verify_managed(planner, token, callback, userdata)?;
+                check_planner_install(family.as_deref()).map_err(invalid)?;
+            }
+            if let Some(lora) = options.lora.as_deref() {
+                let family = verify_managed(lora, token, callback, userdata)?;
+                check_lora_install(family.as_deref()).map_err(invalid)?;
+            }
+            let session = AudioSession::open_with_parts(
                 path.into(),
                 options.task,
                 options.allow_portable,
                 options.allow_experimental_metal,
+                AceStepParts {
+                    vae: options.vae.map(Into::into),
+                    dit: options.dit.map(Into::into),
+                    planner: options.planner.map(Into::into),
+                    lora: options.lora.map(Into::into),
+                },
             )
             .map_err(|e| abi::audio_error(e, false, abi::TS_ERR_OPEN))?;
             if let Some(expected) = options.expected_family.as_deref() {
@@ -522,6 +607,17 @@ mod native {
         callback: TsAudioCallback,
         userdata: *mut c_void,
     ) -> AbiResult<()> {
+        verify_managed(path, token, callback, userdata).map(|_| ())
+    }
+
+    /// [`verify_open`] that also returns the catalog family of a managed
+    /// install, or `None` for a local folder.
+    unsafe fn verify_managed(
+        path: &str,
+        token: Option<&TsAudioOpenToken>,
+        callback: TsAudioCallback,
+        userdata: *mut c_void,
+    ) -> AbiResult<Option<String>> {
         {
             let flag = token.map(|t| t.flag());
             let cancelled = || {
@@ -535,6 +631,7 @@ mod native {
             if cancelled() {
                 return Err(cancelled_error());
             }
+            let mut family = None;
             if model_path.starts_with(store.audio_models_dir()) {
                 let catalog = AudioCatalog::embedded().map_err(invalid)?;
                 let profile = catalog
@@ -565,6 +662,7 @@ mod native {
                             invalid(e)
                         }
                     })?;
+                family = Some(profile.family.clone());
             }
             // The last point a stop is honoured: past here the engine load is
             // not interruptible, so a request that arrived during the final
@@ -572,7 +670,7 @@ mod native {
             if cancelled() {
                 return Err(cancelled_error());
             }
-            Ok(())
+            Ok(family)
         }
     }
     /// Refuses close while jobs reference the session. Close the job after run returns.
@@ -986,5 +1084,91 @@ mod install_cancel_tests {
             !dir.exists(),
             "a cancelled install must not touch the store"
         );
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod vae_option_tests {
+    use super::*;
+    use std::ffi::CString;
+
+    /// A managed `vae` must be a VAE add-on: the ACE-Step checkpoint or any
+    /// other install is refused before it loads. A local folder passes here
+    /// and is checked by the loader.
+    #[test]
+    fn a_managed_vae_must_be_a_vae_install() {
+        assert!(check_vae_install(Some("ace_step15_vae")).is_ok());
+        assert!(check_vae_install(None).is_ok());
+        for family in ["ace_step15", "ace_step15_dit", "megatts3", "voice_isolator"] {
+            let err = check_vae_install(Some(family)).unwrap_err();
+            assert!(err.contains(family), "{err}");
+        }
+    }
+
+    /// The same for a managed `dit`: only a DiT add-on loads.
+    #[test]
+    fn a_managed_dit_must_be_a_dit_install() {
+        assert!(check_dit_install(Some("ace_step15_dit")).is_ok());
+        assert!(check_dit_install(None).is_ok());
+        for family in ["ace_step15", "ace_step15_vae", "megatts3"] {
+            let err = check_dit_install(Some(family)).unwrap_err();
+            assert!(err.contains(family), "{err}");
+        }
+    }
+
+    /// The same for a managed `planner`: only a planner install loads.
+    #[test]
+    fn a_managed_planner_must_be_a_planner_install() {
+        assert!(check_planner_install(Some("ace_step15_lm")).is_ok());
+        assert!(check_planner_install(None).is_ok());
+        for family in ["ace_step15", "ace_step15_dit", "ace_step15_vae", "qwen3"] {
+            let err = check_planner_install(Some(family)).unwrap_err();
+            assert!(err.contains(family), "{err}");
+        }
+    }
+
+    /// No catalog install is a LoRA adapter.
+    #[test]
+    fn a_lora_is_never_a_managed_install() {
+        assert!(check_lora_install(None).is_ok());
+        for family in ["ace_step15", "ace_step15_dit", "ace_step15_lm", "kokoro"] {
+            let err = check_lora_install(Some(family)).unwrap_err();
+            assert!(err.contains(family), "{err}");
+        }
+    }
+
+    /// The option reaches the session: a model that is not ACE-Step refuses
+    /// it instead of opening without it.
+    #[test]
+    fn the_vae_and_dit_options_are_refused_off_ace_step() {
+        let dir = std::env::temp_dir().join(format!("ts-ffi-vae-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = CString::new(dir.to_str().unwrap()).unwrap();
+        for (key, what) in [
+            ("vae", "a VAE choice"),
+            ("dit", "a DiT choice"),
+            ("planner", "a planner"),
+            ("lora", "a LoRA"),
+        ] {
+            let options = CString::new(format!(
+                r#"{{"task":"music","allow_portable":true,"{key}":{:?}}}"#,
+                dir.to_str().unwrap()
+            ))
+            .unwrap();
+            let mut session = std::ptr::null_mut();
+            let rc =
+                unsafe { ts_audio_session_open(path.as_ptr(), options.as_ptr(), &mut session) };
+            assert_ne!(rc, 0);
+            assert!(session.is_null());
+            let mut buf = [0u8; 512];
+            let n = unsafe { crate::ts_last_error(buf.as_mut_ptr().cast(), buf.len()) };
+            let err = String::from_utf8_lossy(&buf[..n.min(buf.len() - 1)]).into_owned();
+            assert!(
+                err.contains(&format!("{what} applies only to ACE-Step 1.5")),
+                "{err}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

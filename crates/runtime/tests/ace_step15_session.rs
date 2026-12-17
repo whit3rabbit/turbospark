@@ -149,7 +149,8 @@ fn real_session_renders_a_song() {
     let session = AudioSession::open(root.clone(), AudioTask::Music, false).unwrap();
     let opened = gpu::process_footprint().unwrap();
     assert_eq!(session.family(), ACE_STEP15_FAMILY);
-    let estimate = turbospark_runtime::ace_step15::open_bytes(&root).unwrap();
+    let estimate =
+        turbospark_runtime::ace_step15::open_bytes(&root, None, None, None, None).unwrap();
     let mut stages = Vec::new();
     let mut pcm = 0usize;
     let mut rendered = Vec::new();
@@ -228,6 +229,219 @@ fn real_session_renders_a_song() {
     want.push(("decode".to_string(), 0, None));
     assert_eq!(restyle_stages, want);
     // The estimate must not undercount what opening actually costs.
+    assert!(
+        estimate >= opened - before,
+        "admission estimate {estimate} below the measured open footprint {}",
+        opened - before
+    );
+}
+
+/// The SFT DiT through the session (TURBOSPARK_ACE_STEP15_DIT_DIR): a free
+/// step count and guidance reach it, the turbo-only checks follow the loaded
+/// DiT, and the admission estimate counts the replacing DiT.
+#[test]
+#[ignore = "needs TURBOSPARK_ACE_STEP15_ROOT and TURBOSPARK_ACE_STEP15_DIT_DIR; Metal"]
+fn real_guided_session_takes_steps_and_guidance() {
+    use turbospark_runtime::native_audio::AceStepParts;
+    let root = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_ROOT").unwrap());
+    let dit = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_DIT_DIR").unwrap());
+    let before = gpu::process_footprint().unwrap();
+    let session = AudioSession::open_with_parts(
+        root.clone(),
+        AudioTask::Music,
+        false,
+        false,
+        AceStepParts {
+            dit: Some(dit.clone()),
+            ..AceStepParts::default()
+        },
+    )
+    .unwrap();
+    let opened = gpu::process_footprint().unwrap();
+    let estimate =
+        turbospark_runtime::ace_step15::open_bytes(&root, None, Some(&dit), None, None).unwrap();
+    assert_eq!(session.family(), ACE_STEP15_FAMILY);
+    let run = |request: AudioRequest| {
+        let mut steps = Vec::new();
+        let result = session.execute(request, Vec::new(), AudioCancel::default(), |event| {
+            if let AudioEvent::Progress(p) = event {
+                if p.stage == "dit_step" {
+                    steps.push((p.completed, p.total));
+                }
+            }
+        });
+        (result, steps)
+    };
+    let (result, steps) = run(AudioRequest {
+        steps: Some(3),
+        guidance_scale: Some(5.0),
+        guidance_interval_start: Some(0.2),
+        guidance_interval_end: Some(0.9),
+        duration_seconds: Some(6.0),
+        ..ace()
+    });
+    let result = result.unwrap();
+    assert_eq!(steps, vec![(0, Some(3)), (1, Some(3)), (2, Some(3))]);
+    assert_eq!(result.sample_count, 2 * 150 * 1920);
+    // A turbo-only limit no longer applies, and a guided limit does.
+    let (refused, _) = run(AudioRequest {
+        steps: Some(201),
+        ..ace()
+    });
+    assert!(refused.unwrap_err().contains("steps"));
+    eprintln!(
+        "guided session: open footprint {:.2} GiB (estimate {:.2} GiB)",
+        (opened - before) as f64 / (1u64 << 30) as f64,
+        estimate as f64 / (1u64 << 30) as f64
+    );
+    assert!(
+        estimate >= opened - before,
+        "admission estimate {estimate} below the measured open footprint {}",
+        opened - before
+    );
+}
+
+/// The XL turbo DiT through the session (TURBOSPARK_ACE_STEP15_XL_TURBO_DIR):
+/// it comes as a replacing DiT like SFT, but its config is turbo, so the
+/// session keeps turbo's fixed 8 steps and refuses guidance. The admission
+/// estimate counts its f32 shards as the bf16 they load as.
+#[test]
+#[ignore = "needs TURBOSPARK_ACE_STEP15_ROOT and TURBOSPARK_ACE_STEP15_XL_TURBO_DIR; Metal"]
+fn real_xl_turbo_session_keeps_turbo_limits() {
+    use turbospark_runtime::native_audio::AceStepParts;
+    let root = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_ROOT").unwrap());
+    let dit = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_XL_TURBO_DIR").unwrap());
+    let before = gpu::process_footprint().unwrap();
+    let session = AudioSession::open_with_parts(
+        root.clone(),
+        AudioTask::Music,
+        false,
+        false,
+        AceStepParts {
+            dit: Some(dit.clone()),
+            ..AceStepParts::default()
+        },
+    )
+    .unwrap();
+    let opened = gpu::process_footprint().unwrap();
+    let estimate =
+        turbospark_runtime::ace_step15::open_bytes(&root, None, Some(&dit), None, None).unwrap();
+    let run = |request: AudioRequest| {
+        let mut steps = Vec::new();
+        let result = session.execute(request, Vec::new(), AudioCancel::default(), |event| {
+            if let AudioEvent::Progress(p) = event {
+                if p.stage == "dit_step" {
+                    steps.push(p.completed);
+                }
+            }
+        });
+        (result, steps)
+    };
+    for refused in [
+        AudioRequest {
+            steps: Some(3),
+            ..ace()
+        },
+        AudioRequest {
+            guidance_scale: Some(5.0),
+            ..ace()
+        },
+    ] {
+        assert!(run(refused).0.is_err());
+    }
+    let (result, steps) = run(AudioRequest {
+        duration_seconds: Some(6.0),
+        ..ace()
+    });
+    let result = result.unwrap();
+    assert_eq!(steps, (0..8).collect::<Vec<_>>());
+    assert_eq!(result.sample_count, 2 * 150 * 1920);
+    eprintln!(
+        "xl turbo session: open footprint {:.2} GiB (estimate {:.2} GiB)",
+        (opened - before) as f64 / (1u64 << 30) as f64,
+        estimate as f64 / (1u64 << 30) as f64
+    );
+    assert!(
+        estimate >= opened - before,
+        "admission estimate {estimate} below the measured open footprint {}",
+        opened - before
+    );
+}
+
+/// The planner through the session (TURBOSPARK_ACE_STEP15_LM): a
+/// `plan_with_lm` request reports one `plan` stage per code (5 a second)
+/// before the DiT's stages, renders the requested length, and the
+/// admission estimate counts the planner. A planned run with the same
+/// seed renders the same song; plain text2music still works on the
+/// session.
+#[test]
+#[ignore = "needs TURBOSPARK_ACE_STEP15_ROOT and TURBOSPARK_ACE_STEP15_LM; Metal"]
+fn real_planner_session_plans_then_renders() {
+    use turbospark_runtime::native_audio::AceStepParts;
+    let root = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_ROOT").unwrap());
+    let lm = PathBuf::from(std::env::var("TURBOSPARK_ACE_STEP15_LM").unwrap());
+    let before = gpu::process_footprint().unwrap();
+    let session = AudioSession::open_with_parts(
+        root.clone(),
+        AudioTask::Music,
+        false,
+        false,
+        AceStepParts {
+            planner: Some(lm.clone()),
+            ..AceStepParts::default()
+        },
+    )
+    .unwrap();
+    let opened = gpu::process_footprint().unwrap();
+    let estimate =
+        turbospark_runtime::ace_step15::open_bytes(&root, None, None, Some(&lm), None).unwrap();
+    let run = |request: AudioRequest| {
+        let mut stages = Vec::new();
+        let mut pcm = Vec::new();
+        let started = std::time::Instant::now();
+        let result = session
+            .execute(
+                request,
+                Vec::new(),
+                AudioCancel::default(),
+                |event| match event {
+                    AudioEvent::Progress(p) => stages.push((p.stage, p.completed, p.total)),
+                    AudioEvent::Pcm(chunk) => pcm.extend(chunk),
+                },
+            )
+            .unwrap();
+        (result, stages, pcm, started.elapsed().as_secs_f64())
+    };
+    let planned = AudioRequest {
+        bpm: Some(100),
+        key_scale: Some("A minor".into()),
+        time_signature: Some("4".into()),
+        plan_with_lm: Some(true),
+        ..ace()
+    };
+    let (result, stages, pcm, seconds) = run(planned.clone());
+    let peak = gpu::process_footprint().unwrap();
+    assert_eq!(result.sample_count, 2 * 480_000);
+    assert_eq!(stages[0].0, "running");
+    let plan: Vec<_> = stages.iter().filter(|s| s.0 == "plan").collect();
+    assert_eq!(plan.len(), 50);
+    assert_eq!(plan.last().unwrap(), &&("plan".to_string(), 50, Some(50)));
+    // Planning comes before the DiT's own stages.
+    assert_eq!(stages[1..51].iter().filter(|s| s.0 == "plan").count(), 50);
+    assert_eq!(stages[51].0, "text");
+    let (again, _, pcm_again, _) = run(planned);
+    assert_eq!(again.sample_count, result.sample_count);
+    assert_eq!(pcm_again, pcm, "same seed, same plan and song");
+    let (plain, plain_stages, _, _) = run(ace());
+    assert_eq!(plain.sample_count, 2 * 480_000);
+    assert!(plain_stages.iter().all(|s| s.0 != "plan"));
+    eprintln!(
+        "planner session: open footprint {:.2} GiB (estimate {:.2} GiB), after a planned \
+         10 s song {:.2} GiB; planned run {seconds:.1} s",
+        (opened - before) as f64 / (1u64 << 30) as f64,
+        estimate as f64 / (1u64 << 30) as f64,
+        (peak - before) as f64 / (1u64 << 30) as f64,
+    );
     assert!(
         estimate >= opened - before,
         "admission estimate {estimate} below the measured open footprint {}",

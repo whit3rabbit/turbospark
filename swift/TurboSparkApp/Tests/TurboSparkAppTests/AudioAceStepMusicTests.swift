@@ -306,4 +306,218 @@ final class AudioAceStepMusicTests: XCTestCase {
         XCTAssertNotNil(lyrics)
         XCTAssertNotEqual(caption, lyrics)
     }
+
+    // MARK: - Take actions
+
+    private func musicTake(seconds: Double, favorite: Bool = false, age: TimeInterval = 0,
+                           status: AudioLibraryItem.Status = .completed) -> AudioLibraryItem {
+        var item = AudioLibraryItem(title: "Take", kind: .music)
+        item.status = status
+        item.favorite = favorite
+        item.createdAt = Date(timeIntervalSince1970: 1_000_000 - age)
+        item.clips = [AudioLibraryClip(assetReference: "fixture", sampleRate: 48_000, channels: 2,
+                                       frameCount: Int64(seconds * 48_000))]
+        item.recipe.task = AudioTask.music.rawValue
+        item.recipe.modelID = ace
+        return item
+    }
+
+    func testTakeDetailsShowTheSeedTheTakeRanWith() {
+        var item = musicTake(seconds: 30)
+        XCTAssertEqual(item.displaySeed, 0)
+        item.resolvedSeed = 77
+        XCTAssertEqual(item.displaySeed, 77, "A take that asked for 0 shows the seed ACE-Step drew")
+        item.recipe.seed = 5
+        item.resolvedSeed = 5
+        XCTAssertEqual(item.displaySeed, 5)
+    }
+
+    func testDetailsNameTheMeterAsThePickerDoes() {
+        // The model stores beats per bar; details once showed a bare "4".
+        XCTAssertEqual(AudioAceStepSettings.timeSignatures.map(AudioAceStepSettings.meterName),
+                       ["2/4", "3/4", "4/4", "6/8"])
+    }
+
+    func testUseSettingsRestoresATakeWithoutRunningIt() async throws {
+        try await withController { controller in
+            controller.selectPage(.library)
+            var take = musicTake(seconds: 30)
+            take.recipe.caption = "warm lo-fi piano"
+            take.recipe.durationSeconds = 60
+            take.recipe.aceSettings.bpm = 84
+            take.resolvedSeed = 9
+            controller.useSettings(of: take)
+            XCTAssertEqual(controller.page, .music)
+            XCTAssertEqual(controller.recipe.caption, "warm lo-fi piano")
+            XCTAssertEqual(controller.recipe.durationSeconds, 60)
+            XCTAssertEqual(controller.recipe.aceSettings.bpm, 84)
+            XCTAssertEqual(controller.recipe.seed, 0, "The editor keeps asking for a new seed; Run again replays one")
+            XCTAssertFalse(controller.isBusy)
+            XCTAssertNil(controller.activeRunID)
+
+            controller.isBusy = true
+            var other = take
+            other.recipe.caption = "something else"
+            controller.useSettings(of: other)
+            XCTAssertEqual(controller.recipe.caption, "warm lo-fi piano", "A busy workspace keeps its recipe")
+            controller.isBusy = false
+        }
+    }
+
+    func testRestyleThisTakeNeedsAceStepAndARestyleLength() async throws {
+        try await withController { controller in
+            controller.selectPage(.music)
+            XCTAssertEqual(controller.recipe.modelID, ace)
+            let take = musicTake(seconds: 30)
+            XCTAssertTrue(controller.canRestyle(take))
+            XCTAssertFalse(controller.canRestyle(musicTake(seconds: 3)), "Shorter than a restyle accepts")
+            XCTAssertFalse(controller.canRestyle(musicTake(seconds: 301)), "Longer than a restyle accepts")
+
+            controller.restyleTake(take)
+            XCTAssertEqual(controller.recipe.restyling, true)
+            XCTAssertEqual(controller.recipe.restyle?.source?.sourceID, take.id)
+            XCTAssertTrue(controller.isRestyling)
+
+            controller.selectModel(miniMax)
+            XCTAssertFalse(controller.canRestyle(take), "Only ACE-Step restyles")
+        }
+    }
+
+    func testRepaintActionsSetTheSectionWithoutRunning() async throws {
+        try await withController { controller in
+            controller.selectPage(.music)
+            let take = musicTake(seconds: 30)
+            XCTAssertNil(controller.regenerateRegion(for: take), "Only a take that is playing has a playhead")
+            controller.playbackItemID = take.id
+            controller.playbackTime = 12.7
+            XCTAssertEqual(controller.regenerateRegion(for: take), AudioRepaintRegion(start: 12, end: 30))
+            controller.playbackTime = 29.5
+            XCTAssertNil(controller.regenerateRegion(for: take), "Too close to the end to regenerate")
+
+            controller.repaintTake(take, region: AudioRepaintRegion(start: 12, end: 30))
+            XCTAssertTrue(controller.isRepainting)
+            XCTAssertEqual(controller.recipe.musicMode, .repaint)
+            XCTAssertEqual(controller.recipe.restyle?.source?.sourceID, take.id)
+            XCTAssertEqual(controller.recipe.restyle?.repaint, AudioRepaintRegion(start: 12, end: 30))
+            XCTAssertNil(controller.activeRunID)
+
+            let extend = try XCTUnwrap(controller.extendRegion(for: take))
+            XCTAssertEqual(extend, AudioRepaintRegion(start: 30, end: 60))
+            controller.repaintTake(take, region: extend)
+            XCTAssertEqual(controller.recipe.restyle?.repaint, extend)
+            XCTAssertNil(controller.repaintValidationMessage)
+            XCTAssertNil(controller.extendRegion(for: musicTake(seconds: 600)), "Already as long as a repaint allows")
+
+            // A section that does not fit the song is refused, not run.
+            controller.recipe.restyle?.repaint = AudioRepaintRegion(start: 31, end: 40)
+            XCTAssertNotNil(controller.repaintValidationMessage)
+            XCTAssertNotNil(controller.musicValidationMessage)
+
+            // Restyle this take leaves Repaint.
+            controller.restyleTake(take)
+            XCTAssertFalse(controller.isRepainting)
+            XCTAssertNil(controller.recipe.restyle?.repaint)
+        }
+    }
+
+    func testTakesListDraftCopiesAndCanPutFavoritesFirst() async throws {
+        try await withController { controller in
+            controller.selectPage(.music)
+            let newest = musicTake(seconds: 30, age: 0)
+            let favorite = musicTake(seconds: 30, favorite: true, age: 20)
+            let draftCopy = musicTake(seconds: 30, age: 10, status: .draft)
+            var emptyDraft = musicTake(seconds: 30, age: 5, status: .draft)
+            emptyDraft.clips = []
+            let failed = musicTake(seconds: 30, age: 1, status: .failed)
+            controller.items = [favorite, failed, emptyDraft, draftCopy, newest]
+
+            XCTAssertEqual(controller.orderedMusicTakes.map(\.id), [newest.id, draftCopy.id, favorite.id],
+                           "A duplicated take stays on the page; drafts without audio and failures do not")
+            controller.musicTakeOrder = .favorites
+            XCTAssertEqual(controller.orderedMusicTakes.map(\.id), [favorite.id, newest.id, draftCopy.id])
+            // What the Takes list draws, not just the array it is given: day
+            // groups sort by date and once undid this order on screen.
+            let drawn = AudioLibraryList.sections(controller.orderedMusicTakes,
+                                                  groupsByDay: controller.musicTakesGroupByDay)
+            XCTAssertEqual(drawn.flatMap(\.items).map(\.id), [favorite.id, newest.id, draftCopy.id])
+            XCTAssertEqual(drawn.map(\.group), [nil], "Favorites order draws one untitled section")
+            controller.musicTakeOrder = .newest
+            XCTAssertFalse(AudioLibraryList.sections(controller.orderedMusicTakes,
+                                                     groupsByDay: controller.musicTakesGroupByDay)
+                .contains { $0.group == nil }, "Newest keeps the day headers")
+        }
+    }
+
+    // MARK: - Variations
+
+    func testVariationReachesTheRequestOnlyForAceStep() {
+        var recipe = AudioRecipe()
+        recipe.seed = 31
+        recipe.aceSettings.variation = AudioMusicVariation(seed: 9, strength: 0.1)
+        let request = shaped(recipe, family: "ace_step15")
+        XCTAssertEqual(request.seed, 31)
+        XCTAssertEqual(request.variationSeed, 9)
+        XCTAssertEqual(request.variationStrength, 0.1)
+        let plain = shaped(AudioRecipe(), family: "ace_step15")
+        XCTAssertNil(plain.variationSeed)
+        XCTAssertNil(plain.variationStrength)
+        let miniMax = shaped(recipe, family: "minimax_music3")
+        XCTAssertNil(miniMax.variationSeed, "MiniMax refuses the variation keys")
+        XCTAssertNil(miniMax.variationStrength)
+    }
+
+    func testReplayFixesTheSeedAVariationVaries() {
+        var take = musicTake(seconds: 30)
+        take.modelFamily = MusicModelDescriptor.aceStepFamily
+        take.resolvedSeed = 77
+        let editor = take.recipe
+        let plain = AudioWorkspaceController.replayInputs(editor, of: take, variation: nil)
+        XCTAssertEqual(plain.seed, 77)
+        XCTAssertNil(plain.ace?.variation)
+
+        let new = AudioMusicVariation(seed: 5, strength: AudioMusicVariation.subtle)
+        let varied = AudioWorkspaceController.replayInputs(editor, of: take, variation: new)
+        XCTAssertEqual(varied.seed, 77, "The variation mixes into the take's own noise")
+        XCTAssertEqual(varied.ace?.variation, new)
+
+        // Run again on the variation take replays its variation, which the
+        // editor dropped on restore.
+        var variationTake = take
+        variationTake.recipe = varied
+        var restored = varied
+        restored.aceSettings.variation = nil
+        let replayed = AudioWorkspaceController.replayInputs(restored, of: variationTake, variation: nil)
+        XCTAssertEqual(replayed.seed, 77)
+        XCTAssertEqual(replayed.ace?.variation, new)
+
+        var miniMaxTake = take
+        miniMaxTake.modelFamily = "minimax_music3"
+        XCTAssertEqual(AudioWorkspaceController.replayInputs(editor, of: miniMaxTake, variation: new).seed, 0)
+    }
+
+    func testMakeVariationNeedsAnAceStepTakeWithAKnownSeed() async throws {
+        try await withController { controller in
+            var take = musicTake(seconds: 30)
+            XCTAssertFalse(controller.canMakeVariation(take), "No model family")
+            take.modelFamily = MusicModelDescriptor.aceStepFamily
+            XCTAssertFalse(controller.canMakeVariation(take), "Seed 0 with none drawn")
+            take.resolvedSeed = 12
+            XCTAssertTrue(controller.canMakeVariation(take))
+            take.recipe.modelID = nil
+            XCTAssertFalse(controller.canMakeVariation(take), "Run again cannot replay it")
+        }
+    }
+
+    func testRestoringAVariationTakeLeavesTheEditorWithoutOne() async throws {
+        try await withController { controller in
+            var take = musicTake(seconds: 30)
+            take.recipe.seed = 77
+            take.recipe.aceSettings.bpm = 90
+            take.recipe.aceSettings.variation = AudioMusicVariation(seed: 5, strength: 0.5)
+            controller.useSettings(of: take)
+            XCTAssertNil(controller.recipe.aceSettings.variation, "The editor has no control to show or clear it")
+            XCTAssertEqual(controller.recipe.aceSettings.bpm, 90)
+            XCTAssertEqual(controller.recipe.seed, 77)
+        }
+    }
 }

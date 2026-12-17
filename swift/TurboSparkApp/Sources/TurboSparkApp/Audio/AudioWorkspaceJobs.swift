@@ -49,6 +49,19 @@ extension AudioWorkspaceController {
         request.timeSignature = ace.timeSignature
         request.shift = ace.shift.map(Double.init)
         request.dcw = ace.dcw
+        if ace.isGuided {
+            // The variant's own default, so SFT runs upstream's 50 steps.
+            request.steps = ace.effectiveSteps
+            request.guidanceScale = ace.guidance
+            request.guidanceIntervalStart = ace.guidanceStart
+            request.guidanceIntervalEnd = ace.guidanceEnd
+        }
+        request.variationSeed = ace.variation?.seed
+        request.variationStrength = ace.variation?.strength
+        // The runtime refuses planning with a source song.
+        if recipe.plansWithLM(family: family) { request.planWithLm = true }
+        // Only a session opened with the LoRA takes a strength.
+        if ace.lora != nil { request.loraStrength = ace.loraStrength }
         // Seed 0 is a new take each run, as on Voiceover. The take saves the
         // seed it used.
         if (request.seed ?? 0) == 0 { request.seed = freshSeed() }
@@ -57,8 +70,16 @@ extension AudioWorkspaceController {
             request.durationSeconds = nil
             request.inputSampleRate = 48_000
             request.inputChannels = 2
-            request.coverStrength = restyle.strength
-            request.coverNoiseStrength = restyle.noiseStrength
+            if let region = restyle.repaint {
+                // A repaint keeps the source outside its section and takes
+                // neither cover strength.
+                request.repaintStartSeconds = region.start
+                request.repaintEndSeconds = region.end
+                request.repaintStrength = region.strength
+            } else {
+                request.coverStrength = restyle.strength
+                request.coverNoiseStrength = restyle.noiseStrength
+            }
         }
         return request
     }
@@ -230,7 +251,10 @@ extension AudioWorkspaceController {
         var section = recipe; section.text = text
         beginRun(section)
     }
-    func run() { beginRun(recipe) }
+    func run() {
+        if startMusicBatch() { return }
+        beginRun(recipe)
+    }
     var runSource: AudioLibraryItem? {
         guard let selected = selectedItem else { return nil }
         // Switching from a recording to a new script does not make that recording
@@ -257,7 +281,7 @@ extension AudioWorkspaceController {
         if restyle == nil { result.recipe.restyling = nil; result.recipe.restyle = nil }
         if let source = restyle?.source {
             result.sourceID = source.sourceID
-            result.recipe.durationSeconds = source.duration
+            result.recipe.durationSeconds = restyle?.repaint?.resultDuration(source: source.duration) ?? source.duration
         }
         result.localModelBookmark = preferences.localModels[profile.identity.alias]
         result.modelFamily = profile.family
@@ -290,6 +314,7 @@ extension AudioWorkspaceController {
                     self.isBusy = false; self.progress = nil; self.generationProgress = nil; self.speechRun = nil; self.activeRunID = nil
                     if restyle == nil { self.scheduleUnload() }
                     self.startNextDraft()
+                    self.continueMusicBatch(after: result.id)
                 }
             }
             do {
@@ -322,7 +347,7 @@ extension AudioWorkspaceController {
                 // The offline Voice Isolator renders on MLX, about 13x faster
                 // than the Rust Metal path; nil keeps the Rust session.
                 let isolator = currentTask == .enhancement ? try await self.offlineVoiceIsolator(for: profile, source: result) : nil
-                let session = provider == .qwenMLX || provider == .breezeMLX || isolator != nil ? nil : try await self.residentSession(for: profile, portable: portable, experimentalMetal: experimentalMetal, source: result)
+                let session = provider == .qwenMLX || provider == .breezeMLX || isolator != nil ? nil : try await self.residentSession(for: profile, portable: portable, experimentalMetal: experimentalMetal, source: result, vaePath: try self.requiredAceStepVAEPath(for: profile, recipe: inputs), ditPath: try self.requiredAceStepDiTPath(for: profile, recipe: inputs), plannerPath: try self.requiredAceStepPlannerPath(for: profile, recipe: inputs), loraPath: try self.requiredAceStepLoRAPath(for: profile, recipe: inputs))
                 let request = Self.transcriptionRequest(Self.runRequest(inputs, task: currentTask, profile: profile),
                                                         family: profile.family, clean: cleanTranscript)
                 var labelFailure: String?
@@ -391,7 +416,7 @@ extension AudioWorkspaceController {
                         output = try await isolator.enhance(request, pcm: pcm, progress: report)
                     } else {
                         guard let session else { throw CancellationError() }
-                        var sent = request
+                        var sent = restyle?.repaint == nil ? request : Self.fittingRepaint(request, sourceFrames: pcm.count / 2)
                         output = try await session.execute(sent, pcm: pcm, progress: report)
                         var retakes = 0
                         while let retake = Self.retakeRequest(after: output, sent: sent, recipeSeed: inputs.seed, retakes: retakes) {
@@ -419,11 +444,17 @@ extension AudioWorkspaceController {
                             try lifetime.check()
                             let bytes = try AudioMediaIO.wav(samples: audio.samples, sampleRate: Double(audio.format.sampleRate), channels: Int(audio.format.channels))
                             try lifetime.check()
-                            return try assets.store(data: bytes, fileName: "take.wav", mimeType: "audio/wav")
+                            let stored = try assets.store(data: bytes, fileName: "take.wav", mimeType: "audio/wav")
+                            // The PCM is in memory now; decoding a long take
+                            // later to draw it is capped (`waveformPeaks`).
+                            let peaks = AudioMediaIO.peaks(interleaved: audio.samples, channels: Int(audio.format.channels),
+                                                           count: AudioMediaIO.storedPeakCount)
+                            return (stored, peaks)
                         }.value
                         try Task.checkCancellation()
                         guard self.valid(token) else { return }
-                        generatedClip = AudioLibraryClip(assetReference: saved.storedReference, sampleRate: Double(audio.format.sampleRate), channels: Int(audio.format.channels), frameCount: Int64(audio.samples.count / Int(audio.format.channels)))
+                        generatedClip = AudioLibraryClip(assetReference: saved.0.storedReference, sampleRate: Double(audio.format.sampleRate), channels: Int(audio.format.channels), frameCount: Int64(audio.samples.count / Int(audio.format.channels)),
+                                                         peaks: saved.1.count == AudioMediaIO.storedPeakCount ? saved.1 : nil)
                     }
                     try self.persistMutation(result.id) {
                         if let generatedClip { $0.clips = [generatedClip] }
@@ -454,6 +485,8 @@ extension AudioWorkspaceController {
             } catch {
                 guard self.valid(token) else { return }
                 let cancelled = Task.isCancelled
+                // A failed or cancelled take ends its batch.
+                self.endMusicBatch()
                 if synthesis {
                     self.activeGeneration = nil
                     if self.selectedID == result.id { self.selectedID = selected?.id }

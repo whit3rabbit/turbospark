@@ -32,6 +32,26 @@
 //!   drops the earlier steps, which also moves the switch step;
 //! - the timbre reference stays the silence latent.
 //!
+//! A repaint ([`Text2Music::repaint`], upstream task `repaint` in its
+//! balanced mode) regenerates one region of the source and keeps the rest
+//! ([`super::repaint`]):
+//!
+//! - a region past the source's end pads the source with zeros (extend);
+//!   the metadata keeps the unpadded duration;
+//! - the padded source is encoded as for a restyle; the context holds
+//!   those latents with the region replaced by the silence latent, and a
+//!   0/1 region mask instead of the all-ones chunk mask;
+//! - the caption carries the repaint instruction; no FSQ hints;
+//! - outside the region the first steps re-inject the noised source, the
+//!   latents are blended into the source at the region's edges, and the
+//!   decoded audio outside the region is the source waveform itself.
+//!
+//! The SFT and base DiTs ([`AceStep15::load_with_parts`]) share turbo's
+//! network and differ in sampling (`modeling_acestep_v15_base.py`):
+//! [`Text2Music::steps`] steps of a `linspace` schedule at any shift, and
+//! classifier-free guidance with APG ([`super::guidance`]); a repaint
+//! injects on its last step too.
+//!
 //! Not reproduced: torch's RNG (the initial noise comes from [`gaussian`]
 //! or the caller, so a seed does not give upstream's audio). Upstream's
 //! DCW sampler correction is available ([`Text2Music::dcw`]); upstream
@@ -45,16 +65,19 @@ use turbospark_model_io::safetensors::SafetensorsFile;
 
 use super::dcw::Dcw;
 use super::dit::{
-    cover_noise_start, cover_switch_step, renoise, sample_turbo, turbo_schedule, ConditionEncoder,
-    Conditioning, Dit, StepCondition,
+    cover_noise_start, cover_noise_start_in, cover_switch_step, renoise, sample, turbo_schedule,
+    ConditionEncoder, Conditioning, Dit, Guided, Injection, Sampling, StepCondition,
 };
+use super::guidance::{self, Guidance};
+use super::lora::Lora;
 use super::prompt::{
     caption_prompt, lyric_prompt, Metas, PromptTokenizer, Task, DEFAULT_DIT_INSTRUCTION,
 };
+use super::repaint::{boundary_blend, injection_steps, waveform_splice, Repaint};
 use super::source::{check_source, prepare_source};
 use super::text::TextEncoder;
-use super::tokenizer::{cover_hints, AudioDetokenizer, AudioTokenizer};
-use super::transformer::{AceConfig, Loader};
+use super::tokenizer::{code_hints, cover_hints, AudioDetokenizer, AudioTokenizer};
+use super::transformer::{check_unique_tensors, AceConfig, Loader};
 use super::vae::{OobleckConfig, OobleckVae};
 use crate::backend::ComputeBackend;
 use crate::nn::load_tensor;
@@ -77,6 +100,9 @@ const DECODE_OVERLAP: usize = 64;
 const ENCODE_CHUNK: usize = 30 * SAMPLE_RATE as usize;
 const ENCODE_OVERLAP: usize = 2 * SAMPLE_RATE as usize;
 /// Separates the VAE posterior draw from the diffusion noise of one seed.
+/// Turbo's fixed step count (`fix_nfe`).
+const TURBO_STEPS: usize = 8;
+
 const VAE_SEED: u64 = 0x5EED_50DA_7A1E_0001;
 
 /// The song a restyle keeps the melody, rhythm and structure of.
@@ -111,8 +137,16 @@ pub struct Text2Music<'a> {
     pub time_signature: &'a str,
     /// Ignored with a `source`, which sets the length.
     pub duration_seconds: f64,
-    /// Turbo shift; rounded to the trained 1, 2 or 3.
+    /// Timestep shift. Turbo rounds it to the trained 1, 2 or 3; the
+    /// SFT and base DiTs take any positive value.
     pub shift: f32,
+    /// Sampling steps. Turbo runs 8 and refuses any other count; SFT and
+    /// base take 1 through [`guidance::MAX_STEPS`] (default
+    /// [`guidance::BASE_STEPS`]).
+    pub steps: Option<usize>,
+    /// Classifier-free guidance, SFT and base only (default
+    /// [`Guidance::default`]); turbo refuses a scale above 1.
+    pub guidance: Option<Guidance>,
     pub seed: u64,
     /// Initial latent noise `[frames, 64]`, replacing the seeded draw
     /// (parity tests replay a reference draw).
@@ -122,11 +156,51 @@ pub struct Text2Music<'a> {
     pub dcw: Option<Dcw>,
     /// Restyle this song instead of generating from noise alone.
     pub source: Option<Source<'a>>,
+    /// Blend a second seed's noise into the first (upstream
+    /// `retake_variance`): a take near the one `seed` alone gives.
+    pub variation: Option<Variation>,
+    /// Regenerate this region of `source` and keep the rest. Needs a
+    /// `source` with cover strength 1 and noise strength 0, which a
+    /// repaint does not use.
+    pub repaint: Option<Repaint>,
+    /// 5 Hz audio codes from the planner ([`super::planner`]): the run
+    /// follows their hints for every step as upstream's text2music does
+    /// once its LM has written codes (the cover task at strength 1). Not
+    /// with a `source`.
+    pub codes: Option<&'a [i32]>,
+}
+
+/// A seed variation. Strength 0 leaves the noise of `Text2Music::seed`,
+/// 1 is the noise of `seed` alone; in between is upstream's
+/// variance-preserving blend ([`vary`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Variation {
+    pub seed: u64,
+    pub strength: f32,
+}
+
+/// Upstream's retake mix, `cos(v pi/2) noise + sin(v pi/2) other`
+/// (`modeling_acestep_v15_turbo.py`, `retake_variance`). The two scalars
+/// are taken in f64 and rounded once, as a Python float times an f32
+/// tensor is.
+pub fn vary(noise: &mut [f32], other: &[f32], strength: f32) {
+    let angle = f64::from(strength) * std::f64::consts::FRAC_PI_2;
+    let (keep, add) = (angle.cos() as f32, angle.sin() as f32);
+    for (n, o) in noise.iter_mut().zip(other) {
+        *n = keep * *n + add * *o;
+    }
 }
 
 /// Where a run is, for progress and cancellation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
+    /// Planner code `index` of `total` ([`super::planner`]). The pipeline
+    /// never emits it; a host that plans first reports it through the same
+    /// progress channel.
+    Plan {
+        index: usize,
+        total: usize,
+    },
     /// Encoding window `index` of `total` of a restyle's source.
     Source {
         index: usize,
@@ -150,8 +224,8 @@ pub struct Generated {
     /// Time-major `[frames, 64]` latents before decode.
     pub latents: Vec<f32>,
     pub frames: usize,
-    /// A restyle's sampled source latents and their FSQ round trip,
-    /// time-major `[frames, 64]`; empty for text2music.
+    /// A restyle's or repaint's sampled source latents and a restyle's
+    /// FSQ round trip, time-major `[frames, 64]`; empty for text2music.
     pub source_latents: Vec<f32>,
     pub cover_hints: Vec<f32>,
     pub caption_truncated: bool,
@@ -209,17 +283,27 @@ pub struct AceStep15 {
     /// FSQ tokenizer and detokenizer, loaded at the first restyle so a
     /// text2music session does not pay for them.
     codec: Option<(AudioTokenizer, AudioDetokenizer)>,
-    dit_weights: std::path::PathBuf,
+    /// The DiT folder, reopened for the codec (one file or the shards).
+    dit_dir: std::path::PathBuf,
     config: AceConfig,
     backend: Option<Rc<dyn ComputeBackend>>,
+    /// `null_condition_emb` `[hidden]` of a non-turbo DiT, the encoder
+    /// state of guidance's unconditional row; `None` for turbo.
+    null_condition: Option<Vec<f32>>,
+    /// The DiT LoRA, kept to set its strength per request.
+    lora: Option<Rc<Lora>>,
 }
 
-/// A restyle's encoded source.
+/// A restyle's or repaint's encoded source.
 struct EncodedSource {
     /// Time-major `[frames, 64]` posterior sample.
     latents: Vec<f32>,
     frames: usize,
+    /// The source's own length, before any extend padding.
     seconds: f64,
+    /// A repaint's padded 48 kHz source, channel-major `[2, samples]`,
+    /// for the waveform splice.
+    audio: Option<(Vec<f32>, usize)>,
 }
 
 impl AceStep15 {
@@ -227,7 +311,38 @@ impl AceStep15 {
     /// convolutions are resident on the device; the text encoder stays on
     /// the host.
     pub fn load(root: &Path, backend: Option<Rc<dyn ComputeBackend>>) -> Result<Self> {
-        let dit_dir = root.join("acestep-v15-turbo");
+        Self::load_with_vae(root, None, backend)
+    }
+
+    /// [`Self::load`] with the VAE read from `vae_dir` instead of the
+    /// checkpoint's `vae/`: a drop-in Oobleck VAE such as ScragVAE. It
+    /// encodes restyle and repaint sources and decodes every song, as
+    /// upstream uses one VAE for both. Its config must fit the DiT.
+    pub fn load_with_vae(
+        root: &Path,
+        vae_dir: Option<&Path>,
+        backend: Option<Rc<dyn ComputeBackend>>,
+    ) -> Result<Self> {
+        Self::load_with_parts(root, vae_dir, None, None, backend)
+    }
+
+    /// [`Self::load_with_vae`] with the DiT read from `dit_dir` instead of
+    /// `acestep-v15-turbo/`: a folder holding `config.json`,
+    /// `model.safetensors` and `silence_latent.pt`, such as the SFT or
+    /// base checkpoint. A non-turbo DiT samples with guidance. `lora_dir`
+    /// is a PEFT LoRA folder for the DiT ([`super::lora`]), run unmerged
+    /// at the strength [`Self::set_lora_strength`] last set (1 at load).
+    pub fn load_with_parts(
+        root: &Path,
+        vae_dir: Option<&Path>,
+        dit_dir: Option<&Path>,
+        lora_dir: Option<&Path>,
+        backend: Option<Rc<dyn ComputeBackend>>,
+    ) -> Result<Self> {
+        // The adapter is small and untrusted: refuse it before the
+        // checkpoint loads.
+        let lora = lora_dir.map(Lora::load).transpose()?.map(Rc::new);
+        let dit_dir = dit_dir.map_or_else(|| root.join("acestep-v15-turbo"), Path::to_path_buf);
         let read_json = |path: &Path| -> Result<serde_json::Value> {
             let text = std::fs::read_to_string(path).map_err(|e| SpeechError::BadConfig {
                 field: path.display().to_string(),
@@ -239,11 +354,6 @@ impl AceStep15 {
             })
         };
         let config = AceConfig::from_json(&read_json(&dit_dir.join("config.json"))?)?;
-        if !config.is_turbo {
-            return Err(SpeechError::Unsupported {
-                why: "only the turbo checkpoint is ported (8-step schedule, no CFG)".into(),
-            });
-        }
         let acoustic = config.audio_acoustic_hidden_dim;
         // The checkpoint's pickle is read structurally (no unpickling); a
         // trusted conversion to safetensors is accepted when that is all
@@ -274,7 +384,7 @@ impl AceStep15 {
         } else {
             return Err(SpeechError::BadConfig {
                 field: "silence_latent.pt".into(),
-                why: "missing from acestep-v15-turbo/".into(),
+                why: format!("missing from {}", dit_dir.display()),
             });
         };
         if frames < REFERENCE_FRAMES {
@@ -284,15 +394,27 @@ impl AceStep15 {
             });
         }
 
-        let file = SafetensorsFile::open(&dit_dir.join("model.safetensors"))?;
-        let loader = match &backend {
-            Some(b) => Loader::with_backend(&file, b.clone()),
-            None => Loader::cpu(&file),
-        };
+        // One file, or XL's shards under model.safetensors.index.json.
+        let files = crate::nn::open_shards(&dit_dir)?;
+        check_unique_tensors(&files)?;
+        // XL ships f32 weights and runs in bf16 (the user's choice: half
+        // the memory); the reference rounds the same way.
+        let loader = Loader::sharded(&files, backend.clone()).rounding_to_bf16(config.xl);
         let cond = ConditionEncoder::load(&loader, &config)?;
-        let dit = Dit::load(&loader, &config)?;
+        // Upstream adapts `model.decoder` only, so the encoder never sees it.
+        let dit = Dit::load(&loader.clone().with_lora(lora.clone()), &config)?;
+        if let Some(lora) = &lora {
+            lora.finish()?;
+            lora.check_variant(config.is_turbo, config.xl)?;
+        }
+        // An encoder state, so encoder wide (2048 on XL).
+        let null_condition = if config.is_turbo {
+            None
+        } else {
+            Some(loader.tensor("null_condition_emb", &[1, 1, config.encoder_hidden_size])?)
+        };
 
-        let vae_dir = root.join("vae");
+        let vae_dir = vae_dir.map_or_else(|| root.join("vae"), Path::to_path_buf);
         let vae_config = OobleckConfig::from_json(&read_json(&vae_dir.join("config.json"))?)?;
         if vae_config.sampling_rate != SAMPLE_RATE
             || vae_config.latent_channels() != acoustic
@@ -327,22 +449,60 @@ impl AceStep15 {
             silence_frames: frames,
             acoustic,
             codec: None,
-            dit_weights: dit_dir.join("model.safetensors"),
+            dit_dir,
             config,
             backend,
+            null_condition,
+            lora,
         })
     }
 
-    /// Prepares and encodes a restyle's source; `Ok(None)` on cancel.
+    /// Whether a DiT LoRA is loaded.
+    pub fn has_lora(&self) -> bool {
+        self.lora.is_some()
+    }
+
+    /// The LoRA strength the following runs use, 0 (the DiT alone) through
+    /// 1, as upstream's `set_lora_scale` takes it. Refused without a LoRA.
+    pub fn set_lora_strength(&self, strength: f64) -> Result<()> {
+        match &self.lora {
+            Some(lora) => lora.set_strength(strength),
+            None => Err(SpeechError::Unsupported {
+                why: "no LoRA is loaded".into(),
+            }),
+        }
+    }
+
+    /// Whether the DiT is the 8-step turbo one (no guidance).
+    pub fn is_turbo(&self) -> bool {
+        self.null_condition.is_none()
+    }
+
+    /// Prepares and encodes a restyle's or repaint's source, padded with
+    /// zeros to the end of a repaint region; `Ok(None)` on cancel.
     fn encode_source(
         &self,
         seed: u64,
         source: &Source<'_>,
+        repaint: Option<&Repaint>,
         progress: &mut impl FnMut(Stage) -> bool,
     ) -> Result<Option<EncodedSource>> {
         let a = self.acoustic;
         let (audio, samples) = prepare_source(source.pcm, source.sample_rate, source.channels)?;
         let seconds = samples as f64 / f64::from(SAMPLE_RATE);
+        let (audio, samples) = match repaint.map(|r| r.right_padding(samples)) {
+            Some(pad) if pad > 0 => {
+                let padded = samples + pad;
+                let mut out = vec![0.0f32; 2 * padded];
+                for c in 0..2 {
+                    out[c * padded..c * padded + samples]
+                        .copy_from_slice(&audio[c * samples..(c + 1) * samples]);
+                }
+                (out, padded)
+            }
+            _ => (audio, samples),
+        };
+        let keep = |audio: Vec<f32>| repaint.is_some().then_some((audio, samples));
         // Upstream does not encode silence; it substitutes the silence
         // latent.
         if audio.iter().all(|v| v.abs() < 1e-6) {
@@ -354,6 +514,7 @@ impl AceStep15 {
                 latents: self.silence_slice(frames),
                 frames,
                 seconds,
+                audio: keep(audio),
             }));
         }
         let Some(moments) = self.vae.encode_tiled(
@@ -381,28 +542,15 @@ impl AceStep15 {
             latents,
             frames,
             seconds,
+            audio: keep(audio),
         }))
     }
 
     /// The 5 Hz FSQ round trip of the source latents (`prepare_condition`
     /// with `is_covers`).
     fn hints(&mut self, source: &EncodedSource) -> Result<Vec<f32>> {
-        if self.codec.is_none() {
-            let file = SafetensorsFile::open(&self.dit_weights)?;
-            let loader = match &self.backend {
-                Some(b) => Loader::with_backend(&file, b.clone()),
-                None => Loader::cpu(&file),
-            };
-            self.codec = Some((
-                AudioTokenizer::load(&loader, &self.config)?,
-                AudioDetokenizer::load(&loader, &self.config)?,
-            ));
-        }
-        let Some((tokenizer, detokenizer)) = &self.codec else {
-            return Err(SpeechError::Unsupported {
-                why: "the FSQ tokenizer did not load".into(),
-            });
-        };
+        self.load_codec()?;
+        let (tokenizer, detokenizer) = self.codec()?;
         cover_hints(
             tokenizer,
             detokenizer,
@@ -412,13 +560,48 @@ impl AceStep15 {
         )
     }
 
+    /// Hints from planner codes, `frames` long.
+    fn planned_hints(&mut self, codes: &[i32], frames: usize) -> Result<Vec<f32>> {
+        self.load_codec()?;
+        let (tokenizer, detokenizer) = self.codec()?;
+        code_hints(tokenizer.fsq(), detokenizer, codes, frames, &self.silence)
+    }
+
+    /// Loads the FSQ tokenizer and detokenizer on first use.
+    fn load_codec(&mut self) -> Result<()> {
+        if self.codec.is_none() {
+            let files = crate::nn::open_shards(&self.dit_dir)?;
+            let loader =
+                Loader::sharded(&files, self.backend.clone()).rounding_to_bf16(self.config.xl);
+            self.codec = Some((
+                AudioTokenizer::load(&loader, &self.config)?,
+                AudioDetokenizer::load(&loader, &self.config)?,
+            ));
+        }
+        Ok(())
+    }
+
+    /// The loaded FSQ tokenizer and detokenizer (after [`Self::load_codec`]).
+    fn codec(&self) -> Result<&(AudioTokenizer, AudioDetokenizer)> {
+        self.codec.as_ref().ok_or_else(|| SpeechError::Unsupported {
+            why: "the FSQ tokenizer did not load".into(),
+        })
+    }
+
     /// Context channels: `[frames, 64]` latents and an all-ones chunk mask.
     fn context(&self, latents: &[f32]) -> Vec<f32> {
+        self.masked_context(latents, None)
+    }
+
+    /// Context channels with the chunk mask 1 only inside `region`, as
+    /// upstream repeats its boolean mask across the 64 channels.
+    fn masked_context(&self, latents: &[f32], region: Option<(usize, usize)>) -> Vec<f32> {
         let a = self.acoustic;
         let mut context = Vec::with_capacity(2 * latents.len());
-        for row in latents.chunks_exact(a) {
+        for (f, row) in latents.chunks_exact(a).enumerate() {
+            let inside = region.is_none_or(|(s, e)| (s..e).contains(&f));
             context.extend_from_slice(row);
-            context.extend(std::iter::repeat_n(1.0f32, a));
+            context.extend(std::iter::repeat_n(if inside { 1.0f32 } else { 0.0 }, a));
         }
         context
     }
@@ -433,6 +616,35 @@ impl AceStep15 {
             out.extend_from_slice(&self.silence[..take]);
         }
         out
+    }
+
+    /// Checks steps, shift and guidance against the loaded DiT. `None`
+    /// for turbo (its fixed schedule), else the step count.
+    fn check_sampling(&self, req: &Text2Music<'_>) -> Result<Option<usize>> {
+        let bad = |why: String| Err(SpeechError::Input { why });
+        if !(req.shift.is_finite() && req.shift > 0.0) {
+            return bad(format!("shift {} must be above 0", req.shift));
+        }
+        if self.is_turbo() {
+            if req.steps.is_some_and(|n| n != TURBO_STEPS) {
+                return bad(format!("the turbo DiT runs {TURBO_STEPS} steps"));
+            }
+            if req.guidance.is_some_and(|g| g.is_active()) {
+                return bad("the turbo DiT takes no guidance".into());
+            }
+            return Ok(None);
+        }
+        let steps = req.steps.unwrap_or(guidance::BASE_STEPS);
+        if !(1..=guidance::MAX_STEPS).contains(&steps) {
+            return bad(format!(
+                "{steps} steps; the SFT and base DiTs take 1 through {}",
+                guidance::MAX_STEPS
+            ));
+        }
+        if let Some(g) = &req.guidance {
+            g.check()?;
+        }
+        Ok(Some(steps))
     }
 
     /// Latent frames for a duration, as upstream sizes its silent target.
@@ -471,6 +683,40 @@ impl AceStep15 {
                 }
             }
         }
+        let steps = self.check_sampling(req)?;
+        if let Some(codes) = req.codes {
+            if req.source.is_some() {
+                return Err(SpeechError::Input {
+                    why: "planner codes are for text2music, not with a source song".into(),
+                });
+            }
+            if codes.is_empty() {
+                return Err(SpeechError::Input {
+                    why: "no audio codes".into(),
+                });
+            }
+        }
+        if let Some(v) = req.variation {
+            if !(0.0..=1.0).contains(&v.strength) {
+                return Err(SpeechError::Input {
+                    why: format!("variation strength {} must be 0 through 1", v.strength),
+                });
+            }
+        }
+        if let Some(r) = &req.repaint {
+            let Some(source) = &req.source else {
+                return Err(SpeechError::Input {
+                    why: "a repaint needs the source song".into(),
+                });
+            };
+            if source.cover_strength != 1.0 || source.noise_strength != 0.0 {
+                return Err(SpeechError::Input {
+                    why: "a repaint takes no cover or noise strength".into(),
+                });
+            }
+            let frames = check_source(source.pcm.len(), source.sample_rate, source.channels)?;
+            r.check(frames as f64 / f64::from(SAMPLE_RATE))?;
+        }
         let mut timings = Timings::default();
         let a = self.acoustic;
 
@@ -478,7 +724,9 @@ impl AceStep15 {
         let encoded = match &req.source {
             None => None,
             Some(source) => {
-                let Some(encoded) = self.encode_source(req.seed, source, &mut progress)? else {
+                let Some(encoded) =
+                    self.encode_source(req.seed, source, req.repaint.as_ref(), &mut progress)?
+                else {
                     return Ok(None);
                 };
                 timings.source = started.elapsed();
@@ -500,10 +748,13 @@ impl AceStep15 {
             time_signature: req.time_signature.to_string(),
             duration_seconds: Some(duration),
         };
-        let task = if encoded.is_some() {
-            Task::Cover
-        } else {
-            Task::Text2Music
+        // Upstream switches a text2music request with codes to the cover
+        // task (`generate_music_request.py`).
+        let task = match (&encoded, &req.repaint) {
+            (Some(_), Some(_)) => Task::Repaint,
+            (Some(_), None) => Task::Cover,
+            (None, _) if req.codes.is_some() => Task::Cover,
+            (None, _) => Task::Text2Music,
         };
         let caption =
             self.tokenizer
@@ -536,12 +787,25 @@ impl AceStep15 {
             return Ok(None);
         }
         let started = Instant::now();
-        let hints = match &encoded {
-            Some(e) => self.hints(e)?,
-            None => Vec::new(),
+        let hints = match (&encoded, &req.repaint, req.codes) {
+            (Some(e), None, _) => self.hints(e)?,
+            (None, _, Some(codes)) => self.planned_hints(codes, frames)?,
+            _ => Vec::new(),
         };
         let silence = self.silence_slice(frames);
-        let context = self.context(if encoded.is_some() { &hints } else { &silence });
+        // A repaint's context: the source latents with the region replaced
+        // by the silence latent, and the region as the chunk mask.
+        let region = req.repaint.map(|r| r.latent_region(frames));
+        let context = match (&encoded, region) {
+            (Some(e), Some((start, end))) => {
+                let mut src = e.latents.clone();
+                src[start * a..end * a].copy_from_slice(&silence[start * a..end * a]);
+                self.masked_context(&src, region)
+            }
+            (Some(_), None) => self.context(&hints),
+            (None, _) if req.codes.is_some() => self.context(&hints),
+            (None, _) => self.context(&silence),
+        };
         let refer = &self.silence[..REFERENCE_FRAMES * a];
         let condition = |text: &[f32]| -> Result<(Vec<f32>, usize)> {
             let (enc, enc_seq) = self.cond.forward(&Conditioning {
@@ -559,6 +823,22 @@ impl AceStep15 {
             Some(text) => Some((condition(text)?, self.context(&silence))),
             None => None,
         };
+        // Guidance's unconditional rows: every encoder state of each
+        // condition replaced by null_condition_emb, then embedded.
+        let guidance = req.guidance.unwrap_or_default();
+        let null_states = |enc_seq: usize| -> Result<Option<Vec<f32>>> {
+            match (&self.null_condition, guidance.is_active()) {
+                (Some(null), true) => Ok(Some(
+                    self.dit.embed_condition(&null.repeat(enc_seq), enc_seq)?,
+                )),
+                _ => Ok(None),
+            }
+        };
+        let null_primary = null_states(enc_seq)?;
+        let null_plain = match &plain {
+            Some(((_, seq), _)) => null_states(*seq)?,
+            None => None,
+        };
         let noise = match req.noise {
             Some(n) if n.len() == frames * a => n.to_vec(),
             Some(n) => {
@@ -568,12 +848,26 @@ impl AceStep15 {
             }
             None => gaussian(req.seed, frames * a),
         };
+        // Upstream mixes the retake draw in before a restyle renoises, and
+        // skips it at strength 0.
+        let noise = match req.variation {
+            Some(v) if v.strength > 0.0 => {
+                let mut noise = noise;
+                vary(&mut noise, &gaussian(v.seed, frames * a), v.strength);
+                noise
+            }
+            _ => noise,
+        };
         // A noise strength starts part way down the schedule, from the
         // source latents themselves (not the FSQ hints).
-        let entry = req
-            .source
-            .as_ref()
-            .and_then(|s| cover_noise_start(req.shift, s.noise_strength));
+        let full_schedule = match steps {
+            None => turbo_schedule(req.shift).to_vec(),
+            Some(n) => guidance::schedule(n, req.shift),
+        };
+        let entry = req.source.as_ref().and_then(|s| match steps {
+            None => cover_noise_start(req.shift, s.noise_strength),
+            Some(_) => cover_noise_start_in(&full_schedule, s.noise_strength),
+        });
         let (noise, skip) = match (entry, &encoded) {
             (Some((skip, t)), Some(e)) => (renoise(&e.latents, &noise, t), skip),
             _ => (noise, 0),
@@ -581,8 +875,7 @@ impl AceStep15 {
         timings.condition = started.elapsed();
 
         let started = Instant::now();
-        let schedule = turbo_schedule(req.shift);
-        let schedule = &schedule[skip..];
+        let schedule = &full_schedule[skip..];
         let total = schedule.len();
         // The switch step counts the steps that remain.
         let switch = req
@@ -600,28 +893,74 @@ impl AceStep15 {
             )),
             _ => None,
         };
+        let config = req.repaint.map(|r| r.config());
+        let inject = match (&encoded, region, config) {
+            (Some(e), Some(region), Some(c)) => Some(Injection {
+                clean: &e.latents,
+                noise: &noise,
+                region,
+                steps: injection_steps(c.injection_ratio, total),
+            }),
+            _ => None,
+        };
+        let guided = null_primary.as_ref().map(|null| Guided {
+            guidance,
+            null_primary: StepCondition {
+                context: &context,
+                enc: null,
+                enc_seq,
+            },
+            null_fallback: match (&plain, &null_plain) {
+                (Some(((_, seq), context)), Some(null)) => Some(StepCondition {
+                    context,
+                    enc: null,
+                    enc_seq: *seq,
+                }),
+                _ => None,
+            },
+        });
+        // A guided run whose switch step lies past the schedule never
+        // uses the fallback; keep both or neither.
+        let (fallback, guided) = match (fallback, guided) {
+            (None, Some(g)) => (
+                None,
+                Some(Guided {
+                    null_fallback: None,
+                    ..g
+                }),
+            ),
+            other => other,
+        };
         let mut cancelled = false;
-        let latents = sample_turbo(
+        let latents = sample(
             &self.dit,
             &noise,
             frames,
-            schedule,
-            StepCondition {
-                context: &context,
-                enc: &enc,
-                enc_seq,
+            &Sampling {
+                schedule,
+                primary: StepCondition {
+                    context: &context,
+                    enc: &enc,
+                    enc_seq,
+                },
+                fallback,
+                dcw: req.dcw,
+                inject,
+                guided,
+                inject_last_step: !self.is_turbo(),
             },
-            fallback,
-            req.dcw,
             |index| {
                 let go = progress(Stage::Step { index, total });
                 cancelled |= !go;
                 go
             },
         )?;
-        let Some(latents) = latents.filter(|_| !cancelled) else {
+        let Some(mut latents) = latents.filter(|_| !cancelled) else {
             return Ok(None);
         };
+        if let (Some(e), Some(region), Some(c)) = (&encoded, region, config) {
+            boundary_blend(&mut latents, &e.latents, a, region, c.crossfade_frames);
+        }
         timings.sampling = started.elapsed();
         if latents.iter().any(|v| !v.is_finite()) {
             return Err(SpeechError::Unsupported {
@@ -652,6 +991,21 @@ impl AceStep15 {
             for v in &mut audio {
                 *v /= peak;
             }
+        }
+        // Upstream splices after the peak normalization.
+        if let (Some(r), Some(c), Some((src, src_samples))) = (
+            &req.repaint,
+            config,
+            encoded.as_ref().and_then(|e| e.audio.as_ref()),
+        ) {
+            waveform_splice(
+                &mut audio,
+                samples,
+                src,
+                *src_samples,
+                r,
+                c.wav_crossfade_seconds,
+            )?;
         }
         timings.decode = started.elapsed();
         Ok(Some(Generated {

@@ -2251,7 +2251,10 @@ typedef struct TsAudioJob TsAudioJob;
  * duration_seconds, steps, seed, instruction, reference_text, p_w, t_w,
  * temperature, top_p, top_k, max_frames, reference_sample_rate,
  * input_sample_rate, input_channels, consent, bpm, key_scale,
- * time_signature, shift, dcw, cover_strength, cover_noise_strength; an
+ * time_signature, shift, dcw, cover_strength, cover_noise_strength,
+ * guidance_scale, guidance_interval_start, guidance_interval_end,
+ * variation_seed, variation_strength, repaint_start_seconds,
+ * repaint_end_seconds, repaint_strength, plan_with_lm, lora_strength; an
  * unrecognised key is refused. Voice
  * cloning requires consent: true (the caller has the right to use the
  * reference voice), reference_sample_rate, and English text; p_w (0.1 to 5)
@@ -2292,13 +2295,43 @@ typedef struct TsAudioJob TsAudioJob;
  *
  * ACE-STEP 1.5 (task "music", family "ace_step15", stereo 48 kHz out).
  * Without PCM it generates from text: duration_seconds is required, above 0
- * through 600. For both kinds of job steps is unset or 8, and context_size
+ * through 600. For both kinds of job steps is unset or 8 (turbo; see SFT AND BASE), and context_size
  * and max_frames are refused. Optional, and refused by every other family: bpm (30 through 300; unset puts N/A in the prompt), key_scale
  * (non-blank, at most 32 bytes, no control characters), time_signature ("2",
  * "3", "4" or "6"), shift (exactly 1, 2 or 3; unset 3) and dcw (bool, the
- * sampler correction; unset true). The result's caption_truncated and
+ * sampler correction; unset true). variation_seed (u64) and
+ * variation_strength (0 through 1) come as a pair: the run's noise becomes
+ * cos(s*pi/2) * seed noise + sin(s*pi/2) * variation_seed noise (upstream
+ * retake_variance), so a small strength gives a close variation of the
+ * seed's take and 0 repeats it. The result's caption_truncated and
  * lyrics_truncated say the text was cut to the model's token limit. A long
  * duration can still be refused by memory admission when the job runs.
+ *
+ * ACE-STEP 1.5 SFT AND BASE (a session opened with the dit option). The
+ * turbo rules above for steps, shift and dcw become: steps 1 through 200
+ * (unset 32), shift 1 through 5 (unset 3), dcw unset false. guidance_scale
+ * (1 through 15, unset 7; 1 runs no guidance) sets classifier-free guidance
+ * (APG), applied only at schedule timesteps from guidance_interval_start
+ * through guidance_interval_end (each 0 through 1, start not after end,
+ * unset 0 and 1; 1 is the noisy end). A guided step runs the DiT twice. A
+ * turbo session refuses the three guidance keys and every other family
+ * refuses them.
+ *
+ * ACE-STEP 1.5 PLANNER (a session opened with the planner option).
+ * plan_with_lm (bool, unset false) first writes 5 audio codes a second with
+ * the 5 Hz LM from the caption, lyrics, duration and the bpm, key_scale and
+ * time_signature set (upstream's LM settings: CFG 2 against "NO USER
+ * INPUT", temperature 0.85, top-p 0.9, drawn from the request's seed), and
+ * the DiT then follows the codes on every step. The planner takes key_scale
+ * only as a note A to G with an optional # or b, a space, then major or
+ * minor. It runs on the CPU. A session without the planner, a restyle or
+ * repaint, and every other family refuse it.
+ *
+ * ACE-STEP 1.5 LORA (a session opened with the lora option).
+ * lora_strength (0 through 1, unset 1) scales the session's DiT LoRA, as
+ * upstream's LoRA scale does: 0 renders with the DiT alone. Each request
+ * sets it, so one never inherits another's. A session without a LoRA and
+ * every other family refuse it.
  *
  * ACE-STEP 1.5 RESTYLE (upstream "cover" / Remix). With PCM appended, the
  * new caption and lyrics render a take that keeps the source song's melody,
@@ -2314,7 +2347,22 @@ typedef struct TsAudioJob TsAudioJob;
  * nearer the source's sound and runs fewer steps. Both are refused without
  * PCM and by every other family.
  *
- * ACE-Step progress stages, in order: "running"; for a restyle "source"
+ * ACE-STEP 1.5 REPAINT (upstream "repaint", balanced mode). With PCM
+ * appended as for a restyle, repaint_start_seconds and repaint_end_seconds
+ * (set together) regenerate that region of the source from the caption and
+ * lyrics and keep the rest: outside the region the output is the source
+ * waveform itself, with a short crossfade at the edges. The start is 0 or
+ * more and at most the source's length; the end is after the start and at
+ * most 600 s. An end past the source extends the song: the source is padded
+ * with silence to the end and the output is that long. repaint_strength (0
+ * through 1, unset 0.5) sets how much of the source the region's edges keep,
+ * 0 the most. cover_strength and cover_noise_strength are refused with a
+ * repaint, and all three keys without PCM and by every other family. The
+ * prompt's duration is the source's own length.
+ *
+ * ACE-Step progress stages, in order: "running"; with plan_with_lm "plan"
+ * {"completed":i,"total":n}, once per code (i from 1 through n); for a
+ * restyle or repaint "source"
  * {"completed":i,"total":n}, one step per 30 s encode window; "text";
  * "condition"; "dit_step" {"completed":i,"total":n}, n being 8 or fewer
  * with a cover_noise_strength; "decode". Cancel is honoured between them.
@@ -2401,7 +2449,33 @@ int ts_audio_install_with_options(const char *identity_json, const char *options
 /* options: task, allow_portable (false), allow_experimental_metal (false),
    optional expected_family. A mismatch refuses the loaded model. MegaTTS3
    opens on Metal; allow_portable lets it fall back to the CPU reference path
-   only when Metal cannot open. Drama 3 opens on Metal only. */
+   only when Metal cannot open. Drama 3 opens on Metal only.
+   Optional vae: a VAE folder (config.json, diffusion_pytorch_model.safetensors)
+   that replaces an ACE-Step 1.5 checkpoint's own for encoding sources and
+   decoding songs, such as the "ace-step15-scragvae" install. A managed folder
+   is verified like the model and must be an "ace_step15_vae" install; every
+   other model refuses the option.
+   Optional dit: a DiT folder (config.json, model.safetensors or the shards
+   model.safetensors.index.json lists, silence_latent.pt) that replaces an
+   ACE-Step 1.5 checkpoint's turbo DiT, such as the "ace-step15-sft",
+   "ace-step15-base", "ace-step15-xl-turbo" or "ace-step15-xl-sft" install.
+   Its config decides the sampler: SFT and base take steps and guidance,
+   turbo and XL turbo run the fixed 8 steps. A managed folder is verified
+   like the model and must be an "ace_step15_dit" install; every other
+   model refuses the option.
+   Optional planner: a 5 Hz LM planner folder (config.json, model.safetensors,
+   tokenizer.json), such as the "ace-step15-lm-06b" install, that an
+   ACE-Step 1.5 session loads for plan_with_lm requests. A managed folder is
+   verified like the model and must be an "ace_step15_lm" install; every
+   other model refuses the option.
+   Optional lora: a PEFT LoRA folder for an ACE-Step 1.5 DiT
+   (adapter_config.json, adapter_model.safetensors), as upstream's trainer
+   writes it. It runs beside the DiT's projections, unmerged, as PEFT runs
+   it. Only plain LoRA loads: DoRA, rank or alpha patterns, trained biases
+   or extra modules, LoKr, a key that is not a DiT projection, a shape or
+   rank that disagrees, a value that is not finite, and an adapter named
+   for a turbo DiT on SFT or base (or the other way round) are refused. It
+   is never a managed install; every other model refuses the option. */
 int ts_audio_session_open(const char *path, const char *options_json, TsAudioSession **out);
 /* A cancel request for one ts_audio_session_open_cancellable call. Create it
  * before the open, press Stop from any thread with _cancel (never blocks, a

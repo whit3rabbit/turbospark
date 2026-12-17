@@ -210,6 +210,10 @@ pub struct AudioCatalog {
     entries: Vec<AudioProfile>,
 }
 const ASSETS: &str = include_str!("audio_assets.json");
+
+/// The ACE-Step DiT rows stored in f32 (the XL DiTs), which load rounded
+/// to bf16 and so need half their download in memory.
+const F32_DITS: &[&str] = &["ace-step15-xl-turbo", "ace-step15-xl-sft"];
 pub(crate) const RECEIPT_FILENAME: &str = "audio-receipt.json";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -667,6 +671,17 @@ impl AudioCatalog {
                 }
                 AudioTask::SpeechToText => (weight_bytes.saturating_mul(2).saturating_add(16_000*1800*4).saturating_add(256<<20),"estimate: twice checkpoint weights, 30-minute PCM, and 256 MiB working reserve"),
                 AudioTask::TextToSpeech => (weight_bytes.saturating_mul(2).saturating_add(256<<20),"estimate: twice checkpoint weights and 256 MiB voice/working reserve"),
+                // Replaces the official VAE's f32 copy in an ACE-Step session.
+                // Replaces the turbo DiT's identical-size weights in an
+                // ACE-Step session; a guided step's second forward reuses the
+                // same activations.
+                // XL ships f32 shards that load rounded to bf16, so it holds
+                // half its download, and is twice the 2B DiT it replaces.
+                AudioTask::Music if family == "ace_step15_dit" && F32_DITS.contains(&row.alias.as_str()) => (weight_bytes / 2,"estimate: its f32 weights rounded to bf16 at load, about twice the turbo DiT's weights they replace in an ACE-Step session; the second (guidance) forward per step adds activations, not weights; not measured"),
+                AudioTask::Music if family == "ace_step15_dit" => (weight_bytes,"estimate: its bf16 weights, which replace the turbo DiT's weights of the same size in an ACE-Step session; the second (guidance) forward per step adds activations, not weights; not measured"),
+                // Added to an ACE-Step session, not replacing anything.
+                AudioTask::Music if family == "ace_step15_lm" => (weight_bytes.saturating_mul(2),"estimate: its bf16 weights widened to host f32 in an ACE-Step session that plans with it; measured on M4 Max at 0.6B: about 75 ms a code on the CPU; memory not measured"),
+                AudioTask::Music if family == "ace_step15_vae" => (weight_bytes,"estimate: its f32 weights, which replace the official VAE's f32 copy of the same size in an ACE-Step session, so the session needs no more"),
                 AudioTask::Music if family == "ace_step15" => (weight_bytes.saturating_add(9<<29),"estimate: checkpoint weights plus 4.5 GiB for f32 widening, device copies and one song; measured 10.1 GiB footprint after a 10 s song on M4 Max, longer songs unqualified"),
                 AudioTask::Music => (weight_bytes.saturating_add(2<<30),"estimate: packed checkpoint weights and 2 GiB working reserve; full duration peak unqualified"),
                 _ => (weight_bytes.saturating_mul(4),"estimate: runtime admission pending"),
@@ -2426,6 +2441,14 @@ fn profile_capabilities(family: &str) -> AudioCapabilities {
         "kokoro" => ("synthesize","portable_cpu","sentence",false,Some("Kokoro Metal runtime is pending; CPU reference is available only with explicit portable opt-in"),None),
         "minimax_music3" => ("generate_music","metal","compute_operation",true,None,None),
         "ace_step15" => ("generate_music","metal","compute_operation",true,None,None),
+        // A decoder for an ACE-Step session (`ace_step15` open option `vae`),
+        // never a model of its own.
+        "ace_step15_vae" => ("inspect","unavailable","unavailable",false,Some("ScragVAE is a VAE for ACE-Step 1.5: choose it on the ACE-Step model; it does not run alone"),None),
+        // A DiT for an ACE-Step session (`ace_step15` open option `dit`).
+        "ace_step15_dit" => ("inspect","unavailable","unavailable",false,Some("The SFT and base DiTs replace ACE-Step 1.5's turbo DiT: choose one on the ACE-Step model; it does not run alone"),None),
+        // A planner for an ACE-Step session (`ace_step15` open option
+        // `planner`).
+        "ace_step15_lm" => ("inspect","unavailable","unavailable",false,Some("The 5 Hz LM plans an ACE-Step 1.5 song before it renders: turn on Plan with LM on the ACE-Step model; it does not run alone"),None),
         _ => ("inspect","unavailable","unavailable",false,Some("No native workspace runtime adapter is available"),None),
     };
     AudioCapabilities {
@@ -3601,7 +3624,7 @@ mod tests {
     #[test]
     fn initial_audio_profiles_have_exact_complete_pins_and_wire_metadata() {
         let catalog = AudioCatalog::embedded().unwrap();
-        assert_eq!(catalog.entries().count(), 30);
+        assert_eq!(catalog.entries().count(), 36);
         for (task, alias, repo, revision, rate, channels) in [
             (
                 AudioTask::TextToSpeech,
@@ -3648,6 +3671,54 @@ mod tests {
                 "ace-step15-turbo",
                 "ACE-Music/Ace-Step1.5",
                 "19671f406d603126926c1b7e2adc169acbcade22",
+                48000,
+                2,
+            ),
+            (
+                AudioTask::Music,
+                "ace-step15-scragvae",
+                "scragnog/Ace-Step-1.5-ScragVAE",
+                "0547ba36ff72b94ca3db3fa9194a59899ca37e5c",
+                48000,
+                2,
+            ),
+            (
+                AudioTask::Music,
+                "ace-step15-sft",
+                "ACE-Music/acestep-v15-sft",
+                "c410d249e71ea9385a7b586865e65b1473e1098d",
+                48000,
+                2,
+            ),
+            (
+                AudioTask::Music,
+                "ace-step15-base",
+                "ACE-Music/acestep-v15-base",
+                "e432212fec32b8965a14ffa57ae653438d6abd14",
+                48000,
+                2,
+            ),
+            (
+                AudioTask::Music,
+                "ace-step15-xl-turbo",
+                "ACE-Music/acestep-v15-xl-turbo",
+                "d4a0b288b83ebb7e25a8c0b32c573c22e134e8ee",
+                48000,
+                2,
+            ),
+            (
+                AudioTask::Music,
+                "ace-step15-xl-sft",
+                "ACE-Music/acestep-v15-xl-sft",
+                "d06de46b4622f781cf07f4a013a67d591ca52819",
+                48000,
+                2,
+            ),
+            (
+                AudioTask::Music,
+                "ace-step15-lm-06b",
+                "ACE-Music/acestep-5Hz-lm-0.6B",
+                "148d8ea0225bdab342ee1ae3a354275ccd60ca80",
                 48000,
                 2,
             ),
@@ -3776,6 +3847,47 @@ mod tests {
             assert!(profile.resident_memory_evidence.contains("estimate"));
             assert!(!profile.evidence.is_empty());
         }
+        // ScragVAE is an ACE-Step session option, never a model of its own.
+        let scrag = catalog.get("ace-step15-scragvae").unwrap();
+        assert_eq!(scrag.family, "ace_step15_vae");
+        assert!(!scrag.capabilities.can_run);
+        assert!(!REVIEWED_ADAPTERS.contains(&scrag.family.as_str()));
+        // So are the SFT, base and XL DiTs. The XL DiTs ship f32 shards
+        // and hold them as bf16: half the download, twice the 2B DiT.
+        for alias in [
+            "ace-step15-sft",
+            "ace-step15-base",
+            "ace-step15-xl-turbo",
+            "ace-step15-xl-sft",
+        ] {
+            let dit = catalog.get(alias).unwrap();
+            assert_eq!(dit.family, "ace_step15_dit");
+            assert!(!dit.capabilities.can_run);
+            assert!(!REVIEWED_ADAPTERS.contains(&dit.family.as_str()));
+            let shards = dit
+                .assets
+                .iter()
+                .filter(|a| a.path.ends_with(".safetensors"))
+                .map(|a| a.size)
+                .sum::<u64>();
+            let held = if F32_DITS.contains(&alias) {
+                shards / 2
+            } else {
+                shards
+            };
+            assert_eq!(dit.resident_memory_bytes, held, "{alias}");
+        }
+        let two_b = catalog.get("ace-step15-sft").unwrap().resident_memory_bytes;
+        let xl = catalog
+            .get("ace-step15-xl-sft")
+            .unwrap()
+            .resident_memory_bytes;
+        assert!(xl > 2 * two_b && xl < 9 * two_b / 4, "{xl} vs {two_b}");
+        // And the planner.
+        let lm = catalog.get("ace-step15-lm-06b").unwrap();
+        assert_eq!(lm.family, "ace_step15_lm");
+        assert!(!lm.capabilities.can_run);
+        assert!(!REVIEWED_ADAPTERS.contains(&lm.family.as_str()));
         let whisper = catalog.get("whisper-base").unwrap();
         for file in crate::embedded_speech_entry("whisper-base")
             .unwrap()
