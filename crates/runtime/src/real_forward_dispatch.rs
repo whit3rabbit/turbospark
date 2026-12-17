@@ -1083,6 +1083,16 @@ fn small_n_prefill() -> bool {
     *ON.get_or_init(|| std::env::var("TURBOSPARK_PREFILL_SMALL_N").as_deref() != Ok("0"))
 }
 
+/// `TURBOSPARK_TENSOR_OPS=1`: serve the INT4 GEMMs that would take Steel
+/// with the Metal 4 tensor-op kernel instead (`docs/designs/tensor-ops.md`).
+/// Opt-in on every GPU: it is the M5 matrix-unit path, and no M5 has gated
+/// it. Same operands as Steel, different reduction order, and only where
+/// Steel's rounding was already accepted. Read once.
+fn tensor_ops() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TURBOSPARK_TENSOR_OPS").as_deref() == Ok("1"))
+}
+
 /// [`encode_gemm_any`] for any positive `batch`, row-major `x` (`cols` halfs
 /// per row) and `y` (`rows` halfs per row). With `steel` set, an INT4 tensor
 /// the vendored kernel can serve runs as ONE Steel dispatch from
@@ -1111,6 +1121,13 @@ pub(crate) fn encode_gemm_rows(
         let w = resident_matrix(weights, index, name, rows, cols)?;
         let tile = gpu::SteelTile::M32K32N32;
         if batch >= STEEL_MIN_ROWS && gpu::steel_supports(&w, tile) {
+            // `steel_supports` implies `tensorop_supports`, so the opt-in
+            // replaces exactly the Steel dispatches and nothing else.
+            if tensor_ops() && gpu::tensorop_available(context) {
+                foundation::engaged!("prefill_tensorop");
+                return gpu::encode_dequant_int4_gemm_tensorop(context, pass, &w, x, y, batch)
+                    .map_err(RealForwardError::Gpu);
+            }
             foundation::engaged!("prefill_steel");
             return gpu::encode_dequant_int4_gemm_steel(context, pass, &w, x, y, batch, tile)
                 .map_err(RealForwardError::Gpu);

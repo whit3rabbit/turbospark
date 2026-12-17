@@ -76,6 +76,8 @@ mod dequant_int4_mma8;
 #[cfg(target_os = "macos")]
 mod dequant_int4_steel;
 #[cfg(target_os = "macos")]
+mod dequant_int4_tensorop;
+#[cfg(target_os = "macos")]
 mod dequant_int8_batch;
 #[cfg(target_os = "macos")]
 mod dequant_int8_gemv;
@@ -294,6 +296,10 @@ pub use dequant_int4_steel::{
     encode_dequant_int4_gemm_small_n, encode_dequant_int4_gemm_steel,
     encode_dequant_int4_gemm_steel_edge, small_n_supports, steel_edge_supports, steel_supports,
     SteelTile, SMALL_N_MAX_ROWS, SMALL_N_MMA8_MAX_BATCH,
+};
+#[cfg(target_os = "macos")]
+pub use dequant_int4_tensorop::{
+    encode_dequant_int4_gemm_tensorop, tensorop_available, tensorop_supports,
 };
 #[cfg(target_os = "macos")]
 pub use dequant_int8_batch::{

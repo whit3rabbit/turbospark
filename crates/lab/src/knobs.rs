@@ -139,6 +139,17 @@ pub const KNOBS: &[Knob] = &[
         engagement: &[off("0", "prefill_steel")],
     },
     Knob {
+        name: "tensor_ops",
+        env: "TURBOSPARK_TENSOR_OPS",
+        values: &["<unset>", "1"],
+        read_at: ReadAt::ProcessCached,
+        exactness: Exactness::KlBounded,
+        families: &["qwen35", "qwen36", "lfm3"],
+        quotable: true,
+        doc: "docs/designs/tensor-ops.md",
+        engagement: &[on("1", "prefill_tensorop")],
+    },
+    Knob {
         name: "prefill_small_n",
         env: "TURBOSPARK_PREFILL_SMALL_N",
         values: &["<unset>", "0"],
