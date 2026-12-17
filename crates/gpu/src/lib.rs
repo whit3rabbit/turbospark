@@ -98,6 +98,8 @@ mod dequant_q6_k_gemv;
 #[cfg(target_os = "macos")]
 mod dequant_q8_0_gemv;
 #[cfg(target_os = "macos")]
+mod device_caps;
+#[cfg(target_os = "macos")]
 mod device_memory;
 #[cfg(target_os = "macos")]
 mod dflash_conv;
@@ -363,6 +365,10 @@ pub use dequant_q8_0_gemv::{
     encode_dequant_q8_0_gemv_resident, encode_dequant_q8_0_gemv_resident_wide,
     encode_embed_lookup_q8_0, q8_0_row_bytes, Q8_0ResidentMatrix, Q8_0_BLOCK_BYTES,
     Q8_0_BLOCK_ELEMS,
+};
+#[cfg(target_os = "macos")]
+pub use device_caps::{
+    gpu_caps, has_neural_accelerators, GpuCaps, FIRST_NEURAL_ACCELERATOR_FAMILY,
 };
 #[cfg(target_os = "macos")]
 pub use device_memory::{process_footprint, recommended_max_working_set};
