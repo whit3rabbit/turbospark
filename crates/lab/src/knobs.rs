@@ -144,10 +144,12 @@ pub const KNOBS: &[Knob] = &[
         values: &["<unset>", "1"],
         read_at: ReadAt::ProcessCached,
         exactness: Exactness::KlBounded,
-        families: &["qwen35", "qwen36", "lfm3"],
+        families: &["qwen35", "qwen36", "lfm3", "qwen4exp"],
         quotable: true,
         doc: "docs/designs/tensor-ops.md",
-        engagement: &[on("1", "prefill_tensorop")],
+        // Both lanes print it: the dense Steel replacement and qwen4_exp's
+        // grouped MoE pair.
+        engagement: &[on("1", "tensor_ops")],
     },
     Knob {
         name: "prefill_small_n",

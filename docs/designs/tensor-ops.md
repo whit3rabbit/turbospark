@@ -1,6 +1,6 @@
 # Metal 4 tensor-op INT4 GEMM for M5-class GPUs
 
-Status: phase 1 built, opt-in. Owner decision (2026-12-16): add the
+Status: phases 1 and 2 built, opt-in. Owner decision (2026-12-16): add the
 path without an M5 to measure on; keep it opt-in until an M5 gate runs.
 
 ## Why
@@ -74,9 +74,10 @@ Apple10 boundary itself is still inferred).
    reference and Steel, the env switch in `encode_gemm_rows`, and a
    `tensorop` arm in tslab's `int4_matmul` bench so an M5 owner measures
    it with one command.
-2. MoE routed expert GEMM at 16 to 64 rows per expert. The current batch
-   pair is bit-identical to decode (`moe_prefill_batch.rs`), so this is a
-   separate opt-in route with its own KL gate, measured on real routing.
+2. MoE routed expert GEMM. Built for qwen4_exp's expert-grouped K-quant
+   pair (see "Phase 2 status"). The INT4-affine batch pair
+   (`moe_prefill_batch.rs`) is bit-identical to decode and runs one GEMV
+   per route, so a tensor-op form there needs expert grouping first.
 3. Per-family row thresholds (`STEEL_MIN_ROWS`, the INT4 batch cap) keyed
    on `GpuCaps`, filled from an M5 tslab sweep, not guessed.
 
@@ -103,16 +104,45 @@ screen, not a frozen row): at 4096 x 4096 the tensor-op kernel took 0.171,
 Steel M32's 0.146, 0.142, 0.238, 0.431 and 1.603. About 1.15 to 1.2x
 slower on M4, as KERN-28 predicts for a GPU without the matrix units.
 
+## Phase 2 status
+
+Built: `shaders/moe_prefill_grouped_tensorop.metal`, appended to the
+grouped K-quant pair's own composition in a second static
+(`GROUPED_TENSOR_OPS_MSL`, outside the build.rs inventory), so it reuses
+the pair's row decoders, bindings, chunk lists and epilogues. Each chunk
+(one expert, up to 32 pairs) gathers its pair rows and a 32-row weight
+tile into threadgroup memory per 64-wide K block and runs one `matmul2d`
+(two in phase 1, gate and up). Same F32 terms and rank-order reduce as the
+matrix-unit pair.
+
+Exactness: FP16 operands, where the matrix-unit pair keeps K-quant
+weights in FP32. KL-bounded, row-independent. The parity test
+(`moe_prefill_batch_kquant_parity.rs`, `grouped_tensorop_*`) holds it to
+the decode oracle within 2e-3 of each row's max (the matrix-unit pair's
+bound; measured on M4 Max 8.5e-4 to 9.6e-4, 1.78e-3 on the crowded Q5_K
+case), bit-identical across chunk sizes 32, 7 and 1, and deterministic.
+Mutation-checked: every pair reading pair 0's row, and phase 2 swapping
+the destination coordinates, both fail.
+
+Wiring: with `TURBOSPARK_TENSOR_OPS=1`, `families/qwen4/moe_batch.rs`
+replaces the matrix-unit pair wherever it runs. That includes speculative
+verify while `TURBOSPARK_QWEN4_VERIFY_MMA` is on (its default), unlike
+phase 1, which never reaches verify. Both lanes print
+`[engaged] tensor_ops`, which the tslab knob checks.
+
+Not measured: speed (no bench arm yet), and any qwen4_exp install run.
+
 ## Not measured
 
 - Any M5 number.
-- A real-model run with the switch on: no INT4 qwen35, qwen36 or LFM3
-  install was on this Mac when phase 1 landed.
+- A real-model run with the switch on: no INT4 qwen35, qwen36, LFM3 or
+  qwen4_exp install was on this Mac when phases 1 and 2 landed.
 
 ## M5 commands
 
 ```sh
 cargo test -p turbospark-gpu --test dequant_int4_tensorop_parity
+cargo test -p turbospark-gpu --test moe_prefill_batch_kquant_parity grouped_tensorop
 tslab kernel --model <install> --bench int4_matmul
 ```
 

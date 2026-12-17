@@ -38,14 +38,26 @@ use turbospark_gpu::{
     bind_routed_blobs_wide_kquant, encode_moe_phase1_ext, encode_moe_phase1_q4_k,
     encode_moe_phase2_ext, encode_moe_phase2_q4_k, encode_moe_phase2_q6_k,
     encode_moe_prefill_grouped_phase1_kquant, encode_moe_prefill_grouped_phase2_kquant,
-    encode_moe_prefill_grouped_reduce, encode_moe_prefill_phase1_kquant,
-    encode_moe_prefill_phase2_fused_wide_kquant, group_routes_with, new_routed_blobs_wide_kquant,
-    GroupedRoutes, KquantPrefillType, MetalContext, MoeExpertOffsets, MoeExtType, MoeGroupChunk,
-    MoePrefillRoute, RoutedBlobsBuffer, RoutedBlobsGroupedBuffer, GROUPED_MMA_PAIRS, GROUPED_PAIRS,
-    MAX_STREAMED_EXPERTS,
+    encode_moe_prefill_grouped_reduce, encode_moe_prefill_grouped_tensorop_phase1_kquant,
+    encode_moe_prefill_grouped_tensorop_phase2_kquant, encode_moe_prefill_phase1_kquant,
+    encode_moe_prefill_phase2_fused_wide_kquant, group_routes_with, grouped_tensorop_available,
+    new_routed_blobs_wide_kquant, GroupedRoutes, KquantPrefillType, MetalContext, MoeExpertOffsets,
+    MoeExtType, MoeGroupChunk, MoePrefillRoute, RoutedBlobsBuffer, RoutedBlobsGroupedBuffer,
+    GROUPED_MMA_PAIRS, GROUPED_PAIRS, MAX_STREAMED_EXPERTS,
 };
 
 use KquantPrefillType::{Q4K, Q5K, Q6K};
+
+/// Which grouped pair a run takes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GroupedArm {
+    /// Bit-identical to the decode pair.
+    Exact,
+    /// FP32 `simdgroup_matrix`, KL-bounded.
+    Mma,
+    /// FP16 operands on Metal 4 `matmul2d` (`docs/designs/tensor-ops.md`).
+    TensorOp,
+}
 
 fn block_bytes(kind: KquantPrefillType) -> usize {
     match kind {
@@ -427,15 +439,15 @@ impl Fixture {
         &mut self,
         mutate: impl FnOnce(&mut Vec<MoeGroupChunk>),
     ) -> (Vec<u16>, Vec<u16>) {
-        self.grouped_pair_with(GROUPED_PAIRS, false, mutate)
+        self.grouped_pair_with(GROUPED_PAIRS, GroupedArm::Exact, mutate)
     }
 
     /// [`Self::grouped_pair`] with chunks of up to `max_pairs`, through the
-    /// matrix-unit kernels when `mma`.
+    /// kernels `arm` names.
     fn grouped_pair_with(
         &mut self,
         max_pairs: usize,
-        mma: bool,
+        arm: GroupedArm,
         mutate: impl FnOnce(&mut Vec<MoeGroupChunk>),
     ) -> (Vec<u16>, Vec<u16>) {
         let (d, f, top_k, tokens, silu) = (self.d, self.f, self.top_k, self.tokens, self.use_silu);
@@ -470,43 +482,78 @@ impl Fixture {
             pairs: (&pairs_buf, 0),
             chunk_count: chunks.len() as u32,
             bound: self.blobs.len() as u32,
-            mma,
+            mma: arm == GroupedArm::Mma,
         };
 
         let pass = self.context.begin_pass();
         for blob in &self.blobs {
             pass.use_read_buffer(blob);
         }
-        encode_moe_prefill_grouped_phase1_kquant(
-            &mut self.context,
-            &pass,
-            self.gate_up,
-            &routed,
-            &self.offsets,
-            (&x_buf, 0),
-            (&acts_buf, 0),
-            groups,
-            d as u32,
-            f as u32,
-            top_k as u32,
-            silu,
-        )
+        if arm == GroupedArm::TensorOp {
+            encode_moe_prefill_grouped_tensorop_phase1_kquant(
+                &mut self.context,
+                &pass,
+                self.gate_up,
+                &routed,
+                &self.offsets,
+                (&x_buf, 0),
+                (&acts_buf, 0),
+                groups,
+                d as u32,
+                f as u32,
+                top_k as u32,
+                silu,
+            )
+        } else {
+            encode_moe_prefill_grouped_phase1_kquant(
+                &mut self.context,
+                &pass,
+                self.gate_up,
+                &routed,
+                &self.offsets,
+                (&x_buf, 0),
+                (&acts_buf, 0),
+                groups,
+                d as u32,
+                f as u32,
+                top_k as u32,
+                silu,
+            )
+        }
         .expect("grouped phase1");
-        encode_moe_prefill_grouped_phase2_kquant(
-            &mut self.context,
-            &pass,
-            self.down,
-            &routed,
-            &self.offsets,
-            (&acts_buf, 0),
-            (&routing_buf, 0),
-            (&terms_buf, 0),
-            groups,
-            d as u32,
-            f as u32,
-            top_k as u32,
-            silu,
-        )
+        if arm == GroupedArm::TensorOp {
+            encode_moe_prefill_grouped_tensorop_phase2_kquant(
+                &mut self.context,
+                &pass,
+                self.down,
+                &routed,
+                &self.offsets,
+                (&acts_buf, 0),
+                (&routing_buf, 0),
+                (&terms_buf, 0),
+                groups,
+                d as u32,
+                f as u32,
+                top_k as u32,
+                silu,
+            )
+        } else {
+            encode_moe_prefill_grouped_phase2_kquant(
+                &mut self.context,
+                &pass,
+                self.down,
+                &routed,
+                &self.offsets,
+                (&acts_buf, 0),
+                (&routing_buf, 0),
+                (&terms_buf, 0),
+                groups,
+                d as u32,
+                f as u32,
+                top_k as u32,
+                silu,
+            )
+        }
         .expect("grouped phase2");
         encode_moe_prefill_grouped_reduce(
             &mut self.context,
@@ -846,7 +893,7 @@ fn worst_row_max_relative(got: &[u16], want: &[u16], width: usize) -> f64 {
 fn check_grouped_mma(fixture: &mut Fixture, label: &str) {
     let (want_acts, want_y) = fixture.decode_pair_sequential();
     assert_finite_and_live("oracle y", &want_y);
-    let (acts, y) = fixture.grouped_pair_with(GROUPED_MMA_PAIRS, true, |_| {});
+    let (acts, y) = fixture.grouped_pair_with(GROUPED_MMA_PAIRS, GroupedArm::Mma, |_| {});
     assert_finite_and_live("mma acts", &acts);
     assert_finite_and_live("mma y", &y);
     let worst_acts = worst_row_relative(&acts, &want_acts, fixture.f);
@@ -869,7 +916,7 @@ fn check_grouped_mma(fixture: &mut Fixture, label: &str) {
     );
 
     for max_pairs in [7usize, 1] {
-        let other = fixture.grouped_pair_with(max_pairs, true, |_| {});
+        let other = fixture.grouped_pair_with(max_pairs, GroupedArm::Mma, |_| {});
         assert!(
             other.0 == acts,
             "{label}: mma acts depend on chunking ({max_pairs} per chunk)"
@@ -879,7 +926,7 @@ fn check_grouped_mma(fixture: &mut Fixture, label: &str) {
             "{label}: mma y depends on chunking ({max_pairs} per chunk)"
         );
     }
-    let again = fixture.grouped_pair_with(GROUPED_MMA_PAIRS, true, |_| {});
+    let again = fixture.grouped_pair_with(GROUPED_MMA_PAIRS, GroupedArm::Mma, |_| {});
     assert!(again == (acts, y), "{label}: mma pair is not deterministic");
 }
 
@@ -935,7 +982,7 @@ fn grouped_mma_q5_k_top_ten_and_gelu() {
 fn grouped_mma_is_a_different_kernel_from_the_exact_pair() {
     let mut fixture = Fixture::crowded(Q4K, Q5K, 512, 256, 8, 24, 10);
     let exact = fixture.grouped_pair(|_| {});
-    let mma = fixture.grouped_pair_with(GROUPED_MMA_PAIRS, true, |_| {});
+    let mma = fixture.grouped_pair_with(GROUPED_MMA_PAIRS, GroupedArm::Mma, |_| {});
     assert_bits_differ("mma y", &mma.1, &exact.1);
 }
 
@@ -944,7 +991,139 @@ fn grouped_mma_is_a_different_kernel_from_the_exact_pair() {
 #[test]
 fn grouped_mma_out_of_range_binding_is_masked_not_read() {
     let mut fixture = Fixture::crowded(Q4K, Q5K, 512, 256, 8, 24, 10);
-    let (_, y) = fixture.grouped_pair_with(GROUPED_MMA_PAIRS, true, |chunks| {
+    let (_, y) = fixture.grouped_pair_with(GROUPED_MMA_PAIRS, GroupedArm::Mma, |chunks| {
+        chunks[0].binding = 4096;
+    });
+    assert!(
+        y.iter().all(|&b| f16::from_bits(b).is_finite()),
+        "masked chunk left a non-finite output"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The tensor-op grouped pair (`MOE_PREFILL_GROUPED_TENSOROP`,
+// docs/designs/tensor-ops.md phase 2). Metal 4 `matmul2d` with FP16
+// operands: on M4 it runs as shader code, on M5-class GPUs on the matrix
+// units. Same bar as the MMA pair (accuracy against the decode oracle,
+// chunking independence, determinism), with its own measured accuracy bound
+// because the K-quant weights are rounded to FP16. Skipped where Metal 4
+// does not compile.
+// ---------------------------------------------------------------------------
+
+/// Worst |diff| / row max the tensor-op pair may show against the decode
+/// oracle: two FP16 ULPs at the row max, the MMA pair's bound. Measured on
+/// M4 Max (2026-12-16, matmul2d as shader code): 8.5e-4 to 9.6e-4 on most
+/// cases, 1.78e-3 on the crowded Q5_K case. FP16 weight operands cost about
+/// that much over the FP32 MMA pair. M5 matrix units may round differently;
+/// this test is the first item of the M5 gate.
+const TENSOROP_ROW_MAX_BOUND: f64 = 2e-3;
+
+fn check_grouped_tensorop(fixture: &mut Fixture, label: &str) {
+    if !grouped_tensorop_available(&mut fixture.context, fixture.use_silu) {
+        eprintln!("{label}: tensor-op grouped pair skipped, Metal 4 does not compile here");
+        return;
+    }
+    let (want_acts, want_y) = fixture.decode_pair_sequential();
+    assert_finite_and_live("oracle y", &want_y);
+    let (acts, y) = fixture.grouped_pair_with(GROUPED_MMA_PAIRS, GroupedArm::TensorOp, |_| {});
+    assert_finite_and_live("tensor-op acts", &acts);
+    assert_finite_and_live("tensor-op y", &y);
+    let worst_acts = worst_row_max_relative(&acts, &want_acts, fixture.f);
+    let worst_y = worst_row_max_relative(&y, &want_y, fixture.d);
+    eprintln!(
+        "{label}: tensor-op vs decode pair, worst |diff| / row max: acts {worst_acts:.2e}, y {worst_y:.2e}"
+    );
+    assert!(
+        worst_acts < TENSOROP_ROW_MAX_BOUND,
+        "{label}: tensor-op acts off the decode pair: {worst_acts}"
+    );
+    assert!(
+        worst_y < TENSOROP_ROW_MAX_BOUND,
+        "{label}: tensor-op y off the decode pair: {worst_y}"
+    );
+    for max_pairs in [7usize, 1] {
+        let other = fixture.grouped_pair_with(max_pairs, GroupedArm::TensorOp, |_| {});
+        assert!(
+            other.0 == acts,
+            "{label}: tensor-op acts depend on chunking ({max_pairs} per chunk)"
+        );
+        assert!(
+            other.1 == y,
+            "{label}: tensor-op y depends on chunking ({max_pairs} per chunk)"
+        );
+    }
+    let again = fixture.grouped_pair_with(GROUPED_MMA_PAIRS, GroupedArm::TensorOp, |_| {});
+    assert!(
+        again == (acts, y),
+        "{label}: tensor-op pair is not deterministic"
+    );
+}
+
+#[test]
+fn grouped_tensorop_q4_k_over_q5_k_at_the_real_shape() {
+    check_grouped_tensorop(
+        &mut Fixture::crowded(Q4K, Q5K, 2048, 512, 8, 24, 10),
+        "q4k/q5k",
+    );
+}
+
+#[test]
+fn grouped_tensorop_q5_k_over_q6_k_at_the_real_shape() {
+    check_grouped_tensorop(
+        &mut Fixture::crowded(Q5K, Q6K, 2048, 512, 8, 24, 10),
+        "q5k/q6k",
+    );
+}
+
+#[test]
+fn grouped_tensorop_q4_k_over_q6_k_at_the_real_shape() {
+    check_grouped_tensorop(
+        &mut Fixture::crowded(Q4K, Q6K, 2048, 512, 8, 24, 10),
+        "q4k/q6k",
+    );
+}
+
+/// More than 32 pairs on one expert: chunks split mid-expert.
+#[test]
+fn grouped_tensorop_splits_crowded_experts_into_chunks() {
+    check_grouped_tensorop(
+        &mut Fixture::crowded(Q5K, Q5K, 512, 256, 8, 48, 9),
+        "q5k crowded",
+    );
+}
+
+#[test]
+fn grouped_tensorop_q5_k_top_ten_and_gelu() {
+    check_grouped_tensorop(
+        &mut Fixture::new(Q5K, Q5K, 512, 256, 10, 5, 24, true),
+        "q5k top-10",
+    );
+    check_grouped_tensorop(
+        &mut Fixture::new(Q4K, Q6K, 512, 256, 8, 4, 20, false),
+        "gelu",
+    );
+}
+
+/// The tensor-op arm is not the MMA arm under another name.
+#[test]
+fn grouped_tensorop_is_a_different_kernel_from_the_mma_pair() {
+    let mut fixture = Fixture::crowded(Q4K, Q5K, 512, 256, 8, 24, 10);
+    if !grouped_tensorop_available(&mut fixture.context, fixture.use_silu) {
+        return;
+    }
+    let mma = fixture.grouped_pair_with(GROUPED_MMA_PAIRS, GroupedArm::Mma, |_| {});
+    let to = fixture.grouped_pair_with(GROUPED_MMA_PAIRS, GroupedArm::TensorOp, |_| {});
+    assert_bits_differ("tensor-op y", &to.1, &mma.1);
+}
+
+/// An out-of-range binding writes zero terms in the tensor-op arm too.
+#[test]
+fn grouped_tensorop_out_of_range_binding_is_masked_not_read() {
+    let mut fixture = Fixture::crowded(Q4K, Q5K, 512, 256, 8, 24, 10);
+    if !grouped_tensorop_available(&mut fixture.context, fixture.use_silu) {
+        return;
+    }
+    let (_, y) = fixture.grouped_pair_with(GROUPED_MMA_PAIRS, GroupedArm::TensorOp, |chunks| {
         chunks[0].binding = 4096;
     });
     assert!(

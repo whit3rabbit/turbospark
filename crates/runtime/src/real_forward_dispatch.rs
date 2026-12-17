@@ -1087,8 +1087,9 @@ fn small_n_prefill() -> bool {
 /// with the Metal 4 tensor-op kernel instead (`docs/designs/tensor-ops.md`).
 /// Opt-in on every GPU: it is the M5 matrix-unit path, and no M5 has gated
 /// it. Same operands as Steel, different reduction order, and only where
-/// Steel's rounding was already accepted. Read once.
-fn tensor_ops() -> bool {
+/// Steel's rounding was already accepted. Read once. qwen4_exp's grouped
+/// MoE pair reads it too (`families/qwen4/moe_batch.rs`).
+pub(crate) fn tensor_ops() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("TURBOSPARK_TENSOR_OPS").as_deref() == Ok("1"))
 }
@@ -1124,6 +1125,7 @@ pub(crate) fn encode_gemm_rows(
             // `steel_supports` implies `tensorop_supports`, so the opt-in
             // replaces exactly the Steel dispatches and nothing else.
             if tensor_ops() && gpu::tensorop_available(context) {
+                foundation::engaged!("tensor_ops");
                 foundation::engaged!("prefill_tensorop");
                 return gpu::encode_dequant_int4_gemm_tensorop(context, pass, &w, x, y, batch)
                     .map_err(RealForwardError::Gpu);

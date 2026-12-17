@@ -509,9 +509,10 @@ pub use moe_prefill_batch_gguf::{
 #[cfg(target_os = "macos")]
 pub use moe_prefill_grouped_gguf::{
     encode_moe_prefill_grouped_phase1_kquant, encode_moe_prefill_grouped_phase2_kquant,
-    encode_moe_prefill_grouped_reduce, group_routes, group_routes_with, GroupedRoutes,
-    MoeGroupChunk, RoutedBlobsGroupedBuffer, GROUPED_MMA_PAIRS, GROUPED_PAIRS,
-    MAX_GROUPED_BINDINGS,
+    encode_moe_prefill_grouped_reduce, encode_moe_prefill_grouped_tensorop_phase1_kquant,
+    encode_moe_prefill_grouped_tensorop_phase2_kquant, group_routes, group_routes_with,
+    grouped_tensorop_available, GroupedRoutes, MoeGroupChunk, RoutedBlobsGroupedBuffer,
+    GROUPED_MMA_PAIRS, GROUPED_PAIRS, MAX_GROUPED_BINDINGS,
 };
 #[cfg(target_os = "macos")]
 pub use moonshine_frontend::{
