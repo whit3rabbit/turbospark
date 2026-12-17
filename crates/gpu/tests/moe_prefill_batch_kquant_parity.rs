@@ -127,6 +127,9 @@ struct Fixture {
     gate_up: KquantPrefillType,
     down: KquantPrefillType,
     use_silu: bool,
+    /// GPU busy time of the last grouped pass (three dispatches, no host
+    /// work), for the ignored bench at the end of this file.
+    last_grouped_gpu_s: f64,
 }
 
 impl Fixture {
@@ -208,6 +211,7 @@ impl Fixture {
             gate_up,
             down,
             use_silu,
+            last_grouped_gpu_s: 0.0,
         }
     }
 
@@ -567,7 +571,7 @@ impl Fixture {
             silu,
         )
         .expect("grouped reduce");
-        pass.commit_and_wait();
+        self.last_grouped_gpu_s = pass.commit_and_wait_with_gpu_time();
 
         (
             read_f16_bits(&acts_buf, tokens * top_k * f),
@@ -1130,4 +1134,66 @@ fn grouped_tensorop_out_of_range_binding_is_masked_not_read() {
         y.iter().all(|&b| f16::from_bits(b).is_finite()),
         "masked chunk left a non-finite output"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Bench: GPU time of the three grouped arms at qwen4_exp's routed shape
+// (D=2048, F=512, top-8, the real-shape cases above), synthetic
+// Q4_K/Q4_K/Q5_K bytes. Reports, does not
+// assert. On M4 the tensor-op arm runs `matmul2d` as shader code; the number
+// that decides anything is the M5 one (docs/designs/tensor-ops.md).
+//
+//   cargo test -p turbospark-gpu --release --test moe_prefill_batch_kquant_parity \
+//     grouped_arms_gpu_time -- --ignored --nocapture
+// ---------------------------------------------------------------------------
+
+#[test]
+#[ignore = "benchmark: needs a real Metal device, reports rather than asserts"]
+fn grouped_arms_gpu_time() {
+    const REPS: usize = 15;
+    const WARMUP: usize = 3;
+    // 64 experts with the crowded routing: tokens * 8 / 64 pairs each, so
+    // 128 tokens put 16 pairs on every expert and 512 put 64 (two chunks).
+    let experts = 64;
+    let median = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    for tokens in [16usize, 64, 128, 512] {
+        let mut fixture = Fixture::crowded(Q4K, Q5K, 2048, 512, 8, tokens, experts);
+        let tensorop = grouped_tensorop_available(&mut fixture.context, fixture.use_silu);
+        let arms: Vec<(&str, usize, GroupedArm)> = [
+            ("exact", GROUPED_PAIRS, GroupedArm::Exact),
+            ("mma", GROUPED_MMA_PAIRS, GroupedArm::Mma),
+            ("tensorop", GROUPED_MMA_PAIRS, GroupedArm::TensorOp),
+        ]
+        .into_iter()
+        .filter(|a| tensorop || a.2 != GroupedArm::TensorOp)
+        .collect();
+        let mut times = vec![Vec::new(); arms.len()];
+        // Interleaved, so drift lands on every arm; the first WARMUP rounds
+        // prime a cold device and are dropped.
+        for rep in 0..WARMUP + REPS {
+            for (i, &(_, max_pairs, arm)) in arms.iter().enumerate() {
+                fixture.grouped_pair_with(max_pairs, arm, |_| {});
+                if rep >= WARMUP {
+                    times[i].push(fixture.last_grouped_gpu_s * 1e3);
+                }
+            }
+        }
+        let report: Vec<String> = arms
+            .iter()
+            .zip(times)
+            .map(|(a, t)| format!("{} {:.3} ms", a.0, median(t)))
+            .collect();
+        eprintln!(
+            "grouped pair, {tokens} tokens x top-8 over {experts} experts: {}{}",
+            report.join(", "),
+            if tensorop {
+                ""
+            } else {
+                " (tensor-op unavailable)"
+            }
+        );
+    }
 }

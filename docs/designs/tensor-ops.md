@@ -130,7 +130,25 @@ verify while `TURBOSPARK_QWEN4_VERIFY_MMA` is on (its default), unlike
 phase 1, which never reaches verify. Both lanes print
 `[engaged] tensor_ops`, which the tslab knob checks.
 
-Not measured: speed (no bench arm yet), and any qwen4_exp install run.
+Speed, exploratory only: `grouped_arms_gpu_time` in the parity file
+(ignored; command in "M5 commands"), GPU time of the three dispatches at
+D=2048, F=512, top-8 over 64 experts, synthetic Q4_K/Q5_K, median of 15
+interleaved reps after 3 warmups. M4 Max, AC power, a browser and
+Spotlight busy, two runs within 5% (2026-12-16):
+
+| tokens | pairs per expert | exact | mma | tensorop |
+|-------:|-----------------:|------:|----:|---------:|
+| 16 | 2 | 3.0 ms | 0.42 ms | 0.94 ms |
+| 64 | 8 | 6.7 ms | 0.72 ms | 1.54 ms |
+| 128 | 16 | 13.3 ms | 1.04 ms | 1.56 ms |
+| 512 | 64 | 53.2 ms | 3.44 ms | 3.11 ms |
+
+On M4 the tensor-op form pays for a full 32-pair tile whatever the chunk
+holds, so it loses at sparse routing and edges ahead only with full chunks.
+M4 runs `matmul2d` as shader code, so this says nothing about M5; it is
+the baseline an M5 run compares against.
+
+Not measured: any qwen4_exp install run.
 
 ## Not measured
 
@@ -143,6 +161,8 @@ Not measured: speed (no bench arm yet), and any qwen4_exp install run.
 ```sh
 cargo test -p turbospark-gpu --test dequant_int4_tensorop_parity
 cargo test -p turbospark-gpu --test moe_prefill_batch_kquant_parity grouped_tensorop
+cargo test -p turbospark-gpu --release --test moe_prefill_batch_kquant_parity \
+  grouped_arms_gpu_time -- --ignored --nocapture
 tslab kernel --model <install> --bench int4_matmul
 ```
 
