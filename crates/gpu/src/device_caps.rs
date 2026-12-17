@@ -95,20 +95,27 @@ mod tests {
             return;
         };
         let caps = GpuCaps::from_device(&device);
-        // Every Apple Silicon Mac reports at least Apple7 (M1).
-        assert!(caps.apple_family >= 7, "{caps:?}");
-        // The raw probe must agree with metal-rs's typed one where both exist,
-        // or the 1000 + N mapping is wrong.
-        assert_eq!(
-            caps.apple_family >= 9,
-            device.supports_family(metal::MTLGPUFamily::Apple9),
-            "{caps:?}"
-        );
-        assert_eq!(
-            caps.apple_family >= 8,
-            device.supports_family(metal::MTLGPUFamily::Apple8),
-            "{caps:?}"
-        );
+        // No floor on the family: CI's paravirtual GPU reports Apple5. The
+        // raw probe must agree with metal-rs's typed one for every family
+        // both name, or the 1000 + N mapping is wrong.
+        use metal::MTLGPUFamily::*;
+        for (n, typed) in [
+            (1, Apple1),
+            (2, Apple2),
+            (3, Apple3),
+            (4, Apple4),
+            (5, Apple5),
+            (6, Apple6),
+            (7, Apple7),
+            (8, Apple8),
+            (9, Apple9),
+        ] {
+            assert_eq!(
+                caps.apple_family >= n,
+                device.supports_family(typed),
+                "Apple{n}: {caps:?}"
+            );
+        }
         assert_eq!(
             caps.neural_accelerators,
             has_neural_accelerators(caps.apple_family)
