@@ -66,7 +66,7 @@ pub(crate) fn encode_llama_layer_moe(
         num_experts,
     );
     let (selected, route_weights) = if let Some(bias) = llama.correction_bias.get(layer) {
-        super::router::sigmoid_topk(&router_logits, bias, top_k)
+        super::router::sigmoid_topk(&router_logits, bias, top_k, 1.0)
     } else {
         router_topk_gemma4(&router_logits, top_k, &llama.per_expert_ones)
     };

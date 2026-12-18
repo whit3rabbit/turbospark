@@ -2,8 +2,8 @@
 using namespace metal;
 
 // ============================================================================
-// mistral5.metal -- `mistral_large5`'s wide residual streams and its clamped
-// squared ReLU.
+// mistral5.metal -- `mistral_large5`'s wide residual streams, its clamped
+// squared ReLU, and its sparse-attention indexer (LayerNorm, key scores).
 //
 // PORT-LOCAL: no Swift original exists, so there is nothing to diff this
 // file against. Its only contract is the CPU reference in
@@ -236,4 +236,89 @@ kernel void crelu2_fp16(
     volatile half c = half(clamp * precise::tanh(float(x[gid]) / clamp));
     const half r = max(half(c), half(0.0h));
     out[gid] = r * r;
+}
+
+// ----------------------------------------------------------------------------
+// LayerNorm with BF16 weight and bias over rows of D halfs: the indexer's
+// `q_input_norm` (D = 3072) and `k_norm` (D = 128). `vision_layer_norm_fp16`
+// is the same formula but reads its weights as half. `out` may alias `x`.
+// ----------------------------------------------------------------------------
+[[kernel, max_total_threads_per_threadgroup(1024)]]
+kernel void layer_norm_bf16w_fp16(
+    device const half*   x      [[buffer(0)]],  // [rows, D]
+    device const bfloat* weight [[buffer(1)]],  // [D]
+    device const bfloat* bias   [[buffer(2)]],  // [D]
+    device half*         out    [[buffer(3)]],  // [rows, D]
+    constant uint&       D      [[buffer(4)]],
+    constant float&      eps    [[buffer(5)]],
+    uint row        [[threadgroup_position_in_grid]],
+    uint lid        [[thread_position_in_threadgroup]],
+    uint lsize      [[threads_per_threadgroup]],
+    uint lane       [[thread_index_in_simdgroup]],
+    uint simd       [[simdgroup_index_in_threadgroup]],
+    uint simdgroups [[simdgroups_per_threadgroup]]
+) {
+    threadgroup float partial[32];
+    device const half* r = x + row * D;
+
+    float sum = 0.0f;
+    for (uint i = lid; i < D; i += lsize) sum += float(r[i]);
+    const float mean = wide_block_sum(sum, partial, lane, simd, simdgroups) / float(D);
+    // The helper leaves partial[0] live for every thread's return; fence it
+    // before the second reduction writes there.
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    float sumsq = 0.0f;
+    for (uint i = lid; i < D; i += lsize) {
+        const float c = float(r[i]) - mean;
+        sumsq = fma(c, c, sumsq);
+    }
+    const float inv = rsqrt(wide_block_sum(sumsq, partial, lane, simd, simdgroups)
+                            / float(D) + eps);
+    for (uint i = lid; i < D; i += lsize) {
+        out[row * D + i] =
+            half((float(r[i]) - mean) * inv * float(weight[i]) + float(bias[i]));
+    }
+}
+
+// ----------------------------------------------------------------------------
+// One query row's indexer score for every cached key:
+//
+//   scores[t] = scale * sum_h relu(q[h] . k[t]) * w[h]
+//
+// One SIMD group per key, eight keys per threadgroup. `w` can be negative, so
+// the relu belongs to the dot product and not to the product with `w`.
+// `qsa_score_blocks_fp16` has no per-head weight and reads pooled blocks.
+// ----------------------------------------------------------------------------
+constant constexpr uint kDsaMaxHeads = 8;
+
+[[kernel, max_total_threads_per_threadgroup(256)]]
+kernel void dsa_score_keys_fp16(
+    device const half* q      [[buffer(0)]],  // [H, D]
+    device const half* k      [[buffer(1)]],  // [N, D]
+    device const half* w      [[buffer(2)]],  // [H]
+    device float*      scores [[buffer(3)]],  // [N]
+    constant uint&     H      [[buffer(4)]],
+    constant uint&     D      [[buffer(5)]],
+    constant uint&     N      [[buffer(6)]],
+    constant float&    scale  [[buffer(7)]],
+    uint tg         [[threadgroup_position_in_grid]],
+    uint simd       [[simdgroup_index_in_threadgroup]],
+    uint simdgroups [[simdgroups_per_threadgroup]],
+    uint lane       [[thread_index_in_simdgroup]]
+) {
+    const uint t = tg * simdgroups + simd;
+    if (t >= N) return;
+    device const half* key = k + ulong(t) * D;
+
+    float dot[kDsaMaxHeads] = {};
+    for (uint i = lane; i < D; i += 32) {
+        const float kv = float(key[i]);
+        for (uint h = 0; h < H; ++h) dot[h] = fma(float(q[h * D + i]), kv, dot[h]);
+    }
+    float total = 0.0f;
+    for (uint h = 0; h < H; ++h) {
+        total = fma(max(simd_sum(dot[h]), 0.0f), float(w[h]), total);
+    }
+    if (lane == 0) scores[t] = total * scale;
 }

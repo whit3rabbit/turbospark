@@ -310,8 +310,9 @@ pub use dequant_int8_batch::{
 };
 #[cfg(target_os = "macos")]
 pub use dequant_int8_gemv::{
-    dequant_int8_gemv, dequant_int8_gemv_resident, encode_dequant_int8_gemv_resident,
-    encode_embed_lookup_int8, Int8AffineRowGpu, Int8ResidentMatrix,
+    dequant_int8_gemv, dequant_int8_gemv_resident, encode_dequant_int8_gemv_f32_resident,
+    encode_dequant_int8_gemv_resident, encode_embed_lookup_int8, Int8AffineRowGpu,
+    Int8ResidentMatrix,
 };
 #[cfg(target_os = "macos")]
 pub use dequant_iq_gemv::{
@@ -474,8 +475,9 @@ pub use moe_gguf::{
     encode_inkling2_gguf_phase2, encode_inkling2_gguf_phase2_table, encode_moe_phase1_ext,
     encode_moe_phase1_iq1_m, encode_moe_phase1_iq2_s, encode_moe_phase1_iq2_xxs,
     encode_moe_phase1_iq3_xxs, encode_moe_phase1_iq4_xs, encode_moe_phase1_mxfp4,
-    encode_moe_phase1_q2_0, encode_moe_phase1_q4_k, encode_moe_phase1_q8_0, encode_moe_phase2_ext,
-    encode_moe_phase2_iq4_nl, encode_moe_phase2_mxfp4, encode_moe_phase2_q2_0_top10,
+    encode_moe_phase1_mxfp4_crelu2, encode_moe_phase1_q2_0, encode_moe_phase1_q4_k,
+    encode_moe_phase1_q8_0, encode_moe_phase2_ext, encode_moe_phase2_iq4_nl,
+    encode_moe_phase2_mxfp4, encode_moe_phase2_mxfp4_sum, encode_moe_phase2_q2_0_top10,
     encode_moe_phase2_q4_k, encode_moe_phase2_q6_k, encode_moe_phase2_q8_0, moe_gguf_source,
     mxfp4_row_bytes, Inkling2GgufExpertType, MoeExtType, Mxfp4Activation,
     INKLING2_GGUF_TABLE_BYTES, MXFP4_BLOCK_BYTES, MXFP4_BLOCK_ELEMS, PHASE2_FIXED_SLOTS,
@@ -621,8 +623,9 @@ pub use minimax_router::encode_minimax_router;
 
 #[cfg(target_os = "macos")]
 pub use mistral5::{
-    encode_crelu2, encode_wide_read2_rms, encode_wide_read_rms, encode_wide_write, WideShape,
-    WideStreamType, WIDE_MAX_STREAMS,
+    encode_crelu2, encode_dsa_score_keys, encode_layer_norm_bf16w, encode_wide_read2_rms,
+    encode_wide_read_rms, encode_wide_write, WideShape, WideStreamType, DSA_MAX_HEADS,
+    WIDE_MAX_STREAMS,
 };
 #[cfg(target_os = "macos")]
 mod music3;

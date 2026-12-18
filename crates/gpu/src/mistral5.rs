@@ -1,7 +1,8 @@
 //! Host-side dispatch for `shaders/mistral5.metal`: `mistral_large5`'s wide
 //! residual streams (read + RMSNorm, the fused double read, the
-//! retention-discounted write) and its clamped squared ReLU. PORT-LOCAL,
-//! contract `turbospark_compute::wide_residual`.
+//! retention-discounted write), its clamped squared ReLU, and its sparse
+//! attention indexer. PORT-LOCAL, contracts `turbospark_compute::wide_residual`
+//! and `turbospark_compute::dsa_indexer`.
 //!
 //! No function constants: the stream type picks a kernel by NAME (`_f16` or
 //! `_f32`), and every shape is a runtime argument, so every pipeline's
@@ -232,6 +233,99 @@ pub fn encode_crelu2(
         &[(u32_bytes(&n), 2), (f32_bytes(&clamp), 3)],
         (u64::from(n), 1, 1),
         (ELEMENTWISE_THREADS.min(u64::from(n)), 1, 1),
+    );
+    Ok(())
+}
+
+/// `kDsaMaxHeads` in the shader.
+pub const DSA_MAX_HEADS: u32 = 8;
+/// Keys per threadgroup in `dsa_score_keys_fp16`, one SIMD group each.
+const DSA_KEYS_PER_THREADGROUP: u64 = 8;
+
+/// LayerNorm over `rows` rows of `d` halfs with BF16 `weight` and `bias`.
+/// `out` may be `x`'s own range.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_layer_norm_bf16w(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    x: (&metal::Buffer, u64),
+    weight: (&metal::Buffer, u64),
+    bias: (&metal::Buffer, u64),
+    out: (&metal::Buffer, u64),
+    rows: u32,
+    d: u32,
+    eps: f32,
+) -> Result<(), GpuError> {
+    if d == 0 {
+        return Err(GpuError::InvalidInput(
+            "layer norm width must be positive".into(),
+        ));
+    }
+    if rows == 0 {
+        return Ok(());
+    }
+    let p = pipeline(context, "layer_norm_bf16w_fp16")?;
+    pass.encode_threadgroups(
+        &p,
+        &[
+            (x.0, 0, x.1),
+            (weight.0, 1, weight.1),
+            (bias.0, 2, bias.1),
+            (out.0, 3, out.1),
+        ],
+        &[(u32_bytes(&d), 4), (f32_bytes(&eps), 5)],
+        u64::from(rows),
+        READ_THREADS.min(u64::from(d).div_ceil(32) * 32),
+    );
+    Ok(())
+}
+
+/// `scores[t] = scale * sum_h relu(q[h] . k[t]) * w[h]` for one query row
+/// over `num_keys` cached keys. `q` is `[heads, head_dim]`, `k` `[num_keys,
+/// head_dim]`, `w` `[heads]`, all halfs; `scores` is `[num_keys]` FP32.
+///
+/// Selection is [`crate::encode_qsa_topk_positions_radix`] at
+/// `compress_ratio` 1, where a block is one token and the ragged tail is
+/// empty. `turbospark_compute::dsa_select` is the reference for the chain.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_dsa_score_keys(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    q: (&metal::Buffer, u64),
+    k: (&metal::Buffer, u64),
+    w: (&metal::Buffer, u64),
+    scores: (&metal::Buffer, u64),
+    heads: u32,
+    head_dim: u32,
+    num_keys: u32,
+    scale: f32,
+) -> Result<(), GpuError> {
+    if heads == 0 || heads > DSA_MAX_HEADS || head_dim == 0 {
+        return Err(GpuError::InvalidInput(format!(
+            "indexer shape {heads}x{head_dim}: heads must be in 1..={DSA_MAX_HEADS} \
+             and head_dim positive"
+        )));
+    }
+    if num_keys == 0 {
+        return Ok(());
+    }
+    let p = pipeline(context, "dsa_score_keys_fp16")?;
+    pass.encode_threadgroups(
+        &p,
+        &[
+            (q.0, 0, q.1),
+            (k.0, 1, k.1),
+            (w.0, 2, w.1),
+            (scores.0, 3, scores.1),
+        ],
+        &[
+            (u32_bytes(&heads), 4),
+            (u32_bytes(&head_dim), 5),
+            (u32_bytes(&num_keys), 6),
+            (f32_bytes(&scale), 7),
+        ],
+        u64::from(num_keys).div_ceil(DSA_KEYS_PER_THREADGROUP),
+        DSA_KEYS_PER_THREADGROUP * 32,
     );
     Ok(())
 }

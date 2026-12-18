@@ -2389,3 +2389,26 @@ the model repository's SGLang patch):
   residual stream is F32.
 - **Not compared with a reference run.** Parity is against this repository's
   own f32 CPU reference, up to the target head.
+
+## Mistral Large 5 kernels (`shaders/mistral5.metal`, `moe_gguf.metal`)
+
+Against oMLX's `patches/mistral_large5` (jundot/omlx#6567). Kernels only: no
+decode flow runs them yet, so nothing here has been measured on the real
+checkpoint.
+
+- **FP16 where the reference is BF16.** Projections, activations and the
+  expert sum are stored as halfs. The wide residual streams can be FP32, which
+  the decode flow must choose from the real streams' measured range.
+- **The head takes a half and returns FP32.** The reference casts its BF16
+  hidden state to FP32 (`unemb_logits_in_fp32`). Every normal-range BF16 value
+  up to 65504 is exact in FP16, so the input rounding adds nothing the
+  reference did not already lose. The logits stay FP32
+  (`dequant_int8_gemv_f32_simd`).
+- **INT8 router, raw BF16 upstream.** The router weight is requantized at
+  repack. Its top-10 ranking has not been compared with the BF16 weight.
+- **Routing is selected on the host.** Experts are streamed, so the ids are
+  read back anyway. There is no GPU top-10.
+- **The indexer ranks FP32 scores.** It reuses QSA's radix select at one-token
+  blocks, with equal scores keeping the lower position. The reference's native
+  GPU select ranks scores rounded to the query's dtype (BF16), so the two can
+  disagree on keys near the 2048th. Its `argpartition` fallback ranks FP32.

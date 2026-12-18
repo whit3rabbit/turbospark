@@ -31,6 +31,7 @@
 //! addressing. Q8_0 needs rows to be a whole number of 32 elements and Q4_K
 //! of 256, which is the only difference visible from the host.
 
+mod crelu2;
 mod ext;
 mod inkling;
 mod iq;
@@ -44,6 +45,7 @@ use crate::moe_decode::{
     constants_key, moe_function_constants, MoeExpertOffsets, RoutedBlobsBuffer,
 };
 
+pub use crelu2::{encode_moe_phase1_mxfp4_crelu2, encode_moe_phase2_mxfp4_sum};
 pub use ext::{encode_moe_phase1_ext, encode_moe_phase2_ext, MoeExtType};
 pub use inkling::{
     encode_inkling2_gguf_bind_rows, encode_inkling2_gguf_phase1, encode_inkling2_gguf_phase1_table,

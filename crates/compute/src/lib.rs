@@ -19,14 +19,15 @@ pub mod attention;
 /// Unlimited-OCR-2's DASH block routing and page2d RoPE (PORT-LOCAL host
 /// arithmetic, pinned to mlx-vlm by `tests/dash_oracle.rs`).
 pub mod dash;
+/// `mistral_large5`'s gated DeltaProduct (GDP) linear attention and its
+/// Mamba2-order gated output norm (PORT-LOCAL).
+pub mod dsa_indexer;
 /// BERT and XLM-RoBERTa encoder compute kernels.
 pub mod encoder;
 /// Gating and activation function compute kernels.
 pub mod gating;
 /// Gated-DeltaNet (GDN) linear-attention compute kernels.
 pub mod gdn;
-/// `mistral_large5`'s gated DeltaProduct (GDP) linear attention and its
-/// Mamba2-order gated output norm (PORT-LOCAL).
 pub mod gdp;
 /// `qwen4_exp`'s hyper-connection mix (PORT-LOCAL; not `HyperConnectionConfig`'s
 /// Sinkhorn-normalised mHC).
@@ -107,6 +108,7 @@ pub mod wht;
 pub mod wide_residual;
 
 pub use attention::{causal_attention, causal_attention_with_sinks, indexed_attention};
+pub use dsa_indexer::{dsa_score_keys, dsa_select};
 pub use encoder::{
     cls_pool_and_normalize, cosine_similarity, encoder_block_forward, encoder_embeddings_lookup,
     EncoderLayerWeights, EncoderReferenceConfig,
