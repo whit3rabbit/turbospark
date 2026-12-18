@@ -9,12 +9,26 @@
 //! drop the array bracket for a one-call turn, and vLLM's reference parser
 //! accepts both, so refusing the object shape would rescue-worthy output
 //! out of the native path for no reason.
+//!
+//! **THE TEKKEN-ERA FORMAT IS PER CALL, NOT AN ARRAY.** Mistral 5
+//! (`NemoChonk-Nano-95B-A7B`) writes `[TOOL_CALLS]NAME[ARGS]{json}` once per
+//! call, back to back, as its template renders history:
+//! `[TOOL_CALLS]get_weather[ARGS]{"city": "Oslo"}[TOOL_CALLS]get_time[ARGS]{..}`.
+//! The two shapes cannot be confused: an array body opens with `[` or `{`
+//! and a name never does, so [`MistralToolCallParser::parse`] picks the
+//! grammar from the body's first character.
 
 use std::collections::HashSet;
 
 use super::{is_valid_function_name, ParsedToolCall, MAXIMUM_BYTES};
+use crate::dialect::MISTRAL_ARGS_MARK;
 use crate::error::ToolCallParserError;
 use crate::json_value::JsonValue;
+
+/// The marker that opens every call of a turn. Between two named calls it
+/// arrives as text: the decoder decodes buffered ids with special tokens
+/// kept, and a caller parsing finished text sees it spelled out.
+const TOOL_CALLS_MARK: &str = "[TOOL_CALLS]";
 
 /// Mistral `[TOOL_CALLS]` body parser.
 pub struct MistralToolCallParser;
@@ -48,6 +62,9 @@ impl MistralToolCallParser {
             return Err(ToolCallParserError::Oversized);
         }
         let trimmed = text.trim_start();
+        if !trimmed.starts_with(['[', '{']) {
+            return parse_named_calls(trimmed, allowed_tools, id_generator);
+        }
         let (json, remainder) =
             leading_json_value(trimmed).ok_or(ToolCallParserError::Malformed)?;
         let value = JsonValue::parse(json).map_err(|_| ToolCallParserError::Malformed)?;
@@ -83,6 +100,57 @@ impl MistralToolCallParser {
             });
         }
         Ok((calls, remainder.to_string()))
+    }
+}
+
+/// The Tekken-era body: one or more `NAME[ARGS]{json}` calls, each after the
+/// first introduced by its own `[TOOL_CALLS]`. `text` is what follows the
+/// first marker, so it opens with a name.
+///
+/// The arguments are prefix-parsed like the array body, for the same reason:
+/// text after the last call is the caller's to route (the decoder emits it as
+/// content). Text BETWEEN calls has nowhere honest to go and is malformed, as
+/// is a name that is not offered, a missing `[ARGS]`, and arguments that are
+/// not one balanced JSON object -- which is also what refuses a body cut off
+/// mid-call, so a partial stream can never parse as a finished call.
+fn parse_named_calls(
+    text: &str,
+    allowed_tools: &HashSet<String>,
+    mut id_generator: impl FnMut() -> String,
+) -> Result<(Vec<ParsedToolCall>, String), ToolCallParserError> {
+    let mut calls = Vec::new();
+    let mut rest = text;
+    loop {
+        let (name, after_name) = rest
+            .split_once(MISTRAL_ARGS_MARK)
+            .ok_or(ToolCallParserError::Malformed)?;
+        // The template writes no whitespace around the name; a model that
+        // does is still naming the same tool.
+        let name = name.trim();
+        if !is_valid_function_name(name) || !allowed_tools.contains(name) {
+            return Err(ToolCallParserError::Malformed);
+        }
+        let after_name = after_name.trim_start();
+        if !after_name.starts_with('{') {
+            return Err(ToolCallParserError::Malformed);
+        }
+        let (json, remainder) =
+            leading_json_value(after_name).ok_or(ToolCallParserError::Malformed)?;
+        let arguments = JsonValue::parse(json).map_err(|_| ToolCallParserError::Malformed)?;
+        calls.push(ParsedToolCall {
+            id: id_generator(),
+            name: name.to_string(),
+            arguments_json: arguments.encoded(),
+            arguments,
+        });
+        match remainder.strip_prefix(TOOL_CALLS_MARK) {
+            Some(next) => rest = next,
+            // Prose followed by another call is text between calls.
+            None if remainder.contains(TOOL_CALLS_MARK) => {
+                return Err(ToolCallParserError::Malformed)
+            }
+            None => return Ok((calls, remainder.to_string())),
+        }
     }
 }
 
