@@ -76,6 +76,8 @@ mod dequant_int4_mma8;
 #[cfg(target_os = "macos")]
 mod dequant_int4_steel;
 #[cfg(target_os = "macos")]
+mod dequant_int4_tensorop;
+#[cfg(target_os = "macos")]
 mod dequant_int8_batch;
 #[cfg(target_os = "macos")]
 mod dequant_int8_gemv;
@@ -97,6 +99,8 @@ mod dequant_q5_k_gemv;
 mod dequant_q6_k_gemv;
 #[cfg(target_os = "macos")]
 mod dequant_q8_0_gemv;
+#[cfg(target_os = "macos")]
+mod device_caps;
 #[cfg(target_os = "macos")]
 mod device_memory;
 #[cfg(target_os = "macos")]
@@ -294,6 +298,10 @@ pub use dequant_int4_steel::{
     SteelTile, SMALL_N_MAX_ROWS, SMALL_N_MMA8_MAX_BATCH,
 };
 #[cfg(target_os = "macos")]
+pub use dequant_int4_tensorop::{
+    encode_dequant_int4_gemm_tensorop, tensorop_available, tensorop_supports,
+};
+#[cfg(target_os = "macos")]
 pub use dequant_int8_batch::{
     best_row_block_int8, encode_dequant_int8_gemm_resident,
     encode_dequant_int8_gemm_resident_blocked, INT8_MAX_BATCH_ROWS, INT8_MAX_GEMM_ROW_BLOCK,
@@ -363,6 +371,10 @@ pub use dequant_q8_0_gemv::{
     encode_dequant_q8_0_gemv_resident, encode_dequant_q8_0_gemv_resident_wide,
     encode_embed_lookup_q8_0, q8_0_row_bytes, Q8_0ResidentMatrix, Q8_0_BLOCK_BYTES,
     Q8_0_BLOCK_ELEMS,
+};
+#[cfg(target_os = "macos")]
+pub use device_caps::{
+    gpu_caps, has_neural_accelerators, GpuCaps, FIRST_NEURAL_ACCELERATOR_FAMILY,
 };
 #[cfg(target_os = "macos")]
 pub use device_memory::{process_footprint, recommended_max_working_set};
@@ -497,9 +509,10 @@ pub use moe_prefill_batch_gguf::{
 #[cfg(target_os = "macos")]
 pub use moe_prefill_grouped_gguf::{
     encode_moe_prefill_grouped_phase1_kquant, encode_moe_prefill_grouped_phase2_kquant,
-    encode_moe_prefill_grouped_reduce, group_routes, group_routes_with, GroupedRoutes,
-    MoeGroupChunk, RoutedBlobsGroupedBuffer, GROUPED_MMA_PAIRS, GROUPED_PAIRS,
-    MAX_GROUPED_BINDINGS,
+    encode_moe_prefill_grouped_reduce, encode_moe_prefill_grouped_tensorop_phase1_kquant,
+    encode_moe_prefill_grouped_tensorop_phase2_kquant, group_routes, group_routes_with,
+    grouped_tensorop_available, GroupedRoutes, MoeGroupChunk, RoutedBlobsGroupedBuffer,
+    GROUPED_MMA_PAIRS, GROUPED_PAIRS, MAX_GROUPED_BINDINGS,
 };
 #[cfg(target_os = "macos")]
 pub use moonshine_frontend::{

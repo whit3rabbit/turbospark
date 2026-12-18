@@ -30,6 +30,23 @@ pub const SOURCE: &str = concat!(
     include_str!("shaders/moe_prefill_grouped_gguf.metal")
 );
 
+/// [`SOURCE`] plus the tensor-op form of the grouped pair
+/// (`docs/designs/tensor-ops.md`). Not named `SOURCE`: it needs the Metal 4
+/// language, and `build.rs` precompiles every `SOURCE` at Metal 3.1.
+static GROUPED_TENSOR_OPS_MSL: &str = concat!(
+    include_str!("shaders/moe.metal"),
+    include_str!("shaders/dequant_q4_k.metal"),
+    include_str!("shaders/dequant_q5_k.metal"),
+    include_str!("shaders/dequant_q6_k.metal"),
+    include_str!("shaders/dequant_iq_lowbit_tables.metal"),
+    include_str!("shaders/dequant_iq.metal"),
+    include_str!("shaders/moe_gguf.metal"),
+    include_str!("shaders/moe_prefill_batch.metal"),
+    include_str!("shaders/moe_prefill_batch_gguf.metal"),
+    include_str!("shaders/moe_prefill_grouped_gguf.metal"),
+    include_str!("shaders/moe_prefill_grouped_tensorop.metal")
+);
+
 /// `kMaxGroupedBindings` in the shader. Covers every expert of a 512-expert
 /// layer, so the union cap is the cache's slot count.
 pub const MAX_GROUPED_BINDINGS: usize = 512;
@@ -41,6 +58,8 @@ pub const GROUPED_MMA_PAIRS: usize = 32;
 /// Weight rows one matrix-unit threadgroup covers (4 simdgroups of 8).
 const MMA_ROWS_PER_THREADGROUP: u64 = 32;
 const MMA_THREADS_PER_GROUP: u64 = 128;
+/// Weight rows one tensor-op threadgroup covers (`kGtoRows` in the shader).
+const TENSOROP_ROWS_PER_THREADGROUP: u64 = 32;
 
 const ROWS_PER_THREADGROUP: u64 = 8;
 const THREADS_PER_GROUP: u64 = 256;
@@ -196,6 +215,23 @@ fn phase2_kernel(kind: KquantPrefillType, mma: bool) -> &'static str {
     }
 }
 
+fn tensorop_kernels(kind: KquantPrefillType) -> (&'static str, &'static str) {
+    match kind {
+        KquantPrefillType::Q4K => (
+            "moe_prefill_grouped_tensorop_phase1_q4_k",
+            "moe_prefill_grouped_tensorop_phase2_q4_k",
+        ),
+        KquantPrefillType::Q5K => (
+            "moe_prefill_grouped_tensorop_phase1_q5_k",
+            "moe_prefill_grouped_tensorop_phase2_q5_k",
+        ),
+        KquantPrefillType::Q6K => (
+            "moe_prefill_grouped_tensorop_phase1_q6_k",
+            "moe_prefill_grouped_tensorop_phase2_q6_k",
+        ),
+    }
+}
+
 /// (rows per threadgroup, threads per threadgroup) of a grouped dispatch.
 fn grouped_shape(mma: bool) -> (u64, u64) {
     if mma {
@@ -236,16 +272,48 @@ pub fn encode_moe_prefill_grouped_phase1_kquant(
     use_silu: bool,
 ) -> Result<(), GpuError> {
     kquant_check(kind, "grouped phase 1", "d_dim", d_dim, top_k)?;
+    encode_phase1(
+        context,
+        pass,
+        SOURCE,
+        phase1_kernel(kind, groups.mma),
+        grouped_shape(groups.mma),
+        routed,
+        offsets,
+        x,
+        acts,
+        groups,
+        (d_dim, f_dim, top_k),
+        use_silu,
+    )
+}
+
+/// The dispatch every phase-1 form shares: same bindings, one threadgroup
+/// per `rows` weight rows per chunk.
+#[allow(clippy::too_many_arguments)]
+fn encode_phase1(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    source: &'static str,
+    function: &'static str,
+    (rows, threads): (u64, u64),
+    routed: &RoutedBlobsGroupedBuffer,
+    offsets: &MoeExpertOffsets,
+    x: (&metal::Buffer, u64),
+    acts: (&metal::Buffer, u64),
+    groups: GroupedRoutes<'_>,
+    (d_dim, f_dim, top_k): (u32, u32, u32),
+    use_silu: bool,
+) -> Result<(), GpuError> {
     if groups.chunk_count == 0 {
         return Ok(());
     }
     let pipeline = context.pipeline(
-        SOURCE,
-        phase1_kernel(kind, groups.mma),
+        source,
+        function,
         &moe_function_constants(use_silu),
         &constants_key(use_silu),
     )?;
-    let (rows, threads) = grouped_shape(groups.mma);
     pass.encode_threadgroups_3d(
         &pipeline,
         &[
@@ -288,16 +356,49 @@ pub fn encode_moe_prefill_grouped_phase2_kquant(
     use_silu: bool,
 ) -> Result<(), GpuError> {
     kquant_check(kind, "grouped phase 2", "f_dim", f_dim, top_k)?;
+    encode_phase2(
+        context,
+        pass,
+        SOURCE,
+        phase2_kernel(kind, groups.mma),
+        grouped_shape(groups.mma),
+        routed,
+        offsets,
+        acts,
+        routing_w,
+        terms,
+        groups,
+        (d_dim, f_dim, top_k),
+        use_silu,
+    )
+}
+
+/// The dispatch every phase-2 form shares.
+#[allow(clippy::too_many_arguments)]
+fn encode_phase2(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    source: &'static str,
+    function: &'static str,
+    (rows, threads): (u64, u64),
+    routed: &RoutedBlobsGroupedBuffer,
+    offsets: &MoeExpertOffsets,
+    acts: (&metal::Buffer, u64),
+    routing_w: (&metal::Buffer, u64),
+    terms: (&metal::Buffer, u64),
+    groups: GroupedRoutes<'_>,
+    (d_dim, f_dim, top_k): (u32, u32, u32),
+    use_silu: bool,
+) -> Result<(), GpuError> {
     if groups.chunk_count == 0 {
         return Ok(());
     }
     let pipeline = context.pipeline(
-        SOURCE,
-        phase2_kernel(kind, groups.mma),
+        source,
+        function,
         &moe_function_constants(use_silu),
         &constants_key(use_silu),
     )?;
-    let (rows, threads) = grouped_shape(groups.mma);
     pass.encode_threadgroups_3d(
         &pipeline,
         &[
@@ -319,6 +420,112 @@ pub fn encode_moe_prefill_grouped_phase2_kquant(
         (threads, 1, 1),
     );
     Ok(())
+}
+
+const TO_UNKNOWN: u8 = 0;
+const TO_AVAILABLE: u8 = 1;
+const TO_UNAVAILABLE: u8 = 2;
+static TENSOROP_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(TO_UNKNOWN);
+
+/// Whether the tensor-op grouped pair builds here (Metal 4, macOS 26+). The
+/// first call compiles one kernel; the answer is cached for the process and
+/// a failure is reported once on stderr.
+pub fn grouped_tensorop_available(context: &mut MetalContext, use_silu: bool) -> bool {
+    use std::sync::atomic::Ordering;
+    match TENSOROP_STATE.load(Ordering::Acquire) {
+        TO_AVAILABLE => return true,
+        TO_UNAVAILABLE => return false,
+        _ => {}
+    }
+    let ok = match context.pipeline(
+        GROUPED_TENSOR_OPS_MSL,
+        tensorop_kernels(KquantPrefillType::Q4K).0,
+        &moe_function_constants(use_silu),
+        &constants_key(use_silu),
+    ) {
+        Ok(_) => true,
+        Err(err) => {
+            eprintln!("tensor-op grouped MoE pair unavailable, keeping the current one: {err}");
+            false
+        }
+    };
+    TENSOROP_STATE.store(
+        if ok { TO_AVAILABLE } else { TO_UNAVAILABLE },
+        Ordering::Release,
+    );
+    ok
+}
+
+/// Phase 1 of the tensor-op grouped pair: the same outputs and bindings as
+/// [`encode_moe_prefill_grouped_phase1_kquant`], FP16 operands on Metal 4
+/// `matmul2d`, KL-bounded. Chunks must hold at most [`GROUPED_MMA_PAIRS`]
+/// pairs ([`group_routes_with`]); `groups.mma` is not read.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_moe_prefill_grouped_tensorop_phase1_kquant(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    kind: KquantPrefillType,
+    routed: &RoutedBlobsGroupedBuffer,
+    offsets: &MoeExpertOffsets,
+    x: (&metal::Buffer, u64),
+    acts: (&metal::Buffer, u64),
+    groups: GroupedRoutes<'_>,
+    d_dim: u32,
+    f_dim: u32,
+    top_k: u32,
+    use_silu: bool,
+) -> Result<(), GpuError> {
+    kquant_check(kind, "tensor-op grouped phase 1", "d_dim", d_dim, top_k)?;
+    encode_phase1(
+        context,
+        pass,
+        GROUPED_TENSOR_OPS_MSL,
+        tensorop_kernels(kind).0,
+        (TENSOROP_ROWS_PER_THREADGROUP, MMA_THREADS_PER_GROUP),
+        routed,
+        offsets,
+        x,
+        acts,
+        groups,
+        (d_dim, f_dim, top_k),
+        use_silu,
+    )
+}
+
+/// Phase 2 of the tensor-op grouped pair: the same F32 `terms` as
+/// [`encode_moe_prefill_grouped_phase2_kquant`], for the shared reduce.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_moe_prefill_grouped_tensorop_phase2_kquant(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    kind: KquantPrefillType,
+    routed: &RoutedBlobsGroupedBuffer,
+    offsets: &MoeExpertOffsets,
+    acts: (&metal::Buffer, u64),
+    routing_w: (&metal::Buffer, u64),
+    terms: (&metal::Buffer, u64),
+    groups: GroupedRoutes<'_>,
+    d_dim: u32,
+    f_dim: u32,
+    top_k: u32,
+    use_silu: bool,
+) -> Result<(), GpuError> {
+    kquant_check(kind, "tensor-op grouped phase 2", "f_dim", f_dim, top_k)?;
+    encode_phase2(
+        context,
+        pass,
+        GROUPED_TENSOR_OPS_MSL,
+        tensorop_kernels(kind).1,
+        (TENSOROP_ROWS_PER_THREADGROUP, MMA_THREADS_PER_GROUP),
+        routed,
+        offsets,
+        acts,
+        routing_w,
+        terms,
+        groups,
+        (d_dim, f_dim, top_k),
+        use_silu,
+    )
 }
 
 /// `y[t, d] = seed[t, d] + terms[t, 0, d] + ... + terms[t, top_k - 1, d]`,

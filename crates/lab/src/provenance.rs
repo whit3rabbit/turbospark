@@ -19,6 +19,15 @@ pub struct Provenance {
     pub exe_sha256: Option<String>,
     pub exe_path: Option<String>,
     pub chip: Option<String>,
+    /// Highest `MTLGPUFamilyAppleN` the GPU reports. Kernel cutoffs were
+    /// tuned on Apple9 (M4 Max), so a record from another family is not
+    /// evidence for them. Absent in records written before this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_family: Option<u32>,
+    /// Whether that family has per-core matrix units (M5-class, inferred
+    /// from the family; see `gpu::device_caps`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_neural_accelerators: Option<bool>,
     pub macos: Option<String>,
     pub macos_build: Option<String>,
     /// Xcode and Metal compiler versions (LAB-30): a compiler bump can move
@@ -95,12 +104,23 @@ pub fn collect() -> Provenance {
     if cfg!(feature = "ane-prefill") {
         features.push("ane-prefill".to_string());
     }
+    #[cfg(target_os = "macos")]
+    let caps = gpu::gpu_caps();
+    #[cfg(target_os = "macos")]
+    let (gpu_family, gpu_neural_accelerators) = (
+        caps.as_ref().map(|c| c.apple_family),
+        caps.as_ref().map(|c| c.neural_accelerators),
+    );
+    #[cfg(not(target_os = "macos"))]
+    let (gpu_family, gpu_neural_accelerators) = (None, None);
     Provenance {
         git_rev: git_rev(root),
         git_dirty: git_dirty(root),
         exe_sha256: exe.as_deref().and_then(sha256_file),
         exe_path: exe.map(|p| p.display().to_string()),
         chip: turbospark_bench::memory::chip_brand_string(),
+        gpu_family,
+        gpu_neural_accelerators,
         macos: capture("sw_vers", &["-productVersion"]),
         macos_build: capture("sw_vers", &["-buildVersion"]),
         toolchain_id: toolchain_id(
@@ -115,6 +135,31 @@ pub fn collect() -> Provenance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_family_fields_are_optional_and_recorded_here() {
+        // A record written before the fields existed still parses.
+        let old: Provenance = serde_json::from_value(serde_json::json!({
+            "git_rev": null, "git_dirty": null, "exe_sha256": null,
+            "exe_path": null, "chip": "Apple M4 Max", "macos": null,
+            "macos_build": null, "features": [], "turbospark_env": {}
+        }))
+        .unwrap();
+        assert_eq!(old.gpu_family, None);
+        assert_eq!(old.gpu_neural_accelerators, None);
+        #[cfg(target_os = "macos")]
+        if let Some(caps) = gpu::gpu_caps() {
+            // The record carries the probe's answer. No floor on the family:
+            // CI's virtual GPU reports Apple5.
+            let now = collect();
+            assert_eq!(now.gpu_family, Some(caps.apple_family), "{now:?}");
+            assert_eq!(
+                now.gpu_neural_accelerators,
+                Some(caps.neural_accelerators),
+                "{now:?}"
+            );
+        }
+    }
 
     #[test]
     fn toolchain_lines_join_and_absence_stays_absent() {

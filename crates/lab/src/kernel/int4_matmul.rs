@@ -1,6 +1,6 @@
 //! INT4 affine matmul at the install's own shapes: M one-row GEMVs against
-//! the scalar batched GEMM, both Steel tiles, the 8-row MMA tile and the
-//! small-N prefill route, over a sweep of M.
+//! the scalar batched GEMM, both Steel tiles, the 8-row MMA tile, the
+//! small-N prefill route and the Metal 4 tensor-op kernel, over a sweep of M.
 //!
 //! The port of `crates/gpu/tests/qwen38_int4_prefill_gemm_probe.rs` with the
 //! shapes taken from `ArchConfig` instead of Qwen3.8's constants, and the
@@ -10,9 +10,10 @@ use std::collections::BTreeMap;
 
 use gpu::{
     autorelease_pool, encode_dequant_int4_gemm_resident, encode_dequant_int4_gemm_small_n,
-    encode_dequant_int4_gemm_steel, encode_dequant_int4_gemv_resident,
-    encode_dequant_int4_mma8_resident, read_buffer_bytes, small_n_supports, steel_supports,
-    Int4ResidentMatrix, MetalContext, SteelTile, INT4_MMA8_MAX_ROWS, MAX_BATCH_ROWS,
+    encode_dequant_int4_gemm_steel, encode_dequant_int4_gemm_tensorop,
+    encode_dequant_int4_gemv_resident, encode_dequant_int4_mma8_resident, read_buffer_bytes,
+    small_n_supports, steel_supports, tensorop_available, tensorop_supports, Int4ResidentMatrix,
+    MetalContext, SteelTile, INT4_MMA8_MAX_ROWS, MAX_BATCH_ROWS,
 };
 use model_io::ArchConfig;
 use serde_json::json;
@@ -41,7 +42,7 @@ impl KernelBench for Int4Matmul {
     }
 
     fn describe(&self) -> &'static str {
-        "INT4 projections at the install's shapes: per-row GEMV, scalar GEMM, Steel tiles, MMA8 tile over M"
+        "INT4 projections at the install's shapes: per-row GEMV, scalar GEMM, Steel tiles, MMA8 tile, tensor-op over M"
     }
 
     fn cases(&self, subject: &Subject, _opts: &BenchOpts) -> Result<Vec<Case>, String> {
@@ -119,6 +120,10 @@ pub enum Arm {
     /// the Steel edge tile above. Timed at every M; only shapes
     /// `gpu::small_n_supports` takes (the 48-row GDN gates).
     SmallN,
+    /// The Metal 4 tensor-op GEMM (`TURBOSPARK_TENSOR_OPS`), the M5 matrix
+    /// unit path (`docs/designs/tensor-ops.md`). Unsupported where the OS
+    /// cannot compile Metal 4. On M4 it runs as shader code.
+    TensorOp,
 }
 
 impl Arm {
@@ -130,17 +135,19 @@ impl Arm {
             Arm::Steel(SteelTile::M64K32N64) => "steel_m64".into(),
             Arm::Mma8 => "mma8".into(),
             Arm::SmallN => "small_n".into(),
+            Arm::TensorOp => "tensorop".into(),
         }
     }
 }
 
-pub const ARMS: [Arm; 6] = [
+pub const ARMS: [Arm; 7] = [
     Arm::GemvPerRow,
     Arm::Scalar,
     Arm::Steel(SteelTile::M32K32N32),
     Arm::Steel(SteelTile::M64K32N64),
     Arm::Mma8,
     Arm::SmallN,
+    Arm::TensorOp,
 ];
 
 /// The config-derived INT4 shapes, the fallback when the resident index
@@ -279,6 +286,7 @@ pub fn run_shape_where(
     // install's real projections do not (the 48-row gated-DeltaNet gates):
     // callers of the engine fall back to the scalar GEMM there. The bench
     // records the arm as unsupported for that shape and times the rest.
+    let tensorop = tensorop_available(context);
     let supported: Vec<bool> = {
         let (buffer, scales, biases) = &mats[0];
         let w = Int4ResidentMatrix {
@@ -293,6 +301,7 @@ pub fn run_shape_where(
             .map(|arm| match arm {
                 Arm::Steel(tile) => steel_supports(&w, *tile),
                 Arm::SmallN => small_n_supports(&w),
+                Arm::TensorOp => tensorop && tensorop_supports(&w),
                 _ => true,
             })
             .collect()
@@ -511,6 +520,47 @@ fn encode_arm(
                 m,
             ))?;
         }
+        Arm::TensorOp => {
+            e(encode_dequant_int4_gemm_tensorop(
+                context,
+                pass,
+                w,
+                (x, 0),
+                (y, 0),
+                m,
+            ))?;
+        }
     }
     Ok(())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    /// The tensor-op arm is wired: where Metal 4 compiles it is timed at
+    /// every M, otherwise it is recorded as unsupported, never dropped.
+    #[test]
+    fn tensorop_arm_is_timed_or_reported_unsupported() {
+        let mut context = MetalContext::new().expect("Metal device");
+        let available = tensorop_available(&mut context);
+        let opts = BenchOpts {
+            rows: vec![1, 32, 64],
+            reps: 1,
+            ..BenchOpts::default()
+        };
+        let r = run_shape(&mut context, "t", 256, 1024, &opts).expect("bench runs");
+        let arm = r
+            .arms
+            .iter()
+            .find(|a| a.label == "tensorop")
+            .expect("tensorop arm recorded");
+        if available {
+            assert!(arm.unsupported.is_none(), "{:?}", arm.unsupported);
+            assert_eq!(arm.points.len(), 3, "one point per M");
+            assert!(arm.points.iter().all(|p| p.ms > 0.0));
+        } else {
+            assert!(arm.unsupported.is_some());
+        }
+    }
 }

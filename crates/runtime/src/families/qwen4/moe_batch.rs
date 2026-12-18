@@ -45,6 +45,38 @@ use crate::moe_prefill_pipeline::{
 use crate::real_forward_dispatch::router_topk_gemma4;
 use crate::real_forward_init::MappedResidency;
 use crate::real_forward_layout::{RoutedBlobLayout, RoutedLayerLayout};
+
+/// The grouped pair's phase-1 and phase-2 encoders, so the exact or MMA
+/// form and the tensor-op form share one call site.
+type GroupedPhase1 = fn(
+    &mut gpu::MetalContext,
+    &gpu::PassEncoder,
+    gpu::KquantPrefillType,
+    &gpu::RoutedBlobsGroupedBuffer,
+    &gpu::MoeExpertOffsets,
+    (&gpu::MetalBuffer, u64),
+    (&gpu::MetalBuffer, u64),
+    gpu::GroupedRoutes<'_>,
+    u32,
+    u32,
+    u32,
+    bool,
+) -> Result<(), gpu::GpuError>;
+type GroupedPhase2 = fn(
+    &mut gpu::MetalContext,
+    &gpu::PassEncoder,
+    gpu::KquantPrefillType,
+    &gpu::RoutedBlobsGroupedBuffer,
+    &gpu::MoeExpertOffsets,
+    (&gpu::MetalBuffer, u64),
+    (&gpu::MetalBuffer, u64),
+    (&gpu::MetalBuffer, u64),
+    gpu::GroupedRoutes<'_>,
+    u32,
+    u32,
+    u32,
+    bool,
+) -> Result<(), gpu::GpuError>;
 use crate::real_forward_types::{PhaseCounters, RealForwardError, MAX_PREFILL_BATCH};
 use crate::real_forward_utils::f16_slice_to_le_bytes;
 
@@ -423,7 +455,28 @@ pub(crate) fn encode_qwen4_layer_routed_prefill(
                 mma,
             };
             let routed = &g.blobs[usize::from(alt)];
-            gpu::encode_moe_prefill_grouped_phase1_kquant(
+            // TURBOSPARK_TENSOR_OPS=1 swaps the matrix-unit pair for its Metal
+            // 4 tensor-op form (FP16 operands, same chunks and terms; the M5
+            // matrix-unit path, docs/designs/tensor-ops.md). Only where the
+            // KL-bounded MMA pair already runs, which includes speculative
+            // verify while TURBOSPARK_QWEN4_VERIFY_MMA is on.
+            let tensorop = mma
+                && crate::real_forward_dispatch::tensor_ops()
+                && gpu::grouped_tensorop_available(context, use_silu);
+            let (encode_phase1, encode_phase2) = if tensorop {
+                foundation::engaged!("tensor_ops");
+                foundation::engaged!("qwen4_prefill_tensorop");
+                (
+                    gpu::encode_moe_prefill_grouped_tensorop_phase1_kquant as GroupedPhase1,
+                    gpu::encode_moe_prefill_grouped_tensorop_phase2_kquant as GroupedPhase2,
+                )
+            } else {
+                (
+                    gpu::encode_moe_prefill_grouped_phase1_kquant as GroupedPhase1,
+                    gpu::encode_moe_prefill_grouped_phase2_kquant as GroupedPhase2,
+                )
+            };
+            encode_phase1(
                 context,
                 &pass,
                 phase1,
@@ -438,7 +491,7 @@ pub(crate) fn encode_qwen4_layer_routed_prefill(
                 use_silu,
             )
             .map_err(gpu_err)?;
-            gpu::encode_moe_prefill_grouped_phase2_kquant(
+            encode_phase2(
                 context,
                 &pass,
                 phase2,
