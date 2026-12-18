@@ -158,6 +158,8 @@ fn int8_transcode_targets(family: ModelFamily) -> &'static [&'static str] {
         | ModelFamily::UnlimitedOcr2
         // No GGUF intake (`gguf_config` refuses it), so unreachable.
         | ModelFamily::Inkling2Loop
+        // MLX-safetensors intake only; no GGUF of it exists.
+        | ModelFamily::MistralLarge5
         // `lfm3` is DENSE like spark: no router, no shared-expert gate, and
         // its headwise `attn_gate` takes the BF16 default.
         | ModelFamily::Lfm3 => &[],

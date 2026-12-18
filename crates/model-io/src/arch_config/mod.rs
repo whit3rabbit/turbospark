@@ -13,6 +13,7 @@ mod sub_configs;
 pub use config::ArchConfig;
 pub use family::ModelFamily;
 pub use sub_configs::{
-    CompressedAttentionConfig, HyperConnectionConfig, LinearAttentionConfig, MlaConfig, PleConfig,
-    RopeScalingConfig, VisionConfig, VisionTowerKind, MAX_VISION_DEEPSTACK_MERGERS,
+    CompressedAttentionConfig, HyperConnectionConfig, LinearAttentionConfig, Mistral5Config,
+    MlaConfig, PleConfig, RopeScalingConfig, VisionConfig, VisionTowerKind,
+    MAX_VISION_DEEPSTACK_MERGERS, ML5_FFN_DENSE, ML5_FFN_MOE, ML5_FFN_NONE,
 };

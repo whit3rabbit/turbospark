@@ -10,6 +10,10 @@ use crate::real_forward_layout::{
 };
 use crate::real_forward_types::{DecodeScratch, PhaseCounters, RealForwardError, ROUTED_BANKS};
 
+/// Why a `mistral_large5` install does not open yet. One spelling for both
+/// refusal sites in this file.
+const MISTRAL5_NO_FLOW: &str = "the mistral_large5 family has no decode flow yet";
+
 /// What an open is for. Every public entry point opens [`OpenRole::Chat`];
 /// only `HiddenTrunk::open` opens a [`OpenRole::HeadlessTrunk`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +126,14 @@ impl RealForwardRunner {
 
         let manifest = model_io::load_manifest(dir, &expecting, model_io::DEFAULT_MAX_BYTES)
             .map_err(RealForwardError::Model)?;
+        // `mistral_large5` installs exist before its decode flow does. Refuse
+        // by name once the manifest has validated (so the install is known
+        // sound) and BEFORE the expert layout is read: its gateless blobs
+        // (`up`, `down`) are not a layout the generic routed reader knows, and
+        // failing there would read as a broken install.
+        if expecting.family == model_io::ModelFamily::MistralLarge5 {
+            return Err(RealForwardError::Unsupported(MISTRAL5_NO_FLOW.to_string()));
+        }
         // Bound the read by the validated manifest entry. `take` keeps a file
         // replacement or a lying local artifact from turning this into an
         // unbounded allocation between metadata validation and the read.
@@ -657,6 +669,11 @@ impl RealForwardRunner {
                 return Err(RealForwardError::Unsupported(
                     "the DeepSeek-V4-Flash family has no decode flow yet".to_string(),
                 ));
+            }
+            // Refused right after the manifest loads, above; this arm keeps
+            // the match exhaustive and says the same thing if that moves.
+            model_io::ModelFamily::MistralLarge5 => {
+                return Err(RealForwardError::Unsupported(MISTRAL5_NO_FLOW.to_string()));
             }
             // Its own flow (`families/inkling2/`): 48 layer applications per
             // token over 24 physical layers, so it owns its KV and conv state

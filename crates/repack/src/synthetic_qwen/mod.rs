@@ -5,7 +5,7 @@ mod dense_arch;
 mod dense_tensors;
 mod drama3;
 mod moe;
-mod moe_mxfp4;
+pub(crate) mod moe_mxfp4;
 #[cfg(test)]
 mod quantize_on_install_moe_tests;
 #[cfg(test)]

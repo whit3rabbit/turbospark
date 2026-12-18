@@ -1448,6 +1448,7 @@ fn parse_qwen_family_config(json: &str, family: ModelFamily) -> Result<ArchConfi
         ple,
         short_conv_kernel_size: 0,
         rope_freq_factors: Vec::new(),
+        mistral5: model_io::Mistral5Config::NONE,
     })
 }
 

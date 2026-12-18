@@ -118,8 +118,8 @@ pub fn orchestrate_gemma4_checkpoint_sharded(
     let expert_stride = expert_stride_from_headers(shards, arch, quant, &plan.routed)?;
     let mut layers = Vec::new();
     if !plan.routed.is_empty() {
-        // From the first MoE layer: see `expert_stride_from_headers`.
-        for layer in arch.num_dense_leading_layers as usize..arch.num_layers as usize {
+        // The routed layers only: see `expert_stride_from_headers`.
+        for layer in arch.routed_layers() {
             let (blobs, _used) = plan_one_expert_layer(shards, arch, quant, &plan.routed, layer)?;
             layers.push(blobs);
         }
@@ -368,6 +368,12 @@ fn int8_force_targets(family: ModelFamily) -> &'static [&'static str] {
         // the router GEMV reads, exactly as Flint's BF16 one is. The ranking
         // this produces is a property to measure against the F16 original.
         ModelFamily::Deepseek2 => &[".mlp.gate.weight"],
+        // `mistral_large5`'s router is a raw BF16 [512, hidden] gate, forced
+        // to the INT8 affine the router GEMV reads, as Flint's. Its top-10 of
+        // 512 with a score-space bias is selection-sensitive, so the ranking
+        // is a property to MEASURE against the BF16 original before any
+        // quality claim.
+        ModelFamily::MistralLarge5 => &[".mlp.gate.weight"],
         _ => &[],
     }
 }
@@ -485,6 +491,22 @@ fn read_one_resident_entry(
 ) -> Result<(ResidentEntrySpec, Vec<(String, usize)>), Gemma4Error> {
     let t = shards.info(name)?;
     let base = name.strip_suffix(".weight").unwrap_or(name);
+    // `parse_mistral_large5_quantization` re-expresses an affine-default
+    // block as mxfp4-default with affine overrides, which is exact only while
+    // every quantized trunk tensor carries its own entry. One that does not
+    // resolves to mxfp4 here; refuse it rather than decode affine codes as
+    // E2M1.
+    if t.dtype == "U32"
+        && name.ends_with(".weight")
+        && arch.family == ModelFamily::MistralLarge5
+        && quant.is_mxfp4(base)
+    {
+        return Err(Gemma4Error::UnsupportedDtype {
+            tensor: name.to_string(),
+            dtype: "a quantized trunk tensor with no per-tensor quantization entry                     (mistral_large5 admits mxfp4 on routed experts only)"
+                .to_string(),
+        });
+    }
     if t.dtype == "U32" && name.ends_with(".weight") && quant.is_mxfp4(base) {
         // No resident MXFP4 GEMV exists, so the matrix is written as the
         // BF16 it decodes to, which is exact (`mlx_mxfp4`'s header).

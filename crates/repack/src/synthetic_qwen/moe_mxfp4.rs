@@ -64,7 +64,7 @@ fn mxfp4_pair(name: &str, rows: usize, cols: usize, seed: u64) -> Vec<Tensor> {
 }
 
 /// The rank-3 routed-expert form of [`mxfp4_pair`], expert axis first.
-fn expert_mxfp4_pair(
+pub(crate) fn expert_mxfp4_pair(
     name: &str,
     experts: usize,
     rows: usize,

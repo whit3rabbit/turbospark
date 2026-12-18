@@ -204,6 +204,7 @@ pub fn parse_gemma4_config(json: &str) -> Result<ArchConfig, Gemma4Error> {
         vision: VisionConfig::NONE,
         short_conv_kernel_size: 0,
         rope_freq_factors: Vec::new(),
+        mistral5: model_io::Mistral5Config::NONE,
         ple: PleConfig::NONE,
     })
 }

@@ -68,6 +68,7 @@ pub fn gemma2_2b() -> ArchConfig {
         swiglu_limit: 0.0,
         rope_scaling: RopeScalingConfig::NONE,
         rope_freq_factors: Vec::new(),
+        mistral5: crate::Mistral5Config::NONE,
         vision: VisionConfig::NONE,
         short_conv_kernel_size: 0,
         ple: PleConfig::NONE,

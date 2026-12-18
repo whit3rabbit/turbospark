@@ -498,6 +498,9 @@ pub fn family_dispatches_steering(family: model_io::ModelFamily) -> bool {
         // the wrong side of it would steer a per-stream mix rather than the
         // stream. Decide it with the flow, not ahead of it.
         F::Qwen4Exp => false,
+        // No decode flow yet, and its three wide-residual streams pose
+        // `qwen4_exp`'s question (a gated write into several streams).
+        F::MistralLarge5 => false,
     }
 }
 

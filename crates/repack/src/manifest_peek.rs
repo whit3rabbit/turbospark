@@ -161,6 +161,29 @@ pub fn peek_manifest_arch(model_dir: &Path) -> Result<ArchConfig, String> {
         eos_token_id: m.ple_eos_token_id.unwrap_or(0),
     };
     arch.short_conv_kernel_size = m.short_conv_kernel_size.unwrap_or(0);
+    // `mistral_large5`, on the same zero-fallback rule. The FFN-kind list
+    // decides which layers route, so a corrupt entry is refused here rather
+    // than narrowed by `as u8` into a plausible kind.
+    arch.mistral5 = model_io::Mistral5Config {
+        ffn_layer_kinds: m
+            .ml5_ffn_layer_kinds
+            .clone()
+            .unwrap_or_default()
+            .iter()
+            .map(|&v| {
+                u8::try_from(v).map_err(|_| format!("ml5FfnLayerKinds entry {v} is not a kind"))
+            })
+            .collect::<Result<Vec<u8>, String>>()?,
+        dense_intermediate_size: m.ml5_dense_intermediate_size.unwrap_or(0),
+        num_residual_streams: m.ml5_num_residual_streams.unwrap_or(0),
+        wide_residual_max_forget: m.ml5_wide_residual_max_forget.unwrap_or(0.0),
+        num_householder: m.ml5_num_householder.unwrap_or(0),
+        moe_latent_size: m.ml5_moe_latent_size.unwrap_or(0),
+        activation_clamp: m.ml5_activation_clamp.unwrap_or(0.0),
+        index_n_heads: m.ml5_index_n_heads.unwrap_or(0),
+        index_head_dim: m.ml5_index_head_dim.unwrap_or(0),
+        index_top_k: m.ml5_index_top_k.unwrap_or(0),
+    };
     // Multi-head latent attention (`deepseek2`) and the dense lead, resolved
     // on the same zero-fallback rule as the three blocks above.
     arch.mla = model_io::MlaConfig {

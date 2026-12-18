@@ -29,16 +29,17 @@ pub fn expert_stride_from_headers(
     }
     let expert_count = arch.num_experts as u64;
     let mut max_blob = 0u64;
-    // Routed blobs exist only from the first MoE layer on: a dense lead
-    // (`flint`'s two `mlp_only_layers`) has none, and writing them is
-    // positional (blob `k` is layer `lead + k`), matching the GGUF walk.
-    // Zero for every other family, so their loop is unchanged.
-    for layer in arch.num_dense_leading_layers as usize..arch.num_layers as usize {
+    // Routed blobs exist only on the routed layers: a dense lead (`flint`'s
+    // two `mlp_only_layers`) has none, `mistral_large5` interleaves dense,
+    // FFN-less and MoE layers, and writing them is positional (blob `k` is
+    // `routed_layers()[k]`), matching the GGUF walk. Every family without an
+    // interleave routes `lead..num_layers`, so their loop is unchanged.
+    for layer in arch.routed_layers() {
         let bundle = routed.get(&layer).ok_or_else(|| {
             Gemma4Error::MissingTensor(format!("layer {layer} routed-expert bundle"))
         })?;
         let mut blob = 0u64;
-        for role in ["gate", "up", "down"] {
+        for &role in routed_roles(arch) {
             let name = *bundle
                 .get(role)
                 .ok_or_else(|| Gemma4Error::MissingTensor(format!("layer {layer} {role}_proj")))?;
@@ -77,6 +78,29 @@ pub fn expert_stride_from_headers(
         max_blob = max_blob.max(blob);
     }
     Ok(max_blob.div_ceil(GTURBO_PAGE_BYTES) * GTURBO_PAGE_BYTES)
+}
+
+/// The routed projections one expert carries, in blob order. `mistral_large5`
+/// experts are gateless (`relu2` on the up projection, no `silu(gate) * up`),
+/// so they have two planes; every other family has three. The order is the
+/// blob's byte order, so it is part of the install format.
+pub(crate) fn routed_roles(arch: &ArchConfig) -> &'static [&'static str] {
+    if arch.family == model_io::ModelFamily::MistralLarge5 {
+        &["up", "down"]
+    } else {
+        &["gate", "up", "down"]
+    }
+}
+
+/// Checkpoint layer `layer`'s blob position: blob files are numbered by
+/// position among the routed layers (`ArchConfig::routed_layers`), not by
+/// checkpoint layer.
+fn blob_position(arch: &ArchConfig, layer: usize) -> Result<usize, Gemma4Error> {
+    arch.routed_position(layer).ok_or_else(|| {
+        Gemma4Error::Config(format!(
+            "layer {layer} is not a routed layer of this architecture"
+        ))
+    })
 }
 
 /// The width of one routed projection, which must be one a routed kernel
@@ -146,20 +170,34 @@ pub fn plan_one_expert_layer(
             .ok_or_else(|| Gemma4Error::MissingTensor(format!("layer {layer} {role}_proj")))?;
         Ok(name.strip_suffix(".weight").unwrap_or(name))
     };
-    let mxfp4 = ["gate", "up", "down"]
+    let mxfp4 = routed_roles(arch)
         .iter()
         .map(|r| base_of(r).map(|b| quant.is_mxfp4(b)))
         .collect::<Result<Vec<_>, _>>()?;
     if mxfp4.iter().all(|&m| m) {
-        let (mut blobs, used) =
-            plan_mxfp4_expert_layer(shards, bundle, experts, layer, expert_count)?;
-        blobs.layer = layer - arch.num_dense_leading_layers as usize;
+        let (mut blobs, used) = plan_mxfp4_expert_layer(
+            shards,
+            bundle,
+            experts,
+            layer,
+            expert_count,
+            routed_roles(arch),
+        )?;
+        blobs.layer = blob_position(arch, layer)?;
         return Ok((blobs, used));
     }
     if mxfp4.iter().any(|&m| m) {
         return Err(Gemma4Error::UnsupportedDtype {
             tensor: format!("layer {layer} routed experts"),
             dtype: "mxfp4 mixed with affine across gate/up/down".to_string(),
+        });
+    }
+    // The affine walk below lays out three planes; a gateless expert has no
+    // affine reader (`parse_mistral_large5_quantization` refuses one too).
+    if routed_roles(arch).len() != 3 {
+        return Err(Gemma4Error::UnsupportedDtype {
+            tensor: format!("layer {layer} routed experts"),
+            dtype: "affine gateless experts (only mxfp4 is wired)".to_string(),
         });
     }
 
@@ -351,7 +389,7 @@ pub fn plan_one_expert_layer(
     // stays the checkpoint index because it keys the tensor lookup; only the
     // blob's label is positional. See `gguf_checkpoint/mod.rs`. Zero lead for
     // every other family, so this is the identity for them.
-    let position = layer - arch.num_dense_leading_layers as usize;
+    let position = blob_position(arch, layer)?;
     Ok((
         LayerBlobs {
             layer: position,
@@ -361,8 +399,8 @@ pub fn plan_one_expert_layer(
     ))
 }
 
-/// The MLX mxfp4 sibling of the affine walk above: three sub-tensors per
-/// expert, `gate`, `up`, `down`, each re-blocked to GGUF MXFP4 with dtype
+/// The MLX mxfp4 sibling of the affine walk above: one sub-tensor per role
+/// (`gate`, `up`, `down`, or `up`, `down` for a gateless expert), each re-blocked to GGUF MXFP4 with dtype
 /// `"mxfp4"` and logical shape `[out, in]` -- what the GGUF writer records
 /// for `gpt-oss`, so `routed_layouts_from_layout` classifies the layer as
 /// `GgufMxfp4` (no `gate_scales`) and resolves no bias planes.
@@ -372,11 +410,12 @@ fn plan_mxfp4_expert_layer(
     mut experts: Vec<ExpertBlob>,
     layer: usize,
     expert_count: usize,
+    roles: &'static [&'static str],
 ) -> Result<(LayerBlobs, u64), Gemma4Error> {
     let mut blob_used = 0u64;
-    let mut role_plans = Vec::with_capacity(3);
-    let mut prefetch_names = Vec::with_capacity(6);
-    for role in ["gate", "up", "down"] {
+    let mut role_plans = Vec::with_capacity(roles.len());
+    let mut prefetch_names = Vec::with_capacity(2 * roles.len());
+    for &role in roles {
         let name = *bundle
             .get(role)
             .ok_or_else(|| Gemma4Error::MissingTensor(format!("layer {layer} {role}_proj")))?;

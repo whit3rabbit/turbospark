@@ -924,3 +924,79 @@ impl PleConfig {
         self.layer_ids.iter().map(|id| id - 1).collect()
     }
 }
+
+/// `mistral_large5`'s per-layer FFN kind: no FFN block at all.
+pub const ML5_FFN_NONE: u8 = 0;
+/// `mistral_large5`'s per-layer FFN kind: one dense clamped-ReLU2 FFN.
+pub const ML5_FFN_DENSE: u8 = 1;
+/// `mistral_large5`'s per-layer FFN kind: the shortcut latent MoE.
+pub const ML5_FFN_MOE: u8 = 2;
+
+/// The `mistral_large5` (Mistral 5 / NemoChonk) family extension, or
+/// [`Mistral5Config::NONE`].
+///
+/// A grouped struct with a `NONE` for [`PleConfig`]'s reason. Every field is
+/// a SHAPE or a constant of the layer graph that no shared `ArchConfig` field
+/// carries. Behaviours the flow hardcodes (sigmoid routing, bias in score
+/// space, renormalised top-k, NoPE, Mamba2-order gated norm) are refused at
+/// parse when a checkpoint differs, not stored, so there is nothing here for
+/// a flow to forget to read.
+///
+/// The two floats are short decimals (0.1 and 16.0). `arch_validation`
+/// compares them with `!=` after a serde_json round trip, which holds for a
+/// decimal of few digits; a test beside the baseline pins both.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mistral5Config {
+    /// One entry per layer: [`ML5_FFN_NONE`], [`ML5_FFN_DENSE`] or
+    /// [`ML5_FFN_MOE`]. Empty for every other family. A second per-layer
+    /// array beside `full_attention_layer_mask` because the FFN kind does not
+    /// follow the mixer kind here: GDP layers carry all three.
+    pub ffn_layer_kinds: Vec<u8>,
+    /// Width of the dense clamped-ReLU2 FFN (`intermediate_size`, 12288).
+    /// Separate from `ArchConfig::intermediate_size`, which is the SHARED
+    /// expert's width (4096) on this family as on every other.
+    pub dense_intermediate_size: i64,
+    /// Wide-residual stream count (`num_residual_streams`, 3).
+    pub num_residual_streams: i64,
+    /// Retention floor of a wide-residual write (`wide_residual_max_forget`,
+    /// 0.1): `retention = 1 - max_forget * sigmoid(-retention_logit)`.
+    pub wide_residual_max_forget: f64,
+    /// Householder steps per token in a gated-DeltaProduct layer
+    /// (`linear_num_householder`, 3). One step is exactly gated DeltaNet.
+    pub num_householder: i64,
+    /// Width of the latent space the routed experts run in
+    /// (`moe_latent_size`, 768). `routed_expert_down_proj` maps hidden to it
+    /// and `routed_expert_up_proj` maps it back.
+    pub moe_latent_size: i64,
+    /// `c * tanh(x / c)` before the squared ReLU
+    /// (`activation_tanh_clamp_scale`, 16.0).
+    pub activation_clamp: f64,
+    /// DSA lightning-indexer query heads (`index_n_heads`, 4).
+    pub index_n_heads: i64,
+    /// DSA lightning-indexer head width (`index_head_dim`, 128).
+    pub index_head_dim: i64,
+    /// Positions a full-attention layer attends to once the context is
+    /// longer (`index_topk`, 2048). At or below it, attention is dense.
+    pub index_top_k: i64,
+}
+
+impl Mistral5Config {
+    /// Not a `mistral_large5` install, which is every other family.
+    pub const NONE: Mistral5Config = Mistral5Config {
+        ffn_layer_kinds: Vec::new(),
+        dense_intermediate_size: 0,
+        num_residual_streams: 0,
+        wide_residual_max_forget: 0.0,
+        num_householder: 0,
+        moe_latent_size: 0,
+        activation_clamp: 0.0,
+        index_n_heads: 0,
+        index_head_dim: 0,
+        index_top_k: 0,
+    };
+
+    /// True when this install is a `mistral_large5` one.
+    pub fn is_active(&self) -> bool {
+        !self.ffn_layer_kinds.is_empty()
+    }
+}

@@ -54,6 +54,7 @@ fn toy_arch() -> turbospark_model_io::ArchConfig {
         vision: turbospark_model_io::VisionConfig::NONE,
         short_conv_kernel_size: 0,
         rope_freq_factors: Vec::new(),
+        mistral5: turbospark_model_io::Mistral5Config::NONE,
         ple: turbospark_model_io::PleConfig::NONE,
     }
 }

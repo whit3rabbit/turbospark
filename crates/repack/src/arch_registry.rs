@@ -385,6 +385,12 @@ const SUPPORTED_HF: &[(&str, ModelFamily)] = &[
     // llama.cpp port instead (`docs/FLINT_PHASE0.md`). No `_text` row: the
     // config is flat, with no `text_config` wrapper to carry one.
     ("flint", ModelFamily::Flint),
+    // Mistral 5 (NemoChonk). Read off
+    // `mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp`, whose root
+    // and `text_config` both say `mistral_large5`
+    // (`MistralLarge5ForConditionalGeneration`). Exact equality keeps the
+    // `mistral` row (dense Mistral on the llama flow) apart from this one.
+    ("mistral_large5", ModelFamily::MistralLarge5),
     // `mlx-community/Unlimited-OCR-2-4bit` spells `model_type` `unlimited-ocr`
     // like the row above, and is told apart by its `sparse_attention_config`
     // key. A bare model_type cannot see that key, so the split lives in

@@ -1,0 +1,177 @@
+//! The tiny `mistral_large5` install, end to end through the real checkpoint
+//! walk: the re-expressed quantization block, gateless MXFP4 expert blobs
+//! numbered by routed position, the F32 tensors with no `.weight` suffix, and
+//! the MTP head, Pixtral tower and projector left out by name.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use model_io::ModelFamily;
+use turbospark_repack::{
+    build_synthetic_mistral5_install, gguf_mxfp4_row_bytes, peek_manifest_arch,
+};
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Resident dtype tags (`crates/runtime/src/real_forward_layout.rs`).
+const DTYPE_RAW_BF16: u8 = 1;
+const DTYPE_INT8: u8 = 5;
+
+fn build(name: &str) -> (PathBuf, model_io::ArchConfig) {
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!(
+        "turbospark-ml5-synthetic-{name}-{}-{n}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let arch = build_synthetic_mistral5_install(&dir, 64, "ml5-toy").expect("writes");
+    (dir, arch)
+}
+
+#[test]
+fn the_manifest_loads_validates_and_peeks_back() {
+    let (dir, arch) = build("manifest");
+    assert_eq!(arch.family, ModelFamily::MistralLarge5);
+    assert_eq!(arch.full_attention_layer_mask, vec![7, 1, 7, 7]);
+    assert_eq!(arch.mistral5.ffn_layer_kinds, vec![1, 2, 0, 2]);
+    assert_eq!(arch.routed_layers(), vec![1, 3]);
+    let manifest =
+        model_io::load_manifest(&dir, &arch, model_io::DEFAULT_MAX_BYTES).expect("validates");
+    // Every `ml5*` field round-trips (AGENTS.md Gotcha 24).
+    assert_eq!(peek_manifest_arch(&dir).expect("peek"), arch);
+    let quant = manifest.quant.expect("quant object");
+    assert_eq!(quant.routed_expert.scheme, "gguf");
+    assert_eq!(quant.routed_expert.ggml_type.as_deref(), Some("mxfp4"));
+    for (slot, s) in [
+        ("embedding", &quant.embedding),
+        ("attention", &quant.attention),
+        ("sharedExpert", &quant.shared_expert),
+    ] {
+        assert_eq!(
+            (s.scheme.as_str(), s.weight_bits, s.group_size),
+            ("affine", 8, 64),
+            "{slot}"
+        );
+    }
+    // The router ships raw BF16 and is forced to the INT8 the GEMV reads.
+    assert_eq!(
+        (
+            quant.router.scheme.as_str(),
+            quant.router.weight_bits,
+            quant.router.group_size
+        ),
+        ("affine", 8, 64)
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Two planes per expert, `up` then `down`, as GGUF MXFP4 blocks; blob
+/// positions 0 and 1 hold checkpoint layers 1 and 3.
+#[test]
+fn experts_are_gateless_mxfp4_blobs_at_routed_positions() {
+    let (dir, arch) = build("experts");
+    let layout =
+        model_io::load_packed_experts_layout(&dir, model_io::DEFAULT_MAX_BYTES).expect("layout");
+    let positions: Vec<usize> = layout.layers.iter().map(|l| l.layer).collect();
+    assert_eq!(positions, vec![0, 1]);
+    let inter = arch.moe_intermediate_size as usize;
+    let latent = arch.mistral5.moe_latent_size as usize;
+    let up_bytes = (inter * gguf_mxfp4_row_bytes(latent)) as u64;
+    let down_bytes = (latent * gguf_mxfp4_row_bytes(inter)) as u64;
+    for layer in &layout.layers {
+        assert_eq!(layer.experts.len(), arch.num_experts as usize);
+        for expert in &layer.experts {
+            let roles: Vec<&str> = expert.sub_tensors.keys().map(String::as_str).collect();
+            assert_eq!(roles, ["down", "up"], "layer {}", layer.layer);
+            for (role, size) in [("up", up_bytes), ("down", down_bytes)] {
+                let sub = &expert.sub_tensors[role];
+                assert_eq!(sub.dtype, "mxfp4", "{role}");
+                assert_eq!(sub.size, size, "{role}");
+            }
+            assert_eq!(expert.sub_tensors["up"].offset, 0, "up is the first plane");
+            assert_eq!(expert.sub_tensors["down"].offset, up_bytes);
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn residents_carry_the_trunk_and_nothing_left_out() {
+    let (dir, _arch) = build("resident");
+    let index = model_io::load_resident_index(&dir.join("model_weights.bin")).expect("index");
+    let lm = "language_model.model";
+    for (name, dtype) in [
+        (format!("{lm}.embed_tokens.weight"), DTYPE_INT8),
+        ("language_model.lm_head.weight".to_string(), DTYPE_INT8),
+        (
+            format!("{lm}.layers.0.self_attn.wqkv_gate.weight"),
+            DTYPE_INT8,
+        ),
+        (format!("{lm}.layers.0.mlp.w1.weight"), DTYPE_INT8),
+        (
+            format!("{lm}.layers.1.self_attn.qkv_proj.weight"),
+            DTYPE_INT8,
+        ),
+        (
+            format!("{lm}.layers.1.self_attn.indexer.wq_b.weight"),
+            DTYPE_INT8,
+        ),
+        (
+            format!("{lm}.layers.1.mlp.shared_experts.w1.weight"),
+            DTYPE_INT8,
+        ),
+        (
+            format!("{lm}.layers.3.mlp.routed_expert_down_proj.weight"),
+            DTYPE_INT8,
+        ),
+        (format!("{lm}.layers.1.mlp.gate.weight"), DTYPE_INT8),
+        (
+            format!("{lm}.layers.0.self_attn.conv1d.weight"),
+            DTYPE_RAW_BF16,
+        ),
+        (
+            format!("{lm}.layers.0.self_attn.w_decay_beta.weight"),
+            DTYPE_RAW_BF16,
+        ),
+        // F32 in the checkpoint, no `.weight` suffix (Gotcha 26), narrowed.
+        (format!("{lm}.layers.0.self_attn.A_log"), DTYPE_RAW_BF16),
+        (format!("{lm}.layers.0.self_attn.dt_bias"), DTYPE_RAW_BF16),
+        (format!("{lm}.layers.1.mlp.router_biases"), DTYPE_RAW_BF16),
+        (
+            format!("{lm}.layers.1.mlp.shortcut_wide_residual.read_logit"),
+            DTYPE_RAW_BF16,
+        ),
+        (
+            format!("{lm}.layers.2.attention_wide_residual.retention_logit"),
+            DTYPE_RAW_BF16,
+        ),
+        (
+            format!("{lm}.wide_residual_readout.read_logit"),
+            DTYPE_RAW_BF16,
+        ),
+    ] {
+        let entry = index
+            .entries
+            .get(&name)
+            .unwrap_or_else(|| panic!("{name} missing"));
+        assert_eq!(entry.dtype, dtype, "{name}");
+    }
+    // Layer 2 has no FFN, so no FFN tensors.
+    assert!(!index
+        .entries
+        .keys()
+        .any(|k| k.starts_with(&format!("{lm}.layers.2.mlp."))));
+    for left_out in [
+        "language_model.mtp.",
+        "vision_tower.",
+        "multi_modal_projector.",
+        ".switch_mlp.",
+    ] {
+        assert!(
+            !index.entries.keys().any(|k| k.contains(left_out)),
+            "{left_out} reached the resident file"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

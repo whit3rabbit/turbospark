@@ -46,13 +46,13 @@ pub use classify::{
     drop_gemma4_unified_audio, split_qwen4_fused_hc_down, Gemma4Bucket, DFLASH_PREFIX, MTP_PREFIX,
     VISION_INSTALL_PREFIX, VISION_PREFIX, VISION_SOURCE_PREFIXES,
 };
-pub(crate) use config::parse_quantization_admitting;
 pub use config::{
     is_supported_affine_shape, parse_gemma4_config, parse_gemma4_quantization,
     parse_qwen4_quantization, parse_qwen_gdn_dense_quantization, qwen4_admits_affine_shape,
     qwen_gdn_dense_admits_affine_shape, reexpressed_affine_bits, Gemma4Error, Gemma4Quant,
     QuantMode, AFFINE_1BIT_GROUP_SIZE, AFFINE_2BIT_GROUP_SIZE, AFFINE_GROUP_SIZE,
 };
+pub(crate) use config::{parse_quantization_admitting, MXFP4_BITS, MXFP4_GROUP_SIZE};
 pub use expert_blobs::{expert_stride_from_headers, plan_one_expert_layer};
 pub use hadamard::{parse_prism_hadamard, PrismHadamard};
 pub use manifest_quant::{gemma4_manifest_quant, manifest_quant, manifest_quant_for};
@@ -446,8 +446,8 @@ fn write_gemma4_install_streamed_in_place(
         arch.num_experts as usize,
     )?;
     writer.set_quant(manifest_quant(quant, arch.family));
-    // From the first MoE layer: see `expert_stride_from_headers`.
-    for layer in arch.num_dense_leading_layers as usize..arch.num_layers as usize {
+    // The routed layers only: see `expert_stride_from_headers`.
+    for layer in arch.routed_layers() {
         let (blobs, used) = plan_one_expert_layer(shards, arch, quant, &plan.routed, layer)?;
         writer.write_layer(&blobs)?;
         progress(&format!(

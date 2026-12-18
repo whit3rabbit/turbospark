@@ -373,11 +373,30 @@ pub enum ModelFamily {
     /// family; refuses the TurboQuant KV path, which does not apply the cap.
     /// Facts: the header read in `arch_baselines/gemma2.rs`.
     Gemma2,
+    /// Mistral 5 (`model_type: "mistral_large5"`,
+    /// `MistralLarge5ForConditionalGeneration`): NemoChonk-Nano-95B-A7B.
+    /// Witnessed on `mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp`;
+    /// reference implementation jundot/omlx#6567
+    /// (`omlx/patches/mistral_large5/`).
+    ///
+    /// **ITS OWN FLOW.** 40 layers: 32 gated DeltaProduct (mask 7, three
+    /// Householder delta steps per token) and 8 NoPE multi-query attention
+    /// layers with a DSA lightning indexer past 2048 positions. Three
+    /// wide-residual streams instead of one residual. A second per-layer
+    /// array picks the FFN: none, a dense clamped-ReLU2 FFN, or a shortcut
+    /// latent MoE (512 MXFP4 experts in a 768-wide latent, top-10 sigmoid
+    /// routing with a selection-only bias, one shared expert). The router
+    /// reads the streams BEFORE the mixer runs. All of it lives in
+    /// [`super::sub_configs::Mistral5Config`].
+    ///
+    /// Not related to [`ModelFamily::Llama`], which carries dense Mistral and
+    /// Mixtral: those are plain GQA with RoPE.
+    MistralLarge5,
 }
 
 impl ModelFamily {
-    /// Exhaustive list of all 21 model families.
-    pub const ALL: [ModelFamily; 21] = [
+    /// Exhaustive list of all 22 model families.
+    pub const ALL: [ModelFamily; 22] = [
         ModelFamily::Gemma4,
         ModelFamily::QwenGdnMoe,
         ModelFamily::DeepseekV4Flash,
@@ -399,6 +418,7 @@ impl ModelFamily {
         ModelFamily::Gemma3,
         ModelFamily::Inkling2Loop,
         ModelFamily::Gemma2,
+        ModelFamily::MistralLarge5,
     ];
 
     /// Returns static string identifier for the model family.
@@ -461,6 +481,8 @@ impl ModelFamily {
             // New, and it matches the HF `model_type` ("inkling2_loop").
             ModelFamily::Inkling2Loop => "inkling2_loop",
             ModelFamily::Gemma2 => "gemma2",
+            // New, and it matches the HF `model_type` ("mistral_large5").
+            ModelFamily::MistralLarge5 => "mistral_large5",
         }
     }
 
@@ -488,6 +510,7 @@ impl ModelFamily {
             "gemma3" => Some(ModelFamily::Gemma3),
             "inkling2_loop" => Some(ModelFamily::Inkling2Loop),
             "gemma2" => Some(ModelFamily::Gemma2),
+            "mistral_large5" => Some(ModelFamily::MistralLarge5),
             _ => None,
         }
     }
@@ -522,9 +545,10 @@ mod tests {
                 ModelFamily::Gemma3 => 18,
                 ModelFamily::Inkling2Loop => 19,
                 ModelFamily::Gemma2 => 20,
+                ModelFamily::MistralLarge5 => 21,
             };
             assert_eq!(idx, expected_idx);
         }
-        assert_eq!(ModelFamily::ALL.len(), 21);
+        assert_eq!(ModelFamily::ALL.len(), 22);
     }
 }

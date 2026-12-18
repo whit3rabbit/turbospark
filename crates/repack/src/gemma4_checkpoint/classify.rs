@@ -87,6 +87,10 @@ pub const MTP_PREFIX: &str = "mtp.";
 /// `VISION_INSTALL_PREFIX`, and the two differ on purpose (see there).
 pub const VISION_PREFIX: &str = "vision_tower.";
 
+/// Where `mistral_large5` keeps its MTP head: inside the language model, not
+/// at the top level as [`MTP_PREFIX`].
+pub const MISTRAL5_MTP_PREFIX: &str = "language_model.mtp.";
+
 /// The prefix the tower's resident tensors carry in the WRITTEN install.
 ///
 /// Shorter than the source's, and the rename is load-bearing twice over.
@@ -626,7 +630,10 @@ pub fn routed_marker(family: ModelFamily) -> &'static str {
         | ModelFamily::Deepseek2
         | ModelFamily::Flint
         // The MLX conversion's stacked `switch_mlp` planes, as Flint's.
-        | ModelFamily::UnlimitedOcr2 => ".mlp.switch_mlp.",
+        | ModelFamily::UnlimitedOcr2
+        // `mistral_large5` stacks its experts the same way, but with TWO
+        // planes and no gate: `mlp.switch_mlp.{w1,w2}` [512, ...].
+        | ModelFamily::MistralLarge5 => ".mlp.switch_mlp.",
         // `inkling2_loop` does not go through this classifier: its experts are
         // one stacked tensor per projection (`mlp.experts.w13_weight`), which
         // its own repack splits into blobs. A marker that matches nothing is
@@ -788,6 +795,15 @@ pub fn classify_for_family(name: &str, num_layers: usize, family: ModelFamily) -
                 return bucket;
             }
         }
+        // `mistral_large5`'s MTP head lives INSIDE `language_model.`
+        // (`language_model.mtp.layers.0.mlp.switch_mlp.*`), so it must be
+        // claimed before the routed check: its `layers.0` would otherwise
+        // file the head's 512 experts as trunk layer 0's. No draft flow runs
+        // it yet, so it is left out like `qwen4_exp`'s head, and the install
+        // must be re-streamed the day one lands.
+        if family == ModelFamily::MistralLarge5 && name.starts_with(MISTRAL5_MTP_PREFIX) {
+            return Gemma4Bucket::ExcludedMultimodal;
+        }
         // A prism Hadamard sign vector, before the LmResident fallback that
         // would otherwise claim it (see [`Gemma4Bucket::HadamardSign`]).
         if name.ends_with(".signs") {
@@ -801,7 +817,16 @@ pub fn classify_for_family(name: &str, num_layers: usize, family: ModelFamily) -
             return Gemma4Bucket::Unknown;
         }
         if looks_routed {
-            let role = if name.contains(".gate_proj.") {
+            // Gateless `relu2` experts: `w1` is the up side, `w2` the down.
+            let role = if family == ModelFamily::MistralLarge5 {
+                if name.contains(".switch_mlp.w1.") {
+                    Some("up")
+                } else if name.contains(".switch_mlp.w2.") {
+                    Some("down")
+                } else {
+                    None
+                }
+            } else if name.contains(".gate_proj.") {
                 Some("gate")
             } else if name.contains(".up_proj.") {
                 Some("up")
@@ -909,6 +934,11 @@ pub fn classify_for_family(name: &str, num_layers: usize, family: ModelFamily) -
         )
     {
         return Gemma4Bucket::VisionTower;
+    }
+    // `mistral_large5`'s Pixtral projector. The tower itself is dropped by
+    // the generic `vision_tower.` arm below; vision is a later phase.
+    if name.starts_with("multi_modal_projector.") && family == ModelFamily::MistralLarge5 {
+        return Gemma4Bucket::ExcludedMultimodal;
     }
     // LFM3-VL's projector sits beside its tower under `multi_modal_projector.`.
     if name.starts_with(super::vision_lfm3::LFM3_PROJECTOR_PREFIX) && family == ModelFamily::Lfm3 {
