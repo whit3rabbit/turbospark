@@ -116,6 +116,8 @@ mod gdn_shape;
 #[cfg(target_os = "macos")]
 mod gdn_state;
 #[cfg(target_os = "macos")]
+mod gdp;
+#[cfg(target_os = "macos")]
 mod gemv_bf16;
 #[cfg(target_os = "macos")]
 mod hadamard;
@@ -399,6 +401,8 @@ pub use gdn::{
 #[cfg(target_os = "macos")]
 pub use gdn_state::{GdnSnapshot, GdnStateManager};
 #[cfg(target_os = "macos")]
+pub use gdp::{encode_gdp_delta_step, encode_gdp_gated_norm, encode_gdp_qk_l2_norm, GdpShape};
+#[cfg(target_os = "macos")]
 pub use gemv_bf16::{encode_bf16_gemv_resident, encode_embed_lookup_bf16, Bf16ResidentMatrix};
 #[cfg(target_os = "macos")]
 pub use hadamard::{
@@ -611,8 +615,15 @@ pub use foundation::TokenId;
 #[cfg(target_os = "macos")]
 mod minimax_router;
 #[cfg(target_os = "macos")]
+mod mistral5;
+#[cfg(target_os = "macos")]
 pub use minimax_router::encode_minimax_router;
 
+#[cfg(target_os = "macos")]
+pub use mistral5::{
+    encode_crelu2, encode_wide_read2_rms, encode_wide_read_rms, encode_wide_write, WideShape,
+    WideStreamType, WIDE_MAX_STREAMS,
+};
 #[cfg(target_os = "macos")]
 mod music3;
 #[cfg(target_os = "macos")]
