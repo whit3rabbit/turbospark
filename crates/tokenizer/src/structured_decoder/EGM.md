@@ -10,7 +10,7 @@ Streaming assistant-output decoder: splits generated text and tokens into visibl
 
 ## Invariants
 - GLM and Kimi tool markers are ADDED but NOT SPECIAL tokens in the checkpoint table, so their arms match on text [glm.rs], [kimi.rs] (module docs).
-- Mistral's tool format has one special token and no closing one [mistral.rs] (module doc).
+- Mistral's tool format has one special token and no closing one [mistral.rs] (module doc). Tekken-era tables (Mistral 5) write `[TOOL_CALLS]NAME[ARGS]{json}` per call, so a second marker after an `[ARGS]` body closes and emits that call; their `[THINK]`/`[/THINK]` pair splits reasoning by id.
 - Muse Glimmer reasons on every turn regardless of `--reasoning`, so its arm is built unconditionally like Harmony's [muse.rs] (module doc).
 - `finish` returns `ToolCallParserError` when a tool call is left incomplete, except Harmony and Mistral, which have no in-stream closing token: `finish` closes and emits their pending call, so a consumer that skips `finish` drops it [mod.rs:StructuredAssistantDecoder::finish].
 - After any parser error the decoder stays failed and every later `consume` returns `Malformed` [mod.rs:StructuredAssistantDecoder::consume].

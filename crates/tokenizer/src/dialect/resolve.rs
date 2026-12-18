@@ -36,6 +36,18 @@ pub(crate) const MISTRAL_EOS_MARK: &str = "</s>";
 /// checkpoint that cannot emit the marker at all. Read off the real
 /// `mistral7b-dense.gturbo` install's table, where it is id 5.
 pub(crate) const MISTRAL_TOOL_CALLS_MARK: &str = "[TOOL_CALLS]";
+/// The reasoning pair of the Tekken-era tables (Mistral 5 /
+/// `mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp`, ids 34 / 35
+/// there). ADDED BUT NOT SPECIAL, like GLM's and Flint's think pair, so the
+/// decoder keys on the ids. OPTIONAL in the resolver for the same reason
+/// `[TOOL_CALLS]` is: no earlier Mistral table carries either.
+pub(crate) const MISTRAL_THINK_START_MARK: &str = "[THINK]";
+pub(crate) const MISTRAL_THINK_END_MARK: &str = "[/THINK]";
+/// Separates a call's name from its JSON arguments in the Tekken-era tool
+/// format `[TOOL_CALLS]name[ARGS]{json}` (id 32 on the same table, special).
+/// Its presence in a span body is what tells the decoder that a second
+/// `[TOOL_CALLS]` opens the next call rather than corrupting an array.
+pub(crate) const MISTRAL_ARGS_MARK: &str = "[ARGS]";
 pub(crate) const IM_START_MARK: &str = "<|im_start|>";
 /// Harmony's turn frame (ROADMAP M5). `<|start|>` is the witness because it
 /// opens every turn and appears in no other family's table; `<|return|>` is
