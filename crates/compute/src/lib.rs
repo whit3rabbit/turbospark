@@ -25,6 +25,9 @@ pub mod encoder;
 pub mod gating;
 /// Gated-DeltaNet (GDN) linear-attention compute kernels.
 pub mod gdn;
+/// `mistral_large5`'s gated DeltaProduct (GDP) linear attention and its
+/// Mamba2-order gated output norm (PORT-LOCAL).
+pub mod gdp;
 /// `qwen4_exp`'s hyper-connection mix (PORT-LOCAL; not `HyperConnectionConfig`'s
 /// Sinkhorn-normalised mHC).
 pub mod hyper_connection;
@@ -99,6 +102,9 @@ pub mod vision_gemma4;
 pub mod whisper;
 /// Walsh-Hadamard Transform (WHT) compute kernels.
 pub mod wht;
+/// `mistral_large5`'s wide residual streams and clamped squared ReLU
+/// (PORT-LOCAL).
+pub mod wide_residual;
 
 pub use attention::{causal_attention, causal_attention_with_sinks, indexed_attention};
 pub use encoder::{
@@ -110,6 +116,9 @@ pub use gating::{
     split_qkv,
 };
 pub use gdn::{gated_norm_sigmoid, sigmoid, silu, softplus, GdnDims, GdnReference, GDN_RMS_EPS};
+pub use gdp::{
+    gdp_delta_step, gdp_gates, gdp_qk_l2_norm, rms_norm_gated_group, GdpDims, GDP_L2_EPS,
+};
 pub use hyper_connection::{hc_inject_add, hc_mix};
 pub use kv_quant::{
     codebook, dequantize_row, midpoints, pack_lsb_first, packed_words, quantize_index,
@@ -192,6 +201,7 @@ pub use vision::{
     rope_vision_2d,
 };
 pub use wht::wht;
+pub use wide_residual::{crelu2, wide_read2_rms, wide_read_rms, wide_write, StreamDtype};
 
 /// Marker for the destination-selected compute strategy.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
