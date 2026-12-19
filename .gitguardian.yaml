@@ -5,3 +5,5 @@ secret:
   # high-entropy detector; the files hold no credentials.
   ignored_paths:
     - 'crates/audio/testdata/ace_step15_*/manifest.json'
+    # Same for ACE Music V1 Flash: the entry for tokens.npy is a checksum.
+    - 'crates/audio/testdata/ace_flash_dit/inputs.json'
