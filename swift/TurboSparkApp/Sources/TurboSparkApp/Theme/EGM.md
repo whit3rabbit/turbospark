@@ -24,6 +24,7 @@ DESIGN.md and `docs/design-system/` own the rules, and this directory owns the v
 - Colors, contrast, status
   - `AppThemeColor` and the `.appPage`, `.appSurface`, `.appElevated`, `.appText`, `.appSecondary`, `.appBorder`, `.appAccent`, `.appAccentText`, and the status and tint styles; `ResolvedAppTheme` surface, border, selection, and secondary-text colors [AppThemeColor.swift].
   - `AppStatusPalette`, `AppAccentText`, `ResolvedAppTheme.success`, `warning`, `danger`, the tints, `accentText`, `focusEdge`, and `View.appLinkTint()` [AppStatusColors.swift].
+  - `AppCategoricalPalette` (`textHex`) and `ResolvedAppTheme.category`, `categoryText`, `categories(count)`, drawn with `.appCategory(_:)` and `.appCategoryText(_:)`: eight hues for chart series, in a fixed order [AppCategoricalPalette.swift].
   - `AppContrast` (`ratio`, `luminance`, `blend`, `hex(of:)`) [AppContrast.swift].
 - Typography
   - `AppFontStep`, `AppFontDescriptor`, `AppFontCatalog` [AppFontCatalog.swift]; `AppFontRegistrar` [AppFontRegistrar.swift]; `View.themedFont`, `themedFont(fitting:)`, and `themedCode` [ThemedFont.swift].

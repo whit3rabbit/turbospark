@@ -446,12 +446,13 @@ struct MessageRowView: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
-                        // Assistant replies only: an `openui-lang` fence the
+                        // Assistant replies only: a `ui` fence the
                         // person pasted stays code. The card's button fills
                         // the composer and never sends.
                         .environment(\.genUiComposeDraft, { model.composeInChat($0) })
                         // Card control values survive this row being rebuilt.
                         .environment(\.genUiCardScope, message.id.uuidString)
+                        .environment(\.genUiIsRepairing, model.repairingGenUiMessageID == message.id)
                     }
 
                     imageAttachments

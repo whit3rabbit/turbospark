@@ -36,7 +36,8 @@ extension AppModel {
         guard !generating,
             !submitting,
             pendingToolCall == nil,
-            titleGenerationTask == nil
+            titleGenerationTask == nil,
+            genUiCardRepairTask == nil
         else { return }
 
         while let pending = pendingTitleGenerations.first {

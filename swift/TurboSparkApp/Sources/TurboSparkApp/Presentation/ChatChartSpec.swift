@@ -2,7 +2,8 @@ import CoreFoundation
 import Foundation
 
 /// The simple chart shapes a chat chart fence can draw natively with Swift
-/// Charts: categorical bar, line, pie or donut, with numeric values.
+/// Charts: categorical bar, line, area, pie or donut, with numeric values.
+/// `area` comes only from a `ui` card; no fence format here produces it.
 ///
 /// The fence formats are the ones the code block already previews through
 /// the web panel (`CodeBlockContainer.chartHTML`): a Chart.js config for
@@ -11,7 +12,7 @@ import Foundation
 /// parses to nil and keeps the existing code block plus web preview, because
 /// drawing a partial reading of a richer config would misstate the data.
 struct ChatChartSpec: Equatable {
-    enum Kind: Equatable { case bar, line, pie, donut }
+    enum Kind: Equatable { case bar, line, area, pie, donut }
 
     struct Series: Equatable {
         /// Nil only for a single unnamed series; several series need names
@@ -26,8 +27,10 @@ struct ChatChartSpec: Equatable {
     let series: [Series]
     /// Bars of several series stack instead of standing side by side.
     let isStacked: Bool
+    /// The plot's height in points when the author asked for one (a `ui` card).
+    var height: Double?
 
-    /// The theme has five non-neutral roles drawn at two strengths, so more
+    /// `ResolvedAppTheme.categories` has eight hues and two neutrals, so more
     /// series or slices than this would repeat a color.
     static let maxCategoricalColors = 10
     /// Bigger bodies are not "simple" and parsing them on every streamed
@@ -139,7 +142,7 @@ struct ChatChartSpec: Equatable {
 
     /// The checks both formats share. Each one guards a way the chart could
     /// silently say something the data does not.
-    private func validated() -> ChatChartSpec? {
+    func validated() -> ChatChartSpec? {
         guard !labels.isEmpty, labels.count <= Self.maxCategories,
               !series.isEmpty, series.count <= Self.maxCategoricalColors,
               series.allSatisfy({ $0.values.count == labels.count }),
@@ -152,7 +155,7 @@ struct ChatChartSpec: Equatable {
                   series[0].values.allSatisfy({ $0 >= 0 }),
                   series[0].values.reduce(0, +) > 0
             else { return nil }
-        case .bar, .line:
+        case .bar, .line, .area:
             if series.count > 1 {
                 let names = series.compactMap(\.name)
                 guard names.count == series.count, Set(names).count == names.count else { return nil }

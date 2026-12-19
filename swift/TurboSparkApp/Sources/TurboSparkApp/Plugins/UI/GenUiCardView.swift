@@ -12,96 +12,11 @@ import TurboSpark
 // re-renders the program through `GenUi.render` whenever a value changes, so
 // text, bars and button messages that read a `$variable` follow the controls.
 
-/// Fills the message box with a card's draft. Set by the transcript; nil
-/// elsewhere, where an `openui-lang` fence stays a code block.
-struct GenUiComposeDraftKey: EnvironmentKey {
-    static let defaultValue: (@MainActor (String) -> Void)? = nil
-}
-
-/// Names the transcript item a card belongs to (a message or tool call id),
-/// so the same program in two replies keeps two sets of values.
-struct GenUiCardScopeKey: EnvironmentKey {
-    static let defaultValue: String? = nil
-}
-
-extension EnvironmentValues {
-    var genUiComposeDraft: (@MainActor (String) -> Void)? {
-        get { self[GenUiComposeDraftKey.self] }
-        set { self[GenUiComposeDraftKey.self] = newValue }
-    }
-
-    var genUiCardScope: String? {
-        get { self[GenUiCardScopeKey.self] }
-        set { self[GenUiCardScopeKey.self] = newValue }
-    }
-}
-
-/// One card's control values. Only values the person changed are stored;
-/// a missing name renders the program's own default.
-@MainActor
-final class GenUiCardState: ObservableObject {
-    let key: String
-    private weak var store: GenUiCardStateStore?
-
-    @Published var values: [String: JSONValue] = [:] {
-        didSet { store?.remember(self) }
-    }
-
-    init(key: String, store: GenUiCardStateStore?) {
-        self.key = key
-        self.store = store
-    }
-}
-
-/// Process-wide memory of card control values for this app session. Not
-/// persisted: a relaunch shows each card at the model's defaults.
-@MainActor
-final class GenUiCardStateStore {
-    static let shared = GenUiCardStateStore()
-
-    /// Bounds memory in a long session. Only cards the person touched count,
-    /// so streaming partial programs (each a new key) never evict real ones.
-    let capacity: Int
-    private var states: [String: GenUiCardState] = [:]
-    private var order: [String] = []
-
-    init(capacity: Int = 256) {
-        self.capacity = capacity
-    }
-
-    static func key(scope: String?, source: String) -> String {
-        (scope ?? "") + "\u{1F}" + source
-    }
-
-    /// The stored state, or a fresh one that is kept only after its first write.
-    func state(for key: String) -> GenUiCardState {
-        states[key] ?? GenUiCardState(key: key, store: self)
-    }
-
-    var count: Int { states.count }
-
-    fileprivate func remember(_ state: GenUiCardState) {
-        guard states[state.key] == nil else { return }
-        states[state.key] = state
-        order.append(state.key)
-        while order.count > capacity {
-            states.removeValue(forKey: order.removeFirst())
-        }
-    }
-}
-
-/// Program text to a drawable card, or nil when nothing drawable rendered.
-enum GenUiCardSource {
-    static func card(_ source: String, isFinal: Bool, state: [String: JSONValue] = [:]) -> GenUiCard? {
-        guard let render = try? GenUi.render(source, isFinal: isFinal, state: state) else { return nil }
-        return GenUiTree.card(from: render)
-    }
-}
-
 @MainActor
 struct GenUiCardView: View {
     @Environment(\.genUiCardScope) private var scope
     let source: String
+    var library = GenUiLibrary.legacy
     let isFinal: Bool
     /// Draws the card surface. Off where the host is already a surface (the
     /// transcript's code block frame), so the card does not get two borders.
@@ -113,7 +28,7 @@ struct GenUiCardView: View {
 
     var body: some View {
         GenUiCardContent(
-            source: source, isFinal: isFinal, framed: framed, onCompose: onCompose,
+            source: source, library: library, isFinal: isFinal, framed: framed, onCompose: onCompose,
             cardState: store.state(for: GenUiCardStateStore.key(scope: scope, source: source)))
     }
 }
@@ -122,7 +37,9 @@ struct GenUiCardView: View {
 private struct GenUiCardContent: View {
     @Environment(\.appTheme) private var theme
     @Environment(\.locale) private var locale
+    @Environment(\.genUiIsRepairing) private var isRepairing
     let source: String
+    let library: GenUiLibrary
     let isFinal: Bool
     let framed: Bool
     let onCompose: (String) -> Void
@@ -134,14 +51,15 @@ private struct GenUiCardContent: View {
     }
 
     var body: some View {
-        if let card = GenUiCardSource.card(source, isFinal: isFinal, state: userState) {
+        if let card = GenUiCardSource.card(source, library: library, isFinal: isFinal, state: userState) {
             VStack(alignment: .leading, spacing: 10) {
-                if !card.title.isEmpty {
+                if card.drawsTitle, !card.title.isEmpty {
                     Text(verbatim: card.title)
                         .themedFont(.small, weight: .semibold)
                         .accessibilityAddTraits(.isHeader)
                 }
                 nodes(card.children, title: card.title)
+                notices(card)
                 Text("Interactive card from the assistant. It runs no code and reaches no network.", bundle: .module)
                     .themedFont(.tiny)
                     .foregroundStyle(.appSecondary)
@@ -151,6 +69,32 @@ private struct GenUiCardContent: View {
             .modifier(GenUiCardFrame(framed: framed))
             .accessibilityElement(children: .contain)
         }
+    }
+
+    /// A card that lost part of its program can show a wrong number with no
+    /// other sign of it, so the person is told.
+    @ViewBuilder
+    private func notices(_ card: GenUiCard) -> some View {
+        if library == .cards, card.hasProblems {
+            if isRepairing {
+                notice(Text("Fixing a problem in this card...", bundle: .module), symbol: "wrench.and.screwdriver")
+            } else {
+                notice(
+                    Text("Part of this card could not be read. A value may be wrong or missing.", bundle: .module),
+                    symbol: "exclamationmark.triangle")
+            }
+        }
+        if card.isTruncated {
+            notice(Text("Part of this card was left out because it is too large.", bundle: .module), symbol: "scissors")
+        }
+    }
+
+    private func notice(_ text: Text, symbol: String) -> some View {
+        Label { text.fixedSize(horizontal: false, vertical: true) } icon: {
+            Image(systemName: symbol).foregroundStyle(.appWarning).accessibilityHidden(true)
+        }
+        .themedFont(.small)
+        .foregroundStyle(.appText)
     }
 
     private func nodes(_ list: [GenUiNode], title: String) -> some View {
@@ -185,6 +129,7 @@ private struct GenUiCardContent: View {
                 .labelsHidden()
                 .disabled(c.binding == nil)
                 .accessibilityValue(Text(verbatim: valueText(c)))
+                if !c.marks.isEmpty { GenUiMarksView(control: c) }
             }
         case .stepper(let c):
             // One row: the arrows sit beside the value they change.
@@ -223,16 +168,131 @@ private struct GenUiCardContent: View {
             tableView(header: header, rows: rows)
         case .bars(let barsTitle, let items):
             barsView(title: barsTitle, items: items)
-        case .button(let label, let steps):
-            let composes = steps.contains { if case .compose = $0 { return true } else { return false } }
-            Button {
-                run(steps, title: title)
-            } label: {
-                Text(verbatim: label)
-            }
-            .appAction(.secondary, size: .small)
-            .help(composes ? Text("Adds this to the message box. Nothing is sent until you send it.", bundle: .module) : Text(verbatim: label))
+        case .button(let label, let steps, let role, let look):
+            button(label, steps: steps, role: role, look: look, title: title)
+        case .chart, .scatter, .dataTable:
+            dataRow(node, title: title)
+        case .input, .choice, .checkbox:
+            inputRow(node)
+        case .list(let items, let marker, let isTimeline):
+            GenUiListView(items: items, marker: marker, isTimeline: isTimeline) { flow($0, title: title) }
+        case .title, .prose, .phrase, .badge, .markdown, .quote, .code, .divider, .spacer:
+            wordsRow(node)
+        case .column, .row, .grid, .panel:
+            layoutRow(node, title: title)
         }
+    }
+
+    // MARK: The `ui` library. One builder per group keeps each small enough
+    // for the type checker.
+
+    @ViewBuilder
+    private func layoutRow(_ node: GenUiNode, title: String) -> some View {
+        switch node {
+        case .column(let kids, let gap, let align):
+            column(kids, gap: gap, align: align, title: title)
+                .frame(maxWidth: .infinity, alignment: Alignment(horizontal: align.horizontal, vertical: .top))
+        case .row(let kids, let row):
+            GenUiRowLayout(gap: row.gap, align: row.align, justify: row.justify, wraps: row.wraps) {
+                nodes(kids, title: title)
+            }
+        case .grid(let kids, let columns, let minWidth, let gap):
+            GenUiGridLayout(columns: columns, minWidth: minWidth * textScale, gap: gap) { nodes(kids, title: title) }
+        case .panel(let kids, let panel):
+            Group {
+                if panel.isRow {
+                    GenUiRowLayout(
+                        gap: panel.gap ?? 8, align: panel.align ?? .center, justify: panel.justify, wraps: panel.wraps
+                    ) { nodes(kids, title: title) }
+                } else {
+                    column(kids, gap: panel.gap, align: panel.align ?? .start, title: title)
+                }
+            }
+            .environment(\.genUiIsNested, true)
+            .modifier(GenUiPanelSurface(panel: panel, textScale: textScale))
+        default: EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func column(_ kids: [GenUiNode], gap: Double?, align: GenUiAlign, title: String) -> some View {
+        if let gap {
+            VStack(alignment: align.horizontal, spacing: gap) { nodes(kids, title: title) }
+        } else {
+            GenUiFlowColumn(nodes: kids, align: align) { AnyView(row($0, title: title)) }
+        }
+    }
+
+    private func flow(_ kids: [GenUiNode], title: String) -> AnyView {
+        AnyView(GenUiFlowColumn(nodes: kids, align: .start) { AnyView(row($0, title: title)) })
+    }
+
+    /// Columns are sized for the default text, so they widen with it.
+    private var textScale: CGFloat { max(1, theme.uiFontDescriptor.size / 16) }
+
+    @ViewBuilder
+    private func wordsRow(_ node: GenUiNode) -> some View {
+        switch node {
+        case .title(let text, let size, let tone):
+            Text(verbatim: text)
+                .themedFont(size.step, weight: .semibold)
+                .foregroundStyle(tone.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+        case .prose(let text, let style): GenUiProseView(text: text, style: style)
+        case .phrase(let parts, let style): GenUiPhraseView(parts: parts, style: style)
+        case .badge(let label, let tone): GenUiBadgeView(label: label, tone: tone)
+        case .markdown(let text): GenUiMarkdownView(text: text)
+        case .quote(let text, let cite): GenUiQuoteView(text: text, cite: cite)
+        case .code(let code, let language): GenUiCodeView(code: code, language: language)
+        case .divider: Divider()
+        case .spacer: Color.clear.frame(minWidth: 0, maxWidth: .infinity).frame(height: 0).accessibilityHidden(true)
+        default: EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func inputRow(_ node: GenUiNode) -> some View {
+        switch node {
+        case .input(let input): GenUiInputView(input: input, write: write)
+        case .choice(let choice): GenUiChoiceView(choice: choice, write: write)
+        case .checkbox(let label, let binding, let value, let strikes):
+            GenUiCheckboxView(label: label, binding: binding, value: value, strikes: strikes, write: write)
+        default: EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func dataRow(_ node: GenUiNode, title: String) -> some View {
+        switch node {
+        case .dataTable(let table): GenUiTableView(table: table) { AnyView(row($0, title: title)) }
+        case .chart(let spec): ChatChartView(spec: spec, fillsHeight: true)
+        case .scatter(let spec): GenUiScatterView(spec: spec)
+        default: EmptyView()
+        }
+    }
+
+    private func button(
+        _ label: String, steps: [GenUiStep], role: GenUiButtonRole, look: GenUiButtonLook, title: String
+    ) -> some View {
+        let composes = steps.contains { if case .compose = $0 { return true } else { return false } }
+        return Button(role: role == .destructive ? .destructive : nil) {
+            run(steps, title: title)
+        } label: {
+            // The bezel recolors its label, so the danger color sits on the text.
+            Group {
+                if role == .destructive, !look.isDisabled {
+                    Text(verbatim: label).foregroundStyle(.appDanger)
+                } else {
+                    Text(verbatim: label)
+                }
+            }
+            .themedFont(look.isLarge ? .callout : .small)
+            .frame(maxWidth: look.isBlock ? .infinity : nil)
+        }
+        .appAction(role.action, size: theme.genUiControlSize(look.isLarge ? .regular : .small))
+        .disabled(look.isDisabled)
+        .help(composes ? Text("Adds this to the message box. Nothing is sent until you send it.", bundle: .module) : Text(verbatim: label))
     }
 
     /// Only a bound control writes, and only to its own `$name`.
@@ -260,7 +320,13 @@ private struct GenUiCardContent: View {
     }
 
     private func valueText(_ c: GenUiNumberControl) -> String {
-        GenUiTree.formatted(c.value, step: c.step, locale: locale) + (c.unit.isEmpty ? "" : " " + c.unit)
+        let number = GenUiTree.formatted(c.value, step: c.step, locale: locale)
+        switch c.unitStyle {
+        // "$" goes before the number and the rest of "$/month" after it.
+        case .prefix: return String(c.unit.prefix(1)) + number + c.unit.dropFirst()
+        case .tight: return number + c.unit
+        case .spaced: return number + (c.unit.isEmpty ? "" : " " + c.unit)
+        }
     }
 
     /// A native slider. Its tick marks only help while there are few stops:

@@ -7,7 +7,7 @@ Rendering and text-preparation helpers for chat transcripts and attachments. It 
 - Markdown views:
   - `ChatMessageMarkdownView` (MarkdownUI `Markdown` with `Theme.turboSpark(ui:code:palette:onPreviewHTML:)`; `AppFontDescriptor.markdownFamily`) [ChatMessageMarkdownView.swift:ChatMessageMarkdownView].
   - `CodeBlockContainer` (language tag, Preview, Copy; static `chartHTML(language:code:)` builds echarts or Chart.js preview pages) [ChatMessageMarkdownView.swift:CodeBlockContainer].
-  - `ChatChartSpec` (`parse(language:code:)` reads the simple bar, line, pie or donut subset of the same Chart.js and ECharts fences, nil otherwise; `summary(locale:)`) and `ChatChartView` (Swift Charts, offline, theme colors, chart descriptor) [ChatChartSpec.swift, ChatChartView.swift].
+  - `ChatChartSpec` (`parse(language:code:)` reads the simple bar, line, pie or donut subset of the same Chart.js and ECharts fences, nil otherwise; `summary(locale:)`) and `ChatChartView` (Swift Charts, offline, categorical colors, legend, values under the pointer, chart descriptor) [ChatChartSpec.swift, ChatChartView.swift, ChatChartParts.swift].
   - `CodeSyntaxHighlighter` (`family(forLanguage:)`, `highlight(_:language:)` returns nil for unknown languages or oversize blocks, `maxHighlightLength`, `Family`, `TokenKind`) [CodeSyntaxHighlighter.swift:CodeSyntaxHighlighter].
   - `MarkdownTableGrid` (`segments(in:)` splits prose from tables, `parse`, `sorted(byColumn:direction:)`, `sortedRowIndices`, `tsv(range:)`, `csv()`, `markdown`) [MarkdownTableGrid.swift:MarkdownTableGrid].
   - `MessageContentPreview` (`make(_:...)` returns a head+tail `Preview` for long text, else nil) [MessageContentPreview.swift:MessageContentPreview].

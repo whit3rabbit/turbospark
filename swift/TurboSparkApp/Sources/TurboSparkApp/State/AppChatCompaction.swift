@@ -375,6 +375,7 @@ extension AppModel {
         chatID: UUID, project: AppProject?, focus: String?, trigger: String, keepRecent: Int,
         requestReasoning: GenerateOptions.Reasoning? = nil
     ) async -> CompactionOutcome {
+        await interruptGenUiCardRepairForForeground()
         await interruptTitleGenerationForForeground()
         guard !Task.isCancelled else { return .cancelled }
         let session = self.session

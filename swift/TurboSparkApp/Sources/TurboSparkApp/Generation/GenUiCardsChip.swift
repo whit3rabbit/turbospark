@@ -25,7 +25,7 @@ struct GenUiCardsChip: View {
             model.persistSettingsDebounced()
         }
         .help(Text(
-            "Teaches the model to add sliders, tables and charts to a reply. The app draws them itself: a card runs no code and reaches no network, and a button only fills the message box. Adds about 2,300 tokens to every request.",
+            "Teaches the model to add sliders, tables and charts to a reply. The app draws them itself: a card runs no code and reaches no network, and a button only fills the message box. Adds about 4,200 tokens to every request.",
             bundle: .module))
         .accessibilityValue(isOn ? Text("On", bundle: .module) : Text("Off", bundle: .module))
     }

@@ -585488,133 +585488,133 @@
         }
       }
     },
-    "Teaches the model to add sliders, tables and charts to a reply. The app draws them itself: a card runs no code and reaches no network, and a button only fills the message box. Adds about 2,300 tokens to every request.": {
+    "Teaches the model to add sliders, tables and charts to a reply. The app draws them itself: a card runs no code and reaches no network, and a button only fills the message box. Adds about 4,200 tokens to every request.": {
       "extractionState": "manual",
       "localizations": {
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يعلّم النموذج إضافة أشرطة تمرير وجداول ومخططات إلى الرد. يرسمها التطبيق بنفسه: لا تشغّل البطاقة أي شيفرة ولا تصل إلى أي شبكة، والزر يملأ مربع الرسالة فقط. يضيف نحو 2300 رمز إلى كل طلب."
+            "value": "يعلّم النموذج إضافة أشرطة تمرير وجداول ومخططات إلى الرد. يرسمها التطبيق بنفسه: لا تشغّل البطاقة أي شيفرة ولا تصل إلى أي شبكة، والزر يملأ مربع الرسالة فقط. يضيف نحو 4200 رمز إلى كل طلب."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bringt dem Modell bei, einer Antwort Schieberegler, Tabellen und Diagramme hinzuzufügen. Die App zeichnet sie selbst: Eine Karte führt keinen Code aus und greift nicht auf das Netzwerk zu, und eine Schaltfläche füllt nur das Nachrichtenfeld. Fügt jeder Anfrage etwa 2.300 Token hinzu."
+            "value": "Bringt dem Modell bei, einer Antwort Schieberegler, Tabellen und Diagramme hinzuzufügen. Die App zeichnet sie selbst: Eine Karte führt keinen Code aus und greift nicht auf das Netzwerk zu, und eine Schaltfläche füllt nur das Nachrichtenfeld. Fügt jeder Anfrage etwa 4.200 Token hinzu."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Teaches the model to add sliders, tables and charts to a reply. The app draws them itself: a card runs no code and reaches no network, and a button only fills the message box. Adds about 2,300 tokens to every request."
+            "value": "Teaches the model to add sliders, tables and charts to a reply. The app draws them itself: a card runs no code and reaches no network, and a button only fills the message box. Adds about 4,200 tokens to every request."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enseña al modelo a añadir controles deslizantes, tablas y gráficos a una respuesta. La app los dibuja por sí misma: una tarjeta no ejecuta código ni accede a la red, y un botón solo rellena el cuadro de mensaje. Añade unos 2300 tokens a cada solicitud."
+            "value": "Enseña al modelo a añadir controles deslizantes, tablas y gráficos a una respuesta. La app los dibuja por sí misma: una tarjeta no ejecuta código ni accede a la red, y un botón solo rellena el cuadro de mensaje. Añade unos 4200 tokens a cada solicitud."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apprend au modèle à ajouter des curseurs, des tableaux et des graphiques à une réponse. L'app les dessine elle-même : une carte n'exécute aucun code et n'accède à aucun réseau, et un bouton remplit seulement la zone de message. Ajoute environ 2 300 jetons à chaque requête."
+            "value": "Apprend au modèle à ajouter des curseurs, des tableaux et des graphiques à une réponse. L'app les dessine elle-même : une carte n'exécute aucun code et n'accède à aucun réseau, et un bouton remplit seulement la zone de message. Ajoute environ 4 200 jetons à chaque requête."
           }
         },
         "he": {
           "stringUnit": {
             "state": "translated",
-            "value": "מלמד את המודל להוסיף מחוונים, טבלאות ותרשימים לתשובה. האפליקציה מציירת אותם בעצמה: כרטיס אינו מריץ קוד ואינו ניגש לרשת, וכפתור רק ממלא את תיבת ההודעה. מוסיף כ-2,300 טוקנים לכל בקשה."
+            "value": "מלמד את המודל להוסיף מחוונים, טבלאות ותרשימים לתשובה. האפליקציה מציירת אותם בעצמה: כרטיס אינו מריץ קוד ואינו ניגש לרשת, וכפתור רק ממלא את תיבת ההודעה. מוסיף כ-4,200 טוקנים לכל בקשה."
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "मॉडल को जवाब में स्लाइडर, तालिकाएँ और चार्ट जोड़ना सिखाता है। ऐप उन्हें खुद बनाता है: कार्ड कोई कोड नहीं चलाता और किसी नेटवर्क तक नहीं पहुँचता, और बटन केवल संदेश बॉक्स भरता है। हर अनुरोध में लगभग 2,300 टोकन जोड़ता है।"
+            "value": "मॉडल को जवाब में स्लाइडर, तालिकाएँ और चार्ट जोड़ना सिखाता है। ऐप उन्हें खुद बनाता है: कार्ड कोई कोड नहीं चलाता और किसी नेटवर्क तक नहीं पहुँचता, और बटन केवल संदेश बॉक्स भरता है। हर अनुरोध में लगभग 4,200 टोकन जोड़ता है।"
           }
         },
         "id": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mengajari model menambahkan penggeser, tabel, dan bagan ke balasan. Aplikasi menggambarnya sendiri: kartu tidak menjalankan kode dan tidak mengakses jaringan, dan tombol hanya mengisi kotak pesan. Menambahkan sekitar 2.300 token ke setiap permintaan."
+            "value": "Mengajari model menambahkan penggeser, tabel, dan bagan ke balasan. Aplikasi menggambarnya sendiri: kartu tidak menjalankan kode dan tidak mengakses jaringan, dan tombol hanya mengisi kotak pesan. Menambahkan sekitar 4.200 token ke setiap permintaan."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Insegna al modello ad aggiungere cursori, tabelle e grafici a una risposta. L'app li disegna da sé: una scheda non esegue codice e non accede alla rete, e un pulsante riempie solo la casella del messaggio. Aggiunge circa 2.300 token a ogni richiesta."
+            "value": "Insegna al modello ad aggiungere cursori, tabelle e grafici a una risposta. L'app li disegna da sé: una scheda non esegue codice e non accede alla rete, e un pulsante riempie solo la casella del messaggio. Aggiunge circa 4.200 token a ogni richiesta."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "返信にスライダー、表、グラフを追加する方法をモデルに教えます。描画はアプリ自身が行います。カードはコードを実行せず、ネットワークにも接続しません。ボタンはメッセージ欄を埋めるだけです。リクエストごとに約 2,300 トークン増えます。"
+            "value": "返信にスライダー、表、グラフを追加する方法をモデルに教えます。描画はアプリ自身が行います。カードはコードを実行せず、ネットワークにも接続しません。ボタンはメッセージ欄を埋めるだけです。リクエストごとに約 4,200 トークン増えます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "모델이 답변에 슬라이더, 표, 차트를 추가하도록 가르칩니다. 앱이 직접 그립니다. 카드는 코드를 실행하지 않고 네트워크에 접근하지 않으며, 버튼은 메시지 입력창만 채웁니다. 요청마다 약 2,300토큰이 추가됩니다."
+            "value": "모델이 답변에 슬라이더, 표, 차트를 추가하도록 가르칩니다. 앱이 직접 그립니다. 카드는 코드를 실행하지 않고 네트워크에 접근하지 않으며, 버튼은 메시지 입력창만 채웁니다. 요청마다 약 4,200토큰이 추가됩니다."
           }
         },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Leert het model schuifregelaars, tabellen en grafieken aan een antwoord toe te voegen. De app tekent ze zelf: een kaart voert geen code uit en gebruikt geen netwerk, en een knop vult alleen het berichtveld. Voegt ongeveer 2.300 tokens toe aan elk verzoek."
+            "value": "Leert het model schuifregelaars, tabellen en grafieken aan een antwoord toe te voegen. De app tekent ze zelf: een kaart voert geen code uit en gebruikt geen netwerk, en een knop vult alleen het berichtveld. Voegt ongeveer 4.200 tokens toe aan elk verzoek."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uczy model dodawania suwaków, tabel i wykresów do odpowiedzi. Aplikacja rysuje je sama: karta nie uruchamia kodu i nie korzysta z sieci, a przycisk tylko wypełnia pole wiadomości. Dodaje około 2300 tokenów do każdego żądania."
+            "value": "Uczy model dodawania suwaków, tabel i wykresów do odpowiedzi. Aplikacja rysuje je sama: karta nie uruchamia kodu i nie korzysta z sieci, a przycisk tylko wypełnia pole wiadomości. Dodaje około 4200 tokenów do każdego żądania."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ensina o modelo a adicionar controles deslizantes, tabelas e gráficos a uma resposta. O app os desenha por conta própria: um cartão não executa código nem acessa a rede, e um botão apenas preenche a caixa de mensagem. Adiciona cerca de 2.300 tokens a cada solicitação."
+            "value": "Ensina o modelo a adicionar controles deslizantes, tabelas e gráficos a uma resposta. O app os desenha por conta própria: um cartão não executa código nem acessa a rede, e um botão apenas preenche a caixa de mensagem. Adiciona cerca de 4.200 tokens a cada solicitação."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Учит модель добавлять в ответ ползунки, таблицы и диаграммы. Приложение рисует их само: карточка не выполняет код и не обращается к сети, а кнопка только заполняет поле сообщения. Добавляет около 2300 токенов к каждому запросу."
+            "value": "Учит модель добавлять в ответ ползунки, таблицы и диаграммы. Приложение рисует их само: карточка не выполняет код и не обращается к сети, а кнопка только заполняет поле сообщения. Добавляет около 4200 токенов к каждому запросу."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lär modellen att lägga till reglage, tabeller och diagram i ett svar. Appen ritar dem själv: ett kort kör ingen kod och når inget nätverk, och en knapp fyller bara meddelanderutan. Lägger till ungefär 2 300 token i varje förfrågan."
+            "value": "Lär modellen att lägga till reglage, tabeller och diagram i ett svar. Appen ritar dem själv: ett kort kör ingen kod och når inget nätverk, och en knapp fyller bara meddelanderutan. Lägger till ungefär 4 200 token i varje förfrågan."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Modele bir yanıta kaydırıcı, tablo ve grafik eklemeyi öğretir. Uygulama bunları kendisi çizer: kart kod çalıştırmaz ve ağa erişmez, düğme ise yalnızca mesaj kutusunu doldurur. Her isteğe yaklaşık 2.300 token ekler."
+            "value": "Modele bir yanıta kaydırıcı, tablo ve grafik eklemeyi öğretir. Uygulama bunları kendisi çizer: kart kod çalıştırmaz ve ağa erişmez, düğme ise yalnızca mesaj kutusunu doldurur. Her isteğe yaklaşık 4.200 token ekler."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Навчає модель додавати до відповіді повзунки, таблиці та діаграми. Застосунок малює їх сам: картка не виконує код і не звертається до мережі, а кнопка лише заповнює поле повідомлення. Додає приблизно 2300 токенів до кожного запиту."
+            "value": "Навчає модель додавати до відповіді повзунки, таблиці та діаграми. Застосунок малює їх сам: картка не виконує код і не звертається до мережі, а кнопка лише заповнює поле повідомлення. Додає приблизно 4200 токенів до кожного запиту."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dạy mô hình thêm thanh trượt, bảng và biểu đồ vào câu trả lời. Ứng dụng tự vẽ chúng: thẻ không chạy mã và không truy cập mạng, còn nút chỉ điền vào ô tin nhắn. Thêm khoảng 2.300 token vào mỗi yêu cầu."
+            "value": "Dạy mô hình thêm thanh trượt, bảng và biểu đồ vào câu trả lời. Ứng dụng tự vẽ chúng: thẻ không chạy mã và không truy cập mạng, còn nút chỉ điền vào ô tin nhắn. Thêm khoảng 4.200 token vào mỗi yêu cầu."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "教模型在回复中加入滑块、表格和图表。由应用自行绘制：卡片不运行代码，也不访问网络，按钮只会填写消息框。每个请求约增加 2,300 个令牌。"
+            "value": "教模型在回复中加入滑块、表格和图表。由应用自行绘制：卡片不运行代码，也不访问网络，按钮只会填写消息框。每个请求约增加 4,200 个令牌。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "教模型在回覆中加入滑桿、表格和圖表。由應用程式自行繪製：卡片不執行程式碼，也不存取網路，按鈕只會填入訊息框。每個請求約增加 2,300 個權杖。"
+            "value": "教模型在回覆中加入滑桿、表格和圖表。由應用程式自行繪製：卡片不執行程式碼，也不存取網路，按鈕只會填入訊息框。每個請求約增加 4,200 個權杖。"
           }
         }
       }
@@ -737055,6 +737055,661 @@
           "stringUnit": {
             "state": "translated",
             "value": "Turbo 與 XL Turbo 以 8 步生成一條音軌。SFT、Base 與 XL SFT 使用引導，每步執行模型兩次，因此生成時間長得多。XL 版本較大，大約多需要 5 GB 記憶體。"
+          }
+        }
+      }
+    },
+    "Area chart": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مخطط مساحي"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flächendiagramm"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Area chart"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gráfico de áreas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Graphique en aires"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "תרשים שטח"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "क्षेत्र चार्ट"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagram area"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grafico ad area"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "面グラフ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "영역 차트"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vlakdiagram"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wykres warstwowy"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gráfico de áreas"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Диаграмма с областями"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ytdiagram"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alan grafiği"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Діаграма з областями"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Biểu đồ vùng"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "面积图"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "區域圖"
+          }
+        }
+      }
+    },
+    "Scatter chart": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مخطط التبعثر"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Streudiagramm"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scatter chart"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gráfico de dispersión"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nuage de points"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "תרשים פיזור"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "स्कैटर चार्ट"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagram sebar"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grafico a dispersione"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "散布図"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "분산형 차트"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spreidingsdiagram"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wykres punktowy"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gráfico de dispersão"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Точечная диаграмма"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Punktdiagram"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dağılım grafiği"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Точкова діаграма"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Biểu đồ phân tán"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "散点图"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "散佈圖"
+          }
+        }
+      }
+    },
+    "Fixing a problem in this card...": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جارٍ إصلاح مشكلة في هذه البطاقة..."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Problem in dieser Karte wird behoben..."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fixing a problem in this card..."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Corrigiendo un problema en esta tarjeta..."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Correction d'un problème dans cette carte..."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מתקן בעיה בכרטיס הזה..."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इस कार्ड की एक समस्या ठीक की जा रही है..."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memperbaiki masalah di kartu ini..."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Correzione di un problema in questa scheda..."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このカードの問題を修正中..."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 카드의 문제를 수정하는 중..."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een probleem in deze kaart wordt opgelost..."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Naprawianie problemu na tej karcie..."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Corrigindo um problema neste cartão..."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исправление ошибки в этой карточке..."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åtgärdar ett problem i kortet..."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu karttaki bir sorun düzeltiliyor..."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Виправлення помилки в цій картці..."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang sửa lỗi trong thẻ này..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在修复此卡片中的问题..."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在修正此卡片中的問題..."
+          }
+        }
+      }
+    },
+    "Part of this card could not be read. A value may be wrong or missing.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّرت قراءة جزء من هذه البطاقة. قد تكون إحدى القيم خاطئة أو مفقودة."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Teil dieser Karte konnte nicht gelesen werden. Ein Wert ist möglicherweise falsch oder fehlt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Part of this card could not be read. A value may be wrong or missing."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo leer parte de esta tarjeta. Es posible que un valor sea incorrecto o falte."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Une partie de cette carte n'a pas pu être lue. Une valeur est peut-être incorrecte ou manquante."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "לא ניתן היה לקרוא חלק מהכרטיס הזה. ייתכן שערך כלשהו שגוי או חסר."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इस कार्ड का कुछ हिस्सा पढ़ा नहीं जा सका। कोई मान गलत या अनुपलब्ध हो सकता है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sebagian kartu ini tidak dapat dibaca. Sebuah nilai mungkin salah atau hilang."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non è stato possibile leggere una parte di questa scheda. Un valore potrebbe essere errato o mancante."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このカードの一部を読み取れませんでした。値が間違っているか、欠けている可能性があります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 카드의 일부를 읽을 수 없습니다. 값이 잘못되었거나 누락되었을 수 있습니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een deel van deze kaart kon niet worden gelezen. Een waarde kan onjuist zijn of ontbreken."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie udało się odczytać części tej karty. Wartość może być błędna lub może jej brakować."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler parte deste cartão. Um valor pode estar errado ou ausente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось прочитать часть этой карточки. Какое-то значение может быть неверным или отсутствовать."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En del av kortet kunde inte läsas. Ett värde kan vara fel eller saknas."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu kartın bir bölümü okunamadı. Bir değer yanlış veya eksik olabilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не вдалося прочитати частину цієї картки. Якесь значення може бути неправильним або відсутнім."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không thể đọc một phần của thẻ này. Một giá trị có thể sai hoặc bị thiếu."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取此卡片的部分内容。某个值可能有误或缺失。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法讀取此卡片的部分內容。某個值可能有誤或遺漏。"
+          }
+        }
+      }
+    },
+    "Part of this card was left out because it is too large.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حُذف جزء من هذه البطاقة لأنها كبيرة جدًا."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Teil dieser Karte wurde weggelassen, weil sie zu groß ist."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Part of this card was left out because it is too large."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se omitió parte de esta tarjeta porque es demasiado grande."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Une partie de cette carte a été omise, car elle est trop grande."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "חלק מהכרטיס הזה הושמט כי הוא גדול מדי."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इस कार्ड का कुछ हिस्सा छोड़ दिया गया क्योंकि यह बहुत बड़ा है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sebagian kartu ini dihilangkan karena terlalu besar."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una parte di questa scheda è stata omessa perché è troppo grande."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このカードは大きすぎるため、一部が省略されました。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 카드가 너무 커서 일부가 생략되었습니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een deel van deze kaart is weggelaten omdat die te groot is."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Część tej karty pominięto, ponieważ jest za duża."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parte deste cartão foi omitida porque ele é grande demais."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Часть этой карточки опущена, потому что она слишком большая."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En del av kortet utelämnades eftersom det är för stort."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu kart çok büyük olduğu için bir bölümü atlandı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Частину цієї картки пропущено, бо вона завелика."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Một phần của thẻ này đã bị bỏ qua vì thẻ quá lớn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此卡片过大，部分内容已省略。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此卡片過大，部分內容已省略。"
           }
         }
       }

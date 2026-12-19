@@ -13,6 +13,31 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Added
+- Interactive cards have 24 components instead of 11: rows, columns, grids and
+  boxes, badges, lists, quotes, Markdown and code, text and number fields,
+  radio buttons, and bar, line, area, pie, donut and scatter charts. Models
+  write them in a `ui` fence. Cards already saved in chats draw as before.
+- Interactive cards accept all 59 functions of OpenUI's Intelligent UI library
+  and the arguments of those 24 components that the prompt leaves out, such
+  as wrapping rows, timelines, slider marks, disabled buttons and badges
+  inside a sentence or a table.
+- Charts show their values under the pointer, and name their series in a
+  legend with shapes as well as colors.
+- A card with a problem in a local chat is sent back to the model once, after
+  the reply, to be fixed. A card that stays broken says that a value may be
+  wrong. New C ABI: `ts_genui_cards_system_prompt`, `ts_genui_cards_render`,
+  `ts_genui_cards_repair_prompt`, `ts_genui_cards_apply_repair`.
+
+### Changed
+- The prompt section for interactive cards costs about 4,200 tokens per
+  request, up from 2,300. The setting is still off by default.
+- Charts use eight colors chosen to stay apart for color-blind readers, in
+  light and dark, instead of shades of the accent.
+- `gen_ui_render` takes a `card` argument, and rejects a card that the parser
+  had to cut or skip part of. Saved calls with `source` still draw.
+- `genui-lang` 0.3.0 (from 0.2.0).
+
 ## [0.17.0] - 2026-12-14
 
 ### Added

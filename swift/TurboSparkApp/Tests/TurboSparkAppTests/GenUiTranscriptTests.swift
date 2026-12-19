@@ -180,12 +180,66 @@ final class GenUiTranscriptTests: XCTestCase {
         XCTAssertEqual(steppers(in: plain), 0)
     }
 
+    /// The example of the card prompt and every component, for review.
+    static func cardsTranscript() throws -> [AppChatMessage] {
+        // Sets no gaps, so it shows the spacing and the wide pie a model's own
+        // card gets.
+        let plain = """
+            root = Col([title, note, amount, rate, pay, chart, next, cost, ask])
+            $amount = 300000
+            $rate = 6.5
+            title = Title("Mortgage payment")
+            note = Text("Move the sliders to see what a month costs.", "sm", "muted")
+            amount = Slider($amount, 50000, 1000000, 10000, "Loan amount", "$")
+            rate = Slider($rate, 1, 12, 0.25, "Interest rate", "%")
+            monthly = @Payment($amount, $rate / 12, 360)
+            pay = Card([Caption("Monthly payment"), Title(@Format(monthly, "currency"), "2xl")], "soft")
+            chart = Chart("donut", [{part: "Loan", total: $amount}, {part: "Interest", total: @Round(monthly * 360 - $amount)}], "part")
+            next = Title("By year", "lg")
+            cost = Table(["Year", "Interest paid", "Status"], [[2026, 19412, Badge("Now", "info")], [2027, 19180, Badge("Next", "purple")]])
+            ask = Button("Explain this", @ToAssistant("Explain this mortgage"))
+            """
+        let wrong = "root = Col([Title(\"Compound interest\"), Text(\"After 3 years: \" + (1 + 2)^3)])"
+        return [
+            AppChatMessage(role: .assistant, content: "Every component:\n\n" + fence("ui", try GenUiCardsTests.everything())),
+            AppChatMessage(role: .assistant, content: "Default spacing:\n\n" + fence("ui", plain)),
+            AppChatMessage(role: .assistant, content: "Unrepaired:\n\n" + fence("ui", wrong)),
+        ]
+    }
+
+    /// A committed `ui` fence draws as a card next to older ones.
+    func testUiFencesDrawAsCards() async throws {
+        let model = AppModel()
+        defer { model.stopCronScheduler() }
+        let messages = try Self.cardsTranscript()
+        let host = try await hostTranscript(model: model, scheme: .light, width: 760, messages: messages)
+        var fields = 0
+        walk(host) { if $0 is NSTextField, ($0 as? NSTextField)?.isEditable == true { fields += 1 } }
+        XCTAssertEqual(fields, 2, "the two Input components are real text fields")
+    }
+
     func testRenderReviewArtifactsWhenRequested() async throws {
         guard let path = ProcessInfo.processInfo.environment["TURBOSPARK_GENUI_REVIEW_DIR"] else { return }
         let folder = URL(fileURLWithPath: path)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let model = AppModel()
         defer { model.stopCronScheduler() }
+        // As if the pointer were on a bar and at the last point of a line.
+        let spec = { (kind: ChatChartSpec.Kind) in
+            ChatChartSpec(kind: kind, title: nil, labels: ["Mon", "Tue", "Wed"], series: [
+                .init(name: "Walk", values: [4, 6, 12_500]), .init(name: "Train", values: [2, 1, 8_000]),
+            ], isStacked: false)
+        }
+        let hover = NSHostingView(rootView: HStack {
+            ChatChartView(spec: spec(.bar), hovered: "Mon")
+            ChatChartView(spec: spec(.line), hovered: "Wed")
+        }.padding().frame(width: 760).background(.white))
+        hover.frame.size = hover.fittingSize
+        hover.layoutSubtreeIfNeeded()
+        let hoverRep = try XCTUnwrap(hover.bitmapImageRepForCachingDisplay(in: hover.bounds))
+        hover.cacheDisplay(in: hover.bounds, to: hoverRep)
+        try XCTUnwrap(hoverRep.representation(using: .png, properties: [:]))
+            .write(to: folder.appendingPathComponent("genui-chart-hover.png"))
         for (name, scheme, width, large) in [
             ("light", ColorScheme.light, CGFloat(760), false),
             ("dark", ColorScheme.dark, CGFloat(760), false),
@@ -197,6 +251,12 @@ final class GenUiTranscriptTests: XCTestCase {
             host.cacheDisplay(in: host.bounds, to: rep)
             try XCTUnwrap(rep.representation(using: .png, properties: [:]))
                 .write(to: folder.appendingPathComponent("genui-transcript-" + name + ".png"))
+            let cards = try await hostTranscript(
+                model: model, scheme: scheme, width: width, largeText: large, messages: try Self.cardsTranscript())
+            let cardsRep = try XCTUnwrap(cards.bitmapImageRepForCachingDisplay(in: cards.bounds))
+            cards.cacheDisplay(in: cards.bounds, to: cardsRep)
+            try XCTUnwrap(cardsRep.representation(using: .png, properties: [:]))
+                .write(to: folder.appendingPathComponent("genui-cards-" + name + ".png"))
         }
     }
 
@@ -206,12 +266,11 @@ final class GenUiTranscriptTests: XCTestCase {
     func testModelReplyFromFileRendersWhenRequested() async throws {
         guard let path = ProcessInfo.processInfo.environment["TURBOSPARK_GENUI_REPLY_FILE"] else { return }
         let reply = try String(contentsOfFile: path, encoding: .utf8)
-        let fences = Self.fences(in: reply).filter { ["openui-lang", "openui"].contains($0.language) }
-        XCTAssertFalse(fences.isEmpty, "the reply has no openui-lang fence")
+        let fences = Self.fences(in: reply).filter { $0.language == "ui" }
+        XCTAssertFalse(fences.isEmpty, "the reply has no ui fence")
         for fence in fences {
-            let render = try GenUi.render(fence.body, isFinal: true)
-            XCTAssertEqual(render.errors, [], fence.body)
-            XCTAssertNotNil(GenUiTree.card(from: render), fence.body)
+            let card = try XCTUnwrap(GenUiCardSource.card(fence.body, library: .cards, isFinal: true), fence.body)
+            XCTAssertFalse(card.hasProblems, fence.body)
         }
         guard let dir = ProcessInfo.processInfo.environment["TURBOSPARK_GENUI_REVIEW_DIR"] else { return }
         let model = AppModel()
@@ -332,6 +391,7 @@ final class GenUiTranscriptTests: XCTestCase {
             case .table: kinds.insert("Table")
             case .bars: kinds.insert("Bars")
             case .button: kinds.insert("Button")
+            default: XCTFail("not a node of this library: \(node)")
             }
         }
     }
