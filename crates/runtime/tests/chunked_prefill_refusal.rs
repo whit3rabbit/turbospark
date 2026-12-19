@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use half::f16;
-use turbospark_repack::build_synthetic_qwen_gdn_moe_install;
+use turbospark_repack::{build_synthetic_mistral5_install, build_synthetic_qwen_gdn_moe_install};
 use turbospark_runtime::{ChunkedPrefillRunner, RealForwardRunner};
 
 /// Serializes the env mutations below: tests in one binary run in parallel.
@@ -79,4 +79,36 @@ fn the_kill_switch_falls_back_to_sequential_and_is_refused_by_name() {
         .prefill_chunk(&[5, 9], 0, &mut logits)
         .expect_err("a direct call must still be refused by name");
     assert!(err.contains("TURBOSPARK_QWEN_MOE_CHUNKED"), "got {err}");
+}
+
+/// Mistral 5's switch turns the same chunk into a token walk, so both arms of
+/// an A/B take one chunk size. The default chunk is what shows which ran: with
+/// the driver off a long one would only coarsen cancellation.
+#[test]
+fn the_mistral5_kill_switch_walks_the_chunk_to_the_same_logits() {
+    let dir = tempdir();
+    let arch = build_synthetic_mistral5_install(&dir, 64, "tiny-ml5-killswitch")
+        .expect("mistral5 install builds");
+    let tokens: Vec<i32> = (0..20).map(|i| (i * 7 + 3) % 64).collect();
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut runs = ["0", "1"].map(|value| {
+        std::env::set_var("TURBOSPARK_MISTRAL5_CHUNKED_PREFILL", value);
+        let opened = RealForwardRunner::open(&dir, arch.clone());
+        std::env::remove_var("TURBOSPARK_MISTRAL5_CHUNKED_PREFILL");
+        let mut runner = opened.expect("mistral5 install opens");
+        assert!(runner.supports_chunked_prefill());
+        let mut logits = vec![f16::from_f32(0.0); 64];
+        // A chunk that does not end the prompt, then the one that does.
+        runner
+            .prefill_chunk_with_status(&tokens[..9], 0, &mut logits, false)
+            .expect("first chunk");
+        assert!(logits.iter().all(|l| l.to_f32() == 0.0), "the head ran");
+        runner
+            .prefill_chunk_with_status(&tokens[9..], 9, &mut logits, true)
+            .expect("last chunk");
+        (runner.default_prefill_chunk(), logits)
+    });
+    let [(walk_chunk, walk), (chunk, chunked)] = &mut runs;
+    assert_eq!((*walk_chunk, *chunk), (128, 1024));
+    assert_eq!(walk, chunked);
 }

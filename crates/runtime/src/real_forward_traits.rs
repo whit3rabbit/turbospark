@@ -995,10 +995,11 @@ impl RealForwardRunner {
             );
         }
         if self.real_mistral5.is_some() {
-            return Err(
-                "mistral_large5 does not support chunked prefill; the sequential path serves it"
-                    .to_string(),
-            );
+            // `TURBOSPARK_MISTRAL5_CHUNKED_PREFILL=0` makes it a token walk.
+            return gpu::autorelease_pool(|| {
+                self.prefill_chunk_real_mistral5(tokens, start_position, logits)
+            })
+            .map_err(|e| e.to_string());
         }
         if self.real_inkling2.is_some() {
             // Resident, native-expert installs only; the driver refuses any

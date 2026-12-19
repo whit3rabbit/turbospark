@@ -8,8 +8,6 @@ use super::layer_tensor;
 use crate::real_forward::RealForwardError;
 use crate::real_forward_utils::{entry, norm_view, read_f32_host};
 
-/// BF16 bit pattern for 1.0.
-const BF16_ONE: u16 = 0x3F80;
 const DTYPE_FP32: u8 = 3;
 const DTYPE_INT8: u8 = 5;
 
@@ -19,14 +17,51 @@ const RMS_EPS: f32 = 1e-5;
 /// LayerNorm epsilon of the sparse-attention indexer (`indexer_norm_eps`).
 pub(super) const INDEXER_NORM_EPS: f32 = 1e-6;
 
+/// Rows the scratch below holds, so the most one dispatch of this flow spans.
+/// The batched INT8 GEMM's and router's own cap.
+pub(super) const BLOCK_ROWS: usize = 16;
+
+/// What has to survive from one command buffer to the next, one row per token
+/// in flight: one for decode (held by the state), a whole chunk for prefill
+/// (allocated for the pass).
+pub(crate) struct Carry {
+    /// `[rows][S][hidden]` residual streams, FP32 (see [`STREAM_TYPE`]).
+    pub(super) streams: gpu::MetalBuffer,
+    /// A sublayer's output on its way into the streams.
+    pub(super) update: gpu::MetalBuffer,
+    /// FP32 `[rows][num_experts]`.
+    pub(super) router_logits: gpu::MetalBuffer,
+    pub(super) latent_in: gpu::MetalBuffer,
+}
+
+impl Carry {
+    pub(super) fn new(context: &gpu::MetalContext, arch: &ArchConfig, rows: usize) -> Self {
+        let m = &arch.mistral5;
+        let hidden = rows * arch.hidden_size as usize;
+        let halfs = |n: usize| context.new_output_buffer((n.max(1) * 2) as u64);
+        let words = |n: usize| context.new_output_buffer((n.max(1) * 4) as u64);
+        Self {
+            streams: words(hidden * m.num_residual_streams as usize),
+            update: halfs(hidden),
+            router_logits: words(rows * arch.num_experts as usize),
+            latent_in: halfs(rows * m.moe_latent_size as usize),
+        }
+    }
+}
+
+/// Scratch buffers hold [`BLOCK_ROWS`] rows and no pass reads one that an
+/// earlier pass wrote; what a later pass needs is in [`Carry`].
 pub(crate) struct RealMistral5State {
     pub(super) rms_eps: f32,
+    /// Off (`TURBOSPARK_MISTRAL5_CHUNKED_PREFILL=0`), prompts take the
+    /// token-at-a-time path.
+    pub(super) chunked_prefill: bool,
     pub(super) wide: gpu::WideShape,
     pub(super) gdp: gpu::GdpShape,
     /// Causal conv taps (`linear_conv_kernel`, 4).
     pub(super) conv_taps: u32,
-    /// `[S][hidden]` residual streams, FP32 (see [`STREAM_TYPE`]).
-    pub(super) streams: gpu::MetalBuffer,
+    /// The decode token's row.
+    pub(super) carry: Carry,
     /// The mixer's input, read before it runs.
     pub(super) mixer_x: gpu::MetalBuffer,
     /// The router's and routed experts' input. Read from the streams BEFORE
@@ -34,10 +69,8 @@ pub(crate) struct RealMistral5State {
     pub(super) shortcut_x: gpu::MetalBuffer,
     /// The FFN's input, read after the mixer's write.
     pub(super) ffn_x: gpu::MetalBuffer,
-    /// A sublayer's output on its way into the streams.
-    pub(super) update: gpu::MetalBuffer,
 
-    /// `[q | k | v | gate]` as `wqkv_gate` writes it.
+    /// `wqkv_gate`'s output: every row's `[q | k | v]`, then every row's gate.
     pub(super) qkv_gate: gpu::MetalBuffer,
     pub(super) conv_out: gpu::MetalBuffer,
     pub(super) decay_beta: gpu::MetalBuffer,
@@ -46,6 +79,10 @@ pub(crate) struct RealMistral5State {
     /// Per GDP layer: FP32 `S[Hv, Dv, Dk]` and the FP16 `[taps - 1, channels]`
     /// conv tail. Both advance in place every token.
     pub(super) gdp_state: Vec<Option<(gpu::MetalBuffer, gpu::MetalBuffer)>>,
+
+    /// Full attention's queries and its output before `o_proj`.
+    pub(super) attn_q: gpu::MetalBuffer,
+    pub(super) attn_out: gpu::MetalBuffer,
 
     pub(super) index_x: gpu::MetalBuffer,
     pub(super) index_q: gpu::MetalBuffer,
@@ -62,13 +99,8 @@ pub(crate) struct RealMistral5State {
 
     /// The dense FFN's or the shared expert's activations; no layer has both.
     pub(super) ffn_act: gpu::MetalBuffer,
-    /// BF16 ones: the router GEMV scales `x` per element and there is no scale.
-    pub(super) router_ones: gpu::MetalBuffer,
-    /// FP32 `[num_experts]`.
-    pub(super) router_logits: gpu::MetalBuffer,
     /// Score-space selection bias per routed layer, by blob position.
     pub(super) router_biases: Vec<Vec<f32>>,
-    pub(super) latent_in: gpu::MetalBuffer,
     pub(super) latent_out: gpu::MetalBuffer,
     pub(super) routed_out: gpu::MetalBuffer,
 
@@ -203,6 +235,21 @@ pub(crate) fn expert_offsets(
 }
 
 impl RealMistral5State {
+    pub(crate) fn chunked_prefill(&self) -> bool {
+        self.chunked_prefill
+    }
+
+    /// `last` is the last position the finished pass ran.
+    pub(super) fn refuse_nan_index_score(&self, last: usize) -> Result<(), RealForwardError> {
+        // Any nonzero bit, so the float read cannot hide a status word.
+        if gpu::read_f32_buffer_at(&self.index_status, 0, 1)[0].to_bits() == 0 {
+            return Ok(());
+        }
+        Err(RealForwardError::Unsupported(format!(
+            "the sparse-attention indexer scored a key as NaN at or before position {last}"
+        )))
+    }
+
     pub(crate) fn build(
         context: &mut gpu::MetalContext,
         weights: &gpu::ResidentGpuWeights,
@@ -242,6 +289,8 @@ impl RealMistral5State {
 
         let halfs = |n: usize| context.new_output_buffer((n.max(1) * 2) as u64);
         let words = |n: usize| context.new_output_buffer((n.max(1) * 4) as u64);
+        let block = |n: usize| halfs(BLOCK_ROWS * n);
+        let attn_dim = (arch.num_heads * arch.full_head_dim) as usize;
         let channels = gdp.qkv_dim() as usize;
         let value_dim = gdp.value_dim() as usize;
         let state_len = value_dim * gdp.key_head_dim as usize;
@@ -249,33 +298,32 @@ impl RealMistral5State {
         let layers = arch.num_layers as usize;
         let latent = m.moe_latent_size as usize;
 
-        let router_ones = halfs(hidden);
-        let ones: Vec<u8> = (0..hidden).flat_map(|_| BF16_ONE.to_le_bytes()).collect();
-        gpu::write_buffer_bytes(&router_ones, 0, &ones);
-
         let mut state = Self {
             rms_eps: RMS_EPS,
             wide,
             gdp,
             conv_taps,
-            streams: words(hidden * wide.num_streams as usize),
-            mixer_x: halfs(hidden),
-            shortcut_x: halfs(hidden),
-            ffn_x: halfs(hidden),
-            update: halfs(hidden),
-            qkv_gate: halfs(channels + value_dim),
-            conv_out: halfs(channels),
-            decay_beta: halfs(gdp.gate_dim() as usize),
-            gdp_y: halfs(value_dim),
+            chunked_prefill: std::env::var("TURBOSPARK_MISTRAL5_CHUNKED_PREFILL").as_deref()
+                != Ok("0"),
+            carry: Carry::new(context, arch, 1),
+            mixer_x: block(hidden),
+            shortcut_x: block(hidden),
+            ffn_x: block(hidden),
+            qkv_gate: block(channels + value_dim),
+            conv_out: block(channels),
+            decay_beta: block(gdp.gate_dim() as usize),
+            gdp_y: block(value_dim),
             gdp_state: (0..layers)
                 .map(|l| {
                     arch.layer_is_gdp(l)
                         .then(|| (words(state_len), halfs((conv_taps as usize - 1) * channels)))
                 })
                 .collect(),
-            index_x: halfs(hidden),
-            index_q: halfs(index_heads * index_dim),
-            index_w: halfs(index_heads),
+            attn_q: block(attn_dim),
+            attn_out: block(attn_dim),
+            index_x: block(hidden),
+            index_q: block(index_heads * index_dim),
+            index_w: block(index_heads),
             index_keys: (0..layers)
                 .map(|l| {
                     arch.layer_is_full(l)
@@ -286,13 +334,10 @@ impl RealMistral5State {
             index_positions: words(max_context.min(m.index_top_k as usize)),
             index_count: words(1),
             index_status: words(1),
-            ffn_act: halfs(arch.intermediate_size.max(m.dense_intermediate_size) as usize),
-            router_ones,
-            router_logits: words(arch.num_experts as usize),
+            ffn_act: block(arch.intermediate_size.max(m.dense_intermediate_size) as usize),
             router_biases,
-            latent_in: halfs(latent),
-            latent_out: halfs(latent),
-            routed_out: halfs(hidden),
+            latent_out: block(latent),
+            routed_out: block(hidden),
             mid_token: false,
         };
         state.reset();

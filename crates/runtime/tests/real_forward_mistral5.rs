@@ -269,15 +269,146 @@ fn unwired_options_are_refused_by_name() {
             .unwrap_or_else(|| panic!("{needle}: opened"));
         assert!(err.contains(needle), "{err}");
     }
-    let mut runner = install.open();
-    assert!(!runner.supports_chunked_prefill());
+}
+
+/// A prompt long enough for full 16-row blocks, short tails, and the sparse
+/// attention past 8 positions.
+fn long_prompt(len: usize) -> Vec<i32> {
+    (0..len)
+        .map(|i| ((i * i + 3 * i + 5) % 64) as i32)
+        .collect()
+}
+
+/// `prompt` in chunks of `chunk`, then three decoded tokens: every logits row
+/// the caller sees. The decoded ones read all the state the prompt left.
+fn prefill_then_decode(
+    runner: &mut RealForwardRunner,
+    prompt: &[i32],
+    chunk: usize,
+) -> Vec<Vec<u32>> {
     let mut logits = vec![f16::from_f32(0.0); 64];
+    let mut at = 0;
+    for tokens in prompt.chunks(chunk) {
+        let last = at + tokens.len() == prompt.len();
+        runner
+            .prefill_chunk_with_status(tokens, at, &mut logits, last)
+            .expect("chunk");
+        at += tokens.len();
+        if !last {
+            assert!(
+                logits.iter().all(|l| l.to_f32() == 0.0),
+                "a chunk that does not end the prompt ran the head"
+            );
+        }
+    }
+    let mut out = vec![logits.iter().map(|l| u32::from(l.to_bits())).collect()];
+    for (i, token) in [7, 11, 2].into_iter().enumerate() {
+        runner.produce(token, at + i, &mut logits).expect("decode");
+        out.push(logits.iter().map(|l| u32::from(l.to_bits())).collect());
+    }
+    out
+}
+
+/// The same rows from `produce` alone.
+fn walk_then_decode(runner: &mut RealForwardRunner, prompt: &[i32]) -> Vec<Vec<u32>> {
+    let mut logits = vec![f16::from_f32(0.0); 64];
+    let mut rows = Vec::new();
+    for (i, &token) in prompt.iter().chain(&[7, 11, 2]).enumerate() {
+        runner.produce(token, i, &mut logits).expect("produce");
+        if i + 1 >= prompt.len() {
+            rows.push(logits.iter().map(|l| u32::from(l.to_bits())).collect());
+        }
+    }
+    rows
+}
+
+#[test]
+fn chunked_prefill_is_the_token_walk_bit_for_bit() {
+    let install = Install::new();
+    let runner = install.open();
+    assert!(runner.supports_chunked_prefill());
+    assert_eq!(runner.default_prefill_chunk(), 1024);
+    // 45 rows: full blocks and short tails. 16: the logits are a row of the
+    // block that goes from dense to sparse attention, whose trace is below
+    // rounding 30 rows later.
+    for (len, chunks) in [(45, &[1, 5, 16, 31, 45][..]), (16, &[5, 16][..])] {
+        let prompt = long_prompt(len);
+        let want = walk_then_decode(&mut install.open(), &prompt);
+        assert_eq!(want.len(), 4);
+        // 2 slots: no room to read one bank beside another's experts.
+        for slots in [2, 3, 8] {
+            let mut runner = open_with(&install, 64, slots, 1, KvQuant::Off).expect("opens");
+            for &chunk in chunks {
+                runner.reset();
+                let got = prefill_then_decode(&mut runner, &prompt, chunk);
+                assert!(
+                    got == want,
+                    "{len} tokens, {slots} slots, chunks of {chunk}"
+                );
+            }
+        }
+    }
+}
+
+/// A bank here holds more pairs than one dispatch covers (1,024).
+#[test]
+fn a_bank_wider_than_one_dispatch_is_the_token_walk_too() {
+    let install = Install::new();
+    let prompt = long_prompt(1500);
+    let mut runner = open_with(&install, 1600, 8, 1, KvQuant::Off).expect("opens");
+    let want = walk_then_decode(&mut runner, &prompt);
+    runner.reset();
+    assert!(prefill_then_decode(&mut runner, &prompt, 1500) == want);
+}
+
+#[test]
+fn a_chunk_is_refused_before_the_state_moves_or_needs_a_reset_after() {
+    let install = Install::new();
+    let prompt = long_prompt(20);
+    let mut runner = install.open();
+    let want = prefill_then_decode(&mut runner, &prompt, 20);
+    runner.reset();
+    let mut logits = [f16::from_f32(0.0); 64];
+    for (tokens, position, len) in [
+        (&[][..], 0, 64),
+        (&[3, 64][..], 0, 64),
+        (&[3, -1][..], 0, 64),
+        (&[3, 4][..], 1, 64),
+        (&[3, 4][..], 0, 63),
+    ] {
+        assert!(
+            runner
+                .prefill_chunk(tokens, position, &mut logits[..len])
+                .is_err(),
+            "{tokens:?} at {position} with {len} logits"
+        );
+    }
+    assert!(prefill_then_decode(&mut runner, &prompt, 20) == want);
+
+    install.poison("layers.3.mlp.gate.weight", |e| e.scale_offset);
+    let mut runner = install.open();
+    let mut fail =
+        |r: &mut RealForwardRunner| r.prefill_chunk(&prompt, 0, &mut logits).unwrap_err();
+    assert!(fail(&mut runner).contains("non-finite router logit"));
+    assert!(fail(&mut runner).contains("reset before decoding again"));
+    runner.reset();
+    assert!(fail(&mut runner).contains("non-finite router logit"));
+}
+
+#[test]
+fn a_nan_indexer_score_fails_the_chunk_that_passes_the_budget() {
+    let install = Install::new();
+    install.poison("layers.1.self_attn.indexer.weights_proj.weight", |e| {
+        e.file_offset
+    });
+    let mut runner = install.open();
+    let prompt = long_prompt(20);
+    let mut logits = vec![f16::from_f32(0.0); 64];
+    runner.prefill_chunk(&prompt[..8], 0, &mut logits).unwrap();
     let err = runner
-        .prefill_chunk(&TOKENS[..4], 0, &mut logits)
+        .prefill_chunk(&prompt[8..], 8, &mut logits)
         .unwrap_err();
-    assert!(err.contains("mistral_large5"), "{err}");
-    // A refused chunk moved nothing.
-    step(&mut runner, TOKENS[0], 0);
+    assert!(err.contains("NaN at or before position 19"), "{err}");
 }
 
 #[test]
@@ -326,7 +457,10 @@ fn a_nan_indexer_score_is_an_error_past_the_budget() {
     run(&mut runner, &TOKENS[..8]);
     let mut logits = vec![f16::from_f32(0.0); 64];
     let err = runner.produce(TOKENS[8], 8, &mut logits).unwrap_err();
-    assert!(err.to_string().contains("NaN at position 8"), "{err}");
+    assert!(
+        err.to_string().contains("NaN at or before position 8"),
+        "{err}"
+    );
 }
 
 /// The GDP state has no snapshot, so a prompt that extends what was decoded

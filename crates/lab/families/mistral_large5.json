@@ -2,13 +2,44 @@
   "schema": "turbospark.lab.family/1",
   "family": "mistral_large5",
   "kind": "text",
-  "title": "Mistral 5 (NemoChonk): decode flow run on the synthetic install only",
+  "title": "Mistral 5 (NemoChonk): GDP and NoPE attention mixers, 512 latent experts top-10, streamed",
   "flow": "mistral5",
-  "installs": [],
-  "recommended": [],
-  "sweeps": [],
-  "findings": [],
-  "open_questions": ["the real install runs coherently, but no quality, memory or paired speed gate is frozen; auto picks 64 expert slots where one 16-slot run matched its text and speed at under a third of the peak footprint"],
+  "installs": [
+    {"name": "nemochonk-nano-oq4e", "quant": "MXFP4 experts, INT8 trunk, 49.6 GiB", "machine": "Apple M4 Max 36 GB", "drafters": [], "note": "text only: no vision tower, no MTP head"}
+  ],
+  "recommended": [
+    {"knob": "mistral5_chunked_prefill", "value": "<unset>", "when": [],
+     "why": "default on and bit-exact: prompt logits and decode digests matched the walk in every run on the real install; the speed verdict is still inconclusive at 2 clean pairs",
+     "findings": ["mistral_large5.chunked-prefill-2026-12-18"]},
+    {"knob": "batched_gemv", "value": "<unset>", "when": [],
+     "why": "the Mistral 5 prefill chunk refuses TURBOSPARK_BATCHED_GEMV and TURBOSPARK_ROUTED_BATCH by name",
+     "findings": []}
+  ],
+  "sweeps": [
+    {"id": "chunked_prefill", "description": "the token walk against the default expert-grouped driver (bit-exact), at one chunk size",
+     "when": [], "metric": "prefill_tok_s", "exactness": "bit_exact",
+     "workload": {"prompts": [{"protocol": "medium-review"}], "decode_tokens": 16, "prefill_chunk": 1024},
+     "baseline": "chunked@16/streamed", "candidates": ["walk@16/streamed:mistral5_chunked_prefill=0"]}
+  ],
+  "findings": [
+    {"id": "mistral_large5.chunked-prefill-2026-12-18", "date": "2026-12-18",
+     "install": "nemochonk-nano-oq4e", "machine": "Apple M4 Max 36 GB", "power": "ac", "rev": "uncommitted build on feat/mistral5-phase1 after 35c96230, worker sha256 ad1f9039",
+     "workload": "tslab ab: one 465-token chat prompt, 16 decode, chunk 1024, context 4096, 16 slots streamed; 6 rounds, 4 of 12 runs dirty (foreign CPU)",
+     "arms": {"walk": {"env": {"TURBOSPARK_MISTRAL5_CHUNKED_PREFILL": "0"}}, "chunked": {}},
+     "metric": "prefill_tok_s", "values": {"clean_pairs": 2, "clean_pair_gains": [5.43, 4.46], "walk_range": [10.4, 11.0], "chunked_range": [57.9, 69.9], "null_floor": 0.0092},
+     "verdict": "inconclusive",
+     "provenance": {"kind": "ledger", "experiment": "mistral5-prefill-20261218", "record": "1797648916646-57848-32"},
+     "conditions": "2 clean pairs where 3 are needed, so a direction and not quotable; prefill_logits_digest and decode_digest were identical in all runs of both arms; peak footprint +50 MiB, inside the 64 MiB gate", "note": "the chunked arm is the order before mistral_large5.prefill-router-first-2026-12-18"},
+    {"id": "mistral_large5.prefill-router-first-2026-12-18", "date": "2026-12-18",
+     "install": "nemochonk-nano-oq4e", "machine": "Apple M4 Max 36 GB", "power": "ac", "rev": "two uncommitted builds on feat/mistral5-phase1 after 35c96230, workers sha256 ad1f9039 (mixer first) and 022f44ac (router first)",
+     "workload": "tslab profile, one round per build, alternating: one 3,047-token chat prompt, 16 decode, chunk 1024, context 4096, 16 slots streamed; 10 measured runs, 3 clean",
+     "arms": {"mixer_first": {}, "router_first": {}},
+     "metric": "prefill_tok_s", "values": {"clean_pairs": 1, "clean_pair": {"mixer_first": 105.7, "router_first": 130.3}, "mixer_first_all": [105.7, 105.1, 87.8, 105.6, 102.2], "router_first_all": [130.3, 126.3, 125.7, 96.7, 129.4]},
+     "verdict": "inconclusive",
+     "provenance": {"kind": "ledger", "experiment": "mistral5-overlap-20261218", "record": "1797650981493-66616-3"},
+     "conditions": "paired by hand, not by tslab ab: the two orders are two builds and release-gate fixes the chunk at 128. Dirty runs had another project's compile on the host. prefill_logits_digest and decode_digest were identical across both builds; peak footprint did not move"}
+  ],
+  "open_questions": ["prefill chunk size: unpaired runs on one 3,047-token prompt read faster at each step (router first: 26.6 and 31.2 s at 1024, 22.1 and 19.6 at 2048, 18.3 and 17.9 at 4096, host not quiet), against a longer wait before a cancel is seen and about 160 MiB more at 4096; the user chose to keep 1024 (2026-12-19), so it is a decision, not a measured best", "the real install runs coherently, but no quality, memory or paired speed gate is frozen; auto picks 64 expert slots where one 16-slot run matched its text and speed at under a third of the peak footprint"],
   "traps": ["attention switches from dense to indexed past 2048 tokens, so a short decode bench does not price a long one"],
   "docs": []
 }

@@ -1618,6 +1618,8 @@ row, a parity test, and a `tslab project` price before the model run.
    the gap is made of"). A kernel that is fast at one row and linear in
    rows caps the drafter at block 2. Report the 1-row cost against the GEMV
    too, because decode pays it on every token if decode shares the kernel.
+   A per-row cost that stays flat as rows grow means the weight read is not
+   being shared: try compile-time row counts (Next work, item 9).
 8. Say which pass the kernel serves (prefill, decode, verify, drafter) and
    measure that pass. A prefill kernel can win on a 3K prompt and do nothing
    for decode tok/s. A verify kernel shows in ms per round
@@ -1869,6 +1871,44 @@ command buffer (`qwen4_shared_cb`) and the PLE row prefetch
 - **Evaluator gap.** The qwen4 flow writes no decode digest, so a
   `bit_exact` sweep there checks nothing at whole-model level. Adding the
   digest to that flow's run record would make the label true.
+
+### 9. What the Mistral 5 prompt path adds (2026-12-18)
+
+`families/mistral5/prefill.rs` on NemoChonk 95B (512 experts, top 10,
+streamed, 16 slots). Design: `docs/BATCHED_PREFILL.md`, "Mistral 5". Both
+steps are bit-identical to the token walk. **Neither has a tslab verdict**: the
+driver has 2 clean pairs and the reorder 1, where 3 are needed, so every rate
+here is indicative (M4 Max, AC, page-cache class unmeasured). Findings
+`mistral_large5.chunked-prefill-2026-12-18` and
+`mistral_large5.prefill-router-first-2026-12-18`.
+
+- **Streamed experts want expert-major prefill, and it can stay bit-exact.**
+  Read each expert once per chunk, run it over every row that picked it, keep
+  each (row, rank) term apart, then sum a row's terms in rank order. The clean
+  pairs read 5.5x and 6.4x the walk on 465 tokens. This is the half item 8
+  calls missing, without a KL bound. It costs a buffer of one FP32 output row
+  per (row, rank) pair.
+- **Fix the row count of a grouped kernel at compile time.** With a runtime
+  count, one routed pair cost 91 us alone and 74 us in a group of 16, so
+  sharing the weight read bought almost nothing. One kernel per width (1, 2,
+  4, 8, 16) reads 29 and 6.4 us with the same bits. The likely cause is that a
+  runtime-sized loop keeps its accumulators in stack memory; only the cost was
+  measured. Rerun with `grouped_pair_gpu_time_by_chunk_width`, an ignored test
+  in `crates/gpu/tests/mistral5_prefill_parity.rs`.
+- **If the router does not read the mixer's output, route first.** The expert
+  reads then overlap the mixer. Spread the mixer's blocks between the expert
+  banks: a bank queued behind the whole mixer cannot free its slots. The one
+  clean pair read 105.7 to 130.3 tok/s on 3,047 tokens. Seen first in the
+  chonk.cpp patches for the same model. It applies only where the reference
+  routes on a value from before the mixer, as this family's shortcut does. In
+  a family that routes on the mixer's output it would change the model.
+- **Overlap hides races.** Once the mixer ran between banks, a mutant that let
+  a bank overwrite slots still being read stopped failing the output tests on
+  a small fixture. Assert slot disjointness on the host, and make in-flight
+  passes wait on drop so an error cannot race a reset.
+- **Chunk size is a cancel-latency setting too.** Longer chunks keep cutting
+  expert reads, but a cancel is seen only between chunks. Choose a streamed
+  family's default from both.
 
 ## SPEEDUP-IMPROVE first pass (2026-11-26)
 

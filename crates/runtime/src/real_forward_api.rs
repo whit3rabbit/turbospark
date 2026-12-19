@@ -165,6 +165,7 @@ impl RealForwardRunner {
             || self.real_muse.is_some()
             || self.real_gpt_oss.is_some()
             || self.real_flint.is_some()
+            || self.real_mistral5.is_some()
             || (self.real_qwen.as_ref().is_some_and(|s| s.dense)
                 && self.real_mtp.is_none()
                 && self.real_dflash.is_none())
@@ -181,6 +182,20 @@ impl RealForwardRunner {
             // Resident, native-expert installs only (the verify path's own
             // limits), through the refusal the driver itself checks.
             || (self.real_inkling2.is_some() && self.inkling2_chunked_refusal().is_none())
+    }
+
+    /// The prefill chunk a caller with no size of its own should use.
+    /// `mistral_large5` reads each routed expert once per chunk, so it wants
+    /// far longer ones than the families whose chunks only batch arithmetic.
+    /// With its driver off the chunk buys nothing and would only coarsen
+    /// cancellation, which is polled between chunks.
+    pub fn default_prefill_chunk(&self) -> usize {
+        match &self.real_mistral5 {
+            Some(state) if state.chunked_prefill() => {
+                crate::families::mistral5::DEFAULT_CHUNK_TOKENS
+            }
+            _ => foundation::DEFAULT_CHUNK_SIZE as usize,
+        }
     }
 
     /// Rows this model's output head writes, i.e. the length every `produce`

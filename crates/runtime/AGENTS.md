@@ -101,8 +101,11 @@ policy.
   the norm (gated DeltaNet does it after), and caches an indexer key on every
   token, because the first one past `index_top_k` scores all of them. Getting
   any of these wrong is fluent. Its recurrent state has no snapshot: no rewind,
-  no chunked prefill, and a token that fails part way needs a reset. Parity is
+  and a token or chunk that fails part way needs a reset. Parity is
   `tests/real_forward_mistral5.rs`, on a synthetic install only.
+  Its chunked prefill (`prefill.rs`) is held bit-identical to the token walk,
+  so a multi-row kernel added to it needs the same proof, and its default chunk
+  is its own (`default_prefill_chunk`): experts are read once per chunk.
 - The ANE+Steel prefill split (`families/qwen/ane_split.rs`) is opt-in twice:
   cargo feature `ane-prefill` and `TURBOSPARK_ANE_PREFILL` (or via FFI/Swift
   `AnePrefillMode`). When set to `Auto`, it activates on Apple Silicon M4+ /

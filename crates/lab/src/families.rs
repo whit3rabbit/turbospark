@@ -220,14 +220,11 @@ pub fn facts(f: ModelFamily) -> FamilyFacts {
         },
         MistralLarge5 => FamilyFacts {
             flow: "mistral5",
-            chunked_prefill: Support::No(
-                "no batched driver yet: prefill_chunk refuses by name, the sequential path serves it"
-                    .into(),
-            ),
+            chunked_prefill: Support::Yes,
             drafters: &[],
             steel_prefill: false,
             decode_attention: "barrier",
-            phase_buckets: "moe without router or bind buckets",
+            phase_buckets: "moe without a bind bucket; the router bucket is prefill only",
             probe_and_standin: false,
             notes: &[
                 "NoPE attention goes sparse past index_top_k tokens (per-token indexer), so decode speed has a knee there",

@@ -18,24 +18,29 @@
 //! **`xs` is read before the mixer writes.** Read after, it routes on a
 //! stream the reference never routes on, and nothing errors.
 //!
-//! Not wired, each refused by name or reported unsupported: chunked prefill
-//! (the sequential path serves it), mapped and resident experts, `--kv-bits`,
-//! `--session-slots` above 1, steering, speculation, and rewinding: the GDP
-//! state has no snapshot, so only a pure continuation reuses a prefix.
+//! Prompts run the same graph a chunk at a time (`prefill.rs`), bit for bit.
+//!
+//! Not wired, each refused by name or reported unsupported: mapped and
+//! resident experts, `--kv-bits`, `--session-slots` above 1, steering,
+//! speculation, and rewinding: the GDP state has no snapshot, so only a pure
+//! continuation reuses a prefix.
 
 mod ffn;
 mod mixer;
+mod prefill;
 mod state;
 
+pub(crate) use prefill::DEFAULT_CHUNK_TOKENS;
 pub(crate) use state::{expert_offsets, RealMistral5State};
 
 use std::time::Instant;
 
 use foundation::LogitValue;
-use model_io::{ArchConfig, ResidentIndex, ML5_FFN_DENSE, ML5_FFN_NONE};
+use model_io::{ArchConfig, ResidentIndex, ML5_FFN_DENSE, ML5_FFN_MOE, ML5_FFN_NONE};
 
 use crate::real_forward::{RealForwardError, RealForwardRunner};
-use crate::real_forward_dispatch::{encode_embed_any, encode_gemv_any};
+use crate::real_forward_dispatch::{encode_embed_any, encode_gemm_any, encode_gemv_any};
+use crate::real_forward_types::DecodeScratch;
 use crate::real_forward_utils::norm_view;
 
 const READOUT_LOGIT: &str = "language_model.model.wide_residual_readout.read_logit";
@@ -53,19 +58,38 @@ pub(crate) fn routed_blobs(
         .map_err(RealForwardError::Gpu)
 }
 
-/// What every encoder below needs, for one layer of one pass.
+/// What every encoder below needs, for one layer of one pass and up to
+/// [`state::BLOCK_ROWS`] consecutive tokens. Scratch is read and written from
+/// its first row, `carry` from row `first`. Every dispatch over several rows
+/// is bit-identical to one per row, so a chunk and a token walk agree.
 struct LayerEncoder<'a> {
     context: &'a mut gpu::MetalContext,
     pass: &'a gpu::PassEncoder,
     weights: &'a gpu::ResidentGpuWeights,
     index: &'a ResidentIndex,
     arch: &'a ArchConfig,
+    kv: &'a gpu::KvCacheManager,
+    scratch: &'a DecodeScratch,
     state: &'a RealMistral5State,
+    carry: &'a state::Carry,
+    first: usize,
+    rows: usize,
     layer: usize,
     hidden: usize,
 }
 
 impl<'a> LayerEncoder<'a> {
+    /// This block's rows of `carry.streams`.
+    fn streams(&self) -> (&'a gpu::MetalBuffer, u64) {
+        let row = self.state.wide.num_streams as usize * self.hidden * 4;
+        (&self.carry.streams, (self.first * row) as u64)
+    }
+
+    /// This block's rows of `carry.update`.
+    fn update(&self) -> (&'a gpu::MetalBuffer, u64) {
+        (&self.carry.update, (self.first * self.hidden * 2) as u64)
+    }
+
     fn bf16(
         &self,
         name: &str,
@@ -99,7 +123,20 @@ impl<'a> LayerEncoder<'a> {
         x: (&gpu::MetalBuffer, u64),
         out: (&gpu::MetalBuffer, u64),
     ) -> Result<(), RealForwardError> {
-        encode_gemv_any(
+        if self.rows == 1 {
+            return encode_gemv_any(
+                self.context,
+                self.pass,
+                self.weights,
+                self.index,
+                name,
+                rows,
+                cols,
+                x,
+                out,
+            );
+        }
+        encode_gemm_any(
             self.context,
             self.pass,
             self.weights,
@@ -109,7 +146,26 @@ impl<'a> LayerEncoder<'a> {
             cols,
             x,
             out,
+            self.rows,
         )
+    }
+
+    /// [`Self::gemv_at`] over rows `first..first + count` of an INT8 matrix.
+    fn gemv_slice(
+        &mut self,
+        name: &str,
+        shape: (usize, usize),
+        slice: (usize, usize),
+        x: (&gpu::MetalBuffer, u64),
+        out: (&gpu::MetalBuffer, u64),
+    ) -> Result<(), RealForwardError> {
+        let w = state::int8_rows(self.weights, self.index, name, shape, slice)?;
+        if self.rows == 1 {
+            gpu::encode_dequant_int8_gemv_resident(self.context, self.pass, &w, x, out)
+        } else {
+            gpu::encode_dequant_int8_gemm_resident(self.context, self.pass, &w, x, out, self.rows)
+        }
+        .map_err(RealForwardError::Gpu)
     }
 
     /// LayerNorm with the bias `<prefix>.bias`, in place when `x` is `out`.
@@ -130,7 +186,7 @@ impl<'a> LayerEncoder<'a> {
             weight,
             bias,
             out,
-            1,
+            self.rows as u32,
             width as u32,
             eps,
         )
@@ -155,16 +211,17 @@ impl<'a> LayerEncoder<'a> {
         out: &gpu::MetalBuffer,
     ) -> Result<(), RealForwardError> {
         let [logit, weight] = self.read_site(logit, norm)?;
+        let streams = self.streams();
         gpu::encode_wide_read_rms(
             self.context,
             self.pass,
             self.state.wide,
-            (&self.state.streams, 0),
+            streams,
             logit,
             weight,
             (out, 0),
             self.state.rms_eps,
-            1,
+            self.rows as u32,
         )
         .map_err(RealForwardError::Gpu)
     }
@@ -181,6 +238,7 @@ impl<'a> LayerEncoder<'a> {
             return self.read(&logit, &norm, &state.mixer_x);
         }
         let [l1, w1] = self.read_site(&logit, &norm)?;
+        let streams = self.streams();
         let [l2, w2] = self.read_site(
             &name("mlp.shortcut_wide_residual.read_logit"),
             &name("mlp.shortcut_norm.weight"),
@@ -189,7 +247,7 @@ impl<'a> LayerEncoder<'a> {
             self.context,
             self.pass,
             state.wide,
-            (&state.streams, 0),
+            streams,
             l1,
             w1,
             (&state.mixer_x, 0),
@@ -197,34 +255,169 @@ impl<'a> LayerEncoder<'a> {
             w2,
             (&state.shortcut_x, 0),
             state.rms_eps,
-            1,
+            self.rows as u32,
         )
         .map_err(RealForwardError::Gpu)
     }
 
-    /// Folds `state.update` into the streams through `site`.
+    fn read_ffn_input(&mut self) -> Result<(), RealForwardError> {
+        let name = |suffix: &str| layer_tensor(self.layer, suffix);
+        let (logit, norm) = (
+            name("ffn_wide_residual.read_logit"),
+            name("post_attention_layernorm.weight"),
+        );
+        let out = &self.state.ffn_x;
+        self.read(&logit, &norm, out)
+    }
+
+    /// The layer up to the point the host routes: the mixer and its write,
+    /// then the dense FFN (the whole of the layer) or the router. `start` is
+    /// the position of `carry`'s first row.
+    fn until_router(&mut self, start: usize) -> Result<(), RealForwardError> {
+        let kind = self.arch.mistral5.ffn_layer_kinds[self.layer];
+        self.read_mixer_inputs(kind == ML5_FFN_MOE)?;
+        self.mix(start)?;
+        match kind {
+            ML5_FFN_NONE => Ok(()),
+            ML5_FFN_DENSE => {
+                self.read_ffn_input()?;
+                let inter = self.arch.mistral5.dense_intermediate_size as usize;
+                ffn::encode_crelu2_mlp(self, "mlp", inter)?;
+                self.write("ffn_wide_residual")
+            }
+            _ => ffn::encode_router(self),
+        }
+    }
+
+    fn mix(&mut self, start: usize) -> Result<(), RealForwardError> {
+        if self.arch.layer_is_gdp(self.layer) {
+            mixer::encode_gdp(self)?;
+        } else {
+            mixer::encode_mqa(self, start + self.first)?;
+        }
+        self.write("attention_wide_residual")
+    }
+
+    /// A MoE layer's router, ahead of its mixer. These rows' streams must
+    /// still be the ones the layer began with.
+    fn router_first(&mut self) -> Result<(), RealForwardError> {
+        let state = self.state;
+        self.read(
+            &layer_tensor(self.layer, "mlp.shortcut_wide_residual.read_logit"),
+            &layer_tensor(self.layer, "mlp.shortcut_norm.weight"),
+            &state.shortcut_x,
+        )?;
+        ffn::encode_router(self)
+    }
+
+    /// What [`Self::router_first`] left of the layer, up to the routed
+    /// experts: the mixer, its write, and the shared expert into `update`.
+    /// Blocks must run in row order, which the recurrent state follows.
+    fn after_router_first(&mut self, start: usize) -> Result<(), RealForwardError> {
+        self.read_mixer_inputs(false)?;
+        self.mix(start)?;
+        self.read_ffn_input()?;
+        ffn::encode_shared_expert(self)
+    }
+
+    /// This (one) row's logits, into `scratch.logits`.
+    fn head(&mut self) -> Result<(), RealForwardError> {
+        let scratch = self.scratch;
+        self.read(
+            READOUT_LOGIT,
+            "language_model.model.norm.weight",
+            &scratch.normed,
+        )?;
+        // UNTIED. The reference computes these logits in FP32; the producer
+        // contract is FP16, and rounding the FP32 head gives this kernel's
+        // bits (`mistral5_moe_indexer_parity.rs`).
+        self.gemv(
+            "language_model.lm_head.weight",
+            (self.arch.vocab_size as usize, self.hidden),
+            &scratch.normed,
+            &scratch.logits,
+        )
+    }
+
+    /// Folds `carry.update` into the streams through `site`.
     fn write(&mut self, site: &str) -> Result<(), RealForwardError> {
         let state = self.state;
         let streams = state.wide.num_streams as usize;
         let name = |logit: &str| layer_tensor(self.layer, &format!("{site}.{logit}"));
         let write = self.fp32(&name("write_logit"), streams)?;
         let retention = self.fp32(&name("retention_logit"), streams)?;
+        let (streams, update) = (self.streams(), self.update());
         gpu::encode_wide_write(
             self.context,
             self.pass,
             state.wide,
-            (&state.streams, 0),
-            (&state.update, 0),
+            streams,
+            update,
             write,
             retention,
             self.arch.mistral5.wide_residual_max_forget as f32,
-            1,
+            self.rows as u32,
         )
         .map_err(RealForwardError::Gpu)
     }
 }
 
 impl RealForwardRunner {
+    fn mistral5_encoder<'a>(
+        &'a mut self,
+        state: &'a RealMistral5State,
+        carry: &'a state::Carry,
+        pass: &'a gpu::PassEncoder,
+        layer: usize,
+        first: usize,
+        rows: usize,
+    ) -> LayerEncoder<'a> {
+        LayerEncoder {
+            context: &mut self.context,
+            pass,
+            weights: &self.weights,
+            index: &self.index,
+            arch: &self.arch,
+            kv: &self.kv,
+            scratch: &self.scratch,
+            state,
+            carry,
+            first,
+            rows,
+            layer,
+            hidden: self.arch.hidden_size as usize,
+        }
+    }
+
+    /// Every refusal that needs no GPU work, run before the first: past it, a
+    /// failure leaves the recurrent state between two tokens.
+    fn refuse_mistral5_call(
+        &self,
+        tokens: &[i32],
+        position: usize,
+        logits_len: usize,
+    ) -> Result<(), RealForwardError> {
+        let vocab = self.arch.vocab_size as usize;
+        let bad = |&&t: &&i32| usize::try_from(t).map_or(true, |t| t >= vocab);
+        let refusal = if position != self.kv.position() {
+            format!(
+                "non-sequential position {position}; KV cache is at {}",
+                self.kv.position()
+            )
+        } else if let Some(token) = tokens.iter().find(bad) {
+            format!("token id {token} outside vocab {vocab}")
+        } else if !self.skip_head && logits_len != vocab {
+            format!("vocab mismatch: model has {vocab}, caller expected {logits_len}")
+        } else if self.real_mistral5.as_ref().is_some_and(|s| s.mid_token) {
+            "an earlier token failed part way and left the recurrent state between two tokens; \
+             reset before decoding again"
+                .to_string()
+        } else {
+            return Ok(());
+        };
+        Err(RealForwardError::Unsupported(refusal))
+    }
+
     pub(crate) fn produce_real_mistral5(
         &mut self,
         token: i32,
@@ -232,33 +425,7 @@ impl RealForwardRunner {
         logits: &mut [LogitValue],
     ) -> Result<(), RealForwardError> {
         let started = Instant::now();
-        let vocab = self.arch.vocab_size as usize;
-        // Every refusal that needs no GPU work runs before the first one: past
-        // it, a failure leaves the recurrent state between two tokens.
-        let refusal = if position != self.kv.position() {
-            Some(format!(
-                "non-sequential position {position}; KV cache is at {}",
-                self.kv.position()
-            ))
-        } else if usize::try_from(token).map_or(true, |t| t >= vocab) {
-            Some(format!("token id {token} outside vocab {vocab}"))
-        } else if !self.skip_head && logits.len() != vocab {
-            Some(format!(
-                "vocab mismatch: model has {vocab}, caller expected {}",
-                logits.len()
-            ))
-        } else if self.real_mistral5.as_ref().is_some_and(|s| s.mid_token) {
-            Some(
-                "an earlier token failed part way and left the recurrent state between two \
-                 tokens; reset before decoding again"
-                    .to_string(),
-            )
-        } else {
-            None
-        };
-        if let Some(refusal) = refusal {
-            return Err(RealForwardError::Unsupported(refusal));
-        }
+        self.refuse_mistral5_call(&[token], position, logits.len())?;
 
         let mut state = self.real_mistral5.take().expect("mistral5 state present");
         state.mid_token = true;
@@ -282,9 +449,6 @@ impl RealForwardRunner {
         token: i32,
         position: usize,
     ) -> Result<(), RealForwardError> {
-        let arch = &self.arch;
-        let hidden = arch.hidden_size as usize;
-        let vocab = arch.vocab_size as usize;
         let mut pass = self.context.begin_pass_labeled("cb1 (attn+router)");
         // Every stream starts as the embedding, with no sqrt(hidden) scale.
         encode_embed_any(
@@ -295,8 +459,8 @@ impl RealForwardRunner {
             "language_model.model.embed_tokens.weight",
             (&self.scratch.x, 0),
             token as u32,
-            hidden as u32,
-            vocab,
+            self.arch.hidden_size as u32,
+            self.arch.vocab_size as usize,
             1.0,
         )?;
         gpu::encode_wide_init(
@@ -304,48 +468,19 @@ impl RealForwardRunner {
             &pass,
             state.wide,
             (&self.scratch.x, 0),
-            (&state.streams, 0),
+            (&state.carry.streams, 0),
             1,
         )
         .map_err(RealForwardError::Gpu)?;
 
         let mut blob_layer = 0;
-        for layer in 0..arch.num_layers as usize {
-            let kind = arch.mistral5.ffn_layer_kinds[layer];
-            let moe = kind == model_io::ML5_FFN_MOE;
-            let mut enc = LayerEncoder {
-                context: &mut self.context,
-                pass: &pass,
-                weights: &self.weights,
-                index: &self.index,
-                arch,
-                state,
-                layer,
-                hidden,
-            };
-            enc.read_mixer_inputs(moe)?;
-            if arch.layer_is_gdp(layer) {
-                mixer::encode_gdp(&mut enc)?;
-            } else {
-                mixer::encode_mqa(&mut enc, &self.kv, &self.scratch, position)?;
-            }
-            enc.write("attention_wide_residual")?;
-            if kind == ML5_FFN_NONE {
+        for layer in 0..self.arch.num_layers as usize {
+            let moe = self.arch.mistral5.ffn_layer_kinds[layer] == ML5_FFN_MOE;
+            self.mistral5_encoder(state, &state.carry, &pass, layer, 0, 1)
+                .until_router(position)?;
+            if !moe {
                 continue;
             }
-            enc.read(
-                &layer_tensor(layer, "ffn_wide_residual.read_logit"),
-                &layer_tensor(layer, "post_attention_layernorm.weight"),
-                &state.ffn_x,
-            )?;
-            if kind == ML5_FFN_DENSE {
-                let inter = arch.mistral5.dense_intermediate_size as usize;
-                ffn::encode_crelu2_mlp(&mut enc, "mlp", inter)?;
-                enc.write("ffn_wide_residual")?;
-                continue;
-            }
-
-            ffn::encode_router(&mut enc)?;
             let waited = Instant::now();
             let gpu_seconds = pass
                 .commit_checked()
@@ -361,7 +496,7 @@ impl RealForwardRunner {
             })?;
             let slots = ffn::select_experts(
                 state,
-                arch,
+                &self.arch,
                 streamer,
                 &mut self.router_hist,
                 &mut self.phases,
@@ -377,24 +512,26 @@ impl RealForwardRunner {
             })?;
 
             pass = self.context.begin_pass_labeled("routed cb");
+            // Field by field: the blobs above borrow `self.slot_buffers`.
             let mut enc = LayerEncoder {
                 context: &mut self.context,
                 pass: &pass,
                 weights: &self.weights,
                 index: &self.index,
-                arch,
+                arch: &self.arch,
+                kv: &self.kv,
+                scratch: &self.scratch,
                 state,
+                carry: &state.carry,
+                first: 0,
+                rows: 1,
                 layer,
-                hidden,
+                hidden: self.arch.hidden_size as usize,
             };
-            ffn::encode_moe(
-                &mut enc,
-                &self.scratch,
-                routed,
-                &self.moe_offsets[blob_layer],
-                &blobs,
-            )?;
-            enc.write("ffn_wide_residual")?;
+            enc.read_ffn_input()?;
+            ffn::encode_shared_expert(&mut enc)?;
+            ffn::encode_routed_pair(&mut enc, routed, &self.moe_offsets[blob_layer], &blobs)?;
+            ffn::encode_routed_tail(&mut enc)?;
             blob_layer += 1;
         }
 
@@ -402,30 +539,8 @@ impl RealForwardRunner {
             pass.relabel("final cb (prefill, no head)");
         } else {
             pass.relabel("final cb (head)");
-            let mut enc = LayerEncoder {
-                context: &mut self.context,
-                pass: &pass,
-                weights: &self.weights,
-                index: &self.index,
-                arch,
-                state,
-                layer: 0,
-                hidden,
-            };
-            enc.read(
-                READOUT_LOGIT,
-                "language_model.model.norm.weight",
-                &self.scratch.normed,
-            )?;
-            // UNTIED. The reference computes these logits in FP32; the
-            // producer contract is FP16, and rounding the FP32 head gives
-            // this kernel's bits (`mistral5_moe_indexer_parity.rs`).
-            enc.gemv(
-                "language_model.lm_head.weight",
-                (vocab, hidden),
-                &self.scratch.normed,
-                &self.scratch.logits,
-            )?;
+            self.mistral5_encoder(state, &state.carry, &pass, 0, 0, 1)
+                .head()?;
         }
         let waited = Instant::now();
         let gpu_seconds = pass
@@ -435,12 +550,6 @@ impl RealForwardRunner {
         self.phases.final_cb_gpu_nanos += (gpu_seconds * 1e9) as u64;
         self.phases.final_wait_nanos += waited.elapsed().as_nanos() as u64;
 
-        // Any nonzero bit, so the float read cannot hide a status word.
-        if gpu::read_f32_buffer_at(&state.index_status, 0, 1)[0].to_bits() != 0 {
-            return Err(RealForwardError::Unsupported(format!(
-                "the sparse-attention indexer scored a key as NaN at position {position}"
-            )));
-        }
-        Ok(())
+        state.refuse_nan_index_score(position)
     }
 }
