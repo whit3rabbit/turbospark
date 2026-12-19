@@ -144,7 +144,7 @@ pub fn run_raw_completion_speculative_adaptive<P: SpeculativeProducer>(
 /// [`run_raw_completion_speculative_cancellable`] does.
 ///
 /// A producer that prices its rounds (`SpeculativeProducer::depth_costs`,
-/// qwen4_exp's MTP head) gets [`EstimatedDepth`] instead of the hysteresis
+/// the qwen4_exp and mistral_large5 MTP heads) gets [`EstimatedDepth`] instead of the hysteresis
 /// controller: its floor is depth 0, a plain decode round, so `floor` (the
 /// hysteresis controller's, the measured fixed optimum of another drafter)
 /// does not apply to it.

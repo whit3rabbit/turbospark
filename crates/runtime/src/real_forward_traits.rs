@@ -535,10 +535,11 @@ impl SpeculativeProducer for RealForwardRunner {
         })
     }
 
-    // Only qwen4_exp's head prices its rounds, so only it reaches a plain
-    // round through the runtime's adaptive entry (`families/qwen4/mtp.rs`).
+    // Only the heads that price their rounds reach a plain round through the
+    // runtime's adaptive entry.
     fn depth_costs(&self) -> Option<crate::DepthCosts> {
         self.qwen4_depth_costs()
+            .or_else(|| self.mistral5_depth_costs())
     }
 
     fn plain_step(

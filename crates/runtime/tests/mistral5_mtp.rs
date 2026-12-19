@@ -15,9 +15,10 @@ use model_io::ArchConfig;
 use selection::ShapingConfig;
 use turbospark_repack::{build_synthetic_mistral5_install_with, SyntheticMistral5};
 use turbospark_runtime::{
-    run_raw_completion, run_raw_completion_speculative, spec_probe, ChunkedPrefillRunner,
-    DflashDraftPolicy, DraftPolicies, ExpertCacheSlots, GenerationConfig, KvQuant, LogitProducer,
-    MtpDraftPolicy, RealForwardRunner, SpeculativeProducer, SteeringPolicy,
+    run_raw_completion, run_raw_completion_speculative, run_raw_completion_speculative_adaptive,
+    spec_probe, ChunkedPrefillRunner, DflashDraftPolicy, DraftPolicies, ExpertCacheSlots,
+    GenerationConfig, KvQuant, LogitProducer, MtpDraftPolicy, RealForwardRunner,
+    SpeculativeProducer, SteeringPolicy,
 };
 
 // The trunk's tests use parts this file does not.
@@ -423,6 +424,51 @@ fn forced_acceptance_leaves_the_state_of_the_tokens_it_committed() {
             "{label}: the trunk's state"
         );
     }
+}
+
+/// An adaptive run mixes plain rounds in, which must keep the head level for
+/// the drafting round after them. This head is rarely right, so most rounds
+/// end up plain.
+#[test]
+fn an_adaptive_run_falls_back_to_plain_rounds() {
+    let install = Install::new();
+    let tok = tokenizer();
+    let prompt = tokens(13);
+    let (greedy, context) = (config(0.0, 60), CONTEXT as u32);
+    let mut plain = install.open(0);
+    let want = run_raw_completion(&mut plain, &tok, &prompt, &greedy, context, VOCAB, |_| {})
+        .expect("plain")
+        .kv_backed_token_ids;
+    let mut runner = install.open(3);
+    spec_probe::install(None);
+    let got = run_raw_completion_speculative_adaptive(
+        &mut runner,
+        &tok,
+        &prompt,
+        &greedy,
+        context,
+        VOCAB,
+        3,
+        1,
+        |_| {},
+    );
+    let record = spec_probe::take().expect("installed above");
+    assert_eq!(got.expect("adaptive").kv_backed_token_ids, want);
+    let drafted: usize = record
+        .rounds
+        .iter()
+        .filter(|r| r.width > 0)
+        .map(|r| r.accepted + 1)
+        .sum();
+    let made = want.len() - prompt.len();
+    assert!(drafted > 0 && drafted * 2 < made, "{drafted} of {made}");
+    assert!(record.rounds.iter().all(|r| r.width <= 2));
+    let at = want.len();
+    let mut replay = install.open(3);
+    for (i, &t) in want.iter().enumerate() {
+        step(&mut replay, t, i);
+    }
+    assert!(draft(&mut runner, 9, at - 1) == draft(&mut replay, 9, at - 1));
 }
 
 /// Sampled rounds take the exact rejection path, which must run to the budget.

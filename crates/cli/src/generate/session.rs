@@ -191,7 +191,8 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
     if !request.quiet {
         report_context(&plan, request.max_context, &load_policy);
         if let Some(mtp) = open_context.mtp {
-            eprintln!("mtp: the qwen4_exp draft head counts {mtp} against this window");
+            let family = arch.family.as_str();
+            eprintln!("mtp: the {family} draft head counts {mtp} against this window");
         }
     }
     // Past the checkpoint's trained context is a QUALITY warning and never an

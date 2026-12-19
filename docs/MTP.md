@@ -646,6 +646,24 @@ of the reference, and the verify, rollback, prefix reuse and both loops to
 plain decode, bit for bit, on a synthetic install. Those weights are untrained,
 so it says nothing about how often a real draft is accepted.
 
+On the real checkpoint (NemoChonk Nano oQ4e, M4 Max 36 GB, 16 expert slots,
+streamed, greedy, 128 tokens per run) every drafted run printed plain decode's
+text, as did a 3,047-token prompt past the sparse-attention budget (64 tokens).
+The speeds are one run each **on battery**, so they are not a verdict:
+
+| prompt | plain tok/s | depth 1 tok/s | accepted | depth 2 tok/s | accepted, by position |
+|---|---:|---:|---:|---:|---:|
+| code | 11.8 | 12.0 | 81% | 10.7 | 73%, 73% |
+| story | 11.9 | 10.8 | 61% | not run | |
+| explanation | 11.6 | 10.3 | 53% | 8.4 | 52%, 42% |
+
+A depth 1 round took about 1.8 plain steps and a depth 2 round about 2.5, so
+depth 1 breaks even near 80%. `--speculative adaptive` uses those two costs to
+fall back to plain steps. A second set, after the host had slowed, read plain
+at 9.7 to 10.3, depth 1 at 8.6 to 8.9 and adaptive at 7.8 to 10.1: no setting
+beat plain decode on all three prompts. The installs these ran on got their
+head from a one-off graft through the installer's own reader, not a full pull.
+
 ## Sources
 
 - Head weights, standalone: `mlx-community/Qwen3.8-27B-MTP-4bit` (31 tensors, INT4 affine group 64)

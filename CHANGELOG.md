@@ -19,7 +19,8 @@ when this file gets updated relative to the version bump and the tag.
   only: the vision tower is skipped.
 - `mistral_large5` speculative decoding with the checkpoint's own
   multi-token-prediction head. Installs carry the head by default. Drafting
-  waits for a named depth: `--speculative 1 --speculative-drafter mtp`.
+  waits for a named depth: `--speculative 1 --speculative-drafter mtp`. On
+  streamed experts it has gained speed only on code so far.
 - Mistral 5 chat format: `[THINK]` reasoning and named `[TOOL_CALLS]`.
 
 ## [0.17.0] - 2026-12-14

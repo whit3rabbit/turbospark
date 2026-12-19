@@ -67,6 +67,11 @@ const OPT_IN_BLOCKER: &str =
      make a round cost nearly as much as the tokens it can save. Name a depth \
      (--speculative 1 --speculative-drafter mtp, or TURBOSPARK_MTP_DRAFT=1)";
 
+/// A round at depth 1 and 2 in plain decode steps, so an adaptive run can drop
+/// to plain decode. Read off the 2026-12-19 runs in `docs/MTP.md`: 16 expert
+/// slots, streamed, on battery. Depth 3 was not run, so adaptive stops at 2.
+const DEPTH_COSTS: [f64; 2] = [1.8, 2.5];
+
 /// Why an open that built no head cannot draft.
 pub(crate) fn closed_head_blocker(index: &ResidentIndex) -> Option<String> {
     let has_head = install_has_mistral5_mtp_head(index);
@@ -380,6 +385,12 @@ impl RealForwardRunner {
 
     pub(crate) fn mistral5_mtp_depth(&self) -> usize {
         self.mistral5_mtp().map_or(0, |m| m.depth)
+    }
+
+    pub(crate) fn mistral5_depth_costs(&self) -> Option<crate::DepthCosts> {
+        self.mistral5_mtp()?;
+        // A plain round caches the head's row in the trunk's own pass.
+        crate::DepthCosts::new(1.0, DEPTH_COSTS.to_vec())
     }
 
     /// Rows `[0, n)` the head's cache covers.

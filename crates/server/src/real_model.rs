@@ -224,7 +224,8 @@ impl RealChatModel {
         // the `--session-slots` check and the vision pixel budget below.
         let committed = open_context.committed;
         if let Some(mtp) = open_context.mtp {
-            eprintln!("mtp: the qwen4_exp draft head counts {mtp} against this window");
+            let family = arch.family.as_str();
+            eprintln!("mtp: the {family} draft head counts {mtp} against this window");
         }
         // Parked session caches are allocated by the runner at open, so they
         // are spoken for both by the admission check below and by the vision
