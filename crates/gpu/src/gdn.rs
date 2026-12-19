@@ -341,8 +341,33 @@ pub fn encode_gdn_conv_decode(
     dilation: u32,
 ) -> Result<(), GpuError> {
     shape.validate()?;
+    encode_conv_decode_channels(
+        context,
+        pass,
+        (shape.qkv_dim(), shape.conv_kernel_size),
+        tail,
+        qkv,
+        conv_weight,
+        out,
+        dilation,
+    )
+}
+
+/// [`encode_gdn_conv_decode`] over an explicit `(channels, taps)`: the kernel
+/// knows nothing of heads, and gated DeltaProduct's conv is wider than any
+/// [`GdnShape`] describes (`gdp.rs`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn encode_conv_decode_channels(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    (channels, taps): (u32, u32),
+    tail: (&metal::Buffer, u64),
+    qkv: (&metal::Buffer, u64),
+    conv_weight: (&metal::Buffer, u64),
+    out: (&metal::Buffer, u64),
+    dilation: u32,
+) -> Result<(), GpuError> {
     let p = pipeline(context, "gdn_conv_mix_decode")?;
-    let (channels, taps) = (shape.qkv_dim(), shape.conv_kernel_size);
     pass.encode_threads_3d(
         &p,
         &[
@@ -378,8 +403,34 @@ pub fn encode_gdn_conv_prefill(
     dilation: u32,
 ) -> Result<(), GpuError> {
     shape.validate()?;
+    encode_conv_prefill_channels(
+        context,
+        pass,
+        (shape.qkv_dim(), shape.conv_kernel_size),
+        tail,
+        qkv_rows,
+        conv_weight,
+        out,
+        rows,
+        dilation,
+    )
+}
+
+/// [`encode_gdn_conv_prefill`] over an explicit `(channels, taps)`, for the
+/// reason [`encode_conv_decode_channels`] gives.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn encode_conv_prefill_channels(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    (channels, taps): (u32, u32),
+    tail: (&metal::Buffer, u64),
+    qkv_rows: (&metal::Buffer, u64),
+    conv_weight: (&metal::Buffer, u64),
+    out: (&metal::Buffer, u64),
+    rows: u32,
+    dilation: u32,
+) -> Result<(), GpuError> {
     let p = pipeline(context, "gdn_conv_mix_prefill")?;
-    let (channels, taps) = (shape.qkv_dim(), shape.conv_kernel_size);
     pass.encode_threads_3d(
         &p,
         &[
@@ -496,8 +547,28 @@ pub fn encode_gdn_conv_tail_update(
     dilation: u32,
 ) -> Result<(), GpuError> {
     shape.validate()?;
+    encode_conv_tail_update_channels(
+        context,
+        pass,
+        (shape.qkv_dim(), shape.conv_kernel_size),
+        tail,
+        qkv_rows,
+        rows,
+        dilation,
+    )
+}
+
+/// [`encode_gdn_conv_tail_update`] over an explicit `(channels, taps)`.
+pub(crate) fn encode_conv_tail_update_channels(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    (channels, taps): (u32, u32),
+    tail: (&metal::Buffer, u64),
+    qkv_rows: (&metal::Buffer, u64),
+    rows: u32,
+    dilation: u32,
+) -> Result<(), GpuError> {
     let p = pipeline(context, "gdn_conv_tail_update")?;
-    let (channels, taps) = (shape.qkv_dim(), shape.conv_kernel_size);
     pass.encode_threads_3d(
         &p,
         &[(tail.0, 0, tail.1), (qkv_rows.0, 1, qkv_rows.1)],

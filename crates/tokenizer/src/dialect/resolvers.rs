@@ -9,10 +9,11 @@ use super::resolve::{
     HARMONY_PAD_MARK, HARMONY_RETURN_MARK, IM_END_MARK, IM_START_MARK, KIMI_BOS_MARK,
     KIMI_EOS_MARK, KIMI_IM_ASSISTANT_MARK, KIMI_IM_END_MARK, KIMI_IM_MIDDLE_MARK,
     KIMI_IM_USER_MARK, LLAMA3_BOS_MARK, LLAMA3_END_HEADER_MARK, LLAMA3_EOS_MARK, LLAMA3_EOT_MARK,
-    LLAMA3_START_HEADER_MARK, MISTRAL_BOS_MARK, MISTRAL_EOS_MARK, MISTRAL_TOOL_CALLS_MARK,
-    MUSE_BOS_MARK, MUSE_EOM_MARK, MUSE_EOS_MARK, MUSE_EOT_MARK, MUSE_MESSAGE_MARK, MUSE_PAD_MARK,
-    MUSE_START_MARK, PHI3_ASSISTANT_MARK, PHI3_END_MARK, PHI3_EOS_MARK, PHI3_USER_MARK,
-    SPARK_BOS_MARK, SPARK_BOT_MARK, SPARK_EOS_MARK, SPARK_USER_MARK,
+    LLAMA3_START_HEADER_MARK, MISTRAL_BOS_MARK, MISTRAL_EOS_MARK, MISTRAL_THINK_END_MARK,
+    MISTRAL_THINK_START_MARK, MISTRAL_TOOL_CALLS_MARK, MUSE_BOS_MARK, MUSE_EOM_MARK, MUSE_EOS_MARK,
+    MUSE_EOT_MARK, MUSE_MESSAGE_MARK, MUSE_PAD_MARK, MUSE_START_MARK, PHI3_ASSISTANT_MARK,
+    PHI3_END_MARK, PHI3_EOS_MARK, PHI3_USER_MARK, SPARK_BOS_MARK, SPARK_BOT_MARK, SPARK_EOS_MARK,
+    SPARK_USER_MARK,
 };
 use super::NO_SUCH_TOKEN_ID;
 use crate::error::TokenizerError;
@@ -200,6 +201,9 @@ pub(crate) fn resolve_harmony(tokenizer: &Tokenizer) -> Result<Resolved, Tokeniz
 /// 8x7B-Instruct v0.1 has exactly three special tokens (`<unk>`, `<s>`,
 /// `</s>`) and no tool-calling or thinking markup at all. Inventing ids here
 /// would make `StructuredDecoder` look for markup the model cannot emit.
+/// `[TOOL_CALLS]` and the Tekken-era `[THINK]`/`[/THINK]` pair are resolved
+/// only when the table carries them; `<s>` and `</s>` are the whole required
+/// set, which is exactly what `detect_dialect` probes.
 ///
 /// End of turn IS `</s>`, not a separate marker: the model closes an
 /// assistant turn with the sentence end.
@@ -215,6 +219,17 @@ pub(crate) fn resolve_mistral(tokenizer: &Tokenizer) -> Result<Resolved, Tokeniz
     // and cut off the call body it opens.
     let tool_calls =
         special_token_id(tokenizer, MISTRAL_TOOL_CALLS_MARK).unwrap_or(NO_SUCH_TOKEN_ID);
+    // The reasoning pair is taken only WHOLE. Half a pair cannot split
+    // anything (a frame that opens and never closes would swallow the reply),
+    // and refusing the table instead would let the probe pass where this
+    // resolver fails (AGENTS.md Gotcha 52), so a half pair reads as none.
+    let (think_start, think_end) = match (
+        special_token_id(tokenizer, MISTRAL_THINK_START_MARK),
+        special_token_id(tokenizer, MISTRAL_THINK_END_MARK),
+    ) {
+        (Some(start), Some(end)) => (Some(start), Some(end)),
+        _ => (None, None),
+    };
     Ok(Resolved {
         bos_id: bos,
         bos_prefix_id: Some(bos),
@@ -230,8 +245,8 @@ pub(crate) fn resolve_mistral(tokenizer: &Tokenizer) -> Result<Resolved, Tokeniz
         channel_end_id: NO_SUCH_TOKEN_ID,
         message_start_id: NO_SUCH_TOKEN_ID,
         message_end_id: NO_SUCH_TOKEN_ID,
-        think_start_id: None,
-        think_end_id: None,
+        think_start_id: think_start,
+        think_end_id: think_end,
         stop_token_ids: [eos].into_iter().collect(),
         vocab_size: 32_000,
     })

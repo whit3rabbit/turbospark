@@ -266,6 +266,9 @@ pub(crate) fn stream_mlx(
         ModelFamily::Deepseek2 => {
             repack::parse_deepseek_vl2_config(&config_text).map_err(|e| e.to_string())
         }
+        ModelFamily::MistralLarge5 => {
+            repack::parse_mistral_large5_config(&config_text).map_err(|e| e.to_string())
+        }
         other => Err(format!("{} has no safetensors intake here", other.as_str())),
     }?;
     enable_requested_vision(plan, family, &mut arch, &config_text)?;
@@ -328,6 +331,9 @@ pub(crate) fn stream_mlx(
             .map_err(|e| format!("parsing the quantization block: {e}"))?
     } else if family == ModelFamily::QwenGdnDense {
         repack::parse_qwen_gdn_dense_quantization(&config_text)
+            .map_err(|e| format!("parsing the quantization block: {e}"))?
+    } else if family == ModelFamily::MistralLarge5 {
+        repack::parse_mistral_large5_quantization(&config_text)
             .map_err(|e| format!("parsing the quantization block: {e}"))?
     } else {
         repack::parse_gemma4_quantization(&config_text)
@@ -755,6 +761,12 @@ pub(crate) fn stream_mlx(
             repack::write_unlimited_ocr2_install_streamed(
                 dir, &arch, &model_id, &headers, &shards, &quant, sparse, report,
             )
+        }
+        // No entry point of its own: the shared walk does all of this
+        // family's work by `arch.family` (gateless blobs, FP32 parameters,
+        // the skipped vision tower and MTP head).
+        ModelFamily::MistralLarge5 => {
+            repack::write_gemma4_install_streamed(dir, &arch, &model_id, &shards, &quant, report)
         }
         ModelFamily::Deepseek2 => repack::write_deepseek_vl2_install_streamed(
             dir, &arch, &model_id, &shards, &quant, report,

@@ -328,21 +328,6 @@ pub fn render_generic_chat_template(
     let source = rewrite_generation_tags(source.as_ref());
     let source = source.as_ref();
 
-    let mut env = Environment::new();
-    // Model repositories control this source. Bound both VM work and output
-    // so loading a tokenizer cannot turn a small sidecar into unbounded work.
-    env.set_fuel(Some(TEMPLATE_FUEL));
-    env.add_function("raise_exception", raise_exception);
-    // transformers' own chat-template global. gpt-oss's Harmony template is
-    // the first here to call it (`Current date: ` in its system preamble);
-    // without it the render fails with "value of type undefined is not
-    // callable" and no generation happens at all.
-    env.add_function("strftime_now", strftime_now);
-    env.add_filter("tojson", tojson);
-    env.set_unknown_method_callback(minijinja_contrib::pycompat::unknown_method_callback);
-    env.add_template("chat", source)
-        .map_err(|e| TokenizerError::InvalidChatTemplate(e.to_string()))?;
-
     let flatten_image_parts = tokenizer.image_part_marker.or_else(|| {
         (template_prints_content_raw(source) && tokenizer.token_to_id(IMAGE_MARKER).is_some())
             .then_some(IMAGE_MARKER)
@@ -391,11 +376,34 @@ pub fn render_generic_chat_template(
         json!(tokenizer.id_to_token(tokenizer.eos_id)),
     );
 
+    render_shimmed_source(source, JsonValue::Object(context))
+}
+
+/// Renders a template source that already went through the parser shims
+/// (`parenthesize_conditional_kwargs`, `rewrite_generation_tags`) over a
+/// prepared context. Split from [`render_generic_chat_template`] so a test
+/// can hand the engine a context `Message` cannot express (an assistant
+/// turn's `reasoning_content`) and compare it with a Jinja2 rendering.
+fn render_shimmed_source(source: &str, context: JsonValue) -> Result<String, TokenizerError> {
+    let mut env = Environment::new();
+    // Model repositories control this source. Bound both VM work and output
+    // so loading a tokenizer cannot turn a small sidecar into unbounded work.
+    env.set_fuel(Some(TEMPLATE_FUEL));
+    env.add_function("raise_exception", raise_exception);
+    // transformers' own chat-template global. gpt-oss's Harmony template is
+    // the first here to call it (`Current date: ` in its system preamble);
+    // without it the render fails with "value of type undefined is not
+    // callable" and no generation happens at all.
+    env.add_function("strftime_now", strftime_now);
+    env.add_filter("tojson", tojson);
+    env.set_unknown_method_callback(minijinja_contrib::pycompat::unknown_method_callback);
+    env.add_template("chat", source)
+        .map_err(|e| TokenizerError::InvalidChatTemplate(e.to_string()))?;
     let template = env
         .get_template("chat")
         .map_err(|e| TokenizerError::InvalidChatTemplate(e.to_string()))?;
     let mut output = BoundedOutput::new();
-    let result = template.render_captured_to(JsonValue::Object(context), &mut output);
+    let result = template.render_captured_to(context, &mut output);
     if output.exceeded {
         return Err(TokenizerError::InvalidChatTemplate(format!(
             "rendered output exceeds {MAX_RENDERED_BYTES} bytes"
@@ -502,5 +510,75 @@ mod tojson_tests {
             assert_eq!(ours, builtin, "{source}");
         }
         assert!(render("{{ v | tojson }}").unwrap().contains("\\u003c"));
+    }
+}
+
+#[cfg(test)]
+mod mistral5_reference_tests {
+    use super::*;
+
+    /// Cases whose template applies a bare `| tojson`. minijinja's filter
+    /// writes compact, HTML-escaped JSON with sorted keys; transformers'
+    /// writes `json.dumps(ensure_ascii=False)`. The rest of the prompt must
+    /// still be Jinja2's bytes and every JSON payload must be the same value.
+    const TOJSON_CASES: [&str; 2] = ["tools", "tool_round_trip"];
+
+    /// The rendered text with each JSON payload after `[AVAILABLE_TOOLS]` or
+    /// `[ARGS]` cut out, plus the payloads as values.
+    fn split_json(rendered: &str) -> (String, Vec<JsonValue>) {
+        let mut skeleton = String::new();
+        let mut values = Vec::new();
+        let mut rest = rendered;
+        loop {
+            let next = ["[AVAILABLE_TOOLS]", "[ARGS]"]
+                .iter()
+                .filter_map(|m| rest.find(m).map(|at| at + m.len()))
+                .min();
+            let Some(at) = next else {
+                skeleton.push_str(rest);
+                return (skeleton, values);
+            };
+            skeleton.push_str(&rest[..at]);
+            let mut stream =
+                serde_json::Deserializer::from_str(&rest[at..]).into_iter::<JsonValue>();
+            values.push(stream.next().expect("a JSON payload").expect("valid JSON"));
+            skeleton.push_str("<json>");
+            rest = &rest[at + stream.byte_offset()..];
+        }
+    }
+
+    /// Every case in the Jinja2 fixture, rendered by this engine from the
+    /// fixture's own context, must equal Jinja2's bytes (modulo the pinned
+    /// `tojson` serialization above).
+    #[test]
+    fn nemochonk_template_matches_jinja2_on_raw_contexts() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let source = std::fs::read_to_string(dir.join("Mistral5Tokenizer/chat_template.jinja"))
+            .expect("template fixture");
+        let source = parenthesize_conditional_kwargs(&source).into_owned();
+        let source = rewrite_generation_tags(&source).into_owned();
+        let fixture: JsonValue = serde_json::from_slice(
+            &std::fs::read(dir.join("mistral5_template_renders.json")).expect("render fixture"),
+        )
+        .expect("render fixture JSON");
+        let cases = fixture["cases"].as_array().expect("cases");
+        assert_eq!(cases.len(), 6);
+        for case in cases {
+            let name = case["name"].as_str().expect("name");
+            let expected = case["rendered"].as_str().expect("rendered");
+            let ours = render_shimmed_source(&source, case["context"].clone())
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            if !TOJSON_CASES.contains(&name) {
+                assert_eq!(ours, expected, "{name}");
+                continue;
+            }
+            // Fails once `tojson` writes Python's bytes: move the case out
+            // of TOJSON_CASES then.
+            assert_ne!(
+                ours, expected,
+                "{name}: tojson now matches, tighten this test"
+            );
+            assert_eq!(split_json(&ours), split_json(expected), "{name}");
+        }
     }
 }

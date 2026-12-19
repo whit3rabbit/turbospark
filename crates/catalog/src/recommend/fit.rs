@@ -261,7 +261,9 @@ pub fn fit(
         .arch
         .as_ref()
         .is_some_and(|a| model_io::ExpertSlotWiring::Auto.wants_wired(a.family));
-    let slots = slot_policy.resolve_wired(physical_bytes, resident_bytes, bytes_per_slot, wired);
+    let slots = slot_policy
+        .resolve_wired(physical_bytes, resident_bytes, bytes_per_slot, wired)
+        .min(slot_policy.cap_for(shape.arch.as_ref().map(|a| a.family)));
     let slot_cache_bytes = (slots as u64).saturating_mul(bytes_per_slot);
     let kv_bytes = shape
         .arch

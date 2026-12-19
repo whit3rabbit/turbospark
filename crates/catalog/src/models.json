@@ -3011,6 +3011,45 @@
       "notes": "unsloth's recommended dynamic GGUF (UD-Q4_K_XL, Apache 2.0): the original NVFP4 expert bytes with per-expert scales on layers 0-19, Q8_0 experts on 20-23, block-quantized dense weights. Downloaded whole at the pinned revision, then converted; it needs about 35 GiB free while both exist. The NVFP4 layers run the native Inkling pair (a GGUF NVFP4 row is the native layout), so resident decode is about 29 tok/s on a 36 GB Mac and chunked prefill about 90 tok/s, bit-exact with sequential decode. The memory oracle (inkling2_ud_q4kxl_memory_oracle) holds it streamed at 16 slots: 2,705 MiB peak at 8,192 context, 16.4 to 19.7 tok/s. The quality gate (inkling2_ud_q4kxl_quality_gate) holds perplexity 4.6844 (0.4 percent under the original's 4.7024) and both digests, so the status is verified. Logits sit within llama.cpp's own noise on the same file (docs/INKLING2_PHASE0.md). The row's mtp source fetches the original's DSpark block drafter (636 MB) into the install's dspark/; unsloth's own drafter GGUFs are a different drafter and are not read. Speculative decoding stays off unless asked for. The DFlash2 drafter (incoai/Inkling-2-Mini-DFlash2, 990 MB) lands in dflash2/; the dflash2 drafter choice runs it, while dflash keeps DSpark."
     },
     {
+      "alias": "nemochonk-nano",
+      "released": "2026-12-16",
+      "upstream": "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+      "name": "NemoChonk Nano 95B-A7B Preview (MLX MXFP4 experts, INT8 core)",
+      "family": "mistral_large5",
+      "source": {
+        "kind": "mlx",
+        "repo": "mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp",
+        "revision": "764746fac552478b10594a3bd6989e3b6e26b608",
+        "file": null
+      },
+      "sidecars": {
+        "repo": null,
+        "revision": null,
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja"
+        ]
+      },
+      "download_bytes": 58436220163,
+      "install_bytes": 56000000000,
+      "status": "runs",
+      "gates": [],
+      "measured": [
+        {
+          "chip": "Apple M4 Max",
+          "context": 8192,
+          "expert_cache_slots": 16,
+          "peak_footprint_mib": 1926,
+          "decode_tok_s_min": 11.324,
+          "decode_tok_s_max": 13.952,
+          "measured_on": "2026-12-19",
+          "source": "this port, two oracle sessions, AC, streamed (mistral5_memory_oracle); an idle llama-server was open during the first case of session 1; all three protocol cases stop at end of turn"
+        }
+      ],
+      "notes": "Mistral 5 Nano Preview: 512 experts per routed layer, top 10, streamed from disk. Text only; the vision tower is not installed. The install carries the checkpoint's own MTP head, and speculative decoding stays off unless asked for (--speculative 1 --speculative-drafter mtp): paired on AC against plain decode, depth 1 was 10.3 percent faster on a reasoning prompt, 8.9 percent slower on code and 3.6 percent slower on a short explanation, with the same text and about 98 MiB more memory (docs/MTP.md). The trunk was streamed and run here from this repository; the head was added to that install from this revision through the installer's own reader, so a full pull with the head has not been run yet. The measured peaks are at 16 slots with prompts read one token at a time. Through the CLI, which reads prompts in batches, one 3,047-token prompt peaked at 2,037 MiB at 16 slots, 3,471 MiB at the default auto slots (32 on a 36 GB Mac) and 6,342 MiB at 64. Auto stops at 32 for this family: paired on AC against 64 slots, with the same text, 32 decoded 3.9 and 4.7 percent faster on two prompts and had no verdict on a third. 16 slots stayed within 2 percent of 64. No other Mac has been measured. No memory oracle or quality gate is frozen. The weights carry the Mistral 5 Ecosystem Open-Weight License: modified MIT, with a separate commercial license needed by model-as-a-service businesses and companies above 1 billion US dollars in yearly revenue."
+    },
+    {
       "alias": "inkling2-mini-vision-tower",
       "kind": "vision-tower",
       "name": "Inkling 2 Mini vision tower (FP16, sidecar)",

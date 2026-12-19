@@ -218,6 +218,19 @@ pub fn facts(f: ModelFamily) -> FamilyFacts {
             probe_and_standin: false,
             notes: &["open refuses it: only kernel benches at its shapes can run"],
         },
+        MistralLarge5 => FamilyFacts {
+            flow: "mistral5",
+            chunked_prefill: Support::Yes,
+            drafters: &["mtp"],
+            steel_prefill: false,
+            decode_attention: "barrier",
+            phase_buckets: "moe without a bind bucket; the router bucket is prefill only",
+            probe_and_standin: false,
+            notes: &[
+                "NoPE attention goes sparse past index_top_k tokens (per-token indexer), so decode speed has a knee there",
+                "streamed experts only; the MTP head drafts only at a named depth",
+            ],
+        },
         Inkling2Loop => FamilyFacts {
             flow: "inkling2",
             chunked_prefill: Support::Conditional(

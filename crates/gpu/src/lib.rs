@@ -116,6 +116,8 @@ mod gdn_shape;
 #[cfg(target_os = "macos")]
 mod gdn_state;
 #[cfg(target_os = "macos")]
+mod gdp;
+#[cfg(target_os = "macos")]
 mod gemv_bf16;
 #[cfg(target_os = "macos")]
 mod hadamard;
@@ -160,6 +162,8 @@ mod moe_prefill_batch;
 mod moe_prefill_batch_gguf;
 #[cfg(target_os = "macos")]
 mod moe_prefill_grouped_gguf;
+#[cfg(target_os = "macos")]
+mod moe_prefill_grouped_mxfp4;
 #[cfg(target_os = "macos")]
 mod moonshine_frontend;
 #[cfg(target_os = "macos")]
@@ -308,8 +312,9 @@ pub use dequant_int8_batch::{
 };
 #[cfg(target_os = "macos")]
 pub use dequant_int8_gemv::{
-    dequant_int8_gemv, dequant_int8_gemv_resident, encode_dequant_int8_gemv_resident,
-    encode_embed_lookup_int8, Int8AffineRowGpu, Int8ResidentMatrix,
+    dequant_int8_gemv, dequant_int8_gemv_resident, encode_dequant_int8_gemv_f32_resident,
+    encode_dequant_int8_gemv_resident, encode_embed_lookup_int8, Int8AffineRowGpu,
+    Int8ResidentMatrix,
 };
 #[cfg(target_os = "macos")]
 pub use dequant_iq_gemv::{
@@ -399,6 +404,11 @@ pub use gdn::{
 #[cfg(target_os = "macos")]
 pub use gdn_state::{GdnSnapshot, GdnStateManager};
 #[cfg(target_os = "macos")]
+pub use gdp::{
+    encode_gdp_conv_decode, encode_gdp_conv_rows, encode_gdp_delta_step, encode_gdp_gated_norm,
+    encode_gdp_qk_l2_norm, GdpShape,
+};
+#[cfg(target_os = "macos")]
 pub use gemv_bf16::{encode_bf16_gemv_resident, encode_embed_lookup_bf16, Bf16ResidentMatrix};
 #[cfg(target_os = "macos")]
 pub use hadamard::{
@@ -470,8 +480,9 @@ pub use moe_gguf::{
     encode_inkling2_gguf_phase2, encode_inkling2_gguf_phase2_table, encode_moe_phase1_ext,
     encode_moe_phase1_iq1_m, encode_moe_phase1_iq2_s, encode_moe_phase1_iq2_xxs,
     encode_moe_phase1_iq3_xxs, encode_moe_phase1_iq4_xs, encode_moe_phase1_mxfp4,
-    encode_moe_phase1_q2_0, encode_moe_phase1_q4_k, encode_moe_phase1_q8_0, encode_moe_phase2_ext,
-    encode_moe_phase2_iq4_nl, encode_moe_phase2_mxfp4, encode_moe_phase2_q2_0_top10,
+    encode_moe_phase1_mxfp4_crelu2, encode_moe_phase1_q2_0, encode_moe_phase1_q4_k,
+    encode_moe_phase1_q8_0, encode_moe_phase2_ext, encode_moe_phase2_iq4_nl,
+    encode_moe_phase2_mxfp4, encode_moe_phase2_mxfp4_sum, encode_moe_phase2_q2_0_top10,
     encode_moe_phase2_q4_k, encode_moe_phase2_q6_k, encode_moe_phase2_q8_0, moe_gguf_source,
     mxfp4_row_bytes, Inkling2GgufExpertType, MoeExtType, Mxfp4Activation,
     INKLING2_GGUF_TABLE_BYTES, MXFP4_BLOCK_BYTES, MXFP4_BLOCK_ELEMS, PHASE2_FIXED_SLOTS,
@@ -513,6 +524,12 @@ pub use moe_prefill_grouped_gguf::{
     encode_moe_prefill_grouped_tensorop_phase2_kquant, group_routes, group_routes_with,
     grouped_tensorop_available, GroupedRoutes, MoeGroupChunk, RoutedBlobsGroupedBuffer,
     GROUPED_MMA_PAIRS, GROUPED_PAIRS, MAX_GROUPED_BINDINGS,
+};
+#[cfg(target_os = "macos")]
+pub use moe_prefill_grouped_mxfp4::{
+    encode_moe_prefill_grouped_phase1_mxfp4_crelu2, encode_moe_prefill_grouped_phase2_mxfp4,
+    encode_moe_prefill_grouped_sum, encode_router_int8_rows, group_mxfp4_routes, Mxfp4Groups,
+    GROUPED_MXFP4_PAIRS, ROUTER_INT8_MAX_ROWS,
 };
 #[cfg(target_os = "macos")]
 pub use moonshine_frontend::{
@@ -611,8 +628,16 @@ pub use foundation::TokenId;
 #[cfg(target_os = "macos")]
 mod minimax_router;
 #[cfg(target_os = "macos")]
+mod mistral5;
+#[cfg(target_os = "macos")]
 pub use minimax_router::encode_minimax_router;
 
+#[cfg(target_os = "macos")]
+pub use mistral5::{
+    encode_crelu2, encode_dsa_score_keys, encode_layer_norm_bf16w, encode_wide_init,
+    encode_wide_read2_rms, encode_wide_read_rms, encode_wide_write, WideShape, WideStreamType,
+    DSA_MAX_HEADS, WIDE_MAX_STREAMS,
+};
 #[cfg(target_os = "macos")]
 mod music3;
 #[cfg(target_os = "macos")]

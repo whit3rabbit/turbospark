@@ -632,8 +632,21 @@ fn resolve_chunk_tokens(session: &Session, request: &InvocationRequest) -> Optio
     {
         return Some(env_chunk);
     }
-    if !session.runner.supports_chunked_prefill() {
+    flag_chunk_tokens(&session.runner, request)
+}
+
+/// [`resolve_chunk_tokens`] without the environment. `--prefill-chunk 128`
+/// spelled out reads the same as no flag at all, so on a family with its own
+/// default both give that default; any other size is taken as asked.
+pub(crate) fn flag_chunk_tokens(
+    runner: &runtime::RealForwardRunner,
+    request: &InvocationRequest,
+) -> Option<usize> {
+    if !runner.supports_chunked_prefill() {
         return None;
     }
-    Some(request.prefill_chunk.resolved() as usize)
+    match request.prefill_chunk.resolved() {
+        foundation::DEFAULT_CHUNK_SIZE => Some(runner.default_prefill_chunk()),
+        chunk => Some(chunk as usize),
+    }
 }

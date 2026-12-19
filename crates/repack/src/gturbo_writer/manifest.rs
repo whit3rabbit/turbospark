@@ -288,6 +288,19 @@ pub(crate) fn build_manifest_json(
             // `lfm3`'s short-conv taps, unconditional for the same reason;
             // 0 is what every other family writes.
             "shortConvKernelSize": arch.short_conv_kernel_size,
+            // `mistral_large5`, unconditional for the same reason.
+            // `Mistral5Config::NONE`'s zeros and an EMPTY kind list are what
+            // every other family writes.
+            "ml5FfnLayerKinds": arch.mistral5.ffn_layer_kinds,
+            "ml5DenseIntermediateSize": arch.mistral5.dense_intermediate_size,
+            "ml5NumResidualStreams": arch.mistral5.num_residual_streams,
+            "ml5WideResidualMaxForget": arch.mistral5.wide_residual_max_forget,
+            "ml5NumHouseholder": arch.mistral5.num_householder,
+            "ml5MoeLatentSize": arch.mistral5.moe_latent_size,
+            "ml5ActivationClamp": arch.mistral5.activation_clamp,
+            "ml5IndexNHeads": arch.mistral5.index_n_heads,
+            "ml5IndexHeadDim": arch.mistral5.index_head_dim,
+            "ml5IndexTopK": arch.mistral5.index_top_k,
         },
         "quant": null,
         "files": files,

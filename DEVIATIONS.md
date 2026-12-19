@@ -2389,3 +2389,33 @@ the model repository's SGLang patch):
   residual stream is F32.
 - **Not compared with a reference run.** Parity is against this repository's
   own f32 CPU reference, up to the target head.
+
+## Mistral Large 5 (`families/mistral5/`, `shaders/mistral5.metal`)
+
+Against oMLX's `patches/mistral_large5` (jundot/omlx#6567). Parity is
+checked on a synthetic install against a CPU forward transcribed from that
+source. The real `NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp` install answers
+chat prompts coherently (2026-12-18, including a 3,047-token prompt that needs
+the sparse path to reach its first line). That is an output check: no oMLX run
+has been compared and no quality or memory gate is frozen.
+
+- **FP16 where the reference is BF16, except the streams.** Projections,
+  activations and the expert sum are stored as halfs. The three wide residual
+  streams are FP32: BF16 reaches FP32's range. Three real prompts peaked at
+  1,223 in magnitude, well under FP16's 65504, which is not a bound.
+- **FP16 logits, rounded once.** The reference casts its BF16 hidden state to
+  FP32 for the head (`unemb_logits_in_fp32`) and samples FP32 logits. The
+  runner's logits are FP16. Rounding the FP32 head
+  (`dequant_int8_gemv_f32_simd`) gives the FP16 head's bits, so the flow runs
+  the FP16 one.
+- **FP32 parameters stay FP32.** Every published `router_biases` value sampled
+  loses bits in BF16, and they decide near ties in expert selection. Repack
+  keeps every tensor without a `.weight` or `.bias` suffix exact.
+- **INT8 router, raw BF16 upstream.** The router weight is requantized at
+  repack. Its top-10 ranking has not been compared with the BF16 weight.
+- **Routing is selected on the host.** Experts are streamed, so the ids are
+  read back anyway. There is no GPU top-10.
+- **The indexer ranks FP32 scores.** It reuses QSA's radix select at one-token
+  blocks, with equal scores keeping the lower position. The reference's native
+  GPU select ranks scores rounded to the query's dtype (BF16), so the two can
+  disagree on keys near the 2048th. Its `argpartition` fallback ranks FP32.

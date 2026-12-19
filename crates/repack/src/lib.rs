@@ -42,6 +42,7 @@ mod lfm3_config;
 mod llama_config;
 pub mod lora_merge;
 mod manifest_peek;
+mod mistral5_config;
 mod museglimmer_config;
 pub mod npz;
 #[cfg(test)]
@@ -65,6 +66,7 @@ mod synthetic_lfm3;
 mod synthetic_llama;
 mod synthetic_llava_next;
 mod synthetic_mage;
+mod synthetic_mistral5;
 mod synthetic_model;
 mod synthetic_muse;
 #[cfg(test)]
@@ -200,6 +202,7 @@ pub use install_verifier::verify_install_full_sha256;
 pub use lfm3_config::parse_lfm3_config;
 pub use llama_config::parse_llama_config;
 pub use manifest_peek::peek_manifest_arch;
+pub use mistral5_config::{parse_mistral_large5_config, parse_mistral_large5_quantization};
 pub use museglimmer_config::{
     muse_glimmer_mask, parse_muse_glimmer_config, parse_muse_glimmer_scalars, MuseGlimmerScalars,
 };
@@ -263,6 +266,10 @@ pub use synthetic_llava_next::{
 pub use synthetic_mage::{
     build_synthetic_mage_vl_install, synthetic_mage_vl_checkpoint, SyntheticMageVl,
     SYNTHETIC_MAGE_DEPTH, SYNTHETIC_MAGE_HEADS, SYNTHETIC_MAGE_HIDDEN, SYNTHETIC_MAGE_TEXT_HIDDEN,
+};
+pub use synthetic_mistral5::{
+    build_synthetic_mistral5_install, build_synthetic_mistral5_install_with, tiny_mistral5_arch,
+    SyntheticMistral5, TINY_MISTRAL5_PATTERN,
 };
 pub use synthetic_model::{
     build_synthetic_gemma4_install, build_synthetic_gemma4_moe_install,

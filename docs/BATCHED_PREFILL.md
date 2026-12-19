@@ -2495,3 +2495,47 @@ prefill-logits and decode digests were identical in every run at both slot
 counts, and peak memory did not move. The lab's qwen36 profile holds both
 findings with their ledger records. It rides `TURBOSPARK_ROUTED_BATCH`, so it
 cannot be a default before that seam's own gates above.
+
+## Mistral 5: each expert read once per chunk (2026-12-18)
+
+`families/mistral5/prefill.rs` runs a layer over the whole chunk before the
+next one. NemoChonk routes 10 of 512 experts per token and streams them, so a
+token walk reads most experts again for every token. The driver reads each
+expert a layer's chunk selects once.
+
+Per MoE layer, in blocks of 16 rows:
+
+1. The router, before the mixer. It reads the streams the layer began with, so
+   the experts are known without waiting for the mixer.
+2. The host picks each row's top 10 and groups the (row, rank) pairs by expert.
+3. Experts are read in banks of half the layer's cache slots. A bank may not
+   evict experts that the running one is reading. Each bank's read is preceded
+   by a share of the rows' mixer and shared-expert work, so the GPU has that and
+   the bank before to run meanwhile. The shares are spread out because a bank
+   queued behind the whole mixer could not free its slots.
+4. Each pair's weighted output is kept apart, then every row's ten are summed
+   in router rank order.
+
+**It is bit-identical to the token walk**, so it owes no KL bound. Step 4 is
+what makes that possible: grouping changes the order experts run in, never the
+order their outputs are added in. `crates/gpu/tests/mistral5_prefill_parity.rs`
+holds each kernel to the decode kernel, and
+`crates/runtime/tests/real_forward_mistral5.rs` holds the whole chunk to the
+walk at 2, 3 and 8 slots, with prompts that cross from dense to sparse
+attention inside a block.
+
+**Compile-time widths.** The first grouped kernels looped over a runtime pair
+count and cost the same per pair at width 16 as at width 1. One kernel per
+width (1, 2, 4, 8, 16) took a pair from 74 to 6.4 us at width 16 on an M4 Max.
+`grouped_pair_gpu_time_by_chunk_width` (an ignored test) prints the table.
+
+**Chunk size.** The family's default is 1,024 tokens, not 128, because a chunk
+is the unit an expert is read once for. A larger chunk reads less, but a cancel
+is only seen between chunks. Kept at 1,024 by user decision (2026-12-19) over a
+faster 4,096, whose prompt cannot be cancelled for its whole length.
+
+**No speed verdict yet.** Neither the driver against the walk (2 clean pairs)
+nor the router-first order against the order before it (1 clean pair) has the 3
+clean pairs a verdict needs. Both directions are in the findings of
+`crates/lab/families/mistral_large5.json`.
+`TURBOSPARK_MISTRAL5_CHUNKED_PREFILL=0` restores the walk.

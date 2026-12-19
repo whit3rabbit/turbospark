@@ -134,6 +134,10 @@ impl<'a> TurnSplitter<'a> {
                     // splitting on that id is a no-op on a turn without one.
                     | ChatDialect::Inkling2
             )
+            // The Tekken-era Mistral tables (Mistral 5) carry a `[THINK]`
+            // pair the model opens itself, so the id is the switch. Older
+            // Mistral tables have no pair and keep the raw pass-through.
+            || (tokenizer.dialect == ChatDialect::Mistral && tokenizer.think_start_id.is_some())
             // Spark joins the reasoning-on arm on ChatML's grounds: its
             // template FORCES the think frame open in the generation prompt
             // (`<think>` when thinking is on), so the model never emits the
@@ -401,6 +405,41 @@ mod tests {
                 TurnEvent::Content("answer".into())
             ]
         );
+    }
+
+    #[test]
+    fn mistral_splits_a_think_pair_only_when_its_table_has_one() {
+        // Mistral 5 opens `[THINK]` itself and reasons by default, so the
+        // table decides, not the request's effort.
+        let tok = fixture("Mistral5Tokenizer");
+        assert_eq!(tok.dialect, tokenizer::ChatDialect::Mistral);
+        let start = tok.think_start_id.unwrap();
+        let end = tok.think_end_id.unwrap();
+        let mut split = splitter(&tok, &[], ReasoningEffort::Off);
+        let mut events = Vec::new();
+        feed_all(
+            &mut split,
+            &mut events,
+            &[
+                delta(start, "[THINK]"),
+                delta(-1, "reasoning"),
+                delta(end, "[/THINK]"),
+                delta(-1, "answer"),
+            ],
+        );
+        assert_eq!(
+            events,
+            [
+                TurnEvent::Reasoning("reasoning".into()),
+                TurnEvent::Content("answer".into())
+            ]
+        );
+
+        // A Mixtral-era table has no pair: raw pass-through at any effort.
+        let mut old = fixture("Mistral5Tokenizer");
+        old.think_start_id = None;
+        old.think_end_id = None;
+        assert!(!splitter(&old, &[], ReasoningEffort::High).decodes());
     }
 
     #[test]

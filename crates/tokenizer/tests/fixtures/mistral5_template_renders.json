@@ -1,0 +1,260 @@
+{
+ "generator": "jinja2 3.1.6, transformers chat-template environment",
+ "cases": [
+  {
+   "name": "system_user_off",
+   "context": {
+    "messages": [
+     {
+      "role": "system",
+      "content": "You are terse."
+     },
+     {
+      "role": "user",
+      "content": "Hello there"
+     }
+    ],
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "add_vision_id": false,
+    "bos_token": "<s>",
+    "eos_token": "</s>"
+   },
+   "rendered": "<s>[SYSTEM_PROMPT]You are terse.[/SYSTEM_PROMPT][MODEL_SETTINGS]{\"reasoning_effort\": \"low\"}[/MODEL_SETTINGS][INST]Hello there[/INST]"
+  },
+  {
+   "name": "system_user_high",
+   "context": {
+    "messages": [
+     {
+      "role": "system",
+      "content": "You are terse."
+     },
+     {
+      "role": "user",
+      "content": "Hello there"
+     }
+    ],
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high",
+    "reasoning_strength": "high",
+    "add_vision_id": false,
+    "bos_token": "<s>",
+    "eos_token": "</s>"
+   },
+   "rendered": "<s>[SYSTEM_PROMPT]You are terse.[/SYSTEM_PROMPT][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Hello there[/INST]"
+  },
+  {
+   "name": "user_low",
+   "context": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low",
+    "reasoning_strength": "low",
+    "add_vision_id": false,
+    "bos_token": "<s>",
+    "eos_token": "</s>"
+   },
+   "rendered": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"low\"}[/MODEL_SETTINGS][INST]Hi[/INST]"
+  },
+  {
+   "name": "multi_turn_reasoning",
+   "context": {
+    "messages": [
+     {
+      "role": "system",
+      "content": "You are terse."
+     },
+     {
+      "role": "user",
+      "content": "What is 2+2?"
+     },
+     {
+      "role": "assistant",
+      "content": "4.",
+      "reasoning_content": "Two plus two is four."
+     },
+     {
+      "role": "user",
+      "content": "And 3+3?"
+     }
+    ],
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high",
+    "reasoning_strength": "high",
+    "add_vision_id": false,
+    "bos_token": "<s>",
+    "eos_token": "</s>"
+   },
+   "rendered": "<s>[SYSTEM_PROMPT]You are terse.[/SYSTEM_PROMPT][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]What is 2+2?[/INST][THINK]Two plus two is four.[/THINK]4.</s>[INST]And 3+3?[/INST]"
+  },
+  {
+   "name": "tools",
+   "context": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in Troms\u00f8?"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Current weather for a city, e.g. 'Oslo' & <Troms\u00f8>",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "get_time",
+       "description": "Local time in a timezone",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "tz": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "tz"
+        ]
+       }
+      }
+     }
+    ],
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "add_vision_id": false,
+    "bos_token": "<s>",
+    "eos_token": "</s>"
+   },
+   "rendered": "<s>[AVAILABLE_TOOLS][{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Current weather for a city, e.g. 'Oslo' & <Troms\u00f8>\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}}, \"required\": [\"city\"]}}}, {\"type\": \"function\", \"function\": {\"name\": \"get_time\", \"description\": \"Local time in a timezone\", \"parameters\": {\"type\": \"object\", \"properties\": {\"tz\": {\"type\": \"string\"}}, \"required\": [\"tz\"]}}}][/AVAILABLE_TOOLS][MODEL_SETTINGS]{\"reasoning_effort\": \"low\"}[/MODEL_SETTINGS][INST]Weather in Troms\u00f8?[/INST]"
+  },
+  {
+   "name": "tool_round_trip",
+   "context": {
+    "messages": [
+     {
+      "role": "system",
+      "content": "Use tools."
+     },
+     {
+      "role": "user",
+      "content": "Weather in Oslo and the time there?"
+     },
+     {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+       {
+        "id": "call_1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": {
+          "city": "Oslo"
+         }
+        }
+       },
+       {
+        "id": "call_2",
+        "type": "function",
+        "function": {
+         "name": "get_time",
+         "arguments": {
+          "tz": "Europe/Oslo"
+         }
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "content": "{\"temp_c\": -3, \"sky\": \"snow\"}",
+      "tool_call_id": "call_1"
+     },
+     {
+      "role": "tool",
+      "content": "14:05",
+      "tool_call_id": "call_2"
+     },
+     {
+      "role": "assistant",
+      "content": "Snowing, -3 C, at 14:05."
+     },
+     {
+      "role": "user",
+      "content": "Thanks."
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Current weather for a city, e.g. 'Oslo' & <Troms\u00f8>",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "get_time",
+       "description": "Local time in a timezone",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "tz": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "tz"
+        ]
+       }
+      }
+     }
+    ],
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high",
+    "reasoning_strength": "high",
+    "add_vision_id": false,
+    "bos_token": "<s>",
+    "eos_token": "</s>"
+   },
+   "rendered": "<s>[SYSTEM_PROMPT]Use tools.[/SYSTEM_PROMPT][AVAILABLE_TOOLS][{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Current weather for a city, e.g. 'Oslo' & <Troms\u00f8>\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}}, \"required\": [\"city\"]}}}, {\"type\": \"function\", \"function\": {\"name\": \"get_time\", \"description\": \"Local time in a timezone\", \"parameters\": {\"type\": \"object\", \"properties\": {\"tz\": {\"type\": \"string\"}}, \"required\": [\"tz\"]}}}][/AVAILABLE_TOOLS][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Weather in Oslo and the time there?[/INST][TOOL_CALLS]get_weather[ARGS]{\"city\": \"Oslo\"}[TOOL_CALLS]get_time[ARGS]{\"tz\": \"Europe/Oslo\"}</s>[TOOL_RESULTS]{\"temp_c\": -3, \"sky\": \"snow\"}[/TOOL_RESULTS][TOOL_RESULTS]14:05[/TOOL_RESULTS]Snowing, -3 C, at 14:05.</s>[INST]Thanks.[/INST]"
+  }
+ ]
+}

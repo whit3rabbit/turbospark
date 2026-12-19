@@ -214,6 +214,8 @@ public struct ModelFeatureDescriptor: Sendable, Equatable {
         "minimax_m2",
         // inkling2_loop: 128 experts top-8 (Inkling 2 Mini).
         "inkling2_loop",
+        // mistral_large5: 512 experts top-10 plus one shared expert (NemoChonk).
+        "mistral_large5",
     ]
 
     /// True when `lowercasedPath` is a root or lies below one, matched on a path

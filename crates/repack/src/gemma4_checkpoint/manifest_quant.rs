@@ -209,6 +209,20 @@ pub fn manifest_quant_for(
                 format!("{p}.mlp.experts.w13_weight"),
             )
         }
+        // `mistral_large5`'s layer 0 is a gated DeltaProduct layer whose one
+        // trunk matrix in is `wqkv_gate`. Its first MoE layer is 3 (the
+        // published `hybrid_layer_pattern`), so the MoE probes name it. The
+        // shared expert has no gate (`shared_experts.w1` is its up side) and
+        // the routed planes are `switch_mlp.w1`/`w2`, likewise gateless.
+        ModelFamily::MistralLarge5 => {
+            let l3 = "language_model.model.layers.3";
+            (
+                format!("{l0}.self_attn.wqkv_gate"),
+                format!("{l3}.mlp.gate"),
+                format!("{l3}.mlp.shared_experts.w1"),
+                format!("{l3}.mlp.switch_mlp.w1"),
+            )
+        }
         ModelFamily::Flint => {
             let l2 = "language_model.model.layers.2";
             (
@@ -241,7 +255,12 @@ pub fn manifest_quant_for(
         ),
     };
     if quant.mode == QuantMode::Mxfp4 {
-        return mxfp4_manifest_quant(quant, has_experts, [&attention, &router, &shared, &routed]);
+        return mxfp4_manifest_quant(
+            quant,
+            family,
+            has_experts,
+            [&attention, &router, &shared, &routed],
+        );
     }
     // The three MoE slots mirror ATTENTION when there are no experts: see
     // this function's doc, and `crates/repack` Gotcha 8 for what refusing
@@ -316,6 +335,7 @@ pub fn manifest_quant_for(
 ///   BF16 companions (`pass_through_packed` refuses anything else).
 fn mxfp4_manifest_quant(
     quant: &Gemma4Quant,
+    family: ModelFamily,
     has_experts: bool,
     [attention, router, shared, routed]: [&str; 4],
 ) -> serde_json::Value {
@@ -353,7 +373,22 @@ fn mxfp4_manifest_quant(
         } else {
             resident(routed)
         };
-        (resident(router), resident(shared), routed)
+        // `mistral_large5`'s raw BF16 router is force-quantized to INT8 group
+        // 64 (`int8_force_targets`); the probe would read it as an unlisted
+        // tensor and report raw BF16, so the slot states the bytes written,
+        // as the affine path does for `flint`.
+        let router = if family == ModelFamily::MistralLarge5 {
+            serde_json::json!({
+                "weightBits": 8,
+                "scheme": "affine",
+                "scaleType": "bf16",
+                "biasType": "bf16",
+                "groupSize": 64,
+            })
+        } else {
+            resident(router)
+        };
+        (router, resident(shared), routed)
     } else {
         let mirror = attention_slot.clone();
         (mirror.clone(), mirror.clone(), mirror)

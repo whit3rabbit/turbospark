@@ -108,6 +108,7 @@ pub fn muse_glimmer_30b() -> ArchConfig {
         vision: VisionConfig::NONE,
         short_conv_kernel_size: 0,
         rope_freq_factors: Vec::new(),
+        mistral5: crate::Mistral5Config::NONE,
         ple: PleConfig::NONE,
     }
 }

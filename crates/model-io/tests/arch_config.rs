@@ -259,6 +259,11 @@ fn every_baseline_float_survives_the_manifest_round_trip() {
             ("partialRotaryFactor", arch.partial_rotary_factor),
             ("finalLogitSoftcap", arch.final_logit_softcap),
             ("routedScalingFactor", arch.routed_scaling_factor),
+            (
+                "ml5WideResidualMaxForget",
+                arch.mistral5.wide_residual_max_forget,
+            ),
+            ("ml5ActivationClamp", arch.mistral5.activation_clamp),
         ] {
             let text = serde_json::to_string(&value).expect("serialize");
             let back: f64 = serde_json::from_str(&text).expect("parse");
