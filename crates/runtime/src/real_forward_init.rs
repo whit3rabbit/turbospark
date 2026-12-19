@@ -1103,6 +1103,7 @@ fn open_expert_streamers_with(
                 bytes_per_slot,
                 wired,
             )
+            .min(expert_cache_slots.cap_for(Some(expecting.family)))
             .min(experts_per_layer)
             .min(max_slots.unwrap_or(usize::MAX))
     };

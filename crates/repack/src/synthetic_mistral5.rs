@@ -135,15 +135,15 @@ fn wide_residual(ts: &mut Vec<Tensor>, prefix: &str, read_only: bool, seed: u64)
 
 /// The tensors of one routed MoE block under `prefix` (`...mlp`). The MTP
 /// head's has no residual streams, so no shortcut read either.
-fn moe_block(ts: &mut Vec<Tensor>, prefix: &str, trunk: bool, seed: u64) {
+fn moe_block(ts: &mut Vec<Tensor>, prefix: &str, trunk: bool, experts: usize, seed: u64) {
     ts.push(bf16_shaped(
         &format!("{prefix}.gate.weight"),
-        &[NUM_EXPERTS, HIDDEN],
+        &[experts, HIDDEN],
         seed,
     ));
     ts.push(f32_vector(
         &format!("{prefix}.router_biases"),
-        NUM_EXPERTS,
+        experts,
         0.0,
         seed + 1,
     ));
@@ -202,14 +202,14 @@ fn moe_block(ts: &mut Vec<Tensor>, prefix: &str, trunk: bool, seed: u64) {
     // Gateless: `w1` is up (`[E, inter, latent]`), `w2` down.
     ts.extend(expert_mxfp4_pair(
         &format!("{prefix}.switch_mlp.w1.weight"),
-        NUM_EXPERTS,
+        experts,
         MOE_INTER,
         LATENT,
         seed + 9,
     ));
     ts.extend(expert_mxfp4_pair(
         &format!("{prefix}.switch_mlp.w2.weight"),
-        NUM_EXPERTS,
+        experts,
         LATENT,
         MOE_INTER,
         seed + 10,
@@ -268,6 +268,9 @@ pub struct SyntheticMistral5 {
     pub omit: Option<&'static str>,
     /// Take the streamed writer, which is the one every real install uses.
     pub streamed: bool,
+    /// Experts per routed layer, for the slot-policy tests. `None` is the 8
+    /// every other test uses.
+    pub experts: Option<usize>,
 }
 
 /// Writes a tiny `mistral_large5` `.gturbo` install with its MTP head and
@@ -288,7 +291,9 @@ pub fn build_synthetic_mistral5_install_with(
     model_id: &str,
     options: SyntheticMistral5,
 ) -> Result<ArchConfig, Box<dyn std::error::Error>> {
-    let arch = tiny_mistral5_arch(vocab_size);
+    let mut arch = tiny_mistral5_arch(vocab_size);
+    let experts = options.experts.unwrap_or(NUM_EXPERTS);
+    arch.num_experts = experts as i64;
     let vocab = vocab_size as usize;
     let lm = "language_model.model";
     let mut ts: Vec<Tensor> = Vec::new();
@@ -400,7 +405,7 @@ pub fn build_synthetic_mistral5_install_with(
                 seed + 41,
             ));
         } else {
-            moe_block(&mut ts, &format!("{p}.mlp"), true, seed + 50);
+            moe_block(&mut ts, &format!("{p}.mlp"), true, experts, seed + 50);
         }
     }
 
@@ -429,7 +434,13 @@ pub fn build_synthetic_mistral5_install_with(
             ));
         }
         mqa_block(&mut ts, &format!("{mtp}.layers.0.self_attn"), 9010);
-        moe_block(&mut ts, &format!("{mtp}.layers.0.mlp"), false, 9050);
+        moe_block(
+            &mut ts,
+            &format!("{mtp}.layers.0.mlp"),
+            false,
+            experts,
+            9050,
+        );
     }
     // Left out by name: the Pixtral tower and its projector.
     ts.push(bf16_shaped(

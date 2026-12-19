@@ -258,6 +258,21 @@ impl ExpertCacheSlots {
             Self::Auto => auto_slots_at(physical_bytes, resident_bytes, bytes_per_slot, fraction),
         }
     }
+
+    /// The most slots `Auto` may take on `family`, for a family measured to
+    /// gain nothing past it. `Fixed` is never capped, and a family without a
+    /// paired slot sweep has no cap.
+    ///
+    /// `mistral_large5`: 32 slots beat 64 on two prompts of three at about
+    /// half the memory (M4 Max 36 GB, `mistral_large5.slots-*` in
+    /// `crates/lab/families/mistral_large5.json`). Set by the user on
+    /// 2026-12-19; no other Mac has been measured.
+    pub fn cap_for(self, family: Option<crate::ModelFamily>) -> usize {
+        match (self, family) {
+            (Self::Auto, Some(crate::ModelFamily::MistralLarge5)) => 32,
+            _ => usize::MAX,
+        }
+    }
 }
 
 /// The `Auto` arm of [`ExpertCacheSlots::resolve`], split out so the policy
@@ -540,6 +555,24 @@ mod tests {
     /// resolves this machine to 8 slots -- SLOWER than the 16 it gets today,
     /// which would make the feature a regression for exactly the users least
     /// able to absorb one.
+    #[test]
+    fn auto_stops_at_the_family_cap_and_fixed_does_not() {
+        use crate::ModelFamily::{MistralLarge5, Qwen4Exp};
+        // NemoChonk Nano: 28 routed layers, the headed install's weights file.
+        let (slot, resident) = (28 * 3_342_336, 5_427_110_780);
+        let auto = ExpertCacheSlots::Auto;
+        assert_eq!(auto.resolve(36 * GIB, resident, slot), 64, "cap is idle");
+        assert_eq!(auto.cap_for(Some(MistralLarge5)), 32);
+        assert!(auto.cap_for(Some(MistralLarge5)) >= DEFAULT_CACHE_SLOTS as usize);
+        for (slots, family) in [
+            (ExpertCacheSlots::Fixed(64), Some(MistralLarge5)),
+            (auto, Some(Qwen4Exp)),
+            (auto, None),
+        ] {
+            assert_eq!(slots.cap_for(family), usize::MAX);
+        }
+    }
+
     #[test]
     fn a_machine_with_no_headroom_stays_at_the_default_rather_than_dropping() {
         for physical in [8 * GIB, 16 * GIB, 18 * GIB] {

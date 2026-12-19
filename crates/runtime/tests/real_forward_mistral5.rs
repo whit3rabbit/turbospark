@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use half::f16;
 use model_io::ArchConfig;
-use turbospark_repack::build_synthetic_mistral5_install;
+use turbospark_repack::{build_synthetic_mistral5_install_with, SyntheticMistral5};
 use turbospark_runtime::{
     ChunkedPrefillRunner, DraftPolicies, ExpertCacheSlots, KvQuant, LogitProducer,
     RealForwardRunner, SteeringPolicy,
@@ -46,6 +46,10 @@ struct Install {
 
 impl Install {
     fn new() -> Self {
+        Self::with(SyntheticMistral5::default())
+    }
+
+    fn with(options: SyntheticMistral5) -> Self {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
             "turbospark-ml5-flow-{}-{}",
@@ -53,7 +57,8 @@ impl Install {
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        let arch = build_synthetic_mistral5_install(&dir, 64, "ml5-toy").expect("write install");
+        let arch = build_synthetic_mistral5_install_with(&dir, 64, "ml5-toy", options)
+            .expect("write install");
         Self { dir, arch }
     }
 
@@ -78,6 +83,33 @@ impl Install {
 impl Drop for Install {
     fn drop(&mut self) {
         std::fs::remove_dir_all(&self.dir).ok();
+    }
+}
+
+/// The open and the memory check in front of it must agree on the capped
+/// count. 64 experts a layer, as the usual 8 would hide the cap.
+#[test]
+fn auto_takes_at_most_32_slots_and_a_named_count_is_kept() {
+    let install = Install::with(SyntheticMistral5 {
+        experts: Some(64),
+        ..Default::default()
+    });
+    let layout = model_io::load_packed_experts_layout(
+        &install.dir,
+        model_io::PACKED_EXPERTS_LAYOUT_DEFAULT_MAX_BYTES,
+    )
+    .unwrap();
+    let bytes_per_slot: u64 = layout.layers.iter().map(|l| l.expert_stride).sum();
+    for (slots, want) in [
+        (ExpertCacheSlots::Auto, 32),
+        (ExpertCacheSlots::Fixed(64), 64),
+    ] {
+        let counted = model_io::committed_breakdown(&install.dir, 36 << 30, slots);
+        assert_eq!(counted.slot_cache, want as u64 * bytes_per_slot);
+        let runner =
+            RealForwardRunner::open_with_slot_policy(&install.dir, install.arch.clone(), 64, slots)
+                .expect("the install opens");
+        assert_eq!(runner.expert_cache_slots(), want);
     }
 }
 

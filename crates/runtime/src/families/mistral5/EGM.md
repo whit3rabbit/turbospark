@@ -18,6 +18,7 @@ The `mistral_large5` decode flow for `RealForwardRunner` (Mistral 5 Nano, NemoCh
 - The indexer key is cached on every token; selection starts when the context exceeds `index_top_k`, and at or below it dense attention is the reference result [mixer.rs:encode_indexer]
 - `routed_expert_down_proj` is the projection into the latent, `routed_expert_up_proj` the one out of it [ffn.rs:encode_router]
 - Cache slots are bound in router rank order, which is reduction order [ffn.rs:select_experts]
+- `auto` takes at most 32 cache slots on this family; a named count is kept [expert_cache_policy.rs:cap_for]
 - Streams are FP32; parameters without a `.weight` suffix are FP32 (dtype 3) and checked by name [state.rs:fp32_view]
 - A token that fails after its first command buffer sets `mid_token`, and only `reset` clears it [mod.rs:produce_real_mistral5]
 - The recurrent state is copied per row of a verify and nowhere else, so prefix reuse is continuation only

@@ -861,10 +861,9 @@ pub fn committed_breakdown_with_wiring(
     residency: crate::ResolvedExpertResidency,
     wiring: crate::ExpertSlotWiring,
 ) -> CommittedBytes {
+    let family = crate::peek_family(model_dir, MANIFEST_PEEK_MAX_BYTES).ok();
     let wired = residency == crate::ResolvedExpertResidency::Streamed
-        && crate::peek_family(model_dir, MANIFEST_PEEK_MAX_BYTES)
-            .map(|family| wiring.wants_wired(family))
-            .unwrap_or(false);
+        && family.is_some_and(|family| wiring.wants_wired(family));
     let resident = std::fs::metadata(model_dir.join("model_weights.bin"))
         .map(|m| m.len())
         .unwrap_or(0);
@@ -878,6 +877,7 @@ pub fn committed_breakdown_with_wiring(
                 let experts_per_layer = layout.experts_per_layer.max(1);
                 let resolved = slots
                     .resolve_wired(physical, resident, bytes_per_slot, wired)
+                    .min(slots.cap_for(family))
                     .min(experts_per_layer);
                 bytes_per_slot.saturating_mul(resolved as u64)
             })

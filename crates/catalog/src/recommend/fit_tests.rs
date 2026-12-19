@@ -232,6 +232,27 @@ fn a_coarse_grained_moe_is_refused_on_the_slot_cache_and_not_on_its_size() {
     .runs());
 }
 
+/// A recommendation quotes the slot count the open takes, family cap included.
+#[test]
+fn mistral_large5_is_fitted_at_its_slot_cap() {
+    let shape = |family| Shape {
+        install_bytes: 55_098_946_075,
+        expert_stride: Some(3_342_336),
+        arch: Some(ArchConfig {
+            family,
+            ..arch(ModelFamily::MistralLarge5)
+        }),
+        measured_counted: None,
+        mtp_draft: None,
+    };
+    let slots = |family, policy| fit(&shape(family), M4_MAX, 4096, policy, DEFAULT_GUARD).slots;
+    let auto = model_io::ExpertCacheSlots::Auto;
+    let fixed = model_io::ExpertCacheSlots::Fixed(64);
+    assert!(slots(ModelFamily::Gemma4, auto) > 32, "the cap is idle");
+    assert_eq!(slots(ModelFamily::MistralLarge5, auto), 32);
+    assert_eq!(slots(ModelFamily::MistralLarge5, fixed), 64);
+}
+
 /// **A 13 GB install on a 16 GB machine RUNS**, and a fit model that
 /// refused it would contradict the slot policy's own floor, which exists
 /// for exactly that machine. It streams: what the engine allocates fits,
