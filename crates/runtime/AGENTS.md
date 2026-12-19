@@ -106,6 +106,9 @@ policy.
   Its chunked prefill (`prefill.rs`) is held bit-identical to the token walk,
   so a multi-row kernel added to it needs the same proof, and its default chunk
   is its own (`default_prefill_chunk`): experts are read once per chunk.
+  Decode and prefill both commit a layer's mixer after its router and read
+  experts while it runs, so hold that pass with `waiting_on_drop`: an error
+  must not let a reset race the recurrent state it is writing.
 - The ANE+Steel prefill split (`families/qwen/ane_split.rs`) is opt-in twice:
   cargo feature `ane-prefill` and `TURBOSPARK_ANE_PREFILL` (or via FFI/Swift
   `AnePrefillMode`). When set to `Auto`, it activates on Apple Silicon M4+ /

@@ -1902,6 +1902,13 @@ here is indicative (M4 Max, AC, page-cache class unmeasured). Findings
   chonk.cpp patches for the same model. It applies only where the reference
   routes on a value from before the mixer, as this family's shortcut does. In
   a family that routes on the mixer's output it would change the model.
+- **The same order speeds up plain decode.** A step commits the mixer, reads
+  the experts beside it, then runs them. tslab: **win, +17.9% decode (95% CI
+  +15.6% to +20.8%, 3 clean pairs)** on a 465-token prompt and 96 decoded
+  tokens, 16 slots streamed, M4 Max 36 GB on AC, null floor 1.3%, peak
+  footprint unchanged, one digest over all 22 runs (experiment
+  `mistral5-decode-overlap-20261219`, record `1797691339750-94626-24`). On by
+  default; `TURBOSPARK_MISTRAL5_DECODE_OVERLAP=0` restores the old order.
 - **Overlap hides races.** Once the mixer ran between banks, a mutant that let
   a bank overwrite slots still being read stopped failing the output tests on
   a small fixture. Assert slot disjointness on the host, and make in-flight
@@ -1909,6 +1916,39 @@ here is indicative (M4 Max, AC, page-cache class unmeasured). Findings
 - **Chunk size is a cancel-latency setting too.** Longer chunks keep cutting
   expert reads, but a cancel is seen only between chunks. Choose a streamed
   family's default from both.
+
+#### Mistral 5 MTP: priced, not built (2026-12-19)
+
+Priced against the decode step as it was before it routed first.
+
+A chunk driver that runs M tokens as a verify must prices speculation before
+any drafter exists. `crates/bench/tests/mistral5_verify_price.rs` timed it over
+the model's own greedy text: 48 tokens, two protocol prompts, 16, 32 and 64
+slots, M4 Max 36 GB, AC, experts streamed. Not a tslab verdict. Four of the 64
+timed arms read 30% to 80% slow and are left out, also as the base of a ratio.
+
+| Pass | ms | Plain steps |
+|---|---|---|
+| decode step | 94 to 104 | 1 |
+| one token, routed before the mixer | 84 to 92 | 0.88 to 0.94 |
+| 2 tokens | 136 to 161 | 1.4 to 1.5 |
+| 3 tokens | 196 to 225 | 2.0 to 2.2 |
+| 4 tokens | 242 to 283 | 2.5 to 2.8 |
+
+Expert reads per token do not fall as M grows (160 to 188 at 16 slots, 78 to 97
+at 64), because the slot cache already catches what neighbouring tokens share.
+Reads are about half of a step, so a verify saves GPU time only.
+
+A round also needs M - 1 more output heads (about 4 ms each) and a draft step
+per token (one routed layer and a head, about 8 ms, estimated). Depth 1 then
+costs about 1.6 steps and breaks even near 60% acceptance; depth 3 costs about
+3.0 and needs about 80%. At the 80% the reference reports, depth 1 could gain
+about 12% and depth 3 nothing, before the recurrent-state snapshot. Routing
+before the mixer in plain decode has since gained more than that with no
+acceptance risk, and the shorter step moves depth 1's break-even to roughly 80%
+to 90% (the probe's reading and the tslab one). So the head is not built. The
+answer is for streamed experts: a Mac that holds all of them in
+memory pays no reads, and the reference's 1.5x was measured on one.
 
 ## SPEEDUP-IMPROVE first pass (2026-11-26)
 

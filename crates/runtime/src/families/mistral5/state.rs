@@ -56,6 +56,9 @@ pub(crate) struct RealMistral5State {
     /// Off (`TURBOSPARK_MISTRAL5_CHUNKED_PREFILL=0`), prompts take the
     /// token-at-a-time path.
     pub(super) chunked_prefill: bool,
+    /// Off (`TURBOSPARK_MISTRAL5_DECODE_OVERLAP=0`), a decode step runs each
+    /// layer's mixer before its router and reads experts on an idle GPU.
+    pub(super) decode_overlap: bool,
     pub(super) wide: gpu::WideShape,
     pub(super) gdp: gpu::GdpShape,
     /// Causal conv taps (`linear_conv_kernel`, 4).
@@ -304,6 +307,8 @@ impl RealMistral5State {
             gdp,
             conv_taps,
             chunked_prefill: std::env::var("TURBOSPARK_MISTRAL5_CHUNKED_PREFILL").as_deref()
+                != Ok("0"),
+            decode_overlap: std::env::var("TURBOSPARK_MISTRAL5_DECODE_OVERLAP").as_deref()
                 != Ok("0"),
             carry: Carry::new(context, arch, 1),
             mixer_x: block(hidden),

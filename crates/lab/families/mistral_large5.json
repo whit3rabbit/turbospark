@@ -8,6 +8,9 @@
     {"name": "nemochonk-nano-oq4e", "quant": "MXFP4 experts, INT8 trunk, 49.6 GiB", "machine": "Apple M4 Max 36 GB", "drafters": [], "note": "text only: no vision tower, no MTP head"}
   ],
   "recommended": [
+    {"knob": "mistral5_decode_overlap", "value": "<unset>", "when": [],
+     "why": "default on and bit-exact: +17.9% decode on 3 clean pairs, one digest in every run, no memory growth",
+     "findings": ["mistral_large5.decode-overlap-2026-12-19"]},
     {"knob": "mistral5_chunked_prefill", "value": "<unset>", "when": [],
      "why": "default on and bit-exact: prompt logits and decode digests matched the walk in every run on the real install; the speed verdict is still inconclusive at 2 clean pairs",
      "findings": ["mistral_large5.chunked-prefill-2026-12-18"]},
@@ -16,6 +19,10 @@
      "findings": []}
   ],
   "sweeps": [
+    {"id": "decode_overlap", "description": "each layer's mixer before its router against the default, which routes first and reads experts while the mixer runs (bit-exact)",
+     "when": [], "metric": "decode_tok_s", "exactness": "bit_exact",
+     "workload": {"prompts": [{"protocol": "medium-review"}], "decode_tokens": 96, "prefill_chunk": 1024},
+     "baseline": "mixer_first@16/streamed:mistral5_decode_overlap=0", "candidates": ["overlap@16/streamed"]},
     {"id": "chunked_prefill", "description": "the token walk against the default expert-grouped driver (bit-exact), at one chunk size",
      "when": [], "metric": "prefill_tok_s", "exactness": "bit_exact",
      "workload": {"prompts": [{"protocol": "medium-review"}], "decode_tokens": 16, "prefill_chunk": 1024},
@@ -37,7 +44,23 @@
      "metric": "prefill_tok_s", "values": {"clean_pairs": 1, "clean_pair": {"mixer_first": 105.7, "router_first": 130.3}, "mixer_first_all": [105.7, 105.1, 87.8, 105.6, 102.2], "router_first_all": [130.3, 126.3, 125.7, 96.7, 129.4]},
      "verdict": "inconclusive",
      "provenance": {"kind": "ledger", "experiment": "mistral5-overlap-20261218", "record": "1797650981493-66616-3"},
-     "conditions": "paired by hand, not by tslab ab: the two orders are two builds and release-gate fixes the chunk at 128. Dirty runs had another project's compile on the host. prefill_logits_digest and decode_digest were identical across both builds; peak footprint did not move"}
+     "conditions": "paired by hand, not by tslab ab: the two orders are two builds and release-gate fixes the chunk at 128. Dirty runs had another project's compile on the host. prefill_logits_digest and decode_digest were identical across both builds; peak footprint did not move"},
+    {"id": "mistral_large5.decode-overlap-2026-12-19", "date": "2026-12-19",
+     "install": "nemochonk-nano-oq4e", "machine": "Apple M4 Max 36 GB", "power": "ac", "rev": "uncommitted build on feat/mistral5-phase1 after 20e97751",
+     "workload": "tslab ab: one 465-token chat prompt, 96 decode, chunk 1024, context 4096, 16 slots streamed; 3 clean pairs, 1 dirty pair (foreign CPU) discarded",
+     "arms": {"mixer_first": {"env": {"TURBOSPARK_MISTRAL5_DECODE_OVERLAP": "0"}}, "overlap": {}},
+     "metric": "decode_tok_s", "values": {"median_improvement": 0.1792, "ci": [0.1564, 0.2078], "pair_gains": [0.1564, 0.1792, 0.2078], "null_floor": 0.0131},
+     "verdict": "win",
+     "provenance": {"kind": "ledger", "experiment": "mistral5-decode-overlap-20261219", "record": "1797691339750-94626-24"},
+     "conditions": "AC power, 2.7 GiB swap in use; prefill_logits_digest and decode_digest were identical in all 22 runs of the experiment; peak footprint did not move", "note": "one prompt, dense attention only; past 2048 tokens (3,047-token prompt, 64 decoded, CLI, two runs each, no verdict) the text was identical and decode read 9.86 and 9.87 against 11.20 and 11.51 tok/s"},
+    {"id": "mistral_large5.mtp-verify-price-2026-12-19", "date": "2026-12-19",
+     "install": "nemochonk-nano-oq4e", "machine": "Apple M4 Max 36 GB", "power": "ac", "rev": "20e97751 plus the uncommitted probe",
+     "workload": "mistral5_verify_price: 48 greedy tokens after a 61- and a 432-token chat prompt, run 1 to 4 tokens per pass, context 4096, 16, 32 and 64 slots streamed",
+     "arms": {"decode_step": {}, "chunk_driver_1": {}, "chunk_driver_2": {}, "chunk_driver_3": {}, "chunk_driver_4": {}},
+     "metric": "ms_per_pass", "values": {"decode_step": [94, 104], "chunk_driver_1": [84, 92], "chunk_driver_2": [136, 161], "chunk_driver_3": [196, 225], "chunk_driver_4": [242, 283]},
+     "verdict": "reading",
+     "provenance": {"kind": "doc", "path": "docs/SPEEDUP_PLAYBOOK.md", "heading": "Mistral 5 MTP: priced, not built (2026-12-19)"},
+     "conditions": "a bench probe, not a tslab verdict, with no null floor; slow outlier passes left out of the ranges; draft steps, extra heads and the recurrent-state snapshot are not in these times", "note": "expert reads per token do not fall with tokens per pass, so on streamed experts an MTP round has little room; decode_step is the order before mistral_large5.decode-overlap-2026-12-19, which left it less"}
   ],
   "open_questions": ["prefill chunk size: unpaired runs on one 3,047-token prompt read faster at each step (router first: 26.6 and 31.2 s at 1024, 22.1 and 19.6 at 2048, 18.3 and 17.9 at 4096, host not quiet), against a longer wait before a cancel is seen and about 160 MiB more at 4096; the user chose to keep 1024 (2026-12-19), so it is a decision, not a measured best", "the real install runs coherently, but no quality, memory or paired speed gate is frozen; auto picks 64 expert slots where one 16-slot run matched its text and speed at under a third of the peak footprint"],
   "traps": ["attention switches from dense to indexed past 2048 tokens, so a short decode bench does not price a long one"],

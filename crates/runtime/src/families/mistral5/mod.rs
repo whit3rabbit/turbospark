@@ -18,6 +18,9 @@
 //! **`xs` is read before the mixer writes.** Read after, it routes on a
 //! stream the reference never routes on, and nothing errors.
 //!
+//! So a layer's experts are known before its mixer runs, and the host reads
+//! them while the GPU mixes ([`RealForwardRunner::produce_real_mistral5`]).
+//!
 //! Prompts run the same graph a chunk at a time (`prefill.rs`), bit for bit.
 //!
 //! Not wired, each refused by name or reported unsupported: mapped and
@@ -473,11 +476,22 @@ impl RealForwardRunner {
         )
         .map_err(RealForwardError::Gpu)?;
 
+        if state.decode_overlap {
+            foundation::engaged!("mistral5_decode_overlap");
+        }
+        // The current layer's mixer, when it runs beside the expert reads. It
+        // waits when dropped: after an error the caller may reset the
+        // recurrent state it is still writing.
+        let mut mixer: Option<gpu::CommittedPass> = None;
         let mut blob_layer = 0;
         for layer in 0..self.arch.num_layers as usize {
             let moe = self.arch.mistral5.ffn_layer_kinds[layer] == ML5_FFN_MOE;
-            self.mistral5_encoder(state, &state.carry, &pass, layer, 0, 1)
-                .until_router(position)?;
+            let mut enc = self.mistral5_encoder(state, &state.carry, &pass, layer, 0, 1);
+            if moe && state.decode_overlap {
+                enc.router_first()?;
+            } else {
+                enc.until_router(position)?;
+            }
             if !moe {
                 continue;
             }
@@ -488,7 +502,16 @@ impl RealForwardRunner {
                 .wait_with_gpu_time();
             self.phases.cb1_gpu_nanos += (gpu_seconds * 1e9) as u64;
             self.phases.gpu_wait_nanos += waited.elapsed().as_nanos() as u64;
+            self.retire_mistral5_mixer(&mut mixer);
 
+            if state.decode_overlap {
+                let pass = self.context.begin_pass_labeled("decode mixer");
+                self.mistral5_encoder(state, &state.carry, &pass, layer, 0, 1)
+                    .after_router_first(position)?;
+                let committed = pass.commit_checked().map_err(RealForwardError::Gpu)?;
+                mixer = Some(committed.waiting_on_drop());
+                self.phases.routed_read_aheads += 1;
+            }
             let streamer = self.streamers[layer].as_mut().ok_or_else(|| {
                 RealForwardError::Unsupported(format!(
                     "mistral_large5 layer {layer} has no packed-expert streamer"
@@ -528,8 +551,10 @@ impl RealForwardRunner {
                 layer,
                 hidden: self.arch.hidden_size as usize,
             };
-            enc.read_ffn_input()?;
-            ffn::encode_shared_expert(&mut enc)?;
+            if !state.decode_overlap {
+                enc.read_ffn_input()?;
+                ffn::encode_shared_expert(&mut enc)?;
+            }
             ffn::encode_routed_pair(&mut enc, routed, &self.moe_offsets[blob_layer], &blobs)?;
             ffn::encode_routed_tail(&mut enc)?;
             blob_layer += 1;
@@ -549,7 +574,16 @@ impl RealForwardRunner {
             .wait_with_gpu_time();
         self.phases.final_cb_gpu_nanos += (gpu_seconds * 1e9) as u64;
         self.phases.final_wait_nanos += waited.elapsed().as_nanos() as u64;
+        self.retire_mistral5_mixer(&mut mixer);
 
         state.refuse_nan_index_score(position)
+    }
+
+    /// Books a mixer's GPU time. A pass committed after it has finished, so
+    /// this does not wait.
+    fn retire_mistral5_mixer(&mut self, mixer: &mut Option<gpu::CommittedPass>) {
+        if let Some(mixer) = mixer.take() {
+            self.phases.cb1_gpu_nanos += (mixer.wait_with_gpu_time() * 1e9) as u64;
+        }
     }
 }

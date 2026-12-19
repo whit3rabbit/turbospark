@@ -18,7 +18,7 @@ use std::sync::Mutex;
 
 use half::f16;
 use turbospark_repack::{build_synthetic_mistral5_install, build_synthetic_qwen_gdn_moe_install};
-use turbospark_runtime::{ChunkedPrefillRunner, RealForwardRunner};
+use turbospark_runtime::{ChunkedPrefillRunner, LogitProducer, RealForwardRunner};
 
 /// Serializes the env mutations below: tests in one binary run in parallel.
 static ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -111,4 +111,33 @@ fn the_mistral5_kill_switch_walks_the_chunk_to_the_same_logits() {
     let [(walk_chunk, walk), (chunk, chunked)] = &mut runs;
     assert_eq!((*walk_chunk, *chunk), (128, 1024));
     assert_eq!(walk, chunked);
+}
+
+/// Routing before the mixer changes when the experts are read, not what any
+/// kernel reads: every decoded row has the same bits with it off.
+#[test]
+fn the_mistral5_decode_overlap_switch_does_not_change_a_bit() {
+    let dir = tempdir();
+    let arch = build_synthetic_mistral5_install(&dir, 64, "tiny-ml5-overlap")
+        .expect("mistral5 install builds");
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let [off, on] = ["0", "1"].map(|value| {
+        std::env::set_var("TURBOSPARK_MISTRAL5_DECODE_OVERLAP", value);
+        let opened = RealForwardRunner::open(&dir, arch.clone());
+        std::env::remove_var("TURBOSPARK_MISTRAL5_DECODE_OVERLAP");
+        let mut runner = opened.expect("mistral5 install opens");
+        let mut logits = vec![f16::from_f32(0.0); 64];
+        // Past the sparse attention's budget of 8 positions.
+        let rows: Vec<Vec<f16>> = (0..20)
+            .map(|i| {
+                let token = (i as i32 * 7 + 3) % 64;
+                runner.produce(token, i, &mut logits).expect("decode");
+                logits.clone()
+            })
+            .collect();
+        (rows, runner.phase_counters().routed_read_aheads)
+    });
+    let routed = arch.routed_layers().len() as u64;
+    assert_eq!((off.1, on.1), (0, 20 * routed), "which arm ran");
+    assert_eq!(off.0, on.0);
 }
