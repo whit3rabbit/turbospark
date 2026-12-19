@@ -3035,8 +3035,19 @@
       "install_bytes": 56000000000,
       "status": "runs",
       "gates": [],
-      "measured": [],
-      "notes": "Mistral 5 Nano Preview: 512 experts per routed layer, top 10, streamed from disk. Text only; the vision tower is not installed. The install carries the checkpoint's own MTP head, and speculative decoding stays off unless asked for (--speculative 1 --speculative-drafter mtp): the first runs, single and on battery, gained about 2 percent on code and lost about 10 percent on prose against plain decode (docs/MTP.md). The trunk was streamed and run here from this repository; the head was added to that install from this revision through the installer's own reader, so a full pull with the head has not been run yet. No memory oracle or quality gate is frozen. The weights carry the Mistral 5 Ecosystem Open-Weight License: modified MIT, with a separate commercial license needed by model-as-a-service businesses and companies above 1 billion US dollars in yearly revenue."
+      "measured": [
+        {
+          "chip": "Apple M4 Max",
+          "context": 8192,
+          "expert_cache_slots": 16,
+          "peak_footprint_mib": 1922,
+          "decode_tok_s_min": 11.651,
+          "decode_tok_s_max": 12.077,
+          "measured_on": "2026-12-19",
+          "source": "this port, one oracle session, AC, streamed (mistral5_memory_oracle); an idle llama-server was open during the first case; all three protocol cases stop at end of turn"
+        }
+      ],
+      "notes": "Mistral 5 Nano Preview: 512 experts per routed layer, top 10, streamed from disk. Text only; the vision tower is not installed. The install carries the checkpoint's own MTP head, and speculative decoding stays off unless asked for (--speculative 1 --speculative-drafter mtp): paired on AC, depth 1 decoded a code prompt 8.9 percent slower than plain decode with the same text, and needed about 98 MiB more (tslab verdict 1797698545847-81603-34). The trunk was streamed and run here from this repository; the head was added to that install from this revision through the installer's own reader, so a full pull with the head has not been run yet. The measured peak comes from one session that reads prompts one token at a time; batched prompt reading, the default, needs somewhat more. No memory oracle or quality gate is frozen. The weights carry the Mistral 5 Ecosystem Open-Weight License: modified MIT, with a separate commercial license needed by model-as-a-service businesses and companies above 1 billion US dollars in yearly revenue."
     },
     {
       "alias": "inkling2-mini-vision-tower",
