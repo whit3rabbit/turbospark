@@ -20,9 +20,13 @@
 
 mod oracle_common;
 
-/// No row is frozen: one session so far (2026-12-19, M4 Max 36 GB, AC). Peak
-/// 1,922 MiB; short-explanation 11.651, medium-review 12.077, long-synthesis
-/// 11.882 tok/s; every case stopped at end of turn; warm replay +0.00 MiB.
+/// No row is frozen. Two sessions on 2026-12-19 (M4 Max 36 GB, AC), in tok/s
+/// for short-explanation, medium-review and long-synthesis:
+///   1: peak 1,922 MiB; 11.651, 12.077, 11.882
+///   2: peak 1,926 MiB; 13.952, 11.324, 12.494
+/// Every case stopped at end of turn with the same token counts, and the warm
+/// replay grew +0.00 MiB. The oracle walks the prompt token by token, so the
+/// batched prefill's scratch is not in these peaks.
 const BASELINES: &[oracle_common::ChipBaseline] = &[];
 
 /// Ceiling for an unlisted chip: shapes, window and slot count set the

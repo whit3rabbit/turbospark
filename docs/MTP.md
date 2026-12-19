@@ -649,7 +649,24 @@ so it says nothing about how often a real draft is accepted.
 On the real checkpoint (NemoChonk Nano oQ4e, M4 Max 36 GB, 16 expert slots,
 streamed, greedy, 128 tokens per run) every drafted run printed plain decode's
 text, as did a 3,047-token prompt past the sparse-attention budget (64 tokens).
-The speeds are one run each **on battery**, so they are not a verdict:
+
+Paired on AC, depth 1 helps one prompt of three (tslab experiment
+`mistral5-mtp-20261219`, 3 clean pairs each, context 4096, change in decode
+tok/s against plain):
+
+| prompt | depth 1 | 95% CI | verdict | adaptive, cap 3 |
+|---|---:|---:|---|---|
+| reasoning (train problem) | +10.3% | +8.9% to +12.3% | win | +9.5%, 2 clean pairs, inconclusive |
+| code (merge two lists) | -8.9% | -17.6% to -7.9% | loss | -2.1%, inside the noise floor |
+| short explanation | -3.6% | -6.4% to -2.8% | loss | -15.6%, 2 clean pairs, inconclusive |
+
+The output digest was the same in every run of a prompt. Depth 1 took 97 to
+99 MiB more memory. Only the code prompt has a null run behind its floor
+(3.4%); the others use the 2% default. These runs did not record acceptance.
+`auto` stays closed: the sign depends on the prompt.
+
+Acceptance and depth 2 come from earlier runs, one each and **on battery**, so
+their speeds are not a verdict:
 
 | prompt | plain tok/s | depth 1 tok/s | accepted | depth 2 tok/s | accepted, by position |
 |---|---:|---:|---:|---:|---:|
@@ -659,10 +676,8 @@ The speeds are one run each **on battery**, so they are not a verdict:
 
 A depth 1 round took about 1.8 plain steps and a depth 2 round about 2.5, so
 depth 1 breaks even near 80%. `--speculative adaptive` uses those two costs to
-fall back to plain steps. A second set, after the host had slowed, read plain
-at 9.7 to 10.3, depth 1 at 8.6 to 8.9 and adaptive at 7.8 to 10.1: no setting
-beat plain decode on all three prompts. The installs these ran on got their
-head from a one-off graft through the installer's own reader, not a full pull.
+fall back to plain steps. The install all of these ran on got its head from a
+one-off graft through the installer's own reader, not a full pull.
 
 ## Sources
 

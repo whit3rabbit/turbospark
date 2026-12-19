@@ -3040,14 +3040,14 @@
           "chip": "Apple M4 Max",
           "context": 8192,
           "expert_cache_slots": 16,
-          "peak_footprint_mib": 1922,
-          "decode_tok_s_min": 11.651,
-          "decode_tok_s_max": 12.077,
+          "peak_footprint_mib": 1926,
+          "decode_tok_s_min": 11.324,
+          "decode_tok_s_max": 13.952,
           "measured_on": "2026-12-19",
-          "source": "this port, one oracle session, AC, streamed (mistral5_memory_oracle); an idle llama-server was open during the first case; all three protocol cases stop at end of turn"
+          "source": "this port, two oracle sessions, AC, streamed (mistral5_memory_oracle); an idle llama-server was open during the first case of session 1; all three protocol cases stop at end of turn"
         }
       ],
-      "notes": "Mistral 5 Nano Preview: 512 experts per routed layer, top 10, streamed from disk. Text only; the vision tower is not installed. The install carries the checkpoint's own MTP head, and speculative decoding stays off unless asked for (--speculative 1 --speculative-drafter mtp): paired on AC, depth 1 decoded a code prompt 8.9 percent slower than plain decode with the same text, and needed about 98 MiB more (tslab verdict 1797698545847-81603-34). The trunk was streamed and run here from this repository; the head was added to that install from this revision through the installer's own reader, so a full pull with the head has not been run yet. The measured peak comes from one session that reads prompts one token at a time; batched prompt reading, the default, needs somewhat more. No memory oracle or quality gate is frozen. The weights carry the Mistral 5 Ecosystem Open-Weight License: modified MIT, with a separate commercial license needed by model-as-a-service businesses and companies above 1 billion US dollars in yearly revenue."
+      "notes": "Mistral 5 Nano Preview: 512 experts per routed layer, top 10, streamed from disk. Text only; the vision tower is not installed. The install carries the checkpoint's own MTP head, and speculative decoding stays off unless asked for (--speculative 1 --speculative-drafter mtp): paired on AC against plain decode, depth 1 was 10.3 percent faster on a reasoning prompt, 8.9 percent slower on code and 3.6 percent slower on a short explanation, with the same text and about 98 MiB more memory (docs/MTP.md). The trunk was streamed and run here from this repository; the head was added to that install from this revision through the installer's own reader, so a full pull with the head has not been run yet. The measured peaks are at 16 slots with prompts read one token at a time. Through the CLI, which reads prompts in batches, one 3,047-token prompt peaked at 2,037 MiB at 16 slots, and at 6,348 MiB with the default auto slots (64 on a 36 GB Mac), which decoded no faster there; --expert-cache-slots 16 keeps it small. No memory oracle or quality gate is frozen. The weights carry the Mistral 5 Ecosystem Open-Weight License: modified MIT, with a separate commercial license needed by model-as-a-service businesses and companies above 1 billion US dollars in yearly revenue."
     },
     {
       "alias": "inkling2-mini-vision-tower",

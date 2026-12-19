@@ -1949,8 +1949,8 @@ before the mixer in plain decode has since gained more than that with no
 acceptance risk, and the shorter step moves depth 1's break-even to roughly 80%
 to 90% (the probe's reading and the tslab one). So `auto` leaves the head
 closed, and a named depth opens it. First runs of the built head agree: a
-depth 1 round took about 1.8 steps and 53% to 81% of drafts were accepted
-(`docs/MTP.md`, on battery, no verdict). The answer is for streamed experts: a
+depth 1 round took about 1.8 steps and 53% to 81% of drafts were accepted on
+battery; paired on AC, depth 1 won on one prompt of three (`docs/MTP.md`). The answer is for streamed experts: a
 Mac that holds all of them in memory pays no reads, and the reference's 1.5x
 was measured on one.
 
