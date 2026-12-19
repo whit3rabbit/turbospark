@@ -2392,15 +2392,17 @@ the model repository's SGLang patch):
 
 ## Mistral Large 5 (`families/mistral5/`, `shaders/mistral5.metal`)
 
-Against oMLX's `patches/mistral_large5` (jundot/omlx#6567). The flow has run
-on a synthetic install only, against a CPU forward transcribed from that
-source. No oMLX run has been compared, and nothing here has been measured on
-the real checkpoint.
+Against oMLX's `patches/mistral_large5` (jundot/omlx#6567). Parity is
+checked on a synthetic install against a CPU forward transcribed from that
+source. The real `NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp` install answers
+chat prompts coherently (2026-12-18, including a 3,047-token prompt that needs
+the sparse path to reach its first line). That is an output check: no oMLX run
+has been compared and no quality or memory gate is frozen.
 
 - **FP16 where the reference is BF16, except the streams.** Projections,
   activations and the expert sum are stored as halfs. The three wide residual
-  streams are FP32: BF16 reaches FP32's range, and nothing is known to keep a
-  real stream under FP16's 65504.
+  streams are FP32: BF16 reaches FP32's range. Three real prompts peaked at
+  1,223 in magnitude, well under FP16's 65504, which is not a bound.
 - **FP16 logits, rounded once.** The reference casts its BF16 hidden state to
   FP32 for the head (`unemb_logits_in_fp32`) and samples FP32 logits. The
   runner's logits are FP16. Rounding the FP32 head

@@ -8,7 +8,7 @@
   "recommended": [],
   "sweeps": [],
   "findings": [],
-  "open_questions": ["no real install has been written or run: quality, memory, speed and stream magnitudes are unmeasured"],
+  "open_questions": ["the real install runs coherently, but no quality, memory or paired speed gate is frozen; auto picks 64 expert slots where one 16-slot run matched its text and speed at under a third of the peak footprint"],
   "traps": ["attention switches from dense to indexed past 2048 tokens, so a short decode bench does not price a long one"],
   "docs": []
 }
