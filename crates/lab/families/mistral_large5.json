@@ -59,7 +59,7 @@
      "arms": {"decode_step": {}, "chunk_driver_1": {}, "chunk_driver_2": {}, "chunk_driver_3": {}, "chunk_driver_4": {}},
      "metric": "ms_per_pass", "values": {"decode_step": [94, 104], "chunk_driver_1": [84, 92], "chunk_driver_2": [136, 161], "chunk_driver_3": [196, 225], "chunk_driver_4": [242, 283]},
      "verdict": "reading",
-     "provenance": {"kind": "doc", "path": "docs/SPEEDUP_PLAYBOOK.md", "heading": "Mistral 5 MTP: priced, not built (2026-12-19)"},
+     "provenance": {"kind": "doc", "path": "docs/SPEEDUP_PLAYBOOK.md", "heading": "Mistral 5 MTP: priced, then built opt-in (2026-12-19)"},
      "conditions": "a bench probe, not a tslab verdict, with no null floor; slow outlier passes left out of the ranges; draft steps, extra heads and the recurrent-state snapshot are not in these times", "note": "expert reads per token do not fall with tokens per pass, so on streamed experts an MTP round has little room; decode_step is the order before mistral_large5.decode-overlap-2026-12-19, which left it less"}
   ],
   "open_questions": ["prefill chunk size: unpaired runs on one 3,047-token prompt read faster at each step (router first: 26.6 and 31.2 s at 1024, 22.1 and 19.6 at 2048, 18.3 and 17.9 at 4096, host not quiet), against a longer wait before a cancel is seen and about 160 MiB more at 4096; the user chose to keep 1024 (2026-12-19), so it is a decision, not a measured best", "the real install runs coherently, but no quality, memory or paired speed gate is frozen; auto picks 64 expert slots where one 16-slot run matched its text and speed at under a third of the peak footprint"],

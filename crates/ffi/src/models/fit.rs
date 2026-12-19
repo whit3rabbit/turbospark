@@ -230,7 +230,8 @@ fn install_mtp_draft(
     arch: &model_io::ArchConfig,
     draft: &DraftRequest,
 ) -> Option<catalog::MtpDraft> {
-    if arch.family != model_io::ModelFamily::Qwen4Exp || draft.catalog_draft().depth == 0 {
+    use model_io::ModelFamily::{MistralLarge5, Qwen4Exp};
+    if !matches!(arch.family, Qwen4Exp | MistralLarge5) || draft.catalog_draft().depth == 0 {
         return None;
     }
     let choice = runtime::resolve_drafter(draft.drafter, dir);
@@ -240,7 +241,8 @@ fn install_mtp_draft(
         // (`runtime::resolve_open_context`): a vision tower always does, and
         // a window it does not fit beside does, which the fit models with
         // `optional`. Headless installs fall out below (no stride).
-        runtime::MtpDraftPolicy::Auto if !arch.vision.is_active() => {
+        // mistral_large5's `auto` never opens its head.
+        runtime::MtpDraftPolicy::Auto if arch.family == Qwen4Exp && !arch.vision.is_active() => {
             (runtime::MtpDraftPolicy::AUTO_DEPTH, true)
         }
         _ => return None,

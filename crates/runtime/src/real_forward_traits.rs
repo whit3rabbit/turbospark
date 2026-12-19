@@ -302,6 +302,12 @@ impl LogitProducer for RealForwardRunner {
                 }
             }
         }
+        // mistral_large5's next pass caches the row its head is behind by.
+        if self.mistral5_mtp().is_some()
+            && (back != 0 || swapped || !self.mistral5_mtp_continues_at(keep))
+        {
+            return 0;
+        }
         if back > 0 {
             if self.real_qwen.is_some() || self.real_qwen4.is_some() || self.real_mistral5.is_some()
             {
@@ -424,6 +430,10 @@ impl SpeculativeProducer for RealForwardRunner {
         if self.real_qwen4.is_some() {
             return mtp_chunked && self.qwen4_chunked_drafter_prefill();
         }
+        // Its chunk driver keeps an open head level by itself.
+        if let Some(state) = &self.real_mistral5 {
+            return mtp_chunked && state.chunked_prefill() && self.mistral5_mtp().is_some();
+        }
         let mtp = mtp_chunked && self.real_mtp.is_some() && self.real_dflash.is_none();
         let dflash = crate::families::qwen::dflash_chunked_prefill()
             && self.real_dflash.is_some()
@@ -441,6 +451,9 @@ impl SpeculativeProducer for RealForwardRunner {
         #[cfg(feature = "ane-prefill")]
         if let Some(width) = self.ane_prefill_drafter_chunk() {
             return width;
+        }
+        if self.real_mistral5.is_some() {
+            return self.default_prefill_chunk();
         }
         foundation::DEFAULT_CHUNK_SIZE as usize
     }
@@ -474,6 +487,11 @@ impl SpeculativeProducer for RealForwardRunner {
                     logits,
                     next_token,
                 )
+            } else if self.real_mistral5.is_some() {
+                self.prefill_chunk_is_final = next_token.is_none();
+                let result = self.prefill_chunk_real_mistral5(tokens, start_position, logits);
+                self.prefill_chunk_is_final = true;
+                result
             } else if self.real_dflash.is_some() {
                 self.prefill_chunk_real_qwen_dense_priming_dflash(
                     tokens,
@@ -704,7 +722,11 @@ impl SpeculativeProducer for RealForwardRunner {
         // run without it. Inkling 2 keeps per-row conv-tail snapshots
         // instead (`families/inkling2/verify.rs`), and qwen4_exp re-runs the
         // kept rows without the output head (`families/qwen4/verify.rs`).
-        self.real_qwen.is_some() || self.real_inkling2.is_some() || self.qwen4_retains_on_rollback()
+        // mistral_large5 keeps per-row states (`families/mistral5/mtp.rs`).
+        self.real_qwen.is_some()
+            || self.real_inkling2.is_some()
+            || self.real_mistral5.is_some()
+            || self.qwen4_retains_on_rollback()
     }
 
     fn rollback_retaining(
@@ -763,8 +785,9 @@ impl SpeculativeProducer for RealForwardRunner {
         // DFlash2 only: its aux taps are raw layer outputs, which the
         // head-skip early return never touches. The MTP head reads the
         // post-final-norm hidden and must keep the headful walk -- see the
-        // trait method's note.
-        self.real_dflash.is_some()
+        // trait method's note. mistral_large5 runs that norm whenever its
+        // head is open.
+        self.real_dflash.is_some() || self.real_mistral5.is_some()
     }
 }
 

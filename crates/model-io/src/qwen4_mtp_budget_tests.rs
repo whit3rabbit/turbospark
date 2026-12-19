@@ -100,6 +100,27 @@ fn the_tiny_terms_match_the_hand_count() {
     assert_eq!(b.row_states, 2 * (3 * (4_096 + 768) + 2_304));
 }
 
+/// NemoChonk's head at depth 2, by hand.
+#[test]
+fn the_mistral_large5_terms_match_the_hand_count() {
+    let arch = crate::known_architecture(ModelFamily::MistralLarge5);
+    let b = qwen4_mtp_draft_bytes(&arch, 2, 16, 3_342_336, 4096);
+    // One K and one V head of 256 halves, and a 128-wide indexer key.
+    assert_eq!(
+        (b.head_kv, b.head_qsa),
+        (2 * 256 * 2 * 4096, 128 * 2 * 4096)
+    );
+    assert_eq!(b.head_scratch, (16 * 5 + 1) * 3072 * 2);
+    assert_eq!(b.head_expert_slots, 16 * 3_342_336);
+    let vocab = arch.vocab_size as u64;
+    assert_eq!(b.verify_scratch, (3 + 4) * vocab * 2);
+    // Per row: 32 x (24 x 64 x 128 x 4 + 3 x 16,896 x 2).
+    assert_eq!(b.row_states, 2 * 32 * (786_432 + 101_376));
+    // No cap: a verify of 8 keeps 7 states.
+    let deep = qwen4_mtp_draft_bytes(&arch, 7, 16, 3_342_336, 4096);
+    assert_eq!(deep.row_states, 7 * 32 * (786_432 + 101_376));
+}
+
 #[test]
 fn no_depth_or_another_family_costs_nothing() {
     assert_eq!(

@@ -221,14 +221,14 @@ pub fn facts(f: ModelFamily) -> FamilyFacts {
         MistralLarge5 => FamilyFacts {
             flow: "mistral5",
             chunked_prefill: Support::Yes,
-            drafters: &[],
+            drafters: &["mtp"],
             steel_prefill: false,
             decode_attention: "barrier",
             phase_buckets: "moe without a bind bucket; the router bucket is prefill only",
             probe_and_standin: false,
             notes: &[
                 "NoPE attention goes sparse past index_top_k tokens (per-token indexer), so decode speed has a knee there",
-                "streamed experts only; the MTP head is not repacked",
+                "streamed experts only; the MTP head drafts only at a named depth",
             ],
         },
         Inkling2Loop => FamilyFacts {

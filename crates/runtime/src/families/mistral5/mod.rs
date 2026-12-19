@@ -21,18 +21,21 @@
 //! So a layer's experts are known before its mixer runs, and the host reads
 //! them while the GPU mixes ([`RealForwardRunner::produce_real_mistral5`]).
 //!
-//! Prompts run the same graph a chunk at a time (`prefill.rs`), bit for bit.
+//! Prompts run the same graph a chunk at a time (`prefill.rs`), bit for bit,
+//! and so does the verify of drafted tokens (`mtp.rs`).
 //!
 //! Not wired, each refused by name or reported unsupported: mapped and
-//! resident experts, `--kv-bits`, `--session-slots` above 1, steering,
-//! speculation, and rewinding: the GDP state has no snapshot, so only a pure
+//! resident experts, `--kv-bits`, `--session-slots` above 1, steering, and
+//! rewinding. The GDP state is copied only across a verify, so only a pure
 //! continuation reuses a prefix.
 
 mod ffn;
 mod mixer;
+mod mtp;
 mod prefill;
 mod state;
 
+pub(crate) use mtp::{closed_head_blocker, install_has_mistral5_mtp_head};
 pub(crate) use prefill::DEFAULT_CHUNK_TOKENS;
 pub(crate) use state::{expert_offsets, RealMistral5State};
 
@@ -46,6 +49,7 @@ use crate::real_forward_dispatch::{encode_embed_any, encode_gemm_any, encode_gem
 use crate::real_forward_types::DecodeScratch;
 use crate::real_forward_utils::norm_view;
 
+const EMBED: &str = "language_model.model.embed_tokens.weight";
 const READOUT_LOGIT: &str = "language_model.model.wide_residual_readout.read_logit";
 
 fn layer_tensor(layer: usize, suffix: &str) -> String {
@@ -211,7 +215,7 @@ impl<'a> LayerEncoder<'a> {
         &mut self,
         logit: &str,
         norm: &str,
-        out: &gpu::MetalBuffer,
+        out: (&gpu::MetalBuffer, u64),
     ) -> Result<(), RealForwardError> {
         let [logit, weight] = self.read_site(logit, norm)?;
         let streams = self.streams();
@@ -222,7 +226,7 @@ impl<'a> LayerEncoder<'a> {
             streams,
             logit,
             weight,
-            (out, 0),
+            out,
             self.state.rms_eps,
             self.rows as u32,
         )
@@ -238,7 +242,7 @@ impl<'a> LayerEncoder<'a> {
             name("input_layernorm.weight"),
         );
         if !moe {
-            return self.read(&logit, &norm, &state.mixer_x);
+            return self.read(&logit, &norm, (&state.mixer_x, 0));
         }
         let [l1, w1] = self.read_site(&logit, &norm)?;
         let streams = self.streams();
@@ -270,7 +274,7 @@ impl<'a> LayerEncoder<'a> {
             name("post_attention_layernorm.weight"),
         );
         let out = &self.state.ffn_x;
-        self.read(&logit, &norm, out)
+        self.read(&logit, &norm, (out, 0))
     }
 
     /// The layer up to the point the host routes: the mixer and its write,
@@ -308,7 +312,7 @@ impl<'a> LayerEncoder<'a> {
         self.read(
             &layer_tensor(self.layer, "mlp.shortcut_wide_residual.read_logit"),
             &layer_tensor(self.layer, "mlp.shortcut_norm.weight"),
-            &state.shortcut_x,
+            (&state.shortcut_x, 0),
         )?;
         ffn::encode_router(self)
     }
@@ -323,22 +327,25 @@ impl<'a> LayerEncoder<'a> {
         ffn::encode_shared_expert(self)
     }
 
-    /// This (one) row's logits, into `scratch.logits`.
-    fn head(&mut self) -> Result<(), RealForwardError> {
-        let scratch = self.scratch;
-        self.read(
-            READOUT_LOGIT,
-            "language_model.model.norm.weight",
-            &scratch.normed,
-        )?;
+    /// The trunk's last hidden rows, after the final norm.
+    fn readout(&mut self, out: (&gpu::MetalBuffer, u64)) -> Result<(), RealForwardError> {
+        self.read(READOUT_LOGIT, "language_model.model.norm.weight", out)
+    }
+
+    /// Logits of these rows of [`Self::readout`] (or the MTP head's output).
+    fn lm_head(
+        &mut self,
+        normed: (&gpu::MetalBuffer, u64),
+        logits: (&gpu::MetalBuffer, u64),
+    ) -> Result<(), RealForwardError> {
         // UNTIED. The reference computes these logits in FP32; the producer
         // contract is FP16, and rounding the FP32 head gives this kernel's
         // bits (`mistral5_moe_indexer_parity.rs`).
-        self.gemv(
+        self.gemv_at(
             "language_model.lm_head.weight",
             (self.arch.vocab_size as usize, self.hidden),
-            &scratch.normed,
-            &scratch.logits,
+            normed,
+            logits,
         )
     }
 
@@ -399,6 +406,7 @@ impl RealForwardRunner {
         tokens: &[i32],
         position: usize,
         logits_len: usize,
+        logit_rows: usize,
     ) -> Result<(), RealForwardError> {
         let vocab = self.arch.vocab_size as usize;
         let bad = |&&t: &&i32| usize::try_from(t).map_or(true, |t| t >= vocab);
@@ -409,8 +417,10 @@ impl RealForwardRunner {
             )
         } else if let Some(token) = tokens.iter().find(bad) {
             format!("token id {token} outside vocab {vocab}")
-        } else if !self.skip_head && logits_len != vocab {
-            format!("vocab mismatch: model has {vocab}, caller expected {logits_len}")
+        } else if !self.skip_head && logits_len != logit_rows * vocab {
+            format!("{logits_len} logits; {logit_rows} rows of a vocabulary of {vocab} are written")
+        } else if self.mistral5_verify_base().is_some() {
+            "the last verify has not said which of its rows to keep".to_string()
         } else if self.real_mistral5.as_ref().is_some_and(|s| s.mid_token) {
             "an earlier token failed part way and left the recurrent state between two tokens; \
              reset before decoding again"
@@ -428,12 +438,19 @@ impl RealForwardRunner {
         logits: &mut [LogitValue],
     ) -> Result<(), RealForwardError> {
         let started = Instant::now();
-        self.refuse_mistral5_call(&[token], position, logits.len())?;
+        self.refuse_mistral5_call(&[token], position, logits.len(), 1)?;
 
         let mut state = self.real_mistral5.take().expect("mistral5 state present");
         state.mid_token = true;
-        let result = self.produce_real_mistral5_inner(&state, token, position);
+        let owed = state
+            .mtp
+            .as_ref()
+            .and_then(|m| m.owed_before(token, position));
+        let result = self.produce_real_mistral5_inner(&state, token, position, owed.as_ref());
         state.mid_token = result.is_err();
+        if let Some(mtp) = state.mtp.as_mut().filter(|_| result.is_ok()) {
+            mtp.trunk_ran(owed, 0, position, Vec::new());
+        }
         self.real_mistral5 = Some(state);
         result?;
         self.kv.advance();
@@ -451,15 +468,17 @@ impl RealForwardRunner {
         state: &RealMistral5State,
         token: i32,
         position: usize,
+        owed: Option<&mtp::Owed>,
     ) -> Result<(), RealForwardError> {
         let mut pass = self.context.begin_pass_labeled("cb1 (attn+router)");
+        self.encode_mistral5_owed(state, &pass, owed)?;
         // Every stream starts as the embedding, with no sqrt(hidden) scale.
         encode_embed_any(
             &mut self.context,
             &pass,
             &self.weights,
             &self.index,
-            "language_model.model.embed_tokens.weight",
+            EMBED,
             (&self.scratch.x, 0),
             token as u32,
             self.arch.hidden_size as u32,
@@ -519,6 +538,7 @@ impl RealForwardRunner {
             })?;
             let slots = ffn::select_experts(
                 state,
+                &state.carry.router_logits,
                 &self.arch,
                 streamer,
                 &mut self.router_hist,
@@ -560,13 +580,7 @@ impl RealForwardRunner {
             blob_layer += 1;
         }
 
-        if self.skip_head {
-            pass.relabel("final cb (prefill, no head)");
-        } else {
-            pass.relabel("final cb (head)");
-            self.mistral5_encoder(state, &state.carry, &pass, 0, 0, 1)
-                .head()?;
-        }
+        self.encode_mistral5_last_row(state, &state.carry, &mut pass, 0)?;
         let waited = Instant::now();
         let gpu_seconds = pass
             .commit_checked()
@@ -577,6 +591,35 @@ impl RealForwardRunner {
         self.retire_mistral5_mixer(&mut mixer);
 
         state.refuse_nan_index_score(position)
+    }
+
+    /// The pass's end for one row: its hidden, which an open MTP head keeps
+    /// even when nobody wants logits, and its logits unless skipped.
+    fn encode_mistral5_last_row(
+        &mut self,
+        state: &RealMistral5State,
+        carry: &state::Carry,
+        pass: &mut gpu::PassEncoder,
+        row: usize,
+    ) -> Result<(), RealForwardError> {
+        let logits = !self.skip_head;
+        pass.relabel(if logits {
+            "final cb (head)"
+        } else {
+            "final cb (prefill, no head)"
+        });
+        let mut enc = self.mistral5_encoder(state, carry, pass, 0, row, 1);
+        let scratch = enc.scratch;
+        let normed = match state.mtp.as_deref() {
+            Some(mtp) => &mtp.h,
+            None if logits => &scratch.normed,
+            None => return Ok(()),
+        };
+        enc.readout((normed, 0))?;
+        if logits {
+            enc.lm_head((normed, 0), (&scratch.logits, 0))?;
+        }
+        Ok(())
     }
 
     /// Books a mixer's GPU time. A pass committed after it has finished, so

@@ -100,12 +100,17 @@ policy.
   streams BEFORE the mixer writes to them, gates its DeltaProduct output before
   the norm (gated DeltaNet does it after), and caches an indexer key on every
   token, because the first one past `index_top_k` scores all of them. Getting
-  any of these wrong is fluent. Its recurrent state has no snapshot: no rewind,
-  and a token or chunk that fails part way needs a reset. Parity is
-  `tests/real_forward_mistral5.rs`, on a synthetic install only.
+  any of these wrong is fluent. Its recurrent state is copied only across a
+  speculative verify: no other rewind, and a token or chunk that fails part way
+  needs a reset. Parity is `tests/real_forward_mistral5.rs`, on a synthetic
+  install only.
   Its chunked prefill (`prefill.rs`) is held bit-identical to the token walk,
   so a multi-row kernel added to it needs the same proof, and its default chunk
   is its own (`default_prefill_chunk`): experts are read once per chunk.
+  Its MTP head (`mtp.rs`) caches rows made from the trunk's hidden state only.
+  Every new trunk pass must encode the rows the head is owed
+  (`encode_mistral5_owed`) and leave its own in `h`, or the next draft is
+  refused. Gate: `tests/mistral5_mtp.rs`.
   Decode and prefill both commit a layer's mixer after its router and read
   experts while it runs, so hold that pass with `waiting_on_drop`: an error
   must not let a reset race the recurrent state it is writing.

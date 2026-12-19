@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use half::f16;
 
 use super::state::int8_rows;
-use super::{layer_tensor, LayerEncoder};
+use super::LayerEncoder;
 use crate::families::llama::router::sigmoid_topk;
 use crate::real_forward::RealForwardError;
 use crate::real_forward_types::{DecodeScratch, PhaseCounters};
@@ -20,7 +20,7 @@ pub(super) fn encode_crelu2_mlp(
 ) -> Result<(), RealForwardError> {
     let (state, update) = (enc.state, enc.update());
     let layer = enc.layer;
-    let name = |suffix: &str| layer_tensor(layer, &format!("{prefix}.{suffix}"));
+    let name = |suffix: &str| state.tensor(layer, &format!("{prefix}.{suffix}"));
     enc.gemv(
         &name("w1.weight"),
         (inter, enc.hidden),
@@ -54,7 +54,7 @@ pub(super) fn encode_router(enc: &mut LayerEncoder<'_>) -> Result<(), RealForwar
     let router = int8_rows(
         enc.weights,
         enc.index,
-        &layer_tensor(enc.layer, "mlp.gate.weight"),
+        &state.tensor(enc.layer, "mlp.gate.weight"),
         (experts, enc.hidden),
         (0, experts),
     )?;
@@ -70,7 +70,7 @@ pub(super) fn encode_router(enc: &mut LayerEncoder<'_>) -> Result<(), RealForwar
     .map_err(RealForwardError::Gpu)?;
     // "down" is the way IN: hidden to the latent width the experts run at.
     enc.gemv_at(
-        &layer_tensor(enc.layer, "mlp.routed_expert_down_proj.weight"),
+        &state.tensor(enc.layer, "mlp.routed_expert_down_proj.weight"),
         (latent, enc.hidden),
         (&state.shortcut_x, 0),
         (latent_in, (enc.first * latent * 2) as u64),
@@ -102,12 +102,14 @@ pub(super) fn route(
     Ok((selected, weights))
 }
 
-/// Picks and loads the routed experts for the router logits in `state`, on the
+/// Picks and loads the routed experts for `router_logits`, on the
 /// host between two passes. Returns the cache slot of each expert, in router
 /// rank order: the reduce sums in slot order and FP addition does not commute
 /// with reordering.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn select_experts(
     state: &super::RealMistral5State,
+    router_logits: &gpu::MetalBuffer,
     arch: &model_io::ArchConfig,
     streamer: &mut streaming::PreadExpertStreamer,
     router_hist: &mut Option<crate::router_hist::RouterHistogram>,
@@ -115,7 +117,7 @@ pub(super) fn select_experts(
     scratch: &DecodeScratch,
     blob_layer: usize,
 ) -> Result<Vec<usize>, RealForwardError> {
-    let logits = gpu::read_f32_buffer_at(&state.carry.router_logits, 0, arch.num_experts as usize);
+    let logits = gpu::read_f32_buffer_at(router_logits, 0, arch.num_experts as usize);
     let (selected, weights) = route(state, arch, router_hist, blob_layer, &logits)?;
     let plan = streamer.plan_experts_cached(&selected, &HashSet::new());
     phases.expert_requests += plan.experts.len() as u64;
@@ -187,13 +189,18 @@ pub(super) fn encode_routed_pair(
     .map_err(RealForwardError::Gpu)
 }
 
-/// `update += up_proj(rms(latent_out) * routed_expert_norm)`, then the FFN's
-/// write into the streams.
+/// [`encode_routed_update`], then the FFN's write into the streams.
 pub(super) fn encode_routed_tail(enc: &mut LayerEncoder<'_>) -> Result<(), RealForwardError> {
+    encode_routed_update(enc)?;
+    enc.write("ffn_wide_residual")
+}
+
+/// `update += up_proj(rms(latent_out) * routed_expert_norm)`.
+pub(super) fn encode_routed_update(enc: &mut LayerEncoder<'_>) -> Result<(), RealForwardError> {
     let (state, update) = (enc.state, enc.update());
     let latent = enc.arch.mistral5.moe_latent_size as usize;
     let norm = enc.bf16(
-        &layer_tensor(enc.layer, "mlp.routed_expert_norm.weight"),
+        &state.tensor(enc.layer, "mlp.routed_expert_norm.weight"),
         latent,
     )?;
     // One "head" per row: each normed alone, under the one shared weight.
@@ -209,7 +216,7 @@ pub(super) fn encode_routed_tail(enc: &mut LayerEncoder<'_>) -> Result<(), RealF
     )
     .map_err(RealForwardError::Gpu)?;
     enc.gemv(
-        &layer_tensor(enc.layer, "mlp.routed_expert_up_proj.weight"),
+        &state.tensor(enc.layer, "mlp.routed_expert_up_proj.weight"),
         (enc.hidden, latent),
         &state.latent_out,
         &state.routed_out,
@@ -221,8 +228,7 @@ pub(super) fn encode_routed_tail(enc: &mut LayerEncoder<'_>) -> Result<(), RealF
         (&state.routed_out, 0),
         (enc.rows * enc.hidden) as u32,
     )
-    .map_err(RealForwardError::Gpu)?;
-    enc.write("ffn_wide_residual")
+    .map_err(RealForwardError::Gpu)
 }
 
 /// The argument buffer the gateless pair reads its blobs through. It is the

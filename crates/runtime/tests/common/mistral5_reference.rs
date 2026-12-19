@@ -49,7 +49,10 @@ pub struct Reference {
     /// `[blob position][expert]` whole blobs.
     experts: Vec<Vec<Vec<u8>>>,
     layout: PackedExpertsLayout,
+    /// The trunk's, then the MTP head's one.
     layers: Vec<LayerState>,
+    /// The last token's hidden row after the final norm, which the head reads.
+    pub hidden: Vec<f32>,
     /// Every sparse selection made, so a test can prove the sparse path ran
     /// and dropped keys.
     pub selections: Vec<Vec<usize>>,
@@ -127,8 +130,12 @@ impl Reference {
         let path = dir.join("model_weights.bin");
         let index = model_io::load_resident_index(&path).expect("index");
         let (matrices, vectors) = load_residents(&index, &std::fs::read(&path).unwrap());
-        let layout = model_io::load_packed_experts_layout(dir, model_io::DEFAULT_MAX_BYTES)
+        let mut layout = model_io::load_packed_experts_layout(dir, model_io::DEFAULT_MAX_BYTES)
             .expect("expert layout");
+        layout.layers.extend(
+            model_io::load_packed_experts_mtp_layers(dir, model_io::DEFAULT_MAX_BYTES)
+                .expect("head expert layout"),
+        );
         let experts = layout
             .layers
             .iter()
@@ -141,7 +148,8 @@ impl Reference {
             })
             .collect();
         Self {
-            layers: vec![LayerState::default(); arch.num_layers as usize],
+            layers: vec![LayerState::default(); arch.num_layers as usize + 1],
+            hidden: Vec::new(),
             arch: arch.clone(),
             matrices,
             vectors,
@@ -376,7 +384,7 @@ impl Reference {
         let x = embed[token * hidden..(token + 1) * hidden].to_vec();
         let mut streams = x.repeat(self.arch.mistral5.num_residual_streams as usize);
         let mut blob = 0;
-        for l in 0..self.layers.len() {
+        for l in 0..self.arch.num_layers as usize {
             let p = format!("{lm}.layers.{l}");
             let kind = self.arch.mistral5.ffn_layer_kinds[l];
             // Both reads see the streams as they were BEFORE the mixer.
@@ -421,6 +429,51 @@ impl Reference {
             &format!("{lm}.wide_residual_readout.read_logit"),
             &format!("{lm}.norm.weight"),
         );
-        self.m("language_model.lm_head.weight").mul(&h)
+        let logits = self.m("language_model.lm_head.weight").mul(&h);
+        self.hidden = h;
+        logits
+    }
+
+    fn rms(&self, x: &[f32], norm: &str) -> Vec<f32> {
+        let mean = x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32;
+        let inv = 1.0 / (mean + RMS_EPS).sqrt();
+        let weight = self.v(&format!("language_model.mtp.{norm}.weight"));
+        x.iter().zip(weight).map(|(x, w)| x * inv * w).collect()
+    }
+
+    /// One step of the MTP head (`mtp.py`), appending a row to its caches:
+    /// the logits of the token after `next`, and the row a second draft reads
+    /// in place of the trunk's.
+    pub fn draft(&mut self, hidden: &[f32], next: usize) -> (Vec<f32>, Vec<f32>) {
+        self.margin = f32::INFINITY;
+        let width = hidden.len();
+        let embed = &self.m("language_model.model.embed_tokens.weight").data;
+        let embedded = embed[next * width..(next + 1) * width].to_vec();
+        let mut pair = self.rms(&embedded, "norm_e");
+        pair.extend(self.rms(hidden, "norm_h"));
+        let x = self.m("language_model.mtp.eagle_linear.weight").mul(&pair);
+
+        let layer = "language_model.mtp.layers.0";
+        let head = self.arch.num_layers as usize;
+        let blob = self.arch.routed_layers().len();
+        let attn_in = self.rms(&x, "layers.0.input_layernorm");
+        let attn = self.mqa(head, &format!("{layer}.self_attn"), &attn_in);
+        let residual: Vec<f32> = x.iter().zip(&attn).map(|(a, b)| a + b).collect();
+        let ffn_in = self.rms(&residual, "layers.0.post_attention_layernorm");
+        let shortcut = self.rms(&x, "layers.0.mlp.shortcut_norm");
+        let ffn = self.moe(blob, &format!("{layer}.mlp"), &ffn_in, &shortcut);
+        let sum: Vec<f32> = residual.iter().zip(&ffn).map(|(a, b)| a + b).collect();
+        let out = self.rms(&sum, "norm");
+        (self.m("language_model.lm_head.weight").mul(&out), out)
+    }
+
+    /// Keeps the head's first `rows` cached rows.
+    pub fn truncate_head(&mut self, rows: usize) {
+        let dim = self.arch.full_head_dim as usize;
+        let index_dim = self.arch.mistral5.index_head_dim as usize;
+        let head = self.layers.last_mut().expect("the head's layer");
+        head.keys.truncate(rows * dim);
+        head.values.truncate(rows * dim);
+        head.index_keys.truncate(rows * index_dim);
     }
 }

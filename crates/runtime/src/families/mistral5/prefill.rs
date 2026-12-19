@@ -37,8 +37,9 @@ use crate::real_forward_dispatch::encode_embed_any;
 use crate::real_forward_types::RealForwardError;
 use crate::real_forward_utils::f16_slice_to_le_bytes;
 
-use super::ffn;
+use super::mtp::Owed;
 use super::state::{Carry, RealMistral5State, BLOCK_ROWS};
+use super::{ffn, EMBED};
 
 /// Rows per chunk when the caller does not choose.
 pub(crate) const DEFAULT_CHUNK_TOKENS: usize = 1024;
@@ -83,7 +84,7 @@ impl Routed {
 
 /// `(first row, rows)` of each block. A short tail is cut into powers of two:
 /// the batched GEMM compiles one pipeline per row count.
-fn blocks(rows: usize) -> impl Iterator<Item = (usize, usize)> {
+pub(super) fn blocks(rows: usize) -> impl Iterator<Item = (usize, usize)> {
     let mut first = 0;
     std::iter::from_fn(move || {
         let left = rows - first;
@@ -138,7 +139,7 @@ impl RealForwardRunner {
         self.skip_head |= !self.prefill_chunk_is_final;
         let result = if chunked {
             foundation::engaged!("mistral5_chunked_prefill");
-            self.prefill_chunk_mistral5_layers(tokens, start_position, logits)
+            self.run_mistral5_chunk(tokens, start_position, logits, false)
         } else {
             self.prefill_chunk_mistral5_walk(tokens, start_position, logits)
         };
@@ -166,23 +167,51 @@ impl RealForwardRunner {
         Ok(())
     }
 
-    fn prefill_chunk_mistral5_layers(
+    /// One pass over `tokens`. A prompt chunk writes the last row's logits,
+    /// unless the head is skipped; a verify of drafted tokens writes every
+    /// row's, and leaves each row droppable until it settles (`mtp.rs`).
+    pub(super) fn run_mistral5_chunk(
         &mut self,
         tokens: &[i32],
         start_position: usize,
         logits: &mut [LogitValue],
+        verify: bool,
     ) -> Result<(), RealForwardError> {
         let started = Instant::now();
-        self.refuse_mistral5_call(tokens, start_position, logits.len())?;
+        let rows = tokens.len();
+        let logit_rows = if verify { rows } else { 1 };
+        self.refuse_mistral5_call(tokens, start_position, logits.len(), logit_rows)?;
 
         let mut state = self.real_mistral5.take().expect("mistral5 state present");
         state.mid_token = true;
-        let result = self.prefill_chunk_mistral5_inner(&state, tokens, start_position);
+        let mtp = state.mtp.as_ref();
+        let owed = mtp.and_then(|m| m.owed_before(tokens[0], start_position));
+        // Every prompt row but the last has its next token here, so the head
+        // caches them in the same pass. A verify's rows may yet be dropped.
+        let prime = !verify && mtp.is_some_and(|m| m.level_at(owed.as_ref(), start_position));
+        let result = self.prefill_chunk_mistral5_inner(
+            &state,
+            tokens,
+            start_position,
+            owed.as_ref(),
+            (verify, prime),
+        );
         state.mid_token = result.is_err();
+        if let Some(mtp) = state.mtp.as_mut().filter(|_| result.is_ok()) {
+            if verify {
+                mtp.verify_ran(owed, start_position, tokens);
+                gpu::read_buffer_f16_into(&mtp.verify_logits, 0, logits);
+            } else {
+                let (first, _) = blocks(rows).last().expect("a chunk has rows");
+                let primed = if prime { rows - 1 } else { 0 };
+                let next = tokens[first + 1..].to_vec();
+                mtp.trunk_ran(owed, primed, start_position + first, next);
+            }
+        }
         self.real_mistral5 = Some(state);
         result?;
-        self.kv.advance_by(tokens.len());
-        if !self.skip_head {
+        self.kv.advance_by(rows);
+        if !self.skip_head && !verify {
             gpu::read_buffer_f16_into(&self.scratch.logits, 0, logits);
         }
         self.phases.calls += tokens.len() as u64;
@@ -195,14 +224,20 @@ impl RealForwardRunner {
         state: &RealMistral5State,
         tokens: &[i32],
         start_position: usize,
+        owed: Option<&Owed>,
+        (verify, prime): (bool, bool),
     ) -> Result<(), RealForwardError> {
         let rows = tokens.len();
         let hidden = self.arch.hidden_size as usize;
         let layers = self.arch.num_layers as usize;
-        let carry = Carry::new(&self.context, &self.arch, rows);
+        let mut carry = Carry::new(&self.context, &self.arch, rows);
+        if verify {
+            carry.capture_rows = rows - 1;
+        }
         let routed = Routed::new(&mut self.context, &self.arch, rows)?;
 
         let mut pass = self.context.begin_pass_labeled("chunk cb1 (attn+router)");
+        self.encode_mistral5_owed(state, &pass, owed)?;
         // `update` is free until the first sublayer writes it.
         for (row, &token) in tokens.iter().enumerate() {
             encode_embed_any(
@@ -210,7 +245,7 @@ impl RealForwardRunner {
                 &pass,
                 &self.weights,
                 &self.index,
-                "language_model.model.embed_tokens.weight",
+                EMBED,
                 (&carry.update, (row * hidden * 2) as u64),
                 token as u32,
                 hidden as u32,
@@ -283,12 +318,16 @@ impl RealForwardRunner {
             blob_layer += 1;
         }
 
-        if self.skip_head {
-            pass.relabel("final cb (prefill, no head)");
+        if state.mtp.is_some() {
+            self.encode_mistral5_chunk_end(
+                state,
+                &carry,
+                &mut pass,
+                (tokens, start_position),
+                (verify, prime),
+            )?;
         } else {
-            pass.relabel("final cb (head)");
-            self.mistral5_encoder(state, &carry, &pass, 0, rows - 1, 1)
-                .head()?;
+            self.encode_mistral5_last_row(state, &carry, &mut pass, rows - 1)?;
         }
         let waited = Instant::now();
         let seconds = pass
@@ -298,6 +337,51 @@ impl RealForwardRunner {
         self.phases.final_cb_gpu_nanos += (seconds * 1e9) as u64;
         self.phases.final_wait_nanos += waited.elapsed().as_nanos() as u64;
         state.refuse_nan_index_score(start_position + rows - 1)
+    }
+
+    /// The chunk's end with an MTP head open: the hidden rows it reads, and
+    /// the logits. A prompt leaves its last block's rows in `h`, each earlier
+    /// block's having been cached (`prime`) before the next overwrites it.
+    fn encode_mistral5_chunk_end(
+        &mut self,
+        state: &RealMistral5State,
+        carry: &Carry,
+        pass: &mut gpu::PassEncoder,
+        (tokens, start_position): (&[i32], usize),
+        (verify, prime): (bool, bool),
+    ) -> Result<(), RealForwardError> {
+        let mtp = state.mtp.as_deref().expect("checked by the caller");
+        let rows = tokens.len();
+        let row_bytes = self.arch.hidden_size as usize * 2;
+        let vocab_bytes = self.arch.vocab_size as usize * 2;
+        let logits = verify || !self.skip_head;
+        pass.relabel(if logits {
+            "final cb (head)"
+        } else {
+            "final cb (prefill, no head)"
+        });
+        for (first, count) in blocks(rows) {
+            let mut enc = self.mistral5_encoder(state, carry, pass, 0, first, count);
+            if verify {
+                let h = (&mtp.h, (first * row_bytes) as u64);
+                enc.readout(h)?;
+                enc.lm_head(h, (&mtp.verify_logits, (first * vocab_bytes) as u64))?;
+                continue;
+            }
+            enc.readout((&mtp.h, 0))?;
+            if first + count == rows && logits {
+                let last = (&mtp.h, ((count - 1) * row_bytes) as u64);
+                let scratch = enc.scratch;
+                enc.rows = 1;
+                enc.lm_head(last, (&scratch.logits, 0))?;
+            }
+            if prime {
+                let next = &tokens[first + 1..rows.min(first + count + 1)];
+                let at = (start_position + first, 0);
+                self.encode_mistral5_head_rows(state, mtp, pass, at, next)?;
+            }
+        }
+        Ok(())
     }
 
     /// One MoE layer past its router, for every row: the host's routing, the

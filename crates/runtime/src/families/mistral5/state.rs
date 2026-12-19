@@ -5,6 +5,7 @@
 use model_io::{ArchConfig, ModelFamily, ResidentIndex, ML5_FFN_DENSE, ML5_FFN_MOE, ML5_FFN_NONE};
 
 use super::layer_tensor;
+use super::mtp::Mistral5Mtp;
 use crate::real_forward::RealForwardError;
 use crate::real_forward_utils::{entry, norm_view, read_f32_host};
 
@@ -32,6 +33,9 @@ pub(crate) struct Carry {
     /// FP32 `[rows][num_experts]`.
     pub(super) router_logits: gpu::MetalBuffer,
     pub(super) latent_in: gpu::MetalBuffer,
+    /// How many leading rows' recurrent state the mixers keep, for a verify
+    /// that may drop the rows after them.
+    pub(super) capture_rows: usize,
 }
 
 impl Carry {
@@ -45,13 +49,39 @@ impl Carry {
             update: halfs(hidden),
             router_logits: words(rows * arch.num_experts as usize),
             latent_in: halfs(rows * m.moe_latent_size as usize),
+            capture_rows: 0,
         }
     }
+}
+
+/// One GDP layer's delta-rule state and conv tail.
+pub(super) type GdpState = (gpu::MetalBuffer, gpu::MetalBuffer);
+
+/// A zero-filled [`GdpState`] per GDP layer.
+pub(super) fn new_gdp_state(
+    context: &gpu::MetalContext,
+    arch: &ArchConfig,
+    gdp: gpu::GdpShape,
+) -> Vec<Option<GdpState>> {
+    let state = u64::from(gdp.value_dim()) * u64::from(gdp.key_head_dim) * 4;
+    let tail = (arch.linear_attention.conv_kernel_size as u64 - 1) * u64::from(gdp.qkv_dim()) * 2;
+    (0..arch.num_layers as usize)
+        .map(|l| {
+            arch.layer_is_gdp(l).then(|| {
+                let new = |bytes| context.new_output_buffer(bytes);
+                (new(state), new(tail))
+            })
+        })
+        .collect()
 }
 
 /// Scratch buffers hold [`BLOCK_ROWS`] rows and no pass reads one that an
 /// earlier pass wrote; what a later pass needs is in [`Carry`].
 pub(crate) struct RealMistral5State {
+    /// The trunk's layer count, and so the MTP head's own layer index.
+    pub(super) trunk_layers: usize,
+    /// The draft head, when the open asked for one.
+    pub(super) mtp: Option<Box<Mistral5Mtp>>,
     pub(super) rms_eps: f32,
     /// Off (`TURBOSPARK_MISTRAL5_CHUNKED_PREFILL=0`), prompts take the
     /// token-at-a-time path.
@@ -81,7 +111,7 @@ pub(crate) struct RealMistral5State {
     pub(super) gdp_y: gpu::MetalBuffer,
     /// Per GDP layer: FP32 `S[Hv, Dv, Dk]` and the FP16 `[taps - 1, channels]`
     /// conv tail. Both advance in place every token.
-    pub(super) gdp_state: Vec<Option<(gpu::MetalBuffer, gpu::MetalBuffer)>>,
+    pub(super) gdp_state: Vec<Option<GdpState>>,
 
     /// Full attention's queries and its output before `o_proj`.
     pub(super) attn_q: gpu::MetalBuffer,
@@ -183,63 +213,96 @@ pub(crate) fn expert_offsets(
     layout: &model_io::PackedExpertsLayout,
     arch: &ArchConfig,
 ) -> Result<Vec<gpu::MoeExpertOffsets>, RealForwardError> {
+    let routed = arch.routed_layers().len();
+    if layout.layers.len() != routed {
+        return Err(RealForwardError::Unsupported(format!(
+            "mistral_large5 has {routed} MoE layers but {} packed expert layers",
+            layout.layers.len()
+        )));
+    }
+    layout
+        .layers
+        .iter()
+        .enumerate()
+        .map(|(position, layer)| layer_offsets(layer, position, arch))
+        .collect()
+}
+
+/// [`expert_offsets`] of the one blob layer that should be at `position`.
+pub(super) fn layer_offsets(
+    layer: &model_io::LayerLayout,
+    position: usize,
+    arch: &ArchConfig,
+) -> Result<gpu::MoeExpertOffsets, RealForwardError> {
     let inter = arch.moe_intermediate_size as usize;
     let latent = arch.mistral5.moe_latent_size as usize;
     let up_bytes = (inter * gpu::mxfp4_row_bytes(latent)) as u64;
     let down_bytes = (latent * gpu::mxfp4_row_bytes(inter)) as u64;
     let unsupported = |detail: String| RealForwardError::Unsupported(detail);
-    let routed = arch.routed_layers().len();
-    if layout.layers.len() != routed {
+    if layer.layer != position || layer.experts.len() != arch.num_experts as usize {
         return Err(unsupported(format!(
-            "mistral_large5 has {routed} MoE layers but {} packed expert layers",
-            layout.layers.len()
+            "packed expert layer {position} is numbered {} with {} experts; expected {}",
+            layer.layer,
+            layer.experts.len(),
+            arch.num_experts
         )));
     }
-    let mut out = Vec::with_capacity(routed);
-    for (position, layer) in layout.layers.iter().enumerate() {
-        if layer.layer != position || layer.experts.len() != arch.num_experts as usize {
+    let expert = &layer.experts[0];
+    let plane = |role: &str, size: u64| -> Result<u32, RealForwardError> {
+        let sub = expert
+            .sub_tensors
+            .get(role)
+            .ok_or_else(|| RealForwardError::MissingTensor(format!("expert blob {role}")))?;
+        if sub.dtype != "mxfp4" || sub.size != size {
             return Err(unsupported(format!(
-                "packed expert layer {position} is numbered {} with {} experts; expected {}",
-                layer.layer,
-                layer.experts.len(),
-                arch.num_experts
+                "packed expert layer {position} {role}: {} bytes of {}, expected {size} of mxfp4",
+                sub.size, sub.dtype
             )));
         }
-        let expert = &layer.experts[0];
-        let plane = |role: &str, size: u64| -> Result<u32, RealForwardError> {
-            let sub = expert
-                .sub_tensors
-                .get(role)
-                .ok_or_else(|| RealForwardError::MissingTensor(format!("expert blob {role}")))?;
-            if sub.dtype != "mxfp4" || sub.size != size {
-                return Err(unsupported(format!(
-                    "packed expert layer {position} {role}: {} bytes of {}, expected {size} of \
-                     mxfp4",
-                    sub.size, sub.dtype
-                )));
-            }
-            u32::try_from(sub.offset)
-                .map_err(|_| unsupported(format!("expert blob {role} offset overflows")))
-        };
-        let (up_w, down_w) = (plane("up", up_bytes)?, plane("down", down_bytes)?);
-        out.push(gpu::MoeExpertOffsets {
-            gate_w: 0,
-            gate_s: 0,
-            gate_b: 0,
-            up_w,
-            up_s: 0,
-            up_b: 0,
-            down_w,
-            down_s: 0,
-            down_b: 0,
-        });
+        u32::try_from(sub.offset)
+            .map_err(|_| unsupported(format!("expert blob {role} offset overflows")))
+    };
+    let (up_w, down_w) = (plane("up", up_bytes)?, plane("down", down_bytes)?);
+    Ok(gpu::MoeExpertOffsets {
+        gate_w: 0,
+        gate_s: 0,
+        gate_b: 0,
+        up_w,
+        up_s: 0,
+        up_b: 0,
+        down_w,
+        down_s: 0,
+        down_b: 0,
+    })
+}
+
+/// One routed layer's selection bias, on the host where the choice is made.
+pub(super) fn read_router_biases(
+    weights: &gpu::ResidentGpuWeights,
+    index: &ResidentIndex,
+    name: &str,
+) -> Result<Vec<f32>, RealForwardError> {
+    let biases = read_f32_host(weights, index, name)?;
+    if biases.iter().any(|b| !b.is_finite()) {
+        return Err(RealForwardError::Unsupported(format!(
+            "{name} holds a non-finite value"
+        )));
     }
-    Ok(out)
+    Ok(biases)
 }
 
 impl RealMistral5State {
     pub(crate) fn chunked_prefill(&self) -> bool {
         self.chunked_prefill
+    }
+
+    /// A tensor of `layer`, which may be the MTP head's.
+    pub(super) fn tensor(&self, layer: usize, suffix: &str) -> String {
+        if layer == self.trunk_layers {
+            super::mtp::head_tensor(suffix)
+        } else {
+            layer_tensor(layer, suffix)
+        }
     }
 
     /// `last` is the last position the finished pass ran.
@@ -282,13 +345,8 @@ impl RealMistral5State {
         let router_biases = arch
             .routed_layers()
             .iter()
-            .map(|&l| read_f32_host(weights, index, &layer_tensor(l, "mlp.router_biases")))
+            .map(|&l| read_router_biases(weights, index, &layer_tensor(l, "mlp.router_biases")))
             .collect::<Result<Vec<_>, _>>()?;
-        if router_biases.iter().flatten().any(|b| !b.is_finite()) {
-            return Err(RealForwardError::Unsupported(
-                "mistral_large5 router_biases holds a non-finite value".to_string(),
-            ));
-        }
 
         let halfs = |n: usize| context.new_output_buffer((n.max(1) * 2) as u64);
         let words = |n: usize| context.new_output_buffer((n.max(1) * 4) as u64);
@@ -296,12 +354,13 @@ impl RealMistral5State {
         let attn_dim = (arch.num_heads * arch.full_head_dim) as usize;
         let channels = gdp.qkv_dim() as usize;
         let value_dim = gdp.value_dim() as usize;
-        let state_len = value_dim * gdp.key_head_dim as usize;
         let (index_heads, index_dim) = (m.index_n_heads as usize, m.index_head_dim as usize);
         let layers = arch.num_layers as usize;
         let latent = m.moe_latent_size as usize;
 
         let mut state = Self {
+            trunk_layers: layers,
+            mtp: None,
             rms_eps: RMS_EPS,
             wide,
             gdp,
@@ -318,12 +377,7 @@ impl RealMistral5State {
             conv_out: block(channels),
             decay_beta: block(gdp.gate_dim() as usize),
             gdp_y: block(value_dim),
-            gdp_state: (0..layers)
-                .map(|l| {
-                    arch.layer_is_gdp(l)
-                        .then(|| (words(state_len), halfs((conv_taps as usize - 1) * channels)))
-                })
-                .collect(),
+            gdp_state: new_gdp_state(context, arch, gdp),
             attn_q: block(attn_dim),
             attn_out: block(attn_dim),
             index_x: block(hidden),
@@ -359,6 +413,9 @@ impl RealMistral5State {
             }
         }
         gpu::write_buffer_bytes(&self.index_status, 0, &[0u8; 4]);
+        if let Some(mtp) = self.mtp.as_mut() {
+            mtp.reset();
+        }
         self.mid_token = false;
     }
 }
@@ -449,16 +506,7 @@ fn validate_tensors(
     let m = &arch.mistral5;
     let hidden = arch.hidden_size as usize;
     let streams = m.num_residual_streams as usize;
-    let matrix = |name: &str, rows: usize, cols: usize| -> Result<(), RealForwardError> {
-        let e = entry(index, name)?;
-        if (e.shape.0 as usize, e.shape.1 as usize) != (rows, cols) {
-            return Err(RealForwardError::Unsupported(format!(
-                "tensor {name}: shape {}x{}, expected {rows}x{cols}",
-                e.shape.0, e.shape.1
-            )));
-        }
-        Ok(())
-    };
+    let matrix = |name: &str, rows: usize, cols: usize| check_matrix(index, name, rows, cols);
     let bf16 = |name: &str, len: usize| norm_view(weights, index, name, len).map(drop);
     let fp32 = |name: &str, len: usize| fp32_view(weights, index, name, len).map(drop);
 
@@ -470,8 +518,6 @@ fn validate_tensors(
 
     let channels = gdp.qkv_dim() as usize;
     let value_dim = gdp.value_dim() as usize;
-    let (heads, head_dim) = (arch.num_heads as usize, arch.full_head_dim as usize);
-    let kv_dim = arch.num_full_kv_heads as usize * head_dim;
     for l in 0..arch.num_layers as usize {
         let n = |suffix: &str| layer_tensor(l, suffix);
         bf16(&n("input_layernorm.weight"), hidden)?;
@@ -498,24 +544,7 @@ fn validate_tensors(
             bf16(&n("self_attn.o_norm.weight"), value_dim)?;
             matrix(&n("self_attn.o_proj.weight"), hidden, value_dim)?;
         } else {
-            let rows = heads * head_dim + 2 * kv_dim;
-            int8_rows(
-                weights,
-                index,
-                &n("self_attn.qkv_proj.weight"),
-                (rows, hidden),
-                (0, rows),
-            )?;
-            matrix(&n("self_attn.o_proj.weight"), hidden, heads * head_dim)?;
-            let (ih, id) = (m.index_n_heads as usize, m.index_head_dim as usize);
-            matrix(&n("self_attn.indexer.wq_b.weight"), ih * id, hidden)?;
-            matrix(&n("self_attn.indexer.wk.weight"), id, hidden)?;
-            matrix(&n("self_attn.indexer.weights_proj.weight"), ih, hidden)?;
-            for (norm, width) in [("q_input_norm", hidden), ("k_norm", id)] {
-                for part in ["weight", "bias"] {
-                    bf16(&n(&format!("self_attn.indexer.{norm}.{part}")), width)?;
-                }
-            }
+            check_mqa(weights, index, arch, &n)?;
         }
 
         let kind = m.ffn_layer_kinds[l];
@@ -533,24 +562,75 @@ fn validate_tensors(
             continue;
         }
         debug_assert_eq!(kind, ML5_FFN_MOE);
-        let experts = arch.num_experts as usize;
-        let latent = m.moe_latent_size as usize;
-        let shared = arch.intermediate_size as usize;
-        int8_rows(
-            weights,
-            index,
-            &n("mlp.gate.weight"),
-            (experts, hidden),
-            (0, experts),
-        )?;
-        fp32(&n("mlp.router_biases"), experts)?;
-        bf16(&n("mlp.shortcut_norm.weight"), hidden)?;
+        check_moe(weights, index, arch, &n)?;
         fp32(&n("mlp.shortcut_wide_residual.read_logit"), streams)?;
-        matrix(&n("mlp.routed_expert_down_proj.weight"), latent, hidden)?;
-        matrix(&n("mlp.routed_expert_up_proj.weight"), hidden, latent)?;
-        bf16(&n("mlp.routed_expert_norm.weight"), latent)?;
-        matrix(&n("mlp.shared_experts.w1.weight"), shared, hidden)?;
-        matrix(&n("mlp.shared_experts.w2.weight"), hidden, shared)?;
     }
     Ok(())
+}
+
+pub(super) fn check_matrix(
+    index: &ResidentIndex,
+    name: &str,
+    rows: usize,
+    cols: usize,
+) -> Result<(), RealForwardError> {
+    let e = entry(index, name)?;
+    if (e.shape.0 as usize, e.shape.1 as usize) != (rows, cols) {
+        return Err(RealForwardError::Unsupported(format!(
+            "tensor {name}: shape {}x{}, expected {rows}x{cols}",
+            e.shape.0, e.shape.1
+        )));
+    }
+    Ok(())
+}
+
+/// The NoPE attention tensors of the layer `n` names.
+pub(super) fn check_mqa(
+    weights: &gpu::ResidentGpuWeights,
+    index: &ResidentIndex,
+    arch: &ArchConfig,
+    n: &dyn Fn(&str) -> String,
+) -> Result<(), RealForwardError> {
+    let m = &arch.mistral5;
+    let hidden = arch.hidden_size as usize;
+    let (heads, head_dim) = (arch.num_heads as usize, arch.full_head_dim as usize);
+    let rows = (heads + 2 * arch.num_full_kv_heads as usize) * head_dim;
+    let matrix = |name: &str, rows: usize, cols: usize| check_matrix(index, &n(name), rows, cols);
+    let qkv = n("self_attn.qkv_proj.weight");
+    int8_rows(weights, index, &qkv, (rows, hidden), (0, rows))?;
+    matrix("self_attn.o_proj.weight", hidden, heads * head_dim)?;
+    let (ih, id) = (m.index_n_heads as usize, m.index_head_dim as usize);
+    matrix("self_attn.indexer.wq_b.weight", ih * id, hidden)?;
+    matrix("self_attn.indexer.wk.weight", id, hidden)?;
+    matrix("self_attn.indexer.weights_proj.weight", ih, hidden)?;
+    for (norm, width) in [("q_input_norm", hidden), ("k_norm", id)] {
+        for part in ["weight", "bias"] {
+            let name = n(&format!("self_attn.indexer.{norm}.{part}"));
+            norm_view(weights, index, &name, width)?;
+        }
+    }
+    Ok(())
+}
+
+/// The resident half of the latent MoE of the layer `n` names.
+pub(super) fn check_moe(
+    weights: &gpu::ResidentGpuWeights,
+    index: &ResidentIndex,
+    arch: &ArchConfig,
+    n: &dyn Fn(&str) -> String,
+) -> Result<(), RealForwardError> {
+    let hidden = arch.hidden_size as usize;
+    let experts = arch.num_experts as usize;
+    let latent = arch.mistral5.moe_latent_size as usize;
+    let shared = arch.intermediate_size as usize;
+    let matrix = |name: &str, rows: usize, cols: usize| check_matrix(index, &n(name), rows, cols);
+    let gate = n("mlp.gate.weight");
+    int8_rows(weights, index, &gate, (experts, hidden), (0, experts))?;
+    fp32_view(weights, index, &n("mlp.router_biases"), experts)?;
+    norm_view(weights, index, &n("mlp.shortcut_norm.weight"), hidden)?;
+    matrix("mlp.routed_expert_down_proj.weight", latent, hidden)?;
+    matrix("mlp.routed_expert_up_proj.weight", hidden, latent)?;
+    norm_view(weights, index, &n("mlp.routed_expert_norm.weight"), latent)?;
+    matrix("mlp.shared_experts.w1.weight", shared, hidden)?;
+    matrix("mlp.shared_experts.w2.weight", hidden, shared)
 }

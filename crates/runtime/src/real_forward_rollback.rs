@@ -169,7 +169,8 @@ impl RealForwardRunner {
             return;
         }
         // The GDP state advances in place and a point carries no copy of it,
-        // so only the point the runner already stands at can be answered.
+        // so only the point the runner already stands at can be answered. A
+        // verify's rows are dropped through `rollback_retaining` instead.
         if self.real_mistral5.is_some() {
             assert_eq!(
                 point.position,
@@ -327,6 +328,18 @@ impl RealForwardRunner {
                 ));
             }
             self.inkling2_rollback_verify(keep_rows)?;
+            self.kv_prefix.rewind_to(point.position + keep_rows);
+            return Ok(());
+        }
+        if self.real_mistral5.is_some() {
+            let base = self.mistral5_verify_base();
+            if base != Some(point.position) {
+                return Err(format!(
+                    "retaining rollback to {}, but the verify waiting to settle began at {base:?}",
+                    point.position
+                ));
+            }
+            self.mistral5_settle_verify(keep_rows)?;
             self.kv_prefix.rewind_to(point.position + keep_rows);
             return Ok(());
         }
@@ -531,6 +544,7 @@ impl RealForwardRunner {
     /// error (such as a sampling failure) between `verify` and
     /// `commit_pending`.
     pub fn discard_pending(&mut self) {
+        self.mistral5_abandon_verify();
         if let Some(tape) = self.batched_tape.take() {
             self.batched_tape_row0 = None;
             if self.kv.position() >= tape.start_position {
@@ -563,6 +577,9 @@ impl RealForwardRunner {
     /// `keep_rows`: a silent shortfall would leave the state behind the
     /// committed stream, which is fluent wrong output on every later token.
     pub fn commit_pending(&mut self, keep_rows: usize) -> Result<(), String> {
+        if self.real_mistral5.is_some() {
+            return self.mistral5_settle_verify(keep_rows).map(|_| ());
+        }
         if !gdn_lazy_tape() {
             return Ok(());
         }

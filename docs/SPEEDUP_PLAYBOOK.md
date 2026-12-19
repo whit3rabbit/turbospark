@@ -1917,9 +1917,10 @@ here is indicative (M4 Max, AC, page-cache class unmeasured). Findings
   expert reads, but a cancel is seen only between chunks. Choose a streamed
   family's default from both.
 
-#### Mistral 5 MTP: priced, not built (2026-12-19)
+#### Mistral 5 MTP: priced, then built opt-in (2026-12-19)
 
-Priced against the decode step as it was before it routed first.
+Priced before the head existed, against the decode step as it was before it
+routed first.
 
 A chunk driver that runs M tokens as a verify must prices speculation before
 any drafter exists. `crates/bench/tests/mistral5_verify_price.rs` timed it over
@@ -1946,8 +1947,9 @@ costs about 1.6 steps and breaks even near 60% acceptance; depth 3 costs about
 about 12% and depth 3 nothing, before the recurrent-state snapshot. Routing
 before the mixer in plain decode has since gained more than that with no
 acceptance risk, and the shorter step moves depth 1's break-even to roughly 80%
-to 90% (the probe's reading and the tslab one). So the head is not built. The
-answer is for streamed experts: a Mac that holds all of them in
+to 90% (the probe's reading and the tslab one). So `auto` leaves the head
+closed, and a named depth opens it (`docs/MTP.md`). The answer is for streamed
+experts: a Mac that holds all of them in
 memory pays no reads, and the reference's 1.5x was measured on one.
 
 ## SPEEDUP-IMPROVE first pass (2026-11-26)

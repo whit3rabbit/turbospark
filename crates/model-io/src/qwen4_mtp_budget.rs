@@ -23,6 +23,11 @@
 //!   Allocated lazily, at the first verify, and counted here at the most the
 //!   depth can reach, so the budget never admits what a later round takes.
 //!
+//! `mistral_large5`'s head (`families/mistral5/mtp.rs`) has the same terms and
+//! is counted here too, its indexer key rows as `head_qsa`. Three differ: its
+//! head reads one stream, its verify buffers hold `depth + 1` rows, and it
+//! keeps every row's recurrent state, with no replay past a cap.
+//!
 //! Every term is derived from the architecture and the install's layout, not
 //! from a measured constant. The runtime constants mirrored below are pinned
 //! against their sources by `qwen4_mtp_budget_mirrors_the_runtime` in
@@ -50,6 +55,12 @@ pub const QWEN4_MTP_SCRATCH_ROWS: u64 = 16;
 pub const QWEN4_PLE_CONV_HISTORY: u64 = 9;
 
 const FP16: u64 = 2;
+
+/// The families whose streamed-MoE head this module prices.
+fn prices_head_of(arch: &ArchConfig) -> bool {
+    use crate::ModelFamily::{MistralLarge5, Qwen4Exp};
+    matches!(arch.family, Qwen4Exp | MistralLarge5)
+}
 
 /// The drafter's bytes, by term. [`Self::total`] is what an MTP open adds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -122,6 +133,10 @@ pub fn qwen4_mtp_head_context_bytes(arch: &ArchConfig, context: u32) -> (u64, u6
     let kv = (context as u64).saturating_mul(k.saturating_add(v));
     // The head's own manager has one full layer and no score buffer (that
     // one is the family state's, shared with the trunk).
+    if arch.mistral5.is_active() {
+        let key = (arch.mistral5.index_head_dim.max(0) as u64).saturating_mul(FP16);
+        return (kv, (context as u64).saturating_mul(key));
+    }
     let qsa = qsa_indexer_terms(&head, context as u64).map_or(0, |(per_layer, _)| per_layer);
     (kv, qsa)
 }
@@ -139,7 +154,7 @@ pub fn qwen4_row_state_row_bytes(arch: &ArchConfig) -> u64 {
 /// Everything an MTP open of `depth` adds on `arch` at `max_context`, with
 /// `expert_slots` slots of the head's `head_expert_stride`
 /// (`packed_experts/layout.json`'s `mtpLayers` entry). Zero for a depth of 0
-/// or a family other than qwen4_exp: no head is built.
+/// or a family with no such head.
 pub fn qwen4_mtp_draft_bytes(
     arch: &ArchConfig,
     depth: usize,
@@ -147,10 +162,26 @@ pub fn qwen4_mtp_draft_bytes(
     head_expert_stride: u64,
     max_context: u32,
 ) -> Qwen4MtpBytes {
-    if depth == 0 || arch.family != crate::ModelFamily::Qwen4Exp {
+    if depth == 0 || !prices_head_of(arch) {
         return Qwen4MtpBytes::default();
     }
     let hidden = arch.hidden_size.max(0) as u64;
+    if arch.mistral5.is_active() {
+        let vocab = arch.vocab_size.max(0) as u64;
+        let (head_kv, head_qsa) = qwen4_mtp_head_context_bytes(arch, max_context);
+        let logit = std::mem::size_of::<foundation::LogitValue>() as u64;
+        let depth = depth as u64;
+        return Qwen4MtpBytes {
+            head_kv,
+            head_qsa,
+            // Trunk rows, embeddings, the pair and the layer's input; then
+            // the one output row.
+            head_scratch: (QWEN4_MTP_SCRATCH_ROWS * 5 + 1) * hidden * FP16,
+            head_expert_slots: (expert_slots as u64).saturating_mul(head_expert_stride),
+            verify_scratch: (depth + 1) * vocab * FP16 + (depth + 2) * vocab * logit,
+            row_states: depth.saturating_mul(gdn_state_bytes(arch)),
+        };
+    }
     let hc = arch.hyper_connections.mult.max(0) as u64;
     let vocab = arch.vocab_size.max(0) as u64;
     let rows = |n: u64| QWEN4_MTP_SCRATCH_ROWS * n.max(1) * FP16;
@@ -186,7 +217,7 @@ pub struct Qwen4MtpRequest {
 }
 
 /// The request for the install at `model_dir`, given what its trunk commits.
-/// `None` off qwen4_exp, at depth 0, or when the install's layout carries no
+/// `None` for a family with no such head, at depth 0, or when the install's layout carries no
 /// single `mtpLayers` entry: the open refuses that by name.
 ///
 /// The slot count is read back from `committed.slot_cache`, which
@@ -200,7 +231,7 @@ pub fn qwen4_mtp_request_for_install(
     depth: usize,
     committed: &CommittedBytes,
 ) -> Option<Qwen4MtpRequest> {
-    if depth == 0 || arch.family != crate::ModelFamily::Qwen4Exp {
+    if depth == 0 || !prices_head_of(arch) {
         return None;
     }
     let head_expert_stride = qwen4_mtp_head_expert_stride(model_dir)?;
@@ -236,14 +267,14 @@ pub fn qwen4_mtp_head_expert_stride(model_dir: &Path) -> Option<u64> {
 /// head's fixed terms come off `budget` first, and its KV and QSA rows join
 /// the trunk's per-context cost, exactly as
 /// [`resolve_max_context_with_qwen4_mtp`] charges them. Equal to the
-/// trunk-only answer at depth 0 or off qwen4_exp.
+/// trunk-only answer at depth 0 or for a family with no such head.
 pub fn largest_context_within_with_qwen4_mtp(
     arch: &ArchConfig,
     budget: u64,
     quant: KvQuant,
     mtp: Qwen4MtpRequest,
 ) -> u32 {
-    if mtp.depth == 0 || arch.family != crate::ModelFamily::Qwen4Exp {
+    if mtp.depth == 0 || !prices_head_of(arch) {
         return crate::largest_context_within_with(arch, budget, quant);
     }
     let fixed =
@@ -274,6 +305,7 @@ pub struct Qwen4MtpPlan {
 pub struct Qwen4MtpRefused {
     /// The refusal, its figures including the drafter's bytes.
     pub refused: ContextRefused,
+    pub family: crate::ModelFamily,
     pub depth: usize,
     /// The drafter's bytes at the refused window.
     pub mtp: Qwen4MtpBytes,
@@ -285,9 +317,12 @@ impl std::fmt::Display for Qwen4MtpRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{}. These figures count the qwen4_exp MTP drafter at depth {} (--speculative \
+            "{}. These figures count the {} MTP drafter at depth {} (--speculative \
              with the mtp drafter, `speculation` on the C ABI, or TURBOSPARK_MTP_DRAFT): {}. ",
-            self.refused, self.depth, self.mtp
+            self.refused,
+            self.family.as_str(),
+            self.depth,
+            self.mtp
         )?;
         if self.fits_without {
             f.write_str("Without speculative drafting this request fits; ")?;
@@ -300,7 +335,7 @@ impl std::fmt::Display for Qwen4MtpRefused {
 }
 
 /// [`resolve_max_context_with`] for an open that names an MTP draft depth on
-/// qwen4_exp. The head's KV and QSA rows join the trunk's per-context cost,
+/// a family this module prices. The head's KV and QSA rows join the trunk's per-context cost,
 /// so `Auto` sizes a window that holds both; the fixed terms join the
 /// commitment. A request that no longer fits is refused as
 /// [`ContextRefused::Qwen4Mtp`], naming the drafter and its bytes, by the
@@ -365,6 +400,7 @@ pub fn resolve_max_context_with_qwen4_mtp(
             let at = refused_window(&refused);
             Err(ContextRefused::Qwen4Mtp(Box::new(Qwen4MtpRefused {
                 refused,
+                family: arch.family,
                 depth: mtp.depth,
                 mtp: bytes_at(at),
                 fits_without,

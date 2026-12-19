@@ -20,6 +20,8 @@ use turbospark_runtime::{
     RealForwardRunner, SteeringPolicy,
 };
 
+// The draft head's half is for `mistral5_mtp.rs`.
+#[allow(dead_code)]
 #[path = "common/mistral5_reference.rs"]
 mod mistral5_reference;
 use mistral5_reference::Reference;

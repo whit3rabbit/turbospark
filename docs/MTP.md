@@ -616,6 +616,36 @@ stays lossless at blocks 2 and 4. The fixture case covers both priming modes
 on the scalar arm; plain q/k norms on the head, a dropped row-0 copy, or
 every row's hidden state read from row 0 each fail it.
 
+## The `mistral_large5` head (2026-12-19)
+
+Another family, another head (`families/mistral5/mtp.rs`, transcribed from
+jundot/omlx#6567). It is one single-stream layer: NoPE attention with an
+indexer of its own, then a latent MoE with its own 512 experts, streamed like
+the trunk's. It reads the embedding first and the trunk's row second, where
+the Qwen heads do the reverse, and the trunk's row is the one after the final
+norm.
+
+- **Installs carry it.** A pull writes the head's residents as
+  `language_model.mtp.*` and its experts as one `mtpLayers` entry in
+  `packed_experts/layout.json`. An install written before this has none and
+  needs another pull.
+- **Drafting is opt-in**: `--speculative N --speculative-drafter mtp` or
+  `TURBOSPARK_MTP_DRAFT=N`, N up to 15. `auto` leaves it closed, because a
+  verify reads every drafted token's experts. `docs/SPEEDUP_PLAYBOOK.md`,
+  "Mistral 5 MTP", has the price.
+- **A cached row needs no attention and no experts.** Later rows read only its
+  K, V and indexer key, all from the layer's input, so each trunk pass caches
+  the rows the head is behind by as it starts. Plain decode does the same, and
+  a later turn can draft from there.
+- **A verify is the chunk driver**, with logits for every row and a copy of the
+  recurrent state after each row but the last. Dropping rejected rows swaps a
+  buffer and rewinds the KV cursor. Nothing is run again.
+
+`crates/runtime/tests/mistral5_mtp.rs` holds the head to a CPU transcription
+of the reference, and the verify, rollback, prefix reuse and both loops to
+plain decode, bit for bit, on a synthetic install. Those weights are untrained,
+so it says nothing about how often a real draft is accepted.
+
 ## Sources
 
 - Head weights, standalone: `mlx-community/Qwen3.8-27B-MTP-4bit` (31 tensors, INT4 affine group 64)

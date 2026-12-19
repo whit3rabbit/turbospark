@@ -682,6 +682,12 @@ impl RealForwardRunner {
                     &runner.arch,
                     max_context,
                 )?);
+                runner.mistral5_open_mtp_head(
+                    dir,
+                    max_context,
+                    speculation.mtp,
+                    PACKED_LAYOUT_MAX_BYTES,
+                )?;
             }
             // Its own flow (`families/inkling2/`): 48 layer applications per
             // token over 24 physical layers, so it owns its KV and conv state

@@ -2,7 +2,7 @@
 //! `carry.update`.
 
 use super::state::INDEXER_NORM_EPS;
-use super::{layer_tensor, LayerEncoder};
+use super::LayerEncoder;
 use crate::kv_write::encode_attention_any;
 use crate::real_forward::RealForwardError;
 
@@ -23,7 +23,7 @@ pub(super) fn encode_gdp(enc: &mut LayerEncoder<'_>) -> Result<(), RealForwardEr
     let state = enc.state;
     let gdp = state.gdp;
     let layer = enc.layer;
-    let name = |suffix: &str| layer_tensor(layer, &format!("self_attn.{suffix}"));
+    let name = |suffix: &str| state.tensor(layer, &format!("self_attn.{suffix}"));
     let (s, tail) = state.gdp_state[enc.layer]
         .as_ref()
         .expect("a GDP layer has recurrent state");
@@ -53,6 +53,10 @@ pub(super) fn encode_gdp(enc: &mut LayerEncoder<'_>) -> Result<(), RealForwardEr
     let a_log = enc.fp32(&name("A_log"), heads)?;
     let dt_bias = enc.fp32(&name("dt_bias"), heads)?;
     let o_norm = enc.bf16(&name("o_norm.weight"), value_dim)?;
+    if enc.carry.capture_rows > 0 {
+        encode_recurrence_capturing(enc, [conv_w, a_log, dt_bias])?;
+        return encode_gdp_out(enc, gate, o_norm);
+    }
     let (tail, qkv, out) = ((tail, 0), (&state.qkv_gate, 0), (&state.conv_out, 0));
     if enc.rows == 1 {
         gpu::encode_gdp_conv_decode(
@@ -94,6 +98,76 @@ pub(super) fn encode_gdp(enc: &mut LayerEncoder<'_>) -> Result<(), RealForwardEr
         rows,
     )
     .map_err(RealForwardError::Gpu)?;
+    encode_gdp_out(enc, gate, o_norm)
+}
+
+/// The conv and the delta rule a row at a time, keeping the recurrent state
+/// each row but the last leaves. The same bits as the batched pair.
+fn encode_recurrence_capturing(
+    enc: &mut LayerEncoder<'_>,
+    [conv_w, a_log, dt_bias]: [(&gpu::MetalBuffer, u64); 3],
+) -> Result<(), RealForwardError> {
+    let state = enc.state;
+    let gdp = state.gdp;
+    let channels = u64::from(gdp.qkv_dim()) * 2;
+    let (s, tail) = state.gdp_state[enc.layer]
+        .as_ref()
+        .expect("a GDP layer has recurrent state");
+    let mtp = state.mtp.as_deref().expect("only a verify captures");
+    let captured = &mtp.captured[..enc.carry.capture_rows];
+    for row in 0..enc.rows {
+        let at = row as u64;
+        let conv = (&state.conv_out, at * channels);
+        gpu::encode_gdp_conv_decode(
+            enc.context,
+            enc.pass,
+            gdp,
+            state.conv_taps,
+            (tail, 0),
+            (&state.qkv_gate, at * channels),
+            conv_w,
+            conv,
+        )
+        .map_err(RealForwardError::Gpu)?;
+        gpu::encode_gdp_qk_l2_norm(enc.context, enc.pass, gdp, conv, 1)
+            .map_err(RealForwardError::Gpu)?;
+        gpu::encode_gdp_delta_step(
+            enc.context,
+            enc.pass,
+            gdp,
+            conv,
+            (&state.decay_beta, at * u64::from(gdp.gate_dim()) * 2),
+            a_log,
+            dt_bias,
+            (s, 0),
+            (&state.gdp_y, at * u64::from(gdp.value_dim()) * 2),
+            1,
+        )
+        .map_err(RealForwardError::Gpu)?;
+        // The last row's state is the live one.
+        let Some(kept) = captured.get(enc.first + row) else {
+            continue;
+        };
+        let (kept_s, kept_tail) = kept[enc.layer]
+            .as_ref()
+            .expect("captured rows mirror the live state");
+        for (from, to) in [(s, kept_s), (tail, kept_tail)] {
+            gpu::encode_copy_u32(enc.context, enc.pass, (from, 0), (to, 0), from.length())
+                .map_err(RealForwardError::Gpu)?;
+        }
+    }
+    Ok(())
+}
+
+/// `o_proj(rms_group(y * silu(gate)) * o_norm)` into `carry.update`.
+fn encode_gdp_out(
+    enc: &mut LayerEncoder<'_>,
+    gate: (&gpu::MetalBuffer, u64),
+    o_norm: (&gpu::MetalBuffer, u64),
+) -> Result<(), RealForwardError> {
+    let state = enc.state;
+    let gdp = state.gdp;
+    let value_dim = gdp.value_dim() as usize;
     gpu::encode_gdp_gated_norm(
         enc.context,
         enc.pass,
@@ -104,12 +178,12 @@ pub(super) fn encode_gdp(enc: &mut LayerEncoder<'_>) -> Result<(), RealForwardEr
         value_dim as u32,
         gdp.value_head_dim,
         state.rms_eps,
-        rows,
+        enc.rows as u32,
     )
     .map_err(RealForwardError::Gpu)?;
     let update = enc.update();
     enc.gemv_at(
-        &name("o_proj.weight"),
+        &state.tensor(enc.layer, "self_attn.o_proj.weight"),
         (enc.hidden, value_dim),
         (&state.gdp_y, 0),
         update,
@@ -136,28 +210,16 @@ pub(super) fn encode_mqa(
 
     // One packed matrix, three targets: the K and V rows are projected
     // straight into their cache slots.
-    let qkv = layer_tensor(layer, "self_attn.qkv_proj.weight");
+    let qkv = state.tensor(layer, "self_attn.qkv_proj.weight");
     let shape = (q_dim + 2 * kv_dim, enc.hidden);
-    let last = position + enc.rows - 1;
-    let (k_buf, k_off) = kv.k_slot(layer, position);
-    let (v_buf, v_off) = kv.v_slot(layer, position);
-    let span = (enc.rows - 1) * kv_dim * 2;
-    if kv.k_slot(layer, last).1 != k_off + span || kv.v_slot(layer, last).1 != v_off + span {
-        return Err(RealForwardError::Unsupported(format!(
-            "mistral_large5 layer {layer}: cache rows {position}..={last} are not contiguous"
-        )));
-    }
-    for (slice, out) in [
-        ((0, q_dim), (&state.attn_q, 0)),
-        ((q_dim, kv_dim), (k_buf, k_off as u64)),
-        ((q_dim + kv_dim, kv_dim), (v_buf, v_off as u64)),
-    ] {
-        enc.gemv_slice(&qkv, shape, slice, (&state.mixer_x, 0), out)?;
-    }
+    let queries = (&state.attn_q, 0);
+    enc.gemv_slice(&qkv, shape, (0, q_dim), (&state.mixer_x, 0), queries)?;
 
     // A row attends to the cache up to itself, so the rows after it being
     // there already changes nothing.
-    encode_indexer(enc, position)?;
+    encode_mqa_cache(enc, position)?;
+    encode_indexer_query(enc, position)?;
+    let (k_buf, v_buf) = (kv.k_slot(layer, position).0, kv.v_slot(layer, position).0);
     for row in 0..enc.rows {
         let seq_len = position + row + 1;
         let at = (row * q_dim * 2) as u64;
@@ -204,34 +266,61 @@ pub(super) fn encode_mqa(
     }
     let update = enc.update();
     enc.gemv_at(
-        &layer_tensor(layer, "self_attn.o_proj.weight"),
+        &state.tensor(layer, "self_attn.o_proj.weight"),
         (enc.hidden, q_dim),
         (&state.attn_out, 0),
         update,
     )
 }
 
-/// Caches every row's indexer key and, once any row is past the budget,
-/// projects the queries [`encode_key_selection`] scores with.
+/// Everything later tokens read of these rows: K, V and the indexer key. All
+/// three come from the mixer's input alone, so a row can be cached without
+/// attending.
 ///
 /// The key is cached on every token: the first sparse step scores all of them.
-fn encode_indexer(enc: &mut LayerEncoder<'_>, position: usize) -> Result<(), RealForwardError> {
+pub(super) fn encode_mqa_cache(
+    enc: &mut LayerEncoder<'_>,
+    position: usize,
+) -> Result<(), RealForwardError> {
+    let (kv, state, layer) = (enc.kv, enc.state, enc.layer);
+    let arch = enc.arch;
+    let q_dim = (arch.num_heads * arch.full_head_dim) as usize;
+    let kv_dim = (arch.num_full_kv_heads * arch.full_head_dim) as usize;
+    let qkv = state.tensor(layer, "self_attn.qkv_proj.weight");
+    let shape = (q_dim + 2 * kv_dim, enc.hidden);
+    let last = position + enc.rows - 1;
+    let (k_buf, k_off) = kv.k_slot(layer, position);
+    let (v_buf, v_off) = kv.v_slot(layer, position);
+    let span = (enc.rows - 1) * kv_dim * 2;
+    if kv.k_slot(layer, last).1 != k_off + span || kv.v_slot(layer, last).1 != v_off + span {
+        return Err(RealForwardError::Unsupported(format!(
+            "mistral_large5 layer {layer}: cache rows {position}..={last} are not contiguous"
+        )));
+    }
+    let x = (&state.mixer_x, 0);
+    let (k, v) = ((q_dim, kv_dim), (q_dim + kv_dim, kv_dim));
+    enc.gemv_slice(&qkv, shape, k, x, (k_buf, k_off as u64))?;
+    enc.gemv_slice(&qkv, shape, v, x, (v_buf, v_off as u64))?;
+
+    let dim = arch.mistral5.index_head_dim as usize;
+    let name = |suffix: &str| state.tensor(layer, &format!("self_attn.indexer.{suffix}"));
+    let key = (index_keys(state, layer), (position * dim * 2) as u64);
+    enc.gemv_at(&name("wk.weight"), (dim, enc.hidden), x, key)?;
+    enc.layer_norm(&name("k_norm"), key, key, dim, INDEXER_NORM_EPS)
+}
+
+/// Once any row is past the budget, projects the queries
+/// [`encode_key_selection`] scores with.
+fn encode_indexer_query(
+    enc: &mut LayerEncoder<'_>,
+    position: usize,
+) -> Result<(), RealForwardError> {
     let state = enc.state;
     let m = &enc.arch.mistral5;
     let (heads, dim) = (m.index_n_heads as usize, m.index_head_dim as usize);
-    let top_k = m.index_top_k as usize;
     let layer = enc.layer;
-    let name = |suffix: &str| layer_tensor(layer, &format!("self_attn.indexer.{suffix}"));
-    let key = (index_keys(state, layer), (position * dim * 2) as u64);
-
-    enc.gemv_at(
-        &name("wk.weight"),
-        (dim, enc.hidden),
-        (&state.mixer_x, 0),
-        key,
-    )?;
-    enc.layer_norm(&name("k_norm"), key, key, dim, INDEXER_NORM_EPS)?;
-    if position + enc.rows <= top_k {
+    let name = |suffix: &str| state.tensor(layer, &format!("self_attn.indexer.{suffix}"));
+    if position + enc.rows <= m.index_top_k as usize {
         return Ok(());
     }
 
