@@ -719,5 +719,5 @@ extension AppModel {
 extension AppModel {
     /// The card section, computed once: it depends only on the component
     /// library compiled into the Rust side.
-    static let genUiSystemPrompt: String? = try? GenUi.systemPrompt()
+    static let genUiSystemPrompt: String? = try? GenUi.cardsSystemPrompt()
 }

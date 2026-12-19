@@ -700,6 +700,7 @@ extension AppModel {
         // engine session resident) until its next vault write throws.
         memoryCaptureTask?.cancel()
         titleGenerationTask?.cancel()
+        genUiCardRepairTask?.cancel()
         for task in goalIdleTimerTasks.values { task.cancel() }
         goalIdleTimerTasks.removeAll()
         detachChatSessionFromServer()

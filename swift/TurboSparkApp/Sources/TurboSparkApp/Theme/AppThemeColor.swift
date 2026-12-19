@@ -19,6 +19,7 @@ public struct AppThemeColor: ShapeStyle {
     enum Role {
         case page, surface, elevated, text, secondary, border, accent, accentText
         case success, warning, danger, successTint, warningTint, dangerTint
+        case category(Int), categoryText(Int)
     }
     var role: Role
     var alpha: Double = 1
@@ -41,12 +42,14 @@ public struct AppThemeColor: ShapeStyle {
         case .successTint: color = theme.successTint
         case .warningTint: color = theme.warningTint
         case .dangerTint: color = theme.dangerTint
+        case .category(let slot): color = theme.category(slot)
+        case .categoryText(let slot): color = theme.categoryText(slot)
         }
         switch role {
         case .page, .surface, .elevated:
             return color.opacity(theme.surfaceOpacity(alpha))
         case .text, .secondary, .border, .accent, .accentText, .success, .warning, .danger,
-             .successTint, .warningTint, .dangerTint:
+             .successTint, .warningTint, .dangerTint, .category, .categoryText:
             return color.opacity(alpha)
         }
     }
@@ -69,4 +72,7 @@ public extension ShapeStyle where Self == AppThemeColor {
     static var appSuccessTint: AppThemeColor { .init(role: .successTint) }
     static var appWarningTint: AppThemeColor { .init(role: .warningTint) }
     static var appDangerTint: AppThemeColor { .init(role: .dangerTint) }
+    /// A hue that names a category (`AppCategoricalPalette`), never a state.
+    static func appCategory(_ slot: Int) -> AppThemeColor { .init(role: .category(slot)) }
+    static func appCategoryText(_ slot: Int) -> AppThemeColor { .init(role: .categoryText(slot)) }
 }

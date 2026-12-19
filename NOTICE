@@ -217,3 +217,34 @@ quoted under ACE-Step 1.5 above).
 | here | upstream | what changed |
 |---|---|---|
 | `crates/audio/src/music/ace_step15/tokenizer.rs` | `ResidualFSQ` and `FSQ` | the single-quantizer path with the options the ACE-Step tokenizer sets |
+
+## OpenUI
+
+<https://github.com/thesysdev/openui>, commit `b8aa7986387325157c811a0bf2cb11e50ce156a0`,
+MIT licensed:
+
+    The MIT License (MIT)
+
+    Copyright (c) 2011-2024 Thesys Inc.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+    THE SOFTWARE.
+
+| here | upstream | what changed |
+|---|---|---|
+| `crates/ffi/src/genui/cards.json` | the Intelligent UI library spec (`packages/libraries/intelligent-ui-swift`) | 24 of its 50 components and their list item, with schema descriptions removed; all 59 function schemas; a shorter prompt |

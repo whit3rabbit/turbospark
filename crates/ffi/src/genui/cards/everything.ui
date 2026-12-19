@@ -1,0 +1,30 @@
+root = Col([title, intro, badges, inputs, prices, split, notes, prose, quote, code, charts, rule, buttons, more], 3, "stretch")
+$name = "Ada"
+$guests = 4
+$city = "lis"
+$size = "Medium"
+$budget = 1200
+$packed = false
+$pace = "slow"
+title = Title("Trip planner", "lg", "ink")
+intro = Text("Plan for **" + $name + "** in *" + $city + "* with `" + $guests + "` guests", "sm", "muted", "medium", false)
+badges = Row([Badge("New", "info"), Badge("Saved", "success"), Badge("Late", "warning"), Badge("Full", "danger"), Badge("Plain", "neutral"), Spacer(), Caption("Draft", "muted")], 2, "center", "start")
+inputs = Grid([Input($name, "Name", "text", "Your name"), Input($guests, "Guests", "number"), Select($city, [{value: "lis", label: "Lisbon"}, {value: "por", label: "Porto"}], "City", "Choose a city"), Slider($budget, 0, 5000, 50, "Budget", "$")], 2, 160, 3)
+split = Box([SegmentedControl($size, ["Small", "Medium", "Large"]), RadioGroup($pace, [{value: "slow", label: "Relaxed", description: "Two stops a day"}, {value: "fast", label: "Packed"}], "Pace"), Checkbox($packed, "Bags are packed", true)], "col", 3, 3, "info", "md", true)
+notes = List([ListItem("Book the train", "Cheaper a week ahead", "1 day"), "Pack light"], "number")
+prices = Card([Table(["Item", "Price"], [["Train", 24.5], ["Hotel", 310], [Badge("Total"), 334.5]])], "outline", 2, 3)
+prose = Markdown("## Notes\n\n- One\n- Two\n\n| A | B |\n|---|---|\n| 1 | 2 |")
+quote = Quote("Travel light.", "A friend")
+code = Code("let x = 1", "swift")
+rows = [{day: "Mon", walk: 4, train: 2}, {day: "Tue", walk: 6, train: 1}]
+charts = Grid([Chart("bar", rows, "day", ["walk", "train"], null, true), Chart("line", rows, "day"), Chart("area", rows, "day", ["walk"]), Chart("pie", rows, "day", ["walk"], "percent"), Chart("donut", rows, "day", ["walk"], "number"), Chart("scatter", [{x: 1, y: 2}, {x: 2, y: 5}], "x", ["y"])], 2, 220)
+rule = Divider()
+buttons = Row([Button("Ask", @ToAssistant("Plan a trip for " + $guests), "solid", "primary"), Button("Pack", @Set($packed, true), "soft", "success"), Button("Clear", @Reset($name, $guests), "outline", "danger"), Button("Suggest a hotel", null, "ghost")], 2)
+step = 0
+more = Col([chips, parts, agenda, choices, marked, nav], 2)
+chips = Row([Badge("Purple", "purple", "star"), Badge("Pink", "pink"), Text("$1,200", "sm", "chart2", "semibold", false, true, true, 1)], 2, "center", "start", true)
+parts = Text(["Leaves at ", Badge("9:40", "info"), " from ", Text("Gate 4", "sm", null, "semibold"), "."], "sm")
+agenda = List([ListItem("Arrive", "Check in first", "9:00", [Row([Badge("Hotel"), Badge("Paid", "success")], 1)]), "Lunch"], null, true)
+choices = Box([RadioGroup($pace, ["slow", "fast"], "Pace", "pills"), RadioGroup($pace, [{value: "slow", label: "Relaxed", description: "Two stops a day"}, {value: "fast", label: "Packed"}], "Pace", "cards", {required: true}), SegmentedControl($size, ["Small", "Medium"], true)], "col", 2, 3, "#1d3557", "xl", false, 320, null, 1, "stretch", "start", false)
+marked = Slider($budget, 0, 5000, 50, "Budget", "$", [{value: 0, label: "None"}, {value: 5000, label: "Most"}])
+nav = Row([Button("Back", @Set($guests, $guests - 1), "outline", null, "sm", "arrow-left", step == 0), Button("Book", null, "solid", null, "lg", null, false, true)], 2, null, "between", true)

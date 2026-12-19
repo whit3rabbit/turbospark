@@ -547,5 +547,23 @@ host state applied without the declared-name check
 (`user_state_cannot_plant_undeclared_names`); unknown actions passed through
 the step filter (`testOnlyComposeSetAndResetSurvive`).
 
+### Phase E (24 components, a `ui` fence, repair)
+
+New cards use a second library, `genui/cards.json`, with the names and
+argument order of OpenUI's Intelligent UI library. Decisions:
+
+* **24 of its 50 components.** The whole prompt is about 25,000 characters
+  and is sent with every request.
+* **A new fence tag.** `Card` and `Slider` take their arguments in another
+  order than in Phase D, so `openui-lang` fences keep the old library and
+  saved chats draw as before.
+* **One repair, local only.** genui 0.3 reports what its parser dropped or
+  cut, so a formula like `(1 + r)^n` no longer passes as a clean card. Remote
+  chats are not repaired: that would send a request nobody asked for.
+* **The schema is wider than the prompt.** It takes every argument and function
+  OpenUI's library has for these components. Before, a card that used one the
+  prompt leaves out lost that component: 15 of the 34 upstream examples built
+  only from these components failed here and not there. None does now.
+
 
 *Drafted with EGM*

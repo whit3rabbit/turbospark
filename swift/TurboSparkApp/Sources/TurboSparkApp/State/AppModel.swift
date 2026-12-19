@@ -1000,6 +1000,14 @@ public final class AppModel: ObservableObject {
     var titleGenerationTask: Task<Void, Never>?
     /// Test seam for lifecycle behavior without opening a local model.
     var titleGenerationEnqueueOverride: (@MainActor (String) async -> String?)?
+    /// Broken `ui` cards waiting for the session to idle (`AppGenUiCardRepair`).
+    var pendingGenUiCardRepairs: [PendingGenUiCardRepair] = []
+    /// The one card repair currently using the local session queue.
+    var genUiCardRepairTask: Task<Void, Never>?
+    /// The message whose card is being repaired, for the card's own notice.
+    @Published var repairingGenUiMessageID: UUID?
+    /// Test seam for lifecycle behavior without opening a local model.
+    var genUiCardRepairOverride: AppGenUiCardRepair.Completion?
     /// Unique identifier of the currently active chat conversation.
     ///
     /// `didSet` keeps `activeDraftChat`'s identity in step with every

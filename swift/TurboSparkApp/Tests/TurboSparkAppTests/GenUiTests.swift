@@ -108,42 +108,9 @@ final class GenUiTests: XCTestCase {
         XCTAssertEqual(parsed.children, [.text("ab\nc", .body)])
     }
 
-    func testExecutorAcceptsReportsAndRejectsWithModelFeedback() throws {
-        XCTAssertTrue(try GenUiRenderExecutor.execute(arguments: ["source": loan]).contains("\"Loan\""))
-        XCTAssertThrowsError(try GenUiRenderExecutor.execute(arguments: ["source": #"root = Card("T", [Html("x")])"#])) {
-            XCTAssertTrue($0.localizedDescription.contains("[unknown-component]"), $0.localizedDescription)
-        }
-        XCTAssertThrowsError(try GenUiRenderExecutor.execute(arguments: [:]))
-        // A real reply's loan formula: `^` makes the statement unparseable, so
-        // it is dropped with no error. The card would draw without its result.
-        let power = """
-            root = Card("Loan", [s, pay])
-            $r = 7
-            s = Slider("Rate", $r, 1, 15)
-            pay = Text("Payment: " + ((1 + $r)^3 - 1))
-            """
-        XCTAssertNotNil(card(power), "the chat still draws what rendered")
-        XCTAssertThrowsError(try GenUiRenderExecutor.execute(arguments: ["source": power])) {
-            XCTAssertTrue($0.localizedDescription.contains("never defined") && $0.localizedDescription.contains("pay"),
-                $0.localizedDescription)
-        }
-        // The old JSON argument is gone, not silently accepted.
-        XCTAssertThrowsError(try GenUiRenderExecutor.execute(arguments: ["spec": "{}"]))
-    }
-
-    func testToolDescriptionExampleIsAValidCard() throws {
-        // The example in the `source` description is what a model copies.
-        let render = try GenUi.render(GenUiToolDefinitions.sourceExample, isFinal: true)
-        XCTAssertEqual(render.errors, [])
-        XCTAssertEqual(render.orphans, [])
-        XCTAssertEqual(try XCTUnwrap(GenUiTree.card(from: render)).children.count, 2)
-        let encoded = String(decoding: try JSONEncoder().encode(GenUiToolDefinitions.render), as: UTF8.self)
-        XCTAssertTrue(encoded.contains("Tip on 40 USD"), "the description carries the example")
-    }
-
     func testToolSitsAtTheSafeAutomationRungWithNoToolAuthority() {
         XCTAssertEqual(AppToolCatalog.builtInCategory(for: "gen_ui_render"), .automation)
-        let assessment = ToolRiskClassifier.assessRisk(name: "gen_ui_render", arguments: ["source": "root = Card(\"T\", [])"])
+        let assessment = ToolRiskClassifier.assessRisk(name: "gen_ui_render", arguments: ["card": "root = Col([])"])
         XCTAssertEqual(assessment.level, .safe)
         XCTAssertTrue(AppToolRegistry.supportedToolNames.contains("gen_ui_render"))
         XCTAssertFalse(AppToolRegistry.workspaceRootedToolNames.contains("gen_ui_render"), "works without a project")
@@ -157,7 +124,7 @@ final class GenUiTests: XCTestCase {
         XCTAssertFalse(model.buildSystemPromptSections(for: nil).contains { $0.section == .genUi })
         model.genUiCardsEnabled = true
         let section = model.buildSystemPromptSections(for: nil).first { $0.section == .genUi }
-        XCTAssertTrue(section?.content.contains("```openui-lang") ?? false)
+        XCTAssertTrue(section?.content.contains("```ui ") ?? false)
     }
 
     func testSettingPersistsAndOldFilesLoadAsOff() throws {

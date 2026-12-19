@@ -318,6 +318,10 @@ Generate, and the take near its waveform and transcript.
   custom theme. `.appAccentText` is the accent where it is text or a glyph
   (selected rail and sidebar icons, links): light mode darkens it to clear
   4.5:1, dark modes keep the accent.
+- Chart series use `.appCategory(1...8)` (`AppCategoricalPalette`), in that
+  order. The order keeps neighbours apart for color-blind readers, so do not
+  reorder or extend it. Four of the light hues are under 3:1 on white: always
+  name a series in text too.
 - Never use system colors on a themed surface (`Color(nsColor:
   .separatorColor)`, `.controlBackgroundColor` and friends). They ignore the
   palette, which is how a dark-navy theme drew neutral gray boxes

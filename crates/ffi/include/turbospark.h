@@ -686,6 +686,44 @@ int32_t ts_genui_system_prompt(char **out);
 int32_t ts_genui_render(const char *text, bool is_final,
                         const char *state_json, char **out);
 
+/*
+ * The `ui` cards: 24 components named and ordered as in OpenUI's Intelligent
+ * UI library (Col, Row, Box, Grid, Card, Divider, Spacer, Title, Text,
+ * Caption, Badge, List, Markdown, Quote, Code, Button, Input, Select,
+ * SegmentedControl, Slider, Checkbox, RadioGroup, Table, Chart), with math,
+ * format, date and list functions. The two functions above keep the older
+ * library for `openui-lang` fences in saved chats.
+ *
+ * `env_json` is null, empty, or the person's clock and time zone for the date
+ * functions: { "nowMs": n, "offsets": [[fromMs, minutesEastOfUTC], ...] },
+ * offsets oldest first. Without it those functions give null and an error.
+ */
+int32_t ts_genui_cards_system_prompt(char **out);
+
+/*
+ * As `ts_genui_render`, with the `ui` library. The JSON also has
+ * "diagnostics": [{ "code", "severity", "statementId"?, "text", "message",
+ * "hint"? }], what the parser dropped or cut without an error.
+ */
+int32_t ts_genui_cards_render(const char *text, bool is_final,
+                              const char *state_json, const char *env_json,
+                              char **out);
+
+/*
+ * The user message that asks a model to fix its finished card, or "" when
+ * nothing is wrong. Written for the model, never shown to the person.
+ */
+int32_t ts_genui_cards_repair_prompt(const char *text, const char *env_json,
+                                     char **out);
+
+/*
+ * The card after the model's answer to that message (the changed statements
+ * or the whole program, fences allowed), or "" when the answer is no better:
+ * a repair is used only if it draws and has strictly fewer problems.
+ */
+int32_t ts_genui_cards_apply_repair(const char *text, const char *reply,
+                                    const char *env_json, char **out);
+
 /* ---- generation ---- */
 
 /*

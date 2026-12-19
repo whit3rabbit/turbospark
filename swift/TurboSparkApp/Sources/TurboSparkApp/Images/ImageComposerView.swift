@@ -125,7 +125,7 @@ struct ImageComposerView: View {
             // The same idleness the chat title sidecar waits for, plus load
             // and eject, which own the session while they run.
             textModelBusy: model.generating || model.submitting || model.pendingToolCall != nil
-                || model.titleGenerationTask != nil || model.opening || model.isEjecting,
+                || model.titleGenerationTask != nil || model.genUiCardRepairTask != nil || model.opening || model.isEjecting,
             imageGenerating: active,
             temporaryChat: model.isInGhostChat)
     }

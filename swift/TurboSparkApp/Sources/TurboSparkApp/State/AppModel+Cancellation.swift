@@ -258,10 +258,11 @@ extension AppModel {
     /// from its tail.
     @discardableResult
     func cancelSessionBoundWork() -> Bool {
+        genUiCardRepairTask?.cancel()
         titleGenerationTask?.cancel()
         memoryCaptureTask?.cancel()
         cancelRunningBackgroundAgents()
-        return titleGenerationTask != nil || memoryCaptureTask != nil || !backgroundAgentTasks.isEmpty
+        return genUiCardRepairTask != nil || titleGenerationTask != nil || memoryCaptureTask != nil || !backgroundAgentTasks.isEmpty
     }
 
     /// One step of stopping everything that holds the chat session: the turn

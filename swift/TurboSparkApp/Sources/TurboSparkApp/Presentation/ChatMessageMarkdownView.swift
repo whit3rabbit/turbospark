@@ -194,15 +194,15 @@ struct CodeBlockContainer<Content: View>: View {
     /// A natively drawn chart or card can flip back to its source.
     @State private var showsChartSource = false
 
-    /// An `openui-lang` fence draws as a native card when it renders
-    /// something drawable. Rendered as not final: this view cannot tell a
-    /// finished reply from one still streaming, and a non-final render only
-    /// holds back errors, which the person never sees anyway.
-    private var isGenUiCard: Bool {
-        guard genUiComposeDraft != nil, ["openui-lang", "openui"].contains(language?.lowercased() ?? "") else {
-            return false
-        }
-        return GenUiCardSource.card(code, isFinal: false) != nil
+    /// A `ui` fence, or an older `openui-lang` one, draws as a native card
+    /// when it renders something drawable. Only committed replies get a draft
+    /// handler, so a `ui` program is complete here and renders as final,
+    /// which is what finds a problem in its last statement.
+    private var genUiCardLibrary: GenUiLibrary? {
+        guard genUiComposeDraft != nil, let library = GenUiLibrary(fence: language),
+            GenUiCardSource.card(code, library: library, isFinal: library == .cards) != nil
+        else { return nil }
+        return library
     }
 
     /// A chart fence in the simple subset draws natively and offline; nil
@@ -294,7 +294,7 @@ struct CodeBlockContainer<Content: View>: View {
 
     var body: some View {
         let spec = nativeChart
-        let isCard = isGenUiCard
+        let cardLibrary = genUiCardLibrary
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 if let language, !language.isEmpty {
@@ -364,7 +364,7 @@ struct CodeBlockContainer<Content: View>: View {
                     }
                     .buttonStyle(.plain)
                     .help(Text("Switch between the chart and its source", bundle: .module))
-                } else if isCard {
+                } else if cardLibrary != nil {
                     Button {
                         showsChartSource.toggle()
                     } label: {
@@ -404,8 +404,8 @@ struct CodeBlockContainer<Content: View>: View {
             if let spec, !showsChartSource {
                 ChatChartView(spec: spec)
                     .padding(12)
-            } else if isCard, !showsChartSource, let compose = genUiComposeDraft {
-                GenUiCardView(source: code, isFinal: false, framed: false) { compose($0) }
+            } else if let cardLibrary, !showsChartSource, let compose = genUiComposeDraft {
+                GenUiCardView(source: code, library: cardLibrary, isFinal: cardLibrary == .cards, framed: false) { compose($0) }
                     .padding(12)
             } else {
                 codeBody

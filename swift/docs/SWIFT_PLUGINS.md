@@ -404,14 +404,31 @@ ZP-17 deferred here).
 The model writes an OpenUI Lang program and the app draws it as a native
 SwiftUI card. It is NOT HTML. Parsing, validation and evaluation happen in
 Rust (`genui-lang`, `crates/ffi/src/genui.rs`, `ts_genui_render`) against a
-closed component library compiled in from `crates/ffi/src/genui/library.json`
-(Card, Stack, Text, Slider, Stepper, Toggle, Picker, Table, Bars, Bar,
-Button). The same file generates the system prompt section
-(`ts_genui_system_prompt`), so the prompt and the validator cannot drift.
+closed component library. The same file generates the system prompt section,
+so the prompt and the validator cannot drift. There are two libraries:
+
+| Library | Written as | Components |
+|---|---|---|
+| `genui/cards.json`, `ts_genui_cards_*` | a `ui` fence, or `gen_ui_render(card)` | Col, Row, Box, Grid, Card, Divider, Spacer, Title, Text, Caption, Badge, List, Markdown, Quote, Code, Button, Input, Select, SegmentedControl, Slider, Checkbox, RadioGroup, Table, Chart |
+| `genui/library.json`, `ts_genui_*` | an `openui-lang` fence, or a saved `source` argument | Card, Stack, Text, Slider, Stepper, Toggle, Picker, Table, Bars, Bar, Button |
+
+Models are taught only the first. The second draws cards already saved in
+chats: `Card` and `Slider` take their arguments in another order there, so one
+library cannot read both. The fence tag picks it (`GenUiLibrary(fence:)`).
+The names and argument order of the first come from OpenUI's Intelligent UI
+library (`NOTICE`). It has no Image, which would fetch a URL the model chose.
+
+The schema in `cards.json` accepts more than the prompt teaches: every argument
+OpenUI gives these components and all 59 of its functions, because a model that
+knows that library writes them. Some have no effect here: icons on badges and
+buttons, an input's `rules`, and a box's `flex` share and percent lengths. A CSS
+color becomes a theme color, so text stays readable. `@Random`, `@Pick` and
+`@Shuffle` are seeded from the card's text, so a card does not change while it
+is used.
 
 Two ways in:
 
-- **An `openui-lang` fence in a reply** (the usual path, no tool calling
+- **A `ui` fence in a reply** (the usual path, no tool calling
   needed). `CodeBlockContainer` draws it as a card when the transcript set
   `genUiComposeDraft` (assistant replies only; a fence the person pasted
   stays code) and the program renders something drawable; otherwise it
@@ -419,23 +436,26 @@ Two ways in:
   section that teaches the language is sent only when Settings > General >
   Interactive cards in replies is on (`genUiCardsEnabled`, off by default;
   the composer's icon chip beside Tools, `GenUiCardsChip`, flips the same
-  setting); it costs about 2,300 tokens per request (2,347 measured on the Qwen4 35B
-  tokenizer, 2,308 on unlimited-svg).
-- **`gen_ui_render(source)`**, the fallback for agent profiles. The executor
+  setting); it costs about 4,200 tokens per request (4,199
+  measured on the Qwen3 tokenizer).
+- **`gen_ui_render(card)`**, the fallback for agent profiles. The executor
   renders with `isFinal: true` and returns genui's error lines (code,
-  statement, path, hint) so the model can fix the program; a program with
-  nothing drawable is rejected. A call saved with the old JSON `spec`
+  statement, path, hint) so the model can fix the program. It rejects a card
+  with nothing drawable, and one the parser had to cut or skip part of, since
+  that can show a wrong number with no error. A call saved with the old JSON `spec`
   argument draws no card.
 
 `GenUiTree` (Swift) reads the rendered tree into a closed node set: unknown
 types are skipped, every prop is type-checked, controls with a bad range are
-dropped, and counts are capped (40 nodes, depth 6, 20 table rows, 8 columns,
-24 bars, 12 options). All model text is drawn verbatim. A button keeps only
+dropped, and counts are capped (`GenUiCardsTree`: 150 nodes, depth 10, 50
+table rows, 30 options; the first library: 40 nodes, depth 6, 20 rows, 8
+columns, 24 bars, 12 options). A `ui` card that was cut says so. A chart that
+would misstate its data (a pie with a negative value) becomes a table. All model text is drawn verbatim. A button keeps only
 `@ToAssistant` (fills the composer draft, labeled with the card title; its
 `context` argument is dropped), `@Set` and `@Reset` (card state);
-`@OpenUrl`, `@Run` and custom actions are dropped. The library declares no
-actions and one pure function, `@Pow` (OpenUI Lang has no power operator;
-implemented in Rust, finite results only), and the prompt keeps tool calls
+`@OpenUrl`, `@Run` and custom actions are dropped. Neither library declares an
+action, only pure functions (`@Pow`, since OpenUI Lang has no power operator;
+`cards.json` adds `@Payment`, `@Format`, dates and list functions), and the prompt keeps tool calls
 off, so `Query`,
 `Mutation` and `@Run` never execute. The card view owns the person's control
 values and re-renders through `GenUi.render` on each change; Rust applies
@@ -451,8 +471,18 @@ it only into string or untyped slots and silently dropped the component, which
 the kept steps (`builtinActions`), so the model is never taught `@OpenUrl`
 or `@Run`.
 
+**Repair.** When a finished local reply holds a `ui` card with a problem,
+`AppGenUiCardRepair` asks the same model once, after the reply, to fix it
+(`ts_genui_cards_repair_prompt`). Rust keeps the answer only if it has fewer
+problems and draws at least as many elements, and the app stores it only if
+the message has not changed meanwhile. Anything the person does stops it.
+Remote chats are never repaired, since that would send a request, and cost
+money, that nobody asked for. A card that stays broken says that a value may
+be wrong.
+
 ### Tests
 
 `PluginPageSandboxTests` (real WKWebView through the real scheme handler,
 loopback fixture that must record zero requests), `PluginUiHostTests`,
-`GenUiTests`.
+`GenUiTests`, `GenUiCardsTests`, `GenUiCardRepairTests`,
+`GenUiTranscriptTests`.

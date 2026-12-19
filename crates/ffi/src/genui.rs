@@ -17,7 +17,10 @@ use std::sync::OnceLock;
 use genui_lang::{Document, Host, Library, StateStore, Value};
 use serde_json::{Map, Value as Json};
 
-/// The component library. The same file drives validation and the system
+pub mod cards;
+
+/// The component library of `openui-lang` fences, kept so that cards in saved
+/// chats draw as they did; new cards use `cards`. The same file drives validation and the system
 /// prompt, so the two cannot drift apart.
 const LIBRARY_JSON: &str = include_str!("genui/library.json");
 
@@ -101,21 +104,30 @@ pub fn system_prompt() -> Result<String, String> {
 /// ignored, so a host cannot plant variables the program never mentions.
 pub fn render(text: &str, is_final: bool, user_state_json: Option<&str>) -> Result<String, String> {
     let user = parse_user_state(user_state_json)?;
-    let lib = library();
+    Ok(rendered_json(text, is_final, user, library(), &CardHost)?.to_string())
+}
+
+fn rendered_json(
+    text: &str,
+    is_final: bool,
+    user: Map<String, Json>,
+    lib: &Library,
+    host: &dyn Host,
+) -> Result<Json, String> {
     let doc = Document::parse(text, lib, is_final);
-    let (mut state, default_errors) = doc.initial_state_report(lib, &CardHost);
+    let (mut state, default_errors) = doc.initial_state_report(lib, host);
     for (name, value) in user {
         if let Some(slot) = state.get_mut(&name) {
             *slot = Value::from_json(&value);
         }
     }
-    let mut rendered = doc.render(lib, &state, &CardHost);
+    let mut rendered = doc.render(lib, &state, host);
     rendered.errors.extend(default_errors);
     let mut out = serde_json::to_value(&rendered).map_err(|e| e.to_string())?;
     if let Json::Object(m) = &mut out {
         m.insert("state".into(), Json::Object(plain_state(&state)));
     }
-    Ok(out.to_string())
+    Ok(out)
 }
 
 fn parse_user_state(raw: Option<&str>) -> Result<Map<String, Json>, String> {

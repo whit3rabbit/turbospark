@@ -1580,8 +1580,12 @@ request metadata powers deterministic regeneration and the Gallery carousel.
 | `ts_session_phases_json(s, out)` | decode phase breakdown |
 | `ts_peak_footprint_bytes()` | process-wide, 0 if unavailable |
 | `ts_abi_version()` | the library's ABI revision; compare with the header's `TS_ABI_VERSION` |
-| `ts_genui_system_prompt(out)` | model-free; the OpenUI Lang prompt section for the compiled-in card library (tool calls off) |
+| `ts_genui_system_prompt(out)` | model-free; the prompt section for the first card library (`openui-lang` fences); kept for saved cards |
 | `ts_genui_render(text, is_final, state_json, out)` | model-free; parses and evaluates an OpenUI Lang program into card JSON plus `state`; only declared `$names` in `state_json` apply (at most 64 KiB) |
+| `ts_genui_cards_system_prompt(out)` | model-free; the prompt section for the 24-component card library (`ui` fences, tool calls off) |
+| `ts_genui_cards_render(text, is_final, state_json, env_json, out)` | model-free; like `ts_genui_render`, for `ui` cards; `env_json` gives the date functions the clock and zone, NULL leaves them without one |
+| `ts_genui_cards_repair_prompt(text, env_json, out)` | model-free; the request that asks a model to fix a card, or an empty string when it has no problem |
+| `ts_genui_cards_apply_repair(text, reply, env_json, out)` | model-free; the repaired program, or an empty string when the reply is no better |
 | `ts_build_info_json(out)` | ABI revision, crate version, whether debug assertions are on |
 | `ts_system_info_json(out)` | hardware RAM, chip, power, thermal status |
 | `ts_session_count_tokens(s, messages, reasoning, out_count)` | evaluates exact prompt token count |

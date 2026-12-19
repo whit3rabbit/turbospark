@@ -8,6 +8,10 @@ import TurboSpark
 // node types are skipped, every prop is type-checked, counts are capped, and
 // all model text is drawn verbatim. A card's only outward effect is a
 // message-box DRAFT the person reads and sends themselves.
+//
+// Two libraries share these nodes. `GenUiTree` (here) reads the first one,
+// kept for `openui-lang` fences in saved chats; `GenUiCardsTree` reads the
+// 24 components of `ui` fences.
 
 enum GenUiLimits {
     static let maxNodes = 40
@@ -39,6 +43,19 @@ struct GenUiNumberControl: Equatable {
     let max: Double
     let step: Double
     let unit: String
+    var unitStyle = GenUiUnitStyle.spaced
+    var marks: [GenUiMark] = []
+}
+
+/// A word under a slider's track: "None" at 0, "Usual" at 15.
+struct GenUiMark: Equatable {
+    let value: Double
+    let label: String
+}
+
+/// Where a control's unit goes: "30 years", "$300,000", "6.5%".
+enum GenUiUnitStyle: Equatable {
+    case spaced, prefix, tight
 }
 
 struct GenUiBar: Equatable {
@@ -66,12 +83,42 @@ indirect enum GenUiNode: Equatable {
     case picker(label: String, options: [String], binding: String?, selected: String)
     case table(header: [String], rows: [[String]])
     case bars(title: String, items: [GenUiBar])
-    case button(label: String, steps: [GenUiStep])
+    case button(label: String, steps: [GenUiStep], role: GenUiButtonRole = .secondary, look: GenUiButtonLook = .init())
+
+    // The `ui` library only. Types are in `GenUiCardsNode.swift`.
+    /// A nil gap spaces the blocks by what they are (`GenUiFlow`).
+    case column([GenUiNode], gap: Double?, align: GenUiAlign)
+    case row([GenUiNode], GenUiRow)
+    case grid([GenUiNode], columns: Int?, minWidth: Double, gap: Double)
+    case panel([GenUiNode], GenUiPanel)
+    case divider
+    case spacer
+    case title(String, GenUiTitleSize, GenUiTone)
+    case prose(String, GenUiProse)
+    case phrase([GenUiPart], GenUiProse)
+    case badge(String, GenUiTone)
+    case list([GenUiListItem], GenUiListMarker, isTimeline: Bool = false)
+    case markdown(String)
+    case quote(String, cite: String)
+    case code(String, language: String)
+    case input(GenUiInput)
+    case choice(GenUiChoice)
+    case checkbox(label: String, binding: String?, value: Bool, strikes: Bool)
+    case dataTable(GenUiTable)
+    case chart(ChatChartSpec)
+    case scatter(GenUiScatter)
 }
 
 struct GenUiCard: Equatable {
+    /// Names the card in the drafts its buttons write.
     let title: String
     let children: [GenUiNode]
+    /// The older library keeps its title outside `children`.
+    var drawsTitle = true
+    /// Something was cut to keep the card inside `GenUiLimits`.
+    var isTruncated = false
+    /// Part of the program was dropped or misread.
+    var hasProblems = false
 }
 
 /// Reads `GenUi.render`'s tree into `GenUiCard`. Pure, so it is tested
@@ -124,18 +171,18 @@ enum GenUiTree {
 
     // MARK: - JSON helpers
 
-    fileprivate static func node(_ value: JSONValue) -> (String, [String: JSONValue])? {
+    static func node(_ value: JSONValue) -> (String, [String: JSONValue])? {
         guard case .object(let o) = value, case .string(let type)? = o["type"], case .object(let props)? = o["props"]
         else { return nil }
         return (type, props)
     }
 
-    fileprivate static func string(_ value: JSONValue?) -> String? {
+    static func string(_ value: JSONValue?) -> String? {
         if case .string(let s)? = value { return s }
         return nil
     }
 
-    fileprivate static func number(_ value: JSONValue?) -> Double? {
+    static func number(_ value: JSONValue?) -> Double? {
         switch value {
         case .int(let i)?: return Double(i)
         case .double(let d)? where d.isFinite: return d
@@ -143,13 +190,13 @@ enum GenUiTree {
         }
     }
 
-    fileprivate static func binding(_ value: JSONValue?) -> String? {
+    static func binding(_ value: JSONValue?) -> String? {
         guard case .object(let o)? = value, o.count == 1, case .string(let name)? = o["$binding"] else { return nil }
         return name
     }
 
     /// Cell text: strings verbatim, numbers formatted, booleans spelled.
-    fileprivate static func cell(_ value: JSONValue) -> String {
+    static func cell(_ value: JSONValue) -> String {
         switch value {
         case .string(let s): return clean(s, limit: GenUiLimits.maxLabelLength)
         case .int(let i): return String(i)
@@ -160,6 +207,33 @@ enum GenUiTree {
                 ? formatted(d, step: 0.0001, locale: Locale(identifier: "en_US_POSIX"), trimZeros: true, grouping: false) : ""
         case .bool(let b): return b ? "true" : "false"
         default: return ""
+        }
+    }
+
+    /// `{"actions": [{"action": name, "args": [...]}]}`, kept to the steps a
+    /// card may take.
+    static func steps(_ value: JSONValue?) -> [GenUiStep] {
+        guard case .object(let o)? = value, case .array(let raw)? = o["actions"] else { return [] }
+        return raw.compactMap { step in
+            guard case .object(let s) = step, case .string(let action)? = s["action"],
+                case .array(let args)? = s["args"]
+            else { return nil }
+            switch action {
+            case "ToAssistant":
+                // The optional context argument is dropped on purpose: a
+                // draft the person reads must be all that goes to the model.
+                guard let message = string(args.first) else { return nil }
+                let text = clean(message, limit: GenUiLimits.maxFollowUpLength)
+                return text.isEmpty ? nil : .compose(text)
+            case "Set":
+                guard args.count == 2, let name = string(args[0]) else { return nil }
+                return .set(name, args[1])
+            case "Reset":
+                let names = args.compactMap { string($0) }
+                return names.isEmpty ? nil : .reset(names)
+            default:
+                return nil
+            }
         }
     }
 }
@@ -232,7 +306,7 @@ private struct Reader {
             guard !items.isEmpty else { return nil }
             return .bars(title: GenUiTree.clean(GenUiTree.string(p["title"]) ?? "", limit: GenUiLimits.maxLabelLength), items: items)
         case "Button":
-            let steps = Self.steps(p["action"])
+            let steps = GenUiTree.steps(p["action"])
             return steps.isEmpty || label.isEmpty ? nil : .button(label: label, steps: steps)
         default:
             return nil
@@ -250,32 +324,5 @@ private struct Reader {
             label: label, binding: name, value: Swift.min(Swift.max(value, min), max),
             min: min, max: max, step: step,
             unit: GenUiTree.clean(GenUiTree.string(p["unit"]) ?? "", limit: 12))
-    }
-
-    /// `{"actions": [{"action": name, "args": [...]}]}`, kept to the steps a
-    /// card may take.
-    static func steps(_ value: JSONValue?) -> [GenUiStep] {
-        guard case .object(let o)? = value, case .array(let raw)? = o["actions"] else { return [] }
-        return raw.compactMap { step in
-            guard case .object(let s) = step, case .string(let action)? = s["action"],
-                case .array(let args)? = s["args"]
-            else { return nil }
-            switch action {
-            case "ToAssistant":
-                // The optional context argument is dropped on purpose: a
-                // draft the person reads must be all that goes to the model.
-                guard let message = GenUiTree.string(args.first) else { return nil }
-                let text = GenUiTree.clean(message, limit: GenUiLimits.maxFollowUpLength)
-                return text.isEmpty ? nil : .compose(text)
-            case "Set":
-                guard args.count == 2, let name = GenUiTree.string(args[0]) else { return nil }
-                return .set(name, args[1])
-            case "Reset":
-                let names = args.compactMap { GenUiTree.string($0) }
-                return names.isEmpty ? nil : .reset(names)
-            default:
-                return nil
-            }
-        }
     }
 }

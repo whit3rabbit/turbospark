@@ -61,6 +61,7 @@ extension AppModel {
     var canSummarizeAudio: Bool {
         session != nil && !opening && !generating && !submitting &&
             imageGenerationTask == nil && titleGenerationTask == nil &&
+            genUiCardRepairTask == nil &&
             pendingToolCall == nil && toolExecutionTask == nil
     }
 

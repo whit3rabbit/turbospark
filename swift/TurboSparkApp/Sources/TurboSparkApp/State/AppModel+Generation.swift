@@ -171,6 +171,7 @@ extension AppModel {
                     nativeLane = false
                     options.tools = []
                 }
+                await self.interruptGenUiCardRepairForForeground()
                 await self.interruptTitleGenerationForForeground()
                 await self.interruptMemoryCaptureForForeground()
                 // Queued ahead of this turn's evidence request on the store's
@@ -602,6 +603,7 @@ extension AppModel {
         // started a turn parks it cleanly.)
         self.drainPendingUserMessagesIfIdle(chatID: turnChatID)
         self.drainPendingTaskNotificationsIfIdle(chatID: turnChatID)
+        self.drainPendingGenUiCardRepairsIfIdle(session: session)
         self.drainPendingTitleGenerationIfIdle(session: session)
         // The lane is free: offer it to the foreground chat's parked work,
         // then to other chats in the order they parked (ZP-23).
@@ -664,6 +666,7 @@ extension AppModel {
                     alternates: parkedVariants)
             }
         }
+        self.recordGenUiCardRepair(chatID: chatID)
         _ = await self.dispatchStopAndContinueIfBlocked(
             chatID: chatID, resumeStep: step + 1, project: project)
     }
