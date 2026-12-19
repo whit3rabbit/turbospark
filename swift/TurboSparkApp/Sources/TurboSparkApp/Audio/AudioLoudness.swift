@@ -92,8 +92,11 @@ enum AudioLoudness {
         var integrated: Double? {
             guard hops.count >= 4 else { return nil }
             let blockFrames = Double(4 * hop)
-            let blocks = (0...(hops.count - 4)).map { start in
-                (hops[start] + hops[start + 1] + hops[start + 2] + hops[start + 3]) / blockFrames
+            // One typed sum, not four terms in a closure: Xcode 16.4 cannot
+            // type-check that expression in time.
+            let blocks: [Double] = (0...(hops.count - 4)).map { (start: Int) -> Double in
+                let block: ArraySlice<Double> = hops[start..<(start + 4)]
+                return block.reduce(0, +) / blockFrames
             }
             func loudness(_ meanSquare: Double) -> Double { -0.691 + 10 * log10(meanSquare) }
             let absolute = blocks.filter { $0 > 0 && loudness($0) > -70 }
