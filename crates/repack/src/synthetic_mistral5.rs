@@ -10,20 +10,22 @@
 //! Shapes and dtypes follow the published safetensors headers at fixture
 //! scale. Layers are `M-*EMME` (GDP + dense, NoPE MQA + MoE, GDP with no FFN,
 //! GDP + MoE), so the two routed layers are checkpoint layers 1 and 3 and
-//! their blobs are positions 0 and 1. The MTP head, a vision tensor and a
-//! projector tensor ride along to prove they are left out by name.
+//! their blobs are positions 0 and 1. The MTP head's experts are position 2. A
+//! vision tensor and a projector tensor ride along to prove they are left out
+//! by name.
 //!
 //! Weights are deterministic but NOT trained: assert on structure, never on
 //! generated text (AGENTS.md Gotcha 12).
 
+use compute::f32_to_bf16;
 use model_io::ArchConfig;
 
-use crate::gemma4_checkpoint::write_gemma4_install;
+use crate::gemma4_checkpoint::{write_gemma4_install, write_gemma4_install_streamed, Gemma4Shards};
 use crate::ranged_download::MemoryRangeSource;
 use crate::safetensors_header::parse_header;
 use crate::synthetic_qwen::moe_mxfp4::expert_mxfp4_pair;
 use crate::synthetic_tensors::{
-    assemble_safetensors, bf16_vector, deterministic_row, int8_triple, Tensor,
+    assemble_safetensors, bf16_vector, deterministic_row, int8_triple, u16_le, Tensor,
 };
 
 const HIDDEN: usize = 64;
@@ -131,8 +133,9 @@ fn wide_residual(ts: &mut Vec<Tensor>, prefix: &str, read_only: bool, seed: u64)
     }
 }
 
-/// The tensors of one routed MoE block under `prefix` (`...mlp`).
-fn moe_block(ts: &mut Vec<Tensor>, prefix: &str, seed: u64) {
+/// The tensors of one routed MoE block under `prefix` (`...mlp`). The MTP
+/// head's has no residual streams, so no shortcut read either.
+fn moe_block(ts: &mut Vec<Tensor>, prefix: &str, trunk: bool, seed: u64) {
     ts.push(bf16_shaped(
         &format!("{prefix}.gate.weight"),
         &[NUM_EXPERTS, HIDDEN],
@@ -174,18 +177,28 @@ fn moe_block(ts: &mut Vec<Tensor>, prefix: &str, seed: u64) {
         MOE_INTER,
         seed + 6,
     ));
-    ts.push(bf16_vector(
+    // Far from 1, unlike the other norms: reading one of those here instead
+    // would otherwise move the router by less than the tests can see.
+    let mut shortcut = bf16_vector(
         &format!("{prefix}.shortcut_norm.weight"),
         HIDDEN,
         1.0,
         seed + 7,
-    ));
-    wide_residual(
-        ts,
-        &format!("{prefix}.shortcut_wide_residual"),
-        true,
-        seed + 8,
     );
+    let spread: Vec<u16> = deterministic_row(seed + 7, HIDDEN)
+        .iter()
+        .map(|&j| f32_to_bf16(1.0 + j * 0.5))
+        .collect();
+    shortcut.bytes = u16_le(&spread);
+    ts.push(shortcut);
+    if trunk {
+        wide_residual(
+            ts,
+            &format!("{prefix}.shortcut_wide_residual"),
+            true,
+            seed + 8,
+        );
+    }
     // Gateless: `w1` is up (`[E, inter, latent]`), `w2` down.
     ts.extend(expert_mxfp4_pair(
         &format!("{prefix}.switch_mlp.w1.weight"),
@@ -203,12 +216,77 @@ fn moe_block(ts: &mut Vec<Tensor>, prefix: &str, seed: u64) {
     ));
 }
 
-/// Writes a tiny `mistral_large5` `.gturbo` install and returns the config to
-/// open it.
+/// One NoPE MQA mixer and its key indexer under `sa` (`...self_attn`).
+fn mqa_block(ts: &mut Vec<Tensor>, sa: &str, seed: u64) {
+    // NoPE MQA: q for every head, one K and one V head.
+    ts.extend(int8_triple(
+        &format!("{sa}.qkv_proj.weight"),
+        (NUM_HEADS + 2) * HEAD_DIM,
+        HIDDEN,
+        seed + 20,
+    ));
+    ts.extend(int8_triple(
+        &format!("{sa}.o_proj.weight"),
+        HIDDEN,
+        NUM_HEADS * HEAD_DIM,
+        seed + 21,
+    ));
+    let ix = format!("{sa}.indexer");
+    ts.extend(int8_triple(
+        &format!("{ix}.wq_b.weight"),
+        INDEX_HEADS * INDEX_DIM,
+        HIDDEN,
+        seed + 22,
+    ));
+    ts.push(bf16_shaped(
+        &format!("{ix}.wk.weight"),
+        &[INDEX_DIM, HIDDEN],
+        seed + 23,
+    ));
+    ts.push(bf16_shaped(
+        &format!("{ix}.weights_proj.weight"),
+        &[INDEX_HEADS, HIDDEN],
+        seed + 24,
+    ));
+    for (i, (norm, width)) in [("q_input_norm", HIDDEN), ("k_norm", INDEX_DIM)]
+        .into_iter()
+        .enumerate()
+    {
+        let s = seed + 25 + 2 * i as u64;
+        ts.push(bf16_vector(&format!("{ix}.{norm}.weight"), width, 1.0, s));
+        ts.push(bf16_vector(&format!("{ix}.{norm}.bias"), width, 0.0, s + 1));
+    }
+}
+
+/// What a synthetic checkpoint carries and which writer takes it.
+#[derive(Clone, Copy, Default)]
+pub struct SyntheticMistral5 {
+    /// Leave the MTP head out of the checkpoint, as the trunk-only
+    /// conversions do.
+    pub headless: bool,
+    /// Drop this one tensor (and its companions), for the refusal tests.
+    pub omit: Option<&'static str>,
+    /// Take the streamed writer, which is the one every real install uses.
+    pub streamed: bool,
+}
+
+/// Writes a tiny `mistral_large5` `.gturbo` install with its MTP head and
+/// returns the config to open it.
 pub fn build_synthetic_mistral5_install(
     dir: &std::path::Path,
     vocab_size: i64,
     model_id: &str,
+) -> Result<ArchConfig, Box<dyn std::error::Error>> {
+    build_synthetic_mistral5_install_with(dir, vocab_size, model_id, Default::default())
+}
+
+/// [`build_synthetic_mistral5_install`] with the head, a tensor or the writer
+/// varied.
+pub fn build_synthetic_mistral5_install_with(
+    dir: &std::path::Path,
+    vocab_size: i64,
+    model_id: &str,
+    options: SyntheticMistral5,
 ) -> Result<ArchConfig, Box<dyn std::error::Error>> {
     let arch = tiny_mistral5_arch(vocab_size);
     let vocab = vocab_size as usize;
@@ -296,44 +374,7 @@ pub fn build_synthetic_mistral5_install(
                 seed + 16,
             ));
         } else {
-            // NoPE MQA: q for every head, one K and one V head.
-            ts.extend(int8_triple(
-                &format!("{sa}.qkv_proj.weight"),
-                (NUM_HEADS + 2) * HEAD_DIM,
-                HIDDEN,
-                seed + 20,
-            ));
-            ts.extend(int8_triple(
-                &format!("{sa}.o_proj.weight"),
-                HIDDEN,
-                NUM_HEADS * HEAD_DIM,
-                seed + 21,
-            ));
-            let ix = format!("{sa}.indexer");
-            ts.extend(int8_triple(
-                &format!("{ix}.wq_b.weight"),
-                INDEX_HEADS * INDEX_DIM,
-                HIDDEN,
-                seed + 22,
-            ));
-            ts.push(bf16_shaped(
-                &format!("{ix}.wk.weight"),
-                &[INDEX_DIM, HIDDEN],
-                seed + 23,
-            ));
-            ts.push(bf16_shaped(
-                &format!("{ix}.weights_proj.weight"),
-                &[INDEX_HEADS, HIDDEN],
-                seed + 24,
-            ));
-            for (i, (norm, width)) in [("q_input_norm", HIDDEN), ("k_norm", INDEX_DIM)]
-                .into_iter()
-                .enumerate()
-            {
-                let s = seed + 25 + 2 * i as u64;
-                ts.push(bf16_vector(&format!("{ix}.{norm}.weight"), width, 1.0, s));
-                ts.push(bf16_vector(&format!("{ix}.{norm}.bias"), width, 0.0, s + 1));
-            }
+            mqa_block(&mut ts, &sa, seed);
         }
         if ffn == model_io::ML5_FFN_NONE {
             continue;
@@ -359,18 +400,38 @@ pub fn build_synthetic_mistral5_install(
                 seed + 41,
             ));
         } else {
-            moe_block(&mut ts, &format!("{p}.mlp"), seed + 50);
+            moe_block(&mut ts, &format!("{p}.mlp"), true, seed + 50);
         }
     }
 
-    // Left out by name: the MTP head (its `layers.0` must not land on trunk
-    // layer 0), the Pixtral tower and its projector.
-    ts.push(bf16_shaped(
-        "language_model.mtp.eagle_linear.weight",
-        &[HIDDEN, 2 * HIDDEN],
-        5,
-    ));
-    moe_block(&mut ts, "language_model.mtp.layers.0.mlp", 6);
+    if !options.headless {
+        let mtp = "language_model.mtp";
+        ts.push(bf16_shaped(
+            &format!("{mtp}.eagle_linear.weight"),
+            &[HIDDEN, 2 * HIDDEN],
+            9000,
+        ));
+        for (i, norm) in [
+            "norm",
+            "norm_e",
+            "norm_h",
+            "layers.0.input_layernorm",
+            "layers.0.post_attention_layernorm",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            ts.push(bf16_vector(
+                &format!("{mtp}.{norm}.weight"),
+                HIDDEN,
+                1.0,
+                9001 + i as u64,
+            ));
+        }
+        mqa_block(&mut ts, &format!("{mtp}.layers.0.self_attn"), 9010);
+        moe_block(&mut ts, &format!("{mtp}.layers.0.mlp"), false, 9050);
+    }
+    // Left out by name: the Pixtral tower and its projector.
     ts.push(bf16_shaped(
         "vision_tower.transformer.layers.0.attention.q_proj.weight",
         &[32, 32],
@@ -378,11 +439,27 @@ pub fn build_synthetic_mistral5_install(
     ));
     ts.push(bf16_vector("multi_modal_projector.norm.weight", 32, 1.0, 9));
 
+    if let Some(omit) = options.omit {
+        let base = omit.strip_suffix(".weight").unwrap_or(omit);
+        let before = ts.len();
+        ts.retain(|t| {
+            !["", ".weight", ".scales", ".biases"]
+                .iter()
+                .any(|s| t.name == format!("{base}{s}"))
+        });
+        assert!(ts.len() < before, "{omit} is not in the fixture");
+    }
+
     let quant = crate::parse_mistral_large5_quantization(&quantization_json(&ts).to_string())?;
     let blob = assemble_safetensors(&ts);
     let source = MemoryRangeSource::new(&blob);
     let header = parse_header(&blob, crate::safetensors_header::DEFAULT_MAX_HEADER_BYTES)?;
-    write_gemma4_install(dir, &arch, model_id, &header, &source, &quant)?;
+    if options.streamed {
+        let shards = Gemma4Shards::single(&header, &source);
+        write_gemma4_install_streamed(dir, &arch, model_id, &shards, &quant, |_| {})?;
+    } else {
+        write_gemma4_install(dir, &arch, model_id, &header, &source, &quant)?;
+    }
     Ok(arch)
 }
 

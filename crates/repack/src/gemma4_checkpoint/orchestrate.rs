@@ -23,6 +23,10 @@ pub struct Gemma4RepackOutput {
     pub resident: Vec<ResidentEntrySpec>,
     pub layers: Vec<LayerBlobs>,
     pub expert_stride: u64,
+    /// `mistral_large5`'s MTP head experts and their own stride, written after
+    /// `layers` as the layout's `mtpLayers` entry. Its residents are already
+    /// in `resident`.
+    pub mtp_layer: Option<(LayerBlobs, u64)>,
     pub excluded_multimodal: Vec<String>,
     /// One `(tensor, values that lost bits)` row per source tensor this walk
     /// had to narrow to BF16, including Qwen2's F16 companion planes. See
@@ -81,7 +85,14 @@ pub fn orchestrate_gemma4_checkpoint_sharded(
     // the install, with no flag and no manifest field to disagree with the
     // bytes: whether an install has a drafter is answered by whether
     // `mtp.fc.weight` is in the resident index.
-    if !plan.mtp_bases.is_empty() {
+    let mut mtp_layer = None;
+    if let Some(head) = super::mistral5_mtp::read_head(shards, &plan, quant, arch)? {
+        resident.entries.extend(head.resident.entries);
+        resident
+            .lossy_narrowing
+            .extend(head.resident.lossy_narrowing);
+        mtp_layer = Some((head.experts, head.stride));
+    } else if !plan.mtp_bases.is_empty() {
         let head = super::mtp::read_mtp_entries(shards, &plan.mtp_bases)?;
         resident.entries.extend(head.entries);
         resident.lossy_narrowing.extend(head.lossy_narrowing);
@@ -144,6 +155,7 @@ pub fn orchestrate_gemma4_checkpoint_sharded(
         resident: resident.entries,
         layers,
         expert_stride,
+        mtp_layer,
         excluded_multimodal,
         lossy_narrowing: resident.lossy_narrowing,
         vision,

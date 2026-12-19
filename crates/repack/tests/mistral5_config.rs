@@ -75,6 +75,41 @@ fn unwired_mixer_and_head_variants_are_refused() {
     refused(|t| t["index_topk"] = serde_json::Value::Null, "index_topk");
 }
 
+/// The head adds nothing to the architecture, so one it cannot run is refused
+/// here, and a config without one parses to the same trunk.
+#[test]
+fn an_unwired_mtp_head_is_refused_and_a_missing_one_is_fine() {
+    for (key, value, needle) in [
+        ("n_layers", 2.into(), "n_layers 1"),
+        ("target_activation_layers", "20".into(), "target_activation"),
+        ("norm_strategy", "none".into(), "norm_strategy megatron"),
+        ("is_moe", false.into(), "is_moe true"),
+        ("shortcut_moe", false.into(), "shortcut_moe true"),
+        ("nope", "rope".into(), "nope"),
+        ("dspark", serde_json::json!({}), "no dspark"),
+        ("ragged_attention", true.into(), "no ragged_attention"),
+    ] {
+        refused(|t| t["mtp_config"][key] = value, needle);
+    }
+    for (key, value) in [
+        ("topk", serde_json::json!(1024)),
+        ("n_heads", 8.into()),
+        ("head_dim", 64.into()),
+        ("norm_eps", 1e-5.into()),
+        ("sharing", "every".into()),
+        ("rope_head_dim", 32.into()),
+        ("ssmax_scaling", true.into()),
+    ] {
+        refused(|t| t["mtp_config"]["dsa"][key] = value, key);
+    }
+    let mut v = fixture();
+    v["text_config"]["mtp_config"] = serde_json::Value::Null;
+    assert_eq!(
+        parse(&v).expect("a headless config parses"),
+        model_io::mistral5_nano_95b_a7b()
+    );
+}
+
 /// The pattern string and the lists must describe the same layers, and the
 /// index pattern must put an indexer on every full-attention layer only.
 #[test]

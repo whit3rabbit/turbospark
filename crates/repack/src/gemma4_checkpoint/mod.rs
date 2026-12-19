@@ -17,6 +17,7 @@ mod dflash;
 mod expert_blobs;
 mod hadamard;
 mod manifest_quant;
+mod mistral5_mtp;
 mod mlx_mxfp4;
 mod mtp;
 mod narrow;
@@ -192,7 +193,8 @@ fn write_gemma4_install_streamed_in_place(
     progress(&format!(
         "classified {} resident tensors, {} routed layers, expert stride {expert_stride}",
         plan.resident_bases.len(),
-        plan.routed.len(),
+        // The MTP head's experts are filed past the trunk's last layer.
+        plan.routed.range(..arch.num_layers.max(0) as usize).count(),
     ));
     // THE AUDIO REFUSAL, made visible. An lfm3_omni checkpoint ships 241
     // LFM3-Audio tensors beside its tower (`vision_lfm3::
@@ -232,7 +234,19 @@ fn write_gemma4_install_streamed_in_place(
     // error anywhere. `crates/repack` Gotcha 8 says to build the fixture
     // before the download; the lesson this adds is that the fixture has to
     // exercise the WRITER the download will use.
-    if !plan.mtp_bases.is_empty() {
+    let mut mtp_layer = None;
+    if let Some(head) = mistral5_mtp::read_head(shards, &plan, quant, arch)? {
+        progress(&format!(
+            "ingested a {}-tensor multi-token-prediction head and its {} experts",
+            head.resident.entries.len(),
+            head.experts.experts.len()
+        ));
+        resident.entries.extend(head.resident.entries);
+        resident
+            .lossy_narrowing
+            .extend(head.resident.lossy_narrowing);
+        mtp_layer = Some((head.experts, head.stride));
+    } else if !plan.mtp_bases.is_empty() {
         let head = mtp::read_mtp_entries(shards, &plan.mtp_bases)?;
         progress(&format!(
             "ingested a {}-tensor multi-token-prediction head",
@@ -455,6 +469,9 @@ fn write_gemma4_install_streamed_in_place(
             blobs.experts.len()
         ));
     }
+    if let Some((experts, stride)) = &mtp_layer {
+        writer.write_mtp_layer(experts, *stride)?;
+    }
     writer.finish_streaming(arch, model_id, |w| {
         crate::resident_writer::write_resident_weights_bin_mixed(&resident.entries, w)
     })?;
@@ -602,6 +619,9 @@ pub fn write_gemma4_install(
         writer.set_quant(manifest_quant(quant, arch.family));
         for layer in &out.layers {
             writer.write_layer(layer)?;
+        }
+        if let Some((experts, stride)) = &out.mtp_layer {
+            writer.write_mtp_layer(experts, *stride)?;
         }
         writer.finish_streaming(arch, model_id, |w| {
             crate::resident_writer::write_resident_weights_bin_mixed(&out.resident, w)

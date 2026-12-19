@@ -268,7 +268,8 @@ pub use synthetic_mage::{
     SYNTHETIC_MAGE_DEPTH, SYNTHETIC_MAGE_HEADS, SYNTHETIC_MAGE_HIDDEN, SYNTHETIC_MAGE_TEXT_HIDDEN,
 };
 pub use synthetic_mistral5::{
-    build_synthetic_mistral5_install, tiny_mistral5_arch, TINY_MISTRAL5_PATTERN,
+    build_synthetic_mistral5_install, build_synthetic_mistral5_install_with, tiny_mistral5_arch,
+    SyntheticMistral5, TINY_MISTRAL5_PATTERN,
 };
 pub use synthetic_model::{
     build_synthetic_gemma4_install, build_synthetic_gemma4_moe_install,

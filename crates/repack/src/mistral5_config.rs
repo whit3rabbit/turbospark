@@ -18,9 +18,9 @@ use crate::gemma4_checkpoint::Gemma4Error;
 
 /// Parse a Mistral 5 configuration into the canonical architecture shape.
 ///
-/// The text trunk only. The Pixtral tower (`vision_config`) and the MTP head
-/// (`mtp_config`) are read by their own phases and ignored here, so a
-/// checkpoint carrying them still parses.
+/// The Pixtral tower (`vision_config`) is ignored here. The MTP head
+/// (`mtp_config`) adds nothing to the result, because the head takes every
+/// shape from the trunk: [`check_mtp_config`] refuses one that does not.
 pub fn parse_mistral_large5_config(json: &str) -> Result<ArchConfig, Gemma4Error> {
     let cfg = |m: String| Gemma4Error::Config(m);
     let root: serde_json::Value = serde_json::from_str(json).map_err(|e| cfg(e.to_string()))?;
@@ -248,6 +248,10 @@ pub fn parse_mistral_large5_config(json: &str) -> Result<ArchConfig, Gemma4Error
         }
     }
 
+    if let Some(m) = get("mtp_config").filter(|v| !v.is_null()) {
+        check_mtp_config(m, index_top_k, index_heads, index_dim).map_err(cfg)?;
+    }
+
     Ok(ArchConfig {
         hidden_size,
         // The SHARED expert's width, as every family's `intermediate_size`.
@@ -317,6 +321,46 @@ pub fn parse_mistral_large5_config(json: &str) -> Result<ArchConfig, Gemma4Error
         },
         ple: PleConfig::NONE,
     })
+}
+
+/// Refuses an MTP head the draft flow does not implement. Each value here
+/// changes the head's graph or its input, and a head run on the wrong graph
+/// still proposes tokens: it would only show as poor acceptance.
+fn check_mtp_config(
+    m: &serde_json::Value,
+    top_k: i64,
+    index_heads: i64,
+    index_dim: i64,
+) -> Result<(), String> {
+    let dsa = &m["dsa"];
+    let is_null = |v: &serde_json::Value| v.is_null();
+    let wired = [
+        ("n_layers 1", m["n_layers"] == 1),
+        // The trunk's state after its final norm, and no other layer's.
+        (
+            "target_activation_layers \"-1\"",
+            m["target_activation_layers"] == "-1",
+        ),
+        ("norm_strategy megatron", m["norm_strategy"] == "megatron"),
+        ("is_moe true", m["is_moe"] == true),
+        ("shortcut_moe true", m["shortcut_moe"] == true),
+        ("nope \"nope\"", m["nope"] == "nope"),
+        ("no dspark", is_null(&m["dspark"])),
+        ("no ragged_attention", is_null(&m["ragged_attention"])),
+        ("the trunk's dsa.topk", dsa["topk"] == top_k),
+        ("the trunk's dsa.n_heads", dsa["n_heads"] == index_heads),
+        ("the trunk's dsa.head_dim", dsa["head_dim"] == index_dim),
+        ("dsa.norm_eps 1e-6", dsa["norm_eps"] == 1e-6),
+        ("no dsa.sharing", is_null(&dsa["sharing"])),
+        ("dsa.rope_head_dim 0", dsa["rope_head_dim"] == 0),
+        ("dsa.ssmax_scaling false", dsa["ssmax_scaling"] == false),
+    ];
+    match wired.iter().find(|(_, ok)| !ok) {
+        Some((want, _)) => Err(format!(
+            "mtp_config describes a multi-token-prediction head that is not wired: expected {want}"
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Where the routed experts live, the one place MXFP4 is admitted.

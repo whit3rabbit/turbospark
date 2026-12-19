@@ -94,8 +94,12 @@ pub(crate) fn routed_roles(arch: &ArchConfig) -> &'static [&'static str] {
 
 /// Checkpoint layer `layer`'s blob position: blob files are numbered by
 /// position among the routed layers (`ArchConfig::routed_layers`), not by
-/// checkpoint layer.
+/// checkpoint layer. `mistral_large5`'s MTP head is filed as layer
+/// `num_layers` (`mistral5_mtp::classify`) and its blobs follow the trunk's.
 fn blob_position(arch: &ArchConfig, layer: usize) -> Result<usize, Gemma4Error> {
+    if arch.family == model_io::ModelFamily::MistralLarge5 && layer == arch.num_layers as usize {
+        return Ok(arch.routed_layers().len());
+    }
     arch.routed_position(layer).ok_or_else(|| {
         Gemma4Error::Config(format!(
             "layer {layer} is not a routed layer of this architecture"

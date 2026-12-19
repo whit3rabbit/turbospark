@@ -798,11 +798,11 @@ pub fn classify_for_family(name: &str, num_layers: usize, family: ModelFamily) -
         // `mistral_large5`'s MTP head lives INSIDE `language_model.`
         // (`language_model.mtp.layers.0.mlp.switch_mlp.*`), so it must be
         // claimed before the routed check: its `layers.0` would otherwise
-        // file the head's 512 experts as trunk layer 0's. No draft flow runs
-        // it yet, so it is left out like `qwen4_exp`'s head, and the install
-        // must be re-streamed the day one lands.
-        if family == ModelFamily::MistralLarge5 && name.starts_with(MISTRAL5_MTP_PREFIX) {
-            return Gemma4Bucket::ExcludedMultimodal;
+        // file the head's 512 experts as trunk layer 0's.
+        if family == ModelFamily::MistralLarge5 {
+            if let Some(tail) = name.strip_prefix(MISTRAL5_MTP_PREFIX) {
+                return super::mistral5_mtp::classify(tail, num_layers);
+            }
         }
         // A prism Hadamard sign vector, before the LmResident fallback that
         // would otherwise claim it (see [`Gemma4Bucket::HadamardSign`]).

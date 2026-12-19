@@ -1,14 +1,16 @@
 //! The tiny `mistral_large5` install, end to end through the real checkpoint
 //! walk: the re-expressed quantization block, gateless MXFP4 expert blobs
-//! numbered by routed position, the F32 tensors with no `.weight` suffix, and
-//! the MTP head, Pixtral tower and projector left out by name.
+//! numbered by routed position, the F32 tensors with no `.weight` suffix, the
+//! MTP head filed past the trunk, and the Pixtral tower and projector left out
+//! by name.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use model_io::ModelFamily;
 use turbospark_repack::{
-    build_synthetic_mistral5_install, gguf_mxfp4_row_bytes, peek_manifest_arch,
+    build_synthetic_mistral5_install, build_synthetic_mistral5_install_with, gguf_mxfp4_row_bytes,
+    peek_manifest_arch, SyntheticMistral5,
 };
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -18,7 +20,7 @@ const DTYPE_RAW_BF16: u8 = 1;
 const DTYPE_INT8: u8 = 5;
 const DTYPE_RAW_FP32: u8 = 3;
 
-fn build(name: &str) -> (PathBuf, model_io::ArchConfig) {
+fn temp_dir(name: &str) -> PathBuf {
     let n = COUNTER.fetch_add(1, Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!(
         "turbospark-ml5-synthetic-{name}-{}-{n}",
@@ -26,6 +28,11 @@ fn build(name: &str) -> (PathBuf, model_io::ArchConfig) {
     ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+fn build(name: &str) -> (PathBuf, model_io::ArchConfig) {
+    let dir = temp_dir(name);
     let arch = build_synthetic_mistral5_install(&dir, 64, "ml5-toy").expect("writes");
     (dir, arch)
 }
@@ -163,12 +170,7 @@ fn residents_carry_the_trunk_and_nothing_left_out() {
         .entries
         .keys()
         .any(|k| k.starts_with(&format!("{lm}.layers.2.mlp."))));
-    for left_out in [
-        "language_model.mtp.",
-        "vision_tower.",
-        "multi_modal_projector.",
-        ".switch_mlp.",
-    ] {
+    for left_out in ["vision_tower.", "multi_modal_projector.", ".switch_mlp."] {
         assert!(
             !index.entries.keys().any(|k| k.contains(left_out)),
             "{left_out} reached the resident file"
@@ -201,4 +203,138 @@ fn fp32_parameters_are_not_rounded() {
         "the fixture has no value BF16 would round: {values:?}"
     );
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Every file of an install, by path under it.
+fn files(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    for sub in ["", "packed_experts"] {
+        for e in std::fs::read_dir(dir.join(sub)).unwrap() {
+            let path = e.unwrap().path();
+            if path.is_file() {
+                let name = path.strip_prefix(dir).unwrap().display().to_string();
+                out.insert(name, std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    out
+}
+
+/// The head is in an install by default: 23 residents, and its experts as the
+/// layout's one `mtpLayers` entry after the trunk's last position. The two
+/// writers are separate code and a real pull takes the streamed one, so they
+/// must agree byte for byte.
+#[test]
+fn both_writers_carry_the_mtp_head() {
+    let installs: Vec<_> = [false, true]
+        .into_iter()
+        .map(|streamed| {
+            let dir = temp_dir("head");
+            let options = SyntheticMistral5 {
+                streamed,
+                ..Default::default()
+            };
+            let arch = build_synthetic_mistral5_install_with(&dir, 64, "ml5-toy", options)
+                .expect("writes");
+            (dir, arch)
+        })
+        .collect();
+    let (dir, arch) = &installs[0];
+    assert!(files(dir) == files(&installs[1].0), "the writers disagree");
+
+    let index = model_io::load_resident_index(&dir.join("model_weights.bin")).expect("index");
+    let head = "language_model.mtp";
+    let count = index.entries.keys().filter(|k| k.starts_with(head)).count();
+    assert_eq!(count, 23);
+    for (tail, dtype) in [
+        ("eagle_linear.weight", DTYPE_RAW_BF16),
+        ("norm_h.weight", DTYPE_RAW_BF16),
+        ("layers.0.self_attn.qkv_proj.weight", DTYPE_INT8),
+        ("layers.0.mlp.gate.weight", DTYPE_INT8),
+        ("layers.0.mlp.router_biases", DTYPE_RAW_FP32),
+    ] {
+        assert_eq!(index.entries[&format!("{head}.{tail}")].dtype, dtype);
+    }
+
+    let layers = model_io::load_packed_experts_mtp_layers(dir, model_io::DEFAULT_MAX_BYTES)
+        .expect("head layout");
+    assert_eq!(layers.len(), 1);
+    assert_eq!(layers[0].layer, arch.routed_layers().len());
+    assert_eq!(layers[0].file, "layer_02.bin");
+    assert_eq!(layers[0].experts.len(), arch.num_experts as usize);
+    model_io::load_manifest(dir, arch, model_io::DEFAULT_MAX_BYTES).expect("validates");
+    for (dir, _) in &installs {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// The head is only added: the trunk's expert files, layout entries and
+/// resident bytes are what a headless checkpoint writes, and a headless
+/// install says nothing about a head.
+#[test]
+fn the_head_leaves_the_trunk_as_it_was() {
+    let (with, _) = build("with-head");
+    let without = temp_dir("headless");
+    let options = SyntheticMistral5 {
+        headless: true,
+        ..Default::default()
+    };
+    build_synthetic_mistral5_install_with(&without, 64, "ml5-toy", options).expect("writes");
+    let (a, b) = (files(&with), files(&without));
+    for layer in ["packed_experts/layer_00.bin", "packed_experts/layer_01.bin"] {
+        assert!(a[layer] == b[layer], "{layer}");
+    }
+    assert!(!b.contains_key("packed_experts/layer_02.bin"));
+    let layout = |f: &std::collections::BTreeMap<String, Vec<u8>>| -> serde_json::Value {
+        serde_json::from_slice(&f["packed_experts/layout.json"]).unwrap()
+    };
+    let (mut la, lb) = (layout(&a), layout(&b));
+    assert!(lb.get("mtpLayers").is_none());
+    la.as_object_mut().unwrap().remove("mtpLayers").unwrap();
+    assert_eq!(la, lb);
+
+    let index = |dir: &PathBuf| model_io::load_resident_index(&dir.join("model_weights.bin"));
+    let (ia, ib) = (index(&with).unwrap(), index(&without).unwrap());
+    assert_eq!(ia.entries.len(), ib.entries.len() + 23);
+    for (name, e) in &ib.entries {
+        let bytes = |f: &std::collections::BTreeMap<String, Vec<u8>>, at: u64| {
+            f["model_weights.bin"][at as usize..(at + e.size_bytes) as usize].to_vec()
+        };
+        assert!(
+            bytes(&a, ia.entries[name].file_offset) == bytes(&b, e.file_offset),
+            "{name}"
+        );
+    }
+    std::fs::remove_dir_all(&with).unwrap();
+    std::fs::remove_dir_all(&without).unwrap();
+}
+
+/// Part of a head would open and draft badly, so each writer refuses one.
+#[test]
+fn a_partial_head_is_refused_by_name() {
+    for (omit, needle) in [
+        ("language_model.mtp.norm_h.weight", "norm_h.weight"),
+        (
+            "language_model.mtp.layers.0.mlp.router_biases",
+            "router_biases",
+        ),
+        (
+            "language_model.mtp.layers.0.mlp.switch_mlp.w2.weight",
+            "down_proj",
+        ),
+    ] {
+        for streamed in [false, true] {
+            let dir = temp_dir("partial");
+            let options = SyntheticMistral5 {
+                omit: Some(omit),
+                streamed,
+                ..Default::default()
+            };
+            let err = build_synthetic_mistral5_install_with(&dir, 64, "ml5-toy", options)
+                .expect_err(omit)
+                .to_string();
+            assert!(err.contains(needle), "{omit}: {err}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
 }
