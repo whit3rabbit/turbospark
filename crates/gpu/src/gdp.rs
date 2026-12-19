@@ -122,6 +122,44 @@ pub fn encode_gdp_conv_decode(
     )
 }
 
+/// [`encode_gdp_conv_decode`] over `rows` tokens, bit for bit: `qkv` and
+/// `out` hold `[rows, qkv_dim]`, and `tail` advances past all of them.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_gdp_conv_rows(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    shape: GdpShape,
+    taps: u32,
+    tail: (&metal::Buffer, u64),
+    qkv: (&metal::Buffer, u64),
+    conv_weight: (&metal::Buffer, u64),
+    out: (&metal::Buffer, u64),
+    rows: u32,
+) -> Result<(), GpuError> {
+    shape.validate()?;
+    if taps < 2 {
+        return Err(GpuError::PipelineCreate(format!(
+            "conv taps {taps} must be at least 2"
+        )));
+    }
+    if rows == 0 {
+        return Ok(());
+    }
+    let dims = (shape.qkv_dim(), taps);
+    crate::gdn::encode_conv_prefill_channels(
+        context,
+        pass,
+        dims,
+        tail,
+        qkv,
+        conv_weight,
+        out,
+        rows,
+        1,
+    )?;
+    crate::gdn::encode_conv_tail_update_channels(context, pass, dims, tail, qkv, rows, 1)
+}
+
 /// In place on `rows` rows of `conv_out`: L2-normalizes every q head (then
 /// times `Dk^-0.5`) and every key vector. The value slice is untouched.
 pub fn encode_gdp_qk_l2_norm(

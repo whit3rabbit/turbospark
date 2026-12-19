@@ -163,6 +163,8 @@ mod moe_prefill_batch_gguf;
 #[cfg(target_os = "macos")]
 mod moe_prefill_grouped_gguf;
 #[cfg(target_os = "macos")]
+mod moe_prefill_grouped_mxfp4;
+#[cfg(target_os = "macos")]
 mod moonshine_frontend;
 #[cfg(target_os = "macos")]
 mod nemotron_diar;
@@ -403,8 +405,8 @@ pub use gdn::{
 pub use gdn_state::{GdnSnapshot, GdnStateManager};
 #[cfg(target_os = "macos")]
 pub use gdp::{
-    encode_gdp_conv_decode, encode_gdp_delta_step, encode_gdp_gated_norm, encode_gdp_qk_l2_norm,
-    GdpShape,
+    encode_gdp_conv_decode, encode_gdp_conv_rows, encode_gdp_delta_step, encode_gdp_gated_norm,
+    encode_gdp_qk_l2_norm, GdpShape,
 };
 #[cfg(target_os = "macos")]
 pub use gemv_bf16::{encode_bf16_gemv_resident, encode_embed_lookup_bf16, Bf16ResidentMatrix};
@@ -522,6 +524,12 @@ pub use moe_prefill_grouped_gguf::{
     encode_moe_prefill_grouped_tensorop_phase2_kquant, group_routes, group_routes_with,
     grouped_tensorop_available, GroupedRoutes, MoeGroupChunk, RoutedBlobsGroupedBuffer,
     GROUPED_MMA_PAIRS, GROUPED_PAIRS, MAX_GROUPED_BINDINGS,
+};
+#[cfg(target_os = "macos")]
+pub use moe_prefill_grouped_mxfp4::{
+    encode_moe_prefill_grouped_phase1_mxfp4_crelu2, encode_moe_prefill_grouped_phase2_mxfp4,
+    encode_moe_prefill_grouped_sum, encode_router_int8_rows, group_mxfp4_routes, Mxfp4Groups,
+    GROUPED_MXFP4_PAIRS, ROUTER_INT8_MAX_ROWS,
 };
 #[cfg(target_os = "macos")]
 pub use moonshine_frontend::{
