@@ -1,0 +1,19 @@
+{
+  "generator": "tools/gen_ace_flash_dit_fixtures.py",
+  "code_revision": "7b525551f3419b2e106d848f5ed413a2f0b0c84a",
+  "weights_revision": "24af681c6be59f85cca8213a898de2e0b854ea04",
+  "versions": {
+    "mlx": "0.32.3",
+    "torch": "2.12.1",
+    "transformers": "5.18.0"
+  },
+  "backend": "torch",
+  "files": {
+    "caption_torch.npy": "554b840be01d1b3e321d8224bbdc308a7be91e52e25b94a603ca296d52a995cd",
+    "lyric_torch.npy": "9a55f403b8e4ccc025b64eab4b64444cb311f7bbac1ffddacf6efb0a294ada02",
+    "velocity_in_torch.npy": "6788a29de38c9182cb38f8840eb438925c9ef9fe2ff39c2c91b1c8f2c89bf085",
+    "velocity_torch.npy": "8263e020d2a8acc85bacb93cb91b95851440cc89db28ccee406485be4e1a2b4a",
+    "first_torch.npy": "5be30ac88b794c727162c1010adb6b862578be3f8f219e587e41af0f972f77b9",
+    "next_torch.npy": "4e812aec5c14c48712d070d0ecdff7d283e0b7e7d1d71cc3aedd08b5612a72ce"
+  }
+}

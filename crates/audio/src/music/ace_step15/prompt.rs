@@ -161,7 +161,7 @@ pub struct PromptTokenizer {
     lyrics: Tokenizer,
 }
 
-fn with_cap(path: &Path, max: usize) -> Result<Tokenizer> {
+pub(crate) fn with_cap(path: &Path, max: usize) -> Result<Tokenizer> {
     let mut t = Tokenizer::from_file(path).map_err(|e| SpeechError::BadConfig {
         field: "tokenizer.json".into(),
         why: format!("{}: {e}", path.display()),
@@ -179,7 +179,7 @@ fn with_cap(path: &Path, max: usize) -> Result<Tokenizer> {
     Ok(t)
 }
 
-fn encode(tokenizer: &Tokenizer, text: &str) -> Result<Encoded> {
+pub(crate) fn encode(tokenizer: &Tokenizer, text: &str) -> Result<Encoded> {
     let encoded = tokenizer
         .encode(text, true)
         .map_err(|e| SpeechError::Input {

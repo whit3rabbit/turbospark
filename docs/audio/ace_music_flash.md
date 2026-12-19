@@ -1,13 +1,16 @@
 # ACE Music v1 Flash: roadmap, not shipped
 
-Status: nothing of Flash is in TurboSpark. There is no code, no catalog row
-and no download. This page records what a port would take and what its
+Status: the DiT and the audio decoder are ported to the CPU and Metal and
+match upstream's MLX code on the released weights, from given music tokens
+([port and parity](../../crates/audio/src/music/ace_flash/README.md)). There
+is no language model, no catalog row and no download. This page records what a port would take and what its
 weights license asks, so the decision can be made with the facts in one
 place. Sources: the code repository
 [ACE-Music/ACE-Music-V1-Flash](https://github.com/ACE-Music/ACE-Music-V1-Flash)
 at `5ea44b70` (Apache 2.0), its `docs/HOW_IT_WORKS.md`, and the weights
 license at `hf://models/ACE-Music/ACE-Music-V1-Flash/LICENSE` as read on
-2026-12-15. Numbers below are upstream's, not measured here.
+2026-12-15. The port is pinned to `7b525551`, which does not change the MLX
+DiT, decoder or sampler. Numbers below are upstream's, not measured here.
 
 ## What upstream ships
 
@@ -27,12 +30,13 @@ Three models run in sequence:
    at 25 per second.
 2. **DiT.** A 2B flow-matching diffusion transformer turns the tokens, the
    description and the lyrics into a 128-channel latent at 25 frames per
-   second, 16 model evaluations per window.
+   second: 16 midpoint intervals, so 32 model evaluations per window
+   (upstream's own docs say 16).
 3. **Decoder.** A convolutional decoder predicts a spectrum, and an inverse
    STFT makes 48 kHz stereo.
 
-Streaming: the first window renders once 768 token frames exist (30.72 s);
-each later window re-renders 256 frames and adds 512 new ones. A small
+Streaming: the first window renders once 256 token frames exist (10.24 s).
+Later windows add 512 frames and repeat up to 256, for at most 768 (30.72 s). A small
 drafter, DSpark, proposes several music tokens from the LM's hidden state
 and the LM verifies them in one pass (upstream reports 81 to 166 tokens/s
 on an M5 Max, C++ backend).
@@ -107,5 +111,5 @@ TurboSpark:
   2.0); its notices travel with the files.
 
 Open decision for the maintainer: accept these terms (with legal review of
-4.3 and the server route) or keep Flash out. Until then this page is the
-whole of the work.
+4.3 and the server route) or keep Flash out. Nothing users can
+reach is built until then.
