@@ -296,7 +296,7 @@ struct AudioWorkspaceView: View {
     private var languagePicker: some View { AudioLanguagePicker(controller: controller) }
 
     private var experimentActions: some View {
-        AudioRunControls(controller: controller) { libraryActions }
+        AudioRunControls(model: model, controller: controller) { libraryActions }
     }
 
     @ViewBuilder private var libraryActions: some View {

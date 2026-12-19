@@ -39,6 +39,10 @@ when this file gets updated relative to the version bump and the tag.
   36 GB Mac that nearly halves peak memory against 64 slots and was slightly faster
   on two test prompts of three. A number you pass is used as given.
 - Mistral 5 chat format: `[THINK]` reasoning and named `[TOOL_CALLS]`.
+- macOS app: on the Music page, Generate becomes **Download and generate**
+  when the model or a chosen ACE-Step add-on is not installed. One press
+  downloads what is missing and then generates the song with the settings of
+  that press. A download that stops drops the song and says so.
 
 ### Changed
 - The prompt section for interactive cards costs about 4,200 tokens per
@@ -48,6 +52,10 @@ when this file gets updated relative to the version bump and the tag.
 - `gen_ui_render` takes a `card` argument, and rejects a card that the parser
   had to cut or skip part of. Saved calls with `source` still draw.
 - `genui-lang` 0.3.0 (from 0.2.0).
+
+### Fixed
+- macOS app: ACE-Step add-on downloads (model variants, ScragVAE, the planner)
+  check free space first and offer Retry and Cancel, as model downloads do.
 
 ## [0.17.0] - 2026-12-14
 

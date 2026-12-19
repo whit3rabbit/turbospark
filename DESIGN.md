@@ -116,7 +116,9 @@ the same change, documented here. A second local copy is how the drift starts.
   unfinished card, focus on the first, a VoiceOver announcement. Nothing is
   flagged before the first attempt. Voice Cloning's Generate speech is the
   reference. A blocker that is the app's own state (installing, no model, a
-  recording) still disables the button, since a press could not help.
+  recording) still disables the button, since a press could not help. When a
+  press can help, say what it will do instead: Music's button reads
+  "Download and generate" with the total size while a model is missing.
 
 ### Asking for macOS access
 

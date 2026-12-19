@@ -34,7 +34,7 @@ struct AudioMusicWorkspaceView<PromptActions: View>: View {
             AudioMusicInputs(model: model, controller: controller, showGenerator: showGenerator)
             Divider()
             batchControls
-            AudioRunControls(controller: controller, actions: promptActions)
+            AudioRunControls(model: model, controller: controller, actions: promptActions)
         }
         .appCardSurface(padding: 16)
     }
