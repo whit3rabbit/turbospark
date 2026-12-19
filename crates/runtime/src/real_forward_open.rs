@@ -10,10 +10,6 @@ use crate::real_forward_layout::{
 };
 use crate::real_forward_types::{DecodeScratch, PhaseCounters, RealForwardError, ROUTED_BANKS};
 
-/// Why a `mistral_large5` install does not open yet. One spelling for both
-/// refusal sites in this file.
-const MISTRAL5_NO_FLOW: &str = "the mistral_large5 family has no decode flow yet";
-
 /// What an open is for. Every public entry point opens [`OpenRole::Chat`];
 /// only `HiddenTrunk::open` opens a [`OpenRole::HeadlessTrunk`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,14 +122,6 @@ impl RealForwardRunner {
 
         let manifest = model_io::load_manifest(dir, &expecting, model_io::DEFAULT_MAX_BYTES)
             .map_err(RealForwardError::Model)?;
-        // `mistral_large5` installs exist before its decode flow does. Refuse
-        // by name once the manifest has validated (so the install is known
-        // sound) and BEFORE the expert layout is read: its gateless blobs
-        // (`up`, `down`) are not a layout the generic routed reader knows, and
-        // failing there would read as a broken install.
-        if expecting.family == model_io::ModelFamily::MistralLarge5 {
-            return Err(RealForwardError::Unsupported(MISTRAL5_NO_FLOW.to_string()));
-        }
         // Bound the read by the validated manifest entry. `take` keeps a file
         // replacement or a lying local artifact from turning this into an
         // unbounded allocation between metadata validation and the read.
@@ -226,6 +214,10 @@ impl RealForwardRunner {
                     // each checked by dtype and size at build
                     // (`families/inkling2/state.rs`).
                     && !(expecting.family == model_io::ModelFamily::Inkling2Loop && e.dtype == 3)
+                    // `mistral_large5`'s FP32 parameters (`router_biases`, the
+                    // wide-residual logits, `A_log`, `dt_bias`), each read by
+                    // name and checked at build (`families/mistral5/state.rs`).
+                    && !(expecting.family == model_io::ModelFamily::MistralLarge5 && e.dtype == 3)
                     // A LookAtMyQuant Inkling install: tag 36 entries and the
                     // FP16 trellis LUTs under `lamq.lut.`, each read by name
                     // and checked at build (`families/inkling2/lamq.rs`).
@@ -345,6 +337,14 @@ impl RealForwardRunner {
             Some(_) if expecting.family == model_io::ModelFamily::Inkling2Loop => {
                 (Vec::new(), Vec::new(), None, Vec::new())
             }
+            // Gateless blobs (`up`, `down`), which the generic layout reader
+            // refuses for the missing `gate` plane.
+            Some(layout) if expecting.family == model_io::ModelFamily::MistralLarge5 => (
+                crate::families::mistral5::expert_offsets(layout, &expecting)?,
+                Vec::new(),
+                Some(crate::families::mistral5::routed_blobs(&mut context)?),
+                Vec::new(),
+            ),
             Some(layout) => {
                 let offsets = moe_offsets_from_layout(layout)?;
                 let layouts = routed_layouts_from_layout(layout, expecting.family)?;
@@ -432,6 +432,7 @@ impl RealForwardRunner {
             real_unlimited_ocr2: None,
             real_flint: None,
             real_inkling2: None,
+            real_mistral5: None,
             real_gpt_oss: None,
             real_muse: None,
             real_qwen4: None,
@@ -670,10 +671,17 @@ impl RealForwardRunner {
                     "the DeepSeek-V4-Flash family has no decode flow yet".to_string(),
                 ));
             }
-            // Refused right after the manifest loads, above; this arm keeps
-            // the match exhaustive and says the same thing if that moves.
+            // Its own flow (`families/mistral5/`): three residual streams,
+            // gated DeltaProduct, NoPE attention with a key indexer, and
+            // latent experts are each inside the layer.
             model_io::ModelFamily::MistralLarge5 => {
-                return Err(RealForwardError::Unsupported(MISTRAL5_NO_FLOW.to_string()));
+                runner.real_mistral5 = Some(crate::families::mistral5::RealMistral5State::build(
+                    &mut runner.context,
+                    &runner.weights,
+                    &runner.index,
+                    &runner.arch,
+                    max_context,
+                )?);
             }
             // Its own flow (`families/inkling2/`): 48 layer applications per
             // token over 24 physical layers, so it owns its KV and conv state
@@ -842,6 +850,14 @@ impl RealForwardRunner {
                 "--session-slots > 1 is not supported for qwen4_exp: recurrent states \
                  (gdn, qsa, ngram_context, ple_conv_tail) are not swapped between slots \
                  (families/qwen4/state.rs)"
+                    .to_string(),
+            ));
+        }
+        if session_slots > 1 && runner.real_mistral5.is_some() {
+            return Err(RealForwardError::Unsupported(
+                "--session-slots > 1 is not supported for mistral_large5: the gated \
+                 DeltaProduct states and indexer keys are not swapped between slots \
+                 (families/mistral5/state.rs)"
                     .to_string(),
             ));
         }

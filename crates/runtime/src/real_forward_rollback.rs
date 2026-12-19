@@ -168,6 +168,16 @@ impl RealForwardRunner {
             self.kv_prefix.rewind_to(point.position);
             return;
         }
+        // The GDP state advances in place and a point carries no copy of it,
+        // so only the point the runner already stands at can be answered.
+        if self.real_mistral5.is_some() {
+            assert_eq!(
+                point.position,
+                self.kv.position(),
+                "a mistral_large5 rollback cannot undo a token: its recurrent state has no snapshot"
+            );
+            return;
+        }
         assert!(
             point.position <= self.kv.position(),
             "rollback target is ahead of the cursor"
@@ -240,6 +250,9 @@ impl RealForwardRunner {
         if point.position > self.kv.position() {
             return false;
         }
+        if self.real_mistral5.is_some() && point.position != self.kv.position() {
+            return false;
+        }
         if point.unsnapshotted && self.unsnapshotted_checkpoint_tainted {
             return false;
         }
@@ -252,6 +265,12 @@ impl RealForwardRunner {
     pub fn try_rollback(&mut self, point: &RollbackPoint) -> Result<(), String> {
         if point.position > self.kv.position() {
             return Err("rollback target is ahead of the cursor".to_string());
+        }
+        if self.real_mistral5.is_some() && point.position != self.kv.position() {
+            return Err(
+                "mistral_large5 cannot roll a token back: its recurrent state has no snapshot"
+                    .to_string(),
+            );
         }
         if point.unsnapshotted && self.unsnapshotted_checkpoint_tainted {
             return Err(

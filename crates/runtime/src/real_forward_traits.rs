@@ -61,6 +61,9 @@ impl LogitProducer for RealForwardRunner {
         if let Some(lfm3) = self.real_lfm3.as_mut() {
             lfm3.reset();
         }
+        if let Some(mistral5) = self.real_mistral5.as_mut() {
+            mistral5.reset();
+        }
         // Inkling 2's 48 slots each carry four conv tails, which a new
         // generation must not inherit.
         if let Some(ink) = self.real_inkling2.as_mut() {
@@ -300,7 +303,8 @@ impl LogitProducer for RealForwardRunner {
             }
         }
         if back > 0 {
-            if self.real_qwen.is_some() || self.real_qwen4.is_some() {
+            if self.real_qwen.is_some() || self.real_qwen4.is_some() || self.real_mistral5.is_some()
+            {
                 return 0;
             }
             if back > self.kv.max_safe_rewind() {
@@ -987,6 +991,12 @@ impl RealForwardRunner {
         if self.real_deepseek2.is_some() {
             return Err(
                 "deepseek2 does not support chunked prefill; the sequential path serves it"
+                    .to_string(),
+            );
+        }
+        if self.real_mistral5.is_some() {
+            return Err(
+                "mistral_large5 does not support chunked prefill; the sequential path serves it"
                     .to_string(),
             );
         }

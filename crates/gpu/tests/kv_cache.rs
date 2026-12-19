@@ -140,7 +140,8 @@ fn k_and_v_slots_are_distinct_buffers_at_the_same_offset() {
 #[test]
 fn linear_layer_has_no_kv_slots() {
     let context = MetalContext::new().unwrap();
-    let mut arch = toy_arch(vec![2]);
+    // Gated DeltaNet and `mistral_large5`'s gated DeltaProduct.
+    let mut arch = toy_arch(vec![2, 7]);
     arch.linear_attention = model_io::LinearAttentionConfig {
         num_k_heads: 1,
         num_v_heads: 1,
@@ -151,8 +152,10 @@ fn linear_layer_has_no_kv_slots() {
         source_v_heads_grouped: false,
     };
     let cache = KvCacheManager::new(context.device(), &arch, 32, false, None, 8, None).unwrap();
-    assert_eq!(cache.layer_kind(0), LayerKind::Linear);
-    assert_eq!(cache.capacity(0), 0);
+    for layer in 0..2 {
+        assert_eq!(cache.layer_kind(layer), LayerKind::Linear);
+        assert_eq!(cache.capacity(layer), 0);
+    }
 }
 
 #[test]

@@ -16,6 +16,7 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 /// Resident dtype tags (`crates/runtime/src/real_forward_layout.rs`).
 const DTYPE_RAW_BF16: u8 = 1;
 const DTYPE_INT8: u8 = 5;
+const DTYPE_RAW_FP32: u8 = 3;
 
 fn build(name: &str) -> (PathBuf, model_io::ArchConfig) {
     let n = COUNTER.fetch_add(1, Ordering::SeqCst);
@@ -134,21 +135,21 @@ fn residents_carry_the_trunk_and_nothing_left_out() {
             format!("{lm}.layers.0.self_attn.w_decay_beta.weight"),
             DTYPE_RAW_BF16,
         ),
-        // F32 in the checkpoint, no `.weight` suffix (Gotcha 26), narrowed.
-        (format!("{lm}.layers.0.self_attn.A_log"), DTYPE_RAW_BF16),
-        (format!("{lm}.layers.0.self_attn.dt_bias"), DTYPE_RAW_BF16),
-        (format!("{lm}.layers.1.mlp.router_biases"), DTYPE_RAW_BF16),
+        // F32 in the checkpoint, no `.weight` suffix (Gotcha 26), kept FP32.
+        (format!("{lm}.layers.0.self_attn.A_log"), DTYPE_RAW_FP32),
+        (format!("{lm}.layers.0.self_attn.dt_bias"), DTYPE_RAW_FP32),
+        (format!("{lm}.layers.1.mlp.router_biases"), DTYPE_RAW_FP32),
         (
             format!("{lm}.layers.1.mlp.shortcut_wide_residual.read_logit"),
-            DTYPE_RAW_BF16,
+            DTYPE_RAW_FP32,
         ),
         (
             format!("{lm}.layers.2.attention_wide_residual.retention_logit"),
-            DTYPE_RAW_BF16,
+            DTYPE_RAW_FP32,
         ),
         (
             format!("{lm}.wide_residual_readout.read_logit"),
-            DTYPE_RAW_BF16,
+            DTYPE_RAW_FP32,
         ),
     ] {
         let entry = index
@@ -173,5 +174,31 @@ fn residents_carry_the_trunk_and_nothing_left_out() {
             "{left_out} reached the resident file"
         );
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The F32 tensors reach the install bit for bit. The published
+/// `router_biases` all lose bits in BF16, and they decide near ties in expert
+/// selection, so this checks values BF16 cannot hold.
+#[test]
+fn fp32_parameters_are_not_rounded() {
+    let (dir, arch) = build("fp32");
+    let path = dir.join("model_weights.bin");
+    let index = model_io::load_resident_index(&path).expect("index");
+    let e = &index.entries["language_model.model.layers.1.mlp.router_biases"];
+    assert_eq!(e.size_bytes, arch.num_experts as u64 * 4);
+    let file = std::fs::read(&path).unwrap();
+    let start = e.file_offset as usize;
+    let values: Vec<f32> = file[start..start + e.size_bytes as usize]
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect();
+    // The only values the fixture writes (`f32_vector` at center 0).
+    let written: Vec<f32> = (0..2000).map(|n| (n as f32 / 1000.0 - 1.0) * 0.5).collect();
+    assert!(values.iter().all(|v| written.contains(v)), "{values:?}");
+    assert!(
+        values.iter().any(|v| v.to_bits() & 0xffff != 0),
+        "the fixture has no value BF16 would round: {values:?}"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }

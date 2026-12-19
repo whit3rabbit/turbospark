@@ -218,17 +218,21 @@ pub fn facts(f: ModelFamily) -> FamilyFacts {
             probe_and_standin: false,
             notes: &["open refuses it: only kernel benches at its shapes can run"],
         },
-        // Repack lands before the flow (`families/mistral5/` does not exist
-        // yet), so open refuses it by name.
         MistralLarge5 => FamilyFacts {
-            flow: "none",
-            chunked_prefill: Support::No("the runtime has no decode flow for this family yet".into()),
+            flow: "mistral5",
+            chunked_prefill: Support::No(
+                "no batched driver yet: prefill_chunk refuses by name, the sequential path serves it"
+                    .into(),
+            ),
             drafters: &[],
             steel_prefill: false,
-            decode_attention: "none",
-            phase_buckets: "none",
+            decode_attention: "barrier",
+            phase_buckets: "moe without router or bind buckets",
             probe_and_standin: false,
-            notes: &["open refuses it: gated DeltaProduct, wide residuals and latent MoE are unported"],
+            notes: &[
+                "NoPE attention goes sparse past index_top_k tokens (per-token indexer), so decode speed has a knee there",
+                "streamed experts only; the MTP head is not repacked",
+            ],
         },
         Inkling2Loop => FamilyFacts {
             flow: "inkling2",

@@ -79,6 +79,35 @@ fn pipeline(
     context.pipeline(SOURCE, name, &FunctionConstantValues::new(), b"")
 }
 
+/// Sets every stream of each row to that row of `x` (`[rows, D]` halfs): the
+/// three streams all start as the token embedding. Exact in both stream types.
+pub fn encode_wide_init(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    shape: WideShape,
+    x: (&metal::Buffer, u64),
+    streams: (&metal::Buffer, u64),
+    rows: u32,
+) -> Result<(), GpuError> {
+    shape.validate()?;
+    if rows == 0 {
+        return Ok(());
+    }
+    let name = shape.stream_type.pick("wide_init_f16", "wide_init_f32");
+    let p = pipeline(context, name)?;
+    pass.encode_threads_3d(
+        &p,
+        &[(x.0, 0, x.1), (streams.0, 1, streams.1)],
+        &[
+            (u32_bytes(&shape.hidden), 2),
+            (u32_bytes(&shape.num_streams), 3),
+        ],
+        (u64::from(shape.hidden), u64::from(rows), 1),
+        (ELEMENTWISE_THREADS.min(u64::from(shape.hidden)), 1, 1),
+    );
+    Ok(())
+}
+
 /// `out[row] = half(mix * rsqrt(mean(mix^2) + eps) * weight)` with
 /// `mix = io(sum_s sigmoid(read_logit[s]) * streams[row][s])`. `read_logit`
 /// is FP32 `[S]`, `weight` BF16 `[D]`, `out` `[rows, D]` halfs.

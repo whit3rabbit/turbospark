@@ -689,6 +689,29 @@ fn the_gdn_state_estimate_matches_the_documented_qwen36_figure() {
     );
 }
 
+/// `mistral_large5`'s published shape, against numbers worked out by hand
+/// from its config: 32 gated-DeltaProduct layers of fixed state, 8 full
+/// layers of KV, and an indexer key per token on those 8.
+#[test]
+fn mistral5_state_is_sized_at_its_own_widths() {
+    let arch = crate::mistral5_nano_95b_a7b();
+    // S = 24 heads x 64 x 128 FP32; tail = 3 rows x (24 x 128 x 4 + 24 x 64 x 3)
+    // FP16 channels, three Householder steps' worth and not GDN's one.
+    assert_eq!(gdn_state_bytes(&arch), 32 * (786_432 + 3 * 16_896 * 2));
+    // KV is 8 layers x (K + V) x 256 x FP16 = 8 KiB a token; indexer keys are
+    // 8 x 128 x FP16 = 2 KiB, plus one shared FP32 score.
+    let context = 4096;
+    assert_eq!(
+        dsa_indexer_bytes(&arch, context),
+        context * 2048 + context * 4 + 2048 * 4
+    );
+    assert_eq!(
+        kv_bytes_for_context(&arch, 4096),
+        context * 8192 + dsa_indexer_bytes(&arch, context)
+    );
+    assert_eq!(dsa_indexer_bytes(&gemma4(), context), 0);
+}
+
 /// `session_slots <= 1` commits nothing extra: the pool holds
 /// `session_slots - 1` PARKED slots, and the live one is already sized by
 /// `kv_bytes_for_context`/`resolve_max_context`. This is the arithmetic

@@ -570,6 +570,22 @@ fn read_one_resident_entry(
             super::narrow::quantize_gating_matrix_int8(shards, name, &t.dtype, (rows, cols))?,
             Vec::new(),
         ))
+    } else if arch.family == ModelFamily::MistralLarge5 && is_mistral5_fp32_tensor(name) {
+        // Kept exact. `router_biases` is added to sigmoid scores before the
+        // top-k, and on the published checkpoint every one of its values
+        // loses bits in BF16, enough to flip a near tie. Its siblings
+        // (wide-residual logits, `A_log`, `dt_bias`) are few and the kernels
+        // take FP32, so one rule covers them all.
+        let values = super::narrow::decode_raw_to_f32(name, &t.dtype, &shards.read(name)?)?;
+        Ok((
+            ResidentEntrySpec::Raw(RawTensorSpec {
+                name: name.to_string(),
+                dtype: crate::resident_writer::DTYPE_FP32,
+                bytes: values.iter().flat_map(|v| v.to_le_bytes()).collect(),
+                shape: shape4(&t.shape),
+            }),
+            Vec::new(),
+        ))
     } else {
         // NARROWED, not tagged. The deleted `raw_dtype_tag` recorded F16
         // or F32 and nothing downstream reads either tag: every consumer
@@ -593,6 +609,12 @@ fn read_one_resident_entry(
             losses,
         ))
     }
+}
+
+/// `mistral_large5`'s F32 tensors: the parameters with no `.weight` or `.bias`
+/// suffix (wide-residual logits, `A_log`, `dt_bias`, `router_biases`).
+fn is_mistral5_fp32_tensor(name: &str) -> bool {
+    !name.ends_with(".weight") && !name.ends_with(".bias")
 }
 
 /// Reads one MLX mxfp4 `(weight, scales)` pair and returns it as a raw BF16

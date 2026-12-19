@@ -341,8 +341,33 @@ pub fn encode_gdn_conv_decode(
     dilation: u32,
 ) -> Result<(), GpuError> {
     shape.validate()?;
+    encode_conv_decode_channels(
+        context,
+        pass,
+        (shape.qkv_dim(), shape.conv_kernel_size),
+        tail,
+        qkv,
+        conv_weight,
+        out,
+        dilation,
+    )
+}
+
+/// [`encode_gdn_conv_decode`] over an explicit `(channels, taps)`: the kernel
+/// knows nothing of heads, and gated DeltaProduct's conv is wider than any
+/// [`GdnShape`] describes (`gdp.rs`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn encode_conv_decode_channels(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    (channels, taps): (u32, u32),
+    tail: (&metal::Buffer, u64),
+    qkv: (&metal::Buffer, u64),
+    conv_weight: (&metal::Buffer, u64),
+    out: (&metal::Buffer, u64),
+    dilation: u32,
+) -> Result<(), GpuError> {
     let p = pipeline(context, "gdn_conv_mix_decode")?;
-    let (channels, taps) = (shape.qkv_dim(), shape.conv_kernel_size);
     pass.encode_threads_3d(
         &p,
         &[

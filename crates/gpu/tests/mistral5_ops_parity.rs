@@ -11,8 +11,9 @@ use turbospark_compute::{
     bf16_to_f32, crelu2, f32_to_bf16, wide_read_rms, wide_write, StreamDtype,
 };
 use turbospark_gpu::{
-    encode_crelu2, encode_wide_read2_rms, encode_wide_read_rms, encode_wide_write, read_buffer_f16,
-    read_f32_buffer, write_buffer_bytes, MetalBuffer, MetalContext, WideShape, WideStreamType,
+    encode_crelu2, encode_wide_init, encode_wide_read2_rms, encode_wide_read_rms,
+    encode_wide_write, read_buffer_f16, read_f32_buffer, write_buffer_bytes, MetalBuffer,
+    MetalContext, WideShape, WideStreamType,
 };
 
 const S: usize = 3;
@@ -125,6 +126,36 @@ fn assert_close(got: &[f32], want: &[f32], rel: f32, abs: f32, what: &str) {
 /// misweighted stream changes the mix.
 const LOGIT1: [f32; S] = [-2.5, 0.7, 1.9];
 const LOGIT2: [f32; S] = [1.2, -0.4, -3.0];
+
+/// Every stream of every row starts as that row of `x`, exactly, in both
+/// stream types, at an offset input.
+#[test]
+fn wide_init_copies_each_row_into_every_stream() {
+    let mut context = MetalContext::new().expect("Metal device");
+    let x = deterministic(11, (ROWS + 1) * D, 40.0);
+    let x_buf = buffer(&context, &half_bytes(&x));
+    let rows: Vec<f32> = x[D..].iter().map(|v| f16::from_f32(*v).to_f32()).collect();
+    let want: Vec<f32> = rows.chunks(D).flat_map(|row| row.repeat(S)).collect();
+    for io in [StreamDtype::F16, StreamDtype::F32] {
+        let out = context.new_output_buffer((ROWS * S * D * 4) as u64);
+        let pass = context.begin_pass();
+        encode_wide_init(
+            &mut context,
+            &pass,
+            wide(io),
+            (&x_buf, (D * 2) as u64),
+            (&out, 0),
+            ROWS as u32,
+        )
+        .expect("init");
+        pass.commit_and_wait();
+        let got = match io {
+            StreamDtype::F16 => read_halfs(&out, ROWS * S * D),
+            StreamDtype::F32 => read_f32_buffer(&out, ROWS * S * D),
+        };
+        assert_eq!(got, want, "{io:?}");
+    }
+}
 
 #[test]
 fn wide_read_matches_cpu_reference() {

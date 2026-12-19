@@ -2390,20 +2390,25 @@ the model repository's SGLang patch):
 - **Not compared with a reference run.** Parity is against this repository's
   own f32 CPU reference, up to the target head.
 
-## Mistral Large 5 kernels (`shaders/mistral5.metal`, `moe_gguf.metal`)
+## Mistral Large 5 (`families/mistral5/`, `shaders/mistral5.metal`)
 
-Against oMLX's `patches/mistral_large5` (jundot/omlx#6567). Kernels only: no
-decode flow runs them yet, so nothing here has been measured on the real
-checkpoint.
+Against oMLX's `patches/mistral_large5` (jundot/omlx#6567). The flow has run
+on a synthetic install only, against a CPU forward transcribed from that
+source. No oMLX run has been compared, and nothing here has been measured on
+the real checkpoint.
 
-- **FP16 where the reference is BF16.** Projections, activations and the
-  expert sum are stored as halfs. The wide residual streams can be FP32, which
-  the decode flow must choose from the real streams' measured range.
-- **The head takes a half and returns FP32.** The reference casts its BF16
-  hidden state to FP32 (`unemb_logits_in_fp32`). Every normal-range BF16 value
-  up to 65504 is exact in FP16, so the input rounding adds nothing the
-  reference did not already lose. The logits stay FP32
-  (`dequant_int8_gemv_f32_simd`).
+- **FP16 where the reference is BF16, except the streams.** Projections,
+  activations and the expert sum are stored as halfs. The three wide residual
+  streams are FP32: BF16 reaches FP32's range, and nothing is known to keep a
+  real stream under FP16's 65504.
+- **FP16 logits, rounded once.** The reference casts its BF16 hidden state to
+  FP32 for the head (`unemb_logits_in_fp32`) and samples FP32 logits. The
+  runner's logits are FP16. Rounding the FP32 head
+  (`dequant_int8_gemv_f32_simd`) gives the FP16 head's bits, so the flow runs
+  the FP16 one.
+- **FP32 parameters stay FP32.** Every published `router_biases` value sampled
+  loses bits in BF16, and they decide near ties in expert selection. Repack
+  keeps every tensor without a `.weight` or `.bias` suffix exact.
 - **INT8 router, raw BF16 upstream.** The router weight is requantized at
   repack. Its top-10 ranking has not been compared with the BF16 weight.
 - **Routing is selected on the host.** Experts are streamed, so the ids are

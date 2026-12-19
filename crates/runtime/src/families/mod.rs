@@ -7,6 +7,7 @@ pub(crate) mod gptoss;
 pub(crate) mod inkling2;
 pub(crate) mod lfm3;
 pub(crate) mod llama;
+pub(crate) mod mistral5;
 pub(crate) mod museglimmer;
 pub(crate) mod qwen;
 pub(crate) mod qwen4;

@@ -322,10 +322,12 @@ pub fn kv_bytes_for_context_with(arch: &ArchConfig, context: u32, quant: KvQuant
     // The QSA indexer cache grows with the window exactly like KV, so it is
     // charged here where every admission path (CLI, FFI, server, catalog fit)
     // already reads the per-context cost. Zero for every family but qwen4exp.
-    let mut bytes = qsa_indexer_bytes(arch, context);
+    // `mistral_large5`'s per-token indexer likewise.
+    let mut bytes =
+        qsa_indexer_bytes(arch, context).saturating_add(dsa_indexer_bytes(arch, context));
     for (layer, &mask) in arch.full_attention_layer_mask.iter().enumerate() {
-        // No KV on linear (2) or short-conv (6) layers.
-        if mask == 2 || mask == 6 {
+        // No KV on linear (2), short-conv (6) or gated DeltaProduct (7) layers.
+        if matches!(mask, 2 | 6 | 7) {
             continue;
         }
         let capacity = if mask == 0 {
@@ -392,8 +394,32 @@ pub(crate) fn qsa_indexer_terms(arch: &ArchConfig, context: u64) -> Option<(u64,
     Some((per_layer, scores))
 }
 
+/// Bytes `mistral_large5`'s sparse-attention indexer allocates for a
+/// `context`-token window, mirroring `families/mistral5/state.rs`: one FP16
+/// key row per token on every full-attention layer, plus one shared FP32
+/// score per token and the selected-position list. Zero for every other family.
+pub fn dsa_indexer_bytes(arch: &ArchConfig, context: u64) -> u64 {
+    let m = &arch.mistral5;
+    if !m.is_active() {
+        return 0;
+    }
+    let full_layers = arch
+        .full_attention_layer_mask
+        .iter()
+        .filter(|&&mask| mask == 1)
+        .count() as u64;
+    let keys = context
+        .saturating_mul(m.index_head_dim.max(0) as u64)
+        .saturating_mul(FP16_SIZE)
+        .saturating_mul(full_layers);
+    let selected = (m.index_top_k.max(0) as u64).min(context);
+    keys.saturating_add(context.saturating_add(selected).saturating_mul(4))
+}
+
 /// Bytes `GdnStateManager::new` will allocate for one session's recurrent
-/// state, on installs that carry gated-DeltaNet linear-attention layers.
+/// state, on installs that carry gated-DeltaNet linear-attention layers, plus
+/// `mistral_large5`'s gated-DeltaProduct state (mask 7), which has the same
+/// `S` and a conv tail wider by the Householder count.
 ///
 /// Mirrors that constructor exactly, for `kv_bytes_for_context`'s own
 /// reason: this crate cannot depend on `crates/gpu`, so a second copy of the
@@ -406,12 +432,19 @@ pub fn gdn_state_bytes(arch: &ArchConfig) -> u64 {
     let state_bytes =
         la.num_v_heads as u64 * la.value_head_dim as u64 * la.key_head_dim as u64 * FP32_SIZE;
     let conv_tail_bytes = (la.conv_kernel_size.max(1) - 1) as u64 * la.qkv_dim() as u64 * FP16_SIZE;
-    let linear_layers = arch
-        .full_attention_layer_mask
-        .iter()
-        .filter(|&&mask| mask == 2)
-        .count() as u64;
-    linear_layers.saturating_mul(state_bytes.saturating_add(conv_tail_bytes))
+    let layers = |kind: u8| {
+        arch.full_attention_layer_mask
+            .iter()
+            .filter(|&&mask| mask == kind)
+            .count() as u64
+    };
+    let gdn = layers(2).saturating_mul(state_bytes.saturating_add(conv_tail_bytes));
+    // GDP conv channels: q, then one k and one v row per Householder step.
+    let (dk, dv) = (la.key_head_dim as u64, la.value_head_dim as u64);
+    let steps = arch.mistral5.num_householder.max(0) as u64;
+    let gdp_channels = la.num_v_heads as u64 * (dk + steps * (dk + dv));
+    let gdp_tail = (la.conv_kernel_size.max(1) - 1) as u64 * gdp_channels * FP16_SIZE;
+    gdn.saturating_add(layers(7).saturating_mul(state_bytes.saturating_add(gdp_tail)))
 }
 
 /// Bytes one session's gated short-convolution tails cost (`lfm3`): an FP16

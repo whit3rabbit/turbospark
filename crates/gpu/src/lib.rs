@@ -402,7 +402,10 @@ pub use gdn::{
 #[cfg(target_os = "macos")]
 pub use gdn_state::{GdnSnapshot, GdnStateManager};
 #[cfg(target_os = "macos")]
-pub use gdp::{encode_gdp_delta_step, encode_gdp_gated_norm, encode_gdp_qk_l2_norm, GdpShape};
+pub use gdp::{
+    encode_gdp_conv_decode, encode_gdp_delta_step, encode_gdp_gated_norm, encode_gdp_qk_l2_norm,
+    GdpShape,
+};
 #[cfg(target_os = "macos")]
 pub use gemv_bf16::{encode_bf16_gemv_resident, encode_embed_lookup_bf16, Bf16ResidentMatrix};
 #[cfg(target_os = "macos")]
@@ -623,9 +626,9 @@ pub use minimax_router::encode_minimax_router;
 
 #[cfg(target_os = "macos")]
 pub use mistral5::{
-    encode_crelu2, encode_dsa_score_keys, encode_layer_norm_bf16w, encode_wide_read2_rms,
-    encode_wide_read_rms, encode_wide_write, WideShape, WideStreamType, DSA_MAX_HEADS,
-    WIDE_MAX_STREAMS,
+    encode_crelu2, encode_dsa_score_keys, encode_layer_norm_bf16w, encode_wide_init,
+    encode_wide_read2_rms, encode_wide_read_rms, encode_wide_write, WideShape, WideStreamType,
+    DSA_MAX_HEADS, WIDE_MAX_STREAMS,
 };
 #[cfg(target_os = "macos")]
 mod music3;

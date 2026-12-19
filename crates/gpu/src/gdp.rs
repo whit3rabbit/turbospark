@@ -3,9 +3,9 @@
 //! the Mamba2-order gated output norm). PORT-LOCAL, contract
 //! `turbospark_compute::gdp`.
 //!
-//! The causal conv is not here: GDN's `encode_gdn_conv_decode` /
-//! `encode_gdn_conv_prefill` are generic over the channel count, and GDP's
-//! conv covers `[q | k | v]` exactly as GDN's does.
+//! The causal conv kernel is GDN's (`[q | k | v]` channels, no head
+//! structure); [`encode_gdp_conv_decode`] passes it this shape's width, which
+//! no `GdnShape` describes once there is more than one Householder step.
 //!
 //! No function constants: every shape is a runtime argument, so every
 //! pipeline's constants key is empty and no specialization can be reused
@@ -88,6 +88,38 @@ fn pipeline(
     name: &'static str,
 ) -> Result<metal::ComputePipelineState, GpuError> {
     context.pipeline(SOURCE, name, &FunctionConstantValues::new(), b"")
+}
+
+/// One token of the causal depthwise conv plus SiLU over `[q | k | v]`.
+/// `tail` is FP16 `[taps - 1, qkv_dim]` raw rows, shifted in place;
+/// `conv_weight` is BF16 `[qkv_dim, taps]`.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_gdp_conv_decode(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    shape: GdpShape,
+    taps: u32,
+    tail: (&metal::Buffer, u64),
+    qkv: (&metal::Buffer, u64),
+    conv_weight: (&metal::Buffer, u64),
+    out: (&metal::Buffer, u64),
+) -> Result<(), GpuError> {
+    shape.validate()?;
+    if taps < 2 {
+        return Err(GpuError::PipelineCreate(format!(
+            "conv taps {taps} must be at least 2"
+        )));
+    }
+    crate::gdn::encode_conv_decode_channels(
+        context,
+        pass,
+        (shape.qkv_dim(), taps),
+        tail,
+        qkv,
+        conv_weight,
+        out,
+        1,
+    )
 }
 
 /// In place on `rows` rows of `conv_out`: L2-normalizes every q head (then

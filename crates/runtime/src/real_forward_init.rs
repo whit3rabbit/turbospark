@@ -284,6 +284,14 @@ pub(crate) fn kv_quant_unsupported_reason(
                 .to_string(),
         );
     }
+    // The sparse path past `index_top_k` reads FP16 rows by position, and the
+    // family has not run the gates `--kv-bits` owes.
+    if expecting.family == model_io::ModelFamily::MistralLarge5 {
+        return Some(
+            "--kv-bits does not reach mistral_large5: its indexed attention reads FP16 rows"
+                .to_string(),
+        );
+    }
     if !model_io::rht_supported(expecting.full_head_dim) {
         return Some(format!(
             "--kv-bits needs a full head_dim that is a power of two in 32..=512; this install's \

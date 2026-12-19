@@ -1,0 +1,253 @@
+//! The two token mixers. Both read `state.mixer_x` and leave `hidden` halfs in
+//! `state.update`.
+
+use super::state::{int8_rows, INDEXER_NORM_EPS};
+use super::{layer_tensor, LayerEncoder};
+use crate::kv_write::encode_attention_any;
+use crate::real_forward::RealForwardError;
+
+/// Gated DeltaProduct, one token:
+///
+/// ```text
+/// [q|k|v|gate] = wqkv_gate x
+/// [q|k|v]      = silu(causal_conv([q|k|v]))          # tail advances
+/// [decay|beta] = w_decay_beta x                      # x, not the conv output
+/// q, k         = l2(q) * Dk^-0.5, l2(k)
+/// S, y         = H delta-rule steps                  # S advances
+/// out          = o_proj(rms_group(y * silu(gate)) * o_norm)
+/// ```
+///
+/// The gate multiplies BEFORE the norm (Mamba2 order). Gated DeltaNet norms
+/// first, and the two are equally fluent.
+pub(super) fn encode_gdp(enc: &mut LayerEncoder<'_>) -> Result<(), RealForwardError> {
+    let state = enc.state;
+    let gdp = state.gdp;
+    let layer = enc.layer;
+    let name = |suffix: &str| layer_tensor(layer, &format!("self_attn.{suffix}"));
+    let (s, tail) = state.gdp_state[enc.layer]
+        .as_ref()
+        .expect("a GDP layer has recurrent state");
+    let channels = gdp.qkv_dim() as usize;
+    let value_dim = gdp.value_dim() as usize;
+    let heads = gdp.num_heads as usize;
+
+    enc.gemv(
+        &name("wqkv_gate.weight"),
+        (channels + value_dim, enc.hidden),
+        &state.mixer_x,
+        &state.qkv_gate,
+    )?;
+    enc.gemv(
+        &name("w_decay_beta.weight"),
+        (gdp.gate_dim() as usize, enc.hidden),
+        &state.mixer_x,
+        &state.decay_beta,
+    )?;
+    let conv_w = enc.bf16(&name("conv1d.weight"), channels * state.conv_taps as usize)?;
+    let a_log = enc.fp32(&name("A_log"), heads)?;
+    let dt_bias = enc.fp32(&name("dt_bias"), heads)?;
+    let o_norm = enc.bf16(&name("o_norm.weight"), value_dim)?;
+    gpu::encode_gdp_conv_decode(
+        enc.context,
+        enc.pass,
+        gdp,
+        state.conv_taps,
+        (tail, 0),
+        (&state.qkv_gate, 0),
+        conv_w,
+        (&state.conv_out, 0),
+    )
+    .map_err(RealForwardError::Gpu)?;
+    gpu::encode_gdp_qk_l2_norm(enc.context, enc.pass, gdp, (&state.conv_out, 0), 1)
+        .map_err(RealForwardError::Gpu)?;
+    gpu::encode_gdp_delta_step(
+        enc.context,
+        enc.pass,
+        gdp,
+        (&state.conv_out, 0),
+        (&state.decay_beta, 0),
+        a_log,
+        dt_bias,
+        (s, 0),
+        (&state.gdp_y, 0),
+        1,
+    )
+    .map_err(RealForwardError::Gpu)?;
+    gpu::encode_gdp_gated_norm(
+        enc.context,
+        enc.pass,
+        (&state.gdp_y, 0),
+        (&state.qkv_gate, channels as u64 * 2),
+        o_norm,
+        (&state.gdp_y, 0),
+        value_dim as u32,
+        gdp.value_head_dim,
+        state.rms_eps,
+        1,
+    )
+    .map_err(RealForwardError::Gpu)?;
+    enc.gemv(
+        &name("o_proj.weight"),
+        (enc.hidden, value_dim),
+        &state.gdp_y,
+        &state.update,
+    )
+}
+
+/// Multi-query attention with no positional encoding and no q/k norm. Dense
+/// while the context fits the indexer's budget; past it, each token attends to
+/// the `index_top_k` keys the indexer scores highest. At or below the budget
+/// dense is what the reference computes, not a stand-in for the sparse path.
+pub(super) fn encode_mqa(
+    enc: &mut LayerEncoder<'_>,
+    kv: &gpu::KvCacheManager,
+    scratch: &crate::real_forward_types::DecodeScratch,
+    position: usize,
+) -> Result<(), RealForwardError> {
+    let state = enc.state;
+    let arch = enc.arch;
+    let layer = enc.layer;
+    let (heads, kv_heads) = (arch.num_heads as u32, arch.num_full_kv_heads as u32);
+    let head_dim = arch.full_head_dim as u32;
+    let q_dim = (heads * head_dim) as usize;
+    let kv_dim = (kv_heads * head_dim) as usize;
+    let scale = arch.attention_scale as f32;
+
+    // One packed matrix, three targets: the K and V rows are projected
+    // straight into their cache slots.
+    let qkv = layer_tensor(layer, "self_attn.qkv_proj.weight");
+    let shape = (q_dim + 2 * kv_dim, enc.hidden);
+    let (k_buf, k_off) = kv.k_slot(layer, position);
+    let (v_buf, v_off) = kv.v_slot(layer, position);
+    for (rows, out) in [
+        ((0, q_dim), (&scratch.q, 0)),
+        ((q_dim, kv_dim), (k_buf, k_off as u64)),
+        ((q_dim + kv_dim, kv_dim), (v_buf, v_off as u64)),
+    ] {
+        let w = int8_rows(enc.weights, enc.index, &qkv, shape, rows)?;
+        gpu::encode_dequant_int8_gemv_resident(enc.context, enc.pass, &w, (&state.mixer_x, 0), out)
+            .map_err(RealForwardError::Gpu)?;
+    }
+
+    let seq_len = position + 1;
+    if encode_indexer(enc, seq_len)? {
+        gpu::encode_attention_decode_indexed_from_count(
+            enc.context,
+            enc.pass,
+            (&scratch.q, 0),
+            k_buf,
+            v_buf,
+            (&state.index_positions, 0),
+            (&state.index_count, 0),
+            arch.mistral5.index_top_k as u32,
+            &scratch.attn,
+            (&scratch.attn_out, 0),
+            head_dim,
+            heads,
+            kv_heads,
+            scale,
+        )
+        .map_err(RealForwardError::Gpu)?;
+    } else {
+        encode_attention_any(
+            enc.context,
+            enc.pass,
+            (&scratch.q, 0),
+            kv,
+            scratch,
+            (&scratch.attn_out, 0),
+            layer,
+            position,
+            head_dim,
+            heads,
+            kv_heads,
+            seq_len as u32,
+            0,
+            0,
+            scale,
+            None,
+        )?;
+    }
+    enc.gemv(
+        &layer_tensor(layer, "self_attn.o_proj.weight"),
+        (enc.hidden, q_dim),
+        &scratch.attn_out,
+        &state.update,
+    )
+}
+
+/// Caches this token's indexer key and, once `seq_len` is past the budget,
+/// selects the positions to attend to. Returns whether it selected.
+///
+/// The key is cached on every token: the first sparse step scores all of them.
+fn encode_indexer(enc: &mut LayerEncoder<'_>, seq_len: usize) -> Result<bool, RealForwardError> {
+    let state = enc.state;
+    let m = &enc.arch.mistral5;
+    let (heads, dim) = (m.index_n_heads as usize, m.index_head_dim as usize);
+    let top_k = m.index_top_k as usize;
+    let layer = enc.layer;
+    let name = |suffix: &str| layer_tensor(layer, &format!("self_attn.indexer.{suffix}"));
+    let keys = state.index_keys[enc.layer]
+        .as_ref()
+        .expect("a full-attention layer has an indexer key cache");
+    let key = (keys, ((seq_len - 1) * dim * 2) as u64);
+
+    enc.gemv_at(
+        &name("wk.weight"),
+        (dim, enc.hidden),
+        (&state.mixer_x, 0),
+        key,
+    )?;
+    enc.layer_norm(&name("k_norm"), key, key, dim, INDEXER_NORM_EPS)?;
+    if seq_len <= top_k {
+        return Ok(false);
+    }
+
+    enc.layer_norm(
+        &name("q_input_norm"),
+        (&state.mixer_x, 0),
+        (&state.index_x, 0),
+        enc.hidden,
+        INDEXER_NORM_EPS,
+    )?;
+    enc.gemv(
+        &name("wq_b.weight"),
+        (heads * dim, enc.hidden),
+        &state.index_x,
+        &state.index_q,
+    )?;
+    // The head weights read the UN-normed mixer input.
+    enc.gemv(
+        &name("weights_proj.weight"),
+        (heads, enc.hidden),
+        &state.mixer_x,
+        &state.index_w,
+    )?;
+    gpu::encode_dsa_score_keys(
+        enc.context,
+        enc.pass,
+        (&state.index_q, 0),
+        (keys, 0),
+        (&state.index_w, 0),
+        (&state.index_scores, 0),
+        heads as u32,
+        dim as u32,
+        seq_len as u32,
+        ((dim * heads) as f32).powf(-0.5),
+    )
+    .map_err(RealForwardError::Gpu)?;
+    gpu::encode_qsa_topk_positions_radix(
+        enc.context,
+        enc.pass,
+        &state.index_scores,
+        &state.index_positions,
+        &state.index_count,
+        &state.index_status,
+        seq_len as u32,
+        seq_len as u32,
+        top_k as u32,
+        1,
+    )
+    .map_err(RealForwardError::Gpu)?;
+    Ok(true)
+}

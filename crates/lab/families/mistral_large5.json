@@ -2,13 +2,13 @@
   "schema": "turbospark.lab.family/1",
   "family": "mistral_large5",
   "kind": "text",
-  "title": "Mistral 5 (NemoChonk): manifest family and repack only, no runtime decode flow yet",
-  "flow": "none",
+  "title": "Mistral 5 (NemoChonk): decode flow run on the synthetic install only",
+  "flow": "mistral5",
   "installs": [],
   "recommended": [],
   "sweeps": [],
   "findings": [],
-  "open_questions": ["the runtime has no decode flow: open refuses it, and only kernel benches at its shapes can run"],
-  "traps": ["every workflow step that needs the runs tag is skipped with its reason ledgered"],
+  "open_questions": ["no real install has been written or run: quality, memory, speed and stream magnitudes are unmeasured"],
+  "traps": ["attention switches from dense to indexed past 2048 tokens, so a short decode bench does not price a long one"],
   "docs": []
 }

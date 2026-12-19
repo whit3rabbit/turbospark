@@ -220,6 +220,23 @@ WIDE_READ2_KERNEL(f32, float)
 WIDE_WRITE_KERNEL(f16, half)
 WIDE_WRITE_KERNEL(f32, float)
 
+// Every stream of a row starts as that row's embedding.
+#define WIDE_INIT_KERNEL(SUFFIX, T)                                            \
+kernel void wide_init_##SUFFIX(                                                \
+    device const half* x       [[buffer(0)]],  /* [rows, D] */                 \
+    device T*          streams [[buffer(1)]],  /* [rows, S, D] */              \
+    constant uint&     D       [[buffer(2)]],                                  \
+    constant uint&     S       [[buffer(3)]],                                  \
+    uint2 gid [[thread_position_in_grid]]                                      \
+) {                                                                            \
+    if (gid.x >= D) return;                                                    \
+    const T v = T(x[gid.y * D + gid.x]);                                       \
+    for (uint s = 0; s < S; ++s) streams[(gid.y * S + s) * D + gid.x] = v;     \
+}
+
+WIDE_INIT_KERNEL(f16, half)
+WIDE_INIT_KERNEL(f32, float)
+
 // ----------------------------------------------------------------------------
 // Clamped squared ReLU over n halfs (in place when x == out). precise::tanh
 // because the fast form is not specified out to |x / clamp| near FP16's
