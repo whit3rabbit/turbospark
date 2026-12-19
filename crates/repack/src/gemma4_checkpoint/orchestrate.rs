@@ -23,6 +23,10 @@ pub struct Gemma4RepackOutput {
     pub resident: Vec<ResidentEntrySpec>,
     pub layers: Vec<LayerBlobs>,
     pub expert_stride: u64,
+    /// `mistral_large5`'s MTP head experts and their own stride, written after
+    /// `layers` as the layout's `mtpLayers` entry. Its residents are already
+    /// in `resident`.
+    pub mtp_layer: Option<(LayerBlobs, u64)>,
     pub excluded_multimodal: Vec<String>,
     /// One `(tensor, values that lost bits)` row per source tensor this walk
     /// had to narrow to BF16, including Qwen2's F16 companion planes. See
@@ -81,7 +85,14 @@ pub fn orchestrate_gemma4_checkpoint_sharded(
     // the install, with no flag and no manifest field to disagree with the
     // bytes: whether an install has a drafter is answered by whether
     // `mtp.fc.weight` is in the resident index.
-    if !plan.mtp_bases.is_empty() {
+    let mut mtp_layer = None;
+    if let Some(head) = super::mistral5_mtp::read_head(shards, &plan, quant, arch)? {
+        resident.entries.extend(head.resident.entries);
+        resident
+            .lossy_narrowing
+            .extend(head.resident.lossy_narrowing);
+        mtp_layer = Some((head.experts, head.stride));
+    } else if !plan.mtp_bases.is_empty() {
         let head = super::mtp::read_mtp_entries(shards, &plan.mtp_bases)?;
         resident.entries.extend(head.entries);
         resident.lossy_narrowing.extend(head.lossy_narrowing);
@@ -118,8 +129,8 @@ pub fn orchestrate_gemma4_checkpoint_sharded(
     let expert_stride = expert_stride_from_headers(shards, arch, quant, &plan.routed)?;
     let mut layers = Vec::new();
     if !plan.routed.is_empty() {
-        // From the first MoE layer: see `expert_stride_from_headers`.
-        for layer in arch.num_dense_leading_layers as usize..arch.num_layers as usize {
+        // The routed layers only: see `expert_stride_from_headers`.
+        for layer in arch.routed_layers() {
             let (blobs, _used) = plan_one_expert_layer(shards, arch, quant, &plan.routed, layer)?;
             layers.push(blobs);
         }
@@ -144,6 +155,7 @@ pub fn orchestrate_gemma4_checkpoint_sharded(
         resident: resident.entries,
         layers,
         expert_stride,
+        mtp_layer,
         excluded_multimodal,
         lossy_narrowing: resident.lossy_narrowing,
         vision,
@@ -368,6 +380,12 @@ fn int8_force_targets(family: ModelFamily) -> &'static [&'static str] {
         // the router GEMV reads, exactly as Flint's BF16 one is. The ranking
         // this produces is a property to measure against the F16 original.
         ModelFamily::Deepseek2 => &[".mlp.gate.weight"],
+        // `mistral_large5`'s router is a raw BF16 [512, hidden] gate, forced
+        // to the INT8 affine the router GEMV reads, as Flint's. Its top-10 of
+        // 512 with a score-space bias is selection-sensitive, so the ranking
+        // is a property to MEASURE against the BF16 original before any
+        // quality claim.
+        ModelFamily::MistralLarge5 => &[".mlp.gate.weight"],
         _ => &[],
     }
 }
@@ -485,6 +503,22 @@ fn read_one_resident_entry(
 ) -> Result<(ResidentEntrySpec, Vec<(String, usize)>), Gemma4Error> {
     let t = shards.info(name)?;
     let base = name.strip_suffix(".weight").unwrap_or(name);
+    // `parse_mistral_large5_quantization` re-expresses an affine-default
+    // block as mxfp4-default with affine overrides, which is exact only while
+    // every quantized trunk tensor carries its own entry. One that does not
+    // resolves to mxfp4 here; refuse it rather than decode affine codes as
+    // E2M1.
+    if t.dtype == "U32"
+        && name.ends_with(".weight")
+        && arch.family == ModelFamily::MistralLarge5
+        && quant.is_mxfp4(base)
+    {
+        return Err(Gemma4Error::UnsupportedDtype {
+            tensor: name.to_string(),
+            dtype: "a quantized trunk tensor with no per-tensor quantization entry                     (mistral_large5 admits mxfp4 on routed experts only)"
+                .to_string(),
+        });
+    }
     if t.dtype == "U32" && name.ends_with(".weight") && quant.is_mxfp4(base) {
         // No resident MXFP4 GEMV exists, so the matrix is written as the
         // BF16 it decodes to, which is exact (`mlx_mxfp4`'s header).
@@ -548,6 +582,22 @@ fn read_one_resident_entry(
             super::narrow::quantize_gating_matrix_int8(shards, name, &t.dtype, (rows, cols))?,
             Vec::new(),
         ))
+    } else if arch.family == ModelFamily::MistralLarge5 && is_mistral5_fp32_tensor(name) {
+        // Kept exact. `router_biases` is added to sigmoid scores before the
+        // top-k, and on the published checkpoint every one of its values
+        // loses bits in BF16, enough to flip a near tie. Its siblings
+        // (wide-residual logits, `A_log`, `dt_bias`) are few and the kernels
+        // take FP32, so one rule covers them all.
+        let values = super::narrow::decode_raw_to_f32(name, &t.dtype, &shards.read(name)?)?;
+        Ok((
+            ResidentEntrySpec::Raw(RawTensorSpec {
+                name: name.to_string(),
+                dtype: crate::resident_writer::DTYPE_FP32,
+                bytes: values.iter().flat_map(|v| v.to_le_bytes()).collect(),
+                shape: shape4(&t.shape),
+            }),
+            Vec::new(),
+        ))
     } else {
         // NARROWED, not tagged. The deleted `raw_dtype_tag` recorded F16
         // or F32 and nothing downstream reads either tag: every consumer
@@ -571,6 +621,12 @@ fn read_one_resident_entry(
             losses,
         ))
     }
+}
+
+/// `mistral_large5`'s F32 tensors: the parameters with no `.weight` or `.bias`
+/// suffix (wide-residual logits, `A_log`, `dt_bias`, `router_biases`).
+fn is_mistral5_fp32_tensor(name: &str) -> bool {
+    !name.ends_with(".weight") && !name.ends_with(".bias")
 }
 
 /// Reads one MLX mxfp4 `(weight, scales)` pair and returns it as a raw BF16

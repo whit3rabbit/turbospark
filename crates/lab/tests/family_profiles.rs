@@ -95,6 +95,7 @@ fn profile_when_tags_are_tags_coverage_can_produce() {
             ModelFamily::Gemma3 => model_io::gemma3_1b(),
             ModelFamily::Inkling2Loop => model_io::inkling2_mini(),
             ModelFamily::Gemma2 => model_io::gemma2_2b(),
+            ModelFamily::MistralLarge5 => model_io::mistral5_nano_95b_a7b(),
         };
         arch.family = f;
         let s = turbospark_lab::kernel::Subject {

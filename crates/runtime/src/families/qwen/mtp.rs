@@ -98,6 +98,9 @@ impl RealForwardRunner {
         if self.qwen4_mtp_open() {
             return self.qwen4_mtp_step(next_token, position, 0, Some(logits));
         }
+        if self.mistral5_mtp().is_some() {
+            return self.mistral5_mtp_step(next_token, position, logits);
+        }
         self.mtp_step(next_token, position, 0, Some(logits))
     }
 
@@ -117,6 +120,11 @@ impl RealForwardRunner {
     ) -> Result<(), RealForwardError> {
         if self.qwen4_mtp_open() {
             return self.qwen4_mtp_step(next_token, position, 0, None);
+        }
+        // Its trunk passes cache the head's rows as they start, and a row
+        // made from a draft is never kept (`families/mistral5/mtp.rs`).
+        if self.mistral5_mtp().is_some() {
+            return Ok(());
         }
         self.mtp_step(next_token, position, 0, None)
     }
@@ -432,6 +440,10 @@ impl RealForwardRunner {
         if self.qwen4_mtp_open() {
             return self.qwen4_mtp_rewind_to(position);
         }
+        if self.mistral5_mtp().is_some() {
+            self.mistral5_mtp_rewind_to(position);
+            return Ok(());
+        }
         let mtp = self.real_mtp.as_mut().ok_or_else(|| {
             RealForwardError::Unsupported("no MTP head state to rewind".to_string())
         })?;
@@ -449,6 +461,9 @@ impl RealForwardRunner {
     pub fn mtp_kv_position(&self) -> usize {
         if self.qwen4_mtp_open() {
             return self.qwen4_mtp_kv_position();
+        }
+        if self.mistral5_mtp().is_some() {
+            return self.mistral5_mtp_kv_position();
         }
         self.real_mtp.as_ref().map_or(0, |m| m.kv_position())
     }
@@ -754,12 +769,21 @@ impl RealForwardRunner {
                 );
             }
         }
+        if self.real_mistral5.is_some() {
+            return match self.mistral5_mtp() {
+                Some(_) => None,
+                None => crate::families::mistral5::closed_head_blocker(&self.index),
+            };
+        }
         MtpState::speculation_blocker(&self.index, &self.arch, self.real_mtp.is_some())
     }
 
     pub fn mtp_draft_depth(&self) -> usize {
         if self.qwen4_mtp_open() {
             return self.qwen4_mtp_depth();
+        }
+        if self.mistral5_mtp().is_some() {
+            return self.mistral5_mtp_depth();
         }
         self.real_mtp.as_ref().map_or(0, |m| m.depth)
     }

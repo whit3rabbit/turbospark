@@ -115,6 +115,15 @@ pub const fn protocol_parameters(family: ModelFamily) -> ProtocolParameters {
             max_context: 8192,
             max_new: 4096,
         },
+        // `mistral_large5`, provisional: the template defaults to
+        // `reasoning_effort: high` and emits a `[THINK]` block first, so the
+        // shared 1,024 budget is expected to truncate it (the `muse_glimmer`
+        // lesson). No decode flow yet; freeze only after real completions.
+        ModelFamily::MistralLarge5 => ProtocolParameters {
+            family,
+            max_context: 8192,
+            max_new: 4096,
+        },
         // The shared protocol, and what every frozen row in
         // `docs/BENCHMARKS.md` was measured at.
         // `qwen3_5` is here on the TOKENIZER's evidence rather than on a

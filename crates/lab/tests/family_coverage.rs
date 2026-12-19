@@ -34,6 +34,7 @@ fn arch_for(f: ModelFamily) -> ArchConfig {
         ModelFamily::Gemma3 => model_io::gemma3_1b(),
         ModelFamily::Inkling2Loop => model_io::inkling2_mini(),
         ModelFamily::Gemma2 => model_io::gemma2_2b(),
+        ModelFamily::MistralLarge5 => model_io::mistral5_nano_95b_a7b(),
     };
     a.family = f;
     a
@@ -131,17 +132,19 @@ fn deepseek2_gets_latent_projections_not_generic_attention() {
 }
 
 #[test]
-fn drafters_are_qwen_qwen4exp_and_inkling_only() {
+fn drafters_are_qwen_qwen4exp_inkling_and_mistral5_only() {
     for f in ModelFamily::ALL {
         let fa = facts(f);
         // Qwen's MTP head and DFlash2; qwen4_exp's grafted, opt-in MTP head;
-        // Inkling 2's DSpark block drafter.
+        // Inkling 2's DSpark block drafter; mistral_large5's bundled, opt-in
+        // MTP head.
         let has = matches!(
             f,
             ModelFamily::QwenGdnDense
                 | ModelFamily::QwenGdnMoe
                 | ModelFamily::Qwen4Exp
                 | ModelFamily::Inkling2Loop
+                | ModelFamily::MistralLarge5
         );
         assert_eq!(!fa.drafters.is_empty(), has, "{f:?}");
         if matches!(

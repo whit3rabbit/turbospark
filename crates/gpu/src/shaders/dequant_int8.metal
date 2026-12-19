@@ -105,6 +105,43 @@ kernel void dequant_int8_gemv_simd(
     }
 }
 
+// PORT-LOCAL: `dequant_int8_gemv_simd` with the accumulator stored as FP32.
+// `mistral_large5` reads its logits in FP32, and near a logit of 20 a half
+// steps by 1/64, enough to tie tokens the reference separates. A copy, so the
+// kernel every other family runs compiles to the code it always did.
+[[kernel, max_total_threads_per_threadgroup(256)]]
+kernel void dequant_int8_gemv_f32_simd(
+    device const uint8_t* W      [[buffer(0)]],
+    device const bfloat*  scales [[buffer(1)]],
+    device const bfloat*  biases [[buffer(2)]],
+    device const half*    x      [[buffer(3)]],
+    device float*         y      [[buffer(4)]],
+    constant uint&        M      [[buffer(5)]],
+    constant uint&        N      [[buffer(6)]],
+    uint                  tg_idx [[threadgroup_position_in_grid]],
+    uint                  sg_idx [[simdgroup_index_in_threadgroup]],
+    uint                  lane   [[thread_index_in_simdgroup]]
+) {
+    const uint row = tg_idx * kRowsPerTGInt8 + sg_idx;
+    if (row >= M) return;
+    const uint n_groups = N / kInt8GroupSize;
+    device const uint8_t* W_row = W      + ulong(row) * N;
+    device const bfloat*  s_row = scales + row * n_groups;
+    device const bfloat*  b_row = biases + row * n_groups;
+
+    float acc = 0.0f;
+    for (uint g = 0; g < n_groups; ++g) {
+        const uint i0 = g * kInt8GroupSize + lane * 2;
+        const float x0 = float(x[i0]);
+        const float x1 = float(x[i0 + 1]);
+        const float dot_qx = float(uint(W_row[i0])) * x0 + float(uint(W_row[i0 + 1])) * x1;
+        acc = fma(float(s_row[g]), dot_qx, acc);
+        acc = fma(float(b_row[g]), x0 + x1, acc);
+    }
+    acc = simd_sum(acc);
+    if (lane == 0) y[row] = acc;
+}
+
 [[kernel, max_total_threads_per_threadgroup(256)]]
 kernel void shared_int8_gate_up_act_simd(
     device const uint8_t* gateW      [[buffer(0)]],

@@ -679,6 +679,79 @@ kernel void moe_phase2_down_reduce_k8_mxfp4(
     }
 }
 
+// ---------------------------------------------------------------------------
+// The GATELESS MXFP4 pair (`mistral_large5`): experts hold `up` and `down`
+// and no gate, the activation is the clamped squared ReLU, and the router
+// takes ten slots. New kernels rather than another mode of the pair above:
+// phase 1 there reads a gate row this blob does not carry, and phase 2 there
+// reduces exactly eight SIMD groups.
+// ---------------------------------------------------------------------------
+
+// acts[slot * F + f] = crelu2(half(up_f(x))). The projection rounds to half
+// BEFORE the clamp, as the separate GEMV + `crelu2_fp16` (mistral5.metal)
+// composition would: volatile keeps fast-math from eliding the rounding.
+[[kernel, max_total_threads_per_threadgroup(256)]]
+kernel void moe_phase1_up_crelu2_mxfp4(
+    device const RoutedBlobs& routed          [[buffer(0)]],
+    constant ExpertOffsets&   routed_offsets  [[buffer(1)]],
+    device const half*        x               [[buffer(2)]],
+    device half*              acts            [[buffer(3)]],
+    constant uint&            D               [[buffer(4)]],
+    constant uint&            F               [[buffer(5)]],
+    constant uint&            top_k           [[buffer(6)]],
+    constant float&           clamp_scale     [[buffer(7)]],
+    uint                      tg_idx          [[threadgroup_position_in_grid]],
+    uint                      sg_idx          [[simdgroup_index_in_threadgroup]],
+    uint                      lane            [[thread_index_in_simdgroup]]
+) {
+    constexpr uint rows_per_tg = 8;
+    const uint rowg = tg_idx * rows_per_tg + sg_idx;
+    if (rowg >= top_k * F) return;
+    const uint slot = rowg / F;
+    const uint f = rowg % F;
+
+    const float up = dequant_mxfp4_row_simd(
+        routed.blob[slot] + routed_offsets.up_W_off + f * mxfp4_row_bytes(D), x, D, lane);
+    if (lane != 0) return;
+    volatile half u = half(up);
+    volatile half c = half(clamp_scale * precise::tanh(float(u) / clamp_scale));
+    const half r = max(half(c), half(0.0h));
+    acts[slot * F + f] = r * r;
+}
+
+// y[d] = sum over slots, in slot order, of routing_w[slot] * down_d(acts[slot]).
+// One SIMD group per slot, so the host dispatches top_k * 32 threads. No
+// residual seed: this sum is the latent output and goes through a norm and an
+// up projection before anything is added to it.
+constant constexpr uint kMxfp4SumMaxSlots = 16;  // MAX_STREAMED_EXPERTS
+
+[[kernel, max_total_threads_per_threadgroup(512)]]
+kernel void moe_phase2_down_sum_mxfp4(
+    device const RoutedBlobs& routed          [[buffer(0)]],
+    constant ExpertOffsets&   routed_offsets  [[buffer(1)]],
+    device const half*        acts            [[buffer(2)]],
+    device const half*        routing_w       [[buffer(3)]],
+    device half*              y               [[buffer(4)]],
+    constant uint&            F               [[buffer(5)]],
+    uint                      d               [[threadgroup_position_in_grid]],
+    uint                      slot            [[simdgroup_index_in_threadgroup]],
+    uint                      lane            [[thread_index_in_simdgroup]],
+    uint                      slots           [[simdgroups_per_threadgroup]]
+) {
+    threadgroup float partial[kMxfp4SumMaxSlots];
+    const float value = dequant_mxfp4_row_simd(
+        routed.blob[slot] + routed_offsets.down_W_off + d * mxfp4_row_bytes(F),
+        acts + slot * F, F, lane);
+    if (lane == 0) partial[slot] = float(routing_w[slot]) * value;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    if (slot == 0 && lane == 0) {
+        float acc = 0.0f;
+        for (uint k = 0; k < slots; ++k) acc += partial[k];
+        y[d] = half(acc);
+    }
+}
+
 // The Swift candidate uses these IQ codebooks on routed gate/up rows. Reuse
 // the row decoders from `dequant_iq.metal`, which is concatenated before
 // this file, to keep the dense and MoE readers on one format implementation.

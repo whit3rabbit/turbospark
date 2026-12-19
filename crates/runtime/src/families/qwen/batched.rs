@@ -114,6 +114,10 @@ impl RealForwardRunner {
         if self.real_qwen4.is_some() {
             return self.verify_real_qwen4(tokens, start_position, logits);
         }
+        // mistral_large5 likewise (`families/mistral5/mtp.rs`).
+        if self.real_mistral5.is_some() {
+            return self.verify_real_mistral5(tokens, start_position, logits);
+        }
         // THE VISION-BLIND REFUSAL, and the defense-in-depth half of the
         // blockers' vision arm: this pass embeds every row from the token
         // table and rotates at the raw position, so a vision prompt would be

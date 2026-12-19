@@ -224,7 +224,8 @@ impl RealChatModel {
         // the `--session-slots` check and the vision pixel budget below.
         let committed = open_context.committed;
         if let Some(mtp) = open_context.mtp {
-            eprintln!("mtp: the qwen4_exp draft head counts {mtp} against this window");
+            let family = arch.family.as_str();
+            eprintln!("mtp: the {family} draft head counts {mtp} against this window");
         }
         // Parked session caches are allocated by the runner at open, so they
         // are spoken for both by the admission check below and by the vision
@@ -660,7 +661,7 @@ impl RealChatModel {
     /// skipped: the chunked driver handles vision rows (its dense-qwen
     /// prefill mirrors this arm's tower blit and mRoPE dispatch), so an
     /// image prompt takes the same `supports_chunked_prefill` check and the
-    /// same `DEFAULT_CHUNK_SIZE` the text arm uses. The seam difference is
+    /// same default chunk the text arm uses. The seam difference is
     /// granularity only -- prefill cancellation lands on a chunk boundary
     /// (still honored) and `Prefill` progress coarsens to one event per
     /// chunk -- and the exec loop ignores `Prefill` events anyway.
@@ -803,6 +804,7 @@ impl RealChatModel {
             }
         }
 
+        let chunk_tokens = runner.default_prefill_chunk();
         let result = if runner.supports_chunked_prefill() {
             run_raw_completion_chunked_cancellable(
                 &mut *runner,
@@ -811,7 +813,7 @@ impl RealChatModel {
                 config,
                 self.context.resolved,
                 self.vocab_size,
-                foundation::DEFAULT_CHUNK_SIZE as usize,
+                chunk_tokens,
                 cancel,
                 &mut *on_progress,
             )
@@ -1014,6 +1016,7 @@ impl ChatModel for RealChatModel {
             _ => {
                 let mut runner = self.locked_runner();
                 if runner.supports_chunked_prefill() {
+                    let chunk_tokens = runner.default_prefill_chunk();
                     return run_raw_completion_chunked_cancellable(
                         &mut *runner,
                         &self.tokenizer,
@@ -1021,7 +1024,7 @@ impl ChatModel for RealChatModel {
                         config,
                         self.context.resolved,
                         self.vocab_size,
-                        foundation::DEFAULT_CHUNK_SIZE as usize,
+                        chunk_tokens,
                         cancel,
                         &mut *on_progress,
                     );

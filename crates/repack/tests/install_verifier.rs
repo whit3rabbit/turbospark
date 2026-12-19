@@ -51,6 +51,7 @@ fn toy_arch() -> model_io::ArchConfig {
         vision: model_io::VisionConfig::NONE,
         short_conv_kernel_size: 0,
         rope_freq_factors: Vec::new(),
+        mistral5: model_io::Mistral5Config::NONE,
         ple: model_io::PleConfig::NONE,
     }
 }

@@ -616,6 +616,69 @@ stays lossless at blocks 2 and 4. The fixture case covers both priming modes
 on the scalar arm; plain q/k norms on the head, a dropped row-0 copy, or
 every row's hidden state read from row 0 each fail it.
 
+## The `mistral_large5` head (2026-12-19)
+
+Another family, another head (`families/mistral5/mtp.rs`, transcribed from
+jundot/omlx#6567). It is one single-stream layer: NoPE attention with an
+indexer of its own, then a latent MoE with its own 512 experts, streamed like
+the trunk's. It reads the embedding first and the trunk's row second, where
+the Qwen heads do the reverse, and the trunk's row is the one after the final
+norm.
+
+- **Installs carry it.** A pull writes the head's residents as
+  `language_model.mtp.*` and its experts as one `mtpLayers` entry in
+  `packed_experts/layout.json`. An install written before this has none and
+  needs another pull.
+- **Drafting is opt-in**: `--speculative N --speculative-drafter mtp` or
+  `TURBOSPARK_MTP_DRAFT=N`, N up to 15. `auto` leaves it closed, because a
+  verify reads every drafted token's experts. `docs/SPEEDUP_PLAYBOOK.md`,
+  "Mistral 5 MTP", has the price.
+- **A cached row needs no attention and no experts.** Later rows read only its
+  K, V and indexer key, all from the layer's input, so each trunk pass caches
+  the rows the head is behind by as it starts. Plain decode does the same, and
+  a later turn can draft from there.
+- **A verify is the chunk driver**, with logits for every row and a copy of the
+  recurrent state after each row but the last. Dropping rejected rows swaps a
+  buffer and rewinds the KV cursor. Nothing is run again.
+
+`crates/runtime/tests/mistral5_mtp.rs` holds the head to a CPU transcription
+of the reference, and the verify, rollback, prefix reuse and both loops to
+plain decode, bit for bit, on a synthetic install. Those weights are untrained,
+so it says nothing about how often a real draft is accepted.
+
+On the real checkpoint (NemoChonk Nano oQ4e, M4 Max 36 GB, 16 expert slots,
+streamed, greedy, 128 tokens per run) every drafted run printed plain decode's
+text, as did a 3,047-token prompt past the sparse-attention budget (64 tokens).
+
+Paired on AC, depth 1 helps one prompt of three (tslab experiment
+`mistral5-mtp-20261219`, 3 clean pairs each, context 4096, change in decode
+tok/s against plain):
+
+| prompt | depth 1 | 95% CI | verdict | adaptive, cap 3 |
+|---|---:|---:|---|---|
+| reasoning (train problem) | +10.3% | +8.9% to +12.3% | win | +9.5%, 2 clean pairs, inconclusive |
+| code (merge two lists) | -8.9% | -17.6% to -7.9% | loss | -2.1%, inside the noise floor |
+| short explanation | -3.6% | -6.4% to -2.8% | loss | -15.6%, 2 clean pairs, inconclusive |
+
+The output digest was the same in every run of a prompt. Depth 1 took 97 to
+99 MiB more memory. Only the code prompt has a null run behind its floor
+(3.4%); the others use the 2% default. These runs did not record acceptance.
+`auto` stays closed: the sign depends on the prompt.
+
+Acceptance and depth 2 come from earlier runs, one each and **on battery**, so
+their speeds are not a verdict:
+
+| prompt | plain tok/s | depth 1 tok/s | accepted | depth 2 tok/s | accepted, by position |
+|---|---:|---:|---:|---:|---:|
+| code | 11.8 | 12.0 | 81% | 10.7 | 73%, 73% |
+| story | 11.9 | 10.8 | 61% | not run | |
+| explanation | 11.6 | 10.3 | 53% | 8.4 | 52%, 42% |
+
+A depth 1 round took about 1.8 plain steps and a depth 2 round about 2.5, so
+depth 1 breaks even near 80%. `--speculative adaptive` uses those two costs to
+fall back to plain steps. The install all of these ran on got its head from a
+one-off graft through the installer's own reader, not a full pull.
+
 ## Sources
 
 - Head weights, standalone: `mlx-community/Qwen3.8-27B-MTP-4bit` (31 tensors, INT4 affine group 64)

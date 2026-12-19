@@ -113,7 +113,9 @@ pub struct PhaseCounters {
     /// Mapped preparation bytes are logical page spans, not physical I/O.
     pub qwen_shared_submissions: u64,
     /// Routed prefill sub-batches whose experts were read while the previous
-    /// one ran (`TURBOSPARK_ROUTED_BATCH_OVERLAP`).
+    /// one ran (`TURBOSPARK_ROUTED_BATCH_OVERLAP`), and Mistral 5 decode
+    /// layers whose experts were read while their mixer ran
+    /// (`TURBOSPARK_MISTRAL5_DECODE_OVERLAP`).
     pub routed_read_aheads: u64,
     /// Routed prefill sub-batches the expert-grouped pair ran
     /// (`TURBOSPARK_QWEN4_GROUPED_MOE`).

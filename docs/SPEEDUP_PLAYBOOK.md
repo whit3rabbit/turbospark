@@ -1618,6 +1618,8 @@ row, a parity test, and a `tslab project` price before the model run.
    the gap is made of"). A kernel that is fast at one row and linear in
    rows caps the drafter at block 2. Report the 1-row cost against the GEMV
    too, because decode pays it on every token if decode shares the kernel.
+   A per-row cost that stays flat as rows grow means the weight read is not
+   being shared: try compile-time row counts (Next work, item 9).
 8. Say which pass the kernel serves (prefill, decode, verify, drafter) and
    measure that pass. A prefill kernel can win on a 3K prompt and do nothing
    for decode tok/s. A verify kernel shows in ms per round
@@ -1869,6 +1871,88 @@ command buffer (`qwen4_shared_cb`) and the PLE row prefetch
 - **Evaluator gap.** The qwen4 flow writes no decode digest, so a
   `bit_exact` sweep there checks nothing at whole-model level. Adding the
   digest to that flow's run record would make the label true.
+
+### 9. What the Mistral 5 prompt path adds (2026-12-18)
+
+`families/mistral5/prefill.rs` on NemoChonk 95B (512 experts, top 10,
+streamed, 16 slots). Design: `docs/BATCHED_PREFILL.md`, "Mistral 5". Both
+steps are bit-identical to the token walk. **Neither has a tslab verdict**: the
+driver has 2 clean pairs and the reorder 1, where 3 are needed, so every rate
+here is indicative (M4 Max, AC, page-cache class unmeasured). Findings
+`mistral_large5.chunked-prefill-2026-12-18` and
+`mistral_large5.prefill-router-first-2026-12-18`.
+
+- **Streamed experts want expert-major prefill, and it can stay bit-exact.**
+  Read each expert once per chunk, run it over every row that picked it, keep
+  each (row, rank) term apart, then sum a row's terms in rank order. The clean
+  pairs read 5.5x and 6.4x the walk on 465 tokens. This is the half item 8
+  calls missing, without a KL bound. It costs a buffer of one FP32 output row
+  per (row, rank) pair.
+- **Fix the row count of a grouped kernel at compile time.** With a runtime
+  count, one routed pair cost 91 us alone and 74 us in a group of 16, so
+  sharing the weight read bought almost nothing. One kernel per width (1, 2,
+  4, 8, 16) reads 29 and 6.4 us with the same bits. The likely cause is that a
+  runtime-sized loop keeps its accumulators in stack memory; only the cost was
+  measured. Rerun with `grouped_pair_gpu_time_by_chunk_width`, an ignored test
+  in `crates/gpu/tests/mistral5_prefill_parity.rs`.
+- **If the router does not read the mixer's output, route first.** The expert
+  reads then overlap the mixer. Spread the mixer's blocks between the expert
+  banks: a bank queued behind the whole mixer cannot free its slots. The one
+  clean pair read 105.7 to 130.3 tok/s on 3,047 tokens. Seen first in the
+  chonk.cpp patches for the same model. It applies only where the reference
+  routes on a value from before the mixer, as this family's shortcut does. In
+  a family that routes on the mixer's output it would change the model.
+- **The same order speeds up plain decode.** A step commits the mixer, reads
+  the experts beside it, then runs them. tslab: **win, +17.9% decode (95% CI
+  +15.6% to +20.8%, 3 clean pairs)** on a 465-token prompt and 96 decoded
+  tokens, 16 slots streamed, M4 Max 36 GB on AC, null floor 1.3%, peak
+  footprint unchanged, one digest over all 22 runs (experiment
+  `mistral5-decode-overlap-20261219`, record `1797691339750-94626-24`). On by
+  default; `TURBOSPARK_MISTRAL5_DECODE_OVERLAP=0` restores the old order.
+- **Overlap hides races.** Once the mixer ran between banks, a mutant that let
+  a bank overwrite slots still being read stopped failing the output tests on
+  a small fixture. Assert slot disjointness on the host, and make in-flight
+  passes wait on drop so an error cannot race a reset.
+- **Chunk size is a cancel-latency setting too.** Longer chunks keep cutting
+  expert reads, but a cancel is seen only between chunks. Choose a streamed
+  family's default from both.
+
+#### Mistral 5 MTP: priced, then built opt-in (2026-12-19)
+
+Priced before the head existed, against the decode step as it was before it
+routed first.
+
+A chunk driver that runs M tokens as a verify must prices speculation before
+any drafter exists. `crates/bench/tests/mistral5_verify_price.rs` timed it over
+the model's own greedy text: 48 tokens, two protocol prompts, 16, 32 and 64
+slots, M4 Max 36 GB, AC, experts streamed. Not a tslab verdict. Four of the 64
+timed arms read 30% to 80% slow and are left out, also as the base of a ratio.
+
+| Pass | ms | Plain steps |
+|---|---|---|
+| decode step | 94 to 104 | 1 |
+| one token, routed before the mixer | 84 to 92 | 0.88 to 0.94 |
+| 2 tokens | 136 to 161 | 1.4 to 1.5 |
+| 3 tokens | 196 to 225 | 2.0 to 2.2 |
+| 4 tokens | 242 to 283 | 2.5 to 2.8 |
+
+Expert reads per token do not fall as M grows (160 to 188 at 16 slots, 78 to 97
+at 64), because the slot cache already catches what neighbouring tokens share.
+Reads are about half of a step, so a verify saves GPU time only.
+
+A round also needs M - 1 more output heads (about 4 ms each) and a draft step
+per token (one routed layer and a head, about 8 ms, estimated). Depth 1 then
+costs about 1.6 steps and breaks even near 60% acceptance; depth 3 costs about
+3.0 and needs about 80%. At the 80% the reference reports, depth 1 could gain
+about 12% and depth 3 nothing, before the recurrent-state snapshot. Routing
+before the mixer in plain decode has since gained more than that with no
+acceptance risk, and the shorter step moves depth 1's break-even to roughly 80%
+to 90% (the probe's reading and the tslab one). So `auto` leaves the head
+closed, and a named depth opens it. First runs of the built head agree: a
+depth 1 round took about 1.8 steps and 53% to 81% of drafts were accepted on
+battery; paired on AC, depth 1 won on one prompt of three (`docs/MTP.md`). The answer is for streamed experts: a
+Mac that holds all of them in memory pays no reads, and the reference's 1.5x
+was measured on one.
 
 ## SPEEDUP-IMPROVE first pass (2026-11-26)
 

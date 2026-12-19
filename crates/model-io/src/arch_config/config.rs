@@ -1,7 +1,7 @@
 use super::family::ModelFamily;
 use super::sub_configs::{
-    CompressedAttentionConfig, HyperConnectionConfig, LinearAttentionConfig, MlaConfig, PleConfig,
-    RopeScalingConfig, VisionConfig,
+    CompressedAttentionConfig, HyperConnectionConfig, LinearAttentionConfig, Mistral5Config,
+    MlaConfig, PleConfig, RopeScalingConfig, VisionConfig, ML5_FFN_MOE,
 };
 
 /// `full_attention_layer_mask` values: 0 = sliding-window attention, 1 =
@@ -9,7 +9,11 @@ use super::sub_configs::{
 /// sparse attention (CSA), 4 = heavily compressed attention (HCA), 5 =
 /// multi-head latent attention (MLA, `deepseek2`), 6 = gated short
 /// convolution (`lfm3`; no KV, a fixed `short_conv_kernel_size - 1` row
-/// tail instead).
+/// tail instead), 7 = gated DeltaProduct linear attention
+/// (`mistral_large5`; GDN with `mistral5.num_householder` delta steps per
+/// token). 7 is its own code rather than 2 because the GDP conv width and
+/// projection split depend on the Householder count: a GDN helper reading
+/// code 2 would size it wrong, where an unknown code is refused.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArchConfig {
     /// Model hidden dimension size.
@@ -150,6 +154,12 @@ pub struct ArchConfig {
     /// manifest minor 2, so a reader that predates the field refuses it by
     /// version instead of decoding with unscaled frequencies.
     pub rope_freq_factors: Vec<f32>,
+    /// The `mistral_large5` extension, or [`Mistral5Config::NONE`].
+    ///
+    /// Resolved explicitly to `NONE` when the manifest omits it, never to a
+    /// Gemma value, for the reason [`Self::vision`] states (AGENTS.md Gotcha
+    /// 24). `build_manifest_json` writes it unconditionally.
+    pub mistral5: Mistral5Config,
 }
 
 impl ArchConfig {
@@ -249,6 +259,42 @@ impl ArchConfig {
     /// Returns true if model contains MLA layers.
     pub fn has_mla_layers(&self) -> bool {
         self.full_attention_layer_mask.contains(&5)
+    }
+    /// Returns true if layer at index runs gated DeltaProduct (mask 7).
+    pub fn layer_is_gdp(&self, layer: usize) -> bool {
+        self.full_attention_layer_mask[layer] == 7
+    }
+    /// Returns true if model contains gated DeltaProduct layers.
+    pub fn has_gdp_layers(&self) -> bool {
+        self.full_attention_layer_mask.contains(&7)
+    }
+    /// Layer indices that own a routed-expert blob file, in file order.
+    ///
+    /// Every family but `mistral_large5` routes every layer from the dense
+    /// lead on. `mistral_large5` interleaves dense and FFN-less layers with
+    /// MoE ones, so its routed layers come from `mistral5.ffn_layer_kinds`.
+    /// The blob writer, the layout and the runtime all index blob files by
+    /// position in THIS list, so they cannot disagree about which layer a
+    /// file belongs to.
+    pub fn routed_layers(&self) -> Vec<usize> {
+        if self.mistral5.is_active() {
+            return self
+                .mistral5
+                .ffn_layer_kinds
+                .iter()
+                .enumerate()
+                .filter(|(_, &k)| k == ML5_FFN_MOE)
+                .map(|(i, _)| i)
+                .collect();
+        }
+        let lead = self.num_dense_leading_layers.max(0) as usize;
+        let n = self.num_layers.max(0) as usize;
+        (lead.min(n)..n).collect()
+    }
+    /// Position of `layer` in [`Self::routed_layers`], or `None` when the
+    /// layer has no routed experts.
+    pub fn routed_position(&self, layer: usize) -> Option<usize> {
+        self.routed_layers().iter().position(|&l| l == layer)
     }
     /// Hash-routed MoE layer: expert selection is `tid2eid[token]`.
     pub fn layer_is_hash_routed(&self, layer: usize) -> bool {

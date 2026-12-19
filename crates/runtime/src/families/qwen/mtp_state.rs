@@ -468,6 +468,7 @@ impl MtpDraftPolicy {
 /// head is an error rather than a reason to decline.
 pub fn install_has_mtp_head(index: &ResidentIndex) -> bool {
     index.entries.contains_key(FC)
+        || crate::families::mistral5::install_has_mistral5_mtp_head(index)
 }
 
 #[cfg(test)]

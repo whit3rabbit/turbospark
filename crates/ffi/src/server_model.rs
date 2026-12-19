@@ -171,7 +171,7 @@ impl FfiChatModel {
     /// drafter, so composing the two would be untested code on an
     /// unreachable path. Chunked prefill is NOT skipped, also matching the
     /// standalone server: an image prompt takes the same
-    /// `supports_chunked_prefill` check and the same `DEFAULT_CHUNK_SIZE`
+    /// `supports_chunked_prefill` check and the same default chunk
     /// the text arm in `run_completion` uses.
     fn run_with_images(
         &self,
@@ -319,6 +319,7 @@ impl FfiChatModel {
         }
 
         let combined = self.cancel_or_stopped(cancel);
+        let chunk_tokens = runner.default_prefill_chunk();
         let result = if runner.supports_chunked_prefill() {
             run_raw_completion_chunked_cancellable(
                 runner.as_mut(),
@@ -327,7 +328,7 @@ impl FfiChatModel {
                 config,
                 self.core.max_context,
                 vocab_size,
-                foundation::DEFAULT_CHUNK_SIZE as usize,
+                chunk_tokens,
                 &combined,
                 on_progress,
             )
@@ -586,6 +587,7 @@ impl ChatModel for FfiChatModel {
             #[cfg(target_os = "macos")]
             (Engine::Real(runner), None) => {
                 if runner.supports_chunked_prefill() {
+                    let chunk_tokens = runner.default_prefill_chunk();
                     run_raw_completion_chunked_cancellable(
                         runner.as_mut(),
                         &self.core.tokenizer,
@@ -593,7 +595,7 @@ impl ChatModel for FfiChatModel {
                         config,
                         self.core.max_context,
                         vocab_size,
-                        foundation::DEFAULT_CHUNK_SIZE as usize,
+                        chunk_tokens,
                         &combined,
                         on_progress,
                     )

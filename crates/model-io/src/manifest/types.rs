@@ -221,6 +221,29 @@ pub struct ManifestArch {
     /// Gated short-convolution taps (`lfm3`), 0 when absent.
     #[serde(default)]
     pub short_conv_kernel_size: Option<i64>,
+    /// `mistral_large5` (`Mistral5Config`). Absent means
+    /// `Mistral5Config::NONE`, which is what every other family declares.
+    /// Per-layer FFN kind: 0 none, 1 dense, 2 MoE.
+    #[serde(default)]
+    pub ml5_ffn_layer_kinds: Option<Vec<i64>>,
+    #[serde(default)]
+    pub ml5_dense_intermediate_size: Option<i64>,
+    #[serde(default)]
+    pub ml5_num_residual_streams: Option<i64>,
+    #[serde(default)]
+    pub ml5_wide_residual_max_forget: Option<f64>,
+    #[serde(default)]
+    pub ml5_num_householder: Option<i64>,
+    #[serde(default)]
+    pub ml5_moe_latent_size: Option<i64>,
+    #[serde(default)]
+    pub ml5_activation_clamp: Option<f64>,
+    #[serde(default)]
+    pub ml5_index_n_heads: Option<i64>,
+    #[serde(default)]
+    pub ml5_index_head_dim: Option<i64>,
+    #[serde(default)]
+    pub ml5_index_top_k: Option<i64>,
     /// Per-pair rope divisors (`ArchConfig::rope_freq_factors`). Absent
     /// means none. Written only when non-empty, alongside manifest minor 2.
     #[serde(default)]

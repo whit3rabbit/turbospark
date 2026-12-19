@@ -87,6 +87,7 @@ pub fn lfm3_1_7b() -> ArchConfig {
         // `conv_L_cache` / GGUF `shortconv.l_cache`.
         short_conv_kernel_size: 7,
         rope_freq_factors: Vec::new(),
+        mistral5: crate::Mistral5Config::NONE,
         ple: PleConfig::NONE,
     }
 }

@@ -406,6 +406,10 @@ pub fn install_speculation_blocker(
     if arch.family == model_io::ModelFamily::Qwen4Exp {
         return qwen4_install_blocker(&index, arch, model_dir);
     }
+    // Its head is opt-in, whatever the install carries.
+    if arch.family == model_io::ModelFamily::MistralLarge5 {
+        return crate::families::mistral5::closed_head_blocker(&index);
+    }
     let choice = resolve_drafter(SpeculativeDrafter::Auto, model_dir);
     // `auto` only ever resolves to the MTP drafter (a DFlash2-only install
     // gets MTP plus a note saying DFlash2 is opt-in), so the MTP blocker is

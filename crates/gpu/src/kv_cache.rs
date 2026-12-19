@@ -152,7 +152,7 @@ impl KvCacheManager {
             // them) and panic on the first `k_slot`/`v_slot` call, because
             // that layer has real per-token KV rows and no placeholder can
             // stand in for them.
-            if matches!(mask_value, 2 | 3 | 4 | 6) {
+            if matches!(mask_value, 2 | 3 | 4 | 6 | 7) {
                 let placeholder = match &linear_placeholder {
                     Some(existing) => existing.clone(),
                     None => {
@@ -168,7 +168,7 @@ impl KvCacheManager {
                 v_buffers.push(placeholder);
                 k_strides.push(0);
                 v_strides.push(0);
-                kinds.push(if mask_value == 2 || mask_value == 6 {
+                kinds.push(if matches!(mask_value, 2 | 6 | 7) {
                     LayerKind::Linear
                 } else {
                     LayerKind::Compressed

@@ -98,7 +98,11 @@ pub fn narrow_raw_to_bf16(
 /// (which quantizes it to INT8-affine instead). Unlike `narrow_raw_to_bf16`, this
 /// also decodes a `BF16` source rather than passing it through: the router
 /// quantizer needs f32 regardless of the source width.
-fn decode_raw_to_f32(tensor: &str, dtype: &str, bytes: &[u8]) -> Result<Vec<f32>, Gemma4Error> {
+pub(super) fn decode_raw_to_f32(
+    tensor: &str,
+    dtype: &str,
+    bytes: &[u8],
+) -> Result<Vec<f32>, Gemma4Error> {
     let width = match dtype {
         "BF16" | "F16" => 2,
         "F32" => 4,

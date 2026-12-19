@@ -732,6 +732,35 @@ pub const KNOBS: &[Knob] = &[
         engagement: &[off("0", "flint_chunked_prefill")],
     },
     Knob {
+        // Mistral 5's layer-batched, expert-grouped prefill chunk, the
+        // default; "0" makes the same chunk a token walk. Byte-identical by
+        // test (`crates/runtime/tests/real_forward_mistral5.rs`).
+        name: "mistral5_chunked_prefill",
+        env: "TURBOSPARK_MISTRAL5_CHUNKED_PREFILL",
+        values: &["<unset>", "0"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::BitExact,
+        families: &["mistral_large5"],
+        quotable: true,
+        doc: "docs/BATCHED_PREFILL.md",
+        engagement: &[off("0", "mistral5_chunked_prefill")],
+    },
+    Knob {
+        // Mistral 5's decode step picks a layer's experts before its mixer
+        // and reads them while the mixer runs, the default; "0" restores the
+        // mixer-first order. Byte-identical by test
+        // (`crates/runtime/tests/chunked_prefill_refusal.rs`).
+        name: "mistral5_decode_overlap",
+        env: "TURBOSPARK_MISTRAL5_DECODE_OVERLAP",
+        values: &["<unset>", "0"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::BitExact,
+        families: &["mistral_large5"],
+        quotable: true,
+        doc: "docs/SPEEDUP_PLAYBOOK.md",
+        engagement: &[off("0", "mistral5_decode_overlap")],
+    },
+    Knob {
         // Inkling 2's fused decode kernels (qkv_post, depth mix + norm,
         // conv + residual), the default; "0" restores the separate kernels.
         // Bit-identical by construction and by test

@@ -498,6 +498,28 @@ fn the_minicpm_v47_mxfp4_config_is_runnable_as_qwen36() {
     assert_eq!(report.arch.expect("arch").vocab_size, 248_144);
 }
 
+/// `mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp`'s own config: affine
+/// at the top with mxfp4 routed planes per tensor, which the generic reader
+/// refuses. An affine routed plane has no gateless kernel, so it is refused.
+#[test]
+fn the_nemochonk_config_is_runnable_as_mistral_large5() {
+    let config = include_str!("../../repack/tests/fixtures/nemochonk_nano_mtp_config.json");
+    let report = evaluate_config(config, &repo(), None).expect("the config parses");
+    assert_eq!(report.verdict, Verdict::Runnable, "{:?}", report.verdict);
+    assert_eq!(report.family, Some(model_io::ModelFamily::MistralLarge5));
+    assert!(report.mxfp4);
+    assert_eq!(report.arch.expect("arch").num_experts, 512);
+
+    let mut affine: serde_json::Value = serde_json::from_str(config).unwrap();
+    affine["quantization"]["language_model.model.layers.7.mlp.switch_mlp.w1"] =
+        serde_json::json!({"bits": 4, "group_size": 64, "mode": "affine"});
+    let report = evaluate_config(&affine.to_string(), &repo(), None).expect("the config parses");
+    let Verdict::Refused(reason) = report.verdict else {
+        panic!("an affine routed plane must be refused")
+    };
+    assert!(reason.contains("gateless"), "{reason}");
+}
+
 /// `mlx-community/MiniCPM-V-4.6-4bit` is runnable as a dense qwen3.5; the same
 /// config with no quantization block (the upstream and BF16 repos) is refused
 /// instead of offered for quantize-on-install.

@@ -97,6 +97,7 @@ pub fn tiny_qwen_gdn_moe_arch(vocab_size: i64, num_layers: i64, num_experts: i64
         vision: VisionConfig::NONE,
         short_conv_kernel_size: 0,
         rope_freq_factors: Vec::new(),
+        mistral5: model_io::Mistral5Config::NONE,
         ple: PleConfig::NONE,
     }
 }

@@ -310,6 +310,10 @@ pub(crate) fn may_produce_reasoning(model: &AppState, effort: ReasoningEffort) -
         || matches!(dialect, ChatDialect::Flint)
         // Inkling 2 writes its own thinking segment at the default effort.
         || matches!(dialect, ChatDialect::Inkling2)
+        // Mistral 5 opens its own `[THINK]` span; older Mistral tables have
+        // no such pair and cannot.
+        || (matches!(dialect, ChatDialect::Mistral)
+            && model.tokenizer().think_start_id.is_some())
         || (effort != ReasoningEffort::Off
             && matches!(
                 dialect,

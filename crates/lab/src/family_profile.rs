@@ -88,6 +88,10 @@ const EMBEDDED: &[(&str, &str)] = &[
     ("megatts3", include_str!("../families/megatts3.json")),
     ("minimax_m2", include_str!("../families/minimax_m2.json")),
     (
+        "mistral_large5",
+        include_str!("../families/mistral_large5.json"),
+    ),
+    (
         "minimax_music3",
         include_str!("../families/minimax_music3.json"),
     ),

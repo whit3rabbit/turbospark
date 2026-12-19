@@ -371,6 +371,7 @@ pub(crate) fn run_turn(
         // since only the PREFILL portion routes differently.
         #[cfg(target_os = "macos")]
         (Engine::Real(runner), None) if runner.supports_chunked_prefill() => {
+            let chunk_tokens = runner.default_prefill_chunk();
             runtime::run_raw_completion_chunked_cancellable(
                 runner.as_mut(),
                 &session.tokenizer,
@@ -378,7 +379,7 @@ pub(crate) fn run_turn(
                 &config,
                 session.max_context,
                 vocab_size,
-                foundation::DEFAULT_CHUNK_SIZE as usize,
+                chunk_tokens,
                 &predicate,
                 &mut on_progress,
             )

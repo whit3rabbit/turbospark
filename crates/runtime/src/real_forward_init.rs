@@ -125,11 +125,21 @@ pub(crate) fn validate_arch_config(expecting: &ArchConfig) -> Result<(), RealFor
             "compressed (DeepSeek CSA/HCA) attention layers are not supported yet".to_string(),
         ));
     }
-    if max_kind > 6 {
+    // Mask 7 is gated DeltaProduct (`mistral_large5`). Gated by family for
+    // mask 5's reason: its conv width depends on the Householder count, so a
+    // GDN helper reading it would mis-size the state.
+    if mask.contains(&7) && expecting.family != model_io::ModelFamily::MistralLarge5 {
+        return Err(RealForwardError::Unsupported(format!(
+            "gated DeltaProduct (mask 7) layers need the mistral_large5 family, not {}",
+            expecting.family.as_str()
+        )));
+    }
+    if max_kind > 7 {
         return Err(RealForwardError::Unsupported(format!(
             "layer mask kind {max_kind} is not a kind this port knows"
         )));
     }
+    validate_mistral5_block(expecting)?;
     // A mask-2 layer is gated DeltaNet, and the three families whose flow can
     // encode one are the two `families/qwen/` serves (`qwen36` and, ROADMAP's
     // 1-bit entry, the dense `qwen3_5`) plus `families/qwen4/`'s own GDN
@@ -155,6 +165,73 @@ pub(crate) fn validate_arch_config(expecting: &ArchConfig) -> Result<(), RealFor
         return Err(RealForwardError::Unsupported(
             "sliding-window layers require a positive sliding_window".to_string(),
         ));
+    }
+    Ok(())
+}
+
+/// `Mistral5Config` is the `mistral_large5` block and nothing else's. On any
+/// other family it must be `NONE`: `ArchConfig::routed_layers` switches on
+/// it, so a stray kind list would move another family's expert blobs. On
+/// `mistral_large5` it must describe one FFN kind per layer, a mixer kind of
+/// GDP (7) or full attention (1) per layer, and shapes in a sane range,
+/// before anything is sized from it.
+fn validate_mistral5_block(a: &ArchConfig) -> Result<(), RealForwardError> {
+    let refuse = |why: String| Err(RealForwardError::Unsupported(why));
+    let m = &a.mistral5;
+    if a.family != model_io::ModelFamily::MistralLarge5 {
+        if *m != model_io::Mistral5Config::NONE {
+            return refuse(format!(
+                "family {} declares a mistral_large5 block (ml5* manifest fields)",
+                a.family.as_str()
+            ));
+        }
+        return Ok(());
+    }
+    let layers = usize::try_from(a.num_layers).unwrap_or(0);
+    if m.ffn_layer_kinds.len() != layers {
+        return refuse(format!(
+            "mistral_large5 declares {} FFN kinds for {} layers",
+            m.ffn_layer_kinds.len(),
+            layers
+        ));
+    }
+    if let Some(k) = m
+        .ffn_layer_kinds
+        .iter()
+        .find(|&&k| k > model_io::ML5_FFN_MOE)
+    {
+        return refuse(format!(
+            "mistral_large5 FFN kind {k} is not a kind this port knows"
+        ));
+    }
+    if let Some(k) = a
+        .full_attention_layer_mask
+        .iter()
+        .find(|&&k| k != 1 && k != 7)
+    {
+        return refuse(format!(
+            "mistral_large5 layers are gated DeltaProduct (7) or full attention (1), not {k}"
+        ));
+    }
+    for (name, value, lo, hi) in [
+        ("ml5NumResidualStreams", m.num_residual_streams, 1, 8),
+        ("ml5NumHouseholder", m.num_householder, 1, 8),
+        (
+            "ml5DenseIntermediateSize",
+            m.dense_intermediate_size,
+            1,
+            1 << 18,
+        ),
+        ("ml5MoeLatentSize", m.moe_latent_size, 1, 1 << 16),
+        ("ml5IndexNHeads", m.index_n_heads, 1, 1 << 10),
+        ("ml5IndexHeadDim", m.index_head_dim, 1, 1 << 10),
+        ("ml5IndexTopK", m.index_top_k, 1, 1 << 22),
+    ] {
+        if !(lo..=hi).contains(&value) {
+            return refuse(format!(
+                "mistral_large5 {name} {value} is outside {lo}..={hi}"
+            ));
+        }
     }
     Ok(())
 }
@@ -204,6 +281,14 @@ pub(crate) fn kv_quant_unsupported_reason(
         return Some(
             "--kv-bits does not reach inkling2_loop: its K/V live in the family's own SWA \
              rings and full-attention rows, not in the shared KV cache"
+                .to_string(),
+        );
+    }
+    // The sparse path past `index_top_k` reads FP16 rows by position, and the
+    // family has not run the gates `--kv-bits` owes.
+    if expecting.family == model_io::ModelFamily::MistralLarge5 {
+        return Some(
+            "--kv-bits does not reach mistral_large5: its indexed attention reads FP16 rows"
                 .to_string(),
         );
     }
@@ -941,23 +1026,27 @@ fn open_expert_streamers_with(
         // `set_routed_batch_prefill` can flip that seam after open and an
         // env read here would miss the setter.
         let mut mapped = MappedResidency::default();
-        // Blob positions are sequential from the first ROUTED layer, so
-        // checkpoint layer L reads layout position `L - lead` (`deepseek2`'s
-        // dense lead; zero on every family that routes all its layers). The
-        // dense lead layers get None holes, which is safe because a dense
-        // FFN layer never consults the routed path.
-        let lead = expecting.num_dense_leading_layers.max(0) as usize;
+        // Blob positions are sequential over the ROUTED layers
+        // (`ArchConfig::routed_layers`), so checkpoint layer L reads layout
+        // position `routed_position(L)`: `L - lead` for `deepseek2`'s dense
+        // lead, `L` on every family that routes all its layers, and the MoE
+        // rank on `mistral_large5`'s interleave. Unrouted layers get None
+        // holes, which is safe because their FFN never consults the routed
+        // path.
         mapped.buffers.resize_with(num_layers, || None);
         mapped.layers.resize_with(num_layers, || None);
-        for layer in lead..num_layers {
+        for (position, layer) in expecting.routed_layers().into_iter().enumerate() {
+            if layer >= num_layers {
+                break;
+            }
             let entry = layout
                 .layers
                 .iter()
-                .find(|l| l.layer == layer - lead)
+                .find(|l| l.layer == position)
                 .ok_or_else(|| {
                     RealForwardError::Unsupported(format!(
-                        "packed_experts layout missing blob position {} (checkpoint layer {layer})",
-                        layer - lead
+                        "packed_experts layout missing blob position {position} (checkpoint \
+                         layer {layer})"
                     ))
                 })?;
             let stream_layout = streaming::StreamLayout::from_packed_experts_layer(entry, dir);
@@ -1014,6 +1103,7 @@ fn open_expert_streamers_with(
                 bytes_per_slot,
                 wired,
             )
+            .min(expert_cache_slots.cap_for(Some(expecting.family)))
             .min(experts_per_layer)
             .min(max_slots.unwrap_or(usize::MAX))
     };
@@ -1073,23 +1163,23 @@ fn open_expert_streamers_with(
     let cache_policy =
         streaming::ExpertCachePolicy::from_env().map_err(RealForwardError::Unsupported)?;
     let experts_layout = if layout.num_layers > 0 {
-        // Dense lead layers carry no expert blob: they get None holes, and
-        // the flow (which indexes by CHECKPOINT layer) never consults them.
-        let lead = expecting.num_dense_leading_layers.max(0) as usize;
+        // Unrouted layers (a dense lead, `mistral_large5`'s dense and
+        // FFN-less layers) carry no expert blob: they get None holes, and the
+        // flow (which indexes by CHECKPOINT layer) never consults them.
+        let routed = expecting.routed_layers();
         for layer in 0..num_layers {
-            if layer < lead {
+            let Some(position) = routed.iter().position(|&l| l == layer) else {
                 streamers.push(None);
                 continue;
-            }
+            };
             let entry = layout
                 .layers
                 .iter()
-                .find(|l| l.layer == layer - lead)
+                .find(|l| l.layer == position)
                 .ok_or_else(|| {
                     RealForwardError::Unsupported(format!(
-                        "packed_experts layout missing blob position {} (checkpoint layer \
-                         {layer})",
-                        layer - lead
+                        "packed_experts layout missing blob position {position} (checkpoint \
+                         layer {layer})"
                     ))
                 })?;
             let stream_layout = streaming::StreamLayout::from_packed_experts_layer(entry, dir);
@@ -1294,6 +1384,9 @@ mod tests {
         ModelFamily::Gemma3,
         // Refused deliberately: DENSE, no routed experts to map.
         ModelFamily::Gemma2,
+        // Refused deliberately: no decode flow yet, and its 44.6 GiB expert
+        // table would not fit a 36 GB Mac mapped.
+        ModelFamily::MistralLarge5,
     ];
 
     /// A manifest dimension past its ceiling is refused at open,
@@ -1322,6 +1415,7 @@ mod tests {
             model_io::qwen4_exp_125b_a6b(),
             model_io::qwen3_vl_4b(),
             model_io::lfm3_1_7b(),
+            model_io::mistral5_nano_95b_a7b(),
         ];
         for arch in &baselines {
             for ((name, ceiling), value) in ARCH_DIM_CEILINGS.iter().zip(arch_dims(arch)) {
@@ -1344,6 +1438,48 @@ mod tests {
         let mut arch = model_io::gemma4_26b_a4b();
         arch.hidden_size = -1;
         assert!(validate_arch_config(&arch).is_err(), "a negative width");
+    }
+
+    /// The published baseline passes, and each `mistral_large5` invariant
+    /// refuses with its own message, so a dropped check reddens its own case
+    /// rather than passing on another check's refusal.
+    #[test]
+    fn mistral5_block_is_validated_and_confined_to_its_family() {
+        let ok = model_io::mistral5_nano_95b_a7b();
+        validate_arch_config(&ok).expect("the published baseline validates");
+
+        let refused = |mutate: &dyn Fn(&mut model_io::ArchConfig), needle: &str| {
+            let mut arch = model_io::mistral5_nano_95b_a7b();
+            mutate(&mut arch);
+            let error = validate_arch_config(&arch).expect_err(needle).to_string();
+            assert!(error.contains(needle), "{needle}: {error}");
+        };
+        refused(
+            &|a| a.family = ModelFamily::QwenGdnMoe,
+            "need the mistral_large5 family",
+        );
+        refused(
+            &|a| a.mistral5.ffn_layer_kinds.pop().map(drop).unwrap_or(()),
+            "FFN kinds for",
+        );
+        refused(&|a| a.mistral5.ffn_layer_kinds[0] = 3, "FFN kind 3");
+        refused(&|a| a.full_attention_layer_mask[0] = 2, "not 2");
+        refused(&|a| a.full_attention_layer_mask[0] = 8, "kind 8 is not");
+        refused(&|a| a.mistral5.num_householder = 0, "ml5NumHouseholder");
+        refused(
+            &|a| a.mistral5.num_residual_streams = 9,
+            "ml5NumResidualStreams",
+        );
+        refused(&|a| a.mistral5.moe_latent_size = -1, "ml5MoeLatentSize");
+
+        // Another family carrying the block would move its expert blobs
+        // (`routed_layers` switches on it).
+        let mut other = model_io::qwen_gdn_moe_35b_a3b();
+        other.mistral5 = model_io::mistral5_nano_95b_a7b().mistral5;
+        let error = validate_arch_config(&other)
+            .expect_err("stray block")
+            .to_string();
+        assert!(error.contains("declares a mistral_large5 block"), "{error}");
     }
 
     fn assert_invalid_kv_dimension(name: &str, value: i64, mutate: fn(&mut model_io::ArchConfig)) {

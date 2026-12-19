@@ -315,6 +315,69 @@ pub(crate) fn validate_arch(a: &ManifestArch, e: &ArchConfig) -> Result<(), Mode
         a.short_conv_kernel_size.unwrap_or(0),
         e.short_conv_kernel_size
     );
+    // `mistral_large5`. Zero fallback, same Gotcha 24 rule as PLE above:
+    // silence means `Mistral5Config::NONE`. The kind list is compared whole
+    // after a checked narrowing, as the layer mask is, so 258 cannot read as
+    // a MoE layer.
+    let ml5_kinds: Vec<u8> = a
+        .ml5_ffn_layer_kinds
+        .clone()
+        .unwrap_or_default()
+        .iter()
+        .map(|&v| {
+            u8::try_from(v).map_err(|_| ModelError::ArchMismatch {
+                field: "ml5FfnLayerKinds".to_string(),
+                expected: "each entry in 0..=255".to_string(),
+                actual: v.to_string(),
+            })
+        })
+        .collect::<Result<Vec<u8>, ModelError>>()?;
+    check!("ml5FfnLayerKinds", ml5_kinds, e.mistral5.ffn_layer_kinds);
+    check!(
+        "ml5DenseIntermediateSize",
+        a.ml5_dense_intermediate_size.unwrap_or(0),
+        e.mistral5.dense_intermediate_size
+    );
+    check!(
+        "ml5NumResidualStreams",
+        a.ml5_num_residual_streams.unwrap_or(0),
+        e.mistral5.num_residual_streams
+    );
+    check!(
+        "ml5WideResidualMaxForget",
+        a.ml5_wide_residual_max_forget.unwrap_or(0.0),
+        e.mistral5.wide_residual_max_forget
+    );
+    check!(
+        "ml5NumHouseholder",
+        a.ml5_num_householder.unwrap_or(0),
+        e.mistral5.num_householder
+    );
+    check!(
+        "ml5MoeLatentSize",
+        a.ml5_moe_latent_size.unwrap_or(0),
+        e.mistral5.moe_latent_size
+    );
+    check!(
+        "ml5ActivationClamp",
+        a.ml5_activation_clamp.unwrap_or(0.0),
+        e.mistral5.activation_clamp
+    );
+    check!(
+        "ml5IndexNHeads",
+        a.ml5_index_n_heads.unwrap_or(0),
+        e.mistral5.index_n_heads
+    );
+    check!(
+        "ml5IndexHeadDim",
+        a.ml5_index_head_dim.unwrap_or(0),
+        e.mistral5.index_head_dim
+    );
+    check!(
+        "ml5IndexTopK",
+        a.ml5_index_top_k.unwrap_or(0),
+        e.mistral5.index_top_k
+    );
     check!(
         "numHashRoutedLayers",
         a.num_hash_routed_layers.unwrap_or(0),

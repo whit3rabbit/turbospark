@@ -22,8 +22,8 @@ use self::config::{EosTokenIds, GenerationConfig, TokenizerConfig, MAX_EOS_TOKEN
 pub(crate) use self::resolve::{
     DEEPSEEK_BOS_MARK, DEEPSEEK_EOS_MARK, GLM_SOP_MARK, HARMONY_END_MARK, HARMONY_MESSAGE_MARK,
     HARMONY_START_MARK, KIMI_IM_ASSISTANT_MARK, KIMI_IM_END_MARK, KIMI_IM_MIDDLE_MARK,
-    KIMI_IM_USER_MARK, MUSE_EOT_MARK, MUSE_MESSAGE_MARK, MUSE_START_MARK, SPARK_BOS_MARK,
-    SPARK_BOT_MARK, SPARK_EOS_MARK, SPARK_USER_MARK,
+    KIMI_IM_USER_MARK, MISTRAL_ARGS_MARK, MUSE_EOT_MARK, MUSE_MESSAGE_MARK, MUSE_START_MARK,
+    SPARK_BOS_MARK, SPARK_BOT_MARK, SPARK_EOS_MARK, SPARK_USER_MARK,
 };
 use crate::error::TokenizerError;
 
@@ -122,7 +122,15 @@ pub enum ChatDialect {
     Deepseek,
     /// Mistral / Mixtral: `[INST] user [/INST] assistant</s>`, framed in
     /// PLAIN TEXT rather than special tokens (ROADMAP Phase M2). The only
-    /// special tokens involved are `<s>` and `</s>`.
+    /// special tokens the probe and resolver require are `<s>` and `</s>`.
+    ///
+    /// The Tekken-era tables (Mistral 5, `NemoChonk-Nano-95B-A7B`) resolve
+    /// here too: same `<s>`/`</s>` frame and stop, with `[INST]`,
+    /// `[SYSTEM_PROMPT]` and `[MODEL_SETTINGS]` as special tokens that only
+    /// the checkpoint's template writes. What they add is read OPTIONALLY so
+    /// the old tables keep resolving: a `[THINK]`/`[/THINK]` reasoning pair
+    /// (`think_start_id`/`think_end_id`) and the per-call tool format
+    /// `[TOOL_CALLS]name[ARGS]{json}` beside the old JSON-array body.
     Mistral,
     /// `gpt-oss`'s Harmony format (ROADMAP M5):
     /// `<|start|>role<|message|>content<|end|>`, with an explicit
@@ -359,7 +367,8 @@ impl ChatDialect {
             // harmony arm.
             ChatDialect::Harmony => ToolCallSupport::Native,
             // `[TOOL_CALLS]` plus a JSON-array body that runs to end of turn,
-            // parsed by `MistralToolCallParser` out of the decoder's `finish`.
+            // or (Tekken-era tables) one `[TOOL_CALLS]name[ARGS]{json}` per
+            // call, parsed by `MistralToolCallParser` in the decoder.
             // Resolved OPTIONALLY: the earliest Mistral tables carry no such
             // token, and a checkpoint without it keeps this dialect's
             // passthrough behavior -- a call it cannot emit is also a call it

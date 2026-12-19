@@ -277,11 +277,7 @@ impl ChatBackend for RealBackend {
             TurnEvent::Reasoning(_) | TurnEvent::Prefill { .. } => {}
         };
         let on_progress = |event| split.feed(event, &mut emit);
-        let chunk = if session.runner.supports_chunked_prefill() {
-            Some(self.request.prefill_chunk.resolved() as usize)
-        } else {
-            None
-        };
+        let chunk = crate::generate::flag_chunk_tokens(&session.runner, &self.request);
         let result = match chunk {
             Some(chunk) => run_raw_completion_chunked_cancellable(
                 &mut session.runner,

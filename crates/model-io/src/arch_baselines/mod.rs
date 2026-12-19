@@ -13,6 +13,7 @@ mod inkling2;
 mod lfm3;
 mod llama;
 mod minimax;
+mod mistral5;
 mod muse_glimmer;
 mod qwen;
 mod spark;
@@ -29,6 +30,7 @@ pub use inkling2::{inkling2_layer_mask, inkling2_mini};
 pub use lfm3::{lfm3_1_7b, lfm3_layer_mask};
 pub use llama::mixtral_8x7b;
 pub use minimax::minimax_m2;
+pub use mistral5::{mistral5_layer_pattern, mistral5_nano_95b_a7b, MISTRAL5_NANO_PATTERN};
 pub use muse_glimmer::{muse_glimmer_30b, muse_glimmer_layer_mask};
 pub use qwen::{
     qwen2_5_7b, qwen3_30b_a3b, qwen3_4b, qwen3_vl_4b, qwen4_exp_125b_a6b, qwen_gdn_dense_27b,
@@ -63,6 +65,7 @@ pub fn known_architecture(family: ModelFamily) -> ArchConfig {
         ModelFamily::Gemma3 => gemma3_1b(),
         ModelFamily::Inkling2Loop => inkling2_mini(),
         ModelFamily::Gemma2 => gemma2_2b(),
+        ModelFamily::MistralLarge5 => mistral5_nano_95b_a7b(),
     }
 }
 
@@ -90,5 +93,6 @@ pub fn all_known_architectures() -> Vec<ArchConfig> {
         gemma3_1b(),
         inkling2_mini(),
         gemma2_2b(),
+        mistral5_nano_95b_a7b(),
     ]
 }

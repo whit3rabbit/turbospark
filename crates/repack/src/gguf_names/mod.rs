@@ -270,7 +270,9 @@ pub fn map_gguf_name(name: &str, family: ModelFamily) -> Result<GgufMapping, Ggu
             ModelFamily::DeepseekV4Flash
             | ModelFamily::Flint
             | ModelFamily::UnlimitedOcr2
-            | ModelFamily::Inkling2Loop => None,
+            | ModelFamily::Inkling2Loop
+            // No GGUF exists; MLX-safetensors intake only.
+            | ModelFamily::MistralLarge5 => None,
         }
         .ok_or_else(unmapped);
     }
@@ -383,7 +385,9 @@ pub fn gguf_architecture(family: ModelFamily) -> Option<&'static str> {
         // GGUFs exist, but this port ingests the HF safetensors (the GGUF
         // walk refuses it at `gguf_config`), so recognizing one would claim
         // support that is not there.
-        | ModelFamily::Inkling2Loop => None,
+        | ModelFamily::Inkling2Loop
+        // No GGUF conversion exists.
+        | ModelFamily::MistralLarge5 => None,
     }
 }
 

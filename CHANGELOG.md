@@ -13,6 +13,19 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Added
+- New model family `mistral_large5` (Mistral 5 Nano, NemoChonk 95B-A7B):
+  install from the MLX oQ4e checkpoint, with experts streamed from disk. Text
+  only: the vision tower is skipped. The catalog pins it as `nemochonk-nano`.
+- `mistral_large5` speculative decoding with the checkpoint's own
+  multi-token-prediction head. Installs carry the head by default. Drafting
+  waits for a named depth: `--speculative 1 --speculative-drafter mtp`. On
+  streamed experts it was faster on one test prompt of three.
+- `--expert-cache-slots auto` stops at 32 slots on `mistral_large5`. On a
+  36 GB Mac that nearly halves peak memory against 64 slots and was slightly faster
+  on two test prompts of three. A number you pass is used as given.
+- Mistral 5 chat format: `[THINK]` reasoning and named `[TOOL_CALLS]`.
+
 ## [0.17.0] - 2026-12-14
 
 ### Added

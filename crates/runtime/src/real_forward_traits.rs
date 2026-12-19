@@ -61,6 +61,9 @@ impl LogitProducer for RealForwardRunner {
         if let Some(lfm3) = self.real_lfm3.as_mut() {
             lfm3.reset();
         }
+        if let Some(mistral5) = self.real_mistral5.as_mut() {
+            mistral5.reset();
+        }
         // Inkling 2's 48 slots each carry four conv tails, which a new
         // generation must not inherit.
         if let Some(ink) = self.real_inkling2.as_mut() {
@@ -299,8 +302,15 @@ impl LogitProducer for RealForwardRunner {
                 }
             }
         }
+        // mistral_large5's next pass caches the row its head is behind by.
+        if self.mistral5_mtp().is_some()
+            && (back != 0 || swapped || !self.mistral5_mtp_continues_at(keep))
+        {
+            return 0;
+        }
         if back > 0 {
-            if self.real_qwen.is_some() || self.real_qwen4.is_some() {
+            if self.real_qwen.is_some() || self.real_qwen4.is_some() || self.real_mistral5.is_some()
+            {
                 return 0;
             }
             if back > self.kv.max_safe_rewind() {
@@ -420,6 +430,10 @@ impl SpeculativeProducer for RealForwardRunner {
         if self.real_qwen4.is_some() {
             return mtp_chunked && self.qwen4_chunked_drafter_prefill();
         }
+        // Its chunk driver keeps an open head level by itself.
+        if let Some(state) = &self.real_mistral5 {
+            return mtp_chunked && state.chunked_prefill() && self.mistral5_mtp().is_some();
+        }
         let mtp = mtp_chunked && self.real_mtp.is_some() && self.real_dflash.is_none();
         let dflash = crate::families::qwen::dflash_chunked_prefill()
             && self.real_dflash.is_some()
@@ -437,6 +451,9 @@ impl SpeculativeProducer for RealForwardRunner {
         #[cfg(feature = "ane-prefill")]
         if let Some(width) = self.ane_prefill_drafter_chunk() {
             return width;
+        }
+        if self.real_mistral5.is_some() {
+            return self.default_prefill_chunk();
         }
         foundation::DEFAULT_CHUNK_SIZE as usize
     }
@@ -470,6 +487,11 @@ impl SpeculativeProducer for RealForwardRunner {
                     logits,
                     next_token,
                 )
+            } else if self.real_mistral5.is_some() {
+                self.prefill_chunk_is_final = next_token.is_none();
+                let result = self.prefill_chunk_real_mistral5(tokens, start_position, logits);
+                self.prefill_chunk_is_final = true;
+                result
             } else if self.real_dflash.is_some() {
                 self.prefill_chunk_real_qwen_dense_priming_dflash(
                     tokens,
@@ -513,10 +535,11 @@ impl SpeculativeProducer for RealForwardRunner {
         })
     }
 
-    // Only qwen4_exp's head prices its rounds, so only it reaches a plain
-    // round through the runtime's adaptive entry (`families/qwen4/mtp.rs`).
+    // Only the heads that price their rounds reach a plain round through the
+    // runtime's adaptive entry.
     fn depth_costs(&self) -> Option<crate::DepthCosts> {
         self.qwen4_depth_costs()
+            .or_else(|| self.mistral5_depth_costs())
     }
 
     fn plain_step(
@@ -700,7 +723,11 @@ impl SpeculativeProducer for RealForwardRunner {
         // run without it. Inkling 2 keeps per-row conv-tail snapshots
         // instead (`families/inkling2/verify.rs`), and qwen4_exp re-runs the
         // kept rows without the output head (`families/qwen4/verify.rs`).
-        self.real_qwen.is_some() || self.real_inkling2.is_some() || self.qwen4_retains_on_rollback()
+        // mistral_large5 keeps per-row states (`families/mistral5/mtp.rs`).
+        self.real_qwen.is_some()
+            || self.real_inkling2.is_some()
+            || self.real_mistral5.is_some()
+            || self.qwen4_retains_on_rollback()
     }
 
     fn rollback_retaining(
@@ -759,8 +786,9 @@ impl SpeculativeProducer for RealForwardRunner {
         // DFlash2 only: its aux taps are raw layer outputs, which the
         // head-skip early return never touches. The MTP head reads the
         // post-final-norm hidden and must keep the headful walk -- see the
-        // trait method's note.
-        self.real_dflash.is_some()
+        // trait method's note. mistral_large5 runs that norm whenever its
+        // head is open.
+        self.real_dflash.is_some() || self.real_mistral5.is_some()
     }
 }
 
@@ -989,6 +1017,13 @@ impl RealForwardRunner {
                 "deepseek2 does not support chunked prefill; the sequential path serves it"
                     .to_string(),
             );
+        }
+        if self.real_mistral5.is_some() {
+            // `TURBOSPARK_MISTRAL5_CHUNKED_PREFILL=0` makes it a token walk.
+            return gpu::autorelease_pool(|| {
+                self.prefill_chunk_real_mistral5(tokens, start_position, logits)
+            })
+            .map_err(|e| e.to_string());
         }
         if self.real_inkling2.is_some() {
             // Resident, native-expert installs only; the driver refuses any

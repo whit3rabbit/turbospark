@@ -156,6 +156,45 @@ pub fn encode_dequant_int8_gemv_resident(
     Ok(())
 }
 
+/// [`encode_dequant_int8_gemv_resident`] storing `y` as `w.rows` FP32 values
+/// instead of halfs: `mistral_large5`'s output head.
+pub fn encode_dequant_int8_gemv_f32_resident(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    w: &Int8ResidentMatrix<'_>,
+    x: (&metal::Buffer, u64),
+    y: (&metal::Buffer, u64),
+) -> Result<(), GpuError> {
+    if w.rows == 0 || w.cols == 0 || w.cols % 64 != 0 {
+        return Err(GpuError::InvalidInput(format!(
+            "INT8 head {}x{}: rows must be positive and cols a positive multiple of 64",
+            w.rows, w.cols
+        )));
+    }
+    let m_u32 = w.rows as u32;
+    let n_u32 = w.cols as u32;
+    let pipeline = context.pipeline(
+        SOURCE,
+        "dequant_int8_gemv_f32_simd",
+        &unused_function_constants(),
+        b"",
+    )?;
+    pass.encode_threadgroups(
+        &pipeline,
+        &[
+            (w.buffer, 0, w.weights_offset),
+            (w.buffer, 1, w.scales_offset),
+            (w.buffer, 2, w.biases_offset),
+            (x.0, 3, x.1),
+            (y.0, 4, y.1),
+        ],
+        &[(u32_bytes(&m_u32), 5), (u32_bytes(&n_u32), 6)],
+        w.rows.div_ceil(ROWS_PER_THREADGROUP as usize) as u64,
+        THREADS_PER_GROUP,
+    );
+    Ok(())
+}
+
 /// One-shot [`encode_dequant_int8_gemv_resident`] for the parity tests.
 pub fn dequant_int8_gemv_resident(
     context: &mut MetalContext,

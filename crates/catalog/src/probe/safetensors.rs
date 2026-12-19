@@ -126,6 +126,9 @@ pub fn evaluate_config(
         ModelFamily::Deepseek2 => {
             repack::parse_deepseek_vl2_config(config_text).map_err(|e| e.to_string())
         }
+        ModelFamily::MistralLarge5 => {
+            repack::parse_mistral_large5_config(config_text).map_err(|e| e.to_string())
+        }
         other => Err(format!(
             "model_type resolves to {}, whose safetensors intake is not wired here; \
              this port installs that family from GGUF instead",
@@ -237,6 +240,9 @@ pub fn evaluate_config(
     //
     // The qwen3_5 dense family reads through its own reader for the same
     // lossless rewrite: Lumine2's MLX build is 6-bit on every matrix.
+    //
+    // Mistral 5 too: its block is affine at the top with mxfp4 routed planes
+    // per tensor, the inverse of the one mixed shape the generic reader takes.
     let flint = family == ModelFamily::Flint;
     let qwen4 = family == ModelFamily::Qwen4Exp;
     let gdn_dense = family == ModelFamily::QwenGdnDense;
@@ -246,6 +252,8 @@ pub fn evaluate_config(
         repack::parse_qwen4_quantization(config_text)
     } else if gdn_dense {
         repack::parse_qwen_gdn_dense_quantization(config_text)
+    } else if family == ModelFamily::MistralLarge5 {
+        repack::parse_mistral_large5_quantization(config_text)
     } else {
         repack::parse_gemma4_quantization(config_text)
     };
