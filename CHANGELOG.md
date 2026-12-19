@@ -13,6 +13,12 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Added
+- New model family `mistral_large5` (Mistral 5 Nano, NemoChonk 95B-A7B):
+  install from the MLX oQ4e checkpoint, with experts streamed from disk. Text
+  only: the vision tower and the multi-token-prediction head are skipped.
+- Mistral 5 chat format: `[THINK]` reasoning and named `[TOOL_CALLS]`.
+
 ## [0.17.0] - 2026-12-14
 
 ### Added
