@@ -58,6 +58,8 @@ mod context;
 #[cfg(target_os = "macos")]
 mod conformer_stream;
 #[cfg(target_os = "macos")]
+mod dense_bf16_steel;
+#[cfg(target_os = "macos")]
 mod dequant_1bit_gemm_batch;
 #[cfg(target_os = "macos")]
 mod dequant_1bit_gemv;
@@ -648,6 +650,8 @@ pub use mistral5::{
 };
 #[cfg(target_os = "macos")]
 mod music3;
+#[cfg(target_os = "macos")]
+pub use dense_bf16_steel::{encode_attention_f32, encode_dense_bf16_steel, DenseTile, HeadsShape};
 #[cfg(target_os = "macos")]
 pub use music3::{
     Music3Buffer, Music3DType, Music3Device, Music3Encoding, Music3Sequence, Music3Slot,
