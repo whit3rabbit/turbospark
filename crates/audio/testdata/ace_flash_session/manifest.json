@@ -1,0 +1,14 @@
+{
+  "generator": "tools/gen_ace_flash_session_fixtures.py",
+  "code_revision": "7b525551f3419b2e106d848f5ed413a2f0b0c84a",
+  "weights_revision": "24af681c6be59f85cca8213a898de2e0b854ea04",
+  "versions": {
+    "mlx": "0.32.3",
+    "torch": "2.12.1",
+    "transformers": "5.18.0"
+  },
+  "files": {
+    "session.json": "e608719d7ab6c2897826a7cc7ea6b31eb15809d7a8481a50860ea45dcd4a73ad",
+    "noise.npy": "1d3f478446326eb646a629ef034df54efb774a69507755795c52d298d1fa8521"
+  }
+}
