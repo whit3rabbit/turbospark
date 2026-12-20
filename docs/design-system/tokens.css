@@ -15,7 +15,8 @@
   --hairline: var(--border);
   --accent: #0a84ff;
   --accent-ink: #54a9ff;
-  --on-accent: #ffffff;
+  --prominent-fill: #0974e0;
+  --on-prominent: #ffffff;
   --accent-tint: rgba(10, 132, 255, 0.14);
   --accent-edge: rgba(10, 132, 255, 0.3);
   --selection: rgba(10, 132, 255, 0.25);
@@ -23,6 +24,7 @@
   --focus-edge: var(--accent);
   --composer-edge: rgba(245, 245, 247, 0.18);
   --hover: rgba(245, 245, 247, 0.07);
+  --row-selected: rgba(245, 245, 247, 0.11);
   --chip-fill: rgba(245, 245, 247, 0.04);
   --chip-hover: rgba(245, 245, 247, 0.08);
   --track: rgba(245, 245, 247, 0.1);
@@ -53,7 +55,8 @@
   --hairline: var(--border);
   --accent: #0071e3;
   --accent-ink: #006cda;
-  --on-accent: #ffffff;
+  --prominent-fill: #0071e3;
+  --on-prominent: #ffffff;
   --accent-tint: rgba(0, 113, 227, 0.14);
   --accent-edge: rgba(0, 113, 227, 0.3);
   --selection: rgba(0, 113, 227, 0.12);
@@ -61,6 +64,7 @@
   --focus-edge: var(--accent);
   --composer-edge: rgba(29, 29, 31, 0.14);
   --hover: rgba(29, 29, 31, 0.07);
+  --row-selected: rgba(29, 29, 31, 0.11);
   --chip-fill: rgba(29, 29, 31, 0.04);
   --chip-hover: rgba(29, 29, 31, 0.08);
   --track: rgba(29, 29, 31, 0.1);
@@ -91,7 +95,8 @@
   --hairline: var(--border);
   --accent: #3b9eff;
   --accent-ink: var(--accent);
-  --on-accent: #141417;
+  --prominent-fill: #2d78c2;
+  --on-prominent: #ffffff;
   --accent-tint: rgba(59, 158, 255, 0.14);
   --accent-edge: rgba(59, 158, 255, 0.3);
   --selection: rgba(59, 158, 255, 0.25);
@@ -99,6 +104,7 @@
   --focus-edge: var(--accent);
   --composer-edge: rgba(242, 245, 251, 0.18);
   --hover: rgba(242, 245, 251, 0.07);
+  --row-selected: rgba(242, 245, 251, 0.11);
   --chip-fill: rgba(242, 245, 251, 0.04);
   --chip-hover: rgba(242, 245, 251, 0.08);
   --track: rgba(242, 245, 251, 0.1);
@@ -129,7 +135,8 @@
   --hairline: var(--border);
   --accent: #1d6fe0;
   --accent-ink: #1a64cc;
-  --on-accent: #ffffff;
+  --prominent-fill: #1d6fe0;
+  --on-prominent: #ffffff;
   --accent-tint: rgba(29, 111, 224, 0.14);
   --accent-edge: rgba(29, 111, 224, 0.3);
   --selection: rgba(29, 111, 224, 0.12);
@@ -137,6 +144,7 @@
   --focus-edge: var(--accent);
   --composer-edge: rgba(20, 26, 36, 0.14);
   --hover: rgba(20, 26, 36, 0.07);
+  --row-selected: rgba(20, 26, 36, 0.11);
   --chip-fill: rgba(20, 26, 36, 0.04);
   --chip-hover: rgba(20, 26, 36, 0.08);
   --track: rgba(20, 26, 36, 0.1);
@@ -167,7 +175,8 @@
   --hairline: var(--border);
   --accent: #ffffff;
   --accent-ink: var(--accent);
-  --on-accent: #141417;
+  --prominent-fill: #ffffff;
+  --on-prominent: #141417;
   --accent-tint: rgba(255, 255, 255, 0.28);
   --accent-edge: rgba(255, 255, 255, 0.3);
   --selection: rgba(255, 255, 255, 0.45);
@@ -175,6 +184,7 @@
   --focus-edge: var(--accent);
   --composer-edge: var(--border);
   --hover: rgba(255, 255, 255, 0.07);
+  --row-selected: rgba(255, 255, 255, 0.24);
   --chip-fill: rgba(255, 255, 255, 0.04);
   --chip-hover: rgba(255, 255, 255, 0.08);
   --track: rgba(255, 255, 255, 0.1);
@@ -205,7 +215,8 @@
   --hairline: var(--border);
   --accent: #000000;
   --accent-ink: var(--accent);
-  --on-accent: #ffffff;
+  --prominent-fill: #000000;
+  --on-prominent: #ffffff;
   --accent-tint: rgba(0, 0, 0, 0.28);
   --accent-edge: rgba(0, 0, 0, 0.3);
   --selection: rgba(0, 0, 0, 0.3);
@@ -213,6 +224,7 @@
   --focus-edge: var(--accent);
   --composer-edge: var(--border);
   --hover: rgba(0, 0, 0, 0.07);
+  --row-selected: rgba(0, 0, 0, 0.24);
   --chip-fill: rgba(0, 0, 0, 0.04);
   --chip-hover: rgba(0, 0, 0, 0.08);
   --track: rgba(0, 0, 0, 0.1);
@@ -243,7 +255,8 @@
   --hairline: var(--border);
   --accent: #f3f4f6;
   --accent-ink: var(--accent);
-  --on-accent: #141417;
+  --prominent-fill: #f3f4f6;
+  --on-prominent: #141417;
   --accent-tint: rgba(243, 244, 246, 0.14);
   --accent-edge: rgba(243, 244, 246, 0.3);
   --selection: rgba(243, 244, 246, 0.25);
@@ -251,6 +264,7 @@
   --focus-edge: var(--accent);
   --composer-edge: rgba(255, 255, 255, 0.18);
   --hover: rgba(255, 255, 255, 0.07);
+  --row-selected: rgba(255, 255, 255, 0.11);
   --chip-fill: rgba(255, 255, 255, 0.04);
   --chip-hover: rgba(255, 255, 255, 0.08);
   --track: rgba(255, 255, 255, 0.1);
@@ -281,7 +295,8 @@
   --hairline: var(--border);
   --accent: #111827;
   --accent-ink: var(--accent);
-  --on-accent: #ffffff;
+  --prominent-fill: #111827;
+  --on-prominent: #ffffff;
   --accent-tint: rgba(17, 24, 39, 0.14);
   --accent-edge: rgba(17, 24, 39, 0.3);
   --selection: rgba(17, 24, 39, 0.12);
@@ -289,6 +304,7 @@
   --focus-edge: var(--accent);
   --composer-edge: rgba(26, 28, 31, 0.14);
   --hover: rgba(26, 28, 31, 0.07);
+  --row-selected: rgba(26, 28, 31, 0.11);
   --chip-fill: rgba(26, 28, 31, 0.04);
   --chip-hover: rgba(26, 28, 31, 0.08);
   --track: rgba(26, 28, 31, 0.1);
@@ -319,7 +335,8 @@
   --hairline: var(--border);
   --accent: #6aba71;
   --accent-ink: var(--accent);
-  --on-accent: #141417;
+  --prominent-fill: #4a824f;
+  --on-prominent: #ffffff;
   --accent-tint: rgba(106, 186, 113, 0.14);
   --accent-edge: rgba(106, 186, 113, 0.3);
   --selection: rgba(106, 186, 113, 0.25);
@@ -327,6 +344,7 @@
   --focus-edge: var(--accent);
   --composer-edge: rgba(240, 253, 244, 0.18);
   --hover: rgba(240, 253, 244, 0.07);
+  --row-selected: rgba(240, 253, 244, 0.11);
   --chip-fill: rgba(240, 253, 244, 0.04);
   --chip-hover: rgba(240, 253, 244, 0.08);
   --track: rgba(240, 253, 244, 0.1);
@@ -357,7 +375,8 @@
   --hairline: var(--border);
   --accent: #237d32;
   --accent-ink: var(--accent);
-  --on-accent: #ffffff;
+  --prominent-fill: #237d32;
+  --on-prominent: #ffffff;
   --accent-tint: rgba(35, 125, 50, 0.14);
   --accent-edge: rgba(35, 125, 50, 0.3);
   --selection: rgba(35, 125, 50, 0.12);
@@ -365,6 +384,7 @@
   --focus-edge: var(--accent);
   --composer-edge: rgba(26, 28, 31, 0.14);
   --hover: rgba(26, 28, 31, 0.07);
+  --row-selected: rgba(26, 28, 31, 0.11);
   --chip-fill: rgba(26, 28, 31, 0.04);
   --chip-hover: rgba(26, 28, 31, 0.08);
   --track: rgba(26, 28, 31, 0.1);
@@ -396,6 +416,7 @@
   --radius-panel: 18px;
   --radius-composer: 20px;
   --radius-pill: 999px;
+  --hit-target-min: 20px;
   --rail-width: 52px;
   --rail-item: 34px;
   --pane-header-height: 40px;

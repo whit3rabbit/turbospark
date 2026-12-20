@@ -16,6 +16,7 @@ The persistent window chrome of the macOS app: the sidebar and the icon rail tha
   - Shared panel building blocks: protocol `SidebarPanelMode`, `SidebarPanelList`, `SidebarPanelRow`, `SidebarModePanel`, `SidebarModeMenu` [SidebarPanelList.swift:SidebarPanelMode]
 - Top and bottom bars
   - `MainToolbar`, `ToolbarGap` [MainToolbar.swift:MainToolbar]; `WindowTitle` (title and subtitle per section) [WindowTitle.swift:WindowTitle]
+  - `ToolbarPaneCommands`, `UnloadAudioModelCommand`: the toolbar's menu twins; `AppModel.offersChatSummary` [ToolbarCommands.swift:ToolbarPaneCommands]
   - `ChromeTelemetryView` (memory, CPU, GPU wait) [ChromeTelemetryView.swift:ChromeTelemetryView]
   - `GenerationPhaseIndicator` [GenerationPhaseIndicator.swift:GenerationPhaseIndicator]
   - `StatusBarView` and `SampleRateGate` (internal, rate limits sparkline samples) [StatusBarView.swift:StatusBarView]
@@ -36,6 +37,8 @@ The persistent window chrome of the macOS app: the sidebar and the icon rail tha
 - Layout scales with the resolved UI font via `ResolvedAppTheme.sidebarScale` (min 1), not a fixed pixel size [SidebarPresentation.swift].
 - Menu styles with a custom label must use `.menuStyle(.button)` plus `.buttonStyle(.plain)`, not `.borderlessButton`, which flattens the label on the macOS 14 SDK. Views using `body` isolation carry the explicit `@MainActor` annotation (Gotcha 45 cited in comments) [ModelLoaderControl.swift, NavigationRailView.swift, ProfileMenuButton.swift].
 - `MainToolbar` has no `.keyboardShortcut`; the View menu commands own Cmd+Ctrl+S and Cmd+Shift+I, and duplicate shortcuts are undefined in SwiftUI [MainToolbar.swift:inspectorToggle].
+- Every toolbar item has a menu command, which `UIAuditFixesTests.testEveryToolbarCommandIsInTheMenuBar` holds. The summary command posts `.toggleChatSummary`, because only the toolbar button can anchor its popover [ToolbarCommands.swift, MainToolbar.swift:ChatSummaryButton].
+- Rail buttons and menus draw one `railIcon` [NavigationRailView.swift:railIcon].
 - Nothing in the toolbar changes per token or on a timer. Live numbers go in the status strip [MainToolbar.swift, StatusBarView.swift].
 - `WindowTitle` passes `String`s: the title bar resolves a `Text` in the launch language [WindowTitle.swift].
 - The browser toggle appears only when `browserSettings.enabled` and the section does not hide chat panes; the inspector toggle follows `hidesChatPanes` [MainToolbar.swift:body].

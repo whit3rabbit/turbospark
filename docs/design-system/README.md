@@ -101,7 +101,7 @@ The palette is three values per mode (background, foreground, accent), and every
 - **Surfaces, lowest to highest:** `page` (canvas, transcript, and `bar`, the status strip), `sidebar` (when its system material is off), `surface` (cards, fields, editors), `elevated` (menus, popovers), and `composer` (the prompt box). Separate them by fill step and a 1px `border`, not by shadow.
 - **Seams:** chrome meets the canvas at a 1px `border`. The split view draws its own divider. Never `Color(nsColor: .separatorColor)` or any system color on a themed surface.
 - **Text:** `ink` for content, `ink-secondary` for subtitles, metadata, and placeholders, `ink-disabled` only for disabled controls.
-- **Accent:** `accent` fills progress and marks. A prominent button fills with `theme.prominentFill`, the accent darkened until its white label reaches 4.5:1 (`.appAction(.primary)` applies it). `accent-ink` is accent as text or a small glyph. `on-accent` is the label on an accent fill, never literal white (white on the Spark Blue dark accent is 2.7:1). Selected cards and list rows use `selection`. A selected sidebar row is a neutral gray fill with an `accent-ink` glyph, as in Finder. On chips and the selected rail item use `accent-tint` with `accent-edge`.
+- **Accent:** `accent` fills progress and marks. A primary button, Send included, fills with `prominent-fill`: the accent darkened until its `on-prominent` label reaches 4.5:1 (`.appAction(.primary)` applies it). Never put a label on the raw `accent` (white on it is 3.6:1 in macOS dark, 2.7:1 in Spark Blue dark). `accent-ink` is accent as text or a small glyph. Selected cards and list rows use `selection`. A selected sidebar row is `row-selected`, a neutral gray, with an `accent-ink` glyph, as in Finder. An on chip uses `accent-tint` with `accent-edge`. The selected rail item uses `accent-tint` with a 2.5pt `accent` bar.
 - **Status:** `success`, `warning`, and `danger`, each with a `-tint` background, always with a glyph and a word: checkmark.circle.fill "Allowed", exclamationmark.triangle.fill "Degraded", xmark.octagon.fill "Failed". Status is never color alone, so it survives color-vision deficiency and Differentiate Without Color. Red is the destructive convention and also carries `role: .destructive`.
 - `night` is the constant brand navy for the cover, marketing art, and icons. It is not a UI surface.
 
@@ -141,8 +141,10 @@ One canonical scale, sized by role. Each role is a multiplier of the user's base
 - Spacing is the real, irregular set the views use: `space-8` between header actions, `space-18` card padding, `space-5` chip and field padding, `space-12` between a title and its actions. Do not snap these to a grid.
 - Corners are continuous: `radius-control` (8) for fields, editors, and sidebar rows, `radius-chip` (8) for chips and rail items, `radius-card` (12) for cards, `radius-panel` (18) for floating panels, `radius-composer` (20) for the composer, and `radius-pill` for progress and status pills.
 - The main window is four bands, each answering one question: the sidebar (where am I), the system toolbar (what is this window, and what can I do), the working panes, and the `status-bar-height` strip (what is the machine doing). Do not add a fifth band or move a question between bands.
+- The sidebar has three parts: the Chat, Image and Audio selector, the selected section's content, and one line for Models, API and Files above the profile and Settings. The first and last hold one position in every section. Collapsed, it becomes a 52pt icon rail.
 - No window or header control has a fixed width. Use min, ideal and max (`search-min-width` to `search-max-width`), and adjustable split views for list and detail.
 - A frame that holds text, and any width breakpoint, is multiplied by `AppMetrics.textScale(theme)` so Extra Large text changes layout instead of clipping.
+- Nothing clickable is under 20 by 20pt (`hit-target-min`), the macOS minimum. Regular controls are 28pt. `.appAction` widens small and mini buttons for you.
 - Long paths are selectable, truncate in the middle on one line, and carry the full value in the tooltip.
 
 ## Depth and effects
@@ -171,15 +173,15 @@ Hover lifts by scale (1.012), never by padding, so a row never re-lays-out its n
 
 Every pair below was computed from the tokens, as the worst case across every surface in that theme, rounded down. Status is the lowest of `success`, `warning`, and `danger`, on any surface or its own tint.
 
-| Theme | `ink` | `ink-secondary` | `accent-ink` | `on-accent` | status (worst) | `focus-ring` | `border-strong` |
+| Theme | `ink` | `ink-secondary` | `accent-ink` | `on-prominent` | status (worst) | `focus-ring` | `border-strong` |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| macOS dark | 10.2 | 5.0 | 4.5 | 3.6 | 6.1 | 3.0 | 3.0 |
+| macOS dark | 10.2 | 5.0 | 4.5 | 4.5 | 6.1 | 3.0 | 3.0 |
 | macOS light | 15.0 | 5.8 | 4.5 | 4.6 | 5.4 | 4.1 | 3.0 |
-| Spark Blue dark | 12.3 | 5.7 | 4.8 | 6.5 | 7.4 | 4.8 | 3.0 |
+| Spark Blue dark | 12.3 | 5.7 | 4.8 | 4.5 | 7.4 | 4.8 | 3.0 |
 | Spark Blue light | 15.5 | 6.1 | 5.0 | 4.7 | 5.4 | 4.2 | 3.0 |
 | Codex dark | 11.7 | 5.6 | 10.6 | 16.7 | 6.4 | 10.6 | 3.0 |
 | Codex light | 15.2 | 5.9 | 15.8 | 17.7 | 5.4 | 15.8 | 3.0 |
-| Emerald dark | 11.4 | 5.4 | 5.0 | 7.7 | 6.5 | 5.0 | 3.0 |
+| Emerald dark | 11.4 | 5.4 | 5.0 | 4.5 | 6.5 | 5.0 | 3.0 |
 | Emerald light | 15.2 | 5.9 | 4.6 | 5.1 | 5.4 | 4.6 | 3.0 |
 | High contrast dark | 15.9 | 14.7 | 15.9 | 18.3 | 10.2 | 15.9 | 9.5 |
 | High contrast light | 18.5 | 17.5 | 18.5 | 21.0 | 7.3 | 18.5 | 9.7 |
@@ -190,7 +192,7 @@ Known gaps, kept exact and flagged. Surfaces here use `NSColor.blended`'s real m
 - Status clears 4.5:1 on page, surface, elevated and composer in every shipped preset (and on its own 14% wash), and 7:1 on those surfaces under Increase Contrast. The first hexes (`danger` `#FF6961` dark, `#C00013` light) did not: 3.9:1 on Forest dark, and 4.2:1 to 4.3:1 for the light hues on their own wash. `AppStatusColorTests` holds all of it against the app's real surfaces. A custom user theme is not covered, because its surfaces are arbitrary.
 - `focus-edge` was accent at 55%, 2.7:1 dark and 2.1:1 light. The app now draws the solid accent, and `ink` when an accent cannot reach 3:1 on every surface. The macOS dark accent is the closest at 3.0:1.
 - Spark Blue's light `accent` as text drops to 4.3:1 on `composer`. The app now sets selected rail and sidebar glyphs, markdown links and `Link` buttons in `accent-ink` (`ResolvedAppTheme.accentText`, `.appAccentText`), `#1A64CC` for Spark Blue light. Any other accent moves toward black (light) or white (dark) just enough for 4.5:1.
-- `on-accent` is 3.6:1 on the raw macOS dark accent. No button draws that pair: `prominentFill` darkens the fill to 4.5:1, and `testProminentFillCarriesItsLabelOnEveryPreset` holds it.
+- `micro` is 8pt and `tiny` 10pt at the 14pt factory base, 7pt and 8pt at the Small text size. Apple's macOS minimum is 10pt, so `micro` is under it, and both are at Small. Not fixed yet: it needs a floor in the theme's font lookup and a check of about 70 badges and captions. Do not add new `micro` text.
 - The app draws status with `.appSuccess`, `.appWarning` and `.appDanger`. What still uses a fixed system hue names a category, not a state: model families, chat labels, context-ring segments, agent scopes, feature badges, ANSI and syntax palettes.
 
 Rules:
@@ -235,7 +237,11 @@ The string catalog is the source of truth for 21 languages: English, Spanish, Fr
 | prominent button fill | `.appAction(.primary)`, or `.appProminentTint()` on a native prominent button |
 | `composer` | `theme.composerBackground` |
 | `selection` | `theme.selection` |
-| `on-accent` | `Color.contrastForeground` |
+| `prominent-fill`, `on-prominent` | `theme.prominentFill`, `theme.prominentFill.contrastForeground` |
+| `accent-ink`, `accent-tint` | `.appAccentText`, `.appAccentTint` |
+| `row-selected` | `theme.sidebarRowFill(isSelected:isHovered:)` |
+| sidebar selector, tools line | `SidebarModeSelector`, `SidebarToolStrip` |
+| window toolbar, title | `MainToolbar`, `WindowTitle` |
 | type styles | `.themedFont(.<role>)`, `.themedCode(.<role>)`, `theme.ui(.display, systemDesign: .serif)` |
 | `radius-control`, `radius-card`, `radius-panel`, `radius-composer` | `AppMetrics.controlRadius`, `.cardRadius`, `.panelRadius`, `.composerRadius` |
 | `space-8` | `AppMetrics.actionSpacing` |

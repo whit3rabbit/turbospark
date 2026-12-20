@@ -31,6 +31,31 @@ final class UIAuditFixesTests: XCTestCase {
         }
     }
 
+    /// Every toolbar item has a menu twin: the toolbar can be overflowed or
+    /// hidden, and its first native version shipped Browser, Whiteboard, Chat
+    /// summary, Downloads and Share with no menu item at all.
+    func testEveryToolbarCommandIsInTheMenuBar() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/TurboSparkApp")
+        func source(_ path: String) throws -> String {
+            try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+        }
+        let menus = try source("App/TurboSparkApp.swift") + source("Chrome/ToolbarCommands.swift")
+        let titles = try source("Chrome/MainToolbar.swift")
+            .matches(of: #/Label \{ Text\("([^"]+)", bundle: \.module\)/#).map { String($0.output.1) }
+        XCTAssertGreaterThanOrEqual(titles.count, 7, "the scan found too few toolbar items to mean anything")
+        // The button for whichever one model is loaded. The menu names each.
+        for title in Set(titles).subtracting(["Unload Model"]) {
+            XCTAssertTrue(menus.contains("Text(\"\(title)\", bundle: .module)"), "\(title) has no menu command")
+        }
+        // Items that live in their own file.
+        XCTAssertTrue(menus.contains("ChatShareButton(model: model)"))
+        XCTAssertTrue(menus.contains("Text(\"Downloads\", bundle: .module)"))
+        XCTAssertTrue(menus.contains("ToolbarPaneCommands(model: model)"))
+        XCTAssertTrue(menus.contains("UnloadAudioModelCommand(audio: model.audioWorkspace)"))
+    }
+
     /// The Keyboard Shortcuts pane lists chords as data while the menus bind
     /// their own, so the two could drift silently: the audit asked that
     /// labels, menu shortcuts and commands come from one definition. This

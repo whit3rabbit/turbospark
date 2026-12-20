@@ -165,6 +165,17 @@ final class AppStatusColorTests: XCTestCase {
         XCTAssertLessThan(AppContrast.ratio("#FFFFFF", ThemeModeConfig.defaultDark.accentHex), 4.5)
     }
 
+    /// Send, Stop and Humanize are drawn, not AppKit buttons, so they pick
+    /// their own glyph color for the same fill.
+    func testDrawnPrimaryButtonsCarryTheirGlyphOnEveryPreset() {
+        for (name, config, isDark) in themes {
+            let fill = theme(config, isDark: isDark).prominentFill
+            XCTAssertGreaterThanOrEqual(
+                AppContrast.ratio(AppContrast.hex(of: fill.contrastForeground), AppContrast.hex(of: fill)),
+                4.5, name)
+        }
+    }
+
     func testCustomLightAccentIsDarkenedJustEnough() {
         // A pale custom accent that fails on white: darkened toward black
         // until it passes, and no further than needed.

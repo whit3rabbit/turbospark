@@ -78,7 +78,7 @@ Build from these instead of local variants. They live in
 | A live input level, or a waveform that fills as work completes | `AppLevelWaveform(levels:)`, `AppFillWaveform(fill:rippling:)` |
 | Mode, Text Size, Language pickers | `AppearanceModeOptions()`, `TextSizeOptions()`, `LanguageOptions()` |
 | A localized `String` value | `AppStrings.localized("Key")` |
-| A window toolbar command | a `ToolbarItem` in `MainToolbar`, with the same command in the menu bar; `ToolbarGap()` starts a new glass capsule |
+| A window toolbar command | a `ToolbarItem` in `MainToolbar`, with the same command in the menu bar (`Sources/Chrome/ToolbarCommands.swift`); `ToolbarGap()` starts a new glass capsule |
 | A window's name | `WindowTitle` (strings from `AppStrings.localized`, never a pane header that repeats it) |
 | A prominent button with its own style | `.appProminentTint()`; `.appAction(.primary)` already applies it |
 | A section's content in the sidebar | `SidebarModePanel(title:groupLabel:selection:)`, or `SidebarPanelList` with `SidebarPanelRow` (`Sources/Chrome/SidebarPanelList.swift`) |
@@ -178,6 +178,9 @@ the app taking access, and macOS shows each prompt only once.
   (`AppNavigationSection.sidebarMode`, `SidebarLayout.tools`). Do not add a
   fourth segment or a second selector: a page of a mode is a row in its
   content, as Projects and Humanize are in Chat.
+- Collapsed, the sidebar becomes the icon rail (`NavigationRailView`), on the
+  page with no band of its own. Its buttons and menus share `railIcon`, so a
+  selected section looks the same on both.
 - Every part of the sidebar fits its narrowest width at Extra Large text
   (`testTheSidebarFitsItsNarrowestWidth`). Names that do not fit fall back to
   symbols with `ViewThatFits`, and never truncate.
@@ -348,10 +351,13 @@ Generate, and the take near its waveform and transcript.
 - The accent means primary action, live state, or current place. The scene sets
   it with `.accentColor`, not `.tint`: a scene tint colors every bordered
   button, menu, and picker, and repaints destructive red. A primary button
-  fills with `theme.prominentFill`, so its white label always clears 4.5:1.
+  fills with `theme.prominentFill`, so its white label always clears 4.5:1. A
+  primary button you draw yourself (Send, Stop, Humanize) fills with it too and
+  colors its glyph with `theme.prominentFill.contrastForeground`, never with the
+  raw accent.
 - A selected sidebar row is a neutral fill (`theme.sidebarRowFill`) with an
   accent glyph. The accent wash (`.appAccentTint`) marks an on chip or the
-  selected item of the collapsed rail.
+  selected item of the collapsed rail, which also has the accent bar.
 - Chart series use `.appCategory(1...8)` (`AppCategoricalPalette`), in that
   order. The order keeps neighbours apart for color-blind readers, so do not
   reorder or extend it. Four of the light hues are under 3:1 on white: always
@@ -407,6 +413,8 @@ Generate, and the take near its waveform and transcript.
   `.themedCode(.base)`, or `theme.ui(.title3, weight:)`. The roles are
   `AppFontStep`: micro, tiny, small, callout, base, large, title3, title2,
   title, hero, display. Never write `.font(.caption)` or a point size.
+- `.micro` draws at 8pt on the factory base, under Apple's 10pt macOS minimum.
+  Do not add new `.micro` text (known gap in the design-system README).
 - `.themedFont(fitting:)` is only for glyphs whose size a frame dictates
   (`size * 0.45`), never a constant.
 - A size the scale lacks is a new `AppFontStep` case, documented in its doc
@@ -474,6 +482,9 @@ Generate, and the take near its waveform and transcript.
 
 - Every action is reachable by keyboard. Sheets bind Save or Done to
   `.keyboardShortcut(.defaultAction)` and Cancel to `.cancelAction`.
+- Nothing clickable is smaller than 20 by 20pt, the macOS minimum. `.appAction`
+  widens small and mini buttons to it; a drawn control sets its own frame and
+  `contentShape`.
 - Focus moves predictably: a sheet focuses its first field, and closing a
   sheet returns focus to where it was.
 
@@ -569,6 +580,10 @@ every change:
   `AlternateShortcutBridge` that mirror the menu item's disabled state, and
   every chord is listed in `KeyboardShortcutCatalog`, which
   `KeyboardShortcutCatalogTests` holds against the app.
+- Every toolbar item has a menu command. A narrow window overflows the
+  toolbar, and the menu bar is where the keyboard and VoiceOver look first. The
+  first native toolbar shipped five items with no menu command, and
+  `testEveryToolbarCommandIsInTheMenuBar` holds it now.
 - A menu command's chord is carried through `.keyboardChord(id, keybinds)`,
   never a literal `.keyboardShortcut`, so the user's override reaches it. A
   chord shared with an in-window button stays a literal and is marked fixed in

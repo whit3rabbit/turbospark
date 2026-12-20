@@ -123,6 +123,23 @@ def accent_ink(accent, elevated, dark):
     return None if step == 0 else tohex(out)
 
 
+def prominent_fill(accent):
+    # AppAccentText.prominentFillHex: toward black in 2% steps until white
+    # clears 4.5:1, except an accent so light AppKit labels it in black.
+    if cr(WHITE, accent) < 1.85:
+        return accent
+    step, out = 0, accent
+    while cr(WHITE, out) < 4.5 and step < 50:
+        step += 1
+        out = hx(tohex(mix(accent, BLACK, step * .02)))
+    return out
+
+
+def on_fill(fill):
+    # Color.contrastForeground, on Color.isLight: non-linear on purpose.
+    return hx(NEAR_BLACK) if .2126 * fill[0] + .7152 * fill[1] + .0722 * fill[2] > .55 else WHITE
+
+
 def floor1(x):
     # Claims read "X or better", so never round up.
     return '%.1f' % (math.floor(x * 10) / 10)
@@ -147,11 +164,13 @@ def derive():
             'elevated': blend(B, F, .10 if dark else .07),
         }
         grounds['composer'] = grounds['surface']
-        perceived = .2126 * A[0] + .7152 * A[1] + .0722 * A[2]  # Color.isLight, non-linear on purpose
+        prominent = prominent_fill(A)
         t = dict(name=name, B=B, F=F, A=A, dark=dark, hc=hc, g=grounds,
                  sec_a=.96 if hc else (.9 if contrast > 70 else (.62 if dark else .70)),
                  border_a=.75 if hc else (.11 if dark else .10),
-                 on_accent=hx(NEAR_BLACK) if perceived > .55 else WHITE)
+                 row_a=.24 if hc else .11,
+                 prominent=prominent, on_prominent=on_fill(prominent))
+        assert cr(t['on_prominent'], prominent) >= 4.5, (tid, 'on-prominent below 4.5:1')
         t['worst'] = lambda col, g=grounds: min(cr(col, y) for y in g.values())
         t['worst_a'] = lambda col, a, g=grounds: min(cr(over(col, a, y), y) for y in g.values())
         t['accent_ink'] = ACCENT_INK.get(tid) or accent_ink(A, grounds['elevated'], dark)
@@ -184,7 +203,10 @@ def color_tokens(T):
     edge = [T[k]['worst_a'](T[k]['F'], .18 if T[k]['dark'] else .14) for k in presets]
     ring = min(T[k]['worst'](T[k]['A']) for k in ids)
     acc_ink = min(T[k]['worst'](hx(T[k]['accent_ink']) if T[k]['accent_ink'] else T[k]['A']) for k in ids)
-    on_acc = min(cr(T[k]['on_accent'], T[k]['A']) for k in ids)
+    on_prom = min(cr(T[k]['on_prominent'], T[k]['prominent']) for k in ids)
+    row_ink = min(cr(T[k]['F'], over(T[k]['F'], T[k]['row_a'], T[k]['g']['sidebar'])) for k in ids)
+    row_glyph = min(cr(hx(T[k]['accent_ink']) if T[k]['accent_ink'] else T[k]['A'],
+                       over(T[k]['F'], T[k]['row_a'], T[k]['g']['sidebar'])) for k in ids)
     def edge_ratio(t):
         # The Swift focusEdge check: the accent against the page and the composer.
         return min(cr(t['A'], t['g']['page']), cr(t['A'], t['g']['composer']))
@@ -221,11 +243,13 @@ def color_tokens(T):
         tok('hairline', per(lambda t: '{border}'),
             'The 1px line between panes and above the status strip. The same color as `border`: there is one line color.'),
         tok('accent', per(lambda t: tohex(t['A'])),
-            'The one accent: primary action fill, sidebar symbols, progress fill, focus edge, live state. The system blue by default: #0A84FF dark, #0071E3 light. As text it drops to %s:1 dark, so set text in `accent-ink`.' % floor1(T['dark']['worst'](T['dark']['A']))),
+            'The one accent: progress fill, focus edge, the collapsed rail\'s indicator bar, live state. A primary button fills with `prominent-fill`, never with this. The system blue by default: #0A84FF dark, #0071E3 light. As text it drops to %s:1 dark, so set text in `accent-ink`.' % floor1(T['dark']['worst'](T['dark']['A']))),
         tok('accent-ink', per(lambda t: t['accent_ink'] or '{accent}'),
             'Accent used as text or a small glyph (links, sidebar symbols, "Ready"), moved toward white or black just far enough. %s:1 or better on every surface in every theme.' % floor1(acc_ink)),
-        tok('on-accent', per(lambda t: tohex(t['on_accent'])),
-            'Label and icon on an accent fill, from `Color.contrastForeground`: near-black #141417 on a bright accent, white on a deep one. %s:1 or better in every theme. White on the dark default accent is %s:1: check native .borderedProminent labels against this.' % (floor1(on_acc), floor1(cr(WHITE, T['dark']['A'])))),
+        tok('prominent-fill', per(lambda t: tohex(t['prominent'])),
+            'The fill of the one primary button, Send, Stop, and the Humanize button (`ResolvedAppTheme.prominentFill`): the accent darkened until a white label reaches 4.5:1. An accent light enough for a black label is unchanged.'),
+        tok('on-prominent', per(lambda t: tohex(t['on_prominent'])),
+            'Label and icon on `prominent-fill`. White, or near-black #141417 on a light accent. %s:1 or better in every theme.' % floor1(on_prom)),
         tok('accent-tint', per(lambda t: rgba(t['A'], .28 if t['hc'] else .14)),
             'The one accent wash, behind an on chip or a live item (`.appAccentTint`, accent at 14%, 28% under Increase Contrast). Text on it stays `ink`.'),
         tok('accent-edge', per(lambda t: rgba(t['A'], .3)),
@@ -239,7 +263,9 @@ def color_tokens(T):
         tok('composer-edge', per(lambda t: '{border}' if t['hc'] else rgba(t['F'], .18 if t['dark'] else .14)),
             'Resting 1px stroke of the composer and focus-glow editors (ink at 18%% dark, 14%% light, `border` under Increase Contrast). Decorative: %s:1 to %s:1.' % (floor1(min(edge)), floor1(max(edge)))),
         tok('hover', per(lambda t: rgba(t['F'], .07)),
-            'Hover fill on sidebar rows and quiet buttons (ink at 5% to 7%). Hover never changes layout. A selected sidebar row is ink at 11% (`sidebarRowFill`), neutral, with the accent on its symbol.'),
+            'Hover fill on rail items and quiet buttons (ink at 7%, 5% on sidebar rows). Hover never changes layout.'),
+        tok('row-selected', per(lambda t: rgba(t['F'], t['row_a'])),
+            'Fill of a selected sidebar row and of the open tool in the Models, API and Files line (`ResolvedAppTheme.sidebarRowFill`): ink at 11%%, 24%% under Increase Contrast. Neutral, as in Finder, with the symbol in `accent-ink`. On the solid sidebar, the label is %s:1 or better and the symbol %s:1 (a graphic, floor 3:1).' % (floor1(row_ink), floor1(row_glyph))),
         tok('chip-fill', per(lambda t: rgba(t['F'], .04)), 'Resting fill of an off chip (ink at 4%).'),
         tok('chip-hover', per(lambda t: rgba(t['F'], .08)), 'Hovered off chip (ink at 8%).'),
         tok('track', per(lambda t: rgba(t['F'], .10)),
@@ -318,7 +344,7 @@ def compile_css(tokens):
 
 
 def table(T):
-    rows = ['| Theme | `ink` | `ink-secondary` | `accent-ink` | `on-accent` | status (worst) | `focus-ring` | `border-strong` |',
+    rows = ['| Theme | `ink` | `ink-secondary` | `accent-ink` | `on-prominent` | status (worst) | `focus-ring` | `border-strong` |',
             '| --- | --- | --- | --- | --- | --- | --- | --- |']
     order = ['dark', 'light', 'spark-dark', 'spark-light', 'codex-dark', 'codex-light', 'emerald-dark', 'emerald-light', 'hc-dark', 'hc-light']
     for k in order:
@@ -328,7 +354,7 @@ def table(T):
         bs = t['worst_a'](t['F'], .75 if t['hc'] else t['bs_a'])
         rows.append('| %s | %s | %s | %s | %s | %s | %s | %s |' % (
             t['name'], floor1(t['worst'](t['F'])), floor1(t['worst_a'](t['F'], t['sec_a'])), floor1(t['worst'](ink_acc)),
-            floor1(cr(t['on_accent'], t['A'])), floor1(status), floor1(t['worst'](t['A'])), floor1(bs)))
+            floor1(cr(t['on_prominent'], t['prominent'])), floor1(status), floor1(t['worst'](t['A'])), floor1(bs)))
     return '\n'.join(rows)
 
 

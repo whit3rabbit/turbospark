@@ -44,7 +44,12 @@ when this file gets updated relative to the version bump and the tag.
 - macOS app: the sidebar's navigation no longer moves when Chat is opened or
   left, and a long user name no longer pushes a narrow sidebar past its edges.
 - macOS app: the label on blue buttons is readable on every built-in theme. It
-  was as low as 2.7:1 in Spark Blue dark.
+  was as low as 2.7:1 in Spark Blue dark. Send, Stop and the Humanize button
+  now use the same blue as every other primary button.
+- macOS app: Browser, Whiteboard, Chat summary, Downloads, Share and Unload
+  Audio Model are in the menu bar as well as the toolbar.
+- macOS app: the collapsed sidebar marks the open section the same way for
+  every section. Audio, Image, Models and API had no indicator bar.
 - macOS app: window titles follow the language picked in the app, and picking a
   right-to-left language no longer misplaces the toolbar before a relaunch.
 - macOS app: destructive buttons are red again instead of the accent color.

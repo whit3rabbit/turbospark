@@ -230,12 +230,12 @@ struct HumanizeRunButton: View {
         TSMotionContext { reduceMotion in
             let scale = HumanizeMetrics.textScale(theme)
             let buttonSize = (50 * scale).rounded()
-            let inkColor = ready ? theme.accent.contrastForeground : theme.metadataForeground
-            let inkStyle: AnyShapeStyle = ready ? AnyShapeStyle(theme.accent.contrastForeground) : AnyShapeStyle(theme.accent.opacity(0.7))
+            let inkColor = ready ? theme.prominentFill.contrastForeground : theme.metadataForeground
+            let inkStyle: AnyShapeStyle = ready ? AnyShapeStyle(theme.prominentFill.contrastForeground) : AnyShapeStyle(theme.accent.opacity(0.7))
             Button(action: action) {
                 ZStack {
                     Circle()
-                        .fill(ready ? AnyShapeStyle(theme.accent)
+                        .fill(ready ? AnyShapeStyle(theme.prominentFill)
                               : AnyShapeStyle(theme.accentTint))
                     if !ready, !theme.isHighContrast {
                         // Not ready is dimmer, not colorless: the button keeps

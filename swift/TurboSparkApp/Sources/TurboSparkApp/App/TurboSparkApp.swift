@@ -407,6 +407,8 @@ struct TurboSparkModelCommands: Commands {
                 }
                 .keyboardChord(.toggleInspector, keybinds)
 
+                ToolbarPaneCommands(model: model)
+
                 // The Keyboard Shortcuts pane's own entry point, matching
                 // unsloth studio's Cmd+/ for its shortcuts tab.
                 Button {
@@ -625,6 +627,8 @@ struct TurboSparkModelCommands: Commands {
                 .keyboardChord(.clearHistory, keybinds)
                 .disabled(model.isRunning || !model.hasOutputTranscript)
 
+                ChatShareButton(model: model).labelStyle(.titleOnly)
+
                 Divider()
 
                 Button {
@@ -732,6 +736,7 @@ struct TurboSparkModelCommands: Commands {
                     }
                     .disabled(!model.canUnloadImageModel)
                 }
+                UnloadAudioModelCommand(audio: model.audioWorkspace)
             }
 
             CommandMenu(Text("Profile", bundle: .module)) {
@@ -795,6 +800,9 @@ extension Notification.Name {
 
     /// Posted to toggle the visibility of the right-hand inspector.
     static let toggleInspector = Notification.Name("TurboSpark.toggleInspector")
+    /// Posted by the View menu. The toolbar's summary button answers it,
+    /// because only it can anchor the popover a narrow window shows.
+    static let toggleChatSummary = Notification.Name("TurboSpark.toggleChatSummary")
 
     /// Posted to request opening the settings window on a specific tab.
     public static let openSettingsTab = Notification.Name("TurboSpark.openSettingsTab")

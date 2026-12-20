@@ -94,23 +94,12 @@ struct NavigationRailView: View {
                 EmptyView()
             }
         } label: {
-            Image(systemName: isSelected ? section.selectedSystemImage : section.systemImage)
-                .font(theme.ui(.callout, weight: .medium))
-                .foregroundStyle(isSelected ? theme.accentText : theme.secondaryText)
-                .frame(width: itemSize, height: itemSize)
-                .background(isSelected ? theme.accentTint : .clear,
-                            in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
+            railIcon(section, isSelected: isSelected, isHovered: isHovered)
         }
         // `.button` + `.plain`: `.borderlessButton` flattens the label and
         // drops the tint.
         .menuStyle(.button).buttonStyle(.plain)
         .menuIndicator(.hidden).fixedSize()
-        // Same hover answer as the plain button beside it: a menu-labeled
-        // rail item used to be the one row that ignored the pointer.
-        .background {
-            RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
-                .fill(theme.foreground.opacity(!isSelected && isHovered ? 0.07 : 0))
-        }
         .onHover { hovering in
             TSMotion.animate(TSMotion.hover) {
                 if hovering {
@@ -134,32 +123,7 @@ struct NavigationRailView: View {
         return Button {
             model.activeSection = section
         } label: {
-            Image(systemName: isSelected ? section.selectedSystemImage : section.systemImage)
-                .font(theme.ui(.callout, weight: .medium))
-                .foregroundStyle(isSelected ? theme.accentText : theme.secondaryText)
-                .frame(width: itemSize, height: itemSize)
-                .background {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(
-                            isSelected
-                                ? theme.selection
-                                : theme.foreground.opacity(isHovered ? 0.07 : 0))
-                }
-                // The one moving mark. Only the selected row hosts it, so
-                // SwiftUI interpolates its frame from the old row to the new.
-                .overlay(alignment: .leading) {
-                    if isSelected {
-                        Capsule()
-                            .fill(theme.accent)
-                            .frame(width: 2.5, height: itemSize * 0.55)
-                            .offset(x: -7)
-                            .matchedGeometryEffect(id: "railSelection", in: selectionNamespace)
-                    }
-                }
-                // Symbol swap (outline to filled) crossfades instead of
-                // popping. Cheap: one glyph, only on selection change.
-                .contentTransition(.symbolEffect(.replace))
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            railIcon(section, isSelected: isSelected, isHovered: isHovered)
         }
         .buttonStyle(TSPressScaleStyle(scale: 0.92))
         // The live chord from the keybind store, not a hardcoded default: a
@@ -180,6 +144,37 @@ struct NavigationRailView: View {
         }
     }
 
+    /// The icon of a rail item, shared by the plain buttons and the menus. Two
+    /// copies had drifted: a selected menu (Audio) lost the indicator bar and
+    /// a selected button (Chat) had a stronger wash.
+    private func railIcon(
+        _ section: AppModel.AppNavigationSection, isSelected: Bool, isHovered: Bool
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
+        return Image(systemName: isSelected ? section.selectedSystemImage : section.systemImage)
+            .font(theme.ui(.callout, weight: .medium))
+            .foregroundStyle(isSelected ? theme.accentText : theme.secondaryText)
+            .frame(width: itemSize, height: itemSize)
+            .background {
+                shape.fill(isSelected ? theme.accentTint : theme.foreground.opacity(isHovered ? 0.07 : 0))
+            }
+            // The one moving mark. Only the selected row hosts it, so
+            // SwiftUI interpolates its frame from the old row to the new.
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    Capsule()
+                        .fill(theme.accent)
+                        .frame(width: 2.5, height: itemSize * 0.55)
+                        .offset(x: -7)
+                        .matchedGeometryEffect(id: "railSelection", in: selectionNamespace)
+                }
+            }
+            // Symbol swap (outline to filled) crossfades instead of
+            // popping. Cheap: one glyph, only on selection change.
+            .contentTransition(.symbolEffect(.replace))
+            .contentShape(shape)
+    }
+
     private var settingsButton: some View {
         SettingsLink {
             Image(systemName: "gearshape")
@@ -187,10 +182,10 @@ struct NavigationRailView: View {
                 .foregroundStyle(.appSecondary)
                 .frame(width: itemSize, height: itemSize)
                 .background {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
                         .fill(theme.foreground.opacity(isSettingsHovered ? 0.07 : 0))
                 }
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
         }
         .buttonStyle(TSPressScaleStyle(scale: 0.92))
         .help(Text("Settings", bundle: .module) + Text(verbatim: " (Cmd+,)"))

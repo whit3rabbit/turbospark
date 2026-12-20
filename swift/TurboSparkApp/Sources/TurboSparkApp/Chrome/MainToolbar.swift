@@ -5,6 +5,8 @@ import SwiftUI
 /// lights in either layout direction. It replaced a hand-drawn bar that had
 /// to imitate all of that.
 ///
+/// Every item here is also a menu command (`ToolbarCommands.swift`).
+///
 /// Machine load and generation progress are status, not actions, so they live
 /// in `StatusBarView`. Nothing here changes per token.
 struct MainToolbar: ToolbarContent {
@@ -33,9 +35,7 @@ struct MainToolbar: ToolbarContent {
         if model.activeSection == .chat {
             ToolbarItemGroup(placement: .primaryAction) {
                 ChatShareButton(model: model)
-                if ProjectChatSummary.isAvailable(
-                    projectID: model.selectedChat.projectID, isChat: true,
-                    hasTranscript: model.hasOutputTranscript) {
+                if model.offersChatSummary {
                     ChatSummaryButton(
                         model: model, canPin: canPinSummary, isPinned: isSummaryVisible, togglePinned: toggleSummary)
                 }
@@ -134,6 +134,9 @@ private struct ChatSummaryButton: View {
             Label { Text("Chat summary", bundle: .module) } icon: { Image(systemName: "list.bullet.rectangle") }
         }
         .help(Text("Chat summary", bundle: .module))
+        .onReceive(NotificationCenter.default.publisher(for: .toggleChatSummary)) { _ in
+            if canPin { togglePinned() } else { showsPopover.toggle() }
+        }
         .popover(isPresented: $showsPopover) {
             ProjectChatSummaryView(model: model)
                 .id(model.selectedChatID)

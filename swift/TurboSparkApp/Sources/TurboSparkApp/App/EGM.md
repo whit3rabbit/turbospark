@@ -9,7 +9,7 @@ The application shell of the macOS app. It holds the `@main` entry point and Swi
   - `TurboSparkApp` (scenes: `Window` id `main`, `Settings`, `MenuBarExtra`; `defaultWindowSize`) [TurboSparkApp.swift:TurboSparkApp].
   - `ForegroundAppDelegate` (private `NSApplicationDelegate`) [TurboSparkApp.swift:ForegroundAppDelegate].
   - `TurboSparkModelCommands` (View, Chat, Generation, Model, Profile, Appearance menus) [TurboSparkApp.swift:TurboSparkModelCommands].
-  - `MenuBarStateBridge`, `AppSupportLinks`, and `Notification.Name` constants `focusPrompt`, `toggleChatSidebar`, `toggleInspector`, `openSettingsTab`, `showChatSearch` [TurboSparkApp.swift].
+  - `MenuBarStateBridge`, `AppSupportLinks`, and `Notification.Name` constants `focusPrompt`, `toggleChatSidebar`, `toggleInspector`, `toggleChatSummary`, `openSettingsTab`, `showChatSearch` [TurboSparkApp.swift].
 - Window shell: `RootView` (`@MainActor`; right column owner is resolved through `AppRightColumnClaimant.resolve`) [RootView.swift:RootView]; `MainWindowMinimumSize` (`clamped(_:toScreen:)`) [MainWindowMinimumSize.swift:MainWindowMinimumSize]; `ProfileUnlockView` [ProfileUnlockView.swift:ProfileUnlockView].
 - Shortcuts: `KeyboardShortcutCatalog` (`navigation`, `textSize`, `chat`, `audio`, `sections`), `KeyboardShortcutSection`, `KeyboardShortcutRow` [KeyboardShortcutCatalog.swift]; `AlternateShortcutBridge` [AlternateShortcutBridge.swift:AlternateShortcutBridge]; `KeyboardShortcutsSettingsPaneView` [KeyboardShortcutsSettingsPaneView.swift].
 - Settings window:
