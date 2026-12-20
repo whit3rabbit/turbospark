@@ -29,10 +29,8 @@ final class Linear {
 
     func matmul(_ x: MLXArray) -> MLXArray {
         if let scales {
-            // quantizedMatmul (renamed quantizedMM in mlx-swift 0.30) keeps
-            // the package building on mlx-swift 0.29 through 0.32
-            return quantizedMatmul(x, weight, scales: scales, biases: biases, transpose: true,
-                                   groupSize: groupSize, bits: bits)
+            return quantizedMM(x, weight, scales: scales, biases: biases, transpose: true,
+                               groupSize: groupSize, bits: bits)
         }
         return MLX.matmul(x, weightT!)
     }

@@ -17,7 +17,10 @@ let package = Package(
     targets: [
         .target(
             name: "VoiceIsolatorMLX",
-            dependencies: [.product(name: "MLX", package: "mlx-swift")]
+            dependencies: [.product(name: "MLX", package: "mlx-swift")],
+            // Selects Accelerate's current CBLAS headers; the default ones
+            // are deprecated since macOS 13.3.
+            cSettings: [.define("ACCELERATE_NEW_LAPACK")]
         ),
         .testTarget(
             name: "VoiceIsolatorMLXTests",

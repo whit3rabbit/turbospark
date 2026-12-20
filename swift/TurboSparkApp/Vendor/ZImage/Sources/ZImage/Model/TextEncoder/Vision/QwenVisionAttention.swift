@@ -44,7 +44,7 @@ final class QwenVisionAttention: Module {
 
     var q = qPre.transposed(0, 2, 1, 3)
     var k = kPre.transposed(0, 2, 1, 3)
-    var v = vPre.transposed(0, 2, 1, 3)
+    let v = vPre.transposed(0, 2, 1, 3)
 
     if let rotaryEmbedding {
       q = applyRotary(q, cos: rotaryEmbedding.cos, sin: rotaryEmbedding.sin)

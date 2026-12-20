@@ -71,7 +71,7 @@ public func applyRepetitionPenalty(
     selectedLogits / penalty
   )
 
-  var result = logits
+  let result = logits
   result[indices] = penalized
   return result
 }

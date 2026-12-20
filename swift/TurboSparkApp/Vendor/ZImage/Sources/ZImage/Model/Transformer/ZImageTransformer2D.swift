@@ -131,15 +131,13 @@ public final class ZImageTransformer2DModel: Module {
     let prefix = "all_final_layer.\(key)"
     guard let finalLayer = allFinalLayer[key] else { return }
 
-    if let lin = finalLayer.linear as? Linear {
-      if let w = weights["\(prefix).linear.weight"] { lin.weight._updateInternal(w) }
-      if let b = weights["\(prefix).linear.bias"] { lin.bias?._updateInternal(b) }
-    }
+    let linear = finalLayer.linear
+    if let w = weights["\(prefix).linear.weight"] { linear.weight._updateInternal(w) }
+    if let b = weights["\(prefix).linear.bias"] { linear.bias?._updateInternal(b) }
 
-    if let lin = finalLayer.adaLN.linear as? Linear {
-      if let w = weights["\(prefix).adaLN_modulation.1.weight"] { lin.weight._updateInternal(w) }
-      if let b = weights["\(prefix).adaLN_modulation.1.bias"] { lin.bias?._updateInternal(b) }
-    }
+    let adaLN = finalLayer.adaLN.linear
+    if let w = weights["\(prefix).adaLN_modulation.1.weight"] { adaLN.weight._updateInternal(w) }
+    if let b = weights["\(prefix).adaLN_modulation.1.bias"] { adaLN.bias?._updateInternal(b) }
   }
 
   public func setPadTokens(xPad: MLXArray?, capPad: MLXArray?) {

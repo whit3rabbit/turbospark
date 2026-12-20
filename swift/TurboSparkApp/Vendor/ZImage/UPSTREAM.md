@@ -12,6 +12,11 @@ TurboSpark carries one runtime patch in `Sources/ZImage/Weights/WeightsMapping.s
 - Dequantize quantized pad tokens and auxiliary projections before the upstream
   code loads them as dense weights.
 
+It also carries warning-only edits with no behavior change (unmutated `var` to
+`let`, two redundant `as? Linear` casts) in `Sampling.swift`,
+`QwenVisionAttention.swift`, `ZImageTimestepEmbedder.swift` and
+`ZImageTransformer2D.swift`.
+
 Keep unrelated upstream changes out of this copy. To refresh it, copy the
 upstream `Sources/ZImage` tree at a pinned revision, then reapply and benchmark
 the patch before changing the pin.

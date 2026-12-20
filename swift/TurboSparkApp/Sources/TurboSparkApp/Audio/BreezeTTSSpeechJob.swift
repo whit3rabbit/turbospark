@@ -28,7 +28,7 @@ enum BreezeTTSSpeech {
         let instruction = request.instruction?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasInstruction = !(instruction ?? "").isEmpty
         var model = BreezeTTSRequest(
-            text: request.text ?? "",
+            text: request.text,
             speaker: speaker(request.voice),
             instruction: hasInstruction ? instruction : nil,
             cfgScale: hasInstruction ? instructionGuidance : nil,

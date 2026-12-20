@@ -19,8 +19,8 @@ The catalog owns downloads and byte verification. This port loads the
 released `denoiser.safetensors` and converts it in memory, so it needs no
 converted checkpoint and no catalog change.
 
-Copied unchanged: `Sources/VoiceIsolatorMLX/` except `AudioIO.swift`, and
-`Tests/VoiceIsolatorMLXTests/`.
+Copied: `Sources/VoiceIsolatorMLX/` except `AudioIO.swift`, and
+`Tests/VoiceIsolatorMLXTests/`, with the changes below.
 
 Local changes:
 
@@ -31,6 +31,9 @@ Local changes:
 - `Package.swift`: library and tests only, macOS only, mlx-swift
   `.upToNextMinor(from: "0.30.6")`, the line `Vendor/Qwen3TTS` pins, so the
   app resolves one mlx-swift. Upstream builds and tests 0.29.1 through 0.32.x.
+  It also defines `ACCELERATE_NEW_LAPACK`, for the current CBLAS headers.
+- `Network.swift` calls `quantizedMM`, the name `quantizedMatmul` took in
+  mlx-swift 0.30. This copy no longer builds on 0.29.
 
 Tests: `make swift-test-voiceisolator` runs the signal-processing tests. The
 model tests run when `VOICE_ISOLATOR_MODEL` and
