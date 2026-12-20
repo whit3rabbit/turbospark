@@ -97533,6 +97533,137 @@
         }
       }
     },
+    "Cards": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بطاقات"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Karten"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cards"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tarjetas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cartes"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "כרטיסים"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "कार्ड"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kartu"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schede"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カード"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "카드"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kaarten"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Karty"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cartões"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Карточки"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kort"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kartlar"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Картки"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thẻ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "卡片"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "卡片"
+          }
+        }
+      }
+    },
     "Choose a section that starts within the song and ends after it starts.": {
       "extractionState": "manual",
       "localizations": {
@@ -597008,6 +597139,137 @@
           "stringUnit": {
             "state": "translated",
             "value": "電腦操控輔助程式未在執行。"
+          }
+        }
+      }
+    },
+    "The context window is too small for interactive cards, which add about 4,200 tokens to every request. Choose a larger context or another model.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نافذة السياق أصغر من أن تتسع للبطاقات التفاعلية، التي تضيف نحو 4200 رمز إلى كل طلب. اختر سياقًا أكبر أو نموذجًا آخر."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Kontextfenster ist zu klein für interaktive Karten, die jeder Anfrage etwa 4.200 Token hinzufügen. Wähle einen größeren Kontext oder ein anderes Modell."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The context window is too small for interactive cards, which add about 4,200 tokens to every request. Choose a larger context or another model."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La ventana de contexto es demasiado pequeña para las tarjetas interactivas, que añaden unos 4200 tokens a cada solicitud. Elige un contexto mayor u otro modelo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La fenêtre de contexte est trop petite pour les cartes interactives, qui ajoutent environ 4 200 jetons à chaque requête. Choisissez un contexte plus grand ou un autre modèle."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "חלון ההקשר קטן מדי לכרטיסים אינטראקטיביים, שמוסיפים כ-4,200 טוקנים לכל בקשה. בחרו הקשר גדול יותר או מודל אחר."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इंटरैक्टिव कार्ड के लिए संदर्भ विंडो बहुत छोटी है। ये हर अनुरोध में लगभग 4,200 टोकन जोड़ते हैं। बड़ा संदर्भ या कोई दूसरा मॉडल चुनें।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jendela konteks terlalu kecil untuk kartu interaktif, yang menambahkan sekitar 4.200 token ke setiap permintaan. Pilih konteks yang lebih besar atau model lain."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La finestra di contesto è troppo piccola per le schede interattive, che aggiungono circa 4.200 token a ogni richiesta. Scegli un contesto più ampio o un altro modello."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンテキストウィンドウが小さすぎるため、インタラクティブカードを使用できません。カードはリクエストごとに約 4,200 トークンを追加します。より大きいコンテキストか別のモデルを選んでください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "컨텍스트 창이 너무 작아 대화형 카드를 사용할 수 없습니다. 카드는 요청마다 약 4,200토큰을 추가합니다. 더 큰 컨텍스트나 다른 모델을 선택하세요."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Het contextvenster is te klein voor interactieve kaarten, die ongeveer 4.200 tokens toevoegen aan elk verzoek. Kies een grotere context of een ander model."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Okno kontekstu jest za małe na interaktywne karty, które dodają około 4200 tokenów do każdego żądania. Wybierz większy kontekst lub inny model."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A janela de contexto é pequena demais para os cartões interativos, que adicionam cerca de 4.200 tokens a cada solicitação. Escolha um contexto maior ou outro modelo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Окно контекста слишком мало для интерактивных карточек: они добавляют около 4200 токенов к каждому запросу. Выберите больший контекст или другую модель."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontextfönstret är för litet för interaktiva kort, som lägger till ungefär 4 200 token i varje förfrågan. Välj en större kontext eller en annan modell."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bağlam penceresi, her isteğe yaklaşık 4.200 token ekleyen etkileşimli kartlar için çok küçük. Daha büyük bir bağlam veya başka bir model seçin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вікно контексту замале для інтерактивних карток, які додають приблизно 4200 токенів до кожного запиту. Виберіть більший контекст або іншу модель."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cửa sổ ngữ cảnh quá nhỏ cho thẻ tương tác, vốn thêm khoảng 4.200 token vào mỗi yêu cầu. Hãy chọn ngữ cảnh lớn hơn hoặc mô hình khác."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上下文窗口太小，无法使用交互卡片。交互卡片会让每个请求增加约 4,200 个令牌。请选择更大的上下文或其他模型。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上下文視窗太小，無法使用互動卡片。互動卡片會讓每個請求增加約 4,200 個權杖。請選擇更大的上下文或其他模型。"
           }
         }
       }

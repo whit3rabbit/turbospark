@@ -434,10 +434,14 @@ Two ways in:
   stays code) and the program renders something drawable; otherwise it
   stays a code block. A Card/Code toggle shows the source. The prompt
   section that teaches the language is sent only when Settings > General >
-  Interactive cards in replies is on (`genUiCardsEnabled`, off by default;
-  the composer's icon chip beside Tools, `GenUiCardsChip`, flips the same
-  setting); it costs about 4,200 tokens per request (4,199
-  measured on the Qwen3 tokenizer).
+  Interactive cards in replies is on (`genUiCardsEnabled`, on by default;
+  the composer's Cards chip beside Tools, `GenUiCardsChip`, flips the same
+  setting); it costs about 4,200 tokens per request (4,268
+  measured on the Qwen2.5 tokenizer). It is left out, and the chip disabled,
+  when it would take more than a quarter of the context window
+  (`genUiCardsFitWindow`), and it is left out of persona calls. A settings
+  file from before the default changed loads as on once
+  (`genUiCardsDefaultOnApplied`).
 - **`gen_ui_render(card)`**, the fallback for agent profiles. The executor
   renders with `isFinal: true` and returns genui's error lines (code,
   statement, path, hint) so the model can fix the program. It rejects a card

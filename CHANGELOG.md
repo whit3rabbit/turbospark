@@ -41,8 +41,13 @@ when this file gets updated relative to the version bump and the tag.
 - Mistral 5 chat format: `[THINK]` reasoning and named `[TOOL_CALLS]`.
 
 ### Changed
-- The prompt section for interactive cards costs about 4,200 tokens per
-  request, up from 2,300. The setting is still off by default.
+- macOS app: interactive cards in replies are on by default, for existing
+  installs too. Turn them off with the Cards button beside Tools under the
+  message box, or in Settings > General. The prompt section costs about 4,200
+  tokens per request, up from 2,300, so it is left out when the context window
+  is under 16,800 tokens, and the button says so. Its example is now a whole
+  reply with the card in its fence, because small models copied the bare
+  example and the program showed up as text.
 - Charts use eight colors chosen to stay apart for color-blind readers, in
   light and dark, instead of shades of the accent.
 - `gen_ui_render` takes a `card` argument, and rejects a card that the parser

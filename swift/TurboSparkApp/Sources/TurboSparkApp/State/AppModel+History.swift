@@ -71,7 +71,8 @@ extension AppModel {
             userPrompt: callPlan?.systemPrompt ?? resolvedUserSystemPrompt(chatIndex: chatIndex),
             availableTools: availableTools,
             recalledClaims: memoryRecall(for: chats[chatIndex].id, project: project),
-            nativeToolCalling: nativeToolLane)
+            nativeToolCalling: nativeToolLane,
+            offersGenUiCards: callPlan == nil && offersGenUiCards(chatID: chats[chatIndex].id))
         if !systemContent.isEmpty {
             append(ChatMessage(role: .system, content: systemContent), sourceRowIndex: nil)
         }
@@ -218,7 +219,8 @@ extension AppModel {
             // transient draft, which is not in `chats` and has no index.
             userPrompt: resolvedUserSystemPrompt(chat: selectedChat),
             recalledClaims: memoryRecall(for: selectedChatID, project: estimateProject),
-            nativeToolCalling: nativeLane)
+            nativeToolCalling: nativeLane,
+            offersGenUiCards: offersGenUiCards(chatID: selectedChatID))
         let systemContent = sections.map(\.content).joined(separator: "\n\n")
         if !systemContent.isEmpty {
             history.append(ChatMessage(role: .system, content: systemContent))
