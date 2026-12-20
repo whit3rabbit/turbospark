@@ -18,7 +18,7 @@ public struct ResolvedAppTheme: Equatable, Sendable {
     public var accent: Color
     /// The theme's raw page background, resolved once here so
     /// `composerBackground` can derive an elevated tone from it without an
-    /// actor hop into `AppearanceManager` (see `TurboSparkTheme.composerBackgroundColor`).
+    /// actor hop into `AppearanceManager` (see `surface`).
     public var background: Color
     public var foreground: Color
     /// 0 to 100, from the mode's config. Drives hairlines, metadata text and
@@ -98,7 +98,7 @@ public struct ResolvedAppTheme: Equatable, Sendable {
 
     /// Secondary text that still clears WCAG AA at the configured contrast.
     public var metadataForeground: Color {
-        (isHighContrast || contrast > 70) ? Color.primary.opacity(0.95) : Color.secondary
+        secondaryText
     }
 
     /// Removes translucency from structural surfaces when macOS requests it.
@@ -108,7 +108,7 @@ public struct ResolvedAppTheme: Equatable, Sendable {
 
     /// Background color specifically for the prompt composer textbox.
     public var composerBackground: Color {
-        TurboSparkTheme.composerBackgroundColor(isDark: isDark, background: background)
+        surface
     }
 }
 
@@ -161,8 +161,8 @@ public extension ResolvedAppTheme {
             installed: installedFamilies)
 
         let dynamicScale = dynamicTypeSize?.accessibilityScaleFactor ?? 1.0
-        let uiSize = (manager.textSize.scaled(CGFloat(manager.uiFontSize)) * dynamicScale).rounded()
-        let codeSize = (manager.textSize.scaled(CGFloat(manager.codeFontSize)) * dynamicScale).rounded()
+        let uiSize = AppFontCatalog.legible(manager.textSize.scaled(CGFloat(manager.uiFontSize)) * dynamicScale)
+        let codeSize = AppFontCatalog.legible(manager.textSize.scaled(CGFloat(manager.codeFontSize)) * dynamicScale)
 
         return ResolvedAppTheme(
             isDark: isDark,
@@ -226,7 +226,7 @@ private struct AppThemeKey: EnvironmentKey {
     static let defaultValue = ResolvedAppTheme.fallback
 }
 
-/// Resolves the appearance settings and injects them, with the accent as tint.
+/// Resolves the appearance settings and injects them, with the accent color.
 ///
 /// This exists as a modifier rather than as code in `RootView` because THIS APP
 /// HAS TWO SCENES. `Settings { ... }` is a separate window, so nothing the
@@ -253,7 +253,11 @@ public struct AppThemeInjector: ViewModifier {
             dynamicTypeSize: dynamicTypeSize)
         return content
             .environment(\.appTheme, theme)
-            .tint(theme.accent)
+            // Not `.tint`: that also recolors every bordered button, menu and
+            // picker label in the accent, and overrides the red of a
+            // destructive one. This reaches what AppKit accents (checkboxes,
+            // sliders, the prominent button) and leaves the rest neutral.
+            .accentColor(theme.accent)
             .foregroundStyle(theme.foreground)
             .font(theme.uiFont)
             .background(theme.background)

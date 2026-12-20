@@ -330,13 +330,9 @@ final class ChatSharingAndSummaryTests: XCTestCase {
                 reviewTheme.uiFontDescriptor.size = 22
                 reviewTheme.codeFontDescriptor.size = 18
             }
-            let content = VStack(spacing: 0) {
-                TopBarView(model: model, isChatSidebarVisible: false, isInspectorVisible: false,
-                    toggleChatSidebar: {}, toggleInspector: {}, canPinSummary: width > 840, isSummaryVisible: width > 840)
-                HStack(alignment: .top, spacing: 0) {
-                    ConversationPaneView(model: model)
-                    if width > 840 { ProjectChatSummaryView(model: model).frame(width: 320) }
-                }
+            let content = HStack(alignment: .top, spacing: 0) {
+                ConversationPaneView(model: model)
+                if width > 840 { ProjectChatSummaryView(model: model).frame(width: 320) }
             }.frame(width: width, height: 1000).background(.appPage)
                 .environment(\.appTheme, reviewTheme).environment(\.colorScheme, scheme)
                 .tint(reviewTheme.accent).foregroundStyle(reviewTheme.foreground).font(reviewTheme.uiFont)

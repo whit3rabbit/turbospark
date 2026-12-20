@@ -38,7 +38,7 @@ final class ThemeLibraryTests: XCTestCase {
         XCTAssertNil(manager.currentThemeID)
         manager.resetToDefaults()
         XCTAssertTrue(manager.savedThemes.contains { $0.id == first.id })
-        XCTAssertEqual(manager.currentThemeID, "sparkblue")
+        XCTAssertEqual(manager.currentThemeID, "macos")
         let reloaded = AppearanceManager()
         XCTAssertTrue(reloaded.savedThemes.contains { $0.id == first.id })
     }

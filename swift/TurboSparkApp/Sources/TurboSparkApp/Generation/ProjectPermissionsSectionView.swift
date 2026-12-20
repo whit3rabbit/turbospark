@@ -114,7 +114,7 @@ struct ProjectPermissionsSectionView: View {
                 // menu does. A binding setter rather than `onChange`, so the
                 // Presets menu (whose `.auto` differs from `preset(for: .auto)`)
                 // is not overwritten when it sets the mode itself.
-                Picker(selection: Binding(
+                AppPicker(selection: Binding(
                     get: { permissionMode },
                     set: { applyPreset(AppProjectPermissions.preset(for: $0)) }
                 )) {
@@ -170,7 +170,7 @@ struct ProjectPermissionsSectionView: View {
                         .foregroundStyle(.appSecondary)
                 }
                 Spacer()
-                Picker(selection: $guardrailsOption) {
+                AppPicker(selection: $guardrailsOption) {
                     Text("Auto (Model Default)", bundle: .module).tag(AppProjectGuardrailsOption.auto)
                     Text("Always Enabled", bundle: .module).tag(AppProjectGuardrailsOption.enabled)
                     Text("Always Disabled", bundle: .module).tag(AppProjectGuardrailsOption.disabled)
@@ -273,7 +273,7 @@ struct ProjectPermissionsSectionView: View {
                 .themedFont(.base, weight: .medium)
                 .accessibilityAddTraits(.isHeader)
 
-            Picker(
+            AppPicker(
                 selection: Binding(
                     get: { browserPermissionModel.permission },
                     set: { browserPermissionModel.setPermission($0) }
@@ -366,7 +366,7 @@ struct ProjectPermissionsSectionView: View {
                     .foregroundStyle(.appSecondary)
             }
             Spacer()
-            Picker(selection: selection) {
+            AppPicker(selection: selection) {
                 ForEach(AppToolPermission.allCases) { perm in
                     Text(LocalizedStringKey(perm.label), bundle: .module).tag(perm)
                 }

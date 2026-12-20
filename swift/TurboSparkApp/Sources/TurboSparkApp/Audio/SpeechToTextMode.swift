@@ -31,7 +31,7 @@ enum SpeechToTextMode: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// Which page started the running capture. Only one capture runs at a time,
-/// so every page shows that one take, and the top bar badge opens the page
+/// so every page shows that one take, and the toolbar badge opens the page
 /// that owns it.
 enum AudioCaptureOrigin: Equatable, Sendable {
     case recordPage
@@ -158,7 +158,7 @@ extension AudioWorkspaceController {
         return nil
     }
 
-    /// Opens the page that owns the running capture, for the top bar badge.
+    /// Opens the page that owns the running capture, for the toolbar badge.
     func openActiveCapture() {
         if isRecordingVoiceReference { selectPage(.voiceClone); return }
         if let mode = liveSpeechToTextMode {

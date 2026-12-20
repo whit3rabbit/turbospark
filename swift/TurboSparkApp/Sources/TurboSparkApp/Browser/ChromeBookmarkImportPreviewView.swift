@@ -272,6 +272,7 @@ struct ChromeBookmarkImportPreviewView: View {
                 } label: {
                     Text("Cancel", bundle: .module)
                 }
+                .appAction(.secondary)
                 .keyboardShortcut(.cancelAction)
             }
 
@@ -336,6 +337,7 @@ struct ChromeBookmarkImportPreviewView: View {
                 } label: {
                     Text("Preview", bundle: .module)
                 }
+                .appAction(.primary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(enumeration.profiles.isEmpty)
             }
@@ -350,6 +352,7 @@ struct ChromeBookmarkImportPreviewView: View {
                 } label: {
                     Text("Back", bundle: .module)
                 }
+                .appAction(.secondary)
                 Text("Preview", bundle: .module)
                     .themedFont(.small, weight: .semibold)
                     .accessibilityAddTraits(.isHeader)
@@ -403,6 +406,7 @@ struct ChromeBookmarkImportPreviewView: View {
                 } label: {
                     Text("Import selected bookmarks", bundle: .module)
                 }
+                .appAction(.primary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(viewModel.previews.allSatisfy { $0.issue != nil })
             }

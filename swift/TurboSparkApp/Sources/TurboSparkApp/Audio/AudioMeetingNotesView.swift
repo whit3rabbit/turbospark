@@ -105,7 +105,7 @@ struct AudioMeetingNotesView: View {
     }
 
     private var modelMenu: some View {
-        Menu {
+        AppMenu {
             if prioritizedModels.isEmpty {
                 Text("No chat models installed", bundle: .module)
             } else {

@@ -222,7 +222,7 @@ struct PluginDetailView: View {
                 Text("For \(project.name):", bundle: .module)
                     .font(theme.ui(.base))
                 Spacer()
-                Picker(selection: Binding(
+                AppPicker(selection: Binding(
                     get: { resolved ?? "inherit" },
                     set: { newValue in
                         switch newValue {

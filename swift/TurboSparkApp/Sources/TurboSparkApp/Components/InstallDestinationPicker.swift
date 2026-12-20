@@ -86,7 +86,7 @@ struct InstallDestinationPicker: View {
     }
 
     private func menu(_ destinations: InstallDestinationModel) -> some View {
-        Picker(selection: chosen(destinations)) {
+        AppPicker(selection: chosen(destinations)) {
             ForEach(destinations.menuChoices(for: selection)) { choice in
                 Label {
                     Text(verbatim: choice.menuTitle)

@@ -115,7 +115,7 @@ struct ProjectMcpServerRowView: View {
                 .foregroundStyle(toast.isError ? AnyShapeStyle(AppAttention.color) : AnyShapeStyle(theme.accent))
                 .padding(6)
                 .background(
-                    toast.isError ? AnyShapeStyle(AppAttention.color.opacity(0.12)) : AnyShapeStyle(theme.accent.opacity(0.12)),
+                    toast.isError ? AnyShapeStyle(AppAttention.color.opacity(0.12)) : AnyShapeStyle(theme.accentTint),
                     in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
                 )
             }

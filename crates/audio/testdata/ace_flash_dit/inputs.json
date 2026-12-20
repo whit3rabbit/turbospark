@@ -1,0 +1,19 @@
+{
+  "generator": "tools/gen_ace_flash_dit_fixtures.py",
+  "code_revision": "7b525551f3419b2e106d848f5ed413a2f0b0c84a",
+  "weights_revision": "24af681c6be59f85cca8213a898de2e0b854ea04",
+  "versions": {
+    "mlx": "0.32.3",
+    "torch": "2.12.1",
+    "transformers": "5.18.0"
+  },
+  "files": {
+    "config.json": "0c03025d0739eb57ae8748a4e5e096a28ea28bce0b6c6eb2137e86b740198902",
+    "weights.safetensors": "937bc809a88604b089b14676a068f518b8f1c53d550fb15bf6054311e5247bfd",
+    "caption_ids.npy": "076a446f9b7e7c726e7b37e0b59621b03ab941e77fcfd78f5aa8cd4f14b1555a",
+    "lyric_ids.npy": "1ffc45448acfa1e9d6de5143f9cf11355c20e80217315f72fd0dd9a0b71d13e1",
+    "tokens.npy": "9f300fc47b7bf180ee60fc7dc5e2a759559f4a98a07cd8ddd8ed87f4066bc59f",
+    "noise.npy": "199850b622bc6f943c0fa6e54fd5eadd5ef0d1d61c0693f9cdfd08ea13288081",
+    "reference.npy": "50e0299fba2be0818210b9995f7ff03efa7f4a981ea54753420a44361cf2c2c6"
+  }
+}

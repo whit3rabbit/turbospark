@@ -94,7 +94,7 @@ struct ProfileMenuButton: View {
                     }
 
                     Text(verbatim: profileDisplayName)
-                        .font(theme.ui(.small, weight: .medium))
+                        .font(theme.ui(.label, weight: .medium))
                         .foregroundStyle(.appText)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -127,7 +127,9 @@ struct ProfileMenuButton: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .fixedSize()
+        // The name must be able to truncate, or a long one pushes the whole
+        // sidebar past its edges.
+        .fixedSize(horizontal: !showsLabel, vertical: true)
         .help(Text("User profile and appearance settings", bundle: .module))
         .accessibilityLabel(Text("User profile and appearance", bundle: .module))
     }

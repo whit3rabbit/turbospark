@@ -87,12 +87,12 @@ public struct SkillImportSheet: View {
 
             Text("Target Scope:", bundle: .module)
                 .themedFont(.small, weight: .semibold)
-            Picker(selection: $importToProjectScope) {
-                Text("User Scope (~/.turbospark/skills)", bundle: .module).tag(false)
-                Text("Project Scope (.turbospark/skills)", bundle: .module).tag(true)
-            } label: { Text("Scope", bundle: .module) }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 320)
+            AppSegmentedPicker(selection: $importToProjectScope, label: Text("Scope", bundle: .module), overflow: .stacked) {
+                [
+                    AppSegment(AppStrings.localized("User Scope (~/.turbospark/skills)"), value: false),
+                    AppSegment(AppStrings.localized("Project Scope (.turbospark/skills)"), value: true),
+                ]
+            }
             .disabled(project == nil && !importToProjectScope)
         }
         .padding(.horizontal, 20)

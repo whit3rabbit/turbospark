@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
 @MainActor
@@ -27,7 +28,7 @@ struct ImageGalleryCarousel: View {
                     .accessibilityAddTraits(.isHeader)
             } actions: {
                 if let artifact {
-                    Menu {
+                    AppMenu {
                         ImageGalleryActions(model: model, artifact: artifact, reuse: {
                             reuse(artifact); dismiss()
                         }, requestTrash: { confirmingTrash = true })
@@ -44,16 +45,9 @@ struct ImageGalleryCarousel: View {
                     .keyboardShortcut(.cancelAction)
             }
             if let artifact {
-                if let url = artifact.url, let image = NSImage(contentsOf: url) {
-                    Image(nsImage: image).resizable().scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipShape(RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
-                        .accessibilityLabel(Text(verbatim: artifact.imageRequest?.prompt ?? artifact.title))
-                } else {
-                    ContentUnavailableView {
-                        Label { Text("Image unavailable", bundle: .module) } icon: { Image(systemName: "photo") }
-                    }
-                }
+                GalleryImage(
+                    url: artifact.url,
+                    label: Text(verbatim: artifact.imageRequest?.prompt ?? artifact.title))
                 Text(verbatim: artifact.imageRequest?.prompt ?? artifact.title)
                     .themedFont(.base).textSelection(.enabled).lineLimit(4)
                     .help(Text(verbatim: artifact.imageRequest?.prompt ?? artifact.title))
@@ -125,5 +119,60 @@ struct ImageGalleryCarousel: View {
         } message: {
             Text("Are you sure you want to move this image to the Trash?", bundle: .module)
         }
+    }
+}
+
+/// One gallery image, decoded off the main thread. Reading it in `body`
+/// decoded the full file again on every redraw of the sheet.
+@MainActor
+private struct GalleryImage: View {
+    let url: URL?
+    let label: Text
+
+    private enum Phase { case loading, ready(CGImage), failed }
+    /// `CGImage` is immutable; older SDKs do not mark it Sendable.
+    private struct Decoded: @unchecked Sendable { let image: CGImage }
+    @State private var phase = Phase.loading
+
+    /// Past the sheet's largest size on a 2x display.
+    nonisolated private static let maxPixels = 2_048
+
+    var body: some View {
+        Group {
+            switch phase {
+            case .loading: Color.clear
+            case .ready(let image):
+                Image(decorative: image, scale: 1).resizable().scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
+                    .accessibilityElement()
+                    .accessibilityLabel(label)
+                    .accessibilityAddTraits(.isImage)
+            case .failed:
+                ContentUnavailableView {
+                    Label { Text("Image unavailable", bundle: .module) } icon: { Image(systemName: "photo") }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: url) {
+            guard let url else { phase = .failed; return }
+            let decoded = await Task.detached(priority: .userInitiated) { Self.decode(url) }.value
+            // The previous image stays up until this one is ready, so paging
+            // does not flash.
+            guard !Task.isCancelled else { return }
+            phase = decoded.map { .ready($0.image) } ?? .failed
+        }
+    }
+
+    nonisolated private static func decode(_ url: URL) -> Decoded? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixels
+              ] as CFDictionary)
+        else { return nil }
+        return Decoded(image: image)
     }
 }

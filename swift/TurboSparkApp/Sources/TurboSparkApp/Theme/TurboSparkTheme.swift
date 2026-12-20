@@ -66,32 +66,10 @@ public enum TurboSparkTheme {
 
     public static func sidebarBackgroundColor(isDark: Bool, reduceTransparency: Bool = false) -> Color {
         let config = AppearanceManager.shared.activeConfig(isDark: isDark)
-        let elevated = elevate(pageBackgroundColor(isDark: isDark), isDark: isDark, by: isDark ? 0.05 : 0.035)
-        return config.translucentSidebar && !reduceTransparency ? elevated.opacity(0.94) : elevated
-    }
-
-    /// Background of the leftmost icon rail: slightly differentiated from the sidebar.
-    public static func railBackgroundColor(isDark: Bool, reduceTransparency: Bool = false) -> Color {
-        let config = AppearanceManager.shared.activeConfig(isDark: isDark)
-        let elevated = elevate(pageBackgroundColor(isDark: isDark), isDark: isDark, by: isDark ? 0.03 : 0.02)
-        return config.translucentSidebar && !reduceTransparency ? elevated.opacity(0.9) : elevated
-    }
-
-    /// Background of the flat top bar and bottom status strip: one step
-    /// lighter (dark mode) than the page, so a band reads as a distinct
-    /// strip rather than as an unbroken continuation of the canvas below it.
-    public static func barBackgroundColor(isDark: Bool) -> Color {
-        elevate(pageBackgroundColor(isDark: isDark), isDark: isDark, by: isDark ? 0.055 : 0.03)
-    }
-
-    /// Hairline used between every chrome band: a further step lighter than
-    /// a bar, so a border reads as a lighter line of the SAME palette rather
-    /// than as a neutral system-gray seam laid over a colored theme.
-    public static func hairlineColor(isDark: Bool) -> Color {
-        let config = AppearanceManager.shared.activeConfig(isDark: isDark)
-        let elevated = elevate(pageBackgroundColor(isDark: isDark), isDark: isDark, by: isDark ? 0.30 : 0.18)
-        let opacity = 0.4 + (config.contrast / 100.0) * 0.5
-        return elevated.opacity(opacity)
+        let page = pageBackgroundColor(isDark: isDark)
+        let elevated = elevate(page, isDark: isDark, by: isDark ? 0.05 : 0.035)
+        guard config.translucentSidebar, !reduceTransparency else { return elevated }
+        return page.isNeutral ? .clear : elevated.opacity(0.55)
     }
 
     // MARK: - Ambient accessors
@@ -104,31 +82,4 @@ public enum TurboSparkTheme {
     public static var pageBackgroundColor: Color { pageBackgroundColor(isDark: resolvedIsDark) }
 
     public static var sidebarBackgroundColor: Color { sidebarBackgroundColor(isDark: resolvedIsDark) }
-
-    public static var railBackgroundColor: Color { railBackgroundColor(isDark: resolvedIsDark) }
-
-    public static var barBackgroundColor: Color { barBackgroundColor(isDark: resolvedIsDark) }
-
-    /// Fill for cards and chips: the raised surface in the app. The most
-    /// elevated step short of a hairline, so a card is visibly lighter than
-    /// both the page behind it and the bar above it.
-    public static var surfaceColor: Color {
-        let isDark = resolvedIsDark
-        return elevate(pageBackgroundColor(isDark: isDark), isDark: isDark, by: isDark ? 0.11 : 0.06)
-    }
-
-    /// Background color specifically for the prompt composer textbox,
-    /// derived from `background` rather than reached from `AppearanceManager`
-    /// directly: this stays `nonisolated` so `ResolvedAppTheme.composerBackground`
-    /// (a plain, non-actor-isolated computed property) can call it without an
-    /// actor hop, which means it cannot touch `AppearanceManager.shared` itself.
-    nonisolated public static func composerBackgroundColor(isDark: Bool, background: Color) -> Color {
-        elevate(background, isDark: isDark, by: isDark ? 0.09 : 0.05)
-    }
-
-    public static var composerBackgroundColor: Color {
-        composerBackgroundColor(isDark: resolvedIsDark, background: pageBackgroundColor(isDark: resolvedIsDark))
-    }
-
-    public static var hairlineColor: Color { hairlineColor(isDark: resolvedIsDark) }
 }

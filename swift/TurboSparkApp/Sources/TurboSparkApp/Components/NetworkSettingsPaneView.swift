@@ -139,7 +139,7 @@ struct NetworkSettingsPaneView: View {
 
     private var customSection: some View {
         Section(header: Text("Custom rules", bundle: .module)) {
-            Picker(selection: binding(\.customUnlisted)) {
+            AppPicker(selection: binding(\.customUnlisted)) {
                 Text("Ask Before Execution", bundle: .module).tag(AppToolPermission.ask)
                 Text("Deny", bundle: .module).tag(AppToolPermission.deny)
             } label: {

@@ -96,7 +96,7 @@ struct AudioLibraryList: View {
                 ) { controller.toggleFavorite(item) }
                 .appAction(.quiet, size: .small)
                 .accessibilityValue(item.favorite ? Text("On", bundle: .module) : Text("Off", bundle: .module))
-                Menu {
+                AppMenu {
                     Button { beginEditing(item, collection: false) } label: { Text("Rename", bundle: .module) }
                     Button { beginEditing(item, collection: true) } label: { Text("Collection", bundle: .module) }
                     if item.hasPlayableAudio {

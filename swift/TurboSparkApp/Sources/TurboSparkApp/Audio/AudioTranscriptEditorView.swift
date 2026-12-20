@@ -132,7 +132,7 @@ struct AudioTranscriptEditorView: View {
     /// are given once, in Name the Speakers.
     private func speakerMenu(_ segment: AudioLibrarySegment, roster: AudioSpeakerRoster, speakers: [String]) -> some View {
         let current = AudioSpeakerRoster.key(segment).map(roster.root)
-        return Menu {
+        return AppMenu {
             ForEach(speakers, id: \.self) { key in
                 Button { reassign(segment.id, to: key) } label: {
                     if key == current {
@@ -168,7 +168,7 @@ struct AudioTranscriptEditorView: View {
     }
 
     private var revisionPicker: some View {
-        Picker(selection: Binding(get: { revisionID }, set: { id in
+        AppPicker(selection: Binding(get: { revisionID }, set: { id in
             guard flushEdits() else { return }
             if let revision = item.transcripts.first(where: { $0.id == id }) { loadRevision(revision) }
         })) {

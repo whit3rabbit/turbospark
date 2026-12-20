@@ -108,7 +108,7 @@ struct ModelLoaderControl: View {
     private var strokeColor: Color {
         model.session != nil
             ? (theme.isHighContrast ? theme.accent : theme.accent.opacity(0.32))
-            : TurboSparkTheme.hairlineColor(isDark: theme.isDark)
+            : theme.border
     }
 
     // MARK: - Chooser

@@ -128,42 +128,25 @@ struct ModelDetailPaneView: View {
                     .accessibilityAddTraits(.isHeader)
 
                 FlowLayout(spacing: 8, lineSpacing: 4) {
-                    Text("CATALOG", bundle: .module)
-                        .themedFont(.micro, weight: .bold)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(.appAccent.opacity(theme.surfaceOpacity(0.16)), in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
-                        .foregroundStyle(.appAccent)
-                        .fixedSize()
-
-                    statusSeal
-
-                    Text(verbatim: entry.alias)
-                        .themedCode(.small, weight: .medium)
-                        .foregroundStyle(.appSecondary)
-                        .fixedSize()
+                    HStack(spacing: 4) {
+                        statusSeal
+                        statusText
+                            .themedFont(.small, weight: .medium)
+                            .foregroundStyle(statusTint)
+                    }
+                    .fixedSize()
 
                     HStack(spacing: 4) {
-                        Image(systemName: visuals.iconSystemName)
-                            .themedFont(.tiny)
-                            .foregroundStyle(visuals.accentColor)
-                        Text(verbatim: visuals.family)
+                        Text(verbatim: entry.alias)
+                            .themedCode(.small, weight: .medium)
+                            .foregroundStyle(.appSecondary)
+                            .textSelection(.enabled)
+                        copyAliasButton
                     }
-                    .themedFont(.small)
-                    .foregroundStyle(.appSecondary)
                     .fixedSize()
-                    .help(Text("Model Family: \(visuals.family)", bundle: .module))
-
-                    statusText
-                        .themedFont(.small, weight: .medium)
-                        .foregroundStyle(statusTint)
-                        .fixedSize()
                 }
             }
-
-            Spacer()
-
-            copyAliasButton
+            Spacer(minLength: 0)
         }
     }
 
@@ -178,13 +161,13 @@ struct ModelDetailPaneView: View {
         switch entry.status {
         case "verified":
             Image(systemName: "checkmark.seal.fill")
-                .themedFont(.title3)
-                .foregroundStyle(.appAccent)
+                .themedFont(.small)
+                .foregroundStyle(.appAccentText)
                 .help(Text("Verified: this port has run this row end to end", bundle: .module))
                 .accessibilityHidden(true)
         case "caveat":
             Image(systemName: "exclamationmark.triangle.fill")
-                .themedFont(.title3)
+                .themedFont(.small)
                 .foregroundStyle(AppAttention.color)
                 .help(Text("Runs with a caveat; see the model notes.", bundle: .module))
                 .accessibilityHidden(true)
@@ -206,21 +189,18 @@ struct ModelDetailPaneView: View {
 
     private var statusTint: AnyShapeStyle {
         switch entry.status {
-        case "verified": return AnyShapeStyle(theme.accent)
+        case "verified": return AnyShapeStyle(theme.accentText)
         case "caveat": return AnyShapeStyle(AppAttention.color)
         default: return AnyShapeStyle(.appSecondary)
         }
     }
 
     private var copyAliasButton: some View {
-        Button {
+        AppIconButton("doc.on.doc", label: Text("Copy model alias to clipboard", bundle: .module)) {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(entry.alias, forType: .string)
-        } label: {
-            Label { Text("Copy Alias", bundle: .module) } icon: { Image(systemName: "doc.on.doc") }
         }
-        .appAction(.secondary, size: .small)
-        .help(Text("Copy model alias to clipboard", bundle: .module))
+        .appAction(.quiet, size: .small)
     }
 
     private var capabilityTags: some View {
@@ -252,27 +232,38 @@ struct ModelDetailPaneView: View {
         }
     }
 
+    private var formatSummary: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Quantization & Format", bundle: .module)
+                .themedFont(.small, weight: .medium)
+                .foregroundStyle(.appSecondary)
+            HStack(spacing: 6) {
+                Text(verbatim: visuals.formatLabel)
+                    .themedFont(.base, weight: .semibold)
+                Text(verbatim: "\u{2022}")
+                    .foregroundStyle(.appSecondary)
+                Text("\(MetricFormat.storage(entry.downloadBytes)) download", bundle: .module)
+                    .themedFont(.small)
+                    .foregroundStyle(.appSecondary)
+            }
+        }
+    }
+
     private var actionCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Quantization & Format", bundle: .module)
-                        .themedFont(.small, weight: .medium)
-                        .foregroundStyle(.appSecondary)
-                    HStack(spacing: 6) {
-                        Text(verbatim: visuals.formatLabel)
-                            .themedFont(.base, weight: .semibold)
-                        Text(verbatim: "\u{2022}")
-                            .foregroundStyle(.appSecondary)
-                        Text("\(MetricFormat.storage(entry.downloadBytes)) download", bundle: .module)
-                            .themedFont(.small)
-                            .foregroundStyle(.appSecondary)
-                    }
+            // Stacks before the button's label would truncate (a narrow pane,
+            // German, Extra Large text).
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center) {
+                    formatSummary.fixedSize()
+                    Spacer()
+                    actionButtons.fixedSize()
                 }
-
-                Spacer()
-
-                actionButtons
+                VStack(alignment: .leading, spacing: 10) {
+                    formatSummary
+                    actionButtons
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             // Where the model will be installed: only when there is a choice

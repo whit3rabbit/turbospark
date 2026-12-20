@@ -98,7 +98,7 @@ struct BackgroundTasksTrayView: View {
             }
             .padding(.horizontal, 4)
             .padding(.vertical, 2)
-            .background(isPresented ? theme.accent.opacity(0.12) : Color.clear)
+            .background(isPresented ? theme.accentTint : Color.clear)
             .clipShape(RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
         }
         .buttonStyle(.plain)

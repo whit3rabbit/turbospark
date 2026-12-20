@@ -225,7 +225,7 @@ public struct AgentsSettingsPaneView: View {
         ExtensionPaneHeader {
             ExtensionPaneIntro(text: Text("Subagents the assistant can hand a task to, each with its own instructions and tool limits.", bundle: .module))
         } filters: {
-            Picker(selection: $scopeFilter) {
+            AppPicker(selection: $scopeFilter) {
                 ForEach(AgentScopeFilter.allCases) { filter in
                     filter.title.tag(filter)
                 }

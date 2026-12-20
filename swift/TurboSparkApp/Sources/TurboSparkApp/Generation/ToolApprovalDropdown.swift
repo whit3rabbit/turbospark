@@ -149,7 +149,7 @@ private struct ToolApprovalOptionRow: View {
             .background(
                 isHovered
                     ? AnyShapeStyle(.appElevated)
-                    : (isSelected ? AnyShapeStyle(theme.accent.opacity(0.12)) : AnyShapeStyle(Color.clear)),
+                    : (isSelected ? AnyShapeStyle(theme.accentTint) : AnyShapeStyle(Color.clear)),
                 in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
             )
             .contentShape(Rectangle())

@@ -64,12 +64,12 @@ struct ServerPaneView: View {
                     }
 
                 VStack(spacing: 0) {
-                    Picker(selection: $tab) {
-                        Text("Console", bundle: .module).tag(0)
-                        Text("Live text", bundle: .module).tag(1)
-                    } label: { Text("Activity", bundle: .module) }
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 300)
+                    AppSegmentedPicker(selection: $tab, label: Text("Activity", bundle: .module), overflow: .menu) {
+                        [
+                            AppSegment(AppStrings.localized("Console"), value: 0),
+                            AppSegment(AppStrings.localized("Live text"), value: 1),
+                        ]
+                    }
                     .padding(10)
                     if tab == 0 {
                         ServerConsoleView(model: model)

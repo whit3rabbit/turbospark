@@ -1,0 +1,19 @@
+{
+  "generator": "tools/gen_ace_flash_dit_fixtures.py",
+  "code_revision": "7b525551f3419b2e106d848f5ed413a2f0b0c84a",
+  "weights_revision": "24af681c6be59f85cca8213a898de2e0b854ea04",
+  "versions": {
+    "mlx": "0.32.5",
+    "mlx-lm": "0.32.2",
+    "transformers": "5.27.1"
+  },
+  "backend": "mlx",
+  "files": {
+    "caption_mlx.npy": "768d99296d791e78d5d0a64c4ffe85595ca628524820f7bf48c3f86e098f1b58",
+    "lyric_mlx.npy": "ce7b0965f7a36c5e9bba545c3f1d59386f6dbc02791d35a11f0dab4e59fc7df6",
+    "velocity_in_mlx.npy": "e8648f2bcb054a7c3baec73c7313cb56ffec480491fec8fa0a3d91360758c752",
+    "velocity_mlx.npy": "181006e1bd9464757e16b37df5362236b78acaf876fa8e490e2f8eaf5ad79857",
+    "first_mlx.npy": "06a93356f402f354994fd099aa1fb67cd6aa24e2e927ddb4820f3450483eb46d",
+    "next_mlx.npy": "4c898d7e54f3561b1133801736db6bc605513cbe7b367e81066ed876c0212e03"
+  }
+}

@@ -108,7 +108,7 @@ public struct WorktreeWorktreeListView: View {
         }
         .padding(8)
         .background(
-            wt.isCurrent ? AnyShapeStyle(theme.accent.opacity(0.08)) : AnyShapeStyle(.appSurface),
+            wt.isCurrent ? AnyShapeStyle(theme.accentTint) : AnyShapeStyle(.appSurface),
             in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
         )
         .overlay(

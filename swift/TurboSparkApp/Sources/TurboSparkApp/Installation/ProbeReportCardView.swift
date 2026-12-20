@@ -140,27 +140,26 @@ struct ProbeReportCardView: View {
             Text("Block types", bundle: .module)
                 .themedFont(.small, weight: .semibold)
                 .foregroundStyle(.appSecondary)
-            ForEach(report.types, id: \.name) { t in
-                HStack(spacing: 6) {
-                    Text(verbatim: t.name)
-                        .themedCode(.small)
-                        .frame(width: 74, alignment: .leading)
-                    Text("\(t.tensors) tensors", bundle: .module)
-                        .themedFont(.small).monospacedDigit()
-                        .foregroundStyle(.appSecondary)
-                        .frame(width: 90, alignment: .leading)
-                    // **UNSIZED, NEVER 0 BYTES.** A type this port cannot
-                    // size is usually the one carrying the model, and a zero
-                    // sorts to the bottom of a share column, which is the
-                    // inverse of its real rank.
-                    (t.bytes.map { Text(verbatim: MetricFormat.storage($0)) } ?? Text("UNSIZED", bundle: .module))
-                        .themedFont(.small).monospacedDigit()
-                        .foregroundStyle(t.bytes == nil ? AnyShapeStyle(.appWarning) : AnyShapeStyle(.appSecondary))
-                        .frame(width: 84, alignment: .leading)
-                    (t.executable ? Text("has kernels", bundle: .module) : Text("no kernels", bundle: .module))
-                        .themedFont(.small)
-                        .foregroundStyle(t.executable ? AnyShapeStyle(.appSuccess) : AnyShapeStyle(.appDanger))
-                    Spacer()
+            // A grid sizes each column to its longest word, in any language.
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                ForEach(report.types, id: \.name) { t in
+                    GridRow {
+                        Text(verbatim: t.name)
+                            .themedCode(.small)
+                        Text("\(t.tensors) tensors", bundle: .module)
+                            .themedFont(.small).monospacedDigit()
+                            .foregroundStyle(.appSecondary)
+                        // **UNSIZED, NEVER 0 BYTES.** A type this port cannot
+                        // size is usually the one carrying the model, and a zero
+                        // sorts to the bottom of a share column, which is the
+                        // inverse of its real rank.
+                        (t.bytes.map { Text(verbatim: MetricFormat.storage($0)) } ?? Text("UNSIZED", bundle: .module))
+                            .themedFont(.small).monospacedDigit()
+                            .foregroundStyle(t.bytes == nil ? AnyShapeStyle(.appWarning) : AnyShapeStyle(.appSecondary))
+                        (t.executable ? Text("has kernels", bundle: .module) : Text("no kernels", bundle: .module))
+                            .themedFont(.small)
+                            .foregroundStyle(t.executable ? AnyShapeStyle(.appSuccess) : AnyShapeStyle(.appDanger))
+                    }
                 }
             }
         }
@@ -196,7 +195,8 @@ struct ProbeReportCardView: View {
             Text(label, bundle: .module)
                 .themedFont(.small)
                 .foregroundStyle(.appSecondary)
-                .frame(width: 118, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: (118 * AppMetrics.textScale(theme)).rounded(), alignment: .leading)
             value
                 .themedFont(.small).monospacedDigit()
                 .textSelection(.enabled)

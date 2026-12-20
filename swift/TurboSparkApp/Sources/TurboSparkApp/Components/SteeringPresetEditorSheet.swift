@@ -143,7 +143,7 @@ struct SteeringPresetEditorSheet: View {
 
     private var editSection: some View {
         Section(header: Text("Edit", bundle: .module)) {
-            Picker(selection: Binding(
+            AppPicker(selection: Binding(
                 get: { draft.mode },
                 set: { draft.mode = $0; modeTouched = true }
             )) {
@@ -194,6 +194,7 @@ struct SteeringPresetEditorSheet: View {
         HStack(spacing: AppMetrics.actionSpacing) {
             Spacer()
             Button { dismiss() } label: { Text("Cancel", bundle: .module) }
+                .appAction(.secondary)
                 .keyboardShortcut(.cancelAction)
             Button {
                 onSave(draft)

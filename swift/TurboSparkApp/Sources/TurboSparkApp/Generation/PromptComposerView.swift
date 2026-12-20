@@ -16,7 +16,7 @@ struct PromptComposerView: View {
     @State private var isCreatingSkill = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             if model.interactionMode == .projects {
                 ProjectPickerView(model: model) {
                     showingProjectSettingsSheet = true
@@ -79,9 +79,9 @@ struct PromptComposerView: View {
                 promptFocused: $promptFocused
             )
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 12)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 12)
         // The shared composer surface, edge only: the welcome screen's
         // composer keeps its look without the accent halo.
         .appComposerSurface(focused: promptFocused, halo: false)

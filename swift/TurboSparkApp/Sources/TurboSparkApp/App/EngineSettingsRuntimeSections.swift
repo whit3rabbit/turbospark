@@ -9,7 +9,7 @@ import TurboSpark
 extension EngineSettingsPaneView {
     var reasoningEffortSection: some View {
         Section(header: Text("Thinking & Reasoning Effort", bundle: .module)) {
-            Picker(selection: Binding(
+            AppPicker(selection: Binding(
                 get: { model.reasoning },
                 set: { model.setReasoning($0) }
             )) {
@@ -34,7 +34,7 @@ extension EngineSettingsPaneView {
 
     var guardrailsSection: some View {
         Section(header: Text("Forge Tool-Call Guardrails", bundle: .module)) {
-            Picker(selection: $model.guardrailsMode) {
+            AppPicker(selection: $model.guardrailsMode) {
                 ForEach(AppGuardrailsMode.allCases) { mode in
                     Text(LocalizedStringKey(mode.label), bundle: .module).tag(mode)
                 }
@@ -53,7 +53,7 @@ extension EngineSettingsPaneView {
 
     var speculationSection: some View {
         Section(header: Text("Speculative Decoding", bundle: .module)) {
-            Picker(selection: $model.runtimeOptions.speculation) {
+            AppPicker(selection: $model.runtimeOptions.speculation) {
                 ForEach(AppSpeculationOption.allCases) { opt in
                     Text(LocalizedStringKey(opt.menuLabel), bundle: .module).tag(opt)
                 }
@@ -65,7 +65,7 @@ extension EngineSettingsPaneView {
             }
 
             if model.runtimeOptions.speculation != .off {
-                Picker(selection: $model.runtimeOptions.speculativeDrafter) {
+                AppPicker(selection: $model.runtimeOptions.speculativeDrafter) {
                     ForEach(AppSpeculativeDrafterOption.allCases) { drafter in
                         Text(LocalizedStringKey(drafter.menuLabel), bundle: .module).tag(drafter)
                     }
@@ -88,7 +88,7 @@ extension EngineSettingsPaneView {
     /// once at open, so this row can only ever say what actually happened.
     var kvBitsSection: some View {
         Section(header: Text("TurboQuant KV-Cache Quantization", bundle: .module)) {
-            Picker(selection: $model.runtimeOptions.kvBits) {
+            AppPicker(selection: $model.runtimeOptions.kvBits) {
                 ForEach(AppKvBitsOption.allCases) { opt in
                     Text(LocalizedStringKey(opt.menuLabel), bundle: .module).tag(opt)
                 }
@@ -125,7 +125,7 @@ extension EngineSettingsPaneView {
 
     var anePrefillSection: some View {
         Section(header: Text("ANE+Steel Prefill Split", bundle: .module)) {
-            Picker(selection: $model.runtimeOptions.anePrefill) {
+            AppPicker(selection: $model.runtimeOptions.anePrefill) {
                 ForEach(AppAnePrefillOption.allCases) { opt in
                     Text(LocalizedStringKey(opt.menuLabel), bundle: .module).tag(opt)
                 }
@@ -169,7 +169,7 @@ extension EngineSettingsPaneView {
 
     var expertSlotsWiringSection: some View {
         Section(header: Text("Expert Cache Locking", bundle: .module)) {
-            Picker(selection: $model.runtimeOptions.expertSlotsWiring) {
+            AppPicker(selection: $model.runtimeOptions.expertSlotsWiring) {
                 ForEach(AppExpertSlotsWiringOption.allCases) { opt in
                     Text(LocalizedStringKey(opt.menuLabel), bundle: .module).tag(opt)
                 }
@@ -238,7 +238,7 @@ extension EngineSettingsPaneView {
     /// since mapped residency has no slot cache to size.
     var expertResidencySection: some View {
         Section(header: Text("Expert Residency", bundle: .module)) {
-            Picker(selection: $model.runtimeOptions.expertResidency) {
+            AppPicker(selection: $model.runtimeOptions.expertResidency) {
                 ForEach(AppExpertResidencyOption.allCases) { opt in
                     Text(LocalizedStringKey(opt.menuLabel), bundle: .module).tag(opt)
                 }
@@ -253,7 +253,7 @@ extension EngineSettingsPaneView {
 
             // The same engine-owned value set the Inspector offers
             // (`AppRuntimeOptions.allowedSlotCounts`).
-            Picker(selection: $model.runtimeOptions.expertCacheSlots) {
+            AppPicker(selection: $model.runtimeOptions.expertCacheSlots) {
                 ForEach(AppRuntimeOptions.allowedSlotCounts, id: \.self) { slots in
                     Group {
                         if slots == 0 {

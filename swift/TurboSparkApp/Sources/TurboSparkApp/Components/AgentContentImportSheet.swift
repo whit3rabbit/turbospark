@@ -125,6 +125,7 @@ public struct AgentContentImportSheet: View {
             Button {
                 dismiss()
             } label: { Text("Close", bundle: .module) }
+            .appAction(.secondary)
                 .keyboardShortcut(.cancelAction)
         }
         .padding(.horizontal, 20)
@@ -134,25 +135,21 @@ public struct AgentContentImportSheet: View {
 
     private var controlsBar: some View {
         HStack {
-            Picker(selection: $category) {
-                ForEach(ImportCategory.allCases) { c in
-                    Text(c.localizedName).tag(c)
-                }
-            } label: { Text("Category", bundle: .module) }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 320)
+            AppSegmentedPicker(selection: $category, label: Text("Category", bundle: .module), overflow: .menu) {
+                ImportCategory.allCases.map { AppSegment($0.localizedName, value: $0) }
+            }
 
             Spacer()
 
             if category != .mcpServers {
                 Text("Target Scope:", bundle: .module)
                     .themedFont(.small, weight: .semibold)
-                Picker(selection: $importToProjectScope) {
-                    Text("User Scope (~/.turbospark)", bundle: .module).tag(false)
-                    Text("Project Scope (.turbospark)", bundle: .module).tag(true)
-                } label: { Text("Scope", bundle: .module) }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 320)
+                AppSegmentedPicker(selection: $importToProjectScope, label: Text("Scope", bundle: .module), overflow: .stacked) {
+                    [
+                        AppSegment(AppStrings.localized("User Scope (~/.turbospark)"), value: false),
+                        AppSegment(AppStrings.localized("Project Scope (.turbospark)"), value: true),
+                    ]
+                }
                 .disabled(project == nil && !importToProjectScope)
                 .help(project == nil && !importToProjectScope ? Text("Open a project to install into one.", bundle: .module) : Text("Scope", bundle: .module))
             }

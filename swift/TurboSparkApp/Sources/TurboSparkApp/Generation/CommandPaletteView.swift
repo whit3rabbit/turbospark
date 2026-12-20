@@ -139,14 +139,9 @@ struct CommandPaletteView: View {
     /// The scope tabs. A prefix in the field overrides the selection, and
     /// the picker shows the EFFECTIVE scope so the two never disagree.
     private var scopePicker: some View {
-        Picker(selection: scopeBinding) {
-            ForEach(PaletteScope.allCases) { scope in
-                Text(LocalizedStringKey(scope.titleKey), bundle: .module).tag(scope)
-            }
-        } label: {
-            Text("Command Center", bundle: .module)
+        AppSegmentedPicker(selection: scopeBinding, label: Text("Command Center", bundle: .module), overflow: .menu) {
+            PaletteScope.allCases.map { AppSegment(key: $0.titleKey, value: $0) }
         }
-        .pickerStyle(.segmented)
         .labelsHidden()
         .padding(.horizontal, 14)
         .padding(.bottom, 10)

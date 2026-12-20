@@ -43,6 +43,7 @@ struct ProfileMemoryCaptureSheet: View {
                 Button { isPresented = false } label: {
                     Text("Cancel", bundle: .module)
                 }
+                .appAction(.secondary)
                 .keyboardShortcut(.cancelAction)
                 Button {
                     model.handleProfileMemorySave(draft)
@@ -50,7 +51,7 @@ struct ProfileMemoryCaptureSheet: View {
                 } label: {
                     Text("Save to Memory", bundle: .module)
                 }
-                .buttonStyle(.borderedProminent)
+                .appAction(.primary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(isSummarizing || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

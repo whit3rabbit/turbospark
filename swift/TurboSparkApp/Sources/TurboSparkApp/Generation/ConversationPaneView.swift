@@ -65,9 +65,34 @@ struct ConversationPaneView: View {
 /// its own once a model is installed or an install starts.
 @MainActor
 private struct NoModelInstalledBanner: View {
+    @Environment(\.appTheme) private var theme
     @ObservedObject var model: AppModel
 
     var body: some View {
+        // The buttons move under the message when they would squeeze it.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                message
+                Spacer(minLength: 8)
+                actions
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                message
+                FlowLayout(spacing: AppMetrics.actionSpacing, lineSpacing: AppMetrics.actionSpacing) { actions }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .controlSize(.small)
+        .padding(12)
+        .background(AppAttention.color.opacity(0.08), in: RoundedRectangle(cornerRadius: ConversationLayout.cardRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: ConversationLayout.cardRadius, style: .continuous)
+                .stroke(AppAttention.color.opacity(0.35), lineWidth: 1)
+        }
+        .transition(.opacity)
+    }
+
+    private var message: some View {
         HStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .themedFont(.title3)
@@ -83,34 +108,28 @@ private struct NoModelInstalledBanner: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .combine)
-
-            Spacer(minLength: 8)
-
-            Button {
-                ModelLocationPicker.choose(for: model)
-            } label: {
-                Text("Open model folder\u{2026}", bundle: .module)
-                    .themedFont(.small)
-            }
-            .buttonStyle(.bordered)
-
-            // Discover ranks the catalog by the same hardware-fit probe as
-            // the first-run setup screen, so it is the primary path here.
-            Button {
-                model.openModelHub()
-            } label: {
-                Text("Discover Models", bundle: .module)
-                    .themedFont(.small, weight: .medium)
-            }
-            .buttonStyle(.borderedProminent)
+            // The ideal width is what `ViewThatFits` measures. Without it the
+            // message asks for one long line and always takes the stacked row.
+            .frame(minWidth: 0, idealWidth: (240 * AppMetrics.textScale(theme)).rounded(), maxWidth: .infinity, alignment: .leading)
         }
-        .controlSize(.small)
-        .padding(12)
-        .background(AppAttention.color.opacity(0.08), in: RoundedRectangle(cornerRadius: ConversationLayout.cardRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: ConversationLayout.cardRadius, style: .continuous)
-                .stroke(AppAttention.color.opacity(0.35), lineWidth: 1)
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        Button {
+            ModelLocationPicker.choose(for: model)
+        } label: {
+            Text("Open model folder\u{2026}", bundle: .module)
         }
-        .transition(.opacity)
+        .appAction(.secondary, size: .small)
+
+        // Discover ranks the catalog by the same hardware-fit probe as
+        // the first-run setup screen, so it is the primary path here.
+        Button {
+            model.openModelHub()
+        } label: {
+            Text("Discover Models", bundle: .module)
+        }
+        .appAction(.primary, size: .small)
     }
 }

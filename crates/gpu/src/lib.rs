@@ -37,6 +37,8 @@
 //! kernel descoped), `fused.metal`, and the DSV4 compute kernels (state
 //! manager only).
 
+#[cfg(target_os = "macos")]
+mod ace_flash;
 #[cfg(all(target_os = "macos", feature = "ane-prefill"))]
 pub mod ane_split;
 #[cfg(target_os = "macos")]
@@ -215,6 +217,8 @@ mod whisper_encoder;
 #[cfg(target_os = "macos")]
 pub use warmup::{KernelWarmup, KernelWarmupPlan, KernelWarmupStats};
 
+#[cfg(target_os = "macos")]
+pub use ace_flash::{AceFlashBlock, AceFlashDecoder, AceFlashDevice, AceFlashKernel};
 #[cfg(target_os = "macos")]
 pub use attention_decode::{
     attention_decode, attention_decode_gqa_one_row_supported, attention_decode_gqa_split,

@@ -45,10 +45,6 @@ struct WelcomeTopPickCard: View {
             }
         }
         .appCardSurface(padding: 16)
-        .overlay(
-            RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
-                .stroke(.appAccent, lineWidth: 1)
-        )
     }
 
     @ViewBuilder
@@ -110,9 +106,5 @@ struct WelcomePendingTopPickCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .appCardSurface(padding: 16)
-        .overlay(
-            RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
-                .stroke(.appAccent, lineWidth: 1)
-        )
     }
 }

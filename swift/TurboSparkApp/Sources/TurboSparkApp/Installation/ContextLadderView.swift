@@ -56,10 +56,10 @@ struct ContextLadderView: View {
         HStack(spacing: 8) {
             Text(verbatim: rung.context.formatted())
                 .themedFont(.small, weight: isCurrent ? .bold : .regular).monospacedDigit()
-                .frame(width: 68, alignment: .trailing)
+                .frame(width: (68 * AppMetrics.textScale(theme)).rounded(), alignment: .trailing)
             Text(verbatim: MetricFormat.storage(rung.counted))
                 .themedFont(.small).monospacedDigit()
-                .frame(width: 78, alignment: .trailing)
+                .frame(width: (78 * AppMetrics.textScale(theme)).rounded(), alignment: .trailing)
                 .foregroundStyle(.appSecondary)
             Circle()
                 .fill(fitColor)

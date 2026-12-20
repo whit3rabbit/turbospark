@@ -116,7 +116,7 @@ public struct ThemeConfigCardView: View {
                     .font(theme.ui(.small, weight: .bold))
                     .padding(.horizontal, 4)
                     .padding(.vertical, 2)
-                    .background(theme.accent.opacity(0.15))
+                    .background(theme.accentTint)
                     .clipShape(RoundedRectangle(cornerRadius: AppMetrics.controlRadius))
                     .accessibilityHidden(true)
 
@@ -157,7 +157,7 @@ public struct ThemeConfigCardView: View {
                 selectedHex: config.accentHex,
                 selectedName: config.accentName)
 
-            Picker(selection: $config.accentHex) {
+            AppPicker(selection: $config.accentHex) {
                 ForEach(accentOptions) { option in
                     HStack {
                         Circle()

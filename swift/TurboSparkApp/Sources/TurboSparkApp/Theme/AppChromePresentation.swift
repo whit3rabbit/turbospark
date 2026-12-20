@@ -36,8 +36,10 @@ public struct AppSidebarControlPresentation: Equatable, Sendable {
 
 public enum AppChromeLayout {
     public static let primaryMinimumWidth: CGFloat = 640
-    /// Width of the contextual panel beside the rail (chat list, Audio pages).
+    /// The sidebar's opening width, and how far its divider can be dragged.
     public static let sidebarPanelWidth: CGFloat = 260
+    public static let sidebarPanelMinimumWidth: CGFloat = 220
+    public static let sidebarPanelMaximumWidth: CGFloat = 360
     public static let inspectorWidth: CGFloat = 320
     public static let expandedInspectorWidth: CGFloat = 720
     public static let dividerWidth: CGFloat = 1
@@ -47,7 +49,7 @@ public enum AppChromeLayout {
         isExpanded ? expandedInspectorWidth : inspectorWidth
     }
 
-    /// Width of the icon rail, which is on screen in every section and state.
+    /// Width of the icon rail that stands in for a collapsed sidebar.
     public static let navigationRailWidth: CGFloat = 52
 
     /// Total width of the left chrome: the unified sidebar when expanded, or
@@ -55,14 +57,8 @@ public enum AppChromeLayout {
     public static func leftChromeWidth(isPanelVisible: Bool) -> CGFloat {
         isPanelVisible ? sidebarPanelWidth : navigationRailWidth
     }
-    /// Height of the flat top bar carrying the machine telemetry.
-    public static let topBarHeight: CGFloat = 44
+    /// Height of a right-hand pane's own header row.
+    public static let paneHeaderHeight: CGFloat = 40
     /// Height of the bottom status strip carrying memory and throughput.
     public static let statusBarHeight: CGFloat = 26
-    /// Leading inset the top bar needs so its first control clears the traffic
-    /// lights, which a `.hiddenTitleBar` window still draws over the content.
-    /// The zoom button's right edge sits near x = 66 and the rail is 52 wide,
-    /// so 26 puts the first control at 78.
-    public static let trafficLightClearance: CGFloat = 26
 }
-

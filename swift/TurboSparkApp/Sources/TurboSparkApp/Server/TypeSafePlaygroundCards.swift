@@ -13,7 +13,7 @@ struct TypeSafeQuestionCard: View {
                 TextField(text: $question.name, prompt: Text("Question ID", bundle: .module)) {
                     Text("Question ID", bundle: .module)
                 }
-                Picker(selection: $question.kind) {
+                AppPicker(selection: $question.kind) {
                     ForEach(TypeSafeQuestionKind.allCases, id: \.self) { kind in
                         Text(verbatim: kind.rawValue).tag(kind)
                     }
@@ -73,7 +73,7 @@ struct TypeSafeQuestionCard: View {
             case .score:
                 ForEach(question.levels.indices, id: \.self) { index in
                     HStack {
-                        Text(verbatim: "\(index)").frame(width: 25)
+                        Text(verbatim: "\(index)").fixedSize().frame(minWidth: 25)
                         // A bounds-checked binding: ForEach over indices keeps
                         // this row alive for one pass after Remove shrinks the
                         // array, and a direct `$question.levels[index]` then
@@ -107,6 +107,7 @@ struct TypeSafeQuestionCard: View {
 }
 
 struct TypeSafeAnswerCard: View {
+    @Environment(\.appTheme) private var theme
     let name: String
     let answer: Answer
     let question: Question?
@@ -166,9 +167,10 @@ struct TypeSafeAnswerCard: View {
 
     private func probabilityRow(label: String, value: Double, selected: Bool) -> some View {
         HStack(spacing: 8) {
-            Text(verbatim: label).frame(width: 145, alignment: .leading)
+            Text(verbatim: label).fixedSize(horizontal: false, vertical: true)
+                .frame(width: (145 * AppMetrics.textScale(theme)).rounded(), alignment: .leading)
             ProgressView(value: value, total: 1)
-            Text(verbatim: String(format: "%.1f%%", value * 100)).frame(width: 55, alignment: .trailing)
+            Text(verbatim: String(format: "%.1f%%", value * 100)).fixedSize().frame(minWidth: 55, alignment: .trailing)
             if selected { Text("Selected", bundle: .module).themedFont(.tiny) }
         }
         .accessibilityElement(children: .combine)

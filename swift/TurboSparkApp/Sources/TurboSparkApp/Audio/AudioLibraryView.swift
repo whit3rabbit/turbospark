@@ -300,7 +300,7 @@ struct AudioItemDetailView: View {
     }
 
     private var takeActions: some View {
-        Menu {
+        AppMenu {
             if item.hasPlayableAudio && item.kind == .voiceover {
                 Button { controller.reuseVoice(item) } label: { Text("Use as reference voice", bundle: .module) }
                     .disabled(controller.isBusy || controller.hasRecordingActivity)
@@ -333,7 +333,7 @@ struct AudioItemDetailView: View {
     }
 
     private var compareMenu: some View {
-        Menu {
+        AppMenu {
             ForEach(comparisonItems) { candidate in
                 Button { controller.compare(with: candidate) } label: { Text(candidate.title) }
             }
@@ -369,7 +369,7 @@ struct AudioItemDetailView: View {
                     Text(clip.source)
                     Spacer()
                     Text(audioTime(clip.duration)).monospacedDigit().foregroundStyle(.appSecondary)
-                    Menu {
+                    AppMenu {
                         Button { controller.exportClip(clip, preset: .nativeWAV) } label: { Text("WAV (original format)", bundle: .module) }
                         Button { controller.exportClip(clip, preset: .videoWAV) } label: { Text("WAV (48 kHz for video)", bundle: .module) }
                         Button { controller.exportClip(clip, preset: .m4a) } label: { Text("M4A", bundle: .module) }

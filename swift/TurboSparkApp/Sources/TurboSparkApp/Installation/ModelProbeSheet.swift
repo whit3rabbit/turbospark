@@ -222,7 +222,7 @@ struct ModelProbeSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     if let listed = variants, !listed.variants.isEmpty {
-                        Picker(selection: $ggufFile) {
+                        AppPicker(selection: $ggufFile) {
                             Text("Let the installer choose", bundle: .module).tag("")
                             ForEach(listed.variants) { v in
                                 v.pickerLabel.tag(v.file)

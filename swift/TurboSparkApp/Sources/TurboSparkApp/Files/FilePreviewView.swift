@@ -31,7 +31,7 @@ struct FilePreviewView: View {
             Divider()
             footer
         }
-        .background(TurboSparkTheme.barBackgroundColor(isDark: theme.isDark))
+        .background(.appPage)
         .sheet(isPresented: $isMaximized) { maximizedSheet }
         .onChange(of: attachment.id) { showsExtractedText = false }
         .onChange(of: attachment.id) { showsFullText = false }
@@ -316,6 +316,6 @@ struct FilePreviewView: View {
             content
         }
         .frame(width: 1100, height: 800)
-        .background(TurboSparkTheme.barBackgroundColor(isDark: theme.isDark))
+        .background(.appPage)
     }
 }

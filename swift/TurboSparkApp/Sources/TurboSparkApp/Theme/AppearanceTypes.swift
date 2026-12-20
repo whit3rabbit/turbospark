@@ -85,17 +85,17 @@ public struct ThemeModeConfig: Codable, Equatable, Sendable {
     public var contrast: Double
 
     public init(
-        preset: String = "Spark Blue",
-        accentName: String = "Spark",
-        accentHex: String = "#1D6FE0",
+        preset: String = "macOS",
+        accentName: String = "Blue",
+        accentHex: String = "#0071E3",
         backgroundHex: String = "#FFFFFF",
-        foregroundHex: String = "#141A24",
+        foregroundHex: String = "#1D1D1F",
         uiFontFamily: String = "System default",
         uiFontWeight: String = "Regular",
         codeFontFamily: String = AppFontCatalog.factoryCodeFamily,
         codeFontWeight: String = "Regular",
         translucentSidebar: Bool = true,
-        contrast: Double = 52.0
+        contrast: Double = 50.0
     ) {
         self.preset = preset
         self.accentName = accentName
@@ -120,6 +120,20 @@ public struct ThemeModeConfig: Codable, Equatable, Sendable {
         return try? JSONDecoder().decode(ThemeModeConfig.self, from: data)
     }
 
+    /// The system's own look: a neutral page and the system blue, so the
+    /// content carries the color and the window sits beside Apple's apps.
+    /// Light uses #0071E3 rather than #007AFF, which is 4.0:1 behind a
+    /// button's white label. Neutral also means the sidebar is the bare
+    /// system material (`SidebarBackground`).
+    public static let defaultLight = ThemeModeConfig()
+
+    public static let defaultDark = ThemeModeConfig(
+        accentHex: "#0A84FF",
+        backgroundHex: "#1E1E1E",
+        foregroundHex: "#F5F5F7",
+        contrast: 60.0
+    )
+
     /// A deep-navy, saturated-blue take on the Spark palette, tuned
     /// 2026-09-08 to sit closer to a vivid "night sky" look than the
     /// original cyan-on-slate default.
@@ -127,13 +141,12 @@ public struct ThemeModeConfig: Codable, Equatable, Sendable {
     /// The dark background is `#090D16` rather than a neutral `#181818`: the
     /// blue cast is what lets a blue accent sit on it instead of looking
     /// pasted on. It is deliberately NOT the same as the "Midnight Blue"
-    /// preset's `#0B0F19`/`#38BDF8` below -- `testNoPresetAliasesTheDefaultExceptSparkBlue`
-    /// asserts no other preset equals `default*`, and Midnight Blue would
-    /// otherwise be a second name for this default. Codex, the previous
-    /// default before Spark Blue, is still a preset -- `codexLight`/
+    /// preset's `#0B0F19`/`#38BDF8` below -- `testOnlyTheMacOSPresetIsTheDefault`
+    /// asserts no other preset equals `default*`. This was the default until
+    /// the macOS preset. Codex, the default before it, is also still a preset -- `codexLight`/
     /// `codexDark` below are the exact values it shipped with, so nothing
     /// that applies that preset moves.
-    public static let defaultLight = ThemeModeConfig(
+    public static let sparkLight = ThemeModeConfig(
         preset: "Spark Blue",
         accentName: "Spark",
         accentHex: "#1D6FE0",
@@ -147,7 +160,7 @@ public struct ThemeModeConfig: Codable, Equatable, Sendable {
         contrast: 52.0
     )
 
-    public static let defaultDark = ThemeModeConfig(
+    public static let sparkDark = ThemeModeConfig(
         preset: "Spark Blue",
         accentName: "Spark",
         accentHex: "#3B9EFF",
@@ -202,10 +215,16 @@ public struct ThemePreset: Identifiable, Sendable {
 
     public static let presets: [ThemePreset] = [
         ThemePreset(
-            id: "sparkblue",
-            name: "Spark Blue",
+            id: "macos",
+            name: "macOS",
             light: .defaultLight,
             dark: .defaultDark
+        ),
+        ThemePreset(
+            id: "sparkblue",
+            name: "Spark Blue",
+            light: .sparkLight,
+            dark: .sparkDark
         ),
         ThemePreset(
             id: "codex",
@@ -351,7 +370,7 @@ public struct AccentOption: Identifiable, Equatable, Sendable {
     public static func curated(isDark: Bool) -> [AccentOption] {
         [
             AccentOption(name: "Emerald", hex: isDark ? "#6ABA71" : "#237D32"),
-            AccentOption(name: "Blue", hex: isDark ? "#38BDF8" : "#2563EB"),
+            AccentOption(name: "Blue", hex: isDark ? "#0A84FF" : "#0071E3"),
             AccentOption(name: "Purple", hex: isDark ? "#C084FC" : "#7C3AED"),
             AccentOption(name: "Orange", hex: isDark ? "#FB923C" : "#EA580C"),
             AccentOption(name: "Black", hex: "#000000"),
@@ -460,6 +479,12 @@ public extension Color {
         }
         let luminance = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
         return luminance > 0.55
+    }
+
+    /// A gray, white or black: no hue worth carrying into another surface.
+    var isNeutral: Bool {
+        guard let c = sRGBComponents else { return true }
+        return max(c.r, c.g, c.b) - min(c.r, c.g, c.b) < 0.025
     }
 
     /// High-contrast foreground color suitable for rendering text and icons on top of this color.

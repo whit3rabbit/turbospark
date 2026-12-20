@@ -10,7 +10,7 @@ struct SystemPromptSettingsSection: View {
 
     var body: some View {
         Section(header: Text("System Prompt", bundle: .module)) {
-            Picker(selection: selectedPromptBinding) {
+            AppPicker(selection: selectedPromptBinding) {
                 Text("None", bundle: .module).tag(UUID?.none)
                 ForEach(model.systemPrompts) { prompt in
                     // Built-in names are catalog keys; a custom name has no key, so
@@ -115,6 +115,7 @@ private struct SystemPromptEditorSheet: View {
                     .accessibilityAddTraits(.isHeader)
             } actions: {
                 Button { dismiss() } label: { Text("Cancel", bundle: .module) }
+                    .appAction(.secondary)
                     .keyboardShortcut(.cancelAction)
             }
             .padding()

@@ -93,7 +93,7 @@ struct WorktreeView: View {
                     .padding(.vertical, 4)
                     .foregroundStyle(worktree.activeTab == tab ? AnyShapeStyle(theme.accent) : AnyShapeStyle(.appSecondary))
                     .background(
-                        worktree.activeTab == tab ? theme.accent.opacity(0.12) : Color.clear,
+                        worktree.activeTab == tab ? theme.accentTint : Color.clear,
                         in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
                     )
                 }

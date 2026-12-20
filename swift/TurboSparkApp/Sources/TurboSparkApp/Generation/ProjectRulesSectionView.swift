@@ -43,7 +43,7 @@ struct ProjectRulesSectionView: View {
                     .themedFont(.small)
                     .foregroundStyle(.appSecondary)
                 Spacer()
-                Picker(selection: $rulePreference) {
+                AppPicker(selection: $rulePreference) {
                     ForEach(AppRulePreference.allCases) { pref in
                         // Every preference label is a catalog key.
                         Text(LocalizedStringKey(pref.label), bundle: .module).tag(pref)

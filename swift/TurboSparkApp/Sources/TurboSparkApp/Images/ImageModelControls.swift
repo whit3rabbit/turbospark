@@ -95,7 +95,7 @@ struct ImageModelControls: View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Model", bundle: .module).themedFont(.tiny, weight: .medium)
-                Menu {
+                AppMenu {
                     ForEach(families, id: \.self) { name in
                         Button {
                             browsingFamily = name
@@ -122,7 +122,7 @@ struct ImageModelControls: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("Quantization", bundle: .module).themedFont(.tiny, weight: .medium)
-                Menu {
+                AppMenu {
                     ForEach(installed) { item in
                         Button { model.selectImageModel(item) } label: {
                             Label {

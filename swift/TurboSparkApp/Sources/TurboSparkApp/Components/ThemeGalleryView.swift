@@ -148,7 +148,7 @@ struct ThemeGalleryView: View {
             .appAction(.destructive)
             .help(Text("Keeps the current colors as Custom.", bundle: .module))
         }
-        Menu {
+        AppMenu {
             Button { importPresented = true } label: { Text("Import JSON file", bundle: .module)
                     .settingsControl("Import JSON file", pane: .appearance, timing: .immediate) }
             Button {

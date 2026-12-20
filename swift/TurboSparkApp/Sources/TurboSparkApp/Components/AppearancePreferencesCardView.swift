@@ -62,12 +62,7 @@ public struct AppearancePreferencesCardView: View {
                 description: "Display bottom toolbar metrics as numeric text or live sparkline graphs"
             ) {
                 adaptivePicker(Text("Status bar benchmarks", bundle: .module), selection: $manager.statusBarViewMode) {
-                    ForEach(StatusBarViewMode.allCases) { mode in
-                        Label { Text(LocalizedStringKey(mode.label), bundle: .module) } icon: {
-                            Image(systemName: mode.systemImage)
-                        }
-                        .tag(mode)
-                    }
+                    StatusBarViewMode.allCases.map { AppSegment(key: $0.label, value: $0, systemImage: $0.systemImage) }
                 }
             }
 
@@ -81,7 +76,7 @@ public struct AppearancePreferencesCardView: View {
                 title: "Dock icon",
                 description: "Choose the icon TurboSpark shows in the Dock"
             ) {
-                Picker(selection: $manager.dockIcon) {
+                AppPicker(selection: $manager.dockIcon) {
                     ForEach(AppDockIcon.allCases) { icon in
                         Text(LocalizedStringKey(icon.label), bundle: .module).tag(icon)
                     }
@@ -101,9 +96,7 @@ public struct AppearancePreferencesCardView: View {
                 description: "Reduce animations or match your system"
             ) {
                 adaptivePicker(Text("Reduce motion", bundle: .module), selection: $manager.reduceMotion) {
-                    ForEach(ReduceMotionPreference.allCases) { opt in
-                        Text(LocalizedStringKey(opt.label), bundle: .module).tag(opt)
-                    }
+                    ReduceMotionPreference.allCases.map { AppSegment(key: $0.label, value: $0) }
                 }
             }
 
@@ -116,7 +109,7 @@ public struct AppearancePreferencesCardView: View {
                 description: "Scale interface, messages, and transcript text"
             ) {
                 adaptivePicker(Text("Text size", bundle: .module), selection: $manager.textSize) {
-                    TextSizeOptions()
+                    AppTextSize.allCases.map { AppSegment(key: $0.label, value: $0) }
                 }
             }
         }
@@ -192,16 +185,9 @@ public struct AppearancePreferencesCardView: View {
                 description: "Show changes using colors or +/- markers"
             ) {
                 adaptivePicker(Text("Diff markers", bundle: .module), selection: $manager.diffMarkers) {
-                    ForEach(DiffMarkerPreference.allCases) { opt in
-                        Group {
-                            // The marker glyphs are not words.
-                            if opt == .plusMinus {
-                                Text(verbatim: opt.label)
-                            } else {
-                                Text(LocalizedStringKey(opt.label), bundle: .module)
-                            }
-                        }
-                        .tag(opt)
+                    // The marker glyphs are not words.
+                    DiffMarkerPreference.allCases.map {
+                        $0 == .plusMinus ? AppSegment($0.label, value: $0) : AppSegment(key: $0.label, value: $0)
                     }
                 }
             }
@@ -239,24 +225,12 @@ public struct AppearancePreferencesCardView: View {
 
     /// A segmented control when its segments fit beside the row's text, a
     /// pop-up menu of the same options when they do not (a large text size,
-    /// a long translation). The fixed 140-220pt frames this replaces clipped
-    /// segment titles instead. Both are the same native Picker with the
-    /// same accessible name.
-    private func adaptivePicker<Value: Hashable, Options: View>(
-        _ name: Text,
-        selection: Binding<Value>,
-        @ViewBuilder options: @escaping () -> Options
+    /// a long translation).
+    private func adaptivePicker<Value: Hashable>(
+        _ name: Text, selection: Binding<Value>, segments: @escaping () -> [AppSegment<Value>]
     ) -> some View {
-        ViewThatFits(in: .horizontal) {
-            Picker(selection: selection, content: options) { name }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-            Picker(selection: selection, content: options) { name }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .fixedSize()
-        }
+        AppSegmentedPicker(selection: selection, label: name, overflow: .menu, segments: segments)
+            .labelsHidden()
     }
 
     /// A stepper with its value in pixels beside it. The stepper carries
@@ -297,7 +271,7 @@ public struct AppearancePreferencesCardView: View {
     ) -> some View {
         HStack(spacing: 8) {
             // Family names are typeface names, shown as written.
-            Picker(selection: family) {
+            AppPicker(selection: family) {
                 ForEach(options, id: \.self) { fam in
                     Text(verbatim: fam)
                         .font(AppFontDescriptor(family: fam, weight: .regular, size: 13, isCode: isCodeFont).font)
@@ -310,7 +284,7 @@ public struct AppearancePreferencesCardView: View {
             .labelsHidden()
             .frame(minWidth: 120, idealWidth: 140, maxWidth: 220)
 
-            Picker(selection: weight) {
+            AppPicker(selection: weight) {
                 Text("Regular", bundle: .module)
                     .settingsControl("Regular", pane: .appearance, timing: .immediate).font(AppFontDescriptor(family: family.wrappedValue, weight: .regular, size: 13, isCode: isCodeFont).font).tag("Regular")
                 Text("Medium", bundle: .module)
