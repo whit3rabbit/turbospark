@@ -744,7 +744,14 @@ impl RealForwardRunner {
             self.real_dflash.as_ref().filter(|_| capture_dflash),
         );
 
+        // Safe for the image blit's reason above: this arm commits once.
+        if let Some(looped) = qwen.looped.as_ref() {
+            looped.load_positions(start_position, m)?;
+        }
         for layer in 0..arch.num_layers as usize {
+            if let Some(looped) = qwen.looped.as_ref() {
+                looped.encode(context, &pass, weights, index, &scratch.x, layer, m)?;
+            }
             let input_norm = norm_view(
                 weights,
                 index,

@@ -1,0 +1,14 @@
+{
+  "schema": "turbospark.lab.family/1",
+  "family": "ace_flash_loop",
+  "kind": "text",
+  "title": "ACE Music V1 Flash: the looped language model that writes music tokens",
+  "flow": "qwen",
+  "installs": [],
+  "recommended": [],
+  "sweeps": [],
+  "findings": [],
+  "open_questions": ["whether the GQA decode kernel and the batched prefill arms pay here: the family runs on the barrier kernel and the per-token prefill, and has no lab verdict for either"],
+  "traps": ["the text worker's open refuses the family by name, so only kernel benches at its shapes can run"],
+  "docs": ["docs/audio/ace_music_flash.md"]
+}

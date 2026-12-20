@@ -123,6 +123,11 @@ pub(crate) struct RealQwenState {
     /// install written before the contract existed, which makes every
     /// consumer site byte-identical to its pre-contract code.
     pub(crate) hadamard: Option<HadamardPlan>,
+    /// The state update in front of each visit of a looped layer range, on
+    /// `ace_flash_loop` alone. Set by the open after this state is built. The
+    /// sequential flow and the dense chunked driver run it; every other layer
+    /// loop must refuse or decline a model that has it.
+    pub(crate) looped: Option<super::looped::LoopState>,
 }
 
 impl RealQwenState {
@@ -408,6 +413,7 @@ impl RealQwenState {
             #[cfg(feature = "ane-prefill")]
             ane_split: None,
             hadamard,
+            looped: None,
         })
     }
 

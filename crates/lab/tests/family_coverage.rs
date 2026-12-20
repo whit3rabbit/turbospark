@@ -14,7 +14,7 @@ fn arch_for(f: ModelFamily) -> ArchConfig {
     let mut a = match f {
         ModelFamily::Gemma4 => r::tiny_gemma4_arch(512, 4),
         ModelFamily::QwenGdnMoe => r::tiny_qwen_gdn_moe_arch(512, 4, 8),
-        ModelFamily::QwenGdnDense | ModelFamily::DeepseekV4Flash => {
+        ModelFamily::QwenGdnDense | ModelFamily::DeepseekV4Flash | ModelFamily::AceFlashLoop => {
             r::tiny_qwen_gdn_dense_arch(512, 4)
         }
         ModelFamily::Llama | ModelFamily::Qwen3Dense | ModelFamily::Qwen2Dense => {

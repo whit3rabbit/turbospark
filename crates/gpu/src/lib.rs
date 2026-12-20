@@ -630,12 +630,16 @@ pub use metal::Buffer as MetalBuffer;
 pub use foundation::TokenId;
 
 #[cfg(target_os = "macos")]
+mod loop_boundary;
+#[cfg(target_os = "macos")]
 mod minimax_router;
 #[cfg(target_os = "macos")]
 mod mistral5;
 #[cfg(target_os = "macos")]
 pub use minimax_router::encode_minimax_router;
 
+#[cfg(target_os = "macos")]
+pub use loop_boundary::{encode_loop_boundary, LoopBoundary};
 #[cfg(target_os = "macos")]
 pub use mistral5::{
     encode_crelu2, encode_dsa_score_keys, encode_layer_norm_bf16w, encode_wide_init,

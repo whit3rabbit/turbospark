@@ -1,11 +1,11 @@
 # ACE Music v1 Flash: roadmap, not shipped
 
-Status: the DiT and the audio decoder are ported to the CPU and Metal and
-match upstream's MLX code on the released weights, from given music tokens
-([port and parity](../../crates/audio/src/music/ace_flash/README.md)). There
-is no language model, no catalog row and no download. This page records what a port would take and what its
-weights license asks, so the decision can be made with the facts in one
-place. Sources: the code repository
+Status: the language model, the DiT and the audio decoder are ported and
+match upstream's MLX code on the released weights
+([port and parity](../../crates/audio/src/music/ace_flash/README.md)). Only
+tests run them. There is no drafter, catalog row, download or app surface.
+This page records what a port would take and what its weights license asks, so
+the decision can be made with the facts in one place. Sources: the code repository
 [ACE-Music/ACE-Music-V1-Flash](https://github.com/ACE-Music/ACE-Music-V1-Flash)
 at `5ea44b70` (Apache 2.0), its `docs/HOW_IT_WORKS.md`, and the weights
 license at `hf://models/ACE-Music/ACE-Music-V1-Flash/LICENSE` as read on
@@ -58,6 +58,9 @@ safety rules), the ranged music-token head, the repetition penalty applied
 as `penalty^count`, the DiT and decoder, then the drafter.
 
 ## Phases
+
+Phases 0 to 2 and the language model of phase 3 are done. Streaming windows
+while the language model still writes is not.
 
 0. Pins: weights revision, per-file SHA-256, license decision recorded.
 1. PyTorch CPU oracles writing `.npy` goldens: LM logits for N steps at

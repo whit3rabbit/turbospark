@@ -141,6 +141,12 @@ policy.
   capture row 0. Its context write is sliced at 16 rows because
   `encode_gemm_any` caps the batch there. `TURBOSPARK_DFLASH_CHUNKED_PREFILL=0`
   keeps the walk. `real_forward_qwen35_dflash_chunked.rs` is the check.
+- The ACE Music V1 Flash language model (`ModelFamily::AceFlashLoop`,
+  `ace_flash_lm.rs`) runs the dense qwen flow over a list in which layers 8 to
+  15 appear once per pass, with shared weights and separate state
+  (`families/qwen/looped.rs`). Its config and tensors read as a plain Qwen
+  3.5, so only its own open accepts it and a chat open refuses it by name. It
+  has no Steel or GQA verdict and uses neither.
 - Inkling 2 (`ModelFamily::Inkling2Loop`, `families/inkling2/`) is a looped
   core (the core layers run three times per token, later passes mixing the
   previous pass's messages), so the llama or qwen flow would decode fluently

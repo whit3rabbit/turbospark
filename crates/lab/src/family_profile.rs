@@ -63,6 +63,10 @@ pub const TAG_PREFIXES: &[&str] = &["family:", "flow:", "bench:", "audio:"];
 
 /// The embedded set: (file stem, file).
 const EMBEDDED: &[(&str, &str)] = &[
+    (
+        "ace_flash_loop",
+        include_str!("../families/ace_flash_loop.json"),
+    ),
     ("deepseek2", include_str!("../families/deepseek2.json")),
     (
         "deepseekV4Flash",

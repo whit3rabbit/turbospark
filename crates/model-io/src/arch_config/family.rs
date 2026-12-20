@@ -392,11 +392,28 @@ pub enum ModelFamily {
     /// Not related to [`ModelFamily::Llama`], which carries dense Mistral and
     /// Mixtral: those are plain GQA with RoPE.
     MistralLarge5,
+    /// The language model of ACE Music V1 Flash, which writes a song plan and
+    /// then music tokens. Witnessed on `ACE-Music/ACE-Music-V1-Flash`
+    /// (`lm-mlx-4bit`) at `24af681c`.
+    ///
+    /// **THE CHECKPOINT CALLS ITSELF `qwen3_5` AND IS NOT ONE.** Its layers
+    /// are [`ModelFamily::QwenGdnDense`]'s, tensor for tensor, but layers 8
+    /// to 15 run one to three times per token with shared weights and their
+    /// own cache and recurrent state per visit, and a learned write and decay
+    /// step runs before each visit. Decoded as plain `qwen3_5` it is fluent
+    /// and wrong, so no intake path infers this family: a caller names it.
+    ///
+    /// `ArchConfig.num_layers` is the PHYSICAL count (24). The loop settings
+    /// live in the install's `ace_flash_loop.json` sidecar
+    /// (`crate::ace_flash_loop_config`), and the runtime expands the layers
+    /// into visits at open. It writes music tokens, not chat, so a chat open
+    /// refuses it. Facts: `docs/audio/ace_music_flash.md`.
+    AceFlashLoop,
 }
 
 impl ModelFamily {
-    /// Exhaustive list of all 22 model families.
-    pub const ALL: [ModelFamily; 22] = [
+    /// Exhaustive list of all 23 model families.
+    pub const ALL: [ModelFamily; 23] = [
         ModelFamily::Gemma4,
         ModelFamily::QwenGdnMoe,
         ModelFamily::DeepseekV4Flash,
@@ -419,6 +436,7 @@ impl ModelFamily {
         ModelFamily::Inkling2Loop,
         ModelFamily::Gemma2,
         ModelFamily::MistralLarge5,
+        ModelFamily::AceFlashLoop,
     ];
 
     /// Returns static string identifier for the model family.
@@ -483,6 +501,9 @@ impl ModelFamily {
             ModelFamily::Gemma2 => "gemma2",
             // New, and it matches the HF `model_type` ("mistral_large5").
             ModelFamily::MistralLarge5 => "mistral_large5",
+            // New. Deliberately NOT the checkpoint's `model_type`, which is
+            // `qwen3_5` and belongs to `QwenGdnDense`.
+            ModelFamily::AceFlashLoop => "ace_flash_loop",
         }
     }
 
@@ -511,6 +532,7 @@ impl ModelFamily {
             "inkling2_loop" => Some(ModelFamily::Inkling2Loop),
             "gemma2" => Some(ModelFamily::Gemma2),
             "mistral_large5" => Some(ModelFamily::MistralLarge5),
+            "ace_flash_loop" => Some(ModelFamily::AceFlashLoop),
             _ => None,
         }
     }
@@ -546,9 +568,10 @@ mod tests {
                 ModelFamily::Inkling2Loop => 19,
                 ModelFamily::Gemma2 => 20,
                 ModelFamily::MistralLarge5 => 21,
+                ModelFamily::AceFlashLoop => 22,
             };
             assert_eq!(idx, expected_idx);
         }
-        assert_eq!(ModelFamily::ALL.len(), 22);
+        assert_eq!(ModelFamily::ALL.len(), 23);
     }
 }

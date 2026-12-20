@@ -280,6 +280,11 @@ that only exist as a prefix, or that nothing reads, are not listed.
 
 | Variable | Affected Components | Description | Default |
 | --- | --- | --- | --- |
+| `TURBOSPARK_ACE_FLASH` | `audio`, `runtime` tests (ACE Music V1 Flash) | Test only. The weights root holding `lm-mlx-4bit/`, `dit/` and `decoder/`. | unset (test panics) |
+| `TURBOSPARK_ACE_FLASH_DEVICE` | `runtime` tests (ACE Music V1 Flash) | Test only. `cpu` runs the released-weights transformer and decoder gate on the host. | unset (Metal) |
+| `TURBOSPARK_ACE_FLASH_LM_ONLY` | `runtime` tests (ACE Music V1 Flash) | Test only. Set to stop the song test once the music tokens are written. | unset |
+| `TURBOSPARK_ACE_FLASH_OUT` | `runtime` tests (ACE Music V1 Flash) | Test only. Folder outside the repository for the rendered song, its plan and its tokens. | unset (test panics) |
+| `TURBOSPARK_ACE_FLASH_REF` | `audio`, `runtime` tests (ACE Music V1 Flash) | Test only. References written by `gen_ace_flash_{decoder,dit,lm}_fixtures.py --real`. | unset (test panics) |
 | `TURBOSPARK_ACE_STEP15_APP_E2E` | `TurboSparkApp` tests (ACE-Step 1.5) | Test only. `1` runs the app's generate and restyle tests on the real checkpoint; also needs a `TURBOSPARK_HOME` with `ace-step15-turbo` installed. | unset (test skips) |
 | `TURBOSPARK_ACE_STEP15_COVER_REF` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Reference directory from `gen_ace_step15_e2e_reference.py --cover` for the real restyle tests. | unset (test panics) |
 | `TURBOSPARK_ACE_STEP15_COVER_TILED_REF` | `audio`, `runtime` tests (ACE-Step 1.5) | Test only. Reference directory from `gen_ace_step15_cover_fixtures.py --real-tiled` for the tiled source encode tests. | unset (test panics) |

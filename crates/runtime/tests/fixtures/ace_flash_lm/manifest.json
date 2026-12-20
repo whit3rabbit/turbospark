@@ -1,0 +1,34 @@
+{
+  "generator": "tools/gen_ace_flash_lm_fixtures.py",
+  "code_revision": "7b525551f3419b2e106d848f5ed413a2f0b0c84a",
+  "weights_revision": "24af681c6be59f85cca8213a898de2e0b854ea04",
+  "versions": {
+    "mlx": "0.32.5",
+    "mlx-lm": "0.32.2",
+    "transformers": "5.27.1"
+  },
+  "scored_from": 0,
+  "bounds": {
+    "tiny_max_abs_logit": 0.02,
+    "real_mean_kl": 0.001,
+    "real_max_kl": 0.01,
+    "real_top1": 0.97
+  },
+  "float16_max_abs_logit": [
+    0.005252957344055176,
+    0.004320964217185974,
+    0.0052717626094818115
+  ],
+  "files": {
+    "lm-mlx-4bit/config.json": "ac8904bf01f480a8b4741309c85e2fa1b11306425fcc914b53c45e81a3246e41",
+    "lm-mlx-4bit/model.safetensors": "c66d582d6e7e69e0784458855f9e65d2dfef2390318af614f25ffc9ceef6f1de",
+    "lm-mlx-4bit/loop/config.json": "3b6a7e1576858ec7be1a3d00290485ea2edb9798a79bcb48fb0929c307aa2acc",
+    "lm-mlx-4bit/loop/weights.safetensors": "391b4d54dd01aef2391a1e1b9c39e381b61b2ee8efeb7a4e8b23bf01fea5003f",
+    "ids.npy": "546ddae36bc0ec0f5820033e3d6e7560f0cf207fac184b249af939e9a0403d26",
+    "logits_d1.npy": "754739b337a52dc6bfa432880ca144b39fafdf7865f0d9ef916325a1e2c6f50f",
+    "logits_d2.npy": "da1b218f0c7eab4a6ff9e3073bffbedf4588db00e07afa25367b0520b94b2dd7",
+    "logits_d3.npy": "0bd44cd66a1b200bd9ab912ec048c7a3717df81cd9b2ae38db2fefb9a2058375",
+    "initial_state_head.npy": "1c89a5c38de746e8ec3a9060a67c3c358af5581e860c4a6134fcdae32ff4dd0d",
+    "initial_state_tail.npy": "78e8ef4e1d7b8118c1fc09434586edcb611068bb622c403869849966a4261a5b"
+  }
+}

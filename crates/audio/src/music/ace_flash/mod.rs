@@ -1,4 +1,5 @@
-//! ACE Music V1 Flash: the diffusion transformer and audio decoder.
+//! ACE Music V1 Flash: the diffusion transformer, the audio decoder, and the
+//! portable half of the language model that writes their music tokens.
 //!
 //! Reference: upstream `ACE-Music/ACE-Music-V1-Flash` at
 //! [`REFERENCE_COMMIT`] (Apache 2.0), its MLX backend, and the weights of
@@ -8,7 +9,10 @@
 
 pub mod decoder;
 pub mod dit;
+pub mod lm;
+pub mod plan;
 pub mod prompt;
+pub mod stages;
 pub mod timeline;
 pub mod tower;
 
@@ -31,3 +35,5 @@ mod dit_tests;
 mod fixtures;
 #[cfg(test)]
 mod session_tests;
+#[cfg(test)]
+mod stages_tests;
