@@ -13,6 +13,8 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-20
+
 ### Added
 - ACE Music V1 Flash, a third music model, by [ACE Music](https://acemusic.ai):
   a language model writes the song and a transformer renders it in 48 kHz
