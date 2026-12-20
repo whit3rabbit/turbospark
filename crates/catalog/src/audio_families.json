@@ -503,6 +503,19 @@
     "evidence": "crates/audio/src/music/minimax_music3/README.md; historical evidence only, not rerun by capability discovery"
   },
   {
+    "family": "music/ace_flash",
+    "task": "music",
+    "operations": [
+      "text2music"
+    ],
+    "backend": "metal",
+    "can_run": true,
+    "component": false,
+    "unavailable_reason": null,
+    "source": "crates/audio/src/music/ace_flash/mod.rs",
+    "evidence": "crates/audio/src/music/ace_flash/README.md; parity gates in that README, not rerun by capability discovery"
+  },
+  {
     "family": "music/ace_step15",
     "task": "music",
     "operations": [

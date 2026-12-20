@@ -496,7 +496,7 @@ fn real_megatts3_install_needs_its_terms_then_opens_verified() {
     }
 }
 
-/// The Drama 3 row is the one derived profile: its install converts upstream
+/// The Drama 3 row is a derived profile: its install converts upstream
 /// files, so the wire says how much space that needs and the terms to accept.
 #[test]
 fn the_drama3_profile_crosses_the_abi_as_a_derived_clone_profile() {
@@ -526,8 +526,23 @@ fn the_drama3_profile_crosses_the_abi_as_a_derived_clone_profile() {
             row["acknowledgments"][0]["id"],
             "fish_audio_community_license"
         );
+        // ACE Music V1 Flash converts its language model, under terms of its own.
+        let flash: Vec<_> = rows.iter().filter(|r| r["family"] == "ace_flash").collect();
+        assert_eq!(flash.len(), 1);
+        assert_eq!(flash[0]["derived"]["tool"], "ace_flash_intake");
+        assert_eq!(flash[0]["identity"]["task"], "music");
+        assert_eq!(
+            flash[0]["acknowledgments"][0]["id"],
+            "ace_music_flash_community_license"
+        );
+        // The converter's own inputs stay out of the report.
+        assert!(flash[0]["derived"].get("sources").is_none());
         // No other profile carries a derived object.
-        for other in rows.iter().filter(|r| r["family"] != "fish_drama3") {
+        let derived = ["fish_drama3", "ace_flash"];
+        for other in rows
+            .iter()
+            .filter(|r| !derived.contains(&r["family"].as_str().unwrap()))
+        {
             assert!(
                 other.get("derived").is_none(),
                 "{}",

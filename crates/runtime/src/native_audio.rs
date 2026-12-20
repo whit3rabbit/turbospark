@@ -99,13 +99,16 @@ pub struct AudioRequest {
     /// Fluid Speech Pro on the CPU: `verbatim` (unset) or `clean`, which
     /// drops fillers and repeated words. Every other family refuses it.
     pub transcript_style: Option<String>,
-    /// ACE-Step 1.5: tempo written into the prompt, 30 through 300. Unset
-    /// renders as `N/A`. This and the four settings below are refused by
-    /// every other family.
+    /// ACE-Step 1.5 and ACE Music V1 Flash: tempo, 30 through 300. Unset
+    /// renders as `N/A` in ACE-Step; Flash picks one. This and the two
+    /// settings below are refused by every other family, and the ones after
+    /// them by every family but ACE-Step.
     pub bpm: Option<u32>,
-    /// ACE-Step 1.5: key and mode, such as `C major`, at most 32 bytes.
+    /// ACE-Step 1.5 and ACE Music V1 Flash: key and mode, such as `C major`,
+    /// at most 32 bytes.
     pub key_scale: Option<String>,
-    /// ACE-Step 1.5: beats per bar, `2`, `3`, `4` or `6`.
+    /// ACE-Step 1.5 and ACE Music V1 Flash: beats per bar, `2`, `3`, `4` or
+    /// `6`.
     pub time_signature: Option<String>,
     /// ACE-Step 1.5: schedule shift (unset: 3). Turbo takes 1, 2 or 3,
     /// the SFT and base DiTs 1 through 5.
@@ -225,12 +228,15 @@ impl AudioRequest {
         set != crate::fish_drama3::Drama3Sampling::default()
     }
 
-    /// Whether the caller set any ACE-Step 1.5 setting.
+    /// Whether the caller set the tempo, key or meter, which ACE-Step 1.5 and
+    /// ACE Music V1 Flash take.
+    fn song_metadata_set(&self) -> bool {
+        self.bpm.is_some() || self.key_scale.is_some() || self.time_signature.is_some()
+    }
+
+    /// Whether the caller set anything only ACE-Step 1.5 takes.
     fn ace_step15_set(&self) -> bool {
-        self.bpm.is_some()
-            || self.key_scale.is_some()
-            || self.time_signature.is_some()
-            || self.shift.is_some()
+        self.shift.is_some()
             || self.dcw.is_some()
             || self.guidance_set()
             || self.cover_strength.is_some()
@@ -640,6 +646,8 @@ pub const OMNIVOICE_FAMILY: &str = "omnivoice";
 pub const MUSIC3_FAMILY: &str = "minimax_music3";
 /// Persisted family string of the ACE-Step 1.5 turbo music engine.
 pub const ACE_STEP15_FAMILY: &str = crate::ace_step15::FAMILY;
+/// Persisted family string of the ACE Music V1 Flash engine.
+pub const ACE_FLASH_FAMILY: &str = crate::ace_flash_song::FAMILY;
 /// Persisted family string of the MossFormer2 SE 48 kHz enhancement engine.
 pub const MOSSFORMER2_SE_FAMILY: &str = "mossformer2_se";
 /// Persisted family string of the inworld Voice Isolator engine.
@@ -720,7 +728,12 @@ fn validate(
         crate::fluid_speech::parse_style(Some(style))?;
     }
     // Up here so the TTS families that return early are covered too.
-    if family != ACE_STEP15_FAMILY && request.ace_step15_set() {
+    if family == ACE_FLASH_FAMILY && request.ace_step15_set() {
+        return Err("shift, dcw, the guidance settings, cover_strength, cover_noise_strength, variation_seed, variation_strength, the repaint settings, plan_with_lm and lora_strength are ACE-Step 1.5 settings; ACE Music V1 Flash does not take them".into());
+    }
+    if family != ACE_STEP15_FAMILY
+        && (request.ace_step15_set() || family != ACE_FLASH_FAMILY && request.song_metadata_set())
+    {
         return Err("bpm, key_scale, time_signature, shift, dcw, the guidance settings, cover_strength, cover_noise_strength, variation_seed, variation_strength, the repaint settings, plan_with_lm and lora_strength are ACE-Step settings; this model does not take them".into());
     }
     // One guard for every other engine: a setting a model ignores would look
@@ -795,6 +808,8 @@ fn validate(
                 }
             } else if !samples.is_empty() {
                 return Err("this music model does not accept PCM".into());
+            } else if family == ACE_FLASH_FAMILY {
+                ace_flash_request(request)?;
             } else {
                 music_request(request)
                     .validate()
@@ -1343,6 +1358,62 @@ fn ace_step15_request<'a>(
     })
 }
 
+/// An ACE Music V1 Flash request: a description and lyrics, with any of
+/// length, tempo, key, meter and language left to the model when unset. A
+/// setting it has no use for is refused rather than ignored (`max_frames` by
+/// the shared sampler-field guard).
+pub fn ace_flash_request(
+    r: &AudioRequest,
+) -> Result<audio::music::ace_flash::plan::Request, String> {
+    if r.context_size.is_some() {
+        return Err(
+            "context_size is a MiniMax Music 3 setting; ACE Music V1 Flash does not take it".into(),
+        );
+    }
+    if r.steps.is_some_and(|s| s != crate::ace_flash_song::STEPS) {
+        return Err(format!(
+            "ACE Music V1 Flash runs a fixed {}-step schedule; leave steps unset",
+            crate::ace_flash_song::STEPS
+        ));
+    }
+    if r.bpm.is_some_and(|b| !(30..=300).contains(&b)) {
+        return Err("ACE Music V1 Flash bpm must be 30 through 300".into());
+    }
+    // The model reads these three as YAML values of its own plan, so each is
+    // held to characters that cannot end one or start another.
+    let language = r.language.as_deref().map(str::trim);
+    if language.is_some_and(|l| {
+        !(2..=16).contains(&l.len()) || !l.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')
+    }) {
+        return Err("ACE Music V1 Flash language must be a short code such as en, zh or ja".into());
+    }
+    let key = r.key_scale.as_deref().map(str::trim);
+    if key.is_some_and(|k| {
+        let letters = |c: char| c.is_ascii_alphabetic() || " #\u{266d}\u{266f}".contains(c);
+        k.is_empty() || k.len() > 32 || !k.chars().all(letters) || k.contains(" #")
+    }) {
+        return Err("ACE Music V1 Flash key_scale must be a key and mode such as C major".into());
+    }
+    let meter = r.time_signature.as_deref();
+    if meter.is_some_and(|t| !matches!(t, "2" | "3" | "4" | "6")) {
+        return Err("ACE Music V1 Flash time_signature must be 2, 3, 4 or 6".into());
+    }
+    let request = audio::music::ace_flash::plan::Request {
+        caption: r.caption.clone(),
+        lyrics: r.lyrics.clone(),
+        duration_seconds: r.duration_seconds,
+        bpm: r.bpm.map(|b| b.to_string()),
+        key_scale: key.map(str::to_owned),
+        time_signature: meter.map(str::to_owned),
+        language: language.map(str::to_owned),
+        seed: r.seed.unwrap_or(0),
+    };
+    // Its own limits: a description, text that fits, and the length.
+    request.prompt().map_err(|e| e.to_string())?;
+    request.token_limit().map_err(|e| e.to_string())?;
+    Ok(request)
+}
+
 /// Steps and guidance for the loaded DiT: turbo runs its fixed schedule
 /// and refuses guidance; SFT and base take 1 through 200 steps (unset:
 /// the pipeline's 32) and guidance (unset: upstream's 7 over the whole
@@ -1393,6 +1464,7 @@ enum Engine {
     OmniVoice(std::cell::RefCell<Box<crate::omnivoice::OmniVoiceRunner>>),
     Music(Box<crate::Music3Runner>),
     AceStep15(std::cell::RefCell<Box<crate::ace_step15::AceStep15Runner>>),
+    AceFlash(Box<crate::ace_flash_song::AceFlashRunner>),
     MossFormer2Se(Box<audio::sts::mossformer2_se::MossFormer2Se>),
     VoiceIsolator(Box<audio::sts::VoiceIsolator>),
     MelRoFormer(Box<audio::sts::mel_roformer::MelRoFormer>),
@@ -1432,6 +1504,7 @@ impl Engine {
             Self::OmniVoice(_) => OMNIVOICE_FAMILY,
             Self::Music(_) => MUSIC3_FAMILY,
             Self::AceStep15(_) => ACE_STEP15_FAMILY,
+            Self::AceFlash(_) => ACE_FLASH_FAMILY,
             Self::MossFormer2Se(_) => MOSSFORMER2_SE_FAMILY,
             Self::VoiceIsolator(_) => VOICE_ISOLATOR_FAMILY,
             Self::MelRoFormer(_) => MEL_ROFORMER_FAMILY,
@@ -1581,6 +1654,11 @@ impl Engine {
                 .map(|m| Self::AceStep15(std::cell::RefCell::new(Box::new(m))))
                 .map_err(|e| e.to_string())
             }
+            AudioTask::Music if crate::ace_flash_song::detect(path) => {
+                crate::ace_flash_song::AceFlashRunner::open(path)
+                    .map(|m| Self::AceFlash(Box::new(m)))
+                    .map_err(|e| e.to_string())
+            }
             AudioTask::Music => crate::Music3Runner::open(path)
                 .map(|m| Self::Music(Box::new(m)))
                 .map_err(|e| e.to_string()),
@@ -1680,6 +1758,7 @@ impl Engine {
                 });
                 Ok(crate::ace_step15::restyle_run_bytes(frames.max(extended)))
             }
+            Self::AceFlash(_) => Ok(crate::ace_flash_song::run_bytes(r.duration_seconds)),
             _ => Ok(estimate_run_bytes(r)),
         }
     }
@@ -1977,6 +2056,24 @@ impl Engine {
                 let Some(rendered) = rendered else {
                     cancel.checkpoint()?;
                     return Err("ACE-Step generation stopped: the event receiver closed".into());
+                };
+                deliver_ace_step15(&rendered, request.seed, cancel, events, &mut result)?;
+            }
+            Self::AceFlash(model) => {
+                let request = ace_flash_request(r)?;
+                let rendered = model
+                    .generate(&request, |stage| {
+                        events
+                            .send(AudioEvent::Progress(ace_flash_progress(stage)))
+                            .is_ok()
+                            && !cancel.is_cancelled()
+                    })
+                    .map_err(|e| e.to_string())?;
+                let Some(rendered) = rendered else {
+                    cancel.checkpoint()?;
+                    return Err(
+                        "ACE Music Flash generation stopped: the event receiver closed".into(),
+                    );
                 };
                 deliver_ace_step15(&rendered, request.seed, cancel, events, &mut result)?;
             }
@@ -2337,7 +2434,24 @@ fn ace_step15_progress(stage: audio::music::ace_step15::Stage) -> AudioProgress 
     }
 }
 
-/// A finished ACE-Step song as PCM events and result fields.
+/// An ACE Music V1 Flash stage under the names ACE-Step's hosts already read.
+fn ace_flash_progress(stage: crate::ace_flash_song::Stage) -> AudioProgress {
+    use crate::ace_flash_song::Stage;
+    let (stage, completed, total) = match stage {
+        Stage::Write { written, limit } => ("plan", written, Some(limit)),
+        Stage::Text => ("text", 0, None),
+        Stage::Step { index, total } => ("dit_step", index, Some(total)),
+        Stage::Decode => ("decode", 0, None),
+    };
+    AudioProgress {
+        stage: stage.into(),
+        completed,
+        total,
+    }
+}
+
+/// A finished ACE-Step or ACE Music Flash song as PCM events and result
+/// fields. Both render 48 kHz stereo for up to ten minutes.
 fn deliver_ace_step15(
     rendered: &crate::ace_step15::Rendered,
     seed: u64,
@@ -2477,6 +2591,9 @@ fn estimate_open_bytes(path: &Path, task: AudioTask, parts: &AceStepParts) -> Re
             parts.planner.as_deref(),
             parts.lora.as_deref(),
         );
+    }
+    if task == AudioTask::Music && crate::ace_flash_song::detect(path) {
+        return crate::ace_flash_song::open_bytes(path);
     }
     if task == AudioTask::TextToSpeech && tts_model_type(path).as_deref() == Some(MEGATTS3_FAMILY) {
         // Metal is tried first, and its device copies are the larger estimate.
@@ -3981,6 +4098,86 @@ mod tests {
                 with(|r| r.guidance_interval_end = Some(0.8)),
             ),
         ]
+    }
+
+    /// A Flash request as the hosts send one.
+    fn flash_base() -> AudioRequest {
+        serde_json::from_str(
+            r#"{"task":"music","caption":"folk","lyrics":"[Verse]\nhello","duration_seconds":30,
+                "language":"en"}"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn ace_flash_takes_the_song_metadata_and_leaves_the_rest_to_the_model() {
+        let got = ace_flash_request(&AudioRequest {
+            bpm: Some(96),
+            key_scale: Some("F# minor".into()),
+            time_signature: Some("3".into()),
+            seed: Some(7),
+            ..flash_base()
+        })
+        .unwrap();
+        assert_eq!(got.bpm.as_deref(), Some("96"));
+        assert_eq!(got.key_scale.as_deref(), Some("F# minor"));
+        assert_eq!(got.time_signature.as_deref(), Some("3"));
+        assert_eq!(got.language.as_deref(), Some("en"));
+        assert_eq!((got.duration_seconds, got.seed), (Some(30.0), 7));
+
+        let open = ace_flash_request(&AudioRequest {
+            duration_seconds: None,
+            language: None,
+            ..flash_base()
+        })
+        .unwrap();
+        assert_eq!(open.given_fields(), 0);
+        assert_eq!(
+            validate_request(ACE_FLASH_FAMILY, &flash_base(), &[]),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn ace_flash_refuses_what_it_would_ignore_or_cannot_read() {
+        type Edit = fn(&mut AudioRequest);
+        let cases: [(Edit, &str); 20] = [
+            (|r| r.shift = Some(3.0), "ACE-Step 1.5 settings"),
+            (|r| r.dcw = Some(true), "ACE-Step 1.5 settings"),
+            (|r| r.guidance_scale = Some(2.0), "ACE-Step 1.5 settings"),
+            (|r| r.cover_strength = Some(0.5), "ACE-Step 1.5 settings"),
+            (|r| r.variation_seed = Some(1), "ACE-Step 1.5 settings"),
+            (|r| r.plan_with_lm = Some(true), "ACE-Step 1.5 settings"),
+            (|r| r.lora_strength = Some(1.0), "ACE-Step 1.5 settings"),
+            (|r| r.max_frames = Some(250), "max_frames"),
+            (|r| r.top_k = Some(5), "top_k"),
+            (|r| r.context_size = Some(4096), "context_size"),
+            (|r| r.steps = Some(8), "steps"),
+            (|r| r.bpm = Some(20), "bpm"),
+            (|r| r.time_signature = Some("5".into()), "time_signature"),
+            // Either would end the plan's line and start another field.
+            (|r| r.key_scale = Some("C\nbpm: 9".into()), "key_scale"),
+            (|r| r.key_scale = Some("C # x".into()), "key_scale"),
+            (|r| r.language = Some("en: x".into()), "language"),
+            (|r| r.language = Some(String::new()), "language"),
+            (|r| r.caption = "  ".into(), "description"),
+            (|r| r.lyrics = "la ".repeat(2000), "4096 characters"),
+            (|r| r.duration_seconds = Some(601.0), "600"),
+        ];
+        for (i, (edit, names)) in cases.iter().enumerate() {
+            let mut request = flash_base();
+            edit(&mut request);
+            let error = validate_request(ACE_FLASH_FAMILY, &request, &[]).unwrap_err();
+            assert!(error.contains(names), "case {i}: {error}");
+        }
+        let error = validate_request(ACE_FLASH_FAMILY, &flash_base(), &[0.0; 100]).unwrap_err();
+        assert!(error.contains("PCM"), "{error}");
+        // The schedule it runs anyway is not a setting it ignores.
+        let fixed = AudioRequest {
+            steps: Some(crate::ace_flash_song::STEPS),
+            ..flash_base()
+        };
+        assert_eq!(validate_request(ACE_FLASH_FAMILY, &fixed, &[]), Ok(()));
     }
 
     #[test]

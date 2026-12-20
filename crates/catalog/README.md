@@ -49,6 +49,7 @@ catalog = { package = "turbospark-catalog", path = "../catalog" }
 - `pinned_dir.rs`: Install machinery shared by pinned directory profiles (embedding and OCR): SHA-256 pinned files, verified transfer, rename publication, and receipt.
 - `inkling2_repo.rs`, `inkling2_local.rs`: Whole-file installs of Inkling 2 Mini sources (LookAtMyQuant releases, GGUF, original and MLX checkpoints) from Hugging Face or from disk, including the DFlash2 drafter.
 - `library/`: Model libraries on connected drives (registry, marker, locate, transfer, delete), apart from the TurboSpark home.
+- `ace_flash_install.rs`: ACE Music V1 Flash installs: a normal pinned download, then its language model converted into `lm/`.
 - `drama3_install.rs`: Drama 3 audio installs by conversion from the upstream MLX checkpoint rather than file copy.
 - `gguf_source.rs`: Handles split multi-file GGUF shard discovery and URL construction.
 - `quant.rs`: Filename-derived GGUF quantization labels and logical file-set grouping.

@@ -3,9 +3,9 @@
 use crate::library::{LibraryRegistry, LocationEnv, SharedMountTable};
 use crate::store::{connected_library, external_library};
 use crate::{
-    drama3_install, install_destination, record_into, CancelFlag, Catalog, Client, DownloadReceipt,
-    HubDownloadProgress, InstallKind, InstallTarget, InstalledModel, PinnedArtifactPlan, Store,
-    StoreError, VerifiedSourceFile,
+    ace_flash_install, drama3_install, install_destination, record_into, CancelFlag, Catalog,
+    Client, DownloadReceipt, HubDownloadProgress, InstallKind, InstallTarget, InstalledModel,
+    PinnedArtifactPlan, Store, StoreError, VerifiedSourceFile,
 };
 use serde::{Deserialize, Serialize};
 use std::cell::OnceCell;
@@ -84,8 +84,8 @@ pub struct AudioAcknowledgment {
     pub summary: String,
 }
 
-/// A profile whose install is made by converting its pinned upstream files
-/// instead of copying them. `assets` pins the upstream files kept as they are;
+/// A profile whose install is made by converting some of its pinned upstream
+/// files instead of copying them all. `assets` pins the upstream files kept as they are;
 /// the converter's outputs exist nowhere upstream, so the receipt records
 /// them. Clients show `working_bytes` as the space an install needs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,6 +96,10 @@ pub struct AudioDerived {
     pub working_bytes: u64,
     /// What the finished install occupies.
     pub install_bytes: u64,
+    /// Pinned files the transfer fetches for the converter, which the install
+    /// does not keep. Empty for a converter that reads upstream itself.
+    #[serde(skip)]
+    sources: Vec<AudioAsset>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,7 +204,8 @@ pub struct AudioProfile {
     /// root. Part of the asset fingerprint when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_subdir: Option<String>,
-    /// Set when the install converts upstream files (Drama 3).
+    /// Set when the install converts upstream files (Drama 3, ACE Music V1
+    /// Flash).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub derived: Option<AudioDerived>,
 }
@@ -568,27 +573,39 @@ impl AudioCatalog {
             if row.assets.len() != required.len() {
                 return Err(format!("{} has an unexpected asset graph", row.alias));
             }
-            // A derived profile reads the upstream shards through its converter, so
-            // they are part of what an install downloads though no asset pins them.
-            let derived = (family == "fish_drama3").then(|| AudioDerived {
-                tool: drama3_install::TOOL.to_string(),
-                tool_version: drama3_install::TOOL_VERSION,
-                working_bytes: drama3_install::WORKING_BYTES,
-                install_bytes: drama3_install::RESULT_BYTES,
-            });
-            if derived.is_some() {
-                drama3_install::Pins::from_assets(&row.assets)?;
-            }
-            let download_bytes = row
+            let kept_bytes = row
                 .assets
                 .iter()
                 .try_fold(0u64, |n, a| n.checked_add(a.size))
-                .ok_or("audio download size overflow")?
-                .checked_add(if derived.is_some() {
-                    drama3_install::shard_total_bytes()
-                } else {
-                    0
-                })
+                .ok_or("audio download size overflow")?;
+            // A derived profile also downloads what its converter reads, which
+            // is no asset because the install does not keep it.
+            let (derived, converted_bytes) = match family.as_str() {
+                "fish_drama3" => {
+                    drama3_install::Pins::from_assets(&row.assets)?;
+                    let derived = AudioDerived {
+                        tool: drama3_install::TOOL.to_string(),
+                        tool_version: drama3_install::TOOL_VERSION,
+                        working_bytes: drama3_install::WORKING_BYTES,
+                        install_bytes: drama3_install::RESULT_BYTES,
+                        sources: vec![],
+                    };
+                    (Some(derived), drama3_install::shard_total_bytes())
+                }
+                ace_flash_install::FAMILY => {
+                    let derived = AudioDerived {
+                        tool: ace_flash_install::TOOL.to_string(),
+                        tool_version: ace_flash_install::TOOL_VERSION,
+                        working_bytes: ace_flash_install::working_bytes(kept_bytes),
+                        install_bytes: ace_flash_install::install_bytes(kept_bytes),
+                        sources: ace_flash_install::sources(),
+                    };
+                    (Some(derived), ace_flash_install::source_bytes())
+                }
+                _ => (None, 0),
+            };
+            let download_bytes = kept_bytes
+                .checked_add(converted_bytes)
                 .ok_or("audio download size overflow")?;
             let weight_bytes = row
                 .assets
@@ -682,6 +699,7 @@ impl AudioCatalog {
                 // Added to an ACE-Step session, not replacing anything.
                 AudioTask::Music if family == "ace_step15_lm" => (weight_bytes.saturating_mul(2),"estimate: its bf16 weights widened to host f32 in an ACE-Step session that plans with it; measured on M4 Max at 0.6B: about 75 ms a code on the CPU; memory not measured"),
                 AudioTask::Music if family == "ace_step15_vae" => (weight_bytes,"estimate: its f32 weights, which replace the official VAE's f32 copy of the same size in an ACE-Step session, so the session needs no more"),
+                AudioTask::Music if family == "ace_flash" => (6_872_322_440,"measured peak footprint of turbospark-music on an M4 Max, the largest of three songs (12, 31 and 89 s, 6.61 to 6.87 GB); longer songs unqualified"),
                 AudioTask::Music if family == "ace_step15" => (weight_bytes.saturating_add(9<<29),"estimate: checkpoint weights plus 4.5 GiB for f32 widening, device copies and one song; measured 10.1 GiB footprint after a 10 s song on M4 Max, longer songs unqualified"),
                 AudioTask::Music => (weight_bytes.saturating_add(2<<30),"estimate: packed checkpoint weights and 2 GiB working reserve; full duration peak unqualified"),
                 _ => (weight_bytes.saturating_mul(4),"estimate: runtime admission pending"),
@@ -736,13 +754,12 @@ impl AudioCatalog {
             sources: vec![crate::PinnedSourceGroup {
                 role: p.family.clone(),
                 repo: crate::RepoRef::new(&identity.repository, &identity.revision),
-                files: p
-                    .assets
-                    .iter()
+                files: transfer_assets(p)
+                    .into_iter()
                     .map(|a| crate::PinnedSourceFile {
-                        path: a.path.clone(),
+                        path: a.path,
                         expected_size: Some(a.size),
-                        expected_sha256: Some(a.sha256.clone()),
+                        expected_sha256: Some(a.sha256),
                     })
                     .collect(),
             }],
@@ -818,7 +835,13 @@ impl AudioCatalog {
         progress: &mut dyn FnMut(HubDownloadProgress),
         cancel: &CancelFlag,
     ) -> Result<InstalledModel, StoreError> {
-        if let Some(derived) = &self.profile(identity).map_err(StoreError::Io)?.derived {
+        // Drama 3 streams its checkpoint through the converter. ACE Music V1
+        // Flash converts what the ordinary transfer staged, below.
+        let derived = &self.profile(identity).map_err(StoreError::Io)?.derived;
+        if let Some(derived) = derived
+            .as_ref()
+            .filter(|d| d.tool != ace_flash_install::TOOL)
+        {
             return self.install_derived(
                 client,
                 store,
@@ -1246,15 +1269,16 @@ impl AudioCatalog {
                 .repo
                 .revision
                 .eq_ignore_ascii_case(&expected.repo.revision)
-            || group.files.len() != profile.assets.len()
+            || group.files.len() != expected.files.len()
         {
             return Err("audio transfer does not match the pinned source graph".into());
         }
         let source_root = receipt.staging_root.join("source-0000");
         require_directory(&receipt.staging_root)?;
         let actual = regular_paths(&source_root)?;
+        let transferred = transfer_assets(profile);
         let pinned: std::collections::BTreeSet<_> =
-            profile.assets.iter().map(|a| a.path.clone()).collect();
+            transferred.iter().map(|a| a.path.clone()).collect();
         if actual != pinned {
             return Err("audio staging has an incomplete or unexpected asset graph".into());
         }
@@ -1263,8 +1287,7 @@ impl AudioCatalog {
             if !remaining.remove(&file.path) {
                 return Err("audio transfer has an unexpected or duplicate asset".into());
             }
-            let asset = profile
-                .assets
+            let asset = transferred
                 .iter()
                 .find(|a| a.path == file.path)
                 .ok_or("audio transfer has a foreign asset")?;
@@ -1278,7 +1301,7 @@ impl AudioCatalog {
                 ));
             }
         }
-        verify_asset_bytes(profile, &source_root, true, Some(cancel))?;
+        verify_pinned_bytes(&transferred, &source_root, true, Some(cancel), None, 0)?;
         // The speech probe knows the Whisper and Parakeet TDT layouts a batch
         // Rust session opens. Swift-hosted rows never reach one, and live-only
         // Parakeet Unified opens through the stream API, which checks its own
@@ -1313,7 +1336,25 @@ impl AudioCatalog {
         let publish_root = layout
             .as_ref()
             .map_or_else(|| source_root.clone(), |l| l.root.clone());
-        write_receipt(profile, &publish_root)?;
+        match &profile.derived {
+            Some(derived) if derived.tool == ace_flash_install::TOOL => {
+                ace_flash_install::convert(&publish_root, &identity.revision)?;
+                let kept = profile.assets.iter().map(|a| a.path.clone()).collect();
+                let outputs = drama3_install::hash_outputs(
+                    &publish_root,
+                    &kept,
+                    RECEIPT_FILENAME,
+                    cancel,
+                    &mut |_, _, _| {},
+                )?;
+                write_derived_receipt(profile, derived, &publish_root, outputs)?;
+                // The receipt as a later open reads it, so a conversion that
+                // left something out is found now and not then.
+                read_receipt(profile, &publish_root)?;
+            }
+            Some(derived) => return Err(format!("{} installs do not publish here", derived.tool)),
+            None => write_receipt(profile, &publish_root)?,
+        }
         cancel.checkpoint().map_err(|e| e.to_string())?;
         Ok((publish_root, layout))
     }
@@ -2123,6 +2164,7 @@ fn require_library_audio_dirs(root: &Path, path: &Path) -> Result<(), String> {
 /// Families whose generic catalog rows may run: a runtime adapter for them
 /// exists and was reviewed. Every other new row stays closed.
 const REVIEWED_ADAPTERS: &[&str] = &[
+    "ace_flash",
     "ace_step15",
     "fish_drama3",
     "fluid_speech_pro",
@@ -2441,6 +2483,8 @@ fn profile_capabilities(family: &str) -> AudioCapabilities {
         "kokoro" => ("synthesize","portable_cpu","sentence",false,Some("Kokoro Metal runtime is pending; CPU reference is available only with explicit portable opt-in"),None),
         "minimax_music3" => ("generate_music","metal","compute_operation",true,None,None),
         "ace_step15" => ("generate_music","metal","compute_operation",true,None,None),
+        // Metal only: its language model has no host path.
+        "ace_flash" => ("generate_music","metal","compute_operation",true,None,None),
         // A decoder for an ACE-Step session (`ace_step15` open option `vae`),
         // never a model of its own.
         "ace_step15_vae" => ("inspect","unavailable","unavailable",false,Some("ScragVAE is a VAE for ACE-Step 1.5: choose it on the ACE-Step model; it does not run alone"),None),
@@ -2455,9 +2499,9 @@ fn profile_capabilities(family: &str) -> AudioCapabilities {
         languages: vec![],
         voices: vec![],
         max_input_seconds: None,
-        // Metadata rows take their capabilities from here; ACE-Step reads
-        // lyrics, Music 3 sets its own in its alias arms.
-        supports_lyrics: family == "ace_step15",
+        // Metadata rows take their capabilities from here; ACE-Step and ACE
+        // Music Flash read lyrics, Music 3 sets its own in its alias arms.
+        supports_lyrics: matches!(family, "ace_step15" | "ace_flash"),
         operations: vec![operation.into()],
         timing: timing.map(str::to_string),
         backend: backend.into(),
@@ -2910,13 +2954,32 @@ fn verify_asset_bytes_observed(
     root: &Path,
     hash: bool,
     cancel: Option<&CancelFlag>,
+    observer: Option<&mut VerifyObserver<'_>>,
+    extra_total: u64,
+) -> Result<(), String> {
+    verify_pinned_bytes(&profile.assets, root, hash, cancel, observer, extra_total)
+}
+
+/// Everything a transfer of `profile` fetches: its assets, and the files a
+/// conversion reads and then drops.
+fn transfer_assets(profile: &AudioProfile) -> Vec<AudioAsset> {
+    let converted = profile.derived.iter().flat_map(|d| &d.sources);
+    profile.assets.iter().chain(converted).cloned().collect()
+}
+
+/// [`verify_asset_bytes_observed`] for any list of pinned files.
+fn verify_pinned_bytes(
+    assets: &[AudioAsset],
+    root: &Path,
+    hash: bool,
+    cancel: Option<&CancelFlag>,
     mut observer: Option<&mut VerifyObserver<'_>>,
     extra_total: u64,
 ) -> Result<(), String> {
     require_directory(root)?;
-    let total: u64 = profile.assets.iter().map(|a| a.size).sum::<u64>() + extra_total;
+    let total: u64 = assets.iter().map(|a| a.size).sum::<u64>() + extra_total;
     let mut finished_bytes = 0u64;
-    for asset in &profile.assets {
+    for asset in assets {
         if let Some(cancel) = cancel {
             cancel.checkpoint().map_err(|e| e.to_string())?;
         }
@@ -3043,7 +3106,11 @@ fn read_receipt(profile: &AudioProfile, root: &Path) -> Result<AudioInstallRecei
                     made.tool, made.tool_version, spec.tool_version
                 ));
             }
-            for required in drama3_install::REQUIRED_OUTPUTS {
+            let required: &[&str] = match spec.tool.as_str() {
+                ace_flash_install::TOOL => &ace_flash_install::REQUIRED_OUTPUTS,
+                _ => &drama3_install::REQUIRED_OUTPUTS,
+            };
+            for &required in required {
                 if !made.outputs.contains_key(required) {
                     return Err(format!("audio receipt does not record {required}"));
                 }
@@ -3624,7 +3691,7 @@ mod tests {
     #[test]
     fn initial_audio_profiles_have_exact_complete_pins_and_wire_metadata() {
         let catalog = AudioCatalog::embedded().unwrap();
-        assert_eq!(catalog.entries().count(), 36);
+        assert_eq!(catalog.entries().count(), 37);
         for (task, alias, repo, revision, rate, channels) in [
             (
                 AudioTask::TextToSpeech,
@@ -4777,6 +4844,166 @@ mod tests {
             .exists());
         catalog.delete(&store, &identity).unwrap();
         assert!(!installed.path.exists());
+    }
+
+    /// A staged ACE Music V1 Flash transfer: stand-in assets, and the tiny
+    /// language model the runtime's own gates open in place of the released
+    /// one. `edit` changes that model before it is pinned.
+    fn flash_transfer(
+        root: &Path,
+        edit: &dyn Fn(&str, Vec<u8>) -> Vec<u8>,
+    ) -> (AudioCatalog, AudioProfileIdentity, Store, DownloadReceipt) {
+        let mut catalog = AudioCatalog::embedded().unwrap();
+        let tiny =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/tests/fixtures/ace_flash_lm");
+        let entry = catalog
+            .entries
+            .iter_mut()
+            .find(|p| p.identity.alias == ace_flash_install::ALIAS);
+        let sources = &mut entry.unwrap().derived.as_mut().unwrap().sources;
+        let mut staged_sources = Vec::new();
+        for source in sources.iter_mut() {
+            // The tiny checkpoint has no tokenizer.
+            let bytes = fs::read(tiny.join(&source.path)).unwrap_or_else(|_| b"{}".to_vec());
+            let bytes = edit(&source.path, bytes);
+            source.size = bytes.len() as u64;
+            source.sha256 = model_io::hash_data(&bytes);
+            staged_sources.push((source.clone(), bytes));
+        }
+        let (catalog, identity, mut receipt) = staged(catalog, ace_flash_install::ALIAS, root);
+        for (source, bytes) in staged_sources {
+            let staged_path = receipt.staging_root.join("source-0000").join(&source.path);
+            fs::create_dir_all(staged_path.parent().unwrap()).unwrap();
+            fs::write(&staged_path, bytes).unwrap();
+            receipt.sources[0].files.push(VerifiedSourceFile {
+                path: source.path,
+                staged_path,
+                size: source.size,
+                sha256: source.sha256,
+            });
+        }
+        (catalog, identity, Store::new(root.join("store")), receipt)
+    }
+
+    #[test]
+    fn a_flash_install_converts_its_language_model_and_drops_the_source() {
+        let root = Scratch::new();
+        let (catalog, identity, store, receipt) = flash_transfer(&root.0, &|_, bytes| bytes);
+        // The plan asks the transfer for the converter's files too.
+        let planned = &catalog.pinned_plan(&identity).unwrap().sources[0].files;
+        assert_eq!(planned.len(), receipt.sources[0].files.len());
+
+        let installed = catalog
+            .publish_verified(&store, &identity, &receipt, &CancelFlag::new())
+            .unwrap();
+        assert_eq!(installed.family, ace_flash_install::FAMILY);
+        assert_eq!(installed.modality, crate::ModelModality::Audio);
+        assert!(!installed.path.join("lm-mlx-4bit").exists());
+        for output in ace_flash_install::REQUIRED_OUTPUTS {
+            assert!(installed.path.join(output).is_file(), "{output}");
+        }
+        // The family that makes it a looped model and not a plain Qwen.
+        let manifest = fs::read_to_string(installed.path.join("lm/manifest.json")).unwrap();
+        assert!(manifest.contains("ace_flash_loop"), "{manifest}");
+        assert!(catalog.resolve(&store, &identity).is_ok());
+        catalog.verify(&store, &identity).unwrap();
+
+        // One flipped bit in a converted file is damage like any other.
+        let weights = installed.path.join("lm/model_weights.bin");
+        let mut bytes = fs::read(&weights).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        fs::write(&weights, bytes).unwrap();
+        let error = catalog.verify(&store, &identity).unwrap_err();
+        assert!(error.contains("lm/model_weights.bin"), "{error}");
+    }
+
+    #[test]
+    fn a_flash_install_that_cannot_convert_publishes_nothing() {
+        let root = Scratch::new();
+        // Another loop layout: the converter refuses to guess what it means.
+        let (catalog, identity, store, receipt) = flash_transfer(&root.0, &|path, bytes| {
+            if path != "lm-mlx-4bit/loop/config.json" {
+                return bytes;
+            }
+            let text = String::from_utf8(bytes).unwrap();
+            let edited = text.replace("orthoinj", "other");
+            assert_ne!(text, edited);
+            edited.into_bytes()
+        });
+        let error = catalog
+            .publish_verified(&store, &identity, &receipt, &CancelFlag::new())
+            .unwrap_err();
+        assert!(error.contains("converting"), "{error}");
+        assert!(!store.audio_install_path(&identity.alias).exists());
+        assert!(store.installed().is_empty());
+    }
+
+    #[test]
+    fn a_flash_transfer_with_a_changed_language_model_is_refused() {
+        let root = Scratch::new();
+        let (catalog, identity, store, receipt) = flash_transfer(&root.0, &|_, bytes| bytes);
+        let model = receipt
+            .staging_root
+            .join("source-0000/lm-mlx-4bit/model.safetensors");
+        let mut bytes = fs::read(&model).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        fs::write(&model, bytes).unwrap();
+        let error = catalog
+            .publish_verified(&store, &identity, &receipt, &CancelFlag::new())
+            .unwrap_err();
+        assert!(error.contains("SHA-256"), "{error}");
+    }
+
+    /// The released files, as the Hub delivers them, through publication.
+    /// `TURBOSPARK_ACE_FLASH` names a download of the pinned revision and
+    /// `TURBOSPARK_ACE_FLASH_STORE` the store to publish into.
+    #[test]
+    #[ignore = "needs the released weights"]
+    fn the_released_flash_files_install() {
+        let path = |name: &str| PathBuf::from(std::env::var_os(name).expect(name));
+        let (root, store) = (
+            path("TURBOSPARK_ACE_FLASH"),
+            path("TURBOSPARK_ACE_FLASH_STORE"),
+        );
+        let catalog = AudioCatalog::embedded().unwrap();
+        let profile = catalog.get(ace_flash_install::ALIAS).unwrap();
+        let identity = profile.identity.clone();
+        let staging_root = store.join("transfer");
+        let files = transfer_assets(profile).into_iter().map(|asset| {
+            let staged_path = staging_root.join("source-0000").join(&asset.path);
+            fs::create_dir_all(staged_path.parent().unwrap()).unwrap();
+            fs::copy(root.join(&asset.path), &staged_path).unwrap();
+            VerifiedSourceFile {
+                path: asset.path,
+                staged_path,
+                size: asset.size,
+                sha256: asset.sha256,
+            }
+        });
+        let receipt = DownloadReceipt {
+            owner_id: catalog.pinned_plan(&identity).unwrap().owner_id,
+            sources: vec![VerifiedSourceGroup {
+                role: profile.family.clone(),
+                repo: RepoRef::new(&identity.repository, &identity.revision),
+                files: files.collect(),
+            }],
+            staging_root,
+            download_cache: Vec::new(),
+        };
+        let store = Store::new(store);
+        let started = std::time::Instant::now();
+        let installed = catalog
+            .publish_verified(&store, &identity, &receipt, &CancelFlag::new())
+            .unwrap();
+        println!(
+            "{} bytes at {} in {:?}",
+            installed.install_bytes,
+            installed.path.display(),
+            started.elapsed()
+        );
+        let derived = profile.derived.as_ref().unwrap();
+        assert!(installed.install_bytes <= derived.install_bytes);
+        assert!(installed.install_bytes > derived.install_bytes / 10 * 9);
     }
 
     #[test]

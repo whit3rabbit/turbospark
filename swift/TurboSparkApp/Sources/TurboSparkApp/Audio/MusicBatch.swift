@@ -13,8 +13,8 @@ extension AudioWorkspaceController {
         return (musicBatchTotal - musicBatchQueue.count, musicBatchTotal)
     }
 
-    /// One recipe per take. Seed 0 must give different takes: ACE-Step draws
-    /// a seed per run itself, MiniMax takes 0 as a fixed seed, so it gets
+    /// One recipe per take. Seed 0 must give different takes: ACE-Step and
+    /// Flash draw a seed per run (`musicRequest`), MiniMax takes 0 as a fixed seed, so it gets
     /// drawn ones here. A fixed seed counts up so each take differs yet the
     /// batch can be repeated.
     nonisolated static func musicBatchInputs(
@@ -24,7 +24,7 @@ extension AudioWorkspaceController {
         (0..<max(1, count)).map { index in
             var inputs = recipe
             if recipe.seed == 0 {
-                if !MusicModelDescriptor.of(family).isAceStep { inputs.seed = freshSeed() }
+                if !MusicModelDescriptor.of(family).takesSongSettings { inputs.seed = freshSeed() }
             } else {
                 // Past UInt64.max it wraps and skips 0, which means "draw one".
                 let (next, wrapped) = recipe.seed.addingReportingOverflow(UInt64(index))

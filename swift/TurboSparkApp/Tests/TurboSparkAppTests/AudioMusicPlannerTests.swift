@@ -55,7 +55,7 @@ final class AudioMusicPlannerTests: XCTestCase {
             let profile = try XCTUnwrap(controller.aceStepPlannerProfile)
             XCTAssertFalse(profile.capabilities.canRun)
             controller.selectPage(.music)
-            XCTAssertEqual(controller.availableProfiles.map(\.identity.alias), [ace, miniMax])
+            XCTAssertEqual(controller.availableProfiles.map(\.identity.alias), [ace, AudioWorkspaceController.flashMusicAlias, miniMax])
             controller.selectPage(.advanced)
             controller.selectTask(AudioTask.music.rawValue)
             XCTAssertFalse(controller.availableProfiles.contains { $0.family == family })

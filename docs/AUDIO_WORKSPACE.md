@@ -255,16 +255,19 @@ waveform, or use the Play button on its row. Compare at this position switches
 to a different music take at the current playback time. Each generated take
 keeps its model, description, lyrics, seed, and generation settings.
 
-The page offers two models, ACE-Step 1.5 Turbo (`ace-step15-turbo`) and
-MiniMax Music 3 Turbo (`minimax-music3-turbo-4bit-8step`):
+The page offers three models, ACE-Step 1.5 Turbo (`ace-step15-turbo`), ACE
+Music V1 Flash (`ace-music-v1-flash-4bit`, by [ACE Music](https://acemusic.ai))
+and MiniMax Music 3 Turbo (`minimax-music3-turbo-4bit-8step`):
 
-- A **Music model** menu in the listening column lists both, downloaded or not.
+- A **Music model** menu in the listening column lists all of them, downloaded
+  or not. Under it, a line credits ACE Music with a link. The Flash license
+  requires that line on this page, so it must not move behind a disclosure.
 - The page selects the saved pick, else an installed model (ACE-Step first),
   else ACE-Step. Only a pick in the menu, or restoring saved settings (a
   preset or a take), saves a choice.
 - Each model remembers its last duration. Run again keeps a take's model. For
   a take made with another MiniMax checkpoint it opens Advanced.
-- Both have an Instrumental switch that keeps the lyrics draft, and buttons
+- All have an Instrumental switch that keeps the lyrics draft, and buttons
   that add the model's section tags. The prompt generator uses the selected
   model's tags, layouts, and tips.
 - A **Styles** menu beside the description has ten styles (Synthwave, Lo-fi
@@ -273,7 +276,7 @@ MiniMax Music 3 Turbo (`minimax-music3-turbo-4bit-8step`):
   examples (Night drive, Porch light, Better days, Paper boats). A style sets
   the description and the Instrumental switch and keeps the lyrics draft. An
   example also replaces the lyrics, and asks first if you wrote some. ACE-Step
-  gets BPM, key and time signature as settings; MiniMax gets only the BPM,
+  and Flash get BPM, key and time signature as settings; MiniMax gets only the BPM,
   appended to the description.
 
 **Download and generate** replaces Generate while the chosen settings need
@@ -320,6 +323,20 @@ MiniMax keeps its frame, context, seed, and step settings. ACE-Step differs:
   no control for it.
 - If the model cut the caption or lyrics to its token limit, the page says so
   after saving the take.
+
+ACE Music V1 Flash shares ACE-Step's duration range, vocal language, musical
+settings and seed rule, and has no other setting: its 16-step schedule is
+fixed. It has no restyle, repaint, variation, LoRA, planner or add-on, so those
+controls are hidden, and values a recipe carries for them are not sent.
+
+- The description and lyrics together take up to 4,074 characters. The page
+  says so instead of cutting them.
+- Its terms are shown before the download, with a link to the full license.
+  The download is converted on this Mac, so it asks for about twice its size in
+  free space while it runs.
+- The app mirrors the runtime's admission rule: computed, not tested, a 16 GB
+  Mac fits a full 600 s song and an 8 GB Mac fits none. Songs longer than 90 s
+  are unqualified.
 
 With ACE-Step selected, a **Create** / **Restyle** / **Repaint** switch sits
 above the description. Restyle renders an existing song again in the described
@@ -439,6 +456,9 @@ modules and internal codecs are not presented as runnable jobs.
   restyle) has a native Metal session, used by the Music page, and
   `turbospark-music generate`. Its quality and long-take memory bounds are
   unqualified.
+- ACE Music V1 Flash (`ace-music-v1-flash-4bit`, 48 kHz stereo, text2music) has
+  a native Metal session, used by the Music page, and `turbospark-music
+  generate`. It renders slower than real time. Its quality is unqualified.
 - Kokoro's Metal runtime is absent. Its portable synthesis is available only as
   an explicit Advanced experiment.
 - OmniVoice provides native Metal acceleration for synthesis and consent-gated

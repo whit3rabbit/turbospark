@@ -1,8 +1,8 @@
 import SwiftUI
 import TurboSpark
 
-/// BPM, key and time signature. Each is written into ACE-Step's prompt, and
-/// Auto leaves it out. They guide the song rather than control it exactly.
+/// BPM, key and time signature. Each is written into ACE-Step's prompt or ACE
+/// Music V1 Flash's plan, and Auto leaves it out. They guide the song rather than control it exactly.
 @MainActor
 struct AceStepMusicalSettings: View {
     @Environment(\.appTheme) private var theme
@@ -62,10 +62,9 @@ extension AudioAceStepSettings {
     static func meterName(_ beats: String) -> String { beats == "6" ? "6/8" : "\(beats)/4" }
 }
 
-/// Seed and the two sampler settings every ACE-Step variant takes. Turbo's
-/// step count is fixed at 8; SFT and Base edit theirs in the variant settings.
+/// The seed of a model whose 0 draws a new one for each take.
 @MainActor
-struct AceStepGenerationSettings: View {
+struct MusicSeedSetting: View {
     @ObservedObject var controller: AudioWorkspaceController
 
     var body: some View {
@@ -77,6 +76,19 @@ struct AceStepGenerationSettings: View {
             }
             Text("0 picks a new seed for each take.", bundle: .module)
                 .themedFont(.small).foregroundStyle(.appSecondary)
+        }
+    }
+}
+
+/// Seed and the two sampler settings every ACE-Step variant takes. Turbo's
+/// step count is fixed at 8; SFT and Base edit theirs in the variant settings.
+@MainActor
+struct AceStepGenerationSettings: View {
+    @ObservedObject var controller: AudioWorkspaceController
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            MusicSeedSetting(controller: controller)
             AppPicker(selection: Binding(
                 get: { controller.recipe.aceSettings.shift ?? AudioAceStepSettings.defaultShift },
                 set: { controller.recipe.aceSettings.shift = $0 == AudioAceStepSettings.defaultShift ? nil : $0 }

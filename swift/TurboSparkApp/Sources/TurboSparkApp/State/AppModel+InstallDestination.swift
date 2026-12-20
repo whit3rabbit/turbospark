@@ -48,7 +48,7 @@ extension AppModel {
     /// The same for several profiles one press downloads, sized by their total:
     /// each could fit alone while all of them do not.
     func audioInstallDecision(for profiles: [AudioProfile], library: String?) -> ModelInstallDecision {
-        let bytes = profiles.reduce(0) { $0 + $1.downloadBytes }
+        let bytes = profiles.reduce(0) { $0 + $1.installSpaceBytes }
         return installGateDecision(
             verdict: nil, installBytes: bytes > 0 ? bytes : nil, downloadBytes: nil, library: library)
     }

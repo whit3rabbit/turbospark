@@ -173,7 +173,15 @@ struct TurboSparkApp: App {
             // what lets a stuck release be fixed without unlocking first.
             // SwiftUI has no `.updates` placement; `.appInfo` puts the item
             // right under "About TurboSpark", the conventional spot.
-            CommandGroup(after: .appInfo) {
+            CommandGroup(replacing: .appInfo) {
+                // The stock item, plus the credit a music model's license
+                // requires on this panel.
+                Button {
+                    NSApplication.shared.orderFrontStandardAboutPanel(
+                        options: [.credits: ACEMusicAttribution.aboutCredits()])
+                } label: {
+                    Text("About TurboSpark", bundle: .module)
+                }
                 Button {
                     updateController.checkForUpdates()
                 } label: {

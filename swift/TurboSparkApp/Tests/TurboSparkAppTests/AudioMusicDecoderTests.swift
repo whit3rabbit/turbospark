@@ -43,7 +43,7 @@ final class AudioMusicDecoderTests: XCTestCase {
             XCTAssertEqual(controller.scragVAEProfile?.family, AudioWorkspaceController.aceStepVAEFamily)
             XCTAssertEqual(controller.scragVAEProfile?.capabilities.canRun, false)
             controller.selectPage(.music)
-            XCTAssertEqual(controller.availableProfiles.map(\.identity.alias), [ace, miniMax])
+            XCTAssertEqual(controller.availableProfiles.map(\.identity.alias), [ace, AudioWorkspaceController.flashMusicAlias, miniMax])
             controller.selectPage(.advanced)
             controller.selectTask(AudioTask.music.rawValue)
             XCTAssertFalse(controller.availableProfiles.contains { $0.identity.alias == scrag })

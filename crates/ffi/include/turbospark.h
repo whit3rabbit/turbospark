@@ -2405,6 +2405,15 @@ typedef struct TsAudioJob TsAudioJob;
  * "condition"; "dit_step" {"completed":i,"total":n}, n being 8 or fewer
  * with a cover_noise_strength; "decode". Cancel is honoured between them.
  *
+ * ACE MUSIC V1 FLASH (task "music", family "ace_flash", stereo 48 kHz out).
+ * By ACE Music, https://acemusic.ai. The request takes caption, lyrics,
+ * seed, and the optional duration_seconds (to 600; unset, the model picks),
+ * bpm, key_scale, time_signature and language. Every other setting is
+ * refused, and so is PCM. Progress stages, in order: "running"; "plan"
+ * {"completed":i,"total":n}, i music tokens of at most n, 0 while the model
+ * plans; "text"; "dit_step" {"completed":i,"total":n} over the whole song;
+ * "decode". Cancel is honoured between them.
+ *
  * DERIVED INSTALLS. A catalog profile with a "derived" object (Drama 3)
  * does not copy its files: the install downloads five small pinned files and
  * converts the upstream shards on this Mac. It needs derived.working_bytes
@@ -2414,6 +2423,9 @@ typedef struct TsAudioJob TsAudioJob;
  * stage in the callback's path. Cancelling stops it at the next chunk and
  * leaves nothing behind. The receipt records each converted file's size and
  * sha256, and ts_audio_session_open verifies them like any pinned file.
+ * ACE Music V1 Flash has a "derived" object too, but downloads like any
+ * profile and then converts one folder, in seconds; download_bytes counts
+ * the files it converts and drops.
  *
  * CALLBACK. TsAudioCallback is invoked synchronously on the thread calling
  * ts_audio_job_run, and `kind` says what the other arguments hold:

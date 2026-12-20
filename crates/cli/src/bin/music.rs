@@ -1,5 +1,6 @@
-//! `turbospark-music`: the music generation command (MiniMax Music 3 and
-//! ACE-Step 1.5 Turbo, chosen by what the model directory holds).
+//! `turbospark-music`: the music generation command (MiniMax Music 3,
+//! ACE-Step 1.5 Turbo and ACE Music V1 Flash, chosen by what the model
+//! directory holds).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -12,7 +13,8 @@ use audio::Waveform;
 use catalog::Store;
 
 const USAGE: &str = "\
-turbospark-music: generate music (MiniMax Music 3 or ACE-Step 1.5)
+turbospark-music: generate music (ACE-Step 1.5, ACE Music V1 Flash or
+MiniMax Music 3)
 
 USAGE:
     turbospark-music generate --model ALIAS_OR_DIR --caption TEXT \\
@@ -29,8 +31,15 @@ USAGE:
         [--planner ALIAS_OR_DIR] [--lora DIR [--lora-strength S]]
 
 The model must be a pinned music profile installed by
-`turbospark-model pull-audio` (minimax-music3-*, ace-step15-turbo), or a
-local model directory.
+`turbospark-model pull-audio` (minimax-music3-*, ace-step15-turbo,
+ace-music-v1-flash-4bit), or a local model directory.
+
+ACE Music V1 Flash (48 kHz stereo, Metal; by ACE Music, https://acemusic.ai):
+a language model plans the song and writes it, then a transformer renders it.
+It takes --caption, the lyrics (`[instrumental]` for none), --duration (up to
+600 s; the model picks the length when unset), --language and --seed. Every
+other option below is refused for it. Its license has terms of its own:
+`turbospark-model pull-audio ace-music-v1-flash-4bit` prints them.
 
 ACE-Step 1.5 Turbo (48 kHz stereo, Metal): --duration is required (up to
 600 s) unless --source is given, --language sets the vocal language code
@@ -581,6 +590,10 @@ fn generate_to_file(store: &Store, options: &GenerateOptions) -> Result<(), Erro
             options,
         );
     }
+    #[cfg(target_os = "macos")]
+    if runtime::ace_flash_song::detect(&model_path) {
+        return generate_flash(&model_path, options);
+    }
     if options.language.is_some() {
         return Err(Error::Usage(
             "--language is an ACE-Step setting; MiniMax Music 3 does not take it".to_string(),
@@ -892,6 +905,101 @@ fn generate_ace(
             }
         );
     }
+    write_song(rendered, options, loaded, elapsed)
+}
+
+/// The first flag given that ACE Music V1 Flash has no use for. Taken
+/// silently, it would look like it worked.
+fn flash_refusal(options: &GenerateOptions) -> Option<&'static str> {
+    let given = [
+        (options.precision_explicit, "--precision"),
+        (options.steps.is_some(), "--steps"),
+        (options.flow_profile.is_some(), "--flow-profile"),
+        (
+            options.flow_uncond_interval.is_some(),
+            "--flow-uncond-interval",
+        ),
+        (options.flow_uncond_warmup.is_some(), "--flow-uncond-warmup"),
+        (options.flow_solver.is_some(), "--flow-solver"),
+        (options.source.is_some(), "--source"),
+        (options.variation_seed.is_some(), "--variation-seed"),
+        (options.repaint_start.is_some(), "--repaint-start"),
+        (options.vae.is_some(), "--vae"),
+        (options.dit.is_some(), "--dit"),
+        (guidance_set(options), "the guidance flags"),
+        (options.planner.is_some(), "--planner"),
+        (
+            options.lora.is_some() || options.lora_strength.is_some(),
+            "--lora",
+        ),
+    ];
+    given.iter().find(|(set, _)| *set).map(|(_, flag)| *flag)
+}
+
+#[cfg(target_os = "macos")]
+fn generate_flash(path: &Path, options: &GenerateOptions) -> Result<(), Error> {
+    use runtime::ace_flash_song::{AceFlashRunner, Stage};
+    use runtime::native_audio::{ace_flash_request, AudioRequest, AudioTask};
+    if let Some(flag) = flash_refusal(options) {
+        return Err(Error::Usage(format!(
+            "ACE Music V1 Flash does not take {flag}"
+        )));
+    }
+    let request = ace_flash_request(&AudioRequest {
+        task: AudioTask::Music,
+        caption: options.caption.clone(),
+        lyrics: options.lyrics.clone(),
+        duration_seconds: options.duration,
+        language: options.language.clone(),
+        steps: None,
+        seed: options.seed,
+        ..AudioRequest::default()
+    })
+    .map_err(Error::Usage)?;
+    let started = std::time::Instant::now();
+    let runner = AceFlashRunner::open(path).map_err(|error| Error::Failed(error.to_string()))?;
+    let loaded = started.elapsed();
+    let started = std::time::Instant::now();
+    let mut reported = 0;
+    let rendered = runner
+        .generate(&request, |stage| {
+            match stage {
+                Stage::Write { written, .. } if written >= reported + 250 => {
+                    reported = written;
+                    eprintln!("[ace-flash] wrote {} s of music", written / 25);
+                }
+                Stage::Step { index, total } if index % 8 == 0 => {
+                    eprintln!("[ace-flash] step {index}/{total}");
+                }
+                _ => {}
+            }
+            true
+        })
+        .map_err(|error| Error::Failed(error.to_string()))?
+        .ok_or_else(|| Error::Failed("ACE Music Flash generation stopped".to_string()))?;
+    let elapsed = started.elapsed();
+    if rendered.caption_truncated || rendered.lyrics_truncated {
+        eprintln!(
+            "note: the {} was cut to ACE Music Flash's token limit (512 caption, 2048 lyric tokens)",
+            if rendered.caption_truncated {
+                "caption"
+            } else {
+                "lyrics"
+            }
+        );
+    }
+    write_song(rendered, options, loaded, elapsed)
+}
+
+/// Writes a finished ACE-Step or ACE Music Flash song, and its timings when
+/// asked for.
+#[cfg(target_os = "macos")]
+fn write_song(
+    rendered: runtime::ace_step15::Rendered,
+    options: &GenerateOptions,
+    loaded: std::time::Duration,
+    elapsed: std::time::Duration,
+) -> Result<(), Error> {
     let samples = rendered.interleaved.len() / 2;
     let waveform = Waveform::new(rendered.sample_rate, 2, rendered.interleaved)
         .map_err(|error| Error::Failed(error.to_string()))?;
@@ -1454,6 +1562,50 @@ mod tests {
         assert_eq!(decoded.channels, 2);
         assert!(!decoded.samples.is_empty());
         std::fs::remove_file(output).unwrap();
+    }
+
+    #[test]
+    fn flash_refuses_every_option_it_would_ignore() {
+        let args = |extra: &[&str]| -> Vec<String> {
+            let base = [
+                "generate",
+                "--model",
+                "ace-music-v1-flash-4bit",
+                "--caption",
+                "folk",
+                "--lyrics",
+                "[instrumental]",
+                "--output",
+                "song.wav",
+            ];
+            base.iter().chain(extra).map(|s| s.to_string()).collect()
+        };
+        for taken in [
+            &[][..],
+            &["--duration", "30", "--language", "ja", "--seed", "4"],
+            &["--wav-format", "float32", "--timings"],
+        ] {
+            let options = parse_args(&args(taken)).unwrap();
+            assert_eq!(flash_refusal(&options), None, "{taken:?}");
+        }
+        for refused in [
+            &["--precision", "float32"][..],
+            &["--steps", "16"],
+            &["--flow-profile", "fast"],
+            &["--flow-uncond-interval", "2"],
+            &["--flow-uncond-warmup", "2"],
+            &["--flow-solver", "euler"],
+            &["--source", "a.wav"],
+            &["--variation-seed", "1", "--variation-strength", "0.5"],
+            &["--vae", "v"],
+            &["--dit", "d"],
+            &["--guidance", "3"],
+            &["--planner", "p"],
+            &["--lora", "l"],
+        ] {
+            let options = parse_args(&args(refused)).unwrap();
+            assert!(flash_refusal(&options).is_some(), "{refused:?}");
+        }
     }
 
     #[test]

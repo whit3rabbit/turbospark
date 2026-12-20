@@ -517,6 +517,9 @@ extension AudioModelPickerView {
                 return AppStrings.localized("The bundled audio tokenizer is community-licensed, not Apache-licensed: it requires attribution and caps commercial use above 100,000 annual active users.")
             case "funasr_model_license":
                 return AppStrings.localized("Paraformer is released under Alibaba's FunASR Model Open Source License. You may use, change, and share it if you credit the source and keep the model name. Alibaba can revise the license, and it ends for anyone who disparages the model.")
+            case "ace_music_flash_community_license":
+                return AppStrings.localized("ACE Music V1 Flash is released by TimeDomain, Inc. under the ACE Music v1 Flash Community License. You may use it and your songs commercially while your yearly revenue, with affiliates, is under USD 500,000. A website, app or API built mainly to make music needs a separate license. Do not use the model or its songs to train another AI model. Do not imitate a real person's voice without their consent. You must follow the license's Acceptable Use Policy. The full license is installed with the model.")
+                    + "\n\n" + ACEMusicAttribution.license.absoluteString
             default:
                 return term.summary
             }

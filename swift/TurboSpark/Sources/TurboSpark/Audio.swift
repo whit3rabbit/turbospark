@@ -94,6 +94,16 @@ public struct AudioPCMFormat: Codable, Sendable, Equatable {
         self.sampleRate = sampleRate; self.channels = channels; self.interleaved = interleaved
     }
 }
+/// An install that converts part of its download on this Mac.
+public struct AudioDerivedInstall: Codable, Sendable, Equatable {
+    /// Free space the install needs while it runs.
+    public let workingBytes: UInt64
+    /// What the finished install occupies.
+    public let installBytes: UInt64
+    public init(workingBytes: UInt64, installBytes: UInt64) {
+        self.workingBytes = workingBytes; self.installBytes = installBytes
+    }
+}
 public struct AudioProfile: Codable, Sendable, Identifiable, Equatable {
     public var id: AudioProfileIdentity { identity }
     public let identity: AudioProfileIdentity
@@ -112,18 +122,23 @@ public struct AudioProfile: Codable, Sendable, Identifiable, Equatable {
     /// Folder under the install root that holds the assets, for loaders that
     /// read a fixed layout. Nil when the assets sit at the install root.
     public let installSubdir: String?
+    /// Nil for an install that keeps its files as they were downloaded.
+    public let derived: AudioDerivedInstall?
+    /// Free space to ask for before installing.
+    public var installSpaceBytes: UInt64 { max(downloadBytes, derived?.workingBytes ?? 0) }
     /// Local-only descriptions need no invented repository revision or install plan.
     /// Use empty identity source fields and do not pass them to catalog mutation APIs.
     public init(identity: AudioProfileIdentity, family: String, displayName: String,
                 capabilities: AudioCapabilities, pcmFormat: AudioPCMFormat,
                 downloadBytes: UInt64 = 0, residentMemoryBytes: UInt64 = 0,
                 residentMemoryEvidence: String = "unknown", readiness: String, evidence: [String] = [],
-                acknowledgments: [AudioAcknowledgment] = [], installSubdir: String? = nil) {
+                acknowledgments: [AudioAcknowledgment] = [], installSubdir: String? = nil,
+                derived: AudioDerivedInstall? = nil) {
         self.identity = identity; self.family = family; self.displayName = displayName
         self.capabilities = capabilities; self.pcmFormat = pcmFormat; self.downloadBytes = downloadBytes
         self.residentMemoryBytes = residentMemoryBytes; self.residentMemoryEvidence = residentMemoryEvidence
         self.readiness = readiness; self.evidence = evidence; self.acknowledgments = acknowledgments
-        self.installSubdir = installSubdir
+        self.installSubdir = installSubdir; self.derived = derived
     }
 }
 public struct AudioInstalledRecord: Codable, Sendable, Equatable, Identifiable {

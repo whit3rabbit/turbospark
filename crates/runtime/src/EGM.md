@@ -40,6 +40,7 @@ Audio, TTS and ASR
 - `MoonshineRunner` [moonshine.rs:MoonshineRunner], `Qwen3AsrRunner` [qwen3_asr.rs:Qwen3AsrRunner], `Qwen3AsrMetalEngine` [qwen3_asr_metal.rs:Qwen3AsrMetalEngine]
 - `MultitalkerEncoderMetal` [multitalker_metal.rs:MultitalkerEncoderMetal], `NemotronDiarMetal` [nemotron_diar_metal.rs:NemotronDiarMetal]
 - `KokoroRunner` [kokoro.rs:KokoroRunner], `MegaTts3Runner` [megatts3.rs:MegaTts3Runner], `OmniVoiceRunner` [omnivoice.rs:OmniVoiceRunner], `Music3Runner` [music3.rs:Music3Runner]
+- ACE Music V1 Flash songs: `AceFlashRunner` [ace_flash_song.rs:AceFlashRunner]
 - Fish Drama 3: `TrunkBackbone` [fish_drama3.rs:TrunkBackbone], `MetalTower` [fish_drama3_tower.rs:MetalTower], `CodecWorker` [fish_drama3_codec.rs:CodecWorker]
 - `voice_isolator::open`, `default_device`, `Device` [voice_isolator.rs]: voice isolator on `gpu::Music3Device` (projections, non-causal attention, selective scan in F32), CPU otherwise
 - `LiveDenoiser`, `LivePush`, `Backend` [voice_isolator_live.rs:LiveDenoiser]: realtime voice isolation on a worker thread; `auto` picks the Core ML step (`VoiceIsolatorStep.mlmodelc` or `.mlpackage` beside `denoiser_realtime.safetensors`, macOS 15+) else Metal; `coreml`, `metal`, `cpu` force one

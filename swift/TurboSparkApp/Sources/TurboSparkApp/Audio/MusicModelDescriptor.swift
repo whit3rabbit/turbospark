@@ -3,15 +3,23 @@ import Foundation
 /// What the music controls offer for one engine family. Views and request
 /// shaping read this, so neither compares catalog aliases.
 struct MusicModelDescriptor: Equatable, Sendable {
-    /// The catalog family of ACE-Step 1.5 Turbo. Every other music family is
-    /// MiniMax Music 3.
+    enum Engine: Equatable, Sendable { case miniMax, aceStep, flash }
+
+    /// The catalog families of ACE-Step 1.5 Turbo and ACE Music V1 Flash. Every
+    /// other music family is MiniMax Music 3.
     static let aceStepFamily = "ace_step15"
+    static let flashFamily = "ace_flash"
 
     /// Source lengths ACE-Step restyles, in seconds. Mirrors the runtime.
     static let restyleDurations: ClosedRange<Double> = 6...300
 
-    let isAceStep: Bool
-    /// The lyric text that asks for no vocals. The two engines spell it differently.
+    let engine: Engine
+    var isAceStep: Bool { engine == .aceStep }
+    /// ACE-Step and Flash take tempo, key, meter and vocal language as settings
+    /// of their own, read capitalized section tags, and make a song as long as
+    /// the duration asks for. MiniMax reads all of it from the description.
+    var takesSongSettings: Bool { engine != .miniMax }
+    /// The lyric text that asks for no vocals. The engines spell it differently.
     let instrumentalToken: String
     /// Short choices beside the duration field, in seconds.
     let durationPresets: [Double]
@@ -23,7 +31,7 @@ struct MusicModelDescriptor: Equatable, Sendable {
     let layouts: [[String]]
 
     static let miniMax = MusicModelDescriptor(
-        isAceStep: false,
+        engine: .miniMax,
         instrumentalToken: "[instrumental]",
         durationPresets: [15, 30, 60],
         defaultDuration: 30,
@@ -36,7 +44,7 @@ struct MusicModelDescriptor: Equatable, Sendable {
         ])
 
     static let aceStep = MusicModelDescriptor(
-        isAceStep: true,
+        engine: .aceStep,
         instrumentalToken: "[Instrumental]",
         durationPresets: [30, 60, 120],
         defaultDuration: 30,
@@ -48,8 +56,21 @@ struct MusicModelDescriptor: Equatable, Sendable {
             ["Intro", "Instrumental", "Guitar Solo", "Instrumental", "Outro"]
         ])
 
+    /// Section names from upstream's own examples.
+    static let flash = MusicModelDescriptor(
+        engine: .flash,
+        instrumentalToken: "[Instrumental]",
+        durationPresets: aceStep.durationPresets,
+        defaultDuration: aceStep.defaultDuration,
+        sectionTags: aceStep.sectionTags,
+        layouts: aceStep.layouts)
+
     static func of(_ family: String?) -> MusicModelDescriptor {
-        family == aceStepFamily ? aceStep : miniMax
+        switch family {
+        case aceStepFamily: return aceStep
+        case flashFamily: return flash
+        default: return miniMax
+        }
     }
 }
 
@@ -66,6 +87,7 @@ struct AudioMusicVariation: Codable, Equatable, Sendable {
     static let strong = 0.5
 }
 
+/// ACE Music V1 Flash shares the first four; `musicRequest` sends it no other.
 struct AudioAceStepSettings: Codable, Equatable, Sendable {
     var bpm: Int? = nil
     /// "C major", "F# minor". Written into the prompt as is.

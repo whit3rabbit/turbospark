@@ -6,7 +6,7 @@
 //! pull lands in `<root>/models/audio/<alias>.gturbo` with the receipt the app
 //! verifies before it loads anything. MiniMax Music 3 keeps its own installer
 //! (`install_music`), which promotes a different source layout. Fish Audio
-//! Drama 3 converts its files on install and has its own command.
+//! Drama 3 streams its checkpoint through a converter and has its own command.
 //!
 //! Some rows run only in the TurboSpark app (FluidAudio's Core ML models).
 //! They install here all the same: the CLI is how a headless box or a script
@@ -112,9 +112,9 @@ pub fn pull_audio(
         )));
     }
     if let Some(profile) = profile {
-        if profile.derived.is_some() {
+        if profile.family == "fish_drama3" {
             return Err(Error::Failed(format!(
-                "{alias} converts its files on install; use `turbospark-model pull-drama3`"
+                "{alias} streams its checkpoint through a converter; use `turbospark-model pull-drama3`"
             )));
         }
         // Terms first, then the check, so the refusal shows what was refused.
