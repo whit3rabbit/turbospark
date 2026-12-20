@@ -103,9 +103,10 @@ impl Default for QwenToolCallParser {
 /// The JSON body. It must be the whole span: text around it means the model
 /// wrote something other than a call, and the caller releases it as text.
 ///
-/// The published Qwen2.5 template shows the call as `{{"name": ...}}`, a
-/// format-string escape nobody unescaped, and the model copies it. One extra
-/// pair is therefore dropped. This cannot change the meaning of valid JSON,
+/// The first Qwen2.5 uploads had a template that shows the call as
+/// `{{"name": ...}}`, and the model copies it. Qwen fixed it within days, but
+/// conversions made before that, and installs of them, still carry it. One
+/// extra pair is therefore dropped. This cannot change the meaning of valid JSON,
 /// where `{` is never followed by another `{`.
 fn parse_json_call(
     body: &str,

@@ -228,11 +228,11 @@ fn qwen_parses_a_json_call() {
     assert_eq!(bare.arguments_json, "{}");
 }
 
-/// The published Qwen2.5 template shows the call as `{{"name": ...}}` (a
+/// Early Qwen2.5 uploads have a template showing `{{"name": ...}}` (a
 /// format-string escape that was never unescaped), and the model copies it.
 /// Both bodies are what Qwen2.5 7B wrote.
 #[test]
-fn qwen_parses_the_doubled_braces_its_template_teaches() {
+fn qwen_parses_the_doubled_braces_of_an_early_template() {
     for (body, name, args) in [
         (
             "\n{{\"name\": \"WebSearch\", \"arguments\": {\"query\": \"capital of France\"}}}\n",

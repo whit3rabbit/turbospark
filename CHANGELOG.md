@@ -44,6 +44,9 @@ when this file gets updated relative to the version bump and the tag.
 - Tool calls from Qwen2, Qwen2.5 and Qwen3 work in the app and the CLI. The
   decoder read only the XML format of Qwen 3.5 and later, so their JSON calls
   showed up as text.
+- Qwen2.5 7B (`qwen25-7b-4bit`) installs with the corrected chat template. The
+  pinned copy had a mistake in its tool-call example, which the model repeated.
+  The weights are the same; reinstall the model to get the new template.
 
 ### Changed
 - macOS app: interactive cards in replies are on by default, for existing

@@ -187,7 +187,7 @@ fn a_failed_span_keeps_its_body_reachable() {
     assert_eq!(decoder.take_failed_span_text(), None);
 }
 
-/// A whole Qwen2.5 turn: two calls in the doubled braces its template shows,
+/// A whole Qwen2.5 turn: two calls in the doubled braces of an early template,
 /// then prose. One refused call used to turn the rest of the turn, the second
 /// call included, into text.
 #[test]
