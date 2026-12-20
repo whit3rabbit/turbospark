@@ -91,7 +91,7 @@ struct MusicLyricsSection: View {
     }
 
     private var vocalLanguage: some View {
-        Picker(selection: Binding(
+        AppPicker(selection: Binding(
             get: { controller.recipe.aceSettings.vocalLanguage ?? AudioAceStepSettings.defaultVocalLanguage },
             set: {
                 controller.recipe.aceSettings.vocalLanguage =

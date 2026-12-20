@@ -55,6 +55,7 @@ public struct AgentEditorSheet: View {
                 } label: {
                     Text("Cancel", bundle: .module)
                 }
+                .appAction(.secondary)
                 .keyboardShortcut(.cancelAction)
             }
             .padding(.horizontal, 20)
@@ -87,12 +88,13 @@ public struct AgentEditorSheet: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Scope", bundle: .module)
                                 .themedFont(.small, weight: .semibold)
-                            Picker(selection: $isProjectScope) {
-                                Text("User Scope (~/.turbospark/agents)", bundle: .module).tag(false)
-                                Text("Project Scope (.turbospark/agents)", bundle: .module).tag(true)
-                            } label: { Text("Scope", bundle: .module) }
+                            AppSegmentedPicker(selection: $isProjectScope, label: Text("Scope", bundle: .module), overflow: .stacked) {
+                                [
+                                    AppSegment(AppStrings.localized("User Scope (~/.turbospark/agents)"), value: false),
+                                    AppSegment(AppStrings.localized("Project Scope (.turbospark/agents)"), value: true),
+                                ]
+                            }
                             .labelsHidden()
-                            .pickerStyle(.segmented)
                             .disabled(agentToEdit != nil || model.selectedProject == nil)
                             if isProjectScope && model.selectedProject == nil && agentToEdit == nil {
                                 Text("Open a project to write a project-scoped agent.", bundle: .module)

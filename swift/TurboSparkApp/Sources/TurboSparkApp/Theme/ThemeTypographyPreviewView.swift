@@ -80,7 +80,7 @@ public struct ThemeTypographyPreviewView: View {
 
                 HStack(spacing: 12) {
                     Text("Sample interface text with active styling, contrast and accent colors.", bundle: .module)
-                        .font(manager.uiFont(isDark: isDark, size: manager.uiFontSize * 0.88))
+                        .font(manager.uiFont(isDark: isDark, size: AppFontCatalog.legible(manager.uiFontSize * 0.88)))
                         .foregroundStyle(.secondary)
 
                     Spacer()
@@ -90,7 +90,7 @@ public struct ThemeTypographyPreviewView: View {
                             .fill(accentColor)
                             .frame(width: 8, height: 8)
                         Text("Active Theme", bundle: .module)
-                            .font(manager.uiFont(isDark: isDark, size: manager.uiFontSize * 0.82, weight: .medium))
+                            .font(manager.uiFont(isDark: isDark, size: AppFontCatalog.legible(manager.uiFontSize * 0.82), weight: .medium))
                             .foregroundStyle(accentColor)
                     }
                     .padding(.horizontal, 8)

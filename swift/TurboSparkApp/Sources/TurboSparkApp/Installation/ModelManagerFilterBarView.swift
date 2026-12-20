@@ -93,19 +93,19 @@ struct ModelManagerFilterBarView: View {
             }
             .help(Text("Hide models whose drive is not connected or whose files are missing", bundle: .module))
 
-            Picker(selection: $architectureFilter) {
+            AppPicker(selection: $architectureFilter) {
                 ForEach(ModelManagerView.ArchitectureFilter.allCases) { filter in
                     optionText(filter.rawValue).tag(filter)
                 }
             } label: { Text("Architecture", bundle: .module) }
 
-            Picker(selection: $drafterFilter) {
+            AppPicker(selection: $drafterFilter) {
                 ForEach(ModelManagerView.DrafterFilter.allCases) { filter in
                     optionText(filter.rawValue).tag(filter)
                 }
             } label: { Text("Drafter", bundle: .module) }
 
-            Picker(selection: $sourceFilter) {
+            AppPicker(selection: $sourceFilter) {
                 ForEach(ModelManagerView.SourceFilter.allCases) { filter in
                     optionText(filter.rawValue).tag(filter)
                 }
@@ -115,13 +115,13 @@ struct ModelManagerFilterBarView: View {
 
     private var orderSection: some View {
         Section {
-            Picker(selection: $sortOption) {
+            AppPicker(selection: $sortOption) {
                 ForEach(ModelManagerView.SortOption.allCases) { opt in
                     optionText(opt.rawValue).tag(opt)
                 }
             } label: { Text("Sort By", bundle: .module) }
 
-            Picker(selection: $groupOption) {
+            AppPicker(selection: $groupOption) {
                 ForEach(ModelManagerView.GroupOption.allCases) { grp in
                     optionText(grp.rawValue).tag(grp)
                 }
@@ -133,7 +133,7 @@ struct ModelManagerFilterBarView: View {
         let knownTags = orgStore.allKnownTags
         if !knownTags.isEmpty {
             Section {
-                Picker(selection: $selectedTag) {
+                AppPicker(selection: $selectedTag) {
                     Text("All", bundle: .module).tag(String?.none)
                     ForEach(knownTags, id: \.self) { tag in
                         Text(verbatim: tag).tag(String?.some(tag))

@@ -104,7 +104,7 @@ struct HumanizeAdvancedPanel: View {
     /// fixed, so a preset fills the lists below instead of changing the prompt.
     private var presetSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Menu {
+            AppMenu {
                 presetButton(.plainEnglish) { Text("Plain English", bundle: .module) }
                 presetButton(.business) { Text("Business writing", bundle: .module) }
                 presetButton(.casual) { Text("Casual", bundle: .module) }

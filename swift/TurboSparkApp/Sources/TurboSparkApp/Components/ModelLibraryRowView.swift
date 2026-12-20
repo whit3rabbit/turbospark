@@ -110,7 +110,7 @@ struct ModelLibraryRowView: View {
         .foregroundStyle(.appText)
         .padding(.horizontal, 7)
         .padding(.vertical, 2)
-        .background(.appAccent.opacity(0.18), in: Capsule())
+        .background(.appAccentTint, in: Capsule())
         .overlay(Capsule().stroke(.appBorder, lineWidth: 1))
         .fixedSize()
         .help(Text("Default library for new downloads", bundle: .module))

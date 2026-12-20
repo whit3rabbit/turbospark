@@ -210,7 +210,7 @@ struct AudioSpeakerNamingSheet: View {
     }
 
     private func mergeMenu(_ key: String, targets: [String]) -> some View {
-        Menu {
+        AppMenu {
             ForEach(targets, id: \.self) { target in
                 Button { TSMotion.animate(TSMotion.select) { merge(key, into: target) } } label: { Text(verbatim: name(target)) }
             }

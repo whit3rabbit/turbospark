@@ -41,7 +41,7 @@ struct PluginPagePanelView: View {
             PluginPageContentView(session: session)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(TurboSparkTheme.barBackgroundColor(isDark: theme.isDark))
+        .background(.appPage)
         .onExitCommand { model.closePluginPage(session) }
     }
 }

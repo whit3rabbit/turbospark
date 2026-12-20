@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Compact prefill/decode indicator shown to the right of the model loader.
+/// What the model is doing right now, in the status strip. Absent while idle.
 struct GenerationPhaseIndicator: View {
     @Environment(\.appTheme) private var theme
     @ObservedObject var model: AppModel
@@ -32,8 +32,6 @@ struct GenerationPhaseIndicator: View {
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(.appSurface, in: Capsule())
                 .help(statusText)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text("Model status", bundle: .module))

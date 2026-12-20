@@ -39,7 +39,7 @@ struct RemoteProviderSettingsSectionView: View {
         VStack(alignment: .leading, spacing: 6) {
             TextField(text: $newName) { Text("Name", bundle: .module) }
                 .textFieldStyle(.roundedBorder)
-            Picker(selection: $newFamily) {
+            AppPicker(selection: $newFamily) {
                 ForEach(RemoteAPIFamily.allCases, id: \.self) { family in
                     family.labelText.tag(family)
                 }

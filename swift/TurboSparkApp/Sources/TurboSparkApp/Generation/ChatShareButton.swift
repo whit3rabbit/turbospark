@@ -17,7 +17,6 @@ struct ChatShareButton: View {
         } label: {
             Label { Text("Share", bundle: .module) } icon: { Image(systemName: "square.and.arrow.up") }
         }
-        .appMenuAction(size: .small)
         .disabled(model.selectedChat.isGhost || !model.hasOutputTranscript)
         .help(model.selectedChat.isGhost
               ? Text("Temporary chats cannot be exported.", bundle: .module)

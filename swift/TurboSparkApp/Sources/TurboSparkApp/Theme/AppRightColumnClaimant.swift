@@ -18,7 +18,7 @@ public enum AppRightColumnClaimant: Equatable, Sendable {
     /// A plugin's sandboxed page (ZP-06), opened from the Plugins pane.
     case pluginPage(UUID)
     case browser
-    /// The whiteboard drawing pane (ZP-10), opened by its top bar button.
+    /// The whiteboard drawing pane (ZP-10), opened by its toolbar button.
     case whiteboard
     case inspector
     case projectSummary

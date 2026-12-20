@@ -120,14 +120,14 @@ private struct VoiceCloneTakeRow: View {
 
     @ViewBuilder private func qualityBadge(_ steps: Int) -> some View {
         Group {
-            if let preset = CloneQuality(steps: steps) { preset.titleText } else { Text("Steps: \(steps)", bundle: .module) }
+            if let preset = CloneQuality(steps: steps) { Text(verbatim: preset.title) } else { Text("Steps: \(steps)", bundle: .module) }
         }
         .padding(.horizontal, 6).padding(.vertical, 1)
-        .background(.appAccent.opacity(0.12), in: Capsule())
+        .background(.appAccentTint, in: Capsule())
     }
 
     private var actions: some View {
-        Menu {
+        AppMenu {
             if reference != nil {
                 Button { controller.useVoiceReference(fromTake: take) } label: { Text("Reuse reference", bundle: .module) }
                     .disabled(!controller.canEditVoiceReference)

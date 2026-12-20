@@ -1,22 +1,5 @@
 import SwiftUI
 
-/// Keep both sidebar presentations in the same order without changing shortcuts.
-enum SidebarNavigationGroup: CaseIterable, Identifiable {
-    /// The most used destinations first, then what you create with, then the
-    /// rest. Discover is not a row: it is a mode of Models.
-    case main, create, workspace
-
-    var id: Self { self }
-
-    var sections: [AppModel.AppNavigationSection] {
-        switch self {
-        case .main: return [.chat, .humanize, .server, .modelManager]
-        case .create: return [.images, .audio]
-        case .workspace: return [.files]
-        }
-    }
-}
-
 extension ResolvedAppTheme {
     /// Layout follows the same resolved size as text, including the user's
     /// font size, Text Size preference, and accessibility scaling.
@@ -42,17 +25,14 @@ struct SidebarActionButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(theme.ui(.small, weight: .medium))
+            .font(theme.ui(.label, weight: .medium))
             .foregroundStyle(.appText)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, minHeight: theme.sidebarRowHeight, alignment: .leading)
-            .background(configuration.isPressed ? theme.selection : theme.surface,
-                        in: RoundedRectangle(cornerRadius: 7))
-            .overlay {
-                RoundedRectangle(cornerRadius: 7).stroke(.appBorder, lineWidth: 0.5)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 7))
+            .background(theme.foreground.opacity(configuration.isPressed ? 0.16 : 0.07),
+                        in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
             .opacity(isEnabled ? 1 : 0.5)
     }
 }

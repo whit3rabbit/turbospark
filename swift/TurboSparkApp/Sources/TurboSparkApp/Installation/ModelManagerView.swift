@@ -68,7 +68,13 @@ struct ModelManagerView: View {
             case .text:
                 ModelManagerHeaderView(model: model)
                 Divider()
-                textModelContent
+                if displayModels.isEmpty {
+                    // One empty state, not a filter bar over nothing beside a
+                    // detail pane that asks for a selection.
+                    emptyListState.frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    textModelContent
+                }
             case .images:
                 ModelManagerHeaderView(model: model)
                 Divider()

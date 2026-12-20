@@ -77,8 +77,10 @@ struct WelcomeModelIdentity: View {
                 HStack(spacing: 6) {
                     Text(verbatim: rec.alias)
                         .themedFont(.small, weight: .bold)
-                        .lineLimit(1)
+                        // Two lines before cutting: names differ at both ends.
+                        .lineLimit(2)
                         .truncationMode(.middle)
+                        .fixedSize(horizontal: false, vertical: true)
                         .help(Text(verbatim: rec.alias))
                         // The name is what the user picks by, so the badges
                         // give way first in a narrow column.

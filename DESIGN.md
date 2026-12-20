@@ -59,7 +59,9 @@ Build from these instead of local variants. They live in
 | :--- | :--- |
 | An action | `.appAction(.primary / .secondary / .quiet / .destructive, size:)` |
 | The glow under a surface's one primary action | `.appPrimaryGlow(_:)` |
-| Overflow of a crowded header | `Menu { ... } label: { ... }.appMenuAction()` |
+| Overflow of a crowded header, or any bordered menu | `AppMenu { ... } label: { ... }.appMenuAction()`; a menu nested in a menu stays a plain `Menu` |
+| A pop-up choice | `AppPicker(selection:content:label:)`, the same shape as `Picker`; radio and inline pickers stay a plain `Picker` |
+| A segmented choice | `AppSegmentedPicker(selection:label:overflow:) { [AppSegment(title, value:)] }`; `overflow: .menu` or `.stacked` outside an `AppAdaptiveHeader`, so names that do not fit change layout instead of being cut |
 | A pane or workspace header | `AppAdaptiveHeader(leading:actions:compactActions:)` |
 | Search | `AppSearchField(text:prompt:)`, with `focus:` for a field that takes focus |
 | An icon-only action | `AppIconButton(symbol, label: Text(...)) { ... }` |
@@ -78,7 +80,10 @@ Build from these instead of local variants. They live in
 | A live input level, or a waveform that fills as work completes | `AppLevelWaveform(levels:)`, `AppFillWaveform(fill:rippling:)` |
 | Mode, Text Size, Language pickers | `AppearanceModeOptions()`, `TextSizeOptions()`, `LanguageOptions()` |
 | A localized `String` value | `AppStrings.localized("Key")` |
-| A section's panel beside the icon rail | `SidebarModePanel(title:groupLabel:selection:)`, or `SidebarPanelList` with `SidebarPanelRow` (`Sources/Chrome/SidebarPanelList.swift`) |
+| A window toolbar command | a `ToolbarItem` in `MainToolbar`, with the same command in the menu bar (`Sources/Chrome/ToolbarCommands.swift`); `ToolbarGap()` starts a new glass capsule |
+| A window's name | `WindowTitle` (strings from `AppStrings.localized`, never a pane header that repeats it) |
+| A prominent button with its own style | `.appProminentTint()`; `.appAction(.primary)` already applies it |
+| A section's content in the sidebar | `SidebarModePanel(title:groupLabel:selection:)`, or `SidebarPanelList` with `SidebarPanelRow` (`Sources/Chrome/SidebarPanelList.swift`) |
 | An animation from an action | `TSMotion.animate(TSMotion.pane) { ... }` |
 | An animation on a value | `.tsAnimation(TSMotion.hover, value:)` |
 | A live indicator (recording, active stage) | `.tsPulse(active:)` |
@@ -94,12 +99,16 @@ the same change, documented here. A second local copy is how the drift starts.
   rest are secondary, quiet (in-row or repeated actions), or destructive.
 - Header actions use `.regular`. Actions inside rows, cards, and inspectors
   use `.small`. Do not mix sizes within one row.
-- `.appAction` and `.appMenuAction` give a `.small` control the `.small`
-  label font and a `.mini` control `.tiny` (`AppMetrics.labelFontStep`).
-  A native button keeps its small bezel but draws the inherited base font,
-  which overflowed it. A font set on the button or its container no longer
-  reaches the label. A site that truly needs another size sets it inside
-  the label, which still wins.
+- macOS draws a bordered button, a menu and a picker in its own fixed font and
+  ignores a font set on the control or its container, so they stay small at
+  Extra Large. Only a font inside the label is read, and a segmented control
+  reads none. `.appAction`, `AppMenu`, `AppPicker` and `AppSegmentedPicker` set
+  the theme font where it is read (`Sources/Theme/AppNativeControls.swift`):
+  `.label` for regular and large controls, `.small` for `.small`, `.tiny` for
+  `.mini` (`AppMetrics.labelFontStep`). Give every button in a window one of
+  these; an unstyled `Button` keeps the fixed font. A site that truly needs
+  another size sets it inside the label, which still wins. Menus and pickers
+  move up a control size when the label outgrows the bezel.
 - Destructive actions use `Button(role: .destructive)` and go through a
   `confirmationDialog` with a localized title, message, and button. The role
   reaches VoiceOver and the dialog, the red label only reaches sighted users.
@@ -154,15 +163,42 @@ the app taking access, and macOS shows each prompt only once.
 ### Window structure
 
 - The main window is four chrome bands, each answering one question:
-  sidebar (where am I), top bar (what is the machine doing), working panes,
-  status strip. Do not add a fifth band or move a question between bands
+  sidebar (where am I), toolbar (what is this window, what can I do),
+  working panes, status strip (what is the machine doing). Do not add a fifth
+  band or move a question between bands
   (`.claude/docs/modules/swift.md` Gotcha 17).
+- The sidebar, toolbar, and title are the system's: `NavigationSplitView`,
+  `.toolbar`, `.navigationTitle`. That is what gives the app Liquid Glass on
+  macOS 26, vibrancy before it, overflow, and full-screen behavior. Never draw
+  a bar or a title row by hand, never hide the title bar, and put nothing in
+  the toolbar that changes per token.
+- Glass belongs to that functional layer and to floating panels
+  (`.appGlassSurface`). Cards, editors, and lists are never glass.
+- Columns follow the title bar's direction (`LayoutDirection.window`), and
+  what is inside them follows the picked language.
+- The sidebar has three parts. The Chat, Image and Audio selector is at the
+  top, the selected section's content is under it, and Models, API and Files
+  are on one line at the foot, because they belong to no mode. The selector and
+  the foot hold one position in every section.
+- A new section goes in one of those three places
+  (`AppNavigationSection.sidebarMode`, `SidebarLayout.tools`). Do not add a
+  fourth segment or a second selector: a page of a mode is a row in its
+  content, as Projects and Humanize are in Chat.
+- Collapsed, the sidebar becomes the icon rail (`NavigationRailView`), on the
+  page with no band of its own. Its buttons and menus share `railIcon`, so a
+  selected section looks the same on both.
+- Every part of the sidebar fits its narrowest width at Extra Large text
+  (`testTheSidebarFitsItsNarrowestWidth`). Names that do not fit fall back to
+  symbols with `ViewThatFits`, and never truncate.
 - The workspace tab strip (`Chrome/WorkspaceTabStripView.swift`) is a row of
-  the top-bar band, not a fifth band: it answers "which project am I in", and
+  the working-panes band, not a fifth band: it answers "which project am I in", and
   it is drawn only while two or more tabs are open. Its badge is the
   strongest ZP-02 state among the project's chats, as a glyph plus VoiceOver
   text. Next and previous tab are Ctrl+Tab and Ctrl+Shift+Tab, because Cmd+W
   closes the window.
+- Settings is the same shape as System Settings: a split view with the search
+  field in the sidebar (`.searchable`), the shared `SidebarPanelRow`, and the
+  pane's name as the window title.
 - No window has a fixed frame. The main window enforces its minimum through
   `MainWindowMinimumSize`. The Settings window is resizable above
   `AppSettingsView.minimumSize` and opens at its default size through
@@ -226,6 +262,10 @@ the app taking access, and macOS shows each prompt only once.
 - `TextEditor` has no intrinsic height, and both obvious ways to give it one
   pick the maximum. Measure with a hidden `Text` instead
   (`PromptComposerEditor`, `AudioMeasuredTextEditor`, Gotcha 18).
+  `TextEditor` has no top inset: pad the editor by what its placeholder is
+  padded by, or the caret sits above the placeholder.
+- Blocks in a reply are one text line apart, and code blocks and tables 1.4
+  lines (`Theme.turboSpark`), in ems so the gaps follow Text Size.
 
 ### Forms and files
 
@@ -316,8 +356,18 @@ Generate, and the take near its waveform and transcript.
   semantic shape styles `.appPage`, `.appSurface`, `.appElevated`, `.appText`,
   `.appSecondary`, `.appBorder`, `.appAccent`. These resolve per mode and per
   custom theme. `.appAccentText` is the accent where it is text or a glyph
-  (selected rail and sidebar icons, links): light mode darkens it to clear
-  4.5:1, dark modes keep the accent.
+  (selected rail and sidebar icons, links): light mode darkens it and dark
+  mode lightens it, only as far as 4.5:1 needs.
+- The accent means primary action, live state, or current place. The scene sets
+  it with `.accentColor`, not `.tint`: a scene tint colors every bordered
+  button, menu, and picker, and repaints destructive red. A primary button
+  fills with `theme.prominentFill`, so its white label always clears 4.5:1. A
+  primary button you draw yourself (Send, Stop, Humanize) fills with it too and
+  colors its glyph with `theme.prominentFill.contrastForeground`, never with the
+  raw accent.
+- A selected sidebar row is a neutral fill (`theme.sidebarRowFill`) with an
+  accent glyph, chat and project rows included. The accent wash (`.appAccentTint`) marks an on chip or the
+  selected item of the collapsed rail, which also has the accent bar.
 - Chart series use `.appCategory(1...8)` (`AppCategoricalPalette`), in that
   order. The order keeps neighbours apart for color-blind readers, so do not
   reorder or extend it. Four of the light hues are under 3:1 on white: always
@@ -334,7 +384,7 @@ Generate, and the take near its waveform and transcript.
   `NSApp.effectiveAppearance` does not move with `.preferredColorScheme`, so
   a static read in a view draws the wrong mode (Gotcha 36). In a view, call
   the mode-explicit form with the environment's mode
-  (`TurboSparkTheme.barBackgroundColor(isDark: theme.isDark)`) or use the
+  (`TurboSparkTheme.sidebarBackgroundColor(isDark: theme.isDark)`) or use the
   resolved theme (`theme.accent`), never the bare property
   (`TurboSparkTheme.barBackgroundColor`, `TurboSparkTheme.accentColor`).
 - `DesignTokenRatchetTests` counts the spellings above, hard-coded
@@ -371,8 +421,16 @@ Generate, and the take near its waveform and transcript.
 
 - Size text by role, never by number: `.themedFont(.small)`,
   `.themedCode(.base)`, or `theme.ui(.title3, weight:)`. The roles are
-  `AppFontStep`: micro, tiny, small, callout, base, large, title3, title2,
-  title, hero, display. Never write `.font(.caption)` or a point size.
+  `AppFontStep`: micro, tiny, small, callout, label, base, large, title3,
+  title2, title, hero, display. Never write `.font(.caption)` or a point size.
+- Sidebar rows and table cells are `.label` (13pt on the factory base, the size
+  of a system sidebar). Sidebar group headers are `.small`.
+- No text draws under 10pt, Apple's macOS minimum: the role lookup holds it
+  there (`AppFontCatalog.minimumTextSize`). `.micro` and `.tiny` draw the same
+  size on the factory base, so tell them apart with weight or color, and never
+  undo the floor with `minimumScaleFactor`.
+- A badge keeps its own width. Where a header can get narrow, move badges to a
+  `FlowLayout` line instead of letting an `HStack` break them mid-word.
 - `.themedFont(fitting:)` is only for glyphs whose size a frame dictates
   (`size * 0.45`), never a constant.
 - A size the scale lacks is a new `AppFontStep` case, documented in its doc
@@ -404,7 +462,7 @@ Generate, and the take near its waveform and transcript.
   `.appPrimaryGlow` under the one primary action while it can run. The
   focus halo is cast by an edge drawn behind the surface, never by a shadow on
   the view, so text over a see-through surface does not glow. The chat and
-  Humanize composers pass `halo: false` and keep their edge-only focus look.
+  Humanize composers pass `halo: false` and show focus with a 1pt edge only.
   The focused edge is the solid accent, never a partial-opacity one (55% was
   2.1:1 in light), and falls back to the foreground color when the accent
   cannot reach 3:1 on the page and the composer
@@ -440,6 +498,9 @@ Generate, and the take near its waveform and transcript.
 
 - Every action is reachable by keyboard. Sheets bind Save or Done to
   `.keyboardShortcut(.defaultAction)` and Cancel to `.cancelAction`.
+- Nothing clickable is smaller than 20 by 20pt, the macOS minimum. `.appAction`
+  widens small and mini buttons to it; a drawn control sets its own frame and
+  `contentShape`.
 - Focus moves predictably: a sheet focuses its first field, and closing a
   sheet returns focus to where it was.
 
@@ -535,6 +596,10 @@ every change:
   `AlternateShortcutBridge` that mirror the menu item's disabled state, and
   every chord is listed in `KeyboardShortcutCatalog`, which
   `KeyboardShortcutCatalogTests` holds against the app.
+- Every toolbar item has a menu command. A narrow window overflows the
+  toolbar, and the menu bar is where the keyboard and VoiceOver look first. The
+  first native toolbar shipped five items with no menu command, and
+  `testEveryToolbarCommandIsInTheMenuBar` holds it now.
 - A menu command's chord is carried through `.keyboardChord(id, keybinds)`,
   never a literal `.keyboardShortcut`, so the user's override reaches it. A
   chord shared with an in-window button stays a literal and is marked fixed in

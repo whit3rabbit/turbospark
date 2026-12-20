@@ -110,7 +110,7 @@ private struct VoiceReferencePickerRow: View {
                 Image(systemName: symbol)
                     .themedFont(.base).foregroundStyle(.appAccent)
                     .frame(width: (28 * scale).rounded(), height: (28 * scale).rounded())
-                    .background(.appAccent.opacity(0.12), in: Circle())
+                    .background(.appAccentTint, in: Circle())
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: title).lineLimit(1).truncationMode(.middle)

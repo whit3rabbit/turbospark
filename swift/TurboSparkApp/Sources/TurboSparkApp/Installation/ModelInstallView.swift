@@ -28,11 +28,10 @@ struct ModelInstallView: View {
         ScrollView {
             VStack(spacing: 20) {
                 headerSection
+                HardwareSummary(telemetry: model.telemetry)
                 if ModelStorageManager.isLMStudioDirectoryPresent(customPath: model.lmStudioDirectory) {
                     lmStudioDetectedBanner
                 }
-                HardwareScanCard(telemetry: model.telemetry)
-
                 if model.isInstallingModel {
                     ActiveInstallCard(model: model)
                 }
@@ -43,7 +42,7 @@ struct ModelInstallView: View {
             // Wide enough that the hardware stats and recommendation rows use
             // the pane instead of sitting in a narrow strip; this screen only
             // shows for an empty chat with nothing installed.
-            .frame(maxWidth: 920)
+            .frame(maxWidth: (920 * AppMetrics.textScale(theme)).rounded())
             .padding(.horizontal, 24)
             .padding(.vertical, 32)
             .frame(maxWidth: .infinity)
@@ -62,7 +61,8 @@ struct ModelInstallView: View {
         HStack(spacing: 12) {
             Image(systemName: "shippingbox.fill")
                 .themedFont(.title2)
-                .foregroundStyle(.appAccent)
+                .foregroundStyle(.appSecondary)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("LM Studio Library Detected", bundle: .module)
@@ -84,17 +84,15 @@ struct ModelInstallView: View {
             }
             .appAction(.secondary, size: .small)
         }
-        .padding(12)
-        .background(.appAccent.opacity(theme.surfaceOpacity(0.1)), in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous).stroke(theme.border, lineWidth: 1))
+        .appCardSurface(padding: 14)
     }
 
     private var headerSection: some View {
         VStack(spacing: 8) {
-            Image(systemName: "bolt.horizontal.circle.fill")
-                .themedFont(.display)
-                .foregroundStyle(.appAccent)
-                .help(Text(verbatim: "TurboSpark"))
+            // The app's own icon, as Apple's welcome windows open.
+            Image(nsImage: NSApplication.shared.applicationIconImage)
+                .resizable()
+                .frame(width: 72, height: 72)
                 .accessibilityHidden(true)
 
             Text("Welcome to TurboSpark", bundle: .module)
@@ -164,7 +162,9 @@ struct ModelInstallView: View {
                 }
                 WelcomeModelTable(
                     picks: picks, sort: $sort, model: model, library: library,
-                    probing: backgroundProbe)
+                    // The card above already shows the probe while it waits on a
+                    // newer model; one progress bar at a time.
+                    probing: unchecked.isEmpty ? backgroundProbe : nil)
             }
         }
     }

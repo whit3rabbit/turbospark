@@ -39,8 +39,6 @@ struct ImagesSectionView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
             if organizing { organizationToolbar }
             gallery
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -91,26 +89,6 @@ struct ImagesSectionView: View {
         .onChange(of: model.savedImageArtifacts.map(\.id)) {
             selection.formIntersection(Set(model.savedImageArtifacts.map(\.id)))
         }
-    }
-
-    /// Title and count. The Create and Organize switch moved to the panel
-    /// beside the rail (`ImagesSidebarPanel`), and the rail's Images menu
-    /// offers both while that panel is hidden.
-    private var header: some View {
-        AppAdaptiveHeader {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Image Generation", bundle: .module)
-                    .themedFont(.title2, weight: .semibold)
-                    .accessibilityAddTraits(.isHeader)
-                Text("\(model.savedImageArtifacts.count) image(s)", bundle: .module)
-                    .themedFont(.small)
-                    .foregroundStyle(.appSecondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } actions: {
-            EmptyView()
-        }
-        .padding(.horizontal, 24).padding(.vertical, 18)
     }
 
     private var organizationToolbar: some View {

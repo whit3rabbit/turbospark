@@ -60,6 +60,7 @@ struct ToolsSettingsPaneView: View {
                 } label: {
                     Label { Text("New Profile", bundle: .module) } icon: { Image(systemName: "plus") }
                 }
+                .appAction(.secondary)
                 .settingsControl("New Profile", pane: .tools, timing: .nextTurn)
             }
         } header: {
@@ -100,6 +101,7 @@ struct ToolsSettingsPaneView: View {
                 Button { model.selectToolProfile(profile.id) } label: {
                     Text("Use", bundle: .module)
                 }
+                .appAction(.secondary)
                 .settingsControl("Use", pane: .tools, timing: .nextTurn)
             }
             Button {
@@ -107,11 +109,13 @@ struct ToolsSettingsPaneView: View {
             } label: {
                 Text("Duplicate", bundle: .module)
             }
+            .appAction(.secondary)
             .settingsControl("Duplicate", pane: .tools, timing: .nextTurn)
             if !profile.isBuiltIn {
                 Button(role: .destructive) { pendingDelete = profile } label: {
                     Text("Delete", bundle: .module)
                 }
+                .appAction(.destructive)
                 .settingsControl("Delete", pane: .tools, timing: .nextTurn)
                 .accessibilityLabel(Text("Delete \(profile.displayName)", bundle: .module))
             }

@@ -18,11 +18,11 @@ extension AudioWorkspaceController {
 }
 
 extension CloneQuality {
-    var titleText: Text {
+    var title: String {
         switch self {
-        case .fast: Text("Fast", bundle: .module)
-        case .balanced: Text("Balanced", bundle: .module)
-        case .best: Text("Best", bundle: .module)
+        case .fast: AppStrings.localized("Fast")
+        case .balanced: AppStrings.localized("Balanced")
+        case .best: AppStrings.localized("Best")
         }
     }
 }
@@ -131,11 +131,10 @@ struct VoiceCloneQualityControls: View {
     }
 
     private var picker: some View {
-        Picker(selection: quality) {
-            ForEach(CloneQuality.allCases, id: \.self) { preset in preset.titleText.tag(Optional(preset)) }
-            if quality.wrappedValue == nil { Text("Custom", bundle: .module).tag(CloneQuality?.none) }
-        } label: { Text("Quality", bundle: .module) }
-            .pickerStyle(.segmented)
+        AppSegmentedPicker(selection: quality, label: Text("Quality", bundle: .module), overflow: .menu) {
+            CloneQuality.allCases.map { AppSegment($0.title, value: Optional($0)) }
+                + (quality.wrappedValue == nil ? [AppSegment(AppStrings.localized("Custom"), value: nil)] : [])
+        }
     }
 }
 

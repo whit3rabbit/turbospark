@@ -3,12 +3,14 @@ import SwiftUI
 
 // Isolated explicitly: only `body` is isolated by the protocol on the
 // macOS 14 SDK (swift/CLAUDE.md Gotcha 45).
-/// The window shell: icon rail, top bar, working panes, status strip.
+/// The window shell: the system's split view and toolbar around the working
+/// panes, and a status strip below them.
 ///
-/// The chrome is banded rather than floating. Sections live in the rail so a
-/// section's panel can be hidden without stranding navigation, and every live
-/// metric lives in the bottom strip so nothing next to the model loader
-/// updates once per token.
+/// The sidebar and the toolbar are the system's own, so macOS draws them in
+/// the current material (Liquid Glass from macOS 26) and handles resizing,
+/// the traffic lights and overflow. Collapsing the sidebar leaves the icon
+/// rail in the detail column, so navigation is never stranded. Every live
+/// metric is in the status strip: nothing in the toolbar updates per token.
 @MainActor
 struct RootView: View {
     @ObservedObject var model: AppModel
@@ -22,6 +24,7 @@ struct RootView: View {
     private var isInspectorVisible = false
     @ObservedObject private var appearanceManager = AppearanceManager.shared
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
     @State private var isChatSearchPresented = false
     /// OC-06: the collapsed sidebar's hover peek. Never touches
     /// `isSidebarExpanded`.
@@ -49,7 +52,7 @@ struct RootView: View {
         isSidebarExpanded
     }
 
-    /// Cmd+B, Ctrl+Cmd+S and the top-bar button.
+    /// Cmd+B and Ctrl+Cmd+S. The toolbar's own toggle writes `columnVisibility`.
     private func toggleSidebarPanel() {
         // A toggle during a peek cancels it and then applies the normal
         // toggle: the toggle is the deliberate path.
@@ -69,13 +72,10 @@ struct RootView: View {
     private var sidebarPeekLayer: some View {
         if isPeekEligible {
             ZStack(alignment: .topLeading) {
-                // Below the top bar so a pointer arriving from the toggle
-                // never starts a dwell. Inside the rail's trailing edge,
-                // where no rail control sits.
+                // Inside the rail's trailing edge, where no rail control sits.
                 Color.clear
                     .frame(width: SidebarPeekController.triggerStripWidth)
                     .frame(maxHeight: .infinity)
-                    .padding(.top, AppChromeLayout.topBarHeight)
                     .contentShape(Rectangle())
                     .onHover { inside in
                         if inside { sidebarPeek.pointerEntered() } else { sidebarPeek.pointerExited() }
@@ -84,11 +84,11 @@ struct RootView: View {
 
                 if sidebarPeek.isPeeking {
                     HStack(spacing: 0) {
-                        SidebarPanelSurface(model: model, clearsTopBar: false)
-                            .overlay(alignment: .trailing) {
-                                Rectangle().fill(.appBorder).frame(width: AppChromeLayout.dividerWidth)
-                            }
-                            .shadow(color: .black.opacity(0.18), radius: 12, x: 4, y: 0)
+                        SidebarPanelSurface(model: model)
+                            .padding(.top, 4)
+                            .frame(width: AppChromeLayout.sidebarPanelWidth)
+                            .appGlassSurface(.rect(cornerRadius: AppMetrics.panelRadius))
+                            .padding(8)
                         // Grace band: still corridor, but transparent.
                         Color.clear
                             .frame(width: SidebarPeekController.corridorGrace)
@@ -99,7 +99,6 @@ struct RootView: View {
                         if inside { sidebarPeek.pointerEntered() } else { sidebarPeek.pointerExited() }
                     }
                     .padding(.leading, AppChromeLayout.navigationRailWidth)
-                    .padding(.top, AppChromeLayout.topBarHeight)
                     .transition(.move(edge: .leading))
                 }
             }
@@ -121,62 +120,62 @@ struct RootView: View {
             height: AppChromeLayout.minimumHeight)
     }
 
-    var body: some View {
-        HStack(spacing: 0) {
-            AppSidebarView(
-                model: model, isPanelVisible: isPanelVisible, isPanelPreferred: isSidebarExpanded)
-                .zIndex(10)
+    private var columnVisibility: Binding<NavigationSplitViewVisibility> {
+        Binding(
+            get: { isSidebarExpanded ? .all : .detailOnly },
+            set: { visibility in
+                // The system toggle and a divider dragged shut both land here.
+                let expanded = visibility != .detailOnly
+                guard expanded != isSidebarExpanded else { return }
+                sidebarPeek.cancel()
+                isSidebarExpanded = expanded
+            })
+    }
 
-            Rectangle()
-                .fill(.appBorder)
-                .frame(width: AppChromeLayout.dividerWidth)
-
-            VStack(spacing: 0) {
-                TopBarView(
-                    model: model,
-                    isChatSidebarVisible: isPanelVisible,
-                    isInspectorVisible: isInspectorVisible,
-                    toggleChatSidebar: toggleSidebarPanel,
-                    showsSidebarToggle: true,
-                    toggleInspector: toggleModelSettings,
-                    canPinSummary: canPinSummary,
-                    isSummaryVisible: rightColumnClaimant == .projectSummary,
-                    toggleSummary: {
-                        if rightColumnClaimant == .projectSummary {
-                            isSummaryVisible = false
-                        } else {
-                            isSummaryVisible = true
-                            isInspectorVisible = false
-                            model.dismissArtifact()
-                            model.dismissHTMLPreview()
-                            model.dismissPreview()
-                        }
-                    })
-
-                // ZP-21: a row of the top-bar band, drawn only with two or
-                // more tabs open and only where a project is in play.
-                if model.workspaceTabsActive, model.interactionMode == .projects,
-                    !model.activeSection.hidesChatPanes
-                {
-                    WorkspaceTabStripView(model: model)
-                }
-
-                // OC-04: the session tab row, under the workspace row.
-                if model.sessionTabsActive, !model.activeSection.hidesChatPanes {
-                    SessionTabStripView(model: model)
-                }
-
-                workingArea
-
-                StatusBarView(model: model)
-            }
+    private func toggleSummary() {
+        if rightColumnClaimant == .projectSummary {
+            isSummaryVisible = false
+        } else {
+            isSummaryVisible = true
+            isInspectorVisible = false
+            model.dismissArtifact()
+            model.dismissHTMLPreview()
+            model.dismissPreview()
         }
-        .overlay(alignment: .topLeading) { sidebarPeekLayer }
+    }
+
+    var body: some View {
+        NavigationSplitView(columnVisibility: columnVisibility) {
+            SidebarPanelSurface(model: model)
+                .modifier(SidebarBackground())
+                .environment(\.layoutDirection, layoutDirection)
+                .navigationSplitViewColumnWidth(
+                    min: AppChromeLayout.sidebarPanelMinimumWidth,
+                    ideal: AppChromeLayout.sidebarPanelWidth,
+                    max: AppChromeLayout.sidebarPanelMaximumWidth)
+        } detail: {
+            detail
+                .environment(\.layoutDirection, layoutDirection)
+                .modifier(WindowTitle(model: model, audio: model.audioWorkspace))
+                .toolbar {
+                    MainToolbar(
+                        model: model,
+                        audio: model.audioWorkspace,
+                        isInspectorVisible: isInspectorVisible,
+                        toggleInspector: toggleModelSettings,
+                        canPinSummary: canPinSummary,
+                        isSummaryVisible: rightColumnClaimant == .projectSummary,
+                        toggleSummary: toggleSummary)
+                }
+        }
+        // The columns follow the title bar; their contents keep the language's.
+        .environment(\.layoutDirection, .window)
         .frame(
             minWidth: minimumWindowSize.width,
             minHeight: minimumWindowSize.height)
         .background { MainWindowMinimumSize(size: minimumWindowSize).allowsHitTesting(false) }
-        .clipped()
+        // No `.clipped()` here: on the split view it zeroes the top safe area,
+        // so both columns slide under the toolbar. The panes clip themselves.
         .background(.appPage)
         .tsAnimation(TSMotion.pane, value: isSidebarExpanded)
         .tsAnimation(TSMotion.pane, value: sidebarPeek.isPeeking)
@@ -209,7 +208,7 @@ struct RootView: View {
             model.pluginUiHost.closePages(exceptSession: newID.uuidString)
         }
         .overlay(alignment: .trailing) {
-            // The downloads panel opens under its top-bar button, with toasts
+            // The downloads panel opens under its toolbar button, with toasts
             // beneath it. They share the available height so neither can
             // cover the other when the window is short or text is enlarged.
             AppGlassContainer(spacing: 12) {
@@ -221,7 +220,7 @@ struct RootView: View {
             }
             .frame(maxWidth: 420)
             .padding(.horizontal, 16)
-            .padding(.top, AppChromeLayout.topBarHeight + 8)
+            .padding(.top, 8)
             .padding(.bottom, AppChromeLayout.statusBarHeight + 12)
         }
         .overlay {
@@ -360,6 +359,35 @@ struct RootView: View {
         // Theme the complete scene once. Applying this to an overlay also
         // paints its empty space, hiding every pane underneath it.
         .appThemed()
+    }
+
+    private var detail: some View {
+        HStack(spacing: 0) {
+            if !isPanelVisible {
+                NavigationRailView(model: model)
+                verticalHairline
+            }
+            VStack(spacing: 0) {
+                // ZP-21: a row of its own, drawn only with two or more tabs
+                // open and only where a project is in play.
+                if model.workspaceTabsActive, model.interactionMode == .projects,
+                    !model.activeSection.hidesChatPanes
+                {
+                    WorkspaceTabStripView(model: model)
+                }
+
+                // OC-04: the session tab row, under the workspace row.
+                if model.sessionTabsActive, !model.activeSection.hidesChatPanes {
+                    SessionTabStripView(model: model)
+                }
+
+                workingArea
+
+                StatusBarView(model: model)
+            }
+        }
+        .overlay(alignment: .topLeading) { sidebarPeekLayer }
+        .background(.appPage)
     }
 
     private func toggleModelSettings() {

@@ -21,7 +21,17 @@ struct ImageComposerView: View {
                 // The prompt is the pane's multi-line editor, so it takes the
                 // shared editor surface every other editor uses.
                 TextField(text: $model.promptText, axis: .vertical) {
-                    Text("Describe the image you want to create.", bundle: .module)
+                    Text(verbatim: "")
+                }
+                // Drawn here, not as the field's label: AppKit paints a
+                // vertical field's own placeholder in the full text color.
+                .overlay(alignment: .topLeading) {
+                    if model.promptText.isEmpty {
+                        Text("Describe the image you want to create.", bundle: .module)
+                            .foregroundStyle(.appSecondary)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                 }
                 .textFieldStyle(.plain)
                 .themedFont(.base)
@@ -58,60 +68,85 @@ struct ImageComposerView: View {
         .onDisappear { enhancer.dismiss() }
     }
 
+    /// One row, or the tools over the summary and Generate when a row would
+    /// squeeze the button names into fragments.
     private var controlRow: some View {
-        HStack(spacing: 12) {
-            // Named "Image settings" rather than "Settings" so it cannot be
-            // read as the app's Settings window.
-            AppChip(
-                Text("Image settings", bundle: .module),
-                systemImage: "slider.horizontal.3",
-                isOn: expanded
-            ) {
-                TSMotion.animate(TSMotion.pane) { expanded.toggle() }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                composerTools
+                summaryLine
+                runActions
             }
-
-            ImageStyleMenu(model: model)
-                .appMenuAction(size: .small)
-
-            enhanceButton
-
-            summary
-                .foregroundStyle(.appSecondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 0)
-            if model.imageSession != nil {
-                Button {
-                    model.unloadImageModel()
-                } label: {
-                    Label { Text("Unload", bundle: .module) } icon: { Image(systemName: "eject.fill") }
+            VStack(alignment: .leading, spacing: 10) {
+                FlowLayout(spacing: 12, lineSpacing: AppMetrics.actionSpacing) { composerTools }
+                HStack(spacing: 12) {
+                    summaryLine
+                    runActions
                 }
-                .appAction(.quiet, size: .small)
-                .disabled(!model.canUnloadImageModel)
-                .help(Text("Unload Model", bundle: .module))
-                .accessibilityLabel(Text("Unload Model", bundle: .module))
-            }
-            if active {
-                Button { model.cancelImageGeneration() } label: {
-                    Label { Text("Stop", bundle: .module) } icon: { Image(systemName: "stop.fill") }
-                }
-                .appAction(.secondary)
-                .disabled(model.isCancellationPending)
-            } else {
-                Button {
-                    // Generating is the user's own choice of prompt; an
-                    // open suggestion would compete with the image for the GPU.
-                    enhancer.dismiss()
-                    model.generateImage()
-                } label: {
-                    Label { Text("Generate", bundle: .module) } icon: { Image(systemName: "arrow.up") }
-                }
-                .appAction(.primary)
-                .disabled(!model.canGenerateImage || model.isInGhostChat)
-                .keyboardShortcut(.return, modifiers: .command)
             }
         }
         .themedFont(.small)
+    }
+
+    /// Shortens first. The ideal width is what `ViewThatFits` measures.
+    private var summaryLine: some View {
+        summary
+            .foregroundStyle(.appSecondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .frame(minWidth: 0, idealWidth: 90, maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var composerTools: some View {
+        // Named "Image settings" rather than "Settings" so it cannot be
+        // read as the app's Settings window.
+        AppChip(
+            Text("Image settings", bundle: .module),
+            systemImage: "slider.horizontal.3",
+            isOn: expanded
+        ) {
+            TSMotion.animate(TSMotion.pane) { expanded.toggle() }
+        }
+
+        ImageStyleMenu(model: model)
+            .appMenuAction(size: .small)
+
+        enhanceButton
+    }
+
+    @ViewBuilder
+    private var runActions: some View {
+        if model.imageSession != nil {
+            Button {
+                model.unloadImageModel()
+            } label: {
+                Label { Text("Unload", bundle: .module) } icon: { Image(systemName: "eject.fill") }
+            }
+            .appAction(.quiet, size: .small)
+            .disabled(!model.canUnloadImageModel)
+            .help(Text("Unload Model", bundle: .module))
+            .accessibilityLabel(Text("Unload Model", bundle: .module))
+        }
+        if active {
+            Button { model.cancelImageGeneration() } label: {
+                Label { Text("Stop", bundle: .module) } icon: { Image(systemName: "stop.fill") }
+            }
+            .appAction(.secondary)
+            .disabled(model.isCancellationPending)
+        } else {
+            Button {
+                // Generating is the user's own choice of prompt; an
+                // open suggestion would compete with the image for the GPU.
+                enhancer.dismiss()
+                model.generateImage()
+            } label: {
+                Label { Text("Generate", bundle: .module) } icon: { Image(systemName: "arrow.up") }
+            }
+            .appAction(.primary)
+            .disabled(!model.canGenerateImage || model.isInGhostChat)
+            .keyboardShortcut(.return, modifiers: .command)
+        }
     }
 
     // MARK: - Enhance

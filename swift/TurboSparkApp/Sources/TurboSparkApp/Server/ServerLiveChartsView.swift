@@ -24,7 +24,7 @@ struct ServerLiveChartsView: View {
                 Text("In: \(rate(points.last?.receivedPerSecond))", bundle: .module)
                 Spacer()
                 Text("Out: \(rate(points.last?.sentPerSecond))", bundle: .module)
-            }.themedCode(.small).lineLimit(1).minimumScaleFactor(0.8)
+            }.themedCode(.small).lineLimit(1)
             Chart(points) { point in
                 if let value = point.receivedPerSecond {
                     LineMark(x: .value("Time", point.date), y: .value("B/s", value))

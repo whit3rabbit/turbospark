@@ -19,30 +19,26 @@ struct InstalledModelHeroHeaderView: View {
             ModelLogoView(visuals: visuals, size: 56, cornerRadius: 14)
 
             VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 8) {
-                    Text(installedModel.alias)
-                        .themedFont(.title2, weight: .bold)
-                        .lineLimit(2)
-
-                    Text("INSTALLED", bundle: .module)
-                        .themedFont(.micro, weight: .bold)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(.appAccent.opacity(0.16), in: RoundedRectangle(cornerRadius: 4))
-                        .foregroundStyle(.appAccentText)
-
-                    Button(action: onToggleFavorite) {
-                        Image(systemName: isFavorite ? "star.fill" : "star")
-                            .themedFont(.callout)
-                            .foregroundStyle(isFavorite ? AnyShapeStyle(.appWarning) : AnyShapeStyle(.appSecondary))
+                // A squeezed row breaks the badges mid-word, so a narrow pane
+                // gives them a line of their own.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        title
+                        installedBadge
+                        favoriteButton
+                        Spacer(minLength: 4)
+                        statusBadge
                     }
-                    .buttonStyle(.plain)
-                    .help(isFavorite ? Text("Remove from Favorites", bundle: .module) : Text("Mark as Favorite", bundle: .module))
-                    .accessibilityLabel(isFavorite ? Text("Favorited", bundle: .module) : Text("Favorite", bundle: .module))
-
-                    Spacer(minLength: 4)
-
-                    statusBadge
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            title
+                            favoriteButton
+                        }
+                        FlowLayout(spacing: 8, lineSpacing: 5) {
+                            installedBadge
+                            statusBadge
+                        }
+                    }
                 }
 
                 HStack(spacing: 8) {
@@ -52,7 +48,9 @@ struct InstalledModelHeroHeaderView: View {
                             .foregroundStyle(visuals.accentColor)
                             .accessibilityHidden(true)
                         Text(visuals.family)
+                            .lineLimit(1)
                     }
+                    .layoutPriority(1)
                     .themedFont(.small)
                     .foregroundStyle(.appSecondary)
 
@@ -109,6 +107,32 @@ struct InstalledModelHeroHeaderView: View {
                 }
             }
         }
+    }
+
+    private var title: some View {
+        Text(installedModel.alias)
+            .themedFont(.title2, weight: .bold)
+            .lineLimit(2)
+    }
+
+    private var installedBadge: some View {
+        Text("INSTALLED", bundle: .module)
+            .themedFont(.micro, weight: .bold)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(.appAccentTint, in: RoundedRectangle(cornerRadius: 4))
+            .foregroundStyle(.appAccentText)
+    }
+
+    private var favoriteButton: some View {
+        Button(action: onToggleFavorite) {
+            Image(systemName: isFavorite ? "star.fill" : "star")
+                .themedFont(.callout)
+                .foregroundStyle(isFavorite ? AnyShapeStyle(.appWarning) : AnyShapeStyle(.appSecondary))
+        }
+        .buttonStyle(.plain)
+        .help(isFavorite ? Text("Remove from Favorites", bundle: .module) : Text("Mark as Favorite", bundle: .module))
+        .accessibilityLabel(isFavorite ? Text("Favorited", bundle: .module) : Text("Favorite", bundle: .module))
     }
 
     /// The library that holds the model, or for a model only a scan found, the
@@ -171,7 +195,7 @@ struct InstalledModelHeroHeaderView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 3.5)
-            .background(.appAccent.opacity(0.14), in: Capsule())
+            .background(.appAccentTint, in: Capsule())
             .foregroundStyle(.appAccentText)
         } else {
             HStack(spacing: 4) {

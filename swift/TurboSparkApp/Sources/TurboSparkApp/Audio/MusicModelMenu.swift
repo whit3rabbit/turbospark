@@ -12,7 +12,7 @@ struct MusicModelMenu: View {
             Text("Music model", bundle: .module)
                 .themedFont(.small, weight: .semibold)
                 .accessibilityAddTraits(.isHeader)
-            Picker(selection: Binding(
+            AppPicker(selection: Binding(
                 get: { controller.recipe.modelID },
                 set: { controller.selectModel($0) }
             )) {

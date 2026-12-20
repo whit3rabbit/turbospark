@@ -109,6 +109,7 @@ struct ProjectSettingsSheet: View {
         .sheet(isPresented: $showingSkills) {
             VStack {
                 Button { showingSkills = false } label: { Text("Done", bundle: .module) }
+                    .appAction(.primary)
                     .keyboardShortcut(.defaultAction)
                 SkillsSettingsPaneView(model: model, projectID: editingProject?.id)
             }.frame(minWidth: 780, minHeight: 580)
@@ -116,6 +117,7 @@ struct ProjectSettingsSheet: View {
         .sheet(isPresented: $showingPlugins) {
             VStack {
                 Button { showingPlugins = false } label: { Text("Done", bundle: .module) }
+                    .appAction(.primary)
                     .keyboardShortcut(.defaultAction)
                 PluginSettingsPaneView(model: model, projectID: editingProject?.id)
             }.frame(minWidth: 780, minHeight: 580)
@@ -214,7 +216,7 @@ struct ProjectSettingsSheet: View {
                 .themedFont(.small, weight: .semibold)
                 .accessibilityAddTraits(.isHeader)
 
-            Picker(selection: $agentType) {
+            AppPicker(selection: $agentType) {
                 ForEach(AppAgentType.allCases) { type in
                     // Every agent label and description is a catalog key.
                     Label {

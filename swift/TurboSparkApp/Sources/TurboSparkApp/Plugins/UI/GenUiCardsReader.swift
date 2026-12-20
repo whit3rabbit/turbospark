@@ -40,10 +40,11 @@ enum GenUiCardsTree {
 
     /// `**bold**`, `*italic*` and `` `code` `` of a Text. Links and images
     /// keep their words and lose their address, so nothing here can open one.
-    static func inline(_ text: String) -> AttributedString {
+    /// A table in a reply passes `keepsLinks`, as the prose around it has them.
+    static func inline(_ text: String, keepsLinks: Bool = false) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         guard var out = try? AttributedString(markdown: text, options: options) else { return AttributedString(text) }
-        out.link = nil
+        if !keepsLinks { out.link = nil }
         out.imageURL = nil
         return out
     }

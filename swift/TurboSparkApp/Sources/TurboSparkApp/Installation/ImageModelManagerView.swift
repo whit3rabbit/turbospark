@@ -125,7 +125,7 @@ struct ImageModelManagerView: View {
             }
         }
         .padding(16)
-        .background(.appAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
+        .background(.appAccentTint, in: RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
                 .stroke(theme.border, lineWidth: 0.5)
@@ -247,7 +247,7 @@ struct ImageModelManagerView: View {
                             .themedFont(.micro, weight: .bold)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
-                            .background(.appAccent.opacity(0.14), in: Capsule())
+                            .background(.appAccentTint, in: Capsule())
                             .foregroundStyle(.appAccent)
                     }
                     if isTested {

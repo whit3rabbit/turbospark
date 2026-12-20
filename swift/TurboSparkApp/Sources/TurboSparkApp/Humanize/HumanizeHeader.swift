@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// The section header: the title, then the model bar and the Advanced toggle.
+/// The controls above the cards: the model bar, then the Advanced toggle. The
+/// window carries the title.
 ///
 /// `AppAdaptiveHeader` rather than one fixed row, which truncated the model
-/// bar in a narrow window and at the largest text size. The actions move
-/// under the title when the row does not fit; in the narrowest layout the
+/// bar in a narrow window and at the largest text size. The toggle moves
+/// under the bar when the row does not fit; in the narrowest layout the
 /// Advanced toggle folds into a labeled menu so the model bar, which holds
 /// Load and Download, stays visible.
 @MainActor
@@ -16,17 +17,8 @@ struct HumanizeHeader: View {
 
     var body: some View {
         AppAdaptiveHeader {
-            HStack(spacing: 12) {
-                Image(systemName: "text.badge.checkmark")
-                    .symbolRenderingMode(.monochrome)
-                    .themedFont(.title2).foregroundStyle(.appAccent)
-                    .accessibilityHidden(true)
-                Text("Humanize", bundle: .module)
-                    .themedFont(.title2, weight: .semibold)
-                    .accessibilityAddTraits(.isHeader)
-            }
-        } actions: {
             modelBar
+        } actions: {
             // The dot says rules are set even while the panel is closed, so a
             // rewrite that behaves differently is not a mystery. Its shape
             // (filled dot) and the spoken value carry it without color.
@@ -36,8 +28,7 @@ struct HumanizeHeader: View {
             }
             .accessibilityValue(controller.rules.isEmpty ? Text("Off", bundle: .module) : Text("On", bundle: .module))
         } compactActions: {
-            modelBar
-            Menu {
+            AppMenu {
                 // A Toggle, so the menu item carries the panel's on state as
                 // a checkmark the way the chip carries it as a tint.
                 Toggle(isOn: animatedAdvanced) {
@@ -48,7 +39,7 @@ struct HumanizeHeader: View {
             }
             .appMenuAction()
         }
-        .padding(.horizontal, 24).padding(.vertical, 12)
+        .padding(.horizontal, 24).padding(.vertical, 10)
     }
 
     private var modelBar: some View {

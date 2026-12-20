@@ -258,7 +258,7 @@ private struct ContextSelectionPopover: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .background(
-                isSelected ? theme.accent.opacity(0.12) : Color.clear,
+                isSelected ? theme.accentTint : Color.clear,
                 in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
             .contentShape(.rect(cornerRadius: AppMetrics.controlRadius))
         }

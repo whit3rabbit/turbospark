@@ -22,11 +22,11 @@ public struct McpImportSheet: View {
         public var id: String { rawValue }
 
         /// The segment label. The raw value is the identity, never shown.
-        var title: Text {
+        var title: String {
             switch self {
-            case .github: return Text("GitHub Repo", bundle: .module)
-            case .git: return Text("Git URL", bundle: .module)
-            case .directory: return Text("Local Folder", bundle: .module)
+            case .github: return AppStrings.localized("GitHub Repo")
+            case .git: return AppStrings.localized("Git URL")
+            case .directory: return AppStrings.localized("Local Folder")
             }
         }
     }
@@ -66,6 +66,7 @@ public struct McpImportSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     Button { showsSources = true } label: { Text("Manage sources", bundle: .module) }
+                        .appAction(.secondary)
                     sourceForm
                     if let fetchError {
                         errorRow(fetchError)
@@ -114,12 +115,12 @@ public struct McpImportSheet: View {
         HStack(spacing: 10) {
             Text("Install Into:", bundle: .module)
                 .themedFont(.small, weight: .semibold)
-            Picker(selection: $installToProjectScope) {
-                Text("All Projects (Global)", bundle: .module).tag(false)
-                Text("This Project Only", bundle: .module).tag(true)
-            } label: { Text("Scope", bundle: .module) }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 320)
+            AppSegmentedPicker(selection: $installToProjectScope, label: Text("Scope", bundle: .module), overflow: .stacked) {
+                [
+                    AppSegment(AppStrings.localized("All Projects (Global)"), value: false),
+                    AppSegment(AppStrings.localized("This Project Only"), value: true),
+                ]
+            }
             .disabled(project == nil)
             Spacer()
             if project == nil {
@@ -136,6 +137,7 @@ public struct McpImportSheet: View {
     private var footer: some View {
         HStack {
             Button { onDismiss() } label: { Text("Done", bundle: .module) }
+                .appAction(.secondary)
                 .keyboardShortcut(.cancelAction)
             Spacer()
             if isFetching {

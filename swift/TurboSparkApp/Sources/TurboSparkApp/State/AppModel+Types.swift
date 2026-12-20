@@ -78,15 +78,13 @@ extension AppModel {
             case .chat, .files, .modelManager, .modelHub, .server: return false
             }
         }
-        /// Sections that show a contextual panel beside the icon rail (the chat
-        /// list, the Audio pages, the Images, Installed and API modes). Every
-        /// other section is rail-only, and the window minimum must follow this
-        /// rather than the raw sidebar preference, or it reserves an empty
-        /// panel's width there.
+        /// Sections with content of their own in the sidebar (the chat list,
+        /// which Humanize shares, the Audio pages, and the Images, Models and
+        /// API modes).
         public var hasSidebarPanel: Bool {
             switch self {
-            case .chat, .audio, .images, .modelManager, .modelHub, .server: return true
-            case .files, .humanize: return false
+            case .chat, .humanize, .audio, .images, .modelManager, .modelHub, .server: return true
+            case .files: return false
             }
         }
         /// The sidebar row this section lights up. Discover is a mode of Models
@@ -95,6 +93,19 @@ extension AppModel {
         public var navigationRow: AppNavigationSection {
             self == .modelHub ? .modelManager : self
         }
+        /// The sidebar selector's segment for this section, or nil for a tool
+        /// that belongs to no mode. Humanize is one of Chat's pages.
+        public var sidebarMode: AppNavigationSection? {
+            switch self {
+            case .chat, .humanize: return .chat
+            case .images: return .images
+            case .audio: return .audio
+            case .files, .modelManager, .modelHub, .server: return nil
+            }
+        }
+        /// The selector's one-word name: "Image Generation" does not fit a third
+        /// of the sidebar.
+        public var modeTitle: String { self == .images ? "Image" : title }
         /// Whether the Generation menu's Generate/Queue item may run the chat
         /// draft. Only the chat section shows the composer it would send: a
         /// menu item enabled anywhere else ran a draft the user could not see,

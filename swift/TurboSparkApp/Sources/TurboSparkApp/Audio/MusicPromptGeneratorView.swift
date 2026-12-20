@@ -52,11 +52,13 @@ struct MusicPromptGeneratorView: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 if supportsLyrics {
-                    Picker(selection: $tab) {
-                        Text("Style", bundle: .module).tag(Tab.style)
-                        Text("Lyrics guide", bundle: .module).tag(Tab.lyrics)
-                    } label: { Text("Prompt generator", bundle: .module) }
-                        .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    AppSegmentedPicker(selection: $tab, label: Text("Prompt generator", bundle: .module)) {
+                        [
+                            AppSegment(AppStrings.localized("Style"), value: Tab.style),
+                            AppSegment(AppStrings.localized("Lyrics guide"), value: Tab.lyrics),
+                        ]
+                    }
+                    .labelsHidden().fixedSize()
                 }
             }
             ScrollView {
@@ -128,11 +130,13 @@ struct MusicPromptGeneratorView: View {
                 singleChips(MusicPromptCatalog.grooves, selected: selection.groove) { selection.groove = $0 }
             }
             group("Vocals") {
-                Picker(selection: $selection.vocalMode) {
-                    Text("Vocals", bundle: .module).tag(MusicVocalMode.vocal)
-                    Text("Instrumental", bundle: .module).tag(MusicVocalMode.instrumental)
-                } label: { Text("Vocals", bundle: .module) }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                AppSegmentedPicker(selection: $selection.vocalMode, label: Text("Vocals", bundle: .module)) {
+                    [
+                        AppSegment(AppStrings.localized("Vocals"), value: MusicVocalMode.vocal),
+                        AppSegment(AppStrings.localized("Instrumental"), value: MusicVocalMode.instrumental),
+                    ]
+                }
+                .labelsHidden().fixedSize()
                 if selection.vocalMode == .vocal { vocalOptions }
             }
             group("Instruments", count: "\(selection.instruments.count)/\(MusicPromptSelection.maxInstruments)") {
@@ -143,7 +147,7 @@ struct MusicPromptGeneratorView: View {
                 }
             }
             group("Structure") {
-                Picker(selection: $selection.arc) {
+                AppPicker(selection: $selection.arc) {
                     Text("None", bundle: .module).tag(MusicArc?.none)
                     ForEach(MusicArc.allCases) { Text(verbatim: $0.sentence).tag(MusicArc?.some($0)) }
                 } label: { Text("Structure", bundle: .module) }
@@ -322,7 +326,7 @@ struct MusicPromptGeneratorView: View {
     }
 
     private func genrePicker(_ title: LocalizedStringKey, _ binding: Binding<String?>) -> some View {
-        Picker(selection: binding) {
+        AppPicker(selection: binding) {
             Text("None", bundle: .module).tag(String?.none)
             ForEach(MusicPromptCatalog.genres) { family in
                 Section(family.name) {
@@ -334,7 +338,7 @@ struct MusicPromptGeneratorView: View {
     }
 
     private func optionPicker(_ title: LocalizedStringKey, _ options: [String], _ binding: Binding<String?>) -> some View {
-        Picker(selection: binding) {
+        AppPicker(selection: binding) {
             Text("None", bundle: .module).tag(String?.none)
             ForEach(options, id: \.self) { Text(verbatim: $0).tag(String?.some($0)) }
         } label: { Text(title, bundle: .module) }

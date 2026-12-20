@@ -73,7 +73,7 @@ struct NotificationsSettingsSection: View {
             ) {
                 title(event)
             }
-            Picker(
+            AppPicker(
                 selection: Binding(
                     get: { model.attentionPreferences[event].soundChoice },
                     set: { model.setAttentionSound(event, $0) })

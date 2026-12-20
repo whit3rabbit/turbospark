@@ -27,7 +27,7 @@ struct SidebarPanelList<Content: View>: View {
         VStack(alignment: .leading, spacing: 6) {
             title
                 .font(theme.ui(.small, weight: .semibold))
-                .foregroundStyle(.appText)
+                .foregroundStyle(.appSecondary)
                 .padding(.horizontal, 8)
                 .accessibilityAddTraits(.isHeader)
 
@@ -51,6 +51,8 @@ struct SidebarPanelRow: View {
     let title: Text
     let systemImage: String
     let isSelected: Bool
+    /// Off for a row whose own list, right below it, shows the selection.
+    var showsSelectionFill = true
     let action: () -> Void
     @State private var isHovered = false
 
@@ -61,21 +63,19 @@ struct SidebarPanelRow: View {
                     .frame(width: 18 * theme.sidebarScale)
                     .foregroundStyle(isSelected ? theme.accentText : theme.secondaryText)
                 title
-                    .foregroundStyle(isSelected ? theme.foreground : theme.secondaryText)
+                    .foregroundStyle(theme.foreground)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
-            .font(theme.ui(.small, weight: isSelected ? .semibold : nil))
+            .font(theme.ui(.label, weight: isSelected ? .medium : nil))
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .frame(minHeight: theme.sidebarRowHeight)
             .background {
                 RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? theme.selection
-                            : theme.foreground.opacity(isHovered ? 0.07 : 0))
+                    .fill(theme.sidebarRowFill(
+                        isSelected: isSelected && showsSelectionFill, isHovered: isHovered))
             }
             .contentShape(RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
         }

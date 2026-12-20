@@ -9,7 +9,7 @@ struct MusicStyleMenu: View {
     @State private var pending: MusicStylePreset?
 
     var body: some View {
-        Menu {
+        AppMenu {
             Section {
                 ForEach(MusicStyleCatalog.styles) { preset in
                     Button { apply(preset) } label: { Text(verbatim: preset.name) }

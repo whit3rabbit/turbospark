@@ -167,7 +167,7 @@ struct ComposerSuggestionPopup: View {
             .padding(.vertical, 6)
             .contentShape(Rectangle())
             .background(
-                isSelected ? AnyShapeStyle(theme.accent.opacity(0.12)) : AnyShapeStyle(Color.clear)
+                isSelected ? AnyShapeStyle(theme.accentTint) : AnyShapeStyle(Color.clear)
             )
         }
         .buttonStyle(.plain)

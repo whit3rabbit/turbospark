@@ -114,14 +114,11 @@ struct MemorySettingsPaneView: View {
     private var managerSection: some View {
         Section(header: Text("Memory Manager (\(ledgerState.claims.filter { $0.status == .pending }.count) pending)", bundle: .module)) {
             HStack(spacing: AppMetrics.actionSpacing) {
-                Picker(selection: $scopeSelection) {
-                    Text("Profile", bundle: .module).tag("profile")
-                    if selectedProjectRoot != nil {
-                        Text("This Project", bundle: .module).tag("project")
-                    }
-                } label: { Text("Scope", bundle: .module) }
-                .pickerStyle(.segmented)
-                Picker(selection: $statusSelection) {
+                AppSegmentedPicker(selection: $scopeSelection, label: Text("Scope", bundle: .module), overflow: .menu) {
+                    [AppSegment(AppStrings.localized("Profile"), value: "profile")]
+                        + (selectedProjectRoot == nil ? [] : [AppSegment(AppStrings.localized("This Project"), value: "project")])
+                }
+                AppPicker(selection: $statusSelection) {
                     Text("All", bundle: .module).tag("all")
                     ForEach(MemoryClaimStatus.allCases, id: \.rawValue) { status in
                         MemoryClaimText.status(status).tag(status.rawValue)
@@ -210,7 +207,7 @@ struct MemorySettingsPaneView: View {
                     $0.scope == claim.scope && $0.status == .active && $0.id != claim.id
                 }
                 if !replacements.isEmpty {
-                    Menu {
+                    AppMenu {
                         ForEach(replacements) { existing in
                             let excerpt = String(existing.text.prefix(48))
                             Button {
