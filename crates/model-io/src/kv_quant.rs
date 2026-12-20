@@ -18,7 +18,7 @@
 //! [`layer_is_quantized`] takes the mask value as a precondition, not an
 //! afterthought.
 
-use crate::ArchConfig;
+use crate::{ArchConfig, ModelFamily};
 
 /// `--kv-bits` selection. `Off` (the default) leaves every layer FP16, so
 /// no memory-oracle or quality-gate row moves unless a caller opts in.
@@ -117,6 +117,69 @@ pub fn rht_supported(head_dim: i64) -> bool {
     }
     let d = head_dim as u64;
     d & (d - 1) == 0
+}
+
+/// Why `--kv-bits` cannot serve `family` at all, or `None`. The one copy of
+/// the rule: the open refuses with it, and a host asks it through the FFI
+/// before offering the control, so the two cannot disagree.
+pub fn kv_quant_family_refusal(family: ModelFamily) -> Option<&'static str> {
+    match family {
+        // Inkling 2 keeps its K/V in its own per-slot rings and
+        // full-attention rows (`families/inkling2`), reading the shared
+        // cache's cursor only, so a quantized cache would quantize nothing it
+        // reads.
+        ModelFamily::Inkling2Loop => Some(
+            "--kv-bits does not reach inkling2_loop: its K/V live in the family's own SWA \
+             rings and full-attention rows, not in the shared KV cache",
+        ),
+        // The sparse path past `index_top_k` reads FP16 rows by position, and
+        // the family has not run the gates `--kv-bits` owes.
+        ModelFamily::MistralLarge5 => {
+            Some("--kv-bits does not reach mistral_large5: its indexed attention reads FP16 rows")
+        }
+        // Writes and reads FP16 rows at the cache slots directly, never
+        // through the quantizing commit, so packed strides would overlap them.
+        ModelFamily::UnlimitedOcr2 => Some(
+            "--kv-bits does not reach unlimited_ocr2: its attention writes and reads FP16 rows",
+        ),
+        // The quantized attention kernel has no score soft cap
+        // (`kv_write::encode_attention_any` refuses the dispatch as well).
+        ModelFamily::Gemma2 => Some(
+            "--kv-bits does not reach gemma2: its attention-score soft cap is not implemented \
+             for quantized K/V",
+        ),
+        _ => None,
+    }
+}
+
+/// Whether the quantized K rows leave out the family's K projection bias,
+/// which attention then adds back exactly.
+///
+/// The codec's error is relative to the row's norm, and a learned K bias can
+/// be nearly all of that norm: on Qwen2.5-7B layer 0 one head's bias has norm
+/// 467 where most layers' biases are under 10. Quantized with the row, its
+/// error alone outweighs the attention scores and the model repeats one word.
+/// The bias is constant, so `q . R(p)(Wx + b)` splits into a quantized
+/// `q . R(p)Wx` and an exact `q . R(p)b`.
+///
+/// `GptOss` biases K too and is not listed: nothing has measured it.
+pub fn splits_key_bias(arch: &ArchConfig, quant: KvQuant) -> bool {
+    arch.family == ModelFamily::Qwen2Dense
+        && arch
+            .full_attention_layer_mask
+            .iter()
+            .enumerate()
+            .any(|(layer, &mask)| layer_is_quantized(quant, mask, layer, arch.num_layers as usize))
+}
+
+/// Bytes per token of the rotary angle rows [`splits_key_bias`] needs: one
+/// FP16 `[cos.., sin..]` row per position, shared by every layer.
+pub fn key_angle_row_bytes(arch: &ArchConfig, quant: KvQuant) -> u64 {
+    if splits_key_bias(arch, quant) {
+        arch.full_head_dim.max(0) as u64 * FP16_BYTES
+    } else {
+        0
+    }
 }
 
 /// Packed `u32` word count for one row of `head_dim` `bits`-wide codebook

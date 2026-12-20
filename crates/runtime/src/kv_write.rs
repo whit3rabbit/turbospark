@@ -210,3 +210,55 @@ pub(crate) fn encode_attention_any(
         .map_err(RealForwardError::Gpu)
     }
 }
+
+/// [`encode_attention_any`] for a quantized layer whose K rows leave out the
+/// projection bias ([`model_io::splits_key_bias`]): `key_bias` is that bias,
+/// BF16 `[num_kv_heads, head_dim]`, added back to every score exactly.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn encode_attention_split_bias(
+    context: &mut gpu::MetalContext,
+    pass: &gpu::PassEncoder,
+    q: (&gpu::MetalBuffer, u64),
+    kv: &gpu::KvCacheManager,
+    scratch: &DecodeScratch,
+    out: (&gpu::MetalBuffer, u64),
+    layer: usize,
+    head_dim: u32,
+    num_q_heads: u32,
+    num_kv_heads: u32,
+    seq_len: u32,
+    scale: f32,
+    key_bias: (&gpu::MetalBuffer, u64),
+) -> Result<(), RealForwardError> {
+    let (Some(tables), Some(tq_scratch), Some(angles)) = (
+        kv.quant_tables(),
+        scratch.tq_attn.as_ref(),
+        kv.key_angle_slot(0),
+    ) else {
+        return Err(RealForwardError::Unsupported(format!(
+            "layer {layer} has no split K bias state"
+        )));
+    };
+    gpu::encode_attention_decode_tq_key_bias(
+        context,
+        pass,
+        q,
+        kv.k_slot(layer, 0).0,
+        kv.v_slot(layer, 0).0,
+        tq_scratch,
+        out,
+        head_dim,
+        num_q_heads,
+        num_kv_heads,
+        seq_len,
+        0,
+        scale,
+        tables,
+        None,
+        Some(gpu::TqKeyBias {
+            bias: key_bias,
+            angles,
+        }),
+    )
+    .map_err(RealForwardError::Gpu)
+}

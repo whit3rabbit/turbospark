@@ -48,10 +48,10 @@ pub(crate) fn family_capabilities_json(family: &str) -> String {
     .to_string()
 }
 
-/// Whether `--kv-bits` reaches this family's K/V cache. Mirrors
-/// `runtime::real_forward_init::kv_quant_unsupported_reason`'s family check.
+/// Whether `--kv-bits` reaches this family's K/V cache: the rule the engine's
+/// open refuses with.
 fn kv_quant_family_supported(family: ModelFamily) -> bool {
-    family != ModelFamily::Inkling2Loop
+    model_io::kv_quant_family_refusal(family).is_none()
 }
 
 /// The family and this build only. The chip is deliberately not part of it:
@@ -358,7 +358,13 @@ mod tests {
             );
             assert_eq!(
                 v["kvQuantSupported"],
-                family != ModelFamily::Inkling2Loop,
+                !matches!(
+                    family,
+                    ModelFamily::Inkling2Loop
+                        | ModelFamily::MistralLarge5
+                        | ModelFamily::UnlimitedOcr2
+                        | ModelFamily::Gemma2
+                ),
                 "{}",
                 family.as_str()
             );

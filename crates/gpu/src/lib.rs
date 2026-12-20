@@ -233,7 +233,7 @@ pub use attention_indexed::{
 #[cfg(target_os = "macos")]
 pub use attention_tq::{
     encode_attention_decode_indexed_tq, encode_attention_decode_indexed_tq_from_count,
-    encode_attention_decode_tq, TqAttentionScratch,
+    encode_attention_decode_tq, encode_attention_decode_tq_key_bias, TqAttentionScratch, TqKeyBias,
 };
 #[cfg(target_os = "macos")]
 pub use bytes::{half_slice_to_le_bytes, read_f32_buffer, read_f32_buffer_at, read_half_buffer};

@@ -65,6 +65,7 @@ Subdirectories
 - Unservable speculation returns SpeculationUnavailable, never a silent sequential fallback; block 0 and sampled block-drafter runs are refused [error.rs:RuntimeError], [speculative.rs:run_speculative]
 - `try_reuse_prefix` keys on fed token ids and returns 0 after non-id inputs (vision embeddings, host rows) [producer.rs:try_reuse_prefix], [hidden_trunk.rs:step]
 - A quantized KV layer is written through staging then `encode_kv_commit`, never in place [kv_write.rs:kv_write_target]
+- Qwen2's quantized K rows leave out the K projection bias, which attention adds back exactly from the cache's angle rows [attn.rs:encode_key_angles], [kv_write.rs:encode_attention_split_bias]
 - A routed sub-batch union must fit the expert cache slots because the plan asserts [moe_prefill_pipeline.rs:next_routed_sub_batch]
 - Arch dimensions are validated against ceilings before any buffer is sized [real_forward_init.rs:validate_arch_config]
 - Steering Off is byte-identical to no steering; bad alpha/target/zero-norm directions fail at open [steering.rs:build]

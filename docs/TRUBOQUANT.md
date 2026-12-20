@@ -501,6 +501,75 @@ EndOfTurn), and the KV4 sampled answer again denies the wetlands premise
 while the matched FP16 control keeps it -- the finding re-confirms on a
 second installation and source state.
 
+### Qwen2 K projection bias (2026-12-19)
+
+`qwen25-7b-4bit` repeated one word at every width. The cause is the family's
+learned K projection bias. The codec stores a row as its norm plus quantized
+directions, so its error is a share of the norm (about 10% at 4 bits), and a
+few layers' bias is nearly all of that norm: the per-head bias norms read from
+the install are 467, 282, 238 and 109 in layer 0, 143 in layer 1 and 104 in
+layer 3, against 5 to 10 in most layers. The error of the bias alone outweighed
+the attention scores. Keeping layer 0 at FP16 restored the answer, keeping
+layers 4 to 9 did not, and quantizing only layer 0 broke it.
+
+Qwen2 was never in the list of families with a real reading on this page, and
+the synthetic fixtures write a K bias near 0.01, so nothing had shown it.
+
+The bias is constant, so it does not need the cache. `q . R(p)(Wx + b)` is
+`q . R(p)Wx + q . R(p)b`: the row is quantized without `b`, and the attention
+kernel adds the second term exactly (function constant 81 in
+`attention_tq.metal`). It needs the rotary angles at each position, which are
+one FP16 row of `head_dim` values per position shared by every layer
+(`KvCacheManager::key_angle_slot`, counted by `kv_bytes_for_context_with`),
+256 bytes per token here. `model_io::splits_key_bias` decides which families
+do this. Today that is `qwen2` only.
+
+`gpt-oss` adds a K bias too and is NOT split: no install was on hand to
+measure it. Its open greedy finding above could be the same defect. Nobody has
+tested that.
+
+`kv_quant_probe` with the split, all widths finite and deterministic, on a host
+busy with other builds (perplexity and footprint only, no timing claim):
+
+| width | peak MiB | delta | ref ppl | ppl delta |
+|-------|----------|-------|---------|-----------|
+| off   | 652.3    | (baseline) | 12.4205 | (baseline) |
+| 2     | 424.2    | -228.1 | 15.0826 | +2.6622 |
+| 3     | 437.1    | -215.2 | 13.3304 | +0.9099 |
+| 3.5   | 509.5    | -142.8 | 13.1433 | +0.7228 |
+| 4     | 512.3    | -140.1 | 12.4153 | -0.0052 |
+
+Four `off` rows spread over 98.5 MiB, so every delta is past the spread.
+
+The speed cost is separate from the defect and still there. A quantized cache
+makes this family prefill one token at a time, and one run each of a
+2,788-token prompt took 121 s at 4 bits against 10 s at FP16 on that busy host.
+
+**The decode gate (LAB-01) FAILS, 4 bits against FP16.** `tslab gate
+--decode-trace` at the dense bound (mean KL 1e-3), from an uncommitted tree
+(`--dev-untrusted`, so not a keepable verdict) on a busy host: decode mean KL
+7.7e-3 over 1,280 teacher-forced positions (p99 7.9e-2), 29 top-1 flips, one of
+them where FP16 led by 2 logits or more, perplexity 1.311 to 1.323. The V bias
+is not a second case of the defect (norms 0.3 to 8 on the quantized layers), so
+read this as the codec's own loss at 4 bits. No other family has been through
+this gate, so there is nothing to compare it with. The layer-kernel timing
+(`tslab kernel --bench attn_decode`) also ran but was marked DIRTY, so it is
+not a pass. Its TurboQuant arms do not carry the split bias either, so the
+split's own cost is unmeasured.
+
+### Families that refuse `--kv-bits`
+
+`model_io::kv_quant_family_refusal` is the one list. The open refuses with it
+and the FFI reports it (`kvQuantSupported`):
+
+- `inkling2_loop`, `mistral_large5`: their attention does not read the
+  quantized cache. The FFI used to report `mistral_large5` as supported.
+- `unlimited_ocr2`: it writes and reads FP16 rows at slots `--kv-bits` had
+  sized for packed rows, with no refusal before 2026-12-19. Found by reading
+  the code, not by running an install.
+- `gemma2`: the quantized kernel has no attention score soft cap. It used to
+  open and then fail on the first dispatch.
+
 ## The original assessment (2026-08-15)
 
 Kept for the record: this is what made KV quantization look like a bad

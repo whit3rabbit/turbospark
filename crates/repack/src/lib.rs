@@ -254,9 +254,9 @@ pub use synthetic_llama::{
     build_synthetic_dense_llama_install, build_synthetic_gqa_moe_install,
     build_synthetic_idefics3_install, build_synthetic_internvl_install,
     build_synthetic_llama_real_install, build_synthetic_qwen2_install,
-    build_synthetic_qwen2_install_with_bias, build_synthetic_qwen3_vl_install,
-    tiny_dense_llama_arch, tiny_gqa_moe_arch, tiny_llama_arch, tiny_qwen3_vl_arch,
-    SyntheticTowerTensor,
+    build_synthetic_qwen2_install_with_bias, build_synthetic_qwen2_install_with_key_bias,
+    build_synthetic_qwen3_vl_install, tiny_dense_llama_arch, tiny_gqa_moe_arch, tiny_llama_arch,
+    tiny_qwen3_vl_arch, SyntheticTowerTensor,
 };
 pub use synthetic_llava_next::{
     build_synthetic_llava_15_sidecar, build_synthetic_llava_next_sidecar,

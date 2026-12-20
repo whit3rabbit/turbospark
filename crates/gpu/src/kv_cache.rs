@@ -66,6 +66,9 @@ pub struct KvCacheManager {
     /// The codebooks, midpoints and sign vectors every quantized layer
     /// shares. `None` when no layer quantizes.
     tables: Option<KvQuantTables>,
+    /// One FP16 `[cos.., sin..]` rotary row per position, when the quantized
+    /// K rows leave out the projection bias ([`model_io::splits_key_bias`]).
+    key_angles: Option<metal::Buffer>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -213,6 +216,14 @@ impl KvCacheManager {
             quant.push(layer_quant);
         }
 
+        let key_angle_bytes = model_io::key_angle_row_bytes(config, kv_quant);
+        let key_angles = (key_angle_bytes > 0).then(|| {
+            device.new_buffer(
+                max_context as u64 * key_angle_bytes,
+                MTLResourceOptions::StorageModeShared,
+            )
+        });
+
         Ok(Self {
             max_context,
             fp16_ring_enabled,
@@ -227,6 +238,7 @@ impl KvCacheManager {
             swa_window: sliding_window.unwrap_or(config.sliding_window as usize),
             quant,
             tables,
+            key_angles,
         })
     }
 
@@ -262,6 +274,15 @@ impl KvCacheManager {
     /// The shared codebook/sign tables, when any layer quantizes.
     pub fn quant_tables(&self) -> Option<&KvQuantTables> {
         self.tables.as_ref()
+    }
+
+    /// The rotary angle rows and the byte offset of `position`'s row, when
+    /// this cache's quantized K rows leave out the projection bias.
+    pub fn key_angle_slot(&self, position: usize) -> Option<(&metal::Buffer, u64)> {
+        let buffer = self.key_angles.as_ref()?;
+        self.validate_range(position, 1);
+        let row = buffer.length() / self.max_context as u64;
+        Some((buffer, position as u64 * row))
     }
 
     /// Physical token capacity for `layer`.

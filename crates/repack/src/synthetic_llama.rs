@@ -261,6 +261,24 @@ pub fn build_synthetic_qwen2_install_with_bias(
     )
 }
 
+/// Qwen2 fixture variant with an explicit K projection bias. Real Qwen2
+/// checkpoints carry K biases far larger than the rest of the key row, which
+/// the other Qwen2 fixtures (K bias near 0.01) cannot show.
+pub fn build_synthetic_qwen2_install_with_key_bias(
+    dir: &std::path::Path,
+    vocab_size: i64,
+    num_layers: i64,
+    model_id: &str,
+    key_bias: f32,
+) -> Result<ArchConfig, Box<dyn std::error::Error>> {
+    let arch = tiny_gqa_moe_arch(vocab_size, num_layers, 0, ModelFamily::Qwen2Dense);
+    let bias = Qwen2Bias {
+        query: 0.01,
+        key: key_bias,
+    };
+    write_gqa_checkpoint(dir, arch, model_id, bias, Vec::new())
+}
+
 /// The same builder for either family, which is what makes the pair a real
 /// test of the shared flow: pass `ModelFamily::Qwen3Moe` and it additionally
 /// writes the two `[head_dim]` q/k norm vectors that architecture carries.
@@ -404,7 +422,7 @@ pub fn build_synthetic_idefics3_install(
         0.3,
     );
 
-    let arch = write_gqa_checkpoint(dir, arch, model_id, 0.0, tensors)?;
+    let arch = write_gqa_checkpoint(dir, arch, model_id, Qwen2Bias::query(0.0), tensors)?;
     Ok((arch, tower))
 }
 
@@ -531,7 +549,7 @@ pub fn build_synthetic_internvl_install(
     add("mlp1.3.weight".into(), &[HIDDEN, HIDDEN], 0.0, 0.4);
     add("mlp1.3.bias".into(), &[HIDDEN], 0.0, 0.2);
 
-    let arch = write_gqa_checkpoint(dir, arch, model_id, 0.01, tensors)?;
+    let arch = write_gqa_checkpoint(dir, arch, model_id, Qwen2Bias::query(0.01), tensors)?;
     std::fs::write(dir.join("tokenizer.json"), tokenizer.to_string())?;
     std::fs::write(
         dir.join("tokenizer_config.json"),
@@ -571,7 +589,27 @@ fn build_gqa_install(
     } else {
         tiny_gqa_moe_arch(vocab_size, num_layers, num_experts, family)
     };
-    write_gqa_checkpoint(dir, arch, model_id, qwen2_bias, Vec::new())
+    write_gqa_checkpoint(
+        dir,
+        arch,
+        model_id,
+        Qwen2Bias::query(qwen2_bias),
+        Vec::new(),
+    )
+}
+
+/// Centers of the Q and K projection biases a Qwen2 fixture writes. Ignored
+/// by every other family.
+#[derive(Clone, Copy)]
+struct Qwen2Bias {
+    query: f32,
+    key: f32,
+}
+
+impl Qwen2Bias {
+    fn query(query: f32) -> Self {
+        Self { query, key: 0.01 }
+    }
 }
 
 /// Builds the trunk checkpoint `arch` describes, appends `extra` tensors and
@@ -580,7 +618,7 @@ fn write_gqa_checkpoint(
     dir: &std::path::Path,
     arch: ArchConfig,
     model_id: &str,
-    qwen2_bias: f32,
+    qwen2_bias: Qwen2Bias,
     extra: Vec<Tensor>,
 ) -> Result<ArchConfig, Box<dyn std::error::Error>> {
     let family = arch.family;
@@ -659,14 +697,17 @@ fn write_gqa_checkpoint(
             ts.push(bf16_vector(
                 &format!("{p}.self_attn.q_proj.bias"),
                 NUM_HEADS * HEAD_DIM,
-                qwen2_bias,
+                qwen2_bias.query,
                 seed + 11,
             ));
-            for (i, role) in ["k_proj", "v_proj"].iter().enumerate() {
+            for (i, (role, center)) in [("k_proj", qwen2_bias.key), ("v_proj", 0.01)]
+                .into_iter()
+                .enumerate()
+            {
                 ts.push(bf16_vector(
                     &format!("{p}.self_attn.{role}.bias"),
                     NUM_KV_HEADS * HEAD_DIM,
-                    0.01,
+                    center,
                     seed + 12 + i as u64,
                 ));
             }

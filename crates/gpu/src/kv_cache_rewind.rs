@@ -74,5 +74,8 @@ impl KvCacheManager {
             advise_dontneed(&self.k_buffers[layer], page_size, &mut advised);
             advise_dontneed(&self.v_buffers[layer], page_size, &mut advised);
         }
+        if let Some(angles) = &self.key_angles {
+            advise_dontneed(angles, page_size, &mut advised);
+        }
     }
 }

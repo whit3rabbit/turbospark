@@ -948,3 +948,28 @@ fn qwen4_exp_charges_its_qsa_indexer_cache_with_its_kv() {
     assert_eq!(qsa_indexer_bytes(&dense_7b(), ctx), 0);
     assert_eq!(qsa_indexer_bytes(&gemma4(), ctx), 0);
 }
+
+/// Qwen2 stores its quantized K without the projection bias and adds it back
+/// from one FP16 angle row per position, so a quantized window costs that row
+/// and an FP16 one does not.
+#[test]
+fn qwen2_charges_its_key_angle_rows_only_when_quantized() {
+    let llama = dense_7b();
+    let mut qwen2 = llama.clone();
+    qwen2.family = ModelFamily::Qwen2Dense;
+    let kv4 = KvQuant::TurboQuant {
+        k_bits: 4,
+        v_bits: 4,
+    };
+    assert!(crate::splits_key_bias(&qwen2, kv4));
+    assert!(!crate::splits_key_bias(&qwen2, KvQuant::Off));
+    assert!(!crate::splits_key_bias(&llama, kv4));
+    assert_eq!(
+        kv_bytes_for_context_with(&qwen2, 8192, kv4),
+        kv_bytes_for_context_with(&llama, 8192, kv4) + 8192 * 128 * 2
+    );
+    assert_eq!(
+        kv_bytes_for_context(&qwen2, 8192),
+        kv_bytes_for_context(&llama, 8192)
+    );
+}

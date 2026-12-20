@@ -316,6 +316,7 @@ pub(super) fn encode_layer_batched(
             (&batch.q, row(q_dim, t)),
             (k_buf, k_off),
             (v_buf, v_off),
+            false,
         )?;
     }
     // The multi-row partial serves a whole micro-batch in one dispatch. One

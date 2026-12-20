@@ -49,6 +49,13 @@ when this file gets updated relative to the version bump and the tag.
   had to cut or skip part of. Saved calls with `source` still draw.
 - `genui-lang` 0.3.0 (from 0.2.0).
 
+### Fixed
+- Qwen2 and Qwen2.5 models answer correctly with `--kv-bits` on. They repeated
+  one word before, because the cache quantized a large learned key bias along
+  with each key.
+- `--kv-bits` is refused at open for `gemma2`, which failed on its first token
+  with it, and for `unlimited_ocr2`, whose cache rows would have overlapped.
+
 ## [0.17.0] - 2026-12-14
 
 ### Added
