@@ -50,6 +50,7 @@ when this file gets updated relative to the version bump and the tag.
 - `genui-lang` 0.3.0 (from 0.2.0).
 - `--kv-bits 6` is a new KV cache width. On Qwen2.5 it stays accurate on long
   prompts where 4-bit does not, for about half the memory of no compression.
+  The app's KV-Cache Width menu offers it as 6-bit.
 - The app's KV-Cache Width setting leaves compression off on Auto. It used to
   pick 4-bit, which made long prompts much slower to read. A width you chose
   yourself is kept.

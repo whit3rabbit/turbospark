@@ -152,7 +152,7 @@ options.steeringLayers = "20:45"           // 0-based inclusive layer range
 options.steeringTarget = 0.0               // for .clamp mode (default 0.0)
 options.steeringGate = 0.0                 // activation threshold >= 0
 options.visionSidecar = "/path/to/tower"   // or nil (default vision tower)
-options.kvBits = .threePointFive           // or .off (default), .two, .three, .four
+options.kvBits = .threePointFive           // or .off (default), .two, .three, .four, .six
 options.prefixReuse = true                 // or false (default true)
 options.anePrefill = .auto                 // or .off, .split, .breakMode
 options.anePrefillDir = "/path/to/ane"     // custom compiled Core ML packages
@@ -245,7 +245,7 @@ alone.
 **`kvBits: .off` is the default and is what every release before this option
 existed produced byte for byte.** TurboQuant KV-cache quantization
 (`docs/TRUBOQUANT.md`) reduces the per-token memory a session's KV cache
-costs, at `.two`/`.three`/`.threePointFive`/`.four` bits per coordinate.
+costs, at `.two`/`.three`/`.threePointFive`/`.four`/`.six` bits per coordinate.
 Unlike speculation there is no auto-detect: an unsupported family or
 `head_dim` throws from `init` by name rather than silently opening at FP16,
 so a caller asking for quantization either gets it or learns why not --
@@ -324,7 +324,7 @@ info.specialTokens.endOfTurnId  // e.g. 151645 or nil
 info.specialTokens.stopTokenIds // [151643, 151645]
 info.specialTokens.thinkStartId // e.g. 151648 or nil
 info.specialTokens.thinkEndId   // e.g. 151649 or nil
-info.kvBits                     // "off", "2", "3", "4", or "3.5 (K3/V4)"
+info.kvBits                     // "off", "2", "3", "4", "6", or "3.5 (K3/V4)"
 ```
 
 

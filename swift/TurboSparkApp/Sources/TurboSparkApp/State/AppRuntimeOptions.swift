@@ -249,6 +249,9 @@ public enum AppKvBitsOption: String, CaseIterable, Identifiable, Sendable {
     case threePointFive = "3.5"
     /// K4/V4.
     case four = "4"
+    /// K6/V6. On Qwen2.5 it stays accurate on long prompts where 4-bit does
+    /// not; other families are unmeasured (`docs/TRUBOQUANT.md`).
+    case six = "6"
 
     /// Unique string identifier.
     public var id: String { rawValue }
@@ -262,6 +265,7 @@ public enum AppKvBitsOption: String, CaseIterable, Identifiable, Sendable {
         case .three: return "3-bit"
         case .threePointFive: return "3.5-bit (K3/V4)"
         case .four: return "4-bit"
+        case .six: return "6-bit"
         }
     }
 
@@ -274,6 +278,7 @@ public enum AppKvBitsOption: String, CaseIterable, Identifiable, Sendable {
         case .three: return .three
         case .threePointFive: return .threePointFive
         case .four: return .four
+        case .six: return .six
         }
     }
 }

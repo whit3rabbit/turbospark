@@ -680,7 +680,7 @@ MiB at 6 bits (-63.1, perplexity -0.0054, deterministic), but its four FP16 rows
 spread over 188.2 MiB on a busy host, so that saving is unresolved.
 
 Other families accept the width through the older kernel and have had no
-reading at it. The macOS app's width menu does not offer it yet.
+reading at it. The macOS app offers it in the KV-Cache Width menu.
 
 **oMLX, for comparison** (read at `ac72c2f8`, nothing run or copied). Its
 accuracy option is Affine8: rotate, then 8 uniform bits per value with one

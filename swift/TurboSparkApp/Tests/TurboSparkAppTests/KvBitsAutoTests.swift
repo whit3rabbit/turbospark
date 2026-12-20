@@ -28,6 +28,16 @@ final class KvBitsAutoTests: XCTestCase {
         XCTAssertNil(model.buildOpenOptions(modelPath: dir.path).kvBits)
         model.runtimeOptions.kvBits = .four
         XCTAssertEqual(model.buildOpenOptions(modelPath: dir.path).kvBits, .four)
+        model.runtimeOptions.kvBits = .six
+        XCTAssertEqual(model.buildOpenOptions(modelPath: dir.path).kvBits, .six)
+    }
+
+    /// The raw value is what settings store, so a renamed case would quietly
+    /// read a saved 6-bit choice back as Auto.
+    func testSavedSixBitWidthIsRestored() throws {
+        let saved = try JSONDecoder().decode(
+            MacAppSettings.self, from: Data(#"{"kvBits":"6"}"#.utf8))
+        XCTAssertEqual(AppKvBitsOption(rawValue: saved.kvBits), .six)
     }
 
     func testAutoIsTheDefaultForNewAndOlderSettings() throws {
