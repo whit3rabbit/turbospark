@@ -88,6 +88,11 @@ when this file gets updated relative to the version bump and the tag.
   with it, and for `unlimited_ocr2`, whose cache rows would have overlapped.
 
 ### Changed
+- ACE Music V1 Flash: the transformer renders a 750-frame window in 59 s
+  instead of 91 s on an M4 Max. Its projections run on a Steel GEMM, and its
+  attention runs as two GEMMs instead of one threadgroup per query. Both stay
+  in float32 and still match upstream's recorded outputs.
+  `TURBOSPARK_ACE_FLASH_STEEL=0` brings back the old kernels.
 - macOS app: interactive cards in replies are on by default, for existing
   installs too. Turn them off with the Cards button beside Tools under the
   message box, or in Settings > General. The prompt section costs about 4,200

@@ -268,14 +268,34 @@ which run upstream's code from a checkout of the pinned revision. With
     tokens/s over three runs (25 per second is real time), after a plan of 4
     to 5 s. Peak memory footprint 1.16 GB.
   - Transformer: 44 s for the 256 frame window and 90 s for the 750 frame one,
-    which adds 19.76 s of song. Slower than real time.
+    which adds 19.76 s of song. Slower than real time. Later, after the
+    kernel change described below, the parity test's 750-frame stage took
+    59 s against 91 s with `TURBOSPARK_ACE_FLASH_STEEL=0`, with both arms
+    run back to back.
   - Decoder: 8 s and 20 s for the same windows. Peak memory footprint of
     transformer and decoder together 6.7 GB (6.5 in another run).
-  - The 90 s are 61 s of GPU work, 7 s of submitting and waiting for 6,971
-    command buffers, and 22 s on the host. The projections are about two
-    thirds of the wall time. They run at an estimated 1.3 TFLOP/s, so their
-    kernel is the first thing to improve. Keeping a layer's activations on the
-    device in one command buffer is the second, and saves 29 s at most.
+  - The 90 s were 61 s of GPU work, 7 s of submitting and waiting for 6,971
+    command buffers, and 22 s on the host. The projections took about two
+    thirds of the wall time on `music3_linear_tiled_32x32`, at about 2.8
+    TFLOP/s of device time.
+  - Now the projections run on a Steel GEMM (`Music3Weight::steel_for_f32`,
+    `crates/gpu/src/dense_bf16_steel.rs`). It takes F32 activations against
+    the BF16 weights, widened exactly as they are staged, and runs at about
+    7.5 TFLOP/s at 1,000 rows. It gives the tiled kernel's bits: both step K
+    through 8-wide matrix units in order. The real-weights test's errors are
+    unchanged to the last digit.
+  - Attention ran one threadgroup per query and head, 72 ms per backbone
+    layer at 1,000 rows. It now runs as two Steel GEMMs and a row softmax
+    (`Music3Device::attention_gemm_f32`) in 4.6 ms. It is still float32, in
+    another summation order, and within 2e-7 of float64 like the old kernel.
+  - `TURBOSPARK_ACE_FLASH_STEEL=0` restores both. `cargo run --release -p
+    turbospark-gpu --example ace_flash_dit_bench` times old against new at
+    the real shapes.
+  - A CPU profile of the 750-frame stage after the change: about 47% of the
+    calling thread waits on the GPU, and most of the rest copies activations
+    into and out of Metal buffers (one upload and one readback per
+    projection, about 4 ms of a 7 ms projection call). Keeping a layer's
+    activations on the device in one command buffer is the next step.
 - **The long window on the CPU**, skipped for time.
 - **Linux.** This module has no platform code, but the cross-target check did
   not run here (the target is not installed).

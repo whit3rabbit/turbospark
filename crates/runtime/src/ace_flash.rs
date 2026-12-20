@@ -30,6 +30,15 @@ fn refuse(why: impl std::fmt::Display) -> SpeechError {
     }
 }
 
+/// Dense BF16 projections on the Steel GEMM (about 3.7x the tiled kernel
+/// at the DiT's shapes), and F32 attention as two Steel GEMMs and a row
+/// softmax instead of the per-query kernel. `TURBOSPARK_ACE_FLASH_STEEL=0`
+/// restores both; read once.
+fn steel() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TURBOSPARK_ACE_FLASH_STEEL").map_or(true, |v| v != "0"))
+}
+
 struct Projections {
     device: Music3Device,
 }
@@ -50,7 +59,11 @@ impl ComputeBackend for Projections {
             .device
             .load_weight(data.shape, data.bytes, encoding, &[], &[], &[])
             .map_err(refuse)?;
-        let w = if data.tiled_f32 { w.tiled_for_f32() } else { w };
+        let w = match (data.tiled_f32, steel()) {
+            (true, true) => w.tiled_for_f32().steel_for_f32(),
+            (true, false) => w.tiled_for_f32(),
+            _ => w,
+        };
         Ok(Rc::new(Matrix(w)))
     }
 
@@ -64,6 +77,15 @@ impl ComputeBackend for Projections {
     ) -> AudioResult<Vec<f32>> {
         if d != DType::F32 || s.kv_time_major || s.offset != 0 {
             return Err(refuse("attention is F32 over a whole sequence"));
+        }
+        // The GEMM form needs one batch and a head dimension in steps of 16.
+        if steel() && s.batch == 1 && s.dim % 16 == 0 {
+            return self
+                .device
+                .attention_gemm_f32(
+                    q, k, v, s.queries, s.keys, s.heads, s.kv_heads, s.dim, s.causal,
+                )
+                .map_err(refuse);
         }
         self.device
             .attention_typed(

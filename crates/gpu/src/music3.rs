@@ -149,6 +149,9 @@ pub struct Music3Weight {
     /// F32 stages over this dense 16-bit weight may take the tiled MMA
     /// kernels. Off by default: the scalar chain is the float32 reference.
     tiled_f32: bool,
+    /// F32 stages over this dense BF16 weight may take the Steel GEMM
+    /// (`dense_bf16_steel`). Off by default; see [`Music3Weight::steel_for_f32`].
+    steel_f32: bool,
 }
 /// Planned projection: kernel, packed parameters, and threadgroup count.
 struct LinearPlan {
@@ -157,6 +160,9 @@ struct LinearPlan {
     params: Vec<u8>,
     groups: u64,
     count: usize,
+    /// Set when the projection runs on the Steel GEMM instead:
+    /// `(tile, rows, input_dim, output_dim)`.
+    steel: Option<(crate::DenseTile, usize, usize, usize)>,
 }
 /// Planned convolution: kernel, packed parameters, and dispatch size.
 struct ConvPlan {
@@ -371,6 +377,7 @@ impl Music3Device {
                 scales_bf16,
                 plan_rows: None,
                 tiled_f32: false,
+                steel_f32: false,
             })
         })
     }
@@ -449,6 +456,61 @@ impl Music3Device {
                 encode_attention(&mut c, &pass, &plan, (&qb, 0), (&kb, 0), (&vb, 0), &out)?;
             pass.commit_and_wait_checked()?;
             finite_output(&out, plan.count)
+        })
+    }
+    /// F32 attention over one batch of row-major `q [queries, heads, dim]`
+    /// and `k`, `v [keys, kv_heads, dim]` as two Steel GEMMs and a row
+    /// softmax (`encode_attention_f32`), with causal masking from offset 0.
+    /// Float32 like `attention_typed`'s F32 kernel, in another summation
+    /// order. Refuses shapes the GEMMs do not run (`HeadsShape::supported`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn attention_gemm_f32(
+        &self,
+        q: &[f32],
+        k: &[f32],
+        v: &[f32],
+        queries: usize,
+        keys: usize,
+        heads: usize,
+        kv_heads: usize,
+        dim: usize,
+        causal: bool,
+    ) -> Result<Vec<f32>, GpuError> {
+        let shape = crate::HeadsShape {
+            queries,
+            keys,
+            heads,
+            kv_heads,
+            dim,
+            causal,
+        };
+        let (qn, kn) = (
+            product(&[queries, heads, dim])?,
+            product(&[keys, kv_heads, dim])?,
+        );
+        if !shape.supported() || q.len() != qn || k.len() != kn || v.len() != kn {
+            return Err(bad("Music 3 GEMM attention geometry mismatch"));
+        }
+        autorelease_pool(|| {
+            let mut c = self.state.context.borrow_mut();
+            let qb = c.new_buffer_with_data(q);
+            let kb = c.new_buffer_with_data(k);
+            let vb = c.new_buffer_with_data(v);
+            let scratch = c.new_output_buffer(shape.scratch_bytes());
+            let out = c.new_output_buffer((qn * 4) as u64);
+            let pass = c.begin_pass();
+            crate::encode_attention_f32(
+                &mut c,
+                &pass,
+                (&qb, 0),
+                (&kb, 0),
+                (&vb, 0),
+                &scratch,
+                (&out, 0),
+                shape,
+            )?;
+            pass.commit_and_wait_checked()?;
+            finite_output(&out, qn)
         })
     }
     pub fn rms_norm(
@@ -1394,6 +1456,18 @@ impl Music3Weight {
         self.tiled_f32 = matches!(self.encoding, Music3Encoding::F16 | Music3Encoding::Bf16);
         self
     }
+    /// Lets F32 stages over this weight, when it is dense BF16, run on the
+    /// Steel GEMM (`dense_bf16_steel`): FP32 activations, BF16 weights
+    /// widened exactly as they are staged, FP32 accumulation and output.
+    /// About 3.7x the tiled kernel at the ACE Flash DiT's shapes. Only
+    /// projections without a bias, with more than 16 rows and a reduction
+    /// depth that is a multiple of 16 take it; the rest keep the planned
+    /// kernel. Like `tiled_for_f32`, outputs move by float32 summation
+    /// order, so a caller sets it only where no bit parity is promised.
+    pub fn steel_for_f32(mut self) -> Self {
+        self.steel_f32 = self.encoding == Music3Encoding::Bf16;
+        self
+    }
     /// The kernel `linear_typed` would dispatch for this geometry. For tests
     /// that pin a kernel choice; it validates the geometry like a dispatch.
     #[doc(hidden)]
@@ -1669,6 +1743,16 @@ impl Music3Weight {
         };
         p.push(wide_lanes as u32);
         let p = bytes(&p);
+        let steel_tile = crate::DenseTile::M64N64;
+        let steel = (self.steel_f32
+            && dtype == Music3DType::F32
+            && !kokoro
+            && bias_len.is_none()
+            && rows > 16
+            && steel_tile.supports(input_dim)
+            && i32::try_from(rows).is_ok()
+            && i32::try_from(output_dim).is_ok())
+        .then_some((steel_tile, rows, input_dim, output_dim));
         // The Music 3 LM head window (`logit_window` in the audio crate)
         // is exact only while every output tile is at most 64 wide and
         // divides 64: a 64-aligned window then reproduces each tile.
@@ -1678,7 +1762,9 @@ impl Music3Weight {
             } else {
                 weight_source(dtype, self.scales_bf16)
             },
-            kernel: if dense_wide {
+            kernel: if steel.is_some() {
+                "dense_mixed_steel_64_64_16"
+            } else if dense_wide {
                 "music3_gemv_wide"
             } else if mma && rows <= 16 {
                 "music3_linear_tiled_16x64"
@@ -1712,6 +1798,7 @@ impl Music3Weight {
                 count as u64
             },
             count,
+            steel,
         })
     }
     /// Append one planned projection to `pass`. `x` is `(buffer, byte offset)`.
@@ -1724,6 +1811,19 @@ impl Music3Weight {
         bias: &MetalBuffer,
         out: &MetalBuffer,
     ) -> Result<(), GpuError> {
+        if let Some((tile, rows, input_dim, output_dim)) = plan.steel {
+            return crate::encode_dense_bf16_steel(
+                c,
+                pass,
+                (&self.bytes, 0),
+                x,
+                (out, 0),
+                rows,
+                output_dim,
+                input_dim,
+                tile,
+            );
+        }
         let pipeline = c.pipeline(
             plan.source,
             plan.kernel,
