@@ -116,6 +116,34 @@ fn prompt_teaches_every_component_and_no_tool_or_network() {
     }
 }
 
+/// With the example bare, Qwen2.5 7B wrote 0 of 5 cards in a fence, and the
+/// app showed the programs as text.
+#[test]
+fn the_prompt_shows_the_example_as_a_reply_with_its_fence() {
+    let p = system_prompt().unwrap();
+    assert!(p.contains(&format!("\n\n```ui\n{EXAMPLE}\n```\n")));
+    assert_eq!(p.matches("root = Col([title").count(), 1);
+    // What the app reads out of that reply is the program itself.
+    assert_eq!(
+        genui_lang::prepare(&format!("Move.\n\n```ui\n{EXAMPLE}\n```")),
+        EXAMPLE
+    );
+    // Every rule about the first line is about the first line of the block.
+    assert!(!p.contains("FIRST line") && !p.contains("\nAlways write the root"));
+    assert_eq!(p.matches("ui block").count(), 2, "{p}");
+}
+
+/// The library's own text says the step sends the message, with hidden context
+/// beside it. The app fills the message box and drops the context.
+#[test]
+fn the_prompt_describes_to_assistant_as_the_app_runs_it() {
+    let p = system_prompt().unwrap();
+    assert_eq!(p.matches("@ToAssistant(message").count(), 1);
+    assert!(p.contains("\n- @ToAssistant(message: string) "), "{p}");
+    assert!(!p.contains("context?") && !p.contains("Send a message"));
+    assert!(p.contains("they decide whether to send it"));
+}
+
 #[test]
 fn the_prompt_example_renders_clean_and_follows_the_sliders() {
     let r = rendered(EXAMPLE, None);

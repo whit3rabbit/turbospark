@@ -15,6 +15,7 @@ pub(crate) use dflash_draft::{read_bf16_row, read_f16_rows, top_k_finite, Codebo
 mod dflash_state;
 mod dflash_tree;
 mod hadamard;
+mod looped;
 mod moe;
 mod moe_batch;
 mod moe_prefill;
@@ -89,6 +90,7 @@ pub use dflash_state::{
     DFLASH_SERVING_BLOCK, DFLASH_SERVING_BLOCK_TILE,
 };
 pub(crate) use hadamard::HadamardPlan;
+pub(crate) use looped::{expand as expand_loop, LoopState};
 pub(crate) use moe::QwenGpuRouting;
 pub(crate) use mtp_state::MtpState;
 pub use mtp_state::{install_has_mtp_head, MtpDraftPolicy};

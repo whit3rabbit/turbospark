@@ -474,9 +474,9 @@ async fn a_tool_request_streams_the_buffered_frames_in_order() {
     assert!(text.contains("[DONE]"), "{text}");
 }
 
-/// **THE DEGRADED-SPAN REGRESSION: bare JSON inside ChatML's
-/// `<tool_call>` / `</tool_call>` special-token pair** -- the shape a
-/// pre-3.5 Qwen emits, which the native 3.5+ XML parser refuses. The turn
+/// **THE DEGRADED-SPAN REGRESSION: a body the native parser refuses inside
+/// ChatML's `<tool_call>` / `</tool_call>` special-token pair** -- here prose
+/// in front of the JSON. The turn
 /// must still complete, the span's body must survive the failed parse, and
 /// the rescue layer must recover the call onto the wire. Before the failed
 /// span body was released, this test's markup reached `generated.text`
@@ -487,7 +487,7 @@ async fn a_malformed_chatml_tool_span_is_rescued_onto_the_wire() {
     let tok = load_tokenizer();
     let mut emit = tok.encode(" Sure, checking the weather. ", false);
     emit.push(tok.tool_call_start_id);
-    emit.extend(tok.encode(BARE_JSON_CALL, false));
+    emit.extend(tok.encode(&format!("Calling {BARE_JSON_CALL}"), false));
     emit.push(tok.tool_call_end_id);
     let model = TwoTurnModel::with_first_ids(tok, emit, BARE_JSON_CALL, GuardrailConfig::default());
     let base = serve(Arc::new(model)).await;

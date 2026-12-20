@@ -1,23 +1,26 @@
 # ACE Music V1 Flash (`ace_flash`)
 
-The diffusion transformer and the audio decoder of ACE Music V1 Flash:
-music tokens, a caption and lyrics in, 48 kHz stereo out. Nothing here
-writes music tokens. The language model, its drafter, the install and every
-user-facing surface are separate work (see
+The three models of ACE Music V1 Flash: a language model writes a plan and
+music tokens from a caption and lyrics, a diffusion transformer turns the
+tokens into latents, and a decoder turns those into 48 kHz stereo. The
+drafter, the catalog row, the runner and every user-facing surface are
+separate work (see
 [the roadmap](../../../../../docs/audio/ace_music_flash.md)).
 
-Status: both stages run on the CPU (this module) and on Metal
-(`crates/runtime/src/ace_flash.rs`) and match upstream's own MLX code on tiny
-seeded weights and on the released ones. Nothing calls them yet, and
-[some things are not verified](#not-verified).
+Status: the transformer and the decoder run on the CPU (this module) and on
+Metal (`crates/runtime/src/ace_flash.rs`). The language model runs on Metal
+only (`crates/runtime/src/ace_flash_lm.rs`); its stage rules are here. All
+three match upstream's own MLX code on tiny seeded weights and on the
+released ones. One 30 second song has been rendered from text. Only tests
+call any of it, and [some things are not verified](#not-verified).
 
 ## Pins
 
 [pins.json](pins.json) lists the size and git blob of every file of the
 weights revision that the port will need, and the SHA-256 of those stored in
-LFS or downloaded. Seven small language-model and drafter files still have
-`"sha256": null`: Hugging Face publishes no SHA-256 for files outside LFS, so
-it has to be computed from a download.
+LFS or downloaded. The drafter's small file still has `"sha256": null`:
+Hugging Face publishes no SHA-256 for files outside LFS, so it has to be
+computed from a download.
 
 | What | Pin |
 |---|---|
@@ -29,12 +32,59 @@ they produce. The committed fixtures hold neither: their weights are random.
 
 ## Files
 
+- `plan.rs`: the language model's prompts, and the plan it writes.
+- `stages.rs`: the sampling rule, the guard against a stuck sampler, and the
+  driver that writes a plan and then music tokens.
+- `lm.rs`: the constants of the language model's loop.
 - `prompt.rs`: caption and lyric texts, token caps (512 and 2048).
 - `tower.rs`: the gated-delta and attention layers both towers share, the
   refiner, and `Placement`, which says where they run.
 - `dit.rs`: text encoders, conditioning, one window, the sampler, the noise.
 - `timeline.rs`: which frames each window covers and how windows are joined.
 - `decoder.rs`: latents to PCM, with the 2-D stack behind `SpectrumStack`.
+
+## The language model
+
+A dense Qwen 3.5 network of 24 layers whose layers 8 to 15 run `depth` times
+per token (1 to 3, default 2). Every pass shares the weights and keeps its own
+attention and recurrent state. In front of each pass a small update mixes the
+stream with a vector written on the first one.
+
+It is the model family `AceFlashLoop`, persisted as `ace_flash_loop`. Its
+`config.json` says `qwen3_5` and its tensors are a plain Qwen 3.5's, so
+nothing can tell it from one, and a Qwen run of it is fluent and wrong. The
+family is therefore stated by the caller, never inferred:
+`repack::write_ace_flash_lm_install` writes the install from the release's
+`lm-mlx-4bit/` folder, and only `AceFlashLm::open` opens it. A chat open
+refuses the family by name. The generic installer refuses the released
+repository because its top-level `config.json` names no model type. It would
+accept a copy of `lm-mlx-4bit/` published as a repository of its own, as a
+plain Qwen: nothing checks for that.
+
+The open lays the passes out as layers of a longer plain model (32 at depth
+2) that point at the same weights, so the dense Qwen code runs unchanged
+(`crates/runtime/src/families/qwen/looped.rs`). Attention uses the barrier
+kernel and the prompt runs token by token: this family has no verdict of its
+own for the faster arms.
+
+**Starting state.** The first pass of position `n` starts from row `n` of a
+table that the checkpoint does not contain: MLX's
+`random.normal([24576, 2048], bfloat16, key(42)) / sqrt(2048)`. Upstream's
+PyTorch backend draws a different one, so MLX is the reference. `lm.rs`
+computes a row when it is needed. It follows MLX's rounding step by step; 40
+of the 50,331,648 values differ, by one or two bf16 steps, because the GPU
+rounds a logarithm differently. Moving one value in every row by a step
+changes the depth 2 logits by a mean KL of 1e-12.
+
+**Stages.** A plan (YAML between `<think>` tags, at most 1,024 tokens, five
+attempts), then music tokens only, 25 per second. Fields the caller gives are
+written into the plan, and the model goes on from there. The repetition
+penalty is `penalty ^ count` over the last 50 music tokens. A run of 16 equal
+tokens counts as a stuck sampler: it is cut and the stage restarted, up to
+three times. Two things differ from upstream on purpose: text over 4,096
+characters is refused instead of cut, and missing vocal language is an error
+instead of a guess. Random draws differ too, so a seed does not repeat
+upstream's song.
 
 ## What upstream really does
 
@@ -67,6 +117,10 @@ documentation or config files.
 Guidance (`cfg_scale` other than 1, refused when the config loads), the `ab3`
 and `euler` samplers, `full_context` whole-song rendering, retakes, forks and
 resume, and language detection (`py3langid`): the caller names the language.
+Of the language model: the ABC score stage, cover scores, the drafter, batched
+songs and the 8-bit and PyTorch weights. Upstream's export, which sets
+loudness to -16 LUFS and softens peaks, is not ported either: raw decoder
+output can exceed 1.0 (the test song peaks at 1.20 and clips 36 samples).
 
 ## Parity
 
@@ -127,8 +181,50 @@ At the checkpoint's decoder width (128) on seeded weights, two frames differ
 from the CPU port by 4.5e-6, and a whole 128-frame chunk (5.12 s) completes
 on the device. That run is ignored by default.
 
-Each gate fails when its step is broken: 48 edits were made one at a time (11
-in the decoder, 22 in the transformer, sampler and timeline, 15 in the Metal
+### Language model
+
+Every depth is compared in the same precision: upstream's network run in
+float32 with the loop constants as shipped. Bounds were set before the port
+produced a logit. "Shipped" is upstream's own bf16 run against the same.
+
+| Weights | Measure | Depth 1 | Depth 2 | Depth 3 | Bound |
+|---|---|---|---|---|---|
+| Tiny, 40 positions | largest logit difference | 4.1e-3 | 5.2e-3 | 4.1e-3 | 2e-2 |
+| Released, 120 positions | mean KL (nats) | 9.3e-6 | 8.7e-6 | 8.8e-6 | 1e-3 |
+| | largest KL | 2.8e-5 | 1.7e-5 | 1.9e-5 | 1e-2 |
+| | top-1 agreement | 1.0 | 1.0 | 0.992 | 0.97 |
+| | shipped, mean KL | 6.3e-4 | 6.0e-4 | 5.6e-4 | |
+
+Two kinds of input changed after the first runs, neither of them a bound:
+
+- The first tiny fixture missed the bound by far (0.71). Upstream's own
+  float16 run missed its float32 one by 1.9 to 4.5 on those weights, so they
+  amplified rounding and could not have judged any port. The weights were made
+  quieter twice: the second fixture still missed at depth 3, by a hair (0.02001),
+  with upstream's float16 run at 0.011. The generator now refuses a fixture
+  whose float16 run uses more than half the bound.
+- The released weights were first scored on 24 positions, where a top-1 bound
+  of 0.97 means all 24. Depth 3 missed it with 23: upstream's two best tokens
+  there are 0.008 apart, half a step of the float16 logits this engine
+  returns. The same text scored over 120 positions gives 119 of 120.
+
+Prompt and stepped logits are byte-identical. The sampling rule, the prompts,
+the plan and the guard are tested against cases recorded from upstream's own
+functions (`testdata/ace_flash_lm/rules.json`), and the released tokenizer
+gives upstream's ids for the reference prompt.
+
+Edits were made one at a time here too: 28 in the loop and its setup, 35 in
+the stage rules. The logit test catches a skipped second pass (0.93 against the
+0.02 bound) and passes that share or swap their recurrent state, conv tail or
+keys. The weakest catch is swapping keys at odd positions at depth 2 only,
+0.024. Four stage-rule edits first survived (penalty applied once, penalty
+window ignored, the same seed on a retry, unquoted `no`). Cases were added for
+them, and each now fails a test.
+
+### Edits that must fail
+
+Each gate of the transformer and the decoder fails when its step is broken: 48
+edits were made one at a time (11 in the decoder, 22 in the transformer, sampler and timeline, 15 in the Metal
 kernels and their setup) and a test caught every one. They include removing
 the refiner, its scale or its row offset, dropping a mask, swapping midpoint
 for Euler, and leaving out the second tile of a convolution. Where the
@@ -138,26 +234,47 @@ test measures an error, the edit left at least 1.6e-3.
 cargo test -p turbospark-audio --lib ace_flash
 cargo test -p turbospark-runtime --test ace_flash_metal
 
+cargo test -p turbospark-runtime --test ace_flash_lm
+
 # full decoder width, seeded weights
 cargo test --release -p turbospark-runtime --test ace_flash_metal -- --ignored full_width
 
 # released weights; add TURBOSPARK_ACE_FLASH_DEVICE=cpu for the host
 TURBOSPARK_ACE_FLASH=<weights root> TURBOSPARK_ACE_FLASH_REF=<references> \
   cargo test --release -p turbospark-runtime --test ace_flash_metal -- --ignored --nocapture released
+TURBOSPARK_ACE_FLASH=<weights root> TURBOSPARK_ACE_FLASH_REF=<references> \
+  cargo test --release -p turbospark-runtime --test ace_flash_lm -- --ignored --nocapture
+
+# one song from text to WAV
+TURBOSPARK_ACE_FLASH=<weights root> TURBOSPARK_ACE_FLASH_OUT=<folder> \
+  cargo test --release -p turbospark-runtime --test ace_flash_song -- --ignored --nocapture
 ```
 
-Fixtures come from `crates/audio/tools/gen_ace_flash_{decoder,dit,session}_fixtures.py`,
+Fixtures come from
+`crates/audio/tools/gen_ace_flash_{decoder,dit,session,lm}_fixtures.py`,
 which run upstream's code from a checkout of the pinned revision. With
-`--real <weights root> --out <references>/decoder` (or `/dit`) the first two
-write the references for the released weights, outside the repository.
+`--real <weights root> --out <references>/decoder` (or `/dit`, `/lm`) all but
+`session` write the references for the released weights, outside the repository.
 
 ## Not verified
 
-- **How it sounds.** Real music tokens need the language model.
-- **Speed and memory.** Nothing was measured on a quiet machine. On a busy one
-  the Metal run took 73 s for a 10.24 s window and 127 s for a 30.72 s one, so
-  it is far slower than real time. Every projection, attention and recurrence
-  is its own round trip to the device, with the rest on the host.
+- **How it sounds.** One song was rendered. No one had listened to it when
+  this was written.
+- **Songs as a whole against upstream.** Each stage is compared on its own.
+  Draws differ, so whole songs cannot be.
+- **Speed and memory.** Single readings on an M4 Max, not benchmarks.
+  - Language model, depth 2, 750 tokens with their prompt: 95, 107 and 114
+    tokens/s over three runs (25 per second is real time), after a plan of 4
+    to 5 s. Peak memory footprint 1.16 GB.
+  - Transformer: 44 s for the 256 frame window and 90 s for the 750 frame one,
+    which adds 19.76 s of song. Slower than real time.
+  - Decoder: 8 s and 20 s for the same windows. Peak memory footprint of
+    transformer and decoder together 6.7 GB (6.5 in another run).
+  - The 90 s are 61 s of GPU work, 7 s of submitting and waiting for 6,971
+    command buffers, and 22 s on the host. The projections are about two
+    thirds of the wall time. They run at an estimated 1.3 TFLOP/s, so their
+    kernel is the first thing to improve. Keeping a layer's activations on the
+    device in one command buffer is the second, and saves 29 s at most.
 - **The long window on the CPU**, skipped for time.
 - **Linux.** This module has no platform code, but the cross-target check did
   not run here (the target is not installed).

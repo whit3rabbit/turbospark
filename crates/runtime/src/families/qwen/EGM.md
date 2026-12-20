@@ -21,6 +21,7 @@ Shared real-checkpoint decode, prefill and speculative-verify flow for the Qwen 
 - `HadamardPlan` [hadamard.rs:HadamardPlan]: Hadamard-folded weight contract (`build`, `is_folded`, `is_inverse`)
 - `Prefetcher` [prefetch.rs:Prefetcher]: experimental router-lookahead expert prefetch worker
 - `AnePrefillMode`, `AnePrefill`, `AneSplitState`, `parse_manifest` [ane_split.rs:AnePrefillMode]: opt-in ANE+Steel prefill split (feature `ane-prefill`); stubs in [mod.rs:AnePrefillMode] when off
+- `expand`, `LoopState` [looped.rs:LoopState]: ACE Music V1 Flash loop (`AceFlashLoop`): core layers repeated per pass in the layer list, and the boundary update in front of each pass
 - `DraftPolicies`, `fused_ffn` [mod.rs:DraftPolicies]: bundled draft policies, shared constants, tensor-name helpers
 - Subdirectories: [dflash_draft](./dflash_draft/EGM.md)
 
@@ -36,6 +37,7 @@ Shared real-checkpoint decode, prefill and speculative-verify flow for the Qwen 
 - Hadamard transforms activations, never weights; folded names outside the routed suffix list are refused at open, not at token 1 [hadamard.rs:HadamardPlan] [hadamard.rs:routing_error]
 - Router weight must be INT8 (dtype 5) with num_experts*hidden bytes [moe.rs:qwen_router_offsets] [verify_layers.rs:encode_router_gemv_batched]
 - Prefill arms: forced batched arm refuses by name, auto falls back silently, TURBOSPARK_BATCHED_GEMV=0 keeps the per-token reference [prefill.rs:prefill_chunk_real_qwen_dense]
+- A looped layer list shares weights between passes and never state: each pass has its own KV, recurrent state and conv tail, and the boundary runs before every pass [looped.rs:expand]
 - Prefetch only chooses which bytes load early, never which experts run; an unparseable env value panics [prefetch.rs:run_job] [prefetch.rs:width_from_env]
 - Any ANE manifest mismatch is refused and a Steel redo follows any failure [ane_split.rs:parse_manifest]
 

@@ -56,9 +56,8 @@ impl<'a> StructuredAssistantDecoder<'a> {
                     // The span's body was decoded for this parse and is what
                     // the caller most wants back: release it beside the
                     // error rather than drop it with the failed attempt.
-                    // This is the pre-3.5 Qwen case: bare JSON inside the
-                    // same special-token pair, refused here and recoverable
-                    // by the server's rescue layer only if the text survives.
+                    // The server's rescue layer can recover a call from it
+                    // only if the text survives.
                     self.failed_span_tokens = Some(tokens);
                     self.failed = true;
                     return Err(e);

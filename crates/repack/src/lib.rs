@@ -17,6 +17,7 @@
 // second time this has been paid, so expect a third.
 #![recursion_limit = "512"]
 
+mod ace_flash_lm;
 mod arch_registry;
 pub mod control_vector;
 mod deepseek_vl2_config;
@@ -80,6 +81,9 @@ mod trained_context;
 mod unlimited_ocr2_config;
 mod unlimited_ocr2_tower;
 
+pub use ace_flash_lm::{
+    parse_ace_flash_lm_config, parse_ace_flash_loop_config, write_ace_flash_lm_install,
+};
 pub use arch_registry::{
     config_json_family, describe_gguf_architecture, describe_headless_tts_trunk, gguf_arch_support,
     has_foreign_vision_tower, headless_tts_trunk_owner, hf_family_for_model_type,

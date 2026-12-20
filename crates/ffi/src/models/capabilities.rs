@@ -361,6 +361,7 @@ mod tests {
                 !matches!(
                     family,
                     ModelFamily::Inkling2Loop
+                        | ModelFamily::AceFlashLoop
                         | ModelFamily::MistralLarge5
                         | ModelFamily::UnlimitedOcr2
                         | ModelFamily::Gemma2

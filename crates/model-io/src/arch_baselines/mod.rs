@@ -2,6 +2,7 @@
 //! model's manifest at load time. Ported from the `ArchConfig` static
 //! members in `Infrastructure/ModelIO/ModelTypes.swift`.
 
+mod ace_flash;
 mod deepseek;
 mod deepseek2;
 mod flint;
@@ -19,6 +20,7 @@ mod qwen;
 mod spark;
 mod unlimited_ocr2;
 
+pub use ace_flash::ace_flash_lm;
 pub use deepseek::deepseek_v4_flash_284b_a13b;
 pub use deepseek2::{deepseek_v2_lite_16b, deepseek_vl2_tiny};
 pub use flint::{flint_40b_a2_5b, flint_layer_mask};
@@ -66,6 +68,7 @@ pub fn known_architecture(family: ModelFamily) -> ArchConfig {
         ModelFamily::Inkling2Loop => inkling2_mini(),
         ModelFamily::Gemma2 => gemma2_2b(),
         ModelFamily::MistralLarge5 => mistral5_nano_95b_a7b(),
+        ModelFamily::AceFlashLoop => ace_flash_lm(),
     }
 }
 
@@ -94,5 +97,6 @@ pub fn all_known_architectures() -> Vec<ArchConfig> {
         inkling2_mini(),
         gemma2_2b(),
         mistral5_nano_95b_a7b(),
+        ace_flash_lm(),
     ]
 }

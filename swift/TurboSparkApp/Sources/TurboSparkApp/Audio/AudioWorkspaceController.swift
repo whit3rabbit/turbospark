@@ -14,8 +14,8 @@ struct AudioCaptureMicrophone: Identifiable { var id: String; var name: String }
 
 @MainActor
 final class AudioWorkspaceController: ObservableObject {
-    @Published var page: AudioWorkspacePage = .transcribe { didSet { persistPreferences() } }
-    @Published var recipe = AudioRecipe() { didSet { persistPreferences() } }
+    @Published var page: AudioWorkspacePage = .transcribe { didSet { persistPreferences(); dropPendingMusicRunIfReplaced() } }
+    @Published var recipe = AudioRecipe() { didSet { persistPreferences(); dropPendingMusicRunIfReplaced() } }
     @Published var items: [AudioLibraryItem] = []
     // Several paths select a take by assigning here (a new generation, an
     // import, a recording), not through `select`. A player left over from the
@@ -362,12 +362,16 @@ final class AudioWorkspaceController: ObservableObject {
             return selectedItem?.clips.isEmpty == false
         case .textToSpeech: return !recipe.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && speechValidationMessage == nil
         case .music:
-            return !recipe.caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && musicValidationMessage == nil
-                && (!isRestyling || recipe.restyle?.source != nil)
-                && (musicDescriptor.isAceStep
-                    || recipe.effectiveMusicStepsOverride.map { (1...30).contains($0) } ?? true)
+            return musicMissingPartMessage == nil && musicSettingsAllowRun
         }
+    }
+    /// Whether the music settings can run, apart from parts not installed yet.
+    var musicSettingsAllowRun: Bool {
+        !recipe.caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && musicSettingsValidationMessage == nil
+            && (!isRestyling || recipe.restyle?.source != nil)
+            && (musicDescriptor.isAceStep
+                || recipe.effectiveMusicStepsOverride.map { (1...30).contains($0) } ?? true)
     }
     var musicMemoryAdvice: MusicMemoryAdvisor.Profile {
         MusicMemoryAdvisor.evaluate(for: selectedProfile)
@@ -381,6 +385,13 @@ final class AudioWorkspaceController: ObservableObject {
     /// A batch's runs still to start, and its size; empty and 0 outside one.
     @Published var musicBatchQueue: [AudioRecipe] = []
     @Published var musicBatchTotal = 0
+    /// The song waiting for its downloads (MusicRequiredDownloads.swift).
+    @Published var pendingMusicRun: PendingMusicRun?
+    /// Why the last waiting song was not generated, until the next press.
+    @Published var musicRunNotice: String?
+    /// The state of a profile's newest row in the app's download queue, or nil
+    /// for none. Set by the owner.
+    var downloadStatus: ((AudioProfile) -> ModelDownload.Status?)?
     /// The batch's running take. Only its end starts the next one.
     var musicBatchRunID: UUID?
     var musicSamplingRecommendation: AudioMusicSamplingRecommendation {
@@ -399,9 +410,11 @@ final class AudioWorkspaceController: ObservableObject {
     }
     var musicValidationMessage: String? {
         guard task == .music else { return nil }
-        if let message = musicDecoderValidationMessage { return message }
-        if let message = musicDiTValidationMessage { return message }
-        if let message = musicPlannerValidationMessage { return message }
+        return musicMissingPartMessage ?? musicSettingsValidationMessage
+    }
+    /// The part of `musicValidationMessage` a download cannot fix.
+    var musicSettingsValidationMessage: String? {
+        if musicDescriptor.isAceStep, let message = recipe.aceSettings.guidedSettingsProblem { return message }
         if let message = musicLoRAValidationMessage { return message }
         guard isRestyling else { return MusicMemoryAdvisor.validate(recipe: recipe, profile: selectedProfile) }
         // A restyle is as long as its source; without one there is nothing to size yet.
@@ -462,6 +475,7 @@ final class AudioWorkspaceController: ObservableObject {
             if playbackTime != time { playbackTime = time }
             if isPlaying != player.isPlaying { isPlaying = player.isPlaying }
         }
+        advancePendingMusicRun()
         if !isBusy { startNextDraft() }
     }
     func persistPreferences() {

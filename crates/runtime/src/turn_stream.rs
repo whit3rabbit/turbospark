@@ -578,11 +578,10 @@ mod tests {
 
     #[test]
     fn a_malformed_span_releases_its_body_as_released_tool_span() {
-        // The pre-3.5 Qwen shape: bare JSON inside the `<tool_call>` /
-        // `</tool_call>` special-token pair. The XML parser refuses it, the
-        // splitter degrades -- and the body itself must reach the stream as
-        // content, because the server's rescue layer parses the call back
-        // out of `generated.text`. Before the failed-span release existed,
+        // Prose and then JSON inside the `<tool_call>` / `</tool_call>`
+        // special-token pair. The parser refuses it, the splitter degrades
+        // -- and the body itself must reach the stream as content, because
+        // the server's rescue layer parses the call back out of `generated.text`. Before the failed-span release existed,
         // this text was dropped with the decoder and the call was lost
         // twice over.
         let tok = fixture("ChatMLTokenizer");
@@ -590,7 +589,7 @@ mod tests {
         let mut s = TurnSplitter::new(&tok, &allowed, ReasoningEffort::Off, String::new, &[]);
         assert!(s.decodes());
 
-        let body = r#"{"name": "f", "arguments": {"x": "1"}}"#;
+        let body = r#"Calling {"name": "f", "arguments": {"x": "1"}}"#;
         let body_ids = tok.encode(body, false);
         let mut events = Vec::new();
         feed_all(

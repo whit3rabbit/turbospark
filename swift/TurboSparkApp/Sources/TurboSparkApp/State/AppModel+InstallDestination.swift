@@ -42,9 +42,15 @@ extension AppModel {
     /// The same for an audio profile, sized by its download (requirement 2.3 and
     /// task 6.10). Audio had no free-space check before.
     func audioInstallDecision(for profile: AudioProfile, library: String?) -> ModelInstallDecision {
-        installGateDecision(
-            verdict: nil, installBytes: profile.downloadBytes > 0 ? profile.downloadBytes : nil,
-            downloadBytes: nil, library: library)
+        audioInstallDecision(for: [profile], library: library)
+    }
+
+    /// The same for several profiles one press downloads, sized by their total:
+    /// each could fit alone while all of them do not.
+    func audioInstallDecision(for profiles: [AudioProfile], library: String?) -> ModelInstallDecision {
+        let bytes = profiles.reduce(0) { $0 + $1.downloadBytes }
+        return installGateDecision(
+            verdict: nil, installBytes: bytes > 0 ? bytes : nil, downloadBytes: nil, library: library)
     }
 
     /// The sentence for a destination that cannot take an install now, or nil when

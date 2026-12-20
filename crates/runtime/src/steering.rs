@@ -501,6 +501,9 @@ pub fn family_dispatches_steering(family: model_io::ModelFamily) -> bool {
         // Its three wide-residual streams pose `qwen4_exp`'s question (a
         // gated write into several streams), and the flow has no hook.
         F::MistralLarge5 => false,
+        // It runs the qwen flow, but a layer runs more than once per token,
+        // so a direction indexed by layer does not name one place.
+        F::AceFlashLoop => false,
     }
 }
 
@@ -528,8 +531,9 @@ pub fn steering_unsupported_reason(family: model_io::ModelFamily) -> Option<Stri
          and inkling2_loop. Unwired: DeepSeek-V4-Flash (no decode flow exists to hook), \
          deepseek2 (the flow carries the hooks; the gate stays shut until a real MLA \
          steering gate runs), gemma3/gemma2 (the flow carries the hooks; the gate stays \
-         shut until a real install steering gate runs), and qwen4_exp (its residual is \
-         hc_count streams wide, so the boundary is a different shape)"
+         shut until a real install steering gate runs), qwen4_exp (its residual is \
+         hc_count streams wide, so the boundary is a different shape), and \
+         ace_flash_loop (its core layers run more than once per token)"
     ))
 }
 

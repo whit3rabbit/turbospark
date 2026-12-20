@@ -136,6 +136,8 @@ pub fn kv_quant_family_refusal(family: ModelFamily) -> Option<&'static str> {
             "--kv-bits does not reach inkling2_loop: its K/V live in the family's own SWA \
              rings and full-attention rows, not in the shared KV cache",
         ),
+        // It has not run the two gates `--kv-bits` owes per family.
+        ModelFamily::AceFlashLoop => Some("--kv-bits is not gated on ace_flash_loop"),
         // The sparse path past `index_top_k` reads FP16 rows by position, and
         // the family has not run the gates `--kv-bits` owes.
         ModelFamily::MistralLarge5 => {

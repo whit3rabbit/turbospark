@@ -81,7 +81,8 @@ extension AppModel {
         var systemContent = buildSystemPrompt(
             for: project,
             userPrompt: resolvedUserSystemPrompt(chatIndex: chatIndex),
-            availableTools: availableTools)
+            availableTools: availableTools,
+            offersGenUiCards: offersGenUiCards(chatID: chats[chatIndex].id))
         systemContent = systemContent.isEmpty
             ? skillStateProtocol()
             : "\(systemContent)\n\n\(skillStateProtocol())"

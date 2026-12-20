@@ -124,6 +124,13 @@ pub const fn protocol_parameters(family: ModelFamily) -> ProtocolParameters {
             max_context: 8192,
             max_new: 4096,
         },
+        // `ace_flash_loop` writes music tokens and cannot be opened as a chat
+        // model, so no protocol run reaches this row.
+        ModelFamily::AceFlashLoop => ProtocolParameters {
+            family,
+            max_context: PROTOCOL_MAX_CONTEXT,
+            max_new: PROTOCOL_MAX_NEW,
+        },
         // The shared protocol, and what every frozen row in
         // `docs/BENCHMARKS.md` was measured at.
         // `qwen3_5` is here on the TOKENIZER's evidence rather than on a

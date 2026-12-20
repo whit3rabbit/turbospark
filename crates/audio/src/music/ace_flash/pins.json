@@ -85,19 +85,19 @@
     "path": "lm-mlx-4bit/chat_template.jinja",
     "size": 7755,
     "git_blob": "0ef09f214eaa6d9bca297988afc1454b5827b2c7",
-    "sha256": null
+    "sha256": "273d8e0e683b885071fb17e08d71e5f2a5ddfb5309756181681de4f5a1822d80"
    },
    {
     "path": "lm-mlx-4bit/config.json",
     "size": 3094,
     "git_blob": "ae8e3bba7bfb31e748c4e4bea49abd02813f978d",
-    "sha256": null
+    "sha256": "9c1a64c681da9d30bf6cc21f8daf7b43a6fd9144ef5e211a74db1d8d4b5acd91"
    },
    {
     "path": "lm-mlx-4bit/loop/config.json",
     "size": 105,
     "git_blob": "d10d3adcb9294f326674211774561e873c45e861",
-    "sha256": null
+    "sha256": "f29204824559f53becbb0ac54f29e12ffcc2ea61339c6b63314dbffe9e66a4cf"
    },
    {
     "path": "lm-mlx-4bit/loop/weights.safetensors",
@@ -115,13 +115,13 @@
     "path": "lm-mlx-4bit/preprocessor_config.json",
     "size": 390,
     "git_blob": "2ea84a437d448ff71b08df68fdd949d5cc4ebb64",
-    "sha256": null
+    "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"
    },
    {
     "path": "lm-mlx-4bit/processor_config.json",
     "size": 1192,
     "git_blob": "4498e844510b82e4f7ae9cf8490b3058c34e96df",
-    "sha256": null
+    "sha256": "d601e2fe0de1bc11852de3aa843f01a1677ca84f4dc743916c9ce4b8d30fb384"
    },
    {
     "path": "lm-mlx-4bit/tokenizer.json",
@@ -133,7 +133,7 @@
     "path": "lm-mlx-4bit/tokenizer_config.json",
     "size": 1167,
     "git_blob": "7e83666efc127b1b3af6a980a0d775562238ebe7",
-    "sha256": null
+    "sha256": "1c1b379d36cfe15f429377390bbd59f8668051231a5e1ffe0ea0ee32ca3f8937"
    }
   ]
  },

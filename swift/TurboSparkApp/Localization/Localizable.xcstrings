@@ -97664,6 +97664,137 @@
         }
       }
     },
+    "Cards": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بطاقات"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Karten"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cards"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tarjetas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cartes"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "כרטיסים"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "कार्ड"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kartu"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schede"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カード"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "카드"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kaarten"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Karty"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cartões"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Карточки"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kort"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kartlar"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Картки"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thẻ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "卡片"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "卡片"
+          }
+        }
+      }
+    },
     "Choose a section that starts within the song and ends after it starts.": {
       "extractionState": "manual",
       "localizations": {
@@ -597143,6 +597274,137 @@
         }
       }
     },
+    "The context window is too small for interactive cards, which add about 4,200 tokens to every request. Choose a larger context or another model.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نافذة السياق أصغر من أن تتسع للبطاقات التفاعلية، التي تضيف نحو 4200 رمز إلى كل طلب. اختر سياقًا أكبر أو نموذجًا آخر."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Kontextfenster ist zu klein für interaktive Karten, die jeder Anfrage etwa 4.200 Token hinzufügen. Wähle einen größeren Kontext oder ein anderes Modell."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The context window is too small for interactive cards, which add about 4,200 tokens to every request. Choose a larger context or another model."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La ventana de contexto es demasiado pequeña para las tarjetas interactivas, que añaden unos 4200 tokens a cada solicitud. Elige un contexto mayor u otro modelo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La fenêtre de contexte est trop petite pour les cartes interactives, qui ajoutent environ 4 200 jetons à chaque requête. Choisissez un contexte plus grand ou un autre modèle."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "חלון ההקשר קטן מדי לכרטיסים אינטראקטיביים, שמוסיפים כ-4,200 טוקנים לכל בקשה. בחרו הקשר גדול יותר או מודל אחר."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इंटरैक्टिव कार्ड के लिए संदर्भ विंडो बहुत छोटी है। ये हर अनुरोध में लगभग 4,200 टोकन जोड़ते हैं। बड़ा संदर्भ या कोई दूसरा मॉडल चुनें।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jendela konteks terlalu kecil untuk kartu interaktif, yang menambahkan sekitar 4.200 token ke setiap permintaan. Pilih konteks yang lebih besar atau model lain."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La finestra di contesto è troppo piccola per le schede interattive, che aggiungono circa 4.200 token a ogni richiesta. Scegli un contesto più ampio o un altro modello."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンテキストウィンドウが小さすぎるため、インタラクティブカードを使用できません。カードはリクエストごとに約 4,200 トークンを追加します。より大きいコンテキストか別のモデルを選んでください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "컨텍스트 창이 너무 작아 대화형 카드를 사용할 수 없습니다. 카드는 요청마다 약 4,200토큰을 추가합니다. 더 큰 컨텍스트나 다른 모델을 선택하세요."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Het contextvenster is te klein voor interactieve kaarten, die ongeveer 4.200 tokens toevoegen aan elk verzoek. Kies een grotere context of een ander model."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Okno kontekstu jest za małe na interaktywne karty, które dodają około 4200 tokenów do każdego żądania. Wybierz większy kontekst lub inny model."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A janela de contexto é pequena demais para os cartões interativos, que adicionam cerca de 4.200 tokens a cada solicitação. Escolha um contexto maior ou outro modelo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Окно контекста слишком мало для интерактивных карточек: они добавляют около 4200 токенов к каждому запросу. Выберите больший контекст или другую модель."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontextfönstret är för litet för interaktiva kort, som lägger till ungefär 4 200 token i varje förfrågan. Välj en större kontext eller en annan modell."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bağlam penceresi, her isteğe yaklaşık 4.200 token ekleyen etkileşimli kartlar için çok küçük. Daha büyük bir bağlam veya başka bir model seçin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вікно контексту замале для інтерактивних карток, які додають приблизно 4200 токенів до кожного запиту. Виберіть більший контекст або іншу модель."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cửa sổ ngữ cảnh quá nhỏ cho thẻ tương tác, vốn thêm khoảng 4.200 token vào mỗi yêu cầu. Hãy chọn ngữ cảnh lớn hơn hoặc mô hình khác."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上下文窗口太小，无法使用交互卡片。交互卡片会让每个请求增加约 4,200 个令牌。请选择更大的上下文或其他模型。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上下文視窗太小，無法使用互動卡片。互動卡片會讓每個請求增加約 4,200 個權杖。請選擇更大的上下文或其他模型。"
+          }
+        }
+      }
+    },
     "The continuation prompt no longer fits in the model context window.": {
       "extractionState": "manual",
       "localizations": {
@@ -737841,6 +738103,530 @@
           "stringUnit": {
             "state": "translated",
             "value": "此卡片過大，部分內容已省略。"
+          }
+        }
+      }
+    },
+    "Download and generate (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تنزيل وإنشاء (%@)"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laden und erzeugen (%@)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download and generate (%@)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descargar y generar (%@)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Télécharger et générer (%@)"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הורדה ויצירה (%@)"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "डाउनलोड करें और बनाएँ (%@)"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unduh dan buat (%@)"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scarica e genera (%@)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ダウンロードして生成（%@）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다운로드 후 생성(%@)"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloaden en genereren (%@)"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pobierz i wygeneruj (%@)"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Baixar e gerar (%@)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скачать и создать (%@)"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ladda ned och generera (%@)"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İndir ve oluştur (%@)"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завантажити й створити (%@)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tải và tạo (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下载并生成（%@）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下載並產生（%@）"
+          }
+        }
+      }
+    },
+    "Your song generates when the download finishes. Later edits apply to the next take.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تُنشأ أغنيتك عند اكتمال التنزيل. تنطبق التعديلات اللاحقة على النسخة التالية."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Song wird erzeugt, sobald der Download abgeschlossen ist. Spätere Änderungen gelten für den nächsten Take."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your song generates when the download finishes. Later edits apply to the next take."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tu canción se generará cuando termine la descarga. Los cambios posteriores se aplican a la siguiente toma."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Votre morceau sera généré une fois le téléchargement terminé. Les modifications ultérieures s'appliquent à la prise suivante."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "השיר ייווצר כשההורדה תסתיים. שינויים מאוחרים יותר יחולו על הטייק הבא."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "डाउनलोड पूरा होने पर आपका गाना बनेगा। बाद के बदलाव अगले टेक पर लागू होंगे।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagu Anda dibuat setelah unduhan selesai. Perubahan setelah ini berlaku untuk take berikutnya."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La canzone verrà generata al termine del download. Le modifiche successive valgono per il take seguente."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ダウンロードが完了すると曲を生成します。以後の編集は次のテイクに反映されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다운로드가 끝나면 곡을 생성합니다. 이후 편집은 다음 테이크에 적용됩니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je nummer wordt gegenereerd zodra de download klaar is. Latere wijzigingen gelden voor de volgende take."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Piosenka zostanie wygenerowana po zakończeniu pobierania. Późniejsze zmiany dotyczą następnej wersji."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sua música será gerada quando o download terminar. Alterações posteriores valem para a próxima tomada."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Песня будет создана, когда завершится скачивание. Последующие изменения применятся к следующему дублю."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Låten genereras när nedladdningen är klar. Senare ändringar gäller nästa tagning."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Şarkınız indirme bitince oluşturulur. Sonraki düzenlemeler bir sonraki çekimde geçerli olur."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пісню буде створено, коли завершиться завантаження. Подальші зміни застосуються до наступного дубля."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bài hát sẽ được tạo khi tải xong. Các chỉnh sửa sau đó áp dụng cho lượt thu tiếp theo."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下载完成后将生成歌曲。之后的修改会用于下一个版本。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下載完成後會產生歌曲。之後的修改會用於下一個版本。"
+          }
+        }
+      }
+    },
+    "A download stopped, so the song was not generated.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "توقف أحد التنزيلات، لذلك لم تُنشأ الأغنية."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Download wurde abgebrochen, daher wurde der Song nicht erzeugt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A download stopped, so the song was not generated."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se detuvo una descarga, así que no se generó la canción."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un téléchargement s'est arrêté, le morceau n'a donc pas été généré."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הורדה נעצרה, ולכן השיר לא נוצר."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "एक डाउनलोड रुक गया, इसलिए गाना नहीं बना।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unduhan terhenti, jadi lagu tidak dibuat."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un download si è interrotto, quindi la canzone non è stata generata."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ダウンロードが停止したため、曲は生成されませんでした。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다운로드가 중단되어 곡을 생성하지 않았습니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een download is gestopt, dus het nummer is niet gegenereerd."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pobieranie zostało przerwane, więc piosenka nie została wygenerowana."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um download foi interrompido, então a música não foi gerada."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скачивание остановилось, поэтому песня не создана."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En nedladdning avbröts, så låten genererades inte."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir indirme durduğu için şarkı oluşturulmadı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завантаження зупинилося, тому пісню не створено."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Một lượt tải đã dừng nên bài hát chưa được tạo."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下载已停止，因此未生成歌曲。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下載已停止，因此未產生歌曲。"
+          }
+        }
+      }
+    },
+    "The song was not generated because you changed the model or left Music. Its downloads continue.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم تُنشأ الأغنية لأنك غيّرت النموذج أو غادرت الموسيقى. تستمر تنزيلاتها."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Song wurde nicht erzeugt, weil du das Modell gewechselt oder Musik verlassen hast. Die Downloads laufen weiter."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The song was not generated because you changed the model or left Music. Its downloads continue."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se generó la canción porque cambiaste de modelo o saliste de Música. Sus descargas continúan."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le morceau n'a pas été généré, car vous avez changé de modèle ou quitté Musique. Ses téléchargements continuent."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "השיר לא נוצר כי החלפתם מודל או יצאתם ממוזיקה. ההורדות שלו נמשכות."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "गाना नहीं बना क्योंकि आपने मॉडल बदला या संगीत से बाहर गए। इसके डाउनलोड जारी हैं।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagu tidak dibuat karena Anda mengganti model atau meninggalkan Musik. Unduhannya tetap berlanjut."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La canzone non è stata generata perché hai cambiato modello o hai lasciato Musica. I download continuano."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モデルを変更したか「音楽」を離れたため、曲は生成されませんでした。ダウンロードは続行されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모델을 변경했거나 음악을 벗어나 곡을 생성하지 않았습니다. 다운로드는 계속됩니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Het nummer is niet gegenereerd omdat je het model hebt gewijzigd of Muziek hebt verlaten. De downloads gaan door."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Piosenka nie została wygenerowana, ponieważ zmieniono model lub opuszczono stronę Muzyka. Jej pobieranie trwa dalej."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A música não foi gerada porque você mudou o modelo ou saiu de Música. Os downloads dela continuam."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Песня не создана, потому что вы сменили модель или вышли из раздела «Музыка». Её файлы продолжают скачиваться."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Låten genererades inte eftersom du bytte modell eller lämnade Musik. Nedladdningarna fortsätter."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modeli değiştirdiğiniz veya Müzik'ten ayrıldığınız için şarkı oluşturulmadı. İndirmeler sürüyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пісню не створено, бо ви змінили модель або вийшли з розділу «Музика». Її файли завантажуються далі."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bài hát chưa được tạo vì bạn đã đổi mô hình hoặc rời Âm nhạc. Các lượt tải vẫn tiếp tục."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未生成歌曲，因为你更换了模型或离开了音乐页面。相关下载会继续。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未產生歌曲，因為你更換了模型或離開了音樂頁面。相關下載會繼續。"
           }
         }
       }

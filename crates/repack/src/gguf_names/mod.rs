@@ -272,7 +272,8 @@ pub fn map_gguf_name(name: &str, family: ModelFamily) -> Result<GgufMapping, Ggu
             | ModelFamily::UnlimitedOcr2
             | ModelFamily::Inkling2Loop
             // No GGUF exists; MLX-safetensors intake only.
-            | ModelFamily::MistralLarge5 => None,
+            | ModelFamily::MistralLarge5
+            | ModelFamily::AceFlashLoop => None,
         }
         .ok_or_else(unmapped);
     }
@@ -387,7 +388,8 @@ pub fn gguf_architecture(family: ModelFamily) -> Option<&'static str> {
         // support that is not there.
         | ModelFamily::Inkling2Loop
         // No GGUF conversion exists.
-        | ModelFamily::MistralLarge5 => None,
+        | ModelFamily::MistralLarge5
+        | ModelFamily::AceFlashLoop => None,
     }
 }
 

@@ -356,8 +356,9 @@ pub fn arch_from_gguf(header: &GgufHeader) -> Result<ArchConfig, GgufConfigError
         | ModelFamily::UnlimitedOcr2
         | ModelFamily::Inkling2Loop
         // No GGUF of `mistral_large5` exists; the MLX safetensors are the
-        // intake. Refuse, never invent.
-        | ModelFamily::MistralLarge5 => {
+        // intake. Refuse, never invent. The same holds for `ace_flash_loop`.
+        | ModelFamily::MistralLarge5
+        | ModelFamily::AceFlashLoop => {
             return Err(GgufConfigError::UnsupportedArchitecture {
                 architecture: architecture.to_string(),
             })

@@ -221,7 +221,13 @@ impl RealForwardRunner {
         if let Some(prefetch) = qwen.prefetch.as_ref() {
             prefetch.join(streamers);
         }
+        if let Some(looped) = qwen.looped.as_ref() {
+            looped.load_positions(position, 1)?;
+        }
         for layer in 0..arch.num_layers as usize {
+            if let Some(looped) = qwen.looped.as_ref() {
+                looped.encode(context, &pass, weights, index, &scratch.x, layer, 1)?;
+            }
             let input_norm = norm_view(
                 weights,
                 index,
