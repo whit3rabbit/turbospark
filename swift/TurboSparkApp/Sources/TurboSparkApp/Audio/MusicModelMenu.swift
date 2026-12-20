@@ -1,8 +1,8 @@
 import SwiftUI
 import TurboSpark
 
-/// The Music page's model choice. It lists both models whether or not they are
-/// installed, so the second one can be found and downloaded in place.
+/// The Music page's model choice. It lists every model whether or not it is
+/// installed, so the others can be found and downloaded in place.
 @MainActor
 struct MusicModelMenu: View {
     @ObservedObject var controller: AudioWorkspaceController
@@ -26,13 +26,22 @@ struct MusicModelMenu: View {
                 .help((controller.isBusy || controller.hasRecordingActivity)
                     ? Text("Cannot change model while audio is active or recording.", bundle: .module)
                     : Text("Music model", bundle: .module))
-            if controller.musicDescriptor.isAceStep && controller.musicMemoryAdvice.maxSupportedSeconds <= 0 {
-                Label { Text("This Mac does not have enough memory to run ACE-Step.", bundle: .module) }
+            if controller.musicDescriptor.takesSongSettings && controller.musicMemoryAdvice.maxSupportedSeconds <= 0 {
+                Label { tooLittleMemory }
                     icon: { Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true) }
                     .themedFont(.small).foregroundStyle(AppAttention.color)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if controller.availableProfiles.contains(where: { $0.family == MusicModelDescriptor.flashFamily }) {
+                ACEMusicAttribution()
+            }
         }
+    }
+
+    private var tooLittleMemory: Text {
+        controller.musicDescriptor.isAceStep
+            ? Text("This Mac does not have enough memory to run ACE-Step.", bundle: .module)
+            : Text("This Mac does not have enough memory to run ACE Music V1 Flash.", bundle: .module)
     }
 
     private func row(_ profile: AudioProfile) -> Text {

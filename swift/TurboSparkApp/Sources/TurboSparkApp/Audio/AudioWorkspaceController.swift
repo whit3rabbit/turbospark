@@ -370,7 +370,7 @@ final class AudioWorkspaceController: ObservableObject {
         !recipe.caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && musicSettingsValidationMessage == nil
             && (!isRestyling || recipe.restyle?.source != nil)
-            && (musicDescriptor.isAceStep
+            && (musicDescriptor.takesSongSettings
                 || recipe.effectiveMusicStepsOverride.map { (1...30).contains($0) } ?? true)
     }
     var musicMemoryAdvice: MusicMemoryAdvisor.Profile {
@@ -623,8 +623,8 @@ final class AudioWorkspaceController: ObservableObject {
         } else {
             recipe.speech = nil
         }
-        if profile.family == MusicModelDescriptor.aceStepFamily {
-            // ACE-Step sizes itself from the duration: no frame or context settings.
+        if MusicModelDescriptor.of(profile.family).takesSongSettings {
+            // The duration alone sizes these: no frame or context settings.
             applyAceStepDefaults()
         } else if task == .music || profile.identity.task == .music {
             let advice = musicMemoryAdvice

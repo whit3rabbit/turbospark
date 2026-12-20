@@ -131,8 +131,8 @@ extension AudioRecipe {
     /// Writes `preset` into a music recipe for the model of `family`. A style
     /// leaves the lyrics draft alone; an example replaces it.
     mutating func apply(_ preset: MusicStylePreset, family: String?) {
-        let isAceStep = MusicModelDescriptor.of(family).isAceStep
-        if isAceStep {
+        let takesSongSettings = MusicModelDescriptor.of(family).takesSongSettings
+        if takesSongSettings {
             caption = preset.description
             aceSettings.bpm = preset.bpm
             aceSettings.keyScale = preset.key
@@ -144,7 +144,7 @@ extension AudioRecipe {
         instrumental = preset.instrumental ? true : nil
         if let words = preset.lyrics {
             // The preset tags are single capitalized lines; MiniMax's are lowercase.
-            lyrics = isAceStep ? words : words
+            lyrics = takesSongSettings ? words : words
                 .split(separator: "\n", omittingEmptySubsequences: false)
                 .map { $0.hasPrefix("[") ? $0.lowercased() : String($0) }
                 .joined(separator: "\n")

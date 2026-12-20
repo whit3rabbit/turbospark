@@ -48,7 +48,7 @@ final class AudioMusicDiTTests: XCTestCase {
             XCTAssertEqual(controller.aceStepDiTProfiles.map(\.identity.alias), [sft, base, xlTurbo, xlSFT])
             XCTAssertTrue(controller.aceStepDiTProfiles.allSatisfy { !$0.capabilities.canRun })
             controller.selectPage(.music)
-            XCTAssertEqual(controller.availableProfiles.map(\.identity.alias), [ace, miniMax])
+            XCTAssertEqual(controller.availableProfiles.map(\.identity.alias), [ace, AudioWorkspaceController.flashMusicAlias, miniMax])
             controller.selectPage(.advanced)
             controller.selectTask(AudioTask.music.rawValue)
             XCTAssertFalse(controller.availableProfiles.contains { $0.family == dit })

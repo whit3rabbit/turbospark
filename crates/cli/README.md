@@ -7,7 +7,7 @@ Command-line binaries for [turbospark](https://github.com/whit3rabbit/turbospark
 - `turbospark-model`: Finds, inspects, and installs models.
 - `turbospark-check`: Generates text and runs interactive chat.
 - `turbospark-image`: Generates native diffusion images via Z-Image-Turbo.
-- `turbospark-music`: Generates music audio via MiniMax Music 3 (autoregressive backbone, flow-matching DiT, and vocoder) or ACE-Step 1.5 Turbo, chosen by the model directory.
+- `turbospark-music`: Generates music audio via MiniMax Music 3 (autoregressive backbone, flow-matching DiT, and vocoder), ACE-Step 1.5 Turbo or [ACE Music](https://acemusic.ai) V1 Flash, chosen by the model directory.
 - `turbospark-clone`: Zero-shot voice cloning and speech synthesis via MegaTTS3.
 - `turbospark-speak`: Speech synthesis with Fish Audio Drama 3, optionally in a cloned voice.
 - `turbospark-enhance`: Speech enhancement of a WAV file (inworld Voice Isolator, MossFormer2 SE), or vocal separation with `--task separate` (Mel-Band RoFormer).
@@ -97,6 +97,8 @@ turbospark-image generate --model ~/models/z-image-turbo \
 ### 4. `turbospark-music`
 
 Native music generation via MiniMax Music 3 (autoregressive backbone, flow-matching DiT, and vocoder) or ACE-Step 1.5 Turbo (`ace-step15-turbo`, requires `--duration`, or `--source <wav>` to restyle a song, with optional `--cover-strength` and `--cover-noise-strength`):
+
+ACE Music V1 Flash (`ace-music-v1-flash-4bit`) by [ACE Music](https://acemusic.ai) takes the caption, lyrics, `--duration`, `--language` and `--seed`, and refuses the other models' options. `turbospark-model pull-audio` prints its license terms and needs `--accept ace_music_flash_community_license`.
 
 ```sh
 turbospark-music generate --model minimax-music3-mxfp8 \

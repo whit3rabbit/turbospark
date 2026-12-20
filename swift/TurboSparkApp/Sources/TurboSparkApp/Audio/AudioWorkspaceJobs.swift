@@ -23,21 +23,23 @@ extension AudioWorkspaceController {
     /// the draft. The Instrumental switch keeps the draft in the editor.
     nonisolated static func musicLyrics(_ recipe: AudioRecipe, family: String?) -> String {
         let model = MusicModelDescriptor.of(family)
-        if recipe.instrumental == true || (model.isAceStep && isInstrumental(recipe.lyrics)) {
+        if recipe.instrumental == true || (model.takesSongSettings && isInstrumental(recipe.lyrics)) {
             return model.instrumentalToken
         }
         return effectiveLyrics(recipe.lyrics)
     }
 
     /// `base` shaped for the model that will run it. ACE-Step refuses frame,
-    /// context and step settings, and takes its own instead.
+    /// context and step settings, and takes its own instead. ACE Music V1
+    /// Flash takes only the musical ones.
     nonisolated static func musicRequest(
         _ base: AudioRequest, recipe: AudioRecipe, family: String,
         freshSeed: () -> UInt64 = { UInt64.random(in: 1...UInt64(UInt32.max)) }
     ) -> AudioRequest {
         var request = base
         request.lyrics = musicLyrics(recipe, family: family)
-        guard MusicModelDescriptor.of(family).isAceStep else { return request }
+        let model = MusicModelDescriptor.of(family)
+        guard model.takesSongSettings else { return request }
         let ace = recipe.ace ?? AudioAceStepSettings()
         request.maxFrames = nil
         request.contextSize = nil
@@ -47,6 +49,12 @@ extension AudioWorkspaceController {
         request.bpm = ace.bpm
         request.keyScale = ace.keyScale
         request.timeSignature = ace.timeSignature
+        guard model.isAceStep else {
+            // Flash decides a language it is not given.
+            if request.language == AudioAceStepSettings.unknownVocalLanguage { request.language = nil }
+            if (request.seed ?? 0) == 0 { request.seed = freshSeed() }
+            return request
+        }
         request.shift = ace.shift.map(Double.init)
         request.dcw = ace.dcw
         if ace.isGuided {

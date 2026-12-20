@@ -3,11 +3,12 @@ import XCTest
 
 @testable import TurboSparkApp
 
-/// The Music page's two models: which one is selected, what each is sent, and
+/// The Music page's models: which one is selected, what each is sent, and
 /// the limits and progress that differ between them.
 @MainActor
 final class AudioAceStepMusicTests: XCTestCase {
     private let ace = AudioWorkspaceController.aceStepMusicAlias
+    private let flash = AudioWorkspaceController.flashMusicAlias
     private let miniMax = AudioWorkspaceController.miniMaxMusicAlias
     private let gib: UInt64 = 1024 * 1024 * 1024
 
@@ -42,14 +43,14 @@ final class AudioAceStepMusicTests: XCTestCase {
 
     // MARK: - Selection
 
-    func testFreshMusicListsBothAndSelectsAceStepWithoutSavingAChoice() async throws {
+    func testFreshMusicListsEveryModelAndSelectsAceStepWithoutSavingAChoice() async throws {
         try await withController { controller in
             controller.selectPage(.music)
-            XCTAssertEqual(controller.availableProfiles.map(\.identity.alias), [ace, miniMax])
-            XCTAssertEqual(controller.pickerProfiles.map(\.identity.alias), [ace, miniMax])
+            XCTAssertEqual(controller.availableProfiles.map(\.identity.alias), [ace, flash, miniMax])
+            XCTAssertEqual(controller.pickerProfiles.map(\.identity.alias), [ace, flash, miniMax])
             XCTAssertEqual(controller.recipe.modelID, ace)
             XCTAssertEqual(controller.recipe.durationSeconds, 30)
-            XCTAssertEqual(controller.modelGate?.entries.map(\.identity.alias), [ace, miniMax])
+            XCTAssertEqual(controller.modelGate?.entries.map(\.identity.alias), [ace, flash, miniMax])
             controller.flushPreferences()
             XCTAssertNil(controller.preferences.selectedModels[AudioWorkspaceController.musicSelectionKey])
         }

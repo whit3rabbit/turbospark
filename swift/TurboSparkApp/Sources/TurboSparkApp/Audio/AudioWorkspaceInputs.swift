@@ -115,7 +115,7 @@ struct AudioMusicInputs: View {
             }
 
             if controller.selectedProfile != nil {
-                if controller.musicDescriptor.isAceStep {
+                if controller.musicDescriptor.takesSongSettings {
                     AceStepMusicalSettings(controller: controller)
                 }
                 DisclosureGroup {
@@ -132,6 +132,8 @@ struct AudioMusicInputs: View {
                             AceStepLoRASettings(controller: controller)
                             AceStepGenerationSettings(controller: controller)
                             AceStepDecoderSettings(model: model, controller: controller)
+                        } else if controller.musicDescriptor.takesSongSettings {
+                            MusicSeedSetting(controller: controller)
                         } else {
                             miniMaxSettings(advice)
                         }

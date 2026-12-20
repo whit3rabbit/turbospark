@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The lyrics disclosure of the music controls: an Instrumental switch that
-/// keeps the draft, the editor, the model's section tags, and for ACE-Step the
-/// vocal language.
+/// keeps the draft, the editor, the model's section tags, and the vocal language
+/// for a model that takes one.
 @MainActor
 struct MusicLyricsSection: View {
     @Environment(\.appTheme) private var theme
@@ -30,7 +30,7 @@ struct MusicLyricsSection: View {
                 }
                 editor
                 tags
-                if descriptor.isAceStep { vocalLanguage }
+                if descriptor.takesSongSettings { vocalLanguage }
             }
             .padding(.top, 8)
         } label: {

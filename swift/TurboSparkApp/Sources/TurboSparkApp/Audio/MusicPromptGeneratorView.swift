@@ -18,17 +18,17 @@ struct MusicPromptGeneratorView: View {
     private enum Tab { case style, lyrics }
 
     private var descriptor: MusicModelDescriptor { controller.musicDescriptor }
-    /// The chosen tempo, when it goes to ACE-Step's BPM setting.
+    /// The chosen tempo, when it goes to the model's BPM setting.
     private var aceBPM: Int? {
-        guard descriptor.isAceStep, let bpm = selection.bpm,
+        guard descriptor.takesSongSettings, let bpm = selection.bpm,
               AudioAceStepSettings.bpmRange.contains(bpm) else { return nil }
         return bpm
     }
-    /// ACE-Step takes the tempo as its own setting, so the number stays out of
-    /// its description.
+    /// A model that takes the tempo as its own setting gets a description
+    /// without the number.
     private var caption: String {
         var described = selection
-        if descriptor.isAceStep { described.bpm = nil }
+        if descriptor.takesSongSettings { described.bpm = nil }
         return MusicPromptBuilder.caption(for: described)
     }
     private var supportsLyrics: Bool { controller.selectedProfile?.capabilities.supportsLyrics == true }
@@ -121,7 +121,7 @@ struct MusicPromptGeneratorView: View {
                     Text(verbatim: "\(MusicPromptSelection.bpmRange.lowerBound)-\(MusicPromptSelection.bpmRange.upperBound)")
                         .themedFont(.small).foregroundStyle(.appSecondary)
                 }
-                if descriptor.isAceStep && selection.bpm != nil {
+                if descriptor.takesSongSettings && selection.bpm != nil {
                     Text("BPM goes to the BPM setting, not the description.", bundle: .module)
                         .themedFont(.small).foregroundStyle(.appSecondary)
                 }
@@ -276,7 +276,7 @@ struct MusicPromptGeneratorView: View {
                     tip("Put each section tag on its own line. Words on the same line as a tag are dropped.")
                     tip("Write for singing: short lines of similar length, in simple words.")
                     tip("Spell abbreviations and unusual names the way they should sound.")
-                    if descriptor.isAceStep {
+                    if descriptor.takesSongSettings {
                         tip("The duration sets the song length. Write about as many lines as it can hold.")
                     } else {
                         tip("Lyrics set the song length. Short lyrics make a short song, and the duration is only an upper bound.")

@@ -20,6 +20,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod ace_flash_install;
 pub mod audio_catalog;
 mod auth;
 mod catalog;

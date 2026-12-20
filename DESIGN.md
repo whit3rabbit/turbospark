@@ -303,8 +303,11 @@ Generate, and the take near its waveform and transcript.
   estimate and an exact duration field. Fold lyrics, frames, context, and
   sampling settings into disclosures. Put comparison beside the take list.
   Keep the Music model menu visible above the setup card, and outside the
-  installed model's disclosure, so the other model stays discoverable.
-  ACE-Step adds a "Musical settings" disclosure (BPM, key, time signature).
+  installed model's disclosure, so the other models stay discoverable. Under
+  it, keep the "ACE Music" credit and its link visible at all times: the ACE
+  Music V1 Flash license requires them, here and in the About panel.
+  ACE-Step and Flash add a "Musical settings" disclosure (BPM, key, time
+  signature).
   Starting points live in a Styles menu in the description header. With
   ACE-Step, a Create / Restyle pill leads the composer. Restyle puts the
   source song card (drop, import, library) and its two sliders above the

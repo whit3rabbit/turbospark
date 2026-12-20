@@ -3,16 +3,17 @@
 The three models of ACE Music V1 Flash: a language model writes a plan and
 music tokens from a caption and lyrics, a diffusion transformer turns the
 tokens into latents, and a decoder turns those into 48 kHz stereo. The
-drafter, the catalog row, the runner and every user-facing surface are
-separate work (see
-[the roadmap](../../../../../docs/audio/ace_music_flash.md)).
+drafter is not ported. By [ACE Music](https://acemusic.ai); what its license
+asks is in [its page](../../../../../docs/audio/ace_music_flash.md).
 
 Status: the transformer and the decoder run on the CPU (this module) and on
 Metal (`crates/runtime/src/ace_flash.rs`). The language model runs on Metal
 only (`crates/runtime/src/ace_flash_lm.rs`); its stage rules are here. All
 three match upstream's own MLX code on tiny seeded weights and on the
-released ones. One 30 second song has been rendered from text. Only tests
-call any of it, and [some things are not verified](#not-verified).
+released ones. `crates/runtime/src/ace_flash_song.rs` runs all three for the
+app, the command line and music sessions, and
+`crates/catalog/src/ace_flash_install.rs` installs them.
+[Some things are not verified](#not-verified).
 
 ## Pins
 

@@ -47,7 +47,7 @@ final class AudioMusicModelTests: XCTestCase {
             controller.recipe.caption = "Quiet piano"
             let profile = try XCTUnwrap(controller.selectedProfile)
             XCTAssertEqual(profile.identity.alias, turbo)
-            XCTAssertEqual(controller.availableProfiles.map(\.identity.alias), [ace, turbo])
+            XCTAssertEqual(controller.availableProfiles.map(\.identity.alias), [ace, AudioWorkspaceController.flashMusicAlias, turbo])
             XCTAssertGreaterThan(profile.downloadBytes, 0)
             XCTAssertEqual(controller.modelState(profile, download: nil), .notInstalled)
             XCTAssertFalse(controller.canRun)

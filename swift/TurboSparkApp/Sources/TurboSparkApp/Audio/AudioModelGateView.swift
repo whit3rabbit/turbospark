@@ -80,9 +80,8 @@ struct AudioModelGateView: View {
                 .themedFont(.small).foregroundStyle(.appSecondary)
             AudioModelFacts(profile: profile)
             if profile.residentMemoryBytes > Self.memoryBudgetBytes
-                || (profile.family == MusicModelDescriptor.aceStepFamily
-                    && MusicMemoryAdvisor.aceStepMaximumSeconds(
-                        physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory) <= 0) {
+                || (MusicModelDescriptor.of(profile.family).takesSongSettings
+                    && MusicMemoryAdvisor.evaluate(for: profile).maxSupportedSeconds <= 0) {
                 Label { Text("May not fit this Mac", bundle: .module) }
                     icon: { Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true) }
                     .themedFont(.small).foregroundStyle(AppAttention.color)

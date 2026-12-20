@@ -194,8 +194,10 @@ struct AudioItemDetailView: View {
                     if !item.recipe.lyrics.isEmpty { Text(item.recipe.lyrics).textSelection(.enabled) }
                     HStack { Text("Seed", bundle: .module); Text(verbatim: String(item.displaySeed)) }
                     if let ace = item.recipe.ace {
-                        aceSettings(ace, planned: item.recipe.plansWithLM(family: MusicModelDescriptor.aceStepFamily))
+                        aceSettings(ace, planned: item.recipe.plansWithLM(family: MusicModelDescriptor.aceStepFamily),
+                                    musicalOnly: item.modelFamily == MusicModelDescriptor.flashFamily)
                     }
+                    if item.modelFamily == MusicModelDescriptor.flashFamily { ACEMusicAttribution() }
                     if let parent = controller.items.first(where: { $0.id == item.sourceID }) {
                         Button { controller.select(parent) } label: {
                             Label { Text(parent.title) } icon: { Image(systemName: "arrow.turn.up.left") }
@@ -207,13 +209,21 @@ struct AudioItemDetailView: View {
     }
 
     /// ACE-Step's musical settings as the take asked for them. Unset values
-    /// were left to the model and are not shown.
-    @ViewBuilder private func aceSettings(_ ace: AudioAceStepSettings, planned: Bool) -> some View {
+    /// were left to the model and are not shown. `musicalOnly` drops what the
+    /// recipe carries for ACE-Step and a Flash take never used.
+    @ViewBuilder private func aceSettings(_ ace: AudioAceStepSettings, planned: Bool, musicalOnly: Bool) -> some View {
         if let bpm = ace.bpm { HStack { Text("BPM", bundle: .module); Text(verbatim: String(bpm)) } }
         if let key = ace.keyScale { HStack { Text("Key", bundle: .module); AudioAceStepSettings.keyName(key) } }
         if let meter = ace.timeSignature {
             HStack { Text("Time signature", bundle: .module); Text(verbatim: AudioAceStepSettings.meterName(meter)) }
         }
+        if let language = ace.vocalLanguage {
+            HStack { Text("Vocal language", bundle: .module); Text(verbatim: language) }
+        }
+        if !musicalOnly { aceStepOnlySettings(ace, planned: planned) }
+    }
+
+    @ViewBuilder private func aceStepOnlySettings(_ ace: AudioAceStepSettings, planned: Bool) -> some View {
         if let dit = ace.dit {
             HStack { Text("Model variant", bundle: .module); Text(verbatim: AceStepVariantSettings.name(dit)) }
         }
@@ -240,9 +250,6 @@ struct AudioItemDetailView: View {
             .help(Text(verbatim: lora))
         }
         if let shift = ace.shift { HStack { Text("Timestep shift", bundle: .module); Text(verbatim: String(shift)) } }
-        if let language = ace.vocalLanguage {
-            HStack { Text("Vocal language", bundle: .module); Text(verbatim: language) }
-        }
         if let variation = ace.variation {
             HStack {
                 Text("Variation strength", bundle: .module)

@@ -1,15 +1,16 @@
 import Foundation
 import TurboSpark
 
-/// The Music page's choice between its two models: which one is selected, when
+/// The Music page's choice between its models: which one is selected, when
 /// that choice is saved, and the duration each one was last used with.
 extension AudioWorkspaceController {
     nonisolated static let aceStepMusicAlias = "ace-step15-turbo"
+    nonisolated static let flashMusicAlias = "ace-music-v1-flash-4bit"
     nonisolated static let miniMaxMusicAlias = "minimax-music3-turbo-4bit-8step"
     nonisolated static let defaultMusicProfileAlias = aceStepMusicAlias
     /// What the Music page offers, in menu order. The other MiniMax quants stay
     /// usable from Advanced.
-    nonisolated static let curatedMusicAliases = [aceStepMusicAlias, miniMaxMusicAlias]
+    nonisolated static let curatedMusicAliases = [aceStepMusicAlias, flashMusicAlias, miniMaxMusicAlias]
     /// Its own key, so a pick here does not replace Advanced's saved choice.
     nonisolated static let musicSelectionKey = "music:page"
 
@@ -68,7 +69,7 @@ extension AudioWorkspaceController {
         guard let profile = selectedProfile else { return }
         let model = MusicModelDescriptor.of(profile.family)
         var seconds = preferences.musicDurations?[profile.family] ?? model.defaultDuration
-        if model.isAceStep && preferences.musicDurations?[profile.family] == nil {
+        if model.takesSongSettings && preferences.musicDurations?[profile.family] == nil {
             let limit = MusicMemoryAdvisor.evaluate(for: profile).maxSupportedSeconds
             if limit > 0 { seconds = min(seconds, limit) }
         }

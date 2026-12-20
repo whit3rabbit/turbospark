@@ -14,6 +14,15 @@ when this file gets updated relative to the version bump and the tag.
 ## [Unreleased]
 
 ### Added
+- ACE Music V1 Flash, a third music model, by [ACE Music](https://acemusic.ai):
+  a language model writes the song and a transformer renders it in 48 kHz
+  stereo, up to 10 minutes. It is in the app's Music page, `turbospark-music`
+  and music sessions as `ace-music-v1-flash-4bit`. ACE-Step 1.5 stays the
+  default. Its license terms are shown before the download. Metal only, and
+  slower than real time.
+- The app's audio downloads that convert files on this Mac (ACE Music V1 Flash,
+  Drama 3) now check for the space the conversion needs, not only the
+  download's size.
 - Interactive cards have 24 components instead of 11: rows, columns, grids and
   boxes, badges, lists, quotes, Markdown and code, text and number fields,
   radio buttons, and bar, line, area, pie, donut and scatter charts. Models

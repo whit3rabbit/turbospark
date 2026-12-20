@@ -95,6 +95,87 @@ enum MusicMemoryAdvisor {
         return nil
     }
 
+    // MARK: - ACE Music V1 Flash
+
+    /// `ace_flash_song::open_bytes` over the pinned files: the transformer
+    /// and the decoder.
+    static let flashOpenBytes: UInt64 = 5_875_962_576 + 724_341_928
+    /// What an open session holds, measured at 3.8 GiB on an M4 Max. The
+    /// runtime reads this off the process when a song starts.
+    static let flashHeldBytes: UInt64 = 4 << 30
+    /// `ace_flash_song::run_bytes`: a base, and what each second adds.
+    static let flashRunBaseBytes: UInt64 = 3 << 30
+    static let flashPerSecondBytes: UInt64 = 2 << 20
+    static let flashMinimumDuration = 10.0
+    static let flashMaximumDuration = 600.0
+    /// The model reads 4,096 characters, of which the headings it puts around
+    /// the description and the lyrics take 22 (`ace_flash::plan`).
+    static let flashMaximumCharacters = 4_096 - 22
+
+    /// The longest Flash take this Mac admits, or 0 when even the shortest
+    /// one does not fit. The runtime checks twice, before the models load and
+    /// before a song starts, and loading takes less than its estimate.
+    static func flashMaximumSeconds(physicalMemoryBytes: UInt64) -> Double {
+        let budget = admissionBudget(physicalMemoryBytes)
+        let fixed = flashHeldBytes + flashRunBaseBytes + aceStepAppReserveBytes
+        guard budget > fixed, budget >= flashOpenBytes + aceStepAppReserveBytes else { return 0 }
+        let seconds = Double((budget - fixed) / flashPerSecondBytes)
+        return seconds < flashMinimumDuration ? 0 : min(flashMaximumDuration, seconds)
+    }
+
+    private static func flashProfile(physicalMemoryBytes physical: UInt64) -> Profile {
+        let seconds = flashMaximumSeconds(physicalMemoryBytes: physical)
+        let physicalGib = Double(physical) / (1024 * 1024 * 1024)
+        let summary = seconds > 0
+            ? String(
+                format: AppStrings.localized("%.0f GB Unified Memory - ACE Music V1 Flash takes up to %.0f seconds"),
+                physicalGib, seconds)
+            : String(
+                format: AppStrings.localized("%.0f GB Unified Memory - not enough to run ACE Music V1 Flash"),
+                physicalGib)
+        return Profile(
+            physicalMemoryBytes: physical,
+            budgetBytes: admissionBudget(physical),
+            modelResidentBytes: flashOpenBytes,
+            maxModelContextTokens: 0,
+            maxModelFrames: Int(flashMaximumDuration * defaultFrameRate),
+            frameRate: defaultFrameRate,
+            maxSupportedFrames: Int(seconds * defaultFrameRate),
+            maxSupportedSeconds: seconds,
+            canSupportMaxContext: seconds >= flashMaximumDuration,
+            tierSummary: summary
+        )
+    }
+
+    private static func validateFlash(recipe: AudioRecipe, physicalMemoryBytes: UInt64) -> String? {
+        let duration = recipe.durationSeconds
+        let limit = flashMaximumSeconds(physicalMemoryBytes: physicalMemoryBytes)
+        guard limit > 0 else {
+            return AppStrings.localized("This Mac does not have enough memory to run ACE Music V1 Flash.")
+        }
+        guard duration.isFinite, duration >= flashMinimumDuration else {
+            return AppStrings.localized("ACE Music V1 Flash takes are at least 10 seconds.")
+        }
+        if duration > limit {
+            return String(
+                format: AppStrings.localized("ACE Music V1 Flash takes on this Mac are at most %.0f seconds."), limit)
+        }
+        if let bpm = recipe.ace?.bpm, !AudioAceStepSettings.bpmRange.contains(bpm) {
+            return AppStrings.localized("BPM must be between 30 and 300.")
+        }
+        // The runtime counts Unicode scalars, and refuses longer text rather
+        // than cut lyrics.
+        let text = recipe.caption.unicodeScalars.count
+            + (recipe.instrumental == true ? 0 : recipe.lyrics.unicodeScalars.count)
+        if text > flashMaximumCharacters {
+            return String(
+                format: AppStrings.localized(
+                    "ACE Music V1 Flash reads up to %lld characters of description and lyrics together."),
+                Int64(flashMaximumCharacters))
+        }
+        return nil
+    }
+
     struct Profile: Sendable, Equatable {
         let physicalMemoryBytes: UInt64
         let budgetBytes: UInt64
@@ -169,6 +250,9 @@ enum MusicMemoryAdvisor {
     ) -> Profile {
         if audioProfile?.family == MusicModelDescriptor.aceStepFamily {
             return aceStepProfile(physicalMemoryBytes: physical)
+        }
+        if audioProfile?.family == MusicModelDescriptor.flashFamily {
+            return flashProfile(physicalMemoryBytes: physical)
         }
         let metalDevice = MTLCreateSystemDefaultDevice()
         let workingSet = metalDevice?.recommendedMaxWorkingSetSize ?? (physical * 3 / 4)
@@ -260,6 +344,9 @@ enum MusicMemoryAdvisor {
     ) -> String? {
         if profile?.family == MusicModelDescriptor.aceStepFamily {
             return validateAceStep(recipe: recipe, physicalMemoryBytes: physicalMemoryBytes)
+        }
+        if profile?.family == MusicModelDescriptor.flashFamily {
+            return validateFlash(recipe: recipe, physicalMemoryBytes: physicalMemoryBytes)
         }
         let mem = evaluate(for: profile, physicalMemoryBytes: physicalMemoryBytes)
         let duration = recipe.durationSeconds

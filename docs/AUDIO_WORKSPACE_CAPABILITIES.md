@@ -65,6 +65,7 @@ use the same native service without changing their public result shape.
 | [tts/omnivoice](../crates/audio/src/tts/omnivoice/README.md) | `synthesize`, `voice_clone` | Native session (Metal by default, portable CPU fallback) and `POST /v1/audio/speech` with optional reference; consent required for cloning; catalog rows `omnivoice-8bit` (default) and `omnivoice-bf16` (install terms required) |
 | [music/minimax_music3](../crates/audio/src/music/minimax_music3/mod.rs) | `generate_text` | Implemented, checkpoint/quality unqualified |
 | [music/ace_step15](../crates/audio/src/music/ace_step15/README.md) | `text2music`, restyle | Native music session on Metal (runtime `ace_step15`), catalog row `ace-step15-turbo`, `turbospark-music generate` (`--duration`, or `--source` to restyle a song), 48 kHz stereo; offered on the app's Music page (Create, and Restyle for sources of 6 to 300 s); `POST /v1/audio/generate` is documented for MiniMax Music 3 only (ACE-Step HTTP routing not confirmed) |
+| [music/ace_flash](../crates/audio/src/music/ace_flash/README.md) | text to music | Native music session on Metal (runtime `ace_flash`), catalog row `ace-music-v1-flash-4bit` (install terms required), `turbospark-music generate`, 48 kHz stereo; offered on the app's Music page; whole songs cannot be compared with upstream, quality unqualified; `POST /v1/audio/generate` is documented for MiniMax Music 3 only |
 | [sts/deepfilternet](../crates/audio/src/sts/deepfilternet/mod.rs) | `enhance` | No native runtime, admission, cancellation and Swift adapter has been qualified for this family |
 | [sts/dialogue_sidon](../crates/audio/src/sts/dialogue_sidon/mod.rs) | `extract_features`, `normalize_chunk`, `conditioning`, `sample_latents`, `decode_latents` | Concurrent source in progress; no complete separation entry point, native adapter or checkpoint qualification |
 | [sts/mel_roformer](../crates/audio/src/sts/mel_roformer/README.md) | `forward`, `separate` | Native `separation` task (portable CPU, cancel between chunks), catalog row `mel-roformer-vocals-v1`, Clean Up "Separate stems", `turbospark enhance --task separate`; reference parity only, SDR not measured |
@@ -103,6 +104,12 @@ use the same native service without changing their public result shape.
   lower bound), steps 1 through 30, and an optional seed. It emits interleaved
   44.1 kHz stereo. PCM delivery is bounded to 32,000 samples per callback and
   six minutes total; the model still materializes its bounded final waveform.
+- ACE Music V1 Flash accepts caption and lyrics (4,074 characters together),
+  `seed`, and optionally `duration_seconds` (to 600; unset, the model picks),
+  `language` (a short code), `bpm` (30 through 300), `key_scale` (a key and
+  mode) and `time_signature` (2, 3, 4 or 6). `steps` is unset or 16. It takes
+  no PCM, and refuses every other music setting. It emits interleaved 48 kHz
+  stereo under ACE-Step's output bound.
 - ACE-Step accepts caption, lyrics, `language` (default `en`),
   `duration_seconds` (required for text2music, above 0 through 600), and
   `seed`. A job with PCM restyles that song instead: `input_sample_rate`

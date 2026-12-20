@@ -106,7 +106,7 @@ final class AudioModelGateTests: XCTestCase {
     func testMusicGateHasBothModelsAndLiftsWhenOneIsInstalled() async throws {
         try await withController { controller in
             controller.selectPage(.music)
-            XCTAssertEqual(controller.modelGate?.entries.map(\.identity.alias), [ace, turbo])
+            XCTAssertEqual(controller.modelGate?.entries.map(\.identity.alias), [ace, AudioWorkspaceController.flashMusicAlias, turbo])
         }
         try await withController(installed: "[\(record(turbo, family: "minimax_music3"))]") { controller in
             controller.selectPage(.music)

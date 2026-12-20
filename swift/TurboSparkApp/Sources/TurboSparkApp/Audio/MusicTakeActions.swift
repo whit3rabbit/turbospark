@@ -4,8 +4,8 @@ import SwiftUI
 enum MusicTakeOrder: Hashable, Sendable { case newest, favorites }
 
 extension AudioLibraryItem {
-    /// The seed the take really ran with. ACE-Step draws one for a request of
-    /// 0 and records it in `resolvedSeed`; the recipe keeps the 0 it asked for.
+    /// The seed the take really ran with. A request of 0 draws one for
+    /// ACE-Step and Flash and records it in `resolvedSeed`; the recipe keeps the 0 it asked for.
     var displaySeed: UInt64 { resolvedSeed ?? recipe.seed }
 }
 
@@ -63,10 +63,12 @@ extension AudioWorkspaceController {
     nonisolated static func replayInputs(_ restored: AudioRecipe, of item: AudioLibraryItem,
                                          variation: AudioMusicVariation?) -> AudioRecipe {
         var inputs = restored
-        guard item.modelFamily == MusicModelDescriptor.aceStepFamily else { return inputs }
-        // ACE-Step drew a seed for a take that asked for 0; replaying uses it
+        let model = MusicModelDescriptor.of(item.modelFamily)
+        guard model.takesSongSettings else { return inputs }
+        // A seed was drawn for a take that asked for 0; replaying uses it
         // and leaves the editor's 0 alone.
         if inputs.seed == 0, let seed = item.resolvedSeed { inputs.seed = seed }
+        guard model.isAceStep else { return inputs }
         // A variation, the take's own or a new one, needs the noise seed it
         // varies fixed. A variation of a variation varies the same base seed.
         if let variation = variation ?? item.recipe.ace?.variation {

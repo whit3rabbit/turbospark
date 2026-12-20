@@ -1,11 +1,12 @@
-# ACE Music v1 Flash: roadmap, not shipped
+# ACE Music v1 Flash: what it took, and its license
 
-Status: the language model, the DiT and the audio decoder are ported and
-match upstream's MLX code on the released weights
-([port and parity](../../crates/audio/src/music/ace_flash/README.md)). Only
-tests run them. There is no drafter, catalog row, download or app surface.
-This page records what a port would take and what its weights license asks, so
-the decision can be made with the facts in one place. Sources: the code repository
+Status: shipped as the catalog model `ace-music-v1-flash-4bit`, in the app's
+Music page, `turbospark-music` and music sessions
+([surfaces](music.md#ace-music-v1-flash-ace_flash)). The language model, the DiT
+and the audio decoder match upstream's MLX code on the released weights
+([port and parity](../../crates/audio/src/music/ace_flash/README.md)). There is
+no drafter, and a song plays only once it is finished.
+This page records what the port took and what the weights license asks. Sources: the code repository
 [ACE-Music/ACE-Music-V1-Flash](https://github.com/ACE-Music/ACE-Music-V1-Flash)
 at `5ea44b70` (Apache 2.0), its `docs/HOW_IT_WORKS.md`, and the weights
 license at `hf://models/ACE-Music/ACE-Music-V1-Flash/LICENSE` as read on
@@ -41,7 +42,9 @@ drafter, DSpark, proposes several music tokens from the LM's hidden state
 and the LM verifies them in one pass (upstream reports 81 to 166 tokens/s
 on an M5 Max, C++ backend).
 
-## What we could reuse
+## What the port could reuse
+
+Written before the port, and kept as its record.
 
 | Need | Existing piece | Gap |
 |---|---|---|
@@ -59,8 +62,8 @@ as `penalty^count`, the DiT and decoder, then the drafter.
 
 ## Phases
 
-Phases 0 to 2 and the language model of phase 3 are done. Streaming windows
-while the language model still writes is not.
+Phases 0 to 2, the language model of phase 3 and phase 5 are done. Streaming
+windows while the language model still writes is not, nor is phase 4.
 
 0. Pins: weights revision, per-file SHA-256, license decision recorded.
 1. PyTorch CPU oracles writing `.npy` goldens: LM logits for N steps at
@@ -79,23 +82,27 @@ while the language model still writes is not.
   oracle must name which backend it follows.
 - A wrong family yields fluent, wrong music. Family dispatch is the main
   correctness hazard, as for text models.
-- Memory: three resident 2B-class models plus the decoder. No estimate is
-  given here until a measured row exists.
 
 ## License obligations (weights)
 
 The code is Apache 2.0. The weights are under the "ACE Music v1 Flash
-Community License Agreement" (TimeDomain, Inc.). What it would require of
-TurboSpark:
+Community License Agreement" (TimeDomain, Inc.). What it requires of
+TurboSpark, and where that is met:
 
 - **Section 3, attribution link.** Any product that uses the weights and is
   offered to others must show the text "ACE Music" linked to
   https://acemusic.ai on the screen where users create or play music (or a
   header, footer or sidebar that stays visible there), on the about or
   credits page, in CLI help or version output and docs, and on the main
-  download page or README. It must be legible and not hover-only.
+  download page or README. It must be legible and not hover-only. Met by
+  `ACEMusicAttribution` (Music page, take details, About panel),
+  `turbospark-music --help`, these docs and the repository README. Removing one
+  of them while Flash is offered breaks the license.
 - **Section 3, distribution.** Ship the Agreement, mark modified files, and
-  include a NOTICE file with the text Section 3.3 gives.
+  include a NOTICE file with the text Section 3.3 gives. TurboSpark does not
+  distribute the weights: each user downloads them from Hugging Face. The
+  install still keeps `LICENSE` and writes that `NOTICE`
+  (`crates/catalog/src/ace_flash_install.rs`).
 - **Section 4.2, revenue.** Above USD 500,000 annual revenue (with
   affiliates) a separate written license is needed after 90 days.
 - **Section 4.3, music generation services.** An API, SDK, hosting service,
@@ -104,15 +111,16 @@ TurboSpark:
   of a product whose main purpose is something else. TurboSpark's Music page
   sits inside a general local-model app, and its server exposes
   `/v1/audio/generate`; whether either counts as a music generation service
-  is a legal question to settle before any code.
+  is a legal question. The maintainer accepted the terms on the reading that
+  it is not one; no lawyer has reviewed that.
 - **Section 5.2.** Users must be bound to terms at least as protective as
   Section 5 and the Acceptable Use Policy (Exhibit A), which bans imitating
-  a real singer's voice without consent, among others.
+  a real singer's voice without consent, among others. The catalog row carries
+  these as terms (`ace_music_flash_community_license`) that the app and
+  `pull-audio` require before any download.
 - **Section 5.3.** No training or distilling other models on the weights or
   their outputs.
 - **Section 10 and Exhibit B.** The LM derives from Qwen3.5-2B-Base (Apache
   2.0); its notices travel with the files.
 
-Open decision for the maintainer: accept these terms (with legal review of
-4.3 and the server route) or keep Flash out. Nothing users can
-reach is built until then.
+The maintainer chose to accept these terms and ship Flash behind them.

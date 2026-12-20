@@ -3014,6 +3014,87 @@
       }
     },
     {
+      "alias": "ace-music-v1-flash-4bit",
+      "source": {
+        "repository": "ACE-Music/ACE-Music-V1-Flash",
+        "revision": "24af681c6be59f85cca8213a898de2e0b854ea04"
+      },
+      "metadata": {
+        "task": "music",
+        "family": "ace_flash",
+        "display_name": "ACE Music V1 Flash (4-bit)",
+        "required_files": [
+          "LICENSE",
+          "LICENSE-APACHE-2.0.txt",
+          "config.json",
+          "decoder/config.json",
+          "decoder/weights.safetensors",
+          "dit/config.json",
+          "dit/tokenizer/tokenizer.json",
+          "dit/tokenizer/tokenizer_config.json",
+          "dit/weights.safetensors"
+        ],
+        "sample_rate": 48000,
+        "channels": 2,
+        "languages": [],
+        "voices": [],
+        "max_input_seconds": 600,
+        "acknowledgments": [
+          {
+            "id": "ace_music_flash_community_license",
+            "summary": "ACE Music V1 Flash is licensed under the ACE Music v1 Flash Community License Agreement from TimeDomain, Inc. You may use it and the songs you make commercially while your annual revenue, with affiliates, is under USD 500,000. Offering it to others as a music generation service, such as a website, app or API built mainly to make music, needs a separate written license from TimeDomain at any revenue. Do not use the model or its songs to train or improve another AI model. Do not imitate a real person's voice or likeness without their consent, or infringe anyone's rights; the full rules are in the license's Acceptable Use Policy. You are responsible for the songs you make. The license text is installed with the model."
+          }
+        ]
+      },
+      "assets": [
+        {
+          "path": "LICENSE",
+          "size": 14145,
+          "sha256": "a1a67b8bb86ac2b13a203a5029acf119c79b72f6e7c8715d848d5fe1316a4f16"
+        },
+        {
+          "path": "LICENSE-APACHE-2.0.txt",
+          "size": 11358,
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "path": "config.json",
+          "size": 1304,
+          "sha256": "5b421ab6ad6abcdfa6ca82b9025d7fb8e2492f9b3cc0650544e4cea8ea639c6c"
+        },
+        {
+          "path": "decoder/config.json",
+          "size": 144,
+          "sha256": "f1a440488800691f618fa7a8141dab9802a286f539e0a1ab6be0c885f36fd080"
+        },
+        {
+          "path": "decoder/weights.safetensors",
+          "size": 724341928,
+          "sha256": "e36eb8810b8eb80ab82de01996c911a3633eeb4b7ddb0c54c7ca469219790d77"
+        },
+        {
+          "path": "dit/config.json",
+          "size": 2580,
+          "sha256": "4a99c114858753c95bc1a11f5a5abcb3b5d3373dd9adbc8c4575ba08682979b4"
+        },
+        {
+          "path": "dit/tokenizer/tokenizer.json",
+          "size": 12807982,
+          "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+        },
+        {
+          "path": "dit/tokenizer/tokenizer_config.json",
+          "size": 16709,
+          "sha256": "49e2b6e395f959f077f1e992b338919c0d4a9732fc6e613995e06557f843500c"
+        },
+        {
+          "path": "dit/weights.safetensors",
+          "size": 5875962576,
+          "sha256": "338b34787ac0dd4b35310de62f6025bd0a1fd4a33e89daf0aa602cc2f1252db9"
+        }
+      ]
+    },
+    {
       "alias": "ace-step15-turbo",
       "source": {
         "repository": "ACE-Music/Ace-Step1.5",

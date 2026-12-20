@@ -738630,6 +738630,1054 @@
           }
         }
       }
+    },
+    "This Mac does not have enough memory to run ACE Music V1 Flash.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يحتوي هذا الـ Mac على ذاكرة كافية لتشغيل ACE Music V1 Flash."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Mac hat nicht genug Arbeitsspeicher, um ACE Music V1 Flash auszuführen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac does not have enough memory to run ACE Music V1 Flash."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este Mac no tiene memoria suficiente para ejecutar ACE Music V1 Flash."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce Mac n'a pas assez de mémoire pour exécuter ACE Music V1 Flash."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "אין ב-Mac הזה מספיק זיכרון להרצת ACE Music V1 Flash."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इस Mac में ACE Music V1 Flash चलाने के लिए पर्याप्त मेमोरी नहीं है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac ini tidak memiliki cukup memori untuk menjalankan ACE Music V1 Flash."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo Mac non ha memoria sufficiente per eseguire ACE Music V1 Flash."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacにはACE Music V1 Flashを実行できるだけのメモリがありません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 Mac에는 ACE Music V1 Flash를 실행할 만큼의 메모리가 없습니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze Mac heeft niet genoeg geheugen om ACE Music V1 Flash uit te voeren."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ten Mac ma za mało pamięci, aby uruchomić ACE Music V1 Flash."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este Mac não tem memória suficiente para executar o ACE Music V1 Flash."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На этом Mac недостаточно памяти для запуска ACE Music V1 Flash."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den här Macen har inte tillräckligt med minne för att köra ACE Music V1 Flash."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu Mac'te ACE Music V1 Flash'i çalıştırmak için yeterli bellek yok."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На цьому Mac недостатньо пам'яті для запуску ACE Music V1 Flash."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy Mac này không đủ bộ nhớ để chạy ACE Music V1 Flash."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 Mac 的内存不足，无法运行 ACE Music V1 Flash。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台 Mac 的記憶體不足，無法執行 ACE Music V1 Flash。"
+          }
+        }
+      }
+    },
+    "%.0f GB Unified Memory - ACE Music V1 Flash takes up to %.0f seconds": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f غ.ب ذاكرة موحدة - نسخ ACE Music V1 Flash حتى %.0f ثانية"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB Unified Memory - ACE Music V1 Flash-Takes bis zu %.0f Sekunden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB Unified Memory - ACE Music V1 Flash takes up to %.0f seconds"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB de memoria unificada: tomas de ACE Music V1 Flash de hasta %.0f segundos"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f Go de mémoire unifiée - prises ACE Music V1 Flash jusqu'à %.0f secondes"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB זיכרון מאוחד - טייקים של ACE Music V1 Flash עד %.0f שניות"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB एकीकृत मेमोरी - ACE Music V1 Flash के टेक %.0f सेकंड तक"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB Memori Terpadu - take ACE Music V1 Flash hingga %.0f detik"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB memoria unificata - take ACE Music V1 Flash fino a %.0f secondi"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB 統合メモリ - ACE Music V1 Flashのテイクは最長 %.0f 秒"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB 통합 메모리 - ACE Music V1 Flash 테이크 최대 %.0f초"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB Unified Memory - ACE Music V1 Flash-takes tot %.0f seconden"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB pamięci zunifikowanej - wersje ACE Music V1 Flash do %.0f sekund"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB de Memória Unificada - tomadas do ACE Music V1 Flash de até %.0f segundos"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f ГБ объединенной памяти: дубли ACE Music V1 Flash до %.0f секунд"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB enhetligt minne - ACE Music V1 Flash-tagningar på upp till %.0f sekunder"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB Birleşik Bellek - ACE Music V1 Flash çekimleri en fazla %.0f saniye"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f ГБ об'єднаної пам'яті: дублі ACE Music V1 Flash до %.0f секунд"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB Bộ nhớ hợp nhất - lượt thu ACE Music V1 Flash dài tối đa %.0f giây"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB 统一内存 - ACE Music V1 Flash 单次生成最长 %.0f 秒"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB 統一記憶體 - ACE Music V1 Flash 單次生成最長 %.0f 秒"
+          }
+        }
+      }
+    },
+    "%.0f GB Unified Memory - not enough to run ACE Music V1 Flash": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f غ.ب ذاكرة موحدة - لا تكفي لتشغيل ACE Music V1 Flash"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB Unified Memory - nicht genug, um ACE Music V1 Flash auszuführen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB Unified Memory - not enough to run ACE Music V1 Flash"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB de memoria unificada: insuficiente para ejecutar ACE Music V1 Flash"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f Go de mémoire unifiée - insuffisant pour exécuter ACE Music V1 Flash"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB זיכרון מאוחד - לא מספיק להרצת ACE Music V1 Flash"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB एकीकृत मेमोरी - ACE Music V1 Flash चलाने के लिए पर्याप्त नहीं"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB Memori Terpadu - tidak cukup untuk menjalankan ACE Music V1 Flash"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB memoria unificata - insufficiente per eseguire ACE Music V1 Flash"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB 統合メモリ - ACE Music V1 Flashの実行には不足しています"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB 통합 메모리 - ACE Music V1 Flash를 실행하기에 부족함"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB Unified Memory - niet genoeg om ACE Music V1 Flash uit te voeren"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB pamięci zunifikowanej - za mało, aby uruchomić ACE Music V1 Flash"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB de Memória Unificada - insuficiente para executar o ACE Music V1 Flash"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f ГБ объединенной памяти: недостаточно для запуска ACE Music V1 Flash"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB enhetligt minne - räcker inte för att köra ACE Music V1 Flash"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB Birleşik Bellek - ACE Music V1 Flash'i çalıştırmak için yeterli değil"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f ГБ об'єднаної пам'яті: недостатньо для запуску ACE Music V1 Flash"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB Bộ nhớ hợp nhất - không đủ để chạy ACE Music V1 Flash"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB 统一内存 - 不足以运行 ACE Music V1 Flash"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.0f GB 統一記憶體 - 不足以執行 ACE Music V1 Flash"
+          }
+        }
+      }
+    },
+    "ACE Music V1 Flash takes are at least 10 seconds.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا تقل مدة نسخ ACE Music V1 Flash عن 10 ثوانٍ."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash-Takes sind mindestens 10 Sekunden lang."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash takes are at least 10 seconds."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Las tomas de ACE Music V1 Flash duran al menos 10 segundos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les prises ACE Music V1 Flash durent au moins 10 secondes."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "טייקים של ACE Music V1 Flash נמשכים לפחות 10 שניות."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash के टेक कम से कम 10 सेकंड के होते हैं।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take ACE Music V1 Flash berdurasi minimal 10 detik."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I take di ACE Music V1 Flash durano almeno 10 secondi."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flashのテイクは10秒以上です。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash 테이크는 최소 10초입니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash-takes duren minstens 10 seconden."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wersje ACE Music V1 Flash trwają co najmniej 10 sekund."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As tomadas do ACE Music V1 Flash têm pelo menos 10 segundos."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дубли ACE Music V1 Flash длятся не менее 10 секунд."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash-tagningar är minst 10 sekunder långa."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash çekimleri en az 10 saniyedir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дублі ACE Music V1 Flash тривають щонайменше 10 секунд."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mỗi lượt thu ACE Music V1 Flash dài ít nhất 10 giây."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash 单次生成时长至少为 10 秒。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash 單次生成長度至少為 10 秒。"
+          }
+        }
+      }
+    },
+    "ACE Music V1 Flash takes on this Mac are at most %.0f seconds.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا تزيد مدة نسخ ACE Music V1 Flash على هذا الـ Mac عن %.0f ثانية."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash-Takes sind auf diesem Mac höchstens %.0f Sekunden lang."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash takes on this Mac are at most %.0f seconds."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En este Mac, las tomas de ACE Music V1 Flash duran como máximo %.0f segundos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sur ce Mac, les prises ACE Music V1 Flash durent au maximum %.0f secondes."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ב-Mac הזה טייקים של ACE Music V1 Flash נמשכים לכל היותר %.0f שניות."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इस Mac पर ACE Music V1 Flash के टेक अधिकतम %.0f सेकंड के होते हैं।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Di Mac ini, take ACE Music V1 Flash berdurasi maksimal %.0f detik."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Su questo Mac i take di ACE Music V1 Flash durano al massimo %.0f secondi."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacでは、ACE Music V1 Flashのテイクは最長%.0f秒です。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 Mac에서 ACE Music V1 Flash 테이크는 최대 %.0f초입니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash-takes duren op deze Mac hooguit %.0f seconden."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Na tym Macu wersje ACE Music V1 Flash trwają maksymalnie %.0f sekund."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neste Mac, as tomadas do ACE Music V1 Flash têm no máximo %.0f segundos."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На этом Mac дубли ACE Music V1 Flash длятся не более %.0f секунд."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash-tagningar på den här Macen är högst %.0f sekunder långa."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu Mac'te ACE Music V1 Flash çekimleri en fazla %.0f saniyedir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На цьому Mac дублі ACE Music V1 Flash тривають не довше ніж %.0f секунд."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trên máy Mac này, mỗi lượt thu ACE Music V1 Flash dài tối đa %.0f giây."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在这台 Mac 上，ACE Music V1 Flash 单次生成时长最多为 %.0f 秒。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在這台 Mac 上，ACE Music V1 Flash 單次生成長度最多為 %.0f 秒。"
+          }
+        }
+      }
+    },
+    "ACE Music V1 Flash model by:": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نموذج ACE Music V1 Flash من:"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash-Modell von:"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash model by:"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modelo ACE Music V1 Flash de:"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modèle ACE Music V1 Flash par :"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "המודל ACE Music V1 Flash מאת:"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash मॉडल के निर्माता:"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model ACE Music V1 Flash oleh:"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modello ACE Music V1 Flash di:"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash モデルの提供元:"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash 모델 제공:"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash-model van:"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model ACE Music V1 Flash od:"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modelo ACE Music V1 Flash por:"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Модель ACE Music V1 Flash создана:"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash-modell av:"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash modelinin sahibi:"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Модель ACE Music V1 Flash створена:"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mô hình ACE Music V1 Flash của:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash 模型提供方："
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash 模型提供者："
+          }
+        }
+      }
+    },
+    "ACE Music V1 Flash reads up to %lld characters of description and lyrics together.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يقرأ ACE Music V1 Flash ما يصل إلى %lld حرفًا من الوصف والكلمات معًا."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash liest höchstens %lld Zeichen, Beschreibung und Liedtext zusammen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash reads up to %lld characters of description and lyrics together."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash lee hasta %lld caracteres entre descripción y letra."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash lit jusqu’à %lld caractères, description et paroles comprises."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash קורא עד %lld תווים של תיאור ומילים יחד."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash विवरण और बोल मिलाकर अधिकतम %lld अक्षर पढ़ता है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash membaca hingga %lld karakter deskripsi dan lirik sekaligus."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash legge fino a %lld caratteri tra descrizione e testo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash が読み取れるのは、説明と歌詞を合わせて %lld 文字までです。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash는 설명과 가사를 합쳐 최대 %lld자까지 읽습니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash leest maximaal %lld tekens aan beschrijving en songtekst samen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash czyta do %lld znaków opisu i tekstu piosenki łącznie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash lê até %lld caracteres, somando descrição e letra."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash читает не более %lld символов описания и текста песни вместе."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash läser högst %lld tecken av beskrivning och sångtext tillsammans."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash, açıklama ve sözler birlikte en fazla %lld karakter okur."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash читає не більше %lld символів опису й тексту пісні разом."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash đọc tối đa %lld ký tự, gồm cả mô tả và lời bài hát."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash 最多读取 %lld 个字符（描述与歌词合计）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash 最多讀取 %lld 個字元（描述與歌詞合計）。"
+          }
+        }
+      }
+    },
+    "ACE Music V1 Flash is released by TimeDomain, Inc. under the ACE Music v1 Flash Community License. You may use it and your songs commercially while your yearly revenue, with affiliates, is under USD 500,000. A website, app or API built mainly to make music needs a separate license. Do not use the model or its songs to train another AI model. Do not imitate a real person's voice without their consent. You must follow the license's Acceptable Use Policy. The full license is installed with the model.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تنشر شركة TimeDomain, Inc. نموذج ACE Music V1 Flash بموجب ACE Music v1 Flash Community License. يمكنك استخدام النموذج وأغانيك تجاريًا ما دامت إيراداتك السنوية، بما فيها إيرادات الشركات التابعة، أقل من 500,000 دولار أمريكي. يحتاج أي موقع أو تطبيق أو واجهة API مخصصة أساسًا لصنع الموسيقى إلى ترخيص منفصل. لا تستخدم النموذج أو أغانيه لتدريب نموذج ذكاء اصطناعي آخر. لا تقلّد صوت شخص حقيقي دون موافقته. يجب عليك الالتزام بسياسة الاستخدام المقبول الواردة في الترخيص. يُثبَّت نص الترخيص الكامل مع النموذج."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash wird von TimeDomain, Inc. unter der ACE Music v1 Flash Community License veröffentlicht. Du darfst das Modell und deine Songs kommerziell nutzen, solange dein Jahresumsatz einschließlich verbundener Unternehmen unter 500.000 USD liegt. Eine Website, App oder API, die hauptsächlich Musik erzeugt, braucht eine gesonderte Lizenz. Trainiere mit dem Modell oder seinen Songs kein anderes KI-Modell. Ahme die Stimme einer realen Person nicht ohne deren Einwilligung nach. Du musst die Richtlinie zur zulässigen Nutzung der Lizenz einhalten. Die vollständige Lizenz wird mit dem Modell installiert."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash is released by TimeDomain, Inc. under the ACE Music v1 Flash Community License. You may use it and your songs commercially while your yearly revenue, with affiliates, is under USD 500,000. A website, app or API built mainly to make music needs a separate license. Do not use the model or its songs to train another AI model. Do not imitate a real person's voice without their consent. You must follow the license's Acceptable Use Policy. The full license is installed with the model."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TimeDomain, Inc. publica ACE Music V1 Flash bajo la ACE Music v1 Flash Community License. Puedes usar el modelo y tus canciones con fines comerciales mientras tus ingresos anuales, incluidos los de tus filiales, sean inferiores a 500 000 USD. Un sitio web, una app o una API creados principalmente para hacer música necesitan una licencia aparte. No uses el modelo ni sus canciones para entrenar otro modelo de IA. No imites la voz de una persona real sin su consentimiento. Debes cumplir la Política de uso aceptable de la licencia. La licencia completa se instala con el modelo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash est publié par TimeDomain, Inc. sous la ACE Music v1 Flash Community License. Vous pouvez utiliser le modèle et vos chansons à des fins commerciales tant que votre chiffre d’affaires annuel, sociétés affiliées comprises, reste inférieur à 500 000 USD. Un site web, une app ou une API conçus principalement pour créer de la musique nécessitent une licence distincte. N’utilisez ni le modèle ni ses chansons pour entraîner un autre modèle d’IA. N’imitez pas la voix d’une personne réelle sans son consentement. Vous devez respecter la politique d’utilisation acceptable de la licence. La licence complète est installée avec le modèle."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash מתפרסם על ידי TimeDomain, Inc. תחת ACE Music v1 Flash Community License. מותר להשתמש במודל ובשירים שלך באופן מסחרי כל עוד ההכנסה השנתית שלך, כולל חברות קשורות, נמוכה מ-500,000 דולר. אתר, אפליקציה או API שנבנו בעיקר ליצירת מוזיקה דורשים רישיון נפרד. אין להשתמש במודל או בשירים שלו כדי לאמן מודל AI אחר. אין לחקות קול של אדם אמיתי ללא הסכמתו. יש לפעול לפי מדיניות השימוש המקובל שברישיון. הרישיון המלא מותקן יחד עם המודל."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash को TimeDomain, Inc. ने ACE Music v1 Flash Community License के तहत जारी किया है। जब तक सहयोगी कंपनियों सहित आपकी सालाना आय 500,000 अमेरिकी डॉलर से कम है, आप मॉडल और अपने गानों का व्यावसायिक उपयोग कर सकते हैं। मुख्य रूप से संगीत बनाने वाली वेबसाइट, ऐप या API के लिए अलग लाइसेंस चाहिए। मॉडल या उसके गानों से किसी दूसरे AI मॉडल को प्रशिक्षित न करें। किसी असली व्यक्ति की आवाज़ की नकल उसकी सहमति के बिना न करें। आपको लाइसेंस की स्वीकार्य उपयोग नीति का पालन करना होगा। पूरा लाइसेंस मॉडल के साथ इंस्टॉल होता है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash dirilis oleh TimeDomain, Inc. di bawah ACE Music v1 Flash Community License. Anda boleh memakai model dan lagu Anda secara komersial selama pendapatan tahunan Anda, termasuk afiliasi, di bawah USD 500.000. Situs web, aplikasi, atau API yang dibuat terutama untuk membuat musik memerlukan lisensi terpisah. Jangan gunakan model atau lagunya untuk melatih model AI lain. Jangan tiru suara orang nyata tanpa persetujuannya. Anda harus mematuhi Kebijakan Penggunaan yang Dapat Diterima dalam lisensi. Lisensi lengkap dipasang bersama model."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash è pubblicato da TimeDomain, Inc. con la ACE Music v1 Flash Community License. Puoi usare il modello e i tuoi brani a fini commerciali finché i tuoi ricavi annui, comprese le società affiliate, restano sotto i 500.000 USD. Un sito web, un’app o un’API creati principalmente per fare musica richiedono una licenza separata. Non usare il modello o i suoi brani per addestrare un altro modello di IA. Non imitare la voce di una persona reale senza il suo consenso. Devi rispettare la politica di uso accettabile della licenza. La licenza completa viene installata con il modello."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash は TimeDomain, Inc. が ACE Music v1 Flash Community License のもとで公開しています。関連会社を含む年間収益が 50 万米ドル未満であれば、モデルと作成した曲を商用利用できます。主に音楽を作るためのウェブサイト、アプリ、API には別途ライセンスが必要です。モデルやその曲を別の AI モデルの学習に使わないでください。本人の同意なしに実在の人物の声をまねないでください。ライセンスの利用規定（Acceptable Use Policy）に従う必要があります。ライセンス全文はモデルと一緒にインストールされます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash는 TimeDomain, Inc.가 ACE Music v1 Flash Community License에 따라 공개한 모델입니다. 계열사를 포함한 연간 매출이 미화 50만 달러 미만이면 모델과 만든 노래를 상업적으로 사용할 수 있습니다. 주로 음악을 만드는 웹사이트, 앱 또는 API에는 별도의 라이선스가 필요합니다. 모델이나 모델이 만든 노래로 다른 AI 모델을 학습시키지 마세요. 동의 없이 실제 인물의 목소리를 흉내 내지 마세요. 라이선스의 허용 가능한 사용 정책을 따라야 합니다. 라이선스 전문은 모델과 함께 설치됩니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash wordt uitgebracht door TimeDomain, Inc. onder de ACE Music v1 Flash Community License. Je mag het model en je nummers commercieel gebruiken zolang je jaaromzet, inclusief gelieerde bedrijven, lager is dan 500.000 USD. Voor een website, app of API die vooral bedoeld is om muziek te maken is een aparte licentie nodig. Gebruik het model of de nummers niet om een ander AI-model te trainen. Imiteer de stem van een echte persoon niet zonder toestemming. Je moet je houden aan het beleid voor acceptabel gebruik in de licentie. De volledige licentie wordt met het model geïnstalleerd."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash jest udostępniany przez TimeDomain, Inc. na licencji ACE Music v1 Flash Community License. Możesz używać modelu i swoich utworów komercyjnie, dopóki Twój roczny przychód, łącznie z podmiotami powiązanymi, nie przekracza 500 000 USD. Strona, aplikacja lub API stworzone głównie do tworzenia muzyki wymagają osobnej licencji. Nie używaj modelu ani jego utworów do trenowania innego modelu AI. Nie naśladuj głosu prawdziwej osoby bez jej zgody. Musisz przestrzegać zawartych w licencji zasad dopuszczalnego użytkowania. Pełna licencja jest instalowana razem z modelem."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O ACE Music V1 Flash é publicado pela TimeDomain, Inc. sob a ACE Music v1 Flash Community License. Você pode usar o modelo e suas músicas comercialmente enquanto sua receita anual, incluindo afiliadas, for inferior a US$ 500.000. Um site, app ou API criado principalmente para fazer música precisa de uma licença separada. Não use o modelo nem suas músicas para treinar outro modelo de IA. Não imite a voz de uma pessoa real sem o consentimento dela. Você deve seguir a Política de Uso Aceitável da licença. A licença completa é instalada com o modelo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash выпущена компанией TimeDomain, Inc. по лицензии ACE Music v1 Flash Community License. Модель и созданные песни можно использовать в коммерческих целях, пока ваш годовой доход вместе с аффилированными лицами меньше 500 000 долларов США. Для сайта, приложения или API, созданных в основном для генерации музыки, нужна отдельная лицензия. Не используйте модель и её песни для обучения других моделей ИИ. Не имитируйте голос реального человека без его согласия. Вы обязаны соблюдать политику допустимого использования из лицензии. Полный текст лицензии устанавливается вместе с моделью."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash ges ut av TimeDomain, Inc. under ACE Music v1 Flash Community License. Du får använda modellen och dina låtar kommersiellt så länge din årsintäkt, inklusive närstående bolag, är under 500 000 USD. En webbplats, app eller ett API som främst är till för att skapa musik kräver en separat licens. Använd inte modellen eller dess låtar för att träna en annan AI-modell. Imitera inte en verklig persons röst utan samtycke. Du måste följa licensens policy för godtagbar användning. Hela licensen installeras tillsammans med modellen."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash, TimeDomain, Inc. tarafından ACE Music v1 Flash Community License kapsamında yayımlanır. Bağlı şirketler dahil yıllık geliriniz 500.000 ABD dolarının altında olduğu sürece modeli ve şarkılarınızı ticari olarak kullanabilirsiniz. Esas olarak müzik yapmak için hazırlanmış bir web sitesi, uygulama veya API ayrı bir lisans gerektirir. Modeli veya şarkılarını başka bir yapay zeka modelini eğitmek için kullanmayın. Gerçek bir kişinin sesini izni olmadan taklit etmeyin. Lisanstaki Kabul Edilebilir Kullanım Politikası'na uymanız gerekir. Lisansın tam metni modelle birlikte yüklenir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash випущена компанією TimeDomain, Inc. за ліцензією ACE Music v1 Flash Community License. Модель і створені пісні можна використовувати комерційно, доки ваш річний дохід разом з афілійованими особами менший за 500 000 доларів США. Для сайту, застосунку чи API, створених переважно для генерування музики, потрібна окрема ліцензія. Не використовуйте модель або її пісні для навчання інших моделей ШІ. Не імітуйте голос реальної людини без її згоди. Ви маєте дотримуватися політики прийнятного використання з ліцензії. Повний текст ліцензії встановлюється разом із моделлю."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash do TimeDomain, Inc. phát hành theo ACE Music v1 Flash Community License. Bạn có thể dùng mô hình và các bài hát của mình cho mục đích thương mại khi doanh thu hằng năm, tính cả các công ty liên kết, dưới 500.000 USD. Trang web, ứng dụng hoặc API được tạo chủ yếu để làm nhạc cần giấy phép riêng. Không dùng mô hình hoặc các bài hát của nó để huấn luyện mô hình AI khác. Không bắt chước giọng của người thật khi chưa có sự đồng ý của họ. Bạn phải tuân theo Chính sách sử dụng được chấp nhận trong giấy phép. Toàn văn giấy phép được cài đặt cùng mô hình."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash 由 TimeDomain, Inc. 根据 ACE Music v1 Flash Community License 发布。只要你的年收入（含关联公司）低于 50 万美元，就可以将模型和你的歌曲用于商业用途。主要用于制作音乐的网站、应用或 API 需要另行取得许可。不得使用该模型或其歌曲训练其他 AI 模型。未经本人同意，不得模仿真实人物的声音。你必须遵守许可证中的可接受使用政策。许可证全文会随模型一起安装。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACE Music V1 Flash 由 TimeDomain, Inc. 依據 ACE Music v1 Flash Community License 發布。只要你的年營收（含關係企業）低於 50 萬美元，就可以將模型和你的歌曲用於商業用途。主要用於製作音樂的網站、App 或 API 需要另外取得授權。不得使用此模型或其歌曲訓練其他 AI 模型。未經本人同意，不得模仿真實人物的聲音。你必須遵守授權條款中的可接受使用政策。授權條款全文會隨模型一起安裝。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

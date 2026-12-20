@@ -31,6 +31,8 @@ final class AudioDiscoverCatalogTests: XCTestCase {
             profile("speaker-diarization-coreml", task: .diarization, family: "pyannote_community1", operations: ["diarize"]),
             profile(AudioWorkspaceController.aceStepMusicAlias, task: .music, family: "ace_step15",
                     operations: ["generate_music"], backend: "metal", downloadBytes: 350),
+            profile(AudioWorkspaceController.flashMusicAlias, task: .music, family: "ace_flash",
+                    operations: ["generate_music"], backend: "metal", downloadBytes: 375),
             profile(AudioWorkspaceController.miniMaxMusicAlias, task: .music, family: "minimax_music3",
                     operations: ["generate_music"], backend: "metal", downloadBytes: 400),
             profile("minimax-music3-4bit", task: .music, family: "minimax_music3", operations: ["generate_music"], backend: "metal"),
@@ -48,6 +50,7 @@ final class AudioDiscoverCatalogTests: XCTestCase {
             "parakeet-redux-coreml",
             "speaker-diarization-coreml",
             AudioWorkspaceController.aceStepMusicAlias,
+            AudioWorkspaceController.flashMusicAlias,
             AudioWorkspaceController.miniMaxMusicAlias,
         ])
         XCTAssertEqual(AudioDiscoverCatalog.grouped(entries).map(\.group), [.liveText, .finalTranscript, .speakers, .music])
@@ -100,6 +103,7 @@ final class AudioDiscoverCatalogTests: XCTestCase {
             "fluid-speech-pro-coreml",
             "parakeet-ultra-coreml",
             AudioWorkspaceController.aceStepMusicAlias,
+            AudioWorkspaceController.flashMusicAlias,
             AudioWorkspaceController.miniMaxMusicAlias,
         ])
     }
