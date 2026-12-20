@@ -1,5 +1,10 @@
-//! Qwen ChatML tool-call body parser:
-//! `\n<function=NAME>\n<parameter=KEY>\nVALUE\n</parameter>\n...</function>\n`.
+//! Qwen ChatML tool-call body parser, for both formats the family teaches:
+//! - Qwen 3.5 and later:
+//!   `\n<function=NAME>\n<parameter=KEY>\nVALUE\n</parameter>\n...</function>\n`
+//! - Qwen2, Qwen2.5 and Qwen3: `\n{"name": NAME, "arguments": {...}}\n`
+//!
+//! Both sit in the same `<tool_call>` token pair, and the first character
+//! tells them apart.
 //! Ported from `Tokenization/QwenToolCallParser.swift`.
 
 use std::collections::{BTreeMap, HashSet};
@@ -8,7 +13,7 @@ use super::{is_valid_function_name, ParsedToolCall, MAXIMUM_BYTES};
 use crate::error::ToolCallParserError;
 use crate::json_value::JsonValue;
 
-/// Parser for Qwen ChatML XML-style function call markup blocks.
+/// Parser for the body of one Qwen ChatML tool call, XML-style or JSON.
 pub struct QwenToolCallParser;
 
 impl QwenToolCallParser {
@@ -17,7 +22,7 @@ impl QwenToolCallParser {
         Self
     }
 
-    /// Parses a Qwen XML tool-call block into a [`ParsedToolCall`].
+    /// Parses a Qwen tool-call block into a [`ParsedToolCall`].
     pub fn parse(
         &self,
         text: &str,
@@ -32,7 +37,8 @@ impl QwenToolCallParser {
     /// schema). The wire format carries no types, so without the schema a
     /// string parameter whose text happens to read as JSON (`true`, `null`,
     /// `1e3`, `12`) was silently turned into a bool, null or number. A tool,
-    /// or a property, with no usable schema keeps the old heuristic.
+    /// or a property, with no usable schema keeps the old heuristic. A JSON
+    /// body carries its own types, so `schemas` does not apply to it.
     pub fn parse_with_schemas(
         &self,
         text: &str,
@@ -44,6 +50,9 @@ impl QwenToolCallParser {
             return Err(ToolCallParserError::Oversized);
         }
         let mut body = text.trim();
+        if body.starts_with('{') {
+            return parse_json_call(body, allowed_tools, id);
+        }
 
         let name = function_name(&mut body)?;
         if !is_valid_function_name(&name) {
@@ -89,6 +98,64 @@ impl Default for QwenToolCallParser {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The JSON body. It must be the whole span: text around it means the model
+/// wrote something other than a call, and the caller releases it as text.
+///
+/// The published Qwen2.5 template shows the call as `{{"name": ...}}`, a
+/// format-string escape nobody unescaped, and the model copies it. One extra
+/// pair is therefore dropped. This cannot change the meaning of valid JSON,
+/// where `{` is never followed by another `{`.
+fn parse_json_call(
+    body: &str,
+    allowed_tools: &HashSet<String>,
+    id: &str,
+) -> Result<ParsedToolCall, ToolCallParserError> {
+    let json = body
+        .strip_prefix('{')
+        .and_then(|b| b.strip_suffix('}'))
+        .map(str::trim)
+        .filter(|inner| inner.starts_with('{'))
+        .unwrap_or(body);
+    let JsonValue::Object(mut fields) = JsonValue::parse(json)? else {
+        return Err(ToolCallParserError::Malformed);
+    };
+    // Qwen2.5 7B sometimes writes `{"NAME": {arguments}}`. Only the exact name
+    // of an offered tool, alone in the object, is read that way.
+    if fields.len() == 1 {
+        if let Some((name, arguments)) = fields
+            .iter()
+            .find(|(k, v)| allowed_tools.contains(*k) && v.as_object().is_some())
+        {
+            fields = BTreeMap::from([
+                ("name".to_string(), JsonValue::String(name.clone())),
+                ("arguments".to_string(), arguments.clone()),
+            ]);
+        }
+    }
+    let Some(JsonValue::String(name)) = fields.remove("name") else {
+        return Err(ToolCallParserError::Malformed);
+    };
+    if !is_valid_function_name(&name) {
+        return Err(ToolCallParserError::Malformed);
+    }
+    if !allowed_tools.contains(&name) {
+        return Err(ToolCallParserError::UnknownTool(name));
+    }
+    // No field is a call without arguments; the schema check judges it.
+    let arguments = fields
+        .remove("arguments")
+        .unwrap_or_else(|| JsonValue::Object(BTreeMap::new()));
+    if arguments.as_object().is_none() {
+        return Err(ToolCallParserError::Malformed);
+    }
+    Ok(ParsedToolCall {
+        id: id.to_string(),
+        name,
+        arguments_json: arguments.encoded(),
+        arguments,
+    })
 }
 
 fn function_name(body: &mut &str) -> Result<String, ToolCallParserError> {

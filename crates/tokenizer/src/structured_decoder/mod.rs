@@ -219,7 +219,7 @@ impl<'a> StructuredAssistantDecoder<'a> {
     /// buffered are NOT parser output -- they are ordinary model output the
     /// span framing happened to swallow. A consumer that degrades to raw
     /// text on an error should release this beside the erroring event, or a
-    /// pre-3.5 Qwen writing bare JSON inside `<tool_call>` / `</tool_call>`
+    /// model writing a malformed body inside `<tool_call>` / `</tool_call>`
     /// loses the call twice over: the decoder refuses it AND the text the
     /// server's rescue layer would parse it out of never reaches
     /// `generated.text`. `None` when the error came from somewhere with no

@@ -43,7 +43,7 @@ so drift shows up as one side failing a test the other passes.
 |---|---|---|---|---|---|
 | Gemma 4 | `<\|tool_call>call:NAME{k:v,...}<tool_call\|>` | yes | `extra_formats` | engine Pattern 1d | real installed `gemma4.gturbo` |
 | Qwen 3.5 / 3.6 / 3.8 | `<tool_call>` special tokens wrapping `<function=NAME><parameter=K>` XML | yes | `extra_formats` | engine Pattern 1 (+ parameter extraction) | real installed `qwen38-27b.gturbo` |
-| Qwen2 / Qwen2.5 | Same ChatML `<tool_call>` / `<function=NAME>` XML; `<think>` and `<tool_response>` may remain ordinary text | yes | `extra_formats` | engine Pattern 1 (+ parameter extraction) | real Qwen2.5 MLX text smoke; tool-call gate pending |
+| Qwen2 / Qwen2.5 / Qwen3 | `<tool_call>` special tokens wrapping JSON, `{"name":...,"arguments":{...}}`; the Qwen2.5 template doubles the outer braces and the model copies that. It also writes `{NAME:{...}}` at times, read only when NAME is an offered tool. `<think>` and `<tool_response>` may remain ordinary text | yes, since 2026-12-19 (same parser as the XML, told apart by the first character) | forge | engine Pattern 4 | real installed `qwen25-7b-4bit`: its template and its replies |
 | gpt-oss (Harmony) | `<\|channel\|>commentary to=functions.NAME ... <\|message\|>{json}<\|call\|>` | yes | n/a | n/a | real installed checkpoint |
 | DeepSeek-V4 | `<dsml:tool_calls>` text markers | yes | n/a | n/a | bundled fixture |
 | Muse Glimmer | `<atem:function_calls>` DSL | no parser (body routes to reasoning) | bare JSON only | bare JSON only | real installed checkpoint |
@@ -88,8 +88,10 @@ hood. One dialect (`ChatDialect::ChatMl`), one parser
 (`crates/tokenizer/src/tool_call/qwen.rs`), nothing to change. This
 paragraph exists so nobody re-asks the next time a point release lands.
 
-**Qwen2.5 uses the same ChatML tool-call grammar but a smaller special-token
-contract.** The official Qwen2.5 tokenizer registers `<tool_call>` and
+**Qwen2.5 uses the same `<tool_call>` tokens, a different body and a smaller
+special-token contract.** This page used to say the body was the same XML; the
+template teaches JSON, so every Qwen2.5 call was refused outside the server's
+rescue tier. The official Qwen2.5 tokenizer registers `<tool_call>` and
 `</tool_call>`, while some published sidecars do not register `<think>` or
 `<tool_response>` as special tokens. The ChatML resolver therefore treats
 those two pairs as optional and leaves them as ordinary text when absent.
@@ -125,8 +127,8 @@ could find and may carry any amount of ordinary prose around the call. The
 server records the released bodies beside the reply (`Generated::
 released_span_text`, fed by the `ReleasedToolSpan` variant) and tries them
 FIRST, on the bracketing's own authority, before the protected raw-text
-path. ChatML is the case that pins this: a bare-JSON body inside a
-`tool_call` span is native-parser-refused, released, and rescued.
+path. ChatML is the case that pins this: prose in front of the JSON
+inside a `tool_call` span is native-parser-refused, released, and rescued.
 
 This is why the GLM strategy keys on the `<arg_key>`/`<arg_value>` pair
 markup rather than on the `<tool_call>` wrapper the template teaches: the

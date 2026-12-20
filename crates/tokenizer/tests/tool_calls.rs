@@ -208,6 +208,95 @@ fn qwen_rejects_unknown_tool() {
     assert_eq!(err, ToolCallParserError::UnknownTool("evil".to_string()));
 }
 
+/// Qwen2, Qwen2.5 and Qwen3 templates teach one JSON object per
+/// `<tool_call>` span, not the XML of Qwen 3.5 and later.
+#[test]
+fn qwen_parses_a_json_call() {
+    let call = QwenToolCallParser::new()
+        .parse(
+            "\n{\"name\": \"WebSearch\", \"arguments\": {\"query\": \"a }} b\", \"n\": 3}}\n",
+            &tools(&["WebSearch"]),
+            "id1",
+        )
+        .unwrap();
+    assert_eq!((call.id.as_str(), call.name.as_str()), ("id1", "WebSearch"));
+    assert_eq!(call.arguments_json, r#"{"n":3,"query":"a }} b"}"#);
+
+    let bare = QwenToolCallParser::new()
+        .parse(r#"{"name": "list"}"#, &tools(&["list"]), "id1")
+        .unwrap();
+    assert_eq!(bare.arguments_json, "{}");
+}
+
+/// The published Qwen2.5 template shows the call as `{{"name": ...}}` (a
+/// format-string escape that was never unescaped), and the model copies it.
+/// Both bodies are what Qwen2.5 7B wrote.
+#[test]
+fn qwen_parses_the_doubled_braces_its_template_teaches() {
+    for (body, name, args) in [
+        (
+            "\n{{\"name\": \"WebSearch\", \"arguments\": {\"query\": \"capital of France\"}}}\n",
+            "WebSearch",
+            r#"{"query":"capital of France"}"#,
+        ),
+        (
+            "\n{{\"name\": \"TaskList\", \"arguments\": {}}}\n",
+            "TaskList",
+            "{}",
+        ),
+    ] {
+        let call = QwenToolCallParser::new()
+            .parse(body, &tools(&["WebSearch", "TaskList"]), "id1")
+            .unwrap();
+        assert_eq!(
+            (call.name.as_str(), call.arguments_json.as_str()),
+            (name, args)
+        );
+    }
+}
+
+/// Qwen2.5 7B wrote this body in the app: the tool's name is the key.
+#[test]
+fn qwen_parses_a_call_keyed_by_the_tool_name() {
+    let call = QwenToolCallParser::new()
+        .parse(
+            "\n{\"TaskCreate\": {\"subject\": \"Buy milk\"}}\n",
+            &tools(&["TaskCreate"]),
+            "id1",
+        )
+        .unwrap();
+    assert_eq!(call.name, "TaskCreate");
+    assert_eq!(call.arguments_json, r#"{"subject":"Buy milk"}"#);
+}
+
+#[test]
+fn qwen_json_calls_stay_strict() {
+    let parse = |body: &str| QwenToolCallParser::new().parse(body, &tools(&["f"]), "id1");
+    assert_eq!(
+        parse(r#"{{"name": "g", "arguments": {}}}"#),
+        Err(ToolCallParserError::UnknownTool("g".to_string()))
+    );
+    for body in [
+        "{{{\"name\": \"f\", \"arguments\": {}}}}",
+        "{{\"name\": \"f\", \"arguments\": {}}",
+        r#"{"name": "f", "arguments": {}} and more"#,
+        r#"{"name": "f", "arguments": {}} {"name": "f", "arguments": {}}"#,
+        r#"{"name": "f", "arguments": "{}"}"#,
+        r#"{"name": "f", "arguments": [1]}"#,
+        r#"{"name": "bad name", "arguments": {}}"#,
+        r#"{"name": 3, "arguments": {}}"#,
+        r#"{"arguments": {}}"#,
+        // Keyed by name, but not an offered tool, not alone, not an object.
+        r#"{"g": {}}"#,
+        r#"{"f": {}, "g": {}}"#,
+        r#"{"f": "x"}"#,
+        "{{}}",
+        "{",
+    ] {
+        assert_eq!(parse(body), Err(ToolCallParserError::Malformed), "{body}");
+    }
+}
+
 #[test]
 fn deepseek_parses_single_invoke() {
     let parser = DeepseekToolCallParser::new();

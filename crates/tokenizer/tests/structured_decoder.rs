@@ -152,9 +152,8 @@ fn a_decoder_without_schemas_keeps_the_text_shape_heuristic() {
 
 /// A span whose body the native parser refuses keeps the body reachable.
 ///
-/// This is the pre-3.5 Qwen shape: bare JSON inside the same
-/// `<tool_call>` / `</tool_call>` special-token pair, which the 3.5+ XML
-/// parser declines. The parse error itself is correct and permanent -- what
+/// The body is JSON with prose in front, which no template teaches. The
+/// parse error itself is correct and permanent -- what
 /// must not happen is the body vanishing with it, because the raw text is
 /// what the server's rescue layer parses the call back out of. Before
 /// `take_failed_span_text` existed, the buffered tokens were dropped at the
@@ -166,7 +165,7 @@ fn a_failed_span_keeps_its_body_reachable() {
     let allowed: HashSet<String> = ["f".to_string()].into_iter().collect();
     let mut decoder = StructuredAssistantDecoder::new(&tok, allowed, || "call_1".to_string(), &[]);
 
-    let body = r#"{"name": "f", "arguments": {"x": "1"}}"#;
+    let body = r#"Calling {"name": "f", "arguments": {"x": "1"}}"#;
     let ids = tok.encode(body, false);
     decoder.consume(tok.tool_call_start_id, "").unwrap();
     for &id in &ids {
@@ -175,7 +174,7 @@ fn a_failed_span_keeps_its_body_reachable() {
     }
     let err = decoder
         .consume(tok.tool_call_end_id, "")
-        .expect_err("bare JSON is not the 3.5 XML grammar");
+        .expect_err("prose before the call is not a call body");
     let _ = err;
 
     assert!(!decoder.has_tool_calls());
@@ -188,7 +187,37 @@ fn a_failed_span_keeps_its_body_reachable() {
     assert_eq!(decoder.take_failed_span_text(), None);
 }
 
-/// The control for the test above: a span that PARSES has no failed body to
+/// A whole Qwen2.5 turn: two calls in the doubled braces its template shows,
+/// then prose. One refused call used to turn the rest of the turn, the second
+/// call included, into text.
+#[test]
+fn json_calls_in_a_qwen2_turn_come_out_as_calls() {
+    let tok = load();
+    let allowed: HashSet<String> = ["f".to_string()].into_iter().collect();
+    let mut decoder = StructuredAssistantDecoder::new(&tok, allowed, || "call_1".to_string(), &[]);
+    let mut calls = Vec::new();
+    for x in ["1", "2"] {
+        decoder.consume(tok.tool_call_start_id, "").unwrap();
+        let body = format!("\n{{{{\"name\": \"f\", \"arguments\": {{\"x\": \"{x}\"}}}}}}\n");
+        for id in tok.encode(&body, false) {
+            assert!(decoder.consume(id, "").unwrap().is_empty());
+        }
+        for event in decoder.consume(tok.tool_call_end_id, "").unwrap() {
+            let StructuredAssistantEvent::ToolCall(call) = event else {
+                panic!("expected a call, got {event:?}");
+            };
+            calls.push(call.arguments_json);
+        }
+    }
+    assert_eq!(calls, [r#"{"x":"1"}"#, r#"{"x":"2"}"#]);
+    assert_eq!(
+        decoder.consume_flushed_text("done").unwrap(),
+        vec![StructuredAssistantEvent::Content("done".to_string())]
+    );
+    assert_eq!(decoder.take_failed_span_text(), None);
+}
+
+/// The control for the tests above: a span that PARSES has no failed body to
 /// release, and neither has an error raised where no span was open.
 #[test]
 fn a_parsed_span_and_a_stray_end_token_leave_no_failed_body() {

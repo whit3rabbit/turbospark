@@ -40,6 +40,11 @@ when this file gets updated relative to the version bump and the tag.
   on two test prompts of three. A number you pass is used as given.
 - Mistral 5 chat format: `[THINK]` reasoning and named `[TOOL_CALLS]`.
 
+### Fixed
+- Tool calls from Qwen2, Qwen2.5 and Qwen3 work in the app and the CLI. The
+  decoder read only the XML format of Qwen 3.5 and later, so their JSON calls
+  showed up as text.
+
 ### Changed
 - macOS app: interactive cards in replies are on by default, for existing
   installs too. Turn them off with the Cards button beside Tools under the
