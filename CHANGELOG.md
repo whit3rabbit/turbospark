@@ -13,6 +13,15 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Fixed
+- Muse Glimmer MLX intake reads checkpoints that spell the output head bare
+  `lm_head.*` (the Muse Glimmer 1.5 QAD INT4 repack), and reads the MLX block
+  from `quantization_config` when `quantization` is absent. A text-only
+  install ignores the vision tower's own quantization entries, which used to
+  refuse the whole checkpoint. A vision install of a checkpoint with a
+  quantized tower is refused by name, and a `--repo` pull of one installs
+  text-only.
+
 ## [0.18.0] - 2026-12-20
 
 ### Added

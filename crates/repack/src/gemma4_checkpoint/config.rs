@@ -382,6 +382,118 @@ pub fn reexpressed_affine_bits(bits: u32, group: u32) -> Option<u32> {
     }
 }
 
+/// The MLX quantization block of a `muse_glimmer` `config.json`:
+/// `quantization`, or `quantization_config` when `quantization` is absent.
+///
+/// mlx-lm writes both keys with the same content; a repack that writes only
+/// the transformers-side key (`quantization_config`) is still MLX affine,
+/// and reading `quantization` alone would answer the 4-bit/group-64 default
+/// for it whatever it declares. A `quantization_config` that is not MLX
+/// shaped (it names a `quant_method`, as GPTQ, AWQ and FP8 exports do, or
+/// lacks integer `bits`/`group_size`) is not this block, and is left for the
+/// caller to treat as no MLX quantization at all.
+pub fn muse_glimmer_quant_block(
+    root: &serde_json::Value,
+) -> Option<&serde_json::Map<String, serde_json::Value>> {
+    if let Some(q) = root.get("quantization").and_then(|v| v.as_object()) {
+        return Some(q);
+    }
+    let q = root.get("quantization_config")?.as_object()?;
+    let mlx_shaped = !q.contains_key("quant_method")
+        && q.get("bits").is_some_and(serde_json::Value::is_u64)
+        && q.get("group_size").is_some_and(serde_json::Value::is_u64);
+    mlx_shaped.then_some(q)
+}
+
+/// True for a `muse_glimmer` quantization override key that names a vision
+/// module (the tower, its adapter, or the projection into the trunk).
+fn is_muse_tower_key(key: &str) -> bool {
+    key == "vision_projection"
+        || ["vision_tower.", "vision_adapter.", "vision_projection."]
+            .iter()
+            .any(|p| key.starts_with(p))
+}
+
+/// The first (by name) vision module a `muse_glimmer` checkpoint declares
+/// quantized, as `(name, bits, group_size)`, or `None` for a BF16 tower.
+///
+/// `seudonym/Muse-Glimmer-1.5-30B-QAD-INT4-MLX-4bit` quantizes its tower at
+/// group 32 (4-bit q/k/proj/fc1, 8-bit v_proj/fc2), a shape neither the
+/// shared parser nor the Muse tower reader takes. Only a per-module override
+/// is seen here; a tower quantized at the checkpoint default with no
+/// override of its own is not.
+pub fn muse_glimmer_quantized_tower_module(
+    json: &str,
+) -> Result<Option<(String, u64, u64)>, Gemma4Error> {
+    let root: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| Gemma4Error::Config(e.to_string()))?;
+    let Some(q) = muse_glimmer_quant_block(&root) else {
+        return Ok(None);
+    };
+    let default_group = q.get("group_size").and_then(|v| v.as_u64()).unwrap_or(64);
+    let default_bits = q.get("bits").and_then(|v| v.as_u64()).unwrap_or(4);
+    let mut tower: Vec<(String, u64, u64)> = q
+        .iter()
+        .filter(|(k, v)| is_muse_tower_key(k) && v.is_object())
+        .map(|(k, v)| {
+            let bits = v
+                .get("bits")
+                .and_then(|b| b.as_u64())
+                .unwrap_or(default_bits);
+            let group = v
+                .get("group_size")
+                .and_then(|g| g.as_u64())
+                .unwrap_or(default_group);
+            (k.clone(), bits, group)
+        })
+        .collect();
+    tower.sort();
+    Ok(tower.into_iter().next())
+}
+
+/// `muse_glimmer`'s quantization block ([`muse_glimmer_quant_block`]).
+///
+/// `with_vision` says whether the install carries the tower. A text-only
+/// install ignores the tower's per-module overrides: the walk never reads
+/// those tensors, and their group-32 shapes would otherwise refuse the whole
+/// checkpoint. An install that carries the tower refuses a quantized one by
+/// name, because the Muse tower is read from BF16 weights only.
+///
+/// Override keys are renamed as [`muse_canonical_name`] renames the header,
+/// so a bare `lm_head` override reaches the tensor the walk looks up.
+///
+/// [`muse_canonical_name`]: super::classify::muse_canonical_name
+pub fn parse_muse_glimmer_quantization(
+    json: &str,
+    with_vision: bool,
+) -> Result<Gemma4Quant, Gemma4Error> {
+    if with_vision {
+        if let Some((name, bits, group)) = muse_glimmer_quantized_tower_module(json)? {
+            return Err(Gemma4Error::Config(format!(
+                "this Muse Glimmer checkpoint quantizes its vision tower ({name} is \
+                 {bits}-bit at group {group}); the Muse tower installs from BF16 weights \
+                 only, so install this checkpoint text-only"
+            )));
+        }
+    }
+    let root: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| Gemma4Error::Config(e.to_string()))?;
+    let Some(block) = muse_glimmer_quant_block(&root) else {
+        return Ok(Gemma4Quant::default());
+    };
+    let mut block = block.clone();
+    block.retain(|k, _| !is_muse_tower_key(k));
+    let mut quant = parse_quantization_block(&block, |_, _, _| false, false)?;
+    let rename = |map: std::collections::HashMap<String, u32>| {
+        map.into_iter()
+            .map(|(k, v)| (super::classify::muse_canonical_name(&k).unwrap_or(k), v))
+            .collect()
+    };
+    quant.bits_overrides = rename(std::mem::take(&mut quant.bits_overrides));
+    quant.group_overrides = rename(std::mem::take(&mut quant.group_overrides));
+    Ok(quant)
+}
+
 fn parse_quantization_with(
     json: &str,
     extra: impl Fn(&str, u32, u32) -> bool,
@@ -392,6 +504,15 @@ fn parse_quantization_with(
     let Some(q) = root.get("quantization").and_then(|v| v.as_object()) else {
         return Ok(Gemma4Quant::default());
     };
+    parse_quantization_block(q, extra, record_groups)
+}
+
+/// [`parse_quantization_with`] on an already-selected quantization object.
+fn parse_quantization_block(
+    q: &serde_json::Map<String, serde_json::Value>,
+    extra: impl Fn(&str, u32, u32) -> bool,
+    record_groups: bool,
+) -> Result<Gemma4Quant, Gemma4Error> {
     let default_bits = q.get("bits").and_then(|v| v.as_u64()).unwrap_or(4) as u32;
     let group_size = q.get("group_size").and_then(|v| v.as_u64()).unwrap_or(64) as u32;
     let mode = match q.get("mode").map(|v| v.as_str()) {
