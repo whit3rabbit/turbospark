@@ -41,6 +41,11 @@ when this file gets updated relative to the version bump and the tag.
 - Mistral 5 chat format: `[THINK]` reasoning and named `[TOOL_CALLS]`.
 
 ### Fixed
+- macOS app: buttons, menus, pickers and segmented controls follow Text Size.
+  They stayed at their Default size at every setting.
+- macOS app: at large text sizes in a narrow window, the New chat button, the
+  "No model installed" banner, the image composer and the model table move
+  their controls to another line or a shorter form instead of breaking words.
 - macOS app: the cursor starts on the same line as "Ask anything" instead of
   above it, and the empty text box no longer shows a scroll bar.
 - macOS app: tables in replies show code, bold, italic and links instead of the

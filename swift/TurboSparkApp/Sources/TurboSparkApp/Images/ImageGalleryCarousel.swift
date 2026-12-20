@@ -28,7 +28,7 @@ struct ImageGalleryCarousel: View {
                     .accessibilityAddTraits(.isHeader)
             } actions: {
                 if let artifact {
-                    Menu {
+                    AppMenu {
                         ImageGalleryActions(model: model, artifact: artifact, reuse: {
                             reuse(artifact); dismiss()
                         }, requestTrash: { confirmingTrash = true })

@@ -10,6 +10,7 @@ import SwiftUI
 /// description to a sliver in a narrow detail column.
 @MainActor
 struct AgentDetailView: View {
+    @Environment(\.appTheme) private var theme
     @ObservedObject var model: AppModel
     let agent: AppAgentDefinition
     let onEdit: () -> Void
@@ -88,49 +89,71 @@ struct AgentDetailView: View {
                 .themedFont(.base, weight: .semibold)
                 .accessibilityAddTraits(.isHeader)
 
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
-                GridRow {
-                    Text("Agent Identifier:", bundle: .module)
-                        .foregroundStyle(.appSecondary)
-                    Text(verbatim: "`\(agent.name)`")
-                        .themedCode(.base)
+            // Labels move above their values when the column is too narrow for
+            // both: beside each other, tool names broke inside words.
+            ViewThatFits(in: .horizontal) {
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+                    configurationRows(stacked: false)
                 }
-                GridRow {
-                    Text("Max Turns:", bundle: .module)
-                        .foregroundStyle(.appSecondary)
-                    Text(verbatim: "\(agent.maxTurns)")
-                }
-                // No "Model Override" row: `agent.model` is parsed and read
-                // by nothing, a subagent runs on whatever is loaded, and the
-                // row sat between two that ARE enforced
-                // (`swift/docs/SWIFT_SETTINGS_AUDIT.md`).
-                if let disallowed = agent.disallowedTools, !disallowed.isEmpty {
-                    GridRow {
-                        Text("Disallowed Tools:", bundle: .module)
-                            .foregroundStyle(.appSecondary)
-                        Text(disallowed.joined(separator: ", "))
-                            .themedFont(.small)
-                            .foregroundStyle(AppAttention.color)
-                    }
-                }
-                if let allowed = agent.tools, !allowed.isEmpty {
-                    GridRow {
-                        Text("Allowed Tools:", bundle: .module)
-                            .foregroundStyle(.appSecondary)
-                        Text(allowed.joined(separator: ", "))
-                            .themedFont(.small)
-                    }
-                }
-                if let path = agent.filePath {
-                    GridRow {
-                        Text("File Location:", bundle: .module)
-                            .foregroundStyle(.appSecondary)
-                        SettingsPathText(path, size: .small)
-                    }
+                VStack(alignment: .leading, spacing: 10) {
+                    configurationRows(stacked: true)
                 }
             }
         }
         .appCardSurface(padding: 16)
+    }
+
+    @ViewBuilder
+    private func configurationRows(stacked: Bool) -> some View {
+        configurationRow(Text("Agent Identifier:", bundle: .module), stacked: stacked) {
+            Text(verbatim: "`\(agent.name)`")
+                .themedCode(.base)
+        }
+        configurationRow(Text("Max Turns:", bundle: .module), stacked: stacked) {
+            Text(verbatim: "\(agent.maxTurns)")
+        }
+        // No "Model Override" row: `agent.model` is parsed and read
+        // by nothing, a subagent runs on whatever is loaded, and the
+        // row sat between two that ARE enforced
+        // (`swift/docs/SWIFT_SETTINGS_AUDIT.md`).
+        if let disallowed = agent.disallowedTools, !disallowed.isEmpty {
+            configurationRow(Text("Disallowed Tools:", bundle: .module), stacked: stacked) {
+                Text(disallowed.joined(separator: ", "))
+                    .themedFont(.small)
+                    .foregroundStyle(AppAttention.color)
+            }
+        }
+        if let allowed = agent.tools, !allowed.isEmpty {
+            configurationRow(Text("Allowed Tools:", bundle: .module), stacked: stacked) {
+                Text(allowed.joined(separator: ", "))
+                    .themedFont(.small)
+            }
+        }
+        if let path = agent.filePath {
+            configurationRow(Text("File Location:", bundle: .module), stacked: stacked) {
+                SettingsPathText(path, size: .small)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func configurationRow<Value: View>(
+        _ label: Text, stacked: Bool, @ViewBuilder value: () -> Value
+    ) -> some View {
+        if stacked {
+            VStack(alignment: .leading, spacing: 2) {
+                label.foregroundStyle(.appSecondary)
+                value()
+            }
+        } else {
+            GridRow(alignment: .firstTextBaseline) {
+                label.foregroundStyle(.appSecondary)
+                // The ideal width is what `ViewThatFits` measures; a list of
+                // tools on one line would never fit.
+                value()
+                    .frame(idealWidth: (240 * AppMetrics.textScale(theme)).rounded(), maxWidth: .infinity, alignment: .leading)
+            }
+        }
     }
 
     private var systemInstructions: some View {

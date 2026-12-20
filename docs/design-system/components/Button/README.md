@@ -16,6 +16,6 @@ Button { load() } label: { Text("Load Model", bundle: .module) }
 - Small and mini buttons keep a clickable box of at least 20 by 20pt (`hit-target-min`), which `.appAction` adds.
 - A prominent button that needs its own style adds `.appProminentTint()`. A drawn one fills with `theme.prominentFill` and labels with `theme.prominentFill.contrastForeground`.
 - A disabled button says why, in its tooltip or in text beside it. The chat Send button is the reference.
-- Crowded headers fold the rest into `Menu { ... } label: { ... }.appMenuAction()`, a labeled pull-down drawn like a secondary action.
+- Crowded headers fold the rest into `AppMenu { ... } label: { ... }.appMenuAction()`, a labeled pull-down drawn like a secondary action.
 
 The consumer supplies a localized `Text` label, an optional SF Symbol, the role, and the size.

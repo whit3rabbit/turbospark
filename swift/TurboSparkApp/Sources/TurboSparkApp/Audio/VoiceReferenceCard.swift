@@ -236,7 +236,7 @@ private struct VoiceReferenceDetails: View {
                 .themedFont(.tiny).foregroundStyle(.appSecondary)
             }
             Spacer(minLength: 8)
-            Menu {
+            AppMenu {
                 Button { controller.importAudio(asVoiceReference: true) } label: {
                     Label { Text("Import audio", bundle: .module) } icon: { Image(systemName: "square.and.arrow.down") }
                 }

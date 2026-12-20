@@ -92,7 +92,7 @@ public struct SafetySettingsPaneView: View {
             .disabled(model.steeringDisabledReason != nil)
             .help(disabledReason ?? Text("Applied at the next model load.", bundle: .module))
 
-            Picker(selection: presetBinding) {
+            AppPicker(selection: presetBinding) {
                 Text("None", bundle: .module)
                     .settingsControl("None", pane: .safety, timing: .nextTurn).tag(UUID?.none)
                 ForEach(model.steeringPresets) { preset in

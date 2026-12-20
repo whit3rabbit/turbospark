@@ -18,7 +18,7 @@ struct ModelManagerHeaderView: View {
             rescanButton.appAction(.secondary)
             addFolderButton.appAction(.secondary)
         } compactActions: {
-            Menu {
+            AppMenu {
                 rescanButton
                 addFolderButton
             } label: {

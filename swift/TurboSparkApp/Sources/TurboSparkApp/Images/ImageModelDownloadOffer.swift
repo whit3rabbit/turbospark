@@ -50,7 +50,7 @@ struct ImageModelDownloadOffer: View {
             }
             .appAction(.primary)
             .disabled(!model.canInstallImageModel(alias: source.alias))
-            Menu {
+            AppMenu {
                 ForEach(model.imageDownloadChoices) { source in
                     Button { model.installImageModel(source, library: chosenLibrary) } label: {
                         Text(verbatim: ImageModelPresentation.quantization(source.quantization) + " (" + source.alias + ")")

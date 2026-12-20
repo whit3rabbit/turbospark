@@ -23,14 +23,14 @@ struct AceStepMusicalSettings: View {
                     Text(verbatim: "\(AudioAceStepSettings.bpmRange.lowerBound)-\(AudioAceStepSettings.bpmRange.upperBound)")
                         .themedFont(.small).foregroundStyle(.appSecondary)
                 }
-                Picker(selection: $controller.recipe.aceSettings.keyScale) {
+                AppPicker(selection: $controller.recipe.aceSettings.keyScale) {
                     Text("Auto", bundle: .module).tag(String?.none)
                     ForEach(AudioAceStepSettings.keys, id: \.self) { key in
                         AudioAceStepSettings.keyName(key).tag(String?.some(key))
                     }
                 } label: { Text("Musical key", bundle: .module) }
                     .pickerStyle(.menu).fixedSize()
-                Picker(selection: $controller.recipe.aceSettings.timeSignature) {
+                AppPicker(selection: $controller.recipe.aceSettings.timeSignature) {
                     Text("Auto", bundle: .module).tag(String?.none)
                     ForEach(AudioAceStepSettings.timeSignatures, id: \.self) { beats in
                         Text(verbatim: AudioAceStepSettings.meterName(beats)).tag(String?.some(beats))
@@ -77,7 +77,7 @@ struct AceStepGenerationSettings: View {
             }
             Text("0 picks a new seed for each take.", bundle: .module)
                 .themedFont(.small).foregroundStyle(.appSecondary)
-            Picker(selection: Binding(
+            AppPicker(selection: Binding(
                 get: { controller.recipe.aceSettings.shift ?? AudioAceStepSettings.defaultShift },
                 set: { controller.recipe.aceSettings.shift = $0 == AudioAceStepSettings.defaultShift ? nil : $0 }
             )) {
@@ -137,7 +137,7 @@ struct AceStepDecoderSettings: View {
     var body: some View {
         if let profile = controller.scragVAEProfile {
             VStack(alignment: .leading, spacing: 6) {
-                Picker(selection: Binding(
+                AppPicker(selection: Binding(
                     get: { controller.recipe.aceSettings.vae },
                     set: { controller.recipe.aceSettings.vae = $0 }
                 )) {
@@ -194,7 +194,7 @@ struct AceStepVariantSettings: View {
         let variants = controller.aceStepDiTProfiles
         if !variants.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                Picker(selection: Binding(
+                AppPicker(selection: Binding(
                     get: { controller.recipe.aceSettings.dit },
                     set: { controller.recipe.aceSettings.selectDiT($0) }
                 )) {

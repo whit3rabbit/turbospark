@@ -6,7 +6,7 @@ import TurboSpark
 // macOS 14 SDK (swift/CLAUDE.md Gotcha 45).
 @MainActor
 struct InspectorView: View {
-    @Environment(\.appTheme) private var theme
+    @Environment(\.appTheme) var theme
     @ObservedObject var model: AppModel
 
     var body: some View {

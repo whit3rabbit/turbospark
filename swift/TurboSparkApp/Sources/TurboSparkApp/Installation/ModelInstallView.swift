@@ -42,7 +42,7 @@ struct ModelInstallView: View {
             // Wide enough that the hardware stats and recommendation rows use
             // the pane instead of sitting in a narrow strip; this screen only
             // shows for an empty chat with nothing installed.
-            .frame(maxWidth: 920)
+            .frame(maxWidth: (920 * AppMetrics.textScale(theme)).rounded())
             .padding(.horizontal, 24)
             .padding(.vertical, 32)
             .frame(maxWidth: .infinity)

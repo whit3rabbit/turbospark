@@ -117,7 +117,7 @@ struct AudioExportMenu: View {
     let item: AudioLibraryItem
 
     var body: some View {
-        Menu {
+        AppMenu {
             if item.hasPlayableAudio {
                 Button { controller.exportAudio(item) } label: { Text("Save As...", bundle: .module) }
                 if item.preferredTranscript != nil { Divider() }

@@ -187,11 +187,11 @@ final class UIAuditFixesTests: XCTestCase {
 
     /// Small and mini actions take a label font that fits their bezel;
     /// inheriting the window's base font overflowed it. Regular and larger
-    /// keep inheriting, so header actions match the text beside them.
+    /// take the label role, since macOS ignores an inherited font there.
     func testReducedControlSizesGetAFittingLabelFont() {
         XCTAssertEqual(AppMetrics.labelFontStep(for: .mini), .tiny)
         XCTAssertEqual(AppMetrics.labelFontStep(for: .small), .small)
-        XCTAssertNil(AppMetrics.labelFontStep(for: .regular))
-        XCTAssertNil(AppMetrics.labelFontStep(for: .large))
+        XCTAssertEqual(AppMetrics.labelFontStep(for: .regular), .label)
+        XCTAssertEqual(AppMetrics.labelFontStep(for: .large), .label)
     }
 }

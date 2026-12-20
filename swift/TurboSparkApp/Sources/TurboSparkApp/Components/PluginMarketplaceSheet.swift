@@ -34,6 +34,7 @@ struct PluginMarketplaceSheet: View {
                     .font(theme.ui(.title3, weight: .semibold))
                 Spacer()
                 Button { dismiss() } label: { Text("Done", bundle: .module) }
+                    .appAction(.secondary)
                     .keyboardShortcut(.cancelAction)
             }
             .padding(.horizontal, 20)
@@ -142,15 +143,14 @@ struct PluginMarketplaceSheet: View {
             }
             .labelsHidden()
             .textFieldStyle(.roundedBorder)
-            Picker(selection: $newSourceKind) {
-                Text("GitHub", bundle: .module).tag("github")
-                Text("Git URL", bundle: .module).tag("git")
-                Text("Directory", bundle: .module).tag("directory")
-            } label: {
-                Text("Source type", bundle: .module)
+            AppSegmentedPicker(selection: $newSourceKind, label: Text("Source type", bundle: .module), overflow: .menu) {
+                [
+                    AppSegment(AppStrings.localized("GitHub"), value: "github"),
+                    AppSegment(AppStrings.localized("Git URL"), value: "git"),
+                    AppSegment(AppStrings.localized("Directory"), value: "directory"),
+                ]
             }
             .labelsHidden()
-            .pickerStyle(.segmented)
             switch newSourceKind {
             case "github":
                 TextField(text: $newGitHubRepo, prompt: Text(verbatim: "owner/repo")) {

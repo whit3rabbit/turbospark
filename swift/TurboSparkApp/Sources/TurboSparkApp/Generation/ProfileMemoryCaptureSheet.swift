@@ -43,6 +43,7 @@ struct ProfileMemoryCaptureSheet: View {
                 Button { isPresented = false } label: {
                     Text("Cancel", bundle: .module)
                 }
+                .appAction(.secondary)
                 .keyboardShortcut(.cancelAction)
                 Button {
                     model.handleProfileMemorySave(draft)

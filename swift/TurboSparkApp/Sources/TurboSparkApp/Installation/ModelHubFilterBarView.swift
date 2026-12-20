@@ -51,12 +51,9 @@ struct ModelHubFilterBarView: View {
     // "Installed only" narrows the CATALOG to entries already on this
     // Mac. It is not the Installed workspace, and the tooltip says so.
     private var catalogView: some View {
-        Picker(selection: $filter.tab) {
-            ForEach(ModelHubFilter.Tab.allCases) { tab in
-                tabText(tab).tag(tab)
-            }
-        } label: { Text("Catalog view", bundle: .module) }
-        .pickerStyle(.segmented)
+        AppSegmentedPicker(selection: $filter.tab, label: Text("Catalog view", bundle: .module)) {
+            ModelHubFilter.Tab.allCases.map { AppSegment(tabTitle($0), value: $0) }
+        }
         .controlSize(.small)
         .labelsHidden()
         .fixedSize()
@@ -90,7 +87,7 @@ struct ModelHubFilterBarView: View {
 
     private var sortSection: some View {
         Section {
-            Picker(selection: $filter.sort) {
+            AppPicker(selection: $filter.sort) {
                 ForEach(ModelHubFilter.SortOption.allCases) { option in
                     sortOptionText(option, audio: filter.tab == .audio).tag(option)
                 }
@@ -118,7 +115,7 @@ struct ModelHubFilterBarView: View {
         options: [String],
         selection: Binding<ModelHubFilter.Selection>
     ) -> some View {
-        Picker(selection: selection) {
+        AppPicker(selection: selection) {
             Text("All", bundle: .module).tag(ModelHubFilter.Selection.none)
             if !options.isEmpty {
                 Divider()
@@ -134,14 +131,14 @@ struct ModelHubFilterBarView: View {
         Text(LocalizedStringKey(option), bundle: .module)
     }
 
-    private func tabText(_ tab: ModelHubFilter.Tab) -> Text {
+    private func tabTitle(_ tab: ModelHubFilter.Tab) -> String {
         switch tab {
-        case .featured: return Text("Featured", bundle: .module)
+        case .featured: return AppStrings.localized("Featured")
         // Not "Discover": that is the section's own name, so a tab with the
         // same word did not say how it differs from the others.
-        case .discover: return Text("All models", bundle: .module)
-        case .audio: return Text("Audio", bundle: .module)
-        case .onDevice: return Text("Installed only", bundle: .module)
+        case .discover: return AppStrings.localized("All models")
+        case .audio: return AppStrings.localized("Audio")
+        case .onDevice: return AppStrings.localized("Installed only")
         }
     }
 

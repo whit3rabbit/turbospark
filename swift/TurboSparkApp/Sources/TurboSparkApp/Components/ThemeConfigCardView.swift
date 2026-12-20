@@ -157,7 +157,7 @@ public struct ThemeConfigCardView: View {
                 selectedHex: config.accentHex,
                 selectedName: config.accentName)
 
-            Picker(selection: $config.accentHex) {
+            AppPicker(selection: $config.accentHex) {
                 ForEach(accentOptions) { option in
                     HStack {
                         Circle()

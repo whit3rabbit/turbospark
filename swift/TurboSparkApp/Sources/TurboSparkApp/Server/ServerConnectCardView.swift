@@ -34,12 +34,9 @@ struct ServerConnectCardView: View {
             // Snippet titles, notes, family names and route summaries are
             // fixed English in ServerEndpointCatalog (pure, and tested
             // against the router), so they are looked up in the catalog here.
-            Picker(selection: $selection) {
-                ForEach(snippets) { snippet in
-                    Text(LocalizedStringKey(snippet.title), bundle: .module).tag(snippet.id)
-                }
-            } label: { Text("Client", bundle: .module) }
-            .pickerStyle(.segmented)
+            AppSegmentedPicker(selection: $selection, label: Text("Client", bundle: .module), overflow: .menu) {
+                snippets.map { AppSegment(key: $0.title, value: $0.id) }
+            }
             .labelsHidden()
 
             if let snippet = snippets.first(where: { $0.id == selection }) {
@@ -100,14 +97,10 @@ private struct ServerEndpointListView: View {
                     .themedFont(.tiny, weight: .semibold)
                     .foregroundStyle(.appSecondary)
                 Spacer()
-                Picker(selection: $family) {
-                    ForEach(ServerAPIFamily.allCases) { option in
-                        Text(LocalizedStringKey(option.title), bundle: .module).tag(option)
-                    }
-                } label: { Text("API family", bundle: .module) }
-                .pickerStyle(.segmented)
+                AppSegmentedPicker(selection: $family, label: Text("API family", bundle: .module), overflow: .menu) {
+                    ServerAPIFamily.allCases.map { AppSegment(key: $0.title, value: $0) }
+                }
                 .labelsHidden()
-                .frame(minWidth: 220, idealWidth: 300, maxWidth: 360)
             }
 
             Text(LocalizedStringKey(family.blurb), bundle: .module)

@@ -279,6 +279,14 @@ struct ChatSidebarView: View {
     /// Inbox toggle on the trailing side (replacing the full-width Chats/Inbox
     /// pill bar).
     private var recentsHeaderRow: some View {
+        // The Inbox toggle falls back to its symbol before either word breaks.
+        ViewThatFits(in: .horizontal) {
+            recentsHeader(inboxTitle: true)
+            recentsHeader(inboxTitle: false)
+        }
+    }
+
+    private func recentsHeader(inboxTitle: Bool) -> some View {
         let isInbox = model.chatSidebarMode == .inbox
         return HStack(spacing: 6) {
             Button {
@@ -293,6 +301,7 @@ struct ChatSidebarView: View {
             } label: {
                 HStack(spacing: 4) {
                     Text("Recents", bundle: .module)
+                        .lineLimit(1)
                         .font(theme.ui(.small, weight: .semibold))
                         .foregroundStyle(isInbox ? theme.secondaryText : theme.secondaryText)
                     Image(systemName: (!isInbox && isRecentsExpanded) ? "chevron.down" : "chevron.right")
@@ -316,8 +325,10 @@ struct ChatSidebarView: View {
                     Image(systemName: isInbox ? "tray.fill" : "tray")
                         .font(theme.ui(.micro, weight: .medium))
                         .accessibilityHidden(true)
-                    Text("Inbox", bundle: .module)
-                        .font(theme.ui(.small, weight: isInbox ? .semibold : .medium))
+                    if inboxTitle {
+                        Text("Inbox", bundle: .module)
+                            .font(theme.ui(.small, weight: isInbox ? .semibold : .medium))
+                    }
                 }
                 .foregroundStyle(isInbox ? theme.accentText : theme.secondaryText)
                 .padding(.horizontal, 6)
@@ -385,10 +396,14 @@ struct ChatSidebarView: View {
                         .fixedSize()
                         .accessibilityHidden(true)
                 }
-                newChatLabel
+                newChatLabel.fixedSize()
+                // At the largest sizes the words do not fit beside the other
+                // sidebar controls, and wrapping them broke inside words.
+                newChatLabel.labelStyle(.iconOnly)
             }
         }
         .buttonStyle(SidebarActionButtonStyle())
+        .accessibilityLabel(Text("New chat", bundle: .module))
         .disabled(!model.canCreateChat)
         .help(!model.canCreateChat
             ? Text("Cannot start a new chat while generation is running", bundle: .module)

@@ -305,7 +305,7 @@ struct HubResultDetailView: View {
         if variants.count > 1, defaultCheck?.kind == "gguf" {
             VStack(alignment: .leading, spacing: 6) {
                 LabeledContent {
-                    Picker(selection: fileBinding) {
+                    AppPicker(selection: fileBinding) {
                         ForEach(variants) { variant in
                             variant.pickerLabel.tag(variant.file)
                         }

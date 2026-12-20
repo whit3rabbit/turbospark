@@ -57,7 +57,7 @@ struct SoulSettingsSection: View {
             }
             .padding(.vertical, 4)
 
-            Picker(selection: selectedSoulBinding) {
+            AppPicker(selection: selectedSoulBinding) {
                 Text("None", bundle: .module).tag(UUID?.none)
                 ForEach(model.soulPrompts) { soul in
                     Text(verbatim: soul.name).tag(Optional(soul.id))
@@ -157,7 +157,7 @@ struct SoulSettingsSection: View {
     /// not mounted until the menu opens, so the menu carries one too.
     private var importActions: some View {
         HStack(spacing: AppMetrics.actionSpacing) {
-            Menu {
+            AppMenu {
                 ForEach(model.detectedSoulImportSources) { source in
                     Button {
                         importSource(source)
@@ -301,6 +301,7 @@ private struct SoulNameSheet: View {
                     .themedFont(.base, weight: .semibold)
                 Spacer()
                 Button { dismiss() } label: { Text("Cancel", bundle: .module) }
+                    .appAction(.secondary)
                     .keyboardShortcut(.cancelAction)
             }
             .padding()

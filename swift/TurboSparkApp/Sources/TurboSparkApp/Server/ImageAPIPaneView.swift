@@ -52,7 +52,7 @@ struct ImageAPIPaneView: View {
             title: Text("Image API", bundle: .module),
             subtitle: Text("The same address and API key as Text. One installed MLX image model can be attached at a time.", bundle: .module)
         ) {
-            Picker(selection: $selectedAlias) {
+            AppPicker(selection: $selectedAlias) {
                 ForEach(supported) { item in
                     Text(verbatim: item.alias).tag(item.alias)
                 }
@@ -96,7 +96,7 @@ struct ImageAPIPaneView: View {
                 .frame(height: 74)
                 .appEditorSurface()
                 .accessibilityLabel(Text("Image prompt", bundle: .module))
-            Picker(selection: $size) {
+            AppPicker(selection: $size) {
                 Text(verbatim: "512x512").tag("512x512")
                 Text(verbatim: "768x768").tag("768x768")
                 Text(verbatim: "1024x1024").tag("1024x1024")

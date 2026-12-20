@@ -33,13 +33,13 @@ struct TypeSafePlaygroundView: View {
                     title: Text("Test TypeSafe request", bundle: .module),
                     subtitle: Text("Requests go to the TypeSafe service, not the TurboSpark server.", bundle: .module))
             } actions: {
-                Picker(selection: $page) {
-                    Text("Playground", bundle: .module).tag(Page.playground)
-                    Text("Benchmark", bundle: .module).tag(Page.benchmark)
-                } label: { Text("TypeSafe", bundle: .module) }
-                .pickerStyle(.segmented)
+                AppSegmentedPicker(selection: $page, label: Text("TypeSafe", bundle: .module)) {
+                    [
+                        AppSegment(AppStrings.localized("Playground"), value: Page.playground),
+                        AppSegment(AppStrings.localized("Benchmark"), value: Page.benchmark),
+                    ]
+                }
                 .labelsHidden()
-                .frame(minWidth: 200, idealWidth: 260, maxWidth: 320)
                 .disabled(isRunning)
             }
             if page == .playground {
@@ -101,16 +101,13 @@ struct TypeSafePlaygroundView: View {
             AppAdaptiveHeader {
                 Text("Request", bundle: .module).themedFont(.callout, weight: .semibold)
             } actions: {
-                Picker(selection: Binding(
-                    get: { mode },
-                    set: { changeMode(to: $0) }
-                )) {
-                    Text("Form", bundle: .module).tag(EditorMode.form)
-                    Text("Raw JSON", bundle: .module).tag(EditorMode.raw)
-                } label: { Text("Request", bundle: .module) }
-                .pickerStyle(.segmented)
+                AppSegmentedPicker(selection: Binding(get: { mode }, set: { changeMode(to: $0) }), label: Text("Request", bundle: .module)) {
+                    [
+                        AppSegment(AppStrings.localized("Form"), value: EditorMode.form),
+                        AppSegment(AppStrings.localized("Raw JSON"), value: EditorMode.raw),
+                    ]
+                }
                 .labelsHidden()
-                .frame(minWidth: 160, idealWidth: 210, maxWidth: 260)
             }
 
             if mode == .form { formEditor } else { rawEditor }
@@ -144,7 +141,7 @@ struct TypeSafePlaygroundView: View {
                 Text("Select a model to load", bundle: .module)
                     .foregroundStyle(.appSecondary)
             } else {
-                Picker(selection: $draft.model) {
+                AppPicker(selection: $draft.model) {
                     ForEach(loadedModels, id: \.self) { name in Text(verbatim: name).tag(name) }
                 } label: { Text("Model", bundle: .module) }
             }
@@ -152,13 +149,13 @@ struct TypeSafePlaygroundView: View {
             HStack {
                 Text("State", bundle: .module).themedFont(.small, weight: .medium)
                 Spacer()
-                Picker(selection: $draft.stateMode) {
-                    Text("Text", bundle: .module).tag(TypeSafeStateMode.text)
-                    Text(verbatim: "JSON").tag(TypeSafeStateMode.json)
-                } label: { Text("State", bundle: .module) }
-                .pickerStyle(.segmented)
+                AppSegmentedPicker(selection: $draft.stateMode, label: Text("State", bundle: .module), overflow: .menu) {
+                    [
+                        AppSegment(AppStrings.localized("Text"), value: TypeSafeStateMode.text),
+                        AppSegment("JSON", value: TypeSafeStateMode.json),
+                    ]
+                }
                 .labelsHidden()
-                .frame(minWidth: 120, idealWidth: 155, maxWidth: 200)
             }
             TextEditor(text: $draft.state)
                 .themedCode(.small)

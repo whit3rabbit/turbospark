@@ -32,7 +32,7 @@ struct ModelFilterMenu<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        Menu {
+        AppMenu {
             content()
         } label: {
             value.lineLimit(1)

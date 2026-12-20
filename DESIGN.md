@@ -59,7 +59,9 @@ Build from these instead of local variants. They live in
 | :--- | :--- |
 | An action | `.appAction(.primary / .secondary / .quiet / .destructive, size:)` |
 | The glow under a surface's one primary action | `.appPrimaryGlow(_:)` |
-| Overflow of a crowded header | `Menu { ... } label: { ... }.appMenuAction()` |
+| Overflow of a crowded header, or any bordered menu | `AppMenu { ... } label: { ... }.appMenuAction()`; a menu nested in a menu stays a plain `Menu` |
+| A pop-up choice | `AppPicker(selection:content:label:)`, the same shape as `Picker`; radio and inline pickers stay a plain `Picker` |
+| A segmented choice | `AppSegmentedPicker(selection:label:overflow:) { [AppSegment(title, value:)] }`; `overflow: .menu` or `.stacked` outside an `AppAdaptiveHeader`, so names that do not fit change layout instead of being cut |
 | A pane or workspace header | `AppAdaptiveHeader(leading:actions:compactActions:)` |
 | Search | `AppSearchField(text:prompt:)`, with `focus:` for a field that takes focus |
 | An icon-only action | `AppIconButton(symbol, label: Text(...)) { ... }` |
@@ -97,12 +99,16 @@ the same change, documented here. A second local copy is how the drift starts.
   rest are secondary, quiet (in-row or repeated actions), or destructive.
 - Header actions use `.regular`. Actions inside rows, cards, and inspectors
   use `.small`. Do not mix sizes within one row.
-- `.appAction` and `.appMenuAction` give a `.small` control the `.small`
-  label font and a `.mini` control `.tiny` (`AppMetrics.labelFontStep`).
-  A native button keeps its small bezel but draws the inherited base font,
-  which overflowed it. A font set on the button or its container no longer
-  reaches the label. A site that truly needs another size sets it inside
-  the label, which still wins.
+- macOS draws a bordered button, a menu and a picker in its own fixed font and
+  ignores a font set on the control or its container, so they stay small at
+  Extra Large. Only a font inside the label is read, and a segmented control
+  reads none. `.appAction`, `AppMenu`, `AppPicker` and `AppSegmentedPicker` set
+  the theme font where it is read (`Sources/Theme/AppNativeControls.swift`):
+  `.label` for regular and large controls, `.small` for `.small`, `.tiny` for
+  `.mini` (`AppMetrics.labelFontStep`). Give every button in a window one of
+  these; an unstyled `Button` keeps the fixed font. A site that truly needs
+  another size sets it inside the label, which still wins. Menus and pickers
+  move up a control size when the label outgrows the bezel.
 - Destructive actions use `Button(role: .destructive)` and go through a
   `confirmationDialog` with a localized title, message, and button. The role
   reaches VoiceOver and the dialog, the red label only reaches sighted users.

@@ -20,6 +20,7 @@ struct MarketplaceSourcesView: View {
                     .accessibilityAddTraits(.isHeader)
             } actions: {
                 Button { dismiss() } label: { Text("Done", bundle: .module) }
+                    .appAction(.primary)
                     .keyboardShortcut(.defaultAction)
             }
             ExtensionScopePicker(model: model, projectID: $projectID)
@@ -58,7 +59,7 @@ struct MarketplaceSourcesView: View {
             TextField(text: $name, prompt: Text("Name", bundle: .module)) {
                 Text("Name", bundle: .module)
             }
-            Picker(selection: $sourceType) {
+            AppPicker(selection: $sourceType) {
                 Text("GitHub", bundle: .module).tag("github")
                 Text("Git URL", bundle: .module).tag("git")
                 Text("JSON URL", bundle: .module).tag("url")

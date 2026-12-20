@@ -219,7 +219,7 @@ struct AudioInstalledHeaderView: View {
             discoverButton
         } compactActions: {
             discoverButton
-            Menu {
+            AppMenu {
                 rescanButton
                 addLocalMenu
             } label: {
@@ -254,7 +254,7 @@ struct AudioInstalledHeaderView: View {
     /// Models whose engine can open a folder the user picks. FluidAudio
     /// loads only verified catalog installs, so its models are not listed.
     private var addLocalMenu: some View {
-        Menu {
+        AppMenu {
             ForEach(controller.profiles.filter { AudioRuntimeProvider($0).acceptsLocalFolder && AudioRuntimeProvider($0) != .unsupported && $0.identity.task.isRunnable }) { profile in
                 Button { controller.chooseModelFolder(for: profile) } label: { Text(verbatim: profile.displayName) }
             }

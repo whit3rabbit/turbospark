@@ -89,6 +89,7 @@ public struct HookSourceDetailSheet: View {
                     Text("Source group not found.", bundle: .module)
                         .foregroundStyle(.appSecondary)
                     Button { dismiss() } label: { Text("Close", bundle: .module) }
+                        .appAction(.secondary)
                 }
                 .padding(40)
             }

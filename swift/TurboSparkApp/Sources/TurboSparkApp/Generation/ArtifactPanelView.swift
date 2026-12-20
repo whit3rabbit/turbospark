@@ -179,11 +179,12 @@ struct ArtifactPanelView: View {
                 }
             }
         } actions: {
-            Picker(selection: $viewMode) {
-                Text("Preview", bundle: .module).tag(ViewMode.preview)
-                Text("Source", bundle: .module).tag(ViewMode.source)
-            } label: { Text("View", bundle: .module) }
-            .pickerStyle(.segmented)
+            AppSegmentedPicker(selection: $viewMode, label: Text("View", bundle: .module)) {
+                [
+                    AppSegment(AppStrings.localized("Preview"), value: ViewMode.preview),
+                    AppSegment(AppStrings.localized("Source"), value: ViewMode.source),
+                ]
+            }
             .controlSize(.mini)
             .fixedSize()
             .help(Text("Switch between the rendered page and its source", bundle: .module))
@@ -250,7 +251,7 @@ struct ArtifactPanelView: View {
     /// reason in the row text, so a gap in history is explained rather than
     /// hidden.
     private var historyMenu: some View {
-        Menu {
+        AppMenu {
             ForEach(versions) { version in
                 let row = ArtifactVersionText.menuRow(version)
                 let isShown = version.id == (viewedVersion?.id ?? "current")

@@ -9,7 +9,7 @@ SidebarToolStrip(model: model)
 SidebarFooterView(model: model)
 ```
 
-- **Selector:** the system's segmented `Picker`, `.large`. Never draw a replacement. It shows no selection while Models, API, or Files is open, because those belong to no mode.
+- **Selector:** the system's segmented control, `.large`, through `AppSegmentedPicker` so its labels follow Text Size. Never draw a replacement. It shows no selection while Models, API, or Files is open, because those belong to no mode.
 - **Tools line:** each is a button with a symbol and a `small` label. The open one takes `row-selected`, medium weight, and an `accent-ink` symbol, the same as a sidebar row.
 - Both hold one position in every section, so switching never moves them.
 - Both fit the narrowest sidebar (220pt) at Extra Large text through `ViewThatFits`: the selector falls back from words to symbols, the tools line drops symbols, then words. Never truncate a name. `testTheSidebarFitsItsNarrowestWidth` holds it in six languages.

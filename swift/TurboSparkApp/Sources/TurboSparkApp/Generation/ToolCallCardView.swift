@@ -1773,7 +1773,7 @@ struct ToolCallCardView: View {
                         // written with the same parse that reads the call, so
                         // "this tool" and "this server" mean exactly what the
                         // evaluation will compare.
-                        Menu {
+                        AppMenu {
                             Button {
                                 model.addMcpPermissionRule(serverName: target.server, toolName: target.tool, allow: true)
                                 model.approvePendingToolCall(

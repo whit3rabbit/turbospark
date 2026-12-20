@@ -204,7 +204,7 @@ struct AudioWorkspaceView: View {
     }
 
     private var savedSourceMenu: some View {
-        Menu {
+        AppMenu {
             ForEach(controller.items.filter { !$0.clips.isEmpty }) { item in
                 Button { controller.select(item) } label: { Text(item.title) }
             }
@@ -312,7 +312,7 @@ struct AudioWorkspaceView: View {
     }
 
     private var presetMenu: some View {
-        Menu {
+        AppMenu {
             Button { savingPrompt = false; presetName = ""; showingPreset = true } label: { Text("Save Preset", bundle: .module) }
             if !controller.presets.isEmpty {
                 Divider()

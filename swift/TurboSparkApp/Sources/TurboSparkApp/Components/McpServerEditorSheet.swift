@@ -146,11 +146,12 @@ public struct McpServerEditorSheet: View {
                 .themedFont(.small, weight: .semibold)
                 .accessibilityAddTraits(.isHeader)
 
-            Picker(selection: $transportType) {
-                Text("Local Subprocess (Stdio)", bundle: .module).tag("stdio")
-                Text("Remote Endpoint (SSE)", bundle: .module).tag("sse")
-            } label: { Text("Transport", bundle: .module) }
-            .pickerStyle(.segmented)
+            AppSegmentedPicker(selection: $transportType, label: Text("Transport", bundle: .module), overflow: .stacked) {
+                [
+                    AppSegment(AppStrings.localized("Local Subprocess (Stdio)"), value: "stdio"),
+                    AppSegment(AppStrings.localized("Remote Endpoint (SSE)"), value: "sse"),
+                ]
+            }
         }
     }
 

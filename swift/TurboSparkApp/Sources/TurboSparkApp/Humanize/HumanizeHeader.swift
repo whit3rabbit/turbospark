@@ -28,7 +28,7 @@ struct HumanizeHeader: View {
             }
             .accessibilityValue(controller.rules.isEmpty ? Text("Off", bundle: .module) : Text("On", bundle: .module))
         } compactActions: {
-            Menu {
+            AppMenu {
                 // A Toggle, so the menu item carries the panel's on state as
                 // a checkmark the way the chip carries it as a tint.
                 Toggle(isOn: animatedAdvanced) {

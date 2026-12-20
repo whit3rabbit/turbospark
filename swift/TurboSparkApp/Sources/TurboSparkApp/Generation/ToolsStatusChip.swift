@@ -151,7 +151,7 @@ struct ToolsPopoverView: View {
                 Text("Profile", bundle: .module)
                     .font(theme.ui(.small, weight: .semibold))
                 Spacer()
-                Picker(selection: Binding(
+                AppPicker(selection: Binding(
                     get: { model.selectedToolProfile.id },
                     set: { model.selectToolProfile($0) })) {
                     ForEach(model.allToolProfiles) { profile in
@@ -179,8 +179,10 @@ struct ToolsPopoverView: View {
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(saveOverride)
                 Button(action: saveOverride) { Text("Save", bundle: .module) }
+                    .appAction(.secondary)
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button { savingName = nil } label: { Text("Cancel", bundle: .module) }
+                    .appAction(.secondary)
             }
         } else {
             HStack(spacing: 8) {

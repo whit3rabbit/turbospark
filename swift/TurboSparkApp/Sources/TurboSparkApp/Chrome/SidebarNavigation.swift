@@ -19,13 +19,8 @@ struct SidebarModeSelector: View {
         // Words first. Long languages on a narrow sidebar fall back to the
         // symbols, which the rail also uses, rather than truncated words.
         ViewThatFits(in: .horizontal) {
-            picker { mode in
-                Text(LocalizedStringKey(mode.modeTitle), bundle: .module)
-            }
-            picker { mode in
-                Image(systemName: mode.systemImage)
-                    .accessibilityLabel(Text(LocalizedStringKey(mode.modeTitle), bundle: .module))
-            }
+            picker(symbols: false)
+            picker(symbols: true)
         }
         // The menu goes on the control, inside the padding. Attached outside it,
         // the segmented control drew over its own padding, out to the sidebar's
@@ -36,42 +31,20 @@ struct SidebarModeSelector: View {
         .padding(.bottom, 6)
     }
 
-    private func picker<Segment: View>(
-        @ViewBuilder segment: @escaping (AppModel.AppNavigationSection) -> Segment
-    ) -> some View {
-        Picker(selection: Binding<AppModel.AppNavigationSection?>(
+    private func picker(symbols: Bool) -> some View {
+        AppSegmentedPicker(selection: Binding<AppModel.AppNavigationSection?>(
             get: { model.activeSection.sidebarMode },
             // Plain assignment: a `withAnimation` here cross-faded the old
             // pane into the new one.
-            set: { mode in if let mode { model.activeSection = mode } })
+            set: { mode in if let mode { model.activeSection = mode } }),
+            label: Text("Mode", bundle: .module), fillsWidth: true
         ) {
-            ForEach(modes) { mode in
-                segment(mode).tag(Optional(mode))
+            modes.map {
+                AppSegment(key: $0.modeTitle, value: Optional($0), systemImage: symbols ? $0.systemImage : nil, symbolOnly: symbols)
             }
-        } label: {
-            Text("Mode", bundle: .module)
         }
-        .pickerStyle(.segmented)
         .labelsHidden()
         .controlSize(.large)
-        .modifier(FillsItsWidth())
-    }
-}
-
-/// Segments as wide as the rows under them. Before macOS 26 a segmented
-/// control has no such option and keeps its natural width, centered.
-private struct FillsItsWidth: ViewModifier {
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            content.buttonSizing(.flexible)
-        } else {
-            content.frame(maxWidth: .infinity)
-        }
-        #else
-        content.frame(maxWidth: .infinity)
-        #endif
     }
 }
 

@@ -3,7 +3,7 @@ import SwiftUI
 /// Memory, CPU and GPU wait, at the leading end of the status strip.
 ///
 /// Polled on a 2-second timer, so it never redraws per token. A narrow window
-/// keeps the memory figure and drops the other two.
+/// drops GPU wait first, then CPU, and always keeps the memory figure.
 ///
 /// **GPU wait, not "GPU %".** There is no GPU-utilisation figure anywhere in
 /// this app's telemetry, and inventing a percentage from `gpuWaitMs` would be
@@ -24,6 +24,15 @@ struct ChromeTelemetryView: View {
                 cpuCell
                 gpuCell
             }
+            // Fixed, so the strip drops a cell before it squeezes a figure
+            // into "180...". The last layout still shrinks: a fixed one pushed
+            // the whole pane wider than the window.
+            .fixedSize()
+            HStack(spacing: 14) {
+                memoryCell
+                cpuCell
+            }
+            .fixedSize()
             memoryCell
         }
         .lineLimit(1)

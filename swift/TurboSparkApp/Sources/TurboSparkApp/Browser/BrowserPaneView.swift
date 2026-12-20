@@ -724,12 +724,14 @@ public struct BrowserPaneView: View {
             } label: {
                 Text("Attach", bundle: .module)
             }
+            .appAction(.secondary)
             .disabled(!elementPicker.canConfirmSelection)
             Button {
                 elementPicker.cancel()
             } label: {
                 Text("Cancel", bundle: .module)
             }
+            .appAction(.secondary)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

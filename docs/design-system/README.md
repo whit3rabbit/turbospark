@@ -74,7 +74,7 @@ TurboSpark is a macOS app that runs local models for text, audio, images, and ag
 
 ## Principles
 
-- **Native first:** Build on `Button`, `Menu`, `Toggle`, `Picker`, `TextField`, `Form`. Window structure is native too: `NavigationSplitView`, `.toolbar`, and the window title, which macOS 26 draws in Liquid Glass. Share the treatment through the vocabulary (`.appAction`, `AppChip`, `.appCardSurface` and the rest), never by drawing a replacement control.
+- **Native first:** Build on `Button`, `Menu`, `Toggle`, `Picker`, `TextField`, `Form`, with `.appAction`, `AppMenu`, `AppPicker` and `AppSegmentedPicker` for the ones whose labels otherwise ignore Text Size. Window structure is native too: `NavigationSplitView`, `.toolbar`, and the window title, which macOS 26 draws in Liquid Glass. Share the treatment through the vocabulary (`.appAction`, `AppChip`, `.appCardSurface` and the rest), never by drawing a replacement control.
 - **The theme decides color and size:** No view picks its own color, font family, or point size. Read `@Environment(\.appTheme)` or the `.app*` shape styles. Size text by role (`.themedFont(.small)`), never by number.
 - **One accent, spent on purpose:** `accent` marks the one primary action, the current location, focus, and live work. Everything else is ink on layered surfaces.
 - **Machine facts in mono:** Model ids, file paths, token counts, context sizes, telemetry, and keyboard chords are set in the `code` styles. Prose and labels stay in the interface face.

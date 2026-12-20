@@ -61,14 +61,9 @@ struct VectorizeView: View {
     }
 
     private var presetPicker: some View {
-        Picker(selection: $controller.preset) {
-            ForEach(VectorizePreset.allCases, id: \.self) { preset in
-                Label { preset.titleText } icon: { Image(systemName: preset.symbol) }.tag(preset)
-            }
-        } label: {
-            Text("Mode", bundle: .module)
+        AppSegmentedPicker(selection: $controller.preset, label: Text("Mode", bundle: .module)) {
+            VectorizePreset.allCases.map { AppSegment(key: $0.title, value: $0, systemImage: $0.symbol) }
         }
-        .pickerStyle(.segmented)
         .labelsHidden()
         .fixedSize()
         .disabled(controller.isBusy)

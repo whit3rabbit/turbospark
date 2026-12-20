@@ -132,7 +132,7 @@ struct McpServerCard: View {
             .toggleStyle(.switch)
             .controlSize(.small)
 
-            Menu {
+            AppMenu {
                 Button(action: onEdit) {
                     Label { Text("Edit Server", bundle: .module) } icon: { Image(systemName: "pencil") }
                 }

@@ -42,12 +42,12 @@ struct BrowserPermissionApprovalView: View {
                 } label: {
                     Text("Always Allow", bundle: .module)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(AppBezelButtonStyle())
 
                 Button(role: .cancel, action: onDeny) {
                     Text("Deny", bundle: .module)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(AppBezelButtonStyle())
             }
 
             if let refusal {
