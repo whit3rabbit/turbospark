@@ -17,7 +17,9 @@ when this file gets updated relative to the version bump and the tag.
 - Muse-Glimmer 1.5's vision tower can be read at install: its adapter and
   projection are BF16 instead of 4-bit, and its
   `vision_config.use_ij_pos_encoding` is stored in the manifest as
-  `visionUseIjPosEncoding`. Not yet checked on the real 1.5 checkpoint.
+  `visionUseIjPosEncoding`. Not yet checked on the real 1.5 checkpoint. A
+  1.5 install pulled by 0.18.0 or earlier lacks that key, reads as the 1.0
+  order, and must be pulled again.
 
 ### Fixed
 - Muse-Glimmer 1.0 vision sampled its position table in the wrong order on

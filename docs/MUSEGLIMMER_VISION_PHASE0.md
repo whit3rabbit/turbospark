@@ -178,6 +178,17 @@ manifest lacks it. **An existing 1.0 install therefore takes the corrected
 `xy` order without a repack.** Every other tower kind writes false and never
 reads it. The numpy reference reads the same key from `config.json`.
 
+**The cost of that default: a 1.5 install written before the key existed
+reads as `xy` and must be re-pulled.** Such an install (any `--repo` pull of
+`mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit` by 0.18.0 or earlier; 1.5 is
+not in the catalog) has no `visionUseIjPosEncoding`, and nothing else in an
+install says which version it is (no `config.json` is kept, and the tower
+rows are FP16 either way), so it resolves to false and samples the 1.5 table
+in the 1.0 order. Before this change it ran `ij`, which happened to be right
+for 1.5. Re-pulling writes `true`. The alternative, refusing a Muse tower
+whose manifest lacks the key, would also force every 1.0 install to repack,
+which was decided against.
+
 ## Preprocessing
 
 `MuseGlimmerImageProcessor`, which shares only its normalize step with Qwen's:
