@@ -21,7 +21,7 @@
 use model_io::{ArchConfig, ModelFamily, ResidentIndex};
 
 use super::{attn, layer_tensor, RealLlamaState};
-use crate::kv_write::{encode_attention_any, kv_write_target, KvHalf};
+use crate::kv_write::{encode_kv_commit_rows, kv_write_target, KvHalf};
 use crate::real_forward::RealForwardRunner;
 use crate::real_forward_dispatch::{encode_gemm_rows, int4_mma8_mode, Int4Mma8Mode};
 use crate::real_forward_types::{
@@ -85,7 +85,11 @@ impl RealForwardRunner {
             return Some("TURBOSPARK_INT4_MMA8=verify makes M-row kernels drift".into());
         }
         for layer in 0..arch.num_layers as usize {
-            if self.kv.layer_quant(layer).is_some() || self.kv.ring_capacity(layer) != 0 {
+            // A quantized layer is served through its recent FP16 rows and
+            // the unpacked scratch; without them there is nothing an M-row
+            // projection may write into.
+            let packed_only = self.kv.layer_quant(layer).is_some() && !self.kv.keeps_recent_rows();
+            if packed_only || self.kv.ring_capacity(layer) != 0 {
                 return Some(format!(
                     "layer {layer} does not hold a linear FP16 KV cache"
                 ));
@@ -268,7 +272,10 @@ pub(super) fn encode_layer_batched(
     )
     .map_err(gpu_err)?;
 
-    // K and V go straight into M consecutive slots of the linear cache.
+    // K and V go straight into M consecutive slots of the linear cache, or of
+    // a quantized layer's recent rows (the driver cuts the batch at the ring's
+    // end).
+    let quantized = kv.layer_quant(layer).is_some();
     let (k_buf, k_off) = kv_write_target(kv, scratch, KvHalf::K, layer, start_position);
     let (v_buf, v_off) = kv_write_target(kv, scratch, KvHalf::V, layer, start_position);
     let normed = (&batch.normed, 0);
@@ -316,9 +323,36 @@ pub(super) fn encode_layer_batched(
             (&batch.q, row(q_dim, t)),
             (k_buf, k_off),
             (v_buf, v_off),
-            false,
+            attn::splits_key_bias(kv, layer, position),
         )?;
     }
+    let (k_all, v_all) = if quantized {
+        encode_kv_commit_rows(
+            context,
+            pass,
+            kv,
+            scratch,
+            layer,
+            start_position,
+            m as u32,
+            head_dim,
+            num_kv,
+        )?;
+        attn::encode_unpack_rows(
+            context,
+            pass,
+            weights,
+            index,
+            arch,
+            llama,
+            kv,
+            layer,
+            start_position,
+            l.rope_positions,
+        )?
+    } else {
+        (kv.k_slot(layer, 0).0, kv.v_slot(layer, 0).0)
+    };
     // The multi-row partial serves a whole micro-batch in one dispatch. One
     // row keeps the decode kernel (the multi-row one is no faster there), as
     // does `TURBOSPARK_ATTN_DECODE_KERNEL=barrier`.
@@ -328,8 +362,6 @@ pub(super) fn encode_layer_batched(
         .filter(|_| m > 1 && scratch.attn.decode_kernel() == gpu::DecodeAttentionKernel::GqaShared);
     if let Some(rows) = rows_attention {
         foundation::engaged!("prefill_rows_attn");
-        let (k_all, _) = kv.k_slot(layer, 0);
-        let (v_all, _) = kv.v_slot(layer, 0);
         gpu::encode_attention_decode_gqa_rows(
             context,
             pass,
@@ -351,15 +383,14 @@ pub(super) fn encode_layer_batched(
     } else {
         for t in 0..m {
             let position = start_position + t;
-            encode_attention_any(
+            gpu::encode_attention_decode(
                 context,
                 pass,
                 (&batch.q, row(q_dim, t)),
-                kv,
-                scratch,
+                k_all,
+                v_all,
+                &scratch.attn,
                 (&batch.attn_out, row(q_dim, t)),
-                layer,
-                position,
                 head_dim,
                 num_heads,
                 num_kv,
@@ -368,7 +399,8 @@ pub(super) fn encode_layer_batched(
                 0,
                 arch.attention_scale as f32,
                 None,
-            )?;
+            )
+            .map_err(gpu_err)?;
         }
     }
     gemm(

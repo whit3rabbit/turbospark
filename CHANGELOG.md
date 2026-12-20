@@ -56,6 +56,9 @@ when this file gets updated relative to the version bump and the tag.
 - Qwen2 and Qwen2.5 models answer correctly with `--kv-bits` on. They repeated
   one word before, because the cache quantized a large learned key bias along
   with each key.
+- With `--kv-bits` on, Qwen2 and Qwen2.5 read long prompts at full speed and
+  stay closer to the uncompressed answer. At 4-bit, writing is about 15% slower
+  than with compression off, and accuracy still drops on very long prompts.
 - `--kv-bits` is refused at open for `gemma2`, which failed on its first token
   with it, and for `unlimited_ocr2`, whose cache rows would have overlapped.
 

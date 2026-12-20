@@ -87,8 +87,9 @@ pub use install_receipt::{
     DEFAULT_MAX_BYTES as INSTALL_RECEIPT_DEFAULT_MAX_BYTES,
 };
 pub use kv_quant::{
-    key_angle_row_bytes, kv_layer_strides, kv_quant_family_refusal, layer_is_quantized,
-    rht_supported, splits_key_bias, tq_packed_words, tq_row_bytes, KvQuant,
+    keeps_recent_rows, key_angle_row_bytes, kv_layer_strides, kv_quant_family_refusal,
+    layer_is_quantized, recent_row_bytes, rht_supported, splits_key_bias, tq_packed_words,
+    tq_row_bytes, KvQuant, KV_RECENT_FIRST_ROWS, KV_RECENT_WINDOW,
 };
 pub use load_guard::{GuardBudget, LoadGuard, LoadPolicy};
 pub use manifest::{

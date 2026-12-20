@@ -164,12 +164,7 @@ pub fn kv_quant_family_refusal(family: ModelFamily) -> Option<&'static str> {
 ///
 /// `GptOss` biases K too and is not listed: nothing has measured it.
 pub fn splits_key_bias(arch: &ArchConfig, quant: KvQuant) -> bool {
-    arch.family == ModelFamily::Qwen2Dense
-        && arch
-            .full_attention_layer_mask
-            .iter()
-            .enumerate()
-            .any(|(layer, &mask)| layer_is_quantized(quant, mask, layer, arch.num_layers as usize))
+    arch.family == ModelFamily::Qwen2Dense && quantizes_any_layer(arch, quant)
 }
 
 /// Bytes per token of the rotary angle rows [`splits_key_bias`] needs: one
@@ -180,6 +175,48 @@ pub fn key_angle_row_bytes(arch: &ArchConfig, quant: KvQuant) -> u64 {
     } else {
         0
     }
+}
+
+/// First rows a [`keeps_recent_rows`] cache also holds in FP16. Attention
+/// leans on the first few positions whatever the query.
+pub const KV_RECENT_FIRST_ROWS: usize = 4;
+/// Last rows a [`keeps_recent_rows`] cache also holds in FP16, as a ring.
+pub const KV_RECENT_WINDOW: usize = 512;
+
+/// Whether the quantized layers also keep their first and most recent rows in
+/// FP16 and attention reads the packed ones back through a one-layer FP16
+/// scratch.
+///
+/// At 4 bits the codec costs about 10% of each row's norm, and a token's own
+/// and recent rows carry most of the attention, so most of the damage came
+/// from them (`docs/TRUBOQUANT.md`, "Recent rows in FP16"). Only the family
+/// that ran the gates is listed.
+pub fn keeps_recent_rows(arch: &ArchConfig, quant: KvQuant) -> bool {
+    arch.family == ModelFamily::Qwen2Dense && quantizes_any_layer(arch, quant)
+}
+
+fn quantizes_any_layer(arch: &ArchConfig, quant: KvQuant) -> bool {
+    arch.full_attention_layer_mask
+        .iter()
+        .enumerate()
+        .any(|(layer, &mask)| layer_is_quantized(quant, mask, layer, arch.num_layers as usize))
+}
+
+/// FP16 bytes [`keeps_recent_rows`] adds at a `context`-token window: the
+/// recent rows of every quantized layer plus the one-layer scratch.
+pub fn recent_row_bytes(arch: &ArchConfig, context: u64, quant: KvQuant) -> u64 {
+    if !keeps_recent_rows(arch, quant) {
+        return 0;
+    }
+    let row = arch.num_full_kv_heads.max(0) as u64 * arch.full_head_dim.max(0) as u64 * FP16_BYTES;
+    let quantized = arch
+        .full_attention_layer_mask
+        .iter()
+        .enumerate()
+        .filter(|&(layer, &mask)| layer_is_quantized(quant, mask, layer, arch.num_layers as usize))
+        .count() as u64;
+    let held = context.min((KV_RECENT_FIRST_ROWS + KV_RECENT_WINDOW) as u64);
+    2 * row * (quantized * held + context)
 }
 
 /// Packed `u32` word count for one row of `head_dim` `bits`-wide codebook

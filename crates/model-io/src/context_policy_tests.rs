@@ -966,10 +966,29 @@ fn qwen2_charges_its_key_angle_rows_only_when_quantized() {
     assert!(!crate::splits_key_bias(&llama, kv4));
     assert_eq!(
         kv_bytes_for_context_with(&qwen2, 8192, kv4),
-        kv_bytes_for_context_with(&llama, 8192, kv4) + 8192 * 128 * 2
+        kv_bytes_for_context_with(&llama, 8192, kv4)
+            + 8192 * 128 * 2
+            + crate::recent_row_bytes(&qwen2, 8192, kv4)
     );
     assert_eq!(
         kv_bytes_for_context(&qwen2, 8192),
         kv_bytes_for_context(&llama, 8192)
     );
+}
+
+/// The FP16 rows a quantized Qwen2 cache adds: 516 per quantized layer (every
+/// one but the last) and one whole layer of scratch, K and V.
+#[test]
+fn qwen2_charges_its_recent_rows_and_scratch_only_when_quantized() {
+    let llama = dense_7b();
+    let mut qwen2 = llama.clone();
+    qwen2.family = ModelFamily::Qwen2Dense;
+    let kv4 = KvQuant::parse("4").unwrap();
+    let row = (qwen2.num_full_kv_heads * qwen2.full_head_dim * 2) as u64;
+    let quantized = qwen2.num_layers as u64 - 1;
+    let bytes = |context| crate::recent_row_bytes(&qwen2, context, kv4);
+    assert_eq!(bytes(8192), 2 * row * (quantized * 516 + 8192));
+    assert_eq!(bytes(100), 2 * row * (quantized * 100 + 100));
+    assert_eq!(crate::recent_row_bytes(&qwen2, 8192, KvQuant::Off), 0);
+    assert_eq!(crate::recent_row_bytes(&llama, 8192, kv4), 0);
 }

@@ -66,40 +66,6 @@ pub fn causal_attention_tq(
     k_tables: &TqTables,
     v_tables: &TqTables,
 ) -> Vec<f32> {
-    causal_attention_tq_with_offsets(
-        q,
-        k,
-        v,
-        head_dim,
-        num_q_heads,
-        num_kv_heads,
-        seq_len,
-        scale,
-        sinks,
-        k_tables,
-        v_tables,
-        None,
-    )
-}
-
-/// [`causal_attention_tq`] with a term added to every UNSCALED score,
-/// `[num_q_heads, seq_len]`: `q . R(p)b` when the K rows were quantized
-/// without their projection bias `b` (`model_io::splits_key_bias`).
-#[allow(clippy::too_many_arguments)]
-pub fn causal_attention_tq_with_offsets(
-    q: &[f32],
-    k: &[QuantizedRow],
-    v: &[QuantizedRow],
-    head_dim: usize,
-    num_q_heads: usize,
-    num_kv_heads: usize,
-    seq_len: usize,
-    scale: Option<f32>,
-    sinks: Option<&[f32]>,
-    k_tables: &TqTables,
-    v_tables: &TqTables,
-    score_offsets: Option<&[f32]>,
-) -> Vec<f32> {
     assert!(
         num_q_heads % num_kv_heads == 0,
         "num_q_heads must be a multiple of num_kv_heads"
@@ -110,9 +76,6 @@ pub fn causal_attention_tq_with_offsets(
 
     let group_size = num_q_heads / num_kv_heads;
     let scale = scale.unwrap_or(1.0 / (head_dim as f32).sqrt());
-    if let Some(offsets) = score_offsets {
-        assert_eq!(offsets.len(), num_q_heads * seq_len);
-    }
     if let Some(s) = sinks {
         assert_eq!(s.len(), num_q_heads, "sinks.len() must equal num_q_heads");
     }
@@ -134,11 +97,7 @@ pub fn causal_attention_tq_with_offsets(
                     .zip(&indices)
                     .map(|(&qv, &idx)| qv * k_tables.codebook[idx as usize])
                     .sum();
-                let score = dot * row.norm;
-                match score_offsets {
-                    Some(offsets) => (score + offsets[qh * seq_len + p]) * scale,
-                    None => score * scale,
-                }
+                dot * row.norm * scale
             })
             .collect();
 

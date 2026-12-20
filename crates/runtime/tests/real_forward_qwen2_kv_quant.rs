@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use half::f16;
-use model_io::{ExpertCacheSlots, KvQuant};
+use model_io::{ExpertCacheSlots, KvQuant, KV_RECENT_FIRST_ROWS, KV_RECENT_WINDOW};
 use turbospark_repack::build_synthetic_qwen2_install_with_key_bias;
 use turbospark_runtime::{
     ChunkedPrefillRunner, DraftPolicies, LogitProducer, RealForwardRunner, SteeringPolicy,
@@ -22,7 +22,10 @@ const VOCAB: i64 = 128;
 /// The last layer is never quantized, so two layers is one quantized layer and
 /// its error reaches the logits without a second one's on top.
 const LAYERS: i64 = 2;
-const TOKENS: [i32; 12] = [5, 9, 2, 7, 1, 3, 8, 4, 6, 0, 11, 13];
+const CONTEXT: usize = 2048;
+/// Rows a quantized cache also holds in FP16. A walk shorter than this reads
+/// no packed row, and would pass whatever the codec did.
+const HELD: usize = KV_RECENT_FIRST_ROWS + KV_RECENT_WINDOW;
 const KV4: KvQuant = KvQuant::TurboQuant {
     k_bits: 4,
     v_bits: 4,
@@ -55,7 +58,7 @@ fn open_runner(dir: &Path, key_bias: f32, kv_quant: KvQuant) -> RealForwardRunne
     RealForwardRunner::open_with_kv_quant(
         dir,
         arch,
-        64,
+        CONTEXT,
         ExpertCacheSlots::Fixed(4),
         DraftPolicies::off(),
         SteeringPolicy::off(),
@@ -65,63 +68,100 @@ fn open_runner(dir: &Path, key_bias: f32, kv_quant: KvQuant) -> RealForwardRunne
     .expect("qwen2 install opens")
 }
 
-/// Logits after every token of [`TOKENS`], walked one at a time.
-fn walk(runner: &mut RealForwardRunner) -> Vec<Vec<f32>> {
-    runner.reset();
-    TOKENS
+fn tokens(count: usize) -> Vec<i32> {
+    (0..count)
+        .map(|i| ((i * 37 + i * i * 11 + 5) % VOCAB as usize) as i32)
+        .collect()
+}
+
+/// Logits after each of `tokens` from `start` on, walked one at a time.
+fn walk(runner: &mut RealForwardRunner, tokens: &[i32], start: usize) -> Vec<Vec<f32>> {
+    tokens
         .iter()
         .enumerate()
-        .map(|(position, &token)| {
+        .map(|(i, &token)| {
             let mut head = vec![f16::from_f32(0.0); VOCAB as usize];
-            runner.produce(token, position, &mut head).unwrap();
+            runner.produce(token, start + i, &mut head).unwrap();
             head.iter().map(|v| v.to_f32()).collect()
         })
         .collect()
 }
 
-/// Mean over positions of the 4-bit cache's logit error, as a share of the
-/// FP16 logits' norm. A maximum saturates: these weights are random, so some
-/// position is always far off.
-fn kv4_error(key_bias: f32) -> f32 {
-    let (a, b) = (TempDir::new(), TempDir::new());
-    let fp16 = walk(&mut open_runner(&a.0, key_bias, KvQuant::Off));
-    let kv4 = walk(&mut open_runner(&b.0, key_bias, KV4));
-    let norm = |v: &mut dyn Iterator<Item = f32>| v.map(|x| x * x).sum::<f32>().sqrt();
-    let total: f32 = fp16
-        .iter()
-        .zip(&kv4)
-        .map(|(x, y)| norm(&mut x.iter().zip(y).map(|(p, q)| p - q)) / norm(&mut x.iter().copied()))
-        .sum();
-    total / TOKENS.len() as f32
+fn prefill(runner: &mut RealForwardRunner, tokens: &[i32], start: usize) -> Vec<f32> {
+    let mut head = vec![f16::from_f32(0.0); VOCAB as usize];
+    runner.prefill_chunk(tokens, start, &mut head).unwrap();
+    head.iter().map(|v| v.to_f32()).collect()
 }
 
-/// Measured 0.21 and 0.22 as shipped, and 0.22 and 0.91 with the bias
-/// quantized inside the row.
+/// `b`'s distance from `a`, as a share of `a`'s norm, averaged over rows. A
+/// maximum saturates: these weights are random, so some row is always far off.
+fn mean_error(a: &[Vec<f32>], b: &[Vec<f32>]) -> f32 {
+    let norm = |v: &mut dyn Iterator<Item = f32>| v.map(|x| x * x).sum::<f32>().sqrt();
+    let total: f32 = a
+        .iter()
+        .zip(b)
+        .map(|(x, y)| norm(&mut x.iter().zip(y).map(|(p, q)| p - q)) / norm(&mut x.iter().copied()))
+        .sum();
+    total / a.len() as f32
+}
+
+/// The 4-bit cache's mean logit error over positions that read packed rows.
+fn kv4_error(key_bias: f32) -> f32 {
+    let ids = tokens(2 * HELD);
+    let (a, b) = (TempDir::new(), TempDir::new());
+    let fp16 = walk(&mut open_runner(&a.0, key_bias, KvQuant::Off), &ids, 0);
+    let kv4 = walk(&mut open_runner(&b.0, key_bias, KV4), &ids, 0);
+    mean_error(&fp16[HELD + HELD / 2..], &kv4[HELD + HELD / 2..])
+}
+
 #[test]
 fn a_large_key_bias_does_not_grow_the_quantization_error() {
     let small = kv4_error(0.01);
     let large = kv4_error(100.0);
     println!("kv4 logit error: K bias 0.01 -> {small}, K bias 100 -> {large}");
-    assert!(small > 0.0, "the quantized path must engage");
+    assert!(small > 0.004, "packed rows must be read: {small}");
     assert!(
         large < small * 2.0,
         "K bias 100 moved the logits by {large}, K bias 0.01 by {small}"
     );
 }
 
-/// The angle row is rotated in place, so a chunk and a replay after `reset`
-/// must each rewrite it rather than rotate what is already there.
+/// The same rows are read from FP16 or packed storage depending on how long
+/// ago they were written, so a replay, and a prompt no longer than the FP16
+/// rows, must land on the walk's own bits.
 #[test]
-fn chunked_prefill_and_replay_match_the_token_walk() {
+fn replay_and_short_chunked_prefill_match_the_token_walk() {
     let dir = TempDir::new();
     let mut runner = open_runner(&dir.0, 40.0, KV4);
-    let first = walk(&mut runner);
-    assert_eq!(first, walk(&mut runner), "replay after reset");
+    let ids = tokens(HELD + 90);
+    let first = walk(&mut runner, &ids, 0);
+    runner.reset();
+    assert_eq!(first, walk(&mut runner, &ids, 0), "replay after reset");
 
     runner.reset();
-    let mut head = vec![f16::from_f32(0.0); VOCAB as usize];
-    runner.prefill_chunk(&TOKENS[..7], 0, &mut head).unwrap();
-    runner.prefill_chunk(&TOKENS[7..], 7, &mut head).unwrap();
-    let chunked: Vec<f32> = head.iter().map(|v| v.to_f32()).collect();
-    assert_eq!(&chunked, first.last().unwrap(), "chunked prefill");
+    prefill(&mut runner, &ids[..7], 0);
+    let chunked = prefill(&mut runner, &ids[7..12], 7);
+    assert_eq!(chunked, first[11], "chunked prefill");
+}
+
+/// Batched prefill over a wrapped ring of FP16 rows, entered at positions that
+/// do not line up with it. The rows a batch overwrites are read packed one
+/// batch early, so this is a bound and not equality.
+#[test]
+fn batched_prefill_across_the_ring_stays_close_to_the_token_walk() {
+    let dir = TempDir::new();
+    let mut runner = open_runner(&dir.0, 40.0, KV4);
+    let ids = tokens(3 * HELD);
+    let walked = walk(&mut runner, &ids, 0);
+    let mut batched = Vec::new();
+    for cut in [HELD + 1, HELD + 77, 2 * HELD + 30, 3 * HELD] {
+        runner.reset();
+        prefill(&mut runner, &ids[..33], 0);
+        batched.push((cut, prefill(&mut runner, &ids[33..cut], 33)));
+    }
+    for (cut, got) in &batched {
+        let error = mean_error(&walked[cut - 1..*cut], std::slice::from_ref(got));
+        println!("batched prefill to {cut}: {error}");
+        assert!(error < 0.05, "prefill to {cut} moved the logits by {error}");
+    }
 }

@@ -9,7 +9,7 @@ use model_io::{ArchConfig, ResidentIndex};
 
 use crate::families::llama::{layer_tensor, RealLlamaState};
 use crate::kv_write::{
-    encode_attention_any, encode_attention_split_bias, encode_kv_commit, kv_write_target, KvHalf,
+    encode_attention_any, encode_kv_commit, encode_unpack_layer, kv_write_target, KvHalf,
 };
 use crate::real_forward_dispatch::encode_gemv_any;
 use crate::real_forward_types::{DecodeScratch, RealForwardError};
@@ -226,7 +226,7 @@ fn encode_attention_input_row(
 
 /// Whether `layer`'s K rows are quantized without their projection bias, so
 /// the row must skip it here and attention must add it back.
-fn splits_key_bias(kv: &gpu::KvCacheManager, layer: usize, position: usize) -> bool {
+pub(super) fn splits_key_bias(kv: &gpu::KvCacheManager, layer: usize, position: usize) -> bool {
     kv.layer_quant(layer).is_some() && kv.key_angle_slot(position).is_some()
 }
 
@@ -501,6 +501,54 @@ fn encode_key_angles(
     )
 }
 
+/// [`encode_unpack_layer`] up to and including the rows just written at
+/// `start_position`, one per entry of `rope_positions`, with the K bias the
+/// packed rows leave out.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn encode_unpack_rows<'a>(
+    context: &mut gpu::MetalContext,
+    pass: &gpu::PassEncoder,
+    weights: &gpu::ResidentGpuWeights,
+    index: &ResidentIndex,
+    arch: &ArchConfig,
+    llama: &RealLlamaState,
+    kv: &'a gpu::KvCacheManager,
+    layer: usize,
+    start_position: usize,
+    rope_positions: &[crate::vision::RopePosition],
+) -> Result<(&'a gpu::MetalBuffer, &'a gpu::MetalBuffer), RealForwardError> {
+    let num_kv = arch.num_full_kv_heads as u32;
+    let head_dim = arch.full_head_dim as u32;
+    let key_bias = if splits_key_bias(kv, layer, start_position) {
+        // Every layer reads the same angle rows, so the first quantized one
+        // writes these positions'.
+        if (0..layer).all(|earlier| kv.layer_quant(earlier).is_none()) {
+            for (t, &rope_position) in rope_positions.iter().enumerate() {
+                let position = start_position + t;
+                encode_key_angles(context, pass, arch, llama, kv, position, rope_position)?;
+            }
+        }
+        Some(crate::real_forward_utils::norm_view(
+            weights,
+            index,
+            &layer_tensor(layer, "self_attn.k_proj.bias"),
+            (num_kv * head_dim) as usize,
+        )?)
+    } else {
+        None
+    };
+    encode_unpack_layer(
+        context,
+        pass,
+        kv,
+        layer,
+        start_position + rope_positions.len(),
+        head_dim,
+        num_kv,
+        key_bias,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn encode_attention_block(
     context: &mut gpu::MetalContext,
@@ -543,33 +591,37 @@ pub(crate) fn encode_attention_block(
         context, pass, kv, scratch, layer, position, head_dim, num_kv,
     )?;
 
-    if splits_key_bias(kv, layer, position) {
-        // Every layer reads the same angle rows, so the first quantized one
-        // writes this position's.
-        if (0..layer).all(|earlier| kv.layer_quant(earlier).is_none()) {
-            encode_key_angles(context, pass, arch, llama, kv, position, rope_position)?;
-        }
-        let bias = crate::real_forward_utils::norm_view(
+    if kv.recent_slot(layer, position).is_some() {
+        let (k_rows, v_rows) = encode_unpack_rows(
+            context,
+            pass,
             weights,
             index,
-            &name("k_proj.bias"),
-            (num_kv * head_dim) as usize,
+            arch,
+            llama,
+            kv,
+            layer,
+            position,
+            &[rope_position],
         )?;
-        encode_attention_split_bias(
+        gpu::encode_attention_decode(
             context,
             pass,
             (&scratch.q, 0),
-            kv,
-            scratch,
+            k_rows,
+            v_rows,
+            &scratch.attn,
             (&scratch.attn_out, 0),
-            layer,
             head_dim,
             num_heads,
             num_kv,
             (position + 1) as u32,
+            0,
+            0,
             arch.attention_scale as f32,
-            bias,
-        )?;
+            None,
+        )
+        .map_err(RealForwardError::Gpu)?;
     } else {
         encode_attention_any(
             context,

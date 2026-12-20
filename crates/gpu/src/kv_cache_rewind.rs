@@ -77,5 +77,10 @@ impl KvCacheManager {
         if let Some(angles) = &self.key_angles {
             advise_dontneed(angles, page_size, &mut advised);
         }
+        if let Some(recent) = &self.recent {
+            for buffer in recent.buffers() {
+                advise_dontneed(buffer, page_size, &mut advised);
+            }
+        }
     }
 }

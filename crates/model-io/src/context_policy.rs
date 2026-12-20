@@ -326,6 +326,7 @@ pub fn kv_bytes_for_context_with(arch: &ArchConfig, context: u32, quant: KvQuant
     let mut bytes =
         qsa_indexer_bytes(arch, context).saturating_add(dsa_indexer_bytes(arch, context));
     bytes = bytes.saturating_add(context.saturating_mul(crate::key_angle_row_bytes(arch, quant)));
+    bytes = bytes.saturating_add(crate::recent_row_bytes(arch, context, quant));
     for (layer, &mask) in arch.full_attention_layer_mask.iter().enumerate() {
         // No KV on linear (2), short-conv (6) or gated DeltaProduct (7) layers.
         if matches!(mask, 2 | 6 | 7) {

@@ -15,9 +15,9 @@ use std::collections::BTreeMap;
 
 use gpu::{
     attention_decode_gqa_one_row_supported, autorelease_pool, encode_attention_decode,
-    encode_attention_decode_tq, encode_kv_quantize_tq, read_buffer_bytes, AttentionScratch,
-    DecodeAttentionKernel, KvQuantTables, MetalContext, TqAttentionScratch,
-    MAX_DECODE_ATTENTION_HEAD_DIM,
+    encode_attention_decode_tq, encode_kv_quantize_tq, encode_kv_unpack_rows, read_buffer_bytes,
+    AttentionScratch, DecodeAttentionKernel, KvQuantTables, KvRowSource, MetalContext,
+    TqAttentionScratch, MAX_DECODE_ATTENTION_HEAD_DIM,
 };
 use model_io::{ArchConfig, KvQuant, ModelFamily};
 use serde_json::json;
@@ -31,10 +31,22 @@ use crate::bench::{fnv_hex, ArmCurve, Axis, BenchResult, Point};
 /// today's TurboQuant decode kernel (one threadgroup per q head, barriers per
 /// position) at `--kv-bits` 4 and 3.5 on full-attention layers (KERN-02 step
 /// a: price it before any rewrite). TurboQuant never serves a sliding layer.
-pub const ARMS: [&str; 4] = ["barrier", "gqa", "tq4_barrier", "tq3.5_barrier"];
+/// `tq4_unpacked` decodes each layer's packed rows into one FP16 scratch
+/// (`kv_dequantize_tq`) and runs the `gqa` attention over it, as Qwen2 does.
+pub const ARMS: [&str; 5] = [
+    "barrier",
+    "gqa",
+    "tq4_barrier",
+    "tq3.5_barrier",
+    "tq4_unpacked",
+];
 
 /// The TurboQuant arms and the `--kv-bits` value each runs.
-const TQ_ARMS: [(&str, &str); 2] = [("tq4_barrier", "4"), ("tq3.5_barrier", "3.5")];
+const TQ_ARMS: [(&str, &str); 3] = [
+    ("tq4_barrier", "4"),
+    ("tq3.5_barrier", "3.5"),
+    ("tq4_unpacked", "4"),
+];
 
 /// Gemma 4's two attention shapes, for `attn_decode_gemma4`, without a Gemma install
 /// (KERN-03 step a). Full layers 16q over 2kv, sliding layers 8q over 4kv
@@ -300,6 +312,8 @@ enum Lane {
         packed: Vec<(gpu::MetalBuffer, gpu::MetalBuffer)>,
         /// Packed bytes per (position, kv head), K and V together.
         row_bytes: usize,
+        /// The unpacked arm's one-layer FP16 K and V, and its attention.
+        dense: Option<(gpu::MetalBuffer, gpu::MetalBuffer, AttentionScratch)>,
     },
 }
 
@@ -415,6 +429,15 @@ pub fn run_shape(
                     tables,
                     packed,
                     row_bytes: (kw + vw) * 4,
+                    dense: (label == "tq4_unpacked").then(|| {
+                        let bytes = (rows_held * kv_width * 2) as u64;
+                        (
+                            context.new_output_buffer(bytes),
+                            context.new_output_buffer(bytes),
+                            AttentionScratch::new(context, nq, head_dim)
+                                .with_decode_kernel(DecodeAttentionKernel::GqaShared),
+                        )
+                    }),
                 },
             ));
         }
@@ -464,9 +487,51 @@ pub fn run_shape(
                             scratch,
                             tables,
                             packed,
+                            dense,
                             ..
                         } => {
                             for (k, v) in packed {
+                                if let Some((k_row, v_row, attention)) = dense {
+                                    for (src, dst, side) in
+                                        [(k, k_row, &tables.k), (v, v_row, &tables.v)]
+                                    {
+                                        encode_kv_unpack_rows(
+                                            context,
+                                            &pass,
+                                            KvRowSource {
+                                                buffer: src,
+                                                first: 0,
+                                                packed: Some(side),
+                                            },
+                                            dst,
+                                            head_dim,
+                                            nkv,
+                                            0,
+                                            seq,
+                                            None,
+                                        )
+                                        .map_err(|e| e.to_string())?;
+                                    }
+                                    encode_attention_decode(
+                                        context,
+                                        &pass,
+                                        (&q, 0),
+                                        k_row,
+                                        v_row,
+                                        attention,
+                                        (&out, 0),
+                                        head_dim,
+                                        nq,
+                                        nkv,
+                                        seq,
+                                        kv_start,
+                                        0,
+                                        scale,
+                                        sinks.as_ref().map(|b| (b, 0)),
+                                    )
+                                    .map_err(|e| e.to_string())?;
+                                    continue;
+                                }
                                 encode_attention_decode_tq(
                                     context,
                                     &pass,

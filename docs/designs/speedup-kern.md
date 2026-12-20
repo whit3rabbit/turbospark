@@ -748,6 +748,13 @@ all layers:
 default at 16k, so the KERN-02 trigger (slower than FP16 GQA) is met. The
 share-of-decode reading from `tslab profile` on `qwen38-27b` is still owed.
 
+2026-12-19: Qwen2 stopped using that kernel. It decodes the packed rows into a
+one-layer FP16 scratch and runs the FP16 GQA kernel over it (arm
+`tq4_unpacked`): 6.6 ms against 71.1 at 16k on `qwen25-7b`, 10.8x, with the
+decode gate passing. Long contexts are still over the bound at 4 bits. Results
+and limits: `docs/TRUBOQUANT.md`, "Recent rows in FP16". The other families wait
+on installs to gate.
+
 Gemma 4 shapes (head_dim 512): full layers (5) take 7.4 ms barrier and 16.3 ms
 TQ 4 at 16k; sliding layers (25, window 1024) take about 2.4 ms. Against the
 25 to 29 ms Gemma token in the frozen rows that is roughly a third of a token
@@ -789,7 +796,7 @@ first measurement.
 | KERN-11 | a DFlash2 install | equal accepted stream and written K rows | close, with the decode gate applied |
 | KERN-06 | GPU-clock-under-CPU-load bench (needs an install not on this Mac) | GPU time up under 5% with one spin-poll thread | hybrid wait A/B |
 | KERN-07, 16 | existing knob and bench (needs an install not on this Mac) | under 1% cost; 3% gain | record |
-| KERN-08 | real K and V rows | error down at 2 and 3 bit | GPU fold (move the norm correction into the GPU kernel) |
+| KERN-08 | real K and V rows | error down at 2 and 3 bit | GPU fold (move the norm correction into the GPU kernel; on Qwen2 since 2026-12-19) |
 | KERN-09, 22 | KERN-02 | per entry | separate design doc |
 | KERN-10, 14, 15, 18, 19, 21, 25, 26, 30 | one price each | per entry | separate design doc if cleared |
 | KERN-23 | a settled audit (ledger: contested) | table placement gains at least 3% on the same bytes | resolve the audit, then measure |
@@ -1076,7 +1083,7 @@ decided), DECLINE (not pursued).
 | Id | Entry | Plan | State |
 |---|---|---|---|
 | KERN-01 | Central pipeline thread-limit guard on every dispatch | DO-NOW | built on this branch |
-| KERN-02 | TurboQuant decode attention: GQA-shared, barrier-free, simdgroup-stripe rewrite | DO-NOW | waits on the decode gate |
+| KERN-02 | TurboQuant decode attention: GQA-shared, barrier-free, simdgroup-stripe rewrite | DO-NOW | done on Qwen2 by unpacking to FP16; other families wait on installs |
 | KERN-03 | head_dim 512 GQA-shared decode attention (Gemma 4) | DO-NOW | waits on the decode gate |
 | KERN-04 | GGUF K-quant / Q8_0 / IQ decode GEMV: first measure, then wide-unit kernels | DO-NOW | Q4_K wide-loads arm 1.51x to 1.59x the current kernel on real bytes (bar 1.25x); bench arm only, not in the engine; Q8_0 arm not written |
 | KERN-05 | Idle stall: cause test, then residency set (Step 1a, 1b) | DO-NOW | Cause confirmed (2026-11-27): after 1 to 2 s idle the next buffer pays to map again every buffer it names; re-running the prewarm moves the stall out of the step, a keep-warm prewarm every 250 or 750 ms cuts it 97 to 98% (Partial: 2 to 6 ms left), a dense install shows it too. Step 1b not needed. Step 3 built (2026-11-27): opt-in bounded keep-warm `TURBOSPARK_INKLING2_KEEPWARM_MS`, 3.6 to 5.7 ms after 2 to 8 s idle, digests equal, window and pressure pause shown live; default stays off |

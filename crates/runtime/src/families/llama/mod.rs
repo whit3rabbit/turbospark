@@ -97,6 +97,8 @@ impl RealForwardRunner {
             )));
         }
 
+        self.kv.claim_recent_rows(position, 1);
+
         let embed_name = "language_model.model.embed_tokens.weight";
 
         // Decode positions continue PAST the prompt, so an image prompt's

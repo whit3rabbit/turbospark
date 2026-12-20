@@ -122,13 +122,6 @@ static inline uint tq_unpack_index(device const uint* words, uint i, uint bits) 
     return value & ((1u << bits) - 1u);
 }
 
-// Set when the K rows were quantized WITHOUT the projection bias
-// (`model_io::splits_key_bias`). Unset compiles to the pipeline that existed
-// before the constant did.
-constant bool FC_TQATTN_KEY_BIAS_RAW [[function_constant(81)]];
-constant bool FC_TQATTN_KEY_BIAS =
-    is_function_constant_defined(FC_TQATTN_KEY_BIAS_RAW) ? FC_TQATTN_KEY_BIAS_RAW : false;
-
 // ============================================================================
 // Pass 1, dense: attention_decode_partial_tq. Grid = num_q_heads *
 // num_chunks, same chunking contract as attention.metal's own partial.
@@ -157,8 +150,6 @@ void attention_decode_partial_tq(
     device const float* v_codebook    [[buffer(18)]],  // [2^v_bits]
     constant     uint&  k_packed_words [[buffer(19)]],
     constant     uint&  v_packed_words [[buffer(20)]],
-    device const bfloat* key_bias     [[buffer(21), function_constant(FC_TQATTN_KEY_BIAS)]],  // [num_kv_heads, head_dim]
-    device const half*  key_angles    [[buffer(22), function_constant(FC_TQATTN_KEY_BIAS)]],  // [seq_len, head_dim]: cos half, sin half
     uint tg_id           [[threadgroup_position_in_grid]],
     uint lid             [[thread_position_in_threadgroup]],
     uint lsize           [[threads_per_threadgroup]],
@@ -187,26 +178,6 @@ void attention_decode_partial_tq(
         q_smem[i] = float(Q_row[i]);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    // `q . R(p)b` for the bias the K rows left out. With `R(p)` rotating the
-    // pairs (i, i + HD/2), it is linear in each pair's cos and sin, so both
-    // coefficients fold into one row here and every position below is a dot
-    // product against its angle row. Taken before the RHT: the bias was never
-    // rotated by the codec.
-    threadgroup float q_bias[kTqAttnMaxHeadDim];
-    if (FC_TQATTN_KEY_BIAS) {
-        const uint half_dim = HD / 2u;
-        device const bfloat* bias_row = key_bias + kv_head * HD;
-        for (uint i = lid; i < half_dim; i += lsize) {
-            const float q0 = q_smem[i];
-            const float q1 = q_smem[i + half_dim];
-            const float b0 = float(bias_row[i]);
-            const float b1 = float(bias_row[i + half_dim]);
-            q_bias[i] = q0 * b0 + q1 * b1;
-            q_bias[i + half_dim] = q1 * b0 - q0 * b1;
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-    }
-
     // The query is rotated with the KEY signs ONCE, up front -- scores are
     // then computed in rotated space against each row's own codebook
     // lookup, never by dequantizing K first.
@@ -235,19 +206,10 @@ void attention_decode_partial_tq(
             const uint idx = tq_unpack_index(K_idx, i, k_bits);
             partial = fma(q_smem[i], k_codebook[idx], partial);
         }
-        if (FC_TQATTN_KEY_BIAS) {
-            // The norm scales only the quantized half, so it goes in before
-            // the two share one reduction.
-            partial *= norm_k;
-            device const half* angles = key_angles + p * HD;
-            for (uint i = lid; i < HD; i += lsize) {
-                partial = fma(q_bias[i], float(angles[i]), partial);
-            }
-        }
         float s = tqattn_block_reduce_sum(partial,
                                            simd_lane_id, simd_group_id, simdgroups,
                                            reduce_scratch, &bcast);
-        s = FC_TQATTN_KEY_BIAS ? s * scale : s * norm_k * scale;
+        s = s * norm_k * scale;
 
         const float m_new = max(m_run, s);
         const float alpha = tq_attn_exp(m_run - m_new);
