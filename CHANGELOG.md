@@ -70,8 +70,23 @@ when this file gets updated relative to the version bump and the tag.
 - macOS app: window titles follow the language picked in the app, and picking a
   right-to-left language no longer misplaces the toolbar before a relaunch.
 - macOS app: destructive buttons are red again instead of the accent color.
+- Tool calls from Qwen2, Qwen2.5 and Qwen3 work in the app and the CLI. The
+  decoder read only the XML format of Qwen 3.5 and later, so their JSON calls
+  showed up as text.
+- Qwen2.5 7B (`qwen25-7b-4bit`) installs with the corrected chat template. The
+  pinned copy had a mistake in its tool-call example, which the model repeated.
+  The weights are the same; reinstall the model to get the new template.
+- macOS app: ACE-Step add-on downloads (model variants, ScragVAE, the planner)
+  check free space first and offer Retry and Cancel, as model downloads do.
 
 ### Changed
+- macOS app: interactive cards in replies are on by default, for existing
+  installs too. Turn them off with the Cards button beside Tools under the
+  message box, or in Settings > General. The prompt section costs about 4,200
+  tokens per request, up from 2,300, so it is left out when the context window
+  is under 16,800 tokens, and the button says so. Its example is now a whole
+  reply with the card in its fence, because small models copied the bare
+  example and the program showed up as text.
 - macOS app: the window uses the system's own toolbar, sidebar and title.
   macOS 26 draws them in Liquid Glass, earlier versions in their own material.
   The sidebar can be dragged to any width from 220 to 360 points, and every
@@ -94,17 +109,12 @@ when this file gets updated relative to the version bump and the tag.
   instead of 16pt icons.
 - macOS app: secondary buttons, menus and pickers are neutral, so blue marks
   the main action. Sidebar selection is gray with a blue icon.
-- The prompt section for interactive cards costs about 4,200 tokens per
-  request, up from 2,300. The setting is still off by default.
 - Charts use eight colors chosen to stay apart for color-blind readers, in
   light and dark, instead of shades of the accent.
 - `gen_ui_render` takes a `card` argument, and rejects a card that the parser
   had to cut or skip part of. Saved calls with `source` still draw.
-- `genui-lang` 0.3.0 (from 0.2.0).
-
-### Fixed
-- macOS app: ACE-Step add-on downloads (model variants, ScragVAE, the planner)
-  check free space first and offer Retry and Cancel, as model downloads do.
+- `genui-lang` 0.4.0 (from 0.2.0). Its `fence` option makes the card
+  instructions ask for the `ui` block throughout.
 
 ## [0.17.0] - 2026-12-14
 

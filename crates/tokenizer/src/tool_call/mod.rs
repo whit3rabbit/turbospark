@@ -1,5 +1,5 @@
 //! Tool-call parsers for the supported dialects: Gemma's custom DSL, Qwen's
-//! ChatML `<function=...>` framing, DeepSeek's DSML markers, Mistral's
+//! ChatML `<function=...>` framing and its older JSON body, DeepSeek's DSML markers, Mistral's
 //! `[TOOL_CALLS]` JSON array, GLM's `<arg_key>`/`<arg_value>` XML, and Kimi
 //! K2's section markers around a `functions.NAME:IDX` id.
 

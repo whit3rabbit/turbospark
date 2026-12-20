@@ -434,10 +434,14 @@ Two ways in:
   stays code) and the program renders something drawable; otherwise it
   stays a code block. A Card/Code toggle shows the source. The prompt
   section that teaches the language is sent only when Settings > General >
-  Interactive cards in replies is on (`genUiCardsEnabled`, off by default;
-  the composer's icon chip beside Tools, `GenUiCardsChip`, flips the same
-  setting); it costs about 4,200 tokens per request (4,199
-  measured on the Qwen3 tokenizer).
+  Interactive cards in replies is on (`genUiCardsEnabled`, on by default;
+  the composer's Cards chip beside Tools, `GenUiCardsChip`, flips the same
+  setting); it costs about 4,200 tokens per request (4,136
+  measured on the Qwen2.5 tokenizer). It is left out, and the chip disabled,
+  when it would take more than a quarter of the context window
+  (`genUiCardsFitWindow`), and it is left out of persona calls. A settings
+  file from before the default changed loads as on once
+  (`genUiCardsDefaultOnApplied`).
 - **`gen_ui_render(card)`**, the fallback for agent profiles. The executor
   renders with `isFinal: true` and returns genui's error lines (code,
   statement, path, hint) so the model can fix the program. It rejects a card
@@ -469,7 +473,8 @@ needs a genui-lang that fits a `$binding` into any slot: older builds fitted
 it only into string or untyped slots and silently dropped the component, which
 `renders_a_card_with_a_bound_slider` would catch. The prompt documents only
 the kept steps (`builtinActions`), so the model is never taught `@OpenUrl`
-or `@Run`.
+or `@Run`. For `cards.json` it also describes `@ToAssistant` as the app runs it
+(`actions`) and asks for the `ui` fence throughout (`fence`, genui-lang 0.4.0).
 
 **Repair.** When a finished local reply holds a `ui` card with a problem,
 `AppGenUiCardRepair` asks the same model once, after the reply, to fix it

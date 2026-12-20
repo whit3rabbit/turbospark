@@ -235,13 +235,27 @@ extension AppModel {
         userPrompt: String = "",
         availableTools: TurnAvailableTools? = nil,
         recalledClaims: [MemoryClaim] = [],
-        nativeToolCalling: Bool = false
+        nativeToolCalling: Bool = false,
+        offersGenUiCards: Bool = true
     ) -> [(section: SystemPromptSection, content: String)] {
         var sections: [(section: SystemPromptSection, content: String)] = []
 
         let trimmedUserPrompt = userPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedUserPrompt.isEmpty {
             sections.append((.userPrompt, trimmedUserPrompt))
+        }
+
+        // Before the project guard: cards are prose-level output, drawn by
+        // the chat whether or not a project or any tool is involved. The
+        // subagent assembler deliberately has no copy: a subagent's reply
+        // goes to the parent model, never to the person, so a card there
+        // would only cost tokens. Nil (the library failed) leaves it out.
+        //
+        // Ahead of memory, which carries the current time and so changes every
+        // turn: text after it cannot reuse the cached prefix, and this is the
+        // longest fixed section.
+        if genUiCardsEnabled, offersGenUiCards, let cardPrompt = Self.genUiSystemPrompt {
+            sections.append((.genUi, cardPrompt))
         }
 
         if MemoryStore.shared.isModelEnabled {
@@ -256,15 +270,6 @@ extension AppModel {
 
         if !personalityPrompt.isEmpty {
             sections.append((.personality, personalityPrompt))
-        }
-
-        // Before the project guard: cards are prose-level output, drawn by
-        // the chat whether or not a project or any tool is involved. The
-        // subagent assembler deliberately has no copy: a subagent's reply
-        // goes to the parent model, never to the person, so a card there
-        // would only cost tokens. Nil (the library failed) leaves it out.
-        if genUiCardsEnabled, let cardPrompt = Self.genUiSystemPrompt {
-            sections.append((.genUi, cardPrompt))
         }
 
         guard let project else {
@@ -381,11 +386,13 @@ extension AppModel {
         for project: AppProject?, userPrompt: String = "",
         availableTools: TurnAvailableTools? = nil,
         recalledClaims: [MemoryClaim] = [],
-        nativeToolCalling: Bool = false
+        nativeToolCalling: Bool = false,
+        offersGenUiCards: Bool = true
     ) -> String {
         buildSystemPromptSections(
             for: project, userPrompt: userPrompt, availableTools: availableTools,
-            recalledClaims: recalledClaims, nativeToolCalling: nativeToolCalling)
+            recalledClaims: recalledClaims, nativeToolCalling: nativeToolCalling,
+            offersGenUiCards: offersGenUiCards)
             .map(\.content)
             .joined(separator: "\n\n")
     }
@@ -717,6 +724,36 @@ extension AppModel {
 }
 
 extension AppModel {
+    /// About what the card section costs (4,268 on the Qwen2.5 tokenizer).
+    nonisolated static let genUiPromptTokens = 4_200
+
+    /// Whether the card section takes at most a quarter of a window.
+    ///
+    /// Cards are on by default, so a small window has to give them up by
+    /// itself: at 4,096 tokens the section alone overflows, and at 16K it and
+    /// the tool definitions (`nativeToolWindowFraction`) would leave almost
+    /// nothing for the conversation. Zero or less is an unknown window.
+    nonisolated static func genUiCardsFit(windowTokens: Int) -> Bool {
+        windowTokens <= 0 || genUiPromptTokens * 4 <= windowTokens
+    }
+
+    /// `genUiCardsFit` for the model this chat talks to. True while nothing is
+    /// loaded: the window is not known yet, and no request can be sent.
+    func genUiCardsFitWindow(chatID: UUID) -> Bool {
+        if let selection = remoteSelections[chatID] {
+            let entry = remoteProviders.provider(id: selection.providerID)?
+                .models.first { $0.id == selection.modelID }
+            return Self.genUiCardsFit(windowTokens: entry?.contextWindow ?? 0)
+        }
+        return Self.genUiCardsFit(windowTokens: info.map { Int($0.maxContext) } ?? 0)
+    }
+
+    /// Whether a turn in this chat may carry the card section. A persona call
+    /// is spoken, so a card would never be seen.
+    func offersGenUiCards(chatID: UUID) -> Bool {
+        voiceCallPersonaChatID != chatID && genUiCardsFitWindow(chatID: chatID)
+    }
+
     /// The card section, computed once: it depends only on the component
     /// library compiled into the Rust side.
     static let genUiSystemPrompt: String? = try? GenUi.cardsSystemPrompt()

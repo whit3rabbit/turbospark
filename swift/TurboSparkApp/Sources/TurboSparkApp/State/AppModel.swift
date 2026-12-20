@@ -610,8 +610,8 @@ public final class AppModel: ObservableObject {
     @Published public var nativeToolCallingIgnoresSpeed: Bool = false
     /// Fixed follow-up chips under the newest reply. Off by default.
     @Published public var followUpSuggestionsEnabled: Bool = false
-    /// Interactive cards (OpenUI Lang) in replies. Off by default.
-    @Published public var genUiCardsEnabled: Bool = false
+    /// Interactive cards (OpenUI Lang) in replies. On by default.
+    @Published public var genUiCardsEnabled: Bool = true
     /// What a tool set costs in prompt tokens, measured once per (session,
     /// tool set) by `nativeToolTokenCost`. Not published: nothing renders it.
     var nativeToolCostCache: [Int: Int] = [:]

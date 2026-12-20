@@ -153,6 +153,8 @@ final class ContextUsageTests: XCTestCase {
             boundary: 1,
             summary: "SUMMARY-TEXT")
         model.defaultSystemPrompt = "SYS-PROMPT"
+        // The card section joins the same "System prompt" piece.
+        model.genUiCardsEnabled = false
         model.promptText = "DRAFT-TEXT"
 
         let parts = model.buildEstimateParts()

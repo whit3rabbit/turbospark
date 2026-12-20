@@ -797,7 +797,7 @@
       "source": {
         "kind": "mlx",
         "repo": "mlx-community/Qwen2.5-7B-Instruct-4bit",
-        "revision": "c8e9187488f846965507bfc2b3957d59fd0d5a27",
+        "revision": "c26a38f6a37d0a51b4e9a1eb3026530fa35d9fed",
         "file": null
       },
       "sidecars": {
@@ -832,7 +832,7 @@
           "source": "this port, Qwen2.5-7B Instruct MLX INT4, AC; quality, memory, and cross-engine gates"
         }
       ],
-      "notes": "The pinned Qwen2.5 7B 4-bit MLX checkpoint streamed and passed real greedy and sampled CLI smokes, the Qwen2 quality gate (perplexity 12.4206, deterministic greedy and sampled digests), the Qwen2 memory oracle (622 MiB peak at 8192 context), and the MLX cross-engine KL gate (mean forward KL 0.0002923, 99th percentile 0.0022752, top-1 agreement 99.6546%). This is MLX safetensors intake, not GGUF. The GGUF side of the family is now real too: the pinned official Q3_K_M (qwen25-7b-q3km) executes on the Q3_K resident kernels, and a single-file Q4_K_M (qwen25-7b-q4km) is the second artifact. Official ChatML sidecars may omit special-token ids for <think> and <tool_response>; the resolver treats those pairs as optional."
+      "notes": "The pinned Qwen2.5 7B 4-bit MLX checkpoint streamed and passed real greedy and sampled CLI smokes, the Qwen2 quality gate (perplexity 12.4206, deterministic greedy and sampled digests), the Qwen2 memory oracle (622 MiB peak at 8192 context), and the MLX cross-engine KL gate (mean forward KL 0.0002923, 99th percentile 0.0022752, top-1 agreement 99.6546%). This is MLX safetensors intake, not GGUF. The GGUF side of the family is now real too: the pinned official Q3_K_M (qwen25-7b-q3km) executes on the Q3_K resident kernels, and a single-file Q4_K_M (qwen25-7b-q4km) is the second artifact. Official ChatML sidecars may omit special-token ids for <think> and <tool_response>; the resolver treats those pairs as optional. The gates ran on revision c8e9187488f8; the pin moved to c26a38f6a37d, which has byte-identical weights and tokenizer.json and fixes the chat template, whose tool-call example had doubled braces."
     },
     {
       "alias": "qwen25-7b-q3km",

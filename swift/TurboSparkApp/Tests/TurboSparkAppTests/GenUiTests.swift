@@ -120,20 +120,102 @@ final class GenUiTests: XCTestCase {
     @MainActor
     func testCardPromptSectionFollowsTheSetting() {
         let model = AppModel()
-        XCTAssertFalse(model.genUiCardsEnabled, "off by default")
-        XCTAssertFalse(model.buildSystemPromptSections(for: nil).contains { $0.section == .genUi })
         model.genUiCardsEnabled = true
         let section = model.buildSystemPromptSections(for: nil).first { $0.section == .genUi }
         XCTAssertTrue(section?.content.contains("```ui ") ?? false)
+        model.genUiCardsEnabled = false
+        XCTAssertFalse(model.buildSystemPromptSections(for: nil).contains { $0.section == .genUi })
     }
 
-    func testSettingPersistsAndOldFilesLoadAsOff() throws {
-        var settings = MacAppSettings()
-        XCTAssertFalse(settings.genUiCardsEnabled)
-        settings.genUiCardsEnabled = true
+    /// The encoder writes every field, so a file from before cards were on by
+    /// default holds an explicit `false` nobody chose. Only a value saved
+    /// since then counts.
+    func testCardsAreOnByDefaultAndALaterOffStays() throws {
+        func decode(_ json: String) throws -> MacAppSettings {
+            try JSONDecoder().decode(MacAppSettings.self, from: Data(json.utf8))
+        }
+        XCTAssertTrue(MacAppSettings().genUiCardsEnabled)
+        XCTAssertTrue(try decode("{}").genUiCardsEnabled)
+        XCTAssertTrue(try decode(#"{"genUiCardsEnabled": false}"#).genUiCardsEnabled)
+
+        var settings = try decode(#"{"genUiCardsEnabled": false}"#)
+        settings.genUiCardsEnabled = false
         let restored = try JSONDecoder().decode(MacAppSettings.self, from: JSONEncoder().encode(settings))
-        XCTAssertTrue(restored.genUiCardsEnabled)
-        let legacy = try JSONDecoder().decode(MacAppSettings.self, from: Data("{}".utf8))
-        XCTAssertFalse(legacy.genUiCardsEnabled)
+        XCTAssertFalse(restored.genUiCardsEnabled, "a choice made under the new default is kept")
+    }
+
+    /// The whole path the composer chip uses, through the real store.
+    @MainActor
+    func testTurningCardsOffReachesTheNextLaunch() {
+        let model = AppModel()
+        XCTAssertTrue(model.genUiCardsEnabled)
+        defer {
+            model.genUiCardsEnabled = true
+            model.persistSettings()
+        }
+        model.genUiCardsEnabled = false
+        model.persistSettings()
+        XCTAssertFalse(AppModel().genUiCardsEnabled)
+    }
+
+    func testCardSectionNeedsAWindowFourTimesItsSize() {
+        XCTAssertFalse(AppModel.genUiCardsFit(windowTokens: 4_096))
+        XCTAssertFalse(AppModel.genUiCardsFit(windowTokens: 16_384))
+        XCTAssertTrue(AppModel.genUiCardsFit(windowTokens: 32_768))
+        XCTAssertTrue(AppModel.genUiCardsFit(windowTokens: 0), "unknown until a model loads")
+    }
+
+    /// The window is the provider's for a remote chat, and the turn's own
+    /// prompt follows it, not only the composer chip.
+    @MainActor
+    func testARemoteModelsWindowDecidesForItsChat() throws {
+        let model = AppModel()
+        model.genUiCardsEnabled = true
+        let chat = AppChat(title: "cards")
+        model.chats = [chat]
+        let chatID = chat.id
+        let provider = try model.remoteProviders.add(
+            name: "Acme", family: .openAICompatible, baseURL: "https://api.acme.example/v1")
+        defer { model.remoteProviders.remove(provider.id) }
+        model.remoteProviders.setModels(
+            [RemoteProviderModel(id: "small", displayName: "Small", contextWindow: 8_192),
+             RemoteProviderModel(id: "large", displayName: "Large", contextWindow: 128_000)],
+            for: provider.id)
+        func promptHasCards(_ modelID: String) -> Bool {
+            model.remoteSelections[chatID] = RemoteModelSelection(providerID: provider.id, modelID: modelID)
+            return model.buildAppendOnlyHistory(chatIndex: 0, project: nil)
+                .contains { $0.role == .system && $0.content.contains("```ui ") }
+        }
+        XCTAssertFalse(promptHasCards("small"))
+        XCTAssertFalse(model.genUiCardsFitWindow(chatID: chatID))
+        XCTAssertTrue(promptHasCards("large"))
+    }
+
+    @MainActor
+    func testTurnPromptLeavesCardsOutOfAPersonaCall() {
+        let model = AppModel()
+        model.genUiCardsEnabled = true
+        let chat = AppChat(title: "cards")
+        model.chats = [chat]
+        let chatID = chat.id
+        func systemText() -> String {
+            model.buildAppendOnlyHistory(chatIndex: 0, project: nil).first { $0.role == .system }?.content ?? ""
+        }
+        XCTAssertTrue(systemText().contains("```ui "))
+        model.voiceCallPersonaChatID = chatID
+        XCTAssertFalse(systemText().contains("```ui "))
+    }
+
+    /// Memory carries the current time, so anything after it is prefilled
+    /// again on every turn.
+    @MainActor
+    func testCardSectionComesBeforeMemory() throws {
+        let model = AppModel()
+        model.genUiCardsEnabled = true
+        model.memoryEnabled = true
+        defer { model.memoryEnabled = false }
+        let order = model.buildSystemPromptSections(for: nil, userPrompt: "Hi").map(\.section)
+        let cards = try XCTUnwrap(order.firstIndex(of: .genUi))
+        XCTAssertLessThan(cards, try XCTUnwrap(order.firstIndex(of: .memory)))
     }
 }
