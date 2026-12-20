@@ -128,9 +128,20 @@ fn the_prompt_shows_the_example_as_a_reply_with_its_fence() {
         genui_lang::prepare(&format!("Move.\n\n```ui\n{EXAMPLE}\n```")),
         EXAMPLE
     );
-    // The fence rule comes after the library's "FIRST line" rule, not before.
-    let first_line = p.find("is the FIRST line").unwrap();
-    assert!(p.find("first line INSIDE that block").unwrap() > first_line);
+    // Every rule about the first line is about the first line of the block.
+    assert!(!p.contains("FIRST line") && !p.contains("\nAlways write the root"));
+    assert_eq!(p.matches("ui block").count(), 2, "{p}");
+}
+
+/// The library's own text says the step sends the message, with hidden context
+/// beside it. The app fills the message box and drops the context.
+#[test]
+fn the_prompt_describes_to_assistant_as_the_app_runs_it() {
+    let p = system_prompt().unwrap();
+    assert_eq!(p.matches("@ToAssistant(message").count(), 1);
+    assert!(p.contains("\n- @ToAssistant(message: string) "), "{p}");
+    assert!(!p.contains("context?") && !p.contains("Send a message"));
+    assert!(p.contains("they decide whether to send it"));
 }
 
 #[test]

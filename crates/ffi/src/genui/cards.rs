@@ -37,24 +37,33 @@ fn library() -> &'static Library {
 /// Tool calls stay OFF, as for the older library: `Query`, `Mutation` and
 /// `@Run` would need the host to run tools on the model's behalf.
 ///
-/// The generated text is written for a reply that is only a program: it says
-/// three times that `root` is the first line. Qwen2.5 7B follows that, leaves
-/// the fence out, and the person sees raw code. The example therefore shows a
-/// whole reply with its fence, next to one that needs no card, and the last
-/// rules say where the first line goes. Plain text comes first in the preamble
-/// because the model otherwise drew cards for tips and sums.
+/// `fence` matters: without it the generated text is for a reply that is only
+/// a program, and says three times that `root` is the first line. Qwen2.5 7B
+/// follows that, leaves the fence out, and the person sees raw code. For the
+/// same reason the example is a whole reply with its fence, next to one that
+/// needs no card. Plain text comes first in the preamble because the model
+/// otherwise drew cards for tips and sums.
+///
+/// `ToAssistant` is declared here and not in `builtinActions`: the library's
+/// own text says it sends the message and can carry hidden context, and the
+/// app does neither.
 fn prompt_options() -> Json {
     json!({
         "toolCalls": false,
         "bindings": true,
-        "builtinActions": ["ToAssistant", "Set", "Reset"],
+        "fence": "ui",
+        "builtinActions": ["Set", "Reset"],
+        "actions": {
+            "ToAssistant": {
+                "signature": "ToAssistant(message: string)",
+                "description": "Fill the person's message box; they decide whether to send it. Put everything needed in the message"
+            }
+        },
         "preamble": "Reply in plain text by default. Only when the person would adjust values, compare options or read a chart, add one card: an OpenUI Lang program in one ```ui fenced block. The app draws it with native controls: no HTML, script, images or network.",
         "additionalRules": [
             "The root is always a Col. Start it with a Title.",
-            "@ToAssistant(message) only fills the person's message box; they decide whether to send it. It has no context argument: put everything needed in the message.",
             "There is no ^ or ** operator: (1 + r)^n is @Pow(1 + r, n). Never replace a power with multiplication. For a loan payment use @Payment; its rate is a percent per period, so 6% a year is 6 / 12, never 0.06 / 12.",
             "Library functions do not work in a $variable's default value.",
-            "A card starts with a ```ui line and ends with a ``` line. `root = Col(...)` is the first line INSIDE that block. Never write a program outside it.",
             "Facts, math, tips, explanations, messages and code are plain text with no card."
         ],
         "examples": [format!("{EXAMPLE_REPLIES}```ui\n{EXAMPLE}\n```")]

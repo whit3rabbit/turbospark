@@ -436,7 +436,7 @@ Two ways in:
   section that teaches the language is sent only when Settings > General >
   Interactive cards in replies is on (`genUiCardsEnabled`, on by default;
   the composer's Cards chip beside Tools, `GenUiCardsChip`, flips the same
-  setting); it costs about 4,200 tokens per request (4,268
+  setting); it costs about 4,200 tokens per request (4,136
   measured on the Qwen2.5 tokenizer). It is left out, and the chip disabled,
   when it would take more than a quarter of the context window
   (`genUiCardsFitWindow`), and it is left out of persona calls. A settings
@@ -473,7 +473,8 @@ needs a genui-lang that fits a `$binding` into any slot: older builds fitted
 it only into string or untyped slots and silently dropped the component, which
 `renders_a_card_with_a_bound_slider` would catch. The prompt documents only
 the kept steps (`builtinActions`), so the model is never taught `@OpenUrl`
-or `@Run`.
+or `@Run`. For `cards.json` it also describes `@ToAssistant` as the app runs it
+(`actions`) and asks for the `ui` fence throughout (`fence`, genui-lang 0.4.0).
 
 **Repair.** When a finished local reply holds a `ui` card with a problem,
 `AppGenUiCardRepair` asks the same model once, after the reply, to fix it

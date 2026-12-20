@@ -60,7 +60,8 @@ when this file gets updated relative to the version bump and the tag.
   light and dark, instead of shades of the accent.
 - `gen_ui_render` takes a `card` argument, and rejects a card that the parser
   had to cut or skip part of. Saved calls with `source` still draw.
-- `genui-lang` 0.3.0 (from 0.2.0).
+- `genui-lang` 0.4.0 (from 0.2.0). Its `fence` option makes the card
+  instructions ask for the `ui` block throughout.
 
 ## [0.17.0] - 2026-12-14
 
