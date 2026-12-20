@@ -27,11 +27,13 @@ struct SidebarModeSelector: View {
                     .accessibilityLabel(Text(LocalizedStringKey(mode.modeTitle), bundle: .module))
             }
         }
+        // The menu goes on the control, inside the padding. Attached outside it,
+        // the segmented control drew over its own padding, out to the sidebar's
+        // edges, once any accessibility client (VoiceOver) read the window.
+        .contextMenu { SidebarCustomizationMenu(store: layoutStore, section: nil) }
         .padding(.horizontal, 10)
         .padding(.top, 8)
         .padding(.bottom, 6)
-        .contentShape(.rect)
-        .contextMenu { SidebarCustomizationMenu(store: layoutStore, section: nil) }
     }
 
     private func picker<Segment: View>(
