@@ -41,7 +41,7 @@ public struct AppearanceArchive: Codable, Equatable, Sendable {
         uiFontSize: Double = AppFontCatalog.factoryUISize,
         codeFontSize: Double = AppFontCatalog.factoryCodeSize,
         diffMarkers: String = DiffMarkerPreference.color.rawValue,
-        savedThemes: [SavedTheme] = [], selectedThemeID: String? = "sparkblue"
+        savedThemes: [SavedTheme] = [], selectedThemeID: String? = "macos"
     ) {
         self.appearance = appearance
         self.textSize = textSize

@@ -226,7 +226,9 @@ process rather than error.
 | `translucentSidebar`, `usePointerCursors`, `statusBarViewMode`, `diffMarkers`, `contrast`, the three hex colors | Each has a control and a reader. | No action. |
 | `ResolvedAppTheme.borderStrokeOpacity`, `.background`, `.textSize` | Zero callers. | The promised consumer never arrived: the 09-08 font conversion consumed none of the three. `.background` picked up a real reader anyway (`AppThemeColor`'s `.page` case); `borderStrokeOpacity` and `.textSize` were DELETED 2026-09-19 together with the four test assertions that pinned their math, since a test over a dead accessor tests the accessor. Re-add on the day a call site exists. |
 
-### The default preset is Spark Blue, and a preset must not alias the default
+### A preset must not alias the default
+
+The default preset is macOS since 2026-12-19 (Spark Blue before that).
 
 `ThemePreset.presets`' first entry used to be
 

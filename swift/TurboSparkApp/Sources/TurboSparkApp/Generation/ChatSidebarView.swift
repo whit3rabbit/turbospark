@@ -3,21 +3,20 @@ import SwiftUI
 
 // Isolated explicitly: only body is isolated by the protocol on the
 // macOS 14 SDK (swift/CLAUDE.md Gotcha 45).
-/// The unified Chat & Projects sidebar panel.
+/// Chat's panel, hosted between the mode selector and the tools by
+/// `SidebarPanelSurface`. Humanize shows it too, as one of Chat's pages.
 ///
-/// Layout (inspired by Claude Desktop):
-/// - Compact top bar: Chat/Projects switcher, collapsible Search icon, and
-///   temporary-chat toggle.
+/// Layout:
+/// - Chat's pages: Chats, Projects and Humanize.
+/// - New chat, the collapsible Search icon, and the temporary-chat toggle.
 /// - Expandable inline filter field (hidden until the Search icon is clicked).
-/// - Primary "+ New chat" action button.
-/// - Labeled workspace navigation (`Images`, `Audio`, `Installed`, `More`) so
-///   every destination icon says what it does without a separate icon rail.
 /// - Clean, high-density Recents list (with a compact Inbox toggle) in Chat
 ///   mode, or collapsible Project groups in Projects mode.
 @MainActor
 struct ChatSidebarView: View {
     @Environment(\.appTheme) private var theme
     @ObservedObject var model: AppModel
+    @ObservedObject private var layoutStore = SidebarLayoutStore.shared
     @State private var searchText = ""
     @State private var isSearchVisible = false
     @FocusState private var isSearchFocused: Bool
@@ -32,10 +31,22 @@ struct ChatSidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            topActionRow
-                .padding(.horizontal, 10)
-                .padding(.top, 6)
-                .padding(.bottom, 6)
+            pageRows
+                .padding(.horizontal, 8)
+                .padding(.top, 4)
+                .padding(.bottom, 8)
+
+            HStack(spacing: 2) {
+                if model.interactionMode == .chat {
+                    newChatButton
+                } else {
+                    projectsHeading
+                }
+                searchToggleButton
+                GhostChatButton(model: model)
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 4)
 
             if isSearchVisible || !searchText.isEmpty {
                 filterBar
@@ -43,16 +54,6 @@ struct ChatSidebarView: View {
                     .padding(.bottom, 6)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
-
-            if model.interactionMode == .chat {
-                newChatButton
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 4)
-            }
-
-            SidebarNavigationList(model: model, includesChat: false)
-
-            SidebarDivider()
 
             contentView
         }
@@ -120,54 +121,58 @@ struct ChatSidebarView: View {
         }
     }
 
-    // MARK: - Top Action Row
+    // MARK: - Mode and actions
 
-    private var topActionRow: some View {
-        HStack(spacing: 4) {
-            tabSelector
-            searchToggleButton
-            GhostChatButton(model: model)
+    /// Chat's pages, as the same rows the Image and Audio panels use. Chats and
+    /// Projects choose what the list below holds, and the open chat in it is
+    /// where the user is, so only Humanize takes the selection fill: two fills
+    /// in one column read as two places.
+    private var pageRows: some View {
+        VStack(spacing: 2) {
+            listRow(.chat, title: Text("Chats", bundle: .module))
+            listRow(.projects, title: Text("Projects", bundle: .module))
+            if layoutStore.layout.isVisible(.humanize, keeping: model.activeSection) {
+                SidebarPanelRow(
+                    title: Text("Humanize", bundle: .module),
+                    systemImage: AppModel.AppNavigationSection.humanize.systemImage,
+                    isSelected: model.activeSection == .humanize
+                ) { model.activeSection = .humanize }
+                .modifier(CustomizableNavigationItem(section: .humanize, store: layoutStore))
+            }
+        }
+        .tsAnimation(TSMotion.select, value: model.interactionMode)
+    }
+
+    private func listRow(_ mode: AppModel.AppInteractionMode, title: Text) -> some View {
+        SidebarPanelRow(
+            title: title, systemImage: mode.systemImage,
+            isSelected: model.activeSection == .chat && model.interactionMode == mode,
+            showsSelectionFill: false
+        ) {
+            model.setInteractionMode(mode)
+            model.activeSection = .chat
         }
     }
 
-    private var tabSelector: some View {
+    /// Shares the line with Search, where Chats has New chat.
+    private var projectsHeading: some View {
         HStack(spacing: 2) {
-            ForEach(AppModel.AppInteractionMode.allCases) { mode in
-                let isSelected = model.interactionMode == mode
-                Button {
-                    TSMotion.animate(TSMotion.select) {
-                        model.setInteractionMode(mode)
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: mode.systemImage)
-                            .font(theme.ui(.tiny, weight: .semibold))
-                        Text(LocalizedStringKey(mode.title), bundle: .module)
-                            .font(theme.ui(.tiny, weight: isSelected ? .semibold : .medium))
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
-                    .frame(minHeight: theme.sidebarRowHeight - 6)
-                    .foregroundStyle(isSelected ? theme.foreground : theme.secondaryText)
-                    .background(
-                        isSelected ? theme.selection : Color.clear,
-                        in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius - 1, style: .continuous)
-                    )
-                    .contentShape(.rect(cornerRadius: AppMetrics.controlRadius - 1))
-                }
-                .buttonStyle(.plain)
-                .help(Text(LocalizedStringKey(mode.title), bundle: .module))
-                .accessibilityLabel(Text(LocalizedStringKey(mode.title), bundle: .module))
-                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            Text("Projects", bundle: .module)
+                .font(theme.ui(.small, weight: .semibold))
+                .foregroundStyle(.appSecondary)
+                .padding(.leading, 4)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 4)
+            AppIconButton("plus", label: Text("Add Project", bundle: .module)) {
+                projectBeingEdited = nil
+                showingProjectSettingsSheet = true
             }
+            .buttonStyle(.plain)
+            .font(theme.ui(.label, weight: .medium))
+            .foregroundStyle(.appSecondary)
+            .frame(width: theme.sidebarRowHeight - 2, height: theme.sidebarRowHeight - 2)
+            .contentShape(.rect)
         }
-        .padding(2)
-        .background(.appElevated, in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
-                .stroke(.appBorder, lineWidth: 0.5)
-        )
     }
 
     private var searchToggleButton: some View {
@@ -188,7 +193,7 @@ struct ChatSidebarView: View {
             }
         }
         .buttonStyle(.plain)
-        .font(theme.ui(.small, weight: .medium))
+        .font(theme.ui(.label, weight: .medium))
         .foregroundStyle(isActive ? theme.accentText : theme.secondaryText)
         .frame(width: theme.sidebarRowHeight - 2, height: theme.sidebarRowHeight - 2)
         .background {
@@ -235,28 +240,6 @@ struct ChatSidebarView: View {
 
     private var projectsContent: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Projects", bundle: .module)
-                    .font(theme.ui(.tiny, weight: .semibold))
-                    .foregroundStyle(.appSecondary)
-                    .accessibilityAddTraits(.isHeader)
-
-                Spacer()
-
-                AppIconButton("plus", label: Text("Add Project", bundle: .module)) {
-                    projectBeingEdited = nil
-                    showingProjectSettingsSheet = true
-                }
-                .buttonStyle(.plain)
-                .font(theme.ui(.tiny, weight: .semibold))
-                .foregroundStyle(.appSecondary)
-                .frame(width: theme.sidebarActionSize, height: theme.sidebarActionSize)
-                .contentShape(Circle())
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 8)
-            .padding(.bottom, 2)
-
             ChatSidebarGroupedProjectsView(
                 model: model,
                 searchText: searchText,
@@ -296,6 +279,14 @@ struct ChatSidebarView: View {
     /// Inbox toggle on the trailing side (replacing the full-width Chats/Inbox
     /// pill bar).
     private var recentsHeaderRow: some View {
+        // The Inbox toggle falls back to its symbol before either word breaks.
+        ViewThatFits(in: .horizontal) {
+            recentsHeader(inboxTitle: true)
+            recentsHeader(inboxTitle: false)
+        }
+    }
+
+    private func recentsHeader(inboxTitle: Bool) -> some View {
         let isInbox = model.chatSidebarMode == .inbox
         return HStack(spacing: 6) {
             Button {
@@ -310,7 +301,8 @@ struct ChatSidebarView: View {
             } label: {
                 HStack(spacing: 4) {
                     Text("Recents", bundle: .module)
-                        .font(theme.ui(.tiny, weight: .semibold))
+                        .lineLimit(1)
+                        .font(theme.ui(.small, weight: .semibold))
                         .foregroundStyle(isInbox ? theme.secondaryText : theme.secondaryText)
                     Image(systemName: (!isInbox && isRecentsExpanded) ? "chevron.down" : "chevron.right")
                         .font(theme.ui(.micro, weight: .semibold))
@@ -333,8 +325,10 @@ struct ChatSidebarView: View {
                     Image(systemName: isInbox ? "tray.fill" : "tray")
                         .font(theme.ui(.micro, weight: .medium))
                         .accessibilityHidden(true)
-                    Text("Inbox", bundle: .module)
-                        .font(theme.ui(.tiny, weight: isInbox ? .semibold : .medium))
+                    if inboxTitle {
+                        Text("Inbox", bundle: .module)
+                            .font(theme.ui(.small, weight: isInbox ? .semibold : .medium))
+                    }
                 }
                 .foregroundStyle(isInbox ? theme.accentText : theme.secondaryText)
                 .padding(.horizontal, 6)
@@ -355,11 +349,11 @@ struct ChatSidebarView: View {
     private func activeProjectScopeBar(_ project: AppProject) -> some View {
         HStack(spacing: 5) {
             Image(systemName: "folder.fill")
-                .font(theme.ui(.tiny))
+                .font(theme.ui(.small))
                 .foregroundStyle(.appAccent)
 
             Text("Project: \(project.name)", bundle: .module)
-                .font(theme.ui(.tiny, weight: .medium))
+                .font(theme.ui(.small, weight: .medium))
                 .foregroundStyle(.appText)
                 .lineLimit(1)
 
@@ -370,7 +364,7 @@ struct ChatSidebarView: View {
             } label: {
                 HStack(spacing: 3) {
                     Text("All", bundle: .module)
-                        .font(theme.ui(.tiny))
+                        .font(theme.ui(.small))
                     Image(systemName: "xmark")
                         .font(theme.ui(.micro))
                 }
@@ -397,15 +391,19 @@ struct ChatSidebarView: View {
                     newChatLabel.fixedSize()
                     Spacer(minLength: 8)
                     Text(verbatim: "Cmd+N")
-                        .font(theme.ui(.tiny))
+                        .font(theme.ui(.small))
                         .foregroundStyle(.appSecondary)
                         .fixedSize()
                         .accessibilityHidden(true)
                 }
-                newChatLabel
+                newChatLabel.fixedSize()
+                // At the largest sizes the words do not fit beside the other
+                // sidebar controls, and wrapping them broke inside words.
+                newChatLabel.labelStyle(.iconOnly)
             }
         }
         .buttonStyle(SidebarActionButtonStyle())
+        .accessibilityLabel(Text("New chat", bundle: .module))
         .disabled(!model.canCreateChat)
         .help(!model.canCreateChat
             ? Text("Cannot start a new chat while generation is running", bundle: .module)
@@ -415,10 +413,10 @@ struct ChatSidebarView: View {
     private var newChatLabel: some View {
         Label {
             Text("New chat", bundle: .module)
-                .font(theme.ui(.small, weight: .medium))
+                .font(theme.ui(.label, weight: .medium))
         } icon: {
-            Image(systemName: "plus")
-                .font(theme.ui(.small, weight: .medium))
+            Image(systemName: "square.and.pencil")
+                .font(theme.ui(.label, weight: .medium))
                 .accessibilityHidden(true)
         }
     }
@@ -464,22 +462,21 @@ struct ChatSidebarView: View {
         let layout = ChatSidebarLayout.make(
             sortedHistory: historyChats, searchText: searchText)
         if layout.isEmpty {
-            AppEmptyState(
-                systemImage: "bubble.left.and.bubble.right",
-                title: searchText.isEmpty ? Text("No chats yet", bundle: .module) : Text("No matching chats", bundle: .module),
-                message: searchText.isEmpty ? Text("Start a conversation to see history here", bundle: .module) : Text("Try a different search term", bundle: .module)
-            ) {
-                if searchText.isEmpty {
-                    Button {
-                        model.createChat()
-                    } label: {
-                        Text("New chat", bundle: .module)
-                    }
-                    .appAction(.secondary, size: .small)
-                    .disabled(model.isRunning)
-                }
+            // Text only: New chat sits a few points above this.
+            VStack(spacing: 4) {
+                (searchText.isEmpty ? Text("No chats yet", bundle: .module) : Text("No matching chats", bundle: .module))
+                    .font(theme.ui(.label, weight: .medium))
+                    .foregroundStyle(.appText)
+                (searchText.isEmpty ? Text("Start a conversation to see history here", bundle: .module)
+                                    : Text("Try a different search term", bundle: .module))
+                    .font(theme.ui(.small))
+                    .foregroundStyle(.appSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.vertical, 16)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 28)
+            .accessibilityElement(children: .combine)
         } else if !layout.isSearching {
             ForEach(layout.pinned) { chat in
                 ChatSidebarChatRowView(
@@ -539,11 +536,11 @@ struct ChatSidebarView: View {
                     HStack(spacing: 8) {
                         HStack(spacing: 8) {
                             Image(systemName: "archivebox")
-                                .font(theme.ui(.tiny))
+                                .font(theme.ui(.small))
                                 .foregroundStyle(.appSecondary)
                                 .accessibilityHidden(true)
                             Text(chat.title)
-                                .font(theme.ui(.small))
+                                .font(theme.ui(.label))
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         }
@@ -554,7 +551,7 @@ struct ChatSidebarView: View {
                             model.setChatArchived(id: chat.id, archived: false)
                         } label: {
                             Text("Restore", bundle: .module)
-                                .font(theme.ui(.tiny, weight: .medium))
+                                .font(theme.ui(.small, weight: .medium))
                         }
                         .appAction(.quiet, size: .small)
                         .help(Text("Restore", bundle: .module))
@@ -572,7 +569,7 @@ struct ChatSidebarView: View {
                 Label {
                     Text("Archived", bundle: .module) + Text(verbatim: " (\(archived.count))")
                 } icon: { Image(systemName: "archivebox") }
-                    .font(theme.ui(.tiny, weight: .medium))
+                    .font(theme.ui(.small, weight: .medium))
                     .foregroundStyle(.appSecondary)
             }
             .padding(.top, 10)

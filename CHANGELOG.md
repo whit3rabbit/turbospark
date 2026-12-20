@@ -40,7 +40,56 @@ when this file gets updated relative to the version bump and the tag.
   on two test prompts of three. A number you pass is used as given.
 - Mistral 5 chat format: `[THINK]` reasoning and named `[TOOL_CALLS]`.
 
+### Fixed
+- macOS app: buttons, menus, pickers and segmented controls follow Text Size.
+  They stayed at their Default size at every setting.
+- macOS app: at large text sizes in a narrow window, the New chat button, the
+  "No model installed" banner, the image composer and the model table move
+  their controls to another line or a shorter form instead of breaking words.
+- macOS app: the cursor starts on the same line as "Ask anything" instead of
+  above it, and the empty text box no longer shows a scroll bar.
+- macOS app: tables in replies show code, bold, italic and links instead of the
+  Markdown characters.
+- macOS app: the sidebar's navigation no longer moves when Chat is opened or
+  left, and a long user name no longer pushes a narrow sidebar past its edges.
+- macOS app: the label on blue buttons is readable on every built-in theme. It
+  was as low as 2.7:1 in Spark Blue dark. Send, Stop and the Humanize button
+  now use the same blue as every other primary button.
+- macOS app: Browser, Whiteboard, Chat summary, Downloads, Share and Unload
+  Audio Model are in the menu bar as well as the toolbar.
+- macOS app: no text is smaller than 10 points, the macOS minimum. Badges, the
+  Small text size and code in cards and lists went down to 7.
+- macOS app: the badges beside a model's name no longer break mid-word in a
+  narrow window.
+- macOS app: the collapsed sidebar marks the open section the same way for
+  every section. Audio, Image, Models and API had no indicator bar.
+- macOS app: window titles follow the language picked in the app, and picking a
+  right-to-left language no longer misplaces the toolbar before a relaunch.
+- macOS app: destructive buttons are red again instead of the accent color.
+
 ### Changed
+- macOS app: the window uses the system's own toolbar, sidebar and title.
+  macOS 26 draws them in Liquid Glass, earlier versions in their own material.
+  The sidebar can be dragged to any width from 220 to 360 points, and every
+  section shows its name in the title bar. Memory, CPU and generation progress
+  moved from the top bar to the status strip.
+- macOS app: the sidebar starts with a Chat, Image and Audio selector and shows
+  only that mode's pages and history under it. Projects and Humanize are pages
+  of Chat. Models, API and Files moved to one line at the bottom. Sections can
+  still be hidden, and the three at the bottom reordered, but no longer pinned.
+- macOS app: Settings is laid out like System Settings, with search at the top
+  of its sidebar.
+- macOS app: new default theme, macOS: neutral surfaces and the system blue.
+  Spark Blue is still in Settings > Appearance, and installs that already have
+  a saved appearance keep their theme.
+- macOS app: sidebar text is 13pt by default instead of 11pt, the size macOS
+  uses. It still follows Text Size.
+- macOS app: replies have more space around paragraphs, lists, code blocks and
+  tables, and table text is larger.
+- macOS app: pictures attached to a message show as thumbnails in the text box
+  instead of 16pt icons.
+- macOS app: secondary buttons, menus and pickers are neutral, so blue marks
+  the main action. Sidebar selection is gray with a blue icon.
 - The prompt section for interactive cards costs about 4,200 tokens per
   request, up from 2,300. The setting is still off by default.
 - Charts use eight colors chosen to stay apart for color-blind readers, in

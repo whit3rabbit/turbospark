@@ -50,9 +50,9 @@ struct GenerateControl: View {
     private var generateButton: some View {
         let ready = model.canRunOrQueue
         let fill = ready
-            ? AnyShapeStyle(theme.accent.gradient)
+            ? AnyShapeStyle(theme.prominentFill)
             : AnyShapeStyle(theme.foreground.opacity(0.08))
-        let ink = ready ? theme.accent.contrastForeground : theme.secondaryText.opacity(0.5)
+        let ink = ready ? theme.prominentFill.contrastForeground : theme.secondaryText.opacity(0.5)
 
         return Button {
             model.run()
@@ -66,7 +66,7 @@ struct GenerateControl: View {
                     Circle().stroke(
                         // The edge tints from on-accent, not a white literal:
                         // a custom theme's accent fill is not always dark.
-                        ready ? theme.accent.contrastForeground.opacity(0.2)
+                        ready ? theme.prominentFill.contrastForeground.opacity(0.2)
                               : theme.foreground.opacity(0.06),
                         lineWidth: 0.5)
                 }
@@ -86,7 +86,7 @@ struct GenerateControl: View {
     // MARK: - Running
 
     private var stopButton: some View {
-        let ink = theme.accent.contrastForeground
+        let ink = theme.prominentFill.contrastForeground
         return Button {
             model.cancel()
         } label: {
@@ -94,7 +94,7 @@ struct GenerateControl: View {
                 .themedFont(.tiny, weight: .bold)
                 .foregroundStyle(ink)
                 .frame(width: buttonSize, height: buttonSize)
-                .background(Circle().fill(theme.accent))
+                .background(Circle().fill(theme.prominentFill))
                 .overlay {
                     // Waiting on the user (an approval) or on the stop is
                     // not progress, so the sweep holds still.

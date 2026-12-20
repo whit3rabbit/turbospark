@@ -72,7 +72,7 @@ struct GeneralSettingsPaneView: View {
     /// everywhere the setting is reachable.
     private var languageSection: some View {
         Section(header: Text("Language & Localization", bundle: .module)) {
-            Picker(selection: $languageRawValue) {
+            AppPicker(selection: $languageRawValue) {
                 LanguageOptions()
             } label: { Text("Language", bundle: .module) }
             .settingsControl("Language", pane: .general, timing: .immediate)
@@ -97,11 +97,10 @@ struct GeneralSettingsPaneView: View {
     /// same setting, with the shared option rows.
     private var textSizeSection: some View {
         Section(header: Text("Text Size & Readability", bundle: .module)) {
-            Picker(selection: $appearanceManager.textSize) {
-                TextSizeOptions()
-            } label: { Text("Text Size", bundle: .module) }
+            AppSegmentedPicker(selection: $appearanceManager.textSize, label: Text("Text Size", bundle: .module), overflow: .menu) {
+                AppTextSize.allCases.map { AppSegment(key: $0.label, value: $0) }
+            }
             .settingsControl("Text Size", pane: .general, timing: .immediate)
-            .pickerStyle(.segmented)
         }
     }
 
@@ -121,6 +120,7 @@ struct GeneralSettingsPaneView: View {
             } label: {
                 Text("Check for Updates\u{2026}", bundle: .module)
             }
+            .appAction(.secondary)
             .disabled(!updateController.canCheckForUpdates)
             .settingsControl("Check for Updates\u{2026}", pane: .general, timing: .immediate)
 
@@ -174,6 +174,7 @@ struct GeneralSettingsPaneView: View {
             } label: {
                 Text("Import from Other Agents...", bundle: .module)
             }
+            .appAction(.secondary)
             .settingsControl("Import from Other Agents...", pane: .general, timing: .action)
         }
     }
@@ -245,7 +246,7 @@ struct GeneralSettingsPaneView: View {
             .font(theme.ui(.small))
             .foregroundStyle(.appSecondary)
 
-            Picker(selection: Binding(
+            AppPicker(selection: Binding(
                 get: { model.compactionKeepRecentTurns },
                 set: { newValue in
                     model.compactionKeepRecentTurns = AppChatCompaction.clampKeepRecent(newValue)

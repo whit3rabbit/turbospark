@@ -74,7 +74,7 @@ struct VoiceCallSettingsSection: View {
     @ViewBuilder
     private var microphonePicker: some View {
         let resolution = model.voiceCallMicrophoneResolution(available: microphones)
-        Picker(selection: Binding<String?>(
+        AppPicker(selection: Binding<String?>(
             get: { resolution.savedDeviceMissing ? nil : model.voiceCallMicrophoneUID },
             set: { model.setVoiceCallMicrophoneUID($0) })
         ) {
@@ -130,7 +130,7 @@ struct VoiceCallSettingsSection: View {
         .foregroundStyle(.appSecondary)
         .fixedSize(horizontal: false, vertical: true)
 
-        Picker(selection: voiceBinding(\.engine)) {
+        AppPicker(selection: voiceBinding(\.engine)) {
             Text("System voice", bundle: .module).tag(VoiceCallVoiceEngine.system)
             Text(verbatim: "Qwen3-TTS").tag(VoiceCallVoiceEngine.qwen3)
             Text(verbatim: "Breeze TTS 2").tag(VoiceCallVoiceEngine.breeze)
@@ -149,7 +149,7 @@ struct VoiceCallSettingsSection: View {
                     "The installed Qwen3-TTS voices are listed after the Audio workspace has been opened. Until then the call uses the first preset voice.",
                     bundle: .module))
             } else {
-                Picker(selection: Binding(
+                AppPicker(selection: Binding(
                     get: { VoiceCallVoiceChoice.qwenVoice(saved: voice.qwenVoice, available: voices) ?? "" },
                     set: { var next = model.voiceCallVoice; next.qwenVoice = $0; model.setVoiceCallVoice(next) })
                 ) {
@@ -160,7 +160,7 @@ struct VoiceCallSettingsSection: View {
                 .disabled(!model.voiceCallEnabled)
             }
         case .breeze:
-            Picker(selection: voiceBinding(\.breezeSpeaker)) {
+            AppPicker(selection: voiceBinding(\.breezeSpeaker)) {
                 ForEach(0..<10, id: \.self) { speaker in Text(verbatim: "S\(speaker)").tag(speaker) }
             } label: {
                 Text("Speaker", bundle: .module)
@@ -208,7 +208,7 @@ struct VoiceCallSettingsSection: View {
     private var deciderModelPicker: some View {
         let candidates = model.voiceCallDeciderCandidates
         let resolution = model.voiceCallDeciderResolution
-        Picker(selection: Binding<String?>(
+        AppPicker(selection: Binding<String?>(
             get: { resolution.dedicatedCandidate?.installId },
             set: { model.setVoiceCallDeciderModelID($0) })
         ) {

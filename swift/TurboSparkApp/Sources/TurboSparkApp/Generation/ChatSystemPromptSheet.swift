@@ -81,6 +81,7 @@ public struct ChatSystemPromptSheet: View {
             Button {
                 text = ""
             } label: { Text("Use Default", bundle: .module) }
+            .appAction(.secondary)
             .disabled(text.isEmpty)
             .help(
                 text.isEmpty
@@ -89,11 +90,13 @@ public struct ChatSystemPromptSheet: View {
             )
             Spacer()
             Button { onDismiss() } label: { Text("Cancel", bundle: .module) }
+                .appAction(.secondary)
                 .keyboardShortcut(.cancelAction)
             Button {
                 model.setChatSystemPrompt(id: chatID, prompt: text)
                 onDismiss()
             } label: { Text("Save", bundle: .module) }
+            .appAction(.primary)
             .keyboardShortcut(.defaultAction)
         }
         .padding(16)

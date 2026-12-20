@@ -13,6 +13,18 @@ let openKindDependency: Package.Dependency = openKindRevision.map {
     .package(url: openKindURL, revision: $0)
 } ?? .package(path: "../../../openkind")
 
+// Swift 6.4's build system links with the deployment target as the SDK version
+// (sdk 14.0), and macOS picks an app's look from that number: the toolbar,
+// sidebar and buttons all drew in the old style, with no Liquid Glass. Naming
+// the version here restores it. Older toolchains stamp the real SDK, and
+// claiming 26 for code they compiled without the macOS 26 branches would be
+// wrong, so they are left alone.
+#if compiler(>=6.4)
+let sdkVersionFlags = ["-Xlinker", "-platform_version", "-Xlinker", "macos", "-Xlinker", "14.0", "-Xlinker", "26.0"]
+#else
+let sdkVersionFlags: [String] = []
+#endif
+
 let package = Package(
     name: "TurboSparkApp",
     defaultLocalization: "en",
@@ -159,7 +171,7 @@ let package = Package(
                     "-Xlinker", "__TEXT",
                     "-Xlinker", "__info_plist",
                     "-Xlinker", "Localization/Info.plist",
-                ])
+                ] + sdkVersionFlags)
             ]
         ),
         .executableTarget(

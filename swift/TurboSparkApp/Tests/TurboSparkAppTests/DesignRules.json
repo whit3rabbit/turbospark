@@ -10,7 +10,7 @@
     {
       "name": "hard-coded border opacity",
       "pattern": "\\.appBorder\\.opacity\\(",
-      "baseline": 2,
+      "baseline": 1,
       "fix": "stroke .appBorder as the theme gives it"
     },
     {
@@ -42,6 +42,18 @@
       "pattern": "\\b(Color|NSColor)\\((hex:|red:|srgbRed:|white:)",
       "baseline": 45,
       "fix": "add a role to Theme/ (ResolvedAppTheme) instead of a literal in a view"
+    },
+    {
+      "name": "segmented picker that ignores Text Size",
+      "pattern": "pickerStyle\\(\\.segmented\\)",
+      "baseline": 1,
+      "fix": "use AppSegmentedPicker (GenUiChoiceView swaps its own at larger sizes)"
+    },
+    {
+      "name": "bordered button that ignores Text Size",
+      "pattern": "buttonStyle\\(\\.bordered(Prominent)?\\)",
+      "baseline": 0,
+      "fix": "use .appAction(_:size:), or AppBezelButtonStyle where the tint is the site's own"
     }
   ]
 }

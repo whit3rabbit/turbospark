@@ -161,7 +161,7 @@ struct MusicRestyleSection: View {
     }
 
     private var libraryMenu: some View {
-        Menu {
+        AppMenu {
             ForEach(controller.restyleCandidates) { item in
                 Button { controller.setRestyleSource(item) } label: { Text(verbatim: item.title) }
             }

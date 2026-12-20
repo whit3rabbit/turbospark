@@ -52,6 +52,7 @@ public struct AppSettingsView: View {
     }
 
     @Environment(\.appTheme) private var theme
+    @Environment(\.layoutDirection) private var layoutDirection
     @ObservedObject var model: AppModel
     @ObservedObject private var appearanceManager = AppearanceManager.shared
 
@@ -68,61 +69,36 @@ public struct AppSettingsView: View {
     }
 
     public var body: some View {
-        HStack(spacing: 0) {
+        NavigationSplitView(columnVisibility: .constant(.all)) {
             settingsSidebar
-                .frame(minWidth: 220, idealWidth: 252, maxWidth: 280)
-                .background(.appPage)
-
-            Rectangle()
-                .fill(.appBorder)
-                .frame(width: 1)
-
-            VStack(spacing: 0) {
-                // Top header for right pane
-                HStack {
-                    Text(LocalizedStringKey(selectedTab.title), bundle: .module)
-                        .font(theme.ui(.title3, weight: .semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer()
-                }
-                .padding(.horizontal, SettingsLayout.horizontalInset)
-                .padding(.vertical, 20)
-                .background(.appPage)
-
-                Rectangle()
-                    .fill(.appBorder)
-                    .frame(height: 1)
-
-                ScrollViewReader { proxy in
-                    tabContent
-                        .environment(\.settingsTarget, highlightedControl)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .task(id: highlightedControl) {
-                            guard let id = highlightedControl else { return }
-                            // The target pane must mount before its scroll view knows the anchor.
-                            try? await Task.sleep(for: .milliseconds(150))
-                            guard !Task.isCancelled else { return }
-                            proxy.scrollTo(id, anchor: .center)
-                        }
-                }
+                .environment(\.layoutDirection, layoutDirection)
+                .modifier(SidebarBackground())
+                // Settings has nothing to show without its list.
+                .toolbar(removing: .sidebarToggle)
+                // Outermost, or the split view does not read it.
+                .navigationSplitViewColumnWidth(min: 220, ideal: 252, max: 320)
+        } detail: {
+            ScrollViewReader { proxy in
+                tabContent
+                    .environment(\.settingsTarget, highlightedControl)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .task(id: highlightedControl) {
+                        guard let id = highlightedControl else { return }
+                        // The target pane must mount before its scroll view knows the anchor.
+                        try? await Task.sleep(for: .milliseconds(150))
+                        guard !Task.isCancelled else { return }
+                        proxy.scrollTo(id, anchor: .center)
+                    }
             }
-            // A soft edge on the content's leading side so the sidebar seam
-            // reads in both light and dark themes. The bare hairline alone
-            // disappears against the two near-identical page backgrounds, and
-            // a shadow cast by the divider would be covered by this column.
-            .overlay(alignment: .leading) {
-                LinearGradient(
-                    colors: [
-                        theme.foreground.opacity(theme.isDark ? 0.22 : 0.08),
-                        .clear
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .frame(width: 6)
-                .allowsHitTesting(false)
-            }
+            .environment(\.layoutDirection, layoutDirection)
+            .background(.appPage)
+            // A String: see `WindowTitle`.
+            .navigationTitle(AppStrings.localized(String.LocalizationValue(selectedTab.title)))
         }
+        .searchable(
+            text: $searchText, placement: .sidebar,
+            prompt: Text("Search settings...", bundle: .module))
+        .environment(\.layoutDirection, .window)
         .font(theme.ui(.base))
         .frame(
             minWidth: Self.minimumSize.width, maxWidth: .infinity,
@@ -145,82 +121,45 @@ public struct AppSettingsView: View {
 
     // MARK: - Sidebar
     private var settingsSidebar: some View {
-        VStack(spacing: 16) {
-            AppSearchField(
-                text: $searchText,
-                prompt: Text("Search settings...", bundle: .module),
-                minWidth: 0, idealWidth: 220, maxWidth: .infinity)
-            .padding(.horizontal, 16)
-            .padding(.top, 20)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        controlSearchResults
-                    }
-                    sidebarCategory(
-                        title: "Personal",
-                        tabs: SettingsTab.allCases.filter { $0.category == "Personal" }
-                    )
-                    sidebarCategory(
-                        title: "Engine & Coding",
-                        tabs: SettingsTab.allCases.filter { $0.category == "Engine & Coding" }
-                    )
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    controlSearchResults
                 }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 16)
+                sidebarCategory(
+                    title: "Personal",
+                    tabs: SettingsTab.allCases.filter { $0.category == "Personal" }
+                )
+                sidebarCategory(
+                    title: "Engine & Coding",
+                    tabs: SettingsTab.allCases.filter { $0.category == "Engine & Coding" }
+                )
             }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 10)
         }
     }
 
+    @ViewBuilder
     private func sidebarCategory(title: String, tabs: [SettingsTab]) -> some View {
         let filtered = tabs.filter { tab in
             Self.matches(tab.title, keywords: tab.keywords, query: searchText)
         }
-
-        return VStack(alignment: .leading, spacing: 3) {
-            if !filtered.isEmpty {
+        if !filtered.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(LocalizedStringKey(title), bundle: .module)
                     .font(theme.ui(.tiny, weight: .semibold))
                     .foregroundStyle(.appSecondary)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 6)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 4)
                     .accessibilityAddTraits(.isHeader)
 
                 ForEach(filtered) { tab in
-                    let isSelected = selectedTab == tab
-                    Button {
-                        selectedTab = tab
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: tab.systemImage)
-                                .font(theme.ui(.callout, weight: .medium))
-                                // The glyph grows with Text Size, so its box
-                                // grows with it (SidebarPanelList's rule).
-                                .frame(width: 20 * AppMetrics.textScale(theme))
-                                .foregroundStyle(isSelected ? theme.accent : theme.secondaryText)
-                                .accessibilityHidden(true)
-
-                            Text(LocalizedStringKey(tab.title), bundle: .module)
-                                .font(theme.ui(.base))
-                                .foregroundStyle(isSelected ? theme.foreground : theme.secondaryText)
-
-                            Spacer()
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        // The whole row, not just the glyphs, takes the click.
-                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .background(
-                            isSelected ? theme.selection : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .help(Text(LocalizedStringKey(tab.title), bundle: .module))
-                    .accessibilityLabel(Text(LocalizedStringKey(tab.title), bundle: .module))
-                    .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-                    .appPointerCursor()
+                    SidebarPanelRow(
+                        title: Text(LocalizedStringKey(tab.title), bundle: .module),
+                        systemImage: tab.systemImage,
+                        isSelected: selectedTab == tab
+                    ) { selectedTab = tab }
                 }
             }
         }

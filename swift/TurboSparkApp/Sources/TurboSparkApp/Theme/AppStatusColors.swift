@@ -25,10 +25,10 @@ struct AppStatusPalette: Equatable, Sendable {
     }
 }
 
-/// Where the accent is used as TEXT or a glyph in light mode, and the floors
+/// Where the accent is used as TEXT or a glyph, and the floors
 /// a focus edge has to clear.
 enum AppAccentText {
-    /// Spark Blue's light accent (`ThemeModeConfig.defaultLight`) is 4.3:1 on
+    /// Spark Blue's light accent (`ThemeModeConfig.sparkLight`) is 4.3:1 on
     /// the composer fill, under AA. This is its text companion.
     static let sparkBlueLightAccent = "#1D6FE0"
     static let sparkBlueLightText = "#1A64CC"
@@ -36,21 +36,38 @@ enum AppAccentText {
     static let textFloor = 4.5
     static let focusFloor = 3.0
 
-    /// Dark themes keep the accent. In light mode Spark Blue gets its named
-    /// companion and any other accent is darkened toward black just far
-    /// enough to clear `textFloor` on `surface`; one that already clears it
-    /// is returned unchanged.
+    /// Spark Blue light gets its named companion. Any other accent moves
+    /// toward black (light) or white (dark) just far enough to clear
+    /// `textFloor` on `surface`; one that already clears it is unchanged.
     static func textHex(accent: String, surface: String, isDark: Bool) -> String {
-        guard !isDark else { return accent }
-        if accent.uppercased() == sparkBlueLightAccent { return sparkBlueLightText }
+        if !isDark, accent.uppercased() == sparkBlueLightAccent { return sparkBlueLightText }
         var candidate = accent
         var step = 0.0
         while AppContrast.ratio(candidate, surface) < textFloor, step < 1 {
+            step += 0.02
+            candidate = AppContrast.blend(accent, toward: isDark ? "#FFFFFF" : "#000000", step)
+        }
+        return candidate
+    }
+
+    /// The fill of a prominent button. AppKit labels one in white until the
+    /// fill is so light that white is under about 1.85:1 (measured on macOS
+    /// 26 by rendering each preset), so a mid accent such as #0A84FF or
+    /// #3B9EFF left its own label at 3.6:1 or 2.7:1. It darkens until white
+    /// clears `textFloor`; a light accent AppKit labels in black is unchanged.
+    static func prominentFillHex(accent: String) -> String {
+        let white = "#FFFFFF"
+        guard AppContrast.ratio(white, accent) >= blackLabelCeiling else { return accent }
+        var candidate = accent
+        var step = 0.0
+        while AppContrast.ratio(white, candidate) < textFloor, step < 1 {
             step += 0.02
             candidate = AppContrast.blend(accent, toward: "#000000", step)
         }
         return candidate
     }
+
+    static let blackLabelCeiling = 1.85
 
     /// The accent at full strength when it clears `focusFloor` on every
     /// surface it touches, otherwise the foreground. 55% accent could not
@@ -84,13 +101,19 @@ extension ResolvedAppTheme {
     var accentHex: String { AppContrast.hex(of: accent) }
 
     /// The composer fill as a hex, read from the color the composer draws
-    /// (`TurboSparkTheme.composerBackgroundColor`).
+    /// (`surface`).
     var composerBackgroundHex: String { AppContrast.hex(of: composerBackground) }
 
     /// The accent for text and glyphs: `AppAccentText.textHex`, measured on
-    /// the composer fill, the lightest-contrast surface text sits on.
+    /// the elevated fill, the surface with the least contrast text sits on.
     public var accentText: Color {
-        Color(hex: AppAccentText.textHex(accent: accentHex, surface: composerBackgroundHex, isDark: isDark)) ?? accent
+        Color(hex: AppAccentText.textHex(
+            accent: accentHex, surface: AppContrast.hex(of: elevatedSurface), isDark: isDark)) ?? accent
+    }
+
+    /// The accent as the fill of the one prominent button.
+    public var prominentFill: Color {
+        Color(hex: AppAccentText.prominentFillHex(accent: accentHex)) ?? accent
     }
 
     /// The composer's focused edge outside Increase Contrast.
@@ -106,7 +129,16 @@ private struct AppLinkTintModifier: ViewModifier {
     func body(content: Content) -> some View { content.tint(theme.accentText) }
 }
 
+private struct AppProminentTintModifier: ViewModifier {
+    @Environment(\.appTheme) private var theme
+    func body(content: Content) -> some View { content.tint(theme.prominentFill) }
+}
+
 extension View {
+    /// The fill under a `.borderedProminent` label. `.appAction(.primary)`
+    /// applies it.
+    func appProminentTint() -> some View { modifier(AppProminentTintModifier()) }
+
     /// Tints a `Link` or `.link` button with the accent as TEXT. Scoped to
     /// the link rather than the scene's tint, which also fills prominent
     /// buttons and keeps the plain accent.

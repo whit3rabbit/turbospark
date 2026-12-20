@@ -59,7 +59,7 @@ struct ChatSidebarInboxRows: View {
             Text(LocalizedStringKey(group.section.title), bundle: .module)
             Text(verbatim: group.chats.count.formatted())
         }
-        .font(theme.ui(.tiny, weight: .semibold))
+        .font(theme.ui(.small, weight: .semibold))
         .foregroundStyle(.appSecondary)
         .padding(.leading, 10)
         .padding(.top, 8)

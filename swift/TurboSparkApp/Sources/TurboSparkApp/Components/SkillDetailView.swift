@@ -118,7 +118,7 @@ struct SkillDetailView: View {
                 }
                 .appAction(.secondary, size: .small)
             } else {
-                Menu {
+                AppMenu {
                     Button { _ = model.importSkill(from: skill.skillDirectoryURL ?? skill.sourceURL, targetScope: .userGlobal) } label: { Text("Copy to User", bundle: .module) }
                     if let path = scopedProject?.rootDirectoryPath {
                         Button { _ = model.importSkill(from: skill.skillDirectoryURL ?? skill.sourceURL, targetScope: .projectLocal(projectPath: path)) } label: { Text("Copy to Project", bundle: .module) }

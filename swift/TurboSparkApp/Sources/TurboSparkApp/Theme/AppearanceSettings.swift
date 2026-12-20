@@ -305,14 +305,14 @@ public final class AppearanceManager: ObservableObject {
     }
 
     /// Restores every appearance field to the factory archive: system mode,
-    /// Spark Blue in both color modes, standard text size, the default fonts
+    /// The macOS theme in both color modes, standard text size, the default fonts
     /// and sizes, and the shipped preferences. `AppearanceArchive()` IS the
     /// factory defaults (its memberwise parameters carry them), and each
     /// assignment fires its `didSet`, so one call persists the whole reset
     /// and re-renders the dock icon.
     public func resetToDefaults() {
         let defaults = AppearanceArchive()
-        selectedThemeID = "sparkblue"
+        selectedThemeID = "macos"
         appearance = AppAppearance.resolve(defaults.appearance)
         textSize = AppTextSize.resolve(defaults.textSize)
         lightConfig = defaults.lightConfig

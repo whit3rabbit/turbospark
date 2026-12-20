@@ -201,7 +201,7 @@ struct ModelSteeringCardView: View {
                         Image(systemName: "arrow.clockwise")
                     }
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(AppBezelButtonStyle())
                 .controlSize(.small)
                 .tint(theme.warning)
             }
@@ -243,7 +243,7 @@ struct ModelSteeringCardView: View {
             } label: {
                 Text(verbatim: isEnabled ? "Disable" : isSelected ? "Enable" : "Use")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(AppBezelButtonStyle())
             .controlSize(.small)
             // Only gate enabling: an already-enabled preset must stay disableable
             // even when it does not fit the model being viewed.

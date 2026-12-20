@@ -52,7 +52,7 @@ struct AudioRecordingPresetPicker: View {
     @ObservedObject var controller: AudioWorkspaceController
 
     var body: some View {
-        Picker(selection: Binding(
+        AppSegmentedPicker(selection: Binding(
             // With no saved choice, the default sources are a voice note. An
             // empty segmented picker reads as a missing selection.
             get: { () -> AudioRecordingPreset? in
@@ -63,13 +63,11 @@ struct AudioRecordingPresetPicker: View {
                     ? Optional(voiceNote) : nil
             },
             set: { if let preset = $0 { controller.applyRecordingPreset(preset) } }
-        )) {
-            ForEach(AudioRecordingPreset.recordPageCases) { preset in
-                Label { Text(LocalizedStringKey(preset.titleKey), bundle: .module) } icon: { Image(systemName: preset.symbol) }
-                    .tag(Optional(preset))
+        ), label: Text("Recording type", bundle: .module), overflow: .menu) {
+            AudioRecordingPreset.recordPageCases.map {
+                AppSegment(key: $0.titleKey, value: Optional($0), systemImage: $0.symbol)
             }
-        } label: { Text("Recording type", bundle: .module) }
-        .pickerStyle(.segmented)
+        }
         .disabled(controller.hasRecordingActivity)
         .help(Text("Sets the sources and live text, and files new takes into a matching collection.", bundle: .module))
     }
@@ -107,7 +105,7 @@ struct AudioLibraryFilterBar: View {
     }
 
     private var showMenu: some View {
-        Menu {
+        AppMenu {
             Picker(selection: $filter) {
                 ForEach(AudioLibraryFilter.allCases) { option in
                     Text(LocalizedStringKey(option.titleKey), bundle: .module).tag(option)
@@ -135,7 +133,7 @@ struct AudioLibraryFilterBar: View {
     }
 
     private func facetMenu(title: Text, systemImage: String, facets: [AudioFacet], selection: Binding<String?>) -> some View {
-        Menu {
+        AppMenu {
             Button { selection.wrappedValue = nil } label: { Text("Any", bundle: .module) }
             if !facets.isEmpty { Divider() }
             ForEach(facets) { facet in

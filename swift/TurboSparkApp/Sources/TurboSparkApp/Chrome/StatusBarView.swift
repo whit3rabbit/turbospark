@@ -21,14 +21,14 @@ struct StatusBarView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            // Memory and CPU live in the top bar's ChromeTelemetryView now.
-            // The per-token numbers stay here: they belong beside throughput,
-            // not in the chrome above the transcript.
+            ChromeTelemetryView(model: model)
             if let contextFill {
+                barDivider
                 contextReadout(contextFill)
             }
-            FanReadoutView(model: model, showsLeadingDivider: contextFill != nil)
+            FanReadoutView(model: model, showsLeadingDivider: true)
             Spacer(minLength: 12)
+            GenerationPhaseIndicator(model: model)
             BackgroundTasksTrayView(model: model)
             throughputReadout
             barDivider
@@ -46,7 +46,7 @@ struct StatusBarView: View {
         .foregroundStyle(.appSecondary)
         .padding(.horizontal, 12)
         .frame(height: AppChromeLayout.statusBarHeight)
-        .background(TurboSparkTheme.barBackgroundColor(isDark: theme.isDark))
+        .background(.appPage)
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(.appBorder)
@@ -101,7 +101,7 @@ struct StatusBarView: View {
             // about 10 pt, so the frame and hit shape grow the target, not
             // the look.
             .frame(minWidth: 20, minHeight: 20)
-            .background(isGraphMode ? theme.accent.opacity(0.12) : Color.clear)
+            .background(isGraphMode ? theme.accentTint : Color.clear)
             .clipShape(RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
             .contentShape(Rectangle())
         }
@@ -242,13 +242,13 @@ struct StatusBarView: View {
     private var rateText: String {
         if model.phase == .decode { return MetricFormat.rate(model.liveTokensPerSecond) }
         if let diagnostics = model.diagnostics { return MetricFormat.rate(diagnostics.tokensPerSecond) }
-        return "\u{2014}"
+        return MetricFormat.placeholder
     }
 
     private var tokensText: String {
         if model.isRunning { return "\(model.liveTokenCount)" }
         if let diagnostics = model.diagnostics { return "\(diagnostics.generatedTokens)" }
-        return "\u{2014}"
+        return MetricFormat.placeholder
     }
 
     // MARK: - Thermal / Temp

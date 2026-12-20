@@ -108,7 +108,7 @@ private struct WhiteboardPaneContent: View {
 
     private var boardHeader: some View {
         AppAdaptiveHeader {
-            Menu {
+            AppMenu {
                 ForEach(boards) { board in
                     Button {
                         selectedBoardID = board.id

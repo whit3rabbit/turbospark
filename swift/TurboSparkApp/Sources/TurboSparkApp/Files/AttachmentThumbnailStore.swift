@@ -106,6 +106,8 @@ struct AttachmentThumbnailView: View {
     let fallbackSymbol: String
     var symbolStep: AppFontStep = .callout
     var symbolTint: Color = .secondary
+    /// Fill this frame and crop, rather than fit inside a square.
+    var fillSize: CGSize? = nil
 
     @State private var image: NSImage?
 
@@ -114,15 +116,16 @@ struct AttachmentThumbnailView: View {
             if let image {
                 Image(nsImage: image)
                     .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                    .aspectRatio(contentMode: fillSize == nil ? .fit : .fill)
+                    .frame(width: fillSize?.width, height: fillSize?.height)
+                    .clipShape(RoundedRectangle(cornerRadius: fillSize == nil ? 3 : 0, style: .continuous))
             } else {
                 Image(systemName: fallbackSymbol)
                     .themedFont(symbolStep)
                     .foregroundStyle(symbolTint)
             }
         }
-        .frame(width: pixelSize, height: pixelSize)
+        .frame(width: fillSize?.width ?? pixelSize, height: fillSize?.height ?? pixelSize)
         .task(id: url?.path) { await load() }
     }
 

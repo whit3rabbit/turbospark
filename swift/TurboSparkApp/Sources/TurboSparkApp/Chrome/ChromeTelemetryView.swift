@@ -1,18 +1,14 @@
 import SwiftUI
 
-/// Memory, CPU and GPU wait, in the top bar's centre.
+/// Memory, CPU and GPU wait, at the leading end of the status strip.
 ///
-/// Polled on a 2-second timer -- the same cadence `StatusBarView` used for
-/// these three -- so this bar never redraws per token. The readouts are the
-/// same accessors, moved rather than restated: `currentProcessMemoryBytes`,
-/// `currentProcessCPUUsage`, and `diagnostics?.phases?.gpuWaitMs`.
+/// Polled on a 2-second timer, so it never redraws per token. A narrow window
+/// drops GPU wait first, then CPU, and always keeps the memory figure.
 ///
 /// **GPU wait, not "GPU %".** There is no GPU-utilisation figure anywhere in
 /// this app's telemetry, and inventing a percentage from `gpuWaitMs` would be
-/// a number arrived at by ignorance (`swift/CLAUDE.md`'s rule about the
-/// unsized model's "16 slots"). GPU wait is what the engine actually
-/// measures, so GPU wait is what this shows -- and it shows an em dash until a
-/// run has produced phase counters, rather than a zero.
+/// a number arrived at by ignorance. GPU wait is what the engine measures, and
+/// it reads "--" until a run has produced phase counters, rather than a zero.
 @MainActor
 struct ChromeTelemetryView: View {
     @Environment(\.appTheme) private var theme
@@ -21,22 +17,25 @@ struct ChromeTelemetryView: View {
     @State private var memoryBytes: UInt64?
     @State private var cpuPercent: Double?
 
-
     var body: some View {
-        HStack(spacing: 11) {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) {
+                memoryCell
+                cpuCell
+                gpuCell
+            }
+            // Fixed, so the strip drops a cell before it squeezes a figure
+            // into "180...". The last layout still shrinks: a fixed one pushed
+            // the whole pane wider than the window.
+            .fixedSize()
+            HStack(spacing: 14) {
+                memoryCell
+                cpuCell
+            }
+            .fixedSize()
             memoryCell
-            divider
-            cpuCell
-            divider
-            gpuCell
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
-        .background(.appText.opacity(0.04), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(.appBorder, lineWidth: 0.5)
-        }
+        .lineLimit(1)
         .onAppear(perform: refresh)
         .task {
             // Lifetime follows view identity, not struct re-creation: a Timer
@@ -50,20 +49,13 @@ struct ChromeTelemetryView: View {
         }
     }
 
-    private var divider: some View {
-        Rectangle()
-            .fill(.appBorder)
-            .frame(width: 1, height: 13)
-    }
-
     private var memoryCell: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             Image(systemName: "memorychip")
                 .font(theme.ui(.tiny))
                 .foregroundStyle(.appSecondary)
                 .accessibilityHidden(true)
             Text(verbatim: MetricFormat.memory(memoryBytes))
-                .font(theme.code(.callout, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(.appText)
             if let fraction = memoryFraction {
@@ -78,13 +70,12 @@ struct ChromeTelemetryView: View {
     }
 
     private var cpuCell: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             Image(systemName: "cpu")
                 .font(theme.ui(.tiny))
                 .foregroundStyle(.appSecondary)
                 .accessibilityHidden(true)
             Text(verbatim: cpuText)
-                .font(theme.code(.callout, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(.appText)
             Text("CPU", bundle: .module)
@@ -98,13 +89,12 @@ struct ChromeTelemetryView: View {
     }
 
     private var gpuCell: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             Image(systemName: "chart.line.uptrend.xyaxis")
                 .font(theme.ui(.tiny))
                 .foregroundStyle(.appSecondary)
                 .accessibilityHidden(true)
             Text(verbatim: gpuWaitText)
-                .font(theme.code(.callout, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(.appText)
             Text("GPU wait", bundle: .module)
@@ -147,14 +137,14 @@ struct ChromeTelemetryView: View {
     }
 
     private var cpuText: String {
-        guard let cpuPercent else { return "\u{2014}" }
+        guard let cpuPercent else { return MetricFormat.placeholder }
         return MetricFormat.percent(cpuPercent)
     }
 
-    /// An em dash until a run has produced phase counters. `calls > 0` is the
+    /// A placeholder until a run has produced phase counters. `calls > 0` is the
     /// same guard `RunnerDiagnosticsSection` uses before showing this figure.
     private var gpuWaitText: String {
-        guard let phases = model.diagnostics?.phases, phases.calls > 0 else { return "\u{2014}" }
+        guard let phases = model.diagnostics?.phases, phases.calls > 0 else { return MetricFormat.placeholder }
         return String(format: "%.1f ms", phases.gpuWaitMs)
     }
 
@@ -168,8 +158,7 @@ struct ChromeTelemetryView: View {
 /// Two-tone horizontal meter.
 ///
 /// Declared here rather than reused: `StatusBarView`'s `MeterBar` is
-/// `private`, and widening it to share would couple the top bar to a file it
-/// otherwise has nothing to do with. Six lines is cheaper than that coupling.
+/// `private`, and widening it to share would couple the two files. Six lines is cheaper than that coupling.
 private struct TSMeterBar: View {
     let fraction: Double
     let tint: Color

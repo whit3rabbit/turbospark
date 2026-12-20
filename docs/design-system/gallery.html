@@ -20,8 +20,10 @@
   <h1>TurboSpark design system</h1>
   <label>Theme
     <select id="theme">
-      <option value="dark">Spark Blue dark</option>
-      <option value="light">Spark Blue light</option>
+      <option value="dark">macOS dark</option>
+      <option value="light">macOS light</option>
+      <option value="spark-dark">Spark Blue dark</option>
+      <option value="spark-light">Spark Blue light</option>
       <option value="codex-dark">Codex dark</option>
       <option value="codex-light">Codex light</option>
       <option value="emerald-dark">Emerald dark</option>
@@ -41,7 +43,7 @@
 // Add a component here when you add its folder.
 const COMPONENTS = ['Cover', 'Button', 'IconButton', 'Chip', 'SearchField', 'EditorSurface', 'Composer',
   'Card', 'SectionHeader', 'AdaptiveHeader', 'EmptyState', 'ProgressBar', 'StatusDot', 'StatusLabel',
-  'NavigationRail', 'SidebarRow'];
+  'WindowToolbar', 'SidebarSelector', 'SidebarRow', 'NavigationRail'];
 const cards = document.getElementById('cards');
 const themeSelect = document.getElementById('theme');
 const rtlBox = document.getElementById('rtl');

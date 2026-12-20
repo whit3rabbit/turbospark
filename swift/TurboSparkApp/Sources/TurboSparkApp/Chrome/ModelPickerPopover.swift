@@ -183,7 +183,7 @@ struct ModelPickerPopover: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .background(
-                highlighted ? theme.accent.opacity(0.14) : Color.clear,
+                highlighted ? theme.accentTint : Color.clear,
                 in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
             .contentShape(Rectangle())
         }

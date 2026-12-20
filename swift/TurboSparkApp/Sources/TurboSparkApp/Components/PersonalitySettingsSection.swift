@@ -13,7 +13,7 @@ struct PersonalitySettingsSection: View {
 
     var body: some View {
         Section(header: Text("Personality", bundle: .module)) {
-            Picker(selection: selectedPersonalityBinding) {
+            AppPicker(selection: selectedPersonalityBinding) {
                 Text("None", bundle: .module).tag(UUID?.none)
                 ForEach(model.personalities) { personality in
                     // Built-in names are catalog keys; a custom name has no key, so
@@ -93,6 +93,7 @@ private struct PersonalityEditorSheet: View {
                     .accessibilityAddTraits(.isHeader)
             } actions: {
                 Button { dismiss() } label: { Text("Cancel", bundle: .module) }
+                    .appAction(.secondary)
                     .keyboardShortcut(.cancelAction)
             }
             .padding()

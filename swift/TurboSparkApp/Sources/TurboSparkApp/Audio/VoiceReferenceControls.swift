@@ -21,7 +21,7 @@ struct VoiceReferenceControls: View {
                 .appAction(.secondary, size: .small)
                 .disabled(controller.importTask != nil)
                 .help(controller.importTask != nil ? Text("Importing audio", bundle: .module) : Text("Import audio", bundle: .module))
-                Menu {
+                AppMenu {
                     ForEach(controller.items.filter { $0.hasPlayableAudio && $0.status == .completed }) { item in
                         Button { controller.setVoiceReference(item) } label: { Text(verbatim: item.title) }
                     }

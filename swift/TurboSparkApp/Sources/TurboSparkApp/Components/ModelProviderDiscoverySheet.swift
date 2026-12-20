@@ -45,6 +45,7 @@ struct ModelProviderDiscoverySheet: View {
                 Button(role: .cancel) { dismiss() } label: {
                     Text("Cancel", bundle: .module)
                 }
+                .appAction(.secondary)
                 .keyboardShortcut(.cancelAction)
                 Button { addSelected() } label: {
                     Text("Add Selected", bundle: .module)

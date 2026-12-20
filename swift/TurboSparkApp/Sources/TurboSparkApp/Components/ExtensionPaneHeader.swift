@@ -123,7 +123,7 @@ struct ExtensionImportMenu<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        Menu {
+        AppMenu {
             content()
         } label: {
             Label { Text("Import", bundle: .module) } icon: { Image(systemName: "square.and.arrow.down") }
@@ -138,7 +138,7 @@ struct ExtensionMoreMenu<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        Menu {
+        AppMenu {
             content()
         } label: {
             Label { Text("More", bundle: .module) } icon: { Image(systemName: "ellipsis.circle") }

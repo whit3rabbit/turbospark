@@ -11,7 +11,7 @@ struct ExtensionScopePicker: View {
     @Binding var projectID: UUID?
 
     var body: some View {
-        Picker(selection: $projectID) {
+        AppPicker(selection: $projectID) {
             Text("User", bundle: .module).tag(nil as UUID?)
             ForEach(model.projects.filter { $0.rootDirectoryURL != nil }) { project in
                 Text("Project: \(project.name)", bundle: .module).tag(Optional(project.id))
@@ -26,7 +26,7 @@ struct ExtensionScopePicker: View {
 struct ExtensionOverridePicker: View {
     @Binding var enabled: Bool?
     var body: some View {
-        Picker(selection: $enabled) {
+        AppPicker(selection: $enabled) {
             Text("Use user default", bundle: .module).tag(nil as Bool?)
             Text("Enabled", bundle: .module).tag(Optional(true))
             Text("Disabled", bundle: .module).tag(Optional(false))

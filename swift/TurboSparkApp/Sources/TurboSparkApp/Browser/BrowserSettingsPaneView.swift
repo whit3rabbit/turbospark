@@ -77,7 +77,7 @@ struct BrowserSettingsPaneView: View {
                 Text("Enable browser automation", bundle: .module)
             }
 
-            Picker(
+            AppPicker(
                 selection: Binding(
                     get: { viewModel.settings.dialogPolicy },
                     set: { viewModel.setDialogPolicy($0) }

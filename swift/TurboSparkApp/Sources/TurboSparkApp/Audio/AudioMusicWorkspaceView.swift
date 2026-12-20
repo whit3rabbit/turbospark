@@ -116,7 +116,7 @@ struct AudioMusicWorkspaceView<PromptActions: View>: View {
     }
 
     private func compareMenu(_ candidates: [AudioLibraryItem]) -> some View {
-        Menu {
+        AppMenu {
             ForEach(candidates) { candidate in
                 Button { controller.compare(with: candidate) } label: { Text(verbatim: candidate.title) }
             }

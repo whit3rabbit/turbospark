@@ -1,7 +1,7 @@
 # App
 
 ## Overview
-The application shell of the macOS app. It holds the `@main` entry point and SwiftUI scenes (main window, Settings, menu bar extra), the menu-bar command set, the window shell `RootView` (icon rail, top bar, working area, right column, status bar, overlays), the profile-vault unlock gate, window sizing helpers, the fixed keyboard shortcut catalog with its alternate-chord bridge, and the Settings window: sidebar with search, tab enum, a generated control catalog, and the General, Engine, Tools, Memory, Soul and Keyboard Shortcuts panes. Other settings panes (Appearance, Profiles, Models, Safety, MCP, Skills, and so on) live elsewhere and are only mounted from `AppSettingsView.tabContent`. All state lives in `AppModel` and singletons (`ProfileVaultCoordinator`, `AppearanceManager`, `SparkleUpdateController`, `FanController`); this directory binds UI to them.
+The application shell of the macOS app. It holds the `@main` entry point and SwiftUI scenes (main window, Settings, menu bar extra), the menu-bar command set, the window shell `RootView` (split view, toolbar, working area, right column, status bar, overlays), the profile-vault unlock gate, window sizing helpers, the fixed keyboard shortcut catalog with its alternate-chord bridge, and the Settings window: a split view with a searchable sidebar, tab enum, a generated control catalog, and the General, Engine, Tools, Memory, Soul and Keyboard Shortcuts panes. Other settings panes (Appearance, Profiles, Models, Safety, MCP, Skills, and so on) live elsewhere and are only mounted from `AppSettingsView.tabContent`. All state lives in `AppModel` and singletons (`ProfileVaultCoordinator`, `AppearanceManager`, `SparkleUpdateController`, `FanController`); this directory binds UI to them.
 
 ## Interface
 - Entry and scenes [TurboSparkApp.swift]:
@@ -9,7 +9,7 @@ The application shell of the macOS app. It holds the `@main` entry point and Swi
   - `TurboSparkApp` (scenes: `Window` id `main`, `Settings`, `MenuBarExtra`; `defaultWindowSize`) [TurboSparkApp.swift:TurboSparkApp].
   - `ForegroundAppDelegate` (private `NSApplicationDelegate`) [TurboSparkApp.swift:ForegroundAppDelegate].
   - `TurboSparkModelCommands` (View, Chat, Generation, Model, Profile, Appearance menus) [TurboSparkApp.swift:TurboSparkModelCommands].
-  - `MenuBarStateBridge`, `AppSupportLinks`, and `Notification.Name` constants `focusPrompt`, `toggleChatSidebar`, `toggleInspector`, `openSettingsTab`, `showChatSearch` [TurboSparkApp.swift].
+  - `MenuBarStateBridge`, `AppSupportLinks`, and `Notification.Name` constants `focusPrompt`, `toggleChatSidebar`, `toggleInspector`, `toggleChatSummary`, `openSettingsTab`, `showChatSearch` [TurboSparkApp.swift].
 - Window shell: `RootView` (`@MainActor`; right column owner is resolved through `AppRightColumnClaimant.resolve`) [RootView.swift:RootView]; `MainWindowMinimumSize` (`clamped(_:toScreen:)`) [MainWindowMinimumSize.swift:MainWindowMinimumSize]; `ProfileUnlockView` [ProfileUnlockView.swift:ProfileUnlockView].
 - Shortcuts: `KeyboardShortcutCatalog` (`navigation`, `textSize`, `chat`, `audio`, `sections`), `KeyboardShortcutSection`, `KeyboardShortcutRow` [KeyboardShortcutCatalog.swift]; `AlternateShortcutBridge` [AlternateShortcutBridge.swift:AlternateShortcutBridge]; `KeyboardShortcutsSettingsPaneView` [KeyboardShortcutsSettingsPaneView.swift].
 - Settings window:

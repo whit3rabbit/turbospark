@@ -259,9 +259,9 @@ staging files changed.
   `qwenModel` is (`docs/BREEZE_TTS.md`).
 - Audio model residency lifecycle is managed by `AudioWorkspaceController`
   (`isModelLoaded`, `canLoadModel`, `canUnloadModel`). Unloading is wired into
-  `AppModel.canUnloadAnyModel` and the top bar eject button, ensuring audio
+  `AppModel.canUnloadAnyModel` and the toolbar's unload button, ensuring audio
   models can be loaded and unloaded consistently with text and image sessions.
-  The top bar observes only AppModel, so AppModel republishes when
+  The toolbar observes AppModel, so AppModel republishes when
   `canUnloadModel` flips (`forwardAudioUnloadChanges`). An AppModel predicate
   that reads another nested controller needs the same forwarding, or its
   views stay stale until something else republishes.

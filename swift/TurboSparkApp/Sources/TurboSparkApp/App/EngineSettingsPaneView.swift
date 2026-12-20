@@ -231,7 +231,7 @@ struct EngineSettingsPaneView: View {
                     .foregroundStyle(.appSecondary)
             }
 
-            Picker(selection: $model.runtimeOptions.powerProfile) {
+            AppPicker(selection: $model.runtimeOptions.powerProfile) {
                 ForEach(AppPowerProfileOption.allCases) { profile in
                     Text(LocalizedStringKey(profile.menuLabel), bundle: .module).tag(profile)
                 }
@@ -259,7 +259,7 @@ struct EngineSettingsPaneView: View {
                     .settingsControl("Output Rate Cap", pane: .engine, timing: .modelReload)
             }
 
-            Picker(selection: $model.runtimeOptions.loadGuard) {
+            AppPicker(selection: $model.runtimeOptions.loadGuard) {
                 ForEach(AppLoadGuardOption.allCases) { tier in
                     Text(LocalizedStringKey(tier.menuLabel), bundle: .module).tag(tier)
                 }

@@ -10,6 +10,7 @@ import SwiftUI
 /// The parse runs once per body text; a message without interactive-grade
 /// tables takes the plain markdown path untouched.
 struct MarkdownContentWithTablesView: View {
+    @Environment(\.appTheme) private var theme
     let text: String
     var onPreviewHTML: ((String) -> Void)?
 
@@ -25,7 +26,8 @@ struct MarkdownContentWithTablesView: View {
     var body: some View {
         let segments = segments
         if segments.contains(where: isInteractive) {
-            VStack(alignment: .leading, spacing: 14) {
+            // The gap the Markdown theme puts around a plain table.
+            VStack(alignment: .leading, spacing: theme.uiFontDescriptor.size * 1.4) {
                 ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
                     switch segment {
                     case .markdown(let prose):
@@ -121,19 +123,21 @@ struct InteractiveMarkdownTableView: View {
                     .stroke(.appBorder, lineWidth: 0.5)
             )
         }
-        .markdownMargin(top: 8, bottom: 12)
     }
 
     private var toolbar: some View {
         HStack(spacing: 8) {
-            Text("Table", bundle: .module)
-                .themedCode(.tiny, weight: .semibold)
-                .foregroundStyle(.appSecondary)
-            // Labeled counts rather than "N rows": the fragment format has
-            // no plural variants, and a label reads right for any count.
-            Text("Rows: \(grid.rowCount), columns: \(grid.columnCount)", bundle: .module)
-                .themedFont(.tiny)
-                .foregroundStyle(.appSecondary)
+            // A small table is counted at a glance, so only a long one says it.
+            if grid.rowCount > 10 {
+                Text("Table", bundle: .module)
+                    .themedCode(.tiny, weight: .semibold)
+                    .foregroundStyle(.appSecondary)
+                // Labeled counts rather than "N rows": the fragment format has
+                // no plural variants, and a label reads right for any count.
+                Text("Rows: \(grid.rowCount), columns: \(grid.columnCount)", bundle: .module)
+                    .themedFont(.tiny)
+                    .foregroundStyle(.appSecondary)
+            }
             Spacer()
             if !selectedRowIndices.isEmpty {
                 Text("Selected rows: \(selectedRowIndices.count)", bundle: .module)
@@ -154,15 +158,17 @@ struct InteractiveMarkdownTableView: View {
                 Divider()
                 Button { exportCSV() } label: { Text("Export as CSV...", bundle: .module) }
             } label: {
-                Label {
-                    isCopied ? Text("Copied", bundle: .module) : Text("Copy", bundle: .module)
-                } icon: {
+                HStack(spacing: 4) {
                     Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                        .accessibilityHidden(true)
+                    isCopied ? Text("Copied", bundle: .module) : Text("Copy", bundle: .module)
                 }
                     .themedFont(.tiny, weight: .medium)
                     .foregroundStyle(isCopied ? AnyShapeStyle(theme.accent) : AnyShapeStyle(.appSecondary))
             }
-            .menuStyle(.borderlessButton)
+            // Keeps the label's own size, to match a code block's Copy.
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             .fixedSize()
             .help(Text("Copy or export table", bundle: .module))
             .accessibilityLabel(Text("Copy or export table", bundle: .module))
@@ -170,8 +176,29 @@ struct InteractiveMarkdownTableView: View {
         .padding(.bottom, 4)
     }
 
+    /// A cell with the inline formatting a reply has outside tables: bold,
+    /// italic, code and links, in the app's fonts and the transcript's colors.
+    static func styledCell(_ cell: String, weight: Font.Weight, theme: ResolvedAppTheme) -> AttributedString {
+        var out = GenUiInlineText.styled(
+            GenUiCardsTree.inline(cell, keepsLinks: true), step: .label, weight: weight, italic: false, theme: theme)
+        for run in out.runs {
+            if run.inlinePresentationIntent?.contains(.code) == true {
+                // The code base is already smaller than the prose base.
+                out[run.range].font = theme.code(.base, weight: weight)
+                out[run.range].backgroundColor = theme.foreground.opacity(0.06)
+            }
+            if run.link != nil {
+                out[run.range].foregroundColor = theme.accentText
+                out[run.range].underlineStyle = .single
+            }
+        }
+        return out
+    }
+
     private func headerCell(column: Int, cell: String) -> some View {
-        Button {
+        let title = Self.styledCell(cell, weight: .semibold, theme: theme)
+        let spokenTitle = String(title.characters)
+        return Button {
             if sortedColumn == column {
                 sortDirection = sortDirection.toggled
             } else {
@@ -180,8 +207,8 @@ struct InteractiveMarkdownTableView: View {
             }
         } label: {
             HStack(spacing: 3) {
-                Text(cell)
-                    .themedFont(.small, weight: .semibold)
+                Text(title)
+                    .themedFont(.label, weight: .semibold)
                     .lineLimit(2)
                 Image(
                     systemName: sortedColumn == column
@@ -193,24 +220,25 @@ struct InteractiveMarkdownTableView: View {
                     .accessibilityHidden(true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(Text("Sort by \(cell)", bundle: .module))
-        .accessibilityLabel(Text("Sort table by column \(cell)", bundle: .module))
+        .help(Text("Sort by \(spokenTitle)", bundle: .module))
+        .accessibilityLabel(Text("Sort table by column \(spokenTitle)", bundle: .module))
     }
 
     private func rowView(row: [String], isSelected: Bool) -> some View {
         HStack(spacing: 0) {
             ForEach(Array(row.prefix(grid.columnCount).enumerated()), id: \.offset) { _, cell in
-                Text(cell)
-                    .themedFont(.small)
+                Text(Self.styledCell(cell, weight: .regular, theme: theme))
+                    .themedFont(.label)
+                    .lineSpacing(2)
                     .lineLimit(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
             }
         }
         .background(isSelected ? theme.selection : Color.clear)

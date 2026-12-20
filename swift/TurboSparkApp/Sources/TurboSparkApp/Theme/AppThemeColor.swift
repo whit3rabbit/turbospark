@@ -7,17 +7,31 @@ extension ResolvedAppTheme {
         let ink = NSColor(foreground).usingColorSpace(.sRGB) ?? .textColor
         return Color(nsColor: base.blended(withFraction: fraction, of: ink) ?? base)
     }
-    public var surface: Color { blendedSurface(isDark ? 0.055 : 0.025) }
-    public var elevatedSurface: Color { blendedSurface(isDark ? 0.09 : 0.05) }
-    public var secondaryText: Color { foreground.opacity(isHighContrast ? 0.96 : (contrast > 70 ? 0.9 : 0.75)) }
-    public var border: Color { foreground.opacity(isHighContrast ? 0.75 : (0.12 + contrast / 500)) }
+    /// One ladder: page, surface, elevated. The fill carries the structure and
+    /// the border only finishes its edge, the way AppKit draws a group box.
+    public var surface: Color { blendedSurface(isDark ? 0.075 : 0.04) }
+    public var elevatedSurface: Color { blendedSurface(isDark ? 0.10 : 0.07) }
+    /// 0.66 in light mode failed AA on the Sandstone and Forest presets.
+    public var secondaryText: Color {
+        foreground.opacity(isHighContrast ? 0.96 : (contrast > 70 ? 0.9 : (isDark ? 0.62 : 0.70)))
+    }
+    public var border: Color { foreground.opacity(isHighContrast ? 0.75 : (isDark ? 0.11 : 0.10)) }
+    /// The fill of a sidebar row, in the navigation list and in every section
+    /// panel under it. Neutral like Finder's: the accent marks the symbol.
+    public func sidebarRowFill(isSelected: Bool, isHovered: Bool) -> Color {
+        if isSelected { return foreground.opacity(isHighContrast ? 0.24 : 0.11) }
+        return foreground.opacity(isHovered ? 0.05 : 0)
+    }
+    /// The one accent wash, behind a selected or live item. `selection` is
+    /// the stronger fill for the item that has the focus.
+    public var accentTint: Color { accent.opacity(isHighContrast ? 0.28 : 0.14) }
     public var selection: Color { accent.opacity(isHighContrast ? (isDark ? 0.45 : 0.30) : (isDark ? 0.25 : 0.12)) }
 }
 
 /// Environment-aware styles work even in leaves without an explicit theme property.
 public struct AppThemeColor: ShapeStyle {
     enum Role {
-        case page, surface, elevated, text, secondary, border, accent, accentText
+        case page, surface, elevated, text, secondary, border, accent, accentText, accentTint
         case success, warning, danger, successTint, warningTint, dangerTint
         case category(Int), categoryText(Int)
     }
@@ -36,6 +50,7 @@ public struct AppThemeColor: ShapeStyle {
         case .border: color = theme.border
         case .accent: color = theme.accent
         case .accentText: color = theme.accentText
+        case .accentTint: color = theme.accentTint
         case .success: color = theme.success
         case .warning: color = theme.warning
         case .danger: color = theme.danger
@@ -48,7 +63,7 @@ public struct AppThemeColor: ShapeStyle {
         switch role {
         case .page, .surface, .elevated:
             return color.opacity(theme.surfaceOpacity(alpha))
-        case .text, .secondary, .border, .accent, .accentText, .success, .warning, .danger,
+        case .text, .secondary, .border, .accent, .accentText, .accentTint, .success, .warning, .danger,
              .successTint, .warningTint, .dangerTint, .category, .categoryText:
             return color.opacity(alpha)
         }
@@ -63,8 +78,10 @@ public extension ShapeStyle where Self == AppThemeColor {
     static var appSecondary: AppThemeColor { .init(role: .secondary) }
     static var appBorder: AppThemeColor { .init(role: .border) }
     static var appAccent: AppThemeColor { .init(role: .accent) }
-    /// The accent where it is text or a glyph. Light mode darkens it to clear 4.5:1.
+    /// The accent where it is text or a glyph, moved far enough to clear 4.5:1.
     static var appAccentText: AppThemeColor { .init(role: .accentText) }
+    /// The one accent wash behind a selected, live or informational item.
+    static var appAccentTint: AppThemeColor { .init(role: .accentTint) }
     static var appSuccess: AppThemeColor { .init(role: .success) }
     static var appWarning: AppThemeColor { .init(role: .warning) }
     static var appDanger: AppThemeColor { .init(role: .danger) }
