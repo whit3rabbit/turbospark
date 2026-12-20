@@ -25,7 +25,7 @@ struct SidebarPanelSurface: View {
             SidebarToolStrip(model: model)
             SidebarFooterView(model: model)
         }
-        .font(theme.ui(.small))
+        .font(theme.ui(.label))
         .foregroundStyle(.appText)
         .frame(maxHeight: .infinity)
     }

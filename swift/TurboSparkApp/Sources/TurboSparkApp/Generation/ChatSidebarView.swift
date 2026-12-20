@@ -158,7 +158,7 @@ struct ChatSidebarView: View {
     private var projectsHeading: some View {
         HStack(spacing: 2) {
             Text("Projects", bundle: .module)
-                .font(theme.ui(.tiny, weight: .semibold))
+                .font(theme.ui(.small, weight: .semibold))
                 .foregroundStyle(.appSecondary)
                 .padding(.leading, 4)
                 .accessibilityAddTraits(.isHeader)
@@ -168,7 +168,7 @@ struct ChatSidebarView: View {
                 showingProjectSettingsSheet = true
             }
             .buttonStyle(.plain)
-            .font(theme.ui(.small, weight: .medium))
+            .font(theme.ui(.label, weight: .medium))
             .foregroundStyle(.appSecondary)
             .frame(width: theme.sidebarRowHeight - 2, height: theme.sidebarRowHeight - 2)
             .contentShape(.rect)
@@ -193,7 +193,7 @@ struct ChatSidebarView: View {
             }
         }
         .buttonStyle(.plain)
-        .font(theme.ui(.small, weight: .medium))
+        .font(theme.ui(.label, weight: .medium))
         .foregroundStyle(isActive ? theme.accentText : theme.secondaryText)
         .frame(width: theme.sidebarRowHeight - 2, height: theme.sidebarRowHeight - 2)
         .background {
@@ -293,7 +293,7 @@ struct ChatSidebarView: View {
             } label: {
                 HStack(spacing: 4) {
                     Text("Recents", bundle: .module)
-                        .font(theme.ui(.tiny, weight: .semibold))
+                        .font(theme.ui(.small, weight: .semibold))
                         .foregroundStyle(isInbox ? theme.secondaryText : theme.secondaryText)
                     Image(systemName: (!isInbox && isRecentsExpanded) ? "chevron.down" : "chevron.right")
                         .font(theme.ui(.micro, weight: .semibold))
@@ -317,7 +317,7 @@ struct ChatSidebarView: View {
                         .font(theme.ui(.micro, weight: .medium))
                         .accessibilityHidden(true)
                     Text("Inbox", bundle: .module)
-                        .font(theme.ui(.tiny, weight: isInbox ? .semibold : .medium))
+                        .font(theme.ui(.small, weight: isInbox ? .semibold : .medium))
                 }
                 .foregroundStyle(isInbox ? theme.accentText : theme.secondaryText)
                 .padding(.horizontal, 6)
@@ -338,11 +338,11 @@ struct ChatSidebarView: View {
     private func activeProjectScopeBar(_ project: AppProject) -> some View {
         HStack(spacing: 5) {
             Image(systemName: "folder.fill")
-                .font(theme.ui(.tiny))
+                .font(theme.ui(.small))
                 .foregroundStyle(.appAccent)
 
             Text("Project: \(project.name)", bundle: .module)
-                .font(theme.ui(.tiny, weight: .medium))
+                .font(theme.ui(.small, weight: .medium))
                 .foregroundStyle(.appText)
                 .lineLimit(1)
 
@@ -353,7 +353,7 @@ struct ChatSidebarView: View {
             } label: {
                 HStack(spacing: 3) {
                     Text("All", bundle: .module)
-                        .font(theme.ui(.tiny))
+                        .font(theme.ui(.small))
                     Image(systemName: "xmark")
                         .font(theme.ui(.micro))
                 }
@@ -380,7 +380,7 @@ struct ChatSidebarView: View {
                     newChatLabel.fixedSize()
                     Spacer(minLength: 8)
                     Text(verbatim: "Cmd+N")
-                        .font(theme.ui(.tiny))
+                        .font(theme.ui(.small))
                         .foregroundStyle(.appSecondary)
                         .fixedSize()
                         .accessibilityHidden(true)
@@ -398,10 +398,10 @@ struct ChatSidebarView: View {
     private var newChatLabel: some View {
         Label {
             Text("New chat", bundle: .module)
-                .font(theme.ui(.small, weight: .medium))
+                .font(theme.ui(.label, weight: .medium))
         } icon: {
             Image(systemName: "square.and.pencil")
-                .font(theme.ui(.small, weight: .medium))
+                .font(theme.ui(.label, weight: .medium))
                 .accessibilityHidden(true)
         }
     }
@@ -450,11 +450,11 @@ struct ChatSidebarView: View {
             // Text only: New chat sits a few points above this.
             VStack(spacing: 4) {
                 (searchText.isEmpty ? Text("No chats yet", bundle: .module) : Text("No matching chats", bundle: .module))
-                    .font(theme.ui(.small, weight: .medium))
+                    .font(theme.ui(.label, weight: .medium))
                     .foregroundStyle(.appText)
                 (searchText.isEmpty ? Text("Start a conversation to see history here", bundle: .module)
                                     : Text("Try a different search term", bundle: .module))
-                    .font(theme.ui(.tiny))
+                    .font(theme.ui(.small))
                     .foregroundStyle(.appSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -521,11 +521,11 @@ struct ChatSidebarView: View {
                     HStack(spacing: 8) {
                         HStack(spacing: 8) {
                             Image(systemName: "archivebox")
-                                .font(theme.ui(.tiny))
+                                .font(theme.ui(.small))
                                 .foregroundStyle(.appSecondary)
                                 .accessibilityHidden(true)
                             Text(chat.title)
-                                .font(theme.ui(.small))
+                                .font(theme.ui(.label))
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         }
@@ -536,7 +536,7 @@ struct ChatSidebarView: View {
                             model.setChatArchived(id: chat.id, archived: false)
                         } label: {
                             Text("Restore", bundle: .module)
-                                .font(theme.ui(.tiny, weight: .medium))
+                                .font(theme.ui(.small, weight: .medium))
                         }
                         .appAction(.quiet, size: .small)
                         .help(Text("Restore", bundle: .module))
@@ -554,7 +554,7 @@ struct ChatSidebarView: View {
                 Label {
                     Text("Archived", bundle: .module) + Text(verbatim: " (\(archived.count))")
                 } icon: { Image(systemName: "archivebox") }
-                    .font(theme.ui(.tiny, weight: .medium))
+                    .font(theme.ui(.small, weight: .medium))
                     .foregroundStyle(.appSecondary)
             }
             .padding(.top, 10)

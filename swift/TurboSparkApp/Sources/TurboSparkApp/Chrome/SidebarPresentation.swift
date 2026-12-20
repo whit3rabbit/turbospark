@@ -25,7 +25,7 @@ struct SidebarActionButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(theme.ui(.small, weight: .medium))
+            .font(theme.ui(.label, weight: .medium))
             .foregroundStyle(.appText)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)

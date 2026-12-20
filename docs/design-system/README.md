@@ -126,11 +126,11 @@ The ten themes in this system are macOS, Spark Blue, Codex, and TurboSpark Emera
 
 ## Type
 
-One canonical scale, sized by role. Each role is a multiplier of the user's base size (14pt UI, 12pt code by default), so Text Size (Small 0.875, Default 1.0, Large 1.15, Extra Large 1.30) and Dynamic Type move every surface together. The point sizes in `tokens.json` and the component previews are the roles at the 16pt design reference base (`AppFontCatalog.defaultUISize`), which layout scaling divides by. The factory base is 14pt (`AppFontCatalog.factoryUISize`), so the app draws each role at 0.875x of the listed size: micro 10, tiny 10, small 11, callout 12, base 14, large 15, title3 16, title2 18, title 24, hero 26, display 32. Existing installs keep whatever base they saved.
+One canonical scale, sized by role. Each role is a multiplier of the user's base size (14pt UI, 12pt code by default), so Text Size (Small 0.875, Default 1.0, Large 1.15, Extra Large 1.30) and Dynamic Type move every surface together. The point sizes in `tokens.json` and the component previews are the roles at the 16pt design reference base (`AppFontCatalog.defaultUISize`), which layout scaling divides by. The factory base is 14pt (`AppFontCatalog.factoryUISize`), so the app draws each role at 0.875x of the listed size: micro 10, tiny 10, small 11, callout 12, label 13, base 14, large 15, title3 16, title2 18, title 24, hero 26, display 32. Existing installs keep whatever base they saved.
 
 No text draws under 10pt, Apple's macOS minimum (`AppFontCatalog.minimumTextSize`). The floor holds at every base and Text Size, so on the 14pt base `micro` and `tiny` draw alike and differ by weight and color. On the 12pt code base `code` at `small`, `tiny` and `micro` all draw at 10.
 
-- Body and transcript: `base`. Control labels, card and sheet titles: `callout`. Secondary rows, sidebar text, subtitles: `small`. Timestamps, dense metadata: `tiny`. Overline badges and chart ticks: `micro`, never for sentences.
+- Body and transcript: `base`. Control labels, card and sheet titles: `callout`. Sidebar rows and table cells: `label`. Secondary rows, sidebar group headers, subtitles: `small`. Timestamps, dense metadata: `tiny`. Overline badges and chart ticks: `micro`, never for sentences.
 - Headings: `title3` for sections and empty states, `title2` for panes, `title` for windows. Mark every heading with `.accessibilityAddTraits(.isHeader)`.
 - Code and machine facts: `code` (12pt) for code blocks, terminal output, model ids, paths, token counts, and chords. `code-callout` is for telemetry in the status strip.
 - The welcome greeting is the one serif line in the app: `greeting`, the system serif at display size, regular weight. Use it nowhere else.

@@ -130,7 +130,7 @@ private struct SidebarToolButton: View {
                     title.foregroundStyle(theme.foreground).lineLimit(1).fixedSize()
                 }
             }
-            .font(theme.ui(.small, weight: isSelected ? .medium : .regular))
+            .font(theme.ui(.label, weight: isSelected ? .medium : .regular))
             .padding(.horizontal, 6)
             .frame(maxWidth: .infinity, minHeight: theme.sidebarRowHeight - 2)
             .background {
@@ -168,7 +168,7 @@ struct SidebarFooterView: View {
                 Spacer(minLength: 4)
                 SettingsLink {
                     Image(systemName: "gearshape")
-                        .font(theme.ui(.small, weight: .medium))
+                        .font(theme.ui(.label, weight: .medium))
                         .foregroundStyle(.appSecondary)
                         .frame(width: itemSize, height: itemSize)
                         .background {

@@ -27,8 +27,9 @@ import SwiftUI
 /// |---|---|---|
 /// | `.micro`   | 10 (floor) | overline chips, micro badges, chart ticks |
 /// | `.tiny`    | 11 | fine print, timestamps, dense metadata |
-/// | `.small`   | 12 | secondary rows, sidebar text |
+/// | `.small`   | 12 | secondary rows, sidebar group headers |
 /// | `.callout` | 14 | control text, card and sheet titles |
+/// | `.label`   | 15 | sidebar rows, table cells |
 /// | `.base`    | 16 | body text |
 /// | `.large`   | 17 | slightly emphasized body |
 /// | `.title3`  | 18 | section headings |
@@ -41,6 +42,7 @@ public enum AppFontStep: CaseIterable, Sendable {
     case tiny
     case small
     case callout
+    case label
     case base
     case large
     case title3
@@ -57,6 +59,7 @@ public enum AppFontStep: CaseIterable, Sendable {
         case .tiny: 0.6875
         case .small: 0.75
         case .callout: 0.875
+        case .label: 0.9375
         case .base: 1.0
         case .large: 1.0625
         case .title3: 1.125

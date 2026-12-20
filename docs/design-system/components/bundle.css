@@ -115,7 +115,7 @@ body {
   background: var(--composer); border: 1px solid var(--composer-edge); border-radius: var(--radius-composer);
   box-shadow: var(--shadow-composer);
 }
-.ts-composer:focus-within { border: 1.5px solid var(--focus-edge); box-shadow: var(--shadow-composer-focus); }
+.ts-composer:focus-within { border: 1px solid var(--focus-edge); box-shadow: var(--shadow-composer-focus); }
 [data-theme^="hc"] .ts-composer:focus-within { border-width: 2.5px; }
 .ts-composer textarea {
   border: 0; padding: 0 var(--space-4); resize: none; background: transparent; outline: none;
@@ -230,7 +230,7 @@ body {
 .ts-sidebar-row {
   appearance: none; display: flex; align-items: center; gap: var(--space-9); width: 100%;
   padding: var(--space-4) var(--space-8);
-  font: inherit; font-size: 12px; line-height: 16px; text-align: start;
+  font: inherit; font-size: 15px; line-height: 20px; text-align: start;
   color: var(--ink); background: transparent;
   border: 0; border-radius: var(--radius-control); cursor: pointer;
 }
@@ -240,7 +240,7 @@ body {
 .ts-sidebar-row[aria-current="page"].is-unfilled { background: transparent; }
 .ts-sidebar-row[aria-current="page"] .ts-glyph { color: var(--accent-ink); }
 .ts-sidebar-row .ts-kbd { margin-inline-start: auto; font-family: var(--font-mono); font-size: 11px; color: var(--ink-secondary); font-weight: 400; }
-.ts-sidebar-heading { margin: var(--space-8) var(--space-8) var(--space-4); font-size: 11px; line-height: 14px; font-weight: 600; color: var(--ink-secondary); }
+.ts-sidebar-heading { margin: var(--space-8) var(--space-8) var(--space-4); font-size: 12px; line-height: 16px; font-weight: 600; color: var(--ink-secondary); }
 
 /* SidebarModeSelector: the system's segmented control, drawn as a stand-in */
 .ts-segmented { display: flex; padding: 2px; margin-bottom: var(--space-6); background: var(--hover); border-radius: var(--radius-control); }

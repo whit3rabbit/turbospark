@@ -5,11 +5,9 @@ import SwiftUI
 ///
 /// Redesign notes:
 ///
-/// - Selection gains a leading accent bar on top of the tint. The tint alone
-///   (`accentColor.opacity(0.12)`) disappears entirely when the accent is
-///   near-white on a near-black window, which is exactly the shipped dark
-///   default -- the selected chat was effectively unmarked.
-/// - Hover now has its own fill. Previously hovering only revealed the "..."
+/// - Selection and hover fill with `theme.sidebarRowFill`, like every other
+///   sidebar row. It mixes from the text color, so it shows on any accent.
+/// - Hover has its own fill. Previously hovering only revealed the "..."
 ///   button, so the row gave no feedback until the pointer reached the very
 ///   right edge of it.
 /// - The "..." button fades and scales in rather than switching opacity, and
@@ -35,20 +33,9 @@ struct ChatSidebarChatRowView: View {
     // modifier chain in reasonable time. Explicit types keep each piece cheap.
     @ViewBuilder
     private func rowBackground(isSelected: Bool) -> some View {
-        let hoverOpacity: Double = isHovered ? 0.06 : 0
-        let fillColor: Color = isSelected ? theme.selection : theme.foreground.opacity(hoverOpacity)
+        let fillColor: Color = theme.sidebarRowFill(isSelected: isSelected, isHovered: isHovered)
         let shape = RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
         shape.fill(fillColor)
-    }
-
-    @ViewBuilder
-    private func selectionBar(isSelected: Bool) -> some View {
-        if isSelected {
-            Capsule()
-                .fill(theme.accent)
-                .frame(width: 2.5)
-                .padding(.vertical, 6)
-        }
     }
 
     var body: some View {
@@ -61,9 +48,6 @@ struct ChatSidebarChatRowView: View {
             actionsMenu(showsActions: showsActions)
         }
         .background { rowBackground(isSelected: isSelected) }
-        // The "you are here" mark. Full-opacity accent on a 2.5pt bar
-        // survives any accent/background pairing the theme allows.
-        .overlay(alignment: .leading) { selectionBar(isSelected: isSelected) }
         .contentShape(.rect(cornerRadius: AppMetrics.controlRadius))
         .tsAnimation(TSMotion.hover, value: isHovered)
         .tsAnimation(TSMotion.select, value: isSelected)
@@ -184,7 +168,7 @@ struct ChatSidebarChatRowView: View {
                 rowIcon(isSelected: isSelected)
 
                 Text(chat.title)
-                    .font(theme.ui(.small, weight: isSelected ? .semibold : .regular))
+                    .font(theme.ui(.label, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(isSelected ? theme.foreground : theme.secondaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -269,13 +253,13 @@ struct ChatSidebarChatRowView: View {
             case .awaitingTool, .awaitingQuestion:
                 // The selected row: the pill is for rows the user is not on.
                 Image(systemName: "hand.raised.fill")
-                    .font(theme.ui(.tiny))
+                    .font(theme.ui(.small))
                     .foregroundStyle(AppAttention.color)
                     .help(Text("Needs Approval", bundle: .module))
                     .accessibilityHidden(true)
             case .queued:
                 Image(systemName: "clock")
-                    .font(theme.ui(.tiny))
+                    .font(theme.ui(.small))
                     .foregroundStyle(.appSecondary)
                     .help(Text("Queued", bundle: .module))
                     .accessibilityHidden(true)

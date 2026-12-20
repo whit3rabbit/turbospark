@@ -94,7 +94,7 @@ struct ProfileMenuButton: View {
                     }
 
                     Text(verbatim: profileDisplayName)
-                        .font(theme.ui(.small, weight: .medium))
+                        .font(theme.ui(.label, weight: .medium))
                         .foregroundStyle(.appText)
                         .lineLimit(1)
                         .truncationMode(.tail)

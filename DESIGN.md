@@ -256,6 +256,10 @@ the app taking access, and macOS shows each prompt only once.
 - `TextEditor` has no intrinsic height, and both obvious ways to give it one
   pick the maximum. Measure with a hidden `Text` instead
   (`PromptComposerEditor`, `AudioMeasuredTextEditor`, Gotcha 18).
+  `TextEditor` has no top inset: pad the editor by what its placeholder is
+  padded by, or the caret sits above the placeholder.
+- Blocks in a reply are one text line apart, and code blocks and tables 1.4
+  lines (`Theme.turboSpark`), in ems so the gaps follow Text Size.
 
 ### Forms and files
 
@@ -356,7 +360,7 @@ Generate, and the take near its waveform and transcript.
   colors its glyph with `theme.prominentFill.contrastForeground`, never with the
   raw accent.
 - A selected sidebar row is a neutral fill (`theme.sidebarRowFill`) with an
-  accent glyph. The accent wash (`.appAccentTint`) marks an on chip or the
+  accent glyph, chat and project rows included. The accent wash (`.appAccentTint`) marks an on chip or the
   selected item of the collapsed rail, which also has the accent bar.
 - Chart series use `.appCategory(1...8)` (`AppCategoricalPalette`), in that
   order. The order keeps neighbours apart for color-blind readers, so do not
@@ -411,8 +415,10 @@ Generate, and the take near its waveform and transcript.
 
 - Size text by role, never by number: `.themedFont(.small)`,
   `.themedCode(.base)`, or `theme.ui(.title3, weight:)`. The roles are
-  `AppFontStep`: micro, tiny, small, callout, base, large, title3, title2,
-  title, hero, display. Never write `.font(.caption)` or a point size.
+  `AppFontStep`: micro, tiny, small, callout, label, base, large, title3,
+  title2, title, hero, display. Never write `.font(.caption)` or a point size.
+- Sidebar rows and table cells are `.label` (13pt on the factory base, the size
+  of a system sidebar). Sidebar group headers are `.small`.
 - No text draws under 10pt, Apple's macOS minimum: the role lookup holds it
   there (`AppFontCatalog.minimumTextSize`). `.micro` and `.tiny` draw the same
   size on the factory base, so tell them apart with weight or color, and never
@@ -450,7 +456,7 @@ Generate, and the take near its waveform and transcript.
   `.appPrimaryGlow` under the one primary action while it can run. The
   focus halo is cast by an edge drawn behind the surface, never by a shadow on
   the view, so text over a see-through surface does not glow. The chat and
-  Humanize composers pass `halo: false` and keep their edge-only focus look.
+  Humanize composers pass `halo: false` and show focus with a 1pt edge only.
   The focused edge is the solid accent, never a partial-opacity one (55% was
   2.1:1 in light), and falls back to the foreground color when the accent
   cannot reach 3:1 on the page and the composer

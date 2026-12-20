@@ -26,7 +26,7 @@ struct SidebarPanelList<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             title
-                .font(theme.ui(.tiny, weight: .semibold))
+                .font(theme.ui(.small, weight: .semibold))
                 .foregroundStyle(.appSecondary)
                 .padding(.horizontal, 8)
                 .accessibilityAddTraits(.isHeader)
@@ -68,7 +68,7 @@ struct SidebarPanelRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
-            .font(theme.ui(.small, weight: isSelected ? .medium : nil))
+            .font(theme.ui(.label, weight: isSelected ? .medium : nil))
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .frame(minHeight: theme.sidebarRowHeight)

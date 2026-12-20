@@ -41,6 +41,10 @@ when this file gets updated relative to the version bump and the tag.
 - Mistral 5 chat format: `[THINK]` reasoning and named `[TOOL_CALLS]`.
 
 ### Fixed
+- macOS app: the cursor starts on the same line as "Ask anything" instead of
+  above it, and the empty text box no longer shows a scroll bar.
+- macOS app: tables in replies show code, bold, italic and links instead of the
+  Markdown characters.
 - macOS app: the sidebar's navigation no longer moves when Chat is opened or
   left, and a long user name no longer pushes a narrow sidebar past its edges.
 - macOS app: the label on blue buttons is readable on every built-in theme. It
@@ -73,6 +77,12 @@ when this file gets updated relative to the version bump and the tag.
 - macOS app: new default theme, macOS: neutral surfaces and the system blue.
   Spark Blue is still in Settings > Appearance, and installs that already have
   a saved appearance keep their theme.
+- macOS app: sidebar text is 13pt by default instead of 11pt, the size macOS
+  uses. It still follows Text Size.
+- macOS app: replies have more space around paragraphs, lists, code blocks and
+  tables, and table text is larger.
+- macOS app: pictures attached to a message show as thumbnails in the text box
+  instead of 16pt icons.
 - macOS app: secondary buttons, menus and pickers are neutral, so blue marks
   the main action. Sidebar selection is gray with a blue icon.
 - The prompt section for interactive cards costs about 4,200 tokens per

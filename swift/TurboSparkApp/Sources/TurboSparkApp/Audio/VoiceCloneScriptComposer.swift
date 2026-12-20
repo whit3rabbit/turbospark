@@ -189,6 +189,9 @@ struct AudioMeasuredTextEditor: View {
         Color.clear
             .frame(height: min(max(measured, minHeight), maxHeight))
             .tsAnimation(TSMotion.hover, value: measured)
+            // The strips above and below the text view still place the caret.
+            .contentShape(Rectangle())
+            .onTapGesture { focus.wrappedValue = true }
             .background(alignment: .topLeading) {
                 Text(text.isEmpty ? " " : text)
                     .font(theme.uiFont)
@@ -208,7 +211,11 @@ struct AudioMeasuredTextEditor: View {
                 TextEditor(text: $text)
                     .font(theme.uiFont)
                     .scrollContentBackground(.hidden)
+                    .scrollIndicators(measured > maxHeight ? .automatic : .never)
                     .focused(focus)
+                    // The text view has no top inset of its own, so without this the
+                    // caret sits above the placeholder.
+                    .padding(.vertical, 8)
                     .accessibilityLabel(label)
                     .overlay(alignment: .topLeading) {
                         if text.isEmpty {

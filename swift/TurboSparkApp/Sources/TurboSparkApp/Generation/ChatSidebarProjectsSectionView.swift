@@ -20,7 +20,7 @@ struct ChatSidebarProjectsSectionView: View {
         VStack(alignment: .leading, spacing: 3) {
             AppAdaptiveHeader {
                 Text("Projects", bundle: .module)
-                    .font(theme.ui(.tiny, weight: .semibold))
+                    .font(theme.ui(.small, weight: .semibold))
                     .foregroundStyle(.appSecondary)
                     .accessibilityAddTraits(.isHeader)
             } actions: {
@@ -30,7 +30,7 @@ struct ChatSidebarProjectsSectionView: View {
                 } label: {
                     Label { Text("Add Project", bundle: .module) } icon: { Image(systemName: "plus") }
                         .labelStyle(.iconOnly)
-                        .font(theme.ui(.tiny))
+                        .font(theme.ui(.small))
                         .foregroundStyle(.appSecondary)
                 }
                 .buttonStyle(.borderless)
@@ -78,15 +78,15 @@ struct ChatSidebarProjectsSectionView: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: isSelected ? "folder.fill" : "folder")
-                    .font(theme.ui(.tiny))
+                    .font(theme.ui(.small))
                     .foregroundStyle(isSelected ? theme.accent : theme.secondaryText)
                     .accessibilityHidden(true)
                 Text("All Chats", bundle: .module)
-                    .font(theme.ui(.small, weight: isSelected ? .semibold : nil))
+                    .font(theme.ui(.label, weight: isSelected ? .semibold : nil))
                     .foregroundStyle(.appText)
                 Spacer()
                 Text(verbatim: "\(model.chats.count)")
-                    .font(theme.ui(.tiny))
+                    .font(theme.ui(.small))
                     .foregroundStyle(.appSecondary)
                     .accessibilityLabel(Text("\(model.chats.count) local chats", bundle: .module))
             }
@@ -96,7 +96,7 @@ struct ChatSidebarProjectsSectionView: View {
         }
         .buttonStyle(.plain)
         .background(
-            isSelected ? theme.selection : Color.clear,
+            theme.sidebarRowFill(isSelected: isSelected, isHovered: false),
             in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
         )
         .help(Text("All Chats", bundle: .module))
@@ -115,16 +115,16 @@ struct ChatSidebarProjectsSectionView: View {
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: isSelected ? "folder.fill.badge.gearshape" : "folder.badge.gearshape")
-                        .font(theme.ui(.tiny))
+                        .font(theme.ui(.small))
                         .foregroundStyle(isSelected ? theme.accent : theme.secondaryText)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(project.name)
-                            .font(theme.ui(.small, weight: isSelected ? .semibold : nil))
+                            .font(theme.ui(.label, weight: isSelected ? .semibold : nil))
                             .foregroundStyle(.appText)
                             .lineLimit(1)
                         Text(LocalizedStringKey(project.agentType.label), bundle: .module)
-                            .font(theme.ui(.tiny))
+                            .font(theme.ui(.small))
                             .foregroundStyle(.appSecondary)
                     }
                     Spacer(minLength: 0)
@@ -144,7 +144,7 @@ struct ChatSidebarProjectsSectionView: View {
                     model.createChat(projectID: project.id)
                 } label: {
                     Image(systemName: "plus")
-                        .font(theme.ui(.tiny, weight: .semibold))
+                        .font(theme.ui(.small, weight: .semibold))
                         .foregroundStyle(.appSecondary)
                         .frame(width: projectActionSize, height: projectActionSize)
                         .contentShape(Circle())
@@ -203,7 +203,7 @@ struct ChatSidebarProjectsSectionView: View {
             .padding(.trailing, 4)
         }
         .background(
-            isSelected ? theme.selection : Color.clear,
+            theme.sidebarRowFill(isSelected: isSelected, isHovered: hoveredProjectID == project.id),
             in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
         )
         .onHover { isHovering in

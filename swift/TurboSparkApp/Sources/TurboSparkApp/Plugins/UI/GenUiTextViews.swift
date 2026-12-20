@@ -86,7 +86,13 @@ struct GenUiInlineText: View {
     static func styled(
         _ text: String, step: AppFontStep, weight: Font.Weight, italic: Bool, theme: ResolvedAppTheme
     ) -> AttributedString {
-        var out = GenUiCardsTree.inline(text)
+        styled(GenUiCardsTree.inline(text), step: step, weight: weight, italic: italic, theme: theme)
+    }
+
+    static func styled(
+        _ text: AttributedString, step: AppFontStep, weight: Font.Weight, italic: Bool, theme: ResolvedAppTheme
+    ) -> AttributedString {
+        var out = text
         for run in out.runs {
             let intent = run.inlinePresentationIntent ?? []
             let bold = intent.contains(.stronglyEmphasized)
