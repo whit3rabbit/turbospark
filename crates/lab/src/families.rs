@@ -218,6 +218,18 @@ pub fn facts(f: ModelFamily) -> FamilyFacts {
             probe_and_standin: false,
             notes: &["open refuses it: only kernel benches at its shapes can run"],
         },
+        AceFlashLoop => FamilyFacts {
+            flow: "qwen",
+            chunked_prefill: Support::No(
+                "a music model: only `runtime::ace_flash_lm::AceFlashLm` opens it, and the text worker's open refuses it by name".into(),
+            ),
+            drafters: &[],
+            steel_prefill: false,
+            decode_attention: "barrier",
+            phase_buckets: "none",
+            probe_and_standin: false,
+            notes: &["layers 8-15 run twice by default with their own state per pass; only kernel benches at its shapes can run"],
+        },
         MistralLarge5 => FamilyFacts {
             flow: "mistral5",
             chunked_prefill: Support::Yes,

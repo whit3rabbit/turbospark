@@ -153,11 +153,13 @@ pub(crate) fn validate_arch_config(expecting: &ArchConfig) -> Result<(), RealFor
             expecting.family,
             model_io::ModelFamily::QwenGdnMoe
                 | model_io::ModelFamily::QwenGdnDense
+                | model_io::ModelFamily::AceFlashLoop
                 | model_io::ModelFamily::Qwen4Exp
         )
     {
         return Err(RealForwardError::Unsupported(format!(
-            "linear-attention layers need a qwen36, qwen35 or qwen4exp family, not {}",
+            "linear-attention layers need a qwen36, qwen35, qwen4exp or ace_flash_loop family, \
+             not {}",
             expecting.family.as_str()
         )));
     }
@@ -283,6 +285,10 @@ pub(crate) fn kv_quant_unsupported_reason(
              rings and full-attention rows, not in the shared KV cache"
                 .to_string(),
         );
+    }
+    // It has not run the two gates `--kv-bits` owes per family.
+    if expecting.family == model_io::ModelFamily::AceFlashLoop {
+        return Some("--kv-bits is not gated on ace_flash_loop".to_string());
     }
     // The sparse path past `index_top_k` reads FP16 rows by position, and the
     // family has not run the gates `--kv-bits` owes.
@@ -1387,6 +1393,8 @@ mod tests {
         // Refused deliberately: no decode flow yet, and its 44.6 GiB expert
         // table would not fit a 36 GB Mac mapped.
         ModelFamily::MistralLarge5,
+        // Refused deliberately: DENSE, no routed experts to map.
+        ModelFamily::AceFlashLoop,
     ];
 
     /// A manifest dimension past its ceiling is refused at open,
@@ -1416,6 +1424,7 @@ mod tests {
             model_io::qwen3_vl_4b(),
             model_io::lfm3_1_7b(),
             model_io::mistral5_nano_95b_a7b(),
+            model_io::ace_flash_lm(),
         ];
         for arch in &baselines {
             for ((name, ceiling), value) in ARCH_DIM_CEILINGS.iter().zip(arch_dims(arch)) {

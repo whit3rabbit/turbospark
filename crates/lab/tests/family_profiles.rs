@@ -75,9 +75,9 @@ fn profile_when_tags_are_tags_coverage_can_produce() {
         let mut arch = match f {
             ModelFamily::Gemma4 => r::tiny_gemma4_arch(512, 4),
             ModelFamily::QwenGdnMoe => r::tiny_qwen_gdn_moe_arch(512, 4, 8),
-            ModelFamily::QwenGdnDense | ModelFamily::DeepseekV4Flash => {
-                r::tiny_qwen_gdn_dense_arch(512, 4)
-            }
+            ModelFamily::QwenGdnDense
+            | ModelFamily::DeepseekV4Flash
+            | ModelFamily::AceFlashLoop => r::tiny_qwen_gdn_dense_arch(512, 4),
             ModelFamily::Llama | ModelFamily::Qwen3Dense | ModelFamily::Qwen2Dense => {
                 r::tiny_dense_llama_arch(512, 4)
             }

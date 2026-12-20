@@ -70,17 +70,32 @@ pub fn split(key: Key) -> (Key, Key) {
 }
 
 /// Largest f32 strictly below 1.0 (`nextafter(1.0, 0.0)`).
-const BELOW_ONE: f32 = 1.0f32 - f32::EPSILON / 2.0;
+pub(crate) const BELOW_ONE: f32 = 1.0f32 - f32::EPSILON / 2.0;
 /// Largest-magnitude negative f32 strictly above -1.0.
-const ABOVE_MINUS_ONE: f32 = -BELOW_ONE;
+pub(crate) const ABOVE_MINUS_ONE: f32 = -BELOW_ONE;
 
 /// `mx.random.uniform(0, 1)` for `n` draws: `bits / float(0xFFFFFFFF)`
 /// clamped below 1.0, in f32 exactly as MLX computes it.
 pub fn uniform01(key: Key, n: usize) -> Vec<f32> {
-    random_bits(key, n)
-        .into_iter()
-        .map(|bits| (bits as f32 / 4294967295.0f32).min(BELOW_ONE))
-        .collect()
+    random_bits(key, n).into_iter().map(uniform_word).collect()
+}
+
+/// One [`random_bits`] word as a uniform draw in `[0, 1)`.
+pub(crate) fn uniform_word(bits: u32) -> f32 {
+    (bits as f32 / 4294967295.0f32).min(BELOW_ONE)
+}
+
+/// Word `index` of `random_bits(key, words)`, without the others.
+pub(crate) fn random_word(key: Key, words: usize, index: usize) -> u32 {
+    debug_assert!(index < words);
+    let (half, odd) = (words >> 1, words & 1);
+    if index < half {
+        threefry2x32(key, (index as u32, (half + odd + index) as u32)).0
+    } else if index < half + odd {
+        threefry2x32(key, (half as u32, 0)).0
+    } else {
+        threefry2x32(key, ((index - half - odd) as u32, index as u32)).1
+    }
 }
 
 /// Inverse standard normal CDF, Acklam's rational approximation
@@ -158,45 +173,49 @@ pub fn normal(key: Key, n: usize) -> Vec<f32> {
         .collect()
 }
 
-/// Pinned MLX Metal erfinv polynomial, applied to the unchanged uniform stream.
-/// The explicit f32 fused polynomial and final cast matter at BF16 halfway cases.
+/// The pinned MLX Metal erfinv polynomial, in the same explicit f32 fused
+/// arithmetic.
 #[allow(clippy::excessive_precision)]
+pub(crate) fn erfinv(a: f32) -> f32 {
+    let t = a.mul_add(-a, 1.0).ln();
+    let coefficients: &[f32] = if t.abs() > 6.125 {
+        &[
+            3.03697567e-10,
+            2.93243101e-8,
+            1.22150334e-6,
+            2.84108955e-5,
+            3.93552968e-4,
+            3.02698812e-3,
+            4.83185798e-3,
+            -2.64646143e-1,
+            8.40016484e-1,
+        ]
+    } else {
+        &[
+            5.43877832e-9,
+            1.43285448e-7,
+            1.22774793e-6,
+            1.12963626e-7,
+            -5.61530760e-5,
+            -1.47697632e-4,
+            2.31468678e-3,
+            1.15392581e-2,
+            -2.32015476e-1,
+            8.86226892e-1,
+        ]
+    };
+    let polynomial = coefficients[1..]
+        .iter()
+        .fold(coefficients[0], |p, &c| p.mul_add(t, c));
+    a * polynomial
+}
+
+/// [`erfinv`] applied to the unchanged uniform stream. The fused polynomial
+/// and final cast matter at BF16 halfway cases.
 pub(crate) fn normal_from_uniform(uniforms: &[f32], dtype: super::precision::DType) -> Vec<f32> {
     uniforms
         .iter()
-        .map(|&a| {
-            let t = a.mul_add(-a, 1.0).ln();
-            let coefficients: &[f32] = if t.abs() > 6.125 {
-                &[
-                    3.03697567e-10,
-                    2.93243101e-8,
-                    1.22150334e-6,
-                    2.84108955e-5,
-                    3.93552968e-4,
-                    3.02698812e-3,
-                    4.83185798e-3,
-                    -2.64646143e-1,
-                    8.40016484e-1,
-                ]
-            } else {
-                &[
-                    5.43877832e-9,
-                    1.43285448e-7,
-                    1.22774793e-6,
-                    1.12963626e-7,
-                    -5.61530760e-5,
-                    -1.47697632e-4,
-                    2.31468678e-3,
-                    1.15392581e-2,
-                    -2.32015476e-1,
-                    8.86226892e-1,
-                ]
-            };
-            let polynomial = coefficients[1..]
-                .iter()
-                .fold(coefficients[0], |p, &c| p.mul_add(t, c));
-            dtype.round((a * polynomial) * std::f32::consts::SQRT_2)
-        })
+        .map(|&a| dtype.round(erfinv(a) * std::f32::consts::SQRT_2))
         .collect()
 }
 

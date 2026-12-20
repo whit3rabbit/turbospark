@@ -5,8 +5,9 @@
 //! (bf16 checkpoint weights stay bf16 on the device); the gated-delta
 //! recurrence and the decoder's convolutions have their own kernels in
 //! `gpu::AceFlashDevice`. Norms, rotary embeddings and gates stay on the
-//! host. There is no runner here yet: the language model that writes the
-//! music tokens is not ported.
+//! host. The language model that writes the music tokens is
+//! `crate::ace_flash_lm`. No runner joins them yet: only
+//! `tests/ace_flash_song.rs` does.
 
 use std::rc::Rc;
 

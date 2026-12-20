@@ -626,6 +626,8 @@ pub fn routed_marker(family: ModelFamily) -> &'static str {
         // `mlp.switch_mlp.` container (`[64, 896, 160]` planes).
         ModelFamily::QwenGdnMoe
         | ModelFamily::QwenGdnDense
+        // Dense too, with the same layer names.
+        | ModelFamily::AceFlashLoop
         | ModelFamily::Qwen4Exp
         | ModelFamily::Deepseek2
         | ModelFamily::Flint
@@ -679,6 +681,7 @@ fn is_dense_family(family: ModelFamily) -> bool {
     matches!(
         family,
         ModelFamily::QwenGdnDense
+            | ModelFamily::AceFlashLoop
             | ModelFamily::Gemma3
             | ModelFamily::Gemma2
             | ModelFamily::MuseGlimmer
@@ -841,6 +844,13 @@ pub fn classify_for_family(name: &str, num_layers: usize, family: ModelFamily) -
                 }
             }
         }
+        return Gemma4Bucket::LmResident;
+    }
+    // The loop's own weights (`model_io::ace_flash_loop_config`), which ship
+    // in a second file under bare names; `ace_flash_lm` puts them under this
+    // prefix before the walk. Any other family carrying them is a looped
+    // checkpoint misread as a plain one, and `Unknown` refuses it.
+    if name.starts_with("loop.") && family == ModelFamily::AceFlashLoop {
         return Gemma4Bucket::LmResident;
     }
     // THE MULTI-TOKEN-PREDICTION HEAD, gated on the family rather than
