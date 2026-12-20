@@ -48,6 +48,10 @@ when this file gets updated relative to the version bump and the tag.
   now use the same blue as every other primary button.
 - macOS app: Browser, Whiteboard, Chat summary, Downloads, Share and Unload
   Audio Model are in the menu bar as well as the toolbar.
+- macOS app: no text is smaller than 10 points, the macOS minimum. Badges, the
+  Small text size and code in cards and lists went down to 7.
+- macOS app: the badges beside a model's name no longer break mid-word in a
+  narrow window.
 - macOS app: the collapsed sidebar marks the open section the same way for
   every section. Audio, Image, Models and API had no indicator bar.
 - macOS app: window titles follow the language picked in the app, and picking a

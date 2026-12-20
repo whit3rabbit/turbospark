@@ -413,8 +413,12 @@ Generate, and the take near its waveform and transcript.
   `.themedCode(.base)`, or `theme.ui(.title3, weight:)`. The roles are
   `AppFontStep`: micro, tiny, small, callout, base, large, title3, title2,
   title, hero, display. Never write `.font(.caption)` or a point size.
-- `.micro` draws at 8pt on the factory base, under Apple's 10pt macOS minimum.
-  Do not add new `.micro` text (known gap in the design-system README).
+- No text draws under 10pt, Apple's macOS minimum: the role lookup holds it
+  there (`AppFontCatalog.minimumTextSize`). `.micro` and `.tiny` draw the same
+  size on the factory base, so tell them apart with weight or color, and never
+  undo the floor with `minimumScaleFactor`.
+- A badge keeps its own width. Where a header can get narrow, move badges to a
+  `FlowLayout` line instead of letting an `HStack` break them mid-word.
 - `.themedFont(fitting:)` is only for glyphs whose size a frame dictates
   (`size * 0.45`), never a constant.
 - A size the scale lacks is a new `AppFontStep` case, documented in its doc

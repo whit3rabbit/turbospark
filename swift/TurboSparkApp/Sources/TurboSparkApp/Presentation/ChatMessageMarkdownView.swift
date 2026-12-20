@@ -47,6 +47,8 @@ extension Theme {
         onPreviewHTML: ((String) -> Void)? = nil
     ) -> Theme {
         let palette = palette ?? .fallback
+        // Code a step under the prose, but not under the smallest legible size.
+        let codeSize = FontSize(.em(max(0.88, min(1, AppFontCatalog.minimumTextSize / ui.size))))
         return Theme()
         .text {
             FontFamily(ui.markdownFamily)
@@ -55,7 +57,7 @@ extension Theme {
         }
         .code {
             FontFamily(code.markdownFamily)
-            FontSize(.em(0.88))
+            codeSize
             BackgroundColor(palette.foreground.opacity(0.06))
         }
         .link {
@@ -117,7 +119,7 @@ extension Theme {
                     .relativeLineSpacing(.em(0.225))
                     .markdownTextStyle {
                         FontFamily(code.markdownFamily)
-                        FontSize(.em(0.88))
+                        codeSize
                         FontWeight(code.weight)
                     }
             }

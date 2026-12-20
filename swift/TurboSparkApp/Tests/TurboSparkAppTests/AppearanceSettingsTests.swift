@@ -458,6 +458,17 @@ final class AppearanceSettingsTests: XCTestCase {
         XCTAssertEqual(largeTheme.uiFontDescriptor.size, 16)
         XCTAssertEqual(largeTheme.codeFontDescriptor.size, 14)
 
+        // The smallest bases at Text Size Small stop at the macOS minimum.
+        manager.textSize = .small
+        manager.uiFontSize = 11
+        manager.codeFontSize = 10
+        let smallTheme = ResolvedAppTheme.resolve(
+            manager: manager, colorScheme: .light, installedFamilies: [])
+        XCTAssertEqual(smallTheme.uiFontDescriptor.size, 10)
+        XCTAssertEqual(smallTheme.codeFontDescriptor.size, 10)
+        manager.uiFontSize = 14
+        manager.codeFontSize = 12
+
         manager.textSize = .extraLarge
         let extraLargeTheme = ResolvedAppTheme.resolve(
             manager: manager, colorScheme: .light, installedFamilies: [])

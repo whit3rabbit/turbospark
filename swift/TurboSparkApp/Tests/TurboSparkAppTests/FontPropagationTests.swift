@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import TurboSparkApp
 
@@ -143,7 +144,7 @@ final class FontPropagationTests: XCTestCase {
     /// as a visible expectation change, not a silent reflow.
     func testCanonicalScaleRendersDocumentedSizes() {
         let documented: [AppFontStep: CGFloat] = [
-            .micro: 9,
+            .micro: 10,
             .tiny: 11,
             .small: 12,
             .callout: 14,
@@ -172,7 +173,7 @@ final class FontPropagationTests: XCTestCase {
     /// `DESIGN.md` quote these numbers, so a change here must move them too.
     func testFactoryBaseRendersDocumentedSizes() {
         let atFactoryBase: [AppFontStep: CGFloat] = [
-            .micro: 8,
+            .micro: 10,
             .tiny: 10,
             .small: 11,
             .callout: 12,
@@ -188,11 +189,40 @@ final class FontPropagationTests: XCTestCase {
         let base = CGFloat(AppFontCatalog.factoryUISize)
         for (step, points) in atFactoryBase {
             XCTAssertEqual(
-                (base * step.factor).rounded(), points,
+                AppFontCatalog.legible(base * step.factor), points,
                 "\(step) must draw \(points)pt at the factory base; update the design system docs if this move is deliberate")
         }
         // Layout scale clamps at 1 below the reference, so the smaller factory
         // base shrinks text without shrinking the frames that hold it.
         XCTAssertLessThan(base, AppFontCatalog.defaultUISize)
+    }
+
+    /// Apple's macOS minimum is 10pt. Reads the size off the drawn font, since
+    /// the code base (12pt) and Text Size Small both push roles under it.
+    @MainActor
+    func testNoTextRoleDrawsUnderTheMinimumSize() throws {
+        func drawnSize(_ font: Font) throws -> CGFloat {
+            let text = NSHostingView(rootView: Text(verbatim: "Sphinx of quartz").font(font))
+            let reference = { (points: CGFloat) in
+                NSHostingView(rootView: Text(verbatim: "Sphinx of quartz").font(
+                    .system(size: points))).fittingSize
+            }
+            return try XCTUnwrap(
+                (4...60).map(CGFloat.init).first { reference($0) == text.fittingSize })
+        }
+        let shipped = AppFontDescriptor(
+            family: AppFontCatalog.systemDefault, weight: .regular, size: 14, isCode: false)
+        XCTAssertEqual(try drawnSize(shipped.scaled(by: 1)), 14, "the ruler must read a known size")
+
+        for base in [9, 11, 12, 14] as [CGFloat] {
+            var descriptor = shipped
+            descriptor.size = base
+            for step in AppFontStep.allCases {
+                XCTAssertGreaterThanOrEqual(
+                    try drawnSize(descriptor.scaled(by: step.factor)),
+                    AppFontCatalog.minimumTextSize, "\(step) at a \(base)pt base")
+            }
+        }
+        XCTAssertEqual(AppFontCatalog.minimumTextSize, 10)
     }
 }

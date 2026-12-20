@@ -161,8 +161,8 @@ public extension ResolvedAppTheme {
             installed: installedFamilies)
 
         let dynamicScale = dynamicTypeSize?.accessibilityScaleFactor ?? 1.0
-        let uiSize = (manager.textSize.scaled(CGFloat(manager.uiFontSize)) * dynamicScale).rounded()
-        let codeSize = (manager.textSize.scaled(CGFloat(manager.codeFontSize)) * dynamicScale).rounded()
+        let uiSize = AppFontCatalog.legible(manager.textSize.scaled(CGFloat(manager.uiFontSize)) * dynamicScale)
+        let codeSize = AppFontCatalog.legible(manager.textSize.scaled(CGFloat(manager.codeFontSize)) * dynamicScale)
 
         return ResolvedAppTheme(
             isDark: isDark,

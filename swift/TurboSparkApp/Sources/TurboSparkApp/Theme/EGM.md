@@ -58,6 +58,7 @@ No child directory has an EGM.md.
   - `persist()` writes `currentThemeID` (nil unless the palette still matches the selected preset), not the raw `selectedThemeID`.
   - Missing `selectedThemeID` in an old file is inferred by `matchesPalette` against the built-in presets.
   - Fonts are global. Setters write both light and dark configs, and the font accessors read `lightConfig` only. Keep that invariant if you add a writer.
+  - `AppFontCatalog.legible(_:)` holds every role and both base sizes at `minimumTextSize` (10). `ui(fitting:)` is exempt, because it sizes glyphs to a frame [AppFontCatalog.swift, ResolvedAppTheme.swift].
   - `AppFontCatalog.factoryUISize` (14) is deliberately not `defaultUISize` (16). The latter is the layout reference that `textScale` and `ui(fitting:)` divide by.
 - Themes [ThemeLibrary.swift]
   - `SavedTheme.validated()` requires version 1, a trimmed name of 1 to 80 characters, `#RRGGBB` for accent, background, and foreground, and contrast in 0...100. `importTheme` always replaces the incoming id with a fresh UUID so an import cannot overwrite a built-in or another saved theme.
