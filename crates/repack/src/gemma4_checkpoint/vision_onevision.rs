@@ -237,6 +237,7 @@ pub fn parse_llava_onevision_vision_config(json: &str) -> Result<VisionConfig, G
             .and_then(serde_json::Value::as_i64)
             .unwrap_or(0),
         tower: VisionTowerKind::SigLipOv,
+        use_ij_pos_encoding: false,
     })
 }
 

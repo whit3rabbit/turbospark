@@ -271,6 +271,7 @@ mod tests {
             video_token_id: 248_057,
             deepstack_visual_indexes: Vec::new(),
             tower: crate::VisionTowerKind::QwenSiglip,
+            use_ij_pos_encoding: false,
         }
     }
 

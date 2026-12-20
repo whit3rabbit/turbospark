@@ -229,6 +229,10 @@ pub(crate) fn build_manifest_json(
                 model_io::VisionTowerKind::QwenSiglip => serde_json::Value::Null,
                 other => serde_json::json!(other.as_str()),
             },
+            // Written explicitly for every install, true or false (Gotcha
+            // 24): an absent key reads as false, so leaving a 1.5 install's
+            // `true` out would silently give it the 1.0 `xy` order.
+            "visionUseIjPosEncoding": arch.vision.use_ij_pos_encoding,
             // **THE HOLE THE COMMENT HERE USED TO DESCRIBE IS NOW CLOSED, and
             // it was closed by a family arriving rather than by anyone finding
             // it.** Every `ca*` and `hc*` field was VALIDATED and written by

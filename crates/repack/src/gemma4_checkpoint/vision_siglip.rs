@@ -219,6 +219,7 @@ pub fn parse_deepseek_vl2_vision_config(json: &str) -> Result<VisionConfig, Gemm
         image_token_id: DEEPSEEK_VL2_IMAGE_TOKEN_ID,
         video_token_id: 0,
         tower: VisionTowerKind::SigLip,
+        use_ij_pos_encoding: false,
     })
 }
 

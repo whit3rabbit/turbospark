@@ -595,5 +595,12 @@ pub(crate) fn validate_arch(a: &ManifestArch, e: &ArchConfig) -> Result<(), Mode
         a.vision_tower.as_deref().unwrap_or("qwen_siglip"),
         e.vision.tower.as_str()
     );
+    // Absent is false, the 1.0 Muse tower's trained `xy` order, for the same
+    // reason every other vision field falls back to `NONE`'s value.
+    check!(
+        "visionUseIjPosEncoding",
+        a.vision_use_ij_pos_encoding.unwrap_or(false),
+        e.vision.use_ij_pos_encoding
+    );
     Ok(())
 }

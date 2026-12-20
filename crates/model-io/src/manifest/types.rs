@@ -338,6 +338,11 @@ pub struct ManifestArch {
     /// the only one that existed before the key did.
     #[serde(default)]
     pub vision_tower: Option<String>,
+    /// Muse-Glimmer's position-table sampling order. Absent means `xy`
+    /// (false), the order the 1.0 tower was trained with and the one every
+    /// install written before the key existed must now take.
+    #[serde(default)]
+    pub vision_use_ij_pos_encoding: Option<bool>,
 }
 
 impl ManifestArch {
@@ -383,6 +388,7 @@ impl ManifestArch {
                 .as_deref()
                 .and_then(VisionTowerKind::parse)
                 .unwrap_or_default(),
+            use_ij_pos_encoding: self.vision_use_ij_pos_encoding.unwrap_or(false),
         }
     }
 }

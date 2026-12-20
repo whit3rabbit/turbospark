@@ -330,6 +330,7 @@ pub fn parse_internvl_vision_config(json: &str) -> Result<VisionConfig, Gemma4Er
         image_token_id,
         video_token_id: 0,
         tower: VisionTowerKind::InternViT,
+        use_ij_pos_encoding: false,
     };
     if !vision.is_active() {
         return Err(bad("a parsed InternVL vision config must be active".into()));

@@ -13,6 +13,20 @@ window index is the reference's padded `_window_index`, the position table is
 the reference's `_position_embeddings`, and the merge is the reference's
 `reshape / transpose(0, 1, 3, 5, 2, 4)`.
 
+**Position order.** `_position_embeddings` follows mlx-vlm `main` at
+`0d3ed9eeaa5266aa919b75026a215c59fbc39db9` (2026-11-16, "Fix Muse Glimmer
+vision position embedding order"), which swaps height and width before
+building the sampling grids (the `xy` order the 1.0 tower was trained with).
+The swap is skipped when `vision_config.use_ij_pos_encoding` is true
+(Muse-Glimmer 1.5, as the `mlx-vlm-muse-glimmer-1.5.patch` shipped in that
+repository gates it). The flag is read from the checkpoint's `config.json`;
+absent means false. The first transcription (mlx-vlm as cloned 2026-11-01)
+had no swap, so the 1.0 gate numbers recorded before this change were taken
+in the `ij` order.
+
+**Adapter and projection.** 4-bit affine (U32 packed, 1.0) or BF16 (1.5),
+chosen by the tensor's dtype.
+
 Pure numpy and the standard library. Patch rows arrive from the Rust side
 (raster order, `(T, C, P, P)` inside a row), so preprocessing is not in
 question here.
@@ -76,6 +90,13 @@ class Shards:
             raise ValueError(f"{name}: {meta['dtype']}")
         # The install narrows BF16 to FP16 (exact in the normal range).
         return arr.astype(np.float16).astype(np.float32).reshape(meta["shape"])
+
+    def matrix(self, base):
+        """An adapter or projection matrix: 4-bit packed (1.0) or BF16 (1.5)."""
+        _, meta = self.raw(base + ".weight")
+        if meta["dtype"] == "U32":
+            return self.dequant(base)
+        return self.f32(base + ".weight")
 
     def dequant(self, base):
         """MLX affine 4-bit, group 64: w = q * scale + bias per group."""
@@ -142,11 +163,17 @@ def window_index(grid, ws):
     return np.concatenate(indices), cumulative[keep].tolist()
 
 
-def position_embeddings(table, grid, side):
-    """Reference `_position_embeddings` (half-pixel centres, validity masks)."""
+def position_embeddings(table, grid, side, use_ij):
+    """Reference `_position_embeddings` (half-pixel centres, validity masks).
+
+    Without `use_ij` the reference swaps height and width BEFORE building the
+    grids and adds the flattened `w x h` result to the `h x w` raster patches
+    as is: a re-flatten, not a transpose (mlx-vlm `0d3ed9eeaa`)."""
     all_idx = [[] for _ in range(4)]
     all_w = [[] for _ in range(4)]
     for t, h, w in grid:
+        if not use_ij:
+            h, w = w, h
         h_grid = (np.arange(h, dtype=np.float32) + 0.5) * (side / h) - 0.5
         w_grid = (np.arange(w, dtype=np.float32) + 0.5) * (side / w) - 0.5
         h0, w0 = np.floor(h_grid).astype(np.int32), np.floor(w_grid).astype(np.int32)
@@ -223,6 +250,9 @@ def main():
     depth, hidden, heads = cfg["num_hidden_layers"], cfg["hidden_size"], cfg["num_attention_heads"]
     head_dim = hidden // heads
     merge, side = cfg["merge_size"], cfg["pos_emb_height"]
+    use_ij = cfg.get("use_ij_pos_encoding", False)
+    if not isinstance(use_ij, bool):
+        raise ValueError(f"vision_config.use_ij_pos_encoding is {use_ij!r}, not a bool")
     full = lambda i: (i + 1) % 4 == 0 or i == depth - 1  # noqa: E731
     grid = [tuple(args.grid)]
     t, gh, gw = grid[0]
@@ -236,7 +266,7 @@ def main():
 
     x = rows.astype(np.float16).astype(np.float32) @ w_pe.T
     x = x + position_embeddings(
-        sh.f32(p + "patch_embedder.position_embedding_table.weight"), grid, side
+        sh.f32(p + "patch_embedder.position_embedding_table.weight"), grid, side, use_ij
     ).astype(np.float16).astype(np.float32)
     x = layer_norm(x, sh.f32(p + "ln_pre.weight"), sh.f32(p + "ln_pre.bias"))
 
@@ -248,7 +278,11 @@ def main():
     cos, sin = rotary(pos, head_dim)
     full_split = []
     window_split = cu[1:-1]
-    print(f"seq {seq}, windows {len(cu) - 1}, identity {identity}", flush=True)
+    print(
+        f"seq {seq}, windows {len(cu) - 1}, identity {identity}, "
+        f"position order {'ij' if use_ij else 'xy'}",
+        flush=True,
+    )
 
     stages = {"patch_embed": x.copy()}
     for i in range(depth):
@@ -281,8 +315,8 @@ def main():
     y = x.reshape(t, gh // merge, merge, gw // merge, merge, hidden)
     y = y.transpose(0, 1, 3, 5, 2, 4).reshape(-1, hidden * merge * merge)
 
-    y = gelu(gelu(y @ sh.dequant("vision_adapter.fc1").T) @ sh.dequant("vision_adapter.fc2").T)
-    y = y @ sh.dequant("vision_projection").T
+    y = gelu(gelu(y @ sh.matrix("vision_adapter.fc1").T) @ sh.matrix("vision_adapter.fc2").T)
+    y = y @ sh.matrix("vision_projection").T
     y = y / np.sqrt((y * y).mean(-1, keepdims=True) + RMS_EPS)
     stages["merger"] = y
 

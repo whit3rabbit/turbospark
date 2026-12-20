@@ -1760,6 +1760,18 @@ ROADMAP P3.5's streaming half is in the tree, and until 2026-10-14 had NEVER EXE
   What is still missing for this family is the presentation half -- its
   `to=self` reasoning has no `StructuredAssistantDecoder` arm, so a level
   asked for here still prints its reasoning as ordinary content.
+- **The vision position order was wrong on 1.0 for non-square images, and
+  the fix is verified only against the reference transcription.** The port
+  sampled the 32x32 position table in `ij` order; the 1.0 tower was trained
+  in `xy` (mlx-vlm `0d3ed9eeaa`), which 1.5 turns off with
+  `use_ij_pos_encoding: true`. The runtime now follows the flag (absent means
+  `xy`), so existing 1.0 installs change behavior on non-square pages without
+  a repack. The real-tower gate in `docs/MUSEGLIMMER_VISION_PHASE0.md` was
+  taken before the fix, in the old order on both sides, and has not been
+  re-run; no end-to-end non-square image run has been repeated either.
+- **Muse-Glimmer 1.5's BF16 vision adapter and projection** are accepted at
+  intake and checked on synthetic checkpoints only. No 1.5 tower has been
+  ingested or run.
 
 
 ## The MTP head: drafting, and worth 1.66x at block 2

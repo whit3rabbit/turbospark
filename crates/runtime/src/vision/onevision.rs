@@ -528,6 +528,7 @@ mod tests {
             image_token_id: 151646,
             video_token_id: 151647,
             tower: VisionTowerKind::SigLipOv,
+            use_ij_pos_encoding: false,
         }
     }
 

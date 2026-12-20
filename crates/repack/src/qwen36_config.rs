@@ -434,6 +434,7 @@ pub fn parse_vision_config(json: &str) -> Result<VisionConfig, Gemma4Error> {
         image_token_id: root_i(root, "image_token_id")?,
         video_token_id: root_i(root, "video_token_id")?,
         tower: model_io::VisionTowerKind::QwenSiglip,
+        use_ij_pos_encoding: false,
     };
 
     if !SUPPORTED_VISION_DEPTHS.contains(&vision.depth) {
@@ -544,6 +545,18 @@ fn parse_muse_vision_config(
         .ok_or_else(|| Gemma4Error::Config("missing text_config.hidden_size".into()))?;
     let depth = i("num_hidden_layers")?;
     let (pos_h, pos_w) = (i("pos_emb_height")?, i("pos_emb_width")?);
+    // 1.5 declares `true` (no height/width swap when sampling the position
+    // table); 1.0 declares nothing, which mlx-vlm reads as false, the `xy`
+    // order the 1.0 tower was trained with (mlx-vlm `0d3ed9eeaa`). A value
+    // that is not a bool is refused rather than read as either.
+    let use_ij_pos_encoding = match vc.get("use_ij_pos_encoding") {
+        None => false,
+        Some(v) => v.as_bool().ok_or_else(|| {
+            Gemma4Error::Config(format!(
+                "vision_config.use_ij_pos_encoding is {v}, not a bool"
+            ))
+        })?,
+    };
     let vision = VisionConfig {
         depth,
         hidden_size: i("hidden_size")?,
@@ -563,6 +576,7 @@ fn parse_muse_vision_config(
         image_token_id: root_i(root, "image_token_id")?,
         video_token_id: root_i(root, "video_token_id")?,
         tower: model_io::VisionTowerKind::MuseGlimmer,
+        use_ij_pos_encoding,
     };
     if !SUPPORTED_MUSE_VISION_DEPTHS.contains(&vision.depth) {
         return Err(Gemma4Error::Config(format!(
@@ -730,6 +744,7 @@ fn parse_qwen25_vl_vision_config(
         image_token_id: root_i(root, "image_token_id")?,
         video_token_id: root_i(root, "video_token_id")?,
         tower: model_io::VisionTowerKind::Qwen25Vl,
+        use_ij_pos_encoding: false,
     };
     if !SUPPORTED_QWEN25_VISION_DEPTHS.contains(&vision.depth) {
         return Err(Gemma4Error::Config(format!(
@@ -990,6 +1005,7 @@ fn parse_qwen2_vl_vision_config(
         image_token_id: root_i(root, "image_token_id")?,
         video_token_id: root_i(root, "video_token_id")?,
         tower: model_io::VisionTowerKind::Qwen2Vl,
+        use_ij_pos_encoding: false,
     };
     if !SUPPORTED_QWEN2_VL_VISION_DEPTHS.contains(&vision.depth) {
         return Err(Gemma4Error::Config(format!(
@@ -1156,6 +1172,7 @@ fn parse_minicpm_v_vision_config(
         } else {
             model_io::VisionTowerKind::MiniCpmV
         },
+        use_ij_pos_encoding: false,
     };
     // The 4.6 marker constants are only meaningful in the vocabulary they
     // were read from, which the one id the file does name identifies.
