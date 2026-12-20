@@ -48,6 +48,9 @@ when this file gets updated relative to the version bump and the tag.
 - `gen_ui_render` takes a `card` argument, and rejects a card that the parser
   had to cut or skip part of. Saved calls with `source` still draw.
 - `genui-lang` 0.3.0 (from 0.2.0).
+- The app's KV-Cache Width setting leaves compression off on Auto. It used to
+  pick 4-bit, which made long prompts much slower to read. A width you chose
+  yourself is kept.
 
 ### Fixed
 - Qwen2 and Qwen2.5 models answer correctly with `--kv-bits` on. They repeated

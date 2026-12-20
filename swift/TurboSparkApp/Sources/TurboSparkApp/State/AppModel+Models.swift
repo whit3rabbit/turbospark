@@ -250,7 +250,7 @@ extension AppModel {
     }
 
     /// - Parameter modelPath: the install about to be opened, for the
-    ///   `.auto` kv-bits eligibility check below. Defaults to `selected?.path`
+    ///   expert residency and prefill bank checks below. Defaults to `selected?.path`
     ///   for every existing call site that already has one; `setModelURL`
     ///   passes the raw path it is about to open instead, since it has no
     ///   `InstalledModel` in hand at the point it calls this.
@@ -273,22 +273,7 @@ extension AppModel {
         // The same accessors every fit is asked with.
         options.speculation = activeSpeculation
         options.speculativeDrafter = activeSpeculativeDrafter
-        // `.auto` asks for 4-bit ONLY on a checkpoint the manifest itself
-        // says would accept it (`ModelFeatureDescriptor.kvQuantEligible`,
-        // mirroring the engine's own `--kv-bits` refusal rule) -- an
-        // explicit width bypasses the check and is sent unconditionally,
-        // same as any other named request in this app.
-        switch runtimeOptions.kvBits {
-        case .auto:
-            let path = modelPath ?? selected?.path ?? ""
-            if ModelFeatureDescriptor.supportsKvQuant(atInstallPath: path) {
-                options.kvBits = .four
-            }
-        case .off:
-            break
-        default:
-            options.kvBits = runtimeOptions.kvBits.kvBits
-        }
+        options.kvBits = runtimeOptions.kvBits.kvBits
         // Image input from an installed sidecar, for a model with no tower of
         // its own. Opening goes through `VisionSidecar.open`.
         options.visionSidecar = VisionSidecar.automatic

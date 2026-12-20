@@ -107,11 +107,9 @@ public struct ModelFeatureDescriptor: Sendable, Equatable {
     /// last-full-attention-layer rule (`docs/TRUBOQUANT.md`,
     /// `model_io::rht_supported` and `model_io::layer_is_quantized`) --
     /// there is no soft "opens anyway, reports unsupported" path the way
-    /// steering has one. `AppKvBitsOption.auto` reads THIS before ever
-    /// building an `OpenOptions.kvBits`, so the app never sends a request
-    /// the engine would refuse for a default nobody asked for; an
-    /// explicit width bypasses this and is sent (and refused, if wrong)
-    /// unconditionally, the same as any other named request in this app.
+    /// steering has one. `AppKvBitsOption.auto` is off, so this does not
+    /// decide what an open sends: a chosen width goes out unconditionally and
+    /// is refused if wrong.
     public let supportsKvQuant: Bool
     /// Whether this model and host hardware support the ANE+Steel prefill split.
     public let supportsAnePrefill: Bool
@@ -253,25 +251,6 @@ public struct ModelFeatureDescriptor: Sendable, Equatable {
         else { return false }
         return TurboSparkCapabilities.kvQuantSupported(
             fullHeadDim: fullHeadDim, layerMask: mask, numLayers: numLayers)
-    }
-
-    /// The same check for a caller with only a path in hand (no
-    /// `InstalledModel`/`CatalogEntry` to build a full descriptor from),
-    /// e.g. `AppModel.setModelURL`'s manually-typed path. Reads
-    /// `manifest.json` directly; `false` when it cannot.
-    public static func supportsKvQuant(atInstallPath path: String) -> Bool {
-        guard !path.isEmpty else { return false }
-        let manifestURL = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
-            .appendingPathComponent("manifest.json")
-        guard let data = try? Data(contentsOf: manifestURL),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let arch = json["arch"] as? [String: Any]
-        else { return false }
-        return Self.kvQuantEligible(
-            family: arch["family"] as? String,
-            fullHeadDim: arch["fullHeadDim"] as? Int,
-            fullAttentionLayerMask: arch["fullAttentionLayerMask"] as? [Int],
-            numLayers: arch["numLayers"] as? Int)
     }
 
     /// The install can use the prefill bank when the runner streams its experts.

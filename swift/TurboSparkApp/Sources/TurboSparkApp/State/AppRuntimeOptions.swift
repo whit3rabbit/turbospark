@@ -226,24 +226,18 @@ public enum AppSpeculativeDrafterOption: String, CaseIterable, Identifiable, Sen
 
 /// TurboQuant KV-cache quantization width configuration.
 ///
-/// **`.auto` IS NOT THE ENGINE'S `KvQuant` -- there is no such case there.**
-/// `--kv-bits` REFUSES at open by name when a checkpoint's `head_dim` is not
-/// a power of two in 32...512, or when every eligible layer is excluded by
-/// the last-full-attention-layer rule (`docs/TRUBOQUANT.md`), and a refused
-/// open takes the whole session down with it -- there is no soft "fall back
-/// to off" inside the engine the way `--speculative auto` has one. So `.auto`
-/// here means "ask for 4-bit, the one width the assessment calls safe, but
-/// only on a checkpoint `ModelFeatureDescriptor.supportsKvQuant` already says
-/// would accept it" -- resolved CLIENT-SIDE in `AppModel.buildOpenOptions()`
-/// against the install's own manifest, before the option is even built, so
-/// this app never sends a request the engine would refuse for a default
-/// nobody asked for. An EXPLICIT width is sent unconditionally and refused
-/// exactly like any other named request in this app (the same shape
-/// `AppSpeculationOption.block2/4/8` already have against an install with no
-/// drafter): a user who chose 2-bit on purpose should see the refusal, not
-/// have it silently swallowed.
+/// `.auto` is the app's recommended setting, and today that is off. It asked
+/// for 4-bit on every checkpoint that accepts it until 2026-12-19, when the
+/// 4-bit cache failed the decode gate on Qwen2.5-7B and made a 2,788-token
+/// prompt about 12 times slower to prefill (`docs/TRUBOQUANT.md`). It stays a
+/// case of its own so a saved "auto" keeps meaning the recommendation.
+///
+/// An EXPLICIT width is sent unconditionally and refused by name at open on a
+/// checkpoint that cannot take it, like any other named request in this app:
+/// a user who chose 2-bit on purpose should see the refusal, not have it
+/// silently swallowed.
 public enum AppKvBitsOption: String, CaseIterable, Identifiable, Sendable {
-    /// 4-bit when the checkpoint supports it, off otherwise. The default.
+    /// The recommended setting, which is off. The default.
     case auto = "auto"
     /// Never quantize the KV cache.
     case off = "off"
@@ -262,7 +256,7 @@ public enum AppKvBitsOption: String, CaseIterable, Identifiable, Sendable {
     /// Human-readable menu display label.
     public var menuLabel: String {
         switch self {
-        case .auto: return "Auto (4-bit when supported)"
+        case .auto: return "Auto (off)"
         case .off: return "Off"
         case .two: return "2-bit"
         case .three: return "3-bit"
@@ -271,15 +265,11 @@ public enum AppKvBitsOption: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Converts to the underlying TurboSpark open option, for an install
-    /// this app has already checked (or the caller has decided not to
-    /// check) is eligible. `.auto` resolves to 4-bit HERE -- the eligibility
-    /// gate is a separate, earlier decision made against the install's own
-    /// manifest, not something this accessor can see.
+    /// Converts to the underlying TurboSpark open option. `nil` sends no
+    /// width, which the engine opens as FP16.
     public var kvBits: OpenOptions.KvBits? {
         switch self {
-        case .auto: return .four
-        case .off: return nil
+        case .auto, .off: return nil
         case .two: return .two
         case .three: return .three
         case .threePointFive: return .threePointFive
@@ -503,11 +493,7 @@ public struct AppRuntimeOptions: Equatable, Sendable {
     public var speculation: AppSpeculationOption = .auto
     /// Selected speculative drafter architecture.
     public var speculativeDrafter: AppSpeculativeDrafterOption = .auto
-    /// TurboQuant KV-cache quantization width. `.auto` (the default) asks
-    /// for 4-bit only on a checkpoint `ModelFeatureDescriptor.supportsKvQuant`
-    /// already says would accept it, and stays off otherwise -- see
-    /// `AppKvBitsOption`'s own doc for why that check happens here rather
-    /// than being left to the engine's open-time refusal.
+    /// TurboQuant KV-cache quantization width. `.auto` (the default) is off.
     public var kvBits: AppKvBitsOption = .auto
     /// ANE+Steel prefill split mode.
     public var anePrefill: AppAnePrefillOption = .auto

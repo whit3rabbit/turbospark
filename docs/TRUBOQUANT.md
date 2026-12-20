@@ -557,6 +557,10 @@ this gate, so there is nothing to compare it with. The layer-kernel timing
 not a pass. Its TurboQuant arms do not carry the split bias either, so the
 split's own cost is unmeasured.
 
+The macOS app's KV-Cache Width setting used to resolve Auto to 4 bits on every
+install that accepts it. Since 2026-12-19 Auto is off, by user decision on the
+two results above, and a width is something the user picks.
+
 ### Families that refuse `--kv-bits`
 
 `model_io::kv_quant_family_refusal` is the one list. The open refuses with it
