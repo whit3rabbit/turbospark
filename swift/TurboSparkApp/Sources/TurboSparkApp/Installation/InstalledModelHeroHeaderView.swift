@@ -28,7 +28,7 @@ struct InstalledModelHeroHeaderView: View {
                         .themedFont(.micro, weight: .bold)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
-                        .background(.appAccent.opacity(0.16), in: RoundedRectangle(cornerRadius: 4))
+                        .background(.appAccentTint, in: RoundedRectangle(cornerRadius: 4))
                         .foregroundStyle(.appAccentText)
 
                     Button(action: onToggleFavorite) {
@@ -171,7 +171,7 @@ struct InstalledModelHeroHeaderView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 3.5)
-            .background(.appAccent.opacity(0.14), in: Capsule())
+            .background(.appAccentTint, in: Capsule())
             .foregroundStyle(.appAccentText)
         } else {
             HStack(spacing: 4) {

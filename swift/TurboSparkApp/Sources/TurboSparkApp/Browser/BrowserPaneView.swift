@@ -348,7 +348,7 @@ struct BrowserTabView: View {
                 if let candidate = elementPicker.selectedCandidate ?? elementPicker.candidate {
                     let bounds = candidate.bounds
                     RoundedRectangle(cornerRadius: AppMetrics.controlRadius)
-                        .fill(theme.accent.opacity(0.12))
+                        .fill(theme.accentTint)
                         .overlay {
                             RoundedRectangle(cornerRadius: AppMetrics.controlRadius)
                                 .stroke(theme.accent, lineWidth: 2)
@@ -591,7 +591,7 @@ public struct BrowserPaneView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
                 .background(
-                    AnyShapeStyle(model.selectedTabID == tab.id ? theme.accent.opacity(0.18) : Color.clear),
+                    AnyShapeStyle(model.selectedTabID == tab.id ? theme.accentTint : Color.clear),
                     in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius)
                 )
             }

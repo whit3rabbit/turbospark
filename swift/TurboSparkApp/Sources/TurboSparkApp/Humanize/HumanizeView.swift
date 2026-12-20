@@ -63,7 +63,6 @@ struct HumanizeView: View {
             }
             .padding(20)
         }
-        .background { backdrop }
         .background(.appPage)
         .font(theme.ui(.base))
         .task(id: ContextKey(draft: controller.draft, path: installedModel?.path)) {
@@ -167,7 +166,7 @@ struct HumanizeView: View {
 
     private func draftPanel(tight: Bool) -> some View {
         HumanizeCard(focused: draftFocused && !showsMarkedDraft) {
-            panelTitle(number: "01", title: "Draft")
+            panelTitle("Draft")
             Spacer(minLength: 8)
             if controller.hasDraft {
                 Text("Words: \(Self.words(in: controller.draft))", bundle: .module).modifier(StatStyle())
@@ -186,11 +185,8 @@ struct HumanizeView: View {
             } else {
                 ZStack(alignment: .topLeading) {
                     if controller.draft.isEmpty {
-                        HStack(spacing: 10) {
-                            HumanizeGlyphTile(systemImage: "doc.on.clipboard", size: 30)
-                            Text("Paste a draft to rewrite.", bundle: .module)
-                                .foregroundStyle(.appSecondary)
-                        }
+                        Text("Paste a draft to rewrite.", bundle: .module)
+                            .foregroundStyle(.appSecondary)
                         .padding(.horizontal, 21).padding(.vertical, 18)
                         .allowsHitTesting(false)
                         .transition(.opacity)
@@ -240,7 +236,7 @@ struct HumanizeView: View {
         // The solid accent edge while the model writes: the card the work is
         // landing in says so, using the same focus look as the draft card.
         HumanizeCard(focused: controller.isBusy) {
-            panelTitle(number: "02", title: "Rewrite")
+            panelTitle("Rewrite")
             Spacer(minLength: 8)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { rewriteStats; changesChip(iconOnly: false) }
@@ -258,7 +254,9 @@ struct HumanizeView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .transition(.opacity)
                 } else {
-                    HumanizeRewriteEmptyState()
+                    AppEmptyState(
+                        systemImage: "text.alignleft",
+                        title: Text("Your rewrite will appear here.", bundle: .module)) {}
                 }
             } else {
                 ScrollView {
@@ -346,17 +344,10 @@ struct HumanizeView: View {
 
     // MARK: - Pieces
 
-    private func panelTitle(number: String, title: LocalizedStringKey) -> some View {
-        HStack(spacing: 8) {
-            Text(verbatim: number)
-                .font(theme.ui(.tiny, weight: .semibold)).monospacedDigit().foregroundStyle(.appAccentText)
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(theme.accent.opacity(0.14), in: Capsule())
-                .accessibilityHidden(true)
-            Text(title, bundle: .module).font(theme.ui(.callout, weight: .semibold))
-                .accessibilityAddTraits(.isHeader)
-        }
-        .fixedSize()
+    private func panelTitle(_ title: LocalizedStringKey) -> some View {
+        Text(title, bundle: .module).font(theme.ui(.callout, weight: .semibold))
+            .accessibilityAddTraits(.isHeader)
+            .fixedSize()
     }
 
     private var separatorDot: some View {
@@ -465,23 +456,6 @@ struct HumanizeView: View {
         let output: String
         let segments: [HumanizeSegment]
         let busy: Bool
-    }
-
-    /// The welcome hero's wash: a faint accent glow behind the page, matching Voice Cloning.
-    private var backdrop: some View {
-        ZStack {
-            RadialGradient(
-                colors: [theme.accent.opacity(theme.isDark ? 0.20 : 0.12), .clear],
-                center: UnitPoint(x: 0.5, y: 0.0), startRadius: 0, endRadius: 680)
-            // A second, wider pool low on the trailing side, so the page has a
-            // gradient and not just a lit top edge.
-            RadialGradient(
-                colors: [theme.accent.opacity(theme.isDark ? 0.10 : 0.06), .clear],
-                center: UnitPoint(x: 1.0, y: 1.0), startRadius: 0, endRadius: 640)
-        }
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
     }
 }
 

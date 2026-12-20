@@ -102,7 +102,7 @@ private struct NoModelInstalledBanner: View {
                 Text("Discover Models", bundle: .module)
                     .themedFont(.small, weight: .medium)
             }
-            .buttonStyle(.borderedProminent)
+            .appAction(.primary)
         }
         .controlSize(.small)
         .padding(12)

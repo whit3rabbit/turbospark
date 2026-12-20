@@ -50,7 +50,7 @@ struct ProfileMemoryCaptureSheet: View {
                 } label: {
                     Text("Save to Memory", bundle: .module)
                 }
-                .buttonStyle(.borderedProminent)
+                .appAction(.primary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(isSummarizing || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

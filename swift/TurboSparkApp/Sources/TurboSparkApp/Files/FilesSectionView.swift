@@ -19,8 +19,10 @@ struct FilesSectionView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
+            if !model.allAttachments.isEmpty {
+                header
+                Divider()
+            }
             if let importError {
                 errorRow(importError)
                 Divider()
@@ -47,24 +49,14 @@ struct FilesSectionView: View {
 
     // MARK: - Header
 
-    /// The search field and Add files action only appear once something is
-    /// attached: with nothing to filter, the empty state below carries the
-    /// one Add files action, so the pane never shows two primary buttons.
+    /// Only once something is attached: with nothing to filter, the empty
+    /// state below carries the one Add files action. The title and the count
+    /// are the window's (`WindowTitle`).
     private var header: some View {
         AppAdaptiveHeader {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Files", bundle: .module)
-                    .themedFont(.callout, weight: .semibold)
-                    .accessibilityAddTraits(.isHeader)
-                summaryText
-                    .themedFont(.tiny)
-                    .foregroundStyle(.appSecondary)
-            }
+            AppSearchField(text: $searchText, prompt: Text("Filter files...", bundle: .module))
         } actions: {
-            if !model.allAttachments.isEmpty {
-                AppSearchField(text: $searchText, prompt: Text("Filter files...", bundle: .module))
-                addFilesButton
-            }
+            addFilesButton
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -93,12 +85,12 @@ struct FilesSectionView: View {
         .help(Text("Attach documents to the active chat", bundle: .module))
     }
 
-    private var summaryText: Text {
+    static func summaryText(for model: AppModel) -> String {
         let all = model.allAttachments
-        guard !all.isEmpty else { return Text("No documents attached", bundle: .module) }
-        let count = Text("Documents: \(all.count)", bundle: .module)
+        guard !all.isEmpty else { return AppStrings.localized("No documents attached") }
+        let count = AppStrings.localized("Documents: \(all.count)")
         guard let size = MetricFormat.fileSize(model.allAttachmentsByteSize) else { return count }
-        return count + Text(verbatim: " \u{2022} \(size)")
+        return "\(count) \u{2022} \(size)"
     }
 
     private func errorRow(_ text: String) -> some View {
@@ -267,7 +259,7 @@ private struct FileRowView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(
-            isSelected ? theme.accent.opacity(0.12)
+            isSelected ? theme.accentTint
                 : (isHovering ? theme.foreground.opacity(0.04) : Color.clear),
             in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))

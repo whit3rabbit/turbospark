@@ -222,7 +222,7 @@ private struct VoiceReferenceDetails: View {
             Image(systemName: sourceKind?.voiceReferenceSymbol ?? "waveform")
                 .themedFont(.base).foregroundStyle(.appAccent)
                 .frame(minWidth: 32, minHeight: 32)
-                .background(.appAccent.opacity(0.12), in: Circle())
+                .background(.appAccentTint, in: Circle())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: reference.title).themedFont(.base, weight: .medium)

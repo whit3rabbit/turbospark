@@ -4,7 +4,7 @@ import SwiftUI
 /// chat that has no messages yet, a plus button, and a labeled menu that lists
 /// every tab and the Recently Closed stack.
 ///
-/// A row of the working-panes band under the top bar, not a fifth band
+/// A row of the working-panes band under the toolbar, not a fifth band
 /// (DESIGN.md section 3), drawn only with two or more tabs open so a window
 /// that never opens a second tab is unchanged. Tab titles are never truncated
 /// to nothing: the row scrolls, and the "All Tabs" menu names every tab for

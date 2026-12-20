@@ -35,8 +35,10 @@ FONT_DIR = '../../swift/TurboSparkApp/Sources/TurboSparkAppResources/Resources/F
 # Copied from ThemePreset.presets in AppearanceTypes.swift; --check fails if a
 # hex here no longer appears there. The first theme is the CSS default.
 THEMES = {
-    'dark': ('Spark Blue dark', '#090D16', '#F2F5FB', '#3B9EFF', 68, True, False),
-    'light': ('Spark Blue light', '#FFFFFF', '#141A24', '#1D6FE0', 52, False, False),
+    'dark': ('macOS dark', '#1E1E1E', '#F5F5F7', '#0A84FF', 60, True, False),
+    'light': ('macOS light', '#FFFFFF', '#1D1D1F', '#0071E3', 50, False, False),
+    'spark-dark': ('Spark Blue dark', '#090D16', '#F2F5FB', '#3B9EFF', 68, True, False),
+    'spark-light': ('Spark Blue light', '#FFFFFF', '#141A24', '#1D6FE0', 52, False, False),
     'hc-dark': ('High contrast dark', '#000000', '#FFFFFF', '#FFFFFF', 95, True, True),
     'hc-light': ('High contrast light', '#FFFFFF', '#000000', '#000000', 95, False, True),
     'codex-dark': ('Codex dark', '#181818', '#FFFFFF', '#F3F4F6', 60, True, False),
@@ -45,22 +47,21 @@ THEMES = {
     'emerald-light': ('Emerald light', '#FFFFFF', '#1A1C1F', '#237D32', 50, False, False),
 }
 
-# Status colors ship in ResolvedAppTheme (Theme/AppStatusColors.swift). They
-# were chosen for 4.5:1 on every surface and on their own 14% tint (7:1 under
-# high contrast). Measured on the surfaces the app really draws, that holds on
-# Spark Blue light and not everywhere else, so the figures are computed and
-# quoted, not asserted. Swift's AppStatusColorTests pins the same hexes.
+# Status colors ship in ResolvedAppTheme (Theme/AppStatusColors.swift). Swift's
+# AppStatusColorTests pins the same hexes and their floors; here the figures
+# are computed and quoted, not asserted.
 _DARK = {'success': '#3ddba8', 'warning': '#ffb340', 'danger': '#ffaaa5'}
 _LIGHT = {'success': '#00694a', 'warning': '#805300', 'danger': '#b50012'}
 STATUS = {
-    'dark': _DARK, 'light': _LIGHT,
+    'dark': _DARK, 'light': _LIGHT, 'spark-dark': _DARK, 'spark-light': _LIGHT,
     'hc-dark': {'success': '#5ff0c0', 'warning': '#ffc966', 'danger': '#ffc0bc'},
     'hc-light': {'success': '#004d3a', 'warning': '#5c3b00', 'danger': '#8f000c'},
     'codex-dark': _DARK, 'codex-light': _LIGHT, 'emerald-dark': _DARK, 'emerald-light': _LIGHT,
 }
 
-# Accent as text where the theme's own accent misses 4.5:1 on some surface.
-ACCENT_INK = {'light': '#1a64cc'}
+# The one named accent companion (AppAccentText.sparkBlueLightText). Every
+# other accent is computed by accent_ink() below.
+ACCENT_INK = {'spark-light': '#1a64cc'}
 
 WHITE, BLACK = (1.0, 1.0, 1.0), (0.0, 0.0, 0.0)
 NEAR_BLACK = '#141417'  # Color.contrastForeground: (0.08, 0.08, 0.09)
@@ -112,6 +113,16 @@ def cr(a, b):
     return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
 
 
+def accent_ink(accent, elevated, dark):
+    # AppAccentText.textHex: toward white (dark) or black (light) in 2% steps
+    # until 4.5:1 on the elevated surface.
+    step, out = 0, accent
+    while cr(out, elevated) < 4.5 and step < 50:
+        step += 1
+        out = hx(tohex(mix(accent, WHITE if dark else BLACK, step * .02)))
+    return None if step == 0 else tohex(out)
+
+
 def floor1(x):
     # Claims read "X or better", so never round up.
     return '%.1f' % (math.floor(x * 10) / 10)
@@ -128,27 +139,24 @@ def derive():
         B, F, A = hx(bg), hx(fg), hx(ac)
         # Chrome steps toward white (dark) or black (light): TurboSparkTheme.elevate.
         # Content surfaces blend toward the foreground: ResolvedAppTheme.surface.
-        mix = WHITE if dark else BLACK
+        step = WHITE if dark else BLACK
         grounds = {
             'page': B,
-            'rail': blend(B, mix, .03 if dark else .02),
-            'sidebar': blend(B, mix, .05 if dark else .035),
-            'bar': blend(B, mix, .055 if dark else .03),
-            'composer': blend(B, mix, .09 if dark else .05),
-            'surface': blend(B, F, .055 if dark else .025),
-            'elevated': blend(B, F, .09 if dark else .05),
+            'sidebar': blend(B, step, .05 if dark else .035),
+            'surface': blend(B, F, .075 if dark else .04),
+            'elevated': blend(B, F, .10 if dark else .07),
         }
+        grounds['composer'] = grounds['surface']
         perceived = .2126 * A[0] + .7152 * A[1] + .0722 * A[2]  # Color.isLight, non-linear on purpose
         t = dict(name=name, B=B, F=F, A=A, dark=dark, hc=hc, g=grounds,
-                 sec_a=.96 if hc else (.9 if contrast > 70 else .75),
-                 border_a=.75 if hc else .12 + contrast / 500,
-                 hair=blend(B, mix, .30 if dark else .18), hair_a=.4 + contrast / 100 * .5,
+                 sec_a=.96 if hc else (.9 if contrast > 70 else (.62 if dark else .70)),
+                 border_a=.75 if hc else (.11 if dark else .10),
                  on_accent=hx(NEAR_BLACK) if perceived > .55 else WHITE)
         t['worst'] = lambda col, g=grounds: min(cr(col, y) for y in g.values())
         t['worst_a'] = lambda col, a, g=grounds: min(cr(over(col, a, y), y) for y in g.values())
-        t['accent_ink'] = ACCENT_INK.get(tid)
+        t['accent_ink'] = ACCENT_INK.get(tid) or accent_ink(A, grounds['elevated'], dark)
         ink_col = hx(t['accent_ink']) if t['accent_ink'] else A
-        assert t['worst'](ink_col) >= 4.5, (tid, 'accent-ink below 4.5:1: add it to ACCENT_INK')
+        assert t['worst'](ink_col) >= 4.5, (tid, 'accent-ink below 4.5:1')
         if not hc:
             t['bs_a'] = next(x / 100 for x in range(20, 100) if t['worst_a'](F, x / 100) >= 3)
         t['status_worst'] = min(min(t['worst'](hx(v)), cr(hx(v), over(hx(v), .14, B)))
@@ -187,41 +195,39 @@ def color_tokens(T):
 
     colors = [
         tok('page', per(lambda t: tohex(t['B'])),
-            'Window canvas and the transcript. The theme background itself (`.appPage`, `ResolvedAppTheme.background`). Spark Blue dark is #090D16, a blue-cast night sky, never neutral gray.'),
-        tok('rail', per(lambda t: tohex(t['g']['rail'])),
-            'Navigation rail, the 52px icon column at the leading edge. Page stepped 3% toward white (dark) or 2% toward black (light). Drawn at 90% opacity while the sidebar is translucent, solid under Reduce Transparency.'),
+            'Window canvas and the transcript. The theme background itself (`.appPage`, `ResolvedAppTheme.background`). The default is neutral: #1E1E1E dark, white light. Color comes from content and the accent.'),
         tok('sidebar', per(lambda t: tohex(t['g']['sidebar'])),
-            'Sidebar panel beside the rail. Page stepped 5% (dark) or 3.5% (light). Drawn at 94% opacity while translucent, solid under Reduce Transparency.'),
-        tok('bar', per(lambda t: tohex(t['g']['bar'])),
-            'Top bar and bottom status strip. One step off the page so a band reads as a strip, not a continuation of the canvas.'),
+            'Sidebar and its collapsed icon rail when translucency is off: the page stepped 5% (dark) or 3.5% (light). Normally the system sidebar material shows instead, bare on a neutral page and with a 55% wash of this color on a tinted one (`SidebarBackground`).'),
+        tok('bar', per(lambda t: tohex(t['B'])),
+            'Bottom status strip: the page itself, with a `border` line above it. The window toolbar has no token, the system draws it (Liquid Glass on macOS 26).'),
         tok('surface', per(lambda t: tohex(t['g']['surface'])),
-            'Cards, search fields, editors, and grouped panels (`.appSurface`). Page blended 5.5% (dark) or 2.5% (light) toward ink.'),
+            'Cards, search fields, editors, and grouped panels (`.appSurface`). Page blended 7.5% (dark) or 4% (light) toward ink.'),
         tok('elevated', per(lambda t: tohex(t['g']['elevated'])),
-            'Popovers, menus, and anything raised above a card (`.appElevated`). Page blended 9% (dark) or 5% (light) toward ink.'),
+            'Popovers, menus, and anything raised above a card (`.appElevated`). Page blended 10% (dark) or 7% (light) toward ink.'),
         tok('composer', per(lambda t: tohex(t['g']['composer'])),
-            'The prompt composer fill (`ResolvedAppTheme.composerBackground`), and the Humanize and script editor composers. The most raised surface in the window.'),
+            'The prompt composer fill (`ResolvedAppTheme.composerBackground`), and the Humanize and script editor composers. Equal to `surface`.'),
         tok('night', {k: '#090d16' for k in ids},
             'Intentional addition. The Spark Blue night sky, constant in every theme. Brand ground for the cover, marketing art, and the dock icon only. Never a UI surface (use `page`).'),
         tok('ink', per(lambda t: tohex(t['F'])),
             'Primary text and icons on every surface above (`.appText`). %s:1 or better on all of them in every theme.' % floor1(ink_min)),
         tok('ink-secondary', per(lambda t: rgba(t['F'], t['sec_a'])),
-            'Secondary rows, subtitles, metadata, placeholder text (`.appSecondary`). Ink at 75%%, 90%% above contrast 70, 96%% under Increase Contrast. Lowest pair: %s:1 in the dark themes, %s:1 in the light ones, on composer.' % (floor1(sec_d), floor1(sec_l))),
+            'Secondary rows, subtitles, metadata, placeholder text (`.appSecondary`). Ink at 62%% dark or 70%% light, 90%% above contrast 70, 96%% under Increase Contrast. Lowest pair: %s:1 in the dark themes, %s:1 in the light ones.' % (floor1(sec_d), floor1(sec_l))),
         tok('ink-disabled', per(lambda t: rgba(t['F'], .45)),
             'Disabled labels and chips only (AppChip uses 0.45). Exempt from contrast minimums, so never use it for text a person must read. A disabled control says why in its tooltip.'),
         tok('border', per(lambda t: rgba(t['F'], t['border_a'])),
-            'Card, field, and editor strokes (`.appBorder`), 1px. Ink at 0.12 + contrast/500. Decorative separation only: %s:1 to %s:1 across the preset themes, below the 3:1 control-boundary floor. Rises to 75%% under Increase Contrast.' % (floor1(min(bord)), floor1(max(bord)))),
+            'Card, field, and editor strokes (`.appBorder`), 1px. Ink at 11%% dark, 10%% light. Decorative separation only: %s:1 to %s:1 across the preset themes, below the 3:1 control-boundary floor. Rises to 75%% under Increase Contrast.' % (floor1(min(bord)), floor1(max(bord)))),
         tok('border-strong', per(lambda t: '{border}' if t['hc'] else rgba(t['F'], t['bs_a'])),
             'Intentional addition. The edge of a control that is identified by its edge alone (an empty field on a matching fill, a checkbox). Ink at 35% to 48% depending on the theme: 3:1 on every surface. Equal to `border` under Increase Contrast.'),
-        tok('hairline', per(lambda t: rgba(t['hair'], t['hair_a'])),
-            'The 0.5px seams between chrome bands (rail, sidebar, top bar, status strip). A lighter line of the same palette, never a system separator color. Decorative.'),
+        tok('hairline', per(lambda t: '{border}'),
+            'The 1px line between panes and above the status strip. The same color as `border`: there is one line color.'),
         tok('accent', per(lambda t: tohex(t['A'])),
-            'The one accent: primary action fill, selected rail icon, progress fill, focus edge, live state. Spark Blue #3B9EFF dark, #1D6FE0 light. Codex is near-black and near-white, Emerald is green. As text, Spark Blue light drops to %s:1 on composer, so set text in `accent-ink`.' % floor1(T['light']['worst'](T['light']['A']))),
+            'The one accent: primary action fill, sidebar symbols, progress fill, focus edge, live state. The system blue by default: #0A84FF dark, #0071E3 light. As text it drops to %s:1 dark, so set text in `accent-ink`.' % floor1(T['dark']['worst'](T['dark']['A']))),
         tok('accent-ink', per(lambda t: t['accent_ink'] or '{accent}'),
-            'Intentional addition. Accent used as text or a small glyph (links, selected rail symbol, "Ready"). %s:1 or better on every surface in every theme. Differs from `accent` only in Spark Blue light.' % floor1(acc_ink)),
+            'Accent used as text or a small glyph (links, sidebar symbols, "Ready"), moved toward white or black just far enough. %s:1 or better on every surface in every theme.' % floor1(acc_ink)),
         tok('on-accent', per(lambda t: tohex(t['on_accent'])),
-            'Label and icon on an accent fill, from `Color.contrastForeground`: near-black #141417 on a bright accent, white on a deep one. %s:1 or better in every theme. White on the Spark Blue dark accent is %s:1: check native .borderedProminent labels against this.' % (floor1(on_acc), floor1(cr(WHITE, T['dark']['A'])))),
-        tok('accent-tint', per(lambda t: rgba(t['A'], .14)),
-            'Fill behind an on chip and a selected rail item (accent at 14%). Text on it stays `ink`.'),
+            'Label and icon on an accent fill, from `Color.contrastForeground`: near-black #141417 on a bright accent, white on a deep one. %s:1 or better in every theme. White on the dark default accent is %s:1: check native .borderedProminent labels against this.' % (floor1(on_acc), floor1(cr(WHITE, T['dark']['A'])))),
+        tok('accent-tint', per(lambda t: rgba(t['A'], .28 if t['hc'] else .14)),
+            'The one accent wash, behind an on chip or a live item (`.appAccentTint`, accent at 14%, 28% under Increase Contrast). Text on it stays `ink`.'),
         tok('accent-edge', per(lambda t: rgba(t['A'], .3)),
             'Hairline stroke around an on chip (accent at 30%, 0.5px). Decorative. The tint and `.isSelected` carry the state.'),
         tok('selection', per(lambda t: rgba(t['A'], (.45 if t['dark'] else .30) if t['hc'] else (.25 if t['dark'] else .12))),
@@ -229,11 +235,11 @@ def color_tokens(T):
         tok('focus-ring', per(lambda t: '{accent}'),
             'Keyboard focus: a solid 2px accent ring with a 2px gap, 3px under Increase Contrast. %s:1 or better on every surface in every theme. The soft halo (`glow-focus`) is extra, never the only cue.' % floor1(ring)),
         tok('focus-edge', per(lambda t: '{accent}'),
-            'The composer and editor focus edge: the solid accent, 1.5px, 2.5px under Increase Contrast. It was accent at 55%%, which was under the 3:1 focus floor. Spark Blue: %s:1 dark and %s:1 light on page and composer. The app falls back to `ink` for an accent that cannot reach 3:1 on both (`ResolvedAppTheme.focusEdge`).' % (floor1(fe_dark), floor1(fe_light))),
+            'The composer and editor focus edge: the solid accent, 1.5px, 2.5px under Increase Contrast. It was accent at 55%%, which was under the 3:1 focus floor. Default theme: %s:1 dark and %s:1 light on page and composer. The app falls back to `ink` for an accent that cannot reach 3:1 on both (`ResolvedAppTheme.focusEdge`).' % (floor1(fe_dark), floor1(fe_light))),
         tok('composer-edge', per(lambda t: '{border}' if t['hc'] else rgba(t['F'], .18 if t['dark'] else .14)),
             'Resting 1px stroke of the composer and focus-glow editors (ink at 18%% dark, 14%% light, `border` under Increase Contrast). Decorative: %s:1 to %s:1.' % (floor1(min(edge)), floor1(max(edge)))),
         tok('hover', per(lambda t: rgba(t['F'], .07)),
-            'Hover fill on rail items, sidebar rows, and quiet buttons (ink at 7%). Hover never changes layout.'),
+            'Hover fill on sidebar rows and quiet buttons (ink at 5% to 7%). Hover never changes layout. A selected sidebar row is ink at 11% (`sidebarRowFill`), neutral, with the accent on its symbol.'),
         tok('chip-fill', per(lambda t: rgba(t['F'], .04)), 'Resting fill of an off chip (ink at 4%).'),
         tok('chip-hover', per(lambda t: rgba(t['F'], .08)), 'Hovered off chip (ink at 8%).'),
         tok('track', per(lambda t: rgba(t['F'], .10)),
@@ -314,7 +320,7 @@ def compile_css(tokens):
 def table(T):
     rows = ['| Theme | `ink` | `ink-secondary` | `accent-ink` | `on-accent` | status (worst) | `focus-ring` | `border-strong` |',
             '| --- | --- | --- | --- | --- | --- | --- | --- |']
-    order = ['dark', 'light', 'codex-dark', 'codex-light', 'emerald-dark', 'emerald-light', 'hc-dark', 'hc-light']
+    order = ['dark', 'light', 'spark-dark', 'spark-light', 'codex-dark', 'codex-light', 'emerald-dark', 'emerald-light', 'hc-dark', 'hc-light']
     for k in order:
         t = T[k]
         ink_acc = hx(t['accent_ink']) if t['accent_ink'] else t['A']

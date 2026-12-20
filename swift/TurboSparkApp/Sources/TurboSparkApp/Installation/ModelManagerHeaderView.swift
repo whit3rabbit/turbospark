@@ -4,7 +4,7 @@ import TurboSpark
 
 /// Header bar for ModelManagerView showing the Installed | Discover switcher, storage stats, rescan and add folder.
 ///
-/// Shares its structure with the Discover header (`ModelWorkspaceTitle` plus
+/// Shares its structure with the Discover header (`ModelHeaderLeading` plus
 /// `AppAdaptiveHeader`): the Installed | Discover switcher leads, and when the
 /// row is too narrow Rescan and Add Folder fold into a labeled More menu.
 @MainActor
@@ -13,14 +13,7 @@ struct ModelManagerHeaderView: View {
 
     var body: some View {
         AppAdaptiveHeader {
-            // The switcher leads; the title block sits under it.
-            VStack(alignment: .leading, spacing: 8) {
-                ModelWorkspaceSwitcher(model: model)
-                ModelWorkspaceTitle(
-                    systemImage: "internaldrive.fill",
-                    title: Text("Installed Models", bundle: .module),
-                    summary: summaryText)
-            }
+            ModelHeaderLeading(model: model, summary: summaryText)
         } actions: {
             rescanButton.appAction(.secondary)
             addFolderButton.appAction(.secondary)

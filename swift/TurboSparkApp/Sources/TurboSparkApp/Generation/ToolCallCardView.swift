@@ -705,7 +705,7 @@ struct ToolCallCardView: View {
         if isPendingApproval { return isHighRisk ? theme.warning.opacity(0.15) : theme.warning.opacity(0.12) }
         switch ToolPresentation.status(call: call, result: result) {
         case .pendingApproval: return theme.warning.opacity(0.12)
-        case .running: return theme.accent.opacity(0.15)
+        case .running: return theme.accentTint
         case .completed: return theme.successTint
         case .denied: return theme.secondaryText.opacity(0.15)
         case .failed: return theme.warning.opacity(0.15)
@@ -743,7 +743,7 @@ struct ToolCallCardView: View {
                             .themedFont(.tiny, weight: .bold)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(.appAccent.opacity(0.15), in: Capsule())
+                            .background(.appAccentTint, in: Capsule())
                             .foregroundStyle(.appAccent)
 
                         Text(q.question)
@@ -848,7 +848,7 @@ struct ToolCallCardView: View {
                     .themedFont(.tiny, weight: .bold)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(.appAccent.opacity(0.15), in: Capsule())
+                    .background(.appAccentTint, in: Capsule())
                     .foregroundStyle(.appAccent)
 
                 if isBackground {
@@ -860,7 +860,7 @@ struct ToolCallCardView: View {
                     }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(.appAccent.opacity(0.15), in: Capsule())
+                    .background(.appAccentTint, in: Capsule())
                     .foregroundStyle(.appAccent)
                 }
 
@@ -1126,7 +1126,7 @@ struct ToolCallCardView: View {
                     .themedFont(.tiny, weight: .bold)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(.appAccent.opacity(0.15), in: Capsule())
+                    .background(.appAccentTint, in: Capsule())
                     .foregroundStyle(.appAccent)
             }
 
@@ -1165,7 +1165,7 @@ struct ToolCallCardView: View {
                         .themedFont(.tiny, weight: .bold)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(.appAccent.opacity(0.15), in: Capsule())
+                        .background(.appAccentTint, in: Capsule())
                         .foregroundStyle(.appAccent)
                 }
                 if !tool.isEmpty {

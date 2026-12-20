@@ -38,15 +38,15 @@ final class StatusBarBenchmarksTests: XCTestCase {
     }
 
     func testMetricFormatMemory() {
-        XCTAssertEqual(MetricFormat.memory(nil), "\u{2014}")
+        XCTAssertEqual(MetricFormat.memory(nil), MetricFormat.placeholder)
         let oneGB: UInt64 = 1024 * 1024 * 1024
         let formatted = MetricFormat.memory(oneGB)
         XCTAssertFalse(formatted.isEmpty)
-        XCTAssertNotEqual(formatted, "\u{2014}")
+        XCTAssertNotEqual(formatted, MetricFormat.placeholder)
     }
 
     func testMetricFormatSeconds() {
-        XCTAssertEqual(MetricFormat.seconds(nil), "\u{2014}")
+        XCTAssertEqual(MetricFormat.seconds(nil), MetricFormat.placeholder)
         XCTAssertEqual(MetricFormat.seconds(0.05), "50 ms")
         XCTAssertEqual(MetricFormat.seconds(2.5), "2.50 s")
     }

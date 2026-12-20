@@ -182,7 +182,7 @@ struct ProfilesSettingsPaneView: View {
                             .font(theme.ui(.tiny, weight: .semibold))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(theme.accent.opacity(0.15), in: Capsule())
+                            .background(theme.accentTint, in: Capsule())
                             .foregroundStyle(theme.accent)
                     }
                 }

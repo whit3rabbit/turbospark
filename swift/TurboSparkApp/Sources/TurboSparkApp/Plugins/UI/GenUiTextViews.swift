@@ -22,7 +22,7 @@ extension GenUiTone {
     var fill: AppThemeColor {
         switch self {
         case .ink, .muted: return .appSurface
-        case .info: return .appAccent.opacity(0.14)
+        case .info: return .appAccentTint
         case .success: return .appSuccessTint
         case .warning: return .appWarningTint
         case .danger: return .appDangerTint

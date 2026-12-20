@@ -47,11 +47,9 @@ struct SidebarLayout: Codable, Equatable {
     // MARK: Layout
 
     /// The groups to draw, top group first, empty groups dropped.
-    /// - Parameters:
-    ///   - includesChat: false when the Chat/Projects switcher already owns Chat.
-    ///   - keeping: a section that must stay listed even if hidden, so the
-    ///     place the user is in is always visible.
-    func groups(includesChat: Bool, keeping: Section? = nil) -> [[Section]] {
+    /// - Parameter keeping: a section that must stay listed even if hidden, so
+    ///   the place the user is in is always visible.
+    func groups(keeping: Section? = nil) -> [[Section]] {
         let base = SidebarNavigationGroup.allCases.map { $0.sections }
         let pinnedSections = pinned.compactMap { Section(rawValue: $0) }
             .filter { section in
@@ -77,7 +75,6 @@ struct SidebarLayout: Codable, Equatable {
                 let rest = rows.filter { $0 != .chat }
                 rows = chat + pinnedSections + rest
             }
-            if !includesChat { rows.removeAll { $0 == .chat } }
             if !rows.isEmpty { result.append(rows) }
         }
         return result
@@ -118,7 +115,7 @@ struct SidebarLayout: Codable, Equatable {
     /// pins, everything else among the rest of its group. Chat never moves.
     func movableNeighbours(of section: Section) -> [Section] {
         guard section != .chat else { return [] }
-        let all = groups(includesChat: true, keeping: section)
+        let all = groups(keeping: section)
         guard let group = all.first(where: { $0.contains(section) }) else { return [] }
         if isPinned(section) { return group.filter { isPinned($0) } }
         return group.filter { $0 != .chat && !isPinned($0) }

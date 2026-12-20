@@ -7,6 +7,7 @@ import XCTest
 final class RootWindowLayoutTests: XCTestCase {
     private func withWindow(
         size: CGSize,
+        styleMask: NSWindow.StyleMask = [.borderless, .resizable],
         check: (AppModel, NSWindow, NSView) async throws -> Void
     ) async throws {
         let model = AppModel()
@@ -29,7 +30,7 @@ final class RootWindowLayoutTests: XCTestCase {
         host.appearance = NSAppearance(named: .darkAqua)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.borderless, .resizable], backing: .buffered, defer: false)
+            styleMask: styleMask, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer {
@@ -64,8 +65,8 @@ final class RootWindowLayoutTests: XCTestCase {
                 let scale = CGFloat(bitmap.pixelsWide) / host.bounds.width
                 let left = Int((host.bounds.width - 280) * scale)
                 let right = Int((host.bounds.width - 30) * scale)
-                let top = Int(110 * scale)
-                let bottom = Int(300 * scale)
+                let top = Int(60 * scale)
+                let bottom = Int(250 * scale)
                 let reference = try XCTUnwrap(bitmap.colorAt(x: left, y: top)?.usingColorSpace(.deviceRGB))
                 var visibleDetails = 0
                 for y in stride(from: top, to: bottom, by: 3) {
@@ -122,6 +123,79 @@ final class RootWindowLayoutTests: XCTestCase {
             NotificationCenter.default.post(name: .toggleChatSidebar, object: nil)
             try await settle(host)
             XCTAssertEqual(window.contentMinSize, CGSize(width: 901, height: 640))
+        }
+    }
+
+    private func bitmap(_ host: NSView) async throws -> NSBitmapImageRep {
+        try await settle(host)
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        return bitmap
+    }
+
+    private func color(_ bitmap: NSBitmapImageRep, _ host: NSView, x: CGFloat, y: CGFloat) throws -> [Int] {
+        let scale = CGFloat(bitmap.pixelsWide) / host.bounds.width
+        let color = try XCTUnwrap(
+            bitmap.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.deviceRGB))
+        return [color.redComponent, color.greenComponent, color.blueComponent].map { Int(($0 * 255).rounded()) }
+    }
+
+    /// Chat used to draw its own controls above the navigation, so opening or
+    /// leaving it moved every row. The rows under the two whose selection
+    /// changes must draw the same pixels in the same place.
+    func testNavigationRowsStayPutWhenTheSectionChanges() async throws {
+        try await withWindow(size: CGSize(width: 1320, height: 800)) { model, _, host in
+            let rowHeight = ResolvedAppTheme.fallback.sidebarRowHeight
+            // Past Chat and Humanize (with spacing), then the next three rows.
+            let top: CGFloat = 10 + 2 * (rowHeight + 2)
+            let rows = stride(from: top, to: top + 3 * rowHeight, by: 1)
+            let columns = stride(from: CGFloat(12), to: 200, by: 1)
+
+            model.activeSection = .humanize
+            let humanize = try await bitmap(host)
+            model.activeSection = .chat
+            let chat = try await bitmap(host)
+
+            var drawn = Set<[Int]>()
+            var moved = 0
+            for y in rows {
+                for x in columns {
+                    let reference = try color(humanize, host, x: x, y: y)
+                    drawn.insert(reference)
+                    if try color(chat, host, x: x, y: y) != reference { moved += 1 }
+                }
+            }
+            XCTAssertGreaterThan(drawn.count, 5, "the sampled area holds no rows")
+            XCTAssertEqual(moved, 0, "navigation rows moved between Humanize and Chat")
+        }
+    }
+
+    /// A modifier that drops the split view's safe area (`.clipped()` does)
+    /// slides the sidebar's first rows and every pane under the toolbar.
+    func testNothingDrawsUnderTheTitleBar() async throws {
+        try await withWindow(
+            size: CGSize(width: 1320, height: 800),
+            styleMask: [.titled, .resizable, .fullSizeContentView]
+        ) { model, window, host in
+            // The first row is the selected one, so its fill is in the strip
+            // if the list starts too high.
+            model.activeSection = .chat
+            let bitmap = try await bitmap(host)
+            let barHeight = window.frame.height - window.contentLayoutRect.height
+            XCTAssertGreaterThan(barHeight, 20, "the window reserves no title bar")
+            @MainActor func colors(_ rows: StrideTo<CGFloat>) throws -> Set<[Int]> {
+                var found = Set<[Int]>()
+                for y in rows {
+                    for x in stride(from: CGFloat(20), to: 180, by: 1) {
+                        found.insert(try color(bitmap, host, x: x, y: y))
+                    }
+                }
+                return found
+            }
+            XCTAssertLessThanOrEqual(try colors(stride(from: 1, to: barHeight - 2, by: 1)).count, 3)
+            XCTAssertGreaterThan(
+                try colors(stride(from: barHeight + 2, to: barHeight + 40, by: 1)).count, 5,
+                "the sidebar drew no rows below the bar")
         }
     }
 }

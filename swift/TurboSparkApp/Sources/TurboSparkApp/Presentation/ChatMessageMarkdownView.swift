@@ -462,7 +462,7 @@ struct CodeBlockContainer<Content: View>: View {
                         .font(theme.code(.base))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(isMarked ? theme.accent.opacity(0.12) : Color.clear)
+                .background(isMarked ? theme.accentTint : Color.clear)
                 .accessibilityElement(children: .combine)
                 .accessibilityValue(isMarked ? Text("Highlighted line", bundle: .module) : Text(verbatim: ""))
             }

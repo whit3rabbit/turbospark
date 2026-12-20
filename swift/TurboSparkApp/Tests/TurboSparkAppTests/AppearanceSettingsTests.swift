@@ -17,7 +17,7 @@ final class AppearanceSettingsTests: XCTestCase {
         XCTAssertEqual(emerald?.light.accentName, "Emerald")
     }
 
-    /// A fresh install gets Spark Blue, through BOTH doors into the archive.
+    /// A fresh install gets the macOS preset, through BOTH doors into the archive.
     ///
     /// Decoding `{}` is the honest fixture here: it exercises the memberwise
     /// defaults and `init(from:)`'s `decodeIfPresent ?? .default*` fallback,
@@ -29,24 +29,25 @@ final class AppearanceSettingsTests: XCTestCase {
     /// worth pinning: changing the default moves nobody who has ever opened
     /// the Appearance pane, so the constant below is the only thing that
     /// decides what a new install looks like.
-    func testAFreshArchiveDefaultsToSparkBlue() throws {
+    func testAFreshArchiveDefaultsToTheMacOSPreset() throws {
         let archive = try JSONDecoder().decode(
             AppearanceArchive.self, from: Data("{}".utf8))
 
         for (mode, config) in [("light", archive.lightConfig), ("dark", archive.darkConfig)] {
-            XCTAssertEqual(config.preset, "Spark Blue", "\(mode) default preset")
-            XCTAssertEqual(config.accentName, "Spark", "\(mode) default accent name")
+            XCTAssertEqual(config.preset, "macOS", "\(mode) default preset")
+            XCTAssertEqual(config.accentName, "Blue", "\(mode) default accent name")
         }
-        XCTAssertEqual(archive.lightConfig.accentHex, "#1D6FE0")
-        XCTAssertEqual(archive.darkConfig.accentHex, "#3B9EFF")
-        // The blue cast is load-bearing: a neutral #181818 is what made the
-        // blue accent read as pasted on.
-        XCTAssertEqual(archive.darkConfig.backgroundHex, "#090D16")
+        XCTAssertEqual(archive.lightConfig.accentHex, "#0071E3")
+        XCTAssertEqual(archive.darkConfig.accentHex, "#0A84FF")
+        // Neutral pages are load-bearing: they are what lets the sidebar show
+        // the bare system material (`Color.isNeutral`).
+        XCTAssertEqual(Color(hex: archive.lightConfig.backgroundHex)?.isNeutral, true)
+        XCTAssertEqual(Color(hex: archive.darkConfig.backgroundHex)?.isNeutral, true)
 
         XCTAssertEqual(archive.lightConfig, ThemeModeConfig.defaultLight)
         XCTAssertEqual(archive.darkConfig, ThemeModeConfig.defaultDark)
         XCTAssertEqual(ThemeModeConfig(), ThemeModeConfig.defaultLight)
-        XCTAssertEqual(ThemeModeConfig().preset, "Spark Blue")
+        XCTAssertEqual(ThemeModeConfig().preset, "macOS")
     }
 
     /// A preset names a set of colours; it never points at `default*`.
@@ -54,10 +55,10 @@ final class AppearanceSettingsTests: XCTestCase {
     /// The Codex entry used to BE `light: .defaultLight, dark: .defaultDark`,
     /// so it was not a preset at all, it was a second name for whatever the
     /// default happened to be. Changing the default would have silently
-    /// rewritten Codex into Spark Blue and left two identical entries in the
+    /// rewritten Codex into the new default and left two identical entries in the
     /// picker. This is the guard for that shape, not for the values.
-    func testNoPresetAliasesTheDefaultExceptSparkBlue() {
-        for preset in ThemePreset.presets where preset.id != "sparkblue" {
+    func testOnlyTheMacOSPresetIsTheDefault() {
+        for preset in ThemePreset.presets where preset.id != "macos" {
             XCTAssertNotEqual(
                 preset.light, ThemeModeConfig.defaultLight,
                 "\(preset.name) light tracks the default instead of naming its own colours")
@@ -606,8 +607,10 @@ final class AppearanceSettingsTests: XCTestCase {
         var high = ResolvedAppTheme.fallback
         high.contrast = 95
 
-        XCTAssertEqual(low.metadataForeground, Color.secondary)
-        XCTAssertNotEqual(high.metadataForeground, Color.secondary)
+        // One secondary color in the app: metadata draws the same one.
+        XCTAssertEqual(low.metadataForeground, low.secondaryText)
+        XCTAssertEqual(high.metadataForeground, high.secondaryText)
+        XCTAssertNotEqual(low.metadataForeground, high.metadataForeground)
     }
 
     // MARK: - Bundled font registration

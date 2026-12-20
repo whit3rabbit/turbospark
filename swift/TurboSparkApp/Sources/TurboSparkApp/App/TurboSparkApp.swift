@@ -158,7 +158,7 @@ struct TurboSparkApp: App {
                 .environment(\.locale, currentLanguage.locale)
                 .environment(\.layoutDirection, currentLanguage.layoutDirection)
         }
-        .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified)
         .defaultSize(Self.defaultWindowSize)
         .defaultPosition(.center)
         .windowResizability(.contentMinSize)
@@ -240,6 +240,7 @@ struct TurboSparkApp: App {
             .environment(\.locale, currentLanguage.locale)
             .environment(\.layoutDirection, currentLanguage.layoutDirection)
         }
+        .windowToolbarStyle(.unified)
         // Resizable above the content's minimum; `SettingsWindowFrame` gives
         // the first open its default size and autosaves the user's frame.
         .windowResizability(.contentMinSize)
@@ -375,8 +376,8 @@ struct TurboSparkModelCommands: Commands {
 
                 Divider()
 
-                // The chat sidebar owns the Chat/Projects segment since the
-                // top bar's duplicate was removed, and Ctrl+Cmd+S can hide
+                // The chat sidebar owns the Chat/Projects segment, and
+                // Ctrl+Cmd+S can hide
                 // that sidebar -- which would strand the only way to
                 // switch modes. This is the reachable one.
                 Picker(selection: Binding(

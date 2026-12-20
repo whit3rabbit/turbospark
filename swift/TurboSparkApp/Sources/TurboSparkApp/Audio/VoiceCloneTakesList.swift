@@ -123,7 +123,7 @@ private struct VoiceCloneTakeRow: View {
             if let preset = CloneQuality(steps: steps) { preset.titleText } else { Text("Steps: \(steps)", bundle: .module) }
         }
         .padding(.horizontal, 6).padding(.vertical, 1)
-        .background(.appAccent.opacity(0.12), in: Capsule())
+        .background(.appAccentTint, in: Capsule())
     }
 
     private var actions: some View {

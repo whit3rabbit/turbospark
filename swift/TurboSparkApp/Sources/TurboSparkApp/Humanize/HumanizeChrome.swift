@@ -28,7 +28,7 @@ enum HumanizeMetrics {
 
 /// The composer's surface (`appComposerSurface`, as `PromptComposerView`
 /// draws it): radius 20, the composer fill, an accent edge while focused,
-/// and a soft shadow. A fixed header and footer around a flexible body keep
+/// and a soft shadow. Neutral at rest: the run button is the only color. A fixed header and footer around a flexible body keep
 /// two cards aligned row for row.
 struct HumanizeCard<Header: View, Content: View, Footer: View>: View {
     var focused = false
@@ -49,29 +49,6 @@ struct HumanizeCard<Header: View, Content: View, Footer: View>: View {
             Divider().opacity(theme.isHighContrast ? 1 : 0.6)
             HStack(spacing: 8) { footer }
                 .padding(.horizontal, 12).frame(height: HumanizeMetrics.rowHeight(theme))
-        }
-        // A faint accent wash from the top edge and a hairline that fades down
-        // the sides, so the cards carry the theme's color at rest instead of
-        // reading as neutral gray. Skipped under Increase Contrast, which asks
-        // for plain surfaces and solid borders.
-        .background {
-            if !theme.isHighContrast {
-                let radius = AppMetrics.composerRadius
-                ZStack {
-                    LinearGradient(
-                        colors: [theme.accent.opacity(theme.isDark ? 0.17 : 0.11),
-                                 theme.accent.opacity(theme.isDark ? 0.06 : 0.04)],
-                        startPoint: .top, endPoint: .bottom)
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [theme.accent.opacity(0.5), theme.accent.opacity(0)],
-                                startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.45)),
-                            lineWidth: 1)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .allowsHitTesting(false)
-            }
         }
         .appComposerSurface(focused: focused, halo: false)
     }
@@ -236,8 +213,7 @@ struct HumanizeBarButton: View {
     }
 }
 
-/// The run button between the cards. Idle and ready, a slow ripple invites
-/// the first run; while reading the draft the ring fills with prefill; while
+/// The run button between the cards, the page's one accent fill. While reading the draft the ring fills with prefill; while
 /// writing an arc spins. Every motion is state-driven and stops with reduce
 /// motion on.
 struct HumanizeRunButton: View {
@@ -245,7 +221,6 @@ struct HumanizeRunButton: View {
     let ready: Bool
     let prefill: Double?
     let arrow: String
-    var invite = false
     let action: () -> Void
 
     @Environment(\.appTheme) private var theme
@@ -259,10 +234,9 @@ struct HumanizeRunButton: View {
             let inkStyle: AnyShapeStyle = ready ? AnyShapeStyle(theme.accent.contrastForeground) : AnyShapeStyle(theme.accent.opacity(0.7))
             Button(action: action) {
                 ZStack {
-                    if invite, ready, !busy, !reduceMotion { RunRipple(color: theme.accent) }
                     Circle()
-                        .fill(ready ? AnyShapeStyle(theme.accent.gradient)
-                              : AnyShapeStyle(theme.accent.opacity(0.14)))
+                        .fill(ready ? AnyShapeStyle(theme.accent)
+                              : AnyShapeStyle(theme.accentTint))
                     if !ready, !theme.isHighContrast {
                         // Not ready is dimmer, not colorless: the button keeps
                         // the theme's accent so the rail is never a gray hole.
@@ -312,20 +286,6 @@ struct HumanizeRunButton: View {
             .tsAnimation(TSMotion.hover, value: ready)
             .tsAnimation(TSMotion.select, value: busy)
         }
-    }
-}
-
-private struct RunRipple: View {
-    let color: Color
-
-    var body: some View {
-        Circle().stroke(color.opacity(0.55), lineWidth: 2)
-            .phaseAnimator([false, true]) { view, expanded in
-                view.scaleEffect(expanded ? 1.45 : 1).opacity(expanded ? 0 : 0.9)
-            } animation: { expanded in
-                expanded ? TSMotion.breathe : TSMotion.snap
-            }
-            .accessibilityHidden(true)
     }
 }
 

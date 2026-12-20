@@ -73,7 +73,7 @@ struct ModelFilterButton<Content: View>: View {
                         .themedFont(.tiny, weight: .bold).monospacedDigit()
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
-                        .background(.appAccent.opacity(0.18), in: Capsule())
+                        .background(.appAccentTint, in: Capsule())
                         .foregroundStyle(.appAccentText)
                         .accessibilityHidden(true)
                 }

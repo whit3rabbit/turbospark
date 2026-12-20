@@ -17,13 +17,13 @@ DESIGN.md and `docs/design-system/` own the rules, and this directory owns the v
   - Preference enums `AppAppearance`, `AppTextSize`, `AppLanguage`, `StatusBarViewMode`, `DiffMarkerPreference`, `ReduceMotionPreference`, `AppDockIcon` [AppAppearance.swift, AppTextSize.swift, AppLanguage.swift, AppearanceTypes.swift].
   - `AppDockIconRenderer.applyDockIcon` [AppDockIconRenderer.swift].
 - Theme model
-  - `ThemeModeConfig` (with `fromClipboardJSON`, `defaultLight`, `defaultDark`, `codexLight`, `codexDark`), `ThemePreset.presets`, `AccentOption`, and the `Color(hex:)`, `toHex`, `isLight`, `contrastForeground`, and `Font.Weight.fromName` helpers [AppearanceTypes.swift].
+  - `ThemeModeConfig` (with `fromClipboardJSON`, `defaultLight`, `defaultDark`, `sparkLight`, `sparkDark`, `codexLight`, `codexDark`), `ThemePreset.presets`, `AccentOption`, and the `Color(hex:)`, `toHex`, `isLight`, `contrastForeground`, and `Font.Weight.fromName` helpers [AppearanceTypes.swift].
   - `SavedTheme`, `ThemeLibraryError`, `ThemePreset.additionalPresets`, `ThemeModeConfig.matchesPalette`, `textContrastRatio`, and the `AppearanceManager` theme-library methods (`availableThemes`, `currentThemeID`, `saveTheme`, `renameTheme`, `deleteTheme`, `importTheme`, `exportTheme`) [ThemeLibrary.swift].
   - `ResolvedAppTheme` (`resolve`, `fallback`, `ui`, `code`, `ui(fitting:)`, `surfaceOpacity`, `composerBackground`), `AppThemeInjector`, `View.appThemed()`, `EnvironmentValues.appTheme` [ResolvedAppTheme.swift].
   - `TurboSparkTheme`, the mode-explicit chrome color accessors for non-view contexts [TurboSparkTheme.swift].
 - Colors, contrast, status
   - `AppThemeColor` and the `.appPage`, `.appSurface`, `.appElevated`, `.appText`, `.appSecondary`, `.appBorder`, `.appAccent`, `.appAccentText`, and the status and tint styles; `ResolvedAppTheme` surface, border, selection, and secondary-text colors [AppThemeColor.swift].
-  - `AppStatusPalette`, `AppAccentText`, `ResolvedAppTheme.success`, `warning`, `danger`, the tints, `accentText`, `focusEdge`, and `View.appLinkTint()` [AppStatusColors.swift].
+  - `AppStatusPalette`, `AppAccentText`, `ResolvedAppTheme.success`, `warning`, `danger`, the tints, `accentText`, `prominentFill`, `focusEdge`, `View.appLinkTint()`, and `View.appProminentTint()` [AppStatusColors.swift].
   - `AppCategoricalPalette` (`textHex`) and `ResolvedAppTheme.category`, `categoryText`, `categories(count)`, drawn with `.appCategory(_:)` and `.appCategoryText(_:)`: eight hues for chart series, in a fixed order [AppCategoricalPalette.swift].
   - `AppContrast` (`ratio`, `luminance`, `blend`, `hex(of:)`) [AppContrast.swift].
 - Typography
@@ -50,7 +50,7 @@ No child directory has an EGM.md.
   - Take `isDark` from `@Environment(\.colorScheme)` through `AppAppearance.isDark(systemColorScheme:)`, not from `NSApp.effectiveAppearance`. The application property is not moved by `.preferredColorScheme`. The static `TurboSparkTheme` accessors cover forced Light and Dark but still read `NSApp` for `.system`, so views should prefer `\.appTheme` [AppAppearance.swift:isDark, TurboSparkTheme.swift].
   - Every scene root needs its own `.appThemed()`. The Settings scene is a separate window and gets nothing from the main window [ResolvedAppTheme.swift:AppThemeInjector].
   - `ResolvedAppTheme.fallback` and `AppThemeKey.defaultValue` must not read `AppearanceManager`. They are nonisolated and use only the `Codable` defaults. `composerBackgroundColor(isDark:background:)` is `nonisolated` for the same reason [ResolvedAppTheme.swift, TurboSparkTheme.swift].
-  - Increase Contrast raises the resolved `contrast` to at least 95. Reduce Transparency forces structural surfaces opaque (`surfaceOpacity`, and the `reduceTransparency` parameter on sidebar and rail colors).
+  - Increase Contrast raises the resolved `contrast` to at least 95. Reduce Transparency forces structural surfaces opaque (`surfaceOpacity`, and the `reduceTransparency` parameter on the sidebar color).
 - Persistence [AppearanceStore.swift, AppearanceSettings.swift]
   - Appearance lives in `appearance.json` under the store root, not in UserDefaults. `AppearanceArchive.init(from:)` uses `decodeIfPresent` with defaults for every field, so older files load. Saved themes that fail `validated()` are silently dropped on decode.
   - Migration from the eleven legacy UserDefaults keys is one-way. The legacy keys are removed only after the first successful `AppearanceFileStore.save` (`needsLegacyCleanup`), so a crash mid-migration loses nothing.
@@ -61,7 +61,7 @@ No child directory has an EGM.md.
   - `AppFontCatalog.factoryUISize` (14) is deliberately not `defaultUISize` (16). The latter is the layout reference that `textScale` and `ui(fitting:)` divide by.
 - Themes [ThemeLibrary.swift]
   - `SavedTheme.validated()` requires version 1, a trimmed name of 1 to 80 characters, `#RRGGBB` for accent, background, and foreground, and contrast in 0...100. `importTheme` always replaces the incoming id with a fresh UUID so an import cannot overwrite a built-in or another saved theme.
-  - `ThemePreset.presets` ids must stay distinct from `defaultLight` and `defaultDark` except `sparkblue`. The code documents a test for this, and Codex values are named literals, not aliases of the default.
+  - `ThemePreset.presets` ids must stay distinct from `defaultLight` and `defaultDark` except `macos`. The code documents a test for this, and Codex values are named literals, not aliases of the default.
   - `applyPreset` preserves the current font choices. A single-mode apply clears `selectedThemeID`.
 - Type scale [AppFontCatalog.swift, ThemedFont.swift]
   - Text size is by `AppFontStep` role only. A numeric size is allowed only as a layout-derived value through `themedFont(fitting:)`. A repeated constant belongs as a new step.
@@ -71,7 +71,9 @@ No child directory has an EGM.md.
 - Contrast and status [AppStatusColors.swift, AppContrast.swift]
   - Status hexes are fixed per mode and per Increase Contrast, and are not derived from the accent. They must clear AA on every preset surface. `AppStatusColorTests` pins this, and DESIGN.md plus `derive_tokens.py` must change with any status hex. Status is never color alone, so pair it with a glyph or a word.
   - Surfaces for contrast must be read from the drawn color with `AppContrast.hex(of:)`, never rebuilt with `blend`, because `NSColor.blended` is not an sRGB mix.
-  - `accentText` darkens the light-mode accent toward black in 2% steps until 4.5:1 on the composer fill. Spark Blue light has a named companion (`#1A64CC`). The focus edge uses the accent only if it reaches 3:1 on every surface, else the foreground.
+  - `accentText` moves the accent toward black (light) or white (dark) in 2% steps until 4.5:1 on every surface.
+  - `prominentFill` darkens the accent until a white label reaches 4.5:1, except where AppKit switches to a black label on its own (white under `blackLabelCeiling`, measured).
+  - `AppThemeInjector` sets `.accentColor`, not `.tint`. A scene tint colors every bordered button, menu and picker, and repaints destructive red. Spark Blue light has a named companion (`#1A64CC`). The focus edge uses the accent only if it reaches 3:1 on every surface, else the foreground.
 - Motion [TurboSparkMotion.swift, AppAttention.swift, AppProgressBar.swift]
   - Every animation resolves Reduce Motion through `AppearanceManager.shouldReduceMotion` (the app setting first, the system setting for `.system`). Direct `withAnimation` calls bypass it, so use `TSMotion.animate` and `tsAnimation`.
   - Looping animations use `phaseAnimator` or `keyframeAnimator` owned by the view, so they stop when the view leaves.

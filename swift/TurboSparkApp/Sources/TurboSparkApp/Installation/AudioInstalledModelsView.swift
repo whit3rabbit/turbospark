@@ -212,14 +212,7 @@ struct AudioInstalledHeaderView: View {
 
     var body: some View {
         AppAdaptiveHeader {
-            VStack(alignment: .leading, spacing: 8) {
-                ModelWorkspaceSwitcher(model: model)
-                ModelWorkspaceTitle(
-                    systemImage: "waveform",
-                    title: Text("Installed Models", bundle: .module),
-                    badge: Text("LOCAL STORAGE", bundle: .module),
-                    summary: summary)
-            }
+            ModelHeaderLeading(model: model, summary: summary)
         } actions: {
             rescanButton.appAction(.secondary)
             addLocalMenu

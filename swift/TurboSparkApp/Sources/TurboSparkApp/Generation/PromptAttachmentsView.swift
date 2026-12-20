@@ -146,7 +146,7 @@ struct PromptAttachmentChipView: View {
         .padding(.trailing, 6)
         .padding(.vertical, 5)
         .background(
-            isPreviewing ? AnyShapeStyle(theme.accent.opacity(0.12)) : AnyShapeStyle(.appElevated),
+            isPreviewing ? AnyShapeStyle(theme.accentTint) : AnyShapeStyle(.appElevated),
             in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
         )
         .overlay {

@@ -11,8 +11,7 @@ struct FanReadoutView: View {
     @ObservedObject var model: AppModel
     /// False when this readout is FIRST in the strip. The divider travels
     /// with the readout so an absent fan controller leaves no dangling mark,
-    /// which inverts once nothing precedes it: memory and CPU moved to the
-    /// top bar, so the left group can now start here.
+    /// which inverts once nothing precedes it.
     var showsLeadingDivider: Bool = true
     @State private var showsControls = false
 
@@ -38,7 +37,7 @@ struct FanReadoutView: View {
     /// each fan individually.
     private var rpmText: String {
         guard let fanList = fans.status?.fans, let peak = fanList.map(\.actualRPM).max() else {
-            return "\u{2014}"
+            return MetricFormat.placeholder
         }
         return "\(peak.formatted()) RPM"
     }

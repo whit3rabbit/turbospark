@@ -211,7 +211,7 @@ public struct McpServerEditorSheet: View {
                     .foregroundStyle(testIsError ? theme.warning : theme.accent)
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(testIsError ? theme.warning.opacity(0.12) : theme.accent.opacity(0.12))
+                    .background(testIsError ? theme.warning.opacity(0.12) : theme.accentTint)
                     .clipShape(RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
             }
 

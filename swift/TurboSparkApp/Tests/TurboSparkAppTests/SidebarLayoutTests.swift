@@ -8,26 +8,21 @@ final class SidebarLayoutTests: XCTestCase {
     private func flat(_ groups: [[Section]]) -> [Section] { groups.flatMap { $0 } }
 
     func testDefaultGroupsPutTheMostUsedFirst() {
-        let groups = SidebarLayout.default.groups(includesChat: true)
+        let groups = SidebarLayout.default.groups()
         XCTAssertEqual(
             groups,
             [[.chat, .humanize, .server, .modelManager], [.images, .audio], [.files]])
     }
 
-    func testChatIsOmittedWhenTheSwitcherOwnsIt() {
-        let groups = SidebarLayout.default.groups(includesChat: false)
-        XCTAssertEqual(groups.first, [.humanize, .server, .modelManager])
-    }
-
     func testDiscoverIsNeverARow() {
-        XCTAssertFalse(flat(SidebarLayout.default.groups(includesChat: true)).contains(.modelHub))
+        XCTAssertFalse(flat(SidebarLayout.default.groups()).contains(.modelHub))
         XCTAssertEqual(Section.modelHub.navigationRow, .modelManager)
     }
 
     func testPinMovesASectionToTheTopGroupAfterChat() {
         var layout = SidebarLayout.default
         layout.pin(.audio)
-        let groups = layout.groups(includesChat: true)
+        let groups = layout.groups()
         XCTAssertEqual(groups[0], [.chat, .audio, .humanize, .server, .modelManager])
         XCTAssertEqual(groups[1], [.images])
         layout.unpin(.audio)
@@ -53,7 +48,7 @@ final class SidebarLayoutTests: XCTestCase {
     func testHideAndShowRoundTrip() {
         var layout = SidebarLayout.default
         layout.hide(.files)
-        XCTAssertFalse(flat(layout.groups(includesChat: true)).contains(.files))
+        XCTAssertFalse(flat(layout.groups()).contains(.files))
         XCTAssertEqual(layout.hiddenSections, [.files])
         layout.show(.files)
         XCTAssertEqual(layout, .default)
@@ -62,8 +57,8 @@ final class SidebarLayoutTests: XCTestCase {
     func testTheSectionBeingShownStaysListedEvenIfHidden() {
         var layout = SidebarLayout.default
         layout.hide(.images)
-        XCTAssertFalse(flat(layout.groups(includesChat: true)).contains(.images))
-        XCTAssertTrue(flat(layout.groups(includesChat: true, keeping: .images)).contains(.images))
+        XCTAssertFalse(flat(layout.groups()).contains(.images))
+        XCTAssertTrue(flat(layout.groups(keeping: .images)).contains(.images))
     }
 
     func testHidingAPinnedSectionUnpinsIt() {
@@ -78,9 +73,9 @@ final class SidebarLayoutTests: XCTestCase {
         XCTAssertTrue(layout.canMove(.audio, by: -1))
         XCTAssertFalse(layout.canMove(.audio, by: 1))
         layout.move(.audio, by: -1)
-        XCTAssertEqual(layout.groups(includesChat: true)[1], [.audio, .images])
+        XCTAssertEqual(layout.groups()[1], [.audio, .images])
         layout.move(.audio, by: 1)
-        XCTAssertEqual(layout.groups(includesChat: true)[1], [.images, .audio])
+        XCTAssertEqual(layout.groups()[1], [.images, .audio])
     }
 
     func testChatNeverMovesAndOtherRowsStayBelowIt() {
@@ -89,26 +84,26 @@ final class SidebarLayoutTests: XCTestCase {
         XCTAssertFalse(layout.canMove(.humanize, by: -1), "Chat holds the first slot")
         layout.move(.modelManager, by: -1)
         layout.move(.modelManager, by: -1)
-        XCTAssertEqual(layout.groups(includesChat: true)[0], [.chat, .modelManager, .humanize, .server])
+        XCTAssertEqual(layout.groups()[0], [.chat, .modelManager, .humanize, .server])
     }
 
     func testPinsReorderAmongPinsOnly() {
         var layout = SidebarLayout.default
         layout.pin(.files)
         layout.pin(.audio)
-        XCTAssertEqual(layout.groups(includesChat: true)[0].prefix(3), [.chat, .files, .audio])
+        XCTAssertEqual(layout.groups()[0].prefix(3), [.chat, .files, .audio])
         layout.move(.audio, by: -1)
-        XCTAssertEqual(layout.groups(includesChat: true)[0].prefix(3), [.chat, .audio, .files])
+        XCTAssertEqual(layout.groups()[0].prefix(3), [.chat, .audio, .files])
         XCTAssertFalse(layout.canMove(.audio, by: -1), "the first pin cannot pass into other rows")
     }
 
     func testDropBeforeReordersWithinARegion() {
         var layout = SidebarLayout.default
         layout.move(.audio, before: .images)
-        XCTAssertEqual(layout.groups(includesChat: true)[1], [.audio, .images])
+        XCTAssertEqual(layout.groups()[1], [.audio, .images])
         layout.move(.audio, before: .files)
         XCTAssertEqual(
-            layout.groups(includesChat: true)[1], [.audio, .images],
+            layout.groups()[1], [.audio, .images],
             "a drop onto another group is ignored")
     }
 

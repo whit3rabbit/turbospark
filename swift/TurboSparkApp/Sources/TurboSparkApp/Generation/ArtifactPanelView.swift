@@ -59,7 +59,7 @@ struct ArtifactPanelView: View {
             }
             content
         }
-        .background(TurboSparkTheme.barBackgroundColor(isDark: theme.isDark))
+        .background(.appPage)
         // Esc leaves an earlier version first, then closes the panel.
         .onExitCommand { if viewedVersion != nil { showCurrent() } else { close() } }
         .sheet(isPresented: $isMaximized) { maximizedSheet }
@@ -610,7 +610,7 @@ struct ArtifactPanelView: View {
             content
         }
         .frame(minWidth: 700, idealWidth: 1100, maxWidth: 1400, minHeight: 500, idealHeight: 800, maxHeight: 1000)
-        .background(TurboSparkTheme.barBackgroundColor(isDark: theme.isDark))
+        .background(.appPage)
     }
 
     // MARK: - Actions

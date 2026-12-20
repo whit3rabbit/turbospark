@@ -116,7 +116,7 @@ public struct ThemeConfigCardView: View {
                     .font(theme.ui(.small, weight: .bold))
                     .padding(.horizontal, 4)
                     .padding(.vertical, 2)
-                    .background(theme.accent.opacity(0.15))
+                    .background(theme.accentTint)
                     .clipShape(RoundedRectangle(cornerRadius: AppMetrics.controlRadius))
                     .accessibilityHidden(true)
 

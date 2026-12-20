@@ -208,7 +208,7 @@ body {
 .ts-rail {
   display: flex; flex-direction: column; align-items: center; gap: var(--space-4);
   width: var(--rail-width); padding: var(--space-6) 0 var(--space-8);
-  background: var(--rail); border-inline-end: 0.5px solid var(--hairline);
+  background: var(--sidebar); border-inline-end: 0.5px solid var(--hairline);
 }
 .ts-rail-item {
   appearance: none; position: relative; display: grid; place-items: center;

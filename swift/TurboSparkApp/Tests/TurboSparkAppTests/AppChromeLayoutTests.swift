@@ -180,4 +180,11 @@ final class AppChromeLayoutTests: XCTestCase {
             AppChromeLayout.rightColumnWidth(.inspector, isExpandedWorktree: true),
             AppChromeLayout.expandedInspectorWidth)
     }
+
+    /// The floor assumes the sidebar's opening width, so a divider dragged
+    /// narrower never asks for a bigger window, and the limits must bracket it.
+    func testTheSidebarOpensBetweenItsDragLimits() {
+        XCTAssertLessThan(AppChromeLayout.sidebarPanelMinimumWidth, AppChromeLayout.sidebarPanelWidth)
+        XCTAssertGreaterThan(AppChromeLayout.sidebarPanelMaximumWidth, AppChromeLayout.sidebarPanelWidth)
+    }
 }

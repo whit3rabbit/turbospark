@@ -5,6 +5,7 @@ import SwiftUI
 @MainActor
 struct TypeSafePlaygroundView: View {
     @ObservedObject var model: AppModel
+    @Environment(\.appTheme) private var theme
     @State private var draft = TypeSafePlaygroundDraft()
     @State private var rawJSON = ""
     @State private var mode: EditorMode = .form
@@ -64,8 +65,8 @@ struct TypeSafePlaygroundView: View {
             // or a large text size would squeeze the request editor.
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 14) {
-                    examplePanel.frame(width: 180)
-                    requestPanel.frame(minWidth: 380, maxWidth: .infinity)
+                    examplePanel.frame(width: (180 * AppMetrics.textScale(theme)).rounded())
+                    requestPanel.frame(minWidth: (380 * AppMetrics.textScale(theme)).rounded(), maxWidth: .infinity)
                 }
                 VStack(alignment: .leading, spacing: 14) {
                     examplePanel

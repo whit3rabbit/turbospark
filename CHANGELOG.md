@@ -40,7 +40,27 @@ when this file gets updated relative to the version bump and the tag.
   on two test prompts of three. A number you pass is used as given.
 - Mistral 5 chat format: `[THINK]` reasoning and named `[TOOL_CALLS]`.
 
+### Fixed
+- macOS app: sidebar rows no longer move when Chat is opened or left.
+- macOS app: the label on blue buttons is readable on every built-in theme. It
+  was as low as 2.7:1 in Spark Blue dark.
+- macOS app: window titles follow the language picked in the app, and picking a
+  right-to-left language no longer misplaces the toolbar before a relaunch.
+- macOS app: destructive buttons are red again instead of the accent color.
+
 ### Changed
+- macOS app: the window uses the system's own toolbar, sidebar and title.
+  macOS 26 draws them in Liquid Glass, earlier versions in their own material.
+  The sidebar can be dragged to any width from 220 to 360 points, and every
+  section shows its name in the title bar. Memory, CPU and generation progress
+  moved from the top bar to the status strip.
+- macOS app: Settings is laid out like System Settings, with search at the top
+  of its sidebar.
+- macOS app: new default theme, macOS: neutral surfaces and the system blue.
+  Spark Blue is still in Settings > Appearance, and installs that already have
+  a saved appearance keep their theme.
+- macOS app: secondary buttons, menus and pickers are neutral, so blue marks
+  the main action. Sidebar selection is gray with a blue icon.
 - The prompt section for interactive cards costs about 4,200 tokens per
   request, up from 2,300. The setting is still off by default.
 - Charts use eight colors chosen to stay apart for color-blind readers, in

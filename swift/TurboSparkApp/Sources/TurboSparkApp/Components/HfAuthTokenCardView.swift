@@ -74,7 +74,7 @@ public struct HfAuthTokenCardView: View {
                             .font(theme.ui(.tiny, weight: .medium))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(theme.accent.opacity(0.15))
+                            .background(theme.accentTint)
                             .foregroundStyle(theme.accent)
                             .clipShape(Capsule())
 

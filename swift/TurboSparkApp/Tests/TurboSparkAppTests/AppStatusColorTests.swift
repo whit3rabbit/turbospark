@@ -115,7 +115,7 @@ final class AppStatusColorTests: XCTestCase {
         XCTAssertEqual(AppContrast.hex(of: AppThemeColor.appSuccess.resolve(in: environment)), "#00694A")
         XCTAssertEqual(AppContrast.hex(of: AppThemeColor.appWarning.resolve(in: environment)), "#805300")
         XCTAssertEqual(AppContrast.hex(of: AppThemeColor.appDanger.resolve(in: environment)), "#B50012")
-        XCTAssertEqual(AppContrast.hex(of: AppThemeColor.appAccentText.resolve(in: environment)), "#1A64CC")
+        XCTAssertEqual(AppContrast.hex(of: AppThemeColor.appAccentText.resolve(in: environment)), "#006CDA")
 
         environment.appTheme = theme(.defaultDark, isDark: true, highContrast: true)
         XCTAssertEqual(AppContrast.hex(of: AppThemeColor.appDanger.resolve(in: environment)), "#FFC0BC")
@@ -126,30 +126,43 @@ final class AppStatusColorTests: XCTestCase {
     // MARK: Accent as text
 
     func testSparkBlueLightAccentWasUnderTheTextFloorAndTheCompanionClears() {
-        let t = theme(.defaultLight, isDark: false)
-        XCTAssertLessThan(AppContrast.ratio("#1D6FE0", t.composerBackgroundHex), 4.5)
+        let t = theme(.sparkLight, isDark: false)
+        XCTAssertLessThan(AppContrast.ratio("#1D6FE0", AppContrast.hex(of: t.elevatedSurface)), 4.5)
         XCTAssertEqual(AppContrast.hex(of: t.accentText), "#1A64CC")
         for (surfaceName, surface) in surfaces(t) {
             XCTAssertGreaterThanOrEqual(AppContrast.ratio("#1A64CC", surface), 4.5, surfaceName)
         }
     }
 
-    func testAccentTextClearsTheFloorOnEveryPresetAndKeepsDarkAccents() {
+    func testAccentTextClearsTheFloorOnEverySurfaceOfEveryPreset() {
         for (name, config, isDark) in themes {
             let t = theme(config, isDark: isDark)
             let text = AppContrast.hex(of: t.accentText)
-            if isDark {
-                XCTAssertEqual(text, config.accentHex.uppercased(), "\(name): dark keeps the accent")
-            }
-            // A preset whose own accent is already under the floor (a
-            // deliberate low-contrast accent in dark) is a different
-            // question; light accents must always clear it.
-            if !isDark {
+            for (surfaceName, surface) in surfaces(t) {
                 XCTAssertGreaterThanOrEqual(
-                    AppContrast.ratio(text, t.composerBackgroundHex), 4.5,
-                    "\(name): \(text) on composer")
+                    AppContrast.ratio(text, surface), 4.5, "\(name): \(text) on \(surfaceName)")
+            }
+            // Moved only when the accent itself misses the floor.
+            if AppContrast.ratio(config.accentHex, AppContrast.hex(of: t.elevatedSurface)) >= 4.5,
+               config.accentHex.uppercased() != AppAccentText.sparkBlueLightAccent {
+                XCTAssertEqual(text, config.accentHex.uppercased(), name)
             }
         }
+    }
+
+    /// AppKit labels a prominent button in white unless the fill is very
+    /// light, and does not check the result.
+    func testProminentFillCarriesItsLabelOnEveryPreset() {
+        for (name, config, isDark) in themes {
+            let fill = AppContrast.hex(of: theme(config, isDark: isDark).prominentFill)
+            let white = AppContrast.ratio("#FFFFFF", fill)
+            if white < AppAccentText.blackLabelCeiling {
+                XCTAssertGreaterThanOrEqual(AppContrast.ratio("#000000", fill), 4.5, name)
+            } else {
+                XCTAssertGreaterThanOrEqual(white, 4.5, "\(name): \(fill)")
+            }
+        }
+        XCTAssertLessThan(AppContrast.ratio("#FFFFFF", ThemeModeConfig.defaultDark.accentHex), 4.5)
     }
 
     func testCustomLightAccentIsDarkenedJustEnough() {

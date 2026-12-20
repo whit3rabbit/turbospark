@@ -34,7 +34,7 @@ struct InstalledModelOrganizationCardView: View {
                         }
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
-                        .background(.appAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+                        .background(.appAccentTint, in: RoundedRectangle(cornerRadius: 4))
                         .foregroundStyle(.appAccentText)
                     }
 

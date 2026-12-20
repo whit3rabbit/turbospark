@@ -35,7 +35,7 @@ struct BrowserPermissionApprovalView: View {
                 } label: {
                     Text("Approve Once", bundle: .module)
                 }
-                .buttonStyle(.borderedProminent)
+                .appAction(.primary)
 
                 Button {
                     handle(onAlwaysAllow())

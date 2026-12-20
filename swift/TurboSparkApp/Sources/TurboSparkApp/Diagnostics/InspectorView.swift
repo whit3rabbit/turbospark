@@ -48,11 +48,11 @@ struct InspectorView: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
-        .frame(height: AppChromeLayout.topBarHeight)
+        .frame(height: AppChromeLayout.paneHeaderHeight)
         // Mode from the environment, not the static accessor: that one reads
         // NSApp.effectiveAppearance, which does not follow
         // `.preferredColorScheme` (DESIGN.md section 4, Gotcha 36).
-        .background(TurboSparkTheme.barBackgroundColor(isDark: theme.isDark))
+        .background(.appPage)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(.appBorder)

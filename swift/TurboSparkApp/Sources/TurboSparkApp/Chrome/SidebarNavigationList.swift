@@ -6,25 +6,20 @@ import SwiftUI
 ///
 /// Every destination is a visible row, grouped (main, create, workspace) and
 /// separated by hairlines: primary navigation does not hide in a pop-up
-/// (HIG, Sidebars). Discover is a mode of Models, so it lights the Models row.
+/// (HIG, Sidebars). Selection reads as it does in Finder, a neutral fill under
+/// an accent symbol, so the accent stays free for the one primary action. Discover is a mode of Models, so it lights the Models row.
 @MainActor
 struct SidebarNavigationList: View {
     @Environment(\.appTheme) private var theme
     @ObservedObject var model: AppModel
-    /// When embedded inside `ChatSidebarView`, the top `[Chat | Projects]`
-    /// switcher already owns Chat, so omitting the redundant `Chat` row saves
-    /// a row of vertical height.
-    var includesChat = true
     @ObservedObject private var keybinds = KeybindOverrideStore.shared
     @State private var hoveredSection: AppModel.AppNavigationSection?
     @ObservedObject private var layoutStore = SidebarLayoutStore.shared
 
-    /// Rows per group in the user's arrangement, with Chat left out when the
-    /// switcher owns it. Empty groups are dropped so no stray divider is drawn,
-    /// and the section being shown is always listed.
+    /// Rows per group in the user's arrangement. Empty groups are dropped so
+    /// no stray divider is drawn, and the section being shown is always listed.
     private var groups: [[AppModel.AppNavigationSection]] {
-        layoutStore.layout.groups(
-            includesChat: includesChat, keeping: model.activeSection.navigationRow)
+        layoutStore.layout.groups(keeping: model.activeSection.navigationRow)
     }
 
     var body: some View {
@@ -46,20 +41,20 @@ struct SidebarNavigationList: View {
         let isHovered = hoveredSection == section
 
         return Button {
-            TSMotion.animate(TSMotion.select) {
-                model.activeSection = section
-            }
+            // Plain assignment: the list animates its own highlight below. A
+            // `withAnimation` here cross-faded the old pane into the new one.
+            model.activeSection = section
         } label: {
             HStack(spacing: 9) {
                 Image(systemName: isSelected ? section.selectedSystemImage : section.systemImage)
                     .font(theme.ui(.small, weight: .medium))
-                    .foregroundStyle(isSelected ? theme.accentText : theme.secondaryText)
+                    .foregroundStyle(theme.accentText)
                     .frame(width: 18 * theme.sidebarScale)
                     .accessibilityHidden(true)
 
                 Text(LocalizedStringKey(section.title), bundle: .module)
-                    .font(theme.ui(.small, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? theme.foreground : theme.secondaryText)
+                    .font(theme.ui(.small, weight: isSelected ? .medium : .regular))
+                    .foregroundStyle(theme.foreground)
                     .lineLimit(1)
                     .truncationMode(.tail)
 
@@ -70,10 +65,7 @@ struct SidebarNavigationList: View {
             .frame(minHeight: theme.sidebarRowHeight - 2)
             .background {
                 RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? theme.selection
-                            : theme.foreground.opacity(isHovered ? 0.07 : 0))
+                    .fill(theme.sidebarRowFill(isSelected: isSelected, isHovered: isHovered))
             }
             .contentShape(RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
         }
@@ -122,7 +114,6 @@ struct SidebarFooterView: View {
                             RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
                                 .fill(theme.foreground.opacity(isSettingsHovered ? 0.07 : 0))
                         }
-                        .rotationEffect(.degrees(isSettingsHovered ? 30 : 0))
                         .contentShape(RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
                 }
                 .buttonStyle(TSPressScaleStyle(scale: 0.92))

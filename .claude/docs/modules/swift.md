@@ -51,7 +51,7 @@ swift/
     +-- Sources/TurboSparkApp/
     |   +-- App/                     # @main scene, RootView, AppSettingsView
     |   +-- Chrome/                  # AppSidebarView, NavigationRailView,
-    |   |                            # ProfileMenuButton, TopBarView,
+    |   |                            # ProfileMenuButton, MainToolbar,
     |   |                            # StatusBarView, ModelLoaderControl
     |   +-- Files/                   # AttachmentImporter, FilePreviewView,
     |   |                            # FilesSectionView
@@ -408,69 +408,46 @@ keeps resolving.
 
 17. **THE WINDOW IS FOUR CHROME BANDS AND EACH ONE OWNS ONE QUESTION.**
     `RootView` is a sidebar (the section rail, and a section's panel when it has one),
-    a top bar (what the machine is doing),
-    the working panes, and a status strip (context fill, fans, tok/s,
-    tokens, thermal, memory pressure). "Which model, is it loaded" is NOT a
-    top-bar question since 2026-09-09: `ModelLoaderControl` moved under the
+    the system toolbar (what this window is, what you can do in it),
+    the working panes, and a status strip (memory, CPU, GPU wait, phase,
+    context fill, fans, tok/s, tokens, thermal). "Which model, is it loaded"
+    is NOT a toolbar question since 2026-09-09: `ModelLoaderControl` moved under the
     prompt composer, in a compact one-line density, and is chat-scoped
     rather than window-scoped -- so it is absent from the Files, Installed,
     Discover and Server sections by design.
 
-    **THE LEFT BAND IS A RAIL PLUS A CONTEXTUAL PANEL, AND IT IS ONE SURFACE.**
-    History: a permanent 52pt rail beside a 260pt chat sidebar read as two
-    vertical bars, so from 2026-09-09 to 2026-10-15 the band was ONE column in
-    two presentations (labeled section rows over the chat list, or the rail).
-    Those labeled rows cost about 300pt of chat history, so since 2026-10-15
-    `AppSidebarView` is the rail (`NavigationRailView`, always on screen)
-    plus the selected section's panel (`ChatSidebarView` for Chat,
-    `AudioSidebarPanel` for Audio, and the Images, Installed and API modes
-    that used to be in-pane switchers; `AppNavigationSection.hasSidebarPanel`).
-    A mode moved into a panel lives on `AppModel` and the pane drops its own
-    switcher, so there is one control per choice.
-    Three rules keep it from regressing into the old two-bar look. **The
-    panel never repeats the section list**: the rail answers "where", the
-    panel only "what is in it". **One surface**: while a panel is shown the
-    rail takes `sidebarBackgroundColor` and draws a 0.5pt hairline as an
-    overlay. **Navigation never hides**: Cmd+B and Ctrl+Cmd+S hide the
-    PANEL, never the rail, and do nothing (menu item disabled, top-bar toggle
-    hidden) in rail-only sections. Consequences. The window floor is
-    `leftChromeWidth(isPanelVisible:)` = rail + panel when shown, and
-    `isPanelVisible` is `RootView`'s ONE predicate (preference AND
-    `hasSidebarPanel`): gating the floor on the raw preference reserves an
-    empty 260pt in Files, and `RootWindowLayoutTests` holds that. The
-    profile menu (`ProfileMenuButton`) and Settings gear live at the foot of
-    the rail, the only chrome present in every section; the temporary-chat
-    button (`GhostChatButton`) sits beside the chat panel's tabs. Every
-    panel but Chat's lists destinations, so its rail item is a button when
-    the panel will show and falls back to a menu of the same destinations
-    (`AudioDestinationMenu`, `SidebarModeMenu`) when the preference hides
-    it. Without the menu, hiding the panel strands those modes.
+    **THE SHELL IS THE SYSTEM'S SINCE 2026-12-19.** `RootView` is a
+    `NavigationSplitView` with `MainToolbar` and `WindowTitle`. It replaced a
+    hand-drawn top bar and `.hiddenTitleBar`, which had to imitate the traffic
+    light gap, overflow, and right-to-left placement, and could never draw
+    Liquid Glass. Four rules hold it:
 
-    **The top bar is THREE GROUPS, and the middle one is `.fixedSize()`.**
-    It used to be one left-aligned run, on the reasoning that the phase
-    indicator appears and disappears once per turn and a centred model
-    loader would slide every time it does. Since 2026-09-07 the bar is a
-    leading group (sidebar toggle, phase indicator, git pill), a fixed-size
-    `ChromeTelemetryView` in the centre, and a trailing group (inspector
-    toggle). Both outer groups are `frame(maxWidth: .infinity)`, so an
-    HStack splits the slack evenly and the centre does not move. **KEEP THE
-    TRAILING GROUP'S FLEXIBLE FRAME even though one control is left in it**
-    -- it is half of what holds the centre still, and it looks exactly like
-    the kind of wrapper a cleanup deletes. The original hazard is still
-    real: it is the LAYOUT that defuses it, so keep the `.fixedSize()` and
-    both flexible frames if you touch that band.
+    - **No `.clipped()` on the split view.** It zeroes the top safe area, so
+      both columns slide under the toolbar. Panes clip themselves.
+    - **`.navigationSplitViewColumnWidth` goes outermost on the column.** Under
+      `.toolbar(removing:)` it is ignored and the sidebar opens at 144pt.
+    - **Window titles are `String`s.** The title bar resolves a `Text` in the
+      process's launch language, not the picked one.
+    - **Columns take `LayoutDirection.window`**, the direction the title bar
+      was launched with, and their contents take the language's. Otherwise
+      picking Arabic mid-session puts the title over the sidebar.
 
-    **`ChromeTelemetryView` polls memory and CPU on the same 2-second timer
-    the status strip used, and that is the whole reason it is allowed up
-    there.** The strip's old `memoryReadout` and `cpuReadout` were deleted
-    when it landed, along with their `memoryHistory`/`cpuHistory` buffers
-    (nothing else read them, so the graph mode lost those two sparklines and
-    keeps the throughput one). Per-TOKEN numbers -- tok/s and the token
-    count -- stay in the strip, because a number that updates per token
-    pulls the eye and that is what the original note was about. Do not move
-    those up. `FanReadoutView` carries its own LEADING divider and now takes
-    `showsLeadingDivider:`, because with memory and CPU gone it can be first
-    in the strip.
+    **ONE COLUMN, NAVIGATION FIRST.** Expanded, the sidebar is
+    `SidebarPanelSurface`: `SidebarNavigationList` at the top in EVERY
+    section, then the section's panel, then the profile footer. Collapsed, the
+    52pt rail (`NavigationRailView`) stands in the detail column, so navigation
+    never hides. A panel never draws the section rows or puts its own controls
+    above them: Chat did both, and every row moved about 46pt when Chat was
+    opened or left (`RootWindowLayoutTests`). A mode listed in a panel lives on
+    `AppModel` and the pane drops its own switcher, so there is one control
+    per choice. On the rail those items are menus of the same destinations
+    (`AudioDestinationMenu`, `SidebarModeMenu`). Without the menu, hiding the
+    sidebar strands those modes.
+
+    **LIVE NUMBERS STAY IN THE STATUS STRIP.** `ChromeTelemetryView` and
+    `GenerationPhaseIndicator` moved there from the old top bar. A toolbar item
+    that changes re-lays-out the toolbar, and a number that updates per token
+    pulls the eye.
 
     The rail carries eight sections (Chat: 1, Images: 2, Files: 3, Installed: 4,
     Discover: 5, API: 6, Audio: 7, Humanize: 8); `testEverySectionHasAUniqueTitleAndShortcut`
@@ -487,10 +464,7 @@ keeps resolving.
 
     The right column is one slot, not two: `previewAttachment != nil` takes
     it from the inspector, which is why `.toggleInspector` closes the
-    preview first. And the window is `.hiddenTitleBar`, so the system still
-    draws the traffic lights over the content at roughly x = 13 to 66;
-    `AppChromeLayout.trafficLightClearance` keeps the top bar's first
-    control clear of them.
+    preview first.
 
 18. **`TextEditor` HAS NO INTRINSIC HEIGHT, AND THE TWO OBVIOUS WAYS TO GIVE
     IT ONE BOTH SILENTLY PICK THE MAXIMUM.** It is greedy vertically, so an

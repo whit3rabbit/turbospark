@@ -14,9 +14,11 @@ import SwiftUI
 /// text-size setting reach every surface built from these.
 enum AppMetrics {
     /// Corner radius of a text field, chip or small control surface.
-    static let controlRadius: CGFloat = 7
+    static let controlRadius: CGFloat = 8
     /// Corner radius of a card, editor or grouped panel.
-    static let cardRadius: CGFloat = 10
+    static let cardRadius: CGFloat = 12
+    /// Corner radius of a floating panel, concentric with the window's own.
+    static let panelRadius: CGFloat = 18
     /// Gap between actions in a header row.
     static let actionSpacing: CGFloat = 8
 
@@ -73,11 +75,11 @@ extension View {
     fileprivate func appActionTreatment(_ role: AppActionRole, size: ControlSize) -> some View {
         switch role {
         case .primary:
-            buttonStyle(.borderedProminent).controlSize(size).appControlLabelFont(size)
+            buttonStyle(.borderedProminent).controlSize(size).appControlLabelFont(size).appProminentTint()
         case .secondary:
             buttonStyle(.bordered).controlSize(size).appControlLabelFont(size)
         case .quiet:
-            buttonStyle(.borderless).controlSize(size).appControlLabelFont(size)
+            buttonStyle(.borderless).controlSize(size).appControlLabelFont(size).foregroundStyle(.appSecondary)
         case .destructive:
             buttonStyle(.bordered).controlSize(size).appControlLabelFont(size).foregroundStyle(.appDanger)
         }

@@ -10,7 +10,7 @@
     {
       "name": "hard-coded border opacity",
       "pattern": "\\.appBorder\\.opacity\\(",
-      "baseline": 2,
+      "baseline": 1,
       "fix": "stroke .appBorder as the theme gives it"
     },
     {

@@ -285,7 +285,7 @@ struct InteractiveQuestionCardView: View {
                     .themedFont(.tiny, weight: .bold)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(.appAccent.opacity(0.15), in: Capsule())
+                    .background(.appAccentTint, in: Capsule())
                     .foregroundStyle(.appAccent)
                 Text(question.question)
                     .themedFont(.base, weight: .medium)

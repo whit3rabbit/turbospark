@@ -3,15 +3,14 @@ import SwiftUI
 
 // Isolated explicitly: only body is isolated by the protocol on the
 // macOS 14 SDK (swift/CLAUDE.md Gotcha 45).
-/// The unified Chat & Projects sidebar panel.
+/// The Chat & Projects panel, hosted under the workspace navigation by
+/// `SidebarPanelSurface`. It never draws the navigation itself: a copy below
+/// these controls moved every row whenever Chat was opened or left.
 ///
-/// Layout (inspired by Claude Desktop):
-/// - Compact top bar: Chat/Projects switcher, collapsible Search icon, and
-///   temporary-chat toggle.
+/// Layout:
+/// - Chat/Projects switcher, the system's segmented control.
+/// - New chat, the collapsible Search icon, and the temporary-chat toggle.
 /// - Expandable inline filter field (hidden until the Search icon is clicked).
-/// - Primary "+ New chat" action button.
-/// - Labeled workspace navigation (`Images`, `Audio`, `Installed`, `More`) so
-///   every destination icon says what it does without a separate icon rail.
 /// - Clean, high-density Recents list (with a compact Inbox toggle) in Chat
 ///   mode, or collapsible Project groups in Projects mode.
 @MainActor
@@ -32,10 +31,22 @@ struct ChatSidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            topActionRow
+            tabSelector
                 .padding(.horizontal, 10)
-                .padding(.top, 6)
+                .padding(.top, 10)
                 .padding(.bottom, 6)
+
+            HStack(spacing: 2) {
+                if model.interactionMode == .chat {
+                    newChatButton
+                } else {
+                    Spacer(minLength: 0)
+                }
+                searchToggleButton
+                GhostChatButton(model: model)
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 4)
 
             if isSearchVisible || !searchText.isEmpty {
                 filterBar
@@ -43,16 +54,6 @@ struct ChatSidebarView: View {
                     .padding(.bottom, 6)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
-
-            if model.interactionMode == .chat {
-                newChatButton
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 4)
-            }
-
-            SidebarNavigationList(model: model, includesChat: false)
-
-            SidebarDivider()
 
             contentView
         }
@@ -120,54 +121,23 @@ struct ChatSidebarView: View {
         }
     }
 
-    // MARK: - Top Action Row
+    // MARK: - Mode and actions
 
-    private var topActionRow: some View {
-        HStack(spacing: 4) {
-            tabSelector
-            searchToggleButton
-            GhostChatButton(model: model)
-        }
-    }
-
+    /// The system's segmented control: two modes of one list.
     private var tabSelector: some View {
-        HStack(spacing: 2) {
+        Picker(selection: Binding(
+            get: { model.interactionMode },
+            set: { mode in TSMotion.animate(TSMotion.select) { model.setInteractionMode(mode) } })
+        ) {
             ForEach(AppModel.AppInteractionMode.allCases) { mode in
-                let isSelected = model.interactionMode == mode
-                Button {
-                    TSMotion.animate(TSMotion.select) {
-                        model.setInteractionMode(mode)
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: mode.systemImage)
-                            .font(theme.ui(.tiny, weight: .semibold))
-                        Text(LocalizedStringKey(mode.title), bundle: .module)
-                            .font(theme.ui(.tiny, weight: isSelected ? .semibold : .medium))
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
-                    .frame(minHeight: theme.sidebarRowHeight - 6)
-                    .foregroundStyle(isSelected ? theme.foreground : theme.secondaryText)
-                    .background(
-                        isSelected ? theme.selection : Color.clear,
-                        in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius - 1, style: .continuous)
-                    )
-                    .contentShape(.rect(cornerRadius: AppMetrics.controlRadius - 1))
-                }
-                .buttonStyle(.plain)
-                .help(Text(LocalizedStringKey(mode.title), bundle: .module))
-                .accessibilityLabel(Text(LocalizedStringKey(mode.title), bundle: .module))
-                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                Text(LocalizedStringKey(mode.title), bundle: .module).tag(mode)
             }
+        } label: {
+            Text("Mode", bundle: .module)
         }
-        .padding(2)
-        .background(.appElevated, in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
-                .stroke(.appBorder, lineWidth: 0.5)
-        )
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(maxWidth: .infinity)
     }
 
     private var searchToggleButton: some View {
@@ -417,7 +387,7 @@ struct ChatSidebarView: View {
             Text("New chat", bundle: .module)
                 .font(theme.ui(.small, weight: .medium))
         } icon: {
-            Image(systemName: "plus")
+            Image(systemName: "square.and.pencil")
                 .font(theme.ui(.small, weight: .medium))
                 .accessibilityHidden(true)
         }
@@ -464,22 +434,21 @@ struct ChatSidebarView: View {
         let layout = ChatSidebarLayout.make(
             sortedHistory: historyChats, searchText: searchText)
         if layout.isEmpty {
-            AppEmptyState(
-                systemImage: "bubble.left.and.bubble.right",
-                title: searchText.isEmpty ? Text("No chats yet", bundle: .module) : Text("No matching chats", bundle: .module),
-                message: searchText.isEmpty ? Text("Start a conversation to see history here", bundle: .module) : Text("Try a different search term", bundle: .module)
-            ) {
-                if searchText.isEmpty {
-                    Button {
-                        model.createChat()
-                    } label: {
-                        Text("New chat", bundle: .module)
-                    }
-                    .appAction(.secondary, size: .small)
-                    .disabled(model.isRunning)
-                }
+            // Text only: New chat sits a few points above this.
+            VStack(spacing: 4) {
+                (searchText.isEmpty ? Text("No chats yet", bundle: .module) : Text("No matching chats", bundle: .module))
+                    .font(theme.ui(.small, weight: .medium))
+                    .foregroundStyle(.appText)
+                (searchText.isEmpty ? Text("Start a conversation to see history here", bundle: .module)
+                                    : Text("Try a different search term", bundle: .module))
+                    .font(theme.ui(.tiny))
+                    .foregroundStyle(.appSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.vertical, 16)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 28)
+            .accessibilityElement(children: .combine)
         } else if !layout.isSearching {
             ForEach(layout.pinned) { chat in
                 ChatSidebarChatRowView(

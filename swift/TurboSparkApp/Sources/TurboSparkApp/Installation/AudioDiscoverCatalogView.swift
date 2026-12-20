@@ -45,11 +45,10 @@ struct AudioDiscoverCatalogView: View {
 
     private var header: some View {
         AppAdaptiveHeader {
-            ModelWorkspaceTitle(
-                systemImage: "waveform",
-                title: Text("Audio Models", bundle: .module),
-                badge: Text("Recommended", bundle: .module),
-                summary: Text("Show the pinned audio models this Mac can download", bundle: .module))
+            Text("Show the pinned audio models this Mac can download", bundle: .module)
+                .themedFont(.small)
+                .foregroundStyle(.appSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         } actions: {
             Button { controller.refreshModels() } label: {
                 Label { Text("Rescan", bundle: .module) } icon: { Image(systemName: "arrow.clockwise") }

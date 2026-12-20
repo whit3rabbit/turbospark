@@ -47,12 +47,9 @@ struct SidebarActionButtonStyle: ButtonStyle {
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, minHeight: theme.sidebarRowHeight, alignment: .leading)
-            .background(configuration.isPressed ? theme.selection : theme.surface,
-                        in: RoundedRectangle(cornerRadius: 7))
-            .overlay {
-                RoundedRectangle(cornerRadius: 7).stroke(.appBorder, lineWidth: 0.5)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 7))
+            .background(theme.foreground.opacity(configuration.isPressed ? 0.16 : 0.07),
+                        in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
             .opacity(isEnabled ? 1 : 0.5)
     }
 }

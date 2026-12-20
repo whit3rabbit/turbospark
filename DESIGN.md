@@ -78,7 +78,10 @@ Build from these instead of local variants. They live in
 | A live input level, or a waveform that fills as work completes | `AppLevelWaveform(levels:)`, `AppFillWaveform(fill:rippling:)` |
 | Mode, Text Size, Language pickers | `AppearanceModeOptions()`, `TextSizeOptions()`, `LanguageOptions()` |
 | A localized `String` value | `AppStrings.localized("Key")` |
-| A section's panel beside the icon rail | `SidebarModePanel(title:groupLabel:selection:)`, or `SidebarPanelList` with `SidebarPanelRow` (`Sources/Chrome/SidebarPanelList.swift`) |
+| A window toolbar command | a `ToolbarItem` in `MainToolbar`, with the same command in the menu bar; `ToolbarGap()` starts a new glass capsule |
+| A window's name | `WindowTitle` (strings from `AppStrings.localized`, never a pane header that repeats it) |
+| A prominent button with its own style | `.appProminentTint()`; `.appAction(.primary)` already applies it |
+| A section's content in the sidebar | `SidebarModePanel(title:groupLabel:selection:)`, or `SidebarPanelList` with `SidebarPanelRow` (`Sources/Chrome/SidebarPanelList.swift`) |
 | An animation from an action | `TSMotion.animate(TSMotion.pane) { ... }` |
 | An animation on a value | `.tsAnimation(TSMotion.hover, value:)` |
 | A live indicator (recording, active stage) | `.tsPulse(active:)` |
@@ -154,15 +157,30 @@ the app taking access, and macOS shows each prompt only once.
 ### Window structure
 
 - The main window is four chrome bands, each answering one question:
-  sidebar (where am I), top bar (what is the machine doing), working panes,
-  status strip. Do not add a fifth band or move a question between bands
+  sidebar (where am I), toolbar (what is this window, what can I do),
+  working panes, status strip (what is the machine doing). Do not add a fifth
+  band or move a question between bands
   (`.claude/docs/modules/swift.md` Gotcha 17).
+- The sidebar, toolbar, and title are the system's: `NavigationSplitView`,
+  `.toolbar`, `.navigationTitle`. That is what gives the app Liquid Glass on
+  macOS 26, vibrancy before it, overflow, and full-screen behavior. Never draw
+  a bar or a title row by hand, never hide the title bar, and put nothing in
+  the toolbar that changes per token.
+- Glass belongs to that functional layer and to floating panels
+  (`.appGlassSurface`). Cards, editors, and lists are never glass.
+- Columns follow the title bar's direction (`LayoutDirection.window`), and
+  what is inside them follows the picked language.
+- The sidebar's navigation rows hold one position in every section. Section
+  content goes below them, never above.
 - The workspace tab strip (`Chrome/WorkspaceTabStripView.swift`) is a row of
-  the top-bar band, not a fifth band: it answers "which project am I in", and
+  the working-panes band, not a fifth band: it answers "which project am I in", and
   it is drawn only while two or more tabs are open. Its badge is the
   strongest ZP-02 state among the project's chats, as a glyph plus VoiceOver
   text. Next and previous tab are Ctrl+Tab and Ctrl+Shift+Tab, because Cmd+W
   closes the window.
+- Settings is the same shape as System Settings: a split view with the search
+  field in the sidebar (`.searchable`), the shared `SidebarPanelRow`, and the
+  pane's name as the window title.
 - No window has a fixed frame. The main window enforces its minimum through
   `MainWindowMinimumSize`. The Settings window is resizable above
   `AppSettingsView.minimumSize` and opens at its default size through
@@ -316,8 +334,15 @@ Generate, and the take near its waveform and transcript.
   semantic shape styles `.appPage`, `.appSurface`, `.appElevated`, `.appText`,
   `.appSecondary`, `.appBorder`, `.appAccent`. These resolve per mode and per
   custom theme. `.appAccentText` is the accent where it is text or a glyph
-  (selected rail and sidebar icons, links): light mode darkens it to clear
-  4.5:1, dark modes keep the accent.
+  (selected rail and sidebar icons, links): light mode darkens it and dark
+  mode lightens it, only as far as 4.5:1 needs.
+- The accent means primary action, live state, or current place. The scene sets
+  it with `.accentColor`, not `.tint`: a scene tint colors every bordered
+  button, menu, and picker, and repaints destructive red. A primary button
+  fills with `theme.prominentFill`, so its white label always clears 4.5:1.
+- A selected sidebar row is a neutral fill (`theme.sidebarRowFill`) with an
+  accent glyph. The accent wash (`.appAccentTint`) marks an on chip or the
+  selected item of the collapsed rail.
 - Chart series use `.appCategory(1...8)` (`AppCategoricalPalette`), in that
   order. The order keeps neighbours apart for color-blind readers, so do not
   reorder or extend it. Four of the light hues are under 3:1 on white: always
@@ -334,7 +359,7 @@ Generate, and the take near its waveform and transcript.
   `NSApp.effectiveAppearance` does not move with `.preferredColorScheme`, so
   a static read in a view draws the wrong mode (Gotcha 36). In a view, call
   the mode-explicit form with the environment's mode
-  (`TurboSparkTheme.barBackgroundColor(isDark: theme.isDark)`) or use the
+  (`TurboSparkTheme.sidebarBackgroundColor(isDark: theme.isDark)`) or use the
   resolved theme (`theme.accent`), never the bare property
   (`TurboSparkTheme.barBackgroundColor`, `TurboSparkTheme.accentColor`).
 - `DesignTokenRatchetTests` counts the spellings above, hard-coded

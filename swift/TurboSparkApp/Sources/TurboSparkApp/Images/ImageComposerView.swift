@@ -21,7 +21,17 @@ struct ImageComposerView: View {
                 // The prompt is the pane's multi-line editor, so it takes the
                 // shared editor surface every other editor uses.
                 TextField(text: $model.promptText, axis: .vertical) {
-                    Text("Describe the image you want to create.", bundle: .module)
+                    Text(verbatim: "")
+                }
+                // Drawn here, not as the field's label: AppKit paints a
+                // vertical field's own placeholder in the full text color.
+                .overlay(alignment: .topLeading) {
+                    if model.promptText.isEmpty {
+                        Text("Describe the image you want to create.", bundle: .module)
+                            .foregroundStyle(.appSecondary)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                 }
                 .textFieldStyle(.plain)
                 .themedFont(.base)
