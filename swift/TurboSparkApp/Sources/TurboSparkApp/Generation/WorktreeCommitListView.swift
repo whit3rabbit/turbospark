@@ -127,7 +127,7 @@ public struct WorktreeCommitListView: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .background(
-            isSelected ? AnyShapeStyle(theme.accent.opacity(0.12)) : AnyShapeStyle(Color.clear),
+            isSelected ? AnyShapeStyle(theme.accentTint) : AnyShapeStyle(Color.clear),
             in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
         )
     }

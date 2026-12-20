@@ -91,6 +91,7 @@ fn the_reason_is_present_exactly_when_the_family_cannot_steer() {
         F::Deepseek2,
         F::Gemma3,
         F::Gemma2,
+        F::AceFlashLoop,
     ] {
         let dispatches = family_dispatches_steering(family);
         let reason = steering_unsupported_reason(family);
@@ -142,6 +143,7 @@ fn the_unsteerable_families_are_the_expected_ones() {
         F::Deepseek2,
         F::Gemma3,
         F::Gemma2,
+        F::AceFlashLoop,
     ]
     .into_iter()
     .filter(|f| !family_dispatches_steering(*f))
@@ -154,6 +156,7 @@ fn the_unsteerable_families_are_the_expected_ones() {
             F::Deepseek2,
             F::Gemma3,
             F::Gemma2,
+            F::AceFlashLoop,
         ]
     );
 }

@@ -20,14 +20,16 @@ import SwiftUI
 /// size or the Text Size setting, through the same descriptor math for every
 /// role. Factors are exact size/16 ratios so the rendered value at the
 /// default base is the integer the table promises after `scaled(by:)`'s
-/// rounding.
+/// rounding. No role draws under `AppFontCatalog.minimumTextSize`, so
+/// `.micro` at the default base is 10 and not the 9 its factor gives.
 ///
 /// | role | renders (16pt base) | plays |
 /// |---|---|---|
-/// | `.micro`   |  9 | overline chips, micro badges, chart ticks |
+/// | `.micro`   | 10 (floor) | overline chips, micro badges, chart ticks |
 /// | `.tiny`    | 11 | fine print, timestamps, dense metadata |
-/// | `.small`   | 12 | secondary rows, sidebar text |
+/// | `.small`   | 12 | secondary rows, sidebar group headers |
 /// | `.callout` | 14 | control text, card and sheet titles |
+/// | `.label`   | 15 | sidebar rows, table cells |
 /// | `.base`    | 16 | body text |
 /// | `.large`   | 17 | slightly emphasized body |
 /// | `.title3`  | 18 | section headings |
@@ -40,6 +42,7 @@ public enum AppFontStep: CaseIterable, Sendable {
     case tiny
     case small
     case callout
+    case label
     case base
     case large
     case title3
@@ -48,14 +51,15 @@ public enum AppFontStep: CaseIterable, Sendable {
     case hero
     case display
 
-    /// The multiplier applied to the user's base font size. Exactly
-    /// `renderedPointsAtDefaultBase / 16`.
+    /// The multiplier applied to the user's base font size, before the
+    /// `AppFontCatalog.minimumTextSize` floor.
     public var factor: CGFloat {
         switch self {
         case .micro: 0.5625
         case .tiny: 0.6875
         case .small: 0.75
         case .callout: 0.875
+        case .label: 0.9375
         case .base: 1.0
         case .large: 1.0625
         case .title3: 1.125
@@ -69,7 +73,7 @@ public enum AppFontStep: CaseIterable, Sendable {
     /// What this role renders at `AppFontCatalog.defaultUISize`. For tests
     /// and previews; call sites read the factor through the theme instead.
     public var renderedPointsAtDefaultBase: CGFloat {
-        AppFontCatalog.defaultUISize * factor
+        AppFontCatalog.legible(AppFontCatalog.defaultUISize * factor)
     }
 }
 
@@ -136,7 +140,8 @@ public struct AppFontDescriptor: Equatable, Hashable, Sendable {
     }
 
     /// The same font at a size relative to this one, for a surface that wants
-    /// a caption or a heading without leaving the chosen family.
+    /// a caption or a heading without leaving the chosen family. Never draws
+    /// under `AppFontCatalog.minimumTextSize`.
     ///
     /// `systemDesign` overrides the design only while this descriptor names
     /// the system face (see `resolved(size:weight:systemDesign:)`), so a
@@ -148,7 +153,7 @@ public struct AppFontDescriptor: Equatable, Hashable, Sendable {
         systemDesign: Font.Design? = nil
     ) -> Font {
         var copy = self
-        copy.size = (size * factor).rounded()
+        copy.size = AppFontCatalog.legible(size * factor)
         if let override { copy.weight = override }
         return copy.resolved(
             size: copy.size, weight: copy.weight, systemDesign: systemDesign)
@@ -172,6 +177,17 @@ public enum AppFontCatalog {
     /// defaults and scales as a whole when the user moves the base.
     public static let defaultUISize: CGFloat = 16
     public static let defaultCodeSize: CGFloat = 12
+
+    /// The smallest text Apple's guidelines allow on macOS. The floor sits here
+    /// rather than in the factors because the base moves: code text starts at
+    /// 12pt, where `.small` would draw at 9, and Text Size Small shrinks both.
+    /// `ui(fitting:)` is exempt, since it sizes glyphs to a frame.
+    public static let minimumTextSize: CGFloat = 10
+
+    /// A text size rounded to a whole point and held at the minimum.
+    public static func legible(_ points: CGFloat) -> CGFloat {
+        max(minimumTextSize, points.rounded())
+    }
 
     /// What a fresh install and Reset to Defaults start at. Deliberately NOT
     /// `defaultUISize`: that constant is the reference the layout was drawn at

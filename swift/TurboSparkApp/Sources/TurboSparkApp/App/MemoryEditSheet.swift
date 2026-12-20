@@ -29,6 +29,7 @@ struct MemoryEditSheet: View {
             HStack(spacing: AppMetrics.actionSpacing) {
                 Spacer()
                 Button(role: .cancel) { onCancel() } label: { Text("Cancel", bundle: .module) }
+                    .appAction(.secondary)
                     .keyboardShortcut(.cancelAction)
                 Button {
                     _ = onSave()

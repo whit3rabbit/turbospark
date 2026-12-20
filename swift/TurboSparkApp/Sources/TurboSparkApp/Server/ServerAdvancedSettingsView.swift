@@ -135,7 +135,7 @@ struct ServerAdvancedSettingsView: View {
                 // list omitted `.custom`, so after choosing Custom in Models &
                 // Storage this picker rendered BLANK and any touch of it
                 // discarded the ceiling (swift/CLAUDE.md Gotcha 22).
-                Picker(selection: $model.runtimeOptions.loadGuard) {
+                AppPicker(selection: $model.runtimeOptions.loadGuard) {
                     ForEach(AppLoadGuardOption.allCases) { tier in
                         Text(LocalizedStringKey(tier.menuLabel), bundle: .module).tag(tier)
                     }
@@ -158,7 +158,7 @@ struct ServerAdvancedSettingsView: View {
                 // so the per-model memory (state#96) was never written from
                 // here, and hardcoding all five levels offered ones the loaded
                 // checkpoint refuses (swift/CLAUDE.md Gotcha 9).
-                Picker(selection: Binding(
+                AppPicker(selection: Binding(
                     get: { model.reasoning },
                     set: { model.setReasoning($0) }
                 )) {

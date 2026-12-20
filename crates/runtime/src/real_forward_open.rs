@@ -11,7 +11,8 @@ use crate::real_forward_layout::{
 use crate::real_forward_types::{DecodeScratch, PhaseCounters, RealForwardError, ROUTED_BANKS};
 
 /// What an open is for. Every public entry point opens [`OpenRole::Chat`];
-/// only `HiddenTrunk::open` opens a [`OpenRole::HeadlessTrunk`].
+/// only `HiddenTrunk::open` opens a [`OpenRole::HeadlessTrunk`] and only
+/// `AceFlashLm::open` a [`OpenRole::MusicLoop`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OpenRole {
     /// An install with its own head, producing logits.
@@ -19,6 +20,10 @@ pub(crate) enum OpenRole {
     /// A trunk marked headless (`model_io::trunk_role`), producing hidden
     /// states for the model that owns it.
     HeadlessTrunk,
+    /// The looped music language model (`ace_flash_loop`), its core layers
+    /// running this many times per token. It writes music tokens for another
+    /// model, so a chat open of its family is refused.
+    MusicLoop { depth: u32 },
 }
 
 impl RealForwardRunner {
@@ -53,7 +58,7 @@ impl RealForwardRunner {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn open_inner_with_role(
         dir: &Path,
-        expecting: ArchConfig,
+        mut expecting: ArchConfig,
         max_context: usize,
         expert_cache_slots: ExpertCacheSlots,
         fp16_ring_capacity_override: Option<usize>,
@@ -107,6 +112,18 @@ impl RealForwardRunner {
                     expecting.tie_word_embeddings
                 )));
             }
+        }
+        let loop_depth = match role {
+            OpenRole::MusicLoop { depth } => Some(depth),
+            OpenRole::Chat | OpenRole::HeadlessTrunk => None,
+        };
+        if loop_depth.is_some() != (expecting.family == model_io::ModelFamily::AceFlashLoop) {
+            return Err(RealForwardError::Unsupported(format!(
+                "{} holds a {} model: an ace_flash_loop install writes music tokens for ACE \
+                 Music V1 Flash and opens through runtime::ace_flash_lm alone",
+                dir.display(),
+                expecting.family.as_str()
+            )));
         }
         if expert_cache_slots == ExpertCacheSlots::Fixed(0) {
             return Err(RealForwardError::Unsupported(
@@ -167,7 +184,7 @@ impl RealForwardRunner {
                 expecting.family
             )));
         }
-        let index = model_io::load_resident_index(&dir.join("model_weights.bin"))
+        let mut index = model_io::load_resident_index(&dir.join("model_weights.bin"))
             .map_err(RealForwardError::Model)?;
 
         if let Some(entry) = index
@@ -239,6 +256,25 @@ impl RealForwardRunner {
                 entry.name, entry.dtype
             )));
         }
+
+        // From here on the looped model is a longer plain one: a layer per
+        // visit, so every buffer below is sized per visit.
+        let looped = match loop_depth {
+            Some(depth) => {
+                let config =
+                    model_io::ace_flash_loop_config::AceFlashLoopConfig::load(dir, &expecting)
+                        .map_err(|e| RealForwardError::Unsupported(e.to_string()))?;
+                if max_context > config.max_positions as usize {
+                    return Err(RealForwardError::Unsupported(format!(
+                        "a context of {max_context} is past the loop's {} starting states",
+                        config.max_positions
+                    )));
+                }
+                crate::families::qwen::expand_loop(&mut expecting, &mut index, &config, depth)?;
+                Some((config, depth))
+            }
+            None => None,
+        };
 
         startup_stats.manifest_index_ms = phase_started.elapsed().as_secs_f64() * 1000.0;
         let phase_started = std::time::Instant::now();
@@ -514,7 +550,11 @@ impl RealForwardRunner {
             // `qwen_gdn_dense_27b()` equals `qwen_gdn_moe_35b_a3b()`'s and every SHAPE field
             // differs, so `qwen3_5` is the DENSE half of this flow and not a
             // sixth one. `RealQwenState` carries the split, off `num_experts`.
-            model_io::ModelFamily::QwenGdnMoe | model_io::ModelFamily::QwenGdnDense => {
+            // `ace_flash_loop` is the dense half again, with its visits laid
+            // out as layers above and a state update between them.
+            model_io::ModelFamily::QwenGdnMoe
+            | model_io::ModelFamily::QwenGdnDense
+            | model_io::ModelFamily::AceFlashLoop => {
                 let hadamard = match (&manifest.hadamard, hadamard_signs.as_deref()) {
                     (Some(section), Some(bytes)) => Some((section, bytes)),
                     (Some(_), None) | (None, Some(_)) => unreachable!(
@@ -530,6 +570,21 @@ impl RealForwardRunner {
                     hadamard,
                     headless,
                 )?);
+                if let Some((config, depth)) = looped.as_ref() {
+                    let state = crate::families::qwen::LoopState::build(
+                        &mut runner.context,
+                        &runner.weights,
+                        &runner.index,
+                        &runner.arch,
+                        config,
+                        *depth,
+                    )?;
+                    runner
+                        .real_qwen
+                        .as_mut()
+                        .expect("real Qwen state built above")
+                        .looped = Some(state);
+                }
                 // Resident experts on this family: the mapped layer buffers
                 // the residency open made, plus decode routing on the GPU.
                 if runner.resolved_residency == model_io::ResolvedExpertResidency::Resident {

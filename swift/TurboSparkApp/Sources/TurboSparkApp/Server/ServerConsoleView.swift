@@ -96,7 +96,7 @@ struct ServerConsoleView: View {
                 .themedFont(.small)
 
             if model.serverMetrics.servingModels.count > 1 {
-                Picker(selection: $modelFilter) {
+                AppPicker(selection: $modelFilter) {
                     Text("All models", bundle: .module).tag(String?.none)
                     ForEach(model.serverMetrics.servingModels, id: \.self) { name in
                         Text(verbatim: name).tag(String?.some(name))

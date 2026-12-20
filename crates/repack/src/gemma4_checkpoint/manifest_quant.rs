@@ -98,7 +98,8 @@ pub fn manifest_quant_for(
         // slots. The shared-expert probe deliberately names the DENSE FFN,
         // which does exist, rather than a `shared_expert` path that never
         // will: the slot then reports a width that was actually measured.
-        ModelFamily::QwenGdnDense => (
+        // `ace_flash_loop`'s layers are this family's, tensor for tensor.
+        ModelFamily::QwenGdnDense | ModelFamily::AceFlashLoop => (
             format!("{l0}.linear_attn.in_proj_qkv"),
             format!("{l0}.mlp.gate"),
             format!("{l0}.mlp.gate_proj"),

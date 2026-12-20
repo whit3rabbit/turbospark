@@ -1,0 +1,13 @@
+{
+  "generator": "tools/gen_ace_flash_lm_fixtures.py",
+  "code_revision": "7b525551f3419b2e106d848f5ed413a2f0b0c84a",
+  "weights_revision": "24af681c6be59f85cca8213a898de2e0b854ea04",
+  "versions": {
+    "mlx": "0.32.5",
+    "mlx-lm": "0.32.2",
+    "transformers": "5.27.1"
+  },
+  "files": {
+    "rules.json": "33c03e53120a62fc72688ee0d9558886cd71f11fcf2c91ff4be9cc959e6e6467"
+  }
+}

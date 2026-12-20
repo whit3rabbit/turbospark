@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 
 @testable import TurboSparkApp
@@ -5,120 +6,88 @@ import XCTest
 final class SidebarLayoutTests: XCTestCase {
     typealias Section = AppModel.AppNavigationSection
 
-    private func flat(_ groups: [[Section]]) -> [Section] { groups.flatMap { $0 } }
-
-    func testDefaultGroupsPutTheMostUsedFirst() {
-        let groups = SidebarLayout.default.groups(includesChat: true)
-        XCTAssertEqual(
-            groups,
-            [[.chat, .humanize, .server, .modelManager], [.images, .audio], [.files]])
+    func testModesThenTools() {
+        let layout = SidebarLayout.default
+        XCTAssertEqual(layout.visibleModes(), [.chat, .images, .audio])
+        XCTAssertEqual(layout.visibleTools(), [.modelManager, .server, .files])
     }
 
-    func testChatIsOmittedWhenTheSwitcherOwnsIt() {
-        let groups = SidebarLayout.default.groups(includesChat: false)
-        XCTAssertEqual(groups.first, [.humanize, .server, .modelManager])
+    /// The selector must light the mode a section belongs to, and nothing for a
+    /// tool. A section in neither place could only be reached from a menu.
+    func testEverySectionHasOnePlaceInTheSidebar() {
+        XCTAssertEqual(Section.humanize.sidebarMode, .chat)
+        for section in Section.allCases {
+            let isTool = SidebarLayout.tools.contains(section.navigationRow)
+            XCTAssertNotEqual(section.sidebarMode != nil, isTool, "\(section)")
+            if let mode = section.sidebarMode {
+                XCTAssertTrue(SidebarLayout.modes.contains(mode), "\(section)")
+            }
+        }
     }
 
-    func testDiscoverIsNeverARow() {
-        XCTAssertFalse(flat(SidebarLayout.default.groups(includesChat: true)).contains(.modelHub))
-        XCTAssertEqual(Section.modelHub.navigationRow, .modelManager)
-    }
-
-    func testPinMovesASectionToTheTopGroupAfterChat() {
-        var layout = SidebarLayout.default
-        layout.pin(.audio)
-        let groups = layout.groups(includesChat: true)
-        XCTAssertEqual(groups[0], [.chat, .audio, .humanize, .server, .modelManager])
-        XCTAssertEqual(groups[1], [.images])
-        layout.unpin(.audio)
-        XCTAssertEqual(layout, .default)
-    }
-
-    func testTopGroupSectionsCannotBePinned() {
-        var layout = SidebarLayout.default
-        XCTAssertFalse(layout.canPin(.humanize))
-        layout.pin(.humanize)
-        XCTAssertTrue(layout.pinned.isEmpty)
+    /// Collapsing the sidebar hides Chat's panel, which lists Humanize.
+    func testTheRailListsEverySectionOnce() {
+        let rail = SidebarLayout.default.railGroups().flatMap { $0 }
+        XCTAssertEqual(rail, [.chat, .images, .audio, .humanize, .modelManager, .server, .files])
+        XCTAssertEqual(Set(rail), Set(Section.allCases.map(\.navigationRow)))
     }
 
     func testChatAndModelsCannotBeHidden() {
         var layout = SidebarLayout.default
-        layout.hide(.chat)
-        layout.hide(.modelManager)
-        XCTAssertTrue(layout.hidden.isEmpty)
+        layout.setHidden(.chat, true)
+        layout.setHidden(.modelManager, true)
+        XCTAssertTrue(layout.isDefault)
         XCTAssertFalse(SidebarLayout.isHideable(.chat))
         XCTAssertFalse(SidebarLayout.isHideable(.modelManager))
     }
 
     func testHideAndShowRoundTrip() {
         var layout = SidebarLayout.default
-        layout.hide(.files)
-        XCTAssertFalse(flat(layout.groups(includesChat: true)).contains(.files))
-        XCTAssertEqual(layout.hiddenSections, [.files])
-        layout.show(.files)
-        XCTAssertEqual(layout, .default)
+        for section in SidebarLayout.hideable {
+            layout.setHidden(section, true)
+            XCTAssertFalse(layout.railGroups().flatMap { $0 }.contains(section), "\(section)")
+            layout.setHidden(section, false)
+            XCTAssertEqual(layout, .default)
+        }
     }
 
     func testTheSectionBeingShownStaysListedEvenIfHidden() {
         var layout = SidebarLayout.default
-        layout.hide(.images)
-        XCTAssertFalse(flat(layout.groups(includesChat: true)).contains(.images))
-        XCTAssertTrue(flat(layout.groups(includesChat: true, keeping: .images)).contains(.images))
+        layout.setHidden(.audio, true)
+        layout.setHidden(.files, true)
+        XCTAssertEqual(layout.visibleModes(), [.chat, .images])
+        XCTAssertEqual(layout.visibleModes(keeping: .audio), [.chat, .images, .audio])
+        XCTAssertEqual(layout.visibleTools(keeping: .files), [.modelManager, .server, .files])
     }
 
-    func testHidingAPinnedSectionUnpinsIt() {
+    func testToolsMoveAndModesDoNot() {
         var layout = SidebarLayout.default
-        layout.pin(.files)
-        layout.hide(.files)
-        XCTAssertFalse(layout.isPinned(.files))
-    }
-
-    func testMoveUpAndDownSwapNeighboursInAGroup() {
-        var layout = SidebarLayout.default
-        XCTAssertTrue(layout.canMove(.audio, by: -1))
-        XCTAssertFalse(layout.canMove(.audio, by: 1))
+        XCTAssertFalse(layout.canMove(.modelManager, by: -1))
+        XCTAssertFalse(layout.canMove(.files, by: 1))
+        XCTAssertFalse(layout.canMove(.audio, by: -1))
+        layout.move(.files, by: -1)
+        XCTAssertEqual(layout.visibleTools(), [.modelManager, .files, .server])
         layout.move(.audio, by: -1)
-        XCTAssertEqual(layout.groups(includesChat: true)[1], [.audio, .images])
-        layout.move(.audio, by: 1)
-        XCTAssertEqual(layout.groups(includesChat: true)[1], [.images, .audio])
+        XCTAssertEqual(layout.visibleModes(), [.chat, .images, .audio])
     }
 
-    func testChatNeverMovesAndOtherRowsStayBelowIt() {
+    func testDropBeforeReordersToolsOnly() {
         var layout = SidebarLayout.default
-        XCTAssertFalse(layout.canMove(.chat, by: 1))
-        XCTAssertFalse(layout.canMove(.humanize, by: -1), "Chat holds the first slot")
-        layout.move(.modelManager, by: -1)
-        layout.move(.modelManager, by: -1)
-        XCTAssertEqual(layout.groups(includesChat: true)[0], [.chat, .modelManager, .humanize, .server])
+        layout.move(.files, before: .modelManager)
+        XCTAssertEqual(layout.visibleTools(), [.files, .modelManager, .server])
+        layout.move(.files, before: .server)
+        XCTAssertEqual(layout.visibleTools(), [.modelManager, .files, .server])
+        layout.move(.audio, before: .server)
+        XCTAssertEqual(layout.visibleTools(), [.modelManager, .files, .server])
     }
 
-    func testPinsReorderAmongPinsOnly() {
-        var layout = SidebarLayout.default
-        layout.pin(.files)
-        layout.pin(.audio)
-        XCTAssertEqual(layout.groups(includesChat: true)[0].prefix(3), [.chat, .files, .audio])
-        layout.move(.audio, by: -1)
-        XCTAssertEqual(layout.groups(includesChat: true)[0].prefix(3), [.chat, .audio, .files])
-        XCTAssertFalse(layout.canMove(.audio, by: -1), "the first pin cannot pass into other rows")
-    }
-
-    func testDropBeforeReordersWithinARegion() {
-        var layout = SidebarLayout.default
-        layout.move(.audio, before: .images)
-        XCTAssertEqual(layout.groups(includesChat: true)[1], [.audio, .images])
-        layout.move(.audio, before: .files)
-        XCTAssertEqual(
-            layout.groups(includesChat: true)[1], [.audio, .images],
-            "a drop onto another group is ignored")
-    }
-
-    func testResetRestoresTheDefault() {
-        var layout = SidebarLayout.default
-        layout.pin(.audio)
-        layout.hide(.files)
-        layout.move(.server, by: -1)
-        layout.reset()
-        XCTAssertTrue(layout.isDefault)
+    /// Layouts saved when every row could be pinned and ordered still load.
+    func testALayoutSavedWithPinsStillDecodes() throws {
+        let saved = #"{"order":["audio","images","files","server"],"pinned":["audio"],"hidden":["humanize"]}"#
+        let layout = try JSONDecoder().decode(SidebarLayout.self, from: Data(saved.utf8))
+        XCTAssertEqual(layout.visibleModes(), [.chat, .images, .audio])
+        XCTAssertEqual(layout.visibleTools(), [.files, .server, .modelManager])
+        XCTAssertFalse(layout.isVisible(.humanize))
     }
 
     @MainActor
@@ -129,10 +98,10 @@ final class SidebarLayoutTests: XCTestCase {
 
         let store = SidebarLayoutStore(defaults: defaults)
         XCTAssertTrue(store.layout.isDefault)
-        store.update { $0.pin(.audio); $0.hide(.files) }
+        store.update { $0.move(.server, by: -1); $0.setHidden(.files, true) }
 
         let reloaded = SidebarLayoutStore(defaults: defaults)
-        XCTAssertEqual(reloaded.layout.pinned, [Section.audio.rawValue])
+        XCTAssertEqual(reloaded.layout.visibleTools(), [.server, .modelManager])
         XCTAssertEqual(reloaded.layout.hidden, [Section.files.rawValue])
 
         reloaded.update { $0.reset() }
@@ -140,5 +109,30 @@ final class SidebarLayoutTests: XCTestCase {
 
         defaults.set(Data("not json".utf8), forKey: SidebarLayoutStore.defaultsKey)
         XCTAssertTrue(SidebarLayoutStore(defaults: defaults).layout.isDefault)
+    }
+
+    /// A part that cannot shrink pushes the whole column past both edges: the
+    /// footer's name did at the narrowest sidebar.
+    @MainActor
+    func testTheSidebarFitsItsNarrowestWidth() {
+        let manager = AppearanceManager.shared
+        let textSize = manager.textSize
+        defer { manager.textSize = textSize }
+        let model = AppModel()
+        model.stopCronScheduler()
+        let width = AppChromeLayout.sidebarPanelMinimumWidth
+        for size in [AppTextSize.standard, .extraLarge] {
+            manager.textSize = size
+            for language in ["en", "de", "nl", "ru", "pl", "ar"] {
+                for section in [Section.chat, .images, .audio, .modelManager] {
+                    model.activeSection = section
+                    let host = NSHostingController(rootView: SidebarPanelSurface(model: model)
+                        .environment(\.locale, Locale(identifier: language))
+                        .modifier(AppThemeInjector()))
+                    let needed = host.sizeThatFits(in: CGSize(width: width, height: 640)).width
+                    XCTAssertLessThanOrEqual(needed, width, "\(language) \(size) \(section)")
+                }
+            }
+        }
     }
 }

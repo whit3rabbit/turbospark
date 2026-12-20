@@ -350,6 +350,27 @@ final class InstallDestinationRoutingTests: LibraryStateTestCase {
         XCTAssertTrue(model.audioInstallDecision(for: big, library: "gone-id").isBlocked)
     }
 
+    /// One press that downloads several parts needs room for all of them.
+    func testSeveralAudioPartsAreGatedOnTheirTotal() async throws {
+        let (model, _) = await makeInstallModel(thisMacFree: 100 * gb)
+        let parts = [audioProfile(alias: "part-a", bytes: 60 * gb), audioProfile(alias: "part-b", bytes: 60 * gb)]
+        for part in parts { XCTAssertEqual(model.audioInstallDecision(for: part, library: nil), .allowed) }
+        XCTAssertNotNil(model.audioInstallDecision(for: parts, library: nil).reason)
+    }
+
+    /// The Music page reads its parts' rows through this hook.
+    func testTheAudioWorkspaceSeesItsDownloadsState() async throws {
+        let (model, _) = await makeInstallModel()
+        defer { model.audioWorkspace.shutdown() }
+        model.modelDownloadStartOverride = { _ in }
+        let profile = audioProfile()
+        XCTAssertNil(model.audioWorkspace.downloadStatus?(profile))
+        XCTAssertTrue(model.enqueueAudioDownload(profile: profile))
+        XCTAssertEqual(model.audioWorkspace.downloadStatus?(profile), .running)
+        model.setModelDownloadStatus(.failed, failure: "offline")
+        XCTAssertEqual(model.audioWorkspace.downloadStatus?(profile), .failed)
+    }
+
     // MARK: A drive lost mid-install (requirement 2.4)
 
     func testADriveLostMidInstallSaysSoAndLeavesNoPartialModel() async throws {

@@ -158,7 +158,7 @@ struct TurboSparkApp: App {
                 .environment(\.locale, currentLanguage.locale)
                 .environment(\.layoutDirection, currentLanguage.layoutDirection)
         }
-        .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified)
         .defaultSize(Self.defaultWindowSize)
         .defaultPosition(.center)
         .windowResizability(.contentMinSize)
@@ -240,6 +240,7 @@ struct TurboSparkApp: App {
             .environment(\.locale, currentLanguage.locale)
             .environment(\.layoutDirection, currentLanguage.layoutDirection)
         }
+        .windowToolbarStyle(.unified)
         // Resizable above the content's minimum; `SettingsWindowFrame` gives
         // the first open its default size and autosaves the user's frame.
         .windowResizability(.contentMinSize)
@@ -375,9 +376,8 @@ struct TurboSparkModelCommands: Commands {
 
                 Divider()
 
-                // The chat sidebar owns the Chat/Projects segment since the
-                // top bar's duplicate was removed, and Ctrl+Cmd+S can hide
-                // that sidebar -- which would strand the only way to
+                // The chat sidebar owns the Chats and Projects rows, and
+                // Ctrl+Cmd+S can hide that sidebar -- which would strand the only way to
                 // switch modes. This is the reachable one.
                 Picker(selection: Binding(
                     get: { model.interactionMode },
@@ -406,6 +406,8 @@ struct TurboSparkModelCommands: Commands {
                     Text("Toggle Inspector", bundle: .module)
                 }
                 .keyboardChord(.toggleInspector, keybinds)
+
+                ToolbarPaneCommands(model: model)
 
                 // The Keyboard Shortcuts pane's own entry point, matching
                 // unsloth studio's Cmd+/ for its shortcuts tab.
@@ -625,6 +627,8 @@ struct TurboSparkModelCommands: Commands {
                 .keyboardChord(.clearHistory, keybinds)
                 .disabled(model.isRunning || !model.hasOutputTranscript)
 
+                ChatShareButton(model: model).labelStyle(.titleOnly)
+
                 Divider()
 
                 Button {
@@ -732,6 +736,7 @@ struct TurboSparkModelCommands: Commands {
                     }
                     .disabled(!model.canUnloadImageModel)
                 }
+                UnloadAudioModelCommand(audio: model.audioWorkspace)
             }
 
             CommandMenu(Text("Profile", bundle: .module)) {
@@ -795,6 +800,9 @@ extension Notification.Name {
 
     /// Posted to toggle the visibility of the right-hand inspector.
     static let toggleInspector = Notification.Name("TurboSpark.toggleInspector")
+    /// Posted by the View menu. The toolbar's summary button answers it,
+    /// because only it can anchor the popover a narrow window shows.
+    static let toggleChatSummary = Notification.Name("TurboSpark.toggleChatSummary")
 
     /// Posted to request opening the settings window on a specific tab.
     public static let openSettingsTab = Notification.Name("TurboSpark.openSettingsTab")

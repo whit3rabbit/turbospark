@@ -46,6 +46,9 @@ struct PromptComposerEditor: View {
         Color.clear
             .frame(height: min(max(measuredTextHeight, editorMinHeight), currentMaxHeight))
             .tsAnimation(TSMotion.hover, value: measuredTextHeight)
+            // The strips above and below the text view still place the caret.
+            .contentShape(Rectangle())
+            .onTapGesture { promptFocused.wrappedValue = true }
             .tsAnimation(TSMotion.select, value: isExpanded)
             .background(alignment: .topLeading) {
                 Text(model.promptText.isEmpty ? " " : model.promptText)
@@ -90,7 +93,11 @@ struct PromptComposerEditor: View {
                     .accessibilityHint(Text("Type your message here. Press Return to send, Shift-Return for a new line.", bundle: .module))
                     .font(theme.uiFont)
                     .scrollContentBackground(.hidden)
+                    .scrollIndicators(measuredTextHeight > currentMaxHeight ? .automatic : .never)
                     .focused(promptFocused)
+                    // The text view has no top inset of its own, so without this the
+                    // caret sits above the placeholder.
+                    .padding(.vertical, 8)
                     .overlay(alignment: .topLeading) {
                         if model.promptText.isEmpty && !hasUncommittedEditorText {
                             Text("Ask anything", bundle: .module)

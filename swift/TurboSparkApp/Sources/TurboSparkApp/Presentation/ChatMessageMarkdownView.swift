@@ -47,6 +47,8 @@ extension Theme {
         onPreviewHTML: ((String) -> Void)? = nil
     ) -> Theme {
         let palette = palette ?? .fallback
+        // Code a step under the prose, but not under the smallest legible size.
+        let codeSize = FontSize(.em(max(0.88, min(1, AppFontCatalog.minimumTextSize / ui.size))))
         return Theme()
         .text {
             FontFamily(ui.markdownFamily)
@@ -55,17 +57,29 @@ extension Theme {
         }
         .code {
             FontFamily(code.markdownFamily)
-            FontSize(.em(0.88))
+            codeSize
             BackgroundColor(palette.foreground.opacity(0.06))
         }
         .link {
             ForegroundColor(palette.accentText)
             UnderlineStyle(.single)
         }
+        // MarkdownUI puts the larger of the two neighbouring margins between
+        // blocks. One text line around prose and more around a code block or
+        // table, in ems so the gaps grow with the text.
+        .paragraph { configuration in
+            configuration.label
+                .relativeLineSpacing(.em(0.25))
+                .markdownMargin(top: .zero, bottom: .em(1))
+        }
+        .listItem { configuration in
+            configuration.label
+                .markdownMargin(top: .em(0.45))
+        }
         .heading1 { configuration in
             configuration.label
                 .relativeLineSpacing(.em(0.2))
-                .markdownMargin(top: 16, bottom: 8)
+                .markdownMargin(top: .em(1.1), bottom: .em(0.55))
                 .markdownTextStyle {
                     FontFamily(ui.markdownFamily)
                     FontSize(.em(1.5))
@@ -75,7 +89,7 @@ extension Theme {
         .heading2 { configuration in
             configuration.label
                 .relativeLineSpacing(.em(0.2))
-                .markdownMargin(top: 14, bottom: 6)
+                .markdownMargin(top: .em(1.2), bottom: .em(0.55))
                 .markdownTextStyle {
                     FontFamily(ui.markdownFamily)
                     FontSize(.em(1.3))
@@ -85,7 +99,7 @@ extension Theme {
         .heading3 { configuration in
             configuration.label
                 .relativeLineSpacing(.em(0.2))
-                .markdownMargin(top: 12, bottom: 4)
+                .markdownMargin(top: .em(1.3), bottom: .em(0.5))
                 .markdownTextStyle {
                     FontFamily(ui.markdownFamily)
                     FontSize(.em(1.15))
@@ -95,7 +109,7 @@ extension Theme {
         .heading4 { configuration in
             configuration.label
                 .relativeLineSpacing(.em(0.2))
-                .markdownMargin(top: 10, bottom: 4)
+                .markdownMargin(top: .em(1.3), bottom: .em(0.5))
                 .markdownTextStyle {
                     FontFamily(ui.markdownFamily)
                     FontSize(.em(1.05))
@@ -117,7 +131,7 @@ extension Theme {
                     .relativeLineSpacing(.em(0.225))
                     .markdownTextStyle {
                         FontFamily(code.markdownFamily)
-                        FontSize(.em(0.88))
+                        codeSize
                         FontWeight(code.weight)
                     }
             }
@@ -134,6 +148,10 @@ extension Theme {
                     .relativePadding(.horizontal, length: .em(0.8))
             }
             .fixedSize(horizontal: false, vertical: true)
+            .markdownMargin(top: .em(1), bottom: .em(1))
+        }
+        .thematicBreak {
+            Divider().markdownMargin(top: .em(1.6), bottom: .em(1.6))
         }
         .table { configuration in
             configuration.label
@@ -142,7 +160,7 @@ extension Theme {
                 .markdownTableBackgroundStyle(
                     .alternatingRows(Color.clear, palette.surface)
                 )
-                .markdownMargin(top: 8, bottom: 12)
+                .markdownMargin(top: .em(1.4), bottom: .em(1.4))
         }
         .tableCell { configuration in
             configuration.label
@@ -153,8 +171,8 @@ extension Theme {
                     BackgroundColor(nil)
                 }
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 6)
-                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+                .padding(.horizontal, 12)
                 .relativeLineSpacing(.em(0.2))
         }
     }
@@ -395,8 +413,8 @@ struct CodeBlockContainer<Content: View>: View {
                 .accessibilityLabel(isCopied ? "Copied \(language ?? "code")" : "Copy \(language ?? "code") block")
                 .accessibilityHint(Text("Copies the code block to the clipboard", bundle: .module))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
             .background(theme.surface)
 
             Divider()
@@ -417,7 +435,7 @@ struct CodeBlockContainer<Content: View>: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .stroke(theme.border, lineWidth: 0.5)
         )
-        .markdownMargin(top: 8, bottom: 12)
+        .markdownMargin(top: .em(1.4), bottom: .em(1.4))
     }
 
     private var codeBody: some View {
@@ -435,13 +453,13 @@ struct CodeBlockContainer<Content: View>: View {
                     .font(theme.code(.base))
                     // MarkdownUI's code block uses .em(0.225); at the
                     // base code size that is about three points.
-                    .lineSpacing(3)
+                    .lineSpacing(4)
                     .textSelection(.enabled)
             } else {
                 content()
             }
         }
-        .padding(12)
+        .padding(14)
     }
 
     /// One Text per line so a marked line can carry its own band. Only
@@ -462,7 +480,7 @@ struct CodeBlockContainer<Content: View>: View {
                         .font(theme.code(.base))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(isMarked ? theme.accent.opacity(0.12) : Color.clear)
+                .background(isMarked ? theme.accentTint : Color.clear)
                 .accessibilityElement(children: .combine)
                 .accessibilityValue(isMarked ? Text("Highlighted line", bundle: .module) : Text(verbatim: ""))
             }

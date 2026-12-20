@@ -1,0 +1,19 @@
+{
+  "generator": "tools/gen_ace_flash_decoder_fixtures.py",
+  "code_revision": "7b525551f3419b2e106d848f5ed413a2f0b0c84a",
+  "weights_revision": "24af681c6be59f85cca8213a898de2e0b854ea04",
+  "versions": {
+    "mlx": "0.32.3",
+    "torch": "2.12.1",
+    "transformers": "5.18.0"
+  },
+  "winograd": false,
+  "files": {
+    "config.json": "593f130bdd84fab87106021f601e5cb65ea5b6de172c1d1cb2bd966431f6dd0f",
+    "weights.safetensors": "76b8ec17f1a7c5644e799146c3c38fad9c63675d5877f3ce06168f2cb15b6db4",
+    "one_latent.npy": "7974fea644f09ab492a0642d3af75f01191d5e64ea9f738a483e7fc89a484f6b",
+    "one_pcm.npy": "66b79d18321a1efc8bd251b1e969213b709700f6fb5259f39b6357d165ab2b8c",
+    "many_latent.npy": "fe1255181419a5754ca913fabc36b08266d226b0870f3b890796665f5682dadf",
+    "many_pcm.npy": "f01f2f79beea9061b783aefc6b920c4eb22c18e2f5fa1c82433f6d49615014dd"
+  }
+}

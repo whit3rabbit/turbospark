@@ -71,18 +71,15 @@ private struct ThinkingLevelControl: View {
             }
 
             if model.reasoningPickerEnabled {
-                Picker(selection: Binding(
-                    get: { model.reasoning },
-                    set: { model.setReasoning($0) }
-                )) {
+                AppSegmentedPicker(
+                    selection: Binding(get: { model.reasoning }, set: { model.setReasoning($0) }),
+                    label: Text("Thinking level", bundle: .module), overflow: .menu
+                ) {
                     // Level names and descriptions are fixed English in
                     // `GenerateOptions.Reasoning` and `ReasoningLevelPolicy`;
                     // each one is a catalog key.
-                    ForEach(model.availableReasoningLevels) { level in
-                        Text(LocalizedStringKey(model.reasoningLabel(for: level)), bundle: .module).tag(level)
-                    }
-                } label: { Text("Thinking level", bundle: .module) }
-                .pickerStyle(.segmented)
+                    model.availableReasoningLevels.map { AppSegment(key: model.reasoningLabel(for: $0), value: $0) }
+                }
                 .labelsHidden()
                 .accessibilityLabel(Text("Thinking level", bundle: .module))
                 .accessibilityValue(Text(LocalizedStringKey(model.reasoningLabel(for: model.reasoning)), bundle: .module))

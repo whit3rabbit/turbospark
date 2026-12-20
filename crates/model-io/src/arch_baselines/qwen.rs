@@ -14,7 +14,7 @@ fn qwen_gdn_moe_layer_mask() -> Vec<u8> {
 /// layer (`(i + 1) % 4 == 0`). Shared by Qwen 3.6 at 40 layers and
 /// `qwen3_5` at 64, which both declare `full_attention_interval: 4` and
 /// whose `layer_types` lists reproduce exactly this pattern.
-fn qwen_hybrid_layer_mask(layers: usize) -> Vec<u8> {
+pub(super) fn qwen_hybrid_layer_mask(layers: usize) -> Vec<u8> {
     let mut mask = vec![2u8; layers];
     let mut i = 3;
     while i < layers {

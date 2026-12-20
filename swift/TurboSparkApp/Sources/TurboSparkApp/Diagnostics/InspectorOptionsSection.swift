@@ -5,7 +5,7 @@ import TurboSpark
 extension InspectorView {
     var modelSection: some View {
         Section(header: Text("Model", bundle: .module)) {
-            Picker(selection: Binding(
+            AppPicker(selection: Binding(
                 get: { model.selected?.alias ?? "" },
                 set: { alias in
                     guard let m = model.loadableModels.first(where: { $0.alias == alias }) else { return }
@@ -106,7 +106,7 @@ extension InspectorView {
             // The context window lives in InspectorEssentialsSection's
             // `ContextLadderPicker`, the one place that sets it.
             LabeledContent {
-                Picker(selection: $model.runtimeOptions.expertCacheSlots) {
+                AppPicker(selection: $model.runtimeOptions.expertCacheSlots) {
                     ForEach(AppRuntimeOptions.allowedSlotCounts, id: \.self) { slots in
                         Self.slotsText(slots).tag(slots)
                     }
@@ -122,7 +122,7 @@ extension InspectorView {
             }
 
             LabeledContent {
-                Picker(selection: $model.runtimeOptions.powerProfile) {
+                AppPicker(selection: $model.runtimeOptions.powerProfile) {
                     ForEach(AppPowerProfileOption.allCases) { profile in
                         Text(LocalizedStringKey(profile.menuLabel), bundle: .module).tag(profile)
                     }
@@ -134,7 +134,7 @@ extension InspectorView {
             } label: { Text("Power Profile", bundle: .module) }
 
             LabeledContent {
-                Picker(selection: $model.runtimeOptions.speculation) {
+                AppPicker(selection: $model.runtimeOptions.speculation) {
                     ForEach(AppSpeculationOption.allCases) { spec in
                         Text(LocalizedStringKey(spec.menuLabel), bundle: .module).tag(spec)
                     }
@@ -147,7 +147,7 @@ extension InspectorView {
 
             if model.runtimeOptions.speculation != .off {
                 LabeledContent {
-                    Picker(selection: $model.runtimeOptions.speculativeDrafter) {
+                    AppPicker(selection: $model.runtimeOptions.speculativeDrafter) {
                         ForEach(AppSpeculativeDrafterOption.allCases) { drafter in
                             Text(LocalizedStringKey(drafter.menuLabel), bundle: .module).tag(drafter)
                         }
@@ -171,7 +171,7 @@ extension InspectorView {
                     }
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 70)
+                    .frame(width: (70 * AppMetrics.textScale(theme)).rounded())
                     .multilineTextAlignment(.trailing)
                     .accessibilityLabel(Text("Rate cap in tokens per second", bundle: .module))
                     .accessibilityValue(rateCapIsUncapped
@@ -265,7 +265,7 @@ extension InspectorView {
 
             if let path = model.runtimeOptions.steeringPath, !path.isEmpty {
                 LabeledContent {
-                    Picker(selection: $model.runtimeOptions.steeringMode) {
+                    AppPicker(selection: $model.runtimeOptions.steeringMode) {
                         ForEach(AppSteeringModeOption.allCases) { mode in
                             Text(LocalizedStringKey(mode.menuLabel), bundle: .module).tag(mode)
                         }
@@ -283,7 +283,7 @@ extension InspectorView {
                             .accessibilityValue(String(format: "%.1f", model.runtimeOptions.steeringScale))
                         Text(model.runtimeOptions.steeringScale, format: .number.precision(.fractionLength(1)))
                             .monospacedDigit()
-                            .frame(width: 32, alignment: .trailing)
+                            .fixedSize().frame(minWidth: 32, alignment: .trailing)
                     }
                 } label: {
                     Text("Scale", bundle: .module)
@@ -294,7 +294,7 @@ extension InspectorView {
                         Text("e.g. 10:30 (all if blank)", bundle: .module)
                     }
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 120)
+                    .frame(width: (120 * AppMetrics.textScale(theme)).rounded())
                     .accessibilityLabel(Text("Steering layers", bundle: .module))
                     .accessibilityHint(Text("Comma-separated start:end layer range; blank means all layers", bundle: .module))
                 } label: {
@@ -313,7 +313,7 @@ extension InspectorView {
                                 Text("Target", bundle: .module)
                             }
                             .textFieldStyle(.roundedBorder)
-                            .frame(width: 70)
+                            .frame(width: (70 * AppMetrics.textScale(theme)).rounded())
                             Stepper(value: $model.runtimeOptions.steeringTarget, step: 0.1) {
                                 Text("Clamp target", bundle: .module)
                             }
@@ -330,7 +330,7 @@ extension InspectorView {
                             Text("Gate threshold", bundle: .module)
                         }
                         .textFieldStyle(.roundedBorder)
-                        .frame(width: 70)
+                        .frame(width: (70 * AppMetrics.textScale(theme)).rounded())
                         Stepper(value: $model.runtimeOptions.steeringGate, step: 0.1) {
                             Text("Activation gate", bundle: .module)
                         }

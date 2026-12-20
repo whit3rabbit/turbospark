@@ -153,7 +153,7 @@ private struct GenUiCardContent: View {
             .themedFont(.small)
             .disabled(binding == nil)
         case .picker(let label, let options, let binding, let selected):
-            Picker(selection: Binding(get: { selected }, set: { write(binding, .string($0)) })) {
+            AppPicker(selection: Binding(get: { selected }, set: { write(binding, .string($0)) })) {
                 ForEach(options, id: \.self) { option in
                     Text(verbatim: option).tag(option)
                 }

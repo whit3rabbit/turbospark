@@ -38,17 +38,17 @@ struct ImageGenerationSettings: View {
     private var count: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Number of images", bundle: .module).themedFont(.tiny, weight: .medium)
-            Picker(selection: $model.imageCount) {
-                ForEach(1...4, id: \.self) { count in Text(verbatim: String(count)).tag(count) }
-            } label: { Text("Number of images", bundle: .module) }
-            .labelsHidden().pickerStyle(.segmented).fixedSize()
+            AppSegmentedPicker(selection: $model.imageCount, label: Text("Number of images", bundle: .module)) {
+                (1...4).map { AppSegment(String($0), value: $0) }
+            }
+            .labelsHidden().fixedSize()
         }
     }
 
     private var size: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Image size", bundle: .module).themedFont(.tiny, weight: .medium)
-            Picker(selection: $model.imageResolution) {
+            AppPicker(selection: $model.imageResolution) {
                 ForEach(ImageResolutionPreset.allCases) { resolution in
                     Text(verbatim: resolution.label).tag(resolution)
                 }

@@ -111,7 +111,7 @@ struct AudioAPIPaneView: View {
             title: Text("Audio Speech & Voice Cloning API", bundle: .module),
             subtitle: Text("The same address and API key as Text. Serves OpenAI-compatible /v1/audio/speech with voice cloning extensions.", bundle: .module)
         ) {
-            Picker(selection: $selectedAlias) {
+            AppPicker(selection: $selectedAlias) {
                 ForEach(supported) { item in
                     Text(verbatim: item.alias).tag(item.alias)
                 }

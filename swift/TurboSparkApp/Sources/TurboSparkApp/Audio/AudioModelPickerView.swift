@@ -150,7 +150,7 @@ struct AudioModelPickerView: View {
         VStack(alignment: .leading, spacing: 16) {
             // Unknown tags read as no choice instead of a blank menu label.
             let listed = controller.pickerProfiles
-            Picker(selection: Binding(
+            AppPicker(selection: Binding(
                 get: { controller.recipe.modelID.flatMap { id in listed.contains { $0.identity.alias == id } ? id : nil } },
                 set: { controller.selectModel($0) })
             ) {

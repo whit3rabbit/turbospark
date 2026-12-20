@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The downloads panel: current work and profile history across launches.
-/// It opens under the top bar, where `DownloadsTopBarButton` lives, and the
+/// It opens under the toolbar, where `DownloadsToolbarButton` lives, and the
 /// root view hosts it. Anything that sets `isDownloadManagerExpanded` (the
 /// Humanize and Audio model bars) opens it the same way.
 @MainActor
@@ -167,43 +167,30 @@ private struct DownloadListHeightKey: PreferenceKey {
     }
 }
 
-/// The top bar's downloads control. It replaced a floating pill in the
+/// The toolbar's downloads control. It replaced a floating pill in the
 /// window's bottom corner, and the strip of empty space every pane gave up to
 /// keep that pill clear of the composer. Idle it is one quiet icon; while a
 /// model downloads it grows a percentage (or a bar when the size is unknown)
 /// and an accent tint, so progress is visible from every section.
-struct DownloadsTopBarButton: View {
+struct DownloadsToolbarButton: View {
     @ObservedObject var model: AppModel
     @Environment(\.appTheme) private var theme
-    @ScaledMetric private var buttonSize: CGFloat = 26
 
     var body: some View {
         let active = model.hasActiveModelDownload
-        let lit = active || model.isDownloadManagerExpanded
-        Button {
-            TSMotion.animate(TSMotion.pane) { model.isDownloadManagerExpanded.toggle() }
-        } label: {
+        Toggle(isOn: Binding(
+            get: { model.isDownloadManagerExpanded },
+            set: { value in TSMotion.animate(TSMotion.pane) { model.isDownloadManagerExpanded = value } })) {
             HStack(spacing: 5) {
-                Image(systemName: model.isInstallPaused ? "pause.circle" : "arrow.down.circle")
-                    .accessibilityHidden(true)
+                Label { Text("Downloads", bundle: .module) } icon: {
+                    Image(systemName: model.isInstallPaused ? "pause.circle" : "arrow.down.circle")
+                }
                 if active { progress }
             }
-            .font(theme.ui(.callout, weight: .medium))
-            .padding(.horizontal, active ? 8 : 0)
-            .frame(minWidth: buttonSize, minHeight: buttonSize)
-            .foregroundStyle(lit ? AnyShapeStyle(.appAccentText) : AnyShapeStyle(.appSecondary))
-            .background(
-                lit ? theme.accent.opacity(0.14) : .clear,
-                in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(TSPressScaleStyle(scale: 0.9))
-        .tsAnimation(TSMotion.hover, value: lit)
-        .tsAnimation(TSMotion.hover, value: active)
         .help(Text("Downloads", bundle: .module))
         .accessibilityLabel(Text("Downloads", bundle: .module))
         .accessibilityValue(progressValue)
-        .accessibilityAddTraits(model.isDownloadManagerExpanded ? .isSelected : [])
     }
 
     @ViewBuilder private var progress: some View {

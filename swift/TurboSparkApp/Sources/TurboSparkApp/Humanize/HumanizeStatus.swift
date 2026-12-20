@@ -24,8 +24,7 @@ struct HumanizeRewriteRail: View {
                 busy: busy, ready: ready, prefill: busy ? controller.prefillProgress : nil,
                 // "forward", not "right": the draft sits on the right in Arabic
                 // and Hebrew, and only the forward symbol flips with the layout.
-                arrow: wide ? "arrow.forward" : "arrow.down",
-                invite: controller.canRun && controller.rewrite.isEmpty
+                arrow: wide ? "arrow.forward" : "arrow.down"
             ) {
                 if busy { controller.cancel() } else { controller.run() }
             }
@@ -49,9 +48,7 @@ struct HumanizeRewriteRail: View {
                 Group {
                     if busy { Text("Stop", bundle: .module) } else { Text("Rewrite draft", bundle: .module) }
                 }
-                .font(theme.ui(.micro, weight: .semibold))
-                .textCase(.uppercase)
-                .tracking(1)
+                .font(theme.ui(.small, weight: .medium))
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)

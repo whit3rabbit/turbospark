@@ -276,6 +276,22 @@ MiniMax Music 3 Turbo (`minimax-music3-turbo-4bit-8step`):
   gets BPM, key and time signature as settings; MiniMax gets only the BPM,
   appended to the description.
 
+**Download and generate** replaces Generate while the chosen settings need
+something this Mac lacks: the model, or an ACE-Step add-on (model variant,
+ScragVAE, planner). The button names the total size. One press checks the
+destination's free space for the total, shows the terms of every part that has
+some, queues the missing parts, and generates when all of them are installed.
+
+- It runs the settings as they were at the press. Edits made during the
+  download go to the next take.
+- A failed, cancelled or interrupted download, a part that is not usable once
+  downloaded, another model, or another Audio page drops the waiting song with
+  a notice. Downloads already queued continue. Quitting drops it too.
+- It never generates with another model, variant, decoder or plan instead.
+- Settings that would be refused anyway (no description, too long for this
+  Mac's memory, a missing LoRA folder) keep the button off, so a download does
+  not end in a refusal.
+
 MiniMax keeps its frame, context, seed, and step settings. ACE-Step differs:
 
 - Duration is 10 to 600 seconds, limited by memory (presets 30, 60, 120). The

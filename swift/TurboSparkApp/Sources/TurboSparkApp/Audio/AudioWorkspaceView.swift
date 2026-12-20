@@ -18,8 +18,6 @@ struct AudioWorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            navigation
-            Divider()
             pageArea
             AudioWorkspaceStatusView(controller: controller)
         }
@@ -104,42 +102,6 @@ struct AudioWorkspaceView: View {
                 }
             }
         }
-    }
-
-    private var navigation: some View {
-        AppAdaptiveHeader(leading: {
-            workspaceTitle
-        }, actions: {
-            workspaceActions
-        })
-        .padding(.horizontal, 24).padding(.vertical, 12)
-    }
-
-    private var workspaceTitle: some View {
-        HStack(spacing: 12) {
-            Image(systemName: controller.page.symbol)
-                .themedFont(.title3).foregroundStyle(.appAccentText)
-                .accessibilityHidden(true)
-            Text(LocalizedStringKey(controller.page.title), bundle: .module)
-                .themedFont(.title2, weight: .semibold).accessibilityAddTraits(.isHeader)
-        }
-    }
-
-    private var workspaceActions: some View {
-        HStack(spacing: 12) {
-            if controller.page != .library {
-                Button { controller.selectPage(.library) } label: {
-                    Label { Text("Audio library", bundle: .module) } icon: { Image(systemName: "books.vertical") }
-                }
-                .appAction(.quiet, size: .small)
-            }
-            Menu { AudioDestinationMenu(model: model) } label: {
-                Label { Text("Audio tasks", bundle: .module) } icon: { Image(systemName: "ellipsis.circle") }
-                    .frame(minHeight: 24).contentShape(Rectangle())
-            }
-            .appMenuAction(quiet: true)
-        }
-        .themedFont(.small)
     }
 
     private var workflow: some View {
@@ -242,7 +204,7 @@ struct AudioWorkspaceView: View {
     }
 
     private var savedSourceMenu: some View {
-        Menu {
+        AppMenu {
             ForEach(controller.items.filter { !$0.clips.isEmpty }) { item in
                 Button { controller.select(item) } label: { Text(item.title) }
             }
@@ -296,7 +258,7 @@ struct AudioWorkspaceView: View {
     private var languagePicker: some View { AudioLanguagePicker(controller: controller) }
 
     private var experimentActions: some View {
-        AudioRunControls(controller: controller) { libraryActions }
+        AudioRunControls(model: model, controller: controller) { libraryActions }
     }
 
     @ViewBuilder private var libraryActions: some View {
@@ -350,7 +312,7 @@ struct AudioWorkspaceView: View {
     }
 
     private var presetMenu: some View {
-        Menu {
+        AppMenu {
             Button { savingPrompt = false; presetName = ""; showingPreset = true } label: { Text("Save Preset", bundle: .module) }
             if !controller.presets.isEmpty {
                 Divider()

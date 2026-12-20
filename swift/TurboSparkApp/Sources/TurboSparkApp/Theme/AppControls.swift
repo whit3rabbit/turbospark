@@ -14,23 +14,13 @@ import SwiftUI
 /// text-size setting reach every surface built from these.
 enum AppMetrics {
     /// Corner radius of a text field, chip or small control surface.
-    static let controlRadius: CGFloat = 7
+    static let controlRadius: CGFloat = 8
     /// Corner radius of a card, editor or grouped panel.
-    static let cardRadius: CGFloat = 10
+    static let cardRadius: CGFloat = 12
+    /// Corner radius of a floating panel, concentric with the window's own.
+    static let panelRadius: CGFloat = 18
     /// Gap between actions in a header row.
     static let actionSpacing: CGFloat = 8
-
-    /// The type role `appAction` and `appMenuAction` give a control's label
-    /// at `size`, or nil to inherit. Small and mini follow AppKit's own
-    /// control fonts (11 and 9pt against a 13pt regular), which sit closest
-    /// to `.small` and `.tiny` on the scale.
-    static func labelFontStep(for size: ControlSize) -> AppFontStep? {
-        switch size {
-        case .mini: return .tiny
-        case .small: return .small
-        default: return nil
-        }
-    }
 }
 
 /// The four action treatments. Pick by CONSEQUENCE, not by looks: one
@@ -73,13 +63,13 @@ extension View {
     fileprivate func appActionTreatment(_ role: AppActionRole, size: ControlSize) -> some View {
         switch role {
         case .primary:
-            buttonStyle(.borderedProminent).controlSize(size).appControlLabelFont(size)
+            buttonStyle(AppBezelButtonStyle(prominent: true)).controlSize(size).appProminentTint()
         case .secondary:
-            buttonStyle(.bordered).controlSize(size).appControlLabelFont(size)
+            buttonStyle(AppBezelButtonStyle()).controlSize(size)
         case .quiet:
-            buttonStyle(.borderless).controlSize(size).appControlLabelFont(size)
+            buttonStyle(.borderless).controlSize(size).appControlLabelFont(size).foregroundStyle(.appSecondary)
         case .destructive:
-            buttonStyle(.bordered).controlSize(size).appControlLabelFont(size).foregroundStyle(.appDanger)
+            buttonStyle(AppBezelButtonStyle()).controlSize(size).foregroundStyle(.appDanger)
         }
     }
 
@@ -90,18 +80,14 @@ extension View {
         modifier(AppMenuActionModifier(size: size, quiet: quiet))
     }
 
-    /// The label font a reduced control size needs. A native button keeps
-    /// its small bezel height but draws its label in the inherited font, and
-    /// every window sets the base UI font, so small row actions drew
-    /// base-size text that overflowed the bezel (Choose Model Folder in the
-    /// inspector). Regular and large keep inheriting. A font set inside the
-    /// label at the call site still wins, being nearer the text.
+    /// The label font for a borderless control, which does read the font set
+    /// on it. Bordered buttons, menus and pickers do not: see
+    /// `AppNativeControls.swift`. Regular and large keep the inherited font.
     @ViewBuilder
     fileprivate func appControlLabelFont(_ size: ControlSize) -> some View {
-        if let step = AppMetrics.labelFontStep(for: size) {
-            themedFont(step)
-        } else {
-            self
+        switch size {
+        case .mini, .small: themedFont(AppMetrics.labelFontStep(for: size))
+        default: self
         }
     }
 

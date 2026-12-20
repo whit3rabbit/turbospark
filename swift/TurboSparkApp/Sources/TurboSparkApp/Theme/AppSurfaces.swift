@@ -157,7 +157,7 @@ private struct AppFocusGlowModifier: ViewModifier {
 
     private var lineWidth: CGFloat {
         if theme.isHighContrast { return focused ? 2.5 : 1.5 }
-        return focused ? 1.5 : 1
+        return focused && halo ? 1.5 : 1
     }
 }
 

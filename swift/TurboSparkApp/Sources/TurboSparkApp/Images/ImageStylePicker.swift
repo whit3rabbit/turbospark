@@ -12,7 +12,7 @@ struct ImageStyleMenu: View {
     }
 
     var body: some View {
-        Menu {
+        AppMenu {
             Toggle(isOn: noneBinding) { Text("None", bundle: .module) }
             let starred = favorites.styles
             if !starred.isEmpty {
@@ -130,7 +130,7 @@ struct ImageStyleBrowserSheet: View {
             AppSearchField(
                 text: $search, prompt: Text("Search styles", bundle: .module),
                 minWidth: 160, idealWidth: 230, maxWidth: 300, focus: $searchFocused)
-            Picker(selection: $categoryID) {
+            AppPicker(selection: $categoryID) {
                 Text("All Categories", bundle: .module).tag("")
                 ForEach(AppImageStyleCatalog.groups) { group in
                     Text(verbatim: group.name).tag(group.id)

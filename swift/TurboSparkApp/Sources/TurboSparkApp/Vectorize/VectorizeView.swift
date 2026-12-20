@@ -53,34 +53,17 @@ struct VectorizeView: View {
 
     private var header: some View {
         AppAdaptiveHeader {
-            HStack(spacing: 12) {
-                Image(systemName: "square.on.circle")
-                    .symbolRenderingMode(.monochrome)
-                    .themedFont(.title2).foregroundStyle(.appAccent)
-                    .accessibilityHidden(true)
-                Text("SVG", bundle: .module)
-                    .themedFont(.title2, weight: .semibold)
-                    .accessibilityAddTraits(.isHeader)
-            }
+            VectorizeModelBar(model: model, controller: controller) { confirmingDeleteModel = true }
         } actions: {
-            VectorizeModelBar(model: model, controller: controller) { confirmingDeleteModel = true }
-            presetPicker
-        } compactActions: {
-            VectorizeModelBar(model: model, controller: controller) { confirmingDeleteModel = true }
             presetPicker
         }
         .padding(.horizontal, 24).padding(.vertical, 12)
     }
 
     private var presetPicker: some View {
-        Picker(selection: $controller.preset) {
-            ForEach(VectorizePreset.allCases, id: \.self) { preset in
-                Label { preset.titleText } icon: { Image(systemName: preset.symbol) }.tag(preset)
-            }
-        } label: {
-            Text("Mode", bundle: .module)
+        AppSegmentedPicker(selection: $controller.preset, label: Text("Mode", bundle: .module)) {
+            VectorizePreset.allCases.map { AppSegment(key: $0.title, value: $0, systemImage: $0.symbol) }
         }
-        .pickerStyle(.segmented)
         .labelsHidden()
         .fixedSize()
         .disabled(controller.isBusy)
@@ -111,7 +94,7 @@ struct VectorizeView: View {
 
     private var inputPanel: some View {
         HumanizeCard(focused: dropTargeted) {
-            panelTitle(number: "01", title: "Image")
+            panelTitle("Image")
             Spacer(minLength: 8)
         } content: {
             ZStack {
@@ -147,8 +130,7 @@ struct VectorizeView: View {
         let ready = busy || controller.canRun
         return HumanizeRunButton(
             busy: busy, ready: ready, prefill: busy ? controller.prefillProgress : nil,
-            arrow: wide ? "arrow.forward" : "arrow.down",
-            invite: controller.canRun && controller.output.isEmpty
+            arrow: wide ? "arrow.forward" : "arrow.down"
         ) {
             if busy { controller.cancel() } else { controller.run() }
         }
@@ -162,7 +144,7 @@ struct VectorizeView: View {
 
     private var outputPanel: some View {
         HumanizeCard(focused: controller.isBusy) {
-            panelTitle(number: "02", title: "SVG")
+            panelTitle("SVG")
             Spacer(minLength: 8)
             if controller.newTokens > 0, !controller.isBusy {
                 Text(verbatim: statsLine).font(theme.ui(.small)).monospacedDigit()
@@ -347,17 +329,10 @@ struct VectorizeView: View {
         return pieces.joined(separator: " \u{00B7} ")
     }
 
-    private func panelTitle(number: String, title: LocalizedStringKey) -> some View {
-        HStack(spacing: 8) {
-            Text(verbatim: number)
-                .font(theme.ui(.tiny, weight: .semibold)).monospacedDigit().foregroundStyle(.appAccentText)
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(theme.accent.opacity(0.14), in: Capsule())
-                .accessibilityHidden(true)
-            Text(title, bundle: .module).font(theme.ui(.callout, weight: .semibold))
-                .accessibilityAddTraits(.isHeader)
-        }
-        .fixedSize()
+    private func panelTitle(_ title: LocalizedStringKey) -> some View {
+        Text(title, bundle: .module).font(theme.ui(.callout, weight: .semibold))
+            .accessibilityAddTraits(.isHeader)
+            .fixedSize()
     }
 }
 

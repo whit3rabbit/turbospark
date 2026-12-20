@@ -17,18 +17,12 @@ struct GitInfoSheet: View {
                     .accessibilityHidden(true)
                 Text("Git", bundle: .module)
                     .themedFont(.callout, weight: .semibold)
-                Picker(selection: $model.gitInfoTab) {
+                AppSegmentedPicker(selection: $model.gitInfoTab, label: Text("Git view", bundle: .module), overflow: .menu) {
                     // The tabs are named by the slash command that fills
                     // them (`/diff`, `/log`, `/prs`), so they stay as typed.
-                    ForEach(AppModel.GitInfoTab.allCases) { tab in
-                        Text(verbatim: tab.rawValue).tag(tab)
-                    }
-                } label: {
-                    Text("Git view", bundle: .module)
+                    AppModel.GitInfoTab.allCases.map { AppSegment($0.rawValue, value: $0) }
                 }
-                .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(minWidth: 150, idealWidth: 220, maxWidth: 260)
                 Spacer()
                 if let branch = model.worktree?.currentBranch, !branch.isEmpty {
                     Text(branch)

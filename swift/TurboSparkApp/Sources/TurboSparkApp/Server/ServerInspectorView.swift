@@ -26,7 +26,7 @@ struct ServerInspectorView: View {
                     }
                     .appAction(.secondary, size: .small)
                     Divider()
-                    Picker(selection: $model.maxContextTokens) {
+                    AppPicker(selection: $model.maxContextTokens) {
                         // menuLabel is "Auto" or a token count: the word
                         // resolves through the catalog, numbers fall through.
                         ForEach(AppContextLengthOption.allCases) { option in

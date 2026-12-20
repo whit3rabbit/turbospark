@@ -145,17 +145,17 @@ final class AppChromeLayoutTests: XCTestCase {
 
     func testExactlyTheSectionsWithPanelContentHaveASidebarPanel() {
         // The window floor and the sidebar both follow this, so a section
-        // listed here wrongly reserves (or drops) 260pt of width. Files and
-        // Humanize have nothing to list beside the rail. Discover is a mode of
-        // Models and shows the Models panel.
+        // listed here wrongly draws an empty (or no) panel. Files has nothing
+        // to list. Humanize shows Chat's panel and Discover shows Models'.
         let withPanel = AppModel.AppNavigationSection.allCases.filter(\.hasSidebarPanel)
-        XCTAssertEqual(Set(withPanel), [.chat, .audio, .images, .modelManager, .modelHub, .server])
+        XCTAssertEqual(Set(withPanel), [.chat, .humanize, .audio, .images, .modelManager, .modelHub, .server])
     }
 
     func testEveryPanelButChatsHasARailMenuForWhenItIsHidden() {
         // Hiding the panel must not strand a section's modes (Gotcha 17,
         // "navigation never hides"): each mode-listing panel has a rail menu.
-        // Chat's panel is its conversation list, which the pane does not need.
+        // Chat's panel is its conversation list, which the pane does not need,
+        // and Humanize has its own rail icon.
         let withMenu = AppModel.AppNavigationSection.allCases
             .filter(NavigationRailView.hasDestinationMenu)
         XCTAssertEqual(Set(withMenu), [.audio, .images, .modelManager, .server])
@@ -179,5 +179,12 @@ final class AppChromeLayoutTests: XCTestCase {
         XCTAssertEqual(
             AppChromeLayout.rightColumnWidth(.inspector, isExpandedWorktree: true),
             AppChromeLayout.expandedInspectorWidth)
+    }
+
+    /// The floor assumes the sidebar's opening width, so a divider dragged
+    /// narrower never asks for a bigger window, and the limits must bracket it.
+    func testTheSidebarOpensBetweenItsDragLimits() {
+        XCTAssertLessThan(AppChromeLayout.sidebarPanelMinimumWidth, AppChromeLayout.sidebarPanelWidth)
+        XCTAssertGreaterThan(AppChromeLayout.sidebarPanelMaximumWidth, AppChromeLayout.sidebarPanelWidth)
     }
 }

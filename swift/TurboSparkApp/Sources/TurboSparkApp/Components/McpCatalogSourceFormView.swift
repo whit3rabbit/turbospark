@@ -18,13 +18,10 @@ struct McpCatalogSourceFormView: View {
                 .themedFont(.small, weight: .semibold)
                 .accessibilityAddTraits(.isHeader)
 
-            Picker(selection: $sourceKind) {
-                ForEach(McpImportSheet.SourceKind.allCases) { kind in
-                    kind.title.tag(kind)
-                }
-            } label: { Text("Source", bundle: .module) }
+            AppSegmentedPicker(selection: $sourceKind, label: Text("Source", bundle: .module), overflow: .menu) {
+                McpImportSheet.SourceKind.allCases.map { AppSegment($0.title, value: $0) }
+            }
             .labelsHidden()
-            .pickerStyle(.segmented)
 
             sourceField
             if sourceKind != .directory {

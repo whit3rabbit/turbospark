@@ -59,7 +59,7 @@ struct ModelCardView: View {
                                 .themedFont(.tiny, weight: .bold)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1.5)
-                                .background(.appAccent.opacity(0.18), in: Capsule())
+                                .background(.appAccentTint, in: Capsule())
                                 .foregroundStyle(.appAccentText)
                         } else if isInstalled {
                             HStack(spacing: 3) {

@@ -309,14 +309,14 @@ struct AudioCaptureSourcePickers: View {
     }
 
     private var microphonePicker: some View {
-        Picker(selection: $controller.microphoneID) {
+        AppPicker(selection: $controller.microphoneID) {
             Text("Default microphone", bundle: .module).tag(Optional<String>.none)
             ForEach(controller.microphones, id: \.id) { device in Text(device.name).tag(Optional(device.id)) }
         } label: { Text("Microphone", bundle: .module) }
     }
 
     private var applicationPicker: some View {
-        Picker(selection: $controller.selectedApplicationID) {
+        AppPicker(selection: $controller.selectedApplicationID) {
             Text("All system audio", bundle: .module).tag(Optional<Int32>.none)
             // ScreenCaptureKit also reports processes with no name; a blank row helps no one.
             ForEach(controller.audioApplications.filter { !$0.name.isEmpty }, id: \.id) { app in Text(app.name).tag(Optional(app.id)) }

@@ -187,6 +187,13 @@ naming schemes genuinely differ and none is derivable from another: Qwen 3.6 is
     Q4_K_M install decodes correctly; no parity or frozen row yet.
   - `"minimax_m2"` -> `ModelFamily::MiniMaxM2` for recognition and foreign-config
     rejection; safetensors intake remains explicitly refused.
+  - `ModelFamily::AceFlashLoop` (`ace_flash_loop`) has NO row on purpose. It is
+    the language model of ACE Music V1 Flash, whose `config.json` says
+    `qwen3_5` and whose tensors are a plain Qwen 3.5's. Read as one it writes
+    fluent, wrong music tokens, so the caller states the family: only
+    `repack::write_ace_flash_lm_install` writes it, only
+    `runtime::ace_flash_lm` opens it, and a chat open refuses it by name
+    ([port](../crates/audio/src/music/ace_flash/README.md)).
   - The `_text` spellings are what the multimodal checkpoints' `text_config`
     carries. `architectures` (class names like
     `Gemma4ForConditionalGeneration`) is deliberately not consulted: it is a

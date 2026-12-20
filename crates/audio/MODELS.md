@@ -452,6 +452,7 @@ Music generation. [Pinned source directory](https://github.com/Blaizzy/mlx-audio
 |---|---|---|---|---|
 | `minimax_music3` | [Family port](src/music/minimax_music3/mod.rs) | 53 | Song generation; precision profiles qualify separately | Yes |
 | (not in mlx-audio) `ace_step15` | Source | None | ACE-Step 1.5 turbo text2music and restyle; catalog `ace-step15-turbo`, runtime session and `turbospark-music generate`, restyle from a source song; repaint not wired | [Family port](src/music/ace_step15/README.md) |
+| (not in mlx-audio) `ace_flash` | Source | None | ACE Music V1 Flash language model (Metal only), diffusion transformer and decoder; no catalog row or runner, reachable from tests only | [Partial port](src/music/ace_flash/README.md) |
 
 ## CODEC
 

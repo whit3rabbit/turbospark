@@ -7,15 +7,25 @@ struct PromptAttachmentsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             ScrollView(.horizontal) {
-                HStack(spacing: 6) {
+                HStack(alignment: .bottom, spacing: 8) {
                     ForEach(model.promptAttachments) { attachment in
-                        PromptAttachmentChipView(
-                            attachment: attachment,
-                            isPreviewing: model.previewAttachmentID == attachment.id,
-                            isRunning: model.isRunning,
-                            onPreview: { model.showPreview(attachmentID: attachment.id) },
-                            onRemove: { model.removePromptAttachment(id: attachment.id) }
-                        )
+                        if attachment.previewKind == .image {
+                            PromptImageTileView(
+                                attachment: attachment,
+                                isPreviewing: model.previewAttachmentID == attachment.id,
+                                isRunning: model.isRunning,
+                                onPreview: { model.showPreview(attachmentID: attachment.id) },
+                                onRemove: { model.removePromptAttachment(id: attachment.id) }
+                            )
+                        } else {
+                            PromptAttachmentChipView(
+                                attachment: attachment,
+                                isPreviewing: model.previewAttachmentID == attachment.id,
+                                isRunning: model.isRunning,
+                                onPreview: { model.showPreview(attachmentID: attachment.id) },
+                                onRemove: { model.removePromptAttachment(id: attachment.id) }
+                            )
+                        }
                     }
                 }
                 .padding(.bottom, 2)
@@ -82,6 +92,80 @@ struct PromptAttachmentsBudgetLine: View {
     }
 }
 
+/// An attached picture, large enough to recognize. The name, format and size
+/// are in the tooltip and the VoiceOver value.
+struct PromptImageTileView: View {
+    @Environment(\.appTheme) private var theme
+    let attachment: AppPromptAttachment
+    let isPreviewing: Bool
+    let isRunning: Bool
+    let onPreview: () -> Void
+    let onRemove: () -> Void
+
+    var body: some View {
+        let scale = AppMetrics.textScale(theme)
+        let size = CGSize(width: (104 * scale).rounded(), height: (72 * scale).rounded())
+        let shape = RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
+        Button(action: onPreview) {
+            AttachmentThumbnailView(
+                url: attachment.thumbnailSourceURL,
+                pixelSize: size.width * 1.5,
+                fallbackSymbol: attachment.symbolName,
+                symbolStep: .title2,
+                symbolTint: theme.secondaryText,
+                fillSize: size
+            )
+            .accessibilityHidden(true)
+            .background(.appElevated)
+            .clipShape(shape)
+            .overlay {
+                shape.stroke(
+                    isPreviewing ? AnyShapeStyle(theme.accent) : AnyShapeStyle(theme.border),
+                    lineWidth: isPreviewing ? 2 : 1)
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .help(Text(verbatim: "\(attachment.fileName)\n\(attachment.detailText)"))
+        .accessibilityLabel(Text("Preview \(attachment.fileName)", bundle: .module))
+        .accessibilityValue(Text(verbatim: attachment.detailText))
+        .accessibilityHint(Text("Opens this document in the preview pane", bundle: .module))
+        .overlay(alignment: .topTrailing) {
+            AttachmentRemoveButton(fileName: attachment.fileName, isRunning: isRunning, action: onRemove)
+                .padding(4)
+        }
+    }
+}
+
+/// The small round X on an attachment, opaque so it reads on any picture.
+private struct AttachmentRemoveButton: View {
+    @Environment(\.appTheme) private var theme
+    let fileName: String
+    let isRunning: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .themedFont(.micro, weight: .bold)
+                .foregroundStyle(.appText)
+                .frame(width: 20, height: 20)
+                .background(theme.background, in: Circle())
+                .overlay { Circle().stroke(.appBorder, lineWidth: 1) }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isRunning)
+        .help(
+            isRunning
+                ? Text("Cannot remove attachments while generation is active", bundle: .module)
+                : Text("Remove \(fileName)", bundle: .module)
+        )
+        .accessibilityLabel(Text("Remove \(fileName)", bundle: .module))
+        .accessibilityHint(Text("Detaches this document from the prompt", bundle: .module))
+    }
+}
+
 /// An individual attachment chip showing icon, name, character count, and preview/remove actions.
 struct PromptAttachmentChipView: View {
     @Environment(\.appTheme) private var theme
@@ -97,15 +181,15 @@ struct PromptAttachmentChipView: View {
                 HStack(spacing: 6) {
                     AttachmentThumbnailView(
                         url: attachment.thumbnailSourceURL,
-                        pixelSize: 16,
+                        pixelSize: 24,
                         fallbackSymbol: attachment.symbolName,
-                        symbolStep: .tiny,
+                        symbolStep: .base,
                         symbolTint: isPreviewing ? theme.accent : theme.secondaryText
                     )
                     .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(attachment.fileName)
-                            .themedFont(.tiny, weight: .medium)
+                            .themedFont(.small, weight: .medium)
                             .lineLimit(1)
                             .truncationMode(.middle)
                         HStack(spacing: 6) {
@@ -129,24 +213,14 @@ struct PromptAttachmentChipView: View {
             .accessibilityValue(accessibilityDetail)
             .accessibilityHint(Text("Opens this document in the preview pane", bundle: .module))
 
-            AppIconButton("xmark", label: Text("Remove \(attachment.fileName)", bundle: .module)) {
-                onRemove()
-            }
-            .foregroundStyle(.appSecondary)
-            .disabled(isRunning)
-            .help(
-                isRunning
-                    ? Text("Cannot remove attachments while generation is active", bundle: .module)
-                    : Text("Remove \(attachment.fileName)", bundle: .module)
-            )
-            .accessibilityHint(Text("Detaches this document from the prompt", bundle: .module))
+            AttachmentRemoveButton(fileName: attachment.fileName, isRunning: isRunning, action: onRemove)
         }
         .frame(maxWidth: (220 * AppMetrics.textScale(theme)).rounded(), alignment: .leading)
-        .padding(.leading, 8)
+        .padding(.leading, 10)
         .padding(.trailing, 6)
-        .padding(.vertical, 5)
+        .padding(.vertical, 8)
         .background(
-            isPreviewing ? AnyShapeStyle(theme.accent.opacity(0.12)) : AnyShapeStyle(.appElevated),
+            isPreviewing ? AnyShapeStyle(theme.accentTint) : AnyShapeStyle(.appElevated),
             in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
         )
         .overlay {

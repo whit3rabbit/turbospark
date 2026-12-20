@@ -31,7 +31,7 @@ struct AudioLanguagePicker: View {
 
     var body: some View {
         if let profile = controller.selectedProfile, !profile.capabilities.languages.isEmpty {
-            Picker(selection: $controller.recipe.language) {
+            AppPicker(selection: $controller.recipe.language) {
                 if controller.task == .speechToText || profile.capabilities.languages.contains("auto") {
                     Text("Detect automatically", bundle: .module).tag("auto")
                 }
@@ -51,7 +51,7 @@ struct AudioVoicePicker: View {
 
     var body: some View {
         if let profile = controller.selectedProfile, !profile.capabilities.voices.isEmpty {
-            Picker(selection: $controller.recipe.voice) {
+            AppPicker(selection: $controller.recipe.voice) {
                 ForEach(profile.capabilities.voices, id: \.self) { voice in Text(voice).tag(voice) }
             } label: { Text("Voice", bundle: .module) }
         } else if controller.selectedProfileSpeaksWithoutReference {
@@ -99,6 +99,7 @@ struct AudioScriptSections: View {
                         Button { controller.runSection(text) } label: {
                             Text("Generate section", bundle: .module)
                         }
+                        .appAction(.secondary)
                         .disabled(!controller.canRun)
                     }
                     .padding(.vertical, 8)

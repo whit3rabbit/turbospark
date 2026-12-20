@@ -84,7 +84,7 @@ public struct HookEditorSheet: View {
                                 .themedFont(.small, weight: .semibold)
                             // Event names are the identifiers hook configs
                             // use (PreToolUse, Stop, ...), shown verbatim.
-                            Picker(selection: $event) {
+                            AppPicker(selection: $event) {
                                 ForEach(AppHookEvent.allCases) { ev in
                                     Text(ev.displayName).tag(ev)
                                 }
@@ -97,7 +97,7 @@ public struct HookEditorSheet: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Hook Type", bundle: .module)
                                 .themedFont(.small, weight: .semibold)
-                            Picker(selection: $type) {
+                            AppPicker(selection: $type) {
                                 ForEach(Self.selectableTypes(existing: existingHook?.type)) { t in
                                     // `title` is fixed English from the model
                                     // layer; each value is a catalog key.
@@ -152,7 +152,7 @@ public struct HookEditorSheet: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("Shell", bundle: .module)
                                     .themedFont(.small, weight: .semibold)
-                                Picker(selection: $shell) {
+                                AppPicker(selection: $shell) {
                                     ForEach(AppHookShell.allCases) { sh in
                                         Text(verbatim: sh.rawValue).tag(sh)
                                     }

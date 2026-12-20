@@ -252,6 +252,7 @@ extension AudioWorkspaceController {
         beginRun(section)
     }
     func run() {
+        musicRunNotice = nil
         if startMusicBatch() { return }
         beginRun(recipe)
     }

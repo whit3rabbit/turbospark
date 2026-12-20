@@ -44,6 +44,7 @@ public struct SkillEditorSheet: View {
                 Button {
                     dismiss()
                 } label: { Text("Cancel", bundle: .module) }
+                .appAction(.secondary)
                 .keyboardShortcut(.cancelAction)
             }
             .padding(.horizontal, 20)
@@ -73,12 +74,13 @@ public struct SkillEditorSheet: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Scope", bundle: .module)
                                 .themedFont(.small, weight: .semibold)
-                            Picker(selection: $isProjectScope) {
-                                Text("User Scope (~/.turbospark/skills)", bundle: .module).tag(false)
-                                Text("Project Scope (.turbospark/skills)", bundle: .module).tag(true)
-                            } label: { Text("Scope", bundle: .module) }
+                            AppSegmentedPicker(selection: $isProjectScope, label: Text("Scope", bundle: .module), overflow: .stacked) {
+                                [
+                                    AppSegment(AppStrings.localized("User Scope (~/.turbospark/skills)"), value: false),
+                                    AppSegment(AppStrings.localized("Project Scope (.turbospark/skills)"), value: true),
+                                ]
+                            }
                             .labelsHidden()
-                            .pickerStyle(.segmented)
                             .disabled(capturedProjectPath == nil && !isProjectScope)
                             if capturedProjectPath == nil && !isProjectScope {
                                 Text("Project scope requires an open project.", bundle: .module)

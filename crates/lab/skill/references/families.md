@@ -37,6 +37,7 @@ behind it: read those before copying the setting.
 | `inkling2_loop` (Inkling 2 Mini, looped MoE) | inkling2 | `dflash_prefill_driver` (with a DFlash install) | 128 streamed slots won +3.5% decode over 48 (2026-11-21; 96 NOISE), at about 10 GiB more slot memory and slower prefill | layers 6-17 run three times per token, so per-layer stats, prefetch and the router histogram that assume one application per layer are wrong; router logits must stay F32; resident against streamed experts always reads INCONCLUSIVE (page-cache class) |
 | `gemma2`, `gemma3` | gemma4 (dense arm) | none | none: no lab measurement yet (correctness only, `docs/GGUF.md`, `docs/GEMMA3_PHASE0.md`) | centered RMSNorm and the missing q/k (gemma2) or V (gemma3) norms are keyed on the family, never on tensors; gemma2's attention soft cap forces barrier decode and refuses `--kv-bits` |
 | `unlimited_ocr2` | unlimited_ocr2 | none | none: no lab run yet | the numbers in `docs/UNLIMITED_OCR2_PHASE0.md` are single readings on a host not confirmed quiet, not tslab verdicts |
+| `ace_flash_loop` (ACE Music V1 Flash's language model) | qwen | none | none: no lab run yet | a music model the text worker cannot open: kernel benches only |
 | `deepseekV4Flash` | none | none | none | no decode flow: kernel benches only |
 
 ## Audio kinds

@@ -69,7 +69,7 @@ struct NetworkAccessApprovalView: View {
     }
 
     private var alwaysAllowMenu: some View {
-        Menu {
+        AppMenu {
             Button(action: onAlwaysBlock) { Text("Always Block \(host)", bundle: .module) }
         } label: {
             Text("Always Allow", bundle: .module)

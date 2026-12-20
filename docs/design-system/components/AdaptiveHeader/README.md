@@ -11,7 +11,7 @@ AppAdaptiveHeader {
     discoverButton.appAction(.primary)
 } compactActions: {
     discoverButton.appAction(.primary)
-    Menu { importButton } label: { Text("More", bundle: .module) }.appMenuAction()
+    AppMenu { importButton } label: { Text("More", bundle: .module) }.appMenuAction()
 }
 ```
 

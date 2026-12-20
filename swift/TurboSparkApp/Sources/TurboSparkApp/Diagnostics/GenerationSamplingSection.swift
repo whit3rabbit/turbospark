@@ -48,7 +48,7 @@ struct GenerationSamplingSection: View {
             // nothing to offer until one is open. APP-WIDE, unlike every
             // row below: the scope picker covers sampling only.
             LabeledContent {
-                Picker(selection: Binding(
+                AppPicker(selection: Binding(
                     get: { model.reasoning },
                     set: { model.setReasoning($0) }
                 )) {
@@ -192,7 +192,7 @@ struct GenerationSamplingSection: View {
 
     private var scopePicker: some View {
         LabeledContent {
-            Picker(selection: $scope) {
+            AppPicker(selection: $scope) {
                 Text("App defaults", bundle: .module).tag(Scope.appDefaults)
                 Text("This chat", bundle: .module).tag(Scope.thisChat)
             } label: { Text("Edits apply to", bundle: .module) }

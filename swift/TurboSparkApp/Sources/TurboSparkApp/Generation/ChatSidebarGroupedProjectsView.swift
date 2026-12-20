@@ -166,7 +166,7 @@ struct ChatSidebarGroupedProjectsView: View {
             if !isCollapsed {
                 if projectTasks.isEmpty {
                     Text("No tasks yet", bundle: .module)
-                        .font(theme.ui(.tiny))
+                        .font(theme.ui(.small))
                         .foregroundStyle(.appSecondary)
                         .padding(.leading, 24)
                         .padding(.vertical, 4)
@@ -181,7 +181,7 @@ struct ChatSidebarGroupedProjectsView: View {
                                 toggleExpansion(for: project.id)
                             } label: {
                                 (isExpanded ? Text("Show less", bundle: .module) : Text("Show more", bundle: .module))
-                                    .font(theme.ui(.tiny, weight: .medium))
+                                    .font(theme.ui(.small, weight: .medium))
                                     .foregroundStyle(.appSecondary)
                                     .padding(.leading, 24)
                                     .padding(.vertical, 4)
@@ -224,12 +224,12 @@ struct ChatSidebarGroupedProjectsView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: isSelected ? "folder.fill" : "folder")
-                        .font(theme.ui(.tiny))
+                        .font(theme.ui(.small))
                         .foregroundStyle(isSelected ? theme.accentText : theme.secondaryText)
                         .accessibilityHidden(true)
 
                     Text(project.name)
-                        .font(theme.ui(.small, weight: isSelected ? .semibold : .medium))
+                        .font(theme.ui(.label, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? theme.foreground : theme.secondaryText)
                         .lineLimit(1)
 
@@ -247,7 +247,7 @@ struct ChatSidebarGroupedProjectsView: View {
                     model.createChat(projectID: project.id)
                 } label: {
                     Image(systemName: "plus")
-                        .font(theme.ui(.tiny, weight: .medium))
+                        .font(theme.ui(.small, weight: .medium))
                         .foregroundStyle(.appSecondary)
                         .frame(width: actionButtonSize, height: actionButtonSize)
                         .contentShape(Circle())
@@ -309,7 +309,7 @@ struct ChatSidebarGroupedProjectsView: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
         .background(
-            isSelected ? theme.selection : Color.clear,
+            theme.sidebarRowFill(isSelected: isSelected, isHovered: isHovered),
             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
         )
         .contentShape(.rect(cornerRadius: 6))
@@ -321,7 +321,8 @@ struct ChatSidebarGroupedProjectsView: View {
     // MARK: - Task Row
 
     private func taskRow(_ chat: AppChat, project: AppProject?) -> some View {
-        let isSelected = chat.id == model.selectedChatID
+        // Humanize shows this list too, and there no chat is the open page.
+        let isSelected = chat.id == model.selectedChatID && model.activeSection == .chat
         let isHovered = hoveredChatID == chat.id
         let showsActions = isHovered || isSelected
         let isRecent = isRecentTask(chat.updatedAt)
@@ -334,14 +335,14 @@ struct ChatSidebarGroupedProjectsView: View {
                     taskIcon(chat: chat, isSelected: isSelected, isRecent: isRecent)
 
                     Text(chat.title)
-                        .font(theme.ui(.small, weight: isSelected ? .medium : nil))
+                        .font(theme.ui(.label, weight: isSelected ? .medium : nil))
                         .foregroundStyle(isSelected ? theme.foreground : theme.secondaryText)
                         .lineLimit(1)
 
                     Spacer(minLength: 4)
 
                     Text(MessageTimestampFormatter.compactRelativeString(for: chat.updatedAt, locale: locale))
-                        .font(theme.ui(.tiny))
+                        .font(theme.ui(.small))
                         .foregroundStyle(.appSecondary)
                         .lineLimit(1)
                 }
@@ -390,9 +391,7 @@ struct ChatSidebarGroupedProjectsView: View {
         .padding(.trailing, 6)
         .padding(.vertical, 4.5)
         .background(
-            isSelected
-                ? theme.selection
-                : (isHovered ? theme.elevatedSurface : Color.clear),
+            theme.sidebarRowFill(isSelected: isSelected, isHovered: isHovered),
             in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
         )
         .contentShape(.rect(cornerRadius: AppMetrics.controlRadius))
@@ -422,7 +421,7 @@ struct ChatSidebarGroupedProjectsView: View {
             TaskProgressFlameIcon(size: 11)
         } else if isRecent {
             Image(systemName: "sparkle")
-                .font(theme.ui(.tiny, weight: .medium))
+                .font(theme.ui(.small, weight: .medium))
                 .foregroundStyle(isSelected ? theme.accent : theme.secondaryText)
                 .accessibilityHidden(true)
         } else {
@@ -463,7 +462,7 @@ struct ChatSidebarGroupedProjectsView: View {
                         .frame(width: 14, height: 18)
                         .accessibilityHidden(true)
                     Text("Other Tasks", bundle: .module)
-                        .font(theme.ui(.tiny, weight: .semibold))
+                        .font(theme.ui(.small, weight: .semibold))
                         .foregroundStyle(.appSecondary)
                     Spacer()
                 }

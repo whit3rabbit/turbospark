@@ -560,6 +560,7 @@ final class LocalizationParityTests: XCTestCase {
         }
         for section in AppModel.AppNavigationSection.allCases {
             values.append(("AppNavigationSection.title", section.title))
+            values.append(("AppNavigationSection.modeTitle", section.modeTitle))
         }
         // A computed String, not an enum: every value it returns, by hand.
         for title in ["Transcribe", "Read aloud", "Generate speech", "Restyle song", "Repaint song", "Generate music", "Run"] {

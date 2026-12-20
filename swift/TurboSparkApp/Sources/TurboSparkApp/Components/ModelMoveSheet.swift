@@ -133,7 +133,7 @@ struct ModelMoveSheet: View {
     }
 
     private func destinationMenu(_ plan: ModelMovePlan) -> some View {
-        Picker(selection: chosen(plan)) {
+        AppPicker(selection: chosen(plan)) {
             ForEach(plan.choices) { choice in
                 Label {
                     Text(verbatim: choice.menuTitle)

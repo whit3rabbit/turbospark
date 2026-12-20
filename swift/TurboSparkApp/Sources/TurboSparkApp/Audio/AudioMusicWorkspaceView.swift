@@ -34,7 +34,7 @@ struct AudioMusicWorkspaceView<PromptActions: View>: View {
             AudioMusicInputs(model: model, controller: controller, showGenerator: showGenerator)
             Divider()
             batchControls
-            AudioRunControls(controller: controller, actions: promptActions)
+            AudioRunControls(model: model, controller: controller, actions: promptActions)
         }
         .appCardSurface(padding: 16)
     }
@@ -116,7 +116,7 @@ struct AudioMusicWorkspaceView<PromptActions: View>: View {
     }
 
     private func compareMenu(_ candidates: [AudioLibraryItem]) -> some View {
-        Menu {
+        AppMenu {
             ForEach(candidates) { candidate in
                 Button { controller.compare(with: candidate) } label: { Text(verbatim: candidate.title) }
             }

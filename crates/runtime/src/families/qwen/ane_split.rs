@@ -921,6 +921,10 @@ impl RealForwardRunner {
             return None;
         }
         let qwen = self.real_qwen.as_mut()?;
+        // Its layer loop has no loop boundary.
+        if qwen.looped.is_some() {
+            return None;
+        }
         if !qwen.batched_prefill().steel_gemm || qwen.batched_prefill().batch < m {
             return None;
         }
