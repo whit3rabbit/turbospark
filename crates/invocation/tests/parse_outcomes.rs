@@ -305,6 +305,13 @@ fn kv_bits_spellings_translate_to_their_validated_widths() {
                 v_bits: 4,
             },
         ),
+        (
+            "6",
+            KvBits::TurboQuant {
+                k_bits: 6,
+                v_bits: 6,
+            },
+        ),
     ] {
         let req = expect_success(parse(&tok(&[
             "--model",

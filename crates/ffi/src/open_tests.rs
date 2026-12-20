@@ -192,6 +192,13 @@ fn every_documented_kv_bits_width_round_trips() {
                 v_bits: 4,
             },
         ),
+        (
+            "6",
+            model_io::KvQuant::TurboQuant {
+                k_bits: 6,
+                v_bits: 6,
+            },
+        ),
     ] {
         assert_eq!(
             kv_bits(&Some(spelling.to_string())).unwrap(),

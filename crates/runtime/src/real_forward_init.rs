@@ -250,7 +250,7 @@ fn parse_kv_quant_env(raw: Option<&str>) -> Result<model_io::KvQuant, String> {
     model_io::KvQuant::parse(trimmed).map_err(|e| format!("TURBOSPARK_KV_BITS={raw:?}: {e}"))
 }
 
-/// Reads `TURBOSPARK_KV_BITS` at open (`off|2|3|3.5|4`, unset means `Off`).
+/// Reads `TURBOSPARK_KV_BITS` at open (`off|2|3|3.5|4|6`, unset means `Off`).
 pub fn kv_quant_from_env() -> Result<model_io::KvQuant, String> {
     match std::env::var("TURBOSPARK_KV_BITS") {
         Ok(raw) => parse_kv_quant_env(Some(&raw)),
@@ -1313,6 +1313,13 @@ mod tests {
             model_io::KvQuant::TurboQuant {
                 k_bits: 4,
                 v_bits: 4,
+            }
+        );
+        assert_eq!(
+            parse_kv_quant_env(Some("6")).unwrap(),
+            model_io::KvQuant::TurboQuant {
+                k_bits: 6,
+                v_bits: 6,
             }
         );
         assert!(parse_kv_quant_env(Some("5")).is_err());

@@ -105,25 +105,34 @@ fn mean_error(a: &[Vec<f32>], b: &[Vec<f32>]) -> f32 {
     total / a.len() as f32
 }
 
-/// The 4-bit cache's mean logit error over positions that read packed rows.
-fn kv4_error(key_bias: f32) -> f32 {
+/// A quantized cache's mean logit error over positions that read packed rows.
+fn kv_error(key_bias: f32, quant: KvQuant) -> f32 {
     let ids = tokens(2 * HELD);
     let (a, b) = (TempDir::new(), TempDir::new());
     let fp16 = walk(&mut open_runner(&a.0, key_bias, KvQuant::Off), &ids, 0);
-    let kv4 = walk(&mut open_runner(&b.0, key_bias, KV4), &ids, 0);
+    let kv4 = walk(&mut open_runner(&b.0, key_bias, quant), &ids, 0);
     mean_error(&fp16[HELD + HELD / 2..], &kv4[HELD + HELD / 2..])
 }
 
 #[test]
 fn a_large_key_bias_does_not_grow_the_quantization_error() {
-    let small = kv4_error(0.01);
-    let large = kv4_error(100.0);
+    let small = kv_error(0.01, KV4);
+    let large = kv_error(100.0, KV4);
     println!("kv4 logit error: K bias 0.01 -> {small}, K bias 100 -> {large}");
     assert!(small > 0.004, "packed rows must be read: {small}");
     assert!(
         large < small * 2.0,
         "K bias 100 moved the logits by {large}, K bias 0.01 by {small}"
     );
+}
+
+/// The wider width has to buy accuracy, or it only costs memory.
+#[test]
+fn six_bits_is_closer_to_fp16_than_four() {
+    let kv6 = KvQuant::parse("6").unwrap();
+    let (four, six) = (kv_error(40.0, KV4), kv_error(40.0, kv6));
+    println!("logit error: 4 bits {four}, 6 bits {six}");
+    assert!(six > 0.0 && six < four / 2.0, "6 bits {six}, 4 bits {four}");
 }
 
 /// The same rows are read from FP16 or packed storage depending on how long

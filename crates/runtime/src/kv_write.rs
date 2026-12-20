@@ -119,6 +119,7 @@ pub(crate) fn encode_kv_commit_rows(
         (3, 3) => foundation::engaged!("kv_bits_3"),
         (3, 4) => foundation::engaged!("kv_bits_3_5"),
         (4, 4) => foundation::engaged!("kv_bits_4"),
+        (6, 6) => foundation::engaged!("kv_bits_6"),
         _ => {}
     }
     let tables = kv

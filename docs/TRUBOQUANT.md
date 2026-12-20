@@ -1,7 +1,7 @@
 # TurboQuant KV-Cache Quantization
 
 **Status (2026-09-06): built and shipped as `--kv-bits off|2|3|3.5|4`,
-default OFF.** This page used to be titled "Assessed, Not Adopted" and
+default OFF (`6` added 2026-12-20, see "Wider widths").** This page used to be titled "Assessed, Not Adopted" and
 conclude that KV quantization did not pay on this engine. That verdict is
 reversed -- see "The reversal" below for what changed and why the original
 reasoning (kept intact further down) was answering a different question
@@ -596,9 +596,8 @@ batched prefill of N tokens:
 
 **The 4-bit cache is inside the bound up to about 3,000 tokens and outside it at
 6,000.** A 1,024-row window only brought 6,000 down to 1.6e-3, so a wider window
-is not the fix: what is left is the 4-bit loss on distant rows. 6 bits for K and
-V with a 256-row window read 2.7e-4 and 2.4e-4 at 1,000 and 3,000 (6,000 not
-read); no such width is offered today. 3 bits reads 1.1e-2 at 6,000.
+is not the fix: what is left is the 4-bit loss on distant rows, which the next
+section answers with more bits. 3 bits reads 1.1e-2 at 6,000.
 
 **Speed.** Same runs, quiet host, tok/s (one run per text):
 
@@ -640,6 +639,54 @@ it sits inside the FP16 window: do not read that column as a long-context result
 **Scope.** `qwen2` only. The families that accept the flag and have no install
 here keep the old kernel and per-token prefill, because none of them could be
 gated.
+
+### Wider widths (2026-12-20)
+
+More bits fix what the wider window could not. `qwen25-7b`, mean KL against FP16
+over 2 texts x 100 teacher-forced positions after a batched prefill of N tokens.
+The 12,000-token texts were read for the first time here, so neither the window
+nor the width was chosen on them:
+
+| K and V bits | N = 6,000 | N = 12,000 | flips at 12,000 |
+|---|---|---|---|
+| 4 | 2.1e-3 | 2.2e-3 | 2/200 |
+| 5 | 6.2e-4 | 6.6e-4 (one text 9.7e-4) | 2/200 |
+| 6 | 2.8e-4 | 2.1e-4 | 0/200 |
+| 8 | 5.0e-5 | 4.8e-5 | 0/200 |
+
+**`--kv-bits 6` is the width added.** 5 passes with almost nothing to spare on
+one text. 8 is more accurate still, but costs more memory for an error that is
+already well inside the bound; the codec runs it, `KvQuant::parse` does not offer
+it.
+
+`tslab gate --decode-trace` at 6 bits, the same unchanged 1e-3 bound, **PASS**:
+mean KL 9.3e-5, decode trace 2.2e-5 over 1,280 positions with no flips, greedy
+tokens equal to FP16. Run with `--dev-untrusted --base HEAD` from an uncommitted
+tree with the test edits set aside, so it is a reading and not a keepable
+verdict.
+
+Cost. Decode at 6,000 tokens is 57.6 tok/s at 6 bits against 58.5 at 4 and 69.9
+at FP16 (18% under FP16; the mean of two texts each, the 4-bit row from an
+earlier run); prefill is unchanged. By `kv_bytes_for_context_with` a
+`qwen25-7b` window takes:
+
+| window | FP16 | 4 bits | 6 bits | 8 bits |
+|---|---|---|---|---|
+| 8,192 | 448 MiB | 176 | 230 | 284 |
+| 32,768 | 1,792 MiB | 622 | 838 | 1,054 |
+
+Those are computed, not measured. `kv_quant_probe` at its short window read 598.7
+MiB at 6 bits (-63.1, perplexity -0.0054, deterministic), but its four FP16 rows
+spread over 188.2 MiB on a busy host, so that saving is unresolved.
+
+Other families accept the width through the older kernel and have had no
+reading at it. The macOS app's width menu does not offer it yet.
+
+**oMLX, for comparison** (read at `ac72c2f8`, nothing run or copied). Its
+accuracy option is Affine8: rotate, then 8 uniform bits per value with one
+max-abs scale per vector, no FP16 rows. It keeps the last layer native, as this
+port does. Its published check is a 13,235-token passkey lookup that every
+format passed, 4-bit included, so it would not have seen the error measured here.
 
 ### Families that refuse `--kv-bits`
 

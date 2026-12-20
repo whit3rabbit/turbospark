@@ -28,7 +28,7 @@ pub enum KvQuant {
     #[default]
     Off,
     /// TurboQuant at `k_bits`/`v_bits`. Only reached through [`KvQuant::parse`]
-    /// or a literal matching one of the four widths that function accepts;
+    /// or a literal matching one of the widths that function accepts;
     /// nothing downstream validates an arbitrary pair.
     TurboQuant {
         /// Bits per key-row coordinate.
@@ -39,7 +39,7 @@ pub enum KvQuant {
 }
 
 impl KvQuant {
-    /// Parses `"off"`, `"2"`, `"3"`, `"3.5"`, or `"4"`. `"3.5"` splits into
+    /// Parses `"off"`, `"2"`, `"3"`, `"3.5"`, `"4"`, or `"6"`. `"3.5"` splits into
     /// K3/V4 -- floor for keys, ceil for values -- mlx-vlm's own split for
     /// its one fractional width (keys tolerate coarser quantization better
     /// than values in their own measurements; this port does not re-derive
@@ -63,8 +63,12 @@ impl KvQuant {
                 k_bits: 4,
                 v_bits: 4,
             }),
+            "6" => Ok(Self::TurboQuant {
+                k_bits: 6,
+                v_bits: 6,
+            }),
             other => Err(format!(
-                "--kv-bits must be one of off|2|3|3.5|4, got {other:?}"
+                "--kv-bits must be one of off|2|3|3.5|4|6, got {other:?}"
             )),
         }
     }

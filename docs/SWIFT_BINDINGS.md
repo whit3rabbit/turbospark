@@ -1802,7 +1802,7 @@ server: `turbospark-server` itself defaults reuse off for exactly that reason,
 and an in-process server over a default session does not. The resolved value is
 `sessionInfo.prefixReuse`.
 
-`kvBits` accepts `"off"`, `"2"`, `"3"`, `"3.5"`, `"4"`, `null` or absence.
+`kvBits` accepts `"off"`, `"2"`, `"3"`, `"3.5"`, `"4"`, `"6"`, `null` or absence.
 Null and absence mean `"off"`, which is what every release before this key
 existed produced byte for byte. `"3.5"` splits into K3/V4, mlx-vlm's own
 convention for its one fractional width. An unsupported family or

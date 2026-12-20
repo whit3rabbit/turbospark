@@ -75,7 +75,7 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::from(2);
     };
     if first == "--model" {
-        const USAGE: &str = "usage: turbospark-bench --model <install-dir> [--case <id>] [--expert-cache-slots N] [--prefill-chunk off|auto|N] [--power-profile performance|balanced|efficiency] [--max-tokens-per-sec R] [--kv-bits off|2|3|3.5|4]";
+        const USAGE: &str = "usage: turbospark-bench --model <install-dir> [--case <id>] [--expert-cache-slots N] [--prefill-chunk off|auto|N] [--power-profile performance|balanced|efficiency] [--max-tokens-per-sec R] [--kv-bits off|2|3|3.5|4|6]";
         let Some(install_dir) = args.next() else {
             eprintln!("{USAGE}");
             return std::process::ExitCode::from(2);
@@ -209,7 +209,7 @@ fn main() -> std::process::ExitCode {
                 "--kv-bits" => match args.next().as_deref().map(runtime::KvQuant::parse) {
                     Some(Ok(q)) => kv_bits = q,
                     _ => {
-                        eprintln!("--kv-bits must be one of off|2|3|3.5|4");
+                        eprintln!("--kv-bits must be one of off|2|3|3.5|4|6");
                         return std::process::ExitCode::from(2);
                     }
                 },

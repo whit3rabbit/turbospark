@@ -32,7 +32,7 @@ fn decoded_rows_match_the_cpu_codec_and_stay_in_range() {
     const FIRST: usize = 2;
     let mut context = MetalContext::new().expect("metal");
     for dim in [32usize, 64, 128, 256, 512] {
-        for (width, bits) in [("2", 2u8), ("3", 3), ("4", 4)] {
+        for (width, bits) in [("2", 2u8), ("3", 3), ("4", 4), ("6", 6)] {
             for split in [false, true] {
                 let quant = KvQuant::parse(width).unwrap();
                 let tables = KvQuantTables::new(context.device(), dim, quant).expect("tables");
@@ -174,7 +174,12 @@ fn corrected_norms_restore_the_row_overlap() {
     const ROWS: usize = 4;
     const HEADS: usize = 2;
     let mut context = MetalContext::new().expect("metal");
-    for (dim, width, bits) in [(64usize, "2", 2u8), (128, "3", 3), (128, "4", 4)] {
+    for (dim, width, bits) in [
+        (64usize, "2", 2u8),
+        (128, "3", 3),
+        (128, "4", 4),
+        (128, "6", 6),
+    ] {
         let quant = KvQuant::parse(width).unwrap();
         let x: Vec<f32> = (0..ROWS * HEADS * dim)
             // The last row is zero: its overlap is 0 / 0.

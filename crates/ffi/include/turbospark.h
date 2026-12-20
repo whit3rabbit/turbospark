@@ -338,7 +338,7 @@ void ts_string_free(char *s);
  *                       pairing tower the session stays text-only, and an
  *                       ambiguity refuses the open). null means use the
  *                       trunk's own tower, if it has one.
- *   kvBits            "off" | "2" | "3" | "3.5" | "4" | null
+ *   kvBits            "off" | "2" | "3" | "3.5" | "4" | "6" | null
  *                       (default off, which is what every release before this
  *                       key existed produced byte for byte). TurboQuant
  *                       KV-cache quantization. "3.5" splits into K3/V4. An

@@ -125,6 +125,11 @@ fn matches_cpu_reference_at_four_bits_d256() {
     run_case(256, 4, 2, 1);
 }
 
+#[test]
+fn matches_cpu_reference_at_six_bits_d128_straddling_words() {
+    run_case(128, 6, 2, 4);
+}
+
 /// T3: the name promised a source row wider than what gets quantized, but
 /// `run_case` above always passes `source_row_stride_elems ==
 /// num_kv_heads * dim` -- the packed width, never a real gap -- so the

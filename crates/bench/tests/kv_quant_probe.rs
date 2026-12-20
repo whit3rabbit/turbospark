@@ -205,6 +205,13 @@ fn kv_bits_moves_footprint_and_stays_finite_on_a_real_install() {
             },
         },
         Row {
+            label: "6",
+            kv_quant: KvQuant::TurboQuant {
+                k_bits: 6,
+                v_bits: 6,
+            },
+        },
+        Row {
             label: "2",
             kv_quant: KvQuant::TurboQuant {
                 k_bits: 2,

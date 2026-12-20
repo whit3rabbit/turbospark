@@ -635,7 +635,7 @@ fn map_load_guard(guard: invocation::LoadGuard) -> runtime::LoadGuard {
 
 /// The pure parser's mirror onto `model_io::KvQuant` (re-exported as
 /// `runtime::KvQuant`), the same one-place mapping every other duplicated
-/// enum in this file gets. Both sides accept exactly `off|2|3|3.5|4`, pinned
+/// enum in this file gets. Both sides accept exactly `off|2|3|3.5|4|6`, pinned
 /// against each other by construction rather than by a shared dependency:
 /// `invocation` may not depend on `model_io` (AGENTS.md `--expert-cache-slots`
 /// precedent), so the four TurboQuant widths are spelled twice.

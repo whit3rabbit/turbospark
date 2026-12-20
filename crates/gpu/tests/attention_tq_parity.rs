@@ -362,6 +362,11 @@ fn matches_cpu_reference_single_head_k4_v4_d128() {
 }
 
 #[test]
+fn matches_cpu_reference_gqa_k6_v6_d128() {
+    run_dense_case(128, 4, 2, 6, 6, 6);
+}
+
+#[test]
 fn matches_cpu_reference_over_multiple_split_kv_chunks() {
     // seq_len large enough that `chunks_for` picks more than one chunk,
     // exercising the combine kernel's cross-chunk rescale on ROTATED

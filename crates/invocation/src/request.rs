@@ -408,7 +408,7 @@ impl LoadGuard {
 /// `model_io::KvQuant`, spelled again here for the reason `MaxContext` and
 /// `ExpertCacheSlots` are: this crate is pure and may not depend on
 /// `model_io`. `crates/cli`'s mapping pins the two spellings against each
-/// other, and both accept exactly `off|2|3|3.5|4`.
+/// other, and both accept exactly `off|2|3|3.5|4|6`.
 ///
 /// **Unlike `MaxContext`/`ExpertCacheSlots`, this is NOT a sensing default.**
 /// `Off` is the default and is exactly what every release before this flag
@@ -420,7 +420,7 @@ pub enum KvBits {
     #[default]
     Off,
     /// TurboQuant at `k_bits`/`v_bits`. Only reached through
-    /// [`KvBits::parse`], which is the four widths `model_io::KvQuant::parse`
+    /// [`KvBits::parse`], which is the widths `model_io::KvQuant::parse`
     /// accepts -- `"3.5"` splits into K3/V4, mlx-vlm's own convention for its
     /// one fractional width.
     TurboQuant {
@@ -452,6 +452,10 @@ impl KvBits {
             "4" => Some(Self::TurboQuant {
                 k_bits: 4,
                 v_bits: 4,
+            }),
+            "6" => Some(Self::TurboQuant {
+                k_bits: 6,
+                v_bits: 6,
             }),
             _ => None,
         }

@@ -288,7 +288,7 @@ pub const OPTIONS: &[OptionDecl] = &[
         takes_value: true,
         is_required: false,
         is_mode_selecting: false,
-        usage_hint: "TurboQuant KV-cache quantization: off, 2, 3, 3.5, or 4 (default off; \
+        usage_hint: "TurboQuant KV-cache quantization: off, 2, 3, 3.5, 4, or 6 (default off; \
                      an unsupported head_dim or family REFUSES the flag at open rather than \
                      falling back to FP16)",
     },
