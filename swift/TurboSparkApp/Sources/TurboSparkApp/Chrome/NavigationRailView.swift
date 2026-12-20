@@ -26,7 +26,7 @@ struct NavigationRailView: View {
         VStack(spacing: 4) {
             ScrollView {
                 VStack(spacing: 4) {
-                    let groups = layoutStore.layout.groups(
+                    let groups = layoutStore.layout.railGroups(
                         keeping: model.activeSection.navigationRow)
                     ForEach(Array(groups.enumerated()), id: \.offset) { index, sections in
                         if index > 0 {
@@ -40,7 +40,8 @@ struct NavigationRailView: View {
                                     railButton(section)
                                 }
                             }
-                            .modifier(CustomizableRow(section: section, store: layoutStore))
+                            .modifier(CustomizableNavigationItem(
+                                section: section, store: layoutStore, offersMove: true))
                         }
                     }
                 }
@@ -58,11 +59,12 @@ struct NavigationRailView: View {
 
     /// Every panel except Chat's lists the section's destinations, so with
     /// the panel hidden those would be unreachable without this menu. Chat's
-    /// panel is its conversation list, which the chat pane does not need.
+    /// panel is its conversation list, which the chat pane does not need, and
+    /// Humanize has an icon of its own.
     /// Discover has the Models panel but no rail icon of its own: the Models
     /// icon covers it.
     nonisolated static func hasDestinationMenu(_ section: AppModel.AppNavigationSection) -> Bool {
-        section.hasSidebarPanel && section != .chat && section != .modelHub
+        section.hasSidebarPanel && ![.chat, .humanize, .modelHub].contains(section)
     }
 
     private func railMenu(_ section: AppModel.AppNavigationSection) -> some View {

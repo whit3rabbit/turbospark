@@ -51,6 +51,8 @@ struct SidebarPanelRow: View {
     let title: Text
     let systemImage: String
     let isSelected: Bool
+    /// Off for a row whose own list, right below it, shows the selection.
+    var showsSelectionFill = true
     let action: () -> Void
     @State private var isHovered = false
 
@@ -72,7 +74,8 @@ struct SidebarPanelRow: View {
             .frame(minHeight: theme.sidebarRowHeight)
             .background {
                 RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
-                    .fill(theme.sidebarRowFill(isSelected: isSelected, isHovered: isHovered))
+                    .fill(theme.sidebarRowFill(
+                        isSelected: isSelected && showsSelectionFill, isHovered: isHovered))
             }
             .contentShape(RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
         }

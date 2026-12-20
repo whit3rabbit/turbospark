@@ -1,22 +1,5 @@
 import SwiftUI
 
-/// Keep both sidebar presentations in the same order without changing shortcuts.
-enum SidebarNavigationGroup: CaseIterable, Identifiable {
-    /// The most used destinations first, then what you create with, then the
-    /// rest. Discover is not a row: it is a mode of Models.
-    case main, create, workspace
-
-    var id: Self { self }
-
-    var sections: [AppModel.AppNavigationSection] {
-        switch self {
-        case .main: return [.chat, .humanize, .server, .modelManager]
-        case .create: return [.images, .audio]
-        case .workspace: return [.files]
-        }
-    }
-}
-
 extension ResolvedAppTheme {
     /// Layout follows the same resolved size as text, including the user's
     /// font size, Text Size preference, and accessibility scaling.

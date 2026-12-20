@@ -170,8 +170,17 @@ the app taking access, and macOS shows each prompt only once.
   (`.appGlassSurface`). Cards, editors, and lists are never glass.
 - Columns follow the title bar's direction (`LayoutDirection.window`), and
   what is inside them follows the picked language.
-- The sidebar's navigation rows hold one position in every section. Section
-  content goes below them, never above.
+- The sidebar has three parts. The Chat, Image and Audio selector is at the
+  top, the selected section's content is under it, and Models, API and Files
+  are on one line at the foot, because they belong to no mode. The selector and
+  the foot hold one position in every section.
+- A new section goes in one of those three places
+  (`AppNavigationSection.sidebarMode`, `SidebarLayout.tools`). Do not add a
+  fourth segment or a second selector: a page of a mode is a row in its
+  content, as Projects and Humanize are in Chat.
+- Every part of the sidebar fits its narrowest width at Extra Large text
+  (`testTheSidebarFitsItsNarrowestWidth`). Names that do not fit fall back to
+  symbols with `ViewThatFits`, and never truncate.
 - The workspace tab strip (`Chrome/WorkspaceTabStripView.swift`) is a row of
   the working-panes band, not a fifth band: it answers "which project am I in", and
   it is drawn only while two or more tabs are open. Its badge is the

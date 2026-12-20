@@ -140,33 +140,70 @@ final class RootWindowLayoutTests: XCTestCase {
         return [color.redComponent, color.greenComponent, color.blueComponent].map { Int(($0 * 255).rounded()) }
     }
 
-    /// Chat used to draw its own controls above the navigation, so opening or
-    /// leaving it moved every row. The rows under the two whose selection
-    /// changes must draw the same pixels in the same place.
-    func testNavigationRowsStayPutWhenTheSectionChanges() async throws {
+    /// Drives the real control: a tool leaves it with no segment selected, and
+    /// a click from there must still open the mode.
+    func testTheSelectorOpensEachModeAndClearsForATool() async throws {
         try await withWindow(size: CGSize(width: 1320, height: 800)) { model, _, host in
-            let rowHeight = ResolvedAppTheme.fallback.sidebarRowHeight
-            // Past Chat and Humanize (with spacing), then the next three rows.
-            let top: CGFloat = 10 + 2 * (rowHeight + 2)
-            let rows = stride(from: top, to: top + 3 * rowHeight, by: 1)
-            let columns = stride(from: CGFloat(12), to: 200, by: 1)
-
-            model.activeSection = .humanize
-            let humanize = try await bitmap(host)
-            model.activeSection = .chat
-            let chat = try await bitmap(host)
-
-            var drawn = Set<[Int]>()
-            var moved = 0
-            for y in rows {
-                for x in columns {
-                    let reference = try color(humanize, host, x: x, y: y)
-                    drawn.insert(reference)
-                    if try color(chat, host, x: x, y: y) != reference { moved += 1 }
+            @MainActor func selector() throws -> NSSegmentedControl {
+                var found: [NSSegmentedControl] = []
+                @MainActor func visit(_ view: NSView) {
+                    if let control = view as? NSSegmentedControl, control.segmentCount == 3,
+                       control.convert(control.bounds, to: host).maxX <= AppChromeLayout.sidebarPanelWidth {
+                        found.append(control)
+                    }
+                    view.subviews.forEach(visit)
                 }
+                visit(host)
+                return try XCTUnwrap(found.first, "no mode selector in the sidebar")
             }
-            XCTAssertGreaterThan(drawn.count, 5, "the sampled area holds no rows")
-            XCTAssertEqual(moved, 0, "navigation rows moved between Humanize and Chat")
+            for (segment, mode) in SidebarLayout.modes.enumerated() {
+                model.activeSection = .files
+                try await settle(host)
+                XCTAssertEqual(try selector().selectedSegment, -1, "Files belongs to no mode")
+                let control = try selector()
+                control.selectedSegment = segment
+                _ = control.sendAction(control.action, to: control.target)
+                try await settle(host)
+                XCTAssertEqual(model.activeSection, mode)
+                XCTAssertEqual(try selector().selectedSegment, segment)
+            }
+        }
+    }
+
+    /// The selector at the top and the tools at the foot must draw the same
+    /// pixels in the same place in every mode, so nothing moves under the
+    /// pointer when the section changes.
+    func testSelectorAndToolsStayPutWhenTheSectionChanges() async throws {
+        try await withWindow(size: CGSize(width: 1320, height: 800)) { model, _, host in
+            let columns = stride(from: CGFloat(12), to: 240, by: 1)
+            let selector = stride(from: CGFloat(2), to: 40, by: 1)
+            // The tools and the profile footer under them.
+            let foot = stride(from: host.bounds.height - 76, to: host.bounds.height - 2, by: 1)
+
+            @MainActor func compare(
+                _ first: AppModel.AppNavigationSection, _ second: AppModel.AppNavigationSection,
+                _ rows: StrideTo<CGFloat>, _ part: String
+            ) async throws {
+                model.activeSection = first
+                let before = try await bitmap(host)
+                model.activeSection = second
+                let after = try await bitmap(host)
+                var drawn = Set<[Int]>()
+                var moved = 0
+                for y in rows {
+                    for x in columns {
+                        let reference = try color(before, host, x: x, y: y)
+                        drawn.insert(reference)
+                        if try color(after, host, x: x, y: y) != reference { moved += 1 }
+                    }
+                }
+                XCTAssertGreaterThan(drawn.count, 5, "the sampled \(part) holds nothing")
+                XCTAssertEqual(moved, 0, "the \(part) moved between \(first) and \(second)")
+            }
+            try await compare(.humanize, .chat, selector, "selector")
+            try await compare(.files, .server, selector, "selector")
+            try await compare(.chat, .images, foot, "tools")
+            try await compare(.images, .audio, foot, "tools")
         }
     }
 
@@ -177,8 +214,8 @@ final class RootWindowLayoutTests: XCTestCase {
             size: CGSize(width: 1320, height: 800),
             styleMask: [.titled, .resizable, .fullSizeContentView]
         ) { model, window, host in
-            // The first row is the selected one, so its fill is in the strip
-            // if the list starts too high.
+            // The selector's selected segment is in the strip if it starts too
+            // high.
             model.activeSection = .chat
             let bitmap = try await bitmap(host)
             let barHeight = window.frame.height - window.contentLayoutRect.height
@@ -195,7 +232,7 @@ final class RootWindowLayoutTests: XCTestCase {
             XCTAssertLessThanOrEqual(try colors(stride(from: 1, to: barHeight - 2, by: 1)).count, 3)
             XCTAssertGreaterThan(
                 try colors(stride(from: barHeight + 2, to: barHeight + 40, by: 1)).count, 5,
-                "the sidebar drew no rows below the bar")
+                "the sidebar drew nothing below the bar")
         }
     }
 }

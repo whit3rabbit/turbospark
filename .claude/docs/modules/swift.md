@@ -432,12 +432,14 @@ keeps resolving.
       was launched with, and their contents take the language's. Otherwise
       picking Arabic mid-session puts the title over the sidebar.
 
-    **ONE COLUMN, NAVIGATION FIRST.** Expanded, the sidebar is
-    `SidebarPanelSurface`: `SidebarNavigationList` at the top in EVERY
-    section, then the section's panel, then the profile footer. Collapsed, the
+    **ONE COLUMN, THREE PARTS.** Expanded, the sidebar is
+    `SidebarPanelSurface`: `SidebarModeSelector` (Chat, Image, Audio) at the top
+    in EVERY section, then the section's panel, then `SidebarToolStrip` (Models,
+    API, Files) and the profile footer. Seven labeled rows stood there before
+    and took the top half of the column from the chat list. Collapsed, the
     52pt rail (`NavigationRailView`) stands in the detail column, so navigation
-    never hides. A panel never draws the section rows or puts its own controls
-    above them: Chat did both, and every row moved about 46pt when Chat was
+    never hides. A panel never draws the selector or puts its own controls
+    above it: Chat once did, and the navigation moved about 46pt when Chat was
     opened or left (`RootWindowLayoutTests`). A mode listed in a panel lives on
     `AppModel` and the pane drops its own switcher, so there is one control
     per choice. On the rail those items are menus of the same destinations

@@ -321,7 +321,8 @@ struct ChatSidebarGroupedProjectsView: View {
     // MARK: - Task Row
 
     private func taskRow(_ chat: AppChat, project: AppProject?) -> some View {
-        let isSelected = chat.id == model.selectedChatID
+        // Humanize shows this list too, and there no chat is the open page.
+        let isSelected = chat.id == model.selectedChatID && model.activeSection == .chat
         let isHovered = hoveredChatID == chat.id
         let showsActions = isHovered || isSelected
         let isRecent = isRecentTask(chat.updatedAt)

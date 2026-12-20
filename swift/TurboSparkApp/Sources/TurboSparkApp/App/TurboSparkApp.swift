@@ -376,9 +376,8 @@ struct TurboSparkModelCommands: Commands {
 
                 Divider()
 
-                // The chat sidebar owns the Chat/Projects segment, and
-                // Ctrl+Cmd+S can hide
-                // that sidebar -- which would strand the only way to
+                // The chat sidebar owns the Chats and Projects rows, and
+                // Ctrl+Cmd+S can hide that sidebar -- which would strand the only way to
                 // switch modes. This is the reachable one.
                 Picker(selection: Binding(
                     get: { model.interactionMode },

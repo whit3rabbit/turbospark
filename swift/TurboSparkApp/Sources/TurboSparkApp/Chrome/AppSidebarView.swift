@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// The unified expanded sidebar: labeled workspace navigation, the active
-/// section's content (chats, projects, or sub-modes), and the profile/settings
-/// footer. Both the split view's sidebar and the OC-06 hover peek render this
+/// The expanded sidebar: the mode selector, the active section's content
+/// (chats, projects, or sub-modes), the tools, and the profile footer. Both the split view's sidebar and the OC-06 hover peek render this
 /// view. Collapsing the sidebar leaves `NavigationRailView` in the detail
 /// column, so top-level navigation is never stranded.
 @MainActor
@@ -12,16 +11,18 @@ struct SidebarPanelSurface: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // First in every section, so a row never moves under the pointer
-            // when the section changes. Section content goes below it.
-            SidebarNavigationList(model: model)
+            // The selector above and the tools below hold their place in every
+            // section, so nothing moves under the pointer when it changes.
+            // Section content goes between them.
+            SidebarModeSelector(model: model)
             if model.activeSection.hasSidebarPanel {
-                SidebarDivider()
                 sectionPanel
             } else {
                 Spacer(minLength: 0)
             }
 
+            SidebarDivider()
+            SidebarToolStrip(model: model)
             SidebarFooterView(model: model)
         }
         .font(theme.ui(.small))
@@ -32,7 +33,7 @@ struct SidebarPanelSurface: View {
     @ViewBuilder
     private var sectionPanel: some View {
         switch model.activeSection {
-        case .chat:
+        case .chat, .humanize:
             ChatSidebarView(model: model)
         case .audio:
             AudioSidebarPanel(model: model, controller: model.audioWorkspace)

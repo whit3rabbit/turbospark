@@ -3,12 +3,11 @@ import SwiftUI
 
 // Isolated explicitly: only body is isolated by the protocol on the
 // macOS 14 SDK (swift/CLAUDE.md Gotcha 45).
-/// The Chat & Projects panel, hosted under the workspace navigation by
-/// `SidebarPanelSurface`. It never draws the navigation itself: a copy below
-/// these controls moved every row whenever Chat was opened or left.
+/// Chat's panel, hosted between the mode selector and the tools by
+/// `SidebarPanelSurface`. Humanize shows it too, as one of Chat's pages.
 ///
 /// Layout:
-/// - Chat/Projects switcher, the system's segmented control.
+/// - Chat's pages: Chats, Projects and Humanize.
 /// - New chat, the collapsible Search icon, and the temporary-chat toggle.
 /// - Expandable inline filter field (hidden until the Search icon is clicked).
 /// - Clean, high-density Recents list (with a compact Inbox toggle) in Chat
@@ -17,6 +16,7 @@ import SwiftUI
 struct ChatSidebarView: View {
     @Environment(\.appTheme) private var theme
     @ObservedObject var model: AppModel
+    @ObservedObject private var layoutStore = SidebarLayoutStore.shared
     @State private var searchText = ""
     @State private var isSearchVisible = false
     @FocusState private var isSearchFocused: Bool
@@ -31,16 +31,16 @@ struct ChatSidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            tabSelector
-                .padding(.horizontal, 10)
-                .padding(.top, 10)
-                .padding(.bottom, 6)
+            pageRows
+                .padding(.horizontal, 8)
+                .padding(.top, 4)
+                .padding(.bottom, 8)
 
             HStack(spacing: 2) {
                 if model.interactionMode == .chat {
                     newChatButton
                 } else {
-                    Spacer(minLength: 0)
+                    projectsHeading
                 }
                 searchToggleButton
                 GhostChatButton(model: model)
@@ -123,21 +123,56 @@ struct ChatSidebarView: View {
 
     // MARK: - Mode and actions
 
-    /// The system's segmented control: two modes of one list.
-    private var tabSelector: some View {
-        Picker(selection: Binding(
-            get: { model.interactionMode },
-            set: { mode in TSMotion.animate(TSMotion.select) { model.setInteractionMode(mode) } })
-        ) {
-            ForEach(AppModel.AppInteractionMode.allCases) { mode in
-                Text(LocalizedStringKey(mode.title), bundle: .module).tag(mode)
+    /// Chat's pages, as the same rows the Image and Audio panels use. Chats and
+    /// Projects choose what the list below holds, and the open chat in it is
+    /// where the user is, so only Humanize takes the selection fill: two fills
+    /// in one column read as two places.
+    private var pageRows: some View {
+        VStack(spacing: 2) {
+            listRow(.chat, title: Text("Chats", bundle: .module))
+            listRow(.projects, title: Text("Projects", bundle: .module))
+            if layoutStore.layout.isVisible(.humanize, keeping: model.activeSection) {
+                SidebarPanelRow(
+                    title: Text("Humanize", bundle: .module),
+                    systemImage: AppModel.AppNavigationSection.humanize.systemImage,
+                    isSelected: model.activeSection == .humanize
+                ) { model.activeSection = .humanize }
+                .modifier(CustomizableNavigationItem(section: .humanize, store: layoutStore))
             }
-        } label: {
-            Text("Mode", bundle: .module)
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .frame(maxWidth: .infinity)
+        .tsAnimation(TSMotion.select, value: model.interactionMode)
+    }
+
+    private func listRow(_ mode: AppModel.AppInteractionMode, title: Text) -> some View {
+        SidebarPanelRow(
+            title: title, systemImage: mode.systemImage,
+            isSelected: model.activeSection == .chat && model.interactionMode == mode,
+            showsSelectionFill: false
+        ) {
+            model.setInteractionMode(mode)
+            model.activeSection = .chat
+        }
+    }
+
+    /// Shares the line with Search, where Chats has New chat.
+    private var projectsHeading: some View {
+        HStack(spacing: 2) {
+            Text("Projects", bundle: .module)
+                .font(theme.ui(.tiny, weight: .semibold))
+                .foregroundStyle(.appSecondary)
+                .padding(.leading, 4)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 4)
+            AppIconButton("plus", label: Text("Add Project", bundle: .module)) {
+                projectBeingEdited = nil
+                showingProjectSettingsSheet = true
+            }
+            .buttonStyle(.plain)
+            .font(theme.ui(.small, weight: .medium))
+            .foregroundStyle(.appSecondary)
+            .frame(width: theme.sidebarRowHeight - 2, height: theme.sidebarRowHeight - 2)
+            .contentShape(.rect)
+        }
     }
 
     private var searchToggleButton: some View {
@@ -205,28 +240,6 @@ struct ChatSidebarView: View {
 
     private var projectsContent: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Projects", bundle: .module)
-                    .font(theme.ui(.tiny, weight: .semibold))
-                    .foregroundStyle(.appSecondary)
-                    .accessibilityAddTraits(.isHeader)
-
-                Spacer()
-
-                AppIconButton("plus", label: Text("Add Project", bundle: .module)) {
-                    projectBeingEdited = nil
-                    showingProjectSettingsSheet = true
-                }
-                .buttonStyle(.plain)
-                .font(theme.ui(.tiny, weight: .semibold))
-                .foregroundStyle(.appSecondary)
-                .frame(width: theme.sidebarActionSize, height: theme.sidebarActionSize)
-                .contentShape(Circle())
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 8)
-            .padding(.bottom, 2)
-
             ChatSidebarGroupedProjectsView(
                 model: model,
                 searchText: searchText,

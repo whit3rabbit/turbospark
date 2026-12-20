@@ -52,7 +52,8 @@ struct ChatSidebarChatRowView: View {
     }
 
     var body: some View {
-        let isSelected = chat.id == model.selectedChatID
+        // Humanize shows this list too, and there no chat is the open page.
+        let isSelected = chat.id == model.selectedChatID && model.activeSection == .chat
         let showsActions = isHovered || isSelected
 
         return HStack(spacing: 4) {

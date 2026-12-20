@@ -41,7 +41,8 @@ when this file gets updated relative to the version bump and the tag.
 - Mistral 5 chat format: `[THINK]` reasoning and named `[TOOL_CALLS]`.
 
 ### Fixed
-- macOS app: sidebar rows no longer move when Chat is opened or left.
+- macOS app: the sidebar's navigation no longer moves when Chat is opened or
+  left, and a long user name no longer pushes a narrow sidebar past its edges.
 - macOS app: the label on blue buttons is readable on every built-in theme. It
   was as low as 2.7:1 in Spark Blue dark.
 - macOS app: window titles follow the language picked in the app, and picking a
@@ -54,6 +55,10 @@ when this file gets updated relative to the version bump and the tag.
   The sidebar can be dragged to any width from 220 to 360 points, and every
   section shows its name in the title bar. Memory, CPU and generation progress
   moved from the top bar to the status strip.
+- macOS app: the sidebar starts with a Chat, Image and Audio selector and shows
+  only that mode's pages and history under it. Projects and Humanize are pages
+  of Chat. Models, API and Files moved to one line at the bottom. Sections can
+  still be hidden, and the three at the bottom reordered, but no longer pinned.
 - macOS app: Settings is laid out like System Settings, with search at the top
   of its sidebar.
 - macOS app: new default theme, macOS: neutral surfaces and the system blue.

@@ -5,12 +5,14 @@ The persistent window chrome of the macOS app: the sidebar and the icon rail tha
 
 ## Interface
 - Left chrome
-  - `SidebarPanelSurface(model:)`: navigation rows, the section's panel, the profile footer [AppSidebarView.swift:SidebarPanelSurface]
+  - `SidebarPanelSurface(model:)`: mode selector, the section's panel, the tools, the profile footer [AppSidebarView.swift:SidebarPanelSurface]
   - `SidebarBackground`: bare system material on a neutral theme, a wash on a tinted one, solid under Reduce Transparency and Increase Contrast [SidebarBackground.swift:SidebarBackground]
   - `LayoutDirection.window`: the title bar's direction, which the split view's columns follow [WindowLayoutDirection.swift]
   - `NavigationRailView`: icon rail, `hasDestinationMenu(_:)`, settings link, hosts `ProfileMenuButton` [NavigationRailView.swift:NavigationRailView]
   - `ProfileMenuButton`: avatar menu for active profile, Mode, Text Size, Language [ProfileMenuButton.swift:ProfileMenuButton]
-  - `SidebarNavigationGroup` (creation, models, utilities) and the `sidebarScale`, `sidebarRowHeight`, `sidebarActionSize` theme extensions, `SidebarDivider`, `SidebarActionButtonStyle` [SidebarPresentation.swift:SidebarNavigationGroup]
+  - `SidebarModeSelector` (Chat, Image, Audio), `SidebarToolStrip` (Models, API, Files), `SidebarFooterView` [SidebarNavigation.swift:SidebarModeSelector]
+  - `SidebarLayout` (hidden sections, tool order), `SidebarLayoutStore`, `SidebarCustomizationMenu`, `CustomizableNavigationItem` [SidebarLayout.swift:SidebarLayout]
+  - The `sidebarScale`, `sidebarRowHeight`, `sidebarActionSize` theme extensions, `SidebarDivider`, `SidebarActionButtonStyle` [SidebarPresentation.swift]
   - Shared panel building blocks: protocol `SidebarPanelMode`, `SidebarPanelList`, `SidebarPanelRow`, `SidebarModePanel`, `SidebarModeMenu` [SidebarPanelList.swift:SidebarPanelMode]
 - Top and bottom bars
   - `MainToolbar`, `ToolbarGap` [MainToolbar.swift:MainToolbar]; `WindowTitle` (title and subtitle per section) [WindowTitle.swift:WindowTitle]
@@ -27,10 +29,10 @@ The persistent window chrome of the macOS app: the sidebar and the icon rail tha
 ## Invariants
 - Navigation never hides: with the sidebar collapsed, the rail is in the detail column in every section [RootView.swift, NavigationRailView.swift:NavigationRailView].
 - `SidebarPanelRow` is the one row for sections' modes and Settings tabs: neutral selected fill, accent glyph [SidebarPanelList.swift:SidebarPanelRow].
-- The expanded sidebar draws `SidebarNavigationList` first in every section, then the section's panel, so a row never moves when the section changes [AppSidebarView.swift:SidebarPanelSurface].
-- The panel never repeats the section list. Chat's panel is its conversation list; every other panel lists the section's modes. A section added to `hasSidebarPanel` needs its own case in `SidebarPanelSurface.sectionPanel` and in `NavigationRailView.railMenu`, otherwise it falls to the unreachable `EmptyView` [AppSidebarView.swift:sectionPanel, NavigationRailView.swift:railMenu].
-- When the panel is not preferred, a section with a destination menu (all panel sections except Chat) renders as a `Menu` listing the same modes, so hiding the panel never strands them. Menu selection sets the mode on `AppModel` and then `activeSection` [NavigationRailView.swift:railMenu, SidebarPanelList.swift:SidebarModeMenu].
-- Rail ordering comes from `SidebarNavigationGroup` so both presentations keep the same order and shortcuts [SidebarPresentation.swift:SidebarNavigationGroup].
+- The expanded sidebar draws `SidebarModeSelector` first and `SidebarToolStrip` last in every section, with the section's panel between them, so neither moves when the section changes. A tool selects no segment [AppSidebarView.swift:SidebarPanelSurface].
+- The panel never repeats the selector. Chat's panel lists its pages (Chats, Projects, Humanize) over the conversation list, and Humanize shows the same panel; every other panel lists the section's modes. A section added to `hasSidebarPanel` needs its own case in `SidebarPanelSurface.sectionPanel` and in `NavigationRailView.railMenu`, otherwise it falls to the unreachable `EmptyView` [AppSidebarView.swift:sectionPanel, NavigationRailView.swift:railMenu].
+- When the panel is not preferred, a section with a destination menu (all panel sections except Chat and Humanize, which has its own icon) renders as a `Menu` listing the same modes, so hiding the panel never strands them. Menu selection sets the mode on `AppModel` and then `activeSection` [NavigationRailView.swift:railMenu, SidebarPanelList.swift:SidebarModeMenu].
+- Both presentations take their sections from `SidebarLayout`, so hiding or reordering reaches the sidebar and the rail together [SidebarLayout.swift:railGroups].
 - Layout scales with the resolved UI font via `ResolvedAppTheme.sidebarScale` (min 1), not a fixed pixel size [SidebarPresentation.swift].
 - Menu styles with a custom label must use `.menuStyle(.button)` plus `.buttonStyle(.plain)`, not `.borderlessButton`, which flattens the label on the macOS 14 SDK. Views using `body` isolation carry the explicit `@MainActor` annotation (Gotcha 45 cited in comments) [ModelLoaderControl.swift, NavigationRailView.swift, ProfileMenuButton.swift].
 - `MainToolbar` has no `.keyboardShortcut`; the View menu commands own Cmd+Ctrl+S and Cmd+Shift+I, and duplicate shortcuts are undefined in SwiftUI [MainToolbar.swift:inspectorToggle].
