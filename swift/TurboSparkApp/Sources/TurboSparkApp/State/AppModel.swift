@@ -39,6 +39,7 @@ public final class AppModel: ObservableObject {
         workspace.installHandler = { [weak self] profile, acknowledged, library in
             self?.enqueueAudioDownload(profile: profile, acknowledged: acknowledged, library: library) ?? false
         }
+        workspace.downloadStatus = { [weak self] in self?.audioDownload(for: $0)?.status }
         workspace.modelMoving = { [weak self] in self?.isMoving(path: $0) == true }
         workspace.deleteBlockedReason = { [weak self, weak workspace] alias in
             self?.audioDeleteBlockedReason(alias: alias, path: workspace?.installedPaths[alias])

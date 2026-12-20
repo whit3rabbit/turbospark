@@ -157,7 +157,8 @@ struct AceStepDecoderSettings: View {
 }
 
 /// The download offer for a chosen ACE-Step add-on (a decoder or a DiT)
-/// that is not installed yet, or its progress.
+/// that is not installed yet, or its progress, with the checks a model's own
+/// download gets: an XL variant alone is about 20 GB.
 @MainActor
 struct AceStepAddOnDownload: View {
     @ObservedObject var model: AppModel
@@ -165,18 +166,8 @@ struct AceStepAddOnDownload: View {
     let profile: AudioProfile
 
     var body: some View {
-        let download = model.audioDownload(for: profile)
-        if let download, !download.status.isTerminal {
-            AppProgressBar(value: download.fractionDone, label: Text("Downloading \(profile.displayName)", bundle: .module), size: .compact)
-        } else {
-            Button { controller.install(profile, library: controller.defaultInstallLibrary?()) } label: {
-                Label {
-                    Text("Download \(profile.displayName) (\(ByteCountFormatter.string(fromByteCount: Int64(profile.downloadBytes), countStyle: .file)))", bundle: .module)
-                } icon: { Image(systemName: "arrow.down.circle") }
-            }
-            .appAction(.secondary, size: .small)
-            .disabled(!model.canQueueModelDownload(.audio(identity: profile.identity)) || controller.isBusy)
-        }
+        AudioModelDownloadControls(
+            model: model, controller: controller, profile: profile, checksSpace: true, isAddOn: true)
     }
 }
 

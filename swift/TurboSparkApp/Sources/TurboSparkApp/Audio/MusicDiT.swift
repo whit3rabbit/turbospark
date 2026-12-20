@@ -48,11 +48,13 @@ extension AudioWorkspaceController {
     /// Why the run cannot start with this variant and its settings, or nil.
     var musicDiTValidationMessage: String? {
         guard musicDescriptor.isAceStep else { return nil }
-        let ace = recipe.aceSettings
-        if let alias = ace.dit, installedPaths[alias] == nil {
-            return AppStrings.localized("Download this model variant, or choose Turbo.")
-        }
-        return ace.guidedSettingsProblem
+        return musicDiTMissingMessage ?? recipe.aceSettings.guidedSettingsProblem
+    }
+
+    /// The message for a chosen variant that is not installed, or nil.
+    var musicDiTMissingMessage: String? {
+        guard musicDescriptor.isAceStep, let alias = recipe.ace?.dit, installedPaths[alias] == nil else { return nil }
+        return AppStrings.localized("Download this model variant, or choose Turbo.")
     }
 }
 

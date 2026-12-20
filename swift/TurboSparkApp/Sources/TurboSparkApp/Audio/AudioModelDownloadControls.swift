@@ -14,6 +14,10 @@ struct AudioModelDownloadControls: View {
     /// model card does: a blocked install is disabled with the reason, a tight
     /// one asks first. Off for the surfaces that never did.
     var checksSpace = false
+    /// A part another model opens (a decoder, a variant, a planner). It never
+    /// runs by itself, so its catalog row is not runnable, and the page shows
+    /// several at once, so the controls name it.
+    var isAddOn = false
     /// Called when the user presses Download, before the terms or the install.
     var onStart: (() -> Void)?
 
@@ -28,7 +32,7 @@ struct AudioModelDownloadControls: View {
     var body: some View {
         if let download, !download.status.isTerminal {
             progress(download)
-        } else if !AudioRuntimeProvider(profile).canRun(profile) {
+        } else if !isAddOn && !AudioRuntimeProvider(profile).canRun(profile) {
             Label {
                 Text(verbatim: profile.capabilities.unavailableReason ?? AppStrings.localized("Runtime unavailable"))
                     .fixedSize(horizontal: false, vertical: true)
@@ -73,16 +77,7 @@ struct AudioModelDownloadControls: View {
 
     @ViewBuilder private var downloadButton: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let reason = decision.reason {
-                Label {
-                    Text(verbatim: reason).fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: decision.isBlocked ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
-                        .accessibilityHidden(true)
-                }
-                .themedFont(.small)
-                .foregroundStyle(decision.isBlocked ? AnyShapeStyle(.appDanger) : AnyShapeStyle(AppAttention.color))
-            }
+            AudioInstallDecisionReason(decision: decision)
             downloadAction
         }
         .alert(
@@ -98,7 +93,9 @@ struct AudioModelDownloadControls: View {
     private var downloadAction: some View {
         Button(action: request) {
             Label {
-                if profile.downloadBytes > 0 {
+                if isAddOn {
+                    Text("Download \(profile.displayName) (\(MetricFormat.storage(profile.downloadBytes)))", bundle: .module)
+                } else if profile.downloadBytes > 0 {
                     Text("Download model", bundle: .module) + Text(verbatim: " (\(MetricFormat.storage(profile.downloadBytes)))")
                 } else {
                     Text("Download model", bundle: .module)
@@ -126,7 +123,10 @@ struct AudioModelDownloadControls: View {
 
     private func progress(_ download: ModelDownload) -> some View {
         HStack(spacing: 8) {
-            AppProgressBar(value: download.fractionDone, label: Text("Download progress", bundle: .module),
+            AppProgressBar(value: download.fractionDone,
+                           label: isAddOn
+                               ? Text("Downloading \(profile.displayName)", bundle: .module)
+                               : Text("Download progress", bundle: .module),
                            animated: download.status != .paused)
                 .frame(minWidth: 80, maxWidth: .infinity)
             if download.status == .queued {
@@ -141,5 +141,24 @@ struct AudioModelDownloadControls: View {
         // The install toast's treatment for the same control.
         Button(role: .destructive, action: action) { Text("Cancel Download", bundle: .module) }
             .appAction(.destructive, size: size)
+    }
+}
+
+/// Why a download is blocked, or what to know before it starts. Empty when
+/// there is nothing to say.
+struct AudioInstallDecisionReason: View {
+    let decision: ModelInstallDecision
+
+    var body: some View {
+        if let reason = decision.reason {
+            Label {
+                Text(verbatim: reason).fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: decision.isBlocked ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+                    .accessibilityHidden(true)
+            }
+            .themedFont(.small)
+            .foregroundStyle(decision.isBlocked ? AnyShapeStyle(.appDanger) : AnyShapeStyle(AppAttention.color))
+        }
     }
 }
