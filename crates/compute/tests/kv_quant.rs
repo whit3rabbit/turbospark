@@ -76,7 +76,7 @@ fn random_unit_vector(dim: usize, state: &mut u64) -> Vec<f32> {
 #[test]
 fn codebook_is_sorted_symmetric_and_bounded() {
     for &dim in &[64usize, 128, 256, 512] {
-        for &bits in &[2u8, 3, 4] {
+        for &bits in &[2u8, 3, 4, 6] {
             let cb = codebook(dim, bits);
             assert_eq!(cb.len(), 1usize << bits, "dim={dim} bits={bits}");
             assert!(
@@ -221,7 +221,7 @@ fn causal_attention_tq_refuses_wrong_sink_count() {
 #[test]
 fn pack_unpack_round_trips_at_every_width_and_length() {
     let mut state = 999u64;
-    for &bits in &[2u8, 3, 4] {
+    for &bits in &[2u8, 3, 4, 6] {
         for &len in &[64usize, 128, 256, 512] {
             let indices: Vec<u32> = (0..len)
                 .map(|_| (lcg_next(&mut state) as u32) & ((1u32 << bits) - 1))

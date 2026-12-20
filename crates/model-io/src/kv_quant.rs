@@ -18,7 +18,7 @@
 //! [`layer_is_quantized`] takes the mask value as a precondition, not an
 //! afterthought.
 
-use crate::ArchConfig;
+use crate::{ArchConfig, ModelFamily};
 
 /// `--kv-bits` selection. `Off` (the default) leaves every layer FP16, so
 /// no memory-oracle or quality-gate row moves unless a caller opts in.
@@ -28,7 +28,7 @@ pub enum KvQuant {
     #[default]
     Off,
     /// TurboQuant at `k_bits`/`v_bits`. Only reached through [`KvQuant::parse`]
-    /// or a literal matching one of the four widths that function accepts;
+    /// or a literal matching one of the widths that function accepts;
     /// nothing downstream validates an arbitrary pair.
     TurboQuant {
         /// Bits per key-row coordinate.
@@ -39,7 +39,7 @@ pub enum KvQuant {
 }
 
 impl KvQuant {
-    /// Parses `"off"`, `"2"`, `"3"`, `"3.5"`, or `"4"`. `"3.5"` splits into
+    /// Parses `"off"`, `"2"`, `"3"`, `"3.5"`, `"4"`, or `"6"`. `"3.5"` splits into
     /// K3/V4 -- floor for keys, ceil for values -- mlx-vlm's own split for
     /// its one fractional width (keys tolerate coarser quantization better
     /// than values in their own measurements; this port does not re-derive
@@ -63,8 +63,12 @@ impl KvQuant {
                 k_bits: 4,
                 v_bits: 4,
             }),
+            "6" => Ok(Self::TurboQuant {
+                k_bits: 6,
+                v_bits: 6,
+            }),
             other => Err(format!(
-                "--kv-bits must be one of off|2|3|3.5|4, got {other:?}"
+                "--kv-bits must be one of off|2|3|3.5|4|6, got {other:?}"
             )),
         }
     }
@@ -117,6 +121,108 @@ pub fn rht_supported(head_dim: i64) -> bool {
     }
     let d = head_dim as u64;
     d & (d - 1) == 0
+}
+
+/// Why `--kv-bits` cannot serve `family` at all, or `None`. The one copy of
+/// the rule: the open refuses with it, and a host asks it through the FFI
+/// before offering the control, so the two cannot disagree.
+pub fn kv_quant_family_refusal(family: ModelFamily) -> Option<&'static str> {
+    match family {
+        // Inkling 2 keeps its K/V in its own per-slot rings and
+        // full-attention rows (`families/inkling2`), reading the shared
+        // cache's cursor only, so a quantized cache would quantize nothing it
+        // reads.
+        ModelFamily::Inkling2Loop => Some(
+            "--kv-bits does not reach inkling2_loop: its K/V live in the family's own SWA \
+             rings and full-attention rows, not in the shared KV cache",
+        ),
+        // It has not run the two gates `--kv-bits` owes per family.
+        ModelFamily::AceFlashLoop => Some("--kv-bits is not gated on ace_flash_loop"),
+        // The sparse path past `index_top_k` reads FP16 rows by position, and
+        // the family has not run the gates `--kv-bits` owes.
+        ModelFamily::MistralLarge5 => {
+            Some("--kv-bits does not reach mistral_large5: its indexed attention reads FP16 rows")
+        }
+        // Writes and reads FP16 rows at the cache slots directly, never
+        // through the quantizing commit, so packed strides would overlap them.
+        ModelFamily::UnlimitedOcr2 => Some(
+            "--kv-bits does not reach unlimited_ocr2: its attention writes and reads FP16 rows",
+        ),
+        // The quantized attention kernel has no score soft cap
+        // (`kv_write::encode_attention_any` refuses the dispatch as well).
+        ModelFamily::Gemma2 => Some(
+            "--kv-bits does not reach gemma2: its attention-score soft cap is not implemented \
+             for quantized K/V",
+        ),
+        _ => None,
+    }
+}
+
+/// Whether the quantized K rows leave out the family's K projection bias,
+/// which attention then adds back exactly.
+///
+/// The codec's error is relative to the row's norm, and a learned K bias can
+/// be nearly all of that norm: on Qwen2.5-7B layer 0 one head's bias has norm
+/// 467 where most layers' biases are under 10. Quantized with the row, its
+/// error alone outweighs the attention scores and the model repeats one word.
+/// The bias is constant, so `q . R(p)(Wx + b)` splits into a quantized
+/// `q . R(p)Wx` and an exact `q . R(p)b`.
+///
+/// `GptOss` biases K too and is not listed: nothing has measured it.
+pub fn splits_key_bias(arch: &ArchConfig, quant: KvQuant) -> bool {
+    arch.family == ModelFamily::Qwen2Dense && quantizes_any_layer(arch, quant)
+}
+
+/// Bytes per token of the rotary angle rows [`splits_key_bias`] needs: one
+/// FP16 `[cos.., sin..]` row per position, shared by every layer.
+pub fn key_angle_row_bytes(arch: &ArchConfig, quant: KvQuant) -> u64 {
+    if splits_key_bias(arch, quant) {
+        arch.full_head_dim.max(0) as u64 * FP16_BYTES
+    } else {
+        0
+    }
+}
+
+/// First rows a [`keeps_recent_rows`] cache also holds in FP16. Attention
+/// leans on the first few positions whatever the query.
+pub const KV_RECENT_FIRST_ROWS: usize = 4;
+/// Last rows a [`keeps_recent_rows`] cache also holds in FP16, as a ring.
+pub const KV_RECENT_WINDOW: usize = 512;
+
+/// Whether the quantized layers also keep their first and most recent rows in
+/// FP16 and attention reads the packed ones back through a one-layer FP16
+/// scratch.
+///
+/// At 4 bits the codec costs about 10% of each row's norm, and a token's own
+/// and recent rows carry most of the attention, so most of the damage came
+/// from them (`docs/TRUBOQUANT.md`, "Recent rows in FP16"). Only the family
+/// that ran the gates is listed.
+pub fn keeps_recent_rows(arch: &ArchConfig, quant: KvQuant) -> bool {
+    arch.family == ModelFamily::Qwen2Dense && quantizes_any_layer(arch, quant)
+}
+
+fn quantizes_any_layer(arch: &ArchConfig, quant: KvQuant) -> bool {
+    arch.full_attention_layer_mask
+        .iter()
+        .enumerate()
+        .any(|(layer, &mask)| layer_is_quantized(quant, mask, layer, arch.num_layers as usize))
+}
+
+/// FP16 bytes [`keeps_recent_rows`] adds at a `context`-token window: the
+/// recent rows of every quantized layer plus the one-layer scratch.
+pub fn recent_row_bytes(arch: &ArchConfig, context: u64, quant: KvQuant) -> u64 {
+    if !keeps_recent_rows(arch, quant) {
+        return 0;
+    }
+    let row = arch.num_full_kv_heads.max(0) as u64 * arch.full_head_dim.max(0) as u64 * FP16_BYTES;
+    let quantized = arch
+        .full_attention_layer_mask
+        .iter()
+        .enumerate()
+        .filter(|&(layer, &mask)| layer_is_quantized(quant, mask, layer, arch.num_layers as usize))
+        .count() as u64;
+    let held = context.min((KV_RECENT_FIRST_ROWS + KV_RECENT_WINDOW) as u64);
+    2 * row * (quantized * held + context)
 }
 
 /// Packed `u32` word count for one row of `head_dim` `bits`-wide codebook

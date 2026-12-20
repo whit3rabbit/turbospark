@@ -263,6 +263,19 @@ pub fn midpoints(codebook: &[f32]) -> Vec<f32> {
     codebook.windows(2).map(|w| 0.5 * (w[0] + w[1])).collect()
 }
 
+/// The norm to store so the decoded row `y` satisfies `<x, y> = |x|^2`:
+/// `norm / <x/|x|, decoded unit row>`. Lloyd-Max levels are centroids, so the
+/// plain decoded row is short by its own distortion. `decoded` is
+/// [`dequantize_row`]'s output for `x` with the plain norm.
+pub fn corrected_norm(x: &[f32], decoded: &[f32], norm: f32) -> f32 {
+    let overlap = x.iter().zip(decoded).map(|(a, b)| a * b).sum::<f32>() / (norm * norm);
+    if overlap > 0.5 {
+        norm / overlap
+    } else {
+        norm
+    }
+}
+
 /// The codebook index for one rotated coordinate: the count of midpoints it
 /// strictly exceeds. Mirrors mlx-vlm's
 /// `indices = indices + (rotated > midpoint).astype(uint32)`, summed over

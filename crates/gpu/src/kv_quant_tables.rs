@@ -31,6 +31,9 @@ pub struct TqSideTables {
     /// `encode_attention_decode_tq` already makes against
     /// `KvQuantTables::full_head_dim` on its side.
     pub dim: usize,
+    /// Whether the quantizer stores the corrected norm
+    /// ([`KvQuantTables::with_corrected_norms`]). Readers do not care.
+    pub corrects_norm: bool,
 }
 
 impl TqSideTables {
@@ -57,6 +60,7 @@ impl TqSideTables {
             bits,
             levels: 1u32 << bits,
             dim,
+            corrects_norm: false,
         }
     }
 }
@@ -72,6 +76,15 @@ pub struct KvQuantTables {
 }
 
 impl KvQuantTables {
+    /// Rows quantized through these tables store a norm scaled so that the
+    /// decoded row's dot product with the original is the original's squared
+    /// norm (`turbospark_compute::kv_quant::corrected_norm`).
+    pub fn with_corrected_norms(mut self) -> Self {
+        self.k.corrects_norm = true;
+        self.v.corrects_norm = true;
+        self
+    }
+
     /// Builds both sides' tables, or returns `None` for [`KvQuant::Off`].
     /// Panics if `quant` is on and `full_head_dim` fails
     /// [`model_io::rht_supported`] -- callers must check that (and refuse

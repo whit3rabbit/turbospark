@@ -22,7 +22,8 @@ gpu = { package = "turbospark-gpu", path = "../gpu" }
 
 - `context/`: `MetalContext` managing `MTLDevice`, `MTLCommandQueue`, static pointer-keyed pipeline caching, and command pass wrappers (`PassEncoder`, `CommittedPass`).
 - `kv_cache.rs`, `kv_cache_mem.rs`, `kv_cache_rewind.rs`: `KvCacheManager` managing persistent per-layer Metal KV buffers with sequence rollback/rewind support.
-- `kv_quantize.rs` & `kv_quant_tables.rs`: TurboQuant KV cache quantization dispatches.
+- `kv_quantize.rs` & `kv_quant_tables.rs`: TurboQuant KV cache quantization dispatches, and the read-back to FP16 rows.
+- `kv_cache_recent.rs`: The first and most recent rows a quantized Qwen2 cache also holds in FP16, and the one-layer scratch attention reads.
 - `attention_decode.rs`: Split-KV causal decode attention dispatch (`chunks_for`, up to 16 splits).
 - `attention_indexed.rs` & `attention_tq.rs`: Indexed block attention and TurboQuant quantized attention dispatches.
 - `vision.rs` (`shaders/vision.metal`): Vision tower dispatches for the qwen, Gemma 4, and Unlimited-OCR-2 (SAM and CLIP) towers. Projections run on the 64x64 `simdgroup_matrix` FP16 GEMM (`TURBOSPARK_VISION_MMA=0` restores the per-output kernel) and bidirectional attention on a flash-style matrix-unit kernel (`TURBOSPARK_VISION_ATTN_MMA=0` restores the scalar one).

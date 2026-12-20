@@ -45,6 +45,14 @@ inline float tq_block_reduce_sum(float v,
     return *bcast;
 }
 
+// Stores `norm / <unit, codebook row>` instead of `norm`. A Lloyd-Max row is a
+// centroid, so it is short by about its own distortion (1% at 4 bits), and
+// packed rows would score a little under the FP16 ones beside them. Unset
+// compiles to the pipeline that existed before the constant did.
+constant bool FC_TQ_CORRECT_NORM_RAW [[function_constant(85)]];
+constant bool FC_TQ_CORRECT_NORM =
+    is_function_constant_defined(FC_TQ_CORRECT_NORM_RAW) ? FC_TQ_CORRECT_NORM_RAW : false;
+
 [[kernel, max_total_threads_per_threadgroup(kTqThreads)]]
 void kv_quantize_tq(
     device const half*  source          [[buffer(0)]],  // [rows, num_kv_heads, head_dim]
@@ -57,6 +65,7 @@ void kv_quantize_tq(
     constant     uint&  packed_words    [[buffer(7)]],
     constant     uint&  source_row_stride_elems [[buffer(8)]], // elements, one source row (all kv heads)
     constant     uint&  levels_minus_one [[buffer(9)]],
+    constant     float* codebook        [[buffer(10), function_constant(FC_TQ_CORRECT_NORM)]],  // [levels]
     uint tg_id           [[threadgroup_position_in_grid]],
     uint lid             [[thread_position_in_threadgroup]],
     uint lsize           [[threads_per_threadgroup]],
@@ -142,11 +151,15 @@ void kv_quantize_tq(
     // `idx_smem` bought a 2 KiB array and a `threadgroup_barrier` for a
     // cross-thread dependency that never existed. The comment it replaces
     // said otherwise.
+    float partial_overlap = 0.0f;
     for (uint i = lid; i < head_dim; i += lsize) {
         const float rotated = buf[i] * rht_scale;
         uint value = 0;
         for (uint m = 0; m < levels_minus_one; ++m) {
             value += (rotated > midpoints[m]) ? 1u : 0u;
+        }
+        if (FC_TQ_CORRECT_NORM) {
+            partial_overlap = fma(rotated, codebook[value], partial_overlap);
         }
         const uint bit_offset = i * bits;
         const uint word_idx = bit_offset / 32u;
@@ -160,11 +173,19 @@ void kv_quantize_tq(
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
+    float stored_norm = norm;
+    if (FC_TQ_CORRECT_NORM) {
+        const float overlap = tq_block_reduce_sum(partial_overlap, simd_lane_id, simd_group_id,
+                                                  simdgroups, reduce_scratch, &bcast);
+        // A zero row overlaps nothing.
+        if (overlap > 0.5f) { stored_norm = norm / overlap; }
+    }
+
     device uint* dst = dest + (row * num_kv_heads + kv_head) * (1u + packed_words);
     for (uint w = lid; w < packed_words; w += lsize) {
         dst[1u + w] = atomic_load_explicit(&packed_smem[w], memory_order_relaxed);
     }
     if (lid == 0) {
-        dst[0] = as_type<uint>(norm);
+        dst[0] = as_type<uint>(stored_norm);
     }
 }

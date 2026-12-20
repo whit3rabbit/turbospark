@@ -155,6 +155,8 @@ public struct OpenOptions: Encodable, Sendable {
         case threePointFive
         /// K4/V4.
         case four
+        /// K6/V6.
+        case six
 
         public func encode(to encoder: Encoder) throws {
             var c = encoder.singleValueContainer()
@@ -164,6 +166,7 @@ public struct OpenOptions: Encodable, Sendable {
             case .three: try c.encode("3")
             case .threePointFive: try c.encode("3.5")
             case .four: try c.encode("4")
+            case .six: try c.encode("6")
             }
         }
     }

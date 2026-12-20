@@ -610,6 +610,13 @@ fn kv_bits_flag_defaults_to_off_and_parses_documented_widths() {
                 v_bits: 4,
             },
         ),
+        (
+            "6",
+            runtime::KvQuant::TurboQuant {
+                k_bits: 6,
+                v_bits: 6,
+            },
+        ),
     ] {
         let p = parse(&["--model", "/tmp/m", "--kv-bits", arg])
             .unwrap()

@@ -8,7 +8,9 @@
 use model_io::{ArchConfig, ResidentIndex};
 
 use crate::families::llama::{layer_tensor, RealLlamaState};
-use crate::kv_write::{encode_attention_any, encode_kv_commit, kv_write_target, KvHalf};
+use crate::kv_write::{
+    encode_attention_any, encode_kv_commit, encode_unpack_layer, kv_write_target, KvHalf,
+};
 use crate::real_forward_dispatch::encode_gemv_any;
 use crate::real_forward_types::{DecodeScratch, RealForwardError};
 
@@ -218,13 +220,23 @@ fn encode_attention_input_row(
         query,
         (k_buf, k_off),
         (v_buf, v_off),
+        splits_key_bias(kv, layer, position),
     )
+}
+
+/// Whether `layer`'s K rows are quantized without their projection bias, so
+/// the row must skip it here and attention must add it back.
+pub(super) fn splits_key_bias(kv: &gpu::KvCacheManager, layer: usize, position: usize) -> bool {
+    kv.layer_quant(layer).is_some() && kv.key_angle_slot(position).is_some()
 }
 
 /// Everything one position's Q/K/V still needs after the projections: the
 /// biases, the q/k norm and RoPE, in place. The batched prefill arm
 /// (`prefill_batched`) runs it per row after its M-row GEMMs, so the two arms
 /// cannot drift.
+///
+/// `split_key_bias` leaves the K bias out of the row
+/// ([`model_io::splits_key_bias`]).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn encode_attention_row_post(
     context: &mut gpu::MetalContext,
@@ -239,6 +251,7 @@ pub(super) fn encode_attention_row_post(
     query: (&gpu::MetalBuffer, u64),
     (k_buf, k_off): (&gpu::MetalBuffer, u64),
     (v_buf, v_off): (&gpu::MetalBuffer, u64),
+    split_key_bias: bool,
 ) -> Result<(), RealForwardError> {
     let gpu_err = RealForwardError::Gpu;
     let num_heads = arch.num_heads as u32;
@@ -257,6 +270,9 @@ pub(super) fn encode_attention_row_post(
             ("k_proj.bias", kv_dim, (k_buf, k_off)),
             ("v_proj.bias", kv_dim, (v_buf, v_off)),
         ] {
+            if split_key_bias && suffix == "k_proj.bias" {
+                continue;
+            }
             let bias = crate::real_forward_utils::norm_view(weights, index, &name(suffix), elems)?;
             gpu::encode_bias_add(context, pass, out, bias, elems as u32).map_err(gpu_err)?;
         }
@@ -304,6 +320,37 @@ pub(super) fn encode_attention_row_post(
         }
     }
 
+    for (data, heads) in [(query, num_heads), ((k_buf, k_off), num_kv)] {
+        encode_row_rope(
+            context,
+            pass,
+            arch,
+            llama,
+            position,
+            rope_position,
+            data,
+            heads,
+        )?;
+    }
+    Ok(())
+}
+
+/// Rotates `heads` heads of one row at `data`, in place, by the angles of
+/// `position` (or of the image triple that overrides it).
+#[allow(clippy::too_many_arguments)]
+fn encode_row_rope(
+    context: &mut gpu::MetalContext,
+    pass: &gpu::PassEncoder,
+    arch: &ArchConfig,
+    llama: &RealLlamaState,
+    position: usize,
+    rope_position: crate::vision::RopePosition,
+    data: (&gpu::MetalBuffer, u64),
+    heads: u32,
+) -> Result<(), RealForwardError> {
+    let gpu_err = RealForwardError::Gpu;
+    let head_dim = arch.full_head_dim as u32;
+
     // One theta for every layer: this architecture publishes `rope.freq_base`
     // and no `freq_base_swa`, so `arch_from_gguf` sets both fields from it.
     //
@@ -337,80 +384,169 @@ pub(super) fn encode_attention_row_post(
         arch.vision.tower,
         model_io::VisionTowerKind::Qwen25Vl | model_io::VisionTowerKind::Qwen2Vl
     );
-    for (data, heads) in [(query, num_heads), ((k_buf, k_off), num_kv)] {
-        if let Some(positions) = mrope {
-            let sections = (section[0] as u32, section[1] as u32, section[2] as u32);
-            if chunked_mrope {
-                gpu::encode_rope_mrope_chunked(
-                    context,
-                    pass,
-                    data,
-                    positions,
-                    heads,
-                    head_dim,
-                    llama.rotated_pairs * 2,
-                    sections,
-                    theta,
-                )
-                .map_err(gpu_err)?;
-            } else {
-                gpu::encode_rope_mrope_interleaved(
-                    context,
-                    pass,
-                    data,
-                    positions,
-                    heads,
-                    head_dim,
-                    llama.rotated_pairs * 2,
-                    sections,
-                    theta,
-                )
-                .map_err(gpu_err)?;
-            }
-        } else if let Some(frequencies) = llama.rope_frequencies.as_ref() {
-            // Llama 3.x or LongRoPE (Phi-3.5): the per-pair angle table built
-            // at open. `rope_mscale` is 1.0 for Llama 3 and `attn_factor` for
-            // LongRoPE.
-            gpu::encode_rope_neox_freqs(
+    if let Some(positions) = mrope {
+        let sections = (section[0] as u32, section[1] as u32, section[2] as u32);
+        if chunked_mrope {
+            gpu::encode_rope_mrope_chunked(
                 context,
                 pass,
                 data,
-                scalar,
-                heads,
-                head_dim,
-                llama.rotated_pairs,
-                (frequencies, 0),
-                llama.rope_mscale,
-            )
-            .map_err(gpu_err)?;
-        } else if arch.rope_neox_subdim {
-            gpu::encode_rope_neox_subdim(
-                context,
-                pass,
-                data,
-                scalar,
+                positions,
                 heads,
                 head_dim,
                 llama.rotated_pairs * 2,
+                sections,
                 theta,
             )
             .map_err(gpu_err)?;
         } else {
-            gpu::encode_rope_proportional_neox(
+            gpu::encode_rope_mrope_interleaved(
                 context,
                 pass,
                 data,
-                scalar,
+                positions,
                 heads,
                 head_dim,
-                llama.rotated_pairs,
+                llama.rotated_pairs * 2,
+                sections,
                 theta,
             )
             .map_err(gpu_err)?;
         }
+    } else if let Some(frequencies) = llama.rope_frequencies.as_ref() {
+        // Llama 3.x or LongRoPE (Phi-3.5): the per-pair angle table built
+        // at open. `rope_mscale` is 1.0 for Llama 3 and `attn_factor` for
+        // LongRoPE.
+        gpu::encode_rope_neox_freqs(
+            context,
+            pass,
+            data,
+            scalar,
+            heads,
+            head_dim,
+            llama.rotated_pairs,
+            (frequencies, 0),
+            llama.rope_mscale,
+        )
+        .map_err(gpu_err)?;
+    } else if arch.rope_neox_subdim {
+        gpu::encode_rope_neox_subdim(
+            context,
+            pass,
+            data,
+            scalar,
+            heads,
+            head_dim,
+            llama.rotated_pairs * 2,
+            theta,
+        )
+        .map_err(gpu_err)?;
+    } else {
+        gpu::encode_rope_proportional_neox(
+            context,
+            pass,
+            data,
+            scalar,
+            heads,
+            head_dim,
+            llama.rotated_pairs,
+            theta,
+        )
+        .map_err(gpu_err)?;
     }
-
     Ok(())
+}
+
+/// Writes `position`'s `[cos.., sin..]` row: the flow's own RoPE applied to
+/// ones in the lower half and zeros in the upper, so scaled and multi-axis
+/// rotary variants land in it without a second copy of their angle rules.
+///
+/// The seed is a host write, visible to this pass because it lands before the
+/// pass commits. It must be rewritten every time: RoPE is in place, and a
+/// rewound position would otherwise rotate a row that is already rotated.
+fn encode_key_angles(
+    context: &mut gpu::MetalContext,
+    pass: &gpu::PassEncoder,
+    arch: &ArchConfig,
+    llama: &RealLlamaState,
+    kv: &gpu::KvCacheManager,
+    position: usize,
+    rope_position: crate::vision::RopePosition,
+) -> Result<(), RealForwardError> {
+    let head_dim = arch.full_head_dim as usize;
+    if llama.rotated_pairs as usize * 2 != head_dim {
+        return Err(RealForwardError::Unsupported(
+            "the split K bias needs RoPE over the whole head".into(),
+        ));
+    }
+    let (angles, offset) = kv.key_angle_slot(position).ok_or_else(|| {
+        RealForwardError::Unsupported("this KV cache holds no key angle rows".into())
+    })?;
+    let seed: Vec<u8> = (0..head_dim)
+        .flat_map(|i| {
+            let value = if i < head_dim / 2 { 1.0 } else { 0.0 };
+            half::f16::from_f32(value).to_bits().to_le_bytes()
+        })
+        .collect();
+    gpu::write_buffer_bytes(angles, offset as usize, &seed);
+    encode_row_rope(
+        context,
+        pass,
+        arch,
+        llama,
+        position,
+        rope_position,
+        (angles, offset),
+        1,
+    )
+}
+
+/// [`encode_unpack_layer`] up to and including the rows just written at
+/// `start_position`, one per entry of `rope_positions`, with the K bias the
+/// packed rows leave out.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn encode_unpack_rows<'a>(
+    context: &mut gpu::MetalContext,
+    pass: &gpu::PassEncoder,
+    weights: &gpu::ResidentGpuWeights,
+    index: &ResidentIndex,
+    arch: &ArchConfig,
+    llama: &RealLlamaState,
+    kv: &'a gpu::KvCacheManager,
+    layer: usize,
+    start_position: usize,
+    rope_positions: &[crate::vision::RopePosition],
+) -> Result<(&'a gpu::MetalBuffer, &'a gpu::MetalBuffer), RealForwardError> {
+    let num_kv = arch.num_full_kv_heads as u32;
+    let head_dim = arch.full_head_dim as u32;
+    let key_bias = if splits_key_bias(kv, layer, start_position) {
+        // Every layer reads the same angle rows, so the first quantized one
+        // writes these positions'.
+        if (0..layer).all(|earlier| kv.layer_quant(earlier).is_none()) {
+            for (t, &rope_position) in rope_positions.iter().enumerate() {
+                let position = start_position + t;
+                encode_key_angles(context, pass, arch, llama, kv, position, rope_position)?;
+            }
+        }
+        Some(crate::real_forward_utils::norm_view(
+            weights,
+            index,
+            &layer_tensor(layer, "self_attn.k_proj.bias"),
+            (num_kv * head_dim) as usize,
+        )?)
+    } else {
+        None
+    };
+    encode_unpack_layer(
+        context,
+        pass,
+        kv,
+        layer,
+        start_position + rope_positions.len(),
+        head_dim,
+        num_kv,
+        key_bias,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -455,26 +591,59 @@ pub(crate) fn encode_attention_block(
         context, pass, kv, scratch, layer, position, head_dim, num_kv,
     )?;
 
-    encode_attention_any(
-        context,
-        pass,
-        (&scratch.q, 0),
-        kv,
-        scratch,
-        (&scratch.attn_out, 0),
-        layer,
-        position,
-        head_dim,
-        num_heads,
-        num_kv,
-        (position + 1) as u32,
-        // No sliding window and no ring: every layer is full attention, so
-        // the KV layout is linear and the start is 0.
-        0,
-        0,
-        arch.attention_scale as f32,
-        None,
-    )?;
+    if kv.recent_slot(layer, position).is_some() {
+        let (k_rows, v_rows) = encode_unpack_rows(
+            context,
+            pass,
+            weights,
+            index,
+            arch,
+            llama,
+            kv,
+            layer,
+            position,
+            &[rope_position],
+        )?;
+        gpu::encode_attention_decode(
+            context,
+            pass,
+            (&scratch.q, 0),
+            k_rows,
+            v_rows,
+            &scratch.attn,
+            (&scratch.attn_out, 0),
+            head_dim,
+            num_heads,
+            num_kv,
+            (position + 1) as u32,
+            0,
+            0,
+            arch.attention_scale as f32,
+            None,
+        )
+        .map_err(RealForwardError::Gpu)?;
+    } else {
+        encode_attention_any(
+            context,
+            pass,
+            (&scratch.q, 0),
+            kv,
+            scratch,
+            (&scratch.attn_out, 0),
+            layer,
+            position,
+            head_dim,
+            num_heads,
+            num_kv,
+            (position + 1) as u32,
+            // No sliding window and no ring: every layer is full attention,
+            // so the KV layout is linear and the start is 0.
+            0,
+            0,
+            arch.attention_scale as f32,
+            None,
+        )?;
+    }
     encode_gemv_any(
         context,
         pass,

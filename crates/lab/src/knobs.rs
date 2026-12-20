@@ -1073,7 +1073,7 @@ pub const KNOBS: &[Knob] = &[
         // TurboQuant KV-cache quantization width read by tslab-worker at open.
         name: "kv_bits",
         env: "TURBOSPARK_KV_BITS",
-        values: &["<unset>", "off", "2", "3", "3.5", "4"],
+        values: &["<unset>", "off", "2", "3", "3.5", "4", "6"],
         read_at: ReadAt::Open,
         exactness: Exactness::KlBounded,
         families: &[],
@@ -1084,10 +1084,12 @@ pub const KNOBS: &[Knob] = &[
             on("3", "kv_bits_3"),
             on("3.5", "kv_bits_3_5"),
             on("4", "kv_bits_4"),
+            on("6", "kv_bits_6"),
             off("off", "kv_bits_2"),
             off("off", "kv_bits_3"),
             off("off", "kv_bits_3_5"),
             off("off", "kv_bits_4"),
+            off("off", "kv_bits_6"),
         ],
     },
     Knob {

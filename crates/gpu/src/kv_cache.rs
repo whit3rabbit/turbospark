@@ -66,6 +66,12 @@ pub struct KvCacheManager {
     /// The codebooks, midpoints and sign vectors every quantized layer
     /// shares. `None` when no layer quantizes.
     tables: Option<KvQuantTables>,
+    /// One FP16 `[cos.., sin..]` rotary row per position, when the quantized
+    /// K rows leave out the projection bias ([`model_io::splits_key_bias`]).
+    key_angles: Option<metal::Buffer>,
+    /// The FP16 copy of the first and last rows, and the scratch attention
+    /// reads the packed ones back into ([`model_io::keeps_recent_rows`]).
+    recent: Option<recent_rows::RecentRows>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -140,7 +146,12 @@ impl KvCacheManager {
 
         let mut linear_placeholder: Option<metal::Buffer> = None;
 
-        let tables = KvQuantTables::new(device, config.full_head_dim as usize, kv_quant);
+        let mut tables = KvQuantTables::new(device, config.full_head_dim as usize, kv_quant);
+        // These caches mix packed and FP16 rows in one score, where the plain
+        // norm would hold the packed ones back.
+        if model_io::keeps_recent_rows(config, kv_quant) {
+            tables = tables.map(KvQuantTables::with_corrected_norms);
+        }
 
         for layer in 0..num_layers {
             let mask_value = config.full_attention_layer_mask[layer];
@@ -213,6 +224,17 @@ impl KvCacheManager {
             quant.push(layer_quant);
         }
 
+        let key_angle_bytes = model_io::key_angle_row_bytes(config, kv_quant);
+        let key_angles = (key_angle_bytes > 0).then(|| {
+            device.new_buffer(
+                max_context as u64 * key_angle_bytes,
+                MTLResourceOptions::StorageModeShared,
+            )
+        });
+
+        let recent = model_io::keeps_recent_rows(config, kv_quant)
+            .then(|| recent_rows::RecentRows::new(device, config, max_context, &quant));
+
         Ok(Self {
             max_context,
             fp16_ring_enabled,
@@ -227,6 +249,8 @@ impl KvCacheManager {
             swa_window: sliding_window.unwrap_or(config.sliding_window as usize),
             quant,
             tables,
+            key_angles,
+            recent,
         })
     }
 
@@ -262,6 +286,15 @@ impl KvCacheManager {
     /// The shared codebook/sign tables, when any layer quantizes.
     pub fn quant_tables(&self) -> Option<&KvQuantTables> {
         self.tables.as_ref()
+    }
+
+    /// The rotary angle rows and the byte offset of `position`'s row, when
+    /// this cache's quantized K rows leave out the projection bias.
+    pub fn key_angle_slot(&self, position: usize) -> Option<(&metal::Buffer, u64)> {
+        let buffer = self.key_angles.as_ref()?;
+        self.validate_range(position, 1);
+        let row = buffer.length() / self.max_context as u64;
+        Some((buffer, position as u64 * row))
     }
 
     /// Physical token capacity for `layer`.
@@ -376,6 +409,10 @@ impl KvCacheManager {
         position % capacity
     }
 }
+
+#[path = "kv_cache_recent.rs"]
+mod recent_rows;
+pub use recent_rows::RecentSplit;
 
 #[path = "kv_cache_rewind.rs"]
 mod kv_cache_rewind;

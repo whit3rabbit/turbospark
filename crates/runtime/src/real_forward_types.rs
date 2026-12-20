@@ -260,6 +260,9 @@ impl DecodeScratch {
         // TurboQuant only ever quantizes FULL-attention layers, so staging
         // is sized off that width alone even on a mixed-attention model.
         let full_kv_dim = (arch.num_full_kv_heads * arch.full_head_dim) as u64;
+        // A cache with recent FP16 rows writes into those and attends with the
+        // FP16 kernels, so it needs neither.
+        let staged = kv_quant.is_on() && !model_io::keeps_recent_rows(arch, kv_quant);
         Self {
             x: halfs(hidden * MAX_PREFILL_ROWS as u64),
             normed: halfs(hidden),
@@ -356,8 +359,8 @@ impl DecodeScratch {
                 } else {
                     0.0
                 }),
-            kv_stage: kv_quant.is_on().then(|| KvStage::new(context, full_kv_dim)),
-            tq_attn: kv_quant.is_on().then(|| {
+            kv_stage: staged.then(|| KvStage::new(context, full_kv_dim)),
+            tq_attn: staged.then(|| {
                 gpu::TqAttentionScratch::new(
                     context,
                     arch.num_heads as u32,

@@ -78,6 +78,14 @@ when this file gets updated relative to the version bump and the tag.
   The weights are the same; reinstall the model to get the new template.
 - macOS app: ACE-Step add-on downloads (model variants, ScragVAE, the planner)
   check free space first and offer Retry and Cancel, as model downloads do.
+- Qwen2 and Qwen2.5 models answer correctly with `--kv-bits` on. They repeated
+  one word before, because the cache quantized a large learned key bias along
+  with each key.
+- With `--kv-bits` on, Qwen2 and Qwen2.5 read long prompts at full speed and
+  stay closer to the uncompressed answer. At 4-bit, writing is about 15% slower
+  than with compression off, and accuracy still drops on very long prompts.
+- `--kv-bits` is refused at open for `gemma2`, which failed on its first token
+  with it, and for `unlimited_ocr2`, whose cache rows would have overlapped.
 
 ### Changed
 - macOS app: interactive cards in replies are on by default, for existing
@@ -115,6 +123,12 @@ when this file gets updated relative to the version bump and the tag.
   had to cut or skip part of. Saved calls with `source` still draw.
 - `genui-lang` 0.4.0 (from 0.2.0). Its `fence` option makes the card
   instructions ask for the `ui` block throughout.
+- `--kv-bits 6` is a new KV cache width. On Qwen2.5 it stays accurate on long
+  prompts where 4-bit does not, for about half the memory of no compression.
+  The app's KV-Cache Width menu offers it as 6-bit.
+- The app's KV-Cache Width setting leaves compression off on Auto. It used to
+  pick 4-bit, which made long prompts much slower to read. A width you chose
+  yourself is kept.
 
 ## [0.17.0] - 2026-12-14
 

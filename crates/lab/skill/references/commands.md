@@ -201,7 +201,7 @@ case's `sidecar`. A trunk that already has a tower refuses the flag.
 |---|---|
 | `int4_matmul` | Per-row GEMV, scalar GEMM, Steel tiles, the 8-row MMA tile and the small-N prefill route (`small_n`, only on shapes too narrow for a whole Steel tile, such as the 48-row GDN gates) over M, at every INT4 shape the install binds |
 | `int8_matmul` | INT8 GEMV against the batched GEMM (routers, shared gates, INT8 installs) |
-| `attn_decode` | Decode attention over context, per variant (full, sliding, sinks). Arms `barrier`, `gqa`, `tq4_barrier`, `tq3.5_barrier` (TurboQuant KV at 4 and 3.5 bits). The TurboQuant arms run only on full-attention layers with a head_dim the RHT supports and are marked unsupported elsewhere |
+| `attn_decode` | Decode attention over context, per variant (full, sliding, sinks). Arms `barrier`, `gqa`, `tq4_barrier`, `tq3.5_barrier` (TurboQuant KV at 4 and 3.5 bits), `tq4_unpacked` (4-bit rows decoded into an FP16 scratch, then `gqa`, as Qwen2 runs it). The TurboQuant arms run only on full-attention layers with a head_dim the RHT supports and are marked unsupported elsewhere |
 | `attn_decode_gemma4` | `attn_decode` at Gemma 4's head_dim 512 shapes (`gemma4_full_attn`, `gemma4_sliding_attn`, window 1024) on any install. Records keep `bench: "attn_decode"` |
 | `attn_decode_qwen4` | `attn_decode` at qwen4_exp's 24q/2kv head_dim 256 shape (`qwen4_full_attn`, group 12, which the `gqa` arm runs as two sub-groups of 6) on any install. Dense attention only: above the 2,048-token QSA budget the install runs the indexed kernel instead. Records keep `bench: "attn_decode"` |
 | `rows_attn` | Multi-row prefill attention against the per-row loop, with layout arms, one case per context |

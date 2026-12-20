@@ -113,7 +113,7 @@ pub fn load_guard(value: &Option<serde_json::Value>) -> Result<model_io::LoadGua
 }
 
 /// Reads a `kvBits` selection: `"off"` (or `null`/absent), `"2"`, `"3"`,
-/// `"3.5"`, or `"4"`.
+/// `"3.5"`, `"4"`, or `"6"`.
 ///
 /// Absent and `null` mean `off`, matching every other option here -- and,
 /// more importantly, because `off` is what this binding did before the
@@ -278,7 +278,7 @@ pub struct OpenOptions {
     /// text-only trunk (vision memory sidecar, Part A4). Absent or `null`
     /// means use the trunk's own tower, if it has one.
     pub vision_sidecar: Option<String>,
-    /// `"off"` | `"2"` | `"3"` | `"3.5"` | `"4"`. Absent means `"off"`, which
+    /// `"off"` | `"2"` | `"3"` | `"3.5"` | `"4"` | `"6"`. Absent means `"off"`, which
     /// is what every release before this option existed produced byte for
     /// byte. An install that cannot take it REFUSES `ts_session_open` by name
     /// rather than silently opening at FP16. Eligibility is install facts

@@ -50,7 +50,7 @@ public struct SessionInfo: Decodable, Sendable, Equatable {
     public let vision: Vision
     /// Special token identifiers for tokenizer inspection.
     public let specialTokens: SpecialTokens
-    /// The RESOLVED `kvBits` selection: `"off"`, `"2"`, `"3"`, `"4"`, or
+    /// The RESOLVED `kvBits` selection: `"off"`, `"2"`, `"3"`, `"4"`, `"6"`, or
     /// `"3.5 (K3/V4)"` when the two widths differ. Unlike `speculation`
     /// there is no auto-detect here: a named width either opens this
     /// session or `TurboSparkSession.init` throws, so what was asked for

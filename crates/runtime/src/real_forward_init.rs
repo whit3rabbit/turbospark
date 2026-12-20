@@ -252,7 +252,7 @@ fn parse_kv_quant_env(raw: Option<&str>) -> Result<model_io::KvQuant, String> {
     model_io::KvQuant::parse(trimmed).map_err(|e| format!("TURBOSPARK_KV_BITS={raw:?}: {e}"))
 }
 
-/// Reads `TURBOSPARK_KV_BITS` at open (`off|2|3|3.5|4`, unset means `Off`).
+/// Reads `TURBOSPARK_KV_BITS` at open (`off|2|3|3.5|4|6`, unset means `Off`).
 pub fn kv_quant_from_env() -> Result<model_io::KvQuant, String> {
     match std::env::var("TURBOSPARK_KV_BITS") {
         Ok(raw) => parse_kv_quant_env(Some(&raw)),
@@ -276,27 +276,8 @@ pub(crate) fn kv_quant_unsupported_reason(
     if !kv_quant.is_on() {
         return None;
     }
-    // Inkling 2 keeps its K/V in its own per-slot rings and full-attention
-    // rows (`families/inkling2`), reading the shared cache's cursor only, so
-    // a quantized cache would quantize nothing it reads.
-    if expecting.family == model_io::ModelFamily::Inkling2Loop {
-        return Some(
-            "--kv-bits does not reach inkling2_loop: its K/V live in the family's own SWA \
-             rings and full-attention rows, not in the shared KV cache"
-                .to_string(),
-        );
-    }
-    // It has not run the two gates `--kv-bits` owes per family.
-    if expecting.family == model_io::ModelFamily::AceFlashLoop {
-        return Some("--kv-bits is not gated on ace_flash_loop".to_string());
-    }
-    // The sparse path past `index_top_k` reads FP16 rows by position, and the
-    // family has not run the gates `--kv-bits` owes.
-    if expecting.family == model_io::ModelFamily::MistralLarge5 {
-        return Some(
-            "--kv-bits does not reach mistral_large5: its indexed attention reads FP16 rows"
-                .to_string(),
-        );
+    if let Some(reason) = model_io::kv_quant_family_refusal(expecting.family) {
+        return Some(reason.to_string());
     }
     if !model_io::rht_supported(expecting.full_head_dim) {
         return Some(format!(
@@ -1336,6 +1317,13 @@ mod tests {
                 v_bits: 4,
             }
         );
+        assert_eq!(
+            parse_kv_quant_env(Some("6")).unwrap(),
+            model_io::KvQuant::TurboQuant {
+                k_bits: 6,
+                v_bits: 6,
+            }
+        );
         assert!(parse_kv_quant_env(Some("5")).is_err());
     }
 
@@ -1349,6 +1337,20 @@ mod tests {
             kv_quant_unsupported_reason(&model_io::inkling2_mini(), model_io::KvQuant::Off),
             None
         );
+    }
+
+    /// Both passed the open before: `unlimited_ocr2` then wrote FP16 rows at
+    /// packed strides, and `gemma2` failed on its first attention dispatch.
+    #[test]
+    fn kv_bits_is_refused_by_name_where_the_flow_cannot_honour_it() {
+        let on = model_io::KvQuant::parse("4").unwrap();
+        for family in [ModelFamily::UnlimitedOcr2, ModelFamily::Gemma2] {
+            let mut arch = model_io::known_architecture(ModelFamily::Llama);
+            assert_eq!(kv_quant_unsupported_reason(&arch, on), None);
+            arch.family = family;
+            let why = kv_quant_unsupported_reason(&arch, on).expect("must refuse --kv-bits");
+            assert!(why.contains(family.as_str()), "{why}");
+        }
     }
 
     /// EVERY family is listed, not a sample, so adding a `ModelFamily`

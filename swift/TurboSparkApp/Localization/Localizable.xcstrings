@@ -18128,6 +18128,137 @@
         }
       }
     },
+    "6-bit": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6 بت"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6 Bit"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6-bit"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6 bits"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6 bits"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6 סיביות"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6-बिट"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6-bit"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6 bit"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6 ビット"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6비트"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6-bit"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6 bitów"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6 bits"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6 бит"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6 bitar"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6 bit"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6 бітів"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6-bit"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6 位"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6 位元"
+          }
+        }
+      }
+    },
     "@%@ failed: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -80254,133 +80385,133 @@
         }
       }
     },
-    "Auto (4-bit when supported)": {
+    "Auto (off)": {
       "extractionState": "manual",
       "localizations": {
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تلقائي (4 بت عند الدعم)"
+            "value": "تلقائي (إيقاف)"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatisch (4 Bit, wenn unterstützt)"
+            "value": "Automatisch (aus)"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Auto (4-bit when supported)"
+            "value": "Auto (off)"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automático (4 bits si es compatible)"
+            "value": "Automático (desactivado)"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Auto (4 bits si pris en charge)"
+            "value": "Auto (désactivé)"
           }
         },
         "he": {
           "stringUnit": {
             "state": "translated",
-            "value": "אוטומטי (4 סיביות כשנתמך)"
+            "value": "אוטומטי (כבוי)"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "स्वतः (समर्थित होने पर 4-बिट)"
+            "value": "स्वतः (बंद)"
           }
         },
         "id": {
           "stringUnit": {
             "state": "translated",
-            "value": "Otomatis (4-bit jika didukung)"
+            "value": "Otomatis (mati)"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatico (4 bit se supportato)"
+            "value": "Automatico (disattivo)"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "自動 (対応時は 4 ビット)"
+            "value": "自動 (オフ)"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "자동 (지원 시 4비트)"
+            "value": "자동 (꺼짐)"
           }
         },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatisch (4-bit indien ondersteund)"
+            "value": "Automatisch (uit)"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatycznie (4 bity, jeśli obsługiwane)"
+            "value": "Automatycznie (wył.)"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automático (4 bits quando compatível)"
+            "value": "Automático (desativado)"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Авто (4 бита, если поддерживается)"
+            "value": "Авто (выкл.)"
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Auto (4 bitar när det stöds)"
+            "value": "Auto (av)"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Otomatik (destekleniyorsa 4 bit)"
+            "value": "Otomatik (kapalı)"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Авто (4 біти, якщо підтримується)"
+            "value": "Авто (вимкнено)"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tự động (4-bit khi được hỗ trợ)"
+            "value": "Tự động (tắt)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "自动（支持时为 4 位）"
+            "value": "自动（关闭）"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "自動（支援時為 4 位元）"
+            "value": "自動（關閉）"
           }
         }
       }
@@ -439634,133 +439765,133 @@
         }
       }
     },
-    "Quantizes the attention KV cache to shrink its memory footprint at longer contexts, at a small, width-dependent quality cost (docs/TRUBOQUANT.md). Auto asks for 4-bit -- the width with the smallest measured quality impact -- only on checkpoints whose head dimension and layer layout support it, and stays off on every other install. Takes effect on the next model load.": {
+    "Quantizes the attention KV cache to use less memory at longer contexts. It lowers quality a little and can make long prompts much slower to read. Auto leaves it off. A model that cannot use the chosen width does not open. Takes effect on the next model load.": {
       "extractionState": "manual",
       "localizations": {
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يقوم بتكميم ذاكرة التخزين المؤقت KV لتقليل حجم الذاكرة في السياقات الأطول، مع تكلفة جودة طفيفة تعتمد على العرض (docs/TRUBOQUANT.md). يطلب خيار تلقائي 4 بت -- وهو العرض ذو التأثير الأقل جودة المقاس -- فقط في نقاط التحقق التي يدعمها أبعاد الرأس وتخطيط الطبقة، ويظل متوقفًا في باقي الحالات. يسري المفعول عند تحميل النموذج التالي."
+            "value": "يقوم بتكميم ذاكرة التخزين المؤقت KV لاستخدام ذاكرة أقل في السياقات الأطول. يخفض الجودة قليلًا وقد يجعل قراءة المطالبات الطويلة أبطأ بكثير. الخيار التلقائي يتركه متوقفًا. النموذج الذي لا يمكنه استخدام العرض المختار لا يُفتح. يسري المفعول عند تحميل النموذج التالي."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quantisiert den Attention-KV-Cache, um seinen Speicherbedarf bei längeren Kontexten zu verringern, bei geringem breitenabhängigen Qualitätsverlust (docs/TRUBOQUANT.md). Auto wählt 4-Bit -- die Breite mit der geringsten gemessenen Qualitätsbeeinträchtigung -- nur bei Checkpoints, deren Kopfdimension und Schichtenlayout dies unterstützen, und bleibt sonst aus. Wird beim nächsten Modell-Ladevorgang wirksam."
+            "value": "Quantisiert den Attention-KV-Cache, um bei längeren Kontexten weniger Speicher zu belegen. Das senkt die Qualität leicht und kann das Einlesen langer Prompts deutlich verlangsamen. Automatisch lässt es aus. Ein Modell, das die gewählte Breite nicht nutzen kann, wird nicht geöffnet. Wird beim nächsten Modell-Ladevorgang wirksam."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quantizes the attention KV cache to shrink its memory footprint at longer contexts, at a small, width-dependent quality cost (docs/TRUBOQUANT.md). Auto asks for 4-bit -- the width with the smallest measured quality impact -- only on checkpoints whose head dimension and layer layout support it, and stays off on every other install. Takes effect on the next model load."
+            "value": "Quantizes the attention KV cache to use less memory at longer contexts. It lowers quality a little and can make long prompts much slower to read. Auto leaves it off. A model that cannot use the chosen width does not open. Takes effect on the next model load."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cuantiza la caché KV de atención para reducir su consumo de memoria en contextos más largos, con un pequeño coste de calidad según la precisión (docs/TRUBOQUANT.md). Auto selecciona 4 bits (el ancho con menor impacto medido en calidad) solo en modelos cuyas dimensiones de cabezal y capas lo admitan, y permanece desactivado en los demás. Se aplica en la próxima carga de modelo."
+            "value": "Cuantiza la caché KV de atención para usar menos memoria en contextos más largos. Reduce un poco la calidad y puede hacer mucho más lenta la lectura de prompts largos. Automático la deja desactivada. Un modelo que no admite el ancho elegido no se abre. Se aplica en la próxima carga de modelo."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quantifie le cache KV d'attention pour réduire son empreinte mémoire sur les contextes longs, avec un faible coût de qualité dépendant de la largeur (docs/TRUBOQUANT.md). Auto demande du 4-bit -- la largeur avec le plus faible impact mesuré -- uniquement sur les modèles dont la dimension de tête et la disposition des couches le supportent, et reste désactivé ailleurs. Prend effet au prochain chargement de modèle."
+            "value": "Quantifie le cache KV d'attention pour utiliser moins de mémoire sur les contextes longs. Cela réduit un peu la qualité et peut beaucoup ralentir la lecture des longs prompts. Auto le laisse désactivé. Un modèle qui ne peut pas utiliser la largeur choisie ne s'ouvre pas. Prend effet au prochain chargement de modèle."
           }
         },
         "he": {
           "stringUnit": {
             "state": "translated",
-            "value": "מבצע קוונטיזציה של מטמון KV של תשומת הלב כדי לצמצם את טביעת הרגל של הזיכרון בהקשרים ארוכים יותר, בעלות איכות קטנה התלויה ברוחב (docs/TRUBOQUANT.md). מצב אוטומטי מבקש 4 סיביות -- הרוחב עם ההשפעה הנמדדת הקטנה ביותר על האיכות -- רק במודלים שתומכים בכך, ונשאר כבוי בכל שאר המקרים. נכנס לתוקף בטעינת המודל הבאה."
+            "value": "מבצע קוונטיזציה של מטמון KV של תשומת הלב כדי להשתמש בפחות זיכרון בהקשרים ארוכים יותר. הדבר מוריד מעט את האיכות ועלול להאט מאוד את קריאתן של הנחיות ארוכות. מצב אוטומטי משאיר אותו כבוי. מודל שאינו יכול להשתמש ברוחב שנבחר לא נפתח. נכנס לתוקף בטעינת המודל הבאה."
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "लंबे संदर्भों में इसके मेमोरी पदचिह्न को कम करने के लिए अटेंशन KV कैश को क्वांटाइज़ करता है, चौड़ाई-निर्भर गुणवत्ता लागत पर (docs/TRUBOQUANT.md)। ऑटो केवल उन चेकपॉइंट्स पर 4-बिट की मांग करता है जो इसे समर्थन करते हैं, और अन्य सभी पर बंद रहता है। अगले मॉडल लोड पर प्रभावी होता है।"
+            "value": "लंबे संदर्भों में कम मेमोरी उपयोग करने के लिए अटेंशन KV कैश को क्वांटाइज़ करता है। इससे गुणवत्ता थोड़ी घटती है और लंबे प्रॉम्प्ट पढ़ना बहुत धीमा हो सकता है। स्वतः इसे बंद रखता है। जो मॉडल चुनी गई चौड़ाई का उपयोग नहीं कर सकता, वह नहीं खुलता। अगले मॉडल लोड पर प्रभावी होता है।"
           }
         },
         "id": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mengkuantisasi cache KV atensi untuk mengecilkan jejak memori pada konteks yang lebih panjang, dengan sedikit biaya kualitas tergantung lebar (docs/TRUBOQUANT.md). Otomatis meminta 4-bit -- lebar dengan dampak kualitas terukur terkecil -- hanya pada checkpoint yang didukung, dan tetap mati pada instalasi lainnya. Berlaku pada pemuatan model berikutnya."
+            "value": "Mengkuantisasi cache KV atensi agar memakai lebih sedikit memori pada konteks yang lebih panjang. Ini sedikit menurunkan kualitas dan dapat membuat pembacaan prompt panjang jauh lebih lambat. Otomatis membiarkannya mati. Model yang tidak dapat memakai lebar yang dipilih tidak akan terbuka. Berlaku pada pemuatan model berikutnya."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quantizza la cache KV dell'attenzione per ridurre il consumo di memoria nei contesti lunghi, con un ridotto costo di qualità dipendente dalla larghezza (docs/TRUBOQUANT.md). Auto seleziona 4-bit -- la larghezza con il minor impatto misurato sulla qualità -- solo sui checkpoint le cui dimensioni della testa e disposizione dei livelli lo supportano, rimanendo disattivato negli altri. Ha effetto al prossimo caricamento del modello."
+            "value": "Quantizza la cache KV dell'attenzione per usare meno memoria nei contesti lunghi. Riduce un po' la qualità e può rendere molto più lenta la lettura dei prompt lunghi. Automatico la lascia disattivata. Un modello che non può usare la larghezza scelta non si apre. Ha effetto al prossimo caricamento del modello."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "アテンション KV キャッシュを量子化して、長いコンテキストでのメモリフットプリントを縮小します。幅に応じたわずかな品質低下が生じます（docs/TRUBOQUANT.md）。Auto は、ヘッド次元とレイヤー配置がサポートするチェックポイントでのみ、測定された影響が最も少ない 4 ビットを要求し、それ以外ではオフのままになります。次回のモデル読み込み時に有効になります。"
+            "value": "アテンション KV キャッシュを量子化して、長いコンテキストでのメモリ使用量を減らします。品質が少し下がり、長いプロンプトの読み込みが大幅に遅くなることがあります。自動ではオフのままです。選んだ幅を使えないモデルは開けません。次回のモデル読み込み時に有効になります。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "더 긴 컨텍스트에서 어텐션 KV 캐시를 양자화하여 메모리 사용량을 줄입니다. 비트 너비에 따른 작은 품질 저하가 발생합니다(docs/TRUBOQUANT.md). Auto는 헤드 차원과 레이어 레이아웃이 지원하는 체크포인트에서만 품질 영향이 가장 적게 측정된 4비트를 요청하며, 그 외 설치에서는 꺼진 상태를 유지합니다. 다음 모델 로드 시 적용됩니다."
+            "value": "어텐션 KV 캐시를 양자화하여 긴 컨텍스트에서 메모리를 덜 사용합니다. 품질이 조금 낮아지고 긴 프롬프트를 읽는 속도가 훨씬 느려질 수 있습니다. 자동은 꺼진 상태로 둡니다. 선택한 너비를 사용할 수 없는 모델은 열리지 않습니다. 다음 모델 로드 시 적용됩니다."
           }
         },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kwantiseert de KV-cache voor aandacht om het geheugengebruik bij langere contexten te verkleinen, tegen een klein kwaliteitsverlies afhankelijk van de breedte (docs/TRUBOQUANT.md). Auto vraagt om 4-bit -- de breedte met de kleinste gemeten kwaliteitsimpact -- alleen bij checkpoints die dit ondersteunen, en blijft elders uitgeschakeld. Wordt van kracht bij de volgende modellading."
+            "value": "Kwantiseert de KV-cache voor aandacht om bij langere contexten minder geheugen te gebruiken. Dit verlaagt de kwaliteit een beetje en kan het lezen van lange prompts veel trager maken. Automatisch laat het uit. Een model dat de gekozen breedte niet kan gebruiken, wordt niet geopend. Wordt van kracht bij de volgende modellading."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kwantyzuje pamięć podręczną KV uwagi, aby zmniejszyć zużycie pamięci przy dłuższych kontekstach, przy niewielkim spadku jakości zależnym od szerokości (docs/TRUBOQUANT.md). Opcja Auto wybiera 4 bity -- szerokość o najmniejszym zmierzonym wpływie na jakość -- tylko w punktach kontrolnych obsługujących ten wymiar głowicy i układ warstw, w pozostałych pozostając wyłączona. Zmiana wchodzi w życie przy następnym załadowaniu modelu."
+            "value": "Kwantyzuje pamięć podręczną KV uwagi, aby zużywać mniej pamięci przy dłuższych kontekstach. Nieco obniża jakość i może znacznie spowolnić odczyt długich promptów. Opcja Automatycznie pozostawia ją wyłączoną. Model, który nie obsługuje wybranej szerokości, nie otworzy się. Zmiana wchodzi w życie przy następnym załadowaniu modelu."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quantiza o cache KV de atenção para diminuir o consumo de memória em contextos mais longos, com um pequeno custo de qualidade dependente da largura (docs/TRUBOQUANT.md). Auto solicita 4 bits -- a largura com o menor impacto medido na qualidade -- apenas em checkpoints cujas dimensões de cabeça e camadas suportem, permanecendo desativado em outras instalações. Entra em vigor no próximo carregamento de modelo."
+            "value": "Quantiza o cache KV de atenção para usar menos memória em contextos mais longos. Reduz um pouco a qualidade e pode deixar a leitura de prompts longos muito mais lenta. Automático o mantém desativado. Um modelo que não pode usar a largura escolhida não abre. Entra em vigor no próximo carregamento de modelo."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Квантует KV-кэш внимания для уменьшения объема памяти в длинных контекстах с небольшими потерями качества в зависимости от битности (docs/TRUBOQUANT.md). Auto запрашивает 4 бита -- ширину с наименьшим измеренным влиянием на качество -- только для чекпоинтов с подходящей размерностью голов и слоев, и выключен для остальных. Вступает в силу при следующей загрузке модели."
+            "value": "Квантует KV-кэш внимания, чтобы занимать меньше памяти в длинных контекстах. Это немного снижает качество и может сильно замедлить чтение длинных промптов. Авто оставляет его выключенным. Модель, которая не поддерживает выбранную битность, не откроется. Вступает в силу при следующей загрузке модели."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kvantiserar uppmärksamhets-KV-cachen för att minska dess minnesavtryck vid längre sammanhang, till en liten breddberoende kvalitetskostnad (docs/TRUBOQUANT.md). Auto begär 4-bitar -- bredden med minst uppmätt kvalitetspåverkan -- endast på kontrollpunkter som stöder det, och förblir avstängd på alla andra. Träder i kraft vid nästa modelläsning."
+            "value": "Kvantiserar uppmärksamhets-KV-cachen för att använda mindre minne vid längre sammanhang. Det sänker kvaliteten lite och kan göra läsningen av långa promptar mycket långsammare. Auto lämnar den avstängd. En modell som inte kan använda den valda bredden öppnas inte. Träder i kraft vid nästa modelläsning."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dikkat KV önbelleğini uzun bağlamlarda bellek ayak izini küçültmek için niceler; genişliğe bağlı küçük bir kalite kaybı olur (docs/TRUBOQUANT.md). Otomatik, yalnızca başlık boyutu ve katman düzeni bunu destekleyen denetim noktalarında 4 biti (ölçülen en küçük kalite etkisine sahip genişlik) ister ve diğer tüm yüklemelerde kapalı kalır. Bir sonraki model yüklemesinde etkinleşir."
+            "value": "Uzun bağlamlarda daha az bellek kullanmak için dikkat KV önbelleğini niceler. Kaliteyi biraz düşürür ve uzun istemlerin okunmasını çok yavaşlatabilir. Otomatik bunu kapalı bırakır. Seçilen genişliği kullanamayan bir model açılmaz. Bir sonraki model yüklemesinde etkinleşir."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Квантує KV-кеш уваги для зменшення обсягу пам'яті в довших контекстах із невеликою втратою якості залежно від бітності (docs/TRUBOQUANT.md). Auto запитує 4 біти -- ширину з найменшим виміряним впливом на якість -- лише для чекпоінтів із відповідною розмірністю голів і шарів, та залишається вимкненим для інших. Набуває чинності під час наступного завантаження моделі."
+            "value": "Квантує KV-кеш уваги, щоб займати менше пам'яті в довших контекстах. Це трохи знижує якість і може значно сповільнити читання довгих промптів. Авто залишає його вимкненим. Модель, яка не підтримує вибрану бітність, не відкриється. Набуває чинності під час наступного завантаження моделі."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lượng tử hóa bộ nhớ đệm KV của sự chú ý để giảm dung lượng bộ nhớ trong ngữ cảnh dài hơn, với chi phí chất lượng nhỏ phụ thuộc vào độ rộng (docs/TRUBOQUANT.md). Tự động yêu cầu 4-bit -- độ rộng có tác động chất lượng đo được nhỏ nhất -- chỉ trên các điểm kiểm tra có kích thước đầu và bố cục lớp hỗ trợ, và luôn tắt trên các cài đặt khác. Có hiệu lực vào lần tải mô hình tiếp theo."
+            "value": "Lượng tử hóa bộ nhớ đệm KV của sự chú ý để dùng ít bộ nhớ hơn trong ngữ cảnh dài hơn. Việc này làm giảm nhẹ chất lượng và có thể khiến việc đọc các prompt dài chậm hơn nhiều. Tự động để tắt. Mô hình không dùng được độ rộng đã chọn sẽ không mở. Có hiệu lực vào lần tải mô hình tiếp theo."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "量化注意力 KV 缓存以缩小长上下文下的内存占用，伴随微小且取决于位宽的质量损耗（docs/TRUBOQUANT.md）。“自动”仅在头维度和层布局支持的检查点上请求 4 位（经测定对质量影响最小的位宽），在其他安装中保持关闭。在下次加载模型时生效。"
+            "value": "量化注意力 KV 缓存，以便在长上下文下占用更少内存。质量会略有下降，读取长提示词可能会慢很多。“自动”会将其保持关闭。无法使用所选位宽的模型将不会打开。在下次加载模型时生效。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "量化注意力 KV 快取以縮小長上下文下的記憶體佔用，伴隨微小且取決於位元寬度的品質損耗（docs/TRUBOQUANT.md）。「自動」僅在頭維度和層配置支援的檢查點上請求 4 位元（經測對品質影響最小的位元寬度），在其他安裝中保持關閉。在下次載入模型時生效。"
+            "value": "量化注意力 KV 快取，以便在長上下文下佔用更少記憶體。品質會略有下降，讀取長提示詞可能會慢很多。「自動」會將其保持關閉。無法使用所選位元寬度的模型將不會開啟。在下次載入模型時生效。"
           }
         }
       }

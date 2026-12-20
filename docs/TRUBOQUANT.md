@@ -1,7 +1,7 @@
 # TurboQuant KV-Cache Quantization
 
 **Status (2026-09-06): built and shipped as `--kv-bits off|2|3|3.5|4`,
-default OFF.** This page used to be titled "Assessed, Not Adopted" and
+default OFF (`6` added 2026-12-20, see "Wider widths").** This page used to be titled "Assessed, Not Adopted" and
 conclude that KV quantization did not pay on this engine. That verdict is
 reversed -- see "The reversal" below for what changed and why the original
 reasoning (kept intact further down) was answering a different question
@@ -500,6 +500,206 @@ counts (KV4 sampled 542, FP16 control 676, KV4 greedy 499, all
 EndOfTurn), and the KV4 sampled answer again denies the wetlands premise
 while the matched FP16 control keeps it -- the finding re-confirms on a
 second installation and source state.
+
+### Qwen2 K projection bias (2026-12-19)
+
+`qwen25-7b-4bit` repeated one word at every width. The cause is the family's
+learned K projection bias. The codec stores a row as its norm plus quantized
+directions, so its error is a share of the norm (about 10% at 4 bits), and a
+few layers' bias is nearly all of that norm: the per-head bias norms read from
+the install are 467, 282, 238 and 109 in layer 0, 143 in layer 1 and 104 in
+layer 3, against 5 to 10 in most layers. The error of the bias alone outweighed
+the attention scores. Keeping layer 0 at FP16 restored the answer, keeping
+layers 4 to 9 did not, and quantizing only layer 0 broke it.
+
+Qwen2 was never in the list of families with a real reading on this page, and
+the synthetic fixtures write a K bias near 0.01, so nothing had shown it.
+
+The bias is constant, so it does not need the cache. `q . R(p)(Wx + b)` is
+`q . R(p)Wx + q . R(p)b`: the row is quantized without `b`, and `R(p)b` is added
+back exactly when the row is read (function constant 84 in
+`kv_dequantize_tq.metal`). It needs the rotary angles at each position, which are
+one FP16 row of `head_dim` values per position shared by every layer
+(`KvCacheManager::key_angle_slot`, counted by `kv_bytes_for_context_with`),
+256 bytes per token here. `model_io::splits_key_bias` decides which families
+do this. Today that is `qwen2` only.
+
+`gpt-oss` adds a K bias too and is NOT split: no install was on hand to
+measure it. Its open greedy finding above could be the same defect. Nobody has
+tested that.
+
+`kv_quant_probe` with the split, all widths finite and deterministic, on a host
+busy with other builds (perplexity and footprint only, no timing claim):
+
+| width | peak MiB | delta | ref ppl | ppl delta |
+|-------|----------|-------|---------|-----------|
+| off   | 652.3    | (baseline) | 12.4205 | (baseline) |
+| 2     | 424.2    | -228.1 | 15.0826 | +2.6622 |
+| 3     | 437.1    | -215.2 | 13.3304 | +0.9099 |
+| 3.5   | 509.5    | -142.8 | 13.1433 | +0.7228 |
+| 4     | 512.3    | -140.1 | 12.4153 | -0.0052 |
+
+Four `off` rows spread over 98.5 MiB, so every delta is past the spread.
+
+That fix alone left two costs. A quantized cache made this family prefill one
+token at a time (a 2,788-token prompt took 121 s at 4 bits against 10 s at
+FP16, one run each on a busy host), and the decode gate (LAB-01) failed: mean
+KL 7.7e-3 over 1,280 teacher-forced positions against the 1e-3 bound. The next
+section is what was done about both.
+
+The macOS app's KV-Cache Width setting used to resolve Auto to 4 bits on every
+install that accepts it. Since 2026-12-19 Auto is off, by user decision on those
+two costs, and a width is something the user picks.
+
+### Recent rows in FP16 (2026-12-19, Qwen2 only)
+
+**What it does.** Every row is still packed when it is written. Each quantized
+layer also keeps its first 4 and last 512 rows in FP16
+(`model_io::keeps_recent_rows`, `KV_RECENT_*`, `gpu::kv_cache_recent`).
+Attention reads neither store directly: each layer is rebuilt in one shared
+FP16 scratch, packed rows decoded by `kv_dequantize_tq.metal` and the FP16 ones
+copied, and the ordinary FP16 decode and multi-row prefill kernels run over it.
+So a quantized cache takes the same batched prefill as an FP16 one.
+
+**Why these rows.** At 4 bits the codec costs about 10% of each row's norm, no
+single layer stands out (each quantized layer alone costs 2.4e-4 to 1.2e-3 mean
+KL), and a token's own and recent rows carry most of the attention. A rotation
+fitted to the data would have gained about 4 dB on K and 0.5 dB on V, not
+enough. The bias split is unchanged.
+
+**Norm correction.** A Lloyd-Max row comes back short by its own distortion, so
+packed rows would score below FP16 ones in the same softmax. These caches store
+`norm / <unit, decoded unit>` instead (`compute::kv_quant::corrected_norm`,
+constant 85 in `kv_quantize_tq.metal`), which took 17% off the KL in simulation
+at no storage cost. Other families keep their old bytes.
+
+**Quality, 4 bits against FP16.** `tslab gate --decode-trace` at the dense bound
+(1e-3, not changed), `--dev-untrusted` from an uncommitted tree, so it is a
+reading and not a keepable verdict:
+
+| FP16 window | gate | all positions | decode trace | flips (sure) |
+|---|---|---|---|---|
+| none | FAIL | | 7.7e-3 | 29 (1) |
+| 256 | FAIL (prefill positions 1.30e-3) | 1.29e-3 | 6.8e-4 | 3 (0) |
+| 512 | **PASS** | 4.8e-4 | 1.9e-4 | 2 (0) |
+
+The window was chosen on this gate, whose longest prompt is 3,000 tokens, and
+short prompts sit wholly inside the window. So the second reading matters more:
+two other texts (prose and code), 100 teacher-forced positions each after a
+batched prefill of N tokens:
+
+| N | 4 bits | flips |
+|---|---|---|
+| 1,000 | 7.4e-4 | 1/200 |
+| 3,000 | 1.00e-3 | 1/200 |
+| 6,000 | **2.1e-3, over the bound** | 3/200 |
+
+**The 4-bit cache is inside the bound up to about 3,000 tokens and outside it at
+6,000.** A 1,024-row window only brought 6,000 down to 1.6e-3, so a wider window
+is not the fix: what is left is the 4-bit loss on distant rows, which the next
+section answers with more bits. 3 bits reads 1.1e-2 at 6,000.
+
+**Speed.** Same runs, quiet host, tok/s (one run per text):
+
+| N | prefill off | prefill 4 | decode off | decode 4 |
+|---|---|---|---|---|
+| 1,000 | 521 / 584 | 546 / 584 | 76.5 / 76.1 | 67.4 / 64.9 |
+| 3,000 | 534 / 546 | 541 / 547 | 74.0 / 73.9 | 63.4 / 65.8 |
+| 6,000 | 482 / 484 | 483 / 487 | 69.3 / 69.4 | 59.0 / 57.9 |
+
+Prefill costs nothing measurable, decode 11 to 17%. The same 2,788-token prompt
+through the CLI now prefills in 5.3 s at 4 bits against 5.2 s at FP16.
+
+Layer kernel, `tslab kernel --bench attn_decode`, ms per token over all layers,
+first of two runs (neither marked DIRTY, and they agree within 5% from 2,048 up):
+
+| context | FP16 `gqa` | `tq4_barrier` (before) | `tq4_unpacked` (now) |
+|---|---|---|---|
+| 512 | 0.47 | 2.29 | 0.65 |
+| 2,048 | 0.87 | 8.50 | 1.30 |
+| 8,192 | 2.54 | 34.28 | 3.99 |
+| 16,384 | 3.48 | 71.09 | 6.57 |
+
+**Memory.** The recent rows and the scratch are counted by
+`kv_bytes_for_context_with`. By that formula a `qwen25-7b` window of 8,192 is
+176 MiB at 4 bits against 448 at FP16, and 32,768 is 622 against 1,792.
+`kv_quant_probe` after the change, all widths finite and deterministic:
+
+| width | peak MiB | delta | ref ppl | ppl delta |
+|-------|----------|-------|---------|-----------|
+| off   | 663.0    | (baseline) | 12.4205 | (baseline) |
+| 2     | 454.3    | -208.8 | 12.4585 | +0.0380 |
+| 3     | 481.9    | -181.2 | 12.4295 | +0.0090 |
+| 3.5   | 444.3    | -218.8 | 12.4296 | +0.0091 |
+| 4     | 522.0    | -141.1 | 12.4173 | -0.0032 |
+
+Four `off` rows spread over 104.9 MiB. The perplexity text is short, so most of
+it sits inside the FP16 window: do not read that column as a long-context result.
+
+**Scope.** `qwen2` only. The families that accept the flag and have no install
+here keep the old kernel and per-token prefill, because none of them could be
+gated.
+
+### Wider widths (2026-12-20)
+
+More bits fix what the wider window could not. `qwen25-7b`, mean KL against FP16
+over 2 texts x 100 teacher-forced positions after a batched prefill of N tokens.
+The 12,000-token texts were read for the first time here, so neither the window
+nor the width was chosen on them:
+
+| K and V bits | N = 6,000 | N = 12,000 | flips at 12,000 |
+|---|---|---|---|
+| 4 | 2.1e-3 | 2.2e-3 | 2/200 |
+| 5 | 6.2e-4 | 6.6e-4 (one text 9.7e-4) | 2/200 |
+| 6 | 2.8e-4 | 2.1e-4 | 0/200 |
+| 8 | 5.0e-5 | 4.8e-5 | 0/200 |
+
+**`--kv-bits 6` is the width added.** 5 passes with almost nothing to spare on
+one text. 8 is more accurate still, but costs more memory for an error that is
+already well inside the bound; the codec runs it, `KvQuant::parse` does not offer
+it.
+
+`tslab gate --decode-trace` at 6 bits, the same unchanged 1e-3 bound, **PASS**:
+mean KL 9.3e-5, decode trace 2.2e-5 over 1,280 positions with no flips, greedy
+tokens equal to FP16. Run with `--dev-untrusted --base HEAD` from an uncommitted
+tree with the test edits set aside, so it is a reading and not a keepable
+verdict.
+
+Cost. Decode at 6,000 tokens is 57.6 tok/s at 6 bits against 58.5 at 4 and 69.9
+at FP16 (18% under FP16; the mean of two texts each, the 4-bit row from an
+earlier run); prefill is unchanged. By `kv_bytes_for_context_with` a
+`qwen25-7b` window takes:
+
+| window | FP16 | 4 bits | 6 bits | 8 bits |
+|---|---|---|---|---|
+| 8,192 | 448 MiB | 176 | 230 | 284 |
+| 32,768 | 1,792 MiB | 622 | 838 | 1,054 |
+
+Those are computed, not measured. `kv_quant_probe` at its short window read 598.7
+MiB at 6 bits (-63.1, perplexity -0.0054, deterministic), but its four FP16 rows
+spread over 188.2 MiB on a busy host, so that saving is unresolved.
+
+Other families accept the width through the older kernel and have had no
+reading at it. The macOS app offers it in the KV-Cache Width menu.
+
+**oMLX, for comparison** (read at `ac72c2f8`, nothing run or copied). Its
+accuracy option is Affine8: rotate, then 8 uniform bits per value with one
+max-abs scale per vector, no FP16 rows. It keeps the last layer native, as this
+port does. Its published check is a 13,235-token passkey lookup that every
+format passed, 4-bit included, so it would not have seen the error measured here.
+
+### Families that refuse `--kv-bits`
+
+`model_io::kv_quant_family_refusal` is the one list. The open refuses with it
+and the FFI reports it (`kvQuantSupported`):
+
+- `inkling2_loop`, `mistral_large5`: their attention does not read the
+  quantized cache. The FFI used to report `mistral_large5` as supported.
+- `unlimited_ocr2`: it writes and reads FP16 rows at slots `--kv-bits` had
+  sized for packed rows, with no refusal before 2026-12-19. Found by reading
+  the code, not by running an install.
+- `gemma2`: the quantized kernel has no attention score soft cap. It used to
+  open and then fail on the first dispatch.
 
 ## The original assessment (2026-08-15)
 

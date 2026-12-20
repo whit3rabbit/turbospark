@@ -338,7 +338,7 @@ void ts_string_free(char *s);
  *                       pairing tower the session stays text-only, and an
  *                       ambiguity refuses the open). null means use the
  *                       trunk's own tower, if it has one.
- *   kvBits            "off" | "2" | "3" | "3.5" | "4" | null
+ *   kvBits            "off" | "2" | "3" | "3.5" | "4" | "6" | null
  *                       (default off, which is what every release before this
  *                       key existed produced byte for byte). TurboQuant
  *                       KV-cache quantization. "3.5" splits into K3/V4. An
@@ -590,7 +590,7 @@ void ts_image_buffer_free(uint8_t *bytes, size_t len);
  * active rate control (maxTokensPerSec, or a power profile that paces or
  * steps) decodes sequentially on either drafter.
  *
- * kvBits is the RESOLVED "off" | "2" | "3" | "4" | "3.5 (K3/V4)", and unlike
+ * kvBits is the RESOLVED "off" | "2" | "3" | "4" | "6" | "3.5 (K3/V4)", and unlike
  * speculation there is no auto-detect to report here: a named width either
  * opens this session or ts_session_open() fails, so what a caller asked for
  * and what this session runs at are always the same value.

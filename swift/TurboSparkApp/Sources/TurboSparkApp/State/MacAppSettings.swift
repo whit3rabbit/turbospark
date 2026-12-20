@@ -81,8 +81,8 @@ public struct MacAppSettings: Codable, Equatable, Sendable {
     /// Speculative drafter engine ("auto", "mtp", "dflash").
     public var speculativeDrafter: String
     /// TurboQuant KV-cache quantization width ("auto", "off", "2", "3",
-    /// "3.5", or "4"). "auto" (the default) asks for 4-bit only on a
-    /// checkpoint that supports it and stays off otherwise.
+    /// "3.5", "4", or "6"). "auto" (the default) leaves the cache
+    /// uncompressed.
     public var kvBits: String
     /// ANE+Steel prefill split mode ("auto", "on", "off").
     public var anePrefill: String

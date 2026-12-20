@@ -14,7 +14,9 @@
 //! pattern `gpt-oss`/`muse_glimmer`/dense `qwen`'s drivers, all of which
 //! keep attention itself per-token and unbatched -- see each family's own
 //! `CLAUDE.md` entry): wiring the sequential function wires every caller
-//! of it. **What is NOT wired is the M-ROW BATCHED GEMM path**
+//! of it. Qwen2's M-row prefill is wired separately, through the FP16 recent
+//! rows its cache keeps ([`encode_kv_commit_rows`], [`encode_unpack_layer`]).
+//! **What is NOT wired is the M-ROW BATCHED GEMM path**
 //! (`TURBOSPARK_BATCHED_GEMV`'s widened K/V projections in
 //! `attn_batch.rs`/`batched_layers.rs`, and the MTP/DFlash2 verify's own
 //! M-row forward), which writes K/V straight into the cache via a GEMM and
@@ -32,7 +34,8 @@ pub(crate) enum KvHalf {
 
 /// The write target for one layer's K or V projection at `position`: the
 /// cache slot itself on an FP16 layer (unchanged from before this
-/// feature), the staging row on a TurboQuant-quantized one. A quantized
+/// feature), the staging row on a TurboQuant-quantized one, or that layer's
+/// FP16 recent-row slot when the cache keeps them. A quantized
 /// layer's own cache slot is reached only by [`encode_kv_commit`], never
 /// by a projection GEMV directly -- see this module's doc.
 pub(crate) fn kv_write_target<'a>(
@@ -42,7 +45,12 @@ pub(crate) fn kv_write_target<'a>(
     layer: usize,
     position: usize,
 ) -> (&'a gpu::MetalBuffer, u64) {
-    if kv.layer_quant(layer).is_some() {
+    if let Some((k, v, offset)) = kv.recent_slot(layer, position) {
+        match half {
+            KvHalf::K => (k, offset as u64),
+            KvHalf::V => (v, offset as u64),
+        }
+    } else if kv.layer_quant(layer).is_some() {
         let stage = scratch
             .kv_stage
             .as_ref()
@@ -75,6 +83,34 @@ pub(crate) fn encode_kv_commit(
     head_dim: u32,
     num_kv_heads: u32,
 ) -> Result<(), RealForwardError> {
+    encode_kv_commit_rows(
+        context,
+        pass,
+        kv,
+        scratch,
+        layer,
+        position,
+        1,
+        head_dim,
+        num_kv_heads,
+    )
+}
+
+/// [`encode_kv_commit`] for `rows` positions from `position` on, which must
+/// sit in consecutive rows of their write target
+/// (`KvCacheManager::recent_run`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn encode_kv_commit_rows(
+    context: &mut gpu::MetalContext,
+    pass: &gpu::PassEncoder,
+    kv: &gpu::KvCacheManager,
+    scratch: &DecodeScratch,
+    layer: usize,
+    position: usize,
+    rows: u32,
+    head_dim: u32,
+    num_kv_heads: u32,
+) -> Result<(), RealForwardError> {
     let Some((k_bits, v_bits)) = kv.layer_quant(layer) else {
         return Ok(());
     };
@@ -83,28 +119,27 @@ pub(crate) fn encode_kv_commit(
         (3, 3) => foundation::engaged!("kv_bits_3"),
         (3, 4) => foundation::engaged!("kv_bits_3_5"),
         (4, 4) => foundation::engaged!("kv_bits_4"),
+        (6, 6) => foundation::engaged!("kv_bits_6"),
         _ => {}
     }
     let tables = kv
         .quant_tables()
         .expect("quant_tables is Some whenever a layer's layer_quant is Some");
-    let stage = scratch
-        .kv_stage
-        .as_ref()
-        .expect("kv_stage is allocated whenever any layer is TurboQuant-quantized");
+    let k_rows = kv_write_target(kv, scratch, KvHalf::K, layer, position);
+    let v_rows = kv_write_target(kv, scratch, KvHalf::V, layer, position);
     let row_elems = num_kv_heads * head_dim;
 
     let (k_buf, k_off) = kv.k_slot(layer, position);
     gpu::encode_kv_quantize_tq(
         context,
         pass,
-        (&stage.k, 0),
+        k_rows,
         row_elems,
         (k_buf, k_off as u64),
         &tables.k,
         head_dim,
         num_kv_heads,
-        1,
+        rows,
     )
     .map_err(RealForwardError::Gpu)?;
 
@@ -112,13 +147,13 @@ pub(crate) fn encode_kv_commit(
     gpu::encode_kv_quantize_tq(
         context,
         pass,
-        (&stage.v, 0),
+        v_rows,
         row_elems,
         (v_buf, v_off as u64),
         &tables.v,
         head_dim,
         num_kv_heads,
-        1,
+        rows,
     )
     .map_err(RealForwardError::Gpu)?;
     Ok(())
@@ -209,4 +244,73 @@ pub(crate) fn encode_attention_any(
         )
         .map_err(RealForwardError::Gpu)
     }
+}
+
+/// Rebuilds `[0, end)` of a quantized `layer` in the cache's one-layer FP16
+/// scratch, and returns that scratch: packed rows decoded, the first and
+/// recent ones copied (`KvCacheManager::recent_split`). `key_bias` is the K
+/// projection bias the stored rows leave out ([`model_io::splits_key_bias`]),
+/// BF16 `[num_kv_heads, head_dim]`.
+///
+/// The FP16 attention kernels read it, so a quantized cache takes the same
+/// decode and multi-row prefill kernels as an FP16 one.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn encode_unpack_layer<'a>(
+    context: &mut gpu::MetalContext,
+    pass: &gpu::PassEncoder,
+    kv: &'a gpu::KvCacheManager,
+    layer: usize,
+    end: usize,
+    head_dim: u32,
+    num_kv_heads: u32,
+    key_bias: Option<(&gpu::MetalBuffer, u64)>,
+) -> Result<(&'a gpu::MetalBuffer, &'a gpu::MetalBuffer), RealForwardError> {
+    let missing =
+        || RealForwardError::Unsupported(format!("layer {layer} keeps no recent K/V rows"));
+    let split = kv.recent_split(end).ok_or_else(missing)?;
+    let (k_out, v_out) = kv.unpacked_rows().ok_or_else(missing)?;
+    let (k_recent, v_recent, _) = kv.recent_slot(layer, 0).ok_or_else(missing)?;
+    let tables = kv.quant_tables().ok_or_else(missing)?;
+    let key_bias = match key_bias {
+        None => None,
+        Some(bias) => Some(gpu::TqKeyBias {
+            bias,
+            angles: kv.key_angle_slot(0).ok_or_else(missing)?,
+        }),
+    };
+
+    // (first row, its row in the source, rows, whether it is packed)
+    let mut runs = vec![(split.first, split.first, split.recent - split.first, true)];
+    for (mut at, to) in [(0, split.first), (split.recent, end)] {
+        while at < to {
+            let slot = kv.recent_slot_index(at).ok_or_else(missing)?;
+            let rows = (to - at).min(kv.recent_run(at));
+            runs.push((at, slot, rows, false));
+            at += rows;
+        }
+    }
+    for (first, source, rows, packed) in runs {
+        for (cache, recent, out, tables, key_bias) in [
+            (kv.k_slot(layer, 0).0, k_recent, k_out, &tables.k, key_bias),
+            (kv.v_slot(layer, 0).0, v_recent, v_out, &tables.v, None),
+        ] {
+            gpu::encode_kv_unpack_rows(
+                context,
+                pass,
+                gpu::KvRowSource {
+                    buffer: if packed { cache } else { recent },
+                    first: source as u32,
+                    packed: packed.then_some(tables),
+                },
+                out,
+                head_dim,
+                num_kv_heads,
+                first as u32,
+                rows as u32,
+                key_bias,
+            )
+            .map_err(RealForwardError::Gpu)?;
+        }
+    }
+    Ok((k_out, v_out))
 }

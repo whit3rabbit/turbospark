@@ -760,6 +760,7 @@ final class SurfaceTests: XCTestCase {
             (.three, "\"3\""),
             (.threePointFive, "\"3.5\""),
             (.four, "\"4\""),
+            (.six, "\"6\""),
         ] {
             options.kvBits = kvBits
             let json = String(decoding: try JSONEncoder().encode(options), as: UTF8.self)

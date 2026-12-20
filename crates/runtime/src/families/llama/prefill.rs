@@ -143,7 +143,10 @@ impl RealForwardRunner {
         };
         let mut offset = 0usize;
         while offset < tokens.len() {
-            let take = (tokens.len() - offset).min(width);
+            // A quantized cache's recent rows are a ring, and an M-row
+            // projection writes consecutive slots.
+            let run = self.kv.recent_run(start_position + offset);
+            let take = (tokens.len() - offset).min(width).min(run);
             let last = offset + take == tokens.len();
             self.prefill_micro_batch_llama_dense(
                 &tokens[offset..offset + take],
@@ -208,6 +211,7 @@ impl RealForwardRunner {
             )));
         }
         let use_batch_attention = batch_attention_route_eligible(&arch, &self.kv, m);
+        self.kv.claim_recent_rows(start_position, m);
 
         let embed_name = "language_model.model.embed_tokens.weight";
 

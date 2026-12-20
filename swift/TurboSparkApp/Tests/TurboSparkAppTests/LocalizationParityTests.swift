@@ -587,6 +587,9 @@ final class LocalizationParityTests: XCTestCase {
         for preset in VectorizePreset.allCases {
             values.append(("VectorizePreset.title", preset.title))
         }
+        for option in AppKvBitsOption.allCases {
+            values.append(("AppKvBitsOption.menuLabel", option.menuLabel))
+        }
         for option in AppExpertSlotsWiringOption.allCases {
             values.append(("AppExpertSlotsWiringOption.menuLabel", option.menuLabel))
         }

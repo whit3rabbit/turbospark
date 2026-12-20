@@ -452,11 +452,11 @@ pub use inkling2_ops::{
     INKLING2_MIX_NORM_MAX_H, INKLING2_ROUTER_MAX_EXPERTS, INKLING2_ROUTER_TOP_K,
 };
 #[cfg(target_os = "macos")]
-pub use kv_cache::{KvCacheManager, LayerKind};
+pub use kv_cache::{KvCacheManager, LayerKind, RecentSplit};
 #[cfg(target_os = "macos")]
 pub use kv_quant_tables::{KvQuantTables, TqSideTables};
 #[cfg(target_os = "macos")]
-pub use kv_quantize::encode_kv_quantize_tq;
+pub use kv_quantize::{encode_kv_quantize_tq, encode_kv_unpack_rows, KvRowSource, TqKeyBias};
 #[cfg(target_os = "macos")]
 pub use lamq::{
     encode_lamq_decode_row, encode_lamq_gemv, encode_lamq_gemv_rows, encode_lamq_rht,
