@@ -276,7 +276,10 @@ enum AudioMediaIO {
 
     static func encodeM4A(from source: URL, to destination: URL) async throws {
         let asset = AVURLAsset(url: source)
-        guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else { throw MediaError.conversion }
+        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else { throw MediaError.conversion }
+        // The cancel handler runs on another thread while the export is in
+        // flight, and `cancelExport` is the one call made from there.
+        nonisolated(unsafe) let exporter = session
         exporter.outputURL = destination
         exporter.outputFileType = .m4a
         await withTaskCancellationHandler(operation: { await exporter.export() }, onCancel: { exporter.cancelExport() })

@@ -32,7 +32,7 @@ final class ZImageTimestepEmbedder: Module {
     exponent = exponent / MLXArray(Float(halfDim))
     let freqs = MLX.exp(exponent)
 
-    var args = timesteps[.ellipsis, .newAxis] * freqs[.newAxis]
+    let args = timesteps[.ellipsis, .newAxis] * freqs[.newAxis]
     let cosPart = MLX.cos(args)
     let sinPart = MLX.sin(args)
     var emb = MLX.concatenated([cosPart, sinPart], axis: -1)

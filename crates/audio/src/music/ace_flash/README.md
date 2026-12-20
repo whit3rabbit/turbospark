@@ -259,8 +259,9 @@ which run upstream's code from a checkout of the pinned revision. With
 
 ## Not verified
 
-- **How it sounds.** One song was rendered. No one had listened to it when
-  this was written.
+- **How it sounds, beyond one song.** One 30 second song was rendered at
+  depth 2. One person listened and said it sounds great. Other styles,
+  languages, depths and longer songs have not been judged by ear.
 - **Songs as a whole against upstream.** Each stage is compared on its own.
   Draws differ, so whole songs cannot be.
 - **Speed and memory.** Single readings on an M4 Max, not benchmarks.

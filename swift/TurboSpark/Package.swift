@@ -24,6 +24,7 @@ let package = Package(
         .target(
             name: "TurboSpark",
             dependencies: ["CTurboSpark"],
+            exclude: ["EGM.md"],
             linkerSettings: [
                 .linkedLibrary("turbospark_ffi"),
                 // A Rust `staticlib` does NOT record the frameworks its

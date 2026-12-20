@@ -165,7 +165,13 @@ private struct DocxImageView: View {
         }
         .task {
             let bytes = data
-            image = await Task.detached(priority: .utility) { OfficePaper.decodeImage(bytes) }.value
+            image = await Task.detached(priority: .utility) {
+                DecodedImage(image: OfficePaper.decodeImage(bytes))
+            }.value.image
         }
     }
+
+    /// Carries an `NSImage` (not `Sendable`) out of the decode task, which
+    /// creates it and keeps no reference.
+    private struct DecodedImage: @unchecked Sendable { let image: NSImage? }
 }

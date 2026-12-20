@@ -73,6 +73,33 @@ enum PeakMemory {
     }
 }
 
+/// What the progress callback accumulates. The callback is `@Sendable`, so a
+/// lock guards the state it shares with `main`.
+final class ProgressRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var breakdown = StageBreakdown()
+    private var peakMemoryBytes: UInt64 = 0
+
+    func observe(stage: String) {
+        let footprint = PeakMemory.currentFootprintBytes()
+        lock.withLock {
+            breakdown.observe(stage: stage)
+            peakMemoryBytes = max(peakMemoryBytes, footprint ?? 0)
+        }
+    }
+
+    /// Closes the last stage and folds in the final and lifetime peaks.
+    func finish() -> (totals: [String: Double], peakMemoryBytes: UInt64) {
+        lock.withLock {
+            breakdown.finish()
+            let final = PeakMemory.currentFootprintBytes() ?? 0
+            let lifetime = PeakMemory.lifetimePeakFootprintBytes() ?? 0
+            peakMemoryBytes = max(peakMemoryBytes, final, lifetime)
+            return (breakdown.totals, peakMemoryBytes)
+        }
+    }
+}
+
 @main
 struct ZImageMLXBenchmark {
     static func main() async throws {
@@ -122,8 +149,7 @@ struct ZImageMLXBenchmark {
             : FileManager.default.temporaryDirectory.appendingPathComponent("zimage-mlx-benchmark.png")
         let pipeline = ZImagePipeline()
         let startedAt = Date()
-        var breakdown = StageBreakdown()
-        var peakMemoryBytes: UInt64 = 0
+        let recorder = ProgressRecorder()
         let request = ZImageGenerationRequest(
             prompt: prompt,
             width: 1024,
@@ -139,25 +165,16 @@ struct ZImageMLXBenchmark {
         let png = try await pipeline.generateToMemory(request) { progress in
             let elapsed = Date().timeIntervalSince(startedAt)
             emit("PROGRESS elapsed_s=\(String(format: "%.2f", elapsed)) stage=\(progress.stage.rawValue) step=\(progress.stepIndex)/\(progress.totalSteps)")
-            breakdown.observe(stage: progress.stage.rawValue)
-            if let footprint = PeakMemory.currentFootprintBytes() {
-                peakMemoryBytes = max(peakMemoryBytes, footprint)
-            }
+            recorder.observe(stage: progress.stage.rawValue)
         }
-        breakdown.finish()
-        if let footprint = PeakMemory.currentFootprintBytes() {
-            peakMemoryBytes = max(peakMemoryBytes, footprint)
-        }
-        if let lifetimePeak = PeakMemory.lifetimePeakFootprintBytes() {
-            peakMemoryBytes = max(peakMemoryBytes, lifetimePeak)
-        }
+        let (stageTotals, peakMemoryBytes) = recorder.finish()
         try png.write(to: outputURL)
         let elapsed = Date().timeIntervalSince(startedAt)
         emit(
             "RESULT elapsed_s=\(String(format: "%.2f", elapsed)) steps=\(steps) guidance=\(guidance) png_bytes=\(png.count) path=\(outputURL.path)"
         )
         let breakdownFields =
-            breakdown.totals.sorted { $0.key < $1.key }
+            stageTotals.sorted { $0.key < $1.key }
             .map { "\($0.key)=\(String(format: "%.2f", $0.value))" }
             + ["peak_phys_gb=\(String(format: "%.2f", Double(peakMemoryBytes) / 1_073_741_824.0))"]
         emit("BREAKDOWN " + breakdownFields.joined(separator: " "))

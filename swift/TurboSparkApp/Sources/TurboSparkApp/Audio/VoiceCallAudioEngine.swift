@@ -132,8 +132,11 @@ final class VoiceCallAudioEngine: VoiceCallAudioSource, VoiceCallAudioOutput {
     static func buffer(_ samples: [Float], sampleRate: Double, to format: AVAudioFormat) -> AVAudioPCMBuffer? {
         guard !samples.isEmpty, sampleRate > 0,
               let source = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false),
-              let input = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: AVAudioFrameCount(samples.count))
+              let filled = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: AVAudioFrameCount(samples.count))
         else { return nil }
+        // `convert` calls its block synchronously, so the buffer never
+        // leaves this thread.
+        nonisolated(unsafe) let input = filled
         input.frameLength = AVAudioFrameCount(samples.count)
         samples.withUnsafeBufferPointer { input.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
         if sampleRate == format.sampleRate { return input }
