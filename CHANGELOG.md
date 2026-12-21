@@ -23,11 +23,17 @@ when this file gets updated relative to the version bump and the tag.
   that key, reads as the 1.0 order, and must be pulled again.
 
 ### Changed
-- Muse Glimmer text prompts prefill through a batched arm: each projection
-  runs once per 16-token micro-batch instead of once per token, bit-identical
-  to the per-token loop. On an M4 Max with Muse Glimmer 1.5 it prefilled 2.46x
-  faster (22.6 to 55.6 tok/s). Image prompts and a quantized KV cache keep the
-  per-token loop, and `TURBOSPARK_BATCHED_GEMV=0` restores it everywhere.
+- Muse Glimmer text prompts prefill in micro-batches of up to 64 tokens
+  through the Steel matrix kernels, and decode uses the GQA-shared attention
+  kernel. On an M4 Max with Muse Glimmer 1.5, a 2,916-token prompt prefilled
+  at 149.7 tok/s against 42.4 for the 16-token exact arm, and decode after it
+  ran at 20.6 tok/s against 15.8. Neither is bit-identical to the previous
+  path: mean KL is under 5e-5 nats, with the same top token at every position
+  checked. `TURBOSPARK_PREFILL_STEEL=0` selects the 16-token arm,
+  `TURBOSPARK_ATTN_DECODE_KERNEL=barrier` the previous attention kernel, and
+  both together reproduce the per-token loop bit for bit. Image prompts and a
+  quantized KV cache keep the per-token loop, and
+  `TURBOSPARK_BATCHED_GEMV=0` restores it everywhere.
 
 ### Fixed
 - Muse-Glimmer 1.5 vision refused every image tried with "the FP16 tower

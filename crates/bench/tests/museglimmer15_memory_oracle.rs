@@ -42,6 +42,10 @@ const BASELINES: &[oracle_common::ChipBaseline] = &[
     // not catch a regression, so a rerun that hits it fails here, and should
     // be repeated.
     //
+    // Those ran barrier attention. One run on the GQA default, 2026-12-21:
+    // 560 MiB; 19.846 / 19.554 / 19.481 tok/s; 2,708 / 5,815 / 4,036 new. The
+    // floor is not raised on a single run.
+    //
     // The protocol prefills per token, so the peak does not cover the batched
     // prefill the CLI, server and app use for text prompts.
     //

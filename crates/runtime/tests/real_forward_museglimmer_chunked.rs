@@ -131,7 +131,7 @@ fn the_chunk_boundary_does_not_move_the_logits() {
     }
 }
 
-/// The batched arm, a text prompt's default, runs its projections once per
+/// The exact batched arm (Steel off) runs its projections once per
 /// micro-batch, and it must land on the sequential logits
 /// byte for byte at every chunk boundary: the exact arm promises
 /// bit-identity, not a distribution bound.
@@ -140,6 +140,7 @@ fn the_batched_arm_is_byte_identical_to_the_sequential_one() {
     let mut runner = open_runner("batched");
     let expected = sequential_prefill(&mut runner, &PROMPT);
     runner.set_batched_gemv_prefill(true);
+    runner.set_prefill_steel(false);
     for chunk in [1usize, 2, 3, 7, 11] {
         let actual = chunked_prefill(&mut runner, &PROMPT, chunk);
         assert_eq!(
@@ -159,6 +160,7 @@ fn the_batched_arm_survives_a_ring_wrap() {
     let prompt: Vec<i32> = (0..150).map(|i| ((i * 7 + 3) % VOCAB) as i32).collect();
     let expected = sequential_prefill(&mut runner, &prompt);
     runner.set_batched_gemv_prefill(true);
+    runner.set_prefill_steel(false);
     for chunk in [prompt.len(), 37] {
         let actual = chunked_prefill(&mut runner, &prompt, chunk);
         assert_eq!(
@@ -166,4 +168,66 @@ fn the_batched_arm_survives_a_ring_wrap() {
             "chunk span {chunk}: the batched arm moved the logits across the ring wrap"
         );
     }
+}
+
+/// A text prompt's default arm runs its INT4 GEMMs on the matrix units at a
+/// 64-row micro-batch, which rounds in another order. So it must NOT land on
+/// the sequential bits (the proof that Steel ran on this fixture), it must
+/// pick the same next token, and it must stay within the bound below. The
+/// prompt wraps the 136-slot ring, and span 37 starts batches off the 64-row
+/// grid.
+#[test]
+fn the_steel_arm_stays_close_to_the_sequential_logits_across_a_ring_wrap() {
+    for var in ["TURBOSPARK_BATCHED_GEMV", "TURBOSPARK_PREFILL_STEEL"] {
+        if std::env::var_os(var).is_some() {
+            eprintln!("{var} is set, which replaces the default arm; skipping");
+            return;
+        }
+    }
+    let mut runner = open_runner("steel-wrap");
+    let prompt: Vec<i32> = (0..150).map(|i| ((i * 7 + 3) % VOCAB) as i32).collect();
+    let expected = sequential_prefill(&mut runner, &prompt);
+    let argmax = |v: &[f32]| (0..v.len()).max_by(|&a, &b| v[a].total_cmp(&v[b]));
+    let scale = expected.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    for chunk in [prompt.len(), 128, 37] {
+        let actual = chunked_prefill(&mut runner, &prompt, chunk);
+        assert_ne!(
+            actual, expected,
+            "chunk span {chunk}: bit-identical logits, so Steel did not run"
+        );
+        assert_eq!(argmax(&actual), argmax(&expected), "chunk span {chunk}");
+        let worst = actual
+            .iter()
+            .zip(&expected)
+            .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+        eprintln!("chunk span {chunk}: worst |dlogit| {worst}, max |logit| {scale}");
+        assert!(
+            worst <= 0.01 * scale,
+            "chunk span {chunk}: worst |dlogit| {worst} against max |logit| {scale}"
+        );
+    }
+}
+
+/// A 40-slot ring over the 8-token window leaves room for 33 rows, still wide
+/// enough for Steel. A wider batch would overwrite slots its own first rows
+/// attend over, which moves the logits far past Steel's rounding.
+#[test]
+fn a_steel_batch_never_overruns_a_tight_ring() {
+    let dir = temp_dir("steel-tight-ring");
+    let arch = build_synthetic_muse_glimmer_install(&dir, VOCAB, LAYERS, "tiny-muse")
+        .expect("muse_glimmer install builds");
+    let mut runner = RealForwardRunner::open_with_kv_ring_override(&dir, arch, 256, 4, Some(40))
+        .expect("a muse_glimmer install opens");
+    runner.set_prefill_steel(true);
+    let prompt: Vec<i32> = (0..150).map(|i| ((i * 7 + 3) % VOCAB) as i32).collect();
+    let expected = sequential_prefill(&mut runner, &prompt);
+    let actual = chunked_prefill(&mut runner, &prompt, prompt.len());
+    assert_ne!(actual, expected, "Steel did not run");
+    let scale = expected.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    let worst = actual
+        .iter()
+        .zip(&expected)
+        .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+    eprintln!("tight ring: worst |dlogit| {worst}, max |logit| {scale}");
+    assert!(worst <= 0.01 * scale, "worst |dlogit| {worst} of {scale}");
 }

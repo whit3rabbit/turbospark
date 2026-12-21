@@ -1,23 +1,25 @@
-//! The batched arm of `muse_glimmer` prefill: every projection runs once
+//! The batched arms of `muse_glimmer` prefill: every projection runs once
 //! over the micro-batch's M rows instead of once per token, so the weights
 //! are read once per M tokens. Per token they are the whole cost: the
 //! per-token loop prefills at decode speed.
 //!
-//! This is the EXACT arm only ([`MAX_PREFILL_BATCH`] rows), and it has to
-//! stay bit-identical to the per-token loop:
+//! There are two, and they differ in what they promise.
 //!
-//! - the M-row GEMMs are `encode_gemm_rows` without Steel, the kernels
-//!   speculative verify already holds equal to their GEMVs;
-//! - every norm, RoPE and attention dispatch is the per-token arm's own
-//!   kernel, called once per row (attention reads the same ring the decode
-//!   path reads, with the same window start);
-//! - the per-head q/k norms and the elementwise ops (Q scale, sigmoid gate,
-//!   SiLU multiply, residual adds) run once over all M rows, which is the
-//!   same computation per head or per element.
+//! - **Exact** ([`MAX_PREFILL_BATCH`] rows): bit-identical to the per-token
+//!   loop, and it has to stay that way
+//!   (`real_forward_museglimmer_chunked.rs`). Its M-row GEMMs are
+//!   `encode_gemm_rows` without Steel, the kernels speculative verify already
+//!   holds equal to their GEMVs.
+//! - **Steel** (up to [`QWEN_STEEL_PREFILL_BATCH`] rows): the same layer with
+//!   the INT4 GEMMs on the matrix units. They round and reduce in another
+//!   order, so it is held to a distribution bound (`muse15_prefill_arm_probe`),
+//!   never to equality. `TURBOSPARK_PREFILL_STEEL=0` falls back to the exact
+//!   arm.
 //!
-//! `real_forward_museglimmer_chunked.rs` holds it to the sequential logits
-//! byte for byte. A Steel arm would round differently and need its own
-//! distribution gate, so it is not here.
+//! Everything else is shared and computes the per-token loop's bits: the
+//! norms, RoPE and elementwise ops run once over all M rows with an
+//! independent result per row, and attention is the one-row decode kernel,
+//! row by row, because each sliding row has its own window start.
 
 use model_io::{ArchConfig, ResidentIndex};
 
@@ -26,7 +28,9 @@ use super::state::{RealMuseState, POST_NORM_EPS, QK_SCALE_FACTOR, RMS_EPS};
 use crate::kv_write::{encode_attention_any, kv_write_target, KvHalf};
 use crate::real_forward::RealForwardRunner;
 use crate::real_forward_dispatch::{encode_gemm_rows, int4_mma8_mode, Int4Mma8Mode};
-use crate::real_forward_types::{DecodeScratch, RealForwardError, MAX_PREFILL_BATCH};
+use crate::real_forward_types::{
+    DecodeScratch, RealForwardError, MAX_PREFILL_BATCH, QWEN_STEEL_PREFILL_BATCH,
+};
 use crate::real_forward_utils::{entry, norm_view};
 use crate::resid_capture::encode_resid_capture;
 use crate::steering::encode_steering;
@@ -47,6 +51,10 @@ const PROJECTIONS: [&str; 8] = [
 /// Transient M-row buffers; the residual rows already live in
 /// `DecodeScratch::x`.
 pub(crate) struct MuseBatchScratch {
+    /// Rows every buffer below holds: the micro-batch's upper bound.
+    rows: usize,
+    /// Whether the GEMMs may run Steel.
+    steel: bool,
     normed: gpu::MetalBuffer,
     q: gpu::MetalBuffer,
     gate: gpu::MetalBuffer,
@@ -139,7 +147,38 @@ impl RealForwardRunner {
             .unwrap_or(usize::MAX)
     }
 
-    pub(super) fn ensure_muse_prefill_batch(&mut self) -> Result<(), RealForwardError> {
+    /// The Steel arm's micro-batch, or `None` where the exact arm runs: the
+    /// knob off, a projection Steel does not serve (it would take the exact
+    /// kernels at a width nothing has gated), or a ring too tight for a batch
+    /// wider than the exact arm's.
+    fn muse_steel_rows(&self) -> Option<usize> {
+        if !self.prefill_steel {
+            return None;
+        }
+        let window = self.arch.sliding_window as usize;
+        let mut rows = QWEN_STEEL_PREFILL_BATCH;
+        for layer in 0..self.arch.num_layers as usize {
+            // The headroom rule `muse_batched_refusal` applies at 16 rows.
+            let ring = self.kv.ring_capacity(layer);
+            if ring != 0 {
+                rows = rows.min((ring + 1).saturating_sub(window));
+            }
+            let int4 = PROJECTIONS.iter().all(|suffix| {
+                entry(&self.index, &layer_tensor(layer, suffix)).is_ok_and(|e| e.dtype == 4)
+            });
+            if !int4 {
+                return None;
+            }
+        }
+        (rows > MAX_PREFILL_BATCH).then_some(rows)
+    }
+
+    /// Allocates the scratch for whichever batched arm applies and returns
+    /// its micro-batch width.
+    pub(super) fn ensure_muse_prefill_batch(&mut self) -> Result<usize, RealForwardError> {
+        let steel_rows = self.muse_steel_rows();
+        let steel = steel_rows.is_some();
+        let width = steel_rows.unwrap_or(MAX_PREFILL_BATCH);
         let hidden = self.arch.hidden_size as usize;
         let inter = self.arch.intermediate_size as usize;
         let q_dim = self.arch.num_heads as usize * self.arch.full_head_dim as usize;
@@ -148,11 +187,12 @@ impl RealForwardRunner {
             .real_muse
             .as_mut()
             .ok_or_else(|| RealForwardError::Unsupported("not a muse_glimmer install".into()))?;
-        if muse.prefill_batch.is_none() {
-            let rows = |width: usize| {
-                context.new_output_buffer((width.max(1) * MAX_PREFILL_BATCH * 2) as u64)
-            };
+        let current = muse.prefill_batch.as_ref().map(|b| (b.rows, b.steel));
+        if current != Some((width, steel)) {
+            let rows = |dim: usize| context.new_output_buffer((dim.max(1) * width * 2) as u64);
             muse.prefill_batch = Some(MuseBatchScratch {
+                rows: width,
+                steel,
                 normed: rows(hidden),
                 q: rows(q_dim),
                 gate: rows(q_dim),
@@ -165,7 +205,7 @@ impl RealForwardRunner {
                 ffn_out: rows(hidden),
             });
         }
-        Ok(())
+        Ok(width)
     }
 }
 
@@ -206,6 +246,7 @@ pub(super) fn encode_layer_batched(
         .prefill_batch
         .as_ref()
         .expect("ensure_muse_prefill_batch ran before the batched arm");
+    debug_assert!(m <= batch.rows, "{m} rows in a {}-row scratch", batch.rows);
     let hidden = arch.hidden_size as usize;
     let inter = arch.intermediate_size as usize;
     let num_heads = arch.num_heads as u32;
@@ -232,29 +273,29 @@ pub(super) fn encode_layer_batched(
             x,
             y,
             m,
-            false,
+            batch.steel,
         )
     };
     let norm = |suffix: &str| norm_view(weights, index, &name(suffix), hidden);
-    // The centered per-row norm, the per-token arm's own kernel row by row.
+    // The centered norm with each row as one "head": an independent statistic
+    // per row, the bits of the per-token arm's whole-vector norm
+    // (`crates/gpu/tests/rms_norm_rows_as_heads.rs`).
     let norm_rows = |context: &mut gpu::MetalContext,
                      weight: (&gpu::MetalBuffer, u64),
                      x: &gpu::MetalBuffer,
                      out: &gpu::MetalBuffer,
                      eps: f32| {
-        for t in 0..m {
-            gpu::encode_rms_norm_bf16w_centered(
-                context,
-                pass,
-                (x, row(hidden, t)),
-                weight,
-                (out, row(hidden, t)),
-                hidden as u32,
-                eps,
-            )
-            .map_err(gpu_err)?;
-        }
-        Ok::<(), RealForwardError>(())
+        gpu::encode_rms_norm_bf16w_perhead_centered(
+            context,
+            pass,
+            (x, 0),
+            weight,
+            (out, 0),
+            m as u32,
+            hidden as u32,
+            eps,
+        )
+        .map_err(gpu_err)
     };
 
     norm_rows(
@@ -329,25 +370,19 @@ pub(super) fn encode_layer_batched(
         == 1;
     if !is_full {
         let theta = arch.rope_theta as f32;
-        for t in 0..m {
-            let position = start_position + t;
-            let (k_row, k_row_off) = kv_write_target(kv, scratch, KvHalf::K, layer, position);
-            for (data, heads) in [
-                ((&batch.q, row(q_dim, t)), num_heads),
-                ((k_row, k_row_off), num_kv),
-            ] {
-                gpu::encode_rope_proportional_neox(
-                    context,
-                    pass,
-                    data,
-                    position as u32,
-                    heads,
-                    head_dim,
-                    muse.rotated_pairs,
-                    theta,
-                )
-                .map_err(gpu_err)?;
-            }
+        for (data, heads) in [((&batch.q, 0u64), num_heads), ((k_buf, k_off), num_kv)] {
+            gpu::encode_rope_proportional_neox_rows(
+                context,
+                pass,
+                data,
+                start_position as u32,
+                m as u32,
+                heads,
+                head_dim,
+                muse.rotated_pairs,
+                theta,
+            )
+            .map_err(gpu_err)?;
         }
     }
 

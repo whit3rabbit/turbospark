@@ -1,4 +1,5 @@
-//! Which arm a Muse prefill chunk takes. The two arms land on the same bits
+//! Which arm a Muse prefill chunk takes, and how wide. The exact arm lands on
+//! the per-token loop's bits and the Steel arm close to them
 //! (`tests/real_forward_museglimmer_chunked.rs`), so only the choice itself
 //! can show that a default or an off switch moved.
 
@@ -14,6 +15,10 @@ const VOCAB: i64 = 64;
 const PROMPT: [i32; 4] = [5, 9, 2, 7];
 
 fn open_runner(tag: &str, kv_quant: KvQuant) -> RealForwardRunner {
+    open_runner_at(tag, kv_quant, 64)
+}
+
+fn open_runner_at(tag: &str, kv_quant: KvQuant, max_context: usize) -> RealForwardRunner {
     let dir = std::env::temp_dir().join(format!(
         "turbospark-muse-prefill-arm-{tag}-{}",
         std::process::id()
@@ -25,7 +30,7 @@ fn open_runner(tag: &str, kv_quant: KvQuant) -> RealForwardRunner {
     let mut runner = RealForwardRunner::open_with_kv_quant(
         &dir,
         arch,
-        64,
+        max_context,
         ExpertCacheSlots::Fixed(4),
         crate::families::qwen::DraftPolicies::off(),
         crate::steering::SteeringPolicy::off(),
@@ -36,6 +41,7 @@ fn open_runner(tag: &str, kv_quant: KvQuant) -> RealForwardRunner {
     // The knob unset, whatever the shell running the tests exports.
     runner.batched_gemv_prefill = false;
     runner.batched_gemv_prefill_auto = true;
+    runner.prefill_steel = true;
     runner
 }
 
@@ -89,4 +95,42 @@ fn a_quantized_cache_falls_back_when_the_knob_is_unset() {
         },
     );
     assert!(!ran_batched(&mut runner));
+}
+
+#[test]
+fn the_steel_switch_picks_the_micro_batch_width() {
+    let mut runner = open_runner_at("width", KvQuant::Off, 256);
+    assert_eq!(runner.ensure_muse_prefill_batch().unwrap(), 64);
+    // Switching after the scratch exists must replace it, or the exact arm
+    // would run Steel.
+    runner.set_prefill_steel(false);
+    assert_eq!(runner.ensure_muse_prefill_batch().unwrap(), 16);
+    runner.set_prefill_steel(true);
+    assert_eq!(runner.ensure_muse_prefill_batch().unwrap(), 64);
+}
+
+/// M rows are written before the first attends, so a ring of R slots over a
+/// window of W (8 here) has room for R - W + 1 of them.
+#[test]
+fn a_tight_ring_narrows_the_steel_batch_then_drops_it() {
+    for (ring, width) in [(64, 57), (24, 17), (23, 16)] {
+        let mut runner = open_runner_at(&format!("ring-{ring}"), KvQuant::Off, ring);
+        assert_eq!(runner.kv.ring_capacity(0), ring);
+        assert_eq!(runner.ensure_muse_prefill_batch().unwrap(), width);
+    }
+}
+
+/// The family default, which the fixture's 64-wide heads then fall back from
+/// at dispatch: only the choice can show here.
+#[test]
+fn muse_asks_for_the_gqa_shared_decode_kernel() {
+    if std::env::var_os("TURBOSPARK_ATTN_DECODE_KERNEL").is_some() {
+        eprintln!("TURBOSPARK_ATTN_DECODE_KERNEL is set; skipping");
+        return;
+    }
+    let runner = open_runner("gqa", KvQuant::Off);
+    assert_eq!(
+        runner.decode_attention_kernel(),
+        gpu::DecodeAttentionKernel::GqaShared
+    );
 }

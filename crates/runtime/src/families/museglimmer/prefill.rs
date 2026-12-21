@@ -29,8 +29,9 @@
 //! sequential decode path already does it.
 //!
 //! A text prompt takes the batched arm (`prefill_batched.rs`): the
-//! projections run once per micro-batch instead of once per token,
-//! bit-identical to this loop. This loop serves image prompts, installs the
+//! projections run once per micro-batch instead of once per token, on the
+//! matrix units at up to 64 rows, or bit-identical to this loop at 16 with
+//! `TURBOSPARK_PREFILL_STEEL=0`. This loop serves image prompts, installs the
 //! batched arm refuses, and `TURBOSPARK_BATCHED_GEMV=0`.
 
 use std::time::Instant;
@@ -61,12 +62,14 @@ impl RealForwardRunner {
             ));
         }
         let batched = self.muse_takes_batched_prefill()?;
-        if batched {
-            self.ensure_muse_prefill_batch()?;
-        }
+        let width = if batched {
+            self.ensure_muse_prefill_batch()?
+        } else {
+            MAX_PREFILL_BATCH
+        };
         let mut offset = 0usize;
         while offset < tokens.len() {
-            let mut take = (tokens.len() - offset).min(MAX_PREFILL_BATCH);
+            let mut take = (tokens.len() - offset).min(width);
             if batched {
                 // An M-row projection writes consecutive slots, so a batch
                 // stops where a sliding-window ring wraps.

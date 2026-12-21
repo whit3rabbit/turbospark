@@ -2624,7 +2624,8 @@ slowest other case).
 
 Quality, two fresh processes agreeing exactly: perplexity **4.6681**, greedy
 digest `13c10960df0401f2...`, sampled `dfbe8aa5db117ce5...`, 8-slot digest
-equal to the 16-slot one. The perplexity does not rank 1.5 against 1.0: their
+equal to the 16-slot one. That row and the table above ran barrier attention
+and are superseded by the 2026-12-21 defaults below. The perplexity does not rank 1.5 against 1.0: their
 templates put different text in front of the reference answer.
 
 **The protocol prefills per token, so these peaks do not cover the batched
@@ -2635,9 +2636,63 @@ run each.
 
 **Not measured:** cross-engine KL, power.
 
+**Steel prefill and GQA-shared attention, the defaults since 2026-12-21.**
+Same install, M4 Max, AC, release,
+`crates/bench/tests/muse15_prefill_arm_probe.rs`. "Exact" is the 16-row arm
+with barrier attention, which equalled the per-token loop bit for bit on both
+cases checked.
+
+Distribution against the exact arm, 12 prompts of 64 to 3,000 tokens and 32
+teacher-forced decode steps each. The bars were fixed first: mean KL under
+1e-3 nats, top-1 at least 99%.
+
+| install, arm | prompt end, mean KL | decode, mean KL | decode, max KL | top-1 |
+|---|---|---|---|---|
+| mlx-community, Steel | 2.156e-5 | 4.098e-5 | 8.041e-3 | 12/12, 384/384 |
+| mlx-community, Steel + GQA | 1.295e-5 | 3.846e-5 | 9.165e-3 | 12/12, 384/384 |
+| QAD, Steel + GQA | 3.477e-5 | 2.975e-5 | 3.442e-3 | 12/12, 384/384 |
+
+| prefill, 2,916 tokens, 2 rounds | tok/s | slowest 128-token span |
+|---|---|---|
+| exact | 42.4 | 3,744 ms |
+| Steel | 73.0 | 2,470 ms |
+| Steel + GQA | 149.7 | 900 ms |
+
+| decode at context | barrier, tok/s | GQA, tok/s |
+|---|---|---|
+| 198 | 20.27 | 20.85 |
+| 1,000 | 18.38 | 20.94 |
+| 2,916 | 15.82 | 20.64 |
+
+These timings are the one quiet session (load under 1, almost no page-ins).
+Three earlier sessions the same morning ran on a busy host, read as low as 1.4
+tok/s of decode, and are discarded. Peak `phys_footprint` over a 2,916-token
+batched prefill and 32 decoded tokens at 12,288 context: 596.6 MiB exact,
+601.2 MiB Steel + GQA. The footprint was not run on QAD.
+
+The quality row was re-frozen for GQA attention, two fresh processes agreeing
+exactly: perplexity **4.6700**, greedy digest unchanged, sampled
+`9d5e83b2fbf78c1a...`. The same binary under
+`TURBOSPARK_ATTN_DECODE_KERNEL=barrier` reproduced the old row exactly.
+
+The memory oracle on the new defaults, one run, 2026-12-21, passed: peak 560
+MiB, replay +0.00 MiB, all three cases endOfTurn. It still prefills per token,
+so only GQA attention shows in it. The floor stays at 10.5 tok/s until more
+runs back a new one.
+
+| case | prompt | new | tok/s |
+|---|---|---|---|
+| short-explanation | 198 | 2,708 | 19.846 |
+| medium-review | 560 | 5,815 | 19.554 |
+| long-synthesis | 2,916 | 4,036 | 19.481 |
+
+Muse Glimmer 1.0 takes both defaults through the shared family and has no
+install on this host, so its frozen rows above predate them and need a rerun.
+Image prompts were not gated with the GQA kernel.
+
 **The QAD INT4 repack, 2026-12-21, one run of each gate, not frozen.**
 `seudonym/Muse-Glimmer-1.5-30B-QAD-INT4-MLX-4bit` @ `d9104ae7`, text-only
-install, through the same two targets:
+install, through the same two targets, both columns on barrier attention:
 
 | | mlx-community | QAD |
 |---|---|---|

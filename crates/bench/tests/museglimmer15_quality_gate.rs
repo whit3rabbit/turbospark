@@ -18,12 +18,16 @@ const MUSE_ASSISTANT_PREFIX: &str = " to=user<|message|>";
 const BASELINES: &[quality_common::ChipQuality] = &[
     // Two fresh processes agreed on every value. The constrained (8 slot)
     // digest equals the greedy one, as it must on a dense model.
+    // Re-frozen when the GQA-shared decode kernel became the default. The
+    // same binary under `TURBOSPARK_ATTN_DECODE_KERNEL=barrier` reproduced
+    // the previous row exactly: perplexity 4.6681, sampled digest
+    // `dfbe8aa5db117ce5...`, greedy digest unchanged.
     quality_common::ChipQuality {
         brand_substr: "Apple M4 Max",
-        perplexity: 4.6681,
+        perplexity: 4.6700,
         greedy_digest: "13c10960df0401f276095fac39d29cd2b7c6eb89df14c9829cc3fe5d5000d059",
-        sampled_digest: "dfbe8aa5db117ce50aaa378be0f272fe50ed856f0082b8f15f570019be3ef35d",
-        source: "this port, 2026-12-20, Apple M4 Max, AC, 4096 context, 16 slots",
+        sampled_digest: "9d5e83b2fbf78c1a305271b07f0f21831e23d19010930b1ac13b1f7f6e9eb362",
+        source: "this port, 2026-12-21, Apple M4 Max, AC, 4096 context, 16 slots",
     },
 ];
 
