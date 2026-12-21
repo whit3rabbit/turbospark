@@ -44,6 +44,19 @@ when this file gets updated relative to the version bump and the tag.
   refuse the whole checkpoint. A vision install of a checkpoint with a
   quantized tower is refused by name, and a `--repo` pull of one installs
   text-only with a warning that says vision is left out and why.
+- Chats with Muse Glimmer 1.5 get an automatic title instead of staying "New
+  Chat". The model thinks even with reasoning off, which used up the title's
+  64 tokens. The app now asks such a model again at its lowest reasoning
+  level, with room to answer.
+- With Muse Glimmer 1.5, conversation compaction, `/recap`, meeting notes and
+  questions, image prompt Enhance, tool output reduction, card repair, the
+  goal check and the Agent (classifier) permission check get an answer instead
+  of an empty or cut-off one, for the same reason. The goal and permission
+  checks have time limits that this model can still exceed. The permission
+  check then asks you, as before.
+- A new chat takes the first line of its first message as its title right away.
+  The generated title still replaces it. Before, a chat stayed "New Chat" when
+  no title could be generated.
 
 ## [0.18.0] - 2026-12-20
 

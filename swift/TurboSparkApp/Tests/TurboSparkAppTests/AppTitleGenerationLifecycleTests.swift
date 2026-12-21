@@ -36,6 +36,21 @@ final class AppTitleGenerationLifecycleTests: XCTestCase {
         XCTAssertEqual(model.pendingTitleGenerations.first?.firstUserMessage, "First prompt")
     }
 
+    func testPlaceholderTitleIsTheFirstLineTheUserWrote() {
+        let cases: [(String, String?)] = [
+            ("\n  Plan   a trip\nto Lisbon", "Plan a trip"),
+            ("--- Attachment: report.pdf (PDF) ---\nBody", "Attachment: report.pdf (PDF)"),
+            ("# Notes", "Notes"),
+            (String(repeating: "a", count: 200), String(repeating: "a", count: 80)),
+            ("", nil),
+            ("---", nil),
+            ("\n\n<hook_context>\nsecret\n</hook_context>", nil),
+        ]
+        for (message, expected) in cases {
+            XCTAssertEqual(AppModel.placeholderTitle(from: message), expected, message)
+        }
+    }
+
     func testAttemptMarkerSurvivesFailureAndRelaunchWithoutRetry() async {
         let chat = AppChat(
             title: "New Chat",
@@ -52,7 +67,8 @@ final class AppTitleGenerationLifecycleTests: XCTestCase {
         let titleTask = model.titleGenerationTask
         await titleTask?.value
 
-        XCTAssertEqual(model.chats[0].title, "New Chat")
+        XCTAssertEqual(model.chats[0].title, "First prompt")
+        XCTAssertEqual(AppChatFileStore.load().chats.first?.title, "First prompt")
         XCTAssertEqual(model.chats[0].titleProvenance, .unclaimed)
         XCTAssertTrue(model.chats[0].titleGenerationAttempted)
         XCTAssertEqual(AppChatFileStore.load().chats.first?.titleGenerationAttempted, true)
@@ -89,7 +105,7 @@ final class AppTitleGenerationLifecycleTests: XCTestCase {
         model.drainPendingTitleGenerationIfIdle()
 
         XCTAssertNotNil(model.titleGenerationTask)
-        XCTAssertEqual(model.chats[0].title, "New Chat")
+        XCTAssertEqual(model.chats[0].title, "First prompt")
         let titleTask = model.titleGenerationTask
         await titleTask?.value
         XCTAssertEqual(enqueuedMessages, ["First prompt"])
@@ -174,7 +190,7 @@ final class AppTitleGenerationLifecycleTests: XCTestCase {
 
         XCTAssertTrue(titleFinished, "Foreground model work must wait until title consumption ends.")
         XCTAssertNil(model.titleGenerationTask)
-        XCTAssertEqual(model.chats[0].title, "New Chat")
+        XCTAssertEqual(model.chats[0].title, "First prompt")
         XCTAssertNil(model.pendingTitleGenerationTokens[chat.id])
     }
 

@@ -18,7 +18,7 @@ enum AppTitleGeneration {
     ) async -> String? {
         await generateTitle(firstUserMessage: firstUserMessage) { messages, options in
             var response = ""
-            for try await event in session.generate(messages, options: options) {
+            for try await event in session.generateAnswer(messages, options: options) {
                 try Task.checkCancellation()
                 if case .content(let chunk) = event {
                     response += chunk

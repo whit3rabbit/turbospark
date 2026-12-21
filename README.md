@@ -26,20 +26,30 @@ https://github.com/user-attachments/assets/a39f7cbc-f08f-41c3-a06c-4ec5a936b16f
 
 <table align="center">
   <tr>
+    <td align="center" valign="top" width="50%" colspan="2">
+      <a href="assets/screenshots/chat.png"><img src="assets/screenshots/chat.png" alt="TurboSpark chat where a local model answers with an interactive bar chart card comparing a 30B model's total and active parameters" /></a><br />
+      <sub><b>Chat</b><br />Local models that draw interactive cards</sub>
+    </td>
+    <td align="center" valign="top" width="50%" colspan="2">
+      <a href="assets/screenshots/chat-code.png"><img src="assets/screenshots/chat-code.png" alt="TurboSpark chat where a local model writes a Swift debounce function and explains it in two sentences" /></a><br />
+      <sub><b>Code</b><br />Answers with the thinking folded away</sub>
+    </td>
+  </tr>
+  <tr>
     <td align="center" valign="top" width="25%">
-      <a href="assets/screenshots/models.png"><img src="assets/screenshots/models.png" alt="TurboSpark model catalog with Flint 40B-A2.5B selected, showing its streaming memory fit and expert slots" /></a><br />
+      <a href="assets/screenshots/models.png"><img src="assets/screenshots/models.png" alt="TurboSpark model catalog on an M4 Max with Qwen 3.6 35B-A3B selected, showing a full resident fit, expert slots and expected speed" /></a><br />
       <sub><b>Model catalog</b><br />Memory fit for this Mac</sub>
     </td>
     <td align="center" valign="top" width="25%">
-      <a href="assets/screenshots/audio.png"><img src="assets/screenshots/audio.png" alt="TurboSpark Audio workspace on the Record page, set to a meeting or call with microphone and system audio sources" /></a><br />
-      <sub><b>Audio</b><br />Record, transcribe, speak</sub>
+      <a href="assets/screenshots/audio.png"><img src="assets/screenshots/audio.png" alt="TurboSpark Audio workspace on the Music page, with a described track and three music models to download" /></a><br />
+      <sub><b>Audio</b><br />Music, speech, transcription</sub>
     </td>
     <td align="center" valign="top" width="25%">
       <a href="assets/screenshots/humanize.png"><img src="assets/screenshots/humanize.png" alt="TurboSpark Humanize with a draft on the left and the protected terms, words to avoid, and replacements rules on the right" /></a><br />
       <sub><b>Humanize</b><br />Your rules, applied after</sub>
     </td>
     <td align="center" valign="top" width="25%">
-      <a href="assets/screenshots/api.png"><img src="assets/screenshots/api.png" alt="TurboSpark API workspace on the TypeSafe tab, with the loopback service, Keychain opt-in, and six example requests" /></a><br />
+      <a href="assets/screenshots/api.png"><img src="assets/screenshots/api.png" alt="TurboSpark API workspace on the TypeSafe tab, with the loopback service, Keychain opt-in, and example requests" /></a><br />
       <sub><b>API workspace</b><br />Typed local decisions</sub>
     </td>
   </tr>
