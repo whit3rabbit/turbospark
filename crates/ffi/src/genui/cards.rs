@@ -13,6 +13,8 @@
 
 use std::sync::OnceLock;
 
+use genui_lang::lexer::{lex, Tok};
+use genui_lang::parser::{parse_statement, split};
 use genui_lang::{Env, Library, StdHost};
 use serde_json::{json, Map, Value as Json};
 
@@ -205,36 +207,108 @@ pub fn repair_prompt(text: &str, env_json: Option<&str>) -> Result<Option<String
 /// What a model's answer to [`repair_prompt`] makes of the card, or `None`
 /// when it is no better. The answer may hold the changed statements or, though
 /// not asked to, the whole program: both readings are tried, and one is kept
-/// only if it has strictly fewer problems than `text` and draws at least as
-/// many elements. Without the second rule, dropping most of the card would
-/// count as fixing it.
+/// only if it has strictly fewer problems than `text` and loses nothing.
+///
+/// "Loses nothing" needs more than counting what is drawn. A statement that
+/// does not parse was never drawn, and `genui_lang::merge` leaves it out: with
+/// an empty answer the card came back shorter, had fewer problems, and passed
+/// for repaired. So a broken statement the answer does not fix stays as it was
+/// written, and an answer that removes any statement must still draw all that
+/// the card was meant to show.
 pub fn apply_repair(
     text: &str,
     reply: &str,
     env_json: Option<&str>,
 ) -> Result<Option<String>, String> {
     let host = host(text, env_json)?;
-    let (mut fewest, drawn) = problems(text, &host);
+    let before = drawing(text, &host);
+    let broken: Vec<(String, String)> = statements(text)
+        .into_iter()
+        .filter(|s| !s.parses && s.name != "root" && before.unresolved.contains(&s.name))
+        .map(|s| (s.name, s.source))
+        .collect();
+    // Merging nothing leaves the statements in use, without the broken ones.
+    // State is left out: a control may be rewritten to use another name.
+    let mut names: Vec<String> = statements(&genui_lang::merge(text, ""))
+        .into_iter()
+        .map(|s| s.name)
+        .filter(|n| !n.starts_with('$'))
+        .collect();
+    names.extend(broken.iter().map(|(n, _)| n.clone()));
+
+    let mut fewest = before.problems;
     let mut best = None;
-    for candidate in [genui_lang::merge(text, reply), genui_lang::prepare(reply)] {
-        let (count, elements) = problems(&candidate, &host);
-        if count < fewest && elements >= drawn.max(1) {
-            fewest = count;
+    for mut candidate in [genui_lang::merge(text, reply), genui_lang::prepare(reply)] {
+        let mut defined: Vec<String> = statements(&candidate).into_iter().map(|s| s.name).collect();
+        let unresolved = drawing(&candidate, &host).unresolved;
+        for (name, source) in &broken {
+            if unresolved.contains(name) && !defined.contains(name) {
+                candidate.push('\n');
+                candidate.push_str(source);
+                defined.push(name.clone());
+            }
+        }
+        let after = drawing(&candidate, &host);
+        let removes = names.iter().any(|n| !defined.contains(n));
+        let expected = before.elements + if removes { broken.len() } else { 0 };
+        if after.problems < fewest && after.elements >= expected.max(1) {
+            fewest = after.problems;
             best = Some(candidate);
         }
     }
     Ok(best)
 }
 
-/// How many things are wrong with a finished card, and how many elements it draws.
-fn problems(text: &str, host: &StdHost) -> (usize, usize) {
+struct Statement {
+    name: String,
+    source: String,
+    parses: bool,
+}
+
+/// The named statements of a program, those that do not parse included.
+fn statements(text: &str) -> Vec<Statement> {
+    let prepared = genui_lang::prepare(text);
+    let lexed = lex(&prepared);
+    split(&lexed.tokens, lexed.unterminated_string, true)
+        .iter()
+        .filter_map(|raw| {
+            let tok = |i: usize| raw.tokens.get(i).map(|t| &t.tok);
+            // The parser does not name a statement it cannot parse. A model
+            // may also have put a list marker or `const` before the name.
+            let at = usize::from(tok(1) != Some(&Tok::Eq));
+            let (Some(Tok::Ident(name) | Tok::Type(name) | Tok::State(name)), Some(Tok::Eq)) =
+                (tok(at), tok(at + 1))
+            else {
+                return None;
+            };
+            Some(Statement {
+                name: name.clone(),
+                source: prepared[raw.start..raw.end].to_string(),
+                parses: parse_statement(raw).is_some(),
+            })
+        })
+        .collect()
+}
+
+/// What a finished card comes to.
+struct Drawing {
+    /// How many things are wrong with it.
+    problems: usize,
+    /// How many elements it draws.
+    elements: usize,
+    /// Names it uses that no statement gives a value.
+    unresolved: Vec<String>,
+}
+
+fn drawing(text: &str, host: &StdHost) -> Drawing {
     let (r, _) = genui_lang::render(text, library(), true, host);
     let errors = r.errors.iter().filter(|e| e.severity != Some("warning"));
     let dropped = r.diagnostics.iter().filter(|d| d.severity == "error");
-    (
-        errors.count() + dropped.count() + r.unresolved.len(),
-        elements(&r.root),
-    )
+    Drawing {
+        problems: errors.count() + dropped.count() + r.unresolved.len(),
+        elements: elements(&r.root),
+        unresolved: r.unresolved,
+    }
 }
 
 /// The tree's depth is bounded by the parser, so this can recurse.
