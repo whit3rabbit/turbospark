@@ -120,6 +120,27 @@ impl RealForwardRunner {
         self.prefix_reuse_enabled = enabled;
     }
 
+    /// Whether the next prompt may share only PART of what the KV holds and
+    /// still reuse that part, by moving the cursor back to where they differ.
+    ///
+    /// False for state that only moves forward (recurrent layers, conv tails)
+    /// and for a drafter, whose own cache covers just the span it was fed. A
+    /// host asks before spending a side request on this session: where it is
+    /// false, any other prompt costs the conversation its whole prefix.
+    ///
+    /// `try_reuse_prefix` refuses a rewind through this same answer. It can
+    /// still refuse one this allows, past the ring slack or with a pool.
+    pub fn supports_prefix_rewind(&self) -> bool {
+        self.prefix_reuse_enabled
+            && !self.qwen4_mtp_open()
+            && self.real_qwen.is_none()
+            && self.real_qwen4.is_none()
+            && self.real_mistral5.is_none()
+            && self.real_inkling2.is_none()
+            && self.real_dflash.is_none()
+            && self.real_mtp.is_none()
+    }
+
     /// Whether [`crate::producer::ChunkedPrefillRunner::prefill_chunk`] would
     /// serve this install rather than refuse it by name.
     ///

@@ -204,9 +204,10 @@ fn session_info_is_json_the_swift_side_can_decode() {
     assert_eq!(json["moePrefillBankEnabled"], false);
     assert!(json["vocabSize"].as_u64().unwrap() > 0);
     assert!(json.get("reasoningSupport").is_some());
-    // The menu a GUI draws. Non-empty and opening at "off" on every install:
-    // an empty array would hide the control, and a set not starting at "off"
-    // would offer no way back to not thinking. Levels rendering the same
+    assert_eq!(json["prefixRewind"], false);
+    // The menu a GUI draws. Non-empty, because an empty array would hide the
+    // control, and opening at "off" for a template that can stop thinking or
+    // reads no reasoning key, as here. Levels rendering the same
     // prompt are collapsed before they get here, so this is also the guard
     // that the field carries offerable choices rather than five spellings.
     let levels = json["reasoningLevels"]

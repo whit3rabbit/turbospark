@@ -45,8 +45,9 @@ extension AppModel {
     /// **THE SET COMES OFF THE CHECKPOINT'S OWN TEMPLATE**, probed at open
     /// and reported as `SessionInfo.reasoningEfforts`. It is not derivable
     /// from the family: Qwen 3.8 answers `[.off, .low, .medium, .xhigh]` and
-    /// RAISES on `.high`, where gpt-oss and Muse Glimmer answer
-    /// `[.off, .low, .medium, .high]`. This returned `allCases` for every
+    /// RAISES on `.high`, where Muse Glimmer 1.5 answers
+    /// `[.low, .medium, .high, .xhigh]`: it cannot stop thinking, and Off ran
+    /// it at `.xhigh`. This returned `allCases` for every
     /// `.level` checkpoint until 2026-08-31, so the menu carried an entry
     /// that failed the turn with a template error.
     ///
@@ -85,6 +86,20 @@ extension AppModel {
         ReasoningLevelPolicy.nearest(to: wanted, in: availableReasoningLevels)
     }
 
+    /// Settles `reasoning` for a model that was just loaded: the level chosen
+    /// for it, or the last one chosen anywhere, moved to the nearest one its
+    /// template offers. Returns the level that was wanted.
+    func settleReasoning(
+        for model: InstalledModel, offered: [GenerateOptions.Reasoning]
+    ) -> GenerateOptions.Reasoning {
+        if let chosen = reasoningBeforeClamp { reasoning = chosen }
+        restoreReasoningPreference(for: model)
+        let wanted = reasoning
+        reasoning = ReasoningLevelPolicy.nearest(to: wanted, in: offered)
+        reasoningBeforeClamp = reasoning == wanted ? nil : wanted
+        return wanted
+    }
+
     /// Updates the current reasoning effort level and saves it as the preferred default for the active model.
     /// **KEYED ON THE `install_id`** (task 5.5, requirement 8.1), in
     /// `ModelOrganizationStore` beside the model's other metadata. It was the
@@ -97,6 +112,7 @@ extension AppModel {
     /// existing preference is forgotten, and `deleteModel` prunes the entry.
     public func setReasoning(_ level: GenerateOptions.Reasoning) {
         self.reasoning = level
+        reasoningBeforeClamp = nil
         if let selected {
             ModelOrganizationStore.shared.setReasoningDefault(level.rawValue, for: selected)
         }

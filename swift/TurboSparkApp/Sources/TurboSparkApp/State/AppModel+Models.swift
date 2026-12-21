@@ -400,7 +400,6 @@ extension AppModel {
             sessionModelPath = model.path
             selected = model
             modelPathText = model.path
-            restoreReasoningPreference(for: model)
             // A restored preference is scoped to the PREVIOUS model's alias,
             // and the accepted set is per checkpoint (root Gotcha 56). Clamp
             // to the nearest rung this template can express rather than
@@ -411,9 +410,8 @@ extension AppModel {
             // on -- the level moved for a real reason and a level that moves
             // without a word is the silent no-op this whole feature exists to
             // avoid.
-            let wanted = self.reasoning
-            let expressible = nearestAvailableReasoning(to: wanted)
-            self.reasoning = expressible
+            let wanted = settleReasoning(for: model, offered: availableReasoningLevels)
+            let expressible = self.reasoning
             updateTokenEstimate()
             if expressible != wanted {
                 showToast(

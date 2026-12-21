@@ -294,6 +294,38 @@ fn a_replayed_generation_is_bit_identical() {
 /// first -- so each case has to patch the manifest AND pass the matching
 /// arch, or it tests the wrong gate. That is the same shape
 /// `real_forward_gptoss.rs` records for its three.
+/// The app asks for a chat's title on top of the chat, then sends the next
+/// message. Both share only the start, so the cursor steps back between them,
+/// and the logits must be those of a prompt read from zero.
+#[test]
+fn a_prompt_that_leaves_the_previous_one_reuses_what_they_share() {
+    let (dir, arch) = install();
+    let vocab = arch.vocab_size as usize;
+    let mut logits = vec![half::f16::ZERO; vocab];
+    let mut feed = |runner: &mut RealForwardRunner, ids: &[i32], from: usize| -> Vec<f32> {
+        for (i, &id) in ids.iter().enumerate().skip(from) {
+            runner.produce(id, i, &mut logits).unwrap();
+        }
+        logits.iter().map(|v| v.to_f32()).collect()
+    };
+    let chat = [1, 5, 9, 2];
+    let title = [&chat[..], &[7, 3, 4]].concat();
+    let next = [&chat[..], &[8, 6]].concat();
+
+    let mut fresh = RealForwardRunner::open(&dir, arch.clone()).unwrap();
+    let want = feed(&mut fresh, &next, 0);
+
+    let mut runner = RealForwardRunner::open(&dir, arch).unwrap();
+    assert!(!runner.supports_prefix_rewind(), "reuse is off by default");
+    runner.set_prefix_reuse(true);
+    assert!(runner.supports_prefix_rewind());
+    feed(&mut runner, &title, 0);
+    let kept = runner.try_reuse_prefix(&next);
+    assert_eq!(kept, chat.len());
+    assert_eq!(feed(&mut runner, &next, kept), want);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn install_with_arch_field(key: &str, value: serde_json::Value) -> (std::path::PathBuf, String) {
     let (dir, _) = install();
     let path = dir.join("manifest.json");

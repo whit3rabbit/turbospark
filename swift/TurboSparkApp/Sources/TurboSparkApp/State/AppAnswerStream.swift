@@ -88,7 +88,10 @@ extension TurboSparkSession {
         let lowest = info.reasoningEfforts.first { $0 != .off } ?? .low
         return AppAnswerStream.make(
             messages, options: options, lowestReasoning: lowest,
-            alwaysThinks: AlwaysThinkingSessions.shared.contains(self),
+            // The template already says so when it offers no `.off`. The rest
+            // are found out by the first request.
+            alwaysThinks: !info.reasoningEfforts.contains(.off)
+                || AlwaysThinkingSessions.shared.contains(self),
             onThinking: { [self] in AlwaysThinkingSessions.shared.insert(self) },
             generate: { [self] in generate($0, options: $1) })
     }

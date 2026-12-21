@@ -425,10 +425,52 @@ fn a_toggle_only_checkpoint_offers_off_and_exactly_one_on_level() {
     );
 }
 
-/// The set is never empty and always starts at `off`, on every fixture here.
+/// A template with no off switch does not offer `off`.
 ///
-/// A caller builds a menu from this, and an empty one hides a control while
-/// a set not starting at `off` offers no way back to not thinking.
+/// This is Muse Glimmer 1.5's effort block. With no key it takes `xhigh`, so
+/// `off` was `xhigh` under another name and the menu had no `xhigh` at all.
+#[test]
+fn a_template_that_cannot_stop_thinking_does_not_offer_off() {
+    let (tok, dir) = fixture_with_template(
+        r#"{%- set reasoning_effort = reasoning_effort | default('xhigh', true) -%}
+{%- set strengths = {'low': 8, 'medium': 32, 'high': 256, 'xhigh': 512} -%}
+{%- if reasoning_effort not in strengths -%}{{- raise_exception('unsupported') -}}{%- endif -%}
+{{- 'Reasoning strength: ' ~ strengths[reasoning_effort] ~ '.' -}}
+{%- for m in messages -%}{{- m.role ~ ': ' ~ m.content -}}{%- endfor -%}"#,
+    );
+    let render = |level| {
+        tok.apply_chat_template_with_reasoning(&user(), level)
+            .unwrap()
+    };
+    assert_eq!(
+        render(ReasoningEffort::Off),
+        render(ReasoningEffort::XHigh),
+        "the premise: off is the default level"
+    );
+    let levels = tok.accepted_reasoning_levels();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(levels, ReasoningEffort::ALL[1..].to_vec());
+
+    // The default may sit in the middle, as gpt-oss's does. Order still holds.
+    let (tok, dir) = fixture_with_template(
+        "{{- 'Reasoning: ' ~ (reasoning_effort | default('medium', true)) -}}",
+    );
+    let levels = tok.accepted_reasoning_levels();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(levels, ReasoningEffort::ALL[1..].to_vec());
+
+    // Names the key and never uses it: one prompt, so there is nothing to
+    // choose and no level to name.
+    let (tok, dir) = fixture_with_template("{#- reasoning_effort -#}{{- 'hi' -}}");
+    let levels = tok.accepted_reasoning_levels();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(levels, vec![ReasoningEffort::Off]);
+}
+
+/// The set is never empty and starts at `off`, on every fixture here. Each
+/// has a template that can stop thinking or reads no reasoning key.
+///
+/// A caller builds a menu from this, and an empty one hides a control.
 #[test]
 fn every_fixture_offers_at_least_off_and_offers_it_first() {
     for name in [

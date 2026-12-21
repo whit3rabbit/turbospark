@@ -76,6 +76,8 @@ extension AppModel {
 
             guard titleGenerationEnqueueOverride != nil || session != nil else { return }
             pendingTitleGenerations.removeFirst()
+            let turn = titleTurn?.chatID == pending.chatID ? titleTurn : nil
+            titleTurn = nil
             let enqueueOverride = titleGenerationEnqueueOverride
             titleGenerationTask = Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -86,7 +88,8 @@ extension AppModel {
                     candidate = await enqueueOverride(pending.firstUserMessage)
                 } else if let session {
                     candidate = await AppTitleGeneration.generateTitle(
-                        session: session, firstUserMessage: pending.firstUserMessage)
+                        session: session, firstUserMessage: pending.firstUserMessage,
+                        turn: turn)
                 } else {
                     candidate = nil
                 }
