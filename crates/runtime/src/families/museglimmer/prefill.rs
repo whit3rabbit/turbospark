@@ -28,11 +28,10 @@
 //! the sliding-window ring is addressed by `position` exactly as the
 //! sequential decode path already does it.
 //!
-//! `TURBOSPARK_BATCHED_GEMV=1` takes the batched arm
-//! (`prefill_batched.rs`): the projections run once per micro-batch instead
-//! of once per token, bit-identical to this loop. It is opt-in until the
-//! family's real-install gates pass, and refused by name where it cannot
-//! serve.
+//! A text prompt takes the batched arm (`prefill_batched.rs`): the
+//! projections run once per micro-batch instead of once per token,
+//! bit-identical to this loop. This loop serves image prompts, installs the
+//! batched arm refuses, and `TURBOSPARK_BATCHED_GEMV=0`.
 
 use std::time::Instant;
 
@@ -61,22 +60,10 @@ impl RealForwardRunner {
                 "prefill_chunk called with an empty chunk".to_string(),
             ));
         }
-        // WHICH ARM. Forced (`TURBOSPARK_BATCHED_GEMV=1`) refuses BY NAME
-        // where the batched arm cannot serve, so the per-token loop is never
-        // measured under its label (crate Gotcha 22's rule). Unset and `=0`
-        // keep the per-token loop until this family's real-install gates
-        // pass.
-        let batched = if self.batched_gemv_prefill {
-            if let Some(reason) = self.muse_batched_refusal() {
-                return Err(RealForwardError::Unsupported(format!(
-                    "TURBOSPARK_BATCHED_GEMV cannot serve this install: {reason}"
-                )));
-            }
+        let batched = self.muse_takes_batched_prefill()?;
+        if batched {
             self.ensure_muse_prefill_batch()?;
-            true
-        } else {
-            false
-        };
+        }
         let mut offset = 0usize;
         while offset < tokens.len() {
             let mut take = (tokens.len() - offset).min(MAX_PREFILL_BATCH);

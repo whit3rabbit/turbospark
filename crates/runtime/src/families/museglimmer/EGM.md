@@ -27,7 +27,8 @@ The `muse_glimmer` decode flow for `RealForwardRunner`: a dense 52-layer GQA sta
 - Full layers are NoPE: `fullRopeTheta` must be 0 and `ropeTheta` positive; rope runs only on sliding layers [state.rs:RealMuseState::build, attn.rs:encode_attention_block]
 - q/k norm weights must not exist in the install (no-scale norms); all other per-layer tensors, lm_head, norm and embedding must exist at open [state.rs:RealMuseState::build]
 - `QK_SCALE_FACTOR` is kept separate from `attention_scale`, not folded in [state.rs:QK_SCALE_FACTOR]
-- `TURBOSPARK_BATCHED_GEMV=1` takes the batched prefill arm, bit-identical to the per-token loop; it is refused by name on a TurboQuant-quantized layer, under the FFN census, under `TURBOSPARK_INT4_MMA8=verify`, or with a ring too small for the batch, and the driver cuts each batch where a sliding ring wraps [prefill.rs:prefill_chunk_real_muse, prefill_batched.rs:muse_batched_refusal]
+- A text prompt takes the batched prefill arm, bit-identical to the per-token loop; an image prompt, a TurboQuant-quantized layer, the FFN census, `TURBOSPARK_INT4_MMA8=verify` or a ring too small for the batch keeps the loop, as does `TURBOSPARK_BATCHED_GEMV=0`, and `=1` refuses those by name (image prompts excepted) [prefill_batched.rs:muse_takes_batched_prefill, muse_batched_refusal]
+- A batch is cut where a sliding ring wraps [prefill.rs:prefill_chunk_real_muse]
 - Producer returns softcapped raw logits and the caller's slice length must equal vocab [mod.rs:produce_real_muse_inner]
 
 ## Side Effects

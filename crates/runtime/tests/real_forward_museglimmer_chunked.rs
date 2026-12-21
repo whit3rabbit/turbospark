@@ -86,6 +86,8 @@ fn a_muse_glimmer_install_reports_chunked_prefill_support() {
 #[test]
 fn a_chunked_prefill_is_byte_identical_to_the_sequential_one() {
     let mut runner = open_runner("whole-chunk");
+    // The per-token loop, which image prompts and `=0` still take.
+    runner.set_batched_gemv_prefill(false);
 
     let expected = sequential_prefill(&mut runner, &PROMPT);
     assert!(
@@ -115,6 +117,8 @@ fn the_chunk_boundary_does_not_move_the_logits() {
     // sequential one. Spans of 1 also cover the degenerate micro-batch of a
     // single token.
     let mut runner = open_runner("boundary");
+    // The per-token loop, which image prompts and `=0` still take.
+    runner.set_batched_gemv_prefill(false);
 
     let expected = sequential_prefill(&mut runner, &PROMPT);
     for chunk in [1usize, 2, 3, 4, 7, 11] {
@@ -127,8 +131,8 @@ fn the_chunk_boundary_does_not_move_the_logits() {
     }
 }
 
-/// `TURBOSPARK_BATCHED_GEMV=1` takes the batched arm, whose projections
-/// run once per micro-batch, and it must land on the sequential logits
+/// The batched arm, a text prompt's default, runs its projections once per
+/// micro-batch, and it must land on the sequential logits
 /// byte for byte at every chunk boundary: the exact arm promises
 /// bit-identity, not a distribution bound.
 #[test]

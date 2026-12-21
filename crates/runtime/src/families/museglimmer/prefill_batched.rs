@@ -60,6 +60,26 @@ pub(crate) struct MuseBatchScratch {
 }
 
 impl RealForwardRunner {
+    /// Which arm the next prefill chunk runs. Forced
+    /// (`TURBOSPARK_BATCHED_GEMV=1`) refuses BY NAME where the batched arm
+    /// cannot serve, so the per-token loop is never measured under its label
+    /// (crate Gotcha 22's rule). Unset takes it for every text prompt it can
+    /// serve; `=0` never does. An image prompt keeps the per-token loop
+    /// until the batched arm is checked over injected rows on a real install.
+    pub(super) fn muse_takes_batched_prefill(&self) -> Result<bool, RealForwardError> {
+        if !self.batched_gemv_prefill {
+            return Ok(self.batched_gemv_prefill_auto
+                && self.prompt_vision.is_none()
+                && self.muse_batched_refusal().is_none());
+        }
+        match self.muse_batched_refusal() {
+            Some(reason) => Err(RealForwardError::Unsupported(format!(
+                "TURBOSPARK_BATCHED_GEMV cannot serve this install: {reason}"
+            ))),
+            None => Ok(true),
+        }
+    }
+
     /// Why the batched arm cannot serve this install, or `None` if it can.
     pub(super) fn muse_batched_refusal(&self) -> Option<String> {
         let arch = &self.arch;
@@ -473,3 +493,7 @@ pub(super) fn encode_layer_batched(
     }
     Ok(())
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "prefill_batched_tests.rs"]
+mod tests;

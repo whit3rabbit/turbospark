@@ -13,11 +13,12 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
-### Added
-- Muse Glimmer prefill has a batched arm behind `TURBOSPARK_BATCHED_GEMV=1`.
-  Each projection runs once per 16-token micro-batch instead of once per
-  token, bit-identical to the per-token loop, which stays the default. On an
-  M4 Max with Muse Glimmer 1.5 it prefilled 2.46x faster (22.6 to 55.6 tok/s).
+### Changed
+- Muse Glimmer text prompts prefill through a batched arm: each projection
+  runs once per 16-token micro-batch instead of once per token, bit-identical
+  to the per-token loop. On an M4 Max with Muse Glimmer 1.5 it prefilled 2.46x
+  faster (22.6 to 55.6 tok/s). Image prompts and a quantized KV cache keep the
+  per-token loop, and `TURBOSPARK_BATCHED_GEMV=0` restores it everywhere.
 
 ### Fixed
 - Muse Glimmer MLX intake reads checkpoints that spell the output head bare

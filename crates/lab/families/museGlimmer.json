@@ -231,7 +231,7 @@
         "record": "1797821512747-57928-16"
       },
       "conditions": "prefill logits digest and 32-token decode digest equal in every run of both arms (also on medium-review in muse15-gqa-decode-e-20261220); no null floor (every null run hit a busy host), so the 2.00% default floor applies; earlier attempts on the same day were inconclusive (1 to 2 clean pairs) with the same direction",
-      "note": "16-row exact arm, opt-in; text prompts only, image prompts not run; prompts long enough to wrap the 2,176-slot ring are covered by the synthetic test alone"
+      "note": "16-row exact arm, the text-prompt default since 2026-12-20 by user decision; image prompts keep the per-token loop and were not run. Past the 2,176-slot ring (muse15-default-long-identity-20261220, protocol long-synthesis, 2,916 prompt tokens) prefill logits and 64 decoded tokens are identical between arms over 2 runs each; prefill there read 39.1 against 18.6 tok/s in the one clean round, which is a reading, not a verdict"
     },
     {
       "id": "museGlimmer.gqa-decode-split-2026-12-20",
