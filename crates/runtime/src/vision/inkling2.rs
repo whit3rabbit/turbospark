@@ -429,7 +429,16 @@ impl Inkling2VisionTower {
                     RealForwardError::Unsupported(format!("inkling2 vision block {n} read: {err}"))
                 })?;
                 let pass = context.begin_pass();
-                encode_block(context, &pass, &slots[slot], block_roles, &s, &shape, n)?;
+                encode_block(
+                    context,
+                    &pass,
+                    &slots[slot],
+                    block_roles,
+                    &s,
+                    &shape,
+                    n,
+                    None,
+                )?;
                 pass.commit_and_wait();
                 if let Some(c) = capture.as_mut() {
                     if n == 0 {

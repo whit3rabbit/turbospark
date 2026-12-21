@@ -41,6 +41,12 @@ const LN_EPS: f32 = 1e-5;
 /// The final no-scale RMSNorm's epsilon: the TRUNK's `rms_norm_eps`
 /// (`RMSNormNoScale(config.text_config.rms_norm_eps)`), 1e-5.
 const OUT_RMS_EPS: f32 = 1e-5;
+/// Scale of the residual from the LAST block's MLP on. That MLP writes
+/// activations past FP16's 65,504 on Muse-Glimmer 1.5 (197,760 on a plain
+/// shapes image, computed in FP32); every earlier block stays near 5,000.
+/// `ln_post` is the only reader and divides the scale back out, provided its
+/// epsilon carries the scale squared. A power of two, so the scaling is exact.
+const TAIL_SCALE: f32 = 1.0 / 32.0;
 /// Rope theta (checked at intake).
 const ROPE_THETA: f32 = 10_000.0;
 /// MLP row tile, as the other towers.
@@ -214,7 +220,43 @@ pub(super) struct MuseScratch {
     pub(super) segments: Vec<usize>,
 }
 
-/// Encode one block over `s.x` in place.
+/// What [`encode_block`] needs to leave `s.x` multiplied by [`TAIL_SCALE`].
+pub(super) struct TailScale {
+    /// `[TAIL_SCALE - 1]`: `y += y * s` is then `y * TAIL_SCALE`.
+    delta: gpu::MetalBuffer,
+    /// The block's `fc2` bias times [`TAIL_SCALE`].
+    fc2_bias: gpu::MetalBuffer,
+}
+
+impl TailScale {
+    fn new(context: &gpu::MetalContext, fc2_bias: &[u8]) -> Self {
+        let bias: Vec<half::f16> = fc2_bias
+            .chunks_exact(2)
+            .map(|b| half::f16::from_le_bytes([b[0], b[1]]))
+            .map(|v| half::f16::from_f32(v.to_f32() * TAIL_SCALE))
+            .collect();
+        Self {
+            delta: context.new_buffer_with_data(&[half::f16::from_f32(TAIL_SCALE - 1.0)]),
+            fc2_bias: context.new_buffer_with_data(&bias),
+        }
+    }
+
+    fn encode(
+        &self,
+        context: &mut gpu::MetalContext,
+        pass: &gpu::PassEncoder,
+        y: &gpu::MetalBuffer,
+        count: u32,
+    ) -> Result<(), RealForwardError> {
+        let (y, s) = ((y, 0), (&self.delta, 0));
+        gpu::encode_vision_residual_scaled_add(context, pass, y, y, s, 1, count)
+            .map_err(RealForwardError::Gpu)
+    }
+}
+
+/// Encode one block over `s.x` in place. With `tail`, `s.x` comes out
+/// multiplied by [`TAIL_SCALE`].
+#[allow(clippy::too_many_arguments)]
 pub(super) fn encode_block(
     context: &mut gpu::MetalContext,
     pass: &gpu::PassEncoder,
@@ -223,6 +265,7 @@ pub(super) fn encode_block(
     s: &MuseScratch,
     shape: &VisionShape,
     block: usize,
+    tail: Option<&TailScale>,
 ) -> Result<(), RealForwardError> {
     let e = RealForwardError::Gpu;
     let seq = s.seq as u32;
@@ -341,6 +384,11 @@ pub(super) fn encode_block(
         LN_EPS,
     )
     .map_err(e)?;
+    // `ln2` has read the residual, so it can shrink before the MLP lands on it.
+    if let Some(t) = tail {
+        t.encode(context, pass, &s.x, wide)?;
+    }
+    let fc2_bias = tail.map_or(at(Role::Fc2B), |t| (&t.fc2_bias, 0));
     let mut t0 = 0usize;
     while t0 < s.seq {
         let rows = s.tile.min(s.seq - t0);
@@ -366,12 +414,15 @@ pub(super) fn encode_block(
             gpu::GeluKind::Erf,
         )
         .map_err(e)?;
+        if let Some(t) = tail {
+            t.encode(context, pass, &s.mlp, (rows * shape.intermediate) as u32)?;
+        }
         gpu::encode_vision_matmul(
             context,
             pass,
             (&s.mlp, 0),
             at(Role::Fc2W),
-            Some(at(Role::Fc2B)),
+            Some(fc2_bias),
             (&s.proj, row_off),
             rows as u32,
             inter,
@@ -754,7 +805,21 @@ impl MuseVisionTower {
                     RealForwardError::Unsupported(format!("muse vision block {n} read: {err}"))
                 })?;
                 let pass = context.begin_pass();
-                encode_block(context, &pass, &slots[slot], block_roles, &s, &shape, n)?;
+                let tail = (n + 1 == shape.depth).then(|| {
+                    let at = block_roles.at(Role::Fc2B) as usize;
+                    let bias = &streamer.slot_data(slot)[at..at + shape.hidden * 2];
+                    TailScale::new(context, bias)
+                });
+                encode_block(
+                    context,
+                    &pass,
+                    &slots[slot],
+                    block_roles,
+                    &s,
+                    &shape,
+                    n,
+                    tail.as_ref(),
+                )?;
                 pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
                 if let Some(c) = capture.as_mut() {
                     if n == 0 {
@@ -778,7 +843,7 @@ impl MuseVisionTower {
                 (&s.normed, 0),
                 seq as u32,
                 shape.hidden as u32,
-                LN_EPS,
+                LN_EPS * TAIL_SCALE * TAIL_SCALE,
             )
             .map_err(e)?;
             pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
@@ -946,6 +1011,126 @@ mod tests {
         // 0.75 per axis, so the value is 3 * 0.5625 = 1.6875, NOT the clamped
         // 3.0 an edge-replicating interpolation would give.
         assert!((at(3, 3) - 1.6875).abs() < 1e-5, "{}", at(3, 3));
+    }
+
+    /// One tiny block over fixed pseudo-random weights, `fc2` (weight and bias)
+    /// multiplied by `fc2_gain`; returns `s.x`, scaled back up when `tail`.
+    fn tiny_block(fc2_gain: f32, tail: bool) -> Vec<f32> {
+        let shape = VisionShape {
+            depth: 1,
+            hidden: 32,
+            intermediate: 64,
+            heads: 2,
+            head_dim: 16,
+            merge: 1,
+            out_hidden: 32,
+            patch_dim: 32,
+            pos_rows: 4,
+            pos_side: 2,
+            patch_size: 1,
+            deepstack: Vec::new(),
+        };
+        let (seq, h, m) = (8usize, shape.hidden, shape.intermediate);
+        let mut state = 7u32;
+        let mut noise = |n: usize, amp: f32| -> Vec<half::f16> {
+            (0..n)
+                .map(|_| {
+                    state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    half::f16::from_f32(((state >> 16) as f32 / 32768.0 - 1.0) * amp)
+                })
+                .collect()
+        };
+        let x = noise(seq * h, 4.0);
+        // `BLOCK_ROLES` order: ln1, qkv, proj, ln2, fc1, fc2, weight then bias.
+        let sizes = [h, h, 3 * h * h, 3 * h, h * h, h, h, h, m * h, m, h * m, h];
+        let mut blob: Vec<half::f16> = Vec::new();
+        let mut offsets = [0u64; 12];
+        for (role, (&n, offset)) in sizes.iter().zip(&mut offsets).enumerate() {
+            *offset = (blob.len() * 2) as u64;
+            let mut values = noise(n, if role % 2 == 0 { 0.6 } else { 1.0 });
+            if role >= Role::Fc2W as usize {
+                for v in &mut values {
+                    *v = half::f16::from_f32(v.to_f32() * fc2_gain);
+                }
+            }
+            blob.extend(values);
+        }
+        let bias_at = offsets[Role::Fc2B as usize] as usize / 2;
+        let bias: Vec<u8> = blob[bias_at..bias_at + h]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+
+        let mut context = gpu::MetalContext::new().expect("Metal device");
+        let wide = (seq * h * 2) as u64;
+        let s = MuseScratch {
+            seq,
+            // Smaller than `seq`, so every tile's activations must be scaled.
+            tile: 3,
+            rows: context.new_output_buffer(wide),
+            pos: context.new_output_buffer(wide),
+            x: context.new_buffer_with_data(&x),
+            normed: context.new_output_buffer(wide),
+            q: context.new_output_buffer(wide),
+            k: context.new_output_buffer(wide),
+            v: context.new_output_buffer(wide),
+            attn: context.new_output_buffer(wide),
+            proj: context.new_output_buffer(wide),
+            mlp: context.new_output_buffer((3 * m * 2) as u64),
+            freqs: context.new_buffer_with_data(&vec![0f32; seq * shape.head_dim / 2]),
+            segments: vec![seq],
+        };
+        let slot = context.new_buffer_with_data(&blob);
+        let scale = tail.then(|| TailScale::new(&context, &bias));
+        let pass = context.begin_pass();
+        encode_block(
+            &mut context,
+            &pass,
+            &slot,
+            &BlockRoles { offsets },
+            &s,
+            &shape,
+            0,
+            scale.as_ref(),
+        )
+        .expect("encodes");
+        pass.commit_checked().expect("commits").wait();
+        let up = if tail { 1.0 / TAIL_SCALE } else { 1.0 };
+        gpu::read_buffer_f16(&s.x, 0, seq * h)
+            .iter()
+            .map(|v| v.to_f32() * up)
+            .collect()
+    }
+
+    /// Muse-Glimmer 1.5's last MLP writes past FP16's range, which made the
+    /// tower refuse every image.
+    #[test]
+    fn the_scaled_last_block_matches_the_plain_one_and_survives_an_fp16_overflow() {
+        let close = |got: &[f32], want: &[f32], label: &str| {
+            let peak = want.iter().fold(0f32, |m, v| m.max(v.abs()));
+            for (i, (g, w)) in got.iter().zip(want).enumerate() {
+                assert!((g - w).abs() <= 2e-3 * peak, "{label} {i}: {g} against {w}");
+            }
+            peak
+        };
+        // In range, where the residual and the MLP weigh about the same.
+        let plain = tiny_block(1.0, false);
+        close(&tiny_block(1.0, true), &plain, "in range");
+
+        // `residual + gain * mlp`, from two runs that do not overflow.
+        const GAIN: f32 = 16384.0;
+        let residual = tiny_block(0.0, false);
+        let want: Vec<f32> = residual
+            .iter()
+            .zip(&plain)
+            .map(|(r, p)| r + GAIN * (p - r))
+            .collect();
+        let peak = close(&tiny_block(GAIN, true), &want, "overflowing");
+        assert!(peak > 65504.0, "the case must exceed FP16, got {peak}");
+        assert!(
+            tiny_block(GAIN, false).iter().any(|v| !v.is_finite()),
+            "the unscaled block must overflow, or this proves nothing"
+        );
     }
 
     /// Table value `2 * row + col` in both channels of a 2 x 2 table.

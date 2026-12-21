@@ -17,11 +17,14 @@ when this file gets updated relative to the version bump and the tag.
 - Muse-Glimmer 1.5's vision tower can be read at install: its adapter and
   projection are BF16 instead of 4-bit, and its
   `vision_config.use_ij_pos_encoding` is stored in the manifest as
-  `visionUseIjPosEncoding`. Not yet checked on the real 1.5 checkpoint. A
+  `visionUseIjPosEncoding`. A
   1.5 install pulled by 0.18.0 or earlier lacks that key, reads as the 1.0
   order, and must be pulled again.
 
 ### Fixed
+- Muse-Glimmer 1.5 vision refused every image tried with "the FP16 tower
+  overflowed". Its last block writes activations past FP16's range; that
+  block's residual is now carried at 1/32 scale, which `ln_post` cancels.
 - Muse-Glimmer 1.0 vision sampled its position table in the wrong order on
   non-square images (`ij` instead of the trained `xy`, mlx-vlm
   `0d3ed9eeaa`). Existing installs pick up the fix without a repack. Checked

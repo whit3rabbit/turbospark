@@ -308,6 +308,29 @@ its scratch text and then the answer.
   passes the bare-placeholder check, and the Qwen-style marker check refuses it
   (`crates/tokenizer/tests/vision_markers_muse.rs`, ignored).
 
+### Muse-Glimmer 1.5 on the real checkpoint, 2026-12-20
+
+`mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit` @ `1ede117a`, pulled with
+`visionUseIjPosEncoding: true`, Apple M4 Max.
+
+**The last block overflows FP16.** Every image was refused at first ("the
+FP16 tower overflowed"). The residual peaks near 5,000 through block 48. Block
+49's MLP then writes up to 197,760, three times FP16's 65,504. An FP32 numpy
+replay of all 50 blocks from the installed weights gives the same magnitudes,
+so it is the model and not the intake. 1.0 peaked near 6,200 there.
+
+`encode_block` therefore carries the residual at `TAIL_SCALE` (1/32) from the
+last block's MLP on, and `ln_post`, its only reader, takes its epsilon times
+the scale squared. On the 40x64-patch image below, the scaled block 49 against
+the FP32 math from the same input: cosine at least 0.999991 on each of 2,560
+patches, scaled peak 6,176.
+
+**Shapes** (red square top left, blue circle top right, green triangle bottom
+center), greedy, 8,192 context: all three named with the right positions at
+896x560 and at 560x896. The no-image control says it sees no image. **The same
+images read correctly in the `xy` order too**, so this scene does not
+discriminate between the orders.
+
 ## What is and is not verified
 
 Verified on real bytes: the tower's four stages on three page shapes (above),
@@ -321,9 +344,9 @@ both server endpoints, the two mutations, the kind's token ids.
   hand-computed rows and the numpy transcription only. Neither the real-tower
   gate nor an end-to-end run on a non-square page has been repeated since the
   fix, and mlx-vlm at `0d3ed9eeaa` was read, not executed.
-- **Muse-Glimmer 1.5's tower.** The BF16 adapter and projection intake and
-  the `ij` flag are checked on synthetic checkpoints and against the
-  published `config.json` only. No 1.5 tower has been ingested, gated or run.
+- **Muse-Glimmer 1.5's `ij` order on real bytes.** The tower is ingested and
+  describes images, but in either order (above); the flag rests on the
+  published `config.json`. The full numpy gate has not run on 1.5.
 
 - **Against mlx-vlm executed on the same bytes.** The reference here is a numpy
   transcription of its source, so a misreading shared by the transcription and
