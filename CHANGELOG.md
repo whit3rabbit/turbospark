@@ -13,7 +13,43 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Added
+- Muse-Glimmer 1.5 30B with image input, in the catalog as `museglimmer-1.5`
+  (tag `muse-glimmer1.5`), with frozen memory and quality gates.
+- Muse-Glimmer 1.5's vision tower can be read at install: its adapter and
+  projection are BF16 instead of 4-bit, and its
+  `vision_config.use_ij_pos_encoding` is stored in the manifest as
+  `visionUseIjPosEncoding`. A 1.5 install pulled by 0.18.0 or earlier lacks
+  that key, reads as the 1.0 order, and must be pulled again.
+
+### Changed
+- Muse Glimmer text prompts prefill in micro-batches of up to 64 tokens
+  through the Steel matrix kernels, and decode uses the GQA-shared attention
+  kernel. On an M4 Max with Muse Glimmer 1.5, a 2,916-token prompt prefilled
+  at 149.7 tok/s against 42.4 for the 16-token exact arm, and decode after it
+  ran at 20.6 tok/s against 15.8. Neither is bit-identical to the previous
+  path: mean KL is under 5e-5 nats, with the same top token at every position
+  checked. `TURBOSPARK_PREFILL_STEEL=0` selects the 16-token arm,
+  `TURBOSPARK_ATTN_DECODE_KERNEL=barrier` the previous attention kernel, and
+  both together reproduce the per-token loop bit for bit. Image prompts and a
+  quantized KV cache keep the per-token loop, and
+  `TURBOSPARK_BATCHED_GEMV=0` restores it everywhere.
+
 ### Fixed
+- Muse-Glimmer 1.5 vision refused every image tried with "the FP16 tower
+  overflowed". Its last block writes activations past FP16's range; that
+  block's residual is now carried at 1/32 scale, which `ln_post` cancels.
+- Muse-Glimmer 1.0 vision sampled its position table in the wrong order on
+  non-square images (`ij` instead of the trained `xy`, mlx-vlm
+  `0d3ed9eeaa`). Existing installs pick up the fix without a repack. Checked
+  against the reference transcription, not yet on a real install.
+- Muse Glimmer MLX intake reads checkpoints that spell the output head bare
+  `lm_head.*` (the Muse Glimmer 1.5 QAD INT4 repack), and reads the MLX block
+  from `quantization_config` when `quantization` is absent. A text-only
+  install ignores the vision tower's own quantization entries, which used to
+  refuse the whole checkpoint. A vision install of a checkpoint with a
+  quantized tower is refused by name, and a `--repo` pull of one installs
+  text-only with a warning that says vision is left out and why.
 - Card repair no longer removes parts of a card. When the model's answer was
   empty or fixed only some of a card's errors, the parts that did not parse
   were deleted and the shorter card was kept as repaired. They now stay as

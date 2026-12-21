@@ -47,6 +47,16 @@ turbospark-model pull unlimited-ocr-2-4bit
 turbospark-ocr --model unlimited-ocr-2-4bit page1.png
 ```
 
+Muse Glimmer 1.5 is a checkpoint of the `museGlimmer` family. The catalog row
+`museglimmer-1.5` is `mlx-community`'s 4-bit conversion with its vision tower.
+The QAD INT4 repack also runs, without vision: its tower is quantized and the
+install says so. It has no catalog row, so it is pulled by name:
+
+```sh
+turbospark-model pull museglimmer-1.5
+turbospark-model pull --repo "seudonym/Muse-Glimmer-1.5-30B-QAD-INT4-MLX-4bit@d9104ae7bbff869ab182e12ae97e244d275c18b5" --alias museglimmer-1.5-qad
+```
+
 LFM3 is represented by the `lfm3` family: LiquidAI's dense 1.7B hybrid of
 gated short-convolution, full-attention and sliding-window layers. Two
 artifacts are cataloged and both are `verified`: the 4-bit MLX conversion

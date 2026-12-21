@@ -361,3 +361,113 @@ fn only_the_plain_muse_glimmer_model_is_admitted() {
             .contains("muse_glimmer")
     );
 }
+
+/// The QAD INT4 repack's spelling of an MLX 4-bit checkpoint: every name as
+/// mlx-community writes it except the head, which is bare `lm_head.*`.
+fn to_qad(ts: &[Tensor]) -> Vec<Tensor> {
+    ts.iter()
+        .map(|t| Tensor {
+            name: match t.name.strip_prefix("language_model.lm_head.") {
+                Some(r) => format!("lm_head.{r}"),
+                None => t.name.clone(),
+            },
+            dtype: t.dtype,
+            shape: t.shape.clone(),
+            bytes: t.bytes.clone(),
+        })
+        .collect()
+}
+
+/// A pre-quantized checkpoint with a bare `lm_head.*` installs byte for byte
+/// as the same checkpoint with `language_model.lm_head.*`, once the Muse
+/// header rename has run.
+#[test]
+fn a_bare_lm_head_installs_byte_identical_to_the_canonical_head() {
+    let arch = tiny_muse_glimmer_arch(VOCAB as i64, LAYERS as i64);
+    let (_, reference) = checkpoints();
+
+    let ref_blob = assemble_safetensors(&reference);
+    let ref_header = parse_header(&ref_blob, DEFAULT_MAX_HEADER_BYTES).unwrap();
+    let ref_src = MemoryRangeSource::new(&ref_blob);
+    let ref_dir = tmp("qad_ref");
+    write_muse_glimmer_install_streamed(
+        &ref_dir,
+        &arch,
+        MODEL_ID,
+        &Gemma4Shards::single(&ref_header, &ref_src),
+        &quant(),
+        |_| {},
+    )
+    .unwrap();
+
+    let qad = to_qad(&reference);
+    for plane in ["weight", "scales", "biases"] {
+        assert!(qad.iter().any(|t| t.name == format!("lm_head.{plane}")));
+    }
+    let blob = assemble_safetensors(&qad);
+    let mut headers = vec![parse_header(&blob, DEFAULT_MAX_HEADER_BYTES).unwrap()];
+    assert!(crate::canonicalize_muse_headers(&mut headers).unwrap());
+    assert!(headers[0].tensors.keys().all(|k| !k.starts_with("lm_head")));
+    let src = MemoryRangeSource::new(&blob);
+    let dir = tmp("qad");
+    write_muse_glimmer_install_streamed(
+        &dir,
+        &arch,
+        MODEL_ID,
+        &Gemma4Shards::single(&headers[0], &src),
+        &quant(),
+        |_| {},
+    )
+    .unwrap();
+    assert_same_install(&ref_dir, &dir, "bare lm_head, streamed writer");
+
+    // The canonical spelling is left alone.
+    let mut canonical = vec![ref_header.clone()];
+    assert!(!crate::canonicalize_muse_headers(&mut canonical).unwrap());
+    assert_eq!(canonical[0].tensors, ref_header.tensors);
+
+    for d in [ref_dir, dir] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+/// Both head spellings in one checkpoint, in one shard or split over two,
+/// and the same bare head plane in two shards, are refused.
+#[test]
+fn a_mixed_or_duplicated_head_spelling_is_refused() {
+    let (_, reference) = checkpoints();
+    let head = |name: &str| {
+        let t = reference
+            .iter()
+            .find(|t| t.name == "language_model.lm_head.weight")
+            .unwrap();
+        Tensor {
+            name: name.to_string(),
+            dtype: t.dtype,
+            shape: t.shape.clone(),
+            bytes: t.bytes.clone(),
+        }
+    };
+    let header = |ts: &[Tensor]| parse_header(&assemble_safetensors(ts), DEFAULT_MAX_HEADER_BYTES);
+
+    let mixed = [
+        head("language_model.lm_head.weight"),
+        head("lm_head.scales"),
+    ];
+    let mut one = vec![header(&mixed).unwrap()];
+    let err = crate::canonicalize_muse_headers(&mut one).unwrap_err();
+    assert!(err.to_string().contains("both lm_head.* and"), "{err}");
+
+    let mut split = vec![
+        header(&[head("language_model.lm_head.weight")]).unwrap(),
+        header(&[head("lm_head.scales")]).unwrap(),
+    ];
+    assert!(crate::canonicalize_muse_headers(&mut split).is_err());
+
+    let mut twice = vec![
+        header(&[head("lm_head.weight")]).unwrap(),
+        header(&[head("lm_head.weight")]).unwrap(),
+    ];
+    let err = crate::canonicalize_muse_headers(&mut twice).unwrap_err();
+    assert!(err.to_string().contains("duplicate tensor"), "{err}");
+}

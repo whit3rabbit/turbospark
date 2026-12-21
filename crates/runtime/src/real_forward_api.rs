@@ -347,6 +347,14 @@ impl RealForwardRunner {
         self.scratch.attn.decode_kernel()
     }
 
+    /// Swaps the decode attention kernel after open, so a probe can pair both
+    /// in one process. `TURBOSPARK_ATTN_DECODE_KERNEL` still wins. Test and
+    /// lab use only.
+    #[doc(hidden)]
+    pub fn set_decode_attention_kernel(&mut self, kernel: gpu::DecodeAttentionKernel) {
+        self.scratch.attn.set_decode_kernel(kernel);
+    }
+
     /// `qwen4_exp`: flips the shared-expert command buffer after open so a
     /// test can A/B both states in one process. Both must decode identical
     /// bits. No-op on every other family.

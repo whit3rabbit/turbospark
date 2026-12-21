@@ -83,6 +83,7 @@ pub fn tiny_vision_config() -> VisionConfig {
         image_token_id: 248_056,
         video_token_id: 248_057,
         tower: model_io::VisionTowerKind::QwenSiglip,
+        use_ij_pos_encoding: false,
     }
 }
 

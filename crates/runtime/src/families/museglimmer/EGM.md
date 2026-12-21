@@ -11,8 +11,9 @@ The `muse_glimmer` decode flow for `RealForwardRunner`: a dense 52-layer GQA sta
 - `RMS_EPS`, `POST_NORM_EPS`, `QK_SCALE_FACTOR`, `OUTPUT_MULTIPLIER` [state.rs:RMS_EPS]: the four scalars (1e-5, 1e-8, 3.87, 26^-0.5); RECALLED values where config.json is silent, so change them only in lockstep with `crates/repack/tests/museglimmer_config.rs`
 - `encode_attention_block` [attn.rs:encode_attention_block]: q/k/v and gate GEMVs, no-scale per-head q/k norm, Q scale, rope on sliding layers only, windowed attention, sigmoid gate, o_proj
 - `encode_mlp_block` [mlp.rs:encode_mlp_block]: pre-FFN centered norm, gate/up, SiLU multiply, down, post-FFN centered norm, residual add
-- `RealForwardRunner::prefill_chunk_real_muse` [prefill.rs:prefill_chunk_real_muse]: chunked prefill in `MAX_PREFILL_BATCH` micro-batches
+- `RealForwardRunner::prefill_chunk_real_muse` [prefill.rs:prefill_chunk_real_muse]: chunked prefill in micro-batches of up to 64 rows (Steel arm) or 16 (exact arm and per-token loop)
 - `prefill_micro_batch_muse_inner` [prefill.rs:prefill_micro_batch_muse_inner]: one command buffer for all layers of the micro-batch; head only on the last chunk
+- `encode_layer_batched` [prefill_batched.rs:encode_layer_batched]: one layer over M rows: the eight projections as M-row GEMMs, one multi-row dispatch per norm and RoPE, and the one-row attention kernel row by row
 
 ## Invariants
 - Positions must be sequential against `kv.position()` and token ids below vocab [mod.rs:produce_real_muse_inner, prefill.rs:prefill_micro_batch_muse_inner]
@@ -26,7 +27,10 @@ The `muse_glimmer` decode flow for `RealForwardRunner`: a dense 52-layer GQA sta
 - Full layers are NoPE: `fullRopeTheta` must be 0 and `ropeTheta` positive; rope runs only on sliding layers [state.rs:RealMuseState::build, attn.rs:encode_attention_block]
 - q/k norm weights must not exist in the install (no-scale norms); all other per-layer tensors, lm_head, norm and embedding must exist at open [state.rs:RealMuseState::build]
 - `QK_SCALE_FACTOR` is kept separate from `attention_scale`, not folded in [state.rs:QK_SCALE_FACTOR]
-- `TURBOSPARK_BATCHED_GEMV` prefill is refused by name [prefill.rs:prefill_chunk_real_muse]
+- Norms, RoPE and attention in both batched arms compute the per-token loop's bits; only Steel's INT4 GEMMs round differently, so `TURBOSPARK_PREFILL_STEEL=0` (16 rows) is bit-identical and the default is held to `muse15_prefill_arm_probe` [prefill_batched.rs:encode_layer_batched]
+- The Steel arm needs every projection INT4 and at most `ring - window + 1` rows, because M rows are written before the first one attends [prefill_batched.rs:muse_steel_rows]
+- A text prompt takes the batched prefill arm; an image prompt, a TurboQuant-quantized layer, the FFN census, `TURBOSPARK_INT4_MMA8=verify` or a ring too small for the batch keeps the loop, as does `TURBOSPARK_BATCHED_GEMV=0`, and `=1` refuses those by name (image prompts excepted) [prefill_batched.rs:muse_takes_batched_prefill, muse_batched_refusal]
+- A batch is cut where a sliding ring wraps [prefill.rs:prefill_chunk_real_muse]
 - Producer returns softcapped raw logits and the caller's slice length must equal vocab [mod.rs:produce_real_muse_inner]
 
 ## Side Effects

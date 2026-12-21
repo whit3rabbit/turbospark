@@ -311,3 +311,39 @@ fn both_model_type_strings_resolve_to_this_family() {
         None
     );
 }
+
+/// Muse Glimmer 1.5's `config.json`, verbatim from
+/// `mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit`
+/// @ `1ede117ae1ba2dc0b9fa8bc840bf5bd809d6b607`.
+///
+/// 1.5 is a new CHECKPOINT of this family, not a new architecture: its
+/// `text_config` differs from 1.0's only in `max_position_embeddings`
+/// (131072 -> 1048576) and `pad_token_id`, neither of which this parser
+/// reads. That claim is what lets 1.5 run on the 1.0 decode flow, so it is
+/// asserted against the real file rather than a hand-trimmed copy.
+fn config_1_5() -> &'static str {
+    include_str!("fixtures/muse_glimmer_15_4bit_config.json")
+}
+
+#[test]
+fn the_1_5_config_parses_to_the_same_baseline() {
+    let parsed = parse_muse_glimmer_config(config_1_5()).expect("1.5 parses");
+    assert_eq!(parsed, muse_glimmer_30b());
+}
+
+/// The four flow constants are recalled values (Gotcha 38); a 1.5 that moved
+/// any of them would decode subtly wrong on the 1.0 flow, so it reddens here.
+#[test]
+fn the_1_5_published_scalars_equal_the_flows_constants() {
+    assert_eq!(
+        parse_muse_glimmer_scalars(config_1_5()).expect("parses"),
+        parse_muse_glimmer_scalars(&config()).expect("parses"),
+    );
+}
+
+#[test]
+fn the_1_5_quantization_is_the_ordinary_int4_affine() {
+    let quant = parse_gemma4_quantization(config_1_5()).expect("parses");
+    assert_eq!((quant.default_bits, quant.group_size), (4, 64));
+    assert!(quant.bits_overrides.is_empty() && quant.group_overrides.is_empty());
+}

@@ -197,13 +197,11 @@ fn chunked_prefill_matches_sequential_decode_under_kv_bits() {
     );
 }
 
-/// `TURBOSPARK_BATCHED_GEMV` is refused BY NAME on this family's chunked
-/// driver unconditionally (`families/museglimmer/prefill.rs`, independent
-/// of `--kv-bits`: this family keeps attention per-token and unbatched
-/// regardless). Confirms that pre-existing refusal still fires the same
-/// way on a TurboQuant-quantized install.
+/// The batched prefill arm writes M rows into consecutive FP16 cache slots,
+/// and a TurboQuant layer stages one row at a time, so forcing it over a
+/// quantized cache is refused by name rather than quietly run per token.
 #[test]
-fn batched_gemv_is_still_refused_by_name_under_kv_bits() {
+fn the_batched_arm_is_refused_by_name_under_kv_bits() {
     let mut runner = open_runner(
         "batched-refusal",
         KvQuant::TurboQuant {
@@ -215,11 +213,11 @@ fn batched_gemv_is_still_refused_by_name_under_kv_bits() {
     let prompt: Vec<i32> = vec![5, 12, 3, 40];
     let mut logits = vec![f16::from_f32(0.0); VOCAB as usize];
     let Err(err) = runner.prefill_chunk(&prompt, 0, &mut logits) else {
-        panic!("batched GEMV prefill must still be refused on this family under --kv-bits");
+        panic!("the batched arm must be refused over a quantized KV cache");
     };
     let message = err.to_string();
     assert!(
-        message.contains("BATCHED_GEMV"),
-        "expected the pre-existing batched-GEMV refusal, got: {message}"
+        message.contains("TURBOSPARK_BATCHED_GEMV") && message.contains("TurboQuant"),
+        "the refusal must name the seam and the quantized cache; got: {message}"
     );
 }

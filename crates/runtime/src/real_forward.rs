@@ -360,7 +360,8 @@ pub struct RealForwardRunner {
     /// chunked driver takes it as well (`qwen4_prefill_arms`). Every other
     /// family ignores it and keeps the env-only seam above.
     pub(crate) batched_gemv_prefill_auto: bool,
-    /// Whether the qwen dense batched prefill arm runs its INT4 GEMMs on the
+    /// Whether the batched prefill arm of a family that passed Steel's gates
+    /// (dense qwen, `qwen2`, `lfm3`, `muse_glimmer`) runs its INT4 GEMMs on the
     /// vendored Steel kernel at a 64-row micro-batch
     /// (`real_forward_types::QWEN_STEEL_PREFILL_BATCH`). On unless
     /// `TURBOSPARK_PREFILL_STEEL=0`. Prefill only: decode and the drafters'

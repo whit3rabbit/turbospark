@@ -628,6 +628,7 @@ mod tests {
             image_token_id: 151655,
             video_token_id: 151656,
             tower,
+            use_ij_pos_encoding: false,
         }
     }
 

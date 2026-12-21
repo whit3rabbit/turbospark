@@ -781,6 +781,13 @@ impl AttentionScratch {
         self
     }
 
+    /// [`Self::with_decode_kernel`] on a live scratch, for a probe that pairs
+    /// both kernels in one process.
+    #[doc(hidden)]
+    pub fn set_decode_kernel(&mut self, kernel: DecodeAttentionKernel) {
+        self.decode_kernel = kernel;
+    }
+
     /// The kernel this scratch's dispatches run, after the env override.
     pub fn decode_kernel(&self) -> DecodeAttentionKernel {
         decode_kernel_override().unwrap_or(self.decode_kernel)

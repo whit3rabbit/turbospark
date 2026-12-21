@@ -279,10 +279,16 @@ pub(crate) fn stream_mlx(
     // which answers its 4-bit default for silence (catalog Gotcha 39). Silence
     // means an unquantized checkpoint, which only quantize-on-install can
     // take, and only for the families it admits.
-    let has_quant_block = config
-        .get("quantization")
-        .and_then(|v| v.as_object())
-        .is_some();
+    let has_quant_block = if family == ModelFamily::MuseGlimmer {
+        // A Muse repack may declare its MLX block as `quantization_config`
+        // alone (`repack::muse_glimmer_quant_block`).
+        repack::muse_glimmer_quant_block(&config).is_some()
+    } else {
+        config
+            .get("quantization")
+            .and_then(|v| v.as_object())
+            .is_some()
+    };
     let quantize_on_install = if has_quant_block {
         if let Some(bits) = plan.quantize_bits {
             return Err(format!(
@@ -335,6 +341,11 @@ pub(crate) fn stream_mlx(
     } else if family == ModelFamily::MistralLarge5 {
         repack::parse_mistral_large5_quantization(&config_text)
             .map_err(|e| format!("parsing the quantization block: {e}"))?
+    } else if family == ModelFamily::MuseGlimmer {
+        // Catalog intent has already decided the tower; a bytes-detected one
+        // is never enabled over a quantized tower (`enable_bytes_detected_vision`).
+        repack::parse_muse_glimmer_quantization(&config_text, arch.vision.is_active())
+            .map_err(|e| format!("{}: {e}", plan.weights))?
     } else {
         repack::parse_gemma4_quantization(&config_text)
             .map_err(|e| format!("parsing the quantization block: {e}"))?
@@ -455,6 +466,13 @@ pub(crate) fn stream_mlx(
     } else {
         None
     };
+    // A Muse repack may spell its head bare `lm_head.*`; the walk reads
+    // `language_model.lm_head.*`. Runs after quantize-on-install's rename, so
+    // a transformers export arrives here already canonical.
+    if family == ModelFamily::MuseGlimmer {
+        repack::canonicalize_muse_headers(&mut headers)
+            .map_err(|e| format!("{}: {e}", plan.weights))?;
+    }
     // Text-only MLX Qwen3 spells the trunk `model.*` just as Qwen2 does, and
     // so do Llama and Mistral (HF and MLX alike). The `internvl` wrapper's
     // conversion doubles the trunk prefix (`language_model.model.model.*`),
@@ -570,6 +588,11 @@ pub(crate) fn stream_mlx(
     // the answer and they are in hand by this line. A catalog row's `false`
     // is an answer too, so this is gated on `plan.vision_from_bytes`.
     enable_bytes_detected_vision(plan, family, &mut arch, &headers, &config_text)?;
+    if family == ModelFamily::MuseGlimmer && plan.vision_from_bytes {
+        if let Some(warning) = muse_text_only_warning(&config_text)? {
+            progress(&format!("warning: {warning}"));
+        }
+    }
     if arch.vision.is_active() {
         install_vision_preprocessor(plan, family, dir, client)?;
     }
@@ -944,6 +967,20 @@ fn parse_vision_for_family(
     }
 }
 
+/// Why a Muse checkpoint installs without its vision tower, or `None` when
+/// the tower is one this port reads. One sentence for the probe report and
+/// the install log, so a pull cannot drop vision silently.
+pub(crate) fn muse_text_only_warning(config_text: &str) -> Result<Option<String>, String> {
+    let tower =
+        repack::muse_glimmer_quantized_tower_module(config_text).map_err(|e| e.to_string())?;
+    Ok(tower.map(|(name, bits, group)| {
+        format!(
+            "this model installs without vision: its vision tower is quantized ({name} is \
+             {bits}-bit at group {group}) and the Muse tower installs from BF16 weights only"
+        )
+    }))
+}
+
 /// Detect a combined vision tower from the checkpoint's BYTES and enable it
 /// on the architecture passed to the streamed writer (ROADMAP P2.9).
 ///
@@ -1004,6 +1041,13 @@ fn enable_bytes_detected_vision(
     let config: serde_json::Value =
         serde_json::from_str(config_text).map_err(|e| format!("parsing config.json: {e}"))?;
     if repack::has_foreign_vision_tower(&config) {
+        return Ok(());
+    }
+    // A Muse checkpoint whose tower is quantized (the QAD INT4 repack) has
+    // no tower reader here. Inferred intent installs its text trunk, and the
+    // caller warns; an explicit vision request is refused by the quantization
+    // parse.
+    if family == ModelFamily::MuseGlimmer && muse_text_only_warning(config_text)?.is_some() {
         return Ok(());
     }
     // An InternVL wrapper's tower prefixes are its OWN (`vision_model.` /
@@ -1874,6 +1918,13 @@ pub(crate) fn stream_vision_sidecar(
         repack::parse_qwen4_quantization(&config_text).ok()
     } else if family == ModelFamily::QwenGdnDense {
         repack::parse_qwen_gdn_dense_quantization(&config_text).ok()
+    } else if family == ModelFamily::MuseGlimmer {
+        // A quantized Muse tower is refused by name rather than read at the
+        // trunk's default width.
+        Some(
+            repack::parse_muse_glimmer_quantization(&config_text, true)
+                .map_err(|e| format!("{weights}: {e}"))?,
+        )
     } else {
         repack::parse_gemma4_quantization(&config_text).ok()
     };
@@ -2796,9 +2847,9 @@ mod tests {
 
     use super::{
         download_cache_for_install, enable_bytes_detected_vision, enable_requested_vision,
-        immutable_download_cache, refuse_gemma4_unified_sidecar, refuse_mage_vl_sidecar,
-        refuse_minicpm_sidecar, retain_complete_shard_set, shard_names_for_prefixes,
-        write_vision_preprocessor,
+        immutable_download_cache, muse_text_only_warning, refuse_gemma4_unified_sidecar,
+        refuse_mage_vl_sidecar, refuse_minicpm_sidecar, retain_complete_shard_set,
+        shard_names_for_prefixes, write_vision_preprocessor,
     };
     use crate::{Catalog, InstallPlan};
     use model_io::ModelFamily;
@@ -2977,6 +3028,43 @@ mod tests {
         .unwrap();
         assert!(arch.vision.is_active(), "tower bytes must enable the tower");
         assert_eq!(arch.vision.depth, 27);
+    }
+
+    /// The QAD INT4 Muse repack quantizes its tower at group 32, which has no
+    /// reader here. A `--repo` pull infers vision from the tower bytes, so
+    /// it must stay text-only rather than read the tower at the trunk's width
+    /// or refuse a checkpoint whose trunk installs, and the warning must say
+    /// vision is left out and why.
+    #[test]
+    fn a_probe_driven_muse_pull_over_a_quantized_tower_stays_text_only() {
+        let config =
+            include_str!("../../repack/tests/fixtures/muse_glimmer_15_qad_int4_config.json");
+        let mut arch = model_io::known_architecture(ModelFamily::MuseGlimmer);
+        let headers = [header_with(&[
+            "language_model.model.embed_tokens.weight",
+            "vision_tower.layers.0.attn.q_proj.weight",
+            "vision_tower.layers.0.attn.q_proj.scales",
+        ])];
+        enable_bytes_detected_vision(
+            &probe_plan(),
+            ModelFamily::MuseGlimmer,
+            &mut arch,
+            &headers,
+            config,
+        )
+        .unwrap();
+        assert!(!arch.vision.is_active(), "a quantized tower is not enabled");
+
+        let warning = muse_text_only_warning(config).unwrap().unwrap();
+        assert!(warning.contains("without vision"), "{warning}");
+        assert!(warning.contains("group 32"), "{warning}");
+        // The report printed before the pull carries the same sentence.
+        let repo = crate::hf::RepoRef::new("owner/model", "main");
+        let report = crate::evaluate_config(config, &repo, None).unwrap();
+        assert!(report.warnings.contains(&warning), "{:?}", report.warnings);
+        // A Muse checkpoint with an unquantized tower keeps its vision.
+        let plain = r#"{"quantization": {"group_size": 64, "bits": 4, "mode": "affine"}}"#;
+        assert_eq!(muse_text_only_warning(plain).unwrap(), None);
     }
 
     /// `mlx-community/Qwen4-35B-A3B-4bit` nests its tower under the trunk

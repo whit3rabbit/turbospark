@@ -35,8 +35,10 @@ use crate::dialect::MfTokenizer;
 /// The names are the UNION of the vocabularies the shipped checkpoints use,
 /// not a set this port invented, and no checkpoint accepts all five: Qwen 3.8
 /// takes `xhigh`/`medium`/`low` and RAISES on `high`, Harmony and Muse
-/// Glimmer take `high`/`medium`/`low`. Validation is deliberately left to the
-/// template, which knows its own set and says so by name -- Qwen 3.8's
+/// Glimmer 1.0 take `high`/`medium`/`low`, and Muse Glimmer 1.5 takes
+/// `low`/`medium`/`high`/`xhigh` with `xhigh` as its default and no way
+/// off. Validation is deliberately left to the template, which knows its own
+/// set and says so by name -- Qwen 3.8's
 /// message is "Unexpected reasoning effort high. Supported types are xhigh
 /// (default), medium, and low", which reaches the caller through
 /// [`TokenizerError::InvalidChatTemplate`]. Inventing a per-family allowlist
@@ -55,7 +57,7 @@ pub enum ReasoningEffort {
     /// The middle setting, spelled the same way by every checkpoint that has
     /// one.
     Medium,
-    /// Harmony's and Muse Glimmer's top setting. **Qwen 3.8 REJECTS this
+    /// Harmony's and Muse Glimmer 1.0's top setting. **Qwen 3.8 REJECTS this
     /// spelling**; its top setting is [`Self::XHigh`].
     High,
     /// Qwen 3.8's top setting, and its own default when nothing is passed.
@@ -134,7 +136,8 @@ pub enum ReasoningSupport {
     /// checkpoints (`bonsai27b`, `ternary27b`) are this shape.
     ToggleOnly,
     /// The template reads an effort key (`reasoning_effort`, as Qwen 3.8 and
-    /// Harmony spell it, or `reasoning_strength`, as Muse Glimmer does), so
+    /// Harmony and Muse Glimmer 1.5 spell it, or `reasoning_strength`, as
+    /// Muse Glimmer 1.0 does), so
     /// every level is expressible.
     Level,
 }
@@ -177,7 +180,8 @@ impl MfTokenizer {
     ///
     /// **THE ACCEPTED SET IS THE CHECKPOINT'S AND IT IS NOT DERIVABLE FROM
     /// THE FAMILY.** Qwen 3.8 takes `xhigh`/`medium`/`low` and RAISES on
-    /// `high`; Harmony and Muse Glimmer take `high` and have no `xhigh`. A
+    /// `high`; Harmony and Muse Glimmer 1.0 take `high` and have no `xhigh`;
+    /// Muse Glimmer 1.5 takes both, and its `Off` renders its `xhigh`. A
     /// per-family table here would be the second, staler copy of that
     /// knowledge that [`ReasoningEffort`]'s own doc refuses, so this ASKS:
     /// render a one-message conversation at each of the five spellings and

@@ -253,6 +253,7 @@ pub fn parse_inkling2_vision_config(
         image_token_id,
         video_token_id: 0,
         tower: VisionTowerKind::Inkling2,
+        use_ij_pos_encoding: false,
     })
 }
 

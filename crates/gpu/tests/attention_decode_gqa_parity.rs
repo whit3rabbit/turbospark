@@ -490,6 +490,28 @@ fn split_groups_on_one_kv_head_and_a_wrapped_ring() {
     );
 }
 
+/// Muse Glimmer's shape: 32 Q heads over 2 KV heads at head_dim 128, a group
+/// of 16 run as two sub-groups of 8, with the production launch first. Its
+/// full layers are linear and its sliding ones attend a 2048-token window
+/// over a 2176-slot ring, here wrapped.
+#[test]
+fn muse_glimmer_group_of_sixteen_runs_as_two_sub_groups() {
+    for (seq_len, kv_start, ring) in [(198, 0, 0), (2916, 0, 0), (2916, 868, 2176)] {
+        check(
+            Case {
+                head_dim: 128,
+                num_q_heads: 32,
+                num_kv_heads: 2,
+                seq_len,
+                kv_start,
+                ring,
+                sinks: false,
+            },
+            &[(8, 8, 4), (16, 8, 4), (8, 16, 2)],
+        );
+    }
+}
+
 /// A GqaShared scratch at the qwen4 shape now takes the GQA launch instead
 /// of falling back to the barrier kernel. `gqa_launch` sizes chunks by the
 /// four virtual heads: 32 threadgroups / 4 = 8 chunks below 16K positions.

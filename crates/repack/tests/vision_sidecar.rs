@@ -280,6 +280,7 @@ fn tiny_test_vision() -> model_io::VisionConfig {
         video_token_id: 0,
         deepstack_visual_indexes: Vec::new(),
         tower: model_io::VisionTowerKind::QwenSiglip,
+        use_ij_pos_encoding: false,
     }
 }
 

@@ -58,6 +58,8 @@ pub(crate) struct RealMuseState {
     /// one at this width -- Qwen's gate arrives packed inside `q_proj` and is
     /// split into buffers that already exist.
     pub(crate) attn_gate: gpu::MetalBuffer,
+    /// The batched prefill arm's M-row buffers, allocated on its first use.
+    pub(crate) prefill_batch: Option<super::prefill_batched::MuseBatchScratch>,
 }
 
 impl RealMuseState {
@@ -231,6 +233,7 @@ impl RealMuseState {
         Ok(Self {
             rotated_pairs: rotated_pairs as u32,
             attn_gate: context.new_output_buffer((q_dim.max(1) * 2) as u64),
+            prefill_batch: None,
         })
     }
 }

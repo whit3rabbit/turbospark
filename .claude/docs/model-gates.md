@@ -140,6 +140,11 @@ TURBOSPARK_MUSEGLIMMER_INSTALL_DIR=~/models/museglimmer-30b.gturbo \
 TURBOSPARK_MUSEGLIMMER_INSTALL_DIR=~/models/museglimmer-30b.gturbo \
   cargo test -p turbospark-bench --test museglimmer_quality_gate --release -- --ignored --nocapture
 
+# Muse Glimmer 1.5: the KL gates behind its Steel prefill and GQA attention
+# defaults. Run one at a time, each maps about 15 GB.
+TURBOSPARK_MUSEGLIMMER15_INSTALL_DIR=~/.turbospark/models/text/museglimmer-1.5-ij.gturbo \
+  cargo test -p turbospark-bench --test muse15_prefill_arm_probe --release -- --ignored --nocapture muse15_steel_gqa_quality
+
 # Its two gates, the FIRST this family has ever had (Bonsai got neither, so
 # the DENSE half of `families/qwen/` had no sentinel at all until now).
 TURBOSPARK_QWEN38_INSTALL_DIR=~/models/qwen38-27b.gturbo \

@@ -155,10 +155,16 @@ pub fn evaluate_config(
     // Hugging Face probe as a runnable INT4 one. A default is a claim about
     // what silence means, and this module's question makes silence mean
     // something else (AGENTS.md Gotcha 39).
-    let unquantized = config
-        .get("quantization")
-        .and_then(|v| v.as_object())
-        .is_none();
+    let unquantized = if family == ModelFamily::MuseGlimmer {
+        // A Muse repack may declare its MLX block as `quantization_config`
+        // alone (`repack::muse_glimmer_quant_block`).
+        repack::muse_glimmer_quant_block(&config).is_none()
+    } else {
+        config
+            .get("quantization")
+            .and_then(|v| v.as_object())
+            .is_none()
+    };
     // Quantize-on-install (`repack::quantize_on_install`): the install walk
     // writes exactly what `mlx_lm.convert` would have, so this checkpoint has
     // the same kernels as its mlx-community 4-bit conversion. Admitted per
@@ -254,9 +260,18 @@ pub fn evaluate_config(
         repack::parse_qwen_gdn_dense_quantization(config_text)
     } else if family == ModelFamily::MistralLarge5 {
         repack::parse_mistral_large5_quantization(config_text)
+    } else if family == ModelFamily::MuseGlimmer {
+        // What a `--repo` pull installs: the text trunk, with the tower's own
+        // overrides set aside when the tower is quantized (below).
+        repack::parse_muse_glimmer_quantization(config_text, false)
     } else {
         repack::parse_gemma4_quantization(config_text)
     };
+    if family == ModelFamily::MuseGlimmer {
+        if let Ok(Some(warning)) = crate::stream::muse_text_only_warning(config_text) {
+            report.warnings.push(warning);
+        }
+    }
     let family_admits = |name: &str, bits: u32, gs: u32| {
         (flint && repack::flint_admits_affine_shape(name, bits, gs))
             || (qwen4 && repack::qwen4_admits_affine_shape(name, bits, gs))

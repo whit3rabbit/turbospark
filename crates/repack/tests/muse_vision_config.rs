@@ -76,6 +76,28 @@ fn the_published_config_parses_to_the_muse_tower() {
     assert_eq!((v.image_token_id, v.video_token_id), (200092, 200091));
 }
 
+/// 1.0 has no `use_ij_pos_encoding` key and must resolve to the `xy` order it
+/// was trained with; 1.5 declares `true`; anything but a bool is refused.
+#[test]
+fn the_position_order_flag_is_read_with_an_absent_key_meaning_xy() {
+    assert!(!parse(&config()).expect("1.0 parses").use_ij_pos_encoding);
+    // 1.5's `vision_config` (`mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit`,
+    // read 2026-12-20) adds these three keys to 1.0's and changes nothing else.
+    let mut c = config();
+    c["vision_config"]["use_ij_pos_encoding"] = true.into();
+    c["vision_config"]["model_type"] = "muse_glimmer_vision".into();
+    c["vision_config"]["video_compression_ratio"] = 4.into();
+    assert!(parse(&c).expect("1.5 parses").use_ij_pos_encoding);
+    c["vision_config"]["use_ij_pos_encoding"] = false.into();
+    assert!(
+        !parse(&c)
+            .expect("explicit false parses")
+            .use_ij_pos_encoding
+    );
+    c["vision_config"]["use_ij_pos_encoding"] = "yes".into();
+    assert!(parse(&c).unwrap_err().contains("use_ij_pos_encoding"));
+}
+
 #[test]
 fn a_window_of_another_size_is_refused() {
     let mut c = config();

@@ -12,6 +12,8 @@ this page is what is different.
 | --- | --- | --- |
 | Checkpoint | `mlx-community/Muse-Glimmer-30B-4bit` (catalog `museglimmer`) | `3e7677d7a40d348a3daba263a2b1c0aa41910710` |
 | Reference source (read only) | mlx-vlm `models/muse_glimmer/{vision,muse_glimmer,config,processing_muse_glimmer}.py` | `main` as cloned 2026-11-01 |
+| Position-order fix (read only) | mlx-vlm `models/muse_glimmer/vision.py` `_position_embeddings` | `0d3ed9eeaa5266aa919b75026a215c59fbc39db9` (2026-11-16) |
+| 1.5 checkpoint | `mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit` `config.json` and `mlx-vlm-muse-glimmer-1.5.patch` | `main` as read 2026-12-20 |
 
 The reference source was read and transcribed. It was **not executed**: the
 parity reference is a numpy transcription
@@ -59,7 +61,14 @@ and 1 under `vision_projection.`.
 - `vision_adapter.fc1.weight` `[4096, 768]` U32 (= 6144 columns, 4-bit group 64),
   `fc2.weight` `[4096, 512]` U32, and `vision_projection.weight` `[6656, 512]`
   U32. **4-bit affine** with BF16 `.scales`/`.biases`; dequantized to FP16 at
-  ingest.
+  ingest. **On 1.5 the same three are BF16** (`[4096, 6144]`, `[4096, 4096]`,
+  `[6656, 4096]`, read off the published shard header; the 806 tower tensors
+  stay BF16 with no companions) and are narrowed to FP16 like the tower. The
+  reader accepts either form for these three only; a packed (`U32`) tensor
+  anywhere under
+  `vision_tower.`, or a `.scales`/`.biases` companion beside anything but a
+  packed adapter or projection weight, is refused by name
+  (`vision_muse::check_muse_dtypes`).
 
 Config: `vision_config` depth 50 (`num_hidden_layers`), hidden 1536, 16 heads
 of 96, intermediate 8960, patch 14, `patch_temporal` 2, `merge_size` 2,
@@ -115,6 +124,8 @@ out   = y * rsqrt(mean(y^2) + 1e-5)                 # no weight
   over a 2x2 table the half-pixel rule yields 0.5625 of the edge value where an
   edge-replicating rule yields all of it
   (`position_rows_use_half_pixel_centres_and_zero_the_off_table_tap`).
+- **Position ORDER** depends on `vision_config.use_ij_pos_encoding` (see the
+  next section): `xy` on 1.0, `ij` on 1.5.
 - **Rope.** `freqs = cat(freq_w, freq_h, freq_w, freq_h)` over positions
   `(col + 1, row + 1)`; with the half-split pairing that is the existing 2-D
   rope kernel fed rows of `[w angles | h angles]` (24 + 24 values at head_dim 96).
@@ -129,6 +140,54 @@ out   = y * rsqrt(mean(y^2) + 1e-5)                 # no weight
   (a gather no kernel here does).
 - The `perception_emb_norm` has no weight, so it is in no checkpoint; it is
   `encode_vision_rms_norm` with no weight at eps 1e-5.
+
+## Position order: the 1.0 fix and the 1.5 flag
+
+The first port transcribed `_position_embeddings` from mlx-vlm as cloned
+2026-11-01, which builds the sampling grids from `(height, width)` as given:
+the `ij` order. mlx-vlm `0d3ed9eeaa` (2026-11-16, "Fix Muse Glimmer vision
+position embedding order") swaps them first,
+`temporal, height, width = int(temporal), int(width), int(height)`, because
+the trained reference samples with `meshgrid(pos_h, pos_w, indexing="xy")`.
+That is the `xy` order, and it is what the 1.0 tower was trained with.
+
+The swap is a RE-FLATTEN, not a transpose. With the swap the table's row axis
+is sampled at `w` points and its column axis at `h`, the four tap lists are
+flattened row-major as a `w x h` grid, and that list is added unchanged to the
+`h x w` raster patch rows. Row `k` therefore reads table point
+`(row_{k / h}, col_{k % h})`. On a square grid both orders give the same rows,
+which is why the square 448x448 gate could not see it. On a 2x3 grid over a
+2x2 table whose entries read `2 * row + col`, `ij` gives
+`[0, 0.5, 5/6, 5/3, 2.5, 2.5]`, `xy` gives `[0, 5/6, 1, 2, 5/3, 2.5]`, and a
+transpose would give `[0, 1, 5/3, 5/6, 2, 2.5]`
+(`position_rows_xy_reflattens_the_swapped_grid_on_a_non_square_grid`).
+
+Muse-Glimmer 1.5 sets `vision_config.use_ij_pos_encoding: true`, and the
+`mlx-vlm-muse-glimmer-1.5.patch` shipped in that repository runs the swap
+only when the flag is false. So:
+
+| Checkpoint | `use_ij_pos_encoding` | Order |
+| --- | --- | --- |
+| 1.0 | absent (false) | `xy`, the swap |
+| 1.5 | `true` | `ij`, no swap |
+
+The flag is `VisionConfig::use_ij_pos_encoding`, parsed in
+`parse_muse_vision_config` (absent is false, a non-bool is refused), written
+to every manifest as `visionUseIjPosEncoding`, and resolved to false when a
+manifest lacks it. **An existing 1.0 install therefore takes the corrected
+`xy` order without a repack.** Every other tower kind writes false and never
+reads it. The numpy reference reads the same key from `config.json`.
+
+**The cost of that default: a 1.5 install written before the key existed
+reads as `xy` and must be re-pulled.** Such an install (any `--repo` pull of
+`mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit` by 0.18.0 or earlier; 1.5 is
+not in the catalog) has no `visionUseIjPosEncoding`, and nothing else in an
+install says which version it is (no `config.json` is kept, and the tower
+rows are FP16 either way), so it resolves to false and samples the 1.5 table
+in the 1.0 order. Before this change it ran `ij`, which happened to be right
+for 1.5. Re-pulling writes `true`. The alternative, refusing a Muse tower
+whose manifest lacks the key, would also force every 1.0 install to repack,
+which was decided against.
 
 ## Preprocessing
 
@@ -184,6 +243,13 @@ wrap supplies).
 ## Gates
 
 ### Tower against the numpy transcription (real sidecar, 3.6 GiB)
+
+**These rows predate the position-order fix.** Both the Rust tower and the
+numpy transcription used the `ij` order then, so the 560x700 crop (a 50x40
+grid, not square) was compared in the order the 1.0 tower was NOT trained
+with, and the agreement says nothing about the order. The 448x448 page is
+square and is unaffected. Re-running this gate after the fix, which now
+drives both sides in `xy` for 1.0, is owed.
 
 `the_real_tower_matches_the_numpy_reference` (ignored; setup in its doc), patch
 rows from `crates/vision-io`, cosine per stage:
@@ -242,6 +308,29 @@ its scratch text and then the answer.
   passes the bare-placeholder check, and the Qwen-style marker check refuses it
   (`crates/tokenizer/tests/vision_markers_muse.rs`, ignored).
 
+### Muse-Glimmer 1.5 on the real checkpoint, 2026-12-20
+
+`mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit` @ `1ede117a`, pulled with
+`visionUseIjPosEncoding: true`, Apple M4 Max.
+
+**The last block overflows FP16.** Every image was refused at first ("the
+FP16 tower overflowed"). The residual peaks near 5,000 through block 48. Block
+49's MLP then writes up to 197,760, three times FP16's 65,504. An FP32 numpy
+replay of all 50 blocks from the installed weights gives the same magnitudes,
+so it is the model and not the intake. 1.0 peaked near 6,200 there.
+
+`encode_block` therefore carries the residual at `TAIL_SCALE` (1/32) from the
+last block's MLP on, and `ln_post`, its only reader, takes its epsilon times
+the scale squared. On the 40x64-patch image below, the scaled block 49 against
+the FP32 math from the same input: cosine at least 0.999991 on each of 2,560
+patches, scaled peak 6,176.
+
+**Shapes** (red square top left, blue circle top right, green triangle bottom
+center), greedy, 8,192 context: all three named with the right positions at
+896x560 and at 560x896. The no-image control says it sees no image. **The same
+images read correctly in the `xy` order too**, so this scene does not
+discriminate between the orders.
+
 ## What is and is not verified
 
 Verified on real bytes: the tower's four stages on three page shapes (above),
@@ -250,6 +339,14 @@ install (manifest `visionTower: muse_glimmer`, depth 50, out 6656), the CLI and
 both server endpoints, the two mutations, the kind's token ids.
 
 **Not verified:**
+
+- **The `xy` position order on real bytes.** The 1.0 fix is checked against
+  hand-computed rows and the numpy transcription only. Neither the real-tower
+  gate nor an end-to-end run on a non-square page has been repeated since the
+  fix, and mlx-vlm at `0d3ed9eeaa` was read, not executed.
+- **Muse-Glimmer 1.5's `ij` order on real bytes.** The tower is ingested and
+  describes images, but in either order (above); the flag rests on the
+  published `config.json`. The full numpy gate has not run on 1.5.
 
 - **Against mlx-vlm executed on the same bytes.** The reference here is a numpy
   transcription of its source, so a misreading shared by the transcription and

@@ -139,6 +139,7 @@ pub fn parse_mage_vl_vision_config(json: &str) -> Result<VisionConfig, Gemma4Err
         image_token_id: root_id("image_token_id")?,
         video_token_id: root_id("video_token_id")?,
         tower: VisionTowerKind::MageVit,
+        use_ij_pos_encoding: false,
     })
 }
 

@@ -2068,6 +2068,44 @@ projection that is not resident, and a projection dtype with no M-row kernel
 (Q3_K, Q2_K, IQ). The accepted dtypes are BF16, Q8_0, Q4_K, Q6_K, INT4, INT8,
 Q5_K and the 1 and 2 bit affine types.
 
+## Muse Glimmer: two batched arms (2026-12-21)
+
+`families/museglimmer/prefill_batched.rs` serves text prompts with the same
+split as the llama flow. Numbers are in [BENCHMARKS.md](BENCHMARKS.md),
+"`Muse-Glimmer-1.5-30B`".
+
+- **Exact arm, 16 rows:** scalar M-row GEMMs, bit-identical to the per-token
+  loop. `TURBOSPARK_PREFILL_STEEL=0` selects it.
+- **Steel arm, up to 64 rows, the default:** Steel INT4 GEMMs, held to a KL
+  bound by `crates/bench/tests/muse15_prefill_arm_probe.rs`. It needs all
+  eight projections of every layer INT4.
+- **Both arms** encode RMSNorm and RoPE once per micro-batch. Attention still
+  runs row by row through `encode_attention_any`, so the decode kernel choice
+  (`TURBOSPARK_ATTN_DECODE_KERNEL`) moves prefill too. On a long prompt that
+  matters more than Steel does.
+
+**The sliding ring caps the width.** All rows of a micro-batch are written
+before the first one attends, so a batch of M rows needs
+`M <= ring - window + 1`. A tight ring narrows the Steel batch, and at 16 rows
+or fewer the exact arm runs. `a_steel_batch_never_overruns_a_tight_ring` holds
+this.
+
+Still on the per-token prefill loop: image prompts, a quantized KV cache, and
+`TURBOSPARK_BATCHED_GEMV=0`. All three use the GQA kernel now unless it is
+overridden, and image prompts have not been gated with it.
+
+**Tried or priced, not done:**
+
+- **A Muse-specific GQA launch.** `crates/gpu/tests/muse_attention_launch_probe.rs`
+  sweeps it. 16 chunks beat `gqa_launch`'s 8 by 10 to 24% in the kernel from
+  2,916 tokens up and lose at 200. That is about 0.4% of a decode token, so
+  the shared launch stays.
+- **Skipping the output head between chunks.** Estimated from the head's size,
+  not timed, at about 0.1% of a long prefill.
+- **Multi-row attention.** `encode_attention_decode_gqa_rows` keeps a group
+  limit of 8, and this family has 16. It would need the split and a window
+  start per row.
+
 ## The 48-row GDN a/b projections leave the scalar slices (2026-10-27)
 
 Qwen3.8's `linear_attn.in_proj_a` and `in_proj_b` are 48 rows x 5120, one pair

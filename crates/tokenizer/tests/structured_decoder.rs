@@ -680,3 +680,38 @@ fn a_muse_tool_recipient_is_reasoning_rather_than_the_reply() {
         )]
     );
 }
+
+/// Muse Glimmer 1.5 adds a `commentary` recipient: "user-visible intermediate
+/// updates while the assistant will continue working", per its template. It is
+/// NOT the answer (the turn continues, it ends `<|eom|>`), so it stays on the
+/// reasoning stream for now (a user decision; surfacing it as visible progress
+/// is separate work). The case that matters is that a commentary message
+/// cannot be mistaken for, or cut off, the `to=user` reply that follows it.
+#[test]
+fn a_muse_commentary_message_is_reasoning_and_the_reply_still_follows() {
+    let tok = muse();
+    let mut decoder =
+        StructuredAssistantDecoder::new(&tok, HashSet::new(), || "call_x".to_string(), &[]);
+
+    let mut events = Vec::new();
+    for (id, text) in [
+        (tok.channel_start_id, ""),
+        (-1, "assistant to=commentary"),
+        (tok.message_start_id, ""),
+        (-1, "checking"),
+        (tok.message_end_id, ""),
+        (tok.channel_start_id, ""),
+        (-1, "assistant to=user"),
+        (tok.message_start_id, ""),
+        (-1, "done"),
+    ] {
+        events.extend(decoder.consume(id, text).unwrap());
+    }
+    assert_eq!(
+        events,
+        vec![
+            StructuredAssistantEvent::Reasoning("checking".to_string()),
+            StructuredAssistantEvent::Content("done".to_string()),
+        ]
+    );
+}

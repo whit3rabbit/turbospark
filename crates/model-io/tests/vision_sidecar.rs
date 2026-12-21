@@ -31,6 +31,7 @@ fn tiny_vision() -> VisionConfig {
         video_token_id: 248_057,
         deepstack_visual_indexes: Vec::new(),
         tower: turbospark_model_io::VisionTowerKind::QwenSiglip,
+        use_ij_pos_encoding: false,
     }
 }
 

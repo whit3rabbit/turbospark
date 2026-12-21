@@ -437,6 +437,36 @@ fn the_vision_tower_kind_must_match_the_expected_arch() {
     load_manifest(dir.path(), &arch, 4 * 1024 * 1024).expect("a matching tower kind loads");
 }
 
+/// `visionUseIjPosEncoding` resolves an absent key to false, the order a
+/// Muse-Glimmer 1.0 install written before the key existed must take, and an
+/// explicit value must match the expected arch either way.
+#[test]
+fn the_position_order_flag_defaults_to_xy_and_must_match() {
+    let dir = tempfile_dir();
+    write_manifest(dir.path(), &toy_manifest_json());
+    let m = load_manifest(dir.path(), &toy_arch(), 4 * 1024 * 1024).expect("absent key loads");
+    assert!(!m.arch.vision_config().use_ij_pos_encoding);
+
+    let json = toy_manifest_json().replace(
+        "\"fullAttentionLayerMask\": [1, 1]",
+        "\"fullAttentionLayerMask\": [1, 1], \"visionUseIjPosEncoding\": true",
+    );
+    assert!(
+        json.contains("visionUseIjPosEncoding"),
+        "the replacement must apply"
+    );
+    write_manifest(dir.path(), &json);
+    let err = load_manifest(dir.path(), &toy_arch(), 4 * 1024 * 1024).unwrap_err();
+    assert!(
+        matches!(err, ModelError::ArchMismatch { ref field, .. } if field == "visionUseIjPosEncoding"),
+        "{err:?}"
+    );
+    let mut arch = toy_arch();
+    arch.vision.use_ij_pos_encoding = true;
+    let m = load_manifest(dir.path(), &arch, 4 * 1024 * 1024).expect("a matching flag loads");
+    assert!(m.arch.vision_config().use_ij_pos_encoding);
+}
+
 #[test]
 fn load_rejects_missing_manifest_file() {
     let dir = tempfile_dir();

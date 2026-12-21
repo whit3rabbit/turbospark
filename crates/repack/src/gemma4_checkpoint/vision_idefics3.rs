@@ -307,6 +307,7 @@ pub fn parse_idefics3_vision_config(json: &str) -> Result<VisionConfig, Gemma4Er
         image_token_id,
         video_token_id: 0,
         tower: VisionTowerKind::SigLipNaViT,
+        use_ij_pos_encoding: false,
     };
     if !vision.is_active() {
         return Err(bad("a parsed Idefics3 vision config must be active".into()));

@@ -1295,7 +1295,9 @@ photo-sized image on a large MoE trunk, look at the trunk.
 The dense llama-flow families (dense Llama, Qwen2, Qwen3, Qwen3-VL, Spark 2.5)
 took the GQA-shared kernel as their default on the 2026-10-29 lab flip
 (qwen4_exp joined on 2026-12-04 by user decision, without a clean verdict;
-item 8 below): the family match in `DecodeScratch`
+item 8 below; Muse Glimmer on 2026-12-21, on the gates in
+[BATCHED_PREFILL.md](BATCHED_PREFILL.md), "Muse Glimmer: two batched arms"):
+the family match in `DecodeScratch`
 (`crates/runtime/src/real_forward_types.rs`), with
 `TURBOSPARK_ATTN_DECODE_KERNEL=barrier` as the kill arm. What follows is the
 procedure for a family that is not on that list.
@@ -1310,7 +1312,7 @@ that splits evenly into sub-groups of 8 or fewer
 (`attention_decode_gqa_one_row_supported`, `attention_decode_gqa_split`):
 function constant 78 runs each KV head as that many threadgroup sets, and
 enters the pipeline key only when it is not 1. qwen4_exp's group of 12 runs
-as two sets of 6. Ring caches and sinks already work (the combine pass is
+as two sets of 6 and Muse Glimmer's 16 as two of 8. Ring caches and sinks already work (the combine pass is
 shared). To enable a family:
 
 1. Confirm its head shapes pass `attention_decode_gqa_supported`. A 512-wide

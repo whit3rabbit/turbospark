@@ -133,7 +133,7 @@ pub const KNOBS: &[Knob] = &[
         values: &["<unset>", "0"],
         read_at: ReadAt::Open,
         exactness: Exactness::KlBounded,
-        families: &["qwen35", "qwen36", "lfm3"],
+        families: &["qwen35", "qwen36", "lfm3", "museGlimmer"],
         quotable: true,
         doc: "docs/BATCHED_PREFILL.md",
         engagement: &[off("0", "prefill_steel")],
@@ -270,8 +270,9 @@ pub const KNOBS: &[Knob] = &[
         // barrier, and the encoder falls back to barrier for any shape
         // `attention_decode_gqa_one_row_supported` rejects (groups above 8
         // run split, qwen4_exp's 12 as 2 x 6; qwen4exp takes gqa since
-        // 2026-12-04 on noise-level evidence). This env overrides process-wide
-        // either way.
+        // 2026-12-04 on noise-level evidence, museGlimmer's 16 as 2 x 8 since
+        // 2026-12-21 on its KL gate). This env overrides process-wide either
+        // way.
         name: "attn_decode_kernel",
         env: "TURBOSPARK_ATTN_DECODE_KERNEL",
         values: &["<unset>", "barrier", "gqa"],

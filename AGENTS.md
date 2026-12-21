@@ -108,20 +108,21 @@ The root references are:
   negative findings and refusal paths in the canonical docs.
 - Keep Metal JIT warmup opt-in (`TURBOSPARK_METAL_KERNEL_WARMUP=1`). Read
   [MoE startup](docs/MOE_STARTUP.md) before changing the default.
-- Steel is the dense qwen prefill default, and the GQA-shared decode attention
-  is the measured default on the dense Llama (not Mixtral), Qwen2, Qwen3,
-  Qwen3-VL, Qwen3.8 dense GDN, Spark 2.5, LFM3 and Flint families. qwen4_exp
-  also takes it, by user decision on noise-level evidence (`docs/QWEN4_EXP.md`),
-  not a measured verdict. qwen4_exp `auto` speculation also opens a present MTP
-  head at depth 2 with the KL-bounded matrix-unit verify, by user decision
-  against a failed top-1 bound (`docs/QWEN4_EXP.md`). Qwen 3.6 (`QwenGdnMoe`)
-  `auto` expert residency picks resident experts (GPU routing) only when they
-  fit, memory measured at open leaves `RESIDENT_AUTO_HEADROOM_BYTES`, and no
-  DFlash2 verify will run, by user decision on its KL, memory, paired and
-  pressure gates (`docs/EXPERT_RESIDENCY.md`). Another family needs its own real-model
-  quality, memory, and paired performance gates before it takes Steel, the
-  GQA decode attention, or any other measured default; a family without its
-  own verdict keeps the previous path.
+- Steel is the dense qwen and Muse Glimmer text prefill default, and the
+  GQA-shared decode attention is the measured default on the dense Llama (not
+  Mixtral), Qwen2, Qwen3, Qwen3-VL, Qwen3.8 dense GDN, Spark 2.5, LFM3, Flint
+  and Muse Glimmer (gated on 1.5 only) families. qwen4_exp also takes it, by
+  user decision on noise-level evidence (`docs/QWEN4_EXP.md`), not a measured
+  verdict. qwen4_exp `auto` speculation also opens a present MTP head at depth
+  2 with the KL-bounded matrix-unit verify, by user decision against a failed
+  top-1 bound (`docs/QWEN4_EXP.md`). Qwen 3.6 (`QwenGdnMoe`) `auto` expert
+  residency picks resident experts (GPU routing) only when they fit, memory
+  measured at open leaves `RESIDENT_AUTO_HEADROOM_BYTES`, and no DFlash2 verify
+  will run, by user decision on its KL, memory, paired and pressure gates
+  (`docs/EXPERT_RESIDENCY.md`). Another family needs its own real-model
+  quality, memory, and paired performance gates before it takes Steel, the GQA
+  decode attention, or any other measured default; a family without its own
+  verdict keeps the previous path.
 - A default that changes the KV-cache format or kernel for every family that
   accepts the same flag (today: the TurboQuant kernel behind `--kv-bits`) is
   decided once, not per family. It needs the decode gate (LAB-01) and the
