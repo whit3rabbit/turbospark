@@ -97,6 +97,44 @@ final class ReasoningSettingsTests: XCTestCase {
         XCTAssertEqual(appModel.reasoning, .low)
     }
 
+    /// Muse Glimmer 1.5 cannot stop thinking, so Off runs there as Low. That
+    /// stand-in must not become the setting: the next model, and the next
+    /// launch, get the Off the person chose.
+    @MainActor
+    func testAStandInLevelIsNotCarriedToTheNextModelOrSaved() {
+        let appModel = AppModel()
+        func model(_ name: String) -> InstalledModel {
+            InstalledModel(
+                alias: "\(name)-\(UUID().uuidString.prefix(8))", repo: "t/\(name)",
+                path: "/path/to/\(name).gturbo", family: name, installBytes: 1024)
+        }
+        let muse = model("muse"), qwen = model("qwen")
+        defer {
+            ModelOrganizationStore.shared.removeMetadata(for: muse)
+            ModelOrganizationStore.shared.removeMetadata(for: qwen)
+        }
+        let museLevels: [GenerateOptions.Reasoning] = [.low, .medium, .high, .xhigh]
+        appModel.reasoning = .off
+
+        XCTAssertEqual(appModel.settleReasoning(for: muse, offered: museLevels), .off)
+        XCTAssertEqual(appModel.reasoning, .low)
+        appModel.persistSettings()
+        XCTAssertEqual(MacAppSettingsFileStore.load().reasoning, "off")
+        XCTAssertNil(ModelOrganizationStore.shared.reasoningDefault(for: muse))
+        // A reload settles the same way.
+        XCTAssertEqual(appModel.settleReasoning(for: muse, offered: museLevels), .off)
+        _ = appModel.settleReasoning(for: qwen, offered: [.off, .low, .xhigh])
+        XCTAssertEqual(appModel.reasoning, .off)
+
+        // A level the person picks is theirs, and is carried on.
+        appModel.selected = muse
+        _ = appModel.settleReasoning(for: muse, offered: museLevels)
+        appModel.setReasoning(.low)
+        XCTAssertEqual(MacAppSettingsFileStore.load().reasoning, "low")
+        _ = appModel.settleReasoning(for: qwen, offered: [.off, .low, .xhigh])
+        XCTAssertEqual(appModel.reasoning, .low)
+    }
+
     func testReasoningEnumCasesAndLabels() {
         for level in GenerateOptions.Reasoning.allCases {
             XCTAssertFalse(level.label.isEmpty)

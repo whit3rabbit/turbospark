@@ -175,7 +175,8 @@ impl MfTokenizer {
     }
 
     /// The levels this checkpoint's own template can actually express, in
-    /// ascending order, always starting with [`ReasoningEffort::Off`].
+    /// ascending order. [`ReasoningEffort::Off`] is first when the template
+    /// can turn thinking off, and absent when it cannot.
     ///
     /// **THE ACCEPTED SET IS THE CHECKPOINT'S AND IT IS NOT DERIVABLE FROM
     /// THE FAMILY.** Qwen 3.8 takes `xhigh`/`medium`/`low` and RAISES on
@@ -201,6 +202,12 @@ impl MfTokenizer {
     /// prompt, so offering four is offering one thing four times), and
     /// `Level` reports what the template really distinguishes.
     ///
+    /// **`Off` IS DROPPED WHERE IT IS ANOTHER LEVEL UNDER A WRONG NAME.** It
+    /// sends no effort key, so a template with no off switch takes its default
+    /// instead. Muse Glimmer 1.5 defaults to `xhigh`: "off" there asked for
+    /// the most thinking of all, above `high`. When the template tells levels
+    /// apart and `Off` renders the same as one of them, that one is reported.
+    ///
     /// Two consequences for a caller. The on-level a `ToggleOnly` checkpoint
     /// reports is `Low` by position and carries no meaning as a LABEL -- read
     /// [`Self::reasoning_support`] and say "On" rather than printing the
@@ -214,15 +221,25 @@ impl MfTokenizer {
         )];
         let mut levels = Vec::with_capacity(ReasoningEffort::ALL.len());
         let mut seen: Vec<String> = Vec::with_capacity(ReasoningEffort::ALL.len());
+        let mut off_is = None;
         for level in ReasoningEffort::ALL {
             let Ok(rendered) = self.apply_chat_template_with_reasoning(&probe, level) else {
                 continue;
             };
-            if seen.iter().any(|prior| prior == &rendered) {
+            if let Some(prior) = seen.iter().position(|prior| prior == &rendered) {
+                if levels[prior] == ReasoningEffort::Off {
+                    off_is = off_is.or(Some(level));
+                }
                 continue;
             }
             seen.push(rendered);
             levels.push(level);
+        }
+        // With one distinct prompt nothing is told apart, and `Off` is the
+        // honest name for a level that changes nothing.
+        if let (Some(named), true) = (off_is, levels.len() > 1) {
+            levels[0] = named;
+            levels.sort_by_key(|level| ReasoningEffort::ALL.iter().position(|l| l == level));
         }
         // Fail OPEN, in the direction `reasoning_support` already argues for.
         // An empty set would read as "this model supports nothing" and hide a

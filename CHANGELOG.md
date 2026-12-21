@@ -67,6 +67,16 @@ when this file gets updated relative to the version bump and the tag.
 - A new chat takes the first line of its first message as its title right away.
   The generated title still replaces it. Before, a chat stayed "New Chat" when
   no title could be generated.
+- The automatic title no longer throws away a new chat's processed prompt,
+  which made the second message wait while the model read the whole chat again.
+  The title is now asked for on top of the chat. Models whose state cannot step
+  back (Qwen 3.5 and later, Mistral Large 5, Inkling 2) and models opened with
+  a drafter still use a separate request. On Muse Glimmer the chat can still be
+  read again after a long reply or a lot of thinking.
+- The reasoning picker no longer offers Off for models that cannot stop
+  thinking. On Muse Glimmer 1.5, Off ran at the model's highest level, and that
+  level (Extra High) was missing from the list. A saved Off now runs as the
+  lowest level there, and is Off again on the next model.
 
 ## [0.18.0] - 2026-12-20
 

@@ -768,13 +768,14 @@ pub struct SessionInfo {
     /// `level` | `toggleOnly` | `none`. Says what KIND of control is
     /// meaningful; `reasoning_levels` below says what to put in it.
     pub reasoning_support: String,
-    /// The levels this checkpoint's own template can express, ascending,
-    /// always starting `"off"`. **BUILD THE MENU FROM THIS AND NOTHING
-    /// ELSE.** The set is the checkpoint's and not derivable from the
-    /// family: Qwen 3.8 answers `["off","low","medium","xhigh"]` and RAISES
-    /// on `high`, where Harmony and Muse Glimmer answer
-    /// `["off","low","medium","high"]`. Offering a level absent from here
-    /// fails the turn with the template's own error.
+    /// The levels this checkpoint's own template can express, ascending.
+    /// **BUILD THE MENU FROM THIS AND NOTHING ELSE.** The set is the
+    /// checkpoint's and not derivable from the family: Qwen 3.8 answers
+    /// `["off","low","medium","xhigh"]` and RAISES on `high`, where Muse
+    /// Glimmer 1.5 answers `["low","medium","high","xhigh"]`. `"off"` is
+    /// absent when the template cannot stop thinking; it still renders there,
+    /// at the template's default level. Any other absent level fails the turn
+    /// with the template's own error.
     ///
     /// Levels rendering the same prompt are already collapsed, so a
     /// `toggleOnly` checkpoint answers exactly two and a `none` one answers
@@ -799,6 +800,10 @@ pub struct SessionInfo {
     /// Whether this session continues turns from the previous turn's KV. The
     /// `prefixReuse` open option's resolved value (default `true`).
     pub prefix_reuse: bool,
+    /// Whether a prompt that shares only the start of the previous one still
+    /// reuses that part. False on models whose state only moves forward:
+    /// there an unrelated request makes the next turn prefill from zero.
+    pub prefix_rewind: bool,
     /// What the ANE+Steel prefill split resolved to for this session.
     pub ane_prefill: AnePrefillInfo,
     /// Whether this session's expert slot cache is wired, and why not.

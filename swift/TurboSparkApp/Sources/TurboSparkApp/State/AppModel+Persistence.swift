@@ -262,7 +262,7 @@ extension AppModel {
             topK: topK,
             topPEnabled: topPEnabled,
             topP: topP,
-            reasoning: reasoning.rawValue,
+            reasoning: (reasoningBeforeClamp ?? reasoning).rawValue,
             maxNewTokens: maxNewTokens,
             repetitionPenaltyEnabled: repetitionPenaltyEnabled,
             repetitionPenalty: repetitionPenalty,

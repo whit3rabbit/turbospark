@@ -669,6 +669,7 @@ pub(crate) fn open_with_failure(
         ),
         kv_bits: kv_quant.label(),
         prefix_reuse,
+        prefix_rewind: runner.supports_prefix_rewind(),
         moe_prefill_bank_supported: runner.supports_moe_prefill_bank(),
         moe_prefill_bank_enabled: runner.moe_prefill_bank_enabled(),
         expert_slots_wiring: {

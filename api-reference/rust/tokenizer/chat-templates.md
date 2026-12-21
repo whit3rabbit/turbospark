@@ -103,7 +103,7 @@ For the parsing side, see [Tool call parsing](tool-calls.md).
 
 `ReasoningEffort` has five values: `Off`, `Low`, `Medium`, `High`, and `XHigh`. `Off` is the default and renders the same bytes as before the type existed. Any other level turns thinking on, so a caller does not need to set `enable_thinking` separately.
 
-Each checkpoint accepts a different set of levels. `accepted_reasoning_levels` renders a short conversation at each of the five values, drops the ones that produce identical prompts, and returns what remains. It reads the template at call time, so call it once when a model opens, not on every turn.
+Each checkpoint accepts a different set of levels. `accepted_reasoning_levels` renders a short conversation at each of the five values, drops the ones that produce identical prompts, and returns what remains. `Off` is missing from the result when the template cannot stop thinking: it renders there at the template's default level. It reads the template at call time, so call it once when a model opens, not on every turn.
 
 `reasoning_support` reports the template's shape as `ReasoningSupport`:
 

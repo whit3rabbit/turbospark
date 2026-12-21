@@ -115,6 +115,7 @@ pub fn session_for_testing_named(
             // would: `off`.
             kv_bits: "off".to_string(),
             prefix_reuse: true,
+            prefix_rewind: false,
             moe_prefill_bank_supported: false,
             moe_prefill_bank_enabled: false,
             ane_prefill: wire::AnePrefillInfo {

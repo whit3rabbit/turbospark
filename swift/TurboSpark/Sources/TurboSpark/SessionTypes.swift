@@ -30,8 +30,9 @@ public struct SessionInfo: Decodable, Sendable, Equatable {
     /// What KIND of reasoning control is meaningful. See `reasoningLevels`
     /// for what to put in it.
     public let reasoningSupport: ReasoningSupport
-    /// The spellings this checkpoint's own template can express, ascending,
-    /// always opening at `"off"`. Prefer the typed `reasoningEfforts`.
+    /// The spellings this checkpoint's own template can express, ascending.
+    /// `"off"` is absent when it cannot stop thinking. Prefer the typed
+    /// `reasoningEfforts`.
     ///
     /// Stored as strings rather than as `[GenerateOptions.Reasoning]` on
     /// purpose. `SessionInfo` is decoded inside `TurboSparkSession.init`,
@@ -61,6 +62,10 @@ public struct SessionInfo: Decodable, Sendable, Equatable {
     public let prefixReuse: Bool
     /// What the ANE+Steel prefill split resolved to for this session.
     public let anePrefill: AnePrefill?
+    /// True when a prompt that shares only the start of the previous one
+    /// still reuses that part. When false, a side request on this session
+    /// makes the next turn of a conversation read its prompt from the start.
+    public let prefixRewind: Bool?
     /// Whether this session's expert slot cache is wired, and why not.
     public let expertSlotsWiring: ExpertSlotsWiring?
     /// Whether the loaded configuration can use the shared expert bank.
@@ -73,10 +78,11 @@ public struct SessionInfo: Decodable, Sendable, Equatable {
     ///
     /// The set belongs to the checkpoint and cannot be derived from the
     /// family: Qwen 3.8 answers `[.off, .low, .medium, .xhigh]` and RAISES
-    /// on `.high`, where gpt-oss and Muse Glimmer answer
-    /// `[.off, .low, .medium, .high]`. Sending a level absent from here
+    /// on `.high`, where Muse Glimmer 1.5 answers
+    /// `[.low, .medium, .high, .xhigh]`. Sending a level absent from here
     /// fails the turn with the template's own error, so a menu offering all
-    /// five is a menu with a broken entry in it.
+    /// five is a menu with a broken entry in it. An absent `.off` is the one
+    /// that does not fail: it runs at the template's default level.
     ///
     /// Levels rendering the same prompt are already collapsed by the engine,
     /// so a `.toggleOnly` checkpoint answers exactly two. Its second entry is

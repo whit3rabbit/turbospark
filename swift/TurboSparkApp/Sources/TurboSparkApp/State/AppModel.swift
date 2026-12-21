@@ -997,6 +997,9 @@ public final class AppModel: ObservableObject {
     var pendingTitleGenerations: [PendingAppTitleGeneration] = []
     /// In-memory attempt tokens prevent an old sidecar result from claiming a renamed chat.
     var pendingTitleGenerationTokens: [UUID: UUID] = [:]
+    /// The request behind the last local reply of a chat that still wants a
+    /// title. Held only until the title is asked for.
+    var titleTurn: AppTitleTurn?
     /// The one auxiliary title call currently using the local session queue.
     var titleGenerationTask: Task<Void, Never>?
     /// Test seam for lifecycle behavior without opening a local model.
@@ -1247,6 +1250,11 @@ public final class AppModel: ObservableObject {
     @Published public var topP: Double = 0.95
     /// Reasoning effort level for reasoning-capable models.
     @Published public var reasoning: GenerateOptions.Reasoning = .off
+    /// The level the person chose, while the loaded model cannot express it and
+    /// `reasoning` stands in for it. Kept so a stand-in never becomes their
+    /// setting: Off runs as Low on Muse Glimmer and must be Off again on the
+    /// next model.
+    var reasoningBeforeClamp: GenerateOptions.Reasoning?
     /// Remembered reasoning default preferences per model alias or path.
     @Published public var modelReasoningDefaults: [String: String] = [:]
     /// Maximum new tokens to generate per response.

@@ -143,7 +143,7 @@ extension AppModel {
             // meter refresh or an ordinary transcript redraw.
             prepareToolOutputProjectionsForPrompt(chatID: chatID)
         }
-        let turnReasoning: GenerateOptions.Reasoning = callPlan != nil ? .off : reasoning
+        let turnReasoning = callPlan != nil ? nearestAvailableReasoning(to: .off) : reasoning
 
         // Per-chat sampling: the chat's own override when it carries one,
         // the app-wide settings otherwise. Resolved from `chatID`, never the
@@ -353,6 +353,8 @@ extension AppModel {
                     }
                     generationRequestIndex += 1
                     var segmentResult: GenerationResult?
+                    // This request replaces whatever the session last read.
+                    self.titleTurn = nil
                     // OC-14: armed only while inside one engine generate call
                     // awaiting its next event. Tools, approvals and remote
                     // turns are silent for long stretches and stay outside.
@@ -420,6 +422,12 @@ extension AppModel {
                             self.recordGoalTurnTokens(
                                 chatID: turnChatID, tokens: result.newTokens)
                             segmentResult = result
+                            if self.pendingTitleGenerationTokens[turnChatID] != nil {
+                                self.titleTurn = AppTitleTurn(
+                                    chatID: turnChatID, sessionID: ObjectIdentifier(session),
+                                    messages: requestMessages, reply: result.content,
+                                    options: requestOptions)
+                            }
                         }
                     }
                     guard let segmentResult else {
