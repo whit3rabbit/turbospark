@@ -18,6 +18,13 @@
       "machine": "Apple M4 Max 36 GB",
       "drafters": [],
       "note": "head_dim 128, 32 q over 2 kv heads (group 16) on the full layers; measured 2026-10-29 (the family's first lab A/B)"
+    },
+    {
+      "name": "museglimmer-1.5",
+      "quant": "MLX INT4 (Muse Glimmer 1.5 30B)",
+      "machine": "Apple M4 Max 36 GB",
+      "drafters": [],
+      "note": "same text geometry as museglimmer; measured 2026-12-20"
     }
   ],
   "recommended": [
@@ -180,15 +187,114 @@
       },
       "conditions": "every gqa run: not engaged, no [engaged] attn_decode_gqa, engaged list shows attn_decode_barrier; this install is head_dim 128 with 32 q over 2 kv heads - group 16 exceeds the GQA-shared kernel's group <= 8 gate, so the knob is a no-op here; decode null floor 0.61% (record 1793282480241-77852-16); sweep record 1793284196976-94941-47",
       "note": "the question is structurally closed on this geometry, not lost: the family's exclusion from the 2026-10-29 GQA decode flip was correct; a grouped-query variant (group <= 8) would be a new install"
+    },
+    {
+      "id": "museGlimmer.batched-prefill-exact-2026-12-20",
+      "date": "2026-12-20",
+      "install": "museglimmer-1.5",
+      "machine": "Apple M4 Max 36 GB",
+      "power": "ac",
+      "rev": "release build of the tree committed as 8dcdf824b",
+      "workload": "tslab ab --max-pairs 12: protocol short-explanation, 32 decode",
+      "arms": {
+        "per_token": {},
+        "batched": {
+          "env": {
+            "TURBOSPARK_BATCHED_GEMV": "1"
+          }
+        }
+      },
+      "metric": "prefill_tok_s",
+      "values": {
+        "per_token_tok_s": [
+          22.6,
+          22.6,
+          22.6
+        ],
+        "batched_tok_s": [
+          55.6,
+          55.7,
+          55.5
+        ],
+        "clean_pairs": 3,
+        "median_improvement": 1.4597,
+        "ci": [
+          1.4582,
+          1.4618
+        ],
+        "peak_growth_bytes": 7225344
+      },
+      "verdict": "win",
+      "provenance": {
+        "kind": "ledger",
+        "experiment": "muse15-batched-prefill-e-20261220",
+        "record": "1797821512747-57928-16"
+      },
+      "conditions": "prefill logits digest and 32-token decode digest equal in every run of both arms (also on medium-review in muse15-gqa-decode-e-20261220); no null floor (every null run hit a busy host), so the 2.00% default floor applies; earlier attempts on the same day were inconclusive (1 to 2 clean pairs) with the same direction",
+      "note": "16-row exact arm, opt-in; text prompts only, image prompts not run; prompts long enough to wrap the 2,176-slot ring are covered by the synthetic test alone"
+    },
+    {
+      "id": "museGlimmer.gqa-decode-split-2026-12-20",
+      "date": "2026-12-20",
+      "install": "museglimmer-1.5",
+      "machine": "Apple M4 Max 36 GB",
+      "power": "ac",
+      "rev": "release build of the tree committed as 8dcdf824b",
+      "workload": "tslab ab --max-pairs 12: protocol medium-review, 64 decode; batched_gemv=1 in both arms to shorten the runs",
+      "arms": {
+        "barrier": {
+          "env": {
+            "TURBOSPARK_BATCHED_GEMV": "1"
+          }
+        },
+        "gqa": {
+          "env": {
+            "TURBOSPARK_BATCHED_GEMV": "1",
+            "TURBOSPARK_ATTN_DECODE_KERNEL": "gqa"
+          }
+        }
+      },
+      "metric": "decode_tok_s",
+      "values": {
+        "barrier_tok_s": [
+          19.69,
+          19.73,
+          19.78,
+          19.65
+        ],
+        "gqa_tok_s": [
+          21.08,
+          21.01,
+          20.94,
+          20.99,
+          20.98,
+          20.98
+        ],
+        "clean_pairs": 3,
+        "median_improvement": 0.0639,
+        "ci": [
+          0.0608,
+          0.0676
+        ]
+      },
+      "verdict": "win",
+      "provenance": {
+        "kind": "ledger",
+        "experiment": "muse15-gqa-decode-e-20261220",
+        "record": "1797822027868-78888-44"
+      },
+      "conditions": "attn_decode_gqa engaged; the 64 greedy tokens match but the prefill logits digest differs, so it is not bit-exact and no KL gate has run; no null floor (every null run hit a busy host), so the 2.00% default floor applies; earlier attempts on the same day were inconclusive (1 to 2 clean pairs) with the same direction",
+      "note": "answers museGlimmer.gqa-decode-group16-2026-10-29: the one-row gqa kernel now splits a group of 16 into two sub-groups of 8. A default needs the family's KL gate first"
     }
   ],
   "open_questions": [
-    "no lab A/B yet",
+    "a dense KL gate for attn_decode_kernel=gqa on this family",
+    "a 64-row Steel prefill arm: the exact 16-row arm is 2.46x, short of a 16x cut in weight reads",
     "the 2,048 budget against the 8,192 window under a chat workload"
   ],
   "traps": [
     "softcap 20 on the logits: a sampling change moves the distribution probe; declare dense_kl",
-    "group-16 geometry (32 q over 2 kv): the GQA-shared decode kernel's group <= 8 gate makes attn_decode_kernel=gqa a deterministic no-op here - every such arm measures barrier and is rejected by the engagement guard"
+    "group-16 geometry (32 q over 2 kv): the one-row GQA decode kernel serves it as two sub-groups of 8, but the multi-row kernel keeps its group <= 8 gate; builds from before the split measured barrier under attn_decode_kernel=gqa"
   ],
   "docs": [
     "docs/BENCHMARKS.md",
