@@ -13,6 +13,12 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Fixed
+- Chats with Muse Glimmer 1.5 get an automatic title instead of staying "New
+  Chat". The model thinks even with reasoning off, which used up the title's
+  64 tokens. The app now asks such a model again at its lowest reasoning
+  level, with room to answer.
+
 ## [0.18.0] - 2026-12-20
 
 ### Added
