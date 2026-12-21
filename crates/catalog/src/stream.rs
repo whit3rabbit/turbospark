@@ -1025,14 +1025,19 @@ fn enable_bytes_detected_vision(
         return Ok(());
     }
     // A Muse checkpoint whose tower is quantized (the QAD INT4 repack) has
-    // no tower reader here; inferred intent installs its text trunk, where
-    // an explicit vision request is refused by the quantization parse.
-    if family == ModelFamily::MuseGlimmer
-        && repack::muse_glimmer_quantized_tower_module(config_text)
-            .map_err(|e| e.to_string())?
-            .is_some()
-    {
-        return Ok(());
+    // no tower reader here. The tower bytes ask for vision, so the pull is
+    // refused by name, as an explicit vision request is, rather than
+    // silently installing a text-only model.
+    if family == ModelFamily::MuseGlimmer {
+        if let Some((name, bits, group)) =
+            repack::muse_glimmer_quantized_tower_module(config_text).map_err(|e| e.to_string())?
+        {
+            return Err(format!(
+                "{}: this Muse Glimmer checkpoint quantizes its vision tower ({name} is \
+                 {bits}-bit at group {group}); the Muse tower installs from BF16 weights only",
+                plan.weights
+            ));
+        }
     }
     // An InternVL wrapper's tower prefixes are its OWN (`vision_model.` /
     // `vision_tower.` beside `mlp1.` / `multi_modal_projector.`), so the
@@ -3016,10 +3021,10 @@ mod tests {
 
     /// The QAD INT4 Muse repack quantizes its tower at group 32, which has no
     /// reader here. A `--repo` pull infers vision from the tower bytes, so
-    /// it must stay text-only rather than read the tower at the trunk's width
-    /// or refuse a checkpoint whose trunk installs.
+    /// it is refused by name rather than reading the tower at the trunk's
+    /// width or silently installing text-only.
     #[test]
-    fn a_probe_driven_muse_pull_over_a_quantized_tower_stays_text_only() {
+    fn a_probe_driven_muse_pull_over_a_quantized_tower_is_refused() {
         let config =
             include_str!("../../repack/tests/fixtures/muse_glimmer_15_qad_int4_config.json");
         let mut arch = model_io::known_architecture(ModelFamily::MuseGlimmer);
@@ -3028,14 +3033,16 @@ mod tests {
             "vision_tower.layers.0.attn.q_proj.weight",
             "vision_tower.layers.0.attn.q_proj.scales",
         ])];
-        enable_bytes_detected_vision(
+        let err = enable_bytes_detected_vision(
             &probe_plan(),
             ModelFamily::MuseGlimmer,
             &mut arch,
             &headers,
             config,
         )
-        .unwrap();
+        .unwrap_err();
+        assert!(err.contains("quantizes its vision tower"), "{err}");
+        assert!(err.contains("group 32"), "{err}");
         assert!(!arch.vision.is_active(), "a quantized tower is not enabled");
     }
 

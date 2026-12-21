@@ -273,8 +273,8 @@ pub fn evaluate_config(
         {
             report.warnings.push(format!(
                 "the vision tower is quantized ({name} is {bits}-bit at group {group}) and \
-                 the Muse tower installs from BF16 weights only, so this checkpoint installs \
-                 text-only"
+                 the Muse tower installs from BF16 weights only, so a pull of this checkpoint \
+                 is refused"
             ));
         }
     }
