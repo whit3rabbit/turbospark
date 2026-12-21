@@ -309,8 +309,7 @@ impl LogitProducer for RealForwardRunner {
             return 0;
         }
         if back > 0 {
-            if self.real_qwen.is_some() || self.real_qwen4.is_some() || self.real_mistral5.is_some()
-            {
+            if !self.supports_prefix_rewind() {
                 return 0;
             }
             if back > self.kv.max_safe_rewind() {

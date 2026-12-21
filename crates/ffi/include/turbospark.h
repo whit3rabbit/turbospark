@@ -493,7 +493,7 @@ void ts_image_buffer_free(uint8_t *bytes, size_t len);
  *     "speculation": { "block", "adaptive", "drafter", "reason" },
  *     "vision": { "active", "imageTokenId", "reason", "source",
  *                 "sidecarPath" },
- *     "kvBits",
+ *     "kvBits", "prefixReuse", "prefixRewind",
  *     "specialTokens": { "bosId", "eosId", "padId", "endOfTurnId",
  *                       "stopTokenIds", "thinkStartId", "thinkEndId" } }
  *
@@ -507,15 +507,21 @@ void ts_image_buffer_free(uint8_t *bytes, size_t len);
  * present it as an on/off switch, since asking for a level there turns
  * thinking on and sets no level.
  *
- * reasoningLevels is WHAT TO PUT IN THAT CONTROL, ascending, always starting
- * "off". Build the menu from it and from nothing else. The set belongs to the
- * checkpoint and cannot be derived from the family: Qwen 3.8 answers
- * ["off","low","medium","xhigh"] and RAISES on "high", while gpt-oss and Muse
- * Glimmer answer ["off","low","medium","high"]. Offering a level absent from
- * here fails the turn with the template's own error message. Levels that
+ * reasoningLevels is WHAT TO PUT IN THAT CONTROL, ascending. Build the menu
+ * from it and from nothing else. The set belongs to the checkpoint and cannot
+ * be derived from the family: Qwen 3.8 answers ["off","low","medium","xhigh"]
+ * and RAISES on "high", while Muse Glimmer 1.5 answers
+ * ["low","medium","high","xhigh"]. "off" is absent when the template cannot
+ * stop thinking: it still renders there, at the template's default level.
+ * Offering any other absent level fails the turn with the template's own error
+ * message. Levels that
  * render the same prompt are already collapsed, so a "toggleOnly" checkpoint
  * answers exactly two entries and a "none" one answers ["off"]; that second
  * entry is "low" by POSITION and is not a label to print.
+ *
+ * prefixRewind is true when a prompt that shares only the start of the
+ * previous one still reuses that part. When false, an unrelated request on
+ * this session makes the next turn of a conversation prefill from zero.
  *
  * steering.active is true when a control vector is loaded on this session.
  * steering.summary holds a human-readable one-line description of the edit.

@@ -38,6 +38,62 @@ final class AppTitleGenerationTests: XCTestCase {
         XCTAssertNotNil(title)
     }
 
+    private func turn(_ messages: [ChatMessage], reply: String, _ options: GenerateOptions) -> AppTitleTurn {
+        AppTitleTurn(
+            chatID: UUID(), sessionID: ObjectIdentifier(self), messages: messages,
+            reply: reply, options: options)
+    }
+
+    /// The prompt must open with exactly what the engine already read. Tools
+    /// and reasoning are written into it, so both must match the turn.
+    func testATitleAskedInTheChatRepeatsTheTurnsPrompt() async {
+        var options = GenerateOptions()
+        options.reasoning = .low
+        options.temperature = 0.9
+        options.maxNewTokens = 4096
+        options.tools = [ToolSpec(name: "read_file", description: "Reads a file")]
+        let chat: [ChatMessage] = [.system("Rules"), .user("Explain tides.")]
+        let expected = chat + [.assistant("The moon."), .user(AppTitleGeneration.inChatRequest)]
+
+        let title = await AppTitleGeneration.generateTitle(
+            firstUserMessage: "Explain tides.", turn: turn(chat, reply: "The moon.", options)
+        ) { messages, sent in
+            XCTAssertEqual(messages, expected)
+            XCTAssertEqual(sent.tools, options.tools)
+            XCTAssertEqual(sent.reasoning, .low)
+            XCTAssertEqual(sent.maxNewTokens, 64 + AppAnswerStream.thinkingTokens)
+            XCTAssertEqual(sent.temperature, 0.2)
+            return "How Tides Work"
+        }
+        XCTAssertEqual(title, "How Tides Work")
+
+        // A reply that ran past the output limit is one assistant row, because
+        // a template can refuse two in a row.
+        let continued = turn(chat + [.assistant("The mo")], reply: "on.", options)
+        XCTAssertEqual(continued.titleRequest, expected)
+    }
+
+    func testATurnThatCannotBeReusedAsksSeparately() async {
+        let image = ChatMessage(role: .user, content: "What is this?", images: [.path("/tmp/a.png")])
+        for unusable in [
+            turn([.user("hi")], reply: "", GenerateOptions()),
+            turn([image], reply: "A cat.", GenerateOptions()),
+        ] {
+            _ = await AppTitleGeneration.generateTitle(firstUserMessage: "hi", turn: unusable) {
+                messages, options in
+                XCTAssertEqual(messages.map(\.role), [.system, .user])
+                XCTAssertEqual(options.maxNewTokens, 64)
+                return "A title"
+            }
+        }
+    }
+
+    func testMarkupIsNotATitle() {
+        for reply in ["```ui\nroot = Card([])\n```", "<tool_call>{}</tool_call>", "{\"name\": \"x\"}"] {
+            XCTAssertNil(AppTitleGeneration.candidateTitle(from: "hi", replyHint: reply), reply)
+        }
+    }
+
     func testEmptyOutputIsRejected() async {
         let title = await AppTitleGeneration.generateTitle(
             firstUserMessage: "Explain local sessions.",

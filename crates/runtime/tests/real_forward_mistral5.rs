@@ -511,6 +511,7 @@ fn prefix_reuse_continues_but_never_rewinds() {
     assert_eq!(step(&mut runner, TOKENS[10], 10), want[10]);
     let mut diverged = TOKENS;
     diverged[6] = 1;
+    assert!(!runner.supports_prefix_rewind());
     assert_eq!(runner.try_reuse_prefix(&diverged), 0);
 }
 

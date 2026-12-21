@@ -318,6 +318,7 @@ info.anePrefill?.supported // whether family and chip support ANE prefill
 info.anePrefill?.reason    // why supported is false or why split is inactive
 info.anePrefill?.mode      // "split", "off", or "break"
 info.prefixReuse           // resolved prefix reuse posture (default true)
+info.prefixRewind          // false: a side request costs the chat its processed prompt
 info.specialTokens.bosId        // e.g. 1 or nil
 info.specialTokens.eosId        // e.g. 2 or nil
 info.specialTokens.endOfTurnId  // e.g. 151645 or nil

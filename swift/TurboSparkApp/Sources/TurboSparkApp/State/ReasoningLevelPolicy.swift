@@ -40,9 +40,10 @@ public enum ReasoningLevelPolicy {
             // `label(for:support:)` prints it as "On".
             return [.off, .medium]
         case .some(.level):
-            // Never empty and always opening at `.off` on the engine's side,
-            // but this arrives as a decoded wire value: an empty menu would
-            // strand a user with no way to change the setting at all.
+            // Without `.off` when the template cannot stop thinking (Muse
+            // Glimmer 1.5, gpt-oss). Never empty on the engine's side, but
+            // this arrives as a decoded wire value: an empty menu would strand
+            // a user with no way to change the setting at all.
             return efforts.isEmpty ? [.off] : efforts
         }
     }
@@ -71,9 +72,10 @@ public enum ReasoningLevelPolicy {
         in offered: [GenerateOptions.Reasoning]
     ) -> GenerateOptions.Reasoning {
         if offered.contains(wanted) { return wanted }
-        // Off is never clamped UPWARDS. This rescues a request to think and
-        // must not manufacture one.
-        if wanted == .off { return .off }
+        // A checkpoint that does not offer `.off` thinks whatever it is sent,
+        // and reads `.off` as its default level, which for Muse Glimmer 1.5 is
+        // the highest. The lowest level is the closest to not thinking.
+        if wanted == .off { return offered.first ?? .off }
 
         // The highest on-level available, so an explicit request to think
         // still thinks. `allCases` is ascending, so the last match is the

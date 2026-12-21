@@ -20,7 +20,7 @@ The app's state and persistence layer, and its largest directory. `AppModel` is 
 - Ghost Mode: `GhostChatVault` [GhostChatVault.swift:GhostChatVault], `mutateGhostPayload`, `turnMessages(for:)` [AppModel+Ghost.swift:mutateGhostPayload].
 - Export and share: `AppChatExport` [AppChatExport.swift:AppChatExport], `AppChatShareDocument` [AppChatShareDocument.swift:AppChatShareDocument].
 - Helper requests (titles, recap, compaction, goal judge, verdicts, notes) call `session.generateAnswer`, which asks once more at the lowest level when a model thinks despite `.off` [AppAnswerStream.swift:AppAnswerStream].
-- Titles: `AppTitleGeneration` [AppTitleGeneration.swift:AppTitleGeneration]; queued application [AppModel+TitleGeneration.swift:recordTitleGenerationAttempt].
+- Titles: `AppTitleGeneration` [AppTitleGeneration.swift:AppTitleGeneration], asked on top of the finished turn (`AppTitleTurn`) when `SessionInfo.prefixRewind` is true, so the chat keeps its processed prompt; queued application [AppModel+TitleGeneration.swift:recordTitleGenerationAttempt].
 - Input history: `InputHistoryStore`, `ComposerHistoryBrowser` [InputHistory.swift:InputHistoryStore].
 - Images: `AppImageJob`, `ImageJobCoordinator` [AppImageJob.swift:ImageJobCoordinator]; `ImageGenerationSequence` [ImageGenerationSequence.swift:ImageGenerationSequence]; generation [AppModel+ImageGeneration.swift:generateImage]; model choice [AppModel+ImageModels.swift:supportsMLXImageModel]; `EngineImageTranscoder` [EngineImageTranscoder.swift:EngineImageTranscoder].
 - Artifact panel [AppModel+ArtifactPanel.swift:openArtifact]; goals `/goal` [ChatGoal.swift:GoalPolicy], [AppModel+GoalLoop.swift:handleGoalAtStop].

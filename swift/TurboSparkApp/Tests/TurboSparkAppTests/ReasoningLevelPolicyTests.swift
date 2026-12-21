@@ -14,6 +14,8 @@ final class ReasoningLevelPolicyTests: XCTestCase {
     /// The real sets, and the reason a family table cannot produce them.
     private let qwen38: [GenerateOptions.Reasoning] = [.off, .low, .medium, .xhigh]
     private let gptoss: [GenerateOptions.Reasoning] = [.off, .low, .medium, .high]
+    /// Its template has no off switch, so the engine reports no `.off`.
+    private let muse15: [GenerateOptions.Reasoning] = [.low, .medium, .high, .xhigh]
 
     // MARK: - What gets offered
 
@@ -87,30 +89,28 @@ final class ReasoningLevelPolicyTests: XCTestCase {
         }
     }
 
-    /// Off never becomes thinking. The clamp only ever rescues a request TO
-    /// think, so it must not manufacture one -- a user who turned reasoning
-    /// off and switched models did not ask for the highest available level.
+    /// Off stays off wherever a checkpoint offers it. One that does not offer
+    /// it thinks whatever it is sent, and `.off` ran Muse Glimmer 1.5 at its
+    /// highest level, so there the lowest is the closest to what was asked.
     ///
-    /// **THE THIRD CASE IS THE ONLY ONE THAT REACHES THE GUARD, and without
-    /// it the guard is untested dead code.** Found by mutation: deleting
-    /// `if wanted == .off { return .off }` left all 13 cases green, because
-    /// the first two pass sets that CONTAIN `.off` and are answered by the
-    /// containment check one line earlier. A set without `.off` is what makes
-    /// the guard load-bearing, and it is the exact input on which its absence
-    /// clamps a user who turned thinking off UP to the highest level going.
-    func testOffIsNeverClampedUpwards() {
+    /// The set without `.off` is the only one that reaches the guard: the
+    /// others are answered by the containment check before it. Without the
+    /// guard a user who turned thinking off gets the highest level going.
+    func testOffIsClampedOnlyToTheLowestLevelAndOnlyWhereItIsNotOffered() {
         XCTAssertEqual(ReasoningLevelPolicy.nearest(to: .off, in: qwen38), .off)
         XCTAssertEqual(ReasoningLevelPolicy.nearest(to: .off, in: [.off, .high]), .off)
-        XCTAssertEqual(
-            ReasoningLevelPolicy.nearest(to: .off, in: [.low, .high]), .off,
-            "a set without off must still not turn thinking on"
-        )
+        XCTAssertEqual(ReasoningLevelPolicy.nearest(to: .off, in: muse15), .low)
+        XCTAssertEqual(ReasoningLevelPolicy.nearest(to: .off, in: []), .off)
     }
 
-    /// The invariant that guard backstops, pinned where it is established:
-    /// every offered set contains `.off`, so a user always has a way back to
-    /// not thinking whatever the checkpoint.
-    func testEveryOfferedSetContainsOff() {
+    /// The picker passes the missing `.off` on rather than adding it back.
+    func testACheckpointThatCannotStopThinkingOffersNoOff() {
+        XCTAssertEqual(ReasoningLevelPolicy.offered(support: .level, efforts: muse15), muse15)
+    }
+
+    /// Everywhere else the menu opens at `.off`, so a user has a way back to
+    /// not thinking.
+    func testEveryOtherOfferedSetContainsOff() {
         let supports: [SessionInfo.ReasoningSupport?] = [
             nil, .level, .toggleOnly, SessionInfo.ReasoningSupport.none,
         ]
@@ -147,7 +147,7 @@ final class ReasoningLevelPolicyTests: XCTestCase {
     /// actually depends on -- `open(_:)` assigns the result straight to
     /// `reasoning`, so a value outside the menu would leave the picker blank.
     func testTheClampAlwaysLandsInsideTheOfferedSet() {
-        let sets: [[GenerateOptions.Reasoning]] = [qwen38, gptoss, [.off], [.off, .medium]]
+        let sets: [[GenerateOptions.Reasoning]] = [qwen38, gptoss, muse15, [.off], [.off, .medium]]
         for offered in sets {
             for wanted in GenerateOptions.Reasoning.allCases {
                 let landed = ReasoningLevelPolicy.nearest(to: wanted, in: offered)

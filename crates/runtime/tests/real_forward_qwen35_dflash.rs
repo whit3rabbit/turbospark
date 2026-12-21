@@ -649,6 +649,7 @@ fn speculative_reuse_fires_on_pure_continuation_and_refuses_a_lagging_drafter() 
     let vocab = VOCAB as usize;
     let mut runner = open(&dir, 2);
     runner.set_prefix_reuse(true);
+    assert!(!runner.supports_prefix_rewind());
 
     // Generation 1: prefill + prime, then two manual rounds, recording the
     // committed stream exactly as the loop's bookkeeping would.
