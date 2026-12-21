@@ -128,19 +128,20 @@ fn reasoning_levels_render_the_1_5_numbers() {
     );
 }
 
-/// Because `Off` and `XHigh` render identically, the accepted-levels probe
-/// collapses `XHigh` into `Off`. Pinned so a change to that dedupe (or to the
-/// template default) is noticed rather than silently relabelling a menu.
+/// `Off` renders the same prompt as `XHigh` here, so the accepted-levels
+/// probe reports `XHigh` and offers no `Off`: this template cannot stop
+/// thinking. Pinned on the shipped template so a change to that rule (or to
+/// the template default) is noticed rather than silently relabelling a menu.
 #[test]
-fn accepted_levels_collapse_xhigh_into_the_default() {
+fn accepted_levels_name_the_default_xhigh_and_offer_no_off() {
     let tok = load();
     assert_eq!(
         tok.accepted_reasoning_levels(),
         vec![
-            ReasoningEffort::Off,
             ReasoningEffort::Low,
             ReasoningEffort::Medium,
             ReasoningEffort::High,
+            ReasoningEffort::XHigh,
         ]
     );
 }
