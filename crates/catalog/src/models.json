@@ -581,11 +581,11 @@
           "chip": "Apple M4 Max",
           "context": 12288,
           "expert_cache_slots": 16,
-          "peak_footprint_mib": 588,
+          "peak_footprint_mib": 589,
           "decode_tok_s_min": 14.439,
-          "decode_tok_s_max": 17.11,
+          "decode_tok_s_max": 17.264,
           "measured_on": "2026-12-20",
-          "source": "this port, two fresh processes, AC; one of the six measured cases read 4.071 tok/s for an unknown reason and is excluded (docs/BENCHMARKS.md)"
+          "source": "this port, three fresh processes, AC; one of the nine measured cases read 4.071 tok/s for an unknown reason and is excluded (docs/BENCHMARKS.md)"
         }
       ],
       "notes": "A second checkpoint of the museGlimmer family, not a new one: the text trunk is 1.0's, the chat template is new. It reasons at strength xhigh by default and the template cannot turn that off, so greedy answers took 2,551 to 4,320 new tokens; its oracle runs at 12,288 context and an 8,192 budget. The vision tower samples its position table in ij order (visionUseIjPosEncoding), where 1.0 uses xy. docs/MUSEGLIMMER_VISION_PHASE0.md."

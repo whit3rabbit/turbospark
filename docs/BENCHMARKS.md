@@ -2608,24 +2608,48 @@ expert-cache slots (inert), per-token prefill. **12,288 context and an 8,192
 budget**: 1.5's template defaults to reasoning strength xhigh, so nothing here
 is comparable to 1.0's row at 8,192 / 2,048.
 
-| case | prompt | new | tok/s, run 1 | tok/s, run 2 | stop |
-|---|---|---|---|---|---|
-| short-explanation | 198 | 2,406 | 17.110 | 17.052 | endOfTurn |
-| medium-review | 560 | 4,596 | 15.642 | **4.071** | endOfTurn |
-| long-synthesis | 2,916 | 4,449 | 14.439 | 14.444 | endOfTurn |
+| case | prompt | new | tok/s, run 1 | tok/s, run 2 | tok/s, run 3 | stop |
+|---|---|---|---|---|---|---|
+| short-explanation | 198 | 2,406 | 17.110 | 17.052 | 17.264 | endOfTurn |
+| medium-review | 560 | 4,596 | 15.642 | **4.071** | 15.766 | endOfTurn |
+| long-synthesis | 2,916 | 4,449 | 14.439 | 14.444 | 14.488 | endOfTurn |
 
-Peak `phys_footprint` 584 and 588 MiB, replay +0.00 MiB.
+Peak `phys_footprint` 584, 588 and 589 MiB, replay +0.00 MiB. Run 3
+(2026-12-21) asserted the frozen row and passed.
 
 **The 4.071 is unexplained.** The cases before and after it in the same
-process match run 1, and macOS logged no thermal or sleep event. It is left
-out of the frozen floor (10.5 tok/s, 0.73 of the slowest other case).
+process match run 1, macOS logged no thermal or sleep event, and run 3 did
+not reproduce it. It is left out of the frozen floor (10.5 tok/s, 0.73 of the
+slowest other case).
 
 Quality, two fresh processes agreeing exactly: perplexity **4.6681**, greedy
 digest `13c10960df0401f2...`, sampled `dfbe8aa5db117ce5...`, 8-slot digest
 equal to the 16-slot one. The perplexity does not rank 1.5 against 1.0: their
 templates put different text in front of the reference answer.
 
+**The protocol prefills per token, so these peaks do not cover the batched
+prefill** that `turbospark-check`, the server and the app use for text prompts.
+A 1,665-token prompt through `turbospark-check` prefilled in 45.64 s (36.5
+tok/s) with it and 82.28 s (20.2 tok/s) with `TURBOSPARK_BATCHED_GEMV=0`, one
+run each.
+
 **Not measured:** cross-engine KL, power.
+
+**The QAD INT4 repack, 2026-12-21, one run of each gate, not frozen.**
+`seudonym/Muse-Glimmer-1.5-30B-QAD-INT4-MLX-4bit` @ `d9104ae7`, text-only
+install, through the same two targets:
+
+| | mlx-community | QAD |
+|---|---|---|
+| reference-answer perplexity | 4.6681 | 4.7311 |
+| peak footprint | 584 to 589 MiB | 588 MiB |
+| short-explanation | 2,406 new, 17.05 to 17.26 tok/s | 2,772 new, 16.974 tok/s |
+| medium-review | 4,596 new, 15.64 to 15.77 tok/s (one 4.07) | 4,691 new, 15.718 tok/s |
+| long-synthesis | 4,449 new, 14.44 to 14.49 tok/s | 4,036 new, 14.573 tok/s |
+
+Every case stopped on endOfTurn. The quality target fails on this install by
+design: its digests are the mlx-community row's. One short reference answer
+does not show which checkpoint is better.
 
 ## Humanizer 12B (dense Gemma 4, MLX INT8), first rows
 

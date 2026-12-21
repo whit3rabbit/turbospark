@@ -28,17 +28,22 @@ mod oracle_common;
 
 /// Per-chip rows, MOST SPECIFIC SUBSTRING FIRST.
 const BASELINES: &[oracle_common::ChipBaseline] = &[
-    // Two fresh processes, 2026-12-20, all cases endOfTurn, same token counts:
-    //   peak footprint     584 / 588 MiB, replay +0.00 MiB in both
-    //   short-explanation  17.110 / 17.052 tok/s, 2,406 new
-    //   medium-review      15.642 /  4.071 tok/s, 4,596 new
-    //   long-synthesis     14.439 / 14.444 tok/s, 4,449 new
+    // Three fresh processes, 2026-12-20/21, all cases endOfTurn, same token
+    // counts:
+    //   peak footprint     584 / 588 / 589 MiB, replay +0.00 MiB in each
+    //   short-explanation  17.110 / 17.052 / 17.264 tok/s, 2,406 new
+    //   medium-review      15.642 /  4.071 / 15.766 tok/s, 4,596 new
+    //   long-synthesis     14.439 / 14.444 / 14.488 tok/s, 4,449 new
     //
     // THE 4.071 IS LEFT OUT OF THE FLOOR AND IS NOT EXPLAINED. Only that one
     // measured case was slow: the cases before and after it in the same
-    // process match the first run to 0.4%, and macOS logged no thermal or
-    // sleep event. A floor under it could not catch a regression, so a rerun
-    // that hits the same slowdown fails here, and should be repeated.
+    // process match the first run to 0.4%, macOS logged no thermal or sleep
+    // event, and the third run did not reproduce it. A floor under it could
+    // not catch a regression, so a rerun that hits it fails here, and should
+    // be repeated.
+    //
+    // The protocol prefills per token, so the peak does not cover the batched
+    // prefill the CLI, server and app use for text prompts.
     //
     // KV is 13 full layers x 12,288 (156.0 MiB) plus 39 sliding layers x
     // 2,176 (82.9 MiB); the ~349 MiB left over is 1.0's residual too.
