@@ -14,6 +14,8 @@ when this file gets updated relative to the version bump and the tag.
 ## [Unreleased]
 
 ### Added
+- Muse-Glimmer 1.5 30B with image input, in the catalog as `museglimmer-1.5`
+  (tag `muse-glimmer1.5`), with frozen memory and quality gates.
 - Muse-Glimmer 1.5's vision tower can be read at install: its adapter and
   projection are BF16 instead of 4-bit, and its
   `vision_config.use_ij_pos_encoding` is stored in the manifest as

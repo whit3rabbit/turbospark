@@ -72,6 +72,7 @@ Dense models keep all layer weights in memory-mapped address space. Plan for the
 | `bonsai2` | Ternary-Bonsai 2 27B | MLX | 2-bit Hadamard-folded | ~8 GB | Hadamard transform preserves outliers | verified |
 | `qwen3vl-4b` | Qwen3-VL 4B Instruct | MLX | INT4 (group 64) | ~2.3 GB | Text trunk; combined install adds vision tower | verified |
 | `museglimmer` | Muse Glimmer 30B | MLX | INT4 (group 64) | ~16 GB | Centered norms, 52-layer hybrid stack | verified |
+| `museglimmer-1.5` | Muse Glimmer 1.5 30B with Vision | MLX | INT4 + BF16 tower | ~20 GB | Reasons at length before answering; combined text + vision tower | verified |
 | `humanizer-12b` | Humanizer 12B (Dense Gemma 4) | MLX | INT8 (group 64) | ~12.7 GB | Raw completion engine for text rewriting | verified |
 | `qwen25-7b-4bit` | Qwen2.5 7B Instruct | MLX | INT4 (group 64) | ~4.5 GB | Standard dense full-attention | verified |
 | `qwen25-7b-q3km` | Qwen2.5 7B Instruct | GGUF | Q3_K_M | ~4.2 GB | Official single-file GGUF | verified |

@@ -545,6 +545,52 @@
       "notes": "Muse Glimmer with its 50-block vision tower ingested into the same install (adapter and projection dequantized from 4-bit). The image processor lives in processor_config.json and the install writes it out as preprocessor_config.json. Prompts past the 2,048-token sliding window with an image were not tried; no text-quality or memory oracle was frozen for this row. docs/MUSEGLIMMER_VISION_PHASE0.md."
     },
     {
+      "alias": "museglimmer-1.5",
+      "released": "2026-12-10",
+      "upstream": "meta-models/Muse-Glimmer-1.5-30B",
+      "name": "Muse Glimmer 1.5 30B (MLX INT4, group 64) with vision tower",
+      "family": "museGlimmer",
+      "source": {
+        "kind": "mlx",
+        "repo": "mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit",
+        "revision": "1ede117ae1ba2dc0b9fa8bc840bf5bd809d6b607",
+        "file": null
+      },
+      "sidecars": {
+        "repo": null,
+        "revision": null,
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json",
+          "preprocessor_config.json"
+        ]
+      },
+      "include_vision": true,
+      "download_bytes": 19514287992,
+      "install_bytes": 19542627085,
+      "status": "verified",
+      "gates": [
+        "museglimmer15_memory_oracle",
+        "museglimmer15_quality_gate",
+        "real CLI image runs (wide and tall shapes)"
+      ],
+      "measured": [
+        {
+          "chip": "Apple M4 Max",
+          "context": 12288,
+          "expert_cache_slots": 16,
+          "peak_footprint_mib": 588,
+          "decode_tok_s_min": 14.439,
+          "decode_tok_s_max": 17.11,
+          "measured_on": "2026-12-20",
+          "source": "this port, two fresh processes, AC; one of the six measured cases read 4.071 tok/s for an unknown reason and is excluded (docs/BENCHMARKS.md)"
+        }
+      ],
+      "notes": "A second checkpoint of the museGlimmer family, not a new one: the text trunk is 1.0's, the chat template is new. It reasons at strength xhigh by default and the template cannot turn that off, so greedy answers took 2,551 to 4,320 new tokens; its oracle runs at 12,288 context and an 8,192 budget. The vision tower samples its position table in ij order (visionUseIjPosEncoding), where 1.0 uses xy. docs/MUSEGLIMMER_VISION_PHASE0.md."
+    },
+    {
       "alias": "flint",
       "released": "2026-10-21",
       "upstream": "RecursiveSI/flint-int4",

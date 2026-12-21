@@ -14,9 +14,18 @@ mod quality_common;
 
 const MUSE_ASSISTANT_PREFIX: &str = " to=user<|message|>";
 
-/// Per-chip rows, MOST SPECIFIC SUBSTRING FIRST. Empty until two fresh
-/// processes agree on the digests.
-const BASELINES: &[quality_common::ChipQuality] = &[];
+/// Per-chip rows, MOST SPECIFIC SUBSTRING FIRST.
+const BASELINES: &[quality_common::ChipQuality] = &[
+    // Two fresh processes agreed on every value. The constrained (8 slot)
+    // digest equals the greedy one, as it must on a dense model.
+    quality_common::ChipQuality {
+        brand_substr: "Apple M4 Max",
+        perplexity: 4.6681,
+        greedy_digest: "13c10960df0401f276095fac39d29cd2b7c6eb89df14c9829cc3fe5d5000d059",
+        sampled_digest: "dfbe8aa5db117ce50aaa378be0f272fe50ed856f0082b8f15f570019be3ef35d",
+        source: "this port, 2026-12-20, Apple M4 Max, AC, 4096 context, 16 slots",
+    },
+];
 
 #[test]
 #[ignore = "needs a real Muse-Glimmer-1.5-30B install via TURBOSPARK_MUSEGLIMMER15_INSTALL_DIR"]

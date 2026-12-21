@@ -2600,6 +2600,33 @@ entirely, where the performance arm never is. Full write-up:
 `docs/POWER_BASELINE.md`.
 
 
+### `Muse-Glimmer-1.5-30B` (MLX INT4), 2026-12-20
+
+`mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit` @ `1ede117a`, combined install
+with its vision tower, text cases only. Apple M4 Max, AC, release, 16
+expert-cache slots (inert), per-token prefill. **12,288 context and an 8,192
+budget**: 1.5's template defaults to reasoning strength xhigh, so nothing here
+is comparable to 1.0's row at 8,192 / 2,048.
+
+| case | prompt | new | tok/s, run 1 | tok/s, run 2 | stop |
+|---|---|---|---|---|---|
+| short-explanation | 198 | 2,406 | 17.110 | 17.052 | endOfTurn |
+| medium-review | 560 | 4,596 | 15.642 | **4.071** | endOfTurn |
+| long-synthesis | 2,916 | 4,449 | 14.439 | 14.444 | endOfTurn |
+
+Peak `phys_footprint` 584 and 588 MiB, replay +0.00 MiB.
+
+**The 4.071 is unexplained.** The cases before and after it in the same
+process match run 1, and macOS logged no thermal or sleep event. It is left
+out of the frozen floor (10.5 tok/s, 0.73 of the slowest other case).
+
+Quality, two fresh processes agreeing exactly: perplexity **4.6681**, greedy
+digest `13c10960df0401f2...`, sampled `dfbe8aa5db117ce5...`, 8-slot digest
+equal to the 16-slot one. The perplexity does not rank 1.5 against 1.0: their
+templates put different text in front of the reference answer.
+
+**Not measured:** cross-engine KL, power.
+
 ## Humanizer 12B (dense Gemma 4, MLX INT8), first rows
 
 `humanizer-12b` (`cowWhySo/humanizer-12b-mlx-8bit` @ `baea046b`, a dense

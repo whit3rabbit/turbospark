@@ -26,9 +26,30 @@
 
 mod oracle_common;
 
-/// Per-chip rows, MOST SPECIFIC SUBSTRING FIRST. Empty until two readings on
-/// this machine agree: an unlisted chip reports tok/s without asserting it.
-const BASELINES: &[oracle_common::ChipBaseline] = &[];
+/// Per-chip rows, MOST SPECIFIC SUBSTRING FIRST.
+const BASELINES: &[oracle_common::ChipBaseline] = &[
+    // Two fresh processes, 2026-12-20, all cases endOfTurn, same token counts:
+    //   peak footprint     584 / 588 MiB, replay +0.00 MiB in both
+    //   short-explanation  17.110 / 17.052 tok/s, 2,406 new
+    //   medium-review      15.642 /  4.071 tok/s, 4,596 new
+    //   long-synthesis     14.439 / 14.444 tok/s, 4,449 new
+    //
+    // THE 4.071 IS LEFT OUT OF THE FLOOR AND IS NOT EXPLAINED. Only that one
+    // measured case was slow: the cases before and after it in the same
+    // process match the first run to 0.4%, and macOS logged no thermal or
+    // sleep event. A floor under it could not catch a regression, so a rerun
+    // that hits the same slowdown fails here, and should be repeated.
+    //
+    // KV is 13 full layers x 12,288 (156.0 MiB) plus 39 sliding layers x
+    // 2,176 (82.9 MiB); the ~349 MiB left over is 1.0's residual too.
+    oracle_common::ChipBaseline {
+        brand_substr: "Apple M4 Max",
+        footprint_ceiling_mib: 700,
+        // 0.73 of the slowest clean case, the margin 1.0's row takes.
+        tok_s_floor: 10.5,
+        source: "this port, 2026-12-20, Apple M4 Max, AC, 12288 context, 8192 budget",
+    },
+];
 
 /// 1.0's ceiling plus 50 MiB for the wider window: the 13 full-attention
 /// layers hold 12,288 rows instead of 8,192, which is 52 MiB more KV. The 39
@@ -51,5 +72,16 @@ fn real_muse_glimmer_15_install_peak_footprint_and_throughput_hold() {
         UNKNOWN_CHIP_CEILING_MIB,
         MUSE15_MAX_CONTEXT,
         MUSE15_MAX_NEW,
+    );
+}
+
+/// The catalog half of this row, checked offline on every `cargo test`.
+#[test]
+fn the_baselines_agree_with_the_catalogs_measured_rows() {
+    oracle_common::assert_agrees_with_catalog(
+        "museglimmer-1.5",
+        BASELINES,
+        MUSE15_MAX_CONTEXT,
+        turbospark_bench::protocol::PROTOCOL_EXPERT_CACHE_SLOTS as u32,
     );
 }

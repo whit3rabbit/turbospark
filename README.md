@@ -279,6 +279,7 @@ Dense models do not stream, so budget roughly the on-disk size plus KV and scrat
 | Qwen2.5 7B Instruct | INT4 / Q3_K_M / Q4_K_M | MLX + GGUF | ~4-5 GB | |
 | Qwen3-VL 4B Instruct | INT4 (group 64) | MLX | ~2.3 GB | text trunk, with image input via the combined deepstack install (~2.9 GB) |
 | Muse Glimmer 30B | INT4 (group 64) | MLX | ~16 GB | |
+| Muse Glimmer 1.5 30B (`museglimmer-1.5`) | INT4 (group 64) + BF16 tower | MLX | ~20 GB | reasons at length before answering; image input included |
 | Humanizer 12B (dense Gemma 4, `humanizer-12b`) | INT8 (group 64) | MLX | ~12.7 GB | raw-completion rewriter behind [Humanize](#humanize), no chat template |
 | Spark-X2.5 4B | Q4_K_M | GGUF | ~2.6 GB | |
 | LFM3 1.7B (`lfm3-1.7b`, `lfm3-1.7b-q8`) | INT4 (group 64) / Q8_0 | MLX + GGUF | ~1.0 / 1.8 GB | dense hybrid of gated short-conv and attention layers; chunked prefill on the INT4 install only |
@@ -298,7 +299,7 @@ Vision intake is per-family, and each tower is gated on a real checkpoint throug
 | LLaVA-1.5 7B | GGUF trunk plus `pull-vision --repo llava-hf/llava-1.5-7b-hf` | CLIP tower; [`docs/LLAVA_VISION_PHASE0.md`](docs/LLAVA_VISION_PHASE0.md) |
 | Pixtral 12B (`pixtral12b`) | GGUF trunk plus `pixtral12b-vision-tower` sidecar | [`docs/PIXTRAL_VISION_PHASE0.md`](docs/PIXTRAL_VISION_PHASE0.md) |
 | MiniCPM-V 4.7 35B-A3B (`minicpm-v47-35b-mxfp4`) | combined install | 448-area global view only, detail slices are refused; [`docs/MINICPMV_VISION_PHASE0.md`](docs/MINICPMV_VISION_PHASE0.md) |
-| Muse Glimmer 30B (`museglimmer-vision`) | combined install | [`docs/MUSEGLIMMER_VISION_PHASE0.md`](docs/MUSEGLIMMER_VISION_PHASE0.md) |
+| Muse Glimmer 30B (`museglimmer-vision`), 1.5 (`museglimmer-1.5`) | combined install | [`docs/MUSEGLIMMER_VISION_PHASE0.md`](docs/MUSEGLIMMER_VISION_PHASE0.md) |
 | DeepSeek-VL2-tiny (`dsvl2-tiny-vision-tower`) | MLX trunk plus tower sidecar | SigLIP tower with dynamic tiling; [`docs/DEEPSEEK_VL2_VISION_PHASE0.md`](docs/DEEPSEEK_VL2_VISION_PHASE0.md) |
 
 New checkpoints are not automatically supported just because their architecture name matches. The catalog probe checks the checkpoint header, tokenizer sidecars, tensor types, and memory shape before installation. Read [`docs/MODELS.md`](docs/MODELS.md) before adding a model outside the catalog.
