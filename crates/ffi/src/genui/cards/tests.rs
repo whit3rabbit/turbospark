@@ -259,6 +259,77 @@ fn a_repair_that_is_no_better_is_not_used() {
     }
 }
 
+/// `a` and `c` do not parse; `b` and `d` draw a wrong number.
+const FOUR: &str = r#"root = Col([a, b, c, d])
+$p = 250000
+$r = 0.06
+$n = 30
+a = Text("Monthly " + ($p * $r / 12) / (1 - (1 + $r / 12)^(-12 * $n)))
+b = Text("Total " + $p * (1 + $r)^$n)
+c = Text("Interest " + ($p * (1 + $r)^$n - $p))
+d = Text("Halved " + $p * 0.5^($n / 10))"#;
+
+/// Merging leaves out what does not parse, so an answer with nothing in it
+/// used to give back the card without `a` and `c`, as a repair.
+#[test]
+fn a_repair_that_removes_content_is_not_used() {
+    for reply in [
+        "",
+        "I cannot help with that.",
+        "a = Text(\"Monthly \" + (1 + $r)^(-12 * $n))",
+        "root = Col([b, d])",
+        "root = Col([a, b, d])",
+        "a = null\nc = null\nroot = Col([b, d])",
+        // Fixes one figure and drops another, so as many are drawn as before.
+        "root = Col([a, c, d])\na = Text(\"Monthly\")",
+        "root = Col([b, d])\nb = Text(\"Total\")\nd = Text(\"Halved\")",
+    ] {
+        assert_eq!(
+            apply_repair(FOUR, reply, Some(UTC)).unwrap(),
+            None,
+            "{reply}"
+        );
+    }
+}
+
+#[test]
+fn a_partial_repair_keeps_the_statements_it_did_not_fix() {
+    let reply = "a = Text(\"Monthly\")\nb = Text(\"Total\")";
+    let fixed = apply_repair(FOUR, reply, Some(UTC)).unwrap().unwrap();
+    for line in FOUR.lines().filter(|l| !l.starts_with(['a', 'b'])) {
+        assert!(fixed.contains(line), "lost {line:?} in:\n{fixed}");
+    }
+    let r = rendered(&fixed, None);
+    assert_eq!(
+        r["root"]["props"]["children"][0]["props"]["text"],
+        "Monthly"
+    );
+    // Still broken, and still says so.
+    assert!(repair_prompt(&fixed, Some(UTC)).unwrap().is_some());
+}
+
+#[test]
+fn a_full_repair_applies_as_a_patch_inline_or_for_a_broken_number() {
+    let patch = r#"a = Text("Monthly " + @Payment($p, $r * 100 / 12, 12 * $n))
+b = Text("Total " + $p * @Pow(1 + $r, $n))
+c = Text("Interest " + ($p * @Pow(1 + $r, $n) - $p))
+d = Text("Halved " + $p * @Pow(0.5, $n / 10))"#;
+    let inline =
+        r#"root = Col([Text("Monthly"), Text("Total"), Text("Interest"), Text("Halved")])"#;
+    // A broken number draws nothing itself, so fixing it adds no element.
+    let number = "root = Col([t])\n$r = 2\nm = (1 + $r)^(-1 * $r)\nt = Text(\"Rate \" + m)";
+    for (card, reply) in [
+        (FOUR, patch),
+        (FOUR, inline),
+        (number, "m = @Pow(1 + $r, 2)"),
+    ] {
+        let fixed = apply_repair(card, reply, Some(UTC))
+            .unwrap()
+            .unwrap_or_else(|| panic!("not applied: {reply}"));
+        assert_eq!(repair_prompt(&fixed, Some(UTC)).unwrap(), None, "{fixed}");
+    }
+}
+
 #[test]
 fn old_and_new_programs_do_not_read_as_each_other() {
     let old = "root = Card(\"T\", [Slider(\"Rate\", $r, 0, 10)])\n$r = 1";
