@@ -212,7 +212,7 @@ Not optimized: one unpadded sequence per call, no Metal.
   `add_cross_attention`, `hidden_act` other than `gelu` (the tanh
   variants are unverified), prefixed (`bert.` / `roberta.`) tensor names,
   module lists other than Transformer, Pooling[, Normalize] (no Dense),
-  `include_prompt = false`, `do_lower_case = true`, quantization other
+  `include_prompt = false`, quantization other
   than affine 4/6/8-bit group 64, and per-layer quantization overrides.
 - Only the l-v2.0 Matryoshka width 256 and m-v1.5's 256 are checked.
   Other truncations are plain prefix-and-renormalize.

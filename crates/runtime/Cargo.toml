@@ -40,6 +40,8 @@ memmap2 = "0.9"
 # `gpu`, so a non-macOS build of this crate has nothing to call it from.
 turbospark-vision-io = { path = "../vision-io", version = "0.18.0" }
 half = "2"
+# The BERT / XLM-RoBERTa forward pass behind `encoder::TextEncoder`.
+turbospark-embeddings = { path = "../embeddings", version = "0.18.0", default-features = false, features = ["bert"] }
 # Core ML runner for the Parakeet, EmbeddingGemma2 and Unlimited OCR
 # pipelines in `src/coreml/`. The crate itself is portable (a stub off
 # macOS); the pipelines need audio and tokenizer, so they live here.
@@ -53,4 +55,4 @@ turbospark-repack = { path = "../repack", version = "0.18.0" }
 serde_json = "1"
 # Example-only: `embeddinggemma3_probe` runs the portable CPU EmbeddingGemma
 # port beside the Core ML runner for the backend benchmark.
-turbospark-embeddings = { path = "../embeddings", version = "0.18.0" }
+turbospark-embeddings = { path = "../embeddings", version = "0.18.0", features = ["embeddinggemma"] }

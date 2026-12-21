@@ -50,6 +50,15 @@ when this file gets updated relative to the version bump and the tag.
   refuse the whole checkpoint. A vision install of a checkpoint with a
   quantized tower is refused by name, and a `--repo` pull of one installs
   text-only with a warning that says vision is left out and why.
+- `turbospark-server` opens BERT embedding models (BGE, arctic-embed v1). It
+  used to refuse them because their tokenizer has no chat tokens.
+- BERT and XLM-RoBERTa embedding models run on the portable encoder in
+  `turbospark-embeddings`, with the same vectors as the scalar one. Passages
+  run over 30 times faster, short queries several times faster. Text is cut to
+  the model's own limit, as sentence-transformers does. A text over the limit
+  used to fail its whole batch (BGE), and arctic-embed-l-v2.0 dropped
+  everything past 512 of its 8192 tokens, so re-embed stored vectors of longer
+  texts from that model.
 - Card repair no longer removes parts of a card. When the model's answer was
   empty or fixed only some of a card's errors, the parts that did not parse
   were deleted and the shorter card was kept as repaired. They now stay as

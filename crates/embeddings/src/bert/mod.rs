@@ -250,6 +250,7 @@ pub struct BertEmbedder {
     prompts: BTreeMap<String, String>,
     default_prompt_name: Option<String>,
     max_seq_length: usize,
+    do_lower_case: bool,
     truncate_dim: Option<usize>,
 }
 
@@ -288,27 +289,22 @@ fn read_module_list(dir: &Path) -> Result<(String, bool)> {
     Ok((entries[1].path.clone(), normalize))
 }
 
-/// `max_seq_length` as sentence-transformers 5.1.2 resolves it: the
-/// first `sentence_*_config.json` that exists, else
+/// `max_seq_length` and `do_lower_case` as sentence-transformers 5.1.2
+/// resolves them: from the first `sentence_*_config.json` that exists. The
+/// length falls back to
 /// `min(max_position_embeddings, tokenizer.model_max_length)` where an
 /// absent `model_max_length` is transformers' effectively infinite
 /// default.
-fn read_max_seq_length(dir: &Path, config: &BertConfig) -> Result<usize> {
+fn read_text_rules(dir: &Path, config: &BertConfig) -> Result<(usize, bool)> {
     let limit = config.max_position_embeddings;
+    let mut do_lower_case = false;
     if let Some(path) = ST_CONFIG_FILES
         .iter()
         .map(|f| dir.join(f))
         .find(|p| p.is_file())
     {
         let v = read_json(&path)?;
-        if v.get("do_lower_case").and_then(Value::as_bool) == Some(true) {
-            return Err(EmbeddingError::Unsupported {
-                why: format!(
-                    "{}: do_lower_case = true is not implemented",
-                    path.display()
-                ),
-            });
-        }
+        do_lower_case = v.get("do_lower_case").and_then(Value::as_bool) == Some(true);
         match v.get("max_seq_length") {
             None | Some(Value::Null) => {}
             Some(n) => {
@@ -325,7 +321,7 @@ fn read_max_seq_length(dir: &Path, config: &BertConfig) -> Result<usize> {
                         format!("{n} outside 1..=max_position_embeddings {limit}"),
                     ));
                 }
-                return Ok(n as usize);
+                return Ok((n as usize, do_lower_case));
             }
         }
     }
@@ -342,10 +338,11 @@ fn read_max_seq_length(dir: &Path, config: &BertConfig) -> Result<usize> {
     } else {
         None
     };
-    Ok(match model_max {
+    let max_seq_length = match model_max {
         Some(m) if m < limit as f64 => m as usize,
         _ => limit,
-    })
+    };
+    Ok((max_seq_length, do_lower_case))
 }
 
 impl BertEmbedder {
@@ -358,14 +355,19 @@ impl BertEmbedder {
 
     /// [`load`](Self::load) with the pooling supplied by the caller, for a
     /// directory whose Pooling module config is missing and that
-    /// [`known_conversion`] does not recognize.
+    /// [`known_conversion`] does not recognize. `modules.json` may be missing
+    /// too (a plain transformers checkpoint); the vector is then normalized.
     pub fn load_with_pooling(dir: impl AsRef<Path>, pooling: PoolingConfig) -> Result<Self> {
         Self::load_inner(dir.as_ref(), Some(pooling))
     }
 
     fn load_inner(dir: &Path, explicit: Option<PoolingConfig>) -> Result<Self> {
         let config = BertConfig::from_json(&read_json(&dir.join("config.json"))?)?;
-        let (pool_path, normalize) = read_module_list(dir)?;
+        let (pool_path, normalize) = if explicit.is_some() && !dir.join("modules.json").exists() {
+            ("1_Pooling".to_owned(), true)
+        } else {
+            read_module_list(dir)?
+        };
         let prompt_file = PromptConfig::from_dir(dir)?;
         let pool_config = dir.join(&pool_path).join("config.json");
         let layout = if pool_config.is_file() {
@@ -421,7 +423,7 @@ impl BertEmbedder {
         } else {
             None
         };
-        let max_seq_length = read_max_seq_length(dir, &config)?;
+        let (max_seq_length, do_lower_case) = read_text_rules(dir, &config)?;
         if let Some(t) = &tokenizer {
             if max_seq_length <= t.prefix.len() + t.suffix.len() {
                 return Err(bad_config(
@@ -453,6 +455,7 @@ impl BertEmbedder {
             prompts,
             default_prompt_name: prompt_file.default_prompt_name,
             max_seq_length,
+            do_lower_case,
             truncate_dim: None,
         })
     }
@@ -545,7 +548,11 @@ impl BertEmbedder {
             })?;
         let prompt = self.resolve_prompt(prompt_name)?;
         let full = format!("{prompt}{text}");
-        tok.encode(py_strip(&full), self.max_seq_length)
+        let text = py_strip(&full);
+        if self.do_lower_case {
+            return tok.encode(&text.to_lowercase(), self.max_seq_length);
+        }
+        tok.encode(text, self.max_seq_length)
     }
 
     /// Embeds `text` with the default prompt (none for arctic-embed), as
