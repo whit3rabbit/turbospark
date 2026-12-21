@@ -25,8 +25,8 @@ when this file gets updated relative to the version bump and the tag.
   from `quantization_config` when `quantization` is absent. A text-only
   install ignores the vision tower's own quantization entries, which used to
   refuse the whole checkpoint. A vision install of a checkpoint with a
-  quantized tower is refused by name, and so is a `--repo` pull of one,
-  since its tower bytes ask for vision.
+  quantized tower is refused by name, and a `--repo` pull of one installs
+  text-only with a warning that says vision is left out and why.
 
 ## [0.18.0] - 2026-12-20
 
