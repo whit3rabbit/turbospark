@@ -194,6 +194,7 @@ pub fn parse_gemma4_vision_config(json: &str) -> Result<VisionConfig, Gemma4Erro
         image_token_id: ri("image_token_id")?,
         video_token_id: ri("video_token_id")?,
         tower: VisionTowerKind::Gemma4,
+        use_ij_pos_encoding: false,
     };
     if !SUPPORTED_DEPTHS.contains(&vision.depth) {
         return Err(bad(format!(

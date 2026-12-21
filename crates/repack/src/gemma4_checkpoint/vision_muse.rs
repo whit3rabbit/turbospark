@@ -3,14 +3,18 @@
 //! The checkpoint splits its vision side across three prefixes and the reader
 //! here treats them as ONE tower:
 //!
-//! | source prefix | what | dtype on `Muse-Glimmer-30B-4bit` |
-//! |---|---|---|
-//! | `vision_tower.` | patch embedding, position table, `ln_pre`/`ln_post`, 50 blocks | BF16 |
-//! | `vision_adapter.` | `fc1` 6144 -> 4096, `fc2` 4096 -> 4096 | 4-bit affine, group 64 |
-//! | `vision_projection.` | 4096 -> the trunk's 6656 | 4-bit affine, group 64 |
+//! | source prefix | what | 1.0 (`Muse-Glimmer-30B-4bit`) | 1.5 (`Muse-Glimmer-1.5-30B-MLX-4bit`) |
+//! |---|---|---|---|
+//! | `vision_tower.` | patch embedding, position table, `ln_pre`/`ln_post`, 50 blocks | BF16 | BF16 |
+//! | `vision_adapter.` | `fc1` 6144 -> 4096, `fc2` 4096 -> 4096 | 4-bit affine, group 64 | BF16 |
+//! | `vision_projection.` | 4096 -> the trunk's 6656 | 4-bit affine, group 64 | BF16 |
 //!
-//! Every tensor lands as FP16 (the tower is FP16 end to end), so the adapter
-//! and projection are dequantized here and cost the runtime no kernel.
+//! Every tensor lands as FP16 (the tower is FP16 end to end), so a packed
+//! adapter and projection are dequantized here and cost the runtime no kernel,
+//! and BF16 ones are narrowed like the tower. Only those three matrices may be
+//! packed: a quantized tower tensor is refused (`check_muse_dtypes`), because
+//! the shared dequantizer would otherwise accept it silently and no published
+//! Muse checkpoint has been read with one.
 //!
 //! **q, k and v ARE FUSED AT INGEST.** The reference keeps three bias-ful
 //! `Linear`s per block; the runtime's fused-qkv matmul path reads one
@@ -80,6 +84,72 @@ pub const MUSE_SOURCE_PREFIXES: [&str; 3] =
 
 const BLOCK_PREFIX: &str = "vision_tower.layers.";
 
+/// The only source tensors that may arrive MLX-packed (`U32` with BF16
+/// `.scales`/`.biases`). Each may instead be plain BF16 (1.5).
+const MUSE_PACKABLE: [&str; 3] = [
+    "vision_adapter.fc1.weight",
+    "vision_adapter.fc2.weight",
+    "vision_projection.weight",
+];
+
+/// Refuses, before any bytes move, a quantized tensor where the tower must be
+/// float, an adapter or projection in any form but packed `U32` or BF16, and
+/// a `.scales`/`.biases` companion that does not belong to a packed adapter or
+/// projection weight. The walk skips companions when it lists bases, so
+/// without this a stray one would be dropped without a word.
+fn check_muse_dtypes(
+    shards: &Gemma4Shards<'_>,
+    expected: &BTreeSet<String>,
+) -> Result<(), Gemma4Error> {
+    let quantized_tower = |tensor: &str| Gemma4Error::UnsupportedTensor {
+        tensor: tensor.to_string(),
+        detail: "a quantized muse vision tower is not supported: the tower's blocks and \
+                 residents must be unquantized (BF16), and only vision_adapter.fc1, \
+                 vision_adapter.fc2 and vision_projection may be 4-bit packed"
+            .to_string(),
+    };
+    for name in expected {
+        let dtype = shards.info(name)?.dtype.as_str();
+        if MUSE_PACKABLE.contains(&name.as_str()) {
+            if !matches!(dtype, "U32" | "BF16") {
+                return Err(Gemma4Error::UnsupportedDtype {
+                    tensor: name.clone(),
+                    dtype: format!(
+                        "{dtype} (the muse adapter and projection are read as a 4-bit packed \
+                         U32 plane or as BF16)"
+                    ),
+                });
+            }
+        } else if dtype == "U32" {
+            return Err(quantized_tower(name));
+        }
+    }
+    for name in shards.names() {
+        if !MUSE_SOURCE_PREFIXES.iter().any(|p| name.starts_with(p)) {
+            continue;
+        }
+        let Some(base) = name
+            .strip_suffix(".scales")
+            .or_else(|| name.strip_suffix(".biases"))
+        else {
+            continue;
+        };
+        let weight = format!("{base}.weight");
+        if !MUSE_PACKABLE.contains(&weight.as_str()) {
+            return Err(quantized_tower(name));
+        }
+        if shards.info(&weight)?.dtype != "U32" {
+            return Err(Gemma4Error::UnsupportedTensor {
+                tensor: name.clone(),
+                detail: format!(
+                    "a quantization companion beside {weight}, which is not a packed U32 plane"
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Reads the whole tower. `vision_bases` is every `.weight`/`.bias` name under
 /// the three prefixes (the packed planes' `.scales`/`.biases` companions are
 /// read beside their weight and are not bases).
@@ -123,6 +193,7 @@ pub fn read_muse_vision_entries(
     if let Some(name) = expected.iter().find(|n| !present.contains(n.as_str())) {
         return Err(Gemma4Error::MissingTensor(name.clone()));
     }
+    check_muse_dtypes(shards, &expected)?;
 
     let mut lossy_conversion = Vec::new();
     let mut note_lossy = |name: &str, lossy: usize| {
@@ -267,6 +338,217 @@ mod tests {
         assert_eq!(per_block, 16);
         assert_eq!(per_block * 50 + MUSE_RESIDENT_TENSORS.len(), 809);
         assert_eq!(MUSE_BLOCK_SOURCES.len(), BLOCK_ROLES.len());
+    }
+
+    const HID: u64 = 16;
+    const INTER: u64 = 64;
+    /// The adapter's inner width; 64 so every packed plane is whole groups.
+    const PROJ: u64 = 64;
+    const OUT: u64 = 32;
+
+    fn tiny_vision() -> VisionConfig {
+        VisionConfig {
+            depth: 50,
+            hidden_size: HID as i64,
+            intermediate_size: INTER as i64,
+            num_heads: 2,
+            patch_size: 14,
+            temporal_patch_size: 2,
+            in_channels: 3,
+            spatial_merge_size: 2,
+            num_position_embeddings: 4,
+            out_hidden_size: OUT as i64,
+            tower: model_io::VisionTowerKind::MuseGlimmer,
+            ..VisionConfig::NONE
+        }
+    }
+
+    /// How the adapter and projection are stored, and what else to plant.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Form {
+        /// 1.0: 4-bit affine, group 64.
+        Packed,
+        /// 1.5: BF16.
+        Bf16,
+        /// 1.5 with a stray `.scales` beside a BF16 adapter weight.
+        Bf16WithStrayScales,
+        /// 1.0 with one tower block matrix quantized too.
+        PackedTowerBlock,
+        /// 1.5 with a projection one row short.
+        Bf16BadProjectionShape,
+    }
+
+    fn read(form: Form) -> Result<VisionRead, Gemma4Error> {
+        use crate::ranged_download::MemoryRangeSource;
+        use crate::safetensors_header::{parse_header, DEFAULT_MAX_HEADER_BYTES};
+        use crate::synthetic_tensors::{assemble_safetensors, bf16_vector, int4_triple, Tensor};
+        let shaped = |name: &str, shape: Vec<u64>, seed: u64| {
+            let n: u64 = shape.iter().product();
+            let mut t = bf16_vector(name, n as usize, 0.5, seed);
+            t.shape = shape;
+            t
+        };
+        let mut ts: Vec<Tensor> = Vec::new();
+        let mut bases: Vec<String> = Vec::new();
+        let mut push = |ts: &mut Vec<Tensor>, t: Vec<Tensor>, base: &str| {
+            ts.extend(t);
+            bases.push(base.to_string());
+        };
+        for layer in 0..50u64 {
+            for sources in MUSE_BLOCK_SOURCES {
+                for suffix in sources {
+                    let name = format!("{BLOCK_PREFIX}{layer}.{suffix}");
+                    let shape = match *suffix {
+                        s if s.ends_with("_proj.weight") || s == "attn.proj.weight" => {
+                            vec![HID, HID]
+                        }
+                        "mlp.fc1.weight" => vec![INTER, HID],
+                        "mlp.fc1.bias" => vec![INTER],
+                        "mlp.fc2.weight" => vec![HID, INTER],
+                        _ => vec![HID],
+                    };
+                    let t = if form == Form::PackedTowerBlock
+                        && layer == 3
+                        && *suffix == "mlp.fc2.weight"
+                    {
+                        int4_triple(&name, HID as usize, INTER as usize, 7)
+                    } else {
+                        vec![shaped(&name, shape, layer * 31 + suffix.len() as u64)]
+                    };
+                    push(&mut ts, t, &name);
+                }
+            }
+        }
+        let patch_dim = 2 * 3 * 14 * 14;
+        for (name, shape) in [
+            (
+                "vision_tower.patch_embedder.patch_embedding.weight",
+                vec![HID, patch_dim],
+            ),
+            (
+                "vision_tower.patch_embedder.position_embedding_table.weight",
+                vec![4, HID],
+            ),
+            ("vision_tower.ln_pre.weight", vec![HID]),
+            ("vision_tower.ln_pre.bias", vec![HID]),
+            ("vision_tower.ln_post.weight", vec![HID]),
+            ("vision_tower.ln_post.bias", vec![HID]),
+        ] {
+            push(&mut ts, vec![shaped(name, shape, 3)], name);
+        }
+        let merged = HID * 4;
+        let out_rows = if form == Form::Bf16BadProjectionShape {
+            OUT - 1
+        } else {
+            OUT
+        };
+        for (name, rows, cols) in [
+            ("vision_adapter.fc1.weight", PROJ, merged),
+            ("vision_adapter.fc2.weight", PROJ, PROJ),
+            ("vision_projection.weight", out_rows, PROJ),
+        ] {
+            let t = match form {
+                Form::Packed | Form::PackedTowerBlock => {
+                    int4_triple(name, rows as usize, cols as usize, 11)
+                }
+                _ => vec![shaped(name, vec![rows, cols], 5)],
+            };
+            push(&mut ts, t, name);
+        }
+        if form == Form::Bf16WithStrayScales {
+            ts.push(shaped(
+                "vision_adapter.fc1.scales",
+                vec![PROJ, merged / 64],
+                9,
+            ));
+        }
+        let blob = assemble_safetensors(&ts);
+        let header = parse_header(&blob, DEFAULT_MAX_HEADER_BYTES).unwrap();
+        let source = MemoryRangeSource::new(&blob);
+        let shards = Gemma4Shards::single(&header, &source);
+        let refs: Vec<&str> = bases.iter().map(String::as_str).collect();
+        let quant = Gemma4Quant {
+            default_bits: 4,
+            group_size: 64,
+            ..Default::default()
+        };
+        // Through the shared entry point, so the tower-kind dispatch is part of
+        // what is tested.
+        super::super::vision::read_vision_entries_quantized(
+            &shards,
+            &refs,
+            &tiny_vision(),
+            Some(&quant),
+        )
+    }
+
+    /// The refusal's text (`VisionRead` has no `Debug`, so no `unwrap_err`).
+    fn refused(form: Form) -> String {
+        match read(form) {
+            Ok(_) => panic!("expected a refusal"),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    /// A resident entry's name, dtype tag, shape and byte length.
+    type Resident = (String, u8, (u32, u32, u32, u32), usize);
+
+    fn residents(r: &VisionRead) -> Vec<Resident> {
+        r.entries
+            .iter()
+            .map(|e| match e {
+                ResidentEntrySpec::Raw(t) => (t.name.clone(), t.dtype, t.shape, t.bytes.len()),
+                _ => panic!("muse vision residents are raw FP16"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_packed_adapter_and_projection_of_1_0_dequantize_to_fp16() {
+        let r = read(Form::Packed).expect("1.0 form reads");
+        let res = residents(&r);
+        assert_eq!(res.len(), MUSE_RESIDENT_TENSORS.len());
+        let adapter = res
+            .iter()
+            .find(|e| e.0 == "vision.adapter.fc1.weight")
+            .expect("fc1");
+        assert_eq!(adapter.2, (PROJ as u32, (HID * 4) as u32, 0, 0));
+        assert_eq!(adapter.3, (PROJ * HID * 4 * 2) as usize, "FP16 bytes");
+        assert_eq!(r.blocks.experts.len(), 50);
+    }
+
+    #[test]
+    fn the_bf16_adapter_and_projection_of_1_5_narrow_to_the_same_layout() {
+        let bf16 = residents(&read(Form::Bf16).expect("1.5 form reads"));
+        let packed = residents(&read(Form::Packed).expect("1.0 form reads"));
+        assert_eq!(bf16, packed, "same names, dtypes, shapes and sizes");
+        let projection = bf16
+            .iter()
+            .find(|e| e.0 == "vision.projection.weight")
+            .expect("projection");
+        assert_eq!(projection.2, (OUT as u32, PROJ as u32, 0, 0));
+    }
+
+    #[test]
+    fn a_quantized_tower_block_is_refused_by_name() {
+        let err = refused(Form::PackedTowerBlock);
+        assert!(
+            err.contains("vision_tower.layers.3.mlp.fc2")
+                && err.contains("quantized muse vision tower"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_companion_beside_a_bf16_adapter_weight_is_refused() {
+        let err = refused(Form::Bf16WithStrayScales);
+        assert!(err.contains("vision_adapter.fc1.scales"), "{err}");
+    }
+
+    #[test]
+    fn a_bf16_projection_of_the_wrong_shape_is_still_refused() {
+        let err = refused(Form::Bf16BadProjectionShape);
+        assert!(err.contains("vision_projection.weight"), "{err}");
     }
 
     #[test]

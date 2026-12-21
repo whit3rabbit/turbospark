@@ -258,6 +258,15 @@ pub struct VisionConfig {
     /// almost exactly and nothing else (`docs/GEMMA4_VISION_PHASE0.md`), so
     /// every tower-specific path keys on this, never on a shape.
     pub tower: VisionTowerKind,
+    /// Muse-Glimmer only: sample the learned position table in `ij`
+    /// (height, width) order instead of the `xy` order the 1.0 checkpoint
+    /// was trained with. `vision_config.use_ij_pos_encoding`, true on
+    /// Muse-Glimmer 1.5. FALSE is the default on purpose: a 1.0 config has
+    /// no key, and a 1.0 install written before the field existed has none
+    /// in its manifest either, so both resolve to the trained `xy` order
+    /// without a repack (`docs/MUSEGLIMMER_VISION_PHASE0.md`). Every other
+    /// tower kind carries false and never reads it.
+    pub use_ij_pos_encoding: bool,
 }
 
 /// The vision tower architecture, `manifest.json`'s `visionTower`.
@@ -604,6 +613,7 @@ impl VisionConfig {
         image_token_id: 0,
         video_token_id: 0,
         tower: VisionTowerKind::QwenSiglip,
+        use_ij_pos_encoding: false,
     };
 
     /// Whether this install carries a tower at all. Every vision-conditional

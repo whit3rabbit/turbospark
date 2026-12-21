@@ -308,6 +308,7 @@ fn parse_clip_tower(
         image_token_id: image_token,
         video_token_id: 0,
         tower,
+        use_ij_pos_encoding: false,
     })
 }
 

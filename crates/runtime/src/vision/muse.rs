@@ -53,13 +53,33 @@ fn is_full_attention(block: usize, depth: usize) -> bool {
     (block + 1) % 4 == 0 || block + 1 == depth
 }
 
-/// The half-pixel bilinear position rows for a `t x h x w` patch grid, raster
-/// order, `[t * h * w, hidden]` F32. The reference's `_position_embeddings`.
+/// The half-pixel bilinear position rows for a `t x h x w` patch grid, in the
+/// order they are added to the raster-order patch rows, `[t * h * w, hidden]`
+/// F32. The reference's `_position_embeddings`.
 ///
 /// `table` is `[side * side, hidden]`. Per axis the sample centre is
 /// `(i + 0.5) * (side / n) - 0.5`; its floor and floor + 1 are the two taps; a
 /// tap outside `[0, side)` has weight zero (and is clamped for the gather).
-pub(crate) fn position_rows(table: &[f32], side: usize, hidden: usize, grid: GridThw) -> Vec<f32> {
+///
+/// `use_ij` selects the sampling order (`vision_config.use_ij_pos_encoding`):
+///
+/// - `true` (Muse-Glimmer 1.5): `ij`. The table row axis is sampled at `h`
+///   points and the column axis at `w`, and row `y * w + x` reads table
+///   point `(row_y, col_x)`, a plain bilinear resize.
+/// - `false` (1.0, and every install without the key): `xy`, the order the
+///   1.0 tower was trained with. mlx-vlm `0d3ed9eeaa` swaps height and width
+///   before building the grids, so the table row axis is sampled at `w`
+///   points and the column axis at `h`, flattened row-major into a
+///   `w x h` list and added AS IS to the `h x w` raster patches. Row `k`
+///   therefore reads table point `(row_{k / h}, col_{k % h})`: a re-flatten,
+///   not a transpose. On a square grid the two orders are identical.
+pub(crate) fn position_rows(
+    table: &[f32],
+    side: usize,
+    hidden: usize,
+    grid: GridThw,
+    use_ij: bool,
+) -> Vec<f32> {
     struct Axis {
         lo: usize,
         hi: usize,
@@ -85,12 +105,22 @@ pub(crate) fn position_rows(table: &[f32], side: usize, hidden: usize, grid: Gri
             })
             .collect()
     };
-    let (rows_ax, cols_ax) = (axis(grid.h), axis(grid.w));
+    // Sample counts along the table's (row, col) axes.
+    let (rows_ax, cols_ax) = if use_ij {
+        (axis(grid.h), axis(grid.w))
+    } else {
+        (axis(grid.w), axis(grid.h))
+    };
     let mut out = vec![0.0f32; grid.patches() * hidden];
+    let per_frame = grid.h * grid.w;
     for t in 0..grid.t {
-        for (y, ry) in rows_ax.iter().enumerate() {
-            for (x, cx) in cols_ax.iter().enumerate() {
-                let dst = &mut out[((t * grid.h + y) * grid.w + x) * hidden..][..hidden];
+        // Row-major over (table row sample, table col sample): `a * cols + b`
+        // is the destination row in both orders, which is what makes `xy` a
+        // re-flatten of the swapped grid rather than a transpose.
+        for (a, ry) in rows_ax.iter().enumerate() {
+            for (b, cx) in cols_ax.iter().enumerate() {
+                let k = t * per_frame + a * cols_ax.len() + b;
+                let dst = &mut out[k * hidden..][..hidden];
                 // The reference sums four taps in the order
                 // (lo, lo), (lo, hi), (hi, lo), (hi, hi) over (row, col).
                 for (r, wr) in [(ry.lo, ry.w_lo), (ry.hi, ry.w_hi)] {
@@ -413,6 +443,9 @@ pub(crate) struct MuseVisionTower {
     resident: MuseResident,
     /// `pos_embed.weight` decoded once, `[side * side, hidden]` F32.
     pos_table: Vec<f32>,
+    /// `VisionConfig::use_ij_pos_encoding`: the position table's sampling
+    /// order (false is the 1.0 `xy` order).
+    use_ij_pos_encoding: bool,
     sidecar_weights: Option<gpu::ResidentGpuWeights>,
     pub(crate) last_scratch_bytes: u64,
 }
@@ -528,6 +561,7 @@ impl MuseVisionTower {
             shape,
             resident,
             pos_table,
+            use_ij_pos_encoding: arch.vision.use_ij_pos_encoding,
             sidecar_weights: None,
             last_scratch_bytes: 0,
         })
@@ -626,7 +660,13 @@ impl MuseVisionTower {
                 .iter()
                 .map(|&v| half::f16::from_f32(v))
                 .collect();
-        let pos = position_rows(&self.pos_table, shape.pos_side, shape.hidden, grid);
+        let pos = position_rows(
+            &self.pos_table,
+            shape.pos_side,
+            shape.hidden,
+            grid,
+            self.use_ij_pos_encoding,
+        );
         let pos16: Vec<half::f16> = permute_units(&pos, shape.hidden, 1, &layout.unit_order)
             .iter()
             .map(|&v| half::f16::from_f32(v))
@@ -892,7 +932,7 @@ mod tests {
         let table: Vec<f32> = (0..4).flat_map(|r| [r as f32, r as f32]).collect();
         // Grid 4x4 over a 2x2 table: centres (i + 0.5) * 0.5 - 0.5 =
         // -0.25, 0.25, 0.75, 1.25.
-        let rows = position_rows(&table, 2, 2, GridThw::new(1, 4, 4));
+        let rows = position_rows(&table, 2, 2, GridThw::new(1, 4, 4), true);
         let at = |y: usize, x: usize| rows[(y * 4 + x) * 2];
         // Interior (0.25, 0.25): taps rows {0,1} x cols {0,1} at fractions
         // .25/.25 -> 0*.5625 + 1*.1875 + 2*.1875 + 3*.0625 = 0.75.
@@ -906,6 +946,68 @@ mod tests {
         // 0.75 per axis, so the value is 3 * 0.5625 = 1.6875, NOT the clamped
         // 3.0 an edge-replicating interpolation would give.
         assert!((at(3, 3) - 1.6875).abs() < 1e-5, "{}", at(3, 3));
+    }
+
+    /// Table value `2 * row + col` in both channels of a 2 x 2 table.
+    fn readable_table() -> Vec<f32> {
+        (0..4).flat_map(|r| [r as f32, r as f32]).collect()
+    }
+
+    fn first_channel(rows: &[f32]) -> Vec<f32> {
+        rows.chunks_exact(2).map(|r| r[0]).collect()
+    }
+
+    fn assert_rows(got: &[f32], want: &[f32]) {
+        assert_eq!(got.len(), want.len());
+        for (k, (g, w)) in got.iter().zip(want).enumerate() {
+            assert!((g - w).abs() < 1e-5, "row {k}: got {g}, want {w} ({got:?})");
+        }
+    }
+
+    /// Per-axis samples on a 2-entry table axis. n = 2: centres 0 and 1, each
+    /// exactly on a table entry. n = 3: centres -1/6, 1/2, 7/6, so
+    /// `{entry 0: 5/6}`, `{0: 1/2, 1: 1/2}`, `{1: 5/6}` (the off-table tap
+    /// has weight zero).
+    ///
+    /// `ij` on a 2 x 3 grid (h = 2, w = 3): table row sampled at 2 points,
+    /// column at 3, row `y * 3 + x` reads `(row_y, col_x)`:
+    /// y = 0: 0, (0 + 1) / 2, 5/6 * 1; y = 1: 5/6 * 2, (2 + 3) / 2, 5/6 * 3.
+    #[test]
+    fn position_rows_ij_is_a_plain_resize_on_a_non_square_grid() {
+        let rows = position_rows(&readable_table(), 2, 2, GridThw::new(1, 2, 3), true);
+        assert_rows(
+            &first_channel(&rows),
+            &[0.0, 0.5, 5.0 / 6.0, 5.0 / 3.0, 2.5, 2.5],
+        );
+    }
+
+    /// `xy` on the same 2 x 3 grid (mlx-vlm `0d3ed9eeaa`): table row sampled
+    /// at w = 3 points, column at h = 2, flattened as a 3 x 2 list and added
+    /// to the 2 x 3 raster patches as is, so row `k` reads
+    /// `(row_{k / 2}, col_{k % 2})`:
+    /// k = 0, 1: 5/6 * {0, 1}; k = 2, 3: (0 + 2) / 2, (1 + 3) / 2;
+    /// k = 4, 5: 5/6 * {2, 3}.
+    /// A transpose would give `[0, 1, 5/3, 5/6, 2, 5/2]` instead.
+    #[test]
+    fn position_rows_xy_reflattens_the_swapped_grid_on_a_non_square_grid() {
+        let rows = position_rows(&readable_table(), 2, 2, GridThw::new(1, 2, 3), false);
+        assert_rows(
+            &first_channel(&rows),
+            &[0.0, 5.0 / 6.0, 1.0, 2.0, 5.0 / 3.0, 2.5],
+        );
+    }
+
+    /// Both orders agree on a square grid, which is why the 1.0 bug was
+    /// invisible on square pages, and both tile every temporal frame.
+    #[test]
+    fn position_rows_orders_agree_on_a_square_grid_and_repeat_per_frame() {
+        let table = readable_table();
+        let ij = position_rows(&table, 2, 2, GridThw::new(2, 3, 3), true);
+        let xy = position_rows(&table, 2, 2, GridThw::new(2, 3, 3), false);
+        assert_eq!(ij, xy);
+        assert_eq!(ij[..18], ij[18..]);
+        let ij2 = position_rows(&table, 2, 2, GridThw::new(2, 2, 3), false);
+        assert_eq!(ij2[..12], ij2[12..]);
     }
 
     #[test]

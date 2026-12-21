@@ -228,6 +228,7 @@ pub fn parse_pixtral_vision_config(json: &str) -> Result<VisionConfig, Gemma4Err
         image_token_id: image_token,
         video_token_id: 0,
         tower: VisionTowerKind::Pixtral,
+        use_ij_pos_encoding: false,
     })
 }
 

@@ -801,6 +801,7 @@ mod tests {
             image_token_id: 128_815,
             video_token_id: 0,
             tower: VisionTowerKind::SigLip,
+            use_ij_pos_encoding: false,
         }
     }
 

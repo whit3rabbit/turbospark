@@ -149,6 +149,7 @@ pub fn parse_gemma4_unified_vision_config(json: &str) -> Result<VisionConfig, Ge
         image_token_id: int(&root, "image_token_id")?,
         video_token_id: int(&root, "video_token_id")?,
         tower: VisionTowerKind::Gemma4Unified,
+        use_ij_pos_encoding: false,
     })
 }
 

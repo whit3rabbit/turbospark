@@ -431,6 +431,7 @@ pub fn parse_lfm3_vl_vision_config(json: &str) -> Result<VisionConfig, Gemma4Err
         image_token_id: ri("image_token_id")?,
         video_token_id: ri("video_token_id")?,
         tower: VisionTowerKind::Lfm3Vl,
+        use_ij_pos_encoding: false,
     };
     if !SUPPORTED_DEPTHS.contains(&vision.depth) {
         return Err(bad(format!(

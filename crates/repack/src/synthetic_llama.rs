@@ -357,6 +357,7 @@ pub fn build_synthetic_idefics3_install(
         image_token_id: 200,
         video_token_id: 0,
         tower: model_io::VisionTowerKind::SigLipNaViT,
+        use_ij_pos_encoding: false,
     };
 
     let mut tower: Vec<SyntheticTowerTensor> = Vec::new();
@@ -493,6 +494,7 @@ pub fn build_synthetic_internvl_install(
         image_token_id,
         video_token_id: 0,
         tower: model_io::VisionTowerKind::InternViT,
+        use_ij_pos_encoding: false,
     };
 
     let mut tensors: Vec<Tensor> = Vec::new();

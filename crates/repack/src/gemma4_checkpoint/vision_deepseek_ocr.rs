@@ -256,6 +256,7 @@ pub fn parse_deepseek_ocr_vision_config(json: &str) -> Result<VisionConfig, Gemm
         image_token_id: DEEPSEEK_OCR_IMAGE_TOKEN_ID,
         video_token_id: 0,
         tower: VisionTowerKind::DeepseekOcr,
+        use_ij_pos_encoding: false,
     })
 }
 
