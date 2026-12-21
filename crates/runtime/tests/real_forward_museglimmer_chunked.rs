@@ -127,24 +127,39 @@ fn the_chunk_boundary_does_not_move_the_logits() {
     }
 }
 
-/// `TURBOSPARK_BATCHED_GEMV` must be REFUSED BY NAME on this family, never
-/// ignored. This seam names the chunk driver's RESIDENT GEMVs, which every
-/// family has -- this one's are even INT4-affine, the layout the M-row GEMM
-/// serves -- but that GEMM is wired in Gemma 4's driver alone, so silently
-/// running the per-token loop would measure the unbatched engine under the
-/// batched arm's label.
+/// `TURBOSPARK_BATCHED_GEMV=1` takes the batched arm, whose projections
+/// run once per micro-batch, and it must land on the sequential logits
+/// byte for byte at every chunk boundary: the exact arm promises
+/// bit-identity, not a distribution bound.
 #[test]
-fn the_batched_gemv_seam_is_refused_by_name_on_this_family() {
-    let mut runner = open_runner("batched-gemv-refused");
+fn the_batched_arm_is_byte_identical_to_the_sequential_one() {
+    let mut runner = open_runner("batched");
+    let expected = sequential_prefill(&mut runner, &PROMPT);
     runner.set_batched_gemv_prefill(true);
+    for chunk in [1usize, 2, 3, 7, 11] {
+        let actual = chunked_prefill(&mut runner, &PROMPT, chunk);
+        assert_eq!(
+            actual, expected,
+            "chunk span {chunk}: the batched arm moved the logits"
+        );
+    }
+}
 
-    let mut logits = vec![f16::from_f32(0.0); VOCAB as usize];
-    let err = runner
-        .prefill_chunk(&PROMPT, 0, &mut logits)
-        .expect_err("the batched resident-GEMV seam must be refused on this family");
-    let text = err.to_string();
-    assert!(
-        text.contains("TURBOSPARK_BATCHED_GEMV"),
-        "the refusal must name the seam the caller set; got {text}"
-    );
+/// A prompt longer than the sliding layers' ring (window 8 plus the chunk
+/// headroom), so a 16-row batch would wrap it. The driver must cut the batch
+/// at the wrap, and the rows written ahead of a row's own attention must
+/// never overwrite one still inside its window.
+#[test]
+fn the_batched_arm_survives_a_ring_wrap() {
+    let mut runner = open_runner("batched-wrap");
+    let prompt: Vec<i32> = (0..150).map(|i| ((i * 7 + 3) % VOCAB) as i32).collect();
+    let expected = sequential_prefill(&mut runner, &prompt);
+    runner.set_batched_gemv_prefill(true);
+    for chunk in [prompt.len(), 37] {
+        let actual = chunked_prefill(&mut runner, &prompt, chunk);
+        assert_eq!(
+            actual, expected,
+            "chunk span {chunk}: the batched arm moved the logits across the ring wrap"
+        );
+    }
 }

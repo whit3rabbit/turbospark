@@ -13,6 +13,11 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Added
+- Muse Glimmer prefill has a batched arm behind `TURBOSPARK_BATCHED_GEMV=1`.
+  Each projection runs once per 16-token micro-batch instead of once per
+  token, bit-identical to the per-token loop, which stays the default.
+
 ### Fixed
 - Muse Glimmer MLX intake reads checkpoints that spell the output head bare
   `lm_head.*` (the Muse Glimmer 1.5 QAD INT4 repack), and reads the MLX block
