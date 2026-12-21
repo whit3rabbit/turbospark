@@ -21,11 +21,31 @@ extension AppModel {
 
         let attemptID = UUID()
         chats[index].titleGenerationAttempted = true
+        // Named now rather than when the title request fails, because it can
+        // also be cancelled, lost to a quit, or never run (remote models).
+        // The chat stays unclaimed, so a generated title still replaces this.
+        if let placeholder = Self.placeholderTitle(from: firstUserMessage) {
+            chats[index].title = placeholder
+        }
         pendingTitleGenerationTokens[chatID] = attemptID
         pendingTitleGenerations.append(PendingAppTitleGeneration(
             chatID: chatID,
             attemptID: attemptID,
             firstUserMessage: firstUserMessage))
+    }
+
+    /// The first line of the user's message, or nil when it has no text of
+    /// its own (only an image) or opens with markup the app added.
+    static func placeholderTitle(from message: String) -> String? {
+        guard let line = message
+            .split(whereSeparator: \.isNewline)
+            .map({ $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") })
+            .first(where: { !$0.isEmpty }),
+            !line.hasPrefix("<")
+        else { return nil }
+        // Drops the rule around "--- Attachment: name ---" and heading marks.
+        let title = line.trimmingCharacters(in: CharacterSet(charactersIn: "-# "))
+        return title.isEmpty ? nil : String(title.prefix(AppTitleGeneration.titleCharacterLimit))
     }
 
     /// Starts title work only after the foreground turn has drained. Parked

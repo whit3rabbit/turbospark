@@ -18,6 +18,9 @@ when this file gets updated relative to the version bump and the tag.
   Chat". The model thinks even with reasoning off, which used up the title's
   64 tokens. The app now asks such a model again at its lowest reasoning
   level, with room to answer.
+- A new chat takes the first line of its first message as its title right away.
+  The generated title still replaces it. Before, a chat stayed "New Chat" when
+  no title could be generated.
 
 ## [0.18.0] - 2026-12-20
 
