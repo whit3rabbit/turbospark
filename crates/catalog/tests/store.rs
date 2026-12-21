@@ -7,6 +7,7 @@
 
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use turbospark_catalog::library::{
     parse_mount_table, Availability, LibraryMarker, LibraryRegistry, LocationEnv, MountSource,
@@ -25,6 +26,18 @@ fn temp_root(tag: &str) -> PathBuf {
     std::fs::remove_dir_all(&dir).ok();
     std::fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+/// Runs `f` with `root` as the default store. `set_default_root` is
+/// process-wide and this binary's tests run in parallel, so without the lock
+/// one relocation test moves the other's store.
+fn with_default_root<T>(root: PathBuf, f: impl FnOnce() -> T) -> T {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    set_default_root(Some(root)).unwrap();
+    let out = f();
+    set_default_root(None).unwrap();
+    out
 }
 
 fn row(alias: &str, path: &std::path::Path) -> InstalledModel {
@@ -327,11 +340,11 @@ fn relocating_the_default_store_verifies_and_rewrites_install_paths() {
     std::fs::write(&hub_cache_file, cached_hub_response).unwrap();
     let expected_source = source.canonicalize().unwrap();
 
-    set_default_root(Some(source.clone())).unwrap();
-    let outcome = turbospark_catalog::relocate_default_store(&destination, |done, total| {
-        assert!(done <= total);
+    let outcome = with_default_root(source.clone(), || {
+        turbospark_catalog::relocate_default_store(&destination, |done, total| {
+            assert!(done <= total);
+        })
     });
-    set_default_root(None).unwrap();
     let relocation = outcome.unwrap();
 
     assert_eq!(relocation.source, expected_source);
@@ -392,14 +405,14 @@ fn relocation_does_not_follow_a_destination_symlink_added_during_copy() {
     std::fs::write(&victim, "keep me").unwrap();
 
     let mut planted = false;
-    set_default_root(Some(source.clone())).unwrap();
-    let outcome = turbospark_catalog::relocate_default_store(&destination, |_, _| {
-        if !planted {
-            symlink(&victim, destination.join("models.json")).unwrap();
-            planted = true;
-        }
+    let outcome = with_default_root(source.clone(), || {
+        turbospark_catalog::relocate_default_store(&destination, |_, _| {
+            if !planted {
+                symlink(&victim, destination.join("models.json")).unwrap();
+                planted = true;
+            }
+        })
     });
-    set_default_root(None).unwrap();
 
     let error = outcome.unwrap_err();
     assert!(error.contains("without replacing an existing entry"));
