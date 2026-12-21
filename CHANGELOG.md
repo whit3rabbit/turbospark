@@ -18,6 +18,12 @@ when this file gets updated relative to the version bump and the tag.
   Chat". The model thinks even with reasoning off, which used up the title's
   64 tokens. The app now asks such a model again at its lowest reasoning
   level, with room to answer.
+- With Muse Glimmer 1.5, conversation compaction, `/recap`, meeting notes and
+  questions, image prompt Enhance, tool output reduction, card repair, the
+  goal check and the Agent (classifier) permission check get an answer instead
+  of an empty or cut-off one, for the same reason. The goal and permission
+  checks have time limits that this model can still exceed. The permission
+  check then asks you, as before.
 
 ## [0.18.0] - 2026-12-20
 

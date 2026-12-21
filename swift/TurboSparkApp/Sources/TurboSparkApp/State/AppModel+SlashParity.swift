@@ -547,7 +547,7 @@ extension AppModel {
             defer { isRecapping = false }
             guard let session else { return }
             do {
-                for try await event in session.generate(messages, options: options) {
+                for try await event in session.generateAnswer(messages, options: options) {
                     if case .content(let chunk) = event {
                         recapText += chunk
                     }

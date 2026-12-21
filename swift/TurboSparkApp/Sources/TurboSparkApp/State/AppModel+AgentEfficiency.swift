@@ -245,7 +245,7 @@ extension AppModel {
         options.maxNewTokens = 700
         var raw = ""
         do {
-            for try await event in session.generate(messages, options: options) {
+            for try await event in session.generateAnswer(messages, options: options) {
                 try Task.checkCancellation()
                 if case .content(let chunk) = event { raw += chunk }
             }
