@@ -139,7 +139,7 @@ public struct LocalModelToolClassifier: ToolCallClassifying {
             group.addTask {
                 var text = ""
                 do {
-                    for try await event in session.generate(messages, options: options) {
+                    for try await event in session.generateAnswer(messages, options: options) {
                         if case .content(let chunk) = event {
                             text += chunk
                         }

@@ -97,6 +97,12 @@ staging files changed.
   proposal from a chat that is not selected parks and replays when the chat is
   foreground, so nothing runs unattended in the background. Deferred items and
   the reasoning: `docs/designs/zcode-parity/ZP-23-concurrent-chats.md`.
+- Helper requests (titles, summaries, verdicts) that ask for reasoning `.off`
+  and read only `.content` call `session.generateAnswer` (`AppAnswerStream`),
+  never `session.generate`. Muse Glimmer's template cannot turn thinking off,
+  so a small cap ends inside the thinking and the helper gets nothing, with no
+  error. `AppAnswerStreamTests` pins which files may call `session.generate`,
+  and why.
 - Tool options in Chat vs Projects: In Chat (`interactionMode == .chat`), tools
   can be toggled on/off via `chatToolsEnabled` (persisted in `MacAppSettings`,
   default true, switched from the Tools chip popover below the prompt composer

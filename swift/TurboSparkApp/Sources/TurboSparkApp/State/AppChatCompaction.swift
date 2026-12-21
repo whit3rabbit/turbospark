@@ -441,7 +441,7 @@ extension AppModel {
                 summaryText = try await remoteSummary(chatID: chatID, messages: messages, options: options)
             } else if let session {
                 summaryText = try await consumeCompactionStream(
-                    session.generate(messages, options: options))
+                    session.generateAnswer(messages, options: options))
             } else if let summaryOverride {
                 summaryText = await summaryOverride(messages, options) ?? ""
                 try Task.checkCancellation()

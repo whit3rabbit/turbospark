@@ -88,7 +88,7 @@ extension AppModel {
             var options = GenerateOptions()
             options.reasoning = .off; options.temperature = 0.2; options.maxNewTokens = 1024
             var text = ""
-            for try await event in session.generate([.system(prompt.system), .user(prompt.user)], options: options) {
+            for try await event in session.generateAnswer([.system(prompt.system), .user(prompt.user)], options: options) {
                 try Task.checkCancellation()
                 if case .content(let delta) = event {
                     text += delta
@@ -149,7 +149,7 @@ extension AppModel {
         var options = GenerateOptions()
         options.reasoning = .off; options.temperature = 0.2; options.maxNewTokens = 768
         var text = ""
-        for try await event in session.generate([.system(system), .user(user)], options: options) {
+        for try await event in session.generateAnswer([.system(system), .user(user)], options: options) {
             try Task.checkCancellation()
             if case .content(let delta) = event { text += delta; progress(text) }
         }
