@@ -275,6 +275,68 @@ pub fn canonicalize_qwen4_header(
     Ok(true)
 }
 
+/// The `language_model.` spelling of a bare `muse_glimmer` head name, or
+/// `None` for every other name.
+///
+/// `seudonym/Muse-Glimmer-1.5-30B-QAD-INT4-MLX-4bit` writes the head as
+/// `lm_head.{weight,scales,biases}` where mlx-community's 1.0 and 1.5
+/// conversions write `language_model.lm_head.*`; every other text name
+/// matches. Only the head moves: a `model.*` trunk is a transformers export,
+/// which quantize-on-install renames (`canonicalize_muse_hf_headers`).
+pub fn muse_canonical_name(name: &str) -> Option<String> {
+    if name == "lm_head" {
+        return Some("language_model.lm_head".to_string());
+    }
+    name.strip_prefix("lm_head.")
+        .map(|tail| format!("language_model.lm_head.{tail}"))
+}
+
+/// Renames a bare `muse_glimmer` head onto the canonical namespace
+/// ([`muse_canonical_name`]) across ALL shards. Refuses a checkpoint that
+/// carries both spellings, even split over two shards (one head's planes
+/// would come from two places), and any rename that collides.
+///
+/// Returns whether anything was renamed.
+pub fn canonicalize_muse_headers(
+    headers: &mut [SafetensorsHeader],
+) -> Result<bool, super::config::Gemma4Error> {
+    let names = || headers.iter().flat_map(|h| h.tensors.keys());
+    let has_source = names().any(|n| muse_canonical_name(n).is_some());
+    if !has_source {
+        return Ok(false);
+    }
+    if names().any(|n| n == "language_model.lm_head" || n.starts_with("language_model.lm_head.")) {
+        return Err(super::config::Gemma4Error::Config(
+            "Muse Glimmer checkpoint spells its head both lm_head.* and \
+             language_model.lm_head.*"
+                .into(),
+        ));
+    }
+    // With the canonical spelling absent, a renamed name can only collide
+    // with another renamed one: the same head plane in two shards.
+    let mut seen = std::collections::BTreeSet::new();
+    for header in headers.iter_mut() {
+        let mut renamed = std::collections::BTreeMap::new();
+        for (name, info) in std::mem::take(&mut header.tensors) {
+            let canonical = match muse_canonical_name(&name) {
+                Some(canonical) => {
+                    if !seen.insert(canonical.clone()) {
+                        return Err(super::config::Gemma4Error::Config(format!(
+                            "Muse Glimmer head normalization creates duplicate tensor \
+                             {canonical}"
+                        )));
+                    }
+                    canonical
+                }
+                None => name,
+            };
+            renamed.insert(canonical, info);
+        }
+        header.tensors = renamed;
+    }
+    Ok(true)
+}
+
 /// Splits the plain MLX conversions' fused hyper-connection down projection
 /// into the two tensors the walk reads, by header rewrite alone.
 ///

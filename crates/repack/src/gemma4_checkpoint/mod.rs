@@ -42,13 +42,15 @@ mod vision_siglip;
 
 pub use classify::{
     canonicalize_deepseek_vl2_header, canonicalize_deepseek_vl2_quant, canonicalize_flint_header,
-    canonicalize_idefics3_header, canonicalize_internvl_header, canonicalize_qwen2_header,
-    canonicalize_qwen4_header, canonicalize_vision_header, classify_for_family, classify_gemma4,
-    drop_gemma4_unified_audio, split_qwen4_fused_hc_down, Gemma4Bucket, DFLASH_PREFIX, MTP_PREFIX,
-    VISION_INSTALL_PREFIX, VISION_PREFIX, VISION_SOURCE_PREFIXES,
+    canonicalize_idefics3_header, canonicalize_internvl_header, canonicalize_muse_headers,
+    canonicalize_qwen2_header, canonicalize_qwen4_header, canonicalize_vision_header,
+    classify_for_family, classify_gemma4, drop_gemma4_unified_audio, split_qwen4_fused_hc_down,
+    Gemma4Bucket, DFLASH_PREFIX, MTP_PREFIX, VISION_INSTALL_PREFIX, VISION_PREFIX,
+    VISION_SOURCE_PREFIXES,
 };
 pub use config::{
-    is_supported_affine_shape, parse_gemma4_config, parse_gemma4_quantization,
+    is_supported_affine_shape, muse_glimmer_quant_block, muse_glimmer_quantized_tower_module,
+    parse_gemma4_config, parse_gemma4_quantization, parse_muse_glimmer_quantization,
     parse_qwen4_quantization, parse_qwen_gdn_dense_quantization, qwen4_admits_affine_shape,
     qwen_gdn_dense_admits_affine_shape, reexpressed_affine_bits, Gemma4Error, Gemma4Quant,
     QuantMode, AFFINE_1BIT_GROUP_SIZE, AFFINE_2BIT_GROUP_SIZE, AFFINE_GROUP_SIZE,

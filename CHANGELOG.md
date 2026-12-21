@@ -26,6 +26,13 @@ when this file gets updated relative to the version bump and the tag.
   non-square images (`ij` instead of the trained `xy`, mlx-vlm
   `0d3ed9eeaa`). Existing installs pick up the fix without a repack. Checked
   against the reference transcription, not yet on a real install.
+- Muse Glimmer MLX intake reads checkpoints that spell the output head bare
+  `lm_head.*` (the Muse Glimmer 1.5 QAD INT4 repack), and reads the MLX block
+  from `quantization_config` when `quantization` is absent. A text-only
+  install ignores the vision tower's own quantization entries, which used to
+  refuse the whole checkpoint. A vision install of a checkpoint with a
+  quantized tower is refused by name, and a `--repo` pull of one installs
+  text-only.
 
 ## [0.18.0] - 2026-12-20
 
