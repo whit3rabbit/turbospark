@@ -13,6 +13,7 @@ The `muse_glimmer` decode flow for `RealForwardRunner`: a dense 52-layer GQA sta
 - `encode_mlp_block` [mlp.rs:encode_mlp_block]: pre-FFN centered norm, gate/up, SiLU multiply, down, post-FFN centered norm, residual add
 - `RealForwardRunner::prefill_chunk_real_muse` [prefill.rs:prefill_chunk_real_muse]: chunked prefill in `MAX_PREFILL_BATCH` micro-batches
 - `prefill_micro_batch_muse_inner` [prefill.rs:prefill_micro_batch_muse_inner]: one command buffer for all layers of the micro-batch; head only on the last chunk
+- `encode_layer_batched` [prefill_batched.rs:encode_layer_batched]: one layer over M rows: the eight projections as M-row GEMMs, the per-token norm, RoPE and attention kernels row by row
 
 ## Invariants
 - Positions must be sequential against `kv.position()` and token ids below vocab [mod.rs:produce_real_muse_inner, prefill.rs:prefill_micro_batch_muse_inner]
@@ -26,7 +27,8 @@ The `muse_glimmer` decode flow for `RealForwardRunner`: a dense 52-layer GQA sta
 - Full layers are NoPE: `fullRopeTheta` must be 0 and `ropeTheta` positive; rope runs only on sliding layers [state.rs:RealMuseState::build, attn.rs:encode_attention_block]
 - q/k norm weights must not exist in the install (no-scale norms); all other per-layer tensors, lm_head, norm and embedding must exist at open [state.rs:RealMuseState::build]
 - `QK_SCALE_FACTOR` is kept separate from `attention_scale`, not folded in [state.rs:QK_SCALE_FACTOR]
-- `TURBOSPARK_BATCHED_GEMV` prefill is refused by name [prefill.rs:prefill_chunk_real_muse]
+- A text prompt takes the batched prefill arm, bit-identical to the per-token loop; an image prompt, a TurboQuant-quantized layer, the FFN census, `TURBOSPARK_INT4_MMA8=verify` or a ring too small for the batch keeps the loop, as does `TURBOSPARK_BATCHED_GEMV=0`, and `=1` refuses those by name (image prompts excepted) [prefill_batched.rs:muse_takes_batched_prefill, muse_batched_refusal]
+- A batch is cut where a sliding ring wraps [prefill.rs:prefill_chunk_real_muse]
 - Producer returns softcapped raw logits and the caller's slice length must equal vocab [mod.rs:produce_real_muse_inner]
 
 ## Side Effects

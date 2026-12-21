@@ -19,9 +19,15 @@ when this file gets updated relative to the version bump and the tag.
 - Muse-Glimmer 1.5's vision tower can be read at install: its adapter and
   projection are BF16 instead of 4-bit, and its
   `vision_config.use_ij_pos_encoding` is stored in the manifest as
-  `visionUseIjPosEncoding`. A
-  1.5 install pulled by 0.18.0 or earlier lacks that key, reads as the 1.0
-  order, and must be pulled again.
+  `visionUseIjPosEncoding`. A 1.5 install pulled by 0.18.0 or earlier lacks
+  that key, reads as the 1.0 order, and must be pulled again.
+
+### Changed
+- Muse Glimmer text prompts prefill through a batched arm: each projection
+  runs once per 16-token micro-batch instead of once per token, bit-identical
+  to the per-token loop. On an M4 Max with Muse Glimmer 1.5 it prefilled 2.46x
+  faster (22.6 to 55.6 tok/s). Image prompts and a quantized KV cache keep the
+  per-token loop, and `TURBOSPARK_BATCHED_GEMV=0` restores it everywhere.
 
 ### Fixed
 - Muse-Glimmer 1.5 vision refused every image tried with "the FP16 tower
@@ -37,7 +43,7 @@ when this file gets updated relative to the version bump and the tag.
   install ignores the vision tower's own quantization entries, which used to
   refuse the whole checkpoint. A vision install of a checkpoint with a
   quantized tower is refused by name, and a `--repo` pull of one installs
-  text-only.
+  text-only with a warning that says vision is left out and why.
 
 ## [0.18.0] - 2026-12-20
 

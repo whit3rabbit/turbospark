@@ -53,6 +53,7 @@
 mod attn;
 mod mlp;
 mod prefill;
+mod prefill_batched;
 mod state;
 
 pub(crate) use state::RealMuseState;

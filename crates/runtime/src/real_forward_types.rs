@@ -327,7 +327,8 @@ impl DecodeScratch {
             // decoded different tokens (qwen3moe-sweep-20261029) with no
             // moe_kl gate run, so it stays on Barrier with the families that
             // have no gqa verdict or whose shapes the kernel cannot serve
-            // (MiniMax M2, gpt-oss, Gemma 4, Muse-Glimmer, DeepSeek).
+            // (MiniMax M2, gpt-oss, Gemma 4, DeepSeek). Muse-Glimmer has a
+            // paired win but no KL gate, so it stays on Barrier too.
             // `Qwen4Exp` (24 Q over 2 KV at head_dim 256 on REAP-288, a group
             // of 12 run as two sub-groups of 6; 16 over 2 on the 35B-A3B)
             // takes it on a user decision over noise-level evidence: kernel

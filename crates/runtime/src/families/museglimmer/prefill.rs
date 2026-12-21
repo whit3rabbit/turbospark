@@ -25,17 +25,20 @@
 //! The three-sliding/one-full window, the centered-vs-plain norm split, NoPE
 //! on full layers and the attention output gate all need no new logic here:
 //! they are already correct per-token in `attn.rs`/`mlp.rs`/`mod.rs`, and
-//! attention stays per-token and unbatched in this driver
-//! (`TURBOSPARK_BATCHED_GEMV` is REFUSED by name, never silently ignored), so
 //! the sliding-window ring is addressed by `position` exactly as the
 //! sequential decode path already does it.
+//!
+//! A text prompt takes the batched arm (`prefill_batched.rs`): the
+//! projections run once per micro-batch instead of once per token,
+//! bit-identical to this loop. This loop serves image prompts, installs the
+//! batched arm refuses, and `TURBOSPARK_BATCHED_GEMV=0`.
 
 use std::time::Instant;
 
 use foundation::LogitValue;
 
 use super::state::{OUTPUT_MULTIPLIER, POST_NORM_EPS, RMS_EPS};
-use super::{attn, layer_tensor, mlp};
+use super::{attn, layer_tensor, mlp, prefill_batched};
 use crate::real_forward::RealForwardRunner;
 use crate::real_forward_dispatch::{encode_embed_any, encode_gemv_any};
 use crate::real_forward_types::{RealForwardError, MAX_PREFILL_BATCH};
@@ -57,29 +60,24 @@ impl RealForwardRunner {
                 "prefill_chunk called with an empty chunk".to_string(),
             ));
         }
-        // REFUSED BY NAME rather than ignored. This seam names the driver's
-        // RESIDENT GEMVs, which every family has (this one's are INT4
-        // affine, so the request is doubly plausible here); the M-row GEMM
-        // is wired in Gemma 4's driver alone (step 6), so running the
-        // per-token loop anyway would measure the unbatched engine under
-        // the batched arm's label (crate Gotcha 22's rule).
-        if self.batched_gemv_prefill {
-            return Err(RealForwardError::Unsupported(
-                "TURBOSPARK_BATCHED_GEMV is not wired for this family: the M-row \
-                 resident GEMM exists in the gemma4 chunked driver alone \
-                 (INT4-affine), and this driver keeps every resident GEMV per \
-                 token"
-                    .to_string(),
-            ));
+        let batched = self.muse_takes_batched_prefill()?;
+        if batched {
+            self.ensure_muse_prefill_batch()?;
         }
         let mut offset = 0usize;
         while offset < tokens.len() {
-            let take = (tokens.len() - offset).min(MAX_PREFILL_BATCH);
+            let mut take = (tokens.len() - offset).min(MAX_PREFILL_BATCH);
+            if batched {
+                // An M-row projection writes consecutive slots, so a batch
+                // stops where a sliding-window ring wraps.
+                take = take.min(self.muse_ring_run(start_position + offset));
+            }
             let last = offset + take == tokens.len();
             self.prefill_micro_batch_muse(
                 &tokens[offset..offset + take],
                 start_position + offset,
                 last,
+                batched,
                 logits,
             )?;
             offset += take;
@@ -92,10 +90,12 @@ impl RealForwardRunner {
         tokens: &[i32],
         start_position: usize,
         want_head: bool,
+        batched: bool,
         logits: &mut [LogitValue],
     ) -> Result<(), RealForwardError> {
         let started = Instant::now();
-        let result = self.prefill_micro_batch_muse_inner(tokens, start_position, want_head, logits);
+        let result =
+            self.prefill_micro_batch_muse_inner(tokens, start_position, want_head, batched, logits);
         self.phases.calls += tokens.len() as u64;
         self.phases.total_nanos += started.elapsed().as_nanos() as u64;
         result
@@ -106,6 +106,7 @@ impl RealForwardRunner {
         tokens: &[i32],
         start_position: usize,
         want_head: bool,
+        batched: bool,
         logits: &mut [LogitValue],
     ) -> Result<(), RealForwardError> {
         let arch = self.arch.clone();
@@ -185,7 +186,30 @@ impl RealForwardRunner {
             self.ffn_hist.as_ref(),
         );
 
+        if batched {
+            foundation::engaged!("batched_gemv");
+        }
         for layer in 0..arch.num_layers as usize {
+            if batched {
+                prefill_batched::encode_layer_batched(
+                    context,
+                    &pass,
+                    &prefill_batched::LayerBatch {
+                        weights,
+                        index,
+                        arch: &arch,
+                        muse,
+                        scratch,
+                        kv,
+                        steering,
+                        resid_capture,
+                        layer,
+                        start_position,
+                        m,
+                    },
+                )?;
+                continue;
+            }
             let input_norm = norm_view(
                 weights,
                 index,

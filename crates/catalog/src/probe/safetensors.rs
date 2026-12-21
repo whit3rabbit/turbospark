@@ -268,14 +268,8 @@ pub fn evaluate_config(
         repack::parse_gemma4_quantization(config_text)
     };
     if family == ModelFamily::MuseGlimmer {
-        if let Ok(Some((name, bits, group))) =
-            repack::muse_glimmer_quantized_tower_module(config_text)
-        {
-            report.warnings.push(format!(
-                "the vision tower is quantized ({name} is {bits}-bit at group {group}) and \
-                 the Muse tower installs from BF16 weights only, so this checkpoint installs \
-                 text-only"
-            ));
+        if let Ok(Some(warning)) = crate::stream::muse_text_only_warning(config_text) {
+            report.warnings.push(warning);
         }
     }
     let family_admits = |name: &str, bits: u32, gs: u32| {

@@ -588,6 +588,11 @@ pub(crate) fn stream_mlx(
     // the answer and they are in hand by this line. A catalog row's `false`
     // is an answer too, so this is gated on `plan.vision_from_bytes`.
     enable_bytes_detected_vision(plan, family, &mut arch, &headers, &config_text)?;
+    if family == ModelFamily::MuseGlimmer && plan.vision_from_bytes {
+        if let Some(warning) = muse_text_only_warning(&config_text)? {
+            progress(&format!("warning: {warning}"));
+        }
+    }
     if arch.vision.is_active() {
         install_vision_preprocessor(plan, family, dir, client)?;
     }
@@ -962,6 +967,20 @@ fn parse_vision_for_family(
     }
 }
 
+/// Why a Muse checkpoint installs without its vision tower, or `None` when
+/// the tower is one this port reads. One sentence for the probe report and
+/// the install log, so a pull cannot drop vision silently.
+pub(crate) fn muse_text_only_warning(config_text: &str) -> Result<Option<String>, String> {
+    let tower =
+        repack::muse_glimmer_quantized_tower_module(config_text).map_err(|e| e.to_string())?;
+    Ok(tower.map(|(name, bits, group)| {
+        format!(
+            "this model installs without vision: its vision tower is quantized ({name} is \
+             {bits}-bit at group {group}) and the Muse tower installs from BF16 weights only"
+        )
+    }))
+}
+
 /// Detect a combined vision tower from the checkpoint's BYTES and enable it
 /// on the architecture passed to the streamed writer (ROADMAP P2.9).
 ///
@@ -1025,13 +1044,10 @@ fn enable_bytes_detected_vision(
         return Ok(());
     }
     // A Muse checkpoint whose tower is quantized (the QAD INT4 repack) has
-    // no tower reader here; inferred intent installs its text trunk, where
-    // an explicit vision request is refused by the quantization parse.
-    if family == ModelFamily::MuseGlimmer
-        && repack::muse_glimmer_quantized_tower_module(config_text)
-            .map_err(|e| e.to_string())?
-            .is_some()
-    {
+    // no tower reader here. Inferred intent installs its text trunk, and the
+    // caller warns; an explicit vision request is refused by the quantization
+    // parse.
+    if family == ModelFamily::MuseGlimmer && muse_text_only_warning(config_text)?.is_some() {
         return Ok(());
     }
     // An InternVL wrapper's tower prefixes are its OWN (`vision_model.` /
@@ -2831,9 +2847,9 @@ mod tests {
 
     use super::{
         download_cache_for_install, enable_bytes_detected_vision, enable_requested_vision,
-        immutable_download_cache, refuse_gemma4_unified_sidecar, refuse_mage_vl_sidecar,
-        refuse_minicpm_sidecar, retain_complete_shard_set, shard_names_for_prefixes,
-        write_vision_preprocessor,
+        immutable_download_cache, muse_text_only_warning, refuse_gemma4_unified_sidecar,
+        refuse_mage_vl_sidecar, refuse_minicpm_sidecar, retain_complete_shard_set,
+        shard_names_for_prefixes, write_vision_preprocessor,
     };
     use crate::{Catalog, InstallPlan};
     use model_io::ModelFamily;
@@ -3017,7 +3033,8 @@ mod tests {
     /// The QAD INT4 Muse repack quantizes its tower at group 32, which has no
     /// reader here. A `--repo` pull infers vision from the tower bytes, so
     /// it must stay text-only rather than read the tower at the trunk's width
-    /// or refuse a checkpoint whose trunk installs.
+    /// or refuse a checkpoint whose trunk installs, and the warning must say
+    /// vision is left out and why.
     #[test]
     fn a_probe_driven_muse_pull_over_a_quantized_tower_stays_text_only() {
         let config =
@@ -3037,6 +3054,17 @@ mod tests {
         )
         .unwrap();
         assert!(!arch.vision.is_active(), "a quantized tower is not enabled");
+
+        let warning = muse_text_only_warning(config).unwrap().unwrap();
+        assert!(warning.contains("without vision"), "{warning}");
+        assert!(warning.contains("group 32"), "{warning}");
+        // The report printed before the pull carries the same sentence.
+        let repo = crate::hf::RepoRef::new("owner/model", "main");
+        let report = crate::evaluate_config(config, &repo, None).unwrap();
+        assert!(report.warnings.contains(&warning), "{:?}", report.warnings);
+        // A Muse checkpoint with an unquantized tower keeps its vision.
+        let plain = r#"{"quantization": {"group_size": 64, "bits": 4, "mode": "affine"}}"#;
+        assert_eq!(muse_text_only_warning(plain).unwrap(), None);
     }
 
     /// `mlx-community/Qwen4-35B-A3B-4bit` nests its tower under the trunk
