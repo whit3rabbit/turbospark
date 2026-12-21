@@ -44,6 +44,10 @@ when this file gets updated relative to the version bump and the tag.
   refuse the whole checkpoint. A vision install of a checkpoint with a
   quantized tower is refused by name, and a `--repo` pull of one installs
   text-only with a warning that says vision is left out and why.
+- Card repair no longer removes parts of a card. When the model's answer was
+  empty or fixed only some of a card's errors, the parts that did not parse
+  were deleted and the shorter card was kept as repaired. They now stay as
+  written, and an answer that drops parts of the card is refused.
 - Chats with Muse Glimmer 1.5 get an automatic title instead of staying "New
   Chat". The model thinks even with reasoning off, which used up the title's
   64 tokens. The app now asks such a model again at its lowest reasoning
