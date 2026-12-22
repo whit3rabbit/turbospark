@@ -15,7 +15,7 @@ private final class FakeEngine: VoiceCallDeciderEngine, @unchecked Sendable {
     var cancels: Int { lock.lock(); defer { lock.unlock() }; return _cancels }
     var runs: Int { lock.lock(); defer { lock.unlock() }; return _runs }
     func complete(_ messages: [ChatMessage], options: GenerateOptions) async throws -> String {
-        lock.lock(); _runs += 1; lock.unlock()
+        lock.withLock { _runs += 1 }
         if let hold { await hold.wait() }
         return reply
     }

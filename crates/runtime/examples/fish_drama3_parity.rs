@@ -603,13 +603,13 @@ fn compare_dirs(a: &Path, b: &Path) -> Result<Summary, String> {
             }
             for r in 0..rows {
                 layer_rows += 1;
-                for l in 0..layers {
+                for (l, layer_total) in layer_overlap[..layers].iter_mut().enumerate() {
                     let at = (r * layers + l) * k;
                     let o = overlap(&ua[at..at + k], &ub[at..at + k]);
                     router_pairs += 1;
                     router_overlap += o;
                     router_exact += usize::from(o == k);
-                    layer_overlap[l] += o;
+                    *layer_total += o;
                     if let Some(&m) = margins.get(r * layers + l) {
                         let bkt = bucket_of(&MARGIN_BUCKETS, f64::from(m), true);
                         m_pairs[bkt] += 1;
@@ -820,14 +820,14 @@ fn router_isolation(dump: &Path) -> Result<String, String> {
         if gaps.len() != rows * layers {
             return Err(format!("{}: margin_f32 has the wrong size", case.name));
         }
-        for p in 0..rows * layers {
+        for (p, &gap) in gaps.iter().enumerate() {
             let s = p * k..(p + 1) * k;
             rounding.add(&used[s.clone()], &f32s[s.clone()]);
             quant.add(&f32s[s.clone()], &int8[s.clone()]);
             total.add(&used[s.clone()], &int8[s.clone()]);
             let b = GAPS
                 .iter()
-                .position(|&(_, bound)| f64::from(gaps[p]) < bound)
+                .position(|&(_, bound)| f64::from(gap) < bound)
                 .unwrap_or(GAPS.len() - 1);
             let o = overlap(&f32s[s.clone()], &int8[s]);
             g_pairs[b] += 1;

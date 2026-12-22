@@ -302,8 +302,10 @@ fn main() {
         built == unique.len()
     ));
     fs::write(registry_path, registry).unwrap();
+    // Not `cargo:warning`: this is the success path, and a line on every build
+    // hides the real warnings above. Read it with `cargo build -vv`.
     println!(
-        "cargo:warning=Bundled Metal libraries: {built}/{} shader compositions, {total_bytes} bytes (Metal 3.1, macOS 14)",
+        "Bundled Metal libraries: {built}/{} shader compositions, {total_bytes} bytes (Metal 3.1, macOS 14)",
         unique.len()
     );
 }

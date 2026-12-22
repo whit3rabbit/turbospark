@@ -26,6 +26,9 @@ path = "src/bin/model.rs"
 [[bin]]
 name = "turbospark-image"
 path = "src/bin/image.rs"
+# The `turbospark-image` library documents to the same path, so `cargo doc`
+# would overwrite one with the other.
+doc = false
 
 [[bin]]
 name = "turbospark-music"

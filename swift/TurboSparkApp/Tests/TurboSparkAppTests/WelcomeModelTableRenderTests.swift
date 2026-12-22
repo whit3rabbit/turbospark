@@ -109,11 +109,17 @@ final class WelcomeModelTableRenderTests: XCTestCase {
             host.layoutSubtreeIfNeeded()
             host.displayIfNeeded()
             try? await Task.sleep(nanoseconds: 50_000_000)
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            spinMainRunLoop()
         }
         host.frame.size.height = host.fittingSize.height
         host.layoutSubtreeIfNeeded()
         return host
+    }
+
+    /// Synchronous on purpose: `RunLoop.run(until:)` is unavailable directly
+    /// inside an async function.
+    private func spinMainRunLoop() {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
     }
 
     private func draw(_ host: NSHostingView<AnyView>, name: String) throws -> NSBitmapImageRep {
