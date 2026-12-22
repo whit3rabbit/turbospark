@@ -16,7 +16,7 @@ path = "src/lib.rs"
 compute = { package = "turbospark-compute", path = "../compute", version = "0.18.0" }
 foundation = { package = "turbospark-core", path = "../core", version = "0.18.0" }
 model_io = { package = "turbospark-model-io", path = "../model-io", version = "0.18.0" }
-ndarray = "0.16"
+ndarray = "0.17"
 png = "0.18"
 rayon = "1"
 serde = { version = "1", features = ["derive"] }

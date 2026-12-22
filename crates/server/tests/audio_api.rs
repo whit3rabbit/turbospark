@@ -1634,8 +1634,14 @@ mod realtime {
         let fake = Fake::new();
         let base = spawn(&fake).await;
         let mut socket = connect(&base, "model=stt-test", Some(KEY)).await.unwrap();
-        socket.send(Message::Binary(pcm16(8_000))).await.unwrap();
-        socket.send(Message::Binary(pcm16(8_000))).await.unwrap();
+        socket
+            .send(Message::Binary(pcm16(8_000).into()))
+            .await
+            .unwrap();
+        socket
+            .send(Message::Binary(pcm16(8_000).into()))
+            .await
+            .unwrap();
         socket
             .send(Message::Text(r#"{"type":"commit"}"#.into()))
             .await
@@ -1653,7 +1659,10 @@ mod realtime {
             .unwrap();
         assert_eq!(json_reply(&mut socket).await["type"], "error");
 
-        socket.send(Message::Binary(pcm16(100))).await.unwrap();
+        socket
+            .send(Message::Binary(pcm16(100).into()))
+            .await
+            .unwrap();
         socket
             .send(Message::Text(r#"{"type":"commit"}"#.into()))
             .await
@@ -1673,7 +1682,7 @@ mod realtime {
             .await
             .unwrap();
         let frame: Vec<u8> = (0..400).flat_map(|_| 0.25f32.to_le_bytes()).collect();
-        socket.send(Message::Binary(frame)).await.unwrap();
+        socket.send(Message::Binary(frame.into())).await.unwrap();
         socket
             .send(Message::Text(r#"{"type":"commit"}"#.into()))
             .await
@@ -1681,7 +1690,10 @@ mod realtime {
         assert_eq!(json_reply(&mut socket).await["type"], "complete");
         assert_eq!(fake.transcribed.lock().unwrap()[0].samples.len(), 400);
 
-        socket.send(Message::Binary(vec![0, 0, 0])).await.unwrap();
+        socket
+            .send(Message::Binary(vec![0, 0, 0].into()))
+            .await
+            .unwrap();
         assert_eq!(json_reply(&mut socket).await["type"], "error");
     }
 

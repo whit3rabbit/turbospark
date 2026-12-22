@@ -356,7 +356,7 @@ pub fn build_router_with_options(state: impl Into<ServerState>, options: RouterO
         .route("/v1/messages", post(messages::messages))
         .route("/v1/messages/count_tokens", post(messages::count_tokens))
         .route("/v1/models", get(handler::models))
-        .route("/v1/models/:model", get(handler::model_detail))
+        .route("/v1/models/{model}", get(handler::model_detail))
         .route("/v1/embeddings", post(embeddings::embeddings))
         .route("/api/tags", get(ollama::tags))
         .route("/api/version", get(ollama::version))
@@ -448,15 +448,15 @@ fn audio_router() -> Router<ServerState> {
         .route("/v1/audio/speech", post(audio::speech))
         .route("/v1/audio/generate", post(audio::generate))
         .route(
-            "/v1/audio/jobs/:id",
+            "/v1/audio/jobs/{id}",
             get(audio::get_job).delete(audio::delete_job),
         )
-        .route("/v1/audio/jobs/:id/result", get(audio::get_job_result))
+        .route("/v1/audio/jobs/{id}/result", get(audio::get_job_result))
         .route(
             "/v1/audio/models",
             get(audio::list_models).post(audio::load_model),
         )
-        .route("/v1/audio/models/:id", delete(audio::delete_model))
+        .route("/v1/audio/models/{id}", delete(audio::delete_model))
         .layer(axum::extract::DefaultBodyLimit::max(
             audio::MAX_AUDIO_UPLOAD_BYTES,
         ))
