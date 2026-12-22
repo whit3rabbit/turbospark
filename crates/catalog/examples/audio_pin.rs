@@ -12,7 +12,6 @@
 //! file except `.mlpackage/` sources is listed: Core ML loads the compiled
 //! `.mlmodelc` beside them. Run the audio network test after adding a row.
 
-use sha2::{Digest, Sha256};
 use turbospark_catalog::{Client, RepoRef};
 
 const USAGE: &str = "usage: audio_pin <owner/repo> <revision|main> [prefix ...]";
@@ -71,7 +70,7 @@ fn run() -> Result<(), String> {
                         bytes.len()
                     ));
                 }
-                format!("{:x}", Sha256::digest(&bytes))
+                model_io::hash_data(&bytes)
             }
         };
         assets.push((path.to_string(), size, sha256));

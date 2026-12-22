@@ -19,4 +19,4 @@ half = "2"
 [dev-dependencies]
 # `humanizer.rs`'s fingerprint test: the vendored instruction must reproduce
 # the publisher's SHA-256 prefix byte for byte.
-sha2 = "0.10"
+sha2 = "0.11"

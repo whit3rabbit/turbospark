@@ -89,4 +89,4 @@ serde_json = "1"
 # the only way to prove `ts_server_start` actually served a request, rather
 # than merely constructing a `Router`. Same spec as `crates/server`'s own
 # dev-dependency.
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }

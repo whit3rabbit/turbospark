@@ -4,7 +4,6 @@
 //! on whether the Hub reports LFS metadata, not on size: the OCR
 //! `tokenizer.json` is a 9.98 MB plain git blob.
 
-use sha2::{Digest, Sha256};
 use turbospark_catalog::{Client, EmbeddingCatalog, OcrCatalog, PinnedAsset, RepoRef};
 
 fn check(client: &Client, alias: &str, repo: RepoRef, assets: &[PinnedAsset]) {
@@ -31,12 +30,7 @@ fn check(client: &Client, alias: &str, repo: RepoRef, assets: &[PinnedAsset]) {
                 .get_bounded(&repo.file_url(&asset.path), 16 * 1024 * 1024)
                 .unwrap();
             assert_eq!(bytes.len() as u64, asset.size, "{}", asset.path);
-            assert_eq!(
-                format!("{:x}", Sha256::digest(&bytes)),
-                asset.sha256,
-                "{}",
-                asset.path
-            );
+            assert_eq!(model_io::hash_data(&bytes), asset.sha256, "{}", asset.path);
             fetched += asset.size;
         }
     }

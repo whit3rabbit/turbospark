@@ -2773,7 +2773,6 @@ fn validate_assets(assets: &[AudioAsset]) -> Result<(), String> {
 }
 fn validate_frontend(frontend: &AudioFrontendProvenance) -> Result<(), String> {
     use audio::tts::kokoro::frontend::bundled as files;
-    use sha2::{Digest, Sha256};
     // Bundled pins remain separate from upstream byte hashes after ASCII JSON
     // transcoding. Both participate in the persisted catalog identity.
     let provenance: serde_json::Value =
@@ -2817,7 +2816,7 @@ fn validate_frontend(frontend: &AudioFrontendProvenance) -> Result<(), String> {
         )?;
         if !paths.insert(&resource.path)
             || resource.bundled_size != bundled[index].len() as u64
-            || resource.bundled_sha256 != format!("{:x}", Sha256::digest(bundled[index]))
+            || resource.bundled_sha256 != model_io::hash_data(&bundled[index])
         {
             return Err(
                 "Kokoro frontend bundled resource is missing, changed or duplicated".into(),
@@ -2826,7 +2825,7 @@ fn validate_frontend(frontend: &AudioFrontendProvenance) -> Result<(), String> {
     }
     let license_bytes = files::MISAKI_RS_MIT_LICENSE;
     if frontend.bundled_license_size != license_bytes.len() as u64
-        || frontend.bundled_license_sha256 != format!("{:x}", Sha256::digest(license_bytes))
+        || frontend.bundled_license_sha256 != model_io::hash_data(license_bytes)
     {
         return Err("Kokoro bundled frontend license differs from its pin".into());
     }
@@ -2837,7 +2836,6 @@ fn asset_fingerprint(
     frontend: &Option<AudioFrontendProvenance>,
     install_subdir: Option<&str>,
 ) -> Result<String, String> {
-    use sha2::{Digest, Sha256};
     let mut ordered = assets.to_vec();
     ordered.sort_by(|a, b| a.path.cmp(&b.path));
     // The layout joins the hash only when set, so every row without one
@@ -2847,7 +2845,7 @@ fn asset_fingerprint(
         Some(subdir) => serde_json::to_vec(&(ordered, frontend, subdir)),
     }
     .map_err(|e| e.to_string())?;
-    Ok(format!("{:x}", Sha256::digest(bytes)))
+    Ok(model_io::hash_data(&bytes))
 }
 
 /// One to three plain relative folder names, so a row can lay out a fixed
@@ -3219,7 +3217,6 @@ mod library_tests;
 mod tests {
     use super::*;
     use crate::{ModelModality, RepoRef, VerifiedSourceFile, VerifiedSourceGroup};
-    use sha2::{Digest, Sha256};
     use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -3273,7 +3270,7 @@ mod tests {
         for asset in &mut profile.assets {
             let bytes = format!("fixture {}", asset.path).into_bytes();
             asset.size = bytes.len() as u64;
-            asset.sha256 = format!("{:x}", Sha256::digest(&bytes));
+            asset.sha256 = model_io::hash_data(&bytes);
             let staged_path = source_root.join(&asset.path);
             fs::create_dir_all(staged_path.parent().unwrap()).unwrap();
             fs::write(&staged_path, bytes).unwrap();
@@ -3320,7 +3317,7 @@ mod tests {
         for asset in &mut profile.assets {
             let bytes = format!("legacy fixture {}", asset.path).into_bytes();
             asset.size = bytes.len() as u64;
-            asset.sha256 = format!("{:x}", Sha256::digest(&bytes));
+            asset.sha256 = model_io::hash_data(&bytes);
             let target = path.join(&asset.path);
             fs::create_dir_all(target.parent().unwrap()).unwrap();
             fs::write(target, bytes).unwrap();

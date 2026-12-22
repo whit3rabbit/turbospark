@@ -2,13 +2,7 @@
 name = "turbospark-server"
 version.workspace = true
 edition.workspace = true
-# NOT `workspace = true`, and this is the ONE crate that overrides it. The
-# workspace floor is 1.82 and `forge-guardrails` declares 1.87, so a workspace
-# inheriting 1.82 here would be a claim this crate cannot honour. Overriding on
-# THIS crate rather than raising the workspace is what keeps the other fifteen
-# honest: none of them has the higher floor, and `rust-toolchain.toml` pins
-# `stable` so no build in this repo was ever taking 1.82 literally anyway.
-rust-version = "1.87"
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
@@ -79,7 +73,7 @@ repack = { package = "turbospark-repack", path = "../repack", version = "0.18.0"
 catalog = { package = "turbospark-catalog", path = "../catalog", version = "0.18.0" }
 
 [dev-dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Matches the tokio-tungstenite that axum 0.8's `ws` feature resolves, so the
 # realtime-transcription test talks to the server with the same wire stack.

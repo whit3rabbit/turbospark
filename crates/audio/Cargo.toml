@@ -27,5 +27,3 @@ tokenizers = { version = "0.20", default-features = false, features = ["onig"] }
 # tree through `tokenizers`, so it adds no new crates.
 rayon = "1"
 
-# tokenizers permits newer releases that exceed our Rust 1.82 MSRV.
-unicode-segmentation = "=1.12.0"
