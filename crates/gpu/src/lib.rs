@@ -125,6 +125,7 @@ mod gdn_state;
 mod gdp;
 #[cfg(target_os = "macos")]
 mod gemv_bf16;
+#[cfg(target_os = "macos")]
 mod gpu_policy;
 #[cfg(target_os = "macos")]
 mod hadamard;
@@ -393,6 +394,7 @@ pub use dequant_q8_0_gemv::{
     encode_embed_lookup_q8_0, q8_0_row_bytes, Q8_0ResidentMatrix, Q8_0_BLOCK_BYTES,
     Q8_0_BLOCK_ELEMS,
 };
+#[cfg(target_os = "macos")]
 pub use device_caps::{
     gpu_caps, has_neural_accelerators, GpuCaps, FIRST_NEURAL_ACCELERATOR_FAMILY,
 };
