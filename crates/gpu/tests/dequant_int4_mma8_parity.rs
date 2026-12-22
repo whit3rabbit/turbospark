@@ -10,8 +10,10 @@
 #![cfg(target_os = "macos")]
 
 use turbospark_gpu::{
-    encode_dequant_int4_gemm_resident, encode_dequant_int4_mma8_resident, read_buffer_f16,
-    Int4ResidentMatrix, MetalBuffer, MetalContext,
+    encode_dequant_int4_gemm_resident, encode_dequant_int4_mma8_resident,
+    encode_dequant_int4_strips_gemv, encode_dequant_int4_strips_mma8, int4_mma8_k_split,
+    int4_strips_k_split, pack_int4_strips, read_buffer_f16, Int4ResidentMatrix, Int4StripMatrix,
+    MetalBuffer, MetalContext,
 };
 
 fn xorshift(seed: u64) -> impl FnMut() -> u64 {
@@ -120,6 +122,37 @@ impl Fixture {
         read_buffer_f16(&y, 0, r * self.rows)
     }
 
+    /// The same weights in 64-row strips (`docs/SPLASH_KERNELS.md`), run
+    /// through the tile, or through the one-row GEMV when `r` is `None`.
+    fn run_strips(&self, context: &mut MetalContext, r: Option<usize>) -> Vec<half::f16> {
+        let bytes = |v: &[u16]| -> Vec<u8> { v.iter().flat_map(|b| b.to_le_bytes()).collect() };
+        let (n, k) = (self.rows, self.cols);
+        let (scales, biases) = (bytes(&self.scales), bytes(&self.biases));
+        let (mut data, pairs) = pack_int4_strips(&self.packed, &scales, &biases, n, k);
+        let pairs_offset = data.len() as u64;
+        data.extend(pairs);
+        let buffer = context.new_buffer_with_data(&data);
+        let w = Int4StripMatrix {
+            buffer: &buffer,
+            codes_offset: 0,
+            pairs_offset,
+            rows: n,
+            cols: k,
+        };
+        let len = r.unwrap_or(1) * n;
+        let y = context.new_output_buffer((len * 2) as u64);
+        let pass = context.begin_pass();
+        match r {
+            Some(r) => {
+                encode_dequant_int4_strips_mma8(context, &pass, &w, (&self.x, 0), (&y, 0), r)
+            }
+            None => encode_dequant_int4_strips_gemv(context, &pass, &w, (&self.x, 0), (&y, 0)),
+        }
+        .unwrap();
+        pass.commit_and_wait();
+        read_buffer_f16(&y, 0, len)
+    }
+
     fn run_gemm(&self, context: &mut MetalContext, r: usize) -> Vec<half::f16> {
         let y = context.new_output_buffer((r * self.rows * 2) as u64);
         let pass = context.begin_pass();
@@ -209,4 +242,64 @@ fn out_of_range_calls_are_refused() {
         .is_err());
     }
     pass.commit_and_wait();
+}
+
+/// Strips move addresses and nothing else: where both layouts take one K
+/// split, the tile's output is bit-equal at every live-row count, on whole
+/// strips (256 rows) and on partial ones (44 and 600).
+#[test]
+fn strips_keep_the_tiles_bits_where_the_k_split_agrees() {
+    let mut context = MetalContext::new().expect("Metal device");
+    let mut compared = 0;
+    for (n, k) in SHAPES {
+        if int4_strips_k_split(n, k) != int4_mma8_k_split(n, k) {
+            continue;
+        }
+        let f = Fixture::new(&context, n, k, 0xDA_000 + n as u64);
+        for r in 1..=8 {
+            let (a, b) = (
+                f.run_mma8(&mut context, r),
+                f.run_strips(&mut context, Some(r)),
+            );
+            let first = a
+                .iter()
+                .zip(&b)
+                .position(|(a, b)| a.to_bits() != b.to_bits());
+            assert!(first.is_none(), "{n}x{k} R={r}: first difference {first:?}");
+        }
+        compared += 1;
+    }
+    assert_eq!(compared, 3, "every shape under 1024 row blocks");
+}
+
+/// The shapes that sum in another order (1024 row blocks and up), and the
+/// one-row GEMV, are held to the f64 bound instead, and a row's bits still do
+/// not depend on the rows beside it.
+#[test]
+fn strips_are_as_accurate_as_the_shipped_gemm_and_row_invariant() {
+    let mut context = MetalContext::new().expect("Metal device");
+    for (n, k) in SHAPES {
+        let f = Fixture::new(&context, n, k, 0xDB_000 + n as u64);
+        let want = f.reference(8);
+        let scale = want.iter().map(|v| v.abs()).fold(0.0, f64::max);
+        let bound = 2.0 * max_err(&f.run_gemm(&mut context, 8), &want) + scale * 2.0f64.powi(-10);
+        let eight = f.run_strips(&mut context, Some(8));
+        let gemv = f.run_strips(&mut context, None);
+        for (what, got) in [("tile", &eight), ("gemv", &gemv)] {
+            let err = max_err(got, &want);
+            assert!(
+                err <= bound,
+                "{n}x{k} {what}: {err:.3e} exceeds {bound:.3e}"
+            );
+        }
+        for r in [1usize, 3] {
+            let some = f.run_strips(&mut context, Some(r));
+            assert!(
+                some.iter()
+                    .zip(&eight)
+                    .all(|(a, b)| a.to_bits() == b.to_bits()),
+                "{n}x{k}: rows differ between R={r} and R=8"
+            );
+        }
+    }
 }

@@ -11,8 +11,9 @@ and what does an M1 or M2 need from this engine.
   decode and 2.5x on a cold 2,940-token prompt.
 - **Next lever:** the M1/M2 port has nothing for a newer Mac, and its README says
   so. Splash's weight layout does. In a kernel bench it takes the 8-row INT4
-  tile from about 1.25x of a one-row GEMV to about 1.03x. It is not built into
-  the engine, because it needs a new install format.
+  tile from about 1.25x of a one-row GEMV to about 1.03x, which projects to
+  about +8% on DFlash2 decode. It needs a new install format
+  ([plan](designs/int4-strips.md)).
 - **M1/M2:** this engine had two of the failures the port documents. Both are
   handled now, by GPU family. **None of it has run on an M1 or M2.**
 
@@ -100,9 +101,11 @@ The interleaved arm also reads aligned 8-byte words, so the control is the same
 read on aligned row-major weights: it stays at 1.23-1.26x (`mma8_ablation`,
 `uint2`). The gain is the layout.
 
-What it would mean: plain decode and verify could share one kernel at almost no
-cost, for every request and not only DFlash2 runs. The 5 to 7% of a DFlash2
-round that this should save is an estimate, not a measurement.
+What it would mean, priced over all of the 27B's trunk shapes with
+`tslab project` (experiment `strips-27b`): about +8% on DFlash2 decode and
+nothing on plain decode. An earlier version of this page said plain decode could
+share the tile at almost no cost. That came from the three largest shapes: over
+all of them it costs about 4%. These are projections, not paired runs.
 
 What it needs before it ships:
 
@@ -110,7 +113,10 @@ What it needs before it ships:
   from disk, so they cannot be rearranged at open without a second copy.
 - Every other reader of those matrices on the new layout: Steel prefill, the
   fused FFN and GDN kernels, and the ANE split.
-- `tslab project` first, then a paired run on the 27B.
+- A paired run on the 27B.
+
+[designs/int4-strips.md](designs/int4-strips.md) has the format, the models and
+chips it fits, and the order of work.
 
 ```sh
 cargo test -p turbospark-gpu --release --test int4_mma8_reg_bench -- \

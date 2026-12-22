@@ -30,6 +30,9 @@ when this file gets updated relative to the version bump and the tag.
   +10% on the three protocol prompts, M4 Max). It drafts 7 tokens a round with a
   matrix-unit verify kernel that is on only during speculative runs.
   `TURBOSPARK_INT4_MMA8=0` restores the old behavior.
+- `tslab kernel --bench int4_matmul` times the INT4 tile on weights stored in
+  64-row strips, so `tslab project` can price that layout. No install uses it
+  yet. The plan is `docs/designs/int4-strips.md`.
 
 ### Changed
 - Muse Glimmer text prompts prefill in micro-batches of up to 64 tokens

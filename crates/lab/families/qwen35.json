@@ -2496,10 +2496,44 @@
       },
       "conditions": "3 clean pairs per prompt; the null on medium-review reads +0.02% (splash-b1-null-medium). A first long-synthesis run had 1 clean pair of 6, other sessions were compiling, and read +17.9%; it is not counted",
       "note": "short-explanation alone is noise at +1.1%. The arms differ in the block and the tile together, which is the choice auto makes, so the gain is not the tile's alone. Lossless at blocks 2, 3 and 7, chain and tree. Quality digests without a drafter in use are unchanged"
+    },
+    {
+      "id": "qwen35.strips-projection-2026-12-22",
+      "date": "2026-12-22",
+      "install": "qwen38-27b-dflash2",
+      "machine": "Apple M4 Max 36 GB",
+      "power": "ac",
+      "rev": "27fba610f plus the strip arms",
+      "workload": "tslab kernel int4_matmul --rows 1,8 --reps 3 --hash, priced against protocol long-synthesis, 128 decode, plain and at DFlash2 depth 7",
+      "arms": {
+        "row_major": {
+          "layout": "as installed"
+        },
+        "strips": {
+          "layout": "64-row strips"
+        }
+      },
+      "metric": "projected_decode_tok_s_change",
+      "values": {
+        "dflash_round_8_rows": 0.081,
+        "dflash_round_coverage": 0.55,
+        "plain_gemv_on_strips": 0.0,
+        "plain_gemv_coverage": 0.89,
+        "plain_sharing_the_tile": -0.039,
+        "plain_sharing_coverage": 0.87
+      },
+      "verdict": "reading",
+      "provenance": {
+        "kind": "ledger",
+        "experiment": "strips-27b",
+        "record": "1797951635589-93233-0"
+      },
+      "conditions": "a projection, no model run on strips; bases of 2 clean runs each (strips-27b, strips-27b-round); trunk counts only, 2% floor; tile priced on shapes of 4096 rows and up",
+      "note": "the layout helps the 8-row verify and nothing else. qwen35.interleaved-int4-tile-2026-12-22 covers the three largest shapes only; smaller ones keep a tile of up to 1.13x on strips"
     }
   ],
   "open_questions": [
-    "an install format with INT4 weights in 64-row strips: the 8-row tile then costs 1.01 to 1.04x a one-row GEMV, but Steel prefill, the fused FFN and GDN kernels and the ANE split all read row-major weights today",
+    "an install format with INT4 weights in 64-row strips (docs/designs/int4-strips.md): projected +8% on DFlash2 decode, and the first unknown is whether Steel prefill keeps its speed on strips",
     "lever 10: the paired prefill verdict for the DFlash2 chunked driver (walk arms were dirty)",
     "the tree verify's extra 4-5 ms per verify on a quiet host, and whether a cheaper tree closes it",
     "sampled (temperature above 0) speculative throughput",
