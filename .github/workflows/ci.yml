@@ -83,6 +83,26 @@ jobs:
         if: matrix.os == 'macos-latest'
         run: cargo clippy --workspace --tests
 
+      # Reported, never fatal: a stale doc link is worth seeing and not worth
+      # blocking a merge. Each rustdoc warning becomes an annotation on the
+      # run (GitHub shows the first ten per step) plus one with the total.
+      - name: Rustdoc lint (warnings only)
+        if: matrix.os == 'macos-latest'
+        continue-on-error: true
+        run: |
+          cargo doc --workspace --no-deps --message-format=json > "$RUNNER_TEMP/rustdoc.json" \
+            || echo "::warning::cargo doc failed; see this step's log"
+          jq -r 'select(.reason == "compiler-message") | .message
+            | select(.code != null and .level == "warning")
+            | (.spans[0] // {}) as $s
+            | "::warning file=\($s.file_name // ""),line=\($s.line_start // 1)::\(.message)"' \
+            "$RUNNER_TEMP/rustdoc.json" | sort -u > "$RUNNER_TEMP/rustdoc.txt"
+          count=$(wc -l < "$RUNNER_TEMP/rustdoc.txt" | tr -d ' ')
+          if [ "$count" -gt 0 ]; then
+            echo "::warning::rustdoc reported $count warnings"
+            cat "$RUNNER_TEMP/rustdoc.txt"
+          fi
+
       - name: Build
         if: matrix.os == 'macos-latest'
         run: cargo build --workspace
