@@ -102,7 +102,7 @@ fn model_without_room_for_speech_tokens_is_rejected() {
     let mut vocab: HashMap<String, u32> = (0..5000).map(|i| (format!("w{i}"), i)).collect();
     vocab.insert("<unk>".to_string(), 5000);
     let model = WordLevel::builder()
-        .vocab(vocab)
+        .vocab(vocab.into_iter().collect())
         .unk_token("<unk>".to_string())
         .build()
         .unwrap();

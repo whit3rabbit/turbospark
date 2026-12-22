@@ -461,9 +461,9 @@ pub fn load_tokenizer(model_dir: &Path) -> Result<Tokenizer> {
             ));
         }
         if token.special {
-            tokenizer.add_special_tokens(&[token]);
+            tokenizer.add_special_tokens([token]);
         } else {
-            tokenizer.add_tokens(&[token]);
+            tokenizer.add_tokens([token]);
         }
         if tokenizer.token_to_id(&content) != Some(id) {
             return Err(bad_config(
