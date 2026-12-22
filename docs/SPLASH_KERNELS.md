@@ -111,8 +111,9 @@ What it needs before it ships:
 
 - An install format, or a converter for existing installs. Weights are mapped
   from disk, so they cannot be rearranged at open without a second copy.
-- Every other reader of those matrices on the new layout: Steel prefill, the
-  fused FFN and GDN kernels, and the ANE split.
+- Every other reader of those matrices on the new layout: the fused FFN and GDN
+  kernels and the ANE split. Steel prefill is done, bit-equal and between 3%
+  faster and 2% slower.
 - A paired run on the 27B.
 
 [designs/int4-strips.md](designs/int4-strips.md) has the format, the models and

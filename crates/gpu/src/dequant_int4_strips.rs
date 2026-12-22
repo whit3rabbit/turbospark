@@ -1,6 +1,7 @@
-//! Host-side dispatch for `shaders/dequant_int4_strips.metal`: the 8-row
-//! INT4 tile and a one-row GEMV over weights stored in 64-row strips
-//! (`docs/SPLASH_KERNELS.md`, section 1).
+//! Host-side dispatch for `shaders/dequant_int4_strips.metal` and
+//! `shaders/dequant_int4_strips_steel.metal`: the 8-row INT4 tile, a one-row
+//! GEMV and the Steel prefill tile over weights stored in 64-row strips
+//! (`docs/designs/int4-strips.md`).
 //!
 //! **No install is stored this way and no model path calls this.** It exists
 //! so that `tslab` prices the layout with the code a strip install would run.
@@ -10,10 +11,16 @@ use metal::{FunctionConstantValues, MTLDataType};
 use crate::bytes::u32_bytes;
 use crate::context::{GpuError, MetalContext, PassEncoder};
 use crate::dequant_int4_mma8::{encode_int4_mma8_table, INT4_MMA8_MAX_ROWS};
+use crate::dequant_int4_steel::SteelTile;
 
 static SOURCE: &str = concat!(
     include_str!("shaders/dequant_int4_mma8.metal"),
     include_str!("shaders/dequant_int4_strips.metal")
+);
+
+static STEEL_SOURCE: &str = concat!(
+    include_str!("shaders/dequant_int4_steel.metal"),
+    include_str!("shaders/dequant_int4_strips_steel.metal")
 );
 
 /// Output rows per strip. Matches `kStrip` in the shader.
@@ -88,6 +95,7 @@ pub fn encode_dequant_int4_strips_mma8(
     y: (&metal::Buffer, u64),
     rows: usize,
 ) -> Result<(), GpuError> {
+    assert_aligned(w);
     if !(1..=INT4_MMA8_MAX_ROWS).contains(&rows) {
         return Err(GpuError::PipelineCreate(format!(
             "int4 strips: {rows} rows outside 1..={INT4_MMA8_MAX_ROWS}"
@@ -121,6 +129,7 @@ pub fn encode_dequant_int4_strips_gemv(
     x: (&metal::Buffer, u64),
     y: (&metal::Buffer, u64),
 ) -> Result<(), GpuError> {
+    assert_aligned(w);
     let gemv = pipeline(context, w, "dequant_int4_strips_gemv", x.1, y.1)?;
     pass.encode_threadgroups(
         &gemv,
@@ -133,6 +142,74 @@ pub fn encode_dequant_int4_strips_gemv(
         &[],
         w.rows.div_ceil(8) as u64,
         (int4_strips_k_split(w.rows, w.cols) * 32) as u64,
+    );
+    Ok(())
+}
+
+/// The kernels read codes as whole words and pairs as two BF16 values, which
+/// Metal leaves undefined off their alignment.
+fn assert_aligned(w: &Int4StripMatrix<'_>) {
+    assert!(
+        w.codes_offset % 8 == 0 && w.pairs_offset % 4 == 0,
+        "strip codes need 8-byte and pairs 4-byte alignment"
+    );
+}
+
+/// Whether [`encode_dequant_int4_strips_steel`] serves an `n x k` matrix at
+/// `tile`: whole output tiles and whole quantization groups.
+pub fn strips_steel_supports(n: usize, k: usize, tile: SteelTile) -> bool {
+    let (_, _, bn) = tile.dims();
+    n > 0
+        && k > 0
+        && n % bn == 0
+        && k % 64 == 0
+        && i32::try_from(n).is_ok()
+        && i32::try_from(k).is_ok()
+}
+
+/// [`crate::encode_dequant_int4_gemm_steel`] on strips, bit-equal to it.
+pub fn encode_dequant_int4_strips_steel(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    w: &Int4StripMatrix<'_>,
+    x: (&metal::Buffer, u64),
+    y: (&metal::Buffer, u64),
+    batch: usize,
+    tile: SteelTile,
+) -> Result<(), GpuError> {
+    assert_aligned(w);
+    let (n, k) = (w.rows, w.cols);
+    assert!(
+        strips_steel_supports(n, k, tile),
+        "{n} x {k} does not fit the strip Steel tile {tile:?}"
+    );
+    assert!(batch > 0, "an empty batch has nothing to multiply");
+    let batch_i32 = i32::try_from(batch).expect("batch fits i32");
+    assert!(x.0.length() >= x.1 + (batch * k * 2) as u64, "x is short");
+    assert!(y.0.length() >= y.1 + (batch * n * 2) as u64, "y is short");
+    let function = match tile {
+        SteelTile::M32K32N32 => "dequant_int4_strips_steel_32_32_32",
+        SteelTile::M64K32N64 => "dequant_int4_strips_steel_64_32_64",
+    };
+    let (bm, _, bn) = tile.dims();
+    let (k32, n32, m32) = (k as u32, n as u32, batch_i32 as u32);
+    let values = FunctionConstantValues::new();
+    let pipeline = context.pipeline(STEEL_SOURCE, function, &values, &[])?;
+    pass.encode_threadgroups_3d(
+        &pipeline,
+        &[
+            (w.buffer, 0, w.codes_offset),
+            (w.buffer, 1, w.pairs_offset),
+            (x.0, 3, x.1),
+            (y.0, 4, y.1),
+        ],
+        &[
+            (u32_bytes(&k32), 5),
+            (u32_bytes(&n32), 6),
+            (u32_bytes(&m32), 7),
+        ],
+        ((n / bn) as u64, batch.div_ceil(bm) as u64, 1),
+        (128, 1, 1),
     );
     Ok(())
 }

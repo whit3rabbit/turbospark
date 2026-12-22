@@ -36,7 +36,7 @@ gpu = { package = "turbospark-gpu", path = "../gpu" }
 - `gdn.rs`, `gdn_shape.rs`, `gdn_state.rs`: Gated-DeltaNet linear attention dispatches (conv, SiLU, delta recurrence, gated norm) and persistent state buffers.
 - `dequant_int4_gemv.rs`, `dequant_int8_gemv.rs`, `dequant_int4_batch.rs`, `dequant_int8_batch.rs`: INT4/INT8 affine GEMV and batch GEMM dispatches.
 - `dequant_int4_fused.rs`, `dequant_int4_steel.rs`, `dequant_int4_mma8.rs`: fused INT4 FFN chains (gate/up plus activation, down plus residual epilogue), the vendored MLX Steel qmm (prefill only), and the small-M INT4 matrix-unit GEMM for 1 to 8 token rows, which the runtime selects through `TURBOSPARK_INT4_MMA8` (see `docs/INT4_SMALL_M_MMA.md`).
-- `dequant_int4_strips.rs`: the same tile and a one-row GEMV on weights in 64-row strips. No install is stored that way and only `tslab` calls it (see `docs/designs/int4-strips.md`).
+- `dequant_int4_strips.rs`: the same tile, a one-row GEMV and the Steel prefill tile on weights in 64-row strips. No install is stored that way, and only `tslab` and the tests call it (see `docs/designs/int4-strips.md`).
 - `dense_bf16_steel.rs`: dense GEMMs on the same vendored Steel template for the ACE Music V1 Flash DiT: F32 activations against BF16 weights (`Music3Weight::steel_for_f32`) and F32 attention as two GEMMs and a row softmax (`Music3Device::attention_gemm_f32`). Tested by `tests/music3_steel_f32.rs`, timed by `examples/ace_flash_dit_bench.rs`.
 - `dequant_1bit_gemv.rs`, `dequant_1bit_gemm_batch.rs`, `dequant_2bit_gemv.rs`, `dequant_2bit_gemm_batch.rs`: 1-bit and 2-bit affine GEMV and speculative verification batch GEMM dispatches.
 - `dequant_iq_gemv.rs` & `dequant_q2_k_gemv.rs`: GGUF importance-quantized (IQ) codebook and Q2_K dispatches.

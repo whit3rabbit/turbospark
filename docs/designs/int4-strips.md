@@ -1,7 +1,8 @@
 # INT4 weights in 64-row strips: an install format
 
-Status: planned, not built. The kernels exist (`dequant_int4_strips.rs`) and
-only `tslab` calls them. No install is stored this way.
+Status: step 1 passed, the format is not built. The kernels exist
+(`dequant_int4_strips.rs`) and only `tslab` and the parity tests call them. No
+install is stored this way.
 
 ## What it buys
 
@@ -14,7 +15,7 @@ Trunk weights only. **A projection, not a paired run.**
 | DFlash2 round, 8-row verify | **+8.1% tok/s** (6.7 of 89.5 ms) | the tile falls from about 1.2x to 1.03-1.13x of one GEMV |
 | Plain decode, GEMV on strips | 0.0% | it already reads at memory speed |
 | Plain decode, sharing the tile | -3.9% | cheaper than today's tile (-17%), still a loss |
-| Prefill | not measured | Steel has no strip loader yet |
+| Prefill kernel | -3% to +2% time | measured, same bits: [step 1](#step-1-steel-prefill) |
 | Resident memory | none expected | same bytes in another order |
 
 The benched kernels are 55% of the round. The drafter's own layers are not
@@ -68,8 +69,7 @@ Measured on an M4 Max only. The rest is reasoning.
 
 Each step stops the plan if it fails.
 
-1. **Steel prefill on strips.** The largest unknown. Bench a strip loader against
-   today's at 32, 128 and 512 rows. Stop if it is more than 2% slower.
+1. **Steel prefill on strips. Passed 2026-12-22**, below.
 2. **The other readers of those matrices:** the one-row GEMV, the batched GEMM,
    the fused FFN and GDN input kernels, the ANE split's GPU half, and
    `matmul2d`. Each is held to its row-major twin's bits, or to an f64 bound where
@@ -83,3 +83,29 @@ Each step stops the plan if it fails.
    matrices, so the sums round differently. Run the lossless, KL and digest gates
    again. Keeping 4 slices keeps the bits and costs about 2% on those matrices.
 6. **Default.** Strips for new DFlash2 installs is a separate decision.
+
+## Step 1: Steel prefill
+
+`encode_dequant_int4_strips_steel` is the shipped Steel tile with another weight
+loader. Its output is bit-equal to the row-major kernel's
+(`steel_on_strips_is_bit_equal_to_row_major`), so moving prefill to strips
+changes no digest.
+
+Kernel time over row-major in the same round, median of 9 rounds, two runs
+(`strips_steel_sweep`, 32x32x32 tile, M4 Max, AC power, 2026-12-22). The null,
+row-major against itself, read 0.995-1.006.
+
+| Matrix | 32 rows | 128 rows | 512 rows |
+|---|---:|---:|---:|
+| gate/up 17408x5120 | 0.983 | 0.974-0.976 | 0.971-0.972 |
+| down 5120x17408 | 1.013-1.015 | 0.979-0.987 | 0.970-0.972 |
+| packed q 12288x5120 | 0.986 | 0.976-0.977 | 0.972-0.978 |
+| o 5120x6144 | 1.013-1.018 | 0.984-0.985 | 0.977 |
+
+The bar was 1.02. Matrices with 5120 outputs are 1 to 2% slower at 32 rows, which
+only a short prompt or the tail of a long one hits. The loader needs aligned
+32-bit reads: the first version read bytes and reached 1.022 on the down
+projection at 32 rows, over the bar.
+
+Not covered: the 64-row tile was checked for bits but not timed, the edge and
+small-N variants have no strip loader (step 2), and no whole prompt has run.

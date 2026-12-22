@@ -2533,7 +2533,7 @@
     }
   ],
   "open_questions": [
-    "an install format with INT4 weights in 64-row strips (docs/designs/int4-strips.md): projected +8% on DFlash2 decode, and the first unknown is whether Steel prefill keeps its speed on strips",
+    "an install format with INT4 weights in 64-row strips (docs/designs/int4-strips.md): projected +8% on DFlash2 decode. Steel prefill keeps its bits and its speed on strips (0.970 to 1.018 of row-major, strips_steel_sweep, 2026-12-22); the fused FFN and GDN readers, the format and a paired run remain",
     "lever 10: the paired prefill verdict for the DFlash2 chunked driver (walk arms were dirty)",
     "the tree verify's extra 4-5 ms per verify on a quiet host, and whether a cheaper tree closes it",
     "sampled (temperature above 0) speculative throughput",
