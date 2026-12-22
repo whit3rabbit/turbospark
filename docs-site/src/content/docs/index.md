@@ -19,7 +19,7 @@ hero:
 
 ## What this is
 
-`turbospark` is a behavior-compatible Rust port of [Mference](https://github.com/NeelM0906/Mference/tree/main), a Swift LLM inference engine for Apple Silicon Metal. Instead of holding full model parameters in unified RAM, it streams routed expert weights on demand from SSD storage into a lean working-memory slot cache, so fine-grained Mixture-of-Experts models run on Macs with 8, 16, 24, or 36 GB of unified memory without exhausting system memory: Gemma 4 26B-A4B (13 GB on disk) generates in ~2.1 GB of RAM, Qwen 3.6 35B-A3B (18 GB on disk) in ~1.6 GB. It ships three binaries (`turbospark-check` to generate, `turbospark-model` to find and install models, `turbospark-server` to serve the OpenAI and Anthropic APIs) plus a C ABI and SwiftPM package for embedding the engine in a native macOS app. Generation is macOS arm64 only; on other platforms the crates compile CPU stubs. The workspace MSRV is Rust 1.82 (`rust-version` in the root `Cargo.toml`).
+`turbospark` is a behavior-compatible Rust port of [Mference](https://github.com/NeelM0906/Mference/tree/main), a Swift LLM inference engine for Apple Silicon Metal. Instead of holding full model parameters in unified RAM, it streams routed expert weights on demand from SSD storage into a lean working-memory slot cache, so fine-grained Mixture-of-Experts models run on Macs with 8, 16, 24, or 36 GB of unified memory without exhausting system memory: Gemma 4 26B-A4B (13 GB on disk) generates in ~2.1 GB of RAM, Qwen 3.6 35B-A3B (18 GB on disk) in ~1.6 GB. It ships three binaries (`turbospark-check` to generate, `turbospark-model` to find and install models, `turbospark-server` to serve the OpenAI and Anthropic APIs) plus a C ABI and SwiftPM package for embedding the engine in a native macOS app. Generation is macOS arm64 only; on other platforms the crates compile CPU stubs. The workspace MSRV is Rust 1.89 (`rust-version` in the root `Cargo.toml`).
 
 ## Who it is for
 
@@ -45,7 +45,7 @@ Change the engine itself. The workspace is 17 Rust crates spanning Metal kernels
 - **One machine.** Every published number was measured on one Apple M4 Max with 36 GB of unified memory on mains power. Throughput and footprint figures do not transfer to other chips.
 - **Dense models get no streaming benefit.** Dense checkpoints (Mistral, TinyLlama, Qwen3.8-27B) run correctly but a dense token touches every weight once, so the RAM requirement is roughly the install's full size on disk.
 - **Server authentication is optional and TLS is not provided.** Configure an API key with `--api-key` or `TURBOSPARK_API_KEY`. Loopback limits network exposure but does not isolate the server from other local processes. When using `--bind tailnet`, configure an API key rather than relying only on Tailnet ACLs.
-- **Platform floor.** Metal GPU acceleration requires macOS on Apple Silicon; the MSRV is Rust 1.82.
+- **Platform floor.** Metal GPU acceleration requires macOS on Apple Silicon; the MSRV is Rust 1.89.
 
 ## Where to go next
 

@@ -20,7 +20,7 @@ Add the package from crates.io once the version you need is published. Until the
 turbospark-vision-io = { git = "https://github.com/whit3rabbit/turbospark" }
 ```
 
-The crate targets Rust 1.82 and edition 2021, and it has no Cargo features. Decoding uses the pure-Rust JPEG and PNG codecs from the `image` crate, so no C codec libraries are linked.
+The crate targets Rust 1.89 and edition 2021, and it has no Cargo features. Decoding uses the pure-Rust JPEG and PNG codecs from the `image` crate, so no C codec libraries are linked.
 
 ## What you get back
 

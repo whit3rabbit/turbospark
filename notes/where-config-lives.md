@@ -17,7 +17,7 @@ variables (runtime), or CLI flags (per-invocation, see `docs/CLI.md`).
 
 **Build config.** The root `Cargo.toml` holds `[workspace]` (the 17 crate
 members) and `[workspace.package]` (one shared `version`, `edition = 2021`,
-`rust-version = "1.82"`, `license = "MIT"`). Every crate inherits these via
+`rust-version = "1.89"`, `license = "MIT"`). Every crate inherits these via
 `version.workspace = true` etc. `rust-toolchain.toml` pins the toolchain
 channel (`stable`) and components (`rustfmt`, `clippy`), not a version
 number.

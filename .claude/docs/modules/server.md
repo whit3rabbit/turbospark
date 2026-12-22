@@ -330,16 +330,9 @@ TURBOSPARK_GEMMA4_INSTALL_DIR=~/models/gemma4.gturbo \
    would let any client opt its own traffic out of the repair the deployment
    chose. `tests/real_backend.rs` pins it OFF for Gotcha 35's reason.
 
-   **THIS IS THE ONE CRATE IN THE WORKSPACE THAT OVERRIDES `rust-version`.**
-   `forge-guardrails` declares 1.87 and the workspace floor is 1.82, so
-   `crates/server/Cargo.toml` spells `rust-version = "1.87"` literally rather
-   than inheriting. Overriding here rather than raising the workspace keeps
-   the claim true for the other fifteen crates, none of which has that floor.
-   Nothing in this repo was taking 1.82 literally anyway -- `rust-toolchain.toml`
-   pins `stable` -- but a declared floor a crate cannot honour is the kind of
-   silent-and-wrong this file exists to prevent. Note the 1.87 belongs to the
-   `guardrails` feature: that crate's DEFAULT features need 1.95, which is
-   exactly why `default-features = false` is not merely a size decision.
+   `forge-guardrails` declares Rust 1.87 for its `guardrails` feature, under
+   the workspace's 1.89. Its DEFAULT features need 1.95, which is exactly why
+   `default-features = false` is not merely a size decision.
 
 19. **CHUNKED PREFILL IS AUTOMATIC HERE SINCE 2026-08-26, WITH NO PER-REQUEST
    OR PROCESS FLAG AT ALL.** `RealChatModel::run_completion`'s non-speculative

@@ -280,9 +280,9 @@ events come out malformed rather than erroring.
 
 Taken at its default features `forge-guardrails` resolves **384 packages**,
 including `sentry`, `clap`, `nix`, `reqwest` and four `anyllm_*` crates at
-0.9.9 -- which would put a SECOND `anyllm_translate` beside the 0.16 this
+0.9.9 -- which would put a SECOND `anyllm_translate` beside the 0.17 this
 crate already uses -- and it requires Rust 1.95 against this workspace's
-1.82.
+1.89.
 
 None of that is reachable from anything this engine calls. The backend here
 is a Metal model in the same process, so every client, proxy route and
@@ -316,11 +316,9 @@ thiserror, tracing` and contains **no network crate**.
 forge-guardrails = { version = "0.1.3", default-features = false, features = ["guardrails"] }
 ```
 
-`crates/server` is consequently the ONE crate in this workspace that
-overrides `rust-version` (1.87 rather than the workspace's 1.82), because
-that is what the dependency declares. Overriding on this crate rather than
-raising the workspace keeps the claim true for the other fifteen, none of
-which has that floor.
+The dependency declares Rust 1.87 with these features, which is under the
+workspace's 1.89, so `crates/server` inherits `rust-version` like every
+other crate.
 
 ## 7. Configuration
 

@@ -52,9 +52,7 @@ traffic identically anyway.
   rate cap, speculation, and `--api-key`, on the same reasoning plus one of
   its own: a per-request field would let any client opt its own traffic out
   of the repair the deployment chose.
-- Don't assume this crate's default `rust-version` applies here.
-  `forge-guardrails` needs 1.87 against the workspace's 1.82 floor, so
-  `crates/server/Cargo.toml` overrides `rust-version` literally rather than
-  inheriting it. This is the one crate in the workspace that does.
+- Don't turn on `forge-guardrails`' default features. They need Rust 1.95,
+  above the workspace's 1.89 floor. The `guardrails` feature needs 1.87.
 
 See [[crate-server]] for the rest of this crate.

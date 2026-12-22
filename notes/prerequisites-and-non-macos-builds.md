@@ -47,7 +47,7 @@ Run this after touching a `cfg`, a dependency table, or anything `unsafe`.
 
 macOS on Apple Silicon: 13.0+ for the binding, 14.0+ for the app, check
 with `sw_vers -productVersion`.
-Rust: stable, 1.82+, check with `cargo --version`.
+Rust: stable, 1.89+, check with `cargo --version`.
 Xcode command line tools: any recent, check with
 `xcrun -sdk macosx metal --version`.
 Swift: 5.9+, check with `swift --version`.

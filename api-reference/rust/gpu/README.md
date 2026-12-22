@@ -15,7 +15,7 @@ Most integrators should use [turbospark-runtime](../runtime/README.md) instead. 
 
 - macOS on Apple Silicon or another Mac with a Metal-capable GPU. `MetalContext::new` returns `GpuError::NoDevice` when no device is available.
 - The Metal toolchain from Xcode. Kernels compile from MSL source at first use unless you opt into bundled libraries (see [Environment variables](#environment-variables)).
-- Rust 1.82 or newer, which is the workspace `rust-version`.
+- Rust 1.89 or newer, which is the workspace `rust-version`.
 - Depend on the package `turbospark-gpu` and import it as `turbospark_gpu`. Some crates in this workspace use short aliases such as `model_io` in their own `Cargo.toml` files. Those aliases are internal. Depend on `turbospark-model-io` and import it as `turbospark_model_io` when you need its types.
 
 Add the package from crates.io once the version you need is published. Until then, use a path or git dependency from a checkout. The example below builds against a path dependency:

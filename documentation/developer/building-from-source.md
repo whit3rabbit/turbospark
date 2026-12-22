@@ -12,7 +12,7 @@ This guide covers building the complete TurboSpark workspace from source on macO
 * **Hardware**: Apple Silicon Mac (M1 or newer).
 * **Operating System**: macOS 14 Sonoma or newer.
 * **Xcode Command Line Tools**: `xcode-select --install`
-* **Rust Toolchain**: Rust 2021 edition with Minimum Supported Rust Version (MSRV) **1.82** or newer:
+* **Rust Toolchain**: Rust 2021 edition with Minimum Supported Rust Version (MSRV) **1.89** or newer:
   ```sh
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
   ```

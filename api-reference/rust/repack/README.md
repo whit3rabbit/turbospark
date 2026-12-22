@@ -74,7 +74,7 @@ Each error type this crate returns implements `std::error::Error`, so `?` conver
 - **This crate does not decide what runs:** The architecture tables in `arch_registry` only choose the error message a refused checkpoint gets. Whether a family runs is a runtime and catalog decision. For example, the `llama` GGUF architecture covers dense and MoE models, and the dense half is refused by the runtime, not at intake.
 - **The crate forbids `unsafe` code:** Its root sets `#![forbid(unsafe_code)]`.
 - **Network reads use a blocking client:** `HttpRangeSource` uses `reqwest` with rustls, and it speaks HTTP/1.1 only. Connections time out after 30 seconds, and requests time out after 600 seconds. It attaches a Hugging Face token only when the request URL is an https address on `huggingface.co` or `hf.co`.
-- **Platform coverage is narrow:** I built and ran the examples on macOS (Darwin 25.6.0) with rustc 1.98.1. The workspace minimum Rust version is 1.82 per the root `AGENTS.md`, and I did not test that version. I did not build on other operating systems.
+- **Platform coverage is narrow:** I built and ran the examples on macOS (Darwin 25.6.0) with rustc 1.98.1. The workspace minimum Rust version is 1.89 per the root `AGENTS.md`, and I did not test that version. I did not build on other operating systems.
 
 ## Where to go next
 

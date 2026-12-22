@@ -234,6 +234,6 @@ contracts are what the tests pin, plus the measured cross-engine comparisons.
 | Frontends | `cli`, `server`, `catalog`, `bench`, `ffi` | `crates/cli`, `crates/server`, `crates/catalog`, `crates/bench`, `crates/ffi` |
 
 The member list in the root `Cargo.toml` is the authoritative inventory: 17
-crates, edition 2021, MSRV 1.82. Each crate directory also carries its own
+crates, edition 2021, MSRV 1.89. Each crate directory also carries its own
 `README.md` and `CLAUDE.md` with module-level detail and gotchas; this page
 is the map, those are the territory.
