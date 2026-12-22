@@ -103,6 +103,7 @@ prints the registered benches:
 | `gdn_delta` | Gated-DeltaNet delta kernels: decode, eager and lazy prefill, state fold, over rows |
 | `rows_attn` | Multi-row prefill attention against the per-row GQA loop, per context |
 | `moe_routed` | Routed-expert pair: M sequential decode pairs against one route-list pair |
+| `moe_kquant` | Qwen4's K-quant expert pair against wider weight loads and tile-ordered layouts |
 | `qkv_concurrent` | The q/k/v projection triple: serial pass against a concurrent encoder |
 | `verify_ladder` | Whole-model GEMM time per speculative verify width |
 | `music3_grid` | Music 3 linear and conv corpus: output hashes against goldens, per-config timing |

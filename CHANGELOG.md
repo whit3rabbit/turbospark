@@ -32,6 +32,9 @@ when this file gets updated relative to the version bump and the tag.
   `TURBOSPARK_INT4_MMA8=0` restores the old behavior.
 - `tslab kernel --bench int4_matmul` times the INT4 tile on weights stored in
   64-row strips, so `tslab project` can price that layout.
+- `tslab kernel --bench moe_kquant` times Qwen4's K-quant expert kernels against
+  wider weight loads and two weight layouts. `--model shape:<family>` runs a
+  kernel bench with nothing installed.
 - A Qwen3.8 install opened with the DFlash2 drafter at temperature 0 rearranges
   its INT4 weights in memory when enough is free. DFlash2 decode on the 27B is 10
   to 13% faster on an M4 Max, on top of the gain above. The process holds about

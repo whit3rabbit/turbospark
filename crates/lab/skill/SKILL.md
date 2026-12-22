@@ -97,6 +97,7 @@ fast and win (reading-results.md, "Check the output before the timings").
 ```sh
 $TSLAB profile --model M --prompt protocol:long-synthesis --decode 64 --experiment E
 $TSLAB kernel --model M --bench int4_matmul,attn_decode --hash --experiment E
+$TSLAB kernel --model shape:qwen4exp --bench moe_kquant --rows 3,16 --hash --experiment E   # K-quant expert reads and layouts, nothing installed
 $TSLAB profile --model M --decode 64 --rounds 6 --dispatch-probe 0,4,8,16 --experiment E
 $TSLAB trace --model M --prompt protocol:short-explanation --decode 64 --experiment E
 $TSLAB profile --model A --audio-job <workloads>/audio/music-short.json --experiment E

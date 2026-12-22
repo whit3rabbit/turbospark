@@ -60,13 +60,15 @@ fn uniform_window(e: usize, k: usize, m: usize) -> Window {
 }
 
 /// The batch to time at each M and what the source's windows looked like.
-/// `None` for an M the source cannot serve, with the reason in the record.
-fn plan(
+/// `None` for an M the source cannot serve (a union past `cap` bindings, or
+/// too few passes), with the reason in the record.
+pub(super) fn plan(
     spec: &RouteSpec,
     trace: Option<&routes::Trace>,
     e: usize,
     k: usize,
     m: usize,
+    cap: usize,
 ) -> (Option<Window>, serde_json::Value) {
     let (window, mut record) = match (spec, trace) {
         (RouteSpec::Uniform, _) => {
@@ -76,7 +78,7 @@ fn plan(
             let record = json!({"m": m, "union": w.union, "rows_per_expert": hist});
             (Some(w), record)
         }
-        (_, Some(t)) => match routes::windows(t, m, MAX_PREFILL_EXPERT_BINDINGS) {
+        (_, Some(t)) => match routes::windows(t, m, cap) {
             Some(w) => {
                 let record = json!({"m": m, "union": w.typical.union, "windows": w.count,
                     "union_min": w.union_min, "union_median": w.union_median,
@@ -88,10 +90,7 @@ fn plan(
         },
         (_, None) => (None, json!({"m": m, "skipped": "no trace"})),
     };
-    if window
-        .as_ref()
-        .is_some_and(|w| w.union > MAX_PREFILL_EXPERT_BINDINGS)
-    {
+    if window.as_ref().is_some_and(|w| w.union > cap) {
         record["skipped"] = json!("union past the binding cap");
         return (None, record);
     }
@@ -241,7 +240,8 @@ impl KernelBench for MoeRouted {
         let mut routing_rows = Vec::new();
         let mut skipped = Vec::new();
         for &m in &opts.rows {
-            let (window, record) = plan(&spec, trace.as_ref(), e, k, m);
+            let (window, record) =
+                plan(&spec, trace.as_ref(), e, k, m, MAX_PREFILL_EXPERT_BINDINGS);
             routing_rows.push(record);
             let Some(window) = window else {
                 skipped.push(m);

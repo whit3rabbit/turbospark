@@ -3926,6 +3926,44 @@ rate; everything else under 1 ms.
   KL-bounded, +34%, opt-in) and cb1's per-token work (GDN, attention,
   hyper-connection norms and mixes, routers).
 
+## Weight layout for the matrix-unit expert pair (2026-12-22)
+
+Storing INT4 weights in strips sped up the dense 27B's verify tile
+(`docs/SPLASH_KERNELS.md`). This prices the same idea for the K-quant expert
+pair, kernel only, with `tslab kernel --bench moe_kquant`. Time over the
+shipped `TURBOSPARK_QWEN4_PREFILL_MMA` pair, lowest to highest median over
+3, 16 and 64 tokens and three route sources:
+
+| Arm | Q4_K, Q5_K down | Q5_K, Q6_K down | Q4_K, Q6_K down |
+|---|---|---|---|
+| Today's layout, 16-byte loads | 0.86 to 0.94 | 0.79 to 0.84 | 0.87 to 0.91 |
+| Blocks regrouped by 8 rows | 0.99 to 1.05 | 0.99 to 1.04 | 0.99 to 1.03 |
+| 8-row strips, scales unpacked | 0.81 to 0.85 | 0.76 to 0.82 | 0.82 to 0.87 |
+| Shipped kernel, weights cached | 0.84 to 0.93 | 0.89 to 0.95 | 0.87 to 0.95 |
+
+- **Block order is not the cost.** Regrouping whole blocks changes nothing,
+  and keeping the weights in cache saves about 8%. The pair spends its time
+  decoding, not waiting for memory.
+- **Wide loads get most of the gain with no new format.** The shipped kernel
+  reads its 16 codes one byte at a time. Reading them in one load gives the
+  same output bits.
+- **Strips are not worth a format on this evidence.** They take a further 2 to
+  12% off the wide-load arm (medians 4 to 8%), under the 10% bar set
+  beforehand, and need a new install format or a rearrangement at every
+  expert read.
+- **Expect about 3% more prefill from wide loads, as an estimate.** The
+  matrix-unit pair's +34% leaves roughly 2.2 ms of expert GPU time in an
+  11.4 ms token, and the arm removes about 15% of that. No install was
+  available, so nothing was timed end to end.
+- **Conditions.** M4 Max, battery power, other processes running, so every
+  record is dirty (experiment `qwen4-kquant-layout-20261222`). Ratios are
+  paired within a round. The routes are two Qwen 3.6 captures and a uniform
+  model; Qwen4's own routing was not captured.
+
+The wide-load arm is not in the engine. It needs Q4_K and Q5_K tensors on a
+16-byte bound. Expert slots are page-aligned and every tensor size at this shape
+is a multiple of 16, so that should hold, but no real install was checked.
+
 ## UD-Q4_K_XL repinned to `85a51187` (2026-12-06)
 
 The catalog's `qwen4-35b-a3b-q4kxl` pinned `0813a7b7`, which the Hub no

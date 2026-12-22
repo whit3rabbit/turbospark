@@ -119,6 +119,32 @@
      "note": "the head needs streamed residency, so every arm pins 64 streamed; the exact verify arms are lossless, the qwen4_verify_mma arms KL-bounded; acceptance depends strongly on the prompt (QWEN4_EXP.md), set spec_stats=1 for committed tokens per round"}
   ],
   "findings": [
+    {
+      "id": "qwen4exp.kquant-expert-layout-2026-12-22",
+      "date": "2026-12-22",
+      "install": "none: synthetic weights at Qwen4-35B-A3B's expert shapes",
+      "machine": "Apple M4 Max 36 GB",
+      "power": "battery",
+      "rev": "ec431b611 plus the moe_kquant bench",
+      "workload": "tslab kernel --bench moe_kquant --hash, 3, 16 and 64 tokens, routes from two Qwen 3.6 captures (one repeated) and uniform, 15 rounds (7 for uniform), arms rotated within a round, each pass queued behind about 50 ms of GPU work",
+      "arms": {
+        "mma": {"weights": "as installed, the shipped kernel"},
+        "mma_vec": {"weights": "as installed, 16-byte loads"},
+        "mma_blocks8": {"layout": "superblocks regrouped by 8 rows"},
+        "mma_strips": {"layout": "8-row strips, scales unpacked"},
+        "mma_one_blob": {"weights": "one expert for every chunk, so cached"}
+      },
+      "metric": "expert_pair_gpu_time_over_shipped",
+      "values": {
+        "q4_k_over_q5_k": {"mma_vec": [0.864, 0.939], "mma_blocks8": [0.994, 1.045], "mma_strips": [0.808, 0.851], "mma_one_blob": [0.844, 0.934]},
+        "q5_k_over_q6_k": {"mma_vec": [0.790, 0.838], "mma_blocks8": [0.990, 1.041], "mma_strips": [0.757, 0.817], "mma_one_blob": [0.890, 0.946]},
+        "q4_k_over_q6_k": {"mma_vec": [0.872, 0.905], "mma_blocks8": [0.988, 1.026], "mma_strips": [0.823, 0.872], "mma_one_blob": [0.865, 0.950]}
+      },
+      "verdict": "reading",
+      "provenance": {"kind": "ledger", "experiment": "qwen4-kquant-layout-20261222", "record": "1797971630998-31449-0"},
+      "conditions": "every record is dirty: battery power and other processes on the CPU. Each value is the range of per-case medians over nine case and width points; ratios are paired within a round. The routes are Qwen 3.6's (256 experts, top-8), not Qwen4's. Nothing was timed end to end",
+      "note": "block order alone does nothing. Most of the gain comes from reading today's bytes in wide loads, with the same output bits and no new format; strips add 2 to 12% on top. Not applied to the engine"
+    },
     {"id": "qwen4exp.mflashkv-upstream-2026-12-07", "date": "2026-12-07",
      "install": "MiniMax-M4 with MSA2 (upstream paper, not a TurboSpark install)",
      "machine": "upstream NVMe + GPU/NPU server cluster (not Apple Silicon)",

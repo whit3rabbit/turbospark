@@ -422,6 +422,81 @@ fn encode_phase2(
     Ok(())
 }
 
+/// This module's compiled source, for a bench that appends candidate
+/// instantiations of `MOE_PREFILL_GROUPED_MMA` to it (`tslab kernel --bench
+/// moe_kquant`), so a candidate shares every line of the shipped kernel but
+/// its weight read.
+#[doc(hidden)]
+pub fn moe_prefill_grouped_source() -> &'static str {
+    SOURCE
+}
+
+/// The matrix-unit phase 1 through `function` of `source` instead of the
+/// shipped kernel. Bench only: no block-type check, and the caller owns the
+/// match between the blobs' layout and the function.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn encode_moe_prefill_grouped_phase1_candidate(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    (source, function): (&'static str, &'static str),
+    routed: &RoutedBlobsGroupedBuffer,
+    offsets: &MoeExpertOffsets,
+    x: (&metal::Buffer, u64),
+    acts: (&metal::Buffer, u64),
+    groups: GroupedRoutes<'_>,
+    dims: (u32, u32, u32),
+    use_silu: bool,
+) -> Result<(), GpuError> {
+    encode_phase1(
+        context,
+        pass,
+        source,
+        function,
+        grouped_shape(true),
+        routed,
+        offsets,
+        x,
+        acts,
+        groups,
+        dims,
+        use_silu,
+    )
+}
+
+/// [`encode_moe_prefill_grouped_phase1_candidate`]'s phase 2.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn encode_moe_prefill_grouped_phase2_candidate(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    (source, function): (&'static str, &'static str),
+    routed: &RoutedBlobsGroupedBuffer,
+    offsets: &MoeExpertOffsets,
+    acts: (&metal::Buffer, u64),
+    routing_w: (&metal::Buffer, u64),
+    terms: (&metal::Buffer, u64),
+    groups: GroupedRoutes<'_>,
+    dims: (u32, u32, u32),
+    use_silu: bool,
+) -> Result<(), GpuError> {
+    encode_phase2(
+        context,
+        pass,
+        source,
+        function,
+        grouped_shape(true),
+        routed,
+        offsets,
+        acts,
+        routing_w,
+        terms,
+        groups,
+        dims,
+        use_silu,
+    )
+}
+
 const TO_UNKNOWN: u8 = 0;
 const TO_AVAILABLE: u8 = 1;
 const TO_UNAVAILABLE: u8 = 2;

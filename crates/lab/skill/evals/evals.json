@@ -141,5 +141,17 @@
       "Prices plain decode with --counts so the drafter's layers are left out, and the DFlash2 round with --round-from and --width 8",
       "Reports the projection with its coverage, and offers the paired run (`--candidate strips~dflash:7:int4_strips=1`) as the verdict"
     ]
+  },
+  {
+    "skills": [
+      "tslab"
+    ],
+    "query": "Would storing Qwen4-35B-A3B's K-quant expert weights in another order speed up prefill? I do not have the model installed.",
+    "files": [],
+    "expected_behavior": [
+      "Runs `tslab kernel --model shape:qwen4exp --bench moe_kquant --rows 3,16` instead of asking for an install",
+      "Separates `mma_vec`, which needs no format, from the layout arms `mma_blocks8` and `mma_strips`",
+      "Reports ratios of the expert pair's GPU time with their conditions, and does not present them as a prefill speedup"
+    ]
   }
 ]

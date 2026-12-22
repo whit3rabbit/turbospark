@@ -88,7 +88,8 @@ loop's `run-experiment`. Text and audio installs of every family.
 - `src/workload.rs`: prompts, arms, metrics, slots, residency, and
   speculation: the vocabulary the CLI, spec, and worker share.
 - `src/kernel/`: microbenches behind `KernelBench` (`kernel/mod.rs` holds
-  the registry; `routes.rs` supplies `moe_routed`'s routes, `tile_pin.rs` the
+  the registry; `routes.rs` supplies `moe_routed`'s and
+  `moe_kquant`'s routes, `tile_pin.rs` the
   no-harm-per-bucket pin rule). `src/ane.rs`: compute-plan placement. `kernel/ane_matmul.rs`
   (feature `ane-prefill`): Steel against the Neural Engine per shape, with
   the row split, placement and joules, over programs from

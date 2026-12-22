@@ -21,6 +21,7 @@ pub mod gdn_delta;
 pub mod gdn_trajectory;
 pub mod int4_matmul;
 pub mod int8_matmul;
+pub mod moe_kquant;
 pub mod moe_routed;
 pub mod music3_grid;
 pub mod qkv_concurrent;
@@ -140,7 +141,24 @@ pub fn matmul_shapes(
 }
 
 impl Subject {
+    /// The install at `model`, or, for `shape:<family>`, that family's
+    /// baseline architecture with no install behind it. A kernel bench reads
+    /// no weights, so it can run where the model is not installed; a bench
+    /// that needs the files fails on the missing directory.
     pub fn open(model: &str) -> Result<Self, String> {
+        if let Some(name) = model.strip_prefix("shape:") {
+            let family = model_io::ModelFamily::parse(name)
+                .ok_or_else(|| format!("--model shape:{name}: unknown family"))?;
+            let mut arch = model_io::known_architecture(family);
+            arch.family = family;
+            return Ok(Self {
+                dir: PathBuf::from(model),
+                family: family.as_str().to_string(),
+                arch: Some(arch),
+                audio_config: None,
+                inventory: Err("a shape subject has no install".into()),
+            });
+        }
         let dir = catalog::resolve_model_arg(model);
         if dir.join("manifest.json").is_file() {
             let arch = repack::peek_manifest_arch(&dir)?;
@@ -262,6 +280,7 @@ pub fn registry() -> Vec<&'static dyn KernelBench> {
         &gdn_trajectory::GdnTrajectory,
         &rows_attn::RowsAttn,
         &moe_routed::MoeRouted,
+        &moe_kquant::MoeKquant,
         &qkv_concurrent::QkvConcurrent,
         &qsa_indexer::QsaIndexer,
         &verify_ladder::VerifyLadder,
@@ -286,6 +305,7 @@ pub fn arm_labels(bench: &str) -> Option<Vec<String>> {
         }
         "gdn_delta" => Some(gdn_delta::ARMS.iter().map(|a| a.to_string()).collect()),
         "moe_routed" => Some(moe_routed::ARMS.iter().map(|a| a.to_string()).collect()),
+        "moe_kquant" => Some(moe_kquant::ARMS.iter().map(|a| a.to_string()).collect()),
         "qkv_concurrent" => Some(qkv_concurrent::ARMS.iter().map(|a| a.to_string()).collect()),
         "qsa_indexer" => Some(qsa_indexer::ARMS.iter().map(|a| a.to_string()).collect()),
         _ => None,
