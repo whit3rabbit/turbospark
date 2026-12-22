@@ -23,7 +23,7 @@ axum = "0.7"
 tokio = { version = "1", features = ["full"] }
 ```
 
-Two version constraints apply. The router type comes from axum 0.8. A service on axum 0.7 cannot merge it directly. The crate needs Rust 1.89 or newer, which is the workspace `rust-version`.
+Two version constraints apply. The router type comes from axum 0.8. A service on axum 0.7 cannot merge it directly. The crate needs Rust 1.91 or newer, which is the workspace `rust-version`.
 
 ## What the crate exposes
 

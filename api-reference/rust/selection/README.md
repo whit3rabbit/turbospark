@@ -128,7 +128,7 @@ The `shaping` module also exports `MAX_TOP_K` (256) and `DEFAULT_REPETITION_PENA
 - It uses `std` (hash maps, `thread_local!`, and the system clock), so it does not build for `no_std` targets.
 - Scratch buffers live in a `thread_local!`. Each thread keeps its own buffers, sized to the vocabulary, and reuses them across calls.
 - `top_k` is capped at 256. The crate does not impose a vocabulary size limit.
-- The workspace sets `rust-version = "1.89"`.
+- The workspace sets `rust-version = "1.91"`.
 
 ## Next steps
 

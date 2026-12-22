@@ -49,7 +49,7 @@ The library depends on `runtime` (the raw-completion loop), `selection`
 `forge-guardrails`. `catalog` and `repack` are macOS-only dependencies,
 gated beside the real backend: `--model` resolution goes through
 `catalog::resolve_model_arg`, the same contract the CLI uses. The crate
-inherits the workspace `rust-version` (1.89).
+inherits the workspace `rust-version` (1.91).
 
 Consumers: the `turbospark-server` binary, `crates/ffi` (which embeds the
 router in-process), and `crates/cli`'s `serve` command, which execs the

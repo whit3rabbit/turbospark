@@ -461,10 +461,16 @@ pub fn load_tokenizer(model_dir: &Path) -> Result<Tokenizer> {
             ));
         }
         if token.special {
-            tokenizer.add_special_tokens([token]);
+            tokenizer.add_special_tokens([token])
         } else {
-            tokenizer.add_tokens([token]);
+            tokenizer.add_tokens([token])
         }
+        .map_err(|error| {
+            bad_config(
+                "tokenizer_config.json.added_tokens_decoder",
+                format!("adding token {content} failed: {error}"),
+            )
+        })?;
         if tokenizer.token_to_id(&content) != Some(id) {
             return Err(bad_config(
                 "tokenizer_config.json.added_tokens_decoder",

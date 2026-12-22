@@ -206,7 +206,7 @@ fn stage_plan(
             path: path.clone(),
             staged_path,
             size: bytes.len() as u64,
-            sha256: model_io::hash_data(&bytes),
+            sha256: model_io::hash_data(bytes),
         });
     }
     DownloadReceipt {

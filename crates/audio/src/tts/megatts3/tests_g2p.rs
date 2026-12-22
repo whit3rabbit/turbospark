@@ -108,7 +108,8 @@ fn model_without_room_for_speech_tokens_is_rejected() {
         .unwrap();
     let mut far = Tokenizer::new(model);
     far.with_pre_tokenizer(Some(Whitespace {}));
-    far.add_special_tokens(&[AddedToken::from("<Reserved_TTS_0>", true)]);
+    far.add_special_tokens([AddedToken::from("<Reserved_TTS_0>", true)])
+        .unwrap();
     assert!(far.encode("<Reserved_TTS_0>", true).unwrap().get_ids()[0] >= 5000);
     assert!(G2p::load(far, &weights).is_err());
 }

@@ -317,7 +317,7 @@ forge-guardrails = { version = "0.1.3", default-features = false, features = ["g
 ```
 
 The dependency declares Rust 1.87 with these features, which is under the
-workspace's 1.89, so `crates/server` inherits `rust-version` like every
+workspace's 1.91, so `crates/server` inherits `rust-version` like every
 other crate.
 
 ## 7. Configuration

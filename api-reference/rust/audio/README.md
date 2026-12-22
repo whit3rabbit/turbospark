@@ -25,7 +25,7 @@ The path must point inside a full checkout. The crate depends on `turbospark-cor
 
 ## Toolchain and platform
 
-The workspace sets Rust 1.89 as the minimum version. The examples on these pages compiled with Rust 1.98.1, so the 1.89 floor is not verified here. `tokenizers` builds a C library through `onig_sys`, so a C compiler must be on the path.
+The workspace sets Rust 1.91 as the minimum version. The examples on these pages compiled with Rust 1.98.1, so the 1.91 floor is not verified here. `tokenizers` builds a C library through `onig_sys`, so a C compiler must be on the path.
 
 The crate has no `target_os`, `target_arch`, or feature gates. Its CPU code does not use Metal or macOS APIs, and the [audio guide](https://github.com/whit3rabbit/turbospark/blob/main/crates/audio/AGENTS.md) requires that it stay buildable off macOS. This page does not include a Linux build result.
 

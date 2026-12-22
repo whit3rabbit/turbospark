@@ -19,7 +19,7 @@ Add the package from crates.io once the version you need is published. Until the
 turbospark-compute = { path = "../turbospark/crates/compute" }
 ```
 
-The minimum supported Rust version is 1.89, set by the workspace `rust-version`.
+The minimum supported Rust version is 1.91, set by the workspace `rust-version`.
 
 ## Smallest working example
 

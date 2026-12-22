@@ -4,7 +4,7 @@ This page contains the detailed build, test, real-model, release, and benchmark-
 
 ## Stack
 
-- Language: Rust, edition 2021, MSRV 1.89 (see `rust-toolchain.toml` and
+- Language: Rust, edition 2021, MSRV 1.91 (see `rust-toolchain.toml` and
   `[workspace.package] rust-version`).
 - Toolchain pin: stable, with the `rustfmt` and `clippy` components.
 - Build system: cargo, resolver "2".

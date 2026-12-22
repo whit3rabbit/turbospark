@@ -446,7 +446,7 @@ refuses the handover it happens HERE, not on a user's machine.
   --workspace` by hand outside CI. Multi-package publishing stabilized in
   Cargo 1.90 (2025-09-18). `rust-toolchain.toml` here pins an exact
   version (1.100.1), which rustup installs on first use; the workspace's
-  declared `rust-version = "1.89"` is the MSRV floor for *consumers*
+  declared `rust-version = "1.91"` is the MSRV floor for *consumers*
   compiling this code, not the cargo binary you invoke `publish` with.
 - **`CARGO_REGISTRY_TOKEN`** repo secret: a crates.io API token
   (`cargo login` locally, or generate one at

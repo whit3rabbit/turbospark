@@ -53,6 +53,6 @@ traffic identically anyway.
   its own: a per-request field would let any client opt its own traffic out
   of the repair the deployment chose.
 - Don't turn on `forge-guardrails`' default features. They need Rust 1.95,
-  above the workspace's 1.89 floor. The `guardrails` feature needs 1.87.
+  above the workspace's 1.91 floor. The `guardrails` feature needs 1.87.
 
 See [[crate-server]] for the rest of this crate.

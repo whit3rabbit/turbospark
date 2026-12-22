@@ -75,7 +75,7 @@ and skips. See [[getting-a-model]] for installing one.
 
 ## Prerequisites
 
-macOS on Apple Silicon (13.0+ binding, 14.0+ app), Rust stable 1.89+
+macOS on Apple Silicon (13.0+ binding, 14.0+ app), Rust stable 1.91+
 (`rust-toolchain.toml` pins it), Xcode command line tools (for the `metal`
 shader compiler), Swift 5.9+. Full Xcode is not required. See
 [[prerequisites-and-non-macos-builds]] for the engine's Metal dependency and
