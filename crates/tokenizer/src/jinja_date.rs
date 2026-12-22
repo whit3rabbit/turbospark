@@ -1,6 +1,6 @@
 use minijinja::ErrorKind;
 
-/// Env override for [`strftime_now`]'s clock, as `YYYY-MM-DD` or a full
+/// Env override for `strftime_now`'s clock, as `YYYY-MM-DD` or a full
 /// `YYYY-MM-DDTHH:MM:SS`.
 ///
 /// **THIS EXISTS BECAUSE A TEMPLATE THAT READS THE CLOCK CANNOT BE FROZEN**,

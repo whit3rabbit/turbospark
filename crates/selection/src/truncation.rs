@@ -2,7 +2,7 @@
 //! over a full-distribution probability vector.
 //!
 //! Probability-mass truncation is always evaluated against the same
-//! `probs` slice produced once by [`softmax`] over the full candidate
+//! `probs` slice produced once by `softmax` over the full candidate
 //! domain; it is never renormalized to a rank-truncated subset. Rank-based
 //! truncation is applied afterward, capping whatever survived the
 //! probability-mass step.

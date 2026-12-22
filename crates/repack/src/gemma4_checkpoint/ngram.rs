@@ -397,9 +397,9 @@ impl NgramTableWriter {
 
 /// The n-gram table's classified names, OWNED so they outlive the borrowed
 /// `Gemma4Shards<'a>` a `Gemma4RepackOutput` is built from and built once by
-/// [`orchestrate::classify_all`](super::orchestrate::classify_all)'s caller.
+/// `orchestrate::classify_all`'s caller.
 ///
-/// Carries names, not bytes: see [`Gemma4RepackOutput::ngram`]'s doc for why.
+/// Carries names, not bytes: see `Gemma4RepackOutput::ngram`'s doc for why.
 /// [`write_ngram_table`] is what turns this into an install, and it is called
 /// from both writer entry points in `mod.rs` rather than from here, because
 /// only they have the install directory this struct does not.
@@ -412,7 +412,7 @@ pub struct NgramPlan {
 }
 
 impl NgramPlan {
-    /// Owns a copy of [`super::orchestrate::ClassifiedNames`]'s borrowed
+    /// Owns a copy of `super::orchestrate::ClassifiedNames`'s borrowed
     /// `ngram_shards`/`ngram_meta` maps.
     pub fn from_classified(
         shards: &BTreeMap<usize, BTreeMap<&'static str, &str>>,

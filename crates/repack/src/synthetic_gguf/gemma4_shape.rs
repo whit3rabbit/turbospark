@@ -174,7 +174,7 @@ impl SyntheticGgufShape {
         }
     }
 
-    /// The Q3_K mixture, at [`k_quant`]'s dimensions: Q3_K is a 256-element
+    /// The Q3_K mixture, at `k_quant`'s dimensions: Q3_K is a 256-element
     /// superblock type like Q4_K and Q6_K, so it needs exactly the same
     /// widening.
     pub fn q3_k() -> Self {

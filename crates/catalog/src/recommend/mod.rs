@@ -1,6 +1,6 @@
 //! What should this machine run?
 //!
-//! The catalog says what has been run and [`crate::probe`] says what COULD
+//! The catalog says what has been run and [`mod@crate::probe`] says what COULD
 //! be, and until now neither asked how much memory the machine in front of
 //! you has. This is that question: rank the curated table, and optionally
 //! Hugging Face at large, by whether it fits here and by how much is known
@@ -8,10 +8,10 @@
 //!
 //! Three modules, in the order a recommendation is built:
 //!
-//! 1. [`fit`] -- the arithmetic. Does it fit, how much context does it
+//! 1. [`mod@fit`] -- the arithmetic. Does it fit, how much context does it
 //!    afford, and which of `counted` and `mapped` is the binding term.
-//! 2. [`rank`] -- the ordering. Fits, then evidence, then measured rate.
-//! 3. [`discover`] -- the network arm, which turns popular Hugging Face
+//! 2. `rank` -- the ordering. Fits, then evidence, then measured rate.
+//! 3. [`mod@discover`] -- the network arm, which turns popular Hugging Face
 //!    repositories into candidates by putting each through the existing probe.
 //!
 //! **THE DEFAULT ARM TOUCHES NO NETWORK, and what it can answer is bounded by
@@ -63,7 +63,7 @@ pub struct Machine {
     pub working_set_bytes: Option<u64>,
     /// How much of this machine may be committed.
     ///
-    /// **Here rather than a parameter on [`fit`] alone, because a
+    /// **Here rather than a parameter on [`fit()`] alone, because a
     /// recommendation and the `open()` it recommends must share a tier.** A
     /// hub ranking under `relaxed` while the session opens under `strict`
     /// promises a fit the loader then refuses, in the one place a user cannot
@@ -174,7 +174,7 @@ pub struct Recommendation {
     pub notes: Vec<String>,
     /// A decode band to REPORT, with the chip it was taken on, which may not
     /// be this machine's. Display only: it is deliberately not part of
-    /// [`Recommendation::key`], because ranking a table by a foreign chip's
+    /// `Recommendation::key`, because ranking a table by a foreign chip's
     /// rates would silently reorder it on every other Mac.
     pub throughput: Option<ThroughputBand>,
 }
@@ -210,7 +210,7 @@ pub fn newest_that_fits(rows: &[Recommendation]) -> Vec<&Recommendation> {
 
 /// Sort a mixed set of candidates in place.
 ///
-/// The public form of [`rank`], so a caller that has concatenated curated and
+/// The public form of `rank`, so a caller that has concatenated curated and
 /// discovered rows orders them ONCE rather than ranking each source and
 /// interleaving the results, which is not the same thing.
 pub fn rank_recommendations(rows: &mut [Recommendation]) {

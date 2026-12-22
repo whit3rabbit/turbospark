@@ -35,7 +35,7 @@ pub const IDX_COMPRESS: usize = 4;
 /// The default fixture keeps the REAL checkpoint's budget, so every test
 /// written against it stays below budget and byte-identical to before the
 /// indexer was wired (`the_synthetic_flows_arithmetic_is_frozen`);
-/// [`build_synthetic_qwen4_exp_decode_install_with_indexer_budget`] is how
+/// `build_synthetic_qwen4_exp_decode_install_with_indexer_budget` is how
 /// a test crosses it in a handful of tokens.
 pub const IDX_BUDGET: i64 = 2048;
 pub const TOP_K: usize = 2;

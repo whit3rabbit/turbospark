@@ -187,9 +187,9 @@ fn load_block(
     })
 }
 
-/// The Granite decoder: the shared [`Decoder`] with its embedding
+/// The Granite decoder: the shared `Decoder` with its embedding
 /// multiplier, per-block residual multiplier, untied LM head, and the
-/// logits scaling applied at [`GraniteLlm::logits`].
+/// logits scaling applied at `GraniteLlm::logits`.
 pub struct GraniteLlm {
     decoder: Decoder,
     pub(crate) embedding_multiplier: f32,

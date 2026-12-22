@@ -26,7 +26,7 @@
 //! (`real_forward_traits.rs`, `try_reuse_prefix`: placeholder ids do not
 //! identify pixels), so every step re-encodes and re-prefills every stored
 //! frame. The cap also keeps the internal request inside
-//! [`crate::vision::MAX_IMAGES_PER_REQUEST`] rather than widening that
+//! `crate::vision::MAX_IMAGES_PER_REQUEST` rather than widening that
 //! per-request security bound. An append-only vision session in the runtime
 //! is what would lift both.
 //!

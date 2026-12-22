@@ -818,7 +818,7 @@ pub fn quantize_on_install_shards<'a>(
 }
 
 /// [`quantize_on_install_shards`] for a named family, which decides the
-/// tensors served at a forced width ([`forced_bits`]) and the routed-expert
+/// tensors served at a forced width (`forced_bits`) and the routed-expert
 /// synthesis of the Qwen MoE.
 pub fn quantize_on_install_shards_for<'a>(
     family: ModelFamily,

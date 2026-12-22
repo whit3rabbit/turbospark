@@ -27,7 +27,7 @@
 //! to the slot allocator's pages, and sequential per expert -- exactly the
 //! shape `O_DIRECT` exists for: no page-cache double-buffering of gigabytes
 //! of weights that are read once. `O_DIRECT` requires the offset, length
-//! AND user buffer be sector-aligned, which the [`AlignedSlot`] allocator
+//! AND user buffer be sector-aligned, which the `AlignedSlot` allocator
 //! already guarantees for the buffer and the chunk plan for the rest.
 //!
 //! `Mode` is meant to be selected once per process from

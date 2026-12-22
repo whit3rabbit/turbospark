@@ -21,18 +21,18 @@ OpenCode's finding is mostly platform-moot (an AppKit app cannot lose
 its renderer the way Electron can), but the report records three real
 residuals: no hang detection, no guarded relaunch on the quit path, and
 diagnostics export (already owned by the
-[desktop-shell-hardening](../../../.kiro/specs/desktop-shell-hardening/brief.md)
+desktop-shell-hardening
 spec). This draft covers the two that remain.
 
 ## The Problem
 
 The app has stream-recovery presentation for agent turns
-([AppStreamRecovery.swift](swift/TurboSparkApp/Sources/TurboSparkApp/State/AppStreamRecovery.swift))
+([AppStreamRecovery.swift](../../../swift/TurboSparkApp/Sources/TurboSparkApp/State/AppStreamRecovery.swift))
 but nothing detects a stalled engine: a Metal hang or a wedged turn
 produces an unbounded wait, and the only exit is force quit, which
 skips the shutdown flush. There is also no guarded relaunch: the
 shutdown coordinator
-([AppModel+Persistence.swift](swift/TurboSparkApp/Sources/TurboSparkApp/State/AppModel+Persistence.swift))
+([AppModel+Persistence.swift](../../../swift/TurboSparkApp/Sources/TurboSparkApp/State/AppModel+Persistence.swift))
 runs ordered saves but nothing bounds a hung step during a
 relaunch-attempt path, which is exactly the failure OpenCode guards
 with a 10-second timeout.

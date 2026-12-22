@@ -13,7 +13,7 @@ from [ZCODE_COMPARISON.md](../../ZCODE_COMPARISON.md).
 
 Twelve of the 40 Missing findings were not portable design work in the
 plain sense: nine fall under the exclusion policy this repository already
-approved ([roadmap](../../../.kiro/steering/roadmap.md): no cloud services
+approved (roadmap: no cloud services
 and accounts, no remote workspaces, no non-macOS rows) and one has its
 portable half specced elsewhere. Author decisions 2026-11-11 resolved the
 two judgment calls: remote providers are adopted as

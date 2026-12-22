@@ -8,7 +8,7 @@
 //! aborts the process from `-[_MTLCommandEncoder dealloc]` while the real
 //! error is still travelling up the stack, and `read_pool`'s `Claim` is what
 //! `run_batch` blocks on). So panics here are real, they must be caught, and
-//! [`guard`] is the only correct way to write a function in this crate.
+//! `guard` is the only correct way to write a function in this crate.
 
 use std::cell::RefCell;
 use std::os::raw::{c_char, c_int};

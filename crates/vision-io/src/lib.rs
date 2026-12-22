@@ -10,7 +10,7 @@
 //!
 //! # What the pipeline produces
 //!
-//! [`preprocess`] takes decoded RGB8 pixels and returns [`PreprocessedImage`]:
+//! [`preprocess()`] takes decoded RGB8 pixels and returns [`PreprocessedImage`]:
 //! the patch-row matrix the tower's patch-embedding GEMM consumes, plus the
 //! `(t, h, w)` grid the position tables and the trunk's token expansion are
 //! computed from. [`pos_embed_weights`], [`vision_rope_freq_rows`] and

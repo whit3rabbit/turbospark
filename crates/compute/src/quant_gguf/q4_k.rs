@@ -119,7 +119,7 @@ pub fn dequantize_q4_k(blocks: &[u8], n: usize) -> Vec<f32> {
 /// GPU kernel.
 ///
 /// One detail carried over from ggml deliberately: the element quants are
-/// derived by reading the sub-scales BACK through [`q4_k_scale_min`], not
+/// derived by reading the sub-scales BACK through `q4_k_scale_min`, not
 /// from the pre-packing floats. That makes the round trip self-consistent
 /// even where the 6-bit sub-scale rounded, and it means a packing bug shows
 /// up as a bad round trip rather than being cancelled out.

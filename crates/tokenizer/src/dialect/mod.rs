@@ -487,7 +487,7 @@ pub struct MfTokenizer {
     /// header and `<|end|>` closes a whole message, with `<|message|>`
     /// between them. Both are [`NO_SUCH_TOKEN_ID`] for every other dialect
     /// here, whose channels either bracket (Gemma) or are plain text
-    /// (DeepSeek). Read by [`crate::structured_decoder`]"'"s Harmony arm.
+    /// (DeepSeek). Read by `crate::structured_decoder`"'"s Harmony arm.
     pub message_start_id: i32,
     pub message_end_id: i32,
     pub think_start_id: Option<i32>,
@@ -697,7 +697,7 @@ impl MfTokenizer {
     /// Decode token IDs to text. `skip_special_tokens` strips BOS/EOS/turn
     /// markers from the output.
     ///
-    /// The tokens in [`VISIBLE_PROTOCOL_TOKENS`] are kept even when skipping:
+    /// The tokens in `VISIBLE_PROTOCOL_TOKENS` are kept even when skipping:
     /// every other special token is dropped and the rest decoded verbatim,
     /// which is what skipping means token by token.
     pub fn decode(&self, ids: &[i32], skip_special_tokens: bool) -> String {

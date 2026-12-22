@@ -550,7 +550,7 @@ impl VaeAttention {
     }
 }
 
-/// UNetMidBlock: resnet[0] -> attention -> resnet[1].
+/// UNetMidBlock: `resnet[0] -> attention -> resnet[1]`.
 #[derive(Debug, Clone)]
 pub struct UNetMidBlock {
     pub resnet0: ResnetBlock2D,

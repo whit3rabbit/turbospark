@@ -36,10 +36,10 @@ impl KimiToolCallParser {
         Self
     }
 
-    /// Parses ONE call's body -- the text between [`KIMI_CALL_BEGIN_MARK`]
-    /// and [`KIMI_CALL_END_MARK`], bracketing stripped by the caller --
+    /// Parses ONE call's body -- the text between `KIMI_CALL_BEGIN_MARK`
+    /// and `KIMI_CALL_END_MARK`, bracketing stripped by the caller --
     /// against an allowed set of tool names. The body is the call id, the
-    /// [`KIMI_CALL_ARGUMENT_MARK`], and the arguments as one JSON object.
+    /// `KIMI_CALL_ARGUMENT_MARK`, and the arguments as one JSON object.
     ///
     /// **THE CHECKPOINT'S OWN ID IS KEPT, NOT REPLACED.** `functions.NAME:IDX`
     /// is what the model matches a tool result against (the template renders

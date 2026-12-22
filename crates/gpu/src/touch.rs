@@ -3,9 +3,9 @@
 //! about 200 ms before it starts. Two cheap actions separate the candidate
 //! causes before anything is built to fix it:
 //!
-//! - [`IdleProbe::wake`] commits one empty dispatch. If that absorbs the
+//! - `IdleProbe::wake` commits one empty dispatch. If that absorbs the
 //!   stall, the delay is GPU power or scheduling state, not memory.
-//! - [`IdleProbe::touch`] reads one word from every page of a buffer. If only
+//! - `IdleProbe::touch` reads one word from every page of a buffer. If only
 //!   this absorbs it, paging of resident buffers is the likely cause.
 //!
 //! Both only READ the probed buffer (the design's "small write" would put a

@@ -38,12 +38,15 @@ measurements, with preparation included in the total elapsed time.
 
 ## End-to-end screening runs
 
+The images, logs and checksums named below are local run files and are not
+published in this repository.
+
 | Run | Full transformer forwards | Elapsed | Denoise | Text encode | VAE decode | Peak phys | Output versus nine-forward image |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| [Current nine-forward baseline](experiments/z-image-mlx-8bit-speed-2026-09-26/nine-forward.png) | 9 | 68.29 s | 62.33 s | 2.43 s | 3.30 s | 18.47 GiB | Reference |
-| [Eight-step scheduler](experiments/z-image-mlx-8bit-speed-2026-09-26/eight-forward.png) | 8 | 56.58 s | 50.92 s | 2.20 s | 3.36 s | 17.07 GiB | Close, changed pixels |
-| [Four-step scheduler](experiments/z-image-mlx-8bit-speed-2026-09-26/four-forward.png) | 4 | 30.62 s | 25.48 s | 2.21 s | 2.81 s | 18.47 GiB | Visible composition and detail changes |
-| [Nine-step residual cache](experiments/z-image-mlx-8bit-speed-2026-09-26/five-compute-cache.png) | 5 of 9 | 42.73 s | 37.31 s | 2.18 s | 3.12 s | 18.47 GiB | Darker and softer in this scene |
+| Current nine-forward baseline (`nine-forward.png`) | 9 | 68.29 s | 62.33 s | 2.43 s | 3.30 s | 18.47 GiB | Reference |
+| Eight-step scheduler (`eight-forward.png`) | 8 | 56.58 s | 50.92 s | 2.20 s | 3.36 s | 17.07 GiB | Close, changed pixels |
+| Four-step scheduler (`four-forward.png`) | 4 | 30.62 s | 25.48 s | 2.21 s | 2.81 s | 18.47 GiB | Visible composition and detail changes |
+| Nine-step residual cache (`five-compute-cache.png`) | 5 of 9 | 42.73 s | 37.31 s | 2.18 s | 3.12 s | 18.47 GiB | Darker and softer in this scene |
 
 The nine-forward baseline PNG has SHA-256
 `7a3a63b042e082cc0dc4e9026aee4eae25e8edde64e98225944fcfd3078a5b19`.
@@ -67,21 +70,21 @@ fresh-process run, not a paired quiet-host speed measurement.
 
 | Case and seed | Nine-forward PNG | Eight-forward PNG | Nine / eight elapsed | RGB cosine / MAE | Visual review |
 | --- | --- | --- | --- | --- | --- |
-| Portrait, 20260926 | [PNG](experiments/z-image-mlx-8bit-speed-2026-09-26/portrait-9-step.png) | [PNG](experiments/z-image-mlx-8bit-speed-2026-09-26/portrait-8-step.png) | 66.15 / 68.55 s | 0.99549 / 0.01949 | Face, cup, and hands remain close; details change. |
-| Bookstore, 20260927 | [PNG](experiments/z-image-mlx-8bit-speed-2026-09-26/typography-9-step.png) | [PNG](experiments/z-image-mlx-8bit-speed-2026-09-26/typography-8-step.png) | 97.09 / 79.70 s | 0.97606 / 0.06230 | Both show BOOKS and two bicycles; framing changes. |
-| Small objects, 20260928 | [PNG](experiments/z-image-mlx-8bit-speed-2026-09-26/objects-9-step.png) | [PNG](experiments/z-image-mlx-8bit-speed-2026-09-26/objects-8-step.png) | 81.65 / 72.55 s | 0.99562 / 0.02224 | Both duplicate the requested apple; eight steps show one key where nine shows two. |
+| Portrait, 20260926 | `portrait-9-step.png` | `portrait-8-step.png` | 66.15 / 68.55 s | 0.99549 / 0.01949 | Face, cup, and hands remain close; details change. |
+| Bookstore, 20260927 | `typography-9-step.png` | `typography-8-step.png` | 97.09 / 79.70 s | 0.97606 / 0.06230 | Both show BOOKS and two bicycles; framing changes. |
+| Small objects, 20260928 | `objects-9-step.png` | `objects-8-step.png` | 81.65 / 72.55 s | 0.99562 / 0.02224 | Both duplicate the requested apple; eight steps show one key where nine shows two. |
 
-Run logs: portrait [nine](experiments/z-image-mlx-8bit-speed-2026-09-26/portrait-9-step.txt)
-and [eight](experiments/z-image-mlx-8bit-speed-2026-09-26/portrait-8-step.txt),
-bookstore [nine](experiments/z-image-mlx-8bit-speed-2026-09-26/typography-9-step.txt)
-and [eight](experiments/z-image-mlx-8bit-speed-2026-09-26/typography-8-step.txt),
-small objects [nine](experiments/z-image-mlx-8bit-speed-2026-09-26/objects-9-step.txt)
-and [eight](experiments/z-image-mlx-8bit-speed-2026-09-26/objects-8-step.txt).
+Run logs: portrait nine (`portrait-9-step.txt`)
+and eight (`portrait-8-step.txt`),
+bookstore nine (`typography-9-step.txt`)
+and eight (`typography-8-step.txt`),
+small objects nine (`objects-9-step.txt`)
+and eight (`objects-8-step.txt`).
 
 The exact prompts are recorded in
-[prompts.txt](experiments/z-image-mlx-8bit-speed-2026-09-26/prompts.txt),
+`prompts.txt`,
 and all six PNG hashes are in
-[SHA256SUMS](experiments/z-image-mlx-8bit-speed-2026-09-26/SHA256SUMS).
+`SHA256SUMS`.
 The RGB measures compare each eight-step output to its own nine-step output;
 they are not a quality score. Manual review found no obvious new prompt
 failure in these three cases, but the bookstore composition moved. Host load
@@ -176,7 +179,7 @@ integrated block timing, and it does not include the extra memory needed to
 keep dense weights resident.
 
 The supplied guide's tile choice is tuned for M5. A
-[follow-up M4 Max sweep](experiments/z-image-mlx-8bit-speed-2026-09-26/m4-gemm-tile-sweep.txt)
+follow-up M4 Max sweep (`m4-gemm-tile-sweep.txt`)
 used its QKV shape (4608 x 3840 x 11520), the same synthetic int8 inputs and
 scales, and five synchronized timings per configuration. All successful tile
 variants produced the same FP16 output as the supplied 64 x 128 x 4 tile.

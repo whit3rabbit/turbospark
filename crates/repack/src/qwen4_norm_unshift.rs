@@ -35,7 +35,7 @@ pub fn takes_unshift(name: &str) -> bool {
         .any(|suffix| name.ends_with(suffix))
 }
 
-/// A source whose [`takes_unshift`] tensors read back with 1.0 subtracted.
+/// A source whose `takes_unshift` tensors read back with 1.0 subtracted.
 pub struct Qwen4NormUnshift<'a> {
     inner: &'a dyn RangeSource,
     /// Absolute byte ranges of the BF16 tensors to unshift, sorted.

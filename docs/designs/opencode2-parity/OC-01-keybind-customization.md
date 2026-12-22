@@ -25,12 +25,12 @@ model, adapted to a native macOS menu instead of a web palette.
 
 The Keyboard Shortcuts pane states "Shortcuts are fixed. There is no
 rebinding in this version."
-([KeyboardShortcutsSettingsPaneView.swift](swift/TurboSparkApp/Sources/TurboSparkApp/App/KeyboardShortcutsSettingsPaneView.swift)).
+([KeyboardShortcutsSettingsPaneView.swift](../../../swift/TurboSparkApp/Sources/TurboSparkApp/App/KeyboardShortcutsSettingsPaneView.swift)).
 The chord inventory is real and test-pinned
-([KeyboardShortcutCatalog.swift](swift/TurboSparkApp/Sources/TurboSparkApp/App/KeyboardShortcutCatalog.swift),
+([KeyboardShortcutCatalog.swift](../../../swift/TurboSparkApp/Sources/TurboSparkApp/App/KeyboardShortcutCatalog.swift),
 held by `KeyboardShortcutCatalogTests`), and hidden alternate chords live
 in
-[AlternateShortcutBridge.swift](swift/TurboSparkApp/Sources/TurboSparkApp/App/AlternateShortcutBridge.swift).
+[AlternateShortcutBridge.swift](../../../swift/TurboSparkApp/Sources/TurboSparkApp/App/AlternateShortcutBridge.swift).
 None of it is user-writable. A user who wants Cmd+Shift+R for retry, or
 who conflicts with a system-wide chord from another app, cannot move a
 binding.

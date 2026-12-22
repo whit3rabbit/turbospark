@@ -1,6 +1,6 @@
 //! Image bytes to RGB8 pixels.
 //!
-//! Kept separate from [`crate::preprocess`] on purpose, and the reason is a
+//! Kept separate from [`mod@crate::preprocess`] on purpose, and the reason is a
 //! testing constraint rather than tidiness: **JPEG decode is not bit-compatible
 //! across decoders**. Pillow and the `image` crate disagree on individual
 //! samples of the same JPEG (different IDCT and chroma upsampling), so a parity
@@ -50,7 +50,7 @@ pub fn image_dimensions(bytes: &[u8]) -> Result<(u32, u32), VisionIoError> {
 /// Decoded pixels, 8 bits per sample, three interleaved channels, row-major.
 ///
 /// Interleaved rather than planar because that is what every decoder hands
-/// back, and the only consumer ([`crate::preprocess`]) reads it with an
+/// back, and the only consumer ([`crate::preprocess()`]) reads it with an
 /// explicit stride either way.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rgb8Image {

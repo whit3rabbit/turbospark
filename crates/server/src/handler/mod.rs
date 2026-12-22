@@ -1,5 +1,5 @@
 //! The `/v1/chat/completions` and `/v1/models` handlers, plus the generation
-//! core both this endpoint and `/v1/messages` are built on: [`plan`] turns a
+//! core both this endpoint and `/v1/messages` are built on: [`plan()`] turns a
 //! request into prompt tokens and a generation config, [`run_full`] runs it to
 //! a `String`, and [`stream_blocking`] runs it emitting deltas as they arrive.
 //!

@@ -653,7 +653,7 @@ pub fn mapped_residency_refusal(family: model_io::ModelFamily) -> Result<(), Rea
 /// memory, routing and the MoE on the GPU, one command buffer per token.
 /// `families/inkling2` copies the experts into its own buffers;
 /// `QwenGdnMoe` reads them in place from the mapped layer buffers
-/// ([`resident_maps_experts`]). Widening it is that family's own arm plus
+/// (`resident_maps_experts`). Widening it is that family's own arm plus
 /// this list.
 pub fn resident_residency_supported(family: model_io::ModelFamily) -> bool {
     matches!(

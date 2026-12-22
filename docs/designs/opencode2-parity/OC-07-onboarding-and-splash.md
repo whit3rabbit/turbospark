@@ -22,16 +22,16 @@ model, optional import hand-off, and a permissions primer that asks for
 nothing at launch. OpenCode gates its onboarding on a first-launch
 condition and uses the splash as the hand-off boundary; the TurboSpark
 adaptation keeps both inside the main window and defers to the
-[desktop-shell-hardening](../../../.kiro/specs/desktop-shell-hardening/brief.md)
+desktop-shell-hardening
 import wizard for any migration step.
 
 ## The Problem
 
 There is no persisted first-launch flag, tour, or checklist. The first
 run surface is the static welcome hero
-([WelcomeCharacterView.swift](swift/TurboSparkApp/Sources/TurboSparkApp/Components/WelcomeCharacterView.swift))
+([WelcomeCharacterView.swift](../../../swift/TurboSparkApp/Sources/TurboSparkApp/Components/WelcomeCharacterView.swift))
 plus install gating
-([ModelInstallGate.swift](swift/TurboSparkApp/Sources/TurboSparkApp/Installation/ModelInstallGate.swift)).
+([ModelInstallGate.swift](../../../swift/TurboSparkApp/Sources/TurboSparkApp/Installation/ModelInstallGate.swift)).
 The main window appears directly with no branded loading state, and a
 new user gets no sequenced path from launch to first prompt.
 

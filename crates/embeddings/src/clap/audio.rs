@@ -115,7 +115,7 @@ fn relative_bias(table: &[f32], window: usize, heads: usize) -> Vec<f32> {
 }
 
 /// Windowed row -> token index for a `res x res` grid after a cyclic roll
-/// by `-shift` (`torch.roll(x, (-s, -s))`: shifted[r] = x[(r + s) % res]).
+/// by `-shift` (`torch.roll(x, (-s, -s))`: `shifted[r] = x[(r + s) % res]`).
 /// Window order is `window_partition`'s: row blocks, then column blocks.
 fn gather_index(res: usize, window: usize, shift: usize) -> Vec<usize> {
     let nw = res / window;

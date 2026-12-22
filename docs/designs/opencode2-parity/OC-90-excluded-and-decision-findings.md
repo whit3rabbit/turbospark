@@ -40,7 +40,7 @@ needs are [ZP-21](../zcode-parity/ZP-21-workspace-tabs.md) workspace
 tabs, [OC-04](OC-04-session-tabs.md) session tabs, and ZP-23
 concurrent chats. The finding's other halves are already owned: the
 single-instance lock and second-launch focus live in the
-[desktop-shell-hardening](../../../.kiro/specs/desktop-shell-hardening/brief.md)
+desktop-shell-hardening
 spec, and the background lifecycle half is the app's existing strength
 (MenuBarExtra dashboard plus keep-running-in-background setting).
 * **Decision**: do not adopt multi-window. Reopen only if a real
@@ -110,7 +110,7 @@ already exists.
 OpenCode's tuning subsystem lets designers tune spring parameters live
 and ship winning values, across a large motion library. TurboSpark's
 motion vocabulary is a handful of named constants in
-[TurboSparkMotion.swift](swift/TurboSparkApp/Sources/TurboSparkApp/Theme/TurboSparkMotion.swift)
+[TurboSparkMotion.swift](../../../swift/TurboSparkApp/Sources/TurboSparkApp/Theme/TurboSparkMotion.swift)
 governed by the design-check ratchet and the design system. A tuning
 UI would outgrow its subject: there are six-ish knobs, and the
 existing design-token pipeline is the tuning loop.
@@ -137,7 +137,7 @@ design draft is the wrong artifact.
 
 OpenCode's standalone PTY service keeps terminal state alive across
 app and server restarts with handoff tickets. The
-[inspector-terminal](../../../.kiro/specs/inspector-terminal/brief.md)
+inspector-terminal
 spec deliberately terminates every PTY process group on app quit with
 no orphans; a surviving daemon contradicts that contract and adds a
 token-authenticated socket service to a loopback-only app. The

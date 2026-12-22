@@ -5,7 +5,7 @@
 //! that the two agree, and a bit-equality bench rejects every reordering. An
 //! oracle compares both with a reference computed in FP64 from the same
 //! inputs, and accepts a candidate whose error is within
-//! [`oracle_tolerance`] of the incumbent's own. Inputs are the values the GPU
+//! `oracle_tolerance` of the incumbent's own. Inputs are the values the GPU
 //! actually reads (already rounded to `half` or `bfloat`), widened to f64, so
 //! the reference carries no storage rounding of its own.
 

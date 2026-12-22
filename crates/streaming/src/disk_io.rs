@@ -180,7 +180,7 @@ pub fn evict_file_pages(path: &std::path::Path) -> std::io::Result<()> {
 /// Cumulative byte accounting for one streamer's cache-miss reads.
 ///
 /// `requested` is free and always collected; `physical` and `samples` are
-/// zero unless [`measure_physical_io`] is on, which is why a reader must
+/// zero unless `measure_physical_io` is on, which is why a reader must
 /// check `samples` before dividing rather than reading `physical == 0` as
 /// "nothing hit the disk".
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

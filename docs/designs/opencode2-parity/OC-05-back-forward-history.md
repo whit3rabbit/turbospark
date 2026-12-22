@@ -24,7 +24,7 @@ settings hops so palette jumps do not spam the stack.
 ## The Problem
 
 Section switching is direct state assignment in
-[RootView.swift](swift/TurboSparkApp/Sources/TurboSparkApp/App/RootView.swift).
+[RootView.swift](../../../swift/TurboSparkApp/Sources/TurboSparkApp/App/RootView.swift).
 There is no back-stack and no go-back handling anywhere in the app
 sources; every jump is one-way. A settings hop or a search-result jump
 leaves the user to retrace their path by hand.

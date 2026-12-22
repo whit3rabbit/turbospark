@@ -396,7 +396,7 @@ pub fn gguf_architecture(family: ModelFamily) -> Option<&'static str> {
 /// Resolve a GGUF `general.architecture` string to a family, for the
 /// architectures that RUN.
 ///
-/// The table lives in [`crate::arch_registry`], which also carries the
+/// The table lives in `crate::arch_registry`, which also carries the
 /// recognized-but-unported strings; those return `None` here on purpose, so
 /// no caller can mistake recognition for support (ROADMAP Phase M Stage 1).
 pub fn family_for_architecture(arch: &str) -> Option<ModelFamily> {

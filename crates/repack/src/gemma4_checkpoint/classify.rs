@@ -237,7 +237,7 @@ pub fn qwen4_canonical_name(name: &str) -> Option<String> {
 }
 
 /// Renames a `qwen4_exp` header onto the canonical namespace
-/// ([`qwen4_canonical_name`]). Refuses a header that carries both spellings,
+/// (`qwen4_canonical_name`). Refuses a header that carries both spellings,
 /// which would otherwise merge two trunks by name.
 ///
 /// Returns whether anything was renamed: the `model.*` spelling marks an
@@ -292,7 +292,7 @@ pub fn muse_canonical_name(name: &str) -> Option<String> {
 }
 
 /// Renames a bare `muse_glimmer` head onto the canonical namespace
-/// ([`muse_canonical_name`]) across ALL shards. Refuses a checkpoint that
+/// (`muse_canonical_name`) across ALL shards. Refuses a checkpoint that
 /// carries both spellings, even split over two shards (one head's planes
 /// would come from two places), and any rename that collides.
 ///

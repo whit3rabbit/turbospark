@@ -279,7 +279,7 @@ fn f16_matrix(name: &str, rows: usize, cols: usize, seed: u64) -> Tensor {
 /// written through [`write_vision_sidecar`] rather than baked into a full
 /// dense install.
 ///
-/// **Built from the SAME [`vision_tower_tensors`] the combined-install
+/// **Built from the SAME `vision_tower_tensors` the combined-install
 /// fixture uses**, which is the load-bearing property of the whole sidecar
 /// design and not an implementation convenience: it is what lets a test
 /// assert `packed_vision/blobs.bin` and the nine resident tensor byte ranges

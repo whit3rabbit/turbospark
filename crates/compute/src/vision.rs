@@ -15,7 +15,7 @@
 //! **LayerNorm, not RMSNorm.** Every norm in this tower is
 //! `nn.LayerNorm(eps=1e-6)`: it subtracts the mean and adds a bias, where
 //! every other family in this workspace uses RMSNorm and does neither.
-//! Reaching for [`crate::rms_norm`] here produces finite, plausible output.
+//! Reaching for [`crate::rms_norm()`] here produces finite, plausible output.
 //!
 //! **Two different GELUs in one forward pass.** The per-block MLP is
 //! `nn.GELU(approx="tanh")` and the merger is a bare `nn.GELU()`, which is

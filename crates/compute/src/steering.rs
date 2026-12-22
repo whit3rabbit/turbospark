@@ -109,7 +109,7 @@ pub fn inv_norm(d: &[f32]) -> f32 {
 /// Summed in the slice's own order. The GPU reduces in a different order (a
 /// two-stage `simd_sum` over a strided read), and FP addition is not
 /// associative, so the parity test compares within a tolerance rather than
-/// bitwise -- unlike [`crate::rms_norm`]'s, whose contract is the same shape
+/// bitwise -- unlike [`crate::rms_norm()`]'s, whose contract is the same shape
 /// but whose test fixtures are small enough to sum exactly.
 pub fn direction_coefficient(x: &[f32], d: &[f32]) -> f32 {
     assert_eq!(x.len(), d.len(), "x and d must match length");

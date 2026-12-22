@@ -54,11 +54,11 @@ the draft rather than silently chosen.
 
 | Finding | Existing spec |
 |---|---|
-| 1.5 single-instance lock + deep links | [.kiro/specs/desktop-shell-hardening](../../../.kiro/specs/desktop-shell-hardening/brief.md) |
-| 5.1 git staging, commit, push | [.kiro/specs/git-write-integration](../../../.kiro/specs/git-write-integration/brief.md) |
-| 5.5 per-turn change review + safe file rewind | [.kiro/specs/git-write-integration](../../../.kiro/specs/git-write-integration/brief.md) |
-| 5.3 workspace file tree sidebar | [.kiro/specs/inspector-files](../../../.kiro/specs/inspector-files/brief.md) |
-| 6.4 terminal emulator UI | [.kiro/specs/inspector-terminal](../../../.kiro/specs/inspector-terminal/brief.md) |
+| 1.5 single-instance lock + deep links | `.kiro/specs/desktop-shell-hardening` |
+| 5.1 git staging, commit, push | `.kiro/specs/git-write-integration` |
+| 5.5 per-turn change review + safe file rewind | `.kiro/specs/git-write-integration` |
+| 5.3 workspace file tree sidebar | `.kiro/specs/inspector-files` |
+| 6.4 terminal emulator UI | `.kiro/specs/inspector-terminal` |
 
 ### Excluded or decided (one consolidated record, not fabricated designs)
 
@@ -66,7 +66,7 @@ the draft rather than silently chosen.
 findings: 1.4, 1.10, 3.6, 6.5, 6.6, 7.1, 7.2, 7.3, 7.4, 7.9, 7.11, 7.12.
 For each it records what ZCode has, what a local-first adaptation would
 require, and the decision. Nine stay excluded under the policy already
-approved in [.kiro/steering/roadmap.md](../../../.kiro/steering/roadmap.md)
+approved in `.kiro/steering/roadmap.md`
 (cloud services and accounts, remote workspaces, non-macOS rows); 7.9's
 portable half (log bundle export) is inside the `desktop-shell-hardening`
 spec; 7.1 is adopted as ZP-22 (upstream APIs, API keys only); 7.2 is

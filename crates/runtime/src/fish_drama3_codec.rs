@@ -254,7 +254,7 @@ impl CodecWorker {
             .map_err(|_| "the codec thread stopped mid-encode".to_string())?
     }
 
-    /// Starts a streamed decode (see [`Job::Stream`]). Returns the frame
+    /// Starts a streamed decode (see `Job::Stream`). Returns the frame
     /// sender and the PCM receiver.
     #[allow(clippy::type_complexity)]
     pub fn stream(

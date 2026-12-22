@@ -11,11 +11,11 @@
 //! a DAC-style vocoder decodes each chunk to stereo audio that is
 //! crop-stitched at the overlaps.
 //!
-//! Sampling uses the MLX-compatible RNG in [`rng`]: uniform draws and
+//! Sampling uses the MLX-compatible RNG in `rng`: uniform draws and
 //! top-k categorical decisions are bit-matched to the reference, so
 //! recorded AR traces reproduce exactly. The flow-stage initial noise
 //! uses an f64 `erfinv` that agrees with Metal's to f32 rounding only
-//! (see [`rng`] docs); parity tests therefore replay recorded noise.
+//! (see `rng` docs); parity tests therefore replay recorded noise.
 //!
 //! Official checkpoints use the Qwen tokenizer from the `tokenizer`
 //! directory of the converted tree. [`Model::generate_text`] assembles
@@ -420,7 +420,7 @@ impl ModelConfig {
 
 /// One generation request. `text_ids` is the conditional row (BOS,
 /// prompt, EOS as produced by the checkpoint's tokenizer or
-/// [`prompt::encode_tiny_text_pair`]); the unconditional CFG row is
+/// `prompt::encode_tiny_text_pair`); the unconditional CFG row is
 /// derived from it.
 #[derive(Debug, Clone)]
 pub struct GenerateRequest {

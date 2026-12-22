@@ -6,7 +6,7 @@
 //! [`crate::vision`] and almost nothing else does, so do not reach for that
 //! module's norms or rope here:
 //!
-//! - every norm is RMSNorm with the weight applied directly ([`crate::rms_norm`]),
+//! - every norm is RMSNorm with the weight applied directly ([`crate::rms_norm()`]),
 //!   and the block is sandwich-normed around both attention and the MLP;
 //! - q and k are RMS-normed per head with a learned weight, v per head with
 //!   NO weight, and attention runs at scale 1.0;

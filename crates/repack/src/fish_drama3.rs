@@ -250,7 +250,7 @@ fn decode_f32(name: &str, dtype: &str, bytes: &[u8]) -> Result<Vec<f32>, Gemma4E
 }
 
 /// Refuses a trunk whose zero-centered norms were not stored shifted to
-/// `1 + w` ([`MIN_SHIFTED_NORM_MEAN`]). Returns the aggregate mean.
+/// `1 + w` (`MIN_SHIFTED_NORM_MEAN`). Returns the aggregate mean.
 pub fn check_drama3_norm_shift(shards: &Gemma4Shards<'_>) -> Result<f64, Gemma4Error> {
     let mut sum = 0.0f64;
     let mut count = 0usize;

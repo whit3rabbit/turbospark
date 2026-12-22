@@ -150,7 +150,7 @@ pub fn causal_attention_with_sinks(
 /// the compact sequence, so the two functions cannot disagree on the
 /// attention arithmetic itself, only on which rows enter it -- and with the
 /// identity list (`0..seq_len`) the two are the same function, which
-/// [`tests::identity_positions_reproduce_causal_attention_exactly`] pins.
+/// `tests::identity_positions_reproduce_causal_attention_exactly` pins.
 ///
 /// `positions` is not required to be sorted or distinct here; the GPU
 /// kernel that matches this reference takes the sorted, distinct list the

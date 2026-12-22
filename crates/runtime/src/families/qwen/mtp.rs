@@ -457,7 +457,7 @@ impl RealForwardRunner {
         Ok(())
     }
 
-    /// The head's KV cursor; see [`MtpState::kv_position`].
+    /// The head's KV cursor; see `MtpState::kv_position`.
     pub fn mtp_kv_position(&self) -> usize {
         if self.qwen4_mtp_open() {
             return self.qwen4_mtp_kv_position();
@@ -743,7 +743,7 @@ impl RealForwardRunner {
 
     /// The configured draft depth, 0 when drafting is off.
     /// Why speculative decoding cannot run on this runner, or `None` if it
-    /// can. See [`MtpState::speculation_blocker`]; this is the reachable form,
+    /// can. See `MtpState::speculation_blocker`; this is the reachable form,
     /// answering for the install actually open.
     pub fn speculation_blocker(&self) -> Option<String> {
         // qwen4_exp has its own head and verify (`families/qwen4/mtp.rs`,

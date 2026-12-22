@@ -14,7 +14,7 @@
 //!   LFS-backed and serves small files directly. Both are fine for a plain
 //!   GET; only ranged reads care about the difference.
 //! - `api/models/<repo>/revision/<rev>` returns a `siblings` array naming
-//!   every file in the repo. That is how [`probe`](crate::probe) learns which
+//!   every file in the repo. That is how [`probe`](mod@crate::probe) learns which
 //!   sidecars exist rather than guessing a list, which is the failure that
 //!   cost a 20-minute re-stream (AGENTS.md Gotcha 47).
 
@@ -181,7 +181,7 @@ impl RepoRef {
     /// One request for every file's length, where [`Client::content_length`]
     /// is one request per file. That difference decides whether ranking a
     /// repository's ten published quantizations is one round trip or ten, and
-    /// [`crate::recommend`] does it across twenty repositories at once.
+    /// `crate::recommend` does it across twenty repositories at once.
     pub fn api_url_with_sizes(&self) -> String {
         format!("{}?blobs=true", self.api_url())
     }

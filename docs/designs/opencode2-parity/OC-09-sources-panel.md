@@ -25,10 +25,10 @@ a view, no plugin host.
 ## The Problem
 
 Web search exists as an agent tool
-([WebSearchExecutor.swift](swift/TurboSparkApp/Sources/TurboSparkApp/Tools/Web/WebSearchExecutor.swift),
-[WebTools.swift](swift/TurboSparkApp/Sources/TurboSparkApp/Tools/Web/WebTools.swift)),
+([WebSearchExecutor.swift](../../../swift/TurboSparkApp/Sources/TurboSparkApp/Tools/Web/WebSearchExecutor.swift),
+[WebTools.swift](../../../swift/TurboSparkApp/Sources/TurboSparkApp/Tools/Web/WebTools.swift)),
 but results surface only through the tool-call presentation in
-[ToolPresentation.swift](swift/TurboSparkApp/Sources/TurboSparkApp/Generation/ToolPresentation.swift).
+[ToolPresentation.swift](../../../swift/TurboSparkApp/Sources/TurboSparkApp/Generation/ToolPresentation.swift).
 There is no per-turn citation collection and no dedicated view: a user
 cannot see which sources a specific reply relied on without opening
 every tool card in the turn.

@@ -4,7 +4,7 @@ use crate::protocol::{PROTOCOL_MAX_CONTEXT, PROTOCOL_MAX_NEW};
 
 /// The KV window and the generation budget the frozen protocol runs a given
 /// family at. Both are PER-FAMILY parameters and neither is a knob: see
-/// [`open_model_runner_with_context`] and [`run_protocol_case_with_budget`]
+/// `open_model_runner_with_context` and `run_protocol_case_with_budget`
 /// for why each one had to stop being a shared constant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProtocolParameters {

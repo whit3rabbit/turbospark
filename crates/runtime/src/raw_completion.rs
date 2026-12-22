@@ -3,7 +3,7 @@
 //! every prefill token to the producer one at a time ("off" prefill mode in
 //! the Swift original); [`run_raw_completion_chunked`] instead splits the
 //! prompt into fixed-size chunks (`foundation::prefill_chunk_spans`) and
-//! hands each whole chunk to a [`ChunkedPrefillRunner`] in one call,
+//! hands each whole chunk to a `ChunkedPrefillRunner` in one call,
 //! mirroring the Swift original's `chunked` prefill mode. BOTH loops offer
 //! cached-prompt continuation (`crate::kv_prefix`): a turn continues from
 //! the previous turn's KV wherever the two prompts agree, instead of

@@ -19,8 +19,6 @@ pub mod attention;
 /// Unlimited-OCR-2's DASH block routing and page2d RoPE (PORT-LOCAL host
 /// arithmetic, pinned to mlx-vlm by `tests/dash_oracle.rs`).
 pub mod dash;
-/// `mistral_large5`'s gated DeltaProduct (GDP) linear attention and its
-/// Mamba2-order gated output norm (PORT-LOCAL).
 pub mod dsa_indexer;
 /// BERT and XLM-RoBERTa encoder compute kernels.
 pub mod encoder;
@@ -28,6 +26,8 @@ pub mod encoder;
 pub mod gating;
 /// Gated-DeltaNet (GDN) linear-attention compute kernels.
 pub mod gdn;
+/// `mistral_large5`'s gated DeltaProduct (GDP) linear attention and its
+/// Mamba2-order gated output norm (PORT-LOCAL).
 pub mod gdp;
 /// `qwen4_exp`'s hyper-connection mix (PORT-LOCAL; not `HyperConnectionConfig`'s
 /// Sinkhorn-normalised mHC).
@@ -43,8 +43,8 @@ pub mod kv_quant_attention;
 /// LookAtMyQuant trellis and level weight codes under a Kronecker Hadamard
 /// rotation (CPU reference, `docs/LAMQ.md`).
 pub mod lamq;
-/// Mixture-of-Experts (MoE) routing and FFN compute kernels.
 pub mod mla;
+/// Mixture-of-Experts (MoE) routing and FFN compute kernels.
 pub mod moe;
 /// FP64 references and the pass rule for kernel oracles (KERN-13).
 pub mod oracle;

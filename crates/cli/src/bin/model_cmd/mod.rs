@@ -822,11 +822,11 @@ pub fn pull_vision(
 
 /// Turn `pull-vision`'s two argument forms into one plan.
 ///
-/// Same shape as [`resolve_plan`], with two differences: an alias must name
+/// Same shape as `resolve_plan`, with two differences: an alias must name
 /// a [`catalog::EntryKind::VisionTower`] row (a model row is refused by
 /// name, pointing at `pull` instead), and the `--repo` form builds an
 /// [`InstallPlan`] directly rather than probing first --
-/// [`catalog::install::gate`]'s bypass is what makes that safe.
+/// `catalog::install::gate`'s bypass is what makes that safe.
 fn resolve_vision_plan(
     catalog: &Catalog,
     positionals: &[String],

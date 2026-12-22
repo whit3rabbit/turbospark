@@ -18,7 +18,7 @@
 //!   an earlier row's window still reads); rewinding the cursor is enough.
 //! - Conv tails: every conv writes `M + 1` tail snapshots (block start, then
 //!   after each row) into `BatchScratch::snaps`; a rollback keeping `k` rows
-//!   copies snapshot `k` back ([`RealForwardRunner::inkling2_restore_tails`]).
+//!   copies snapshot `k` back (`RealForwardRunner::inkling2_restore_tails`).
 //! - The position cursor: `KvCacheManager::rewind_cursor`.
 
 use super::state::{name, ExpertKind, RealInkling2State, MAX_STATES, TAG_BF16};

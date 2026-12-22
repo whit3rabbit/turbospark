@@ -236,7 +236,7 @@ fn choose_quantization(
 /// Every `.gguf` a repository publishes, with the quantization its name
 /// declares, ordered best-quality first.
 ///
-/// **THIS IS A LISTING AND NOT A CHOICE.** [`choose_quantization`] answers
+/// **THIS IS A LISTING AND NOT A CHOICE.** `choose_quantization` answers
 /// "what should a scan pick"; this answers "what is on offer", which is a
 /// different question with a different failure mode -- a picker showing three
 /// of a repository's eight files reads as the repository having three, so a
@@ -248,7 +248,7 @@ fn choose_quantization(
 /// on open. A fit needs an `ArchConfig`, which needs a header read per file,
 /// so a caller probes the file the user actually picks.
 ///
-/// Sharded files are the one exclusion, for [`choose_quantization`]'s reason:
+/// Sharded files are the one exclusion, for `choose_quantization`'s reason:
 /// installing one shard installs a fraction of a model that then fails to
 /// open. They are COUNTED rather than merely dropped, because a repository
 /// that publishes nothing else would otherwise present an empty picker, which
@@ -296,7 +296,7 @@ pub struct GgufVariant {
     pub file: String,
     /// `None` when Hugging Face reported no length for it, never 0.
     pub bytes: Option<u64>,
-    /// The [`QUANT_LADDER`] entry the filename names, or `None` when it names
+    /// The `QUANT_LADDER` entry the filename names, or `None` when it names
     /// none. `Q4_K_M` is a FILE-NAME label rather than a ggml type, so this is
     /// what the name declares and not what the header contains.
     pub quant_label: Option<String>,

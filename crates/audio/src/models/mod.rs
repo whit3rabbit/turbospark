@@ -1,11 +1,11 @@
 //! Audio model implementations organized by task family:
-//! - [`music`][crate::music]: Music Generation (MiniMax Music 3)
-//! - [`stt`][crate::stt]: Speech-to-Text (Whisper, Moonshine, Parakeet, MMS, Granite Speech, Qwen3 ASR, Nemotron ASR)
-//! - [`tts`][crate::tts]: Text-to-Speech (Kokoro)
-//! - [`vad`][crate::vad]: Voice Activity Detection & Diarization (Silero VAD, Sortformer, Nemotron Diarization)
-//! - [`sts`][crate::sts]: Speech-to-Speech / Audio Enhancement (DeepFilterNet)
-//! - [`codec`][crate::codec]: Audio Codecs, Vocoders & Tokenizers
-//! - [`lid`][crate::lid]: Language Identification
+//! - [`music`][]: Music Generation (MiniMax Music 3)
+//! - [`stt`][]: Speech-to-Text (Whisper, Moonshine, Parakeet, MMS, Granite Speech, Qwen3 ASR, Nemotron ASR)
+//! - [`tts`][]: Text-to-Speech (Kokoro)
+//! - [`vad`][]: Voice Activity Detection & Diarization (Silero VAD, Sortformer, Nemotron Diarization)
+//! - [`sts`][]: Speech-to-Speech / Audio Enhancement (DeepFilterNet)
+//! - [`codec`][]: Audio Codecs, Vocoders & Tokenizers
+//! - [`lid`][]: Language Identification
 //!
 //! Aligned with the upstream structure of `mlx_audio/<task>/models/<family>`.
 

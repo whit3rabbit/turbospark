@@ -20,7 +20,7 @@
 //! shapes with the joint program named `JointDecision`, a `config.json`
 //! without `contract`, and its FrameCleaner compiled into `Encoder`. Its
 //! reference (parakeet-mlx through `fluid_speech_mlx.py`) decodes with the
-//! standard TDT loop, so that export uses [`tdt_greedy_standard`], whose
+//! standard TDT loop, so that export uses `tdt_greedy_standard`, whose
 //! oracle is the CPU Fluid decoder.
 
 use std::path::Path;

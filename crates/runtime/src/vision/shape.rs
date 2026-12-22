@@ -52,7 +52,7 @@ pub(crate) struct VisionShape {
     /// ascending, each below [`Self::depth`]. EMPTY for a tower without
     /// deepstack (every `qwen3_5` tower); `[5, 11, 17]` on the `qwen3_vl`-4B
     /// tower. The merger at slot `k` of `VisionResident::deepstack_mergers`
-    /// belongs to [`Self::deepstack`][`k`], and its output is injected after
+    /// belongs to `deepstack[k]`, and its output is injected after
     /// TRUNK layer `k` -- the injection depth is the slot order, never the
     /// block index.
     pub(crate) deepstack: Vec<usize>,

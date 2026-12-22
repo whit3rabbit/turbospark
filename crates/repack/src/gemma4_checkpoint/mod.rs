@@ -633,7 +633,7 @@ pub fn write_gemma4_install(
 }
 
 /// Qwen 3.6 install write. The walk itself is family-agnostic (see
-/// [`classify_for_family`] and [`manifest_quant`]), so this is
+/// [`classify_for_family`] and [`manifest_quant()`]), so this is
 /// [`write_gemma4_install`] plus the guard that `arch.family` actually says
 /// Qwen -- passing a Gemma arch here would silently classify
 /// `.mlp.switch_mlp.` tensors as resident.

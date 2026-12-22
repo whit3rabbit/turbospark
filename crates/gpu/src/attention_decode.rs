@@ -716,9 +716,9 @@ pub fn attention_decode(
 /// max/denominator/output accumulators the combine pass folds. Sized once
 /// (per runner) for `num_q_heads`/`head_dim`; reused every token.
 ///
-/// Always sized for [`MAX_CHUNKS`] partials per Q head, not for the chunk
+/// Always sized for `MAX_CHUNKS` partials per Q head, not for the chunk
 /// count of any one dispatch, because the count varies with context
-/// length ([`chunks_for`]) and the buffers are allocated once at startup.
+/// length (`chunks_for`) and the buffers are allocated once at startup.
 /// The waste is bounded and small: 16 Q heads x 16 chunks x 512 head_dim
 /// x 4 bytes is 512 KiB against a multi-GiB session.
 pub struct AttentionScratch {
@@ -968,7 +968,7 @@ pub fn encode_attention_decode_batch(
     Ok(())
 }
 
-/// Encoder-level variant of [`attention_decode_buffers`]: Q at a
+/// Encoder-level variant of `attention_decode_buffers`: Q at a
 /// `(buffer, byte offset)` view, K/V read in place from persistent cache
 /// buffers, output written to `out`, both passes appended to `pass`.
 ///

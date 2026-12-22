@@ -99,7 +99,7 @@ pub(crate) struct VisionResident {
 /// norm is sized `hidden * merge^2` and runs on the CONCATENATED
 /// `[merged, merger_input]` rows, where the main merger norms per patch row
 /// and reshapes after. The checkpoint's own shapes agree (the deepstack norm
-/// weight is [4096] where the main one is [1024] on the 4B tower), and
+/// weight is `[4096]` where the main one is `[1024]` on the 4B tower), and
 /// `resolve` sizes every entry from [`VisionShape`] so a tensor at the wrong
 /// width is refused rather than read as a different number.
 #[derive(Debug, Clone)]

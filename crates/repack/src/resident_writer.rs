@@ -242,11 +242,11 @@ pub enum ResidentEntrySpec {
     Int8(ResidentTensorSpec),
     /// 1-bit-affine quantized tensor spec (ROADMAP's 1-bit entry). Same three
     /// regions as the two above; its companions are FP16 and its group is
-    /// 128, neither of which this type carries -- see [`DTYPE_INT1_AFFINE`].
+    /// 128, neither of which this type carries -- see `DTYPE_INT1_AFFINE`.
     Int1(ResidentTensorSpec),
     /// 2-bit-affine quantized tensor spec (ROADMAP's ternary entry). Same
     /// three regions again; like [`Self::Int1`] its companions are FP16 and
-    /// its group is 128 -- see [`DTYPE_INT2_AFFINE`].
+    /// its group is 128 -- see `DTYPE_INT2_AFFINE`.
     Int2(ResidentTensorSpec),
     /// Unquantized raw tensor spec.
     Raw(RawTensorSpec),
@@ -382,7 +382,7 @@ struct Placed {
 /// the layout and pass 2 is only ever catching up to it.
 ///
 /// This is what lets [`build_resident_weights_bin_mixed`] and a real
-/// streamed install ([`StreamingGturboWriter::finish_streaming`], in
+/// streamed install (`StreamingGturboWriter::finish_streaming`, in
 /// `gturbo_writer/streaming.rs`) share one implementation: the in-memory
 /// caller passes a `Vec<u8>` as `out` and the streamed caller passes an open
 /// file, and neither this function nor its caller ever builds a second,

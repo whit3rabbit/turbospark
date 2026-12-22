@@ -171,7 +171,7 @@ impl Execution {
 }
 
 /// Interleaved RoPE on position-major rows `[batch * frames, heads * dim]`.
-/// Each pair rotates with exactly the arithmetic of [`ops::rope_interleaved`],
+/// Each pair rotates with exactly the arithmetic of `ops::rope_interleaved`,
 /// which works on head-major planes; only the addressing differs.
 pub(super) fn rope_rows(
     x: &mut [f32],

@@ -81,7 +81,7 @@ pub fn sign_vector(dim: usize, seed: u64) -> Vec<f32> {
 /// Randomized Hadamard Transform, forward: `hadamard(signs * x) / sqrt(D)`.
 ///
 /// `x.len()` and `signs.len()` must both be the same power of two --
-/// [`wht::wht`] asserts this. Every head_dim this port runs (64/128/256/
+/// `wht::wht` asserts this. Every head_dim this port runs (64/128/256/
 /// 512) already is one, so mlx-vlm's `_rht_forward` pad-to-next-power-of-
 /// two branch for non-power-of-two dims is never reached and is not
 /// ported; `model_io::kv_quant::rht_supported` refuses any install whose
@@ -93,7 +93,7 @@ pub fn rht_forward(x: &[f32], signs: &[f32]) -> Vec<f32> {
     wht(&y)
 }
 
-/// Inverse: `signs * hadamard(x) / sqrt(D)`. [`wht::wht`] is its own
+/// Inverse: `signs * hadamard(x) / sqrt(D)`. `wht::wht` is its own
 /// inverse (orthogonal and symmetric), so this differs from
 /// [`rht_forward`] only in when the sign multiply happens -- multiplying by
 /// `signs` before or after a linear, sign-vector-diagonal-conjugated

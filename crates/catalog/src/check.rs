@@ -1,6 +1,6 @@
 //! A compatibility check for one repository that never throws on a verdict.
 //!
-//! [`crate::probe`] answers "what would this engine make of this repository"
+//! [`mod@crate::probe`] answers "what would this engine make of this repository"
 //! with `Err` for several outcomes a search UI must SHOW rather than handle: a
 //! repository with several GGUF files, one with neither format, a gated one.
 //! This wraps it. Every outcome becomes a [`CheckState`] so a caller renders a
@@ -129,7 +129,7 @@ pub(crate) enum Plan {
 
 /// Pure: decide what to probe from a listing. GGUF wins when both formats are
 /// present, because a repository publishing GGUF is publishing it as the
-/// artifact (the same rule [`crate::probe`] applies).
+/// artifact (the same rule [`mod@crate::probe`] applies).
 ///
 /// With no `want_file` the representative is the best-quality file whose name
 /// declares a type with kernels. A header read costs the same for any
@@ -210,7 +210,7 @@ fn from_probe_error(repo: &RepoRef, message: String) -> RepoCheck {
 /// Checks one repository. `sidecar_hint` is the base-model repository a GGUF
 /// conversion came from (a search row's `cardData.base_model`): when the GGUF
 /// repository has no `tokenizer.json`, the check retries once against it.
-/// `want_file` names the `.gguf` to read instead of the best one (see [`plan`]).
+/// `want_file` names the `.gguf` to read instead of the best one (see `plan`).
 pub fn check_repo(
     client: &Client,
     repo: &RepoRef,

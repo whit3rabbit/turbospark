@@ -809,7 +809,7 @@ impl RealForwardRunner {
     /// file and moved on, a server whose next hundred requests are all text --
     /// has had no way to give any of that back. This is that way.
     ///
-    /// Sets [`Self::vision`] to `None`, which frees everything the tower owns
+    /// Sets `Self::vision` to `None`, which frees everything the tower owns
     /// through ordinary `Drop`: the slot buffers (or the mapped buffer and its
     /// mapping), the position table, and the sidecar's own weights and mmap
     /// when one is attached. Nothing else moves. [`Self::has_vision_tower`]

@@ -191,7 +191,7 @@ pub struct Fit {
     pub verdict: FitVerdict,
     /// The tier this fit was reached under. Carried so a caller re-deriving
     /// the verdict after substituting a measurement cannot silently apply a
-    /// different one, which is the failure [`verdict_for_counted`] exists to
+    /// different one, which is the failure `verdict_for_counted` exists to
     /// prevent one field over.
     pub guard: model_io::LoadGuard,
 }
@@ -448,7 +448,7 @@ pub struct LadderRung {
     pub is_largest_fitting: bool,
 }
 
-/// What each window in [`LADDER_WINDOWS`] costs, plus the checkpoint's trained
+/// What each window in `LADDER_WINDOWS` costs, plus the checkpoint's trained
 /// maximum and the largest window this machine affords.
 ///
 /// **THE CURVE IS NOT LINEAR AND A CALLER MUST NOT MULTIPLY.** A

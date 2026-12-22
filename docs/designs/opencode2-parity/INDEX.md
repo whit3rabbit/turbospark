@@ -50,9 +50,9 @@ of duplicating.
 
 | Finding | Owned by |
 |---|---|
-| 1 multi-window: single-instance + second-launch focus + deep links | [desktop-shell-hardening](../../../.kiro/specs/desktop-shell-hardening/brief.md) spec |
+| 1 multi-window: single-instance + second-launch focus + deep links | desktop-shell-hardening spec |
 | 1 diagnostics export | desktop-shell-hardening spec (rotating log, redacted zip, support report) |
-| 4 terminal UI pane | [inspector-terminal](../../../.kiro/specs/inspector-terminal/brief.md) spec (SwiftTerm, PTY, lifecycle) |
+| 4 terminal UI pane | inspector-terminal spec (SwiftTerm, PTY, lifecycle) |
 | 4 plugin runtime | [ZP-05](../zcode-parity/ZP-05-builtin-marketplace-seeding.md) (seeding) + [ZP-06](../zcode-parity/ZP-06-ui-plugins-sandbox-gen-ui.md) (page host); JS bundle evaluation excluded |
 | 9a global command palette | [ZP-16](../zcode-parity/ZP-16-command-center-palette.md); add a settings-row scope reusing `SettingsControlCatalog` when built |
 | 9a unread/pending state half | [ZP-02](../zcode-parity/ZP-02-unread-pending-badges.md); OC-02 covers the notification channel, OC-03 the inbox view |

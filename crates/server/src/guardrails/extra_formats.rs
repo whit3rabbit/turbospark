@@ -111,7 +111,7 @@ pub(super) fn rescue_with_schemas(
 }
 
 /// A name plus its arguments as a map, the intermediate every strategy
-/// builds before [`rescue`] turns it into a [`ParsedToolCall`].
+/// builds before `rescue` turns it into a [`ParsedToolCall`].
 struct RawCall {
     name: String,
     arguments: BTreeMap<String, JsonValue>,

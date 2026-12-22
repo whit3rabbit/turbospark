@@ -122,7 +122,7 @@ const MANIFEST_FORMAT: u64 = 1;
 /// the weights baked in.
 const MANIFEST_FORMAT_BAKED: u64 = 2;
 
-/// Which prefill arm [`AnePrefill`] asks for.
+/// Which prefill arm `AnePrefill` asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AnePrefillMode {
     /// Steel only, the default.

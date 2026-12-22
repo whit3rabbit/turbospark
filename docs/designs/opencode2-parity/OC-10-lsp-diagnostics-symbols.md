@@ -33,7 +33,7 @@ diagnostics channel into the agent loop. Post-edit verification is left
 to the model's own tool usage, so a broken edit surfaces only when the
 model chooses to run a build or a lint. There is also no symbol-level
 tool: code navigation is grep and read only
-([AppFileSymbol.swift](swift/TurboSparkApp/Sources/TurboSparkApp/State/AppFileSymbol.swift)
+([AppFileSymbol.swift](../../../swift/TurboSparkApp/Sources/TurboSparkApp/State/AppFileSymbol.swift)
 maps file extensions to SF Symbols for UI chips, not code symbols).
 OpenCode ships LSP-backed diagnostics and symbol tools as core agent
 infrastructure.

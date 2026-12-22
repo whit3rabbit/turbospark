@@ -135,7 +135,7 @@ pub const FAMILY: &str = "omnivoice";
 const MAX_INSTRUCTION_BYTES: usize = 512;
 
 /// One synthesis request, validated by
-/// [`crate::native_audio::omnivoice_request`].
+/// `native_audio::omnivoice_request`.
 pub struct OmniVoiceRequest<'a> {
     pub text: &'a str,
     /// ISO language code for the `<|lang_*|>` tag; `None` uses the

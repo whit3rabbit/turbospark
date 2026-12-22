@@ -79,7 +79,7 @@ pub fn run_raw_completion_speculative<P: SpeculativeProducer>(
 ///
 /// The cancellation granularity is the committed token and not the round: a
 /// round that commits three tokens polls three times, through the same
-/// [`TokenSink::commit`] a sequential decode uses. What a caller does not get
+/// `TokenSink::commit` a sequential decode uses. What a caller does not get
 /// is a poll DURING a verify pass, which is one batched forward and is not
 /// interruptible.
 #[allow(clippy::too_many_arguments)]

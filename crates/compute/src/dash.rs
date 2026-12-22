@@ -14,7 +14,7 @@
 //! error stays finite and fluent: the model reads the wrong page region.
 //!
 //! One deliberate difference: upstream's router rounds its normed projections
-//! through the checkpoint's BF16 before the rope, where [`router_index_qk`]
+//! through the checkpoint's BF16 before the rope, where `router_index_qk`
 //! stays in FP32. Only the ranking of 16 scores and their prior read the result,
 //! so it should rarely move a selection, but that is an expectation and not a
 //! measurement: the real-model gate is what would show it.

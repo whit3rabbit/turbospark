@@ -376,7 +376,7 @@ pub fn fixture_root() -> PathBuf {
     }
 }
 
-/// Path to run array file in target/ig0/runs/<case>/<filename>.
+/// Path to run array file in `target/ig0/runs/<case>/<filename>`.
 pub fn run_array_path(case: &str, filename: &str) -> PathBuf {
     fixture_root()
         .join("target")
@@ -386,7 +386,7 @@ pub fn run_array_path(case: &str, filename: &str) -> PathBuf {
         .join(filename)
 }
 
-/// Path to committed capture manifest in docs/verification/z-image-ig0-captures/<case>/<filename>.
+/// Path to committed capture manifest in `docs/verification/z-image-ig0-captures/<case>/<filename>`.
 pub fn capture_manifest_path(case: &str, filename: &str) -> PathBuf {
     fixture_root()
         .join("docs")
@@ -396,7 +396,7 @@ pub fn capture_manifest_path(case: &str, filename: &str) -> PathBuf {
         .join(filename)
 }
 
-/// Path to local model checkout under target/ig0/model/<subpath>.
+/// Path to local model checkout under `target/ig0/model/<subpath>`.
 pub fn model_subpath(subpath: &str) -> PathBuf {
     fixture_root()
         .join("target")

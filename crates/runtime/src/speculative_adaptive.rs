@@ -35,8 +35,8 @@ use crate::speculative::DEFAULT_SPECULATION_BLOCK;
 /// The controller's tuning: how long a clean streak must be to climb from a
 /// depth band, and how many missed proposals drop one step.
 ///
-/// [`Default`] is the shipped tuning ([`AdaptiveDepth::climb_threshold`] and
-/// [`AdaptiveDepth::drop_pressure`]). `TURBOSPARK_ADAPTIVE_DEPTH=LOW,MID,HIGH,DROP`
+/// [`Default`] is the shipped tuning (`AdaptiveDepth::climb_threshold` and
+/// `AdaptiveDepth::drop_pressure`). `TURBOSPARK_ADAPTIVE_DEPTH=LOW,MID,HIGH,DROP`
 /// overrides it for a process, read once, so a paired A/B or an offline
 /// replay (`tslab depth-replay`) can try other values without a rebuild.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

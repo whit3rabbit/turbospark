@@ -1,4 +1,4 @@
-//! A real (not scripted) [`LogitProducer`]: runs an actual dense
+//! A real (not scripted) `LogitProducer`: runs an actual dense
 //! transformer forward pass through the real GPU kernels
 //! `turbospark_gpu` wires (`rmsnorm_no_scale`, `rope_proportional_neox`,
 //! `dequant_int4_gemv_simd`, `logit_softcap_softmax`, and the two-pass
@@ -82,7 +82,7 @@ pub struct RealForwardRunner {
     /// `crate::kv_prefix`; consulted only through
     /// `LogitProducer::reusable_prefix`, and only when the caller opted in.
     pub(crate) kv_prefix: crate::kv_prefix::KvPrefix,
-    /// Whether [`crate::LogitProducer::reusable_prefix`] may answer non-zero.
+    /// Whether `crate::LogitProducer::reusable_prefix` may answer non-zero.
     /// Off by default: a reusing producer is NOT reset between turns, so it
     /// carries state across generations that every frozen row in
     /// `docs/BENCHMARKS.md` was measured without. The multi-turn callers
@@ -495,7 +495,7 @@ pub struct RealForwardRunner {
     /// speculative rewind stays inside the prompt. Explicitly cleared by
     /// [`RealForwardRunner::clear_prompt_vision`].
     pub(crate) prompt_vision: Option<crate::vision::PromptVision>,
-    /// Set for the duration of one [`LogitProducer::produce_prefill`] call:
+    /// Set for the duration of one `LogitProducer::produce_prefill` call:
     /// the caller is discarding this token's logits, so the output head
     /// (final norm, full-vocab GEMV, softcap, host readback) is skipped.
     /// Everything else, including committing and waiting on the open command
