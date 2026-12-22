@@ -351,39 +351,46 @@ static inline float gmm_f16_at(device const uint8_t* p) {
     return float(as_type<half>(raw));
 }
 
+// 16 consecutive bytes at 2-byte alignment, which is all the blob offsets
+// promise (`MoeExpertOffsets`). Reading a lane's 16 codes at once instead of a
+// byte at a time is most of what a rearranged weight layout would buy
+// (docs/QWEN4_EXP.md, "Weight layout for the matrix-unit expert pair").
+static inline uint4 gmm_load16(device const uint8_t* p) {
+    device const ushort* s = (device const ushort*)p;
+    return uint4(uint(s[0]) | (uint(s[1]) << 16), uint(s[2]) | (uint(s[3]) << 16),
+                 uint(s[4]) | (uint(s[5]) << 16), uint(s[6]) | (uint(s[7]) << 16));
+}
+
+// w[t] = a * q[t] - b over the 16 byte-wide codes of `q`.
+static inline void gmm_affine16(uint4 q, float a, float b, thread float* w) {
+    for (uint c = 0; c < 4u; ++c) {
+        const float4 v = float4(as_type<uchar4>(q[c]));
+        for (uint t = 0; t < 4u; ++t) w[4u * c + t] = a * v[t] - b;
+    }
+}
+
 // w[t] = element e0 + t of a Q4_K row, t < 16; e0 % 16 == 0.
 static inline void q4_k_mma_w(device const uint8_t* row, uint e0, thread float* w) {
     device const uint8_t* blk = row + (e0 / kQ4_KBlockElems) * kQ4_KBlockBytes;
     const uint o = e0 % kQ4_KBlockElems;
-    const uint g = o / 64u, i = o % 64u;
+    const uint g = o / 64u, i = o % 64u, hi = i >= 32u ? 1u : 0u;
     float sc, m;
-    q4_k_scale_min(2u * g + (i >= 32u ? 1u : 0u), blk + kQ4_KScalesAt, sc, m);
-    const float a = gmm_f16_at(blk) * sc;
-    const float b = gmm_f16_at(blk + 2) * m;
-    device const uint8_t* q = blk + kQ4_KQuantsAt + g * 32u + (i % 32u);
-    const uint sh = i >= 32u ? 4u : 0u;
-    for (uint t = 0; t < 16u; ++t) {
-        w[t] = a * float((q[t] >> sh) & 0xFu) - b;
-    }
+    q4_k_scale_min(2u * g + hi, blk + kQ4_KScalesAt, sc, m);
+    const uint4 q = gmm_load16(blk + kQ4_KQuantsAt + g * 32u + (i % 32u)) >> (hi * 4u);
+    gmm_affine16(q & 0x0F0F0F0Fu, gmm_f16_at(blk) * sc, gmm_f16_at(blk + 2) * m, w);
 }
 
 // Q5_K: Q4_K plus the fifth bit, bit 2g (+1 for the high half) of qh.
 static inline void q5_k_mma_w(device const uint8_t* row, uint e0, thread float* w) {
     device const uint8_t* blk = row + (e0 / kQ5_KBlockElems) * kQ5_KBlockBytes;
     const uint o = e0 % kQ5_KBlockElems;
-    const uint g = o / 64u, i = o % 64u;
-    const uint hi = i >= 32u ? 1u : 0u;
+    const uint g = o / 64u, i = o % 64u, hi = i >= 32u ? 1u : 0u;
     float sc, m;
     q4_k_scale_min(2u * g + hi, blk + kQ5_KScalesAt, sc, m);
-    const float a = gmm_f16_at(blk) * sc;
-    const float b = gmm_f16_at(blk + 2) * m;
-    device const uint8_t* ql = blk + kQ5_KQuantsAt + g * 32u + (i % 32u);
-    device const uint8_t* qh = blk + kQ5_KQhAt + (i % 32u);
-    const uint sh = hi * 4u, bit = 2u * g + hi;
-    for (uint t = 0; t < 16u; ++t) {
-        const uint q = ((ql[t] >> sh) & 0xFu) + (((qh[t] >> bit) & 1u) << 4);
-        w[t] = a * float(q) - b;
-    }
+    const uint4 ql = gmm_load16(blk + kQ5_KQuantsAt + g * 32u + (i % 32u)) >> (hi * 4u);
+    const uint4 qh = gmm_load16(blk + kQ5_KQhAt + (i % 32u)) >> (2u * g + hi);
+    gmm_affine16((ql & 0x0F0F0F0Fu) | ((qh & 0x01010101u) << 4),
+                 gmm_f16_at(blk) * sc, gmm_f16_at(blk + 2) * m, w);
 }
 
 // Q6_K: element p of half h has ql nibble (p < 64 low, else high) of
@@ -395,12 +402,12 @@ static inline void q6_k_mma_w(device const uint8_t* row, uint e0, thread float* 
     const uint h = o / kQ6_KHalfElems, p = o % kQ6_KHalfElems;
     const float a = gmm_f16_at(blk + kQ6_KDAt)
         * float(as_type<int8_t>(blk[kQ6_KScalesAt + h * 8u + p / 16u]));
-    device const uint8_t* ql = blk + h * 64u + (p % 64u);
-    device const uint8_t* qh = blk + kQ6_KQhAt + h * 32u + (p % 32u);
-    const uint sl = p >= 64u ? 4u : 0u, shh = 2u * (p / 32u);
-    for (uint t = 0; t < 16u; ++t) {
-        const int q = int(((ql[t] >> sl) & 0xFu) | (((qh[t] >> shh) & 3u) << 4)) - 32;
-        w[t] = a * float(q);
+    const uint4 ql = gmm_load16(blk + h * 64u + (p % 64u)) >> (p >= 64u ? 4u : 0u);
+    const uint4 qh = gmm_load16(blk + kQ6_KQhAt + h * 32u + (p % 32u)) >> (2u * (p / 32u));
+    const uint4 q = (ql & 0x0F0F0F0Fu) | ((qh & 0x03030303u) << 4);
+    for (uint c = 0; c < 4u; ++c) {
+        const int4 v = int4(as_type<uchar4>(q[c])) - 32;
+        for (uint t = 0; t < 4u; ++t) w[4u * c + t] = a * float(v[t]);
     }
 }
 

@@ -33,7 +33,7 @@ when this file gets updated relative to the version bump and the tag.
 - `tslab kernel --bench int4_matmul` times the INT4 tile on weights stored in
   64-row strips, so `tslab project` can price that layout.
 - `tslab kernel --bench moe_kquant` times Qwen4's K-quant expert kernels against
-  wider weight loads and two weight layouts. `--model shape:<family>` runs a
+  their earlier byte-wide reads and two weight layouts. `--model shape:<family>` runs a
   kernel bench with nothing installed.
 - A Qwen3.8 install opened with the DFlash2 drafter at temperature 0 rearranges
   its INT4 weights in memory when enough is free. DFlash2 decode on the 27B is 10
@@ -44,6 +44,10 @@ when this file gets updated relative to the version bump and the tag.
   `docs/designs/int4-strips.md`.
 
 ### Changed
+- Qwen4's matrix-unit expert kernels read GGUF K-quant weights 16 codes at a
+  time. The expert kernels take 11 to 18% less GPU time in a synthetic bench on
+  an M4 Max, with bit-identical output. Whole-model speed was not measured. See
+  `docs/QWEN4_EXP.md`.
 - Building from source needs Rust 1.91 or newer. The declared minimum was 1.82,
   which the dependencies had already outgrown. The pinned toolchain is 1.100.1.
 - `turbospark-server` returns an axum 0.8 router. A host that merges it must be

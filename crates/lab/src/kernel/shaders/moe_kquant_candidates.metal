@@ -6,7 +6,8 @@
 // lane's 16 weights, so nothing but the read differs. All of them compute
 // `a * q - b` from the same integers, so the output bits must not move.
 //
-//   vec      today's block layout, the 16 code bytes in wide loads
+//   bytes    today's block layout, one byte per load: the read the engine
+//            shipped until 2026-12-22, kept as the comparison
 //   blocks8  whole superblocks regrouped so 8 rows' blocks sit together;
 //            the decode is the shipped one, so this isolates block order
 //   strips   the 8-row tile's bytes in the order its lanes read them, with
@@ -20,65 +21,58 @@
 // phase (`_p1` is only valid as phase 1, `_p2` as phase 2).
 // ============================================================================
 
-// 16 consecutive bytes. Q4_K and Q5_K blocks are multiples of 16 bytes and
-// their code runs start on one, so the load is aligned.
-static inline uint4 cand_load16(device const uint8_t* p) {
-    return *(device const uint4*)p;
-}
-// The same at 2-byte alignment (a 210-byte Q6_K block).
-static inline uint4 cand_load16_a2(device const uint8_t* p) {
-    device const ushort* s = (device const ushort*)p;
-    return uint4(uint(s[0]) | (uint(s[1]) << 16), uint(s[2]) | (uint(s[3]) << 16),
-                 uint(s[4]) | (uint(s[5]) << 16), uint(s[6]) | (uint(s[7]) << 16));
-}
+// --- bytes: the read the engine shipped until 2026-12-22 --------------------
 
-static inline void q4_k_vec_w(device const uint8_t* row, uint e0, thread float* w) {
+// w[t] = element e0 + t of a Q4_K row, t < 16; e0 % 16 == 0.
+static inline void q4_k_bytes_w(device const uint8_t* row, uint e0, thread float* w) {
     device const uint8_t* blk = row + (e0 / kQ4_KBlockElems) * kQ4_KBlockBytes;
     const uint o = e0 % kQ4_KBlockElems;
-    const uint g = o / 64u, i = o % 64u, hi = i >= 32u ? 1u : 0u;
+    const uint g = o / 64u, i = o % 64u;
     float sc, m;
-    q4_k_scale_min(2u * g + hi, blk + kQ4_KScalesAt, sc, m);
-    const half2 dd = *(device const half2*)blk;
-    const float a = float(dd.x) * sc, b = float(dd.y) * m;
-    const uint4 q = (cand_load16(blk + kQ4_KQuantsAt + g * 32u + (i % 32u)) >> (hi * 4u))
-        & 0x0F0F0F0Fu;
-    for (uint c = 0; c < 4u; ++c) {
-        const float4 v = float4(as_type<uchar4>(q[c]));
-        for (uint t = 0; t < 4u; ++t) w[4u * c + t] = a * v[t] - b;
+    q4_k_scale_min(2u * g + (i >= 32u ? 1u : 0u), blk + kQ4_KScalesAt, sc, m);
+    const float a = gmm_f16_at(blk) * sc;
+    const float b = gmm_f16_at(blk + 2) * m;
+    device const uint8_t* q = blk + kQ4_KQuantsAt + g * 32u + (i % 32u);
+    const uint sh = i >= 32u ? 4u : 0u;
+    for (uint t = 0; t < 16u; ++t) {
+        w[t] = a * float((q[t] >> sh) & 0xFu) - b;
     }
 }
 
-static inline void q5_k_vec_w(device const uint8_t* row, uint e0, thread float* w) {
+// Q5_K: Q4_K plus the fifth bit, bit 2g (+1 for the high half) of qh.
+static inline void q5_k_bytes_w(device const uint8_t* row, uint e0, thread float* w) {
     device const uint8_t* blk = row + (e0 / kQ5_KBlockElems) * kQ5_KBlockBytes;
     const uint o = e0 % kQ5_KBlockElems;
-    const uint g = o / 64u, i = o % 64u, hi = i >= 32u ? 1u : 0u;
+    const uint g = o / 64u, i = o % 64u;
+    const uint hi = i >= 32u ? 1u : 0u;
     float sc, m;
     q4_k_scale_min(2u * g + hi, blk + kQ5_KScalesAt, sc, m);
-    const half2 dd = *(device const half2*)blk;
-    const float a = float(dd.x) * sc, b = float(dd.y) * m;
-    const uint4 ql = cand_load16(blk + kQ5_KQuantsAt + g * 32u + (i % 32u));
-    const uint4 qh = cand_load16(blk + kQ5_KQhAt + (i % 32u));
-    const uint4 q = ((ql >> (hi * 4u)) & 0x0F0F0F0Fu)
-        | (((qh >> (2u * g + hi)) & 0x01010101u) << 4);
-    for (uint c = 0; c < 4u; ++c) {
-        const float4 v = float4(as_type<uchar4>(q[c]));
-        for (uint t = 0; t < 4u; ++t) w[4u * c + t] = a * v[t] - b;
+    const float a = gmm_f16_at(blk) * sc;
+    const float b = gmm_f16_at(blk + 2) * m;
+    device const uint8_t* ql = blk + kQ5_KQuantsAt + g * 32u + (i % 32u);
+    device const uint8_t* qh = blk + kQ5_KQhAt + (i % 32u);
+    const uint sh = hi * 4u, bit = 2u * g + hi;
+    for (uint t = 0; t < 16u; ++t) {
+        const uint q = ((ql[t] >> sh) & 0xFu) + (((qh[t] >> bit) & 1u) << 4);
+        w[t] = a * float(q) - b;
     }
 }
 
-static inline void q6_k_vec_w(device const uint8_t* row, uint e0, thread float* w) {
+// Q6_K: element p of half h has ql nibble (p < 64 low, else high) of
+// ql[h * 64 + p % 64], two high bits (qh[h * 32 + p % 32] >> 2 (p / 32)),
+// bias 32, and signed scale h * 8 + p / 16.
+static inline void q6_k_bytes_w(device const uint8_t* row, uint e0, thread float* w) {
     device const uint8_t* blk = row + (e0 / kQ6_KBlockElems) * kQ6_KBlockBytes;
     const uint o = e0 % kQ6_KBlockElems;
     const uint h = o / kQ6_KHalfElems, p = o % kQ6_KHalfElems;
-    const float a = float(*(device const half*)(blk + kQ6_KDAt))
+    const float a = gmm_f16_at(blk + kQ6_KDAt)
         * float(as_type<int8_t>(blk[kQ6_KScalesAt + h * 8u + p / 16u]));
-    const uint4 ql = cand_load16_a2(blk + h * 64u + (p % 64u));
-    const uint4 qh = cand_load16_a2(blk + kQ6_KQhAt + h * 32u + (p % 32u));
-    const uint4 q = ((ql >> (p >= 64u ? 4u : 0u)) & 0x0F0F0F0Fu)
-        | (((qh >> (2u * (p / 32u))) & 0x03030303u) << 4);
-    for (uint c = 0; c < 4u; ++c) {
-        const int4 v = int4(as_type<uchar4>(q[c])) - 32;
-        for (uint t = 0; t < 4u; ++t) w[4u * c + t] = a * float(v[t]);
+    device const uint8_t* ql = blk + h * 64u + (p % 64u);
+    device const uint8_t* qh = blk + kQ6_KQhAt + h * 32u + (p % 32u);
+    const uint sl = p >= 64u ? 4u : 0u, shh = 2u * (p / 32u);
+    for (uint t = 0; t < 16u; ++t) {
+        const int q = int(((ql[t] >> sl) & 0xFu) | (((qh[t] >> shh) & 3u) << 4)) - 32;
+        w[t] = a * float(q);
     }
 }
 
@@ -165,9 +159,9 @@ static inline void q6_k_strips_w(
 #define q6_k_strips_p1(R, E, W) q6_k_strips_w(R, fm, DD, E, W)
 #define q6_k_strips_p2(R, E, W) q6_k_strips_w(R, fm, FF, E, W)
 
-MOE_PREFILL_GROUPED_MMA(q4_k_vec, q4_k_row_bytes, q4_k_vec_w)
-MOE_PREFILL_GROUPED_MMA(q5_k_vec, q5_k_row_bytes, q5_k_vec_w)
-MOE_PREFILL_GROUPED_MMA(q6_k_vec, q6_k_row_bytes_msl, q6_k_vec_w)
+MOE_PREFILL_GROUPED_MMA(q4_k_bytes, q4_k_row_bytes, q4_k_bytes_w)
+MOE_PREFILL_GROUPED_MMA(q5_k_bytes, q5_k_row_bytes, q5_k_bytes_w)
+MOE_PREFILL_GROUPED_MMA(q6_k_bytes, q6_k_row_bytes_msl, q6_k_bytes_w)
 MOE_PREFILL_GROUPED_MMA(q4_k_blocks8_p1, q4_k_row_bytes, q4_k_blocks8_p1)
 MOE_PREFILL_GROUPED_MMA(q4_k_blocks8_p2, q4_k_row_bytes, q4_k_blocks8_p2)
 MOE_PREFILL_GROUPED_MMA(q5_k_blocks8_p1, q5_k_row_bytes, q5_k_blocks8_p1)

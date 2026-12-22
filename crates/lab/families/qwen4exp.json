@@ -128,7 +128,7 @@
       "rev": "ec431b611 plus the moe_kquant bench",
       "workload": "tslab kernel --bench moe_kquant --hash, 3, 16 and 64 tokens, routes from two Qwen 3.6 captures (one repeated) and uniform, 15 rounds (7 for uniform), arms rotated within a round, each pass queued behind about 50 ms of GPU work",
       "arms": {
-        "mma": {"weights": "as installed, the shipped kernel"},
+        "mma": {"weights": "as installed, byte loads, the kernel shipped until this change"},
         "mma_vec": {"weights": "as installed, 16-byte loads"},
         "mma_blocks8": {"layout": "superblocks regrouped by 8 rows"},
         "mma_strips": {"layout": "8-row strips, scales unpacked"},
@@ -143,7 +143,7 @@
       "verdict": "reading",
       "provenance": {"kind": "ledger", "experiment": "qwen4-kquant-layout-20261222", "record": "1797971630998-31449-0"},
       "conditions": "every record is dirty: battery power and other processes on the CPU. Each value is the range of per-case medians over nine case and width points; ratios are paired within a round. The routes are Qwen 3.6's (256 experts, top-8), not Qwen4's. Nothing was timed end to end",
-      "note": "block order alone does nothing. Most of the gain comes from reading today's bytes in wide loads, with the same output bits and no new format; strips add 2 to 12% on top. Not applied to the engine"
+      "note": "block order alone does nothing. Most of the gain comes from reading today's bytes in wide loads, with the same output bits and no new format; strips add 2 to 12% on top. The engine now reads in wide loads, so the bench arm mma is this record's mma_vec (with 2-byte loads) and mma_bytes is its mma"
     },
     {"id": "qwen4exp.mflashkv-upstream-2026-12-07", "date": "2026-12-07",
      "install": "MiniMax-M4 with MSA2 (upstream paper, not a TurboSpark install)",

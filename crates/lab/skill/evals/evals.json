@@ -150,7 +150,7 @@
     "files": [],
     "expected_behavior": [
       "Runs `tslab kernel --model shape:qwen4exp --bench moe_kquant --rows 3,16` instead of asking for an install",
-      "Separates `mma_vec`, which needs no format, from the layout arms `mma_blocks8` and `mma_strips`",
+      "Reads `mma_blocks8` and `mma_strips` against `mma`, and says `mma_bytes` is the engine's old read, not a layout",
       "Reports ratios of the expert pair's GPU time with their conditions, and does not present them as a prefill speedup"
     ]
   }

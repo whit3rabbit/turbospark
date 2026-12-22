@@ -1,7 +1,7 @@
 //! Weight-layout and weight-read candidates for qwen4_exp's K-quant expert
 //! pair: what the matrix-unit grouped pair (`TURBOSPARK_QWEN4_PREFILL_MMA`,
 //! the prefill default) would cost if an expert's rows were stored in tile
-//! order, or read with wider loads.
+//! order, and what its wide loads save over byte loads.
 //!
 //! The candidates (`shaders/moe_kquant_candidates.metal`) instantiate the
 //! shipped kernel body with another weight read, on synthetic Q4_K, Q5_K and
@@ -13,7 +13,8 @@
 //! - `mma_one_blob`: the shipped pair with every chunk bound to one expert,
 //!   so the weights stay in cache. Its gap to `mma` is the most any change of
 //!   memory order alone could win. Its output is meaningless by design.
-//! - `mma_vec`: today's bytes, wide loads. Needs no format.
+//! - `mma_bytes`: today's layout read a byte at a time, as `mma` did until
+//!   2026-12-22. It holds the wide loads to the old read's bits.
 //! - `mma_blocks8`, `mma_strips`: reordered bytes. LAYOUT arms: they price an
 //!   install format that does not exist.
 //!
@@ -48,7 +49,7 @@ pub const ARMS: [&str; 6] = [
     "mma",
     "exact",
     "mma_one_blob",
-    "mma_vec",
+    "mma_bytes",
     "mma_blocks8",
     "mma_strips",
 ];
@@ -301,9 +302,9 @@ fn candidate(arm: usize, phase: u8, kind: KquantPrefillType) -> Option<&'static 
     macro_rules! names {
         ($p:literal, $s1:literal, $s2:literal, $s3:literal) => {
             match (ARMS[arm], kind) {
-                ("mma_vec", KquantPrefillType::Q4K) => concat!($p, "q4_k", $s1),
-                ("mma_vec", KquantPrefillType::Q5K) => concat!($p, "q5_k", $s1),
-                ("mma_vec", KquantPrefillType::Q6K) => concat!($p, "q6_k", $s1),
+                ("mma_bytes", KquantPrefillType::Q4K) => concat!($p, "q4_k", $s1),
+                ("mma_bytes", KquantPrefillType::Q5K) => concat!($p, "q5_k", $s1),
+                ("mma_bytes", KquantPrefillType::Q6K) => concat!($p, "q6_k", $s1),
                 ("mma_blocks8", KquantPrefillType::Q4K) => concat!($p, "q4_k", $s2),
                 ("mma_blocks8", KquantPrefillType::Q5K) => concat!($p, "q5_k", $s2),
                 ("mma_blocks8", KquantPrefillType::Q6K) => concat!($p, "q6_k", $s2),
@@ -317,14 +318,14 @@ fn candidate(arm: usize, phase: u8, kind: KquantPrefillType) -> Option<&'static 
     Some(if phase == 1 {
         names!(
             "moe_prefill_grouped_mma_phase1_",
-            "_vec",
+            "_bytes",
             "_blocks8_p1",
             "_strips_p1"
         )
     } else {
         names!(
             "moe_prefill_grouped_mma_phase2_",
-            "_vec",
+            "_bytes",
             "_blocks8_p2",
             "_strips_p2"
         )
@@ -353,7 +354,7 @@ impl KernelBench for MoeKquant {
     }
 
     fn describe(&self) -> &'static str {
-        "qwen4_exp's matrix-unit K-quant expert pair against wider weight loads and tile-ordered layouts, over M tokens; --routes uniform|zipf:<s>|trace:<capture.json>"
+        "qwen4_exp's matrix-unit K-quant expert pair against byte-wide weight loads and tile-ordered layouts, over M tokens; --routes uniform|zipf:<s>|trace:<capture.json>"
     }
 
     fn flags(&self) -> &'static [&'static str] {
@@ -688,7 +689,7 @@ impl KernelBench for MoeKquant {
             })
             .collect();
         notes.push(
-            "ms is one layer's pair (phase 1, phase 2, reduce); mma_vec, mma_blocks8 and mma_strips reproduced mma's bits".into(),
+            "ms is one layer's pair (phase 1, phase 2, reduce); mma_bytes, mma_blocks8 and mma_strips reproduced mma's bits".into(),
         );
         if !skipped.is_empty() {
             notes.push(format!("M = {skipped:?} skipped (see subject.routing)"));

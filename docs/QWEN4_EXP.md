@@ -3931,7 +3931,8 @@ rate; everything else under 1 ms.
 Storing INT4 weights in strips sped up the dense 27B's verify tile
 (`docs/SPLASH_KERNELS.md`). This prices the same idea for the K-quant expert
 pair, kernel only, with `tslab kernel --bench moe_kquant`. Time over the
-shipped `TURBOSPARK_QWEN4_PREFILL_MMA` pair, lowest to highest median over
+`TURBOSPARK_QWEN4_PREFILL_MMA` pair as it was then, reading weights a byte at
+a time, lowest to highest median over
 3, 16 and 64 tokens and three route sources:
 
 | Arm | Q4_K, Q5_K down | Q5_K, Q6_K down | Q4_K, Q6_K down |
@@ -3939,14 +3940,14 @@ shipped `TURBOSPARK_QWEN4_PREFILL_MMA` pair, lowest to highest median over
 | Today's layout, 16-byte loads | 0.86 to 0.94 | 0.79 to 0.84 | 0.87 to 0.91 |
 | Blocks regrouped by 8 rows | 0.99 to 1.05 | 0.99 to 1.04 | 0.99 to 1.03 |
 | 8-row strips, scales unpacked | 0.81 to 0.85 | 0.76 to 0.82 | 0.82 to 0.87 |
-| Shipped kernel, weights cached | 0.84 to 0.93 | 0.89 to 0.95 | 0.87 to 0.95 |
+| Byte loads, weights cached | 0.84 to 0.93 | 0.89 to 0.95 | 0.87 to 0.95 |
 
 - **Block order is not the cost.** Regrouping whole blocks changes nothing,
   and keeping the weights in cache saves about 8%. The pair spends its time
   decoding, not waiting for memory.
-- **Wide loads get most of the gain with no new format.** The shipped kernel
-  reads its 16 codes one byte at a time. Reading them in one load gives the
-  same output bits.
+- **Wide loads get most of the gain with no new format.** A lane
+  needs 16 consecutive codes, and reading them together gives the same output
+  bits as reading them one byte at a time.
 - **Strips are not worth a format on this evidence.** They take a further 2 to
   12% off the wide-load arm (medians 4 to 8%), under the 10% bar set
   beforehand, and need a new install format or a rearrangement at every
@@ -3960,9 +3961,15 @@ shipped `TURBOSPARK_QWEN4_PREFILL_MMA` pair, lowest to highest median over
   paired within a round. The routes are two Qwen 3.6 captures and a uniform
   model; Qwen4's own routing was not captured.
 
-The wide-load arm is not in the engine. It needs Q4_K and Q5_K tensors on a
-16-byte bound. Expert slots are page-aligned and every tensor size at this shape
-is a multiple of 16, so that should hold, but no real install was checked.
+**Wide loads are the engine's read since 2026-12-22**, in prefill and in the
+matrix-unit MTP verify (`gmm_load16`, `moe_prefill_grouped_gguf.metal`), with no
+switch because no output bit moves. They use 2-byte loads, since 2-byte alignment
+is all the blob offsets promise. The old read stays in the bench as `mma_bytes`,
+which fails if its bits differ from the engine's. A second run after the change
+(experiment `qwen4-kquant-wide-load-20261222b`, 12 rounds) read the byte loads at
+1.10 to 1.39 times the engine's kernel in all 12 cases. The host was compiling and
+serving another model, so that confirms the direction, not the size. The KL and
+quality gates were not rerun: they need an install, and the bits are the same.
 
 ## UD-Q4_K_XL repinned to `85a51187` (2026-12-06)
 
