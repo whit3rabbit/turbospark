@@ -472,6 +472,13 @@ impl RealForwardRunner {
         self.mtp_batched_prime = on;
     }
 
+    /// Runs `policy` instead of this device's, for tests and probes. Takes
+    /// effect at the next call.
+    #[doc(hidden)]
+    pub fn set_gpu_policy(&mut self, policy: gpu::GpuPolicy) {
+        self.context.set_policy(policy);
+    }
+
     /// `TURBOSPARK_PREFILL_ROWS_ATTN` for tests: whether the qwen dense
     /// batched prefill arm runs its attention through the multi-row GQA
     /// partial. Takes effect at the next chunk.

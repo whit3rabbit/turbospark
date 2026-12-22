@@ -29,6 +29,8 @@ mod kv_prefix;
 mod kv_write;
 mod lab_hooks;
 #[cfg(target_os = "macos")]
+mod layer_split;
+#[cfg(target_os = "macos")]
 mod model_dir_read;
 #[cfg(target_os = "macos")]
 mod moe_prefill_pipeline;

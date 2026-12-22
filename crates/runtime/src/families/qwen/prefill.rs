@@ -121,6 +121,7 @@ use super::layer_tensor;
 use super::prefill_layers::{
     encode_qwen_dense_layer_batched_prefill, encode_qwen_dense_layer_per_token_prefill,
 };
+use crate::layer_split::LayerSplit;
 use crate::real_forward::RealForwardRunner;
 use crate::real_forward_dispatch::encode_embed_any;
 use crate::real_forward_types::{RealForwardError, MAX_PREFILL_BATCH};
@@ -599,6 +600,7 @@ impl RealForwardRunner {
         let embed_name = "language_model.model.embed_tokens.weight";
 
         let pass = self.context.begin_pass_labeled("qwen dense chunk cb");
+        let mut split = LayerSplit::new("qwen dense chunk cb", arch.num_layers as usize);
         // THE IMAGE INJECTION, this family's SECOND embedding call site
         // (`produce.rs`'s is the first). At an image-pad position the tower's
         // row IS the embedding, so the table lookup is REPLACED and not
@@ -623,11 +625,9 @@ impl RealForwardRunner {
         //
         // **AND THE ORDERING ARGUMENT IS THIS DRIVER'S, NOT `produce.rs`'s.**
         // There it is "the pass is not committed until the first router wait
-        // far below"; here it is simpler and stronger: this arm commits
-        // EXACTLY ONCE, at the `commit_and_wait_with_gpu_time` below, and
-        // `pass` is bound immutably so nothing between here and there can
-        // commit. Introduce any mid-pass commit into this driver (a GDN
-        // readback, a mid-layer wait) and blits encoded after it become a
+        // far below"; here nothing commits before the layer loop, whose
+        // `LayerSplit` may then end a buffer after any layer. Every host
+        // write must stay above that loop: one made after a commit becomes a
         // race the GPU wins silently.
         //
         // No `sqrt(hidden)` embedding scale, matching the sequential flow:
@@ -727,6 +727,7 @@ impl RealForwardRunner {
             super::ane_split::AneMicroBatch::Ran(result) => return result,
             super::ane_split::AneMicroBatch::Declined(pass) => pass,
         };
+        let mut pass = pass;
 
         // The batched arm takes the triples only for an image prompt, so a
         // text prompt keeps its scalar-position RoPE dispatch unchanged.
@@ -744,7 +745,7 @@ impl RealForwardRunner {
             self.real_dflash.as_ref().filter(|_| capture_dflash),
         );
 
-        // Safe for the image blit's reason above: this arm commits once.
+        // Safe for the image blit's reason above: nothing has committed yet.
         if let Some(looped) = qwen.looped.as_ref() {
             looped.load_positions(start_position, m)?;
         }
@@ -812,6 +813,7 @@ impl RealForwardRunner {
                     &rope,
                 )?;
             }
+            split.after_layer(context, &mut pass, layer)?;
         }
 
         if want_head {
@@ -824,11 +826,7 @@ impl RealForwardRunner {
             pass.relabel("qwen dense chunk cb (no head)");
         }
         let t_wait = Instant::now();
-        self.phases.final_cb_gpu_nanos += (pass
-            .commit_checked()
-            .map_err(RealForwardError::Gpu)?
-            .wait_with_gpu_time()
-            * 1e9) as u64;
+        self.phases.final_cb_gpu_nanos += (split.finish(pass)? * 1e9) as u64;
         self.phases.final_wait_nanos += t_wait.elapsed().as_nanos() as u64;
         self.finish_qwen_dense_micro_batch(start_position, m, want_head, logits)
     }

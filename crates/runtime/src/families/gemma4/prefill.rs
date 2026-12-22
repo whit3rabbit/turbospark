@@ -3,6 +3,7 @@ use std::time::Instant;
 use foundation::LogitValue;
 
 use super::moe;
+use crate::layer_split::LayerSplit;
 use crate::moe_prefill_pipeline::routed_pipeline_banks;
 use crate::real_forward::RealForwardRunner;
 use crate::real_forward_dispatch::{encode_embed_any, encode_gemv_any};
@@ -189,7 +190,8 @@ impl RealForwardRunner {
         let embed_name = "language_model.model.embed_tokens.weight";
         let base = self.index.header.index_size;
 
-        let pass = self.context.begin_pass_labeled("chunk cb (dense)");
+        let mut pass = self.context.begin_pass_labeled("chunk cb (dense)");
+        let mut split = LayerSplit::new("chunk cb (dense)", arch.num_layers as usize);
         for (t, &token) in tokens.iter().enumerate() {
             encode_embed_any(
                 &mut self.context,
@@ -257,6 +259,7 @@ impl RealForwardRunner {
                     x_off,
                 )?;
             }
+            split.after_layer(&self.context, &mut pass, layer)?;
         }
 
         if want_head {
@@ -309,11 +312,7 @@ impl RealForwardRunner {
             pass.relabel("final cb (dense chunk, no head)");
         }
         let t_wait = Instant::now();
-        self.phases.final_cb_gpu_nanos += (pass
-            .commit_checked()
-            .map_err(RealForwardError::Gpu)?
-            .wait_with_gpu_time()
-            * 1e9) as u64;
+        self.phases.final_cb_gpu_nanos += (split.finish(pass)? * 1e9) as u64;
         self.phases.final_wait_nanos += t_wait.elapsed().as_nanos() as u64;
         self.kv.advance_by(m);
         let skip_head = !want_head || !self.prefill_chunk_is_final;

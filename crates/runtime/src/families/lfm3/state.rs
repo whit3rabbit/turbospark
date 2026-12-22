@@ -65,7 +65,11 @@ pub(crate) struct Lfm3Batched {
 }
 
 impl Lfm3Batched {
-    pub(crate) fn new(context: &mut gpu::MetalContext, arch: &ArchConfig, rows: usize) -> Self {
+    pub(crate) fn new(
+        context: &mut gpu::MetalContext,
+        arch: &ArchConfig,
+        rows: usize,
+    ) -> Result<Self, RealForwardError> {
         let hidden = arch.hidden_size as u64;
         let inter = arch.intermediate_size as u64;
         let heads = arch.num_heads as u32;
@@ -74,17 +78,10 @@ impl Lfm3Batched {
         let q_dim = u64::from(heads * head_dim);
         let kv_dim = u64::from(kv_heads * head_dim);
         let rows_attention =
-            gpu::attention_decode_gqa_supported(head_dim, heads, kv_heads).then(|| {
-                gpu::GqaRowsScratch::new(
-                    context,
-                    rows as u32,
-                    heads,
-                    head_dim,
-                    gpu::GQA_ROWS_SCRATCH_CHUNKS,
-                )
-            });
+            gpu::GqaRowsScratch::for_shape(context, rows as u32, heads, kv_heads, head_dim)
+                .map_err(RealForwardError::Gpu)?;
         let halfs = |n: u64| context.new_output_buffer(n.max(1) * rows as u64 * 2);
-        Self {
+        Ok(Self {
             rows,
             normed: halfs(hidden),
             in_proj: halfs(3 * hidden),
@@ -101,7 +98,7 @@ impl Lfm3Batched {
             ffn_act: halfs(inter),
             ffn_out: halfs(hidden),
             rows_attention,
-        }
+        })
     }
 }
 

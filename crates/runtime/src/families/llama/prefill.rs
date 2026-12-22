@@ -24,6 +24,7 @@ use foundation::LogitValue;
 
 use super::prefill_batched::{batched_by_default, encode_layer_batched, LayerBatch};
 use super::{attn, dense, layer_tensor};
+use crate::layer_split::LayerSplit;
 use crate::real_forward::RealForwardRunner;
 use crate::real_forward_dispatch::{encode_embed_any, encode_gemv_any};
 use crate::real_forward_types::{RealForwardError, MAX_PREFILL_BATCH};
@@ -251,6 +252,7 @@ impl RealForwardRunner {
             };
 
         let mut pass = Some(self.context.begin_pass_labeled("llama dense chunk cb"));
+        let mut split = LayerSplit::new("llama dense chunk cb", arch.num_layers as usize);
         // No `sqrt(hidden)` embedding scale, matching the sequential flow:
         // this architecture's manifest declares `embeddingScaledBySqrtHidden`
         // false and `RealLlamaState::build` refuses an install that says
@@ -261,9 +263,8 @@ impl RealForwardRunner {
                 // of encoding a lookup -- the placeholder id carries no
                 // meaning, so blending the table's row under it would mix a
                 // text embedding into every patch. The write is a host write
-                // into shared storage landing BEFORE the single commit at
-                // the end of this pass, which is what makes it visible to
-                // every dispatch below (`crate` Gotcha 27's argument, one
+                // into shared storage landing BEFORE the first commit,
+                // which is what makes it visible to every dispatch below (`crate` Gotcha 27's argument, one
                 // flow over).
                 Some(row) => {
                     gpu::write_buffer_bytes(&self.scratch.x, t * hidden * 2, row);
@@ -565,6 +566,11 @@ impl RealForwardRunner {
                     }
                 }
             }
+            // The batch-attention route already ends a buffer in every layer.
+            if !use_batch_attention {
+                let open = pass.as_mut().expect("chunk pass remains active");
+                split.after_layer(context, open, layer)?;
+            }
         }
 
         let pass = pass.expect("chunk pass remains active at the final layer");
@@ -604,11 +610,7 @@ impl RealForwardRunner {
             pass.relabel("llama dense chunk cb (no head)");
         }
         let t_wait = Instant::now();
-        self.phases.final_cb_gpu_nanos += (pass
-            .commit_checked()
-            .map_err(RealForwardError::Gpu)?
-            .wait_with_gpu_time()
-            * 1e9) as u64;
+        self.phases.final_cb_gpu_nanos += (split.finish(pass)? * 1e9) as u64;
         self.phases.final_wait_nanos += t_wait.elapsed().as_nanos() as u64;
         self.kv.advance_by(m);
 

@@ -14,7 +14,9 @@ use super::error::GpuError;
 use super::faults::GpuFaults;
 use super::pass::PassEncoder;
 use super::pipeline_cache::{MetalCompilationStats, PipelineDiskCache};
+use crate::device_caps::GpuCaps;
 use crate::dispatch_profile::{self, PassProfile};
+use crate::gpu_policy::GpuPolicy;
 use crate::launch_count;
 
 /// Owns the Metal device and command queue, and caches one
@@ -43,6 +45,7 @@ pub struct MetalContext {
     /// reads it as the owner's last use of its buffers.
     activity: std::sync::Arc<AtomicU64>,
     faults: std::sync::Arc<GpuFaults>,
+    policy: GpuPolicy,
 }
 
 /// Every specialization of one cached function, keyed by its caller-supplied
@@ -107,6 +110,7 @@ impl MetalContext {
         );
         #[cfg(not(feature = "ane-prefill"))]
         let queue = device.new_command_queue();
+        let policy = GpuPolicy::from_environment(&GpuCaps::from_device(&device));
         let stats = MetalCompilationStats {
             cache_enabled: disk_cache.is_some(),
             ..MetalCompilationStats::default()
@@ -127,7 +131,21 @@ impl MetalContext {
             int4_mma8_scratch: None,
             activity: std::sync::Arc::new(AtomicU64::new(crate::keep_warm::now_ms())),
             faults: std::sync::Arc::default(),
+            policy,
         }
+    }
+
+    /// How this context treats the GPU it runs on.
+    pub fn policy(&self) -> &GpuPolicy {
+        &self.policy
+    }
+
+    /// Runs another family's policy on this device. Tests only. Compiled
+    /// pipelines are keyed by what the policy put in them, so it may change
+    /// between passes.
+    #[doc(hidden)]
+    pub fn set_policy(&mut self, policy: GpuPolicy) {
+        self.policy = policy;
     }
 
     /// Records a pass beginning now (see the `activity` field).

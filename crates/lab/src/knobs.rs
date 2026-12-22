@@ -174,6 +174,34 @@ pub const KNOBS: &[Knob] = &[
         engagement: &[off("0", "prefill_rows_attn")],
     },
     Knob {
+        // Lowers the Apple GPU family the runner believes it is on, so the
+        // handling for M1 and M2 (`gpu::GpuPolicy`) runs here: split prefill
+        // buffers, `precise::` RoPE trig and the attention thread check. The
+        // trig moves bits. A pass here says nothing about speed on an M1.
+        name: "gpu_family",
+        env: "TURBOSPARK_GPU_FAMILY",
+        values: &["<unset>", "7", "8"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::KlBounded,
+        families: &[],
+        quotable: false,
+        doc: "docs/SPLASH_KERNELS.md",
+        engagement: &[],
+    },
+    Knob {
+        // Layers a dense prefill chunk encodes per command buffer. `0` keeps
+        // one buffer on an older GPU too.
+        name: "prefill_layers_per_buffer",
+        env: "TURBOSPARK_PREFILL_LAYERS_PER_BUFFER",
+        values: &["<unset>", "0", "4"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::BitExact,
+        families: &[],
+        quotable: true,
+        doc: "docs/SPLASH_KERNELS.md",
+        engagement: &[on("4", "prefill_layer_split")],
+    },
+    Knob {
         name: "qwen_batched_row_ops",
         env: "TURBOSPARK_QWEN_BATCHED_ROW_OPS",
         values: &["<unset>", "0"],

@@ -19,19 +19,27 @@ use crate::context::{dispatch_threads_3d, GpuError, MetalContext, PassEncoder};
 
 pub(crate) static SOURCE: &str = include_str!("shaders/rope.metal");
 
-/// `rope.metal`'s kernels declare function constants `FC_ROPE_HEAD_DIM`
-/// (50, uint), `FC_ROPE_NUM_HEADS` (51, uint), `FC_ROPE_ROTATED_PAIRS` (52,
-/// uint), and `FC_ROPE_USE_FC` (53, bool). Setting `FC_ROPE_USE_FC = false`
-/// keeps every kernel on its normal runtime-argument path.
-pub(crate) fn unused_function_constants() -> FunctionConstantValues {
+/// The pipeline of `rope.metal`'s `kernel`, for this context's policy.
+///
+/// The file declares function constants 50 to 53 (head dim, heads, rotated
+/// pairs and whether to use them), left off here so every kernel reads its
+/// runtime arguments, and 54, which selects `precise::` trig. Only 54 varies,
+/// so it alone is the cache key.
+pub(crate) fn rope_pipeline(
+    context: &mut MetalContext,
+    kernel: &'static str,
+) -> Result<metal::ComputePipelineState, GpuError> {
     let values = FunctionConstantValues::new();
     let zero: u32 = 0;
+    for index in 50..53 {
+        values.set_constant_value_at_index((&zero as *const u32).cast(), MTLDataType::UInt, index);
+    }
     let use_fc = false;
-    values.set_constant_value_at_index((&zero as *const u32).cast(), MTLDataType::UInt, 50);
-    values.set_constant_value_at_index((&zero as *const u32).cast(), MTLDataType::UInt, 51);
-    values.set_constant_value_at_index((&zero as *const u32).cast(), MTLDataType::UInt, 52);
     values.set_constant_value_at_index((&use_fc as *const bool).cast(), MTLDataType::Bool, 53);
-    values
+    let precise = context.policy().precise_rope;
+    values.set_constant_value_at_index((&precise as *const bool).cast(), MTLDataType::Bool, 54);
+    let key: &[u8] = if precise { b"precise" } else { b"" };
+    context.pipeline(SOURCE, kernel, &values, key)
 }
 
 /// Encoder-level variant of [`rope_proportional_neox`]: rotates `[1,
@@ -56,8 +64,7 @@ pub fn encode_rope_neox_freqs(
     frequencies: (&metal::Buffer, u64),
     mscale: f32,
 ) -> Result<(), GpuError> {
-    let pipeline =
-        context.pipeline(SOURCE, "rope_neox_freqs", &unused_function_constants(), b"")?;
+    let pipeline = rope_pipeline(context, "rope_neox_freqs")?;
     pass.encode_threads_3d(
         &pipeline,
         &[(data.0, 0, data.1), (frequencies.0, 4, frequencies.1)],
@@ -85,12 +92,7 @@ pub fn encode_rope_proportional_neox(
     rotated_pairs: u32,
     theta: f32,
 ) -> Result<(), GpuError> {
-    let pipeline = context.pipeline(
-        SOURCE,
-        "rope_proportional_neox",
-        &unused_function_constants(),
-        b"",
-    )?;
+    let pipeline = rope_pipeline(context, "rope_proportional_neox")?;
     pass.encode_threads_3d(
         &pipeline,
         &[(data.0, 0, data.1)],
@@ -123,12 +125,7 @@ pub fn encode_rope_proportional_neox_rows(
     rotated_pairs: u32,
     theta: f32,
 ) -> Result<(), GpuError> {
-    let pipeline = context.pipeline(
-        SOURCE,
-        "rope_proportional_neox_rows",
-        &unused_function_constants(),
-        b"",
-    )?;
+    let pipeline = rope_pipeline(context, "rope_proportional_neox_rows")?;
     pass.encode_threads_3d(
         &pipeline,
         &[(data.0, 0, data.1)],
@@ -180,12 +177,7 @@ pub fn encode_rope_neox_subdim(
             "rope_neox_subdim rotary_dim {rotary_dim} cannot exceed head_dim {head_dim}"
         )));
     }
-    let pipeline = context.pipeline(
-        SOURCE,
-        "rope_neox_subdim",
-        &unused_function_constants(),
-        b"",
-    )?;
+    let pipeline = rope_pipeline(context, "rope_neox_subdim")?;
     pass.encode_threads_3d(
         &pipeline,
         &[(data.0, 0, data.1)],
@@ -223,12 +215,7 @@ pub fn encode_rope_neox_subdim_rows(
             "rope_neox_subdim_rows rotary_dim {rotary_dim} must be even and at most head_dim {head_dim}"
         )));
     }
-    let pipeline = context.pipeline(
-        SOURCE,
-        "rope_neox_subdim_rows",
-        &unused_function_constants(),
-        b"",
-    )?;
+    let pipeline = rope_pipeline(context, "rope_neox_subdim_rows")?;
     pass.encode_threads_3d(
         &pipeline,
         &[(data.0, 0, data.1)],
@@ -279,12 +266,7 @@ pub fn encode_rope_neox_subdim_rows_positions(
             positions.len()
         )));
     }
-    let pipeline = context.pipeline(
-        SOURCE,
-        "rope_neox_subdim_rows_positions",
-        &unused_function_constants(),
-        b"",
-    )?;
+    let pipeline = rope_pipeline(context, "rope_neox_subdim_rows_positions")?;
     let table: Vec<u8> = positions.iter().flat_map(|p| p.to_le_bytes()).collect();
     pass.encode_threads_3d(
         &pipeline,
@@ -344,12 +326,7 @@ pub fn encode_rope_mrope_interleaved(
             "rope_mrope_interleaved rotary_dim {rotary_dim} cannot exceed head_dim {head_dim}"
         )));
     }
-    let pipeline = context.pipeline(
-        SOURCE,
-        "rope_mrope_interleaved",
-        &unused_function_constants(),
-        b"",
-    )?;
+    let pipeline = rope_pipeline(context, "rope_mrope_interleaved")?;
     let (pos_t, pos_h, pos_w) = positions;
     let (_section_t, section_h, section_w) = section;
     pass.encode_threads_3d(
@@ -402,12 +379,7 @@ pub fn encode_rope_mrope_interleaved_rows(
             positions.len()
         )));
     }
-    let pipeline = context.pipeline(
-        SOURCE,
-        "rope_mrope_interleaved_rows",
-        &unused_function_constants(),
-        b"",
-    )?;
+    let pipeline = rope_pipeline(context, "rope_mrope_interleaved_rows")?;
     let table: Vec<u8> = positions
         .iter()
         .flat_map(|&(t, h, w)| [t, h, w])
@@ -475,12 +447,7 @@ pub fn encode_rope_mrope_chunked(
             rotary_dim / 2
         )));
     }
-    let pipeline = context.pipeline(
-        SOURCE,
-        "rope_mrope_chunked",
-        &unused_function_constants(),
-        b"",
-    )?;
+    let pipeline = rope_pipeline(context, "rope_mrope_chunked")?;
     let (pos_t, pos_h, pos_w) = positions;
     pass.encode_threads_3d(
         &pipeline,
@@ -523,12 +490,7 @@ pub fn rope_mrope_interleaved(
     let data_bytes = half_slice_to_le_bytes(data);
     let buffer = context.new_buffer_with_data(&data_bytes);
 
-    let pipeline = context.pipeline(
-        SOURCE,
-        "rope_mrope_interleaved",
-        &unused_function_constants(),
-        b"",
-    )?;
+    let pipeline = rope_pipeline(context, "rope_mrope_interleaved")?;
     let (pos_t, pos_h, pos_w) = positions;
     let (_section_t, section_h, section_w) = section;
     dispatch_threads_3d(
@@ -577,12 +539,7 @@ pub fn rope_neox_subdim(
     let data_bytes = half_slice_to_le_bytes(data);
     let buffer = context.new_buffer_with_data(&data_bytes);
 
-    let pipeline = context.pipeline(
-        SOURCE,
-        "rope_neox_subdim",
-        &unused_function_constants(),
-        b"",
-    )?;
+    let pipeline = rope_pipeline(context, "rope_neox_subdim")?;
     dispatch_threads_3d(
         context,
         &pipeline,
@@ -623,12 +580,7 @@ pub fn rope_proportional_neox(
     let data_bytes = half_slice_to_le_bytes(data);
     let buffer = context.new_buffer_with_data(&data_bytes);
 
-    let pipeline = context.pipeline(
-        SOURCE,
-        "rope_proportional_neox",
-        &unused_function_constants(),
-        b"",
-    )?;
+    let pipeline = rope_pipeline(context, "rope_proportional_neox")?;
     dispatch_threads_3d(
         context,
         &pipeline,

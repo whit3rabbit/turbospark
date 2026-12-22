@@ -23,6 +23,7 @@
 
 use super::state::{name, ExpertKind, RealInkling2State, MAX_STATES, TAG_BF16};
 use super::{view, Buf, Ctx, DSPARK_TAPS_MIDDLE, DSPARK_TAP_ROWS};
+use crate::layer_split::LayerSplit;
 use crate::real_forward::{RealForwardError, RealForwardRunner};
 use crate::real_forward_utils::entry;
 use foundation::LogitValue;
@@ -876,7 +877,7 @@ impl RealForwardRunner {
         let is_image = |m: usize| image_runs.iter().any(|&(r, len, _)| m >= r && m < r + len);
         let upload =
             (!upload_bytes.is_empty()).then(|| c.context.new_buffer_with_data(&upload_bytes));
-        let pass = c.context.begin_pass_labeled("inkling2 verify");
+        let mut pass = c.context.begin_pass_labeled("inkling2 verify");
         for (m, &t) in tokens.iter().enumerate() {
             if is_image(m) {
                 continue;
@@ -929,12 +930,18 @@ impl RealForwardRunner {
             arch.num_layers as usize,
         );
         let core = core_end - core_start;
+        // One visit per layer application: the core runs once per pass.
+        let visits = layers + (cfg.passes as usize).saturating_sub(1) * core;
+        let mut split = LayerSplit::new("inkling2 verify", visits);
         let mut n_blocks = 0usize;
         let ts = (DSPARK_TAP_ROWS * h) as u32;
-        let tap = |c: &mut Ctx<'_>, visit: usize| -> Result<(), RealForwardError> {
+        let tap = |c: &mut Ctx<'_>,
+                   pass: &gpu::PassEncoder,
+                   visit: usize|
+         -> Result<(), RealForwardError> {
             match super::dspark_tap_row(visit) {
                 Some(row) => c.copy_rows(
-                    &pass,
+                    pass,
                     (&b.cur, 0, hs),
                     (&b.taps, (row * h * 2) as u64, ts),
                     h,
@@ -946,6 +953,7 @@ impl RealForwardRunner {
         let (steering, resid_capture) = (self.steering.as_ref(), self.resid_capture.as_ref());
         let mut visit = 0usize;
         let apply = |c: &mut Ctx<'_>,
+                     pass: &gpu::PassEncoder,
                      st: &RealInkling2State,
                      n_blocks: &mut usize,
                      slot: usize,
@@ -953,15 +961,15 @@ impl RealForwardRunner {
                      msgs: bool|
          -> Result<(), RealForwardError> {
             layer_attention_rows(
-                c, &pass, st, b, &arch, &cfg, n_blocks, slot, ip, msgs, base, n,
+                c, pass, st, b, &arch, &cfg, n_blocks, slot, ip, msgs, base, n,
             )?;
-            layer_moe_rows(c, &pass, st, b, &arch, &cfg, slot, ip, n)?;
+            layer_moe_rows(c, pass, st, b, &arch, &cfg, slot, ip, n)?;
             let mut row_off = 0usize;
             while row_off < n {
                 let take = (n - row_off).min(crate::steering::MAX_STEER_ROWS);
                 crate::steering::encode_steering_buf(
                     c.context,
-                    &pass,
+                    pass,
                     &b.cur,
                     steering,
                     ip,
@@ -975,7 +983,7 @@ impl RealForwardRunner {
                 for t in 0..n {
                     crate::resid_capture::encode_resid_capture_buf(
                         c.context,
-                        &pass,
+                        pass,
                         &b.cur,
                         resid_capture,
                         ip,
@@ -987,8 +995,9 @@ impl RealForwardRunner {
             Ok(())
         };
         for ip in 0..core_start {
-            tap(&mut c, visit)?;
-            apply(&mut c, st, &mut n_blocks, ip, ip, false)?;
+            tap(&mut c, &pass, visit)?;
+            apply(&mut c, &pass, st, &mut n_blocks, ip, ip, false)?;
+            split.after_layer(c.context, &mut pass, visit)?;
             visit += 1;
         }
         c.copy(&pass, (&b.cur, 0), (&b.prelude, 0), n * h)?;
@@ -1042,14 +1051,16 @@ impl RealForwardRunner {
                     )
                     .map_err(RealForwardError::Gpu)?;
                 }
-                tap(&mut c, visit)?;
-                apply(&mut c, st, &mut n_blocks, slot, ip, p > 0)?;
+                tap(&mut c, &pass, visit)?;
+                apply(&mut c, &pass, st, &mut n_blocks, slot, ip, p > 0)?;
+                split.after_layer(c.context, &mut pass, visit)?;
                 visit += 1;
             }
         }
         for ip in core_end..layers {
-            tap(&mut c, visit)?;
-            apply(&mut c, st, &mut n_blocks, ip, ip, false)?;
+            tap(&mut c, &pass, visit)?;
+            apply(&mut c, &pass, st, &mut n_blocks, ip, ip, false)?;
+            split.after_layer(c.context, &mut pass, visit)?;
             visit += 1;
         }
         // The single-token flow keeps the last pass's bank count on the state;
@@ -1126,11 +1137,7 @@ impl RealForwardRunner {
         }
         let encode_ms = t_encode.elapsed().as_secs_f64() * 1e3;
         let t_gpu = std::time::Instant::now();
-        let gpu_ms = pass
-            .commit_checked()
-            .map_err(RealForwardError::Gpu)?
-            .wait_with_gpu_time()
-            * 1e3;
+        let gpu_ms = split.finish(pass)? * 1e3;
         let wait_ms = t_gpu.elapsed().as_secs_f64() * 1e3;
         for _ in 0..n {
             self.kv.advance();

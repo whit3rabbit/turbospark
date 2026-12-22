@@ -61,6 +61,9 @@ fn matrix_by_default(family: ModelFamily) -> bool {
 pub(super) struct DenseBatchScratch {
     /// Whether the GEMMs may run Steel: the matrix arm.
     matrix: bool,
+    /// What the caller asked for, kept beside the result below so a refusal
+    /// is not asked again every chunk.
+    rows_wanted: bool,
     /// The multi-row attention partials, matrix arm only.
     rows_attention: Option<gpu::GqaRowsScratch>,
     post_normed: gpu::MetalBuffer,
@@ -135,7 +138,7 @@ impl RealForwardRunner {
         } else {
             MAX_PREFILL_BATCH
         };
-        let rows_attention = matrix && self.prefill_rows_attention;
+        let rows_wanted = matrix && self.prefill_rows_attention;
         let arch = &self.arch;
         let hidden = arch.hidden_size as usize;
         let inter = arch.intermediate_size as usize;
@@ -149,26 +152,29 @@ impl RealForwardRunner {
             arch.num_full_kv_heads as u32,
             arch.full_head_dim as u32,
         );
-        let rows_attention =
-            rows_attention && gpu::attention_decode_gqa_supported(head_dim, heads, kv_heads);
         let current = llama
             .prefill_batch
             .as_ref()
-            .map(|b| (b.matrix, b.rows_attention.is_some()));
-        if current != Some((matrix, rows_attention)) {
+            .map(|b| (b.matrix, b.rows_wanted));
+        if current != Some((matrix, rows_wanted)) {
+            let rows_attention = if rows_wanted {
+                gpu::GqaRowsScratch::for_shape(
+                    &mut self.context,
+                    width as u32,
+                    heads,
+                    kv_heads,
+                    head_dim,
+                )
+                .map_err(RealForwardError::Gpu)?
+            } else {
+                None
+            };
             let context = &self.context;
             let rows = |row: usize| context.new_output_buffer((row * width * 2) as u64);
             llama.prefill_batch = Some(DenseBatchScratch {
                 matrix,
-                rows_attention: rows_attention.then(|| {
-                    gpu::GqaRowsScratch::new(
-                        context,
-                        width as u32,
-                        heads,
-                        head_dim,
-                        gpu::GQA_ROWS_SCRATCH_CHUNKS,
-                    )
-                }),
+                rows_wanted,
+                rows_attention,
                 post_normed: rows(hidden),
                 normed: rows(hidden),
                 q: rows(q_dim),

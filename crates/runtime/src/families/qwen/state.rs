@@ -463,17 +463,13 @@ impl RealQwenState {
             arch.full_head_dim as u32,
         );
         let scratch = self.batched_prefill.as_mut().expect("allocated just above");
-        let want = rows_attention && gpu::attention_decode_gqa_supported(head_dim, heads, kv_heads);
-        if want && scratch.rows_attention.is_none() {
-            scratch.rows_attention = Some(gpu::GqaRowsScratch::new(
-                context,
-                scratch.batch as u32,
-                heads,
-                head_dim,
-                gpu::GQA_ROWS_SCRATCH_CHUNKS,
-            ));
-        } else if !want {
+        if !rows_attention {
             scratch.rows_attention = None;
+        } else if scratch.rows_attention.is_none() {
+            let rows = scratch.batch as u32;
+            scratch.rows_attention =
+                gpu::GqaRowsScratch::for_shape(context, rows, heads, kv_heads, head_dim)
+                    .map_err(RealForwardError::Gpu)?;
         }
         Ok(())
     }
