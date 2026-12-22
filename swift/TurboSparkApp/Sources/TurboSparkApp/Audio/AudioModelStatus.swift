@@ -45,7 +45,7 @@ struct AudioModelStateLabel: View {
     var body: some View {
         Label { title } icon: { Image(systemName: symbol).accessibilityHidden(true) }
             .themedFont(.tiny, weight: .medium)
-            .foregroundStyle(state == .loaded ? AnyShapeStyle(AppThemeColor.appAccent) : AnyShapeStyle(AppThemeColor.appSecondary))
+            .foregroundStyle(state == .loaded ? AnyShapeStyle(AppThemeColor.appAccentText) : AnyShapeStyle(AppThemeColor.appSecondary))
             .lineLimit(1)
     }
 

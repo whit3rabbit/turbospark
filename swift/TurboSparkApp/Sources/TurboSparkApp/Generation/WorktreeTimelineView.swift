@@ -75,7 +75,7 @@ public struct WorktreeTimelineView: View {
                         HStack(spacing: 6) {
                             Text(commit.summary)
                                 .font(theme.ui(.small, weight: isSelected ? .semibold : .medium))
-                                .foregroundStyle(isSelected ? theme.accent : theme.foreground)
+                                .foregroundStyle(isSelected ? theme.accentText : theme.foreground)
                                 .lineLimit(2)
 
                             Spacer(minLength: 4)
@@ -187,7 +187,7 @@ public struct WorktreeTimelineView: View {
 
                 Text(file.fileName)
                     .font(theme.code(.small, weight: isSelectedFile ? .semibold : .regular))
-                    .foregroundStyle(isSelectedFile ? theme.accent : theme.foreground)
+                    .foregroundStyle(isSelectedFile ? theme.accentText : theme.foreground)
                     .lineLimit(1)
 
                 if !file.directoryPath.isEmpty {

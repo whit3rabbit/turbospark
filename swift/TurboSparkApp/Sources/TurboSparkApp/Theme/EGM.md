@@ -22,7 +22,7 @@ DESIGN.md and `docs/design-system/` own the rules, and this directory owns the v
   - `ResolvedAppTheme` (`resolve`, `fallback`, `ui`, `code`, `ui(fitting:)`, `surfaceOpacity`, `composerBackground`), `AppThemeInjector`, `View.appThemed()`, `EnvironmentValues.appTheme` [ResolvedAppTheme.swift].
   - `TurboSparkTheme`, the mode-explicit chrome color accessors for non-view contexts [TurboSparkTheme.swift].
 - Colors, contrast, status
-  - `AppThemeColor` and the `.appPage`, `.appSurface`, `.appElevated`, `.appText`, `.appSecondary`, `.appBorder`, `.appAccent`, `.appAccentText`, and the status and tint styles; `ResolvedAppTheme` surface, border, selection, and secondary-text colors [AppThemeColor.swift].
+  - `AppThemeColor` and the `.appPage`, `.appSurface`, `.appBubble`, `.appElevated`, `.appText`, `.appSecondary`, `.appBorder`, `.appAccent`, `.appAccentText`, and the status and tint styles; `ResolvedAppTheme` surface, border, selection, and secondary-text colors [AppThemeColor.swift].
   - `AppStatusPalette`, `AppAccentText`, `ResolvedAppTheme.success`, `warning`, `danger`, the tints, `accentText`, `prominentFill`, `focusEdge`, `View.appLinkTint()`, and `View.appProminentTint()` [AppStatusColors.swift].
   - `AppCategoricalPalette` (`textHex`) and `ResolvedAppTheme.category`, `categoryText`, `categories(count)`, drawn with `.appCategory(_:)` and `.appCategoryText(_:)`: eight hues for chart series, in a fixed order [AppCategoricalPalette.swift].
   - `AppContrast` (`ratio`, `luminance`, `blend`, `hex(of:)`) [AppContrast.swift].
@@ -30,12 +30,12 @@ DESIGN.md and `docs/design-system/` own the rules, and this directory owns the v
   - `AppFontStep`, `AppFontDescriptor`, `AppFontCatalog` [AppFontCatalog.swift]; `AppFontRegistrar` [AppFontRegistrar.swift]; `View.themedFont`, `themedFont(fitting:)`, and `themedCode` [ThemedFont.swift].
 - Controls and surfaces
   - `AppMetrics`, `AppActionRole` with `appAction`, `appMenuAction`, `appEditorSurface`, `AppSearchField`, `AppIconButton`, `AppAdaptiveHeader`, `AppSectionHeader`, `AppEmptyState`, `AppChip` [AppControls.swift].
-  - `appCardSurface`, `appComposerSurface`, `appFocusGlow`, `appPrimaryGlow` [AppSurfaces.swift].
+  - `appCardSurface`, `appBubbleSurface`, `appPillFrame`, `AppWidthCap`, `appComposerSurface`, `appFocusGlow`, `appPrimaryGlow` [AppSurfaces.swift].
   - `AppPillPicker` and `AppPillItem` [AppPillPicker.swift]; `AppProgressBar` [AppProgressBar.swift]; `AppLevelWaveform` and `AppFillWaveform` [AppWaveform.swift].
   - `appAttention` and `AppAttentionNote` [AppAttention.swift]; `appPointerCursor` [PointerCursorModifier.swift]; `AppearanceModeOptions`, `TextSizeOptions`, `LanguageOptions` [AppPreferenceOptions.swift].
   - Settings previews `ThemeCodePreviewView` and `ThemeTypographyPreviewView`.
 - Motion [TurboSparkMotion.swift]
-  - `TSMotion` (named animations, `animate`), `TSMotionContext`, `tsHoverLift`, `tsEntrance`, `tsPulse`, `tsAnimation`, `TSPressScaleStyle` (`.tsPress`), `TSIdlingSparkView`.
+  - `TSMotion` (named animations, `animate`), `TSMotionContext`, `tsHoverLift`, `tsEntrance`, `tsArrival`, `tsReveal`, `tsPopup`, `tsPulse`, `tsAnimation`, `TSPressScaleStyle` (`.tsPress`), `TSIdlingSparkView`.
 - Layout and chrome
   - `AppRightColumnClaimant` (`resolve`, `isVisible`, `isArtifact`, `isPreviewPane`) and the `AppChromeLayout` extension (`rightColumnWidth`, `minimumWindowWidth`, `browserPanelWidth`, `artifactPanelWidth`) [AppRightColumnClaimant.swift].
   - `AppChromeLayout` (widths, heights, `leftChromeWidth`), `AppSidebarKind`, `AppSidebarControlPresentation` [AppChromePresentation.swift].
@@ -57,6 +57,7 @@ No child directory has an EGM.md.
   - Every published property's `didSet` calls `persist()`. `reloadFromProfile` sets `isReloadingProfile` so partial field sets are never written back to the vault.
   - `persist()` writes `currentThemeID` (nil unless the palette still matches the selected preset), not the raw `selectedThemeID`.
   - Missing `selectedThemeID` in an old file is inferred by `matchesPalette` against the built-in presets.
+  - A record without `macOSPaletteRevision` predates the current macOS colors. `init(from:)` moves each mode that is still exactly the 0.18.0 macOS palette, once, and leaves edited modes and the selected saved theme alone. The next save records the revision. When the macOS preset changes again, add the outgoing palette and raise `currentMacOSPaletteRevision` [AppearanceStore.swift, MacOSPaletteMoveTests.swift].
   - Fonts are global. Setters write both light and dark configs, and the font accessors read `lightConfig` only. Keep that invariant if you add a writer.
   - `AppFontCatalog.legible(_:)` holds every role and both base sizes at `minimumTextSize` (10). `ui(fitting:)` is exempt, because it sizes glyphs to a frame [AppFontCatalog.swift, ResolvedAppTheme.swift].
   - `AppFontCatalog.factoryUISize` (14) is deliberately not `defaultUISize` (16). The latter is the layout reference that `textScale` and `ui(fitting:)` divide by.

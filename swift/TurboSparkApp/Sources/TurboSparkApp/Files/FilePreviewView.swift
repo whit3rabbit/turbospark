@@ -140,7 +140,7 @@ struct FilePreviewView: View {
                             .themedFont(.small, weight: .medium)
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(.appAccent)
+                    .foregroundStyle(.appAccentText)
                 }
             }
             .padding(12)

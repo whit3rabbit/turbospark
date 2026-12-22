@@ -131,7 +131,7 @@ public struct WorktreeDiffView: View {
                     copied = false
                 }
             }
-            .foregroundStyle(copied ? AnyShapeStyle(theme.accent) : AnyShapeStyle(.appSecondary))
+            .foregroundStyle(copied ? AnyShapeStyle(theme.accentText) : AnyShapeStyle(.appSecondary))
 
             if let onClose = onClose {
                 AppIconButton("xmark", label: Text("Close diff view", bundle: .module)) {

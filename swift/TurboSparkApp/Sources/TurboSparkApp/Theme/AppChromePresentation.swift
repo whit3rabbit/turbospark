@@ -60,5 +60,5 @@ public enum AppChromeLayout {
     /// Height of a right-hand pane's own header row.
     public static let paneHeaderHeight: CGFloat = 40
     /// Height of the bottom status strip carrying memory and throughput.
-    public static let statusBarHeight: CGFloat = 26
+    public static let statusBarHeight: CGFloat = 28
 }

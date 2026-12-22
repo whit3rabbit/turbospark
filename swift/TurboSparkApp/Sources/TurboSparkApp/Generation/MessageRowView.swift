@@ -42,6 +42,14 @@ struct MessageRowView: View {
         return !trimmed.starts(with: "<tool_call>") && !trimmed.starts(with: "Invoking tool")
     }
 
+    /// Whether a reply row has anything to act on. A bare tool step has only
+    /// its raw call text, and the bar's empty row would sit between every two
+    /// tool cards.
+    private var hasReplyActions: Bool {
+        showsAssistantContent || message.toolCalls.isEmpty
+            || variantPosition.count > 1 || model.canRetry(response: message)
+    }
+
     /// Variant navigation reads; the bar hides the switcher on "1 / 1".
     private var variantPosition: (position: Int, count: Int) {
         model.variantPosition(of: message)
@@ -148,6 +156,8 @@ struct MessageRowView: View {
         }
     }
 
+    /// Pictures line up with the text they came with: trailing under a
+    /// message, leading under a reply.
     @ViewBuilder
     private var imageAttachments: some View {
         ForEach(message.imagePaths, id: \.self) { path in
@@ -156,8 +166,8 @@ struct MessageRowView: View {
                     .resizable()
                     .scaledToFit()
                     .frame(maxHeight: 420)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
+                    .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
                     .accessibilityLabel(Text("Attached image", bundle: .module))
             } else {
                 Label {
@@ -186,42 +196,28 @@ struct MessageRowView: View {
     /// arrived: a transcript row holding a `<user-memory-input>` wrap is a
     /// user message too, and rendering it as a bubble showed raw tags.
     private var standardUserMessageRow: some View {
-        HStack(alignment: .top, spacing: 0) {
-            Spacer(minLength: 48)
-            VStack(alignment: .trailing, spacing: 6) {
-                if transcriptPresentation.role == .user,
-                   let label = transcriptPresentation.label
-                {
-                    Text(LocalizedStringKey(label), bundle: .module)
-                        .themedFont(.small, weight: .semibold)
-                        .foregroundStyle(theme.metadataForeground)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(.appSurface, in: Capsule())
-                }
+        VStack(alignment: .trailing, spacing: 8) {
+            if transcriptPresentation.role == .user,
+               let label = transcriptPresentation.label
+            {
+                Text(LocalizedStringKey(label), bundle: .module)
+                    .themedFont(.small, weight: .semibold)
+                    .foregroundStyle(theme.metadataForeground)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(.appSurface, in: Capsule())
+            }
 
-                CollapsibleMessageContentView(
-                    text: message.content,
-                    isUser: true
-                )
-                .accessibilityHeading(.h2)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(.appSurface)
-                .overlay(
-                    RoundedRectangle(cornerRadius: AppMetrics.composerRadius, style: .continuous)
-                        .stroke(.appBorder, lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: AppMetrics.composerRadius, style: .continuous))
-                .shadow(color: Color.black.opacity(0.03), radius: 3, x: 0, y: 1)
-
-                imageAttachments
-
+            // The actions sit beside the bubble. A row under it would hold
+            // empty space in every turn until the pointer came.
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
                 MessageActionBarView(
                     text: message.content,
                     messageID: message.id,
                     date: message.createdAt,
                     isVisible: showsMessageActions,
+                    foldsExtras: true,
                     variantStep: variantPosition.count > 1 ? { stepVariant($0) } : nil,
                     variantPosition: variantPosition.position,
                     variantCount: variantPosition.count,
@@ -234,7 +230,15 @@ struct MessageRowView: View {
                     quoteAction: quoteAction,
                     actionsDisabled: model.isRunning
                 )
+                CollapsibleMessageContentView(
+                    text: message.content,
+                    isUser: true
+                )
+                .accessibilityHeading(.h2)
+                .appBubbleSurface()
             }
+
+            imageAttachments
         }
     }
 
@@ -254,49 +258,47 @@ struct MessageRowView: View {
     /// The qwen-code UserShellMessage parity: a `!command` bang run rendered
     /// as the command plus its captured output, not as a chat bubble.
     private func shellMessageRow(_ shell: ShellMessageContent) -> some View {
-        HStack(alignment: .top, spacing: 0) {
-            Spacer(minLength: 32)
-            VStack(alignment: .trailing, spacing: 6) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "terminal")
-                            .themedFont(.tiny, weight: .semibold)
-                            .foregroundStyle(.appAccent)
-                            .accessibilityHidden(true)
-                        Text(shell.command)
-                            .themedCode(.small, weight: .medium)
-                            .textSelection(.enabled)
-                    }
-                    if let output = shell.output {
-                        Text(Self.attributedShellOutput(output, base: theme.code(.small)))
-                            .themedCode(.small)
-                            .foregroundStyle(theme.metadataForeground)
-                            .frame(maxWidth: .infinity, maxHeight: 220, alignment: .topLeading)
-                            .padding(8)
-                            .background(.appSurface)
-                            .clipShape(RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
-                            .textSelection(.enabled)
-                    }
+        HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            MessageActionBarView(
+                text: message.content,
+                messageID: message.id,
+                date: message.createdAt,
+                isVisible: showsMessageActions,
+                foldsExtras: true,
+                standingInstructionAction: standingInstructionAction,
+                isStandingInstruction: message.isStandingInstruction,
+                actionsDisabled: model.isRunning
+            )
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "terminal")
+                        .themedFont(.tiny, weight: .semibold)
+                        .foregroundStyle(.appAccent)
+                        .accessibilityHidden(true)
+                    Text(shell.command)
+                        .themedCode(.small, weight: .medium)
+                        .textSelection(.enabled)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(.appSurface)
-                .overlay(
-                    RoundedRectangle(cornerRadius: AppMetrics.composerRadius, style: .continuous)
-                        .stroke(theme.accent.opacity(0.25), lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: AppMetrics.composerRadius, style: .continuous))
-
-                MessageActionBarView(
-                    text: message.content,
-                    messageID: message.id,
-                    date: message.createdAt,
-                    isVisible: showsMessageActions,
-                    standingInstructionAction: standingInstructionAction,
-                    isStandingInstruction: message.isStandingInstruction,
-                    actionsDisabled: model.isRunning
-                )
+                if let output = shell.output {
+                    Text(Self.attributedShellOutput(output, base: theme.code(.small)))
+                        .themedCode(.small)
+                        .foregroundStyle(theme.metadataForeground)
+                        .frame(maxWidth: .infinity, maxHeight: 220, alignment: .topLeading)
+                        .padding(8)
+                        .background(.appSurface)
+                        .clipShape(RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
+                        .textSelection(.enabled)
+                }
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(.appSurface)
+            .overlay(
+                RoundedRectangle(cornerRadius: AppMetrics.bubbleRadius, style: .continuous)
+                    .stroke(theme.accent.opacity(0.25), lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: AppMetrics.bubbleRadius, style: .continuous))
         }
     }
 
@@ -370,14 +372,14 @@ struct MessageRowView: View {
                     .foregroundStyle(theme.metadataForeground)
                     .lineLimit(3)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .background(.appSurface)
             .overlay(
-                RoundedRectangle(cornerRadius: AppMetrics.composerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: AppMetrics.bubbleRadius, style: .continuous)
                     .stroke(theme.accent.opacity(0.25), lineWidth: 1)
             )
-            .clipShape(RoundedRectangle(cornerRadius: AppMetrics.composerRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: AppMetrics.bubbleRadius, style: .continuous))
         }
     }
 
@@ -394,7 +396,7 @@ struct MessageRowView: View {
                     standardUserMessageRow
                 }
             } else {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: ConversationLayout.partSpacing) {
                     // One line for the model and its reasoning, the same row
                     // the reply showed while it ran. A tool-call step keeps
                     // no model header (the turn already has one), so it shows
@@ -409,7 +411,7 @@ struct MessageRowView: View {
                             detail: showsReasoning ? nil : ReasoningSummary.headline(of: message.reasoning),
                             reasoningExpanded: message.reasoning.isEmpty ? nil : $showsReasoning)
                             .accessibilityHeading(.h2)
-                            .padding(.bottom, -6)
+                            .padding(.vertical, -ChatActivityLine.hitPadding)
                         if showsReasoning && !message.reasoning.isEmpty {
                             ReasoningTraceView(reasoning: message.reasoning)
                         }
@@ -478,20 +480,23 @@ struct MessageRowView: View {
                             compactBlocker: model.contextMeterCompactBlocker)
                     }
 
-                    MessageActionBarView(
-                        text: message.content,
-                        messageID: message.id,
-                        date: message.createdAt,
-                        isVisible: showsMessageActions,
-                        variantStep: variantPosition.count > 1 ? { stepVariant($0) } : nil,
-                        variantPosition: variantPosition.position,
-                        variantCount: variantPosition.count,
-                        retryAction: model.canRetry(response: message)
-                            ? { _ = model.regenerateResponse() } : nil,
-                        quoteAction: quoteAction,
-                        actionsDisabled: model.isRunning
-                    )
-                    .padding(.top, 2)
+                    if hasReplyActions {
+                        MessageActionBarView(
+                            text: message.content,
+                            messageID: message.id,
+                            date: message.createdAt,
+                            isVisible: showsMessageActions,
+                            variantStep: variantPosition.count > 1 ? { stepVariant($0) } : nil,
+                            variantPosition: variantPosition.position,
+                            variantCount: variantPosition.count,
+                            retryAction: model.canRetry(response: message)
+                                ? { _ = model.regenerateResponse() } : nil,
+                            quoteAction: quoteAction,
+                            actionsDisabled: model.isRunning
+                        )
+                        // Closer than the next part: the bar belongs to the text.
+                        .padding(.top, -4)
+                    }
 
                     if showsFollowUps {
                         FollowUpSuggestionsRow { model.draftFollowUp($0) }
@@ -500,7 +505,6 @@ struct MessageRowView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(.vertical, 4)
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .sheet(item: $branchTarget) { target in

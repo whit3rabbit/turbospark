@@ -95,7 +95,7 @@ public struct WorktreeFileListView: View {
 
                 Text(file.fileName)
                     .themedFont(.base, weight: isSelected ? .semibold : .regular)
-                    .foregroundStyle(isSelected ? theme.accent : theme.foreground)
+                    .foregroundStyle(isSelected ? theme.accentText : theme.foreground)
                     .lineLimit(1)
 
                 if !file.directoryPath.isEmpty {
@@ -228,7 +228,7 @@ struct WorktreeTreeNodeRow: View {
 
                 Text(file.fileName)
                     .themedFont(.base, weight: isSelected ? .semibold : .regular)
-                    .foregroundStyle(isSelected ? theme.accent : theme.foreground)
+                    .foregroundStyle(isSelected ? theme.accentText : theme.foreground)
                     .lineLimit(1)
 
                 Spacer(minLength: 4)

@@ -402,38 +402,39 @@ struct CodeBlockContainer<Content: View>: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                            .contentTransition(.symbolEffect(.replace))
                             .accessibilityHidden(true)
                         isCopied ? Text("Copied", bundle: .module) : Text("Copy", bundle: .module)
                     }
                     .themedFont(.tiny, weight: .medium)
-                    .foregroundStyle(isCopied ? theme.accent : theme.secondaryText)
+                    .foregroundStyle(isCopied ? theme.accentText : theme.secondaryText)
                 }
                 .buttonStyle(.plain)
                 .help(Text("Copy code block to clipboard", bundle: .module))
                 .accessibilityLabel(isCopied ? "Copied \(language ?? "code")" : "Copy \(language ?? "code") block")
                 .accessibilityHint(Text("Copies the code block to the clipboard", bundle: .module))
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 16)
+            .frame(minHeight: (36 * AppMetrics.textScale(theme)).rounded())
             .background(theme.surface)
 
             Divider()
 
             if let spec, !showsChartSource {
                 ChatChartView(spec: spec)
-                    .padding(12)
+                    .padding(16)
             } else if let cardLibrary, !showsChartSource, let compose = genUiComposeDraft {
                 GenUiCardView(source: code, library: cardLibrary, isFinal: cardLibrary == .cards, framed: false) { compose($0) }
-                    .padding(12)
+                    .padding(16)
             } else {
                 codeBody
             }
         }
         .background(theme.elevatedSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(theme.border, lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
+                .stroke(theme.border, lineWidth: 1)
         )
         .markdownMargin(top: .em(1.4), bottom: .em(1.4))
     }
@@ -459,7 +460,7 @@ struct CodeBlockContainer<Content: View>: View {
                 content()
             }
         }
-        .padding(14)
+        .padding(EdgeInsets(top: 12, leading: 16, bottom: 16, trailing: 16))
     }
 
     /// One Text per line so a marked line can carry its own band. Only
@@ -497,12 +498,12 @@ struct CodeBlockContainer<Content: View>: View {
         _ = AccessibilityNotification.Announcement.post(
             .init("Copied \(language ?? "code") block to clipboard")
         )
-        withAnimation(.easeInOut(duration: 0.15)) {
+        TSMotion.animate(TSMotion.select) {
             isCopied = true
         }
         Task {
             try? await Task.sleep(for: .seconds(1.5))
-            withAnimation(.easeOut(duration: 0.15)) {
+            TSMotion.animate(TSMotion.press) {
                 isCopied = false
             }
         }

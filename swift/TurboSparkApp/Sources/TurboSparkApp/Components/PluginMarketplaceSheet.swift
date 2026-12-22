@@ -112,7 +112,7 @@ struct PluginMarketplaceSheet: View {
                         Text(name)
                             .font(theme.ui(.base))
                             .foregroundStyle(
-                                name == selectedMarketplaceName ? AnyShapeStyle(.appAccent) : AnyShapeStyle(.appText))
+                                name == selectedMarketplaceName ? AnyShapeStyle(.appAccentText) : AnyShapeStyle(.appText))
                         Spacer()
                         if isLoading && name == selectedMarketplaceName {
                             AppProgressBar(value: nil, label: Text("Loading", bundle: .module), size: .compact)
@@ -321,7 +321,7 @@ struct PluginMarketplaceSheet: View {
             Spacer()
             if installed {
                 Label { Text("Installed", bundle: .module) } icon: { Image(systemName: "checkmark.circle.fill") }
-                    .foregroundStyle(.appAccent)
+                    .foregroundStyle(.appAccentText)
                     .font(theme.ui(.small))
                 Button {
                     uninstall(entry: entry, scope: installScope)

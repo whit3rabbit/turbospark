@@ -33,6 +33,13 @@ public struct ThemeTypographyPreviewView: View {
         manager.activeAccentColor(isDark: isDark)
     }
 
+    /// The accent where the preview draws it as text, as the app does.
+    private var accentTextColor: Color {
+        Color(hex: AppAccentText.textHex(
+            accent: AppContrast.hex(of: accentColor), surface: AppContrast.hex(of: cardBgColor),
+            isDark: isDark)) ?? accentColor
+    }
+
     private var textColor: Color {
         manager.activeForegroundColor(isDark: isDark)
     }
@@ -52,7 +59,7 @@ public struct ThemeTypographyPreviewView: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(accentColor.opacity(0.12))
-                        .foregroundStyle(accentColor)
+                        .foregroundStyle(accentTextColor)
                         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
 
                     Text(verbatim: "\(Int(manager.uiFontSize))px")
@@ -91,7 +98,7 @@ public struct ThemeTypographyPreviewView: View {
                             .frame(width: 8, height: 8)
                         Text("Active Theme", bundle: .module)
                             .font(manager.uiFont(isDark: isDark, size: AppFontCatalog.legible(manager.uiFontSize * 0.82), weight: .medium))
-                            .foregroundStyle(accentColor)
+                            .foregroundStyle(accentTextColor)
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)

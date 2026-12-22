@@ -215,7 +215,7 @@ struct HelpSheetView: View {
         HStack(alignment: .firstTextBaseline) {
             Text(verbatim: name)
                 .font(theme.code(.small))
-                .foregroundStyle(.appAccent)
+                .foregroundStyle(.appAccentText)
             Spacer(minLength: 12)
             detail
                 .themedFont(.small)

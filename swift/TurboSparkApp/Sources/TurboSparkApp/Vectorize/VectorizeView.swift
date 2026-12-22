@@ -439,14 +439,14 @@ struct VectorizeModelBar: View {
             HumanizeBarButton(title: "Eject", systemImage: "eject.fill", tint: nil) { controller.unload() }
                 .disabled(controller.isBusy)
         } else if controller.isInstalled {
-            HumanizeBarButton(title: "Load", systemImage: "play.fill", tint: theme.accent) { controller.load() }
+            HumanizeBarButton(title: "Load", systemImage: "play.fill", tint: theme.accentText) { controller.load() }
                 .disabled(controller.isBusy)
         } else if downloadPending {
             HumanizeBarButton(title: "Downloads", systemImage: "arrow.down.circle", tint: nil) {
                 model.isDownloadManagerExpanded = true
             }
         } else {
-            HumanizeBarButton(title: "Download", systemImage: "arrow.down.circle.fill", tint: theme.accent) {
+            HumanizeBarButton(title: "Download", systemImage: "arrow.down.circle.fill", tint: theme.accentText) {
                 controller.download()
             }
             .disabled(!controller.missingAliases.allSatisfy { model.canQueueModelDownload(.catalog(alias: $0)) })

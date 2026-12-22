@@ -64,7 +64,7 @@ struct VoiceCallButton: View {
 
     var body: some View {
         let active = model.voiceCallActive
-        let size = (28 * AppMetrics.textScale(theme)).rounded()
+        let size = (AppMetrics.composerControlSize * AppMetrics.textScale(theme)).rounded()
         Button {
             NotificationCenter.default.post(name: .toggleVoiceCall, object: nil)
         } label: {

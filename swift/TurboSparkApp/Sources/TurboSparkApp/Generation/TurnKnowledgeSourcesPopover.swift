@@ -115,6 +115,7 @@ struct TurnKnowledgeSourcesPopover: View {
                     Text("Open Settings", bundle: .module)
                 }
                 .buttonStyle(.link)
+                .appLinkTint()
                 .font(theme.ui(.tiny))
                 .accessibilityLabel(Text("Open Settings", bundle: .module) + Text(verbatim: ", ") + sourceName(row.source))
             }

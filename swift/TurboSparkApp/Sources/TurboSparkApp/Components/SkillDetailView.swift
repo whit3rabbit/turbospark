@@ -161,7 +161,7 @@ struct SkillDetailView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(.appElevated)
-                    .foregroundStyle(AnyShapeStyle(.appAccent))
+                    .foregroundStyle(AnyShapeStyle(.appAccentText))
                     .clipShape(RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
@@ -268,7 +268,7 @@ struct SkillScopeBadge: View {
                 : AnyShapeStyle(.appAccent.opacity(0.15))
         )
         .foregroundStyle(
-            scope.isProjectScope ? AnyShapeStyle(AppAttention.color) : AnyShapeStyle(.appAccent)
+            scope.isProjectScope ? AnyShapeStyle(AppAttention.color) : AnyShapeStyle(.appAccentText)
         )
         .clipShape(Capsule())
     }

@@ -35,8 +35,8 @@ FONT_DIR = '../../swift/TurboSparkApp/Sources/TurboSparkAppResources/Resources/F
 # Copied from ThemePreset.presets in AppearanceTypes.swift; --check fails if a
 # hex here no longer appears there. The first theme is the CSS default.
 THEMES = {
-    'dark': ('macOS dark', '#1E1E1E', '#F5F5F7', '#0A84FF', 60, True, False),
-    'light': ('macOS light', '#FFFFFF', '#1D1D1F', '#0071E3', 50, False, False),
+    'dark': ('macOS dark', '#1B1C1F', '#F5F5F7', '#0091FF', 60, True, False),
+    'light': ('macOS light', '#FFFFFF', '#1D1D1F', '#0088FF', 50, False, False),
     'spark-dark': ('Spark Blue dark', '#090D16', '#F2F5FB', '#3B9EFF', 68, True, False),
     'spark-light': ('Spark Blue light', '#FFFFFF', '#141A24', '#1D6FE0', 52, False, False),
     'hc-dark': ('High contrast dark', '#000000', '#FFFFFF', '#FFFFFF', 95, True, True),
@@ -157,25 +157,30 @@ def derive():
         # Chrome steps toward white (dark) or black (light): TurboSparkTheme.elevate.
         # Content surfaces blend toward the foreground: ResolvedAppTheme.surface.
         step = WHITE if dark else BLACK
+        side_f, surface_f, elevated_f = (.025, .04, .07) if dark else (.06, .04, .07)
         grounds = {
             'page': B,
-            'sidebar': blend(B, step, .05 if dark else .035),
-            'surface': blend(B, F, .075 if dark else .04),
-            'elevated': blend(B, F, .10 if dark else .07),
+            'sidebar': blend(B, step, side_f),
+            'surface': blend(B, F, surface_f),
+            'elevated': blend(B, F, elevated_f),
         }
         grounds['composer'] = grounds['surface']
+        # A wash of the accent over the page, so it is plain alpha compositing.
+        bubble = grounds['surface'] if hc else mix(B, A, .18 if dark else .10)
         prominent = prominent_fill(A)
         t = dict(name=name, B=B, F=F, A=A, dark=dark, hc=hc, g=grounds,
                  sec_a=.96 if hc else (.9 if contrast > 70 else (.62 if dark else .70)),
                  border_a=.75 if hc else (.11 if dark else .10),
                  row_a=.24 if hc else .11,
-                 prominent=prominent, on_prominent=on_fill(prominent))
+                 prominent=prominent, on_prominent=on_fill(prominent), bubble=hx(tohex(bubble)))
         assert cr(t['on_prominent'], prominent) >= 4.5, (tid, 'on-prominent below 4.5:1')
         t['worst'] = lambda col, g=grounds: min(cr(col, y) for y in g.values())
         t['worst_a'] = lambda col, a, g=grounds: min(cr(over(col, a, y), y) for y in g.values())
         t['accent_ink'] = ACCENT_INK.get(tid) or accent_ink(A, grounds['elevated'], dark)
         ink_col = hx(t['accent_ink']) if t['accent_ink'] else A
         assert t['worst'](ink_col) >= 4.5, (tid, 'accent-ink below 4.5:1')
+        t['bubble_ink'] = cr(F, t['bubble'])
+        assert t['bubble_ink'] >= 4.5, (tid, 'ink on bubble below 4.5:1')
         if not hc:
             t['bs_a'] = next(x / 100 for x in range(20, 100) if t['worst_a'](F, x / 100) >= 3)
         t['status_worst'] = min(min(t['worst'](hx(v)), cr(hx(v), over(hx(v), .14, B)))
@@ -217,17 +222,19 @@ def color_tokens(T):
 
     colors = [
         tok('page', per(lambda t: tohex(t['B'])),
-            'Window canvas and the transcript. The theme background itself (`.appPage`, `ResolvedAppTheme.background`). The default is neutral: #1E1E1E dark, white light. Color comes from content and the accent.'),
+            'Window canvas and the transcript. The theme background itself (`.appPage`, `ResolvedAppTheme.background`). The default is neutral: #1B1C1F dark, white light. Color comes from content and the accent.'),
         tok('sidebar', per(lambda t: tohex(t['g']['sidebar'])),
-            'Sidebar and its collapsed icon rail when translucency is off: the page stepped 5% (dark) or 3.5% (light). Normally the system sidebar material shows instead, bare on a neutral page and with a 55% wash of this color on a tinted one (`SidebarBackground`).'),
+            'Sidebar and its collapsed icon rail when translucency is off: the page stepped 2.5% (dark) or 6% (light). Normally the system sidebar material shows instead, bare on a neutral page and with a 55% wash of this color on a tinted one (`SidebarBackground`).'),
         tok('bar', per(lambda t: tohex(t['B'])),
             'Bottom status strip: the page itself, with a `border` line above it. The window toolbar has no token, the system draws it (Liquid Glass on macOS 26).'),
         tok('surface', per(lambda t: tohex(t['g']['surface'])),
-            'Cards, search fields, editors, and grouped panels (`.appSurface`). Page blended 7.5% (dark) or 4% (light) toward ink.'),
+            'Cards, search fields, editors, and grouped panels (`.appSurface`). Page blended 4% toward ink.'),
         tok('elevated', per(lambda t: tohex(t['g']['elevated'])),
-            'Popovers, menus, and anything raised above a card (`.appElevated`). Page blended 10% (dark) or 7% (light) toward ink.'),
+            'Popovers, menus, and anything raised above a card (`.appElevated`). Page blended 7% toward ink.'),
         tok('composer', per(lambda t: tohex(t['g']['composer'])),
             'The prompt composer fill (`ResolvedAppTheme.composerBackground`), and the Humanize and script editor composers. Equal to `surface`.'),
+        tok('bubble', per(lambda t: tohex(t['bubble'])),
+            'The fill of the user\'s message (`.appBubble`, `ResolvedAppTheme.bubble`), so it no longer shares one gray with code cards and the composer. The page washed with accent, 18%% dark or 10%% light, and plain `surface` under Increase Contrast. `ink` on it is %s:1 or better in every theme. A link in it is `ink` with an underline, because `accent-ink` misses 4.5:1 here in some presets.' % floor1(min(T[k]['bubble_ink'] for k in ids))),
         tok('night', {k: '#090d16' for k in ids},
             'Intentional addition. The Spark Blue night sky, constant in every theme. Brand ground for the cover, marketing art, and the dock icon only. Never a UI surface (use `page`).'),
         tok('ink', per(lambda t: tohex(t['F'])),
@@ -243,7 +250,7 @@ def color_tokens(T):
         tok('hairline', per(lambda t: '{border}'),
             'The 1px line between panes and above the status strip. The same color as `border`: there is one line color.'),
         tok('accent', per(lambda t: tohex(t['A'])),
-            'The one accent: progress fill, focus edge, the collapsed rail\'s indicator bar, live state. A primary button fills with `prominent-fill`, never with this. The system blue by default: #0A84FF dark, #0071E3 light. As text it drops to %s:1 dark, so set text in `accent-ink`.' % floor1(T['dark']['worst'](T['dark']['A']))),
+            'The one accent: progress fill, focus edge, the collapsed rail\'s indicator bar, live state. A primary button fills with `prominent-fill`, never with this. The system blue by default: #0091FF dark, #0088FF light. As text it drops to %s:1 light, so set text in `accent-ink`.' % floor1(T['light']['worst'](T['light']['A']))),
         tok('accent-ink', per(lambda t: t['accent_ink'] or '{accent}'),
             'Accent used as text or a small glyph (links, sidebar symbols, "Ready"), moved toward white or black just far enough. %s:1 or better on every surface in every theme.' % floor1(acc_ink)),
         tok('prominent-fill', per(lambda t: tohex(t['prominent'])),

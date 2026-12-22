@@ -164,7 +164,7 @@ struct InteractiveMarkdownTableView: View {
                     isCopied ? Text("Copied", bundle: .module) : Text("Copy", bundle: .module)
                 }
                     .themedFont(.tiny, weight: .medium)
-                    .foregroundStyle(isCopied ? AnyShapeStyle(theme.accent) : AnyShapeStyle(.appSecondary))
+                    .foregroundStyle(isCopied ? AnyShapeStyle(theme.accentText) : AnyShapeStyle(.appSecondary))
             }
             // Keeps the label's own size, to match a code block's Copy.
             .menuStyle(.button)

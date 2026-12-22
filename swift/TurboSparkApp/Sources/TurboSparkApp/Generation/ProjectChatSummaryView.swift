@@ -205,7 +205,7 @@ struct ProjectChatSummaryView: View {
                 if expanded.contains(section) { Text("Show less", bundle: .module) }
                 else { Text("View all", bundle: .module) }
             }
-            .buttonStyle(.plain).themedFont(.tiny).foregroundStyle(.appAccent)
+            .buttonStyle(.plain).themedFont(.tiny).foregroundStyle(.appAccentText)
         }
     }
 }

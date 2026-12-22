@@ -24,11 +24,11 @@ struct SidebarPanelList<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             title
                 .font(theme.ui(.small, weight: .semibold))
                 .foregroundStyle(.appSecondary)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, SidebarMetrics.rowInset)
                 .accessibilityAddTraits(.isHeader)
 
             ScrollView {
@@ -36,8 +36,8 @@ struct SidebarPanelList<Content: View>: View {
             }
             .scrollIndicators(.hidden)
         }
-        .padding(.horizontal, 8)
-        .padding(.top, 10)
+        .padding(.horizontal, SidebarMetrics.gutter)
+        .padding(.top, 8)
         .frame(maxHeight: .infinity, alignment: .top)
     }
 }
@@ -58,9 +58,9 @@ struct SidebarPanelRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 9) {
+            HStack(spacing: 8) {
                 Image(systemName: systemImage)
-                    .frame(width: 18 * theme.sidebarScale)
+                    .frame(width: SidebarMetrics.glyphWidth * theme.sidebarScale)
                     .foregroundStyle(isSelected ? theme.accentText : theme.secondaryText)
                 title
                     .foregroundStyle(theme.foreground)
@@ -69,7 +69,7 @@ struct SidebarPanelRow: View {
                 Spacer(minLength: 0)
             }
             .font(theme.ui(.label, weight: isSelected ? .medium : nil))
-            .padding(.horizontal, 8)
+            .padding(.horizontal, SidebarMetrics.rowInset)
             .padding(.vertical, 4)
             .frame(minHeight: theme.sidebarRowHeight)
             .background {

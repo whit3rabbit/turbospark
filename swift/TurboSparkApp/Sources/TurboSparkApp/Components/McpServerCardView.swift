@@ -70,7 +70,7 @@ struct McpServerCard: View {
                     Text(result.message)
                         .themedFont(.small)
                 }
-                .foregroundStyle(result.isError ? AnyShapeStyle(AppAttention.color) : AnyShapeStyle(.appAccent))
+                .foregroundStyle(result.isError ? AnyShapeStyle(AppAttention.color) : AnyShapeStyle(.appAccentText))
                 .padding(6)
                 .background(.appElevated)
                 .clipShape(RoundedRectangle(cornerRadius: AppMetrics.controlRadius))

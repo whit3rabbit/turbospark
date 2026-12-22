@@ -24,12 +24,12 @@ struct PromptExamplesView: View {
                 primaryCards
             }
         }
-        .padding(14)
+        .padding(16)
         .background {
-            RoundedRectangle(cornerRadius: AppMetrics.composerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: AppMetrics.panelRadius, style: .continuous)
                 .fill(.appSurface)
                 .overlay {
-                    RoundedRectangle(cornerRadius: AppMetrics.composerRadius, style: .continuous)
+                    RoundedRectangle(cornerRadius: AppMetrics.panelRadius, style: .continuous)
                         .stroke(theme.border, lineWidth: 1)
                 }
         }

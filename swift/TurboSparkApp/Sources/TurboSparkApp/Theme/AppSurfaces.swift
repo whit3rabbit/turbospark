@@ -9,8 +9,21 @@ import SwiftUI
 /// Contrast swaps every glow for a solid ring: a soft accent halo is exactly
 /// the low-contrast cue that setting asks the app to stop relying on.
 extension AppMetrics {
-    /// Corner radius of a composer-style surface (the chat prompt box).
-    static let composerRadius: CGFloat = 20
+    /// Corner radius of a composer-style surface (the chat prompt box). A
+    /// round control `composerControlSize` across, set in by `composerInset`,
+    /// shares its corner.
+    static let composerRadius: CGFloat = 24
+    /// Gap between the composer's edge and its row of controls.
+    static let composerInset: CGFloat = 8
+    /// Side of a round control in the composer's row, Send included.
+    static let composerControlSize: CGFloat = 32
+    /// Corner radius of a message bubble.
+    static let bubbleRadius: CGFloat = 20
+    /// Widest a message bubble gets before its text wraps.
+    static let bubbleMaxWidth: CGFloat = 560
+    /// Height of a chip, pill or search field, so controls that share a row
+    /// share a height.
+    static let pillHeight: CGFloat = 28
 
     /// How far the UI font sits above the default. Never below 1, so a
     /// smaller font keeps the designed proportions. Frames that hold text
@@ -24,11 +37,24 @@ extension AppMetrics {
 extension View {
     /// A grouped card: the raised theme surface, the theme hairline and the
     /// card radius.
-    func appCardSurface(padding: CGFloat = 18) -> some View {
+    func appCardSurface(padding: CGFloat = 16) -> some View {
         modifier(AppCardSurfaceModifier(padding: padding))
     }
 
-    /// The chat composer's surface: radius 20, the composer fill, a soft
+    /// The box a message sits in: the bubble fill, its padding, and a width
+    /// cap that short text does not stretch to. Increase Contrast draws an
+    /// edge, because the tint alone is too quiet there.
+    func appBubbleSurface() -> some View {
+        modifier(AppBubbleSurfaceModifier())
+    }
+
+    /// The side padding and shared height of a chip, pill or search field.
+    /// The caller draws its own fill, so each keeps its shape.
+    func appPillFrame() -> some View {
+        modifier(AppPillFrameModifier())
+    }
+
+    /// The chat composer's surface: radius 24, the composer fill, a soft
     /// shadow and the focus edge while `focused`. `halo` adds the accent glow
     /// outside that edge; the chat and Humanize composers keep their
     /// original edge-only look.
@@ -105,6 +131,52 @@ private struct AppCardSurfaceModifier: ViewModifier {
                 RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous)
                     .stroke(.appBorder, lineWidth: 1)
             )
+    }
+}
+
+private struct AppBubbleSurfaceModifier: ViewModifier {
+    @Environment(\.appTheme) private var theme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: AppMetrics.bubbleRadius, style: .continuous)
+        AppWidthCap(maxWidth: (AppMetrics.bubbleMaxWidth * AppMetrics.textScale(theme)).rounded()) {
+            content
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.appBubble, in: shape)
+                .overlay {
+                    if theme.isHighContrast { shape.stroke(.appBorder, lineWidth: 1) }
+                }
+        }
+    }
+}
+
+private struct AppPillFrameModifier: ViewModifier {
+    @Environment(\.appTheme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 10)
+            .frame(minHeight: (AppMetrics.pillHeight * AppMetrics.textScale(theme)).rounded())
+    }
+}
+
+/// Caps one child's width and then takes the child's own size.
+/// `.frame(maxWidth:)` grows to the cap instead, so a two-word message would
+/// sit in a full-width box.
+struct AppWidthCap: Layout {
+    let maxWidth: CGFloat
+
+    private func capped(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        ProposedViewSize(width: min(proposal.width ?? maxWidth, maxWidth), height: proposal.height)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(capped(proposal)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: capped(proposal))
     }
 }
 

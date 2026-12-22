@@ -6,7 +6,7 @@ The chat and project workspace UI of the macOS app: transcript, streaming rows, 
 ## Interface
 
 Transcript and streaming
-- `ChatTranscriptView`, `ConversationPaneView`, `OutputPaneView` (host of command sheets and confirmations), `ConversationLayout` (reading width, `conversationColumn()`), `CompactionDividerView`, `SplitChatPanesView` [ChatTranscriptView.swift:ChatTranscriptView] [OutputPaneView.swift:OutputPaneView] [ConversationLayout.swift:ConversationLayout] [SplitChatPanes.swift:SplitChatPanesView]
+- `ChatTranscriptView`, `ConversationPaneView`, `OutputPaneView` (host of command sheets and confirmations), `ConversationLayout` (reading width, transcript gaps, `conversationColumn()`), `CompactionDividerView`, `SplitChatPanesView` [ChatTranscriptView.swift:ChatTranscriptView] [OutputPaneView.swift:OutputPaneView] [ConversationLayout.swift:ConversationLayout] [SplitChatPanes.swift:SplitChatPanesView]
 - `TranscriptFollowRules`, `TranscriptFollower`, `TranscriptScrollObserver`, `JumpToLatestButton` [TranscriptFollow.swift:TranscriptFollowRules]
 - `ActiveStreamingRowView`, `StreamingStatusFooterView`, `ChatActivityStatus.resolve(_:)`, `ChatActivityLine`, `ReasoningTraceView`, `LoadingPhrases.phrase(elapsed:turnStartDistance:)`, `StreamRecoveryEventNoticeView` [ActiveStreamingRowView.swift:ActiveStreamingRowView] [ChatActivityLine.swift:ChatActivityStatus] [LoadingPhrases.swift:phrase]
 - `MessageRowView`, `MessageActionBarView`, `MessageVariantSwitcherView`, `MessageEditComposerView`, `BranchEditSheet`, `CollapsibleMessageContentView`, `MidTurnTranscriptRowPresentation` [MessageRowView.swift:MessageRowView] [MessageEditingViews.swift:BranchEditSheet] [CollapsibleMessageContentView.swift:CollapsibleMessageContentView]

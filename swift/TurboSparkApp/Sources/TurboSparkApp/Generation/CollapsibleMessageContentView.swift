@@ -98,7 +98,9 @@ public struct CollapsibleMessageContentView: View {
                             .themedFont(.micro, weight: .bold)
                     }
                     .themedFont(.small, weight: .medium)
-                    .foregroundStyle(.appAccent)
+                    // The accent ink is held to 4.5:1 on surfaces, and the
+                    // bubble's tint can take it just under that.
+                    .foregroundStyle(isUser ? .appText : .appAccentText)
                     .frame(minHeight: 28)
                     .padding(.top, 4)
                     .contentShape(Rectangle())

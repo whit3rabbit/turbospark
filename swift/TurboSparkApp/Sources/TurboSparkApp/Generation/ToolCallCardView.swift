@@ -716,7 +716,7 @@ struct ToolCallCardView: View {
         if isPendingApproval { return isHighRisk ? theme.warning : theme.warning.opacity(0.9) }
         switch ToolPresentation.status(call: call, result: result) {
         case .pendingApproval: return theme.warning
-        case .running: return theme.accent
+        case .running: return theme.accentText
         case .completed: return theme.success
         case .denied: return theme.secondaryText
         case .failed: return theme.warning
@@ -744,7 +744,7 @@ struct ToolCallCardView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(.appAccentTint, in: Capsule())
-                            .foregroundStyle(.appAccent)
+                            .foregroundStyle(.appAccentText)
 
                         Text(q.question)
                             .themedFont(.base, weight: .medium)
@@ -849,7 +849,7 @@ struct ToolCallCardView: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(.appAccentTint, in: Capsule())
-                    .foregroundStyle(.appAccent)
+                    .foregroundStyle(.appAccentText)
 
                 if isBackground {
                     HStack(spacing: 3) {
@@ -861,7 +861,7 @@ struct ToolCallCardView: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(.appAccentTint, in: Capsule())
-                    .foregroundStyle(.appAccent)
+                    .foregroundStyle(.appAccentText)
                 }
 
                 if !description.isEmpty && description != prompt {
@@ -1127,7 +1127,7 @@ struct ToolCallCardView: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(.appAccentTint, in: Capsule())
-                    .foregroundStyle(.appAccent)
+                    .foregroundStyle(.appAccentText)
             }
 
             if !otherArgs.isEmpty {
@@ -1166,7 +1166,7 @@ struct ToolCallCardView: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(.appAccentTint, in: Capsule())
-                        .foregroundStyle(.appAccent)
+                        .foregroundStyle(.appAccentText)
                 }
                 if !tool.isEmpty {
                     Text(tool)

@@ -205,7 +205,7 @@ struct ImageStyleBrowserSheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: style.name)
                         .themedFont(.base, weight: .medium)
-                        .foregroundStyle(isSelected ? AnyShapeStyle(.appAccent) : AnyShapeStyle(.appText))
+                        .foregroundStyle(isSelected ? AnyShapeStyle(.appAccentText) : AnyShapeStyle(.appText))
                     Text(verbatim: style.prompt)
                         .themedFont(.tiny)
                         .foregroundStyle(.appSecondary)

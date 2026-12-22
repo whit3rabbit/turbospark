@@ -66,7 +66,7 @@ body {
 /* AppChip: composer-style toggle chip */
 .ts-chip {
   appearance: none; display: inline-flex; align-items: center; gap: var(--space-5);
-  padding: var(--space-5) var(--space-8);
+  min-height: 28px; box-sizing: border-box; padding: 0 var(--space-10);
   font: inherit; font-size: 12px; line-height: 16px; font-weight: 500;
   color: var(--ink-secondary); background: var(--chip-fill);
   border: 0.5px solid transparent; border-radius: var(--radius-chip);
@@ -81,7 +81,7 @@ body {
 .ts-search {
   display: flex; align-items: center; gap: var(--space-6);
   min-width: var(--search-min-width); width: var(--search-ideal-width); max-width: var(--search-max-width);
-  padding: var(--space-5) var(--space-8);
+  min-height: 28px; box-sizing: border-box; padding: 0 var(--space-10);
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-control);
 }
 .ts-search .ts-glyph { font-size: 12px; color: var(--ink-secondary); }
@@ -104,30 +104,45 @@ body {
 
 /* .appCardSurface(padding:) */
 .ts-card {
-  padding: var(--space-18);
+  padding: var(--space-16);
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card);
 }
 
 /* .appComposerSurface(focused:halo:) and its contents */
 .ts-composer {
   display: flex; flex-direction: column; gap: var(--space-8);
-  padding: var(--space-12) var(--space-12) var(--space-8);
+  padding: 14px var(--space-8) var(--space-8);
   background: var(--composer); border: 1px solid var(--composer-edge); border-radius: var(--radius-composer);
   box-shadow: var(--shadow-composer);
 }
 .ts-composer:focus-within { border: 1px solid var(--focus-edge); box-shadow: var(--shadow-composer-focus); }
 [data-theme^="hc"] .ts-composer:focus-within { border-width: 2.5px; }
 .ts-composer textarea {
-  border: 0; padding: 0 var(--space-4); resize: none; background: transparent; outline: none;
+  border: 0; padding: 0 var(--space-8); resize: none; background: transparent; outline: none;
   font: inherit; font-size: 16px; line-height: 24px; color: var(--ink); min-height: 48px;
 }
 .ts-composer textarea::placeholder { color: var(--ink-secondary); }
 .ts-send {
-  appearance: none; display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0;
+  appearance: none; display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0;
   font-size: 15px; color: var(--on-prominent); background: var(--prominent-fill); border: 0; border-radius: var(--radius-pill);
   box-shadow: var(--glow-primary); cursor: pointer;
 }
 .ts-send[disabled] { background: var(--track); color: var(--ink-disabled); box-shadow: none; cursor: not-allowed; }
+
+/* .appBubbleSurface() and the turn around it */
+.ts-transcript { display: flex; flex-direction: column; gap: var(--space-24); }
+.ts-turn { display: flex; flex-direction: column; gap: var(--space-16); }
+.ts-bubble {
+  align-self: flex-end; box-sizing: border-box; max-width: min(100%, var(--bubble-max-width));
+  padding: var(--space-10) var(--space-16);
+  color: var(--ink); background: var(--bubble); border-radius: var(--radius-bubble);
+}
+[data-theme^="hc"] .ts-bubble { border: 1px solid var(--border); }
+.ts-bubble a { color: inherit; text-decoration: underline; }
+.ts-bubble.is-new { transform-origin: 100% 100%; animation: ts-insert 0.36s cubic-bezier(0.22, 1.12, 0.36, 1); }
+.ts-reply { display: flex; flex-direction: column; gap: var(--space-12); }
+.ts-reply p { margin: 0; }
+@keyframes ts-insert { from { opacity: 0; transform: translateY(16px) scale(0.97); } }
 
 /* AppSectionHeader */
 .ts-section-header { display: flex; flex-direction: column; gap: var(--space-3); }
@@ -228,8 +243,8 @@ body {
    its solid form. */
 .ts-sidebar { display: flex; flex-direction: column; gap: 2px; width: var(--sidebar-width); padding: var(--space-8); box-sizing: border-box; background: var(--sidebar); }
 .ts-sidebar-row {
-  appearance: none; display: flex; align-items: center; gap: var(--space-9); width: 100%;
-  padding: var(--space-4) var(--space-8);
+  appearance: none; display: flex; align-items: center; gap: var(--space-8); width: 100%;
+  min-height: 28px; box-sizing: border-box; padding: var(--space-4) var(--space-8);
   font: inherit; font-size: 15px; line-height: 20px; text-align: start;
   color: var(--ink); background: transparent;
   border: 0; border-radius: var(--radius-control); cursor: pointer;
@@ -284,6 +299,6 @@ body {
 
 /* Motion: nothing moves under Reduce Motion. */
 @media (prefers-reduced-motion: reduce) {
-  .ts-progress-fill::after, .ts-dot.is-working, .ts-progress.is-indeterminate .ts-progress-fill { animation: none; }
+  .ts-bubble.is-new, .ts-progress-fill::after, .ts-dot.is-working, .ts-progress.is-indeterminate .ts-progress-fill { animation: none; }
   .ts-progress.is-indeterminate .ts-progress-fill { width: 50%; opacity: 0.5; }
 }

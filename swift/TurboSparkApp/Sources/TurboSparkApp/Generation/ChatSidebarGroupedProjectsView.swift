@@ -57,8 +57,8 @@ struct ChatSidebarGroupedProjectsView: View {
                     }
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 6)
+            .padding(.horizontal, SidebarMetrics.gutter)
+            .padding(.top, 8)
             .padding(.bottom, 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -168,7 +168,7 @@ struct ChatSidebarGroupedProjectsView: View {
                     Text("No tasks yet", bundle: .module)
                         .font(theme.ui(.small))
                         .foregroundStyle(.appSecondary)
-                        .padding(.leading, 24)
+                        .padding(.leading, SidebarMetrics.rowInset + 18)
                         .padding(.vertical, 4)
                 } else {
                     VStack(alignment: .leading, spacing: 1) {
@@ -183,7 +183,7 @@ struct ChatSidebarGroupedProjectsView: View {
                                 (isExpanded ? Text("Show less", bundle: .module) : Text("Show more", bundle: .module))
                                     .font(theme.ui(.small, weight: .medium))
                                     .foregroundStyle(.appSecondary)
-                                    .padding(.leading, 24)
+                                    .padding(.leading, SidebarMetrics.rowInset + 18)
                                     .padding(.vertical, 4)
                                     .contentShape(.rect)
                             }
@@ -306,8 +306,9 @@ struct ChatSidebarGroupedProjectsView: View {
                 .accessibilityLabel(Text("Project actions for \(project.name)", bundle: .module))
             }
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
+        .padding(.leading, SidebarMetrics.rowInset)
+        .padding(.trailing, 4)
+        .frame(minHeight: theme.sidebarRowHeight)
         .background(
             theme.sidebarRowFill(isSelected: isSelected, isHovered: isHovered),
             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -333,6 +334,8 @@ struct ChatSidebarGroupedProjectsView: View {
             } label: {
                 HStack(spacing: 6) {
                     taskIcon(chat: chat, isSelected: isSelected, isRecent: isRecent)
+                        // One width for all three icons, so the titles line up.
+                        .frame(width: 14)
 
                     Text(chat.title)
                         .font(theme.ui(.label, weight: isSelected ? .medium : nil))
@@ -387,9 +390,10 @@ struct ChatSidebarGroupedProjectsView: View {
                 .accessibilityLabel(Text("Task actions", bundle: .module))
             }
         }
-        .padding(.leading, 18)
-        .padding(.trailing, 6)
-        .padding(.vertical, 4.5)
+        // Under the project's folder, past its chevron.
+        .padding(.leading, SidebarMetrics.rowInset + 18)
+        .padding(.trailing, 4)
+        .frame(minHeight: theme.sidebarRowHeight)
         .background(
             theme.sidebarRowFill(isSelected: isSelected, isHovered: isHovered),
             in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
@@ -466,7 +470,7 @@ struct ChatSidebarGroupedProjectsView: View {
                         .foregroundStyle(.appSecondary)
                     Spacer()
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, SidebarMetrics.rowInset)
                 .padding(.vertical, 4)
                 .contentShape(.rect)
             }

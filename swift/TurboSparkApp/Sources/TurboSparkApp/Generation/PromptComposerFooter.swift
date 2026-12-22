@@ -24,7 +24,7 @@ struct PromptComposerFooter: View {
     let onInsertPromptText: (String) -> Void
     var promptFocused: FocusState<Bool>.Binding
 
-    @ScaledMetric private var iconButtonSize: CGFloat = 28
+    @ScaledMetric private var iconButtonSize = AppMetrics.composerControlSize
     @Environment(\.appTheme) private var theme
 
     var body: some View {
@@ -68,7 +68,7 @@ struct PromptComposerFooter: View {
     }
 
     private var trailing: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             // First, not last: `clearAction` below is conditional on the
             // draft, and the ring should not change position with it.
             ContextUsageRingView(model: model)
@@ -90,7 +90,10 @@ struct PromptComposerFooter: View {
                 model.promptText = ""
                 promptFocused.wrappedValue = true
             }
+            .buttonStyle(.plain)
+            .themedFont(.callout, weight: .medium)
             .foregroundStyle(.appSecondary)
+            .frame(width: iconButtonSize, height: iconButtonSize)
             .accessibilityHint(Text("Empties the prompt editor", bundle: .module))
         }
     }

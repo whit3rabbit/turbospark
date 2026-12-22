@@ -6,7 +6,8 @@ A row in the sidebar, for a section's pages and for Settings tabs: an 18pt glyph
 SidebarPanelRow(title: Text("Projects", bundle: .module), systemImage: "folder", isSelected: true) { ... }
 ```
 
-- 8pt by 4pt padding, `radius-control`, 9pt between glyph and label.
+- At least 28 tall, `radius-control`, 8pt between glyph and label.
+- Every row, group header and tool starts at one edge: an 8pt gutter plus an 8pt inset (`SidebarMetrics`).
 - Resting: `ink-secondary` glyph, `ink` label. Hover: a faint neutral fill. Selected: `row-selected` (ink at 11%, 24% under Increase Contrast), medium weight, `accent-ink` glyph, and `.isSelected`.
 - Chat and project rows fill the same way (`theme.sidebarRowFill`), with no accent bar. Group headers (Recents, Today) are `small`.
 - `showsSelectionFill: false` when the row's own list sits right below it and shows the selection (Chats and Projects). The glyph and weight still mark the row.

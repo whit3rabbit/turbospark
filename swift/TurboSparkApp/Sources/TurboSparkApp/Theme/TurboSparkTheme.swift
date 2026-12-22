@@ -67,7 +67,7 @@ public enum TurboSparkTheme {
     public static func sidebarBackgroundColor(isDark: Bool, reduceTransparency: Bool = false) -> Color {
         let config = AppearanceManager.shared.activeConfig(isDark: isDark)
         let page = pageBackgroundColor(isDark: isDark)
-        let elevated = elevate(page, isDark: isDark, by: isDark ? 0.05 : 0.035)
+        let elevated = elevate(page, isDark: isDark, by: isDark ? 0.025 : 0.06)
         guard config.translucentSidebar, !reduceTransparency else { return elevated }
         return page.isNeutral ? .clear : elevated.opacity(0.55)
     }

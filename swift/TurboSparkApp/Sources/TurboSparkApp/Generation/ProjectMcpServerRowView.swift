@@ -112,7 +112,7 @@ struct ProjectMcpServerRowView: View {
                     Text(toast.message)
                         .themedFont(.small)
                 }
-                .foregroundStyle(toast.isError ? AnyShapeStyle(AppAttention.color) : AnyShapeStyle(theme.accent))
+                .foregroundStyle(toast.isError ? AnyShapeStyle(AppAttention.color) : AnyShapeStyle(theme.accentText))
                 .padding(6)
                 .background(
                     toast.isError ? AnyShapeStyle(AppAttention.color.opacity(0.12)) : AnyShapeStyle(theme.accentTint),

@@ -115,7 +115,7 @@ final class AppStatusColorTests: XCTestCase {
         XCTAssertEqual(AppContrast.hex(of: AppThemeColor.appSuccess.resolve(in: environment)), "#00694A")
         XCTAssertEqual(AppContrast.hex(of: AppThemeColor.appWarning.resolve(in: environment)), "#805300")
         XCTAssertEqual(AppContrast.hex(of: AppThemeColor.appDanger.resolve(in: environment)), "#B50012")
-        XCTAssertEqual(AppContrast.hex(of: AppThemeColor.appAccentText.resolve(in: environment)), "#006CDA")
+        XCTAssertEqual(AppContrast.hex(of: AppThemeColor.appAccentText.resolve(in: environment)), "#006DCC")
 
         environment.appTheme = theme(.defaultDark, isDark: true, highContrast: true)
         XCTAssertEqual(AppContrast.hex(of: AppThemeColor.appDanger.resolve(in: environment)), "#FFC0BC")
@@ -185,6 +185,33 @@ final class AppStatusColorTests: XCTestCase {
         XCTAssertNotEqual(result, "#6FA8FF")
         // An accent that already clears the floor is returned as given.
         XCTAssertEqual(AppAccentText.textHex(accent: "#111827", surface: surface, isDark: false), "#111827")
+    }
+
+    // MARK: Message bubble
+
+    /// The user's bubble is an accent wash, so it moves with every preset.
+    /// Body and secondary text have to stay readable on all of them, and the
+    /// wash has to be visible against the page it sits on.
+    func testTheBubbleCarriesItsTextOnEveryPreset() {
+        for (name, config, isDark) in themes {
+            let t = theme(config, isDark: isDark)
+            let bubble = AppContrast.hex(of: t.bubble)
+            XCTAssertGreaterThanOrEqual(AppContrast.ratio(t.foregroundHex, bubble), 7, "\(name): text on \(bubble)")
+            let secondary = AppContrast.blend(
+                bubble, toward: t.foregroundHex,
+                Double(NSColor(t.secondaryText).usingColorSpace(.sRGB)?.alphaComponent ?? 0))
+            XCTAssertGreaterThanOrEqual(
+                AppContrast.ratio(secondary, bubble), 4.5, "\(name): secondary text on \(bubble)")
+            XCTAssertNotEqual(bubble, t.backgroundHex, name)
+        }
+    }
+
+    /// Increase Contrast drops the tint: the bubble is a surface with a border.
+    func testTheBubbleIsAPlainSurfaceUnderIncreaseContrast() {
+        for (name, config, isDark) in themes {
+            let t = theme(config, isDark: isDark, highContrast: true)
+            XCTAssertEqual(AppContrast.hex(of: t.bubble), AppContrast.hex(of: t.surface), name)
+        }
     }
 
     // MARK: Composer focus edge

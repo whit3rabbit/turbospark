@@ -272,7 +272,7 @@ struct AudioInstalledUsedByCard: View {
                     }
                     Spacer(minLength: 8)
                     if slot.inUse {
-                        Text("In use", bundle: .module).themedFont(.tiny, weight: .semibold).foregroundStyle(.appAccent)
+                        Text("In use", bundle: .module).themedFont(.tiny, weight: .semibold).foregroundStyle(.appAccentText)
                     } else {
                         // Using a model for a mode's speakers also turns its labels on.
                         Button {

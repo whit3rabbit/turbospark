@@ -273,7 +273,7 @@ public struct McpImportSheet: View {
             if installedNames.contains(entry.id) {
                 Label { Text("Added", bundle: .module) } icon: { Image(systemName: "checkmark.circle.fill") }
                     .themedFont(.small)
-                    .foregroundStyle(.appAccent)
+                    .foregroundStyle(.appAccentText)
             } else {
                 Button {
                     install(entry, marketplaceName: marketplaceName)

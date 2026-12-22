@@ -77,7 +77,7 @@ struct TodoItemRow: View {
                 if item.isInProgress && !item.activeForm.isEmpty && item.activeForm != item.content {
                     Text(item.activeForm)
                         .themedFont(.tiny)
-                        .foregroundStyle(.appAccent)
+                        .foregroundStyle(.appAccentText)
                 }
             }
 

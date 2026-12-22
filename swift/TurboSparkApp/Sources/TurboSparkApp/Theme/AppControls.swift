@@ -172,8 +172,7 @@ struct AppSearchField: View {
                 .help(Text("Clear search", bundle: .module))
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
+        .appPillFrame()
         .background(.appSurface, in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
@@ -419,8 +418,7 @@ struct AppChip: View {
                 }
             }
             .lineLimit(1)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
+            .appPillFrame()
             .foregroundStyle(isOn ? theme.foreground : theme.secondaryText)
             .background(
                 isOn ? theme.selection : (hovered && isEnabled ? theme.elevatedSurface : theme.surface),

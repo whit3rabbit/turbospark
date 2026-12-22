@@ -164,7 +164,7 @@ struct ChatSidebarChatRowView: View {
                 model.selectChat(id: chat.id)
             }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 rowIcon(isSelected: isSelected)
 
                 Text(chat.title)
@@ -184,8 +184,8 @@ struct ChatSidebarChatRowView: View {
                 Spacer(minLength: 0)
                 stateBadge
             }
-            .padding(.leading, 10)
-            .padding(.vertical, 5.5)
+            .padding(.leading, SidebarMetrics.rowInset)
+            .frame(minHeight: theme.sidebarRowHeight)
             .contentShape(.rect)
         }
         .buttonStyle(TSPressScaleStyle(scale: 0.985))

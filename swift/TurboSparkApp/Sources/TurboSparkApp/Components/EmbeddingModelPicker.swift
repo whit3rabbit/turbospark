@@ -163,7 +163,7 @@ struct EmbeddingStatusLabel: View {
                 Image(systemName: "checkmark.seal.fill")
             }
             .themedFont(.tiny, weight: .medium)
-            .foregroundStyle(.appAccent)
+            .foregroundStyle(.appAccentText)
             .help(Text("Verified: a recorded test ran this exact download.", bundle: .module))
         case "caveat":
             Label {

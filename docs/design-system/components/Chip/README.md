@@ -12,6 +12,7 @@ AppChip(Text("Approve for me", bundle: .module), systemImage: "checkmark.shield"
 - The label is the visible title, the tooltip, and the VoiceOver name. An `iconOnly` chip still announces it.
 - On state is exposed as `.isSelected`, not only as color.
 - Disabled chips drop to 45% opacity and say why in the tooltip.
+- 28 tall with 10 at the sides (`.appPillFrame()`), so chips, buttons and fields in one row line up.
 - Press scales to 0.96 with `TSMotion.press`. Hover never changes the chip's frame.
 
 The consumer supplies a localized `Text`, an SF Symbol, the on state, and the action.

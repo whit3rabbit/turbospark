@@ -101,10 +101,10 @@ struct PluginDetailView: View {
         switch plugin.origin {
         case .turboSpark:
             text = Text(verbatim: "TurboSpark")
-            style = AnyShapeStyle(.appAccent)
+            style = AnyShapeStyle(.appAccentText)
         case .marketplace:
             text = Text("Marketplace: \(plugin.marketplaceName ?? "?")", bundle: .module)
-            style = AnyShapeStyle(.appAccent)
+            style = AnyShapeStyle(.appAccentText)
         case .local:
             text = Text("Local folder", bundle: .module)
             style = AnyShapeStyle(AppAttention.color)

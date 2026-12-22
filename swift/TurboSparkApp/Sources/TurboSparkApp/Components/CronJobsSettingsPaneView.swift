@@ -155,7 +155,7 @@ struct CronJobsSettingsPaneView: View {
             }
         }
         .themedFont(.tiny)
-        .foregroundStyle(result == .delivered ? AnyShapeStyle(.appAccent) : AnyShapeStyle(AppAttention.color))
+        .foregroundStyle(result == .delivered ? AnyShapeStyle(.appAccentText) : AnyShapeStyle(AppAttention.color))
     }
 
     private func jobRow(_ job: AppCronJob) -> some View {

@@ -57,7 +57,7 @@ struct ProjectRulesSectionView: View {
             if let rulesAutoDetectedMessage {
                 Text(rulesAutoDetectedMessage)
                     .themedFont(.small)
-                    .foregroundStyle(.appAccent)
+                    .foregroundStyle(.appAccentText)
             }
 
             TextEditor(text: $customInstructions)

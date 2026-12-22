@@ -111,6 +111,7 @@ struct ToolsPopoverView: View {
                 Text("Manage profiles...", bundle: .module)
             }
             .buttonStyle(.link)
+            .appLinkTint()
         }
         .font(theme.ui(.small))
         // Width scales with Text Size so the checkbox rows reflow under
@@ -191,8 +192,10 @@ struct ToolsPopoverView: View {
                 Spacer()
                 Button { model.resetToolOverride() } label: { Text("Reset", bundle: .module) }
                     .buttonStyle(.link)
+                    .appLinkTint()
                 Button { savingName = "" } label: { Text("Save as profile...", bundle: .module) }
                     .buttonStyle(.link)
+                    .appLinkTint()
             }
         }
     }

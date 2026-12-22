@@ -35,7 +35,7 @@ struct ChatSearchResultRowView: View {
                     // correctly for every count in every language.
                     Text("Matches: \(hit.matchCount)", bundle: .module)
                         .font(theme.ui(.tiny, weight: .medium))
-                        .foregroundStyle(.appAccent)
+                        .foregroundStyle(.appAccentText)
                 }
                 // Every bucket `dateBucket` returns is a catalog key.
                 Text(LocalizedStringKey(ChatSearch.dateBucket(hit.updatedAt)), bundle: .module)
@@ -58,7 +58,7 @@ struct ChatSearchResultRowView: View {
         for segment in snippet.segments {
             let piece = Text(segment.text)
             text = text + (segment.isMatch
-                ? piece.foregroundColor(theme.accent).fontWeight(.semibold)
+                ? piece.foregroundColor(theme.accentText).fontWeight(.semibold)
                 : piece)
         }
         return text
