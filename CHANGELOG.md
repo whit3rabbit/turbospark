@@ -62,6 +62,8 @@ when this file gets updated relative to the version bump and the tag.
   memory stepping. Speculative decoding is now off while any of these is active,
   including a block size named with `--speculative`, and the startup line says
   why. Low Power Mode selects `efficiency` when no profile is named.
+- The app's API server keeps to the loaded model's token rate cap and power
+  profile when a drafter is open, as the app's chat already did.
 - Muse-Glimmer 1.5 vision refused every image tried with "the FP16 tower
   overflowed". Its last block writes activations past FP16's range; that
   block's residual is now carried at 1/32 scale, which `ln_post` cancels.

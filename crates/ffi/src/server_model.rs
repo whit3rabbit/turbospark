@@ -547,13 +547,14 @@ impl ChatModel for FfiChatModel {
             ));
         }
         let vocab_size = self.vocab_size();
-        // The drafter half of `generate::turn_block`, as `crates/server`'s
-        // `RealChatModel::run_completion` applies it. The rate half is not
-        // applied here, as it never was on this path.
-        let block = self
-            .core
-            .speculation_block
-            .filter(|_| config.shaping.is_deterministic() || self.core.speculation_step_drafter);
+        // The same rule as a direct `ts_generate` turn: the speculative loop
+        // has no pacer, so a capped session decodes sequentially here too.
+        let block = crate::generate::turn_block(
+            self.core.speculation_block,
+            config.shaping.is_deterministic(),
+            config.rate.is_active(),
+            self.core.speculation_step_drafter,
+        );
         let combined = self.cancel_or_stopped(cancel);
         let mut engine = self.lock_engine()?;
         match (&mut *engine, block) {
