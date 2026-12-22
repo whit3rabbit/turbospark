@@ -2,8 +2,8 @@
 
 use invocation::InvocationRequest;
 use runtime::{
-    resolve_drafter, resolve_speculation, DrafterChoice, RateControl, RealForwardRunner,
-    SpeculationPlan,
+    pace_speculation, resolve_drafter, resolve_speculation, DrafterChoice, RateControl,
+    RealForwardRunner, SpeculationPlan,
 };
 use selection::ShapingConfig;
 use tokenizer::MfTokenizer;
@@ -376,6 +376,11 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
     )
     .map_err(|e| e.to_string())?;
 
+    // ROADMAP Phase P2. `resolve_profile` is where the OS gets asked about
+    // Low Power Mode, and it is asked exactly once per process.
+    let profile = runtime::resolve_profile(request.power_profile.map(map_power_profile));
+    let rate = runtime::rate_control_for(profile, request.max_tokens_per_sec);
+
     // Decided ONCE, here, and not per turn: both inputs are fixed for the
     // process, and a `--chat` session that started speculating must not stop
     // silently three turns in.
@@ -411,6 +416,7 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
         },
         shaping.is_deterministic(),
     )?;
+    let speculation = pace_speculation(speculation, &rate);
     if !request.quiet {
         match &speculation {
             SpeculationPlan::Enabled { block } => {
@@ -445,11 +451,6 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
             SpeculationPlan::Disabled { reason: None } => {}
         }
     }
-
-    // ROADMAP Phase P2. `resolve_profile` is where the OS gets asked about
-    // Low Power Mode, and it is asked exactly once per process.
-    let profile = runtime::resolve_profile(request.power_profile.map(map_power_profile));
-    let rate = runtime::rate_control_for(profile, request.max_tokens_per_sec);
 
     if let Some(marker) = runner.image_part_marker() {
         tokenizer.set_image_part_marker(marker);

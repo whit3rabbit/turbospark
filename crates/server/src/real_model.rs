@@ -477,6 +477,8 @@ impl RealChatModel {
             },
             true,
         )?;
+        // The rate is process-level, so unlike the temperature it is settled here.
+        let plan = runtime::pace_speculation(plan, &rate);
         let block_drafter = runner.block_drafter_name();
         // Resolved HERE, before `runner` moves into the `Mutex` below, so
         // `ChatModel::vision` never has to lock for it: `has_vision_tower`
