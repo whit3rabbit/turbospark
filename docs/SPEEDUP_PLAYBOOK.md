@@ -1967,6 +1967,9 @@ was measured on one.
   the 8-row tile costs 1.01-1.04x a one-row GEMV, against about 1.25x, with the
   same bits, and a one-row GEMV on the strips is 2-4% faster than the shipped
   one. Kernel bench only. It needs an install format.
+- **Splash measured on this Mac**, same weights and drafter: still 1.2-1.4x ahead
+  on decode, and 2.5x on a cold 2,940-token prompt (1.4x without its Neural
+  Engine split).
 - **The 8-row tile during DFlash2 runs only: on by default.** Decode moved +1.1%,
   +13.5% and +10.3% on the three protocol prompts (block 7 with the tile against
   block 3 without). What made it shippable was scope: the tile slows a one-row

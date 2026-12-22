@@ -40,8 +40,9 @@ and what does an M1 or M2 need from this engine.
 ## Splash and this engine on the same Mac
 
 2026-12-22, M4 Max with 32 GPU cores and 36 GB, AC power. Both ran
-`mlx-community/Qwen3.8-27B-4bit@3e6447f0` or its current head, with the same
-DFlash2 file (sha256 `67fc76d6...`), over HTTP through `scripts/bench_api.py`:
+`mlx-community/Qwen3.8-27B-4bit` with identical weight files (ours at `3e6447f0`,
+Splash at `b935172e`, which differs only in `tokenizer.json` and an image
+config) and the same DFlash2 file (sha256 `67fc76d6...`), over HTTP through `scripts/bench_api.py`:
 256 tokens, temperature 0, thinking off. Servers alternated for two rounds of 3
 runs per prompt, after a discarded warmup. Splash was 1.9.1 with its defaults,
 apart from `--max-context 32K --language-only --max-cache-disk 0`.
@@ -57,8 +58,8 @@ Median decode tok/s, round 1 / round 2:
 
 Time to first token on a cold 2,940-token prompt, 3 runs each: 17.1 to 17.7 s
 here, 6.6 to 7.0 s for Splash, and 12.3 to 13.0 s for Splash with
-`--disable-ane`. So its Neural Engine split accounts for about half of its
-prefill lead, and its GPU kernels for the rest.
+`--disable-ane`. So its Neural Engine split accounts for a little over half
+of its prefill lead, and its GPU kernels for the rest.
 
 This is a reading, not a verdict. Other sessions were active (load average 3 to
 11), Splash keeps an INT8 KV cache by default where ours is FP16, and its text
@@ -146,7 +147,9 @@ makes.
 Other gates on the same install:
 
 - `dflash_generation_gate`: lossless at blocks 2, 3 and 7, with chains and with
-  trees. Decode and verify share the tile inside a run.
+  trees. Decode and verify share the tile inside a run. It also passes with
+  `TURBOSPARK_GPU_FAMILY=7`, and a 2,940-token prompt then gives the same 160
+  tokens as the tuned path.
 - `qwen38_quality_gate`: perplexity 4.9444 and both digests, the same as the
   frozen row. Plain decode does not move.
 - `qwen38_memory_oracle`: 664 MiB against a 750 MiB ceiling. It runs without the
