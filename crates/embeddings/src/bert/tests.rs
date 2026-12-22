@@ -402,7 +402,31 @@ fn max_seq_length_follows_sentence_transformers() {
         br#"{"max_seq_length": 12, "do_lower_case": true}"#,
     )
     .unwrap();
-    assert!(BertEmbedder::load(&dir).is_err());
+    assert_eq!(BertEmbedder::load(&dir).unwrap().max_seq_length(), 12);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn do_lower_case_lowercases_the_prompt_and_the_text() {
+    let dir = scratch_copy("tiny_bert", "lower");
+    std::fs::write(
+        dir.join("tokenizer.json"),
+        r#"{"version":"1.0","truncation":null,"padding":null,"added_tokens":[],
+        "normalizer":null,"pre_tokenizer":{"type":"Whitespace"},
+        "post_processor":{"type":"BertProcessing","sep":["[SEP]",3],"cls":["[CLS]",2]},
+        "decoder":null,"model":{"type":"WordLevel","unk_token":"[UNK]",
+        "vocab":{"[UNK]":1,"[CLS]":2,"[SEP]":3,"fox":7,"Fox":8,"query":9,":":10}}}"#,
+    )
+    .unwrap();
+    let ids = |lower: bool| {
+        edit_json(&dir.join("sentence_bert_config.json"), |v| {
+            v["do_lower_case"] = Value::Bool(lower)
+        });
+        let model = BertEmbedder::load(&dir).unwrap();
+        model.tokenize(" Fox fox ", Some("query")).unwrap()
+    };
+    assert_eq!(ids(false), [2, 9, 10, 8, 7, 3]);
+    assert_eq!(ids(true), [2, 9, 10, 7, 7, 3]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

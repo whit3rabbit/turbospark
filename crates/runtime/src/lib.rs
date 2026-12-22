@@ -86,7 +86,7 @@ pub mod whisper;
 
 pub use config::GenerationConfig;
 #[cfg(target_os = "macos")]
-pub use encoder::{cosine_similarity, EncoderRunner};
+pub use encoder::{cosine_similarity, EncoderRunner, TextEncoder};
 #[cfg(target_os = "macos")]
 pub use qwen3_asr::Qwen3AsrRunner;
 #[cfg(target_os = "macos")]

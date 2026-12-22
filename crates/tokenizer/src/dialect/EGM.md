@@ -5,7 +5,7 @@ Tokenizer wrapper and chat-dialect resolution. The dialect decides special-token
 
 ## Interface
 - [mod.rs:ChatDialect] (Gemma, ChatMl, Deepseek, Mistral, Harmony, MuseGlimmer, and more; `tool_call_support`, `tool_call_unsupported_reason`), [mod.rs:ToolCallSupport], [mod.rs:NO_SUCH_TOKEN_ID].
-- [mod.rs:MfTokenizer]: `load_from_dir`, `encode`, `decode`, `token_to_id`, `id_to_token`. Consumers also read its public fields: `dialect`, `bos_id`, `eos_id`, `pad_id`, `stop_token_ids`, `vocab_size`, and the optional special-token ids such as `end_of_turn_id`, `think_start_id` and `think_end_id`.
+- [mod.rs:MfTokenizer]: `load_from_dir`, `load_for_embeddings` (BERT-class tables, no dialect probe, every chat id is the sentinel), `encode`, `decode`, `token_to_id`, `id_to_token`. Consumers also read its public fields: `dialect`, `bos_id`, `eos_id`, `pad_id`, `stop_token_ids`, `vocab_size`, and the optional special-token ids such as `end_of_turn_id`, `think_start_id` and `think_end_id`.
 - Crate-private: [config.rs:TokenizerConfig], [config.rs:TokenRef] (config and embedded template loading); [resolve.rs:special_token_id], [resolve.rs:required_id], [resolve.rs:Resolved]; per-dialect resolvers [resolvers.rs:resolve_gemma], [resolvers.rs:resolve_harmony], [resolvers.rs:resolve_mistral]; [minimax.rs] (MiniMax uses checkpoint framing, EOS also serves as padding).
 
 ## Invariants
