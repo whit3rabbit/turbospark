@@ -285,6 +285,7 @@ impl RealForwardRunner {
         )
         .map_err(RealForwardError::Model)?;
         let mut context = gpu::MetalContext::new().map_err(RealForwardError::Gpu)?;
+        context.set_int4_mma8(crate::real_forward_dispatch::int4_mma8_setting().plain());
         let weights = gpu::ResidentGpuWeights::wrap(context.device(), buffer)
             .map_err(RealForwardError::Gpu)?;
         startup_stats.resident_mapping_ms = phase_started.elapsed().as_secs_f64() * 1000.0;

@@ -414,6 +414,16 @@ impl SpeculativeProducer for RealForwardRunner {
 
     type Checkpoint = RollbackPoint;
 
+    fn set_speculating(&mut self, on: bool) {
+        use crate::real_forward_dispatch::{dflash_tile_mode, int4_mma8_setting};
+        let setting = int4_mma8_setting();
+        let mode = match self.real_dflash.as_ref().filter(|_| on) {
+            Some(d) => dflash_tile_mode(setting, self.arch.num_experts == 0, d.block),
+            None => setting.plain(),
+        };
+        self.context.set_int4_mma8(mode);
+    }
+
     // WHICH DRAFTER answers is a property of the open state, and at most
     // one is ever open in practice: the CLI refuses a request that names
     // both. If both somehow are, the BLOCK drafter wins here, which keeps
@@ -578,8 +588,7 @@ impl SpeculativeProducer for RealForwardRunner {
         if !self.qwen4_mtp_open() {
             return Ok(());
         }
-        let result =
-            gpu::autorelease_pool(|| self.qwen4_mtp_catch_up().map_err(|e| e.to_string()));
+        let result = gpu::autorelease_pool(|| self.qwen4_mtp_catch_up().map_err(|e| e.to_string()));
         self.unless_gpu_fault(result)
     }
 

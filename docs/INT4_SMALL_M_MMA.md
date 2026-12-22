@@ -330,8 +330,11 @@ second pass.
    variants (two loop shapes, persistent accumulator, wide loads, cached
    table) improved overlap. Kapitsa's own one-row tile is about 10% slower
    than its decode kernel. So under shared arithmetic, plain decode pays
-   about 20% on the large matrices, and that is a property of the
-   approach, not of this implementation.
+   about 20% on the large matrices. **This holds for row-major weights
+   only (corrected 2026-12-22).** On weights in 64-row strips the same tile
+   costs 1.01-1.04x at one row, with the same bits:
+   [SPLASH_KERNELS.md](SPLASH_KERNELS.md), section 1. No install stores
+   weights that way yet.
 3. A larger code-heavy corpus before any default changes.
 
 ### The drift-bound arm (2026-10-22)

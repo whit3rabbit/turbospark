@@ -17,6 +17,7 @@ gpu = { package = "turbospark-gpu", path = "../gpu" }
 
 - **macOS only**: All source code is platform-gated with `#[cfg(target_os = "macos")]`. On non-macOS platforms, this crate compiles to nothing but a `TokenId` re-export.
 - Requires a Metal-capable Apple Silicon device (M1/M2/M3/M4) and the Xcode Metal toolchain (`xcrun -sdk macosx metal`) for compiling shaders and running tests.
+- M1 and M2 get safer handling from `gpu_policy.rs` (shorter prefill command buffers, precise RoPE, thread limit checks). It has only run on an M4 Max, through `TURBOSPARK_GPU_FAMILY`. Nothing has been measured on an M1 or M2. See [SPLASH_KERNELS.md](../../docs/SPLASH_KERNELS.md).
 
 ## Key Modules
 

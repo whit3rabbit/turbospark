@@ -2320,9 +2320,105 @@
       },
       "conditions": "all three runs DIRTY (foreign CPU over 150%, the first also a user Python job and node over 90%); the new arm's repeat is 1793567712830-38659-0 and reads up to 35% slower; the old arm is vision-q38-old 1793567663508-11891-0",
       "note": "the block stream from packed_vision is about 50 ms per page at any size: 18 to 20% of a 1280-patch page under the new kernels, 1 to 3% at 5120 patches and up, so the tower is compute bound except on small pages. The new kernels run this 27-block, head_dim 72 tower 12x to 22x faster than the old ones, and peak footprint is about 190 MiB higher under them, as on qwen3vl-4b. No deepstack on this tower"
+    },
+    {
+      "id": "qwen35.interleaved-int4-tile-2026-12-22",
+      "date": "2026-12-22",
+      "install": "none: synthetic weights at the 27B's shapes",
+      "machine": "Apple M4 Max 36 GB",
+      "power": "ac",
+      "rev": "f7a95280c",
+      "workload": "int4_mma8_reg_bench interleaved_layout_sweep, 7 interleaved rounds, each pass queued behind about 50 ms of GPU work, run twice",
+      "arms": {
+        "row_major": {
+          "layout": "as installed"
+        },
+        "strips": {
+          "layout": "64-row strips",
+          "k_slices": "8"
+        }
+      },
+      "metric": "kernel_time_over_one_row_gemv",
+      "values": {
+        "gate_up_17408x5120": {
+          "row_major_r1": [
+            1.234,
+            1.248
+          ],
+          "row_major_r8": [
+            1.237,
+            1.255
+          ],
+          "strips_r1": [
+            1.031,
+            1.023
+          ],
+          "strips_r8": [
+            1.04,
+            1.041
+          ],
+          "strips_gemv": [
+            0.982,
+            0.978
+          ]
+        },
+        "down_5120x17408": {
+          "row_major_r1": [
+            1.254,
+            1.244
+          ],
+          "row_major_r8": [
+            1.256,
+            1.261
+          ],
+          "strips_r1": [
+            1.01,
+            1.008
+          ],
+          "strips_r8": [
+            1.017,
+            1.02
+          ],
+          "strips_gemv": [
+            0.964,
+            0.964
+          ]
+        },
+        "packed_q_12288x5120": {
+          "row_major_r1": [
+            1.267,
+            1.261
+          ],
+          "row_major_r8": [
+            1.267,
+            1.271
+          ],
+          "strips_r1": [
+            1.038,
+            1.035
+          ],
+          "strips_r8": [
+            1.041,
+            1.042
+          ],
+          "strips_gemv": [
+            0.976,
+            0.977
+          ]
+        }
+      },
+      "verdict": "reading",
+      "provenance": {
+        "kind": "doc",
+        "path": "docs/SPLASH_KERNELS.md",
+        "heading": "1. Interleaved weights for the INT4 tile"
+      },
+      "conditions": "host at memory pressure level 2 throughout, load average about 3; the control (aligned 8-byte reads on row-major weights, mma8_ablation uint2) stays at 1.23 to 1.26x",
+      "note": "the tile's one-row cost is the row-major layout, not the approach: the same arithmetic on 64-row strips gives the same bits at 1.01 to 1.04x. A kernel reading: no install stores weights this way and nothing was timed end to end"
     }
   ],
   "open_questions": [
+    "an install format with INT4 weights in 64-row strips: the 8-row tile then costs 1.01 to 1.04x a one-row GEMV, but Steel prefill, the fused FFN and GDN kernels and the ANE split all read row-major weights today",
     "lever 10: the paired prefill verdict for the DFlash2 chunked driver (walk arms were dirty)",
     "the tree verify's extra 4-5 ms per verify on a quiet host, and whether a cheaper tree closes it",
     "which int4_mma8 mode ships: shared is lossless and costs plain decode 21-23%, verify-only is free but drifts",

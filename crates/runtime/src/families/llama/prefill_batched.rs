@@ -23,7 +23,7 @@ use model_io::{ArchConfig, ModelFamily, ResidentIndex};
 use super::{attn, layer_tensor, RealLlamaState};
 use crate::kv_write::{encode_kv_commit_rows, kv_write_target, KvHalf};
 use crate::real_forward::RealForwardRunner;
-use crate::real_forward_dispatch::{encode_gemm_rows, int4_mma8_mode, Int4Mma8Mode};
+use crate::real_forward_dispatch::encode_gemm_rows;
 use crate::real_forward_types::{
     DecodeScratch, RealForwardError, MAX_PREFILL_BATCH, QWEN_STEEL_PREFILL_BATCH,
 };
@@ -84,7 +84,7 @@ impl RealForwardRunner {
         if arch.family == ModelFamily::Llama {
             return Some("dense Llama keeps its own batch-attention route".into());
         }
-        if int4_mma8_mode() == Int4Mma8Mode::Verify {
+        if self.context.int4_mma8() == gpu::Int4Mma8Mode::Verify {
             return Some("TURBOSPARK_INT4_MMA8=verify makes M-row kernels drift".into());
         }
         for layer in 0..arch.num_layers as usize {

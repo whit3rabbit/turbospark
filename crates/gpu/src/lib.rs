@@ -301,7 +301,7 @@ pub use dequant_int4_gemv::{
 };
 #[cfg(target_os = "macos")]
 pub use dequant_int4_mma8::{
-    encode_dequant_int4_mma8_resident, int4_mma8_k_split, INT4_MMA8_MAX_ROWS,
+    encode_dequant_int4_mma8_resident, int4_mma8_k_split, Int4Mma8Mode, INT4_MMA8_MAX_ROWS,
 };
 #[cfg(target_os = "macos")]
 pub use dequant_int4_steel::{

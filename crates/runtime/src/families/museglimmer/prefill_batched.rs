@@ -27,7 +27,7 @@ use super::layer_tensor;
 use super::state::{RealMuseState, POST_NORM_EPS, QK_SCALE_FACTOR, RMS_EPS};
 use crate::kv_write::{encode_attention_any, kv_write_target, KvHalf};
 use crate::real_forward::RealForwardRunner;
-use crate::real_forward_dispatch::{encode_gemm_rows, int4_mma8_mode, Int4Mma8Mode};
+use crate::real_forward_dispatch::encode_gemm_rows;
 use crate::real_forward_types::{
     DecodeScratch, RealForwardError, MAX_PREFILL_BATCH, QWEN_STEEL_PREFILL_BATCH,
 };
@@ -91,7 +91,7 @@ impl RealForwardRunner {
     /// Why the batched arm cannot serve this install, or `None` if it can.
     pub(super) fn muse_batched_refusal(&self) -> Option<String> {
         let arch = &self.arch;
-        if int4_mma8_mode() == Int4Mma8Mode::Verify {
+        if self.context.int4_mma8() == gpu::Int4Mma8Mode::Verify {
             return Some("TURBOSPARK_INT4_MMA8=verify makes M-row kernels drift".into());
         }
         // The census writes each layer's activation into its own capture

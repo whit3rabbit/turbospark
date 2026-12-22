@@ -580,6 +580,7 @@ pub(crate) fn open_with_failure(
                 .or_else(|| runner.speculation_blocker()),
         },
         true,
+        runner.dflash_serving_block(),
     )?;
     let speculation_block = match &speculation_plan {
         runtime::SpeculationPlan::Enabled { block } => Some(*block),

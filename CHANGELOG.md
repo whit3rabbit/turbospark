@@ -21,6 +21,14 @@ when this file gets updated relative to the version bump and the tag.
   `vision_config.use_ij_pos_encoding` is stored in the manifest as
   `visionUseIjPosEncoding`. A 1.5 install pulled by 0.18.0 or earlier lacks
   that key, reads as the 1.0 order, and must be pulled again.
+- Handling for M1 and M2 GPUs: shorter prefill command buffers, precise RoPE
+  trig, and a fallback where multi-row attention does not fit. It is written
+  from another engine's reports and has not run on an M1 or M2.
+  `TURBOSPARK_GPU_FAMILY=7` runs it on a newer Mac. See
+  `docs/SPLASH_KERNELS.md`.
+- `TURBOSPARK_INT4_MMA8=dflash` runs the 8-row INT4 tile only during DFlash2
+  speculative runs, which then draft 7 tokens a round. Off by default: its
+  real-model gate has not run.
 
 ### Changed
 - Muse Glimmer text prompts prefill in micro-batches of up to 64 tokens
@@ -36,6 +44,8 @@ when this file gets updated relative to the version bump and the tag.
   `TURBOSPARK_BATCHED_GEMV=0` restores it everywhere.
 
 ### Fixed
+- Text generation stops with an error when macOS aborts a GPU command buffer.
+  It used to print a warning and continue on incomplete data.
 - Muse-Glimmer 1.5 vision refused every image tried with "the FP16 tower
   overflowed". Its last block writes activations past FP16's range; that
   block's residual is now carried at 1/32 scale, which `ln_post` cancels.

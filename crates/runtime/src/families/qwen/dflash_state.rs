@@ -17,7 +17,7 @@ pub const DFLASH_BLOCK: usize = 8;
 
 /// What `auto` serves with the 8-row INT4 tile off (the default): block 3.
 /// With the tile on it serves [`DFLASH_SERVING_BLOCK_TILE`];
-/// [`dflash_serving_block`] picks between them.
+/// [`dflash_auto_block`] picks between them.
 ///
 /// **RE-MEASURED 2026-10-26 on the current engine** (lazy GDN tape, `Dk = 128`
 /// bake, tree verify on, chunked prefill), `tslab profile`, experiment
@@ -53,18 +53,22 @@ pub const DFLASH_BLOCK: usize = 8;
 /// `auto` is for the caller who has not.
 pub const DFLASH_SERVING_BLOCK: usize = 3;
 
-/// What `auto` serves with the 8-row INT4 tile on (`TURBOSPARK_INT4_MMA8`
-/// set to `1` or `verify`): block 7, measured with `=1`
+/// What `auto` serves with the 8-row INT4 tile on: block 7, measured with `=1`
 /// ([`DFLASH_SERVING_BLOCK`] carries the table).
 pub const DFLASH_SERVING_BLOCK_TILE: usize = 7;
 
-/// The block `auto` serves in this process: [`DFLASH_SERVING_BLOCK_TILE`]
-/// when the 8-row INT4 tile is on, [`DFLASH_SERVING_BLOCK`] otherwise. The
-/// tile setting is read once per process, so the drafter's open and the
-/// speculative loop always agree.
-pub fn dflash_serving_block() -> usize {
-    match crate::real_forward_dispatch::int4_mma8_mode() {
-        crate::real_forward_dispatch::Int4Mma8Mode::Off => DFLASH_SERVING_BLOCK,
+/// The block `auto` opens a DFlash2 drafter at: [`DFLASH_SERVING_BLOCK_TILE`]
+/// when its speculative runs take the 8-row INT4 tile
+/// ([`crate::real_forward_dispatch::dflash_tile_mode`]),
+/// [`DFLASH_SERVING_BLOCK`] otherwise. After the open, ask the runner
+/// (`dflash_serving_block`): the drafter it holds is the answer.
+pub(crate) fn dflash_auto_block(
+    setting: crate::real_forward_dispatch::Int4Mma8Setting,
+    dense: bool,
+) -> usize {
+    use crate::real_forward_dispatch::dflash_tile_mode;
+    match dflash_tile_mode(setting, dense, DFLASH_SERVING_BLOCK_TILE) {
+        gpu::Int4Mma8Mode::Off => DFLASH_SERVING_BLOCK,
         _ => DFLASH_SERVING_BLOCK_TILE,
     }
 }

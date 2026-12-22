@@ -410,6 +410,7 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
                 .or_else(|| runner.speculation_blocker()),
         },
         shaping.is_deterministic(),
+        runner.dflash_serving_block(),
     )?;
     if !request.quiet {
         match &speculation {

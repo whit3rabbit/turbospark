@@ -476,6 +476,7 @@ impl RealChatModel {
                     .or_else(|| runner.speculation_blocker()),
             },
             true,
+            runner.dflash_serving_block(),
         )?;
         let block_drafter = runner.block_drafter_name();
         // Resolved HERE, before `runner` moves into the `Mutex` below, so

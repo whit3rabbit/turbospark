@@ -264,17 +264,23 @@ pub const KNOBS: &[Knob] = &[
     },
     Knob {
         // `1` runs decode and verify on the 8-row tile (bit-exact against
-        // each other, not against the GEMV), `verify` only the batched calls.
+        // each other, not against the GEMV), `dflash` the same for DFlash2
+        // speculative runs alone, `verify` only the batched calls.
         // It reaches every family through the generic INT4 dispatchers.
         name: "int4_mma8",
         env: "TURBOSPARK_INT4_MMA8",
-        values: &["<unset>", "1", "verify"],
+        values: &["<unset>", "0", "1", "dflash", "verify"],
         read_at: ReadAt::ProcessCached,
         exactness: Exactness::KlBounded,
         families: &[],
         quotable: true,
         doc: "docs/INT4_SMALL_M_MMA.md",
-        engagement: &[on("*", "int4_mma8")],
+        engagement: &[
+            off("0", "int4_mma8"),
+            on("1", "int4_mma8"),
+            on("dflash", "int4_mma8"),
+            on("verify", "int4_mma8"),
+        ],
     },
     Knob {
         // Which shapes the tile serves under `int4_mma8`; meaningless without it.

@@ -230,6 +230,15 @@ impl RealForwardRunner {
         Ok(())
     }
 
+    /// The round size `auto` serves with the DFlash2 drafter this runner
+    /// opened: the block it was opened at. Without one (Inkling 2's sidecar
+    /// drafters size themselves) it is the block of a trunk with no tile.
+    pub fn dflash_serving_block(&self) -> usize {
+        self.real_dflash
+            .as_ref()
+            .map_or(crate::families::qwen::DFLASH_SERVING_BLOCK, |d| d.block)
+    }
+
     /// The drafter's `(cursor, capture_base, capture_rows)`: the whole
     /// prefill-to-decode handoff, since the drafter keeps no other state.
     /// `None` when no drafter is open. For tests that pin a prefill's end

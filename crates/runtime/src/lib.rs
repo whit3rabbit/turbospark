@@ -145,9 +145,9 @@ pub use families::qwen::{chip_is_m4_or_newer, hardware_supports_ane_prefill, Ane
 /// unification can turn the runtime's on without the host's.
 pub const ANE_PREFILL_BUILT: bool = cfg!(feature = "ane-prefill");
 pub use families::qwen::{
-    dflash_serving_block, install_has_dflash, install_has_mtp_head, DflashDraftPolicy,
-    DraftPolicies, MtpDraftPolicy, DFLASH_BLOCK, DFLASH_SERVING_BLOCK, DFLASH_SERVING_BLOCK_TILE,
-    MOE_SPECULATION_BLOCKER_MARKER, VISION_SPECULATION_BLOCKER_MARKER,
+    install_has_dflash, install_has_mtp_head, DflashDraftPolicy, DraftPolicies, MtpDraftPolicy,
+    DFLASH_BLOCK, DFLASH_SERVING_BLOCK, DFLASH_SERVING_BLOCK_TILE, MOE_SPECULATION_BLOCKER_MARKER,
+    VISION_SPECULATION_BLOCKER_MARKER,
 };
 #[cfg(target_os = "macos")]
 pub use families::qwen4::{Qwen4MtpProbe, Qwen4MtpState, Qwen4RecurrentState};

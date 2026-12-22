@@ -1,6 +1,7 @@
 //! Generic dynamic Metal kernel dispatchers for GEMV, Embedding lookups,
 //! and MoE phased execution across affine and GGUF block types.
 
+use gpu::Int4Mma8Mode;
 use model_io::ResidentIndex;
 
 use crate::real_forward_layout::{
@@ -467,11 +468,27 @@ pub(crate) fn encode_embed_any(
     }
 }
 
-/// `TURBOSPARK_INT4_MMA8=1`, default OFF, read once. Routes every INT4
-/// projection of at least [`int4_mma8_min_rows`] output rows that reaches
-/// [`encode_gemv_any`] (one row) or [`encode_gemm_any`] (up to 16 rows, in
-/// tiles of 8) through the small-M matrix-unit GEMM
-/// (`docs/INT4_SMALL_M_MMA.md`). That kernel is not
+/// When the 8-row INT4 tile runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Int4Mma8Setting {
+    /// One mode for everything the process does.
+    Always(Int4Mma8Mode),
+    /// [`Int4Mma8Mode::Shared`] for the length of a DFlash2 speculative run
+    /// on a dense trunk, off otherwise ([`dflash_tile_mode`]).
+    Dflash,
+}
+
+/// Unset. `Dflash` is meant to replace it once `dflash_generation_gate`,
+/// `qwen38_quality_gate` and a paired decode run have passed with it on the
+/// real 27B install (`docs/SPLASH_KERNELS.md`); no such run exists yet.
+const INT4_MMA8_DEFAULT: Int4Mma8Setting = Int4Mma8Setting::Always(Int4Mma8Mode::Off);
+
+/// `TURBOSPARK_INT4_MMA8`, read once.
+///
+/// `1` routes every INT4 projection of at least [`int4_mma8_min_rows`]
+/// output rows that reaches [`encode_gemv_any`] (one row) or
+/// [`encode_gemm_any`] (up to 16 rows, in tiles of 8) through the small-M
+/// matrix-unit GEMM (`docs/INT4_SMALL_M_MMA.md`). That kernel is not
 /// bit-identical to the GEMV, but a row's bits do not depend on the rows
 /// beside it, so decode and speculative verify both running it stay
 /// bit-exact against each other: the "shared arithmetic" route. It changes
@@ -480,35 +497,64 @@ pub(crate) fn encode_embed_any(
 /// fusion) step aside whenever one of their matrices is served
 /// ([`int4_mma8_takes`]), so both sides meet the same kernel.
 ///
-/// `TURBOSPARK_INT4_MMA8=verify` is the DRIFT-BOUND arm instead: only the
-/// batched dispatcher takes the tile, one-row decode and the fused decode
-/// kernels keep GEMV arithmetic. Verify rows then differ from decode in the
-/// last bits, so speculation is no longer bit-exact against plain decode;
+/// `dflash` is the same route for DFlash2 speculative runs only, so plain
+/// decode keeps the faster GEMV and its digests.
+///
+/// `verify` is the DRIFT-BOUND arm instead: only the batched dispatcher
+/// takes the tile, one-row decode and the fused decode kernels keep GEMV
+/// arithmetic. Verify rows then differ from decode in the last bits, so
+/// speculation is no longer bit-exact against plain decode;
 /// `int4_mma8_drift_probe.rs` measures by how much.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Int4Mma8Mode {
-    Off,
-    /// Decode and verify both run the tile (bit-exact against each other).
-    Shared,
-    /// Only batched calls run the tile (drift-bound).
-    Verify,
-}
-
-pub(crate) fn int4_mma8_mode() -> Int4Mma8Mode {
-    static MODE: std::sync::OnceLock<Int4Mma8Mode> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("TURBOSPARK_INT4_MMA8").as_deref() {
-        Ok("1") => Int4Mma8Mode::Shared,
-        Ok("verify") => Int4Mma8Mode::Verify,
-        _ => Int4Mma8Mode::Off,
+///
+/// Anything else, `0` included, keeps the tile off. The mode in force is a
+/// field of the runner's `MetalContext`, seeded from here at open.
+pub(crate) fn int4_mma8_setting() -> Int4Mma8Setting {
+    static SETTING: std::sync::OnceLock<Int4Mma8Setting> = std::sync::OnceLock::new();
+    *SETTING.get_or_init(|| {
+        let Some(value) = std::env::var_os("TURBOSPARK_INT4_MMA8") else {
+            return INT4_MMA8_DEFAULT;
+        };
+        match value.to_str() {
+            Some("dflash") => Int4Mma8Setting::Dflash,
+            Some("1") => Int4Mma8Setting::Always(Int4Mma8Mode::Shared),
+            Some("verify") => Int4Mma8Setting::Always(Int4Mma8Mode::Verify),
+            _ => Int4Mma8Setting::Always(Int4Mma8Mode::Off),
+        }
     })
 }
 
-pub(crate) fn int4_mma8() -> bool {
-    int4_mma8_mode() == Int4Mma8Mode::Shared
+impl Int4Mma8Setting {
+    /// The mode outside a DFlash2 speculative run.
+    pub(crate) fn plain(self) -> Int4Mma8Mode {
+        match self {
+            Self::Always(mode) => mode,
+            Self::Dflash => Int4Mma8Mode::Off,
+        }
+    }
+}
+
+/// The mode of a DFlash2 speculative run that drafts `block` tokens a round.
+///
+/// Per run and not per open, because the tile makes a one-row step about a
+/// fifth slower: a sampled request on the same runner decodes plainly, and
+/// must not pay for a drafter it cannot use. Dense trunks only (the MoE
+/// drafter was never measured with it), and not below block 3, where the
+/// saved verify rows do not cover the slower one-row steps
+/// (`DFLASH_SERVING_BLOCK`'s table).
+pub(crate) fn dflash_tile_mode(
+    setting: Int4Mma8Setting,
+    dense: bool,
+    block: usize,
+) -> Int4Mma8Mode {
+    match setting {
+        Int4Mma8Setting::Always(mode) => mode,
+        Int4Mma8Setting::Dflash if dense && block >= 3 => Int4Mma8Mode::Shared,
+        Int4Mma8Setting::Dflash => Int4Mma8Mode::Off,
+    }
 }
 
 /// The fewest output rows the shared tile serves under
-/// [`int4_mma8`]. Below it the tile loses to the GEMV by 1.8-2.6x (k/v at
+/// [`Int4Mma8Mode::Shared`]. Below it the tile loses to the GEMV by 1.8-2.6x (k/v at
 /// 1024 rows, the GDN a/b at 48, `mma8_k_split_sweep`), and it does not need
 /// to serve them: the GEMV and the shipped batched GEMM are already
 /// bit-identical, so a smaller matrix keeps that pair and decode and verify
@@ -526,19 +572,19 @@ fn int4_mma8_min_rows() -> usize {
     })
 }
 
-/// Whether an INT4 `rows x cols` projection runs the shared tile: the flag
-/// is on and the shape is one the tile serves. Every INT4 path that can
+/// Whether an INT4 projection of `rows` outputs runs the shared tile: the
+/// mode is on and the shape is one the tile serves. Every INT4 path that can
 /// bypass the dispatchers (the fused FFN and GDN in-proj kernels, which are
 /// GEMV arithmetic) asks this for each of its matrices and steps aside only
 /// when one of them is served.
-pub(crate) fn int4_mma8_takes(rows: usize, _cols: usize) -> bool {
-    int4_mma8() && rows >= int4_mma8_min_rows()
+pub(crate) fn int4_mma8_takes(context: &gpu::MetalContext, rows: usize) -> bool {
+    context.int4_mma8() == Int4Mma8Mode::Shared && rows >= int4_mma8_min_rows()
 }
 
 /// [`int4_mma8_takes`] for the BATCHED dispatcher: true in both modes, so
 /// the verify-only arm reaches the tile here and only here.
-fn int4_mma8_takes_batched(rows: usize) -> bool {
-    int4_mma8_mode() != Int4Mma8Mode::Off && rows >= int4_mma8_min_rows()
+fn int4_mma8_takes_batched(context: &gpu::MetalContext, rows: usize) -> bool {
+    context.int4_mma8() != Int4Mma8Mode::Off && rows >= int4_mma8_min_rows()
 }
 
 /// [`gpu::encode_dequant_int4_mma8_resident`] over any `batch`, in tiles of
@@ -607,7 +653,7 @@ pub(crate) fn encode_gemv_any(
         }
         4 => {
             let w = resident_matrix(weights, index, name, rows, cols)?;
-            if int4_mma8_takes(rows, cols) {
+            if int4_mma8_takes(context, rows) {
                 return encode_int4_mma8_rows(context, pass, &w, x, y, 1);
             }
             gpu::encode_dequant_int4_gemv_resident(context, pass, &w, x, y)
@@ -942,7 +988,7 @@ pub(crate) fn encode_gemm_any(
         // warns; nothing else would.
         4 => {
             let w = resident_matrix(weights, index, name, rows, cols)?;
-            if int4_mma8_takes_batched(rows) {
+            if int4_mma8_takes_batched(context, rows) {
                 return encode_int4_mma8_rows(context, pass, &w, x, y, batch);
             }
             gpu::encode_dequant_int4_gemm_resident(context, pass, &w, x, y, batch)

@@ -1956,6 +1956,18 @@ battery; paired on AC, depth 1 won on one prompt of three (`docs/MTP.md`). The a
 Mac that holds all of them in memory pays no reads, and the reference's 1.5x
 was measured on one.
 
+### 10. What the Splash comparison adds (2026-12-22)
+
+[SPLASH_KERNELS.md](SPLASH_KERNELS.md). Nothing from it is on by default, so
+nothing is in the table at the top of this page.
+
+- **Interleaved INT4 weights, the next lever for this family.** In 64-row strips
+  the 8-row tile costs 1.01-1.04x a one-row GEMV, against about 1.25x, with the
+  same bits, and a one-row GEMV on the strips is 2-4% faster than the shipped
+  one. Kernel bench only. It needs an install format.
+- **The tile for DFlash2 runs only** (`TURBOSPARK_INT4_MMA8=dflash`) is built and
+  waits for its real-model gate.
+
 ## SPEEDUP-IMPROVE first pass (2026-11-26)
 
 A first pass over the 145 entries of the combined speed and memory plan

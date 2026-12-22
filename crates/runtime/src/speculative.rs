@@ -226,8 +226,10 @@ pub fn run_raw_completion_speculative_with_depth<P: SpeculativeProducer>(
 /// ([`AdaptiveDepth::tile_cap`]). `None` off macOS and with the tile off.
 #[cfg(target_os = "macos")]
 fn verify_tile_rows() -> Option<usize> {
-    use crate::real_forward_dispatch::{int4_mma8_mode, Int4Mma8Mode};
-    (int4_mma8_mode() != Int4Mma8Mode::Off).then_some(gpu::INT4_MMA8_MAX_ROWS)
+    // An adaptive round size is the step drafter's alone, so only the
+    // environment can have put the tile in its verify path.
+    (crate::real_forward_dispatch::int4_mma8_setting().plain() != gpu::Int4Mma8Mode::Off)
+        .then_some(gpu::INT4_MMA8_MAX_ROWS)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -235,11 +237,43 @@ fn verify_tile_rows() -> Option<usize> {
     None
 }
 
+/// [`speculative_loop`] between the producer's two
+/// [`SpeculativeProducer::set_speculating`] calls.
+#[allow(clippy::too_many_arguments)]
+fn run_speculative<P: SpeculativeProducer>(
+    producer: &mut P,
+    tokenizer: &MfTokenizer,
+    prompt_ids: &[TokenId],
+    config: &GenerationConfig,
+    max_context: u32,
+    vocab_size: usize,
+    block: usize,
+    adaptive: Option<&mut dyn DepthControl>,
+    cancel: CancelFlag<'_>,
+    on_progress: impl FnMut(RawDecodeProgress),
+) -> Result<RawDecodeResult, RuntimeError> {
+    producer.set_speculating(true);
+    let result = speculative_loop(
+        producer,
+        tokenizer,
+        prompt_ids,
+        config,
+        max_context,
+        vocab_size,
+        block,
+        adaptive,
+        cancel,
+        on_progress,
+    );
+    producer.set_speculating(false);
+    result
+}
+
 /// The one loop. `block` is the CAP: with `adaptive` None every round
 /// proposes `block`, which is the loop exactly as it was before the
 /// controller existed.
 #[allow(clippy::too_many_arguments)]
-fn run_speculative<P: SpeculativeProducer>(
+fn speculative_loop<P: SpeculativeProducer>(
     producer: &mut P,
     tokenizer: &MfTokenizer,
     prompt_ids: &[TokenId],

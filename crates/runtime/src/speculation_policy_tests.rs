@@ -27,18 +27,14 @@ use crate::speculative::DEFAULT_SPECULATION_BLOCK;
 /// at. Only a real-model run catches that one.
 #[test]
 fn auto_takes_each_drafters_own_block() {
-    let block_of = |d| match resolve_speculation(Speculation::Auto, d, None, true) {
+    let block_of = |d| match resolve_speculation(Speculation::Auto, d, None, true, 5) {
         Ok(SpeculationPlan::Enabled { block }) => block,
         other => panic!("expected an enabled plan, got {other:?}"),
     };
     assert_eq!(block_of(SpeculativeDrafter::Mtp), DEFAULT_SPECULATION_BLOCK);
-    // DFlash2's `auto` follows the process's 8-row tile setting (read once),
-    // so the expectation is the same function the resolver calls; the next
-    // test pins the two values it chooses between.
-    assert_eq!(
-        block_of(SpeculativeDrafter::Dflash),
-        crate::families::qwen::dflash_serving_block()
-    );
+    // DFlash2's block is the opened runner's, so the caller passes it; the
+    // next test pins what the open picks.
+    assert_eq!(block_of(SpeculativeDrafter::Dflash), 5);
     // THE SERVING DEFAULTS DIVERGED on 2026-10-26 (DFlash2 re-measured at 3
     // with the tile off, 7 with it on; the MTP head stays at 2), so the
     // discriminating check this test once had to give up is back: an
@@ -51,19 +47,54 @@ fn auto_takes_each_drafters_own_block() {
     );
 }
 
-/// The two blocks DFlash2's `auto` chooses between, measured on 2026-10-26
-/// (`DFLASH_SERVING_BLOCK`'s table): 3 with the 8-row tile off, 7 with it on.
+/// The two blocks DFlash2's `auto` opens at, measured on 2026-10-26
+/// (`DFLASH_SERVING_BLOCK`'s table): 7 where its runs take the 8-row tile, 3
+/// where they do not. The MoE drafter was never measured with the tile.
 #[test]
-fn dflash_auto_serves_the_measured_block_for_each_tile_setting() {
-    assert_eq!(DFLASH_SERVING_BLOCK, 3);
-    assert_eq!(crate::families::qwen::DFLASH_SERVING_BLOCK_TILE, 7);
-    let tile_on = std::env::var("TURBOSPARK_INT4_MMA8").is_ok_and(|v| v == "1" || v == "verify");
-    let want = if tile_on {
-        crate::families::qwen::DFLASH_SERVING_BLOCK_TILE
-    } else {
-        DFLASH_SERVING_BLOCK
+fn dflash_auto_opens_at_the_measured_block() {
+    use crate::families::qwen::{dflash_auto_block, DFLASH_SERVING_BLOCK_TILE};
+    use crate::real_forward_dispatch::Int4Mma8Setting::{Always, Dflash};
+    use gpu::Int4Mma8Mode::{Off, Shared, Verify};
+    assert_eq!((DFLASH_SERVING_BLOCK, DFLASH_SERVING_BLOCK_TILE), (3, 7));
+    for (setting, dense, want) in [
+        (Dflash, true, 7),
+        (Dflash, false, 3),
+        (Always(Off), true, 3),
+        (Always(Shared), false, 7),
+        (Always(Verify), true, 7),
+    ] {
+        assert_eq!(
+            dflash_auto_block(setting, dense),
+            want,
+            "{setting:?}, dense {dense}"
+        );
+    }
+}
+
+/// Below block 3 the tile's slower one-row steps are not paid back, and a
+/// setting that names one mode beats every rule.
+#[test]
+fn the_tile_follows_the_block_and_the_setting() {
+    use crate::real_forward_dispatch::{
+        dflash_tile_mode,
+        Int4Mma8Setting::{Always, Dflash},
     };
-    assert_eq!(crate::families::qwen::dflash_serving_block(), want);
+    use gpu::Int4Mma8Mode::{Off, Shared, Verify};
+    for (setting, dense, block, want) in [
+        (Dflash, true, 3, Shared),
+        (Dflash, true, 2, Off),
+        (Dflash, false, 7, Off),
+        (Always(Off), true, 7, Off),
+        (Always(Verify), true, 7, Verify),
+        (Always(Shared), false, 1, Shared),
+    ] {
+        assert_eq!(
+            dflash_tile_mode(setting, dense, block),
+            want,
+            "{setting:?}, dense {dense}, block {block}"
+        );
+    }
+    assert_eq!(Dflash.plain(), Off, "plain decode keeps the GEMV");
 }
 
 /// An EXPLICIT drafter is passed through untouched, because it is a promise
@@ -308,6 +339,7 @@ fn a_vision_blocker_fails_hard_under_a_named_block_and_warns_under_auto() {
         SpeculativeDrafter::Mtp,
         Some(vision()),
         true,
+        3,
     )
     .expect_err("a named block on a vision-active runner must fail");
     assert!(
@@ -320,6 +352,7 @@ fn a_vision_blocker_fails_hard_under_a_named_block_and_warns_under_auto() {
         SpeculativeDrafter::Mtp,
         Some(vision()),
         true,
+        3,
     )
     .expect("auto degrades to disabled rather than failing");
     match plan {
@@ -343,6 +376,7 @@ fn a_named_block_fails_hard_when_it_cannot_be_served() {
         SpeculativeDrafter::Mtp,
         Some(NO_HEAD.to_string()),
         true,
+        3,
     )
     .expect_err("a named block on a headless install must fail");
     assert!(err.contains("no multi-token-prediction head"), "got: {err}");
@@ -356,6 +390,7 @@ fn a_named_block_fails_hard_when_it_cannot_be_served() {
         SpeculativeDrafter::Dflash,
         None,
         false,
+        3,
     )
     .expect_err("a named block on a sampled block-drafter run must fail");
     assert!(err.contains("not a distribution"), "got: {err}");
@@ -364,8 +399,14 @@ fn a_named_block_fails_hard_when_it_cannot_be_served() {
     // this arm must not refuse -- asserting the flip explicitly, because a
     // refusal that forgot which drafter it was about would silently send
     // every sampled request back to the sequential loop.
-    let plan = resolve_speculation(Speculation::Block(2), SpeculativeDrafter::Mtp, None, false)
-        .expect("the step drafter serves sampled runs");
+    let plan = resolve_speculation(
+        Speculation::Block(2),
+        SpeculativeDrafter::Mtp,
+        None,
+        false,
+        3,
+    )
+    .expect("the step drafter serves sampled runs");
     assert_eq!(plan, SpeculationPlan::Enabled { block: 2 });
 }
 
@@ -385,7 +426,7 @@ fn auto_warns_and_continues_where_a_named_block_fails() {
         (None, false, SpeculativeDrafter::Dflash),
     ];
     for (blocker, deterministic, drafter) in cases {
-        let plan = resolve_speculation(Speculation::Auto, drafter, blocker, deterministic)
+        let plan = resolve_speculation(Speculation::Auto, drafter, blocker, deterministic, 3)
             .expect("auto never fails; it declines");
         match plan {
             SpeculationPlan::Disabled { reason: Some(_) } => {}
@@ -396,7 +437,7 @@ fn auto_warns_and_continues_where_a_named_block_fails() {
 
 #[test]
 fn auto_speculates_when_the_install_and_the_settings_allow_it() {
-    let plan = resolve_speculation(Speculation::Auto, SpeculativeDrafter::Mtp, None, true)
+    let plan = resolve_speculation(Speculation::Auto, SpeculativeDrafter::Mtp, None, true, 3)
         .expect("serviceable");
     assert_eq!(
         plan,
@@ -426,6 +467,7 @@ fn off_is_silent_even_where_speculation_would_have_worked() {
             SpeculativeDrafter::Mtp,
             blocker.clone(),
             deterministic,
+            3,
         )
         .expect("off never fails");
         assert_eq!(
@@ -438,8 +480,14 @@ fn off_is_silent_even_where_speculation_would_have_worked() {
 
 #[test]
 fn a_named_block_is_honoured_rather_than_replaced_by_the_default() {
-    let plan = resolve_speculation(Speculation::Block(7), SpeculativeDrafter::Mtp, None, true)
-        .expect("serviceable");
+    let plan = resolve_speculation(
+        Speculation::Block(7),
+        SpeculativeDrafter::Mtp,
+        None,
+        true,
+        3,
+    )
+    .expect("serviceable");
     assert_eq!(plan, SpeculationPlan::Enabled { block: 7 });
 }
 
@@ -637,6 +685,7 @@ fn a_headless_moe_install_is_refused_for_its_architecture_not_its_head() {
         SpeculativeDrafter::Mtp,
         Some(moe()),
         true,
+        3,
     )
     .expect_err("a named block on a MoE install must fail");
     assert!(
@@ -658,6 +707,7 @@ fn a_headless_moe_install_is_refused_for_its_architecture_not_its_head() {
         SpeculativeDrafter::Mtp,
         Some(NO_HEAD.to_string()),
         true,
+        3,
     )
     .expect_err("a named block on a headless install must fail");
     assert!(
@@ -689,6 +739,7 @@ fn a_block_outside_allowed_range_is_refused() {
             SpeculativeDrafter::Mtp,
             None,
             true,
+            3,
         )
         .expect_err("block outside allowed range must be refused");
         assert!(
@@ -707,6 +758,7 @@ fn adaptive_is_enabled_at_its_cap_and_opens_the_head_at_the_cap() {
         SpeculativeDrafter::Mtp,
         None,
         true,
+        3,
     )
     .expect("a servable adaptive request");
     assert_eq!(plan, SpeculationPlan::Enabled { block: 8 });
@@ -715,7 +767,8 @@ fn adaptive_is_enabled_at_its_cap_and_opens_the_head_at_the_cap() {
         Speculation::Adaptive(8),
         SpeculativeDrafter::Mtp,
         None,
-        false
+        false,
+        3
     )
     .is_ok());
 
@@ -738,6 +791,7 @@ fn an_unservable_adaptive_request_fails_with_the_reason() {
         SpeculativeDrafter::Mtp,
         Some("no head here".to_string()),
         true,
+        3,
     )
     .expect_err("a named request the install cannot serve must fail");
     assert!(err.contains("no head here"), "{err}");
@@ -750,6 +804,7 @@ fn adaptive_refuses_the_block_drafter_and_a_cap_with_no_room() {
         SpeculativeDrafter::Dflash,
         None,
         true,
+        3,
     )
     .expect_err("the block drafter has no per-round depth to adapt");
     assert!(err.contains("DFlash2"), "{err}");
@@ -760,6 +815,7 @@ fn adaptive_refuses_the_block_drafter_and_a_cap_with_no_room() {
             SpeculativeDrafter::Mtp,
             None,
             true,
+            3,
         )
         .expect_err("a cap at the floor is a fixed block");
         assert!(err.contains("fixed block"), "cap {cap}: {err}");
@@ -769,6 +825,7 @@ fn adaptive_refuses_the_block_drafter_and_a_cap_with_no_room() {
         SpeculativeDrafter::Mtp,
         None,
         true,
+        3,
     )
     .expect_err("above the verify row cap");
     assert!(err.contains("outside allowed range"), "{err}");

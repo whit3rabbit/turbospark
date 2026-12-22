@@ -129,7 +129,15 @@ threadgroup shape, or normalization convention on the device.
   how many rows share the tile. That holds only while the K split stays a
   function of the shape alone and the code mode stays subnormal-only, both
   baked per shape with the N/K/KS function constants always in the pipeline
-  cache key. Read `docs/INT4_SMALL_M_MMA.md` before touching it.
+  cache key. Read `docs/INT4_SMALL_M_MMA.md` before touching it. The mode is a
+  field of the `MetalContext`, so it can change between passes; decode and the
+  verify it is compared with must run under one setting.
+- Handling that differs by GPU family goes in `gpu_policy.rs`, not in a kernel's
+  dispatcher. Whatever a policy field puts in a pipeline must be in its cache
+  key, because `set_policy` changes it on a live context.
+- A committed buffer that aborts is recorded on the context, waited on or not.
+  Callers that hand results out ask for the fault first
+  (`crates/runtime/src/gpu_fault.rs`), and never clear it before a reset.
 - GDN lazy tape fold (`gdn_state_fold`): performs register-fused accumulation of
   rank-1 updates and writes state once at round end. Commit command buffers are
   dispatched asynchronously on the GPU without blocking CPU drafting.

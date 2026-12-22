@@ -46,6 +46,7 @@ pub struct MetalContext {
     activity: std::sync::Arc<AtomicU64>,
     faults: std::sync::Arc<GpuFaults>,
     policy: GpuPolicy,
+    int4_mma8: crate::Int4Mma8Mode,
 }
 
 /// Every specialization of one cached function, keyed by its caller-supplied
@@ -132,7 +133,19 @@ impl MetalContext {
             activity: std::sync::Arc::new(AtomicU64::new(crate::keep_warm::now_ms())),
             faults: std::sync::Arc::default(),
             policy,
+            int4_mma8: crate::Int4Mma8Mode::Off,
         }
+    }
+
+    /// Which INT4 projections run the 8-row tile.
+    pub fn int4_mma8(&self) -> crate::Int4Mma8Mode {
+        self.int4_mma8
+    }
+
+    /// Changes INT4 numerics from the next encode on, so decode and the
+    /// verify it is compared with must run under one setting.
+    pub fn set_int4_mma8(&mut self, mode: crate::Int4Mma8Mode) {
+        self.int4_mma8 = mode;
     }
 
     /// How this context treats the GPU it runs on.

@@ -16,6 +16,18 @@ use crate::dequant_int4_gemv::Int4ResidentMatrix;
 
 static SOURCE: &str = include_str!("shaders/dequant_int4_mma8.metal");
 
+/// Which INT4 projections run the tile instead of the GEMV and the batched
+/// GEMM. Held by [`MetalContext::int4_mma8`]; the runtime picks it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Int4Mma8Mode {
+    #[default]
+    Off,
+    /// One-row and batched calls (bit-exact against each other).
+    Shared,
+    /// Batched calls only (drift-bound).
+    Verify,
+}
+
 /// Token rows one call serves: one 8x8 tile's columns.
 pub const INT4_MMA8_MAX_ROWS: usize = 8;
 
