@@ -23,8 +23,10 @@ pub struct CoreMlEmbeddingModel {
 impl CoreMlEmbeddingModel {
     pub fn open(model_dir: &Path) -> Result<Self, String> {
         let model = EmbeddingGemma2CoreMl::open(model_dir, &EmbeddingGemma2Options::from_env()?)?;
-        // Usage accounting counts tokens with the server's tokenizer type.
-        let tokenizer = MfTokenizer::load_from_dir(model_dir)
+        // Usage accounting counts tokens with the server's tokenizer type. Not
+        // the chat loader: the install has no `tokenizer_config.json` to name
+        // the `<bos>` and `<eos>` that one requires.
+        let tokenizer = MfTokenizer::load_for_embeddings(model_dir)
             .map_err(|e| format!("failed to load tokenizer from {}: {e}", model_dir.display()))?;
         let model_id = model_dir
             .file_name()

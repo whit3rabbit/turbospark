@@ -75,7 +75,7 @@ and `turbospark` translates a tag before calling them.
 | **Agents** | `turbospark launch <agent> --model <m>` | Start `claude`, `codex`, `opencode`, `grok`, `gemini`, `hermes`, `openclaw` or `dsh` against the local server, starting or restarting the daemon on that model first. `turbospark <model> <agent>` and `turbospark start <agent>` are the same launch |
 | **Media** | `turbospark image [generate\|pack] ...` | `turbospark-image`; `generate` is the default |
 | | `turbospark music`, `speak`, `clone`, `enhance`, `ocr` | The matching `turbospark-*` binary, arguments unchanged |
-| **More** | `turbospark bench [options]` | Benchmark harness |
+| **More** | `turbospark bench [options]` | Benchmark harness. Not in releases: build `turbospark-bench` from source |
 | | `turbospark completions <shell>` | Shell completions (`zsh`, `bash`, `fish`, `elvish`, `powershell`) |
 
 Earlier spellings still run: `info` and `recommend` print a one-line note

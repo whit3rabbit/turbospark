@@ -227,6 +227,7 @@ TURBOSPARK_PARAKEET_COREML_MODEL=~/models/coreml/parakeet-ultra-coreml \
   cargo test --release -p turbospark-runtime --test coreml_parakeet -- --ignored --nocapture
 cargo test --release -p turbospark-runtime --test coreml_parakeet_unified -- --ignored --nocapture
 cargo test --release -p turbospark-runtime --test coreml_embeddinggemma2 -- --ignored --nocapture
+cargo test --release -p turbospark-server --test coreml_embedding_real -- --ignored --nocapture
 cargo test --release -p turbospark-runtime --test coreml_ocr -- --ignored --nocapture
 cargo test --release -p turbospark-runtime --test coreml_diarization -- --ignored --nocapture
 cargo test --release -p turbospark-ffi --test embedding_request --test ocr_surface -- --include-ignored

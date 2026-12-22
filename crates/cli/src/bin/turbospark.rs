@@ -342,7 +342,7 @@ fn root_help() -> String {
         (
             "More",
             &[
-                ("bench", "throughput and memory benchmarks"),
+                ("bench", "throughput and memory benchmarks (source builds)"),
                 (
                     "model ...",
                     "probe, path, auth, library, move, every pull form",
@@ -426,6 +426,17 @@ pub fn exit_code_of(code: i32) -> ExitCode {
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
 
+/// What to do about a peer that is not there. Releases leave out the benchmark
+/// harness (docs/RELEASE.md), so reinstalling cannot bring that one back.
+fn missing_peer_hint(binary_name: &str) -> &'static str {
+    if binary_name == "turbospark-bench" {
+        "Releases do not include it. Build it in a checkout with \
+         `cargo build --release -p turbospark-bench` and put it beside `turbospark`."
+    } else {
+        "It ships beside `turbospark`; reinstall if it is missing."
+    }
+}
+
 /// Runs a peer with stdio inherited and returns its status code.
 pub fn run_peer(binary_name: &str, args: &[String]) -> i32 {
     let bin = find_peer_binary(binary_name);
@@ -433,8 +444,9 @@ pub fn run_peer(binary_name: &str, args: &[String]) -> i32 {
         Ok(status) => status_code(status),
         Err(e) => {
             ui::error(&format!(
-                "cannot run {}: {e}. It ships beside `turbospark`; reinstall if it is missing.",
-                bin.display()
+                "cannot run {}: {e}. {}",
+                bin.display(),
+                missing_peer_hint(binary_name)
             ));
             1
         }
