@@ -17,7 +17,7 @@
 
 use std::io::{self, Write};
 
-use minijinja::value::Kwargs;
+use minijinja::value::{Kwargs, Serde};
 use minijinja::{Environment, ErrorKind, Value};
 use serde_json::{json, Value as JsonValue};
 
@@ -403,7 +403,7 @@ fn render_shimmed_source(source: &str, context: JsonValue) -> Result<String, Tok
         .get_template("chat")
         .map_err(|e| TokenizerError::InvalidChatTemplate(e.to_string()))?;
     let mut output = BoundedOutput::new();
-    let result = template.render_captured_to(context, &mut output);
+    let result = template.render_captured_to(Value::from(Serde(context)), &mut output);
     if output.exceeded {
         return Err(TokenizerError::InvalidChatTemplate(format!(
             "rendered output exceeds {MAX_RENDERED_BYTES} bytes"
@@ -464,7 +464,9 @@ mod tojson_tests {
         env.add_filter("tojson", tojson);
         env.render_str(
             source,
-            json!({"v": {"b": ["x<y>", 1.5, null], "a": "caf\u{e9} 'q'"}}),
+            Value::from(Serde(
+                json!({"v": {"b": ["x<y>", 1.5, null], "a": "caf\u{e9} 'q'"}}),
+            )),
         )
     }
 
@@ -500,12 +502,18 @@ mod tojson_tests {
             "{{ v | tojson(2) }}",
         ] {
             let builtin = Environment::new()
-                .render_str(source, json!({"v": {"b": ["x<y>"], "a": "'q'"}}))
+                .render_str(
+                    source,
+                    Value::from(Serde(json!({"v": {"b": ["x<y>"], "a": "'q'"}}))),
+                )
                 .unwrap();
             let mut env = Environment::new();
             env.add_filter("tojson", tojson);
             let ours = env
-                .render_str(source, json!({"v": {"b": ["x<y>"], "a": "'q'"}}))
+                .render_str(
+                    source,
+                    Value::from(Serde(json!({"v": {"b": ["x<y>"], "a": "'q'"}}))),
+                )
                 .unwrap();
             assert_eq!(ours, builtin, "{source}");
         }

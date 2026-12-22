@@ -1115,7 +1115,7 @@ fn official_tokenizer_loader_finds_nested_huggingface_layout() {
         ("piano".to_string(), 11),
     ]);
     let model = WordLevel::builder()
-        .vocab(vocab)
+        .vocab(vocab.into_iter().collect())
         .unk_token("[UNK]".to_string())
         .build()
         .unwrap();

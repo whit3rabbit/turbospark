@@ -2,13 +2,7 @@
 name = "turbospark-server"
 version.workspace = true
 edition.workspace = true
-# NOT `workspace = true`, and this is the ONE crate that overrides it. The
-# workspace floor is 1.82 and `forge-guardrails` declares 1.87, so a workspace
-# inheriting 1.82 here would be a claim this crate cannot honour. Overriding on
-# THIS crate rather than raising the workspace is what keeps the other fifteen
-# honest: none of them has the higher floor, and `rust-toolchain.toml` pins
-# `stable` so no build in this repo was ever taking 1.82 literally anyway.
-rust-version = "1.87"
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
@@ -39,13 +33,13 @@ turbospark-vision-io = { path = "../vision-io", version = "0.18.0" }
 # envelopes are built from. Default features only: that is the pure, IO-free
 # core (serde/thiserror/tracing/uuid). The `middleware` feature is deliberately
 # NOT enabled -- it forwards over reqwest to a `backend_url` (this server's
-# backend is in-process) and pulls axum 0.8 against our 0.7.
-anyllm_translate = "0.16.1"
+# backend is in-process) and pulls a second HTTP stack.
+anyllm_translate = "0.17.0"
 # Tool-call guardrails: rescue parsing, argument validation, retry nudges.
 # `default-features = false` is LOAD BEARING and not tidiness. The default
 # feature set is that crate's proxy: it pulls axum 0.7 (fine), reqwest, tokio,
 # sentry, clap, nix and FOUR `anyllm_*` crates at 0.9.9 -- including
-# `anyllm_translate`, which this crate is on 0.16 of, so a second copy would
+# `anyllm_translate`, which this crate is on 0.17 of, so a second copy would
 # compile. Measured at the split: 383 packages against 29. The `guardrails`
 # feature is the pure half (serde, serde_json, thiserror, indexmap,
 # regex-lite, anyhow, log, tracing) and every one of the heavy crates is
@@ -61,13 +55,13 @@ regex-lite = "0.1"
 # `multipart` (audio uploads) and `ws` (realtime transcription) are the two
 # features the audio endpoints need. crates/ffi pins the same feature set so
 # one axum build serves both hosts.
-axum = { version = "0.7", features = ["json", "multipart", "ws"] }
+axum = { version = "0.8", features = ["json", "multipart", "ws"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "sync"] }
 tokio-stream = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 futures = "0.3"
-base64 = "0.22"
+base64 = "0.23"
 
 # Only the real (macOS/GPU) backend needs the manifest peeker or the catalog
 # store; on other platforms `real_model.rs` does not compile at all and
@@ -79,8 +73,8 @@ repack = { package = "turbospark-repack", path = "../repack", version = "0.18.0"
 catalog = { package = "turbospark-catalog", path = "../catalog", version = "0.18.0" }
 
 [dev-dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
-# Matches the tokio-tungstenite that axum 0.7's `ws` feature resolves, so the
+# Matches the tokio-tungstenite that axum 0.8's `ws` feature resolves, so the
 # realtime-transcription test talks to the server with the same wire stack.
-tokio-tungstenite = "0.24"
+tokio-tungstenite = "0.29"

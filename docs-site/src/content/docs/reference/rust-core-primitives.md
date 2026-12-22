@@ -6,7 +6,7 @@ diataxisType: "reference"
 
 <!-- generated: rust lane, signal: Cargo.toml -->
 
-Workspace: 17 crates, edition 2021, MSRV 1.82. This page covers the
+Workspace: 17 crates, edition 2021, MSRV 1.89. This page covers the
 foundation tier: the leaf primitives crate, the CPU reference kernels, the
 sampler, the window fitter, the tokenizer, and the pure CLI parser. All
 signatures below are read from the source; doc text is quoted or condensed

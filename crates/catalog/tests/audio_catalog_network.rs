@@ -1,8 +1,6 @@
 //! Exact source guard for initial audio profiles. Large payloads use immutable
 //! LFS metadata; small files are downloaded and SHA-256 checked byte for byte.
 
-use sha2::{Digest, Sha256};
-
 fn github_bytes(url: &str, expected_size: u64) -> Vec<u8> {
     use std::io::Read;
     // Frontend provenance comes from GitHub; never attach the HF client's token.
@@ -55,12 +53,7 @@ fn pinned_audio_asset_graph_matches_immutable_upstream() {
                     .get_bounded(&repo.file_url(&asset.path), 16 * 1024 * 1024)
                     .unwrap();
                 assert_eq!(bytes.len() as u64, asset.size, "{}", asset.path);
-                assert_eq!(
-                    format!("{:x}", Sha256::digest(&bytes)),
-                    asset.sha256,
-                    "{}",
-                    asset.path
-                );
+                assert_eq!(model_io::hash_data(&bytes), asset.sha256, "{}", asset.path);
             }
         }
         if let Some(frontend) = &profile.frontend {
@@ -70,10 +63,7 @@ fn pinned_audio_asset_graph_matches_immutable_upstream() {
             );
             let bytes = github_bytes(&url, frontend.license_size);
             assert_eq!(bytes.len() as u64, frontend.license_size);
-            assert_eq!(
-                format!("{:x}", Sha256::digest(bytes)),
-                frontend.license_sha256
-            );
+            assert_eq!(model_io::hash_data(&bytes), frontend.license_sha256);
             for asset in &frontend.resources {
                 let url = format!(
                     "https://raw.githubusercontent.com/{}/{}/{}",
@@ -81,7 +71,7 @@ fn pinned_audio_asset_graph_matches_immutable_upstream() {
                 );
                 let bytes = github_bytes(&url, asset.size);
                 assert_eq!(bytes.len() as u64, asset.size);
-                assert_eq!(format!("{:x}", Sha256::digest(bytes)), asset.sha256);
+                assert_eq!(model_io::hash_data(&bytes), asset.sha256);
             }
         }
         println!(

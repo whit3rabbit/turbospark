@@ -102,13 +102,14 @@ fn model_without_room_for_speech_tokens_is_rejected() {
     let mut vocab: HashMap<String, u32> = (0..5000).map(|i| (format!("w{i}"), i)).collect();
     vocab.insert("<unk>".to_string(), 5000);
     let model = WordLevel::builder()
-        .vocab(vocab)
+        .vocab(vocab.into_iter().collect())
         .unk_token("<unk>".to_string())
         .build()
         .unwrap();
     let mut far = Tokenizer::new(model);
     far.with_pre_tokenizer(Some(Whitespace {}));
-    far.add_special_tokens(&[AddedToken::from("<Reserved_TTS_0>", true)]);
+    far.add_special_tokens([AddedToken::from("<Reserved_TTS_0>", true)])
+        .unwrap();
     assert!(far.encode("<Reserved_TTS_0>", true).unwrap().get_ids()[0] >= 5000);
     assert!(G2p::load(far, &weights).is_err());
 }

@@ -3,5 +3,5 @@
 # green tree (1.100.0, 2026-11). Bump it in a commit, like the pinned runners
 # and Xcodes. The MSRV for consumers is `rust-version` in Cargo.toml.
 [toolchain]
-channel = "1.100.0"
+channel = "1.100.1"
 components = ["rustfmt", "clippy"]

@@ -22,5 +22,5 @@ audio = { package = "turbospark-audio", path = "../audio", version = "0.18.0" }
 turbospark-coreml = { path = "../coreml", version = "0.18.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
-sha2 = "0.10"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls"] }
+sha2 = "0.11"

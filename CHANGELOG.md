@@ -41,6 +41,16 @@ when this file gets updated relative to the version bump and the tag.
   `docs/designs/int4-strips.md`.
 
 ### Changed
+- Building from source needs Rust 1.91 or newer. The declared minimum was 1.82,
+  which the dependencies had already outgrown. The pinned toolchain is 1.100.1.
+- `turbospark-server` returns an axum 0.8 router. A host that merges it must be
+  on axum 0.8 too.
+- Downloads check certificates against the system trust store instead of a
+  bundled root list (reqwest 0.13), so a certificate authority installed on the
+  Mac is accepted.
+- Dependencies are on their current releases: clap 4.6, minijinja 3, ndarray
+  0.17, sha2 0.11, base64 0.23, anyllm_translate 0.17 and tokenizers 0.23.
+  tokenizers 1.0, a rewrite with another regex engine, is not taken yet.
 - Muse Glimmer text prompts prefill in micro-batches of up to 64 tokens
   through the Steel matrix kernels, and decode uses the GQA-shared attention
   kernel. On an M4 Max with Muse Glimmer 1.5, a 2,916-token prompt prefilled

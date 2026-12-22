@@ -9,7 +9,6 @@ use crate::library::{
     LocationEnv, MountSource, MoveOutcome, INTERNAL_LIBRARY_ID, LIBRARIES_FILE, MARKER_FILE,
 };
 use crate::{ModelModality, StoreError, VerifiedSourceFile, VerifiedSourceGroup};
-use sha2::{Digest, Sha256};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -163,7 +162,7 @@ fn pinned_fixture_where(
     for asset in &mut profile.assets {
         let bytes = format!("fixture {}", asset.path).into_bytes();
         asset.size = bytes.len() as u64;
-        asset.sha256 = format!("{:x}", Sha256::digest(&bytes));
+        asset.sha256 = model_io::hash_data(&bytes);
         files.push((asset.path.clone(), bytes));
     }
     profile.identity.asset_fingerprint = asset_fingerprint(
@@ -207,7 +206,7 @@ fn stage_plan(
             path: path.clone(),
             staged_path,
             size: bytes.len() as u64,
-            sha256: format!("{:x}", Sha256::digest(bytes)),
+            sha256: model_io::hash_data(bytes),
         });
     }
     DownloadReceipt {
@@ -1028,7 +1027,7 @@ fn the_turbo_pin_is_the_shared_config_fixture() {
         .find(|a| a.path == "config.json")
         .unwrap();
     assert_eq!(config.size, fixture.len() as u64);
-    assert_eq!(config.sha256, format!("{:x}", Sha256::digest(&fixture)));
+    assert_eq!(config.sha256, model_io::hash_data(&fixture));
 }
 
 /// A row an earlier CLI recorded for Turbo, `affine-4bit-turbo-8step` and no

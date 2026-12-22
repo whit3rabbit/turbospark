@@ -135,7 +135,7 @@ Every public item is in the [crate docs](https://docs.rs/turbospark-invocation/l
 
 ## Platform and scope
 
-The crate has no platform-specific code, and it does not depend on Metal or a model file. You can build and test it wherever the workspace toolchain runs. The workspace sets `rust-version = "1.82"`, and this crate inherits that value.
+The crate has no platform-specific code, and it does not depend on Metal or a model file. You can build and test it wherever the workspace toolchain runs. The workspace sets `rust-version = "1.91"`, and this crate inherits that value.
 
 Parsing only proves the flags are well formed. It does not prove that a run will decode, that a model supports a feature, or that a measurement is valid. Check the [CLI reference](https://github.com/whit3rabbit/turbospark/blob/main/docs/CLI.md) for what each flag does at run time, and the [tool calling reference](https://github.com/whit3rabbit/turbospark/blob/main/docs/TOOL_CALLING.md) for the server side of the same options.
 

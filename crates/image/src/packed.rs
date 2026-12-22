@@ -43,7 +43,8 @@ impl<W> DigestWriter<W> {
     }
 
     fn sha256(&self) -> String {
-        format!("{:x}", self.digest.clone().finalize())
+        let digest = self.digest.clone().finalize();
+        digest.iter().map(|b| format!("{b:02x}")).collect()
     }
 }
 

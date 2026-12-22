@@ -24,7 +24,7 @@ turbospark-tokenizer = { path = "../turbospark/crates/tokenizer" }
 turbospark-tokenizer = { git = "https://github.com/whit3rabbit/turbospark", package = "turbospark-tokenizer" }
 ```
 
-The crate has no Cargo features. It needs Rust 1.82 or newer, which is the workspace `rust-version`.
+The crate has no Cargo features. It needs Rust 1.91 or newer, which is the workspace `rust-version`.
 
 Inside the workspace, the core primitives crate is imported as `foundation`. That alias is internal to the tokenizer. Use `turbospark_tokenizer::TokenId`, which is a re-export of `i32`.
 

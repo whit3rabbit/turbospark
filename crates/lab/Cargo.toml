@@ -38,7 +38,7 @@ foundation = { package = "turbospark-core", path = "../core", version = "0.18.0"
 # `tslab serve`, the read-only dashboard over the lab dir (src/dash). The same
 # axum and tokio crates/server and crates/ffi pin, so no new package enters the
 # lockfile; `json` is the only axum feature a GET-only dashboard needs.
-axum = { version = "0.7", features = ["json"] }
+axum = { version = "0.8", features = ["json"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros"] }
 
 [dev-dependencies]

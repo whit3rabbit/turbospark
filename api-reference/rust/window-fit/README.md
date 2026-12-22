@@ -157,7 +157,7 @@ With a bound of 5 on the example history above, `prepare` returns `Err`. The mes
 
 - The crate has no dependencies. `Cargo.toml` has no `[dependencies]` table.
 - The crate has no `cfg` gates and no platform checks. It builds on any target the Rust toolchain supports.
-- The minimum Rust version is 1.82, from the workspace `rust-version`. The edition is 2021.
+- The minimum Rust version is 1.91, from the workspace `rust-version`. The edition is 2021.
 - `src/` contains no `unsafe` blocks.
 - The callback runs on the calling thread. The function adds no `Send` or `Sync` bounds of its own.
 - The repository's benchmark docs have no timing rows for this crate. Measure the cost with your own tokenizer.

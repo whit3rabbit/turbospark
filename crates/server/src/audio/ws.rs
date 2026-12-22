@@ -144,7 +144,10 @@ fn decode_frame(bytes: &[u8], encoding: Encoding) -> Option<Vec<f32>> {
 }
 
 async fn send_json(socket: &mut WebSocket, value: serde_json::Value) -> bool {
-    socket.send(Message::Text(value.to_string())).await.is_ok()
+    socket
+        .send(Message::Text(value.to_string().into()))
+        .await
+        .is_ok()
 }
 
 async fn session(

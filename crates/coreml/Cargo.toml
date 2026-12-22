@@ -21,7 +21,7 @@ path = "src/lib.rs"
 # f16 <-> f32 conversion for Float16 multi-arrays. MIT OR Apache-2.0.
 half = "2"
 # Compile-cache key. MIT OR Apache-2.0.
-sha2 = "0.10"
+sha2 = "0.11"
 
 # The Objective-C stack is macOS-only so the crate stays checkable for a
 # non-macOS target as a stub (.claude/docs/engineering-gotchas.md Gotcha 8).
