@@ -249,6 +249,9 @@ impl HiddenTrunk {
         runner.hidden_out = false;
         runner.kv_prefix.taint();
         result?;
+        if let Some(fault) = runner.context.fault() {
+            return Err(RealForwardError::Gpu(fault));
+        }
         gpu::read_buffer_f16_into(&runner.scratch.normed, 0, &mut self.readback);
         for (out, v) in hidden_out.iter_mut().zip(&self.readback) {
             *out = v.to_f32();
@@ -326,6 +329,9 @@ impl HiddenTrunk {
         });
         runner.kv_prefix.taint();
         result?;
+        if let Some(fault) = runner.context.fault() {
+            return Err(RealForwardError::Gpu(fault));
+        }
         for (dst, v) in hidden_out.iter_mut().zip(&out) {
             *dst = v.to_f32();
         }

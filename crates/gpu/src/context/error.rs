@@ -18,6 +18,9 @@ pub enum GpuError {
     ArgumentBufferMismatch(String),
     /// A GPU operation received invalid dimensions, ranges, plans, or buffers.
     InvalidInput(String),
+    /// The GPU did not finish a command buffer, so its outputs hold whatever
+    /// was written before it stopped.
+    CommandBuffer(super::CommandBufferFault),
 }
 
 impl std::fmt::Display for GpuError {
@@ -36,6 +39,11 @@ impl std::fmt::Display for GpuError {
                 write!(f, "argument buffer layout mismatch: {detail}")
             }
             GpuError::InvalidInput(detail) => write!(f, "invalid GPU input: {detail}"),
+            GpuError::CommandBuffer(fault) => write!(
+                f,
+                "the GPU did not finish command buffer '{}': {} (code {})",
+                fault.label, fault.detail, fault.code
+            ),
         }
     }
 }

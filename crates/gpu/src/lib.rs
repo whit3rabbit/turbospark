@@ -256,7 +256,8 @@ pub use conformer_stream::{
 pub use context::{
     autorelease_pool, dispatch_one_threadgroup_per_row, dispatch_one_threadgroup_per_row_offsets,
     dispatch_threads_3d, read_buffer_bytes, read_buffer_f16, read_buffer_f16_into,
-    write_buffer_bytes, CommittedPass, GpuError, MetalCompilationStats, MetalContext, PassEncoder,
+    write_buffer_bytes, CommandBufferFault, CommittedPass, GpuError, MetalCompilationStats,
+    MetalContext, PassEncoder,
 };
 #[cfg(target_os = "macos")]
 pub use dequant_1bit_gemm_batch::{dequant_int1_gemm_resident, encode_dequant_int1_gemm_resident};

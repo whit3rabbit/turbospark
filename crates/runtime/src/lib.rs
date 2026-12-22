@@ -18,6 +18,8 @@ mod families;
 #[cfg(target_os = "macos")]
 mod ffn_hist;
 #[cfg(target_os = "macos")]
+mod gpu_fault;
+#[cfg(target_os = "macos")]
 mod hidden_trunk;
 #[cfg(target_os = "macos")]
 mod kernel_warmup;
