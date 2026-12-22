@@ -11,7 +11,7 @@
 // Codes, in 8-byte lane words: [strip][group][8-row tile][lane].
 // Scale and bias, as one bf16 pair: [strip][group][row].
 // Rows that pad the last strip are zero. NO INSTALL IS STORED THIS WAY: the
-// kernels serve the lab's price of the layout.
+// runtime rearranges weights in memory (TURBOSPARK_INT4_STRIPS).
 
 constant constexpr uint kStrip = 64;   // output rows per strip
 

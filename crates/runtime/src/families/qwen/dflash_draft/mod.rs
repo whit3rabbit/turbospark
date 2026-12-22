@@ -230,6 +230,15 @@ impl RealForwardRunner {
         Ok(())
     }
 
+    /// Whether this open holds its large INT4 weights in 64-row strips
+    /// (`TURBOSPARK_INT4_STRIPS`, `docs/designs/int4-strips.md`).
+    pub fn int4_strips(&self) -> bool {
+        self.index
+            .entries
+            .values()
+            .any(|e| e.dtype == crate::int4_strips::DTYPE_INT4_STRIPS)
+    }
+
     /// The round size `auto` serves with the DFlash2 drafter this runner
     /// opened: the block it was opened at. Without one (Inkling 2's sidecar
     /// drafters size themselves) it is the block of a trunk with no tile.

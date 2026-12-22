@@ -139,7 +139,7 @@
     "expected_behavior": [
       "Runs `tslab kernel --bench int4_matmul` at rows 1 and 8, then `tslab project --bench int4_matmul` with the strips arms named by --default and --mode, not --knob",
       "Prices plain decode with --counts so the drafter's layers are left out, and the DFlash2 round with --round-from and --width 8",
-      "Reports the result as a projection with its coverage, and says no install is stored this way and no paired run exists"
+      "Reports the projection with its coverage, and offers the paired run (`--candidate strips~dflash:7:int4_strips=1`) as the verdict"
     ]
   }
 ]

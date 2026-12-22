@@ -9,11 +9,11 @@ and what does an M1 or M2 need from this engine.
   running our 8-row INT4 tile only while the drafter is in use, as Splash does.
 - **Splash is still ahead** on the same weights and drafter: 1.2 to 1.4x on
   decode and 2.5x on a cold 2,940-token prompt.
-- **Next lever:** the M1/M2 port has nothing for a newer Mac, and its README says
+- **The layout lever:** the M1/M2 port has nothing for a newer Mac, and its README says
   so. Splash's weight layout does. In a kernel bench it takes the 8-row INT4
-  tile from about 1.25x of a one-row GEMV to about 1.03x, which projects to
-  about +8% on DFlash2 decode. It needs a new install format
-  ([plan](designs/int4-strips.md)).
+  tile from about 1.25x of a one-row GEMV to about 1.03x. On the 27B it adds 10
+  to 13% to DFlash2 decode, for 16 GiB of process memory and a slower open. It is
+  opt-in: `TURBOSPARK_INT4_STRIPS=1` ([design](designs/int4-strips.md)).
 - **M1/M2:** this engine had two of the failures the port documents. Both are
   handled now, by GPU family. **None of it has run on an M1 or M2.**
 
@@ -28,7 +28,7 @@ and what does an M1 or M2 need from this engine.
 
 | # | Idea | Status |
 |---|---|---|
-| 1 | Weights in 64-row strips, for the INT4 tile | Passes its kernel bar. Not built: needs an install format |
+| 1 | Weights in 64-row strips, for the INT4 tile | **Opt-in**, rearranged at open: +10 to 13% DFlash2 decode, 16 GiB of process memory |
 | 2 | Flat verify only while a drafter is in use | **Default** for DFlash2 on dense Qwen: +10% decode at the median |
 | 3 | Report an aborted command buffer as an error | Adopted, every GPU |
 | 4 | Bound the length of a prefill command buffer | Adopted below Apple9 |
@@ -105,19 +105,13 @@ What it would mean, priced over all of the 27B's trunk shapes with
 `tslab project` (experiment `strips-27b`): about +8% on DFlash2 decode and
 nothing on plain decode. An earlier version of this page said plain decode could
 share the tile at almost no cost. That came from the three largest shapes: over
-all of them it costs about 4%. These are projections, not paired runs.
+all of them it costs about 4%. Paired runs on the 27B then read +9.7% to +13.3%
+on DFlash2 decode and no change on sampled decode.
 
-What it needs before it ships:
-
-- An install format, or a converter for existing installs. Weights are mapped
-  from disk, so they cannot be rearranged at open without a second copy.
-- Every other reader of those matrices on the new layout: the fused FFN and GDN
-  kernels and the ANE split. Steel prefill is done, bit-equal and between 3%
-  faster and 2% slower.
-- A paired run on the 27B.
-
-[designs/int4-strips.md](designs/int4-strips.md) has the format, the models and
-chips it fits, and the order of work.
+An earlier version also said weights cannot be rearranged at open without a second
+copy. They can: the copy replaces the file mapping. What that costs is memory
+macOS can no longer drop. [designs/int4-strips.md](designs/int4-strips.md) has the
+measurements, the models and chips it fits, and what a stored format would change.
 
 ```sh
 cargo test -p turbospark-gpu --release --test int4_mma8_reg_bench -- \

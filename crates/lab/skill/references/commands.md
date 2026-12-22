@@ -260,7 +260,7 @@ multiplies every count (layers, or routes per row group). Read `coverage` first:
 projection that explains 40% of the base says nothing about the other 60%,
 and the 8-row tile's lever 9 was exactly that.
 
-A weight layout has no switch, so it has no `--knob`. Name the arms:
+A weight layout is priced by its arms, not by `--knob`:
 `project --bench int4_matmul --default mma8 --mode strips_mma8 --curves E --x 8
 --min-rows 4096 --round-from R --width 8`. Two traps:
 
@@ -269,6 +269,12 @@ A weight layout has no switch, so it has no `--knob`. Name the arms:
   counts, and `LABEL=0` for shapes only the drafter has.
 - `round_cost` records need `spec_stats=1` on the profiled arm, but that switch
   is not part of their flags label. `--flags` stays at its default.
+
+To pair the strips layout on a model:
+`ab --model M --baseline row~dflash:7 --candidate strips~dflash:7:int4_strips=1`.
+The switch rearranges the weights at open and is ignored without a drafter that
+takes the tile. It adds about 16 GiB of process memory on the 27B, so run one
+model at a time.
 
 ## Results out
 

@@ -31,8 +31,12 @@ when this file gets updated relative to the version bump and the tag.
   matrix-unit verify kernel that is on only during speculative runs.
   `TURBOSPARK_INT4_MMA8=0` restores the old behavior.
 - `tslab kernel --bench int4_matmul` times the INT4 tile on weights stored in
-  64-row strips, so `tslab project` can price that layout. No install uses it
-  yet. The plan is `docs/designs/int4-strips.md`.
+  64-row strips, so `tslab project` can price that layout.
+- `TURBOSPARK_INT4_STRIPS=1` (off by default) rearranges the INT4 weights of a
+  Qwen3.8 install with a DFlash2 drafter when it opens. DFlash2 decode on the 27B
+  is 10 to 13% faster on an M4 Max, on top of the gain above. The process holds
+  about 16 GiB instead of 1 GiB, and the model takes several seconds longer to
+  open. Installs are not changed. See `docs/designs/int4-strips.md`.
 
 ### Changed
 - Muse Glimmer text prompts prefill in micro-batches of up to 64 tokens

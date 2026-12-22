@@ -184,9 +184,12 @@ loop's `run-experiment`. Text and audio installs of every family.
   `exactness` hint is read off the bench's synthetic weights: it can say
   bit-equal where the real install differs, so the lane's class comes from
   the install's KL or digest gate, not from the hint.
-- A weight layout no install has gets a bench arm and no knob (`strips_mma8`,
-  `strips_gemv` in `int4_matmul`). It calls the gpu crate's kernel, is never a
-  tile-pin candidate, and is priced by naming the arms to `tslab project`.
+- A weight layout gets a bench arm (`strips_mma8`, `strips_gemv` in
+  `int4_matmul`) before it gets a knob. The arm calls the gpu crate's kernel,
+  is never a tile-pin candidate, and is priced by naming the arms to
+  `tslab project`. Its knob (`int4_strips`) is ignored by an open that cannot
+  use the layout, so an arm that sets it needs a `~dflash:N` drafter and is
+  proved by its engagement line.
 - Price a runtime route twice before quoting it: the kernel-priced part
   (per-projection bench times by count) and the observed model delta. When
   the observed delta is larger than the priced part, say so and attribute the

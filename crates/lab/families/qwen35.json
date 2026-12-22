@@ -2530,10 +2530,41 @@
       },
       "conditions": "a projection, no model run on strips; bases of 2 clean runs each (strips-27b, strips-27b-round); trunk counts only, 2% floor; tile priced on shapes of 4096 rows and up",
       "note": "the layout helps the 8-row verify and nothing else. qwen35.interleaved-int4-tile-2026-12-22 covers the three largest shapes only; smaller ones keep a tile of up to 1.13x on strips"
+    },
+    {
+      "id": "qwen35.strips-at-open-2026-12-22",
+      "date": "2026-12-22",
+      "install": "qwen38-27b-dflash2",
+      "machine": "Apple M4 Max 36 GB",
+      "power": "ac",
+      "rev": "fec633c5e plus the load-time strips",
+      "workload": "tslab ab, DFlash2 at 7, 256 decode, protocol medium-review, short-explanation and long-synthesis",
+      "arms": {
+        "row": {},
+        "strips": {
+          "int4_strips": "1"
+        }
+      },
+      "metric": "decode_tok_s_change",
+      "values": {
+        "medium_review": 0.1135,
+        "short_explanation": 0.1331,
+        "long_synthesis": 0.097,
+        "peak_gib_row": 0.9,
+        "peak_gib_strips": 16.2
+      },
+      "verdict": "win",
+      "provenance": {
+        "kind": "ledger",
+        "experiment": "strips-load-medium",
+        "record": "1797955773581-40483-36"
+      },
+      "conditions": "3 clean pairs per prompt; the null (strips-load-null2) read -0.29%; short_explanation decoded other text, and about 2 points of it are 90 rounds against 92",
+      "note": "fails the memory gate by design: the weights become anonymous memory. Opt-in. Off, the switch changes nothing"
     }
   ],
   "open_questions": [
-    "an install format with INT4 weights in 64-row strips (docs/designs/int4-strips.md): projected +8% on DFlash2 decode. Steel prefill keeps its bits and its speed on strips (0.970 to 1.018 of row-major, strips_steel_sweep, 2026-12-22); the fused FFN and GDN readers, the format and a paired run remain",
+    "a stored format with INT4 weights in 64-row strips (docs/designs/int4-strips.md): it should keep the DFlash2 gain of int4_strips without the 16 GiB of process memory and the slower open; not built",
     "lever 10: the paired prefill verdict for the DFlash2 chunked driver (walk arms were dirty)",
     "the tree verify's extra 4-5 ms per verify on a quiet host, and whether a cheaper tree closes it",
     "sampled (temperature above 0) speculative throughput",

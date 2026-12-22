@@ -203,6 +203,11 @@ policy.
   expert fused FFN, the GDN in-proj and the DFlash serving block size all
   consult it. See
   `docs/INT4_SMALL_M_MMA.md`.
+- `TURBOSPARK_INT4_STRIPS=1` (read at open, `int4_strips.rs`) rearranges those
+  matrices into 64-row strips on a dense Qwen open whose DFlash2 runs take the
+  tile. They carry dtype 244, which no install may store, so a reader that
+  checks for dtype 4 must either handle it or refuse by name: never read a
+  dtype 244 tensor as row-major. A batched pass over strips needs the tile on.
 - `TURBOSPARK_GDN_LAZY_TAPE` (default on, `=0` is the kill switch, read once in
   `real_forward_rollback.rs`) records rank-1 conv and delta updates during
   speculative verify and folds them asynchronously at round commit, bypassing

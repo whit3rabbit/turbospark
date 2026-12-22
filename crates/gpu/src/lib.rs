@@ -314,8 +314,8 @@ pub use dequant_int4_steel::{
 #[cfg(target_os = "macos")]
 pub use dequant_int4_strips::{
     encode_dequant_int4_strips_gemv, encode_dequant_int4_strips_mma8,
-    encode_dequant_int4_strips_steel, int4_strips_k_split, pack_int4_strips, strips_steel_supports,
-    Int4StripMatrix, INT4_STRIP_ROWS,
+    encode_dequant_int4_strips_steel, int4_strips_k_split, pack_int4_strips, pack_int4_strips_into,
+    strips_steel_supports, Int4StripMatrix, INT4_STRIP_ROWS,
 };
 #[cfg(target_os = "macos")]
 pub use dequant_int4_tensorop::{

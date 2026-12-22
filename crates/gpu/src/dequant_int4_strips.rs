@@ -3,8 +3,8 @@
 //! GEMV and the Steel prefill tile over weights stored in 64-row strips
 //! (`docs/designs/int4-strips.md`).
 //!
-//! **No install is stored this way and no model path calls this.** It exists
-//! so that `tslab` prices the layout with the code a strip install would run.
+//! **No install is stored this way.** `TURBOSPARK_INT4_STRIPS=1` rearranges
+//! the weights in memory at open (`crates/runtime/src/int4_strips.rs`).
 
 use metal::{FunctionConstantValues, MTLDataType};
 
@@ -56,14 +56,37 @@ pub fn pack_int4_strips(
     n: usize,
     k: usize,
 ) -> (Vec<u8>, Vec<u8>) {
-    let groups = k / 64;
-    assert!(n > 0 && k > 0 && k % 64 == 0, "{n}x{k} is not whole groups");
     assert_eq!(codes.len(), n * k / 2, "codes");
-    assert_eq!(scales.len(), n * groups * 2, "scales");
-    assert_eq!(biases.len(), n * groups * 2, "biases");
     let padded = n.next_multiple_of(INT4_STRIP_ROWS);
     let mut out = vec![0u8; padded * k / 2];
-    let mut pairs = vec![0u8; padded * groups * 4];
+    let mut pairs = vec![0u8; padded * (k / 64) * 4];
+    pack_int4_strips_into(codes, scales, biases, k, &mut out, &mut pairs);
+    (out, pairs)
+}
+
+/// [`pack_int4_strips`] into the caller's memory, for the rows `codes` holds.
+/// They must start on a strip, so a matrix can be packed in pieces. `out` and
+/// `pairs` cover whole strips, and the caller zeroes them if the rows do not.
+pub fn pack_int4_strips_into(
+    codes: &[u8],
+    scales: &[u8],
+    biases: &[u8],
+    k: usize,
+    out: &mut [u8],
+    pairs: &mut [u8],
+) {
+    let groups = k / 64;
+    assert!(k > 0 && k % 64 == 0, "{k} columns are not whole groups");
+    let n = codes.len() / (k / 2);
+    assert!(
+        n > 0 && codes.len() == n * k / 2,
+        "codes are not whole rows"
+    );
+    let padded = n.next_multiple_of(INT4_STRIP_ROWS);
+    assert_eq!(scales.len(), n * groups * 2, "scales");
+    assert_eq!(biases.len(), n * groups * 2, "biases");
+    assert_eq!(out.len(), padded * k / 2, "packed codes");
+    assert_eq!(pairs.len(), padded * groups * 4, "packed pairs");
     for row in 0..n {
         let (strip, in_strip) = (row / INT4_STRIP_ROWS, row % INT4_STRIP_ROWS);
         let (tile, fm) = (in_strip / 8, in_strip % 8);
@@ -82,7 +105,6 @@ pub fn pack_int4_strips(
             }
         }
     }
-    (out, pairs)
 }
 
 /// [`crate::encode_dequant_int4_mma8_resident`] on strips: `rows` in `1..=8`,

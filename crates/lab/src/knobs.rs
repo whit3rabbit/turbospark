@@ -295,6 +295,22 @@ pub const KNOBS: &[Knob] = &[
         engagement: &[],
     },
     Knob {
+        // Rearranges the matrices `int4_mma8` serves at open, in memory, on a
+        // dense qwen install whose DFlash2 runs take the tile. Every other
+        // open ignores it, and so does one without the memory, so the line is
+        // what proves the arm. Large matrices split K differently, which is
+        // why it is not bit-exact.
+        name: "int4_strips",
+        env: "TURBOSPARK_INT4_STRIPS",
+        values: &["<unset>", "1"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::KlBounded,
+        families: &["qwen35"],
+        quotable: true,
+        doc: "docs/designs/int4-strips.md",
+        engagement: &[on("1", "int4_strips")],
+    },
+    Knob {
         // The per-family default lives at the runner's scratch
         // (`real_forward_types.rs`): the dense qwen GDN family and, since
         // the 2026-10-29 flip (mistral7b +5.7%, qwen2 +3.9%, qwen3vl

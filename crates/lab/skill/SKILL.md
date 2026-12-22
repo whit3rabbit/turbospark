@@ -102,7 +102,7 @@ $TSLAB trace --model M --prompt protocol:short-explanation --decode 64 --experim
 $TSLAB profile --model A --audio-job <workloads>/audio/music-short.json --experiment E
 $TSLAB report --experiment E --html E.html
 $TSLAB project --knob int4_mma8 --curves E --x 1 --base-from E:base --floor-from E   # price a mode first
-$TSLAB project --bench int4_matmul --default mma8 --mode strips_mma8 --curves E --x 8 --min-rows 4096 --round-from R --width 8   # a weight layout: no knob
+$TSLAB project --bench int4_matmul --default mma8 --mode strips_mma8 --curves E --x 8 --min-rows 4096 --round-from R --width 8   # a weight layout: name the arms
 $TSLAB calibrate --projection E --verdict E                                          # then check the price
 $TSLAB pinned --repo kapitsa --class gemv        # verified settings of compared engines
 $TSLAB sweep --model M --sweep all --experiment E --json   # every profile sweep that applies, one verdict per candidate

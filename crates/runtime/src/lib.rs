@@ -22,6 +22,8 @@ mod gpu_fault;
 #[cfg(target_os = "macos")]
 mod hidden_trunk;
 #[cfg(target_os = "macos")]
+mod int4_strips;
+#[cfg(target_os = "macos")]
 mod kernel_warmup;
 #[cfg(target_os = "macos")]
 mod kv_prefix;

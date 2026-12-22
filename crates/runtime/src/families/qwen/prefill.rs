@@ -465,7 +465,7 @@ impl RealForwardRunner {
         // (Lumine2), measured in `docs/BATCHED_PREFILL.md`.
         let probe = layer_tensor(0, "mlp.gate_proj.weight");
         let dtype = crate::real_forward_utils::entry(&self.index, &probe)?.dtype;
-        if dtype != 4 && dtype != 5 {
+        if ![4, 5, crate::int4_strips::DTYPE_INT4_STRIPS].contains(&dtype) {
             return Ok(Some(format!(
                 "TURBOSPARK_BATCHED_GEMV needs INT4-affine (dtype 4) or INT8-affine (dtype 5) \
                  weights and {probe} is dtype {dtype}: the M-row GEMM has no kernel at this \

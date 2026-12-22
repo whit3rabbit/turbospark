@@ -4,6 +4,7 @@
 use gpu::Int4Mma8Mode;
 use model_io::ResidentIndex;
 
+use crate::int4_strips::{strip_matrix, DTYPE_INT4_STRIPS};
 use crate::real_forward_layout::{
     DTYPE_GGUF_IQ1_M, DTYPE_GGUF_IQ1_S, DTYPE_GGUF_IQ1_XS, DTYPE_GGUF_IQ1_XXS, DTYPE_GGUF_IQ1_XXXS,
     DTYPE_GGUF_IQ2_S, DTYPE_GGUF_IQ2_XS, DTYPE_GGUF_IQ2_XXS, DTYPE_GGUF_IQ3_S, DTYPE_GGUF_IQ3_XXS,
@@ -562,7 +563,7 @@ pub(crate) fn dflash_tile_mode(
 /// `TURBOSPARK_INT4_MMA8_MIN_ROWS` overrides it, read once, for tests: the
 /// synthetic installs are 128 wide, so `1` serves every matrix and a value
 /// between their widths gives a mix of served and unserved ones.
-fn int4_mma8_min_rows() -> usize {
+pub(crate) fn int4_mma8_min_rows() -> usize {
     static MIN: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *MIN.get_or_init(|| {
         std::env::var("TURBOSPARK_INT4_MMA8_MIN_ROWS")
@@ -602,6 +603,33 @@ fn encode_int4_mma8_rows(
     while done < batch {
         let take = (batch - done).min(gpu::INT4_MMA8_MAX_ROWS);
         gpu::encode_dequant_int4_mma8_resident(
+            context,
+            pass,
+            w,
+            (x.0, x.1 + (done * w.cols * 2) as u64),
+            (y.0, y.1 + (done * w.rows * 2) as u64),
+            take,
+        )
+        .map_err(RealForwardError::Gpu)?;
+        done += take;
+    }
+    Ok(())
+}
+
+/// [`encode_int4_mma8_rows`] over a matrix in strips.
+fn encode_strip_rows(
+    context: &mut gpu::MetalContext,
+    pass: &gpu::PassEncoder,
+    w: &gpu::Int4StripMatrix<'_>,
+    x: (&gpu::MetalBuffer, u64),
+    y: (&gpu::MetalBuffer, u64),
+    batch: usize,
+) -> Result<(), RealForwardError> {
+    foundation::engaged!("int4_mma8");
+    let mut done = 0usize;
+    while done < batch {
+        let take = (batch - done).min(gpu::INT4_MMA8_MAX_ROWS);
+        gpu::encode_dequant_int4_strips_mma8(
             context,
             pass,
             w,
@@ -657,6 +685,14 @@ pub(crate) fn encode_gemv_any(
                 return encode_int4_mma8_rows(context, pass, &w, x, y, 1);
             }
             gpu::encode_dequant_int4_gemv_resident(context, pass, &w, x, y)
+                .map_err(RealForwardError::Gpu)
+        }
+        DTYPE_INT4_STRIPS => {
+            let w = strip_matrix(weights, index, name, rows, cols)?;
+            if int4_mma8_takes(context, rows) {
+                return encode_strip_rows(context, pass, &w, x, y, 1);
+            }
+            gpu::encode_dequant_int4_strips_gemv(context, pass, &w, x, y)
                 .map_err(RealForwardError::Gpu)
         }
         // 1-BIT AFFINE (ROADMAP's 1-bit entry, step 4). The same three planar
@@ -994,6 +1030,19 @@ pub(crate) fn encode_gemm_any(
             gpu::encode_dequant_int4_gemm_resident(context, pass, &w, x, y, batch)
                 .map_err(RealForwardError::Gpu)
         }
+        DTYPE_INT4_STRIPS => {
+            let w = strip_matrix(weights, index, name, rows, cols)?;
+            if int4_mma8_takes_batched(context, rows) {
+                return encode_strip_rows(context, pass, &w, x, y, batch);
+            }
+            // One-row decode is on the strip GEMV here, and the tile's bits
+            // are not its bits. No such pass exists: weights are in strips
+            // only when the drafter's runs take the tile.
+            Err(RealForwardError::Unsupported(format!(
+                "tensor {name}: a batched pass over weights in strips needs the 8-row tile \
+                 (TURBOSPARK_INT4_MMA8)"
+            )))
+        }
         // The INT8-affine batched kernel, the dense humanizer's width. The
         // same refusal logic `encode_gemv_any`'s 5-arm carries, applied to
         // the batched pair: group 64 only, because that is what the kernel
@@ -1164,6 +1213,18 @@ pub(crate) fn encode_gemm_rows(
     batch: usize,
     steel: bool,
 ) -> Result<(), RealForwardError> {
+    if steel && entry(index, name)?.dtype == DTYPE_INT4_STRIPS {
+        let w = strip_matrix(weights, index, name, rows, cols)?;
+        if batch >= STEEL_MIN_ROWS {
+            foundation::engaged!("prefill_steel");
+            let tile = gpu::SteelTile::M32K32N32;
+            return gpu::encode_dequant_int4_strips_steel(context, pass, &w, x, y, batch, tile)
+                .map_err(RealForwardError::Gpu);
+        }
+        // Too few rows for Steel. Row-major takes the scalar kernel's slices
+        // here, which strips do not have.
+        return encode_strip_rows(context, pass, &w, x, y, batch);
+    }
     if steel && entry(index, name)?.dtype == 4 {
         let w = resident_matrix(weights, index, name, rows, cols)?;
         let tile = gpu::SteelTile::M32K32N32;

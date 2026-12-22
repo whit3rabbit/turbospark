@@ -335,7 +335,7 @@ second pass.
    only (corrected 2026-12-22).** On weights in 64-row strips the same tile
    costs 1.01-1.04x at one row, with the same bits:
    [SPLASH_KERNELS.md](SPLASH_KERNELS.md), section 1. No install stores
-   weights that way yet.
+   weights that way. `TURBOSPARK_INT4_STRIPS=1` rearranges them at open.
 3. A larger code-heavy corpus before any default changes.
 
 ### The drift-bound arm (2026-10-22)
