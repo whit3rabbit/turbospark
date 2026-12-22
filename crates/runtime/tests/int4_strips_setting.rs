@@ -13,9 +13,9 @@ use turbospark_repack::{
     build_synthetic_qwen_gdn_dense_install_with_dflash_wide_heads, peek_manifest_arch,
 };
 use turbospark_runtime::{
-    run_raw_completion, run_raw_completion_speculative, DflashDraftPolicy, DraftPolicies,
-    GenerationConfig, LogitProducer, MtpDraftPolicy, RateControl, RealForwardRunner,
-    SpeculativeProducer,
+    run_raw_completion, run_raw_completion_speculative, set_int4_strips, DflashDraftPolicy,
+    DraftPolicies, GenerationConfig, Int4Strips, LogitProducer, MtpDraftPolicy, RateControl,
+    RealForwardRunner, SpeculativeProducer,
 };
 
 const VOCAB: usize = 248_100;
@@ -95,8 +95,8 @@ fn a_speculative_run_keeps_its_bits_on_strips() {
     let mut row_major = open(DflashDraftPolicy::Auto);
     std::env::set_var("TURBOSPARK_INT4_STRIPS", "1");
     let mut strips = open(DflashDraftPolicy::Auto);
-    assert!(!row_major.int4_strips());
-    assert!(strips.int4_strips(), "the switch did nothing");
+    assert_eq!(row_major.int4_strips().reason.as_deref(), Some("off"));
+    assert!(strips.int4_strips().active, "the switch did nothing");
     assert_eq!(
         strips.dflash_speculation_blocker(),
         None,
@@ -159,8 +159,26 @@ fn a_speculative_run_keeps_its_bits_on_strips() {
 
     // Without a drafter that takes the tile, the switch changes nothing.
     for policy in [DflashDraftPolicy::Off, DflashDraftPolicy::Fixed(2)] {
-        assert!(!open(policy).int4_strips(), "{policy:?}");
+        assert!(!open(policy).int4_strips().active, "{policy:?}");
     }
+
+    // A front end's request does the same, under the variable.
+    std::env::remove_var("TURBOSPARK_INT4_STRIPS");
+    set_int4_strips(Int4Strips::On, None);
+    assert!(open(DflashDraftPolicy::Auto).int4_strips().active);
+    std::env::set_var("TURBOSPARK_INT4_STRIPS", "0");
+    assert!(!open(DflashDraftPolicy::Auto).int4_strips().active);
+    std::env::remove_var("TURBOSPARK_INT4_STRIPS");
+    set_int4_strips(Int4Strips::Auto, Some("sampled output"));
+    let idle = open(DflashDraftPolicy::Auto);
+    assert_eq!(idle.int4_strips().reason.as_deref(), Some("sampled output"));
+    // With a use for them it is the machine's memory that decides, and either
+    // answer has to be reported as what happened.
+    set_int4_strips(Int4Strips::Auto, None);
+    let auto = open(DflashDraftPolicy::Auto);
+    let outcome = auto.int4_strips();
+    eprintln!("{outcome}");
+    assert!(outcome.active || outcome.reason.as_ref().unwrap().contains("memory"));
     assert!(
         std::fs::read(dir.join("model_weights.bin")).unwrap() == weights,
         "the install's file changed"

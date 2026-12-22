@@ -341,6 +341,38 @@ public enum AppExpertSlotsWiringOption: String, CaseIterable, Identifiable, Send
     }
 }
 
+/// User-facing option for holding a model's INT4 weights rearranged in memory
+/// for the DFlash2 drafter.
+public enum AppInt4StripsOption: String, CaseIterable, Identifiable, Sendable {
+    /// When DFlash2 will run and enough memory is free. The default.
+    case auto = "auto"
+    /// On every model and drafter that can use it, whatever else is running.
+    case on = "on"
+    /// Never.
+    case off = "off"
+
+    public var id: String { rawValue }
+
+    public var menuLabel: String {
+        switch self {
+        case .auto: return "Auto"
+        case .on: return "On"
+        case .off: return "Off"
+        }
+    }
+
+    /// What to open with. The engine checks memory for `.auto` but cannot see
+    /// the temperature, and DFlash2 runs at 0 only: a sampled chat would hold
+    /// the weights in memory for nothing.
+    public func openOption(temperature: Double) -> OpenOptions.Int4Strips {
+        switch self {
+        case .auto: return temperature > 0 ? .off : .auto
+        case .on: return .on
+        case .off: return .off
+        }
+    }
+}
+
 /// User-facing option for where the routed experts of a mixture-of-experts
 /// model live while it runs.
 ///
@@ -506,6 +538,8 @@ public struct AppRuntimeOptions: Equatable, Sendable {
     public var anePrefillDir: String = ""
     /// Whether the expert slot cache is locked in memory.
     public var expertSlotsWiring: AppExpertSlotsWiringOption = .auto
+    /// Whether INT4 weights are held rearranged in memory for DFlash2.
+    public var int4Strips: AppInt4StripsOption = .auto
     public var moePrefillBank = false
     /// Where routed experts live while a model runs.
     public var expertResidency: AppExpertResidencyOption = .auto
@@ -537,6 +571,7 @@ public struct AppRuntimeOptions: Equatable, Sendable {
         anePrefill: AppAnePrefillOption = .auto,
         anePrefillDir: String = "",
         expertSlotsWiring: AppExpertSlotsWiringOption = .auto,
+        int4Strips: AppInt4StripsOption = .auto,
         moePrefillBank: Bool = false,
         expertResidency: AppExpertResidencyOption = .auto,
         maxTokensPerSec: Double = 0,
@@ -558,6 +593,7 @@ public struct AppRuntimeOptions: Equatable, Sendable {
         self.anePrefill = anePrefill
         self.anePrefillDir = anePrefillDir
         self.expertSlotsWiring = expertSlotsWiring
+        self.int4Strips = int4Strips
         self.moePrefillBank = moePrefillBank
         self.expertResidency = expertResidency
         self.maxTokensPerSec = maxTokensPerSec

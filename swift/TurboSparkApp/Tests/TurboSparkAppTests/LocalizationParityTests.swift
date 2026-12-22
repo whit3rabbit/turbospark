@@ -593,6 +593,9 @@ final class LocalizationParityTests: XCTestCase {
         for option in AppExpertSlotsWiringOption.allCases {
             values.append(("AppExpertSlotsWiringOption.menuLabel", option.menuLabel))
         }
+        for option in AppInt4StripsOption.allCases {
+            values.append(("AppInt4StripsOption.menuLabel", option.menuLabel))
+        }
         for option in AppExpertResidencyOption.allCases {
             values.append(("AppExpertResidencyOption.menuLabel", option.menuLabel))
         }

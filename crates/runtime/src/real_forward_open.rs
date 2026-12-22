@@ -284,22 +284,14 @@ impl RealForwardRunner {
             index.header.resident_size,
         )
         .map_err(RealForwardError::Model)?;
-        if crate::int4_strips::wanted(
+        let int4_strips = crate::int4_strips::decide(
             &expecting,
             &index,
             &speculation,
             manifest.hadamard.is_some(),
-        ) {
-            if crate::int4_strips::fits(index.header.resident_size) {
-                (index, buffer) = crate::int4_strips::rearrange(&index, &buffer)?;
-            } else {
-                // Asked for by name, so not silent.
-                eprintln!(
-                    "TURBOSPARK_INT4_STRIPS=1 ignored: {:.1} GiB of rearranged weights do not \
-                     fit in this Mac's memory",
-                    index.header.resident_size as f64 / (1u64 << 30) as f64
-                );
-            }
+        );
+        if int4_strips.active {
+            (index, buffer) = crate::int4_strips::rearrange(&index, &buffer)?;
         }
         let mut context = gpu::MetalContext::new().map_err(RealForwardError::Gpu)?;
         context.set_int4_mma8(crate::real_forward_dispatch::int4_mma8_setting().plain());
@@ -463,6 +455,7 @@ impl RealForwardRunner {
             expert_cache_slots: resolved_slots,
             resolved_residency,
             expert_slot_wiring,
+            int4_strips,
             streamers,
             mapped,
             moe_offsets,

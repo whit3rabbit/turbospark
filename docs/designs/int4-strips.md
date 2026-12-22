@@ -1,13 +1,54 @@
 # INT4 weights in 64-row strips
 
-Status: built 2026-12-22, **opt-in** (`TURBOSPARK_INT4_STRIPS=1`). The runtime
-rearranges the weights in memory when it opens a model. The install's files are
-only read, and an existing install works as it is.
+Status: built 2026-12-22, **on when memory allows** (`auto`) in the app, the CLI
+and the server, by user decision. The runtime rearranges the weights in memory
+when it opens a model. The install's files are only read, and an existing install
+works as it is.
+
+## When it turns on
+
+`auto` needs all of these when the model opens:
+
+- A dense Qwen install, with the DFlash2 drafter chosen by name. No default picks
+  that drafter.
+- Greedy output. DFlash2 runs at temperature 0 only, and the app's default is 0.2.
+  The app and the CLI know the temperature and keep the weights as they are for
+  sampled output. The server does not, and assumes some requests are greedy.
+- Room: what other programs hold, plus the weights, plus 5 GiB, within installed
+  memory (`resident_auto_headroom_fits`, the rule resident experts use). The 27B
+  needs 20.3 GiB, so a 36 GB Mac qualifies while other programs hold at most
+  15.7 GiB. A 24 GB Mac would need them under 4 GiB, so in practice never.
+
+| Where | Setting |
+|---|---|
+| App | Settings, Engine, "Faster DFlash2 Weights": Auto, On, Off |
+| CLI, server | `auto`; `TURBOSPARK_INT4_STRIPS=0` turns it off, `1` forces it |
+| C API, Swift package | `int4Strips`, **off** unless the host asks |
+| `turbospark-bench`, tests, `tslab` model runs | off, so a result never depends on free memory |
+
+`1` and On skip the free-memory check and are refused only when the weights could
+not fit the Mac at all. The environment variable wins over every setting. The
+outcome and its reason are in the CLI and server startup lines and in
+`sessionInfo.int4Strips`.
+
+Set the variable to `0` or `1` for any timing taken through the CLI or the server
+(`tslab serve-bench`, `scripts/bench_api.py`). Otherwise the result depends on how
+much memory was free.
+
+Limits of the rule:
+
+- It is read once, at open. Memory that other programs take later is not handled,
+  and the same install can open either way on two different days. Greedy text can
+  differ between the two (see Exactness).
+- The 5 GiB is for the KV cache and scratch. The 27B's cache takes 64 KiB a token,
+  so a context past about 80K tokens needs more than was checked.
+- It is stricter than the runs below, which gained speed while pushing other
+  programs' memory to swap. That is the trade it is there to avoid.
 
 ## What it buys and what it costs
 
 `qwen38-27b-dflash2`, DFlash2 at 7 tokens a round, 256 tokens, against the same
-build with the switch off (`tslab ab`, 3 clean pairs per prompt, M4 Max 36 GB,
+build with strips off (`tslab ab`, 3 clean pairs per prompt, M4 Max 36 GB,
 AC power, experiments `strips-load-*`). The null read -0.3%, inside +-0.7%.
 
 | Prompt | Off | Strips | Change (95% CI) |
@@ -28,7 +69,7 @@ under 1 ms. On the short prompt the text differs, and about 2 points come from
 | Sampled decode, drafter open | 45 ms a token | 45 ms a token |
 | Prompt | 168-172 tok/s | about 1% faster |
 
-- **Memory is the real cost.** Without the switch the weights are a file mapping
+- **Memory is the real cost.** Without strips the weights are a file mapping
   that macOS can drop and read again. Strips are ordinary memory, which it must
   compress or swap. Each open pushed 0.2 to 1.4 GB of other programs' memory to
   swap on this 36 GB machine.
@@ -40,8 +81,8 @@ under 1 ms. On the short prompt the text differs, and about 2 points come from
   not repeat it, and the cause was not found.
 
 The plan's bar was +5% DFlash2 decode at the median with nothing else worse than
-the noise floor. The speed passes. The memory and the open time do not, so this
-is not a default.
+the noise floor. The speed passes. The memory and the open time do not, which is
+why it depends on free memory and not only on the model.
 
 ## How it works
 
@@ -56,10 +97,12 @@ wrapping them for Metal:
   embedding table, which is read a row at a time.
 - They carry an in-memory dtype (244) that no install may store. A reader that
   does not know it refuses by name instead of reading scrambled weights.
-- **When:** dense Qwen, with a DFlash2 drafter whose runs take the 8-row tile. The
-  switch is ignored by every other open, with the Steel prefill off, with
-  `TURBOSPARK_TENSOR_OPS`, with the ANE prefill split, and where the weights plus
-  the usual 4 GiB reserve exceed the Mac's memory.
+- **When:** dense Qwen, with a DFlash2 drafter whose runs take the 8-row tile, and
+  the rule above. Every other open ignores it, and so does one with the Steel
+  prefill off, with `TURBOSPARK_TENSOR_OPS`, or with
+  `TURBOSPARK_ANE_PREFILL_DFLASH=1` (otherwise the ANE split steps aside for
+  DFlash2). Forced on, it still needs the weights plus the usual 4 GiB reserve to
+  fit in the Mac's memory.
 - `[engaged] int4_strips` under `TURBOSPARK_ENGAGEMENT=1` proves it ran.
 
 ## Exactness
@@ -67,7 +110,7 @@ wrapping them for Metal:
 - Speculative output equals the sequential run on strips: blocks 2, 3 and 7, as
   trees and as chains, on the 27B (`dflash_generation_gate`).
 - Strips use 8 K slices where the row-major tile uses 4 on the largest matrices,
-  so sums round differently and greedy text can differ from the switch off.
+  so sums round differently and greedy text can differ from strips off.
   `int4_strips_kl_gate` holds that to the drift of the tile DFlash2 already uses,
   over 196 rows of four prompts, each measured against plain decode:
 
@@ -86,7 +129,8 @@ Weights stored in strips could be mapped like today's, which should remove the
 memory and open-time costs and keep the gain. It has not been built or measured.
 It needs a new resident-index dtype, a manifest version that older builds refuse,
 a converter with its reverse, and 16.4 GB of free disk to convert the 27B. That is
-the route to a default. Splash rearranges at open, as this does.
+the route to having it on whatever else is running. Splash rearranges at open, as
+this does.
 
 ## Which models
 

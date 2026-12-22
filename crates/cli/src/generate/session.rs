@@ -224,6 +224,10 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
     // drafter on disk. `Auto` reads the resident index, which is the index
     // region alone and not the weights.
     let steering = resolve_steering(request)?;
+    runtime::set_int4_strips(
+        runtime::Int4Strips::Auto,
+        (request.temperature > 0.0).then_some("DFlash2 runs at temperature 0 only"),
+    );
     let mut runner = RealForwardRunner::open_with_residency(
         model_dir,
         arch,
@@ -435,6 +439,10 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
                         "speculative decoding: on, {which}, block {block}{}",
                         qwen4_verify_label(&runner)
                     );
+                }
+                if drafter.is_block_drafter() && trunk_family == model_io::ModelFamily::QwenGdnDense
+                {
+                    eprintln!("{}", runner.int4_strips());
                 }
             }
             // A WARNING and not silence. An install carrying a drafter and

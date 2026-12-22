@@ -1,6 +1,8 @@
-//! `TURBOSPARK_INT4_STRIPS=1`: the large INT4 matrices of a dense Qwen
-//! install with a DFlash2 drafter, rearranged at open into 64-row strips
-//! (`docs/designs/int4-strips.md`). The install's files are not touched.
+//! The large INT4 matrices of a dense Qwen install with a DFlash2 drafter,
+//! rearranged at open into 64-row strips (`docs/designs/int4-strips.md`). The
+//! install's files are not touched. A front end asks with [`set_int4_strips`],
+//! `TURBOSPARK_INT4_STRIPS` overrides it, and an open nobody asked for keeps
+//! the weights as they are.
 //!
 //! The rearranged region is a private copy with its own index, and the file
 //! mapping is dropped, so the weights are not held twice. A rearranged matrix
@@ -29,29 +31,173 @@ const ALIGN: usize = 256;
 /// Bytes of codes one job rearranges, about. Small enough to balance threads.
 const JOB_BYTES: usize = 4 << 20;
 
-/// Whether this open rearranges its weights. Tied to the 8-row tile being on
+/// Whether an open rearranges its weights, as REQUESTED.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Int4Strips {
+    /// Never. What an open gets when no front end asked, so a harness never
+    /// depends on how much memory the machine had free that minute.
+    #[default]
+    Off,
+    /// When DFlash2 will run and memory measured at open leaves room.
+    Auto,
+    /// Whenever the open can use them and the Mac could hold them at all.
+    On,
+}
+
+impl Int4Strips {
+    /// `auto|on|off`, case-insensitive. None so a parser can refuse a typo.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "on" => Some(Self::On),
+            "off" => Some(Self::Off),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Auto => "auto",
+            Self::On => "on",
+        }
+    }
+}
+
+/// What became of one open's request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Int4StripsOutcome {
+    pub requested: Int4Strips,
+    pub active: bool,
+    /// Why not, `None` when active.
+    pub reason: Option<String>,
+}
+
+impl std::fmt::Display for Int4StripsOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.reason {
+            None => f.write_str("weights rearranged for DFlash2: on (held in process memory)"),
+            Some(why) => write!(f, "weights rearranged for DFlash2: off ({why})"),
+        }
+    }
+}
+
+/// The front end's request for later opens in this process, and why DFlash2
+/// would never run in them (sampled output, a rate cap), if it would not.
+/// Process-wide for `set_expert_slot_wiring`'s reason.
+static REQUEST: std::sync::Mutex<(Int4Strips, Option<&'static str>)> =
+    std::sync::Mutex::new((Int4Strips::Off, None));
+
+/// Sets the request for later opens. `idle` names what keeps DFlash2 from
+/// running in them: `Auto` then keeps the memory, `On` does not ask.
+pub fn set_int4_strips(mode: Int4Strips, idle: Option<&'static str>) {
+    *REQUEST.lock().unwrap_or_else(|e| e.into_inner()) = (mode, idle);
+}
+
+/// The request an open uses. `TURBOSPARK_INT4_STRIPS` (`1`, `0` or `auto`)
+/// wins, so a measuring arm is never overridden by a front end's setting.
+fn requested() -> (Int4Strips, Option<&'static str>) {
+    let (mode, idle) = *REQUEST.lock().unwrap_or_else(|e| e.into_inner());
+    match std::env::var("TURBOSPARK_INT4_STRIPS").as_deref() {
+        Ok("1") => (Int4Strips::On, idle),
+        Ok("0") => (Int4Strips::Off, idle),
+        Ok("auto") => (Int4Strips::Auto, idle),
+        _ => (mode, idle),
+    }
+}
+
+/// What this open does. Reads the machine's memory only when `Auto` has a use
+/// for the answer.
+pub(crate) fn decide(
+    arch: &ArchConfig,
+    index: &ResidentIndex,
+    speculation: &DraftPolicies,
+    folded: bool,
+) -> Int4StripsOutcome {
+    let (requested, idle) = requested();
+    let reason = refusal(
+        requested,
+        idle,
+        || usable(arch, index, speculation, folded),
+        index.header.resident_size,
+        gpu::physical_memory(),
+        gpu::committed_memory_bytes,
+    );
+    Int4StripsOutcome {
+        requested,
+        active: reason.is_none(),
+        reason,
+    }
+}
+
+/// Why the weights stay as they are, or `None` to rearrange them.
+///
+/// `Auto` takes the check resident experts take
+/// (`model_io::resident_auto_headroom_fits`), because the cost is the same:
+/// memory macOS cannot drop, held for the life of the model. `On` was asked
+/// for by name, so it is only held to what the Mac could ever fit.
+fn refusal(
+    requested: Int4Strips,
+    idle: Option<&str>,
+    usable: impl FnOnce() -> bool,
+    need: u64,
+    physical: u64,
+    committed: impl FnOnce() -> Option<u64>,
+) -> Option<String> {
+    let gib = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
+    if requested == Int4Strips::Off {
+        return Some("off".to_string());
+    }
+    if !usable() {
+        return Some("only dense Qwen models with DFlash2 on use it".to_string());
+    }
+    if requested == Int4Strips::On {
+        let fits = model_io::LoadGuard::default().available(physical, 0) >= need;
+        return (!fits).then(|| {
+            format!(
+                "{:.1} GiB of weights do not fit in this Mac's memory",
+                gib(need)
+            )
+        });
+    }
+    if let Some(idle) = idle {
+        return Some(idle.to_string());
+    }
+    let committed = committed();
+    if model_io::resident_auto_headroom_fits(physical, committed, need) {
+        return None;
+    }
+    let reserve = model_io::RESIDENT_AUTO_HEADROOM_BYTES;
+    Some(match committed {
+        Some(held) => format!(
+            "not enough free memory: needs {:.1} GiB, {:.1} GiB of {:.0} GiB is in use",
+            gib(need.saturating_add(reserve)),
+            gib(held),
+            gib(physical)
+        ),
+        None => "memory in use could not be read".to_string(),
+    })
+}
+
+/// Whether this open has a use for strips: tied to the 8-row tile being on
 /// for the drafter's runs, because nothing else gains from the layout.
-pub(crate) fn wanted(
+fn usable(
     arch: &ArchConfig,
     index: &ResidentIndex,
     speculation: &DraftPolicies,
     folded: bool,
 ) -> bool {
     let env = |name: &str| std::env::var(name).ok();
-    if env("TURBOSPARK_INT4_STRIPS").as_deref() != Some("1") {
-        return false;
-    }
     let setting = int4_mma8_setting();
     let block = match speculation.dflash {
         DflashDraftPolicy::Off => return false,
         DflashDraftPolicy::Auto => crate::families::qwen::dflash_auto_block(setting, true),
         DflashDraftPolicy::Fixed(n) | DflashDraftPolicy::Dflash2(n) => n,
     };
+    // The split has no strip arm. It steps aside for a DFlash2 drafter unless
+    // this says otherwise, and a front end may turn it on after the open.
     let ane = cfg!(feature = "ane-prefill")
-        && !matches!(
-            env("TURBOSPARK_ANE_PREFILL").as_deref(),
-            None | Some("" | "0" | "off")
-        );
+        && env("TURBOSPARK_ANE_PREFILL_DFLASH").as_deref() == Some("1");
     arch.family == model_io::ModelFamily::QwenGdnDense
         && !folded
         && !matches!(speculation.mtp, MtpDraftPolicy::Fixed(_))
@@ -61,15 +207,6 @@ pub(crate) fn wanted(
         && env("TURBOSPARK_PREFILL_STEEL").as_deref() != Some("0")
         && !crate::real_forward_dispatch::tensor_ops()
         && !ane
-}
-
-/// Whether this Mac can hold the copy at all: installed memory less the
-/// reserve every load keeps. It does not read what other processes hold,
-/// because the switch is asked for by name. A default would have to
-/// (`model_io::resident_auto_headroom_fits`): this memory swaps, and a file
-/// mapping does not.
-pub(crate) fn fits(resident_bytes: u64) -> bool {
-    model_io::LoadGuard::default().available(gpu::physical_memory(), 0) >= resident_bytes
 }
 
 fn is_strip_shape(e: &ResidentIndexEntry) -> bool {
@@ -147,7 +284,7 @@ pub(crate) fn rearrange(
         .sum();
     let mut region = MmapMut::map_anon(total.max(ALIGN)).map_err(|e| {
         RealForwardError::Unsupported(format!(
-            "TURBOSPARK_INT4_STRIPS=1 needs {total} bytes for the rearranged weights: {e}"
+            "no memory for {total} bytes of rearranged weights: {e}"
         ))
     })?;
 
@@ -266,6 +403,45 @@ pub(crate) fn strip_matrix<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_needs_a_use_and_room_and_on_needs_only_the_mac() {
+        const GIB: u64 = 1 << 30;
+        let ask = |mode, idle, usable: bool, need: u64, physical: u64, held: Option<u64>| {
+            refusal(
+                mode,
+                idle,
+                || usable,
+                need * GIB,
+                physical * GIB,
+                || held.map(|h| h * GIB),
+            )
+        };
+        let auto = |idle, usable, held| ask(Int4Strips::Auto, idle, usable, 16, 36, held);
+        // 16 GiB of weights and the 5 GiB kept free, in 36 GiB.
+        assert_eq!(auto(None, true, Some(15)), None);
+        assert!(auto(None, true, Some(16))
+            .unwrap()
+            .contains("needs 21.0 GiB, 16.0 GiB of 36 GiB is in use"));
+        assert!(auto(None, true, None)
+            .unwrap()
+            .contains("could not be read"));
+        // Room, and nothing to use it for.
+        assert_eq!(auto(Some("sampled"), true, Some(1)).unwrap(), "sampled");
+        assert!(auto(None, false, Some(1)).unwrap().contains("DFlash2"));
+
+        // Asked for by name: other programs and idle runs do not matter.
+        let on = |usable, need| ask(Int4Strips::On, Some("sampled"), usable, need, 36, None);
+        assert_eq!(on(true, 32), None);
+        assert!(on(true, 33).unwrap().contains("do not fit"));
+        assert!(on(false, 1).is_some());
+        assert!(ask(Int4Strips::Off, None, true, 1, 36, Some(0)).is_some());
+
+        for mode in [Int4Strips::Off, Int4Strips::Auto, Int4Strips::On] {
+            assert_eq!(Int4Strips::parse(mode.as_str()), Some(mode));
+        }
+        assert_eq!(Int4Strips::parse("yes"), None);
+    }
 
     /// Every plain tensor keeps its bytes, every matrix in strips is what the
     /// packer makes of its row-major bytes, and nothing overlaps.

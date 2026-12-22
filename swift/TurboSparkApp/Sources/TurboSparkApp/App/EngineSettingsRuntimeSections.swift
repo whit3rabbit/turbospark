@@ -75,8 +75,51 @@ extension EngineSettingsPaneView {
                 .onChange(of: model.runtimeOptions.speculativeDrafter) { _, _ in
                     model.persistSettingsDebounced()
                 }
+
+                int4StripsRows
             }
         }
+    }
+
+    /// Beside the drafter it serves. The outcome is the loaded session's own
+    /// report, like the KV width's below.
+    @ViewBuilder
+    private var int4StripsRows: some View {
+        AppPicker(selection: $model.runtimeOptions.int4Strips) {
+            ForEach(AppInt4StripsOption.allCases) { opt in
+                Text(LocalizedStringKey(opt.menuLabel), bundle: .module).tag(opt)
+            }
+        } label: { Text("Faster DFlash2 Weights", bundle: .module) }
+        .settingsControl("Faster DFlash2 Weights", pane: .engine, timing: .modelReload)
+        .pickerStyle(.menu)
+        .onChange(of: model.runtimeOptions.int4Strips) { _, _ in
+            model.persistSettingsDebounced()
+        }
+
+        if let strips = model.session?.info.int4Strips {
+            LabeledContent {
+                Group {
+                    if strips.active {
+                        Text("Active", bundle: .module)
+                    } else if strips.requested != "off", let reason = strips.reason {
+                        HStack(spacing: 4) {
+                            Text("Off", bundle: .module)
+                            Text(verbatim: "(\(reason))")
+                        }
+                    } else {
+                        Text("Off", bundle: .module)
+                    }
+                }
+                .themedFont(.tiny, systemDesign: .monospaced)
+                .foregroundStyle(.appSecondary)
+            } label: {
+                Text("Resolved", bundle: .module)
+            }
+        }
+
+        Text("Keeps the weights of a Qwen 3.8 model rearranged in memory so DFlash2 runs faster. This takes as much memory as the model's size, and the model loads more slowly. Auto does it only when Temperature is 0 and enough memory is free as the model loads. Takes effect on the next model load.", bundle: .module)
+        .themedFont(.tiny)
+        .foregroundStyle(.appSecondary)
     }
 
     /// **READS BACK WHAT THE LOADED SESSION ACTUALLY RESOLVED, RATHER THAN

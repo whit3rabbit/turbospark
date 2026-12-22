@@ -285,6 +285,12 @@ impl RealForwardRunner {
         &self.expert_slot_wiring
     }
 
+    /// Whether this open holds its large INT4 weights in 64-row strips, and
+    /// why not (`docs/designs/int4-strips.md`).
+    pub fn int4_strips(&self) -> &crate::Int4StripsOutcome {
+        &self.int4_strips
+    }
+
     /// How many distinct sessions this runner may hold reusable KV/
     /// recurrent state for at once: the one LIVE session plus however many
     /// this opened with in its parked pool (`--session-slots`,

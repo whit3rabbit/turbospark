@@ -163,6 +163,8 @@ pub use gpu::submit_probe;
 pub use gpu::MetalCompilationStats;
 #[cfg(target_os = "macos")]
 pub use hidden_trunk::{HiddenTrunk, PrefixSnapshot, TrunkRow};
+#[cfg(target_os = "macos")]
+pub use int4_strips::{set_int4_strips, Int4Strips, Int4StripsOutcome};
 pub use power::{
     low_power_mode_enabled, memory_cap, memory_pressure, physical_memory, rate_control_for,
     recommended_max_working_set, resolve_profile, stepped_cap, thermal_cap, thermal_level,

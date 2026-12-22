@@ -35,7 +35,7 @@ carries over is in "What the audio ports add" below. Their own stories are in
 
 Added 2026-12-22, for DFlash2 only: the 8-row INT4 tile runs during speculative
 runs, about +10% decode at the median ("What the Splash comparison adds").
-Opt-in on top of it, `TURBOSPARK_INT4_STRIPS=1` rearranges the weights at open for
+On top of it, where enough memory is free, the weights are rearranged at open for
 another 10 to 13%, at 16 GiB of process memory on the 27B
 ([designs/int4-strips.md](designs/int4-strips.md)).
 

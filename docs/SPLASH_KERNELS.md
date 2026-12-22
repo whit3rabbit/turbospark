@@ -12,8 +12,9 @@ and what does an M1 or M2 need from this engine.
 - **The layout lever:** the M1/M2 port has nothing for a newer Mac, and its README says
   so. Splash's weight layout does. In a kernel bench it takes the 8-row INT4
   tile from about 1.25x of a one-row GEMV to about 1.03x. On the 27B it adds 10
-  to 13% to DFlash2 decode, for 16 GiB of process memory and a slower open. It is
-  opt-in: `TURBOSPARK_INT4_STRIPS=1` ([design](designs/int4-strips.md)).
+  to 13% to DFlash2 decode, for 16 GiB of process memory and a slower open. It turns
+  on by itself when DFlash2 will run and enough memory is free
+  ([rule](designs/int4-strips.md#when-it-turns-on)).
 - **M1/M2:** this engine had two of the failures the port documents. Both are
   handled now, by GPU family. **None of it has run on an M1 or M2.**
 
@@ -28,7 +29,7 @@ and what does an M1 or M2 need from this engine.
 
 | # | Idea | Status |
 |---|---|---|
-| 1 | Weights in 64-row strips, for the INT4 tile | **Opt-in**, rearranged at open: +10 to 13% DFlash2 decode, 16 GiB of process memory |
+| 1 | Weights in 64-row strips, for the INT4 tile | **Auto**, rearranged at open when memory allows: +10 to 13% DFlash2 decode, 16 GiB of process memory |
 | 2 | Flat verify only while a drafter is in use | **Default** for DFlash2 on dense Qwen: +10% decode at the median |
 | 3 | Report an aborted command buffer as an error | Adopted, every GPU |
 | 4 | Bound the length of a prefill command buffer | Adopted below Apple9 |

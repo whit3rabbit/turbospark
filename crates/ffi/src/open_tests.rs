@@ -267,6 +267,19 @@ fn adaptive_spellings_match_the_cli_and_are_bounded() {
     );
 }
 
+/// Absent is `off` here and `auto` for its neighbors: `auto` costs the
+/// weights' size in memory, so a host has to ask.
+#[test]
+fn int4_strips_defaults_to_off_and_rejects_typos() {
+    use runtime::Int4Strips::{Auto, Off, On};
+    assert_eq!(int4_strips(&None).unwrap(), Off);
+    for (spelling, mode) in [("auto", Auto), ("on", On), ("off", Off)] {
+        assert_eq!(int4_strips(&Some(spelling.to_string())).unwrap(), mode);
+    }
+    let error = int4_strips(&Some("1".to_string())).unwrap_err();
+    assert!(error.contains("int4Strips"), "{error}");
+}
+
 #[test]
 fn ane_prefill_mode_defaults_to_auto_and_rejects_typos() {
     assert_eq!(

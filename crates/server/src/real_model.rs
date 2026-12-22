@@ -296,6 +296,7 @@ impl RealChatModel {
         // with the CLI rather than reimplemented (`runtime::speculation_policy`)
         // -- two copies would name different causes the first time they
         // disagreed.
+        runtime::set_int4_strips(runtime::Int4Strips::Auto, None);
         let mut runner = RealForwardRunner::open_with_residency(
             model_dir,
             arch,
@@ -478,6 +479,12 @@ impl RealChatModel {
             true,
             runner.dflash_serving_block(),
         )?;
+        if choice.drafter.is_block_drafter()
+            && trunk_family.as_str() == "qwen35"
+            && matches!(plan, runtime::SpeculationPlan::Enabled { .. })
+        {
+            eprintln!("{}", runner.int4_strips());
+        }
         let block_drafter = runner.block_drafter_name();
         // Resolved HERE, before `runner` moves into the `Mutex` below, so
         // `ChatModel::vision` never has to lock for it: `has_vision_tower`

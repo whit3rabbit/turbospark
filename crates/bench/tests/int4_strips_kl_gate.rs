@@ -95,7 +95,11 @@ fn strips_stay_within_the_shipped_tiles_kl_bound() {
             dflash: DflashDraftPolicy::Auto,
         };
         let (runner, tok) = open_model_runner_speculative(&dir, SLOTS, policies).expect("open");
-        assert_eq!(runner.int4_strips(), strips, "the switch did not take");
+        assert_eq!(
+            runner.int4_strips().active,
+            strips,
+            "the switch did not take"
+        );
         (runner, tok)
     };
 
