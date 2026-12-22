@@ -52,6 +52,11 @@ when this file gets updated relative to the version bump and the tag.
   text-only with a warning that says vision is left out and why.
 - `turbospark-server` opens BERT embedding models (BGE, arctic-embed v1). It
   used to refuse them because their tokenizer has no chat tokens.
+- `turbospark-server` and the app's server open the catalog's EmbeddingGemma 2
+  Core ML models. They stopped with "tokenizer missing required special token:
+  <bos>", because those installs have no `tokenizer_config.json`.
+- `turbospark bench` says that releases do not include `turbospark-bench` and
+  how to build it, instead of advising a reinstall.
 - BERT and XLM-RoBERTa embedding models run on the portable encoder in
   `turbospark-embeddings`, with the same vectors as the scalar one. Passages
   run over 30 times faster, short queries several times faster. Text is cut to

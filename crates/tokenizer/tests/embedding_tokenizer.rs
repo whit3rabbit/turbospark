@@ -1,5 +1,6 @@
-//! `load_for_embeddings` opens BERT tables, which the chat loader refuses, and
-//! XLM-RoBERTa ones, which it takes for Mistral. It counts whole texts.
+//! `load_for_embeddings` opens BERT tables and EmbeddingGemma's bare
+//! `tokenizer.json`, which the chat loader refuses, and XLM-RoBERTa tables,
+//! which it takes for Mistral. It counts whole texts.
 
 use turbospark_tokenizer::MfTokenizer;
 
@@ -25,9 +26,13 @@ fn dir(tag: &str, cls: &str, sep: &str) -> std::path::PathBuf {
 
 #[test]
 fn encoder_tables_open_and_count_the_whole_text() {
-    for (tag, cls, sep) in [("bert", "[CLS]", "[SEP]"), ("xlmr", "<s>", "</s>")] {
+    for (tag, cls, sep) in [
+        ("bert", "[CLS]", "[SEP]"),
+        ("gemma", "<bos>", "<eos>"),
+        ("xlmr", "<s>", "</s>"),
+    ] {
         let d = dir(tag, cls, sep);
-        assert_eq!(MfTokenizer::load_from_dir(&d).is_err(), tag == "bert");
+        assert_eq!(MfTokenizer::load_from_dir(&d).is_err(), tag != "xlmr");
         let t = MfTokenizer::load_for_embeddings(&d).unwrap();
         assert_eq!(t.encode(&"fox ".repeat(20), false), [3; 20], "{tag}");
         assert_eq!(t.encode("fox", true), [3], "{tag}: no BOS to add");
