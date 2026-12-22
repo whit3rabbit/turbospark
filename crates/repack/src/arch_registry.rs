@@ -570,7 +570,7 @@ fn config_json_resolution(root: &serde_json::Value) -> Option<(&str, ModelFamily
 const FOREIGN_VISION_WRAPPERS: &[&str] = &[];
 
 /// True when `config.json`'s root `model_type` is a wrapper in
-/// [`FOREIGN_VISION_WRAPPERS`], whose tower must be dropped rather than
+/// `FOREIGN_VISION_WRAPPERS`, whose tower must be dropped rather than
 /// ingested as this port's own.
 pub fn has_foreign_vision_tower(root: &serde_json::Value) -> bool {
     root.get("model_type")
@@ -594,7 +594,7 @@ pub fn has_foreign_vision_tower(root: &serde_json::Value) -> bool {
 const HEADLESS_TTS_TRUNKS: &[(&str, ModelFamily)] = &[("fish_drama3", ModelFamily::QwenGdnMoe)];
 
 /// The root `model_type` when `config.json` names a model in
-/// [`HEADLESS_TTS_TRUNKS`], for a refusal that names it.
+/// `HEADLESS_TTS_TRUNKS`, for a refusal that names it.
 pub fn headless_tts_trunk_owner(root: &serde_json::Value) -> Option<&'static str> {
     let model_type = root.get("model_type").and_then(|v| v.as_str())?;
     HEADLESS_TTS_TRUNKS
@@ -603,7 +603,7 @@ pub fn headless_tts_trunk_owner(root: &serde_json::Value) -> Option<&'static str
         .map(|(owner, _)| *owner)
 }
 
-/// The refusal the generic text intake gives a [`HEADLESS_TTS_TRUNKS`]
+/// The refusal the generic text intake gives a `HEADLESS_TTS_TRUNKS`
 /// checkpoint: what it is, and where it installs instead.
 pub fn describe_headless_tts_trunk(owner: &str) -> String {
     format!(

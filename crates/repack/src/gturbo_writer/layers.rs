@@ -100,7 +100,7 @@ pub(crate) fn build_layer_file(
 /// Writes `packed_vision/{blobs.bin,layout.json}` (ROADMAP M-V3).
 ///
 /// The tower is ONE layer of `blocks.experts.len()` experts, so this is
-/// [`build_layer_file`] plus the two-key layout wrapper and nothing else.
+/// `build_layer_file` plus the two-key layout wrapper and nothing else.
 /// Written as its own small function rather than as a mode on
 /// `write_gturbo_install_impl`, because that one also writes
 /// `model_weights.bin` and `manifest.json` -- and the manifest has to be

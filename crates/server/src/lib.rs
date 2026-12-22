@@ -222,7 +222,7 @@ pub struct RouterOptions {
     pub api_key: Option<String>,
     /// Where request and generation events go. `None` (the default) means
     /// nothing is recorded and no event is even BUILT
-    /// ([`observe::record`]), which is what keeps every pre-observer caller
+    /// (`observe::record`), which is what keeps every pre-observer caller
     /// -- the whole integration suite among them -- on the exact path it had.
     pub observer: Option<Arc<dyn observe::ServerObserver>>,
 }

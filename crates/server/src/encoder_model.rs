@@ -1,8 +1,8 @@
-//! The real encoder embedding backend: a live `EncoderRunner` behind [`ChatModel`].
+//! The real encoder embedding backend: a live `TextEncoder` behind [`ChatModel`].
 
 use std::path::Path;
 
-use runtime::encoder::EncoderRunner;
+use runtime::encoder::TextEncoder;
 use runtime::{GenerationConfig, LogitProducer, RawDecodeProgress, RawDecodeResult, RuntimeError};
 use tokenizer::MfTokenizer;
 
@@ -11,7 +11,7 @@ use crate::model::ChatModel;
 /// A live encoder model for embedding generation.
 pub struct RealEncoderModel {
     tokenizer: MfTokenizer,
-    runner: EncoderRunner,
+    runner: TextEncoder,
     model_id: String,
 }
 
@@ -19,14 +19,14 @@ impl RealEncoderModel {
     /// Opens an encoder model from a directory containing `config.json`,
     /// `model.safetensors`, and `tokenizer.json`.
     pub fn open(model_dir: &Path) -> Result<Self, String> {
-        let runner = EncoderRunner::open(model_dir)?;
+        let runner = TextEncoder::open(model_dir)?;
         let model_id = model_dir
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("encoder")
             .to_string();
 
-        let tokenizer = MfTokenizer::load_from_dir(model_dir)
+        let tokenizer = MfTokenizer::load_for_embeddings(model_dir)
             .map_err(|e| format!("failed to load tokenizer from {}: {e}", model_dir.display()))?;
 
         Ok(Self {
@@ -48,11 +48,11 @@ impl ChatModel for RealEncoderModel {
     }
 
     fn vocab_size(&self) -> usize {
-        self.runner.config.vocab_size
+        self.runner.vocab_size()
     }
 
     fn max_context(&self) -> u32 {
-        self.runner.config.max_position_embeddings as u32
+        self.runner.max_tokens() as u32
     }
 
     fn model_id(&self) -> &str {

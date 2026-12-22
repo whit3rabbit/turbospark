@@ -11,7 +11,7 @@
 //! ```
 //!
 //! with `alpha / sqrt(r)` under rsLoRA. [`Lora`] holds the factors in f32
-//! and [`super::transformer::linear`] wraps each targeted projection in
+//! and `super::transformer::linear` wraps each targeted projection in
 //! [`super::transformer::Proj::Adapted`], which runs that sum. The base
 //! weights are never rewritten: merging into the bf16 checkpoint would round
 //! the delta onto bf16's grid, and the strength stays a per-request value.

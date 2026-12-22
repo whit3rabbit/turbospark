@@ -6,11 +6,11 @@
 //! - [`Catalog`] -- **what has been run here.** A curated table whose every
 //!   row names a repository and a revision that were streamed and generated
 //!   on real hardware, with the gate targets that assert it. Small by design.
-//! - [`probe`] -- **what COULD be run here.** Reads a header and decides:
+//! - [`probe()`] -- **what COULD be run here.** Reads a header and decides:
 //!   architecture, block types or affine width, expert granularity, tokenizer
 //!   sidecars. Costs KB and seconds, never a download. This is the layer that
 //!   scales past the table.
-//! - [`install`] -- **the walk**, once, instead of thirteen times. The shape
+//! - [`install()`] -- **the walk**, once, instead of thirteen times. The shape
 //!   every `crates/repack/tests/*_network.rs` file repeats by hand, with the
 //!   step order inverted so the cheap failures happen first.
 //!

@@ -37,10 +37,10 @@ final class ScriptedTransport: RemoteHTTPTransport, @unchecked Sendable {
     }
 
     func send(_ request: RemoteHTTPRequest) async throws -> RemoteHTTPResponse {
-        lock.lock()
-        recorded.append(request)
-        let index = recorded.count - 1
-        lock.unlock()
+        let index = lock.withLock {
+            recorded.append(request)
+            return recorded.count - 1
+        }
         let reply = handler(request, index)
         if reply.delayBeforeResponse > 0 {
             try await Task.sleep(nanoseconds: UInt64(reply.delayBeforeResponse * 1_000_000_000))

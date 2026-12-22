@@ -13,7 +13,7 @@
 //! - [`resample`]: mono resampling, linear and torchaudio-compatible sinc-Hann
 //!   polyphase.
 //! - [`fft`]: radix-2 FFT with a real-FFT wrapper.
-//! - [`stft`]: STFT and inverse with window-sum-of-squares normalization.
+//! - [`mod@stft`]: STFT and inverse with window-sum-of-squares normalization.
 //! - [`mel`]: mel filterbank construction and log-mel frontends.
 //! - [`nemo_mel`]: NeMo-compatible pre-emphasis and centered Slaney power-mel.
 //! - [`whisper`]: OpenAI Whisper log-mel filterbank and windowing frontend.

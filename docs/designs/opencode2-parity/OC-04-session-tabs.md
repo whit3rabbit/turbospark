@@ -29,8 +29,8 @@ background turns that make many-open-session tabs worth having.
 ## The Problem
 
 One chat selection is restored at launch
-([AppModel+Persistence.swift](swift/TurboSparkApp/Sources/TurboSparkApp/State/AppModel+Persistence.swift))
-and [SplitChatPanes.swift](swift/TurboSparkApp/Sources/TurboSparkApp/Generation/SplitChatPanes.swift)
+([AppModel+Persistence.swift](../../../swift/TurboSparkApp/Sources/TurboSparkApp/State/AppModel+Persistence.swift))
+and [SplitChatPanes.swift](../../../swift/TurboSparkApp/Sources/TurboSparkApp/Generation/SplitChatPanes.swift)
 can show several chats at once, but those are split panes, not tabs:
 there is no persisted open-tab set, no draft tab that holds unsent
 composer text across switches, no closed-tab stack or reopen, and no

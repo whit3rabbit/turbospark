@@ -3,7 +3,7 @@
 //! Computes 3D positional frequencies across temporal and spatial axes (t, h, w)
 //! with theta=256.0 and dimensions [32, 48, 48] (summing to head dimension 128).
 //! Unlike the vision encoder's NeoX pairing (which splits channels in halves),
-//! this rotary embedding rotates strictly adjacent pairs: (x[2k], x[2k + 1]).
+//! this rotary embedding rotates strictly adjacent pairs: `(x[2k], x[2k + 1])`.
 
 #![forbid(unsafe_code)]
 

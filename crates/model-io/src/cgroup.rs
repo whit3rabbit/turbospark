@@ -77,7 +77,7 @@ fn read_limit(path: &Path) -> Option<u64> {
     parse_limit(text.trim())
 }
 
-/// The value half of [`read_limit`], separated so the tests can hold it
+/// The value half of `read_limit`, separated so the tests can hold it
 /// without fixtures on disk.
 pub fn parse_limit(text: &str) -> Option<u64> {
     if text == "max" {

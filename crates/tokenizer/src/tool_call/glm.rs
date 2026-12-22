@@ -34,8 +34,8 @@ impl GlmToolCallParser {
         Self
     }
 
-    /// Parses ONE block's body -- the text between [`GLM_TOOL_CALL_OPEN_MARK`]
-    /// and [`GLM_TOOL_CALL_CLOSE_MARK`], bracketing stripped by the caller --
+    /// Parses ONE block's body -- the text between `GLM_TOOL_CALL_OPEN_MARK`
+    /// and `GLM_TOOL_CALL_CLOSE_MARK`, bracketing stripped by the caller --
     /// against an allowed set of tool names. The body is the function name
     /// followed by zero or more key/value pairs.
     ///

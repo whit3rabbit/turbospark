@@ -14,7 +14,7 @@ use crate::strings;
 /// Core ML EmbeddingGemma 2 export (recognized by its file layout).
 #[cfg(target_os = "macos")]
 enum EmbeddingBackend {
-    Encoder(Box<runtime::EncoderRunner>),
+    Encoder(Box<runtime::TextEncoder>),
     Gemma2(Box<runtime::coreml::EmbeddingGemma2CoreMl>),
 }
 
@@ -28,7 +28,7 @@ impl EmbeddingBackend {
             return runtime::coreml::EmbeddingGemma2CoreMl::open(dir, &opts)
                 .map(|m| Self::Gemma2(Box::new(m)));
         }
-        runtime::EncoderRunner::open(dir).map(|r| Self::Encoder(Box::new(r)))
+        runtime::TextEncoder::open(dir).map(|r| Self::Encoder(Box::new(r)))
     }
 
     /// The files whose size and mtime decide whether the cached model is

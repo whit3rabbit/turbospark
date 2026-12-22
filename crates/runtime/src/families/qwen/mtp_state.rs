@@ -374,7 +374,7 @@ impl MtpState {
     /// `position` ARGUMENT (`position + 1`) and never from this cursor. A step
     /// taken PAST the cursor attends over rows nobody has written; a step
     /// taken BEHIND it silently re-drafts history. Neither is an error on its
-    /// own, which is why [`RealForwardRunner::mtp_step`] checks it.
+    /// own, which is why `RealForwardRunner::mtp_step` checks it.
     pub(crate) fn kv_position(&self) -> usize {
         self.kv.position()
     }
@@ -464,7 +464,7 @@ impl MtpDraftPolicy {
 /// design** (`crates/repack/CLAUDE.md`): the answer is the bytes, so nothing
 /// can claim a head the install does not have, and a hand-edited manifest
 /// cannot lie about it. It is also the whole of the detection story -- the
-/// head's other tensors are checked in [`MtpState::build`], where a partial
+/// head's other tensors are checked in `MtpState::build`, where a partial
 /// head is an error rather than a reason to decline.
 pub fn install_has_mtp_head(index: &ResidentIndex) -> bool {
     index.entries.contains_key(FC)

@@ -147,7 +147,7 @@ pub fn llama_factor_values(bytes: &[u8], arch: &ArchConfig) -> Result<Vec<f32>, 
 
 /// The pure check: `pairs = full_head_dim / 2` little-endian f32 values, the
 /// first `partial_rotary_factor * pairs` exactly 1.0 and the rest at or
-/// above [`UNROTATED_FACTOR_FLOOR`].
+/// above `UNROTATED_FACTOR_FLOOR`.
 pub fn zero_tail_pattern(bytes: &[u8], arch: &ArchConfig) -> Result<(), String> {
     let pairs = usize::try_from(arch.full_head_dim / 2).map_err(|_| "negative head dim")?;
     let rotated_f = arch.partial_rotary_factor * pairs as f64;

@@ -200,7 +200,7 @@ pub fn resident_auto_headroom_fits(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ExpertCacheSlots {
     /// Exactly this many slots per layer, whatever the machine looks like.
-    /// What every measuring harness passes -- see the note on [`resolve`].
+    /// What every measuring harness passes -- see the note on `resolve`.
     Fixed(usize),
     /// Size against the machine at open. Never resolves below
     /// [`DEFAULT_CACHE_SLOTS`].
@@ -287,7 +287,7 @@ fn auto_slots(physical_bytes: u64, resident_bytes: u64, bytes_per_slot: u64) -> 
     )
 }
 
-/// [`auto_slots`] at an explicit budget share.
+/// `auto_slots` at an explicit budget share.
 fn auto_slots_at(
     physical_bytes: u64,
     resident_bytes: u64,

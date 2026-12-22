@@ -755,7 +755,7 @@ fn assert_tape_view(
 
 /// The prefill recurrence with (RECORD, WRITE_STATE) baked (true, false):
 /// identical y, no state write-back, per-row `delta` recorded to
-/// `delta_tape`. See [`delta_prefill_lazy_pipeline`] and
+/// `delta_tape`. See `delta_prefill_lazy_pipeline` and
 /// [`encode_gdn_state_fold`].
 #[allow(clippy::too_many_arguments)]
 pub fn encode_gdn_delta_prefill_lazy(

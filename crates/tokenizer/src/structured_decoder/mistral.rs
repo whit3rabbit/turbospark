@@ -5,7 +5,7 @@
 //! is ordinary text that runs to end of turn. That inverts the Gemma/ChatML
 //! span shape this decoder's default arm is built around -- there the end id
 //! arrives mid-stream and the span closes on it -- so the arm buffers every
-//! id after the marker and the call is emitted from [`Self::finish`], the
+//! id after the marker and the call is emitted from `Self::finish`, the
 //! same terminator-blind route Harmony takes (crate Gotcha 49): end of turn
 //! is `</s>`, a stop token, so `run_raw_completion` breaks before the
 //! progress callback and no consume path could ever see the terminator.

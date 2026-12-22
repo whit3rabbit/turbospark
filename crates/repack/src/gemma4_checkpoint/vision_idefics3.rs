@@ -53,7 +53,7 @@ pub const IDEFICS3_TOWER_PREFIX: &str = "vision_model.";
 /// refused by name.
 pub const IDEFICS3_PROJECTOR_PREFIX: &str = "connector.modality_projection.proj.";
 
-/// The connector's container prefix, what [`classify_for_family`] buckets as
+/// The connector's container prefix, what `classify_for_family` buckets as
 /// the tower beside [`IDEFICS3_TOWER_PREFIX`]. Everything under it that is
 /// not [`IDEFICS3_PROJECTOR_PREFIX`]weight is refused by name.
 pub const IDEFICS3_CONNECTOR_PREFIX: &str = "connector.";

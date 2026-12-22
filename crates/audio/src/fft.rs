@@ -67,7 +67,7 @@ impl ComplexF32 {
 enum ComplexFft {
     Radix2 {
         bitrev: Vec<usize>,
-        /// Per-stage contiguous twiddle slices: stage tables[s][j] ==
+        /// Per-stage contiguous twiddle slices: stage `tables[s][j]` ==
         /// twiddle[j * stride] (plus the conjugated set for the inverse).
         /// The gather `twiddle[j * stride]` inside the butterfly loop is
         /// the kernel's worst cache behavior; flattening it per stage
@@ -85,7 +85,7 @@ enum ComplexFft {
         /// Radix-2 tables for the length-L transforms.
         l_bitrev: Vec<usize>,
         /// The forward spectrum of B, the wrapped conjugate chirp, constant
-        /// for the plan: B[m] = conj(chirp[m]) folded to L - m. Computed
+        /// for the plan: `B[m] = conj(chirp[m])` folded to L - m. Computed
         /// once at construction; every call would otherwise rebuild B and
         /// transform it again, one extra length-L FFT per invocation.
         b_spectrum: Vec<ComplexF32>,

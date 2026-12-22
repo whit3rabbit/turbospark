@@ -5,7 +5,7 @@
 //! then log scale, with its per-band area normalization). Bin frequencies
 //! run `k * sample_rate / fft_size` for `k` in `[0, fft_size / 2]`.
 //!
-//! [`mel_spectrogram`] frames with the [`crate::stft`] conventions, applies
+//! [`mel_spectrogram`] frames with the [`mod@crate::stft`] conventions, applies
 //! the windowed FFT, squares (or takes the magnitude per `power`), and
 //! projects each frame onto the filterbank. [`log_mel_spectrogram`] adds
 //! the `log10(max(x, floor))` compression. The whisper-specific peak clamp

@@ -88,7 +88,7 @@ const THREADS_PER_GROUP: u64 = 256;
 /// MXFP4 included), for a caller that needs to reflect one of ITS
 /// functions' `RoutedBlobs` argument-buffer layout rather than the vendored
 /// pair's (S7: `RoutedBlobsBuffer::new_for`/`bind_for` in
-/// [`crate::moe_decode`]). Any one of this library's entry points reflects
+/// `crate::moe_decode`). Any one of this library's entry points reflects
 /// the same layout, since they share one struct declaration in one
 /// compilation -- see this module's own doc comment for the concatenation.
 pub fn moe_gguf_source() -> &'static str {

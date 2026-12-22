@@ -14,7 +14,7 @@
 //! cache. That mask differs from the engine's rotating-ring window
 //! (which assumes the ring was trimmed to the window), so this module
 //! implements the forward itself instead of reusing
-//! [`crate::lm::engine::Attention`].
+//! `crate::lm::engine::Attention`.
 //!
 //! All tensor names are loaded prefix-free through the absolute accessors;
 //! the family passes the full checkpoint prefix (`model.model.` for the

@@ -20,7 +20,7 @@ use crate::gemma4_checkpoint::Gemma4Error;
 ///
 /// The Pixtral tower (`vision_config`) is ignored here. The MTP head
 /// (`mtp_config`) adds nothing to the result, because the head takes every
-/// shape from the trunk: [`check_mtp_config`] refuses one that does not.
+/// shape from the trunk: `check_mtp_config` refuses one that does not.
 pub fn parse_mistral_large5_config(json: &str) -> Result<ArchConfig, Gemma4Error> {
     let cfg = |m: String| Gemma4Error::Config(m);
     let root: serde_json::Value = serde_json::from_str(json).map_err(|e| cfg(e.to_string()))?;

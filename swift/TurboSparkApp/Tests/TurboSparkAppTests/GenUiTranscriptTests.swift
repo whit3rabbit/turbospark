@@ -340,7 +340,7 @@ final class GenUiTranscriptTests: XCTestCase {
 
     private func hostTranscript(
         model: AppModel, scheme: ColorScheme, width: CGFloat, largeText: Bool = false,
-        messages: [AppChatMessage] = transcript
+        messages: [AppChatMessage]? = nil
     ) async throws -> NSHostingView<AnyView> {
         var theme = ResolvedAppTheme.resolve(manager: AppearanceManager.shared, colorScheme: scheme)
         if largeText {
@@ -348,7 +348,7 @@ final class GenUiTranscriptTests: XCTestCase {
             theme.codeFontDescriptor.size = 18
         }
         let content = VStack(alignment: .leading, spacing: 16) {
-            ForEach(messages) { message in
+            ForEach(messages ?? Self.transcript) { message in
                 MessageRowView(model: model, message: message)
             }
         }

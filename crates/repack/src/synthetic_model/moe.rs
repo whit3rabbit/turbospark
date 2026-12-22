@@ -141,7 +141,7 @@ pub fn build_synthetic_gemma4_moe_streamed_install(
 /// [`super::dense::build_synthetic_gemma4_install`] (dense q/k/o projections, no
 /// separate V weights since `attention_k_eq_v`), but each layer's FFN is
 /// `num_experts` independently-weighted experts of width
-/// [`INTERMEDIATE_SIZE`] selected `top_k` at a time by a router GEMV — no
+/// `INTERMEDIATE_SIZE` selected `top_k` at a time by a router GEMV — no
 /// dense/shared FFN branch is written (`crates/runtime`'s
 /// `RealForwardRunner` runs routed-only when `num_experts > 0`; real
 /// Gemma 4 sums a dense branch alongside the routed one, which this port

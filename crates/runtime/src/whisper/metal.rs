@@ -744,7 +744,7 @@ impl WhisperMetalEngine {
     /// because it is one `d_model`-wide vector and the embedding doubles as
     /// the logits weight) and `dec_positions` the decoder's sinusoidal table
     /// (`[max_target_positions, d_model]`). Leaves the updated stream in
-    /// `dec_hidden`; call [`Self::logits`] for the vocab projection.
+    /// `dec_hidden`; call `Self::logits` for the vocab projection.
     pub fn step_with_logits(
         &mut self,
         embed_table: &[f32],

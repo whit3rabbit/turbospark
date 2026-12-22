@@ -3,6 +3,7 @@
 //! Executes bidirectional encoder models to produce dense vector embeddings
 //! for semantic search, retrieval, and similarity calculation.
 
+mod text_encoder;
 pub mod weights;
 
 use std::path::Path;
@@ -16,6 +17,7 @@ use compute::encoder::{
 };
 use model_io::encoder_config::EncoderConfig;
 use model_io::safetensors::SafetensorsFile;
+pub use text_encoder::TextEncoder;
 use tokenizer::Tokenizer;
 use weights::EncoderWeights;
 
@@ -90,7 +92,10 @@ pub fn check_encoder_dir(model_dir: &Path) -> Result<&'static str, String> {
     Ok(model_type)
 }
 
-/// Runtime runner for BERT / XLM-RoBERTa encoder embedding models.
+/// Scalar, single-threaded reference for BERT / XLM-RoBERTa encoders. The
+/// server and the app use [`TextEncoder`], which is over 30 times faster;
+/// tests hold the two to the same vectors. Its text entry points keep
+/// whatever truncation and padding `tokenizer.json` sets.
 pub struct EncoderRunner {
     pub config: EncoderConfig,
     pub weights: EncoderWeights,

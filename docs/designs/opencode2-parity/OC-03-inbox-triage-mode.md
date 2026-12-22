@@ -29,7 +29,7 @@ today and gains live rows when they land.
 ## The Problem
 
 The sidebar groups chats into time buckets
-([ChatSidebarView.swift](swift/TurboSparkApp/Sources/TurboSparkApp/Generation/ChatSidebarView.swift)),
+([ChatSidebarView.swift](../../../swift/TurboSparkApp/Sources/TurboSparkApp/Generation/ChatSidebarView.swift)),
 which answers "what did I do recently" but not "what needs me". With
 concurrent chats (ZP-23 adopted) and unattended turns, a user returning
 to the app must hunt across rows for the chat that is waiting on an

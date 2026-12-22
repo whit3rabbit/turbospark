@@ -1,4 +1,4 @@
-//! What to suggest first, once [`super::fit`] has said what fits.
+//! What to suggest first, once [`mod@super::fit`] has said what fits.
 //!
 //! ## Provenance
 //!
@@ -123,7 +123,7 @@ impl Key {
 /// Ported from shoehorn, where it spots a repository whose full-precision
 /// source is a small draft companion rather than the named model. It does the
 /// same job here against a QUANTIZED artifact, which is why
-/// [`SUSPICIOUS_BYTES_PER_PARAM`] is what it is rather than upstream's 0.3 of
+/// `SUSPICIOUS_BYTES_PER_PARAM` is what it is rather than upstream's 0.3 of
 /// a 2-bytes-per-parameter source.
 pub fn name_params_hint(repo: &str) -> Option<f64> {
     let s = repo.as_bytes();

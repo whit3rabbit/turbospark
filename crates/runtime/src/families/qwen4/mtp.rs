@@ -47,7 +47,7 @@
 //!
 //! # Plain rounds (adaptive depth 0)
 //!
-//! An adaptive run (`EstimatedDepth`, priced by [`qwen4_depth_costs`]) may
+//! An adaptive run (`EstimatedDepth`, priced by `qwen4_depth_costs`) may
 //! decode a round with no draft: the trunk's `produce` alone. The head must
 //! still write its row at `base - 1`, pairing the trunk's `h` there (row 0
 //! of `wide_x` at the round's start, which that `produce` overwrites) with

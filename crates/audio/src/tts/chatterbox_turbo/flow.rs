@@ -9,7 +9,7 @@
 //!
 //! Structure: tokens embed (vocab clipped) and, concatenated with the
 //! reference prompt tokens, run through the conformer encoder
-//! ([`conformer`]) that doubles the frame rate; a linear projects to 80
+//! (`conformer`) that doubles the frame rate; a linear projects to 80
 //! mel dims; and the diffusers-style U-Net estimator (causal
 //! conv-LayerNorm-Mish resnet blocks, bidirectional self-attention
 //! transformer blocks with exact-erf GELU feed-forwards, one down

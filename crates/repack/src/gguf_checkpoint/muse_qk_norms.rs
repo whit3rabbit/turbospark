@@ -68,7 +68,7 @@ pub fn verify_plan(
 }
 
 /// The pure check: `head_dim` little-endian f32 values, all equal to
-/// [`QK_SCALE_FACTOR`] for Q or 1.0 for K.
+/// `QK_SCALE_FACTOR` for Q or 1.0 for K.
 pub fn constant_vector(bytes: &[u8], head_dim: usize, is_q: bool) -> Result<(), String> {
     if bytes.len() != head_dim * 4 {
         return Err(format!(

@@ -1,7 +1,7 @@
 //! Affine int4/int8 groupwise quantization reference (MLX `affine` layout).
 //!
 //! Ported from `Infrastructure/ModelIO/Quantization.swift`. BF16 scale/bias
-//! per group of [`GROUP_SIZE`] elements are carried as raw `u16` bit patterns
+//! per group of `GROUP_SIZE` elements are carried as raw `u16` bit patterns
 //! (top 16 bits of the FP32 word) so the same buffer shape matches what the
 //! GPU kernels read as `device const bfloat*`.
 

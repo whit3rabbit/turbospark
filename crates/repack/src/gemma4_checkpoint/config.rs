@@ -459,10 +459,8 @@ pub fn muse_glimmer_quantized_tower_module(
 /// checkpoint. An install that carries the tower refuses a quantized one by
 /// name, because the Muse tower is read from BF16 weights only.
 ///
-/// Override keys are renamed as [`muse_canonical_name`] renames the header,
+/// Override keys are renamed as `muse_canonical_name` renames the header,
 /// so a bare `lm_head` override reaches the tensor the walk looks up.
-///
-/// [`muse_canonical_name`]: super::classify::muse_canonical_name
 pub fn parse_muse_glimmer_quantization(
     json: &str,
     with_vision: bool,

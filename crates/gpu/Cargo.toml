@@ -22,6 +22,11 @@ path = "src/lib.rs"
 
 [dependencies]
 foundation = { package = "turbospark-core", path = "../core", version = "0.18.0" }
+[build-dependencies]
+sha2 = "0.10"
+syn = { version = "2", features = ["full", "visit"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
 # Real (non-dev) dependency since the TurboQuant KV-cache feature: the
 # Lloyd-Max codebook, sign vectors and midpoints this crate's
 # `kv_quant_tables.rs` builds at open are host-side computation with no
@@ -31,14 +36,9 @@ foundation = { package = "turbospark-core", path = "../core", version = "0.18.0"
 # kernels validating a Metal dispatch); this one builds real runtime state.
 # So does `lamq.rs`: the LookAtMyQuant Hadamard factors come from
 # `turbospark_compute::lamq` (one construction, not a second copy).
-
+# macOS-only like every module that uses it: elsewhere this crate is an
+# empty shell and cargo reports the dependency as unused.
 turbospark-compute = { path = "../compute", version = "0.18.0" }
-
-[build-dependencies]
-sha2 = "0.10"
-syn = { version = "2", features = ["full", "visit"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
 metal = "0.33"
 half = "2"
 model_io = { package = "turbospark-model-io", path = "../model-io", version = "0.18.0" }

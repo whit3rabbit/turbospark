@@ -72,7 +72,7 @@
 //!   own current position) and the pooled key (at its block's FIRST
 //!   token's ABSOLUTE position, i.e. `key_start_position + block_index *
 //!   compress_ratio` if the visible window does not start at position 0).
-//! - **[`rope_neox_subdim`](crate::rope::rope_neox_subdim) takes ONE shared
+//! - **[`crate::rope::rope_neox_subdim`] takes ONE shared
 //!   position for its whole call**, because every other caller in this
 //!   crate rotates a batch of rows that share a position (one token's
 //!   heads, or one prefill step's rows at one position each via
@@ -85,7 +85,7 @@
 //!   host-precomputed shared cos/sin table).
 //!
 //! No new kernel-shaped function is added here for norm or RoPE, since
-//! both already exist and are correct as called; [`the_full_indexer_chain_composes`]
+//! both already exist and are correct as called; `the_full_indexer_chain_composes`
 //! in this module's tests demonstrates the composition end to end against a
 //! hand-checked example.
 
@@ -184,7 +184,7 @@ pub fn score_blocks(q: &[f32], pooled: &[f32], num_heads: usize, head_dim: usize
 /// generally cannot matter, because nothing is excluded. This is not
 /// special-cased in the implementation; it falls out of `chosen_count ==
 /// num_complete_blocks` selecting the whole score vector regardless of
-/// order, and [`below_budget_selects_every_token`] pins it as a property
+/// order, and `below_budget_selects_every_token` pins it as a property
 /// rather than trusting the arithmetic to keep working.
 ///
 /// A tie in score is broken by BLOCK INDEX (earlier block wins ties, via a

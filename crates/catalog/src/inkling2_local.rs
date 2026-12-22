@@ -164,7 +164,7 @@ pub(crate) fn inkling2_install_estimate(whole_file_format: bool, source_bytes: u
     }
 }
 
-/// [`inkling2_install_estimate`] for a source on disk.
+/// `inkling2_install_estimate` for a source on disk.
 pub fn inkling2_local_required_bytes(source: &Inkling2LocalSource) -> u64 {
     let packed = matches!(
         source,

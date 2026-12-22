@@ -487,7 +487,7 @@ pub struct MfTokenizer {
     /// header and `<|end|>` closes a whole message, with `<|message|>`
     /// between them. Both are [`NO_SUCH_TOKEN_ID`] for every other dialect
     /// here, whose channels either bracket (Gemma) or are plain text
-    /// (DeepSeek). Read by [`crate::structured_decoder`]"'"s Harmony arm.
+    /// (DeepSeek). Read by `crate::structured_decoder`"'"s Harmony arm.
     pub message_start_id: i32,
     pub message_end_id: i32,
     pub think_start_id: Option<i32>,
@@ -601,6 +601,45 @@ impl MfTokenizer {
         Self::new(tokenizer, &config, chat_template_source, &extra_eos)
     }
 
+    /// Load the `tokenizer.json` of a text encoder (BERT, XLM-RoBERTa) for
+    /// counting tokens. Such a table frames no chat, so no dialect is
+    /// probed: the Gemma fallback would demand turn tokens it does not
+    /// have. Every chat token id is [`NO_SUCH_TOKEN_ID`]. The file's own
+    /// truncation and padding are cleared, since both would miscount.
+    pub fn load_for_embeddings(dir: &Path) -> Result<Self, TokenizerError> {
+        let invalid = |e: tokenizers::Error| TokenizerError::InvalidChatTemplate(e.to_string());
+        let mut tokenizer = Tokenizer::from_file(dir.join("tokenizer.json")).map_err(invalid)?;
+        tokenizer.with_padding(None);
+        tokenizer.with_truncation(None).map_err(invalid)?;
+        let none = NO_SUCH_TOKEN_ID;
+        let resolved = resolve::Resolved {
+            bos_id: none,
+            bos_prefix_id: None,
+            eos_id: none,
+            pad_id: none,
+            end_of_turn_id: none,
+            tool_call_start_id: none,
+            tool_call_end_id: none,
+            tool_response_id: none,
+            tool_response_end_id: none,
+            tool_call_stop_id: none,
+            channel_start_id: none,
+            channel_end_id: none,
+            message_start_id: none,
+            message_end_id: none,
+            think_start_id: None,
+            think_end_id: None,
+            stop_token_ids: Default::default(),
+            vocab_size: tokenizer.get_vocab_size(true),
+        };
+        Ok(Self::assemble(
+            tokenizer,
+            ChatDialect::Gemma,
+            resolved,
+            None,
+        ))
+    }
+
     fn new(
         tokenizer: Tokenizer,
         config: &TokenizerConfig,
@@ -628,8 +667,22 @@ impl MfTokenizer {
                 resolved.stop_token_ids.insert(id as i32);
             }
         }
+        Ok(Self::assemble(
+            tokenizer,
+            dialect,
+            resolved,
+            chat_template_source,
+        ))
+    }
+
+    fn assemble(
+        tokenizer: Tokenizer,
+        dialect: ChatDialect,
+        resolved: resolve::Resolved,
+        chat_template_source: Option<String>,
+    ) -> Self {
         let hidden_special_ids = hidden_special_ids(&tokenizer);
-        Ok(Self {
+        Self {
             dialect,
             bos_id: resolved.bos_id,
             bos_prefix_id: resolved.bos_prefix_id,
@@ -654,7 +707,7 @@ impl MfTokenizer {
             image_part_marker: None,
             string_content_as_parts: false,
             hidden_special_ids,
-        })
+        }
     }
 
     /// Make every multimodal message render as a STRING, each image part
@@ -697,7 +750,7 @@ impl MfTokenizer {
     /// Decode token IDs to text. `skip_special_tokens` strips BOS/EOS/turn
     /// markers from the output.
     ///
-    /// The tokens in [`VISIBLE_PROTOCOL_TOKENS`] are kept even when skipping:
+    /// The tokens in `VISIBLE_PROTOCOL_TOKENS` are kept even when skipping:
     /// every other special token is dropped and the rest decoded verbatim,
     /// which is what skipping means token by token.
     pub fn decode(&self, ids: &[i32], skip_special_tokens: bool) -> String {

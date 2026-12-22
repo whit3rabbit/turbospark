@@ -279,9 +279,9 @@ fn top_k(logits: &[LogitValue], k: usize) -> (Vec<TokenId>, Vec<f32>) {
     (idx.into_iter().map(|i| i as TokenId).collect(), val)
 }
 
-/// [`top_k`] plus the non-finite refusal in one scan. `Err(i)` is the FIRST
+/// `top_k` plus the non-finite refusal in one scan. `Err(i)` is the FIRST
 /// non-finite id, the same one a separate `position` pass would name. A
-/// finite row returns exactly what [`top_k`] returns: the compare is the
+/// finite row returns exactly what `top_k` returns: the compare is the
 /// same expression on the same values, and the finite check only reads.
 pub(crate) fn top_k_finite(
     logits: &[LogitValue],

@@ -87,7 +87,7 @@ pub unsafe extern "C" fn ts_image_installed_in_json(
 
 /// Deletes one valid image-generation install of This Mac by path or
 /// unambiguous alias. A library's image is deleted by its install id
-/// ([`ts_image_delete_install`]). Refused as `busy` while an install or a
+/// (`ts_image_delete_install`). Refused as `busy` while an install or a
 /// move runs.
 #[no_mangle]
 pub unsafe extern "C" fn ts_image_delete(identifier: *const c_char) -> c_int {
@@ -121,7 +121,7 @@ pub unsafe extern "C" fn ts_image_install(
 }
 
 /// [`ts_image_install`] into the library `options_json` names
-/// (`{"library": "<id>"}`; see [`destination`]).
+/// (`{"library": "<id>"}`; see `destination`).
 #[no_mangle]
 pub unsafe extern "C" fn ts_image_install_with_options(
     alias: *const c_char,
@@ -222,7 +222,7 @@ unsafe fn destination(options_json: *const c_char) -> Result<Option<String>, (c_
 /// Deletes an installed model of This Mac by alias and drops its directory.
 /// An alias held by an install in a library is refused as `use_install_id`:
 /// an alias says nothing of where the install is, and a library's install is
-/// deleted by [`ts_model_delete_install`], which places it where its library
+/// deleted by `ts_model_delete_install`, which places it where its library
 /// is now. Refused as `busy` while an install or a move runs.
 #[no_mangle]
 pub unsafe extern "C" fn ts_model_delete(alias: *const c_char) -> c_int {
@@ -648,7 +648,7 @@ pub unsafe extern "C" fn ts_install(
 }
 
 /// [`ts_install`] into the library `options_json` names
-/// (`{"library": "<id>"}`; see [`destination`]).
+/// (`{"library": "<id>"}`; see `destination`).
 #[no_mangle]
 pub unsafe extern "C" fn ts_install_with_options(
     alias: *const c_char,
@@ -761,7 +761,7 @@ pub unsafe extern "C" fn ts_install_repo(
 }
 
 /// [`ts_install_repo`] into the library `options_json` names
-/// (`{"library": "<id>"}`; see [`destination`]).
+/// (`{"library": "<id>"}`; see `destination`).
 #[no_mangle]
 pub unsafe extern "C" fn ts_install_repo_with_options(
     repo: *const c_char,

@@ -865,7 +865,7 @@ pub struct ServerOptions {
     pub prefix_reuse: Option<bool>,
     /// Optional embedding model (.safetensors directory or alias) to attach at startup.
     pub embedding_model: Option<String>,
-    /// Optional Hugging Face mirror endpoint (e.g. https://hf-mirror.com).
+    /// Optional Hugging Face mirror endpoint (e.g. <https://hf-mirror.com>).
     pub hf_endpoint: Option<String>,
     /// Deployment-wide default system prompt for requests that carry no system or
     /// developer message of their own (turbospark-server --system).

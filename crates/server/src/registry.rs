@@ -492,7 +492,7 @@ pub fn resolve_among(models: &[Arc<dyn ChatModel>], requested: Option<&str>) -> 
 }
 
 /// Resolves `requested` against a slice of attached models for an embedding
-/// request. See [`resolve_capability`] for the shared policy; scoped here to
+/// request. See `resolve_capability` for the shared policy; scoped here to
 /// the embedding-capable subset, which is what lets a caller asking for a
 /// well-known default name (`"text-embedding-3-small"`, `"bge-small"`, ...)
 /// reach the one attached embedding model whatever name it actually carries.

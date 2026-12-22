@@ -903,11 +903,12 @@ cannot be checked from here.
     working file kept outside the repository.
 *   turbospark#329 (lab tooling), merged into `main` on 2026-11-26. turbospark#330
     (first pass) is this branch.
-*   [speedup-spec.md](speedup-spec.md): speculative decoding
-*   [speedup-moek.md](speedup-moek.md): MoE compute
-*   [speedup-moem.md](speedup-moem.md): MoE streaming and memory
-*   [speedup-serv.md](speedup-serv.md): serving, caching and prefill
-*   [speedup-qfam.md](speedup-qfam.md): quantization, families and media
+*   Sibling design records, not in this repository:
+    *   `speedup-spec.md`: speculative decoding
+    *   `speedup-moek.md`: MoE compute
+    *   `speedup-moem.md`: MoE streaming and memory
+    *   `speedup-serv.md`: serving, caching and prefill
+    *   `speedup-qfam.md`: quantization, families and media
 
 ## Detailed Implementation Plan
 

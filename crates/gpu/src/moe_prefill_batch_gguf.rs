@@ -84,7 +84,7 @@ const THREADS_PER_GROUP: u64 = 256;
 const USE_SILU: bool = true;
 
 /// Allocates the wide routed-blobs argument buffer this pair reads,
-/// encoded by [`PHASE1_MXFP4`] out of [`SOURCE`].
+/// encoded by `PHASE1_MXFP4` out of `SOURCE`.
 ///
 /// A convenience over [`RoutedBlobsWideBuffer::new_for`] so no caller has
 /// to remember which of the two libraries and which function name go

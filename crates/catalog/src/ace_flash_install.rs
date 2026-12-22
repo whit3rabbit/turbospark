@@ -24,7 +24,7 @@ pub const ALIAS: &str = "ace-music-v1-flash-4bit";
 pub const FAMILY: &str = "ace_flash";
 /// The manifest's name for this conversion.
 pub const TOOL: &str = "ace_flash_intake";
-/// Bumped when the conversion's output or [`SOURCES`] changes, so an older
+/// Bumped when the conversion's output or `SOURCES` changes, so an older
 /// receipt is recognised instead of trusted.
 pub const TOOL_VERSION: u32 = 1;
 

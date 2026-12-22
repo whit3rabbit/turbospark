@@ -23,7 +23,7 @@ answer, error) delivered through UserNotifications when no app window is
 focused, each event with an on/off toggle and an optional system sound,
 plus click-through that focuses the window and selects the chat. The
 dock-badge half of the same gap is already in the
-[desktop-shell-hardening](../../../.kiro/specs/desktop-shell-hardening/brief.md)
+desktop-shell-hardening
 spec; the in-window sidebar row states are
 [ZP-02](../zcode-parity/ZP-02-unread-pending-badges.md). This draft owns
 the out-of-app delivery channel.
@@ -33,7 +33,7 @@ the out-of-app delivery channel.
 TurboSpark's agents run locally and unattended, and nothing tells the
 user when a background turn finishes or blocks. `UserNotifications` is
 used only inside automation executors
-([AutomationExecutors.swift](swift/TurboSparkApp/Sources/TurboSparkApp/Tools/Automation/AutomationExecutors.swift));
+([AutomationExecutors.swift](../../../swift/TurboSparkApp/Sources/TurboSparkApp/Tools/Automation/AutomationExecutors.swift));
 there are no sound assets, no per-event settings in the General pane,
 and no dock badge or attention request on turn completion. OpenCode's
 answer is a per-event toggle matrix with sounds, delivered only when no

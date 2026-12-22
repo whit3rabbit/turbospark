@@ -269,17 +269,17 @@ final class HubSearchTests: XCTestCase {
         let empty = try okPage(repos: [])
         let controller = HubSearchController(
             searcher: { _, sort, format, refresh in
-                seen.lock.lock(); seen.value = (sort, format, refresh); seen.lock.unlock()
+                seen.lock.withLock { seen.value = (sort, format, refresh) }
                 return empty
             },
             checker: { _ in throw TurboSparkError(code: .json, message: "unused") })
         controller.format = .mlx
         controller.sort = .likes
         await controller.search(query: "qwen", refresh: true)
-        seen.lock.lock(); defer { seen.lock.unlock() }
-        XCTAssertEqual(seen.value?.0, .likes)
-        XCTAssertEqual(seen.value?.1, .mlx)
-        XCTAssertEqual(seen.value?.2, true)
+        let sent = seen.lock.withLock { seen.value }
+        XCTAssertEqual(sent?.0, .likes)
+        XCTAssertEqual(sent?.1, .mlx)
+        XCTAssertEqual(sent?.2, true)
     }
 
     // MARK: - Controller: check

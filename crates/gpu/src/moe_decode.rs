@@ -27,7 +27,7 @@ const THREADS_PER_GROUP: u64 = 256;
 
 /// This module's compiled library, for a caller that needs to reflect one of
 /// ITS functions' argument-buffer layout rather than assume it agrees with
-/// another library's (S7: [`RoutedBlobsBuffer::new_for`]/[`bind_for`]).
+/// another library's (S7: [`RoutedBlobsBuffer::new_for`]/`bind_for`).
 pub fn moe_decode_source() -> &'static str {
     SOURCE
 }

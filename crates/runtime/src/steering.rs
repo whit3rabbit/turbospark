@@ -417,7 +417,7 @@ impl SteeringState {
 ///
 /// **ONE predicate answers both questions, and that is the point.** The edit
 /// and the capture land on the same boundary by construction (see
-/// [`encode_steering`]), so a family wired for one and not the other is
+/// `encode_steering`), so a family wired for one and not the other is
 /// either a direction extracted from a place nothing steers, or a direction
 /// applied where nothing was measured. Two lists would let those drift; this
 /// one cannot. `real_forward_open` refuses a set on a family this rejects and

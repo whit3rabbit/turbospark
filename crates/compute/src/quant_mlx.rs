@@ -17,7 +17,7 @@
 //! (half to even) where Metal's `round` is half away from zero, which is
 //! what [`f32::round`] does.
 //!
-//! Layout is the existing one: groups of [`GROUP_SIZE`] along the row, 4-bit
+//! Layout is the existing one: groups of `GROUP_SIZE` along the row, 4-bit
 //! low nibble first, BF16 scale and bias per group, `w = q * scale + bias`.
 
 use crate::quant::{f32_to_bf16, Int4AffineRow, Int8AffineRow, GROUP_SIZE};

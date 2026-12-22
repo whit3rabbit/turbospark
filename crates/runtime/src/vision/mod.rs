@@ -141,7 +141,7 @@ pub struct DeepstackRows {
 ///
 /// Each is `[patches, hidden]` FP16 bits. Not a debugging aid left on by
 /// default and not an env var: it is reached through
-/// [`VisionTower::run_with_stages`] alone, so the ordinary path cannot
+/// `VisionTower::run_with_stages` alone, so the ordinary path cannot
 /// acquire it.
 ///
 /// **The naming is by POSITION, not by number.** `block_last` rather than
@@ -165,7 +165,7 @@ pub struct VisionStages {
     pub timing: VisionTiming,
 }
 
-/// Per-stage time of one [`VisionTower::run_with_stages`] call, ms.
+/// Per-stage time of one `VisionTower::run_with_stages` call, ms.
 ///
 /// The stages path waits on every pass, so each GPU interval is the
 /// command buffer's own `GPUEndTime - GPUStartTime`, not a wait that also

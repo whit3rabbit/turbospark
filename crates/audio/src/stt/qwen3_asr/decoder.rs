@@ -702,7 +702,7 @@ pub(crate) fn is_chat_stop(stop_ids: &[u32], token: u32) -> bool {
 /// Greedy decode shared by every Qwen3-backbone family.
 ///
 /// `first_logits` are the logits of the prefill hidden row and `cache` is
-/// the cache from [`Decoder::prefill`]. Each emitted
+/// the cache from `Decoder::prefill`. Each emitted
 /// token is embedded and stepped, then the next decision is the argmax of
 /// the new logits; `observe(logits, next)` sees every one of those
 /// post-step logits (not the first). The step after the final emitted token

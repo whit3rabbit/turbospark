@@ -1,7 +1,7 @@
 //! The ACE Music V1 Flash language model, opened as the looped music model it
 //! is rather than as a chat model.
 //!
-//! Wraps a [`RealForwardRunner`] opened as [`OpenRole::MusicLoop`]: the dense
+//! Wraps a [`RealForwardRunner`] opened as `OpenRole::MusicLoop`: the dense
 //! qwen flow with one logical layer per visit and the loop's state update in
 //! front of each (`families/qwen/looped.rs`). It returns raw logits over the
 //! whole vocabulary; the stage rules and the sampler are

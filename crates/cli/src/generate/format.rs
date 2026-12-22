@@ -134,7 +134,7 @@ pub(crate) fn print_footer(result: &RawDecodeResult, quiet: bool) {
     );
 }
 
-/// The third of these mappings, for the reason [`map_power_profile`] is the
+/// The third of these mappings, for the reason `map_power_profile` is the
 /// first: the parser crate may not depend on `tokenizer` either.
 pub(crate) fn map_reasoning_effort(effort: invocation::ReasoningEffort) -> ReasoningEffort {
     match effort {

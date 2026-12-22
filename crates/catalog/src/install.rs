@@ -768,7 +768,7 @@ pub(crate) fn verify_install(
 /// `mlx-community/Qwen3.8-27B-4bit`'s tower is exactly that -- so running it
 /// through the trunk's own gate would refuse every real tower by name. The
 /// tower's own correctness gate is [`model_io::load_vision_sidecar`], run
-/// after the write in [`install_vision_only`], not a pre-flight probe.
+/// after the write in `install_vision_only`, not a pre-flight probe.
 pub fn gate(
     client: &Client,
     plan: &InstallPlan,

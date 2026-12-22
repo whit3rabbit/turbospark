@@ -47,7 +47,7 @@ pub enum RopePosition {
     /// and every caller on a text-only prompt.
     Sequential,
     /// Rotate by this `(t, h, w)`, which an image prompt's own position table
-    /// supplies ([`PromptVision::rope_position`]).
+    /// supplies (`PromptVision::rope_position`).
     ///
     /// **`t == h == w` here still takes the EXISTING kernel**, and that is the
     /// whole dispatch rule. It is a property of the DATA rather than a
@@ -245,7 +245,7 @@ impl PromptVision {
     /// The map for a trunk that places image tokens at their own index, with
     /// no mRoPE (Gemma 4): one `[span.len, hidden]` FP16 row set per image,
     /// in prompt order. Every position's triple is `(p, p, p)` and the rope
-    /// delta is zero, so [`Self::rope_position`] answers the plain index and
+    /// delta is zero, so `Self::rope_position` answers the plain index and
     /// nothing that reads it can move.
     ///
     /// Validated as [`Self::new`] validates: one row set per span, each of

@@ -30,7 +30,7 @@
 //! All four RANK layers. None of them predicts the usable alpha: the derived
 //! ceiling was published as validated and then REFUTED on the second
 //! direction (measured 0.8 against a derived 0.09, relationship inverted),
-//! so [`derived_alpha_cap`] exists only to carry the same printed diagnostic
+//! so `derived_alpha_cap` exists only to carry the same printed diagnostic
 //! the script prints, with the same warning.
 //!
 //! Accumulation is in f64 and the written directions are f32, matching the

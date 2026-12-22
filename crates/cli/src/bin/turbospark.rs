@@ -206,7 +206,7 @@ enum Cmd {
 
 #[derive(Args)]
 struct PullArgs {
-    /// Tags, aliases, or owner/repo[@revision]
+    /// Tags, aliases, or `owner/repo[@revision]`
     #[arg(required = true)]
     names: Vec<String>,
     /// Install into this library (`turbospark model library list`)

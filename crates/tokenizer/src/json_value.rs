@@ -35,7 +35,7 @@ impl JsonValue {
     }
 
     /// Parse a JSON document into a [`JsonValue`], rejecting documents nested
-    /// deeper than [`MAXIMUM_DEPTH`].
+    /// deeper than `MAXIMUM_DEPTH`.
     pub fn parse(text: &str) -> Result<JsonValue, ToolCallParserError> {
         let value: serde_json::Value =
             serde_json::from_str(text).map_err(|_| ToolCallParserError::Malformed)?;

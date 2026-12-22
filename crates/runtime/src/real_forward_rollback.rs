@@ -85,8 +85,8 @@ impl RealForwardRunner {
     ///
     /// The skip is only safe because both ways the state can later leave the
     /// point are accounted for: an eager advance takes the skipped snapshot
-    /// first ([`Self::note_eager_advance`]), and a fold or restore past the
-    /// point taints it ([`Self::retire_round_checkpoint`]). Only ONE round
+    /// first (`Self::note_eager_advance`), and a fold or restore past the
+    /// point taints it (`Self::retire_round_checkpoint`). Only ONE round
     /// checkpoint is tracked; taking a newer one replaces it, which is the
     /// loop's usage (one outstanding point per round). The generic
     /// [`Self::checkpoint`] never skips, so callers holding several points

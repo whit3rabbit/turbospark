@@ -5,8 +5,8 @@
 use std::time::Instant;
 
 enum Runner {
-    Cpu(audio::stt::qwen3_asr::Qwen3Asr),
-    Metal(turbospark_runtime::qwen3_asr_metal::Qwen3AsrMetalEngine),
+    Cpu(Box<audio::stt::qwen3_asr::Qwen3Asr>),
+    Metal(Box<turbospark_runtime::qwen3_asr_metal::Qwen3AsrMetalEngine>),
 }
 
 impl Runner {
@@ -16,10 +16,10 @@ impl Runner {
     ) -> Result<(Self, f64), Box<dyn std::error::Error>> {
         let opened = Instant::now();
         let runner = match backend {
-            "cpu" => Self::Cpu(audio::stt::qwen3_asr::Qwen3Asr::load(model_dir)?),
-            "metal" => Self::Metal(
+            "cpu" => Self::Cpu(Box::new(audio::stt::qwen3_asr::Qwen3Asr::load(model_dir)?)),
+            "metal" => Self::Metal(Box::new(
                 turbospark_runtime::qwen3_asr_metal::Qwen3AsrMetalEngine::open(model_dir)?,
-            ),
+            )),
             other => return Err(format!("unknown backend {other}: expected cpu or metal").into()),
         };
         Ok((runner, opened.elapsed().as_secs_f64() * 1_000.0))

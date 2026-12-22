@@ -17,7 +17,8 @@ final class AudioTests: XCTestCase {
         XCTAssertNotNil(kokoro.capabilities.unavailableReason)
         let families = try AudioCatalog.capabilities()
         XCTAssertEqual(Set(families.map(\.id)).count, families.count)
-        XCTAssertTrue(families.contains { $0.family == "sts/mel_roformer" && !$0.canRun })
+        XCTAssertTrue(families.contains { $0.family == "sts/mel_roformer" && $0.canRun })
+        XCTAssertTrue(families.contains { $0.family == "sts/sam_audio" && !$0.canRun })
         XCTAssertTrue(families.filter(\.component).allSatisfy { !$0.canRun })
     }
     func testCloneRequestFieldsCrossTheWireInSnakeCase() throws {

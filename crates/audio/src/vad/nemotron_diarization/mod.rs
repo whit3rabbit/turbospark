@@ -22,10 +22,10 @@
 //!   offline wrapper that re-segments the concatenated probabilities
 //!   (reference `Model.generate_stream` / `Model.generate`).
 //!
-//! The stage functions ([`mel_features`](Self::mel_features),
-//! [`pre_encode`](Self::pre_encode),
-//! [`encoder_forward`](Self::encoder_forward),
-//! [`speaker_head`](Self::speaker_head)) are exposed so parity tooling
+//! The stage functions (`mel_features`,
+//! `pre_encode`,
+//! `encoder_forward`,
+//! `speaker_head`) are exposed so parity tooling
 //! can bisect against the reference stage by stage.
 //!
 //! The AOSC speaker-cache compression is the same algorithm as

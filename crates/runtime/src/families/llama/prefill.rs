@@ -106,7 +106,7 @@ pub(super) fn stage_attention_inputs_batch<'a>(
 impl RealForwardRunner {
     /// Runs a whole prefill chunk through the dense `llama` flow, writing
     /// the logits for the position after its last token. Call only once
-    /// [`RealLlamaState::dense`] is known true; an MoE install is refused at
+    /// `RealLlamaState::dense` is known true; an MoE install is refused at
     /// [`crate::producer::ChunkedPrefillRunner::prefill_chunk`], by name,
     /// before this is reached.
     pub(crate) fn prefill_chunk_real_llama_dense(

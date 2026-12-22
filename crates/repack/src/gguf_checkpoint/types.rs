@@ -10,7 +10,7 @@ use crate::ranged_download::{DownloadError, RangeSource};
 use crate::resident_writer::ResidentEntrySpec;
 
 /// ggml's F32 type id. The one source type this walk does not carry through
-/// verbatim; see [`transcode_f32`].
+/// verbatim; see `transcode_f32`.
 pub const GGML_TYPE_F32: u32 = 0;
 
 /// Which half of a fused `ffn_gate_up_exps` tensor is the gate.

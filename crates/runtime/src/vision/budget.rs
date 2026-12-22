@@ -319,9 +319,9 @@ fn max_pixels_for_tower(
 
 /// The entry point every front end calls, over the public
 /// [`model_io::VisionConfig`] `RealForwardRunner::vision_config()` already
-/// hands out -- [`VisionShape`] itself stays crate-private, so this is what
+/// hands out -- `VisionShape` itself stays crate-private, so this is what
 /// lets `crates/cli`, `crates/ffi` and `crates/server` reach
-/// [`resolve_max_pixels`] without a new dependency edge or a change to
+/// `resolve_max_pixels` without a new dependency edge or a change to
 /// `real_forward_api.rs`.
 impl crate::real_forward::RealForwardRunner {
     /// Resolve `declared_max_pixels` against THIS session's own tower shape,

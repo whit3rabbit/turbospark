@@ -658,7 +658,7 @@ pub(crate) struct StreamGeometry {
 }
 
 /// One Conformer layer's weights, borrowed for a device executor of
-/// [`NemotronEncoder::stream_layers`]. Linear weights are `[out, in]`;
+/// `NemotronEncoder::stream_layers`. Linear weights are `[out, in]`;
 /// norms are `(weight, bias)`.
 pub struct StreamLayerWeights<'a> {
     pub norm_ff1: (&'a [f32], Option<&'a [f32]>),

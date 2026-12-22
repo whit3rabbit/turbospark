@@ -776,7 +776,7 @@ impl Model {
 /// axis and `mx.concatenate` raises), so inputs beyond 4096 codes crash
 /// upstream; this port concatenates along samples, the single-chunk
 /// path the reference takes and the intent beyond it. See the
-/// [loudness] module docs for the shape contract and the family README
+/// `loudness` module docs for the shape contract and the family README
 /// for the tolerance evidence.
 pub fn decode_codes_to_audio(dac: &Dac, codebook1: &[i32], codebook2: &[i32]) -> Result<Vec<f32>> {
     if codebook1.len() != codebook2.len() {

@@ -13,8 +13,8 @@
 //! that makes K and V strides genuinely DIFFERENT on some layers (K3/V4
 //! packs to different word counts than a shared FP16 stride ever could),
 //! which is why this manager tracks `k_strides`/`v_strides` as two arrays
-//! rather than one shared `strides`. [`Self::new`] is the `KvQuant::Off`
-//! wrapper around [`Self::new_with_kv_quant`], so every pre-existing
+//! rather than one shared `strides`. `Self::new` is the `KvQuant::Off`
+//! wrapper around `Self::new_with_kv_quant`, so every pre-existing
 //! caller and every frozen digest goes through the identical FP16-only
 //! path unchanged. See `docs/TRUBOQUANT.md`.
 

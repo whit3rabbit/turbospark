@@ -27,7 +27,7 @@ pub struct EncoderConfig {
     pub conv_expansion_factor: usize,
     /// 1-based Conformer block indices whose outputs are concatenated onto
     /// the final layer output (0 = post input_linear). granite-speech-4.1-2b-plus
-    /// uses [3]; None/empty for 4.0 and 4.1.
+    /// uses `[3]`; None/empty for 4.0 and 4.1.
     pub cat_hidden_layers: Vec<usize>,
 }
 

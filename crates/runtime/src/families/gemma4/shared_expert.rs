@@ -118,7 +118,7 @@ impl RealForwardRunner {
         Ok(())
     }
 
-    /// [`encode_gemma4_dense_ffn`] for ALL `m` tokens of a prefill
+    /// `encode_gemma4_dense_ffn` for ALL `m` tokens of a prefill
     /// micro-batch: the three projections as M-row GEMMs through
     /// `encode_gemm_any` (the INT8-affine batched kernel), the activation
     /// and the sandwich tail looped per row -- the same batch/loop line

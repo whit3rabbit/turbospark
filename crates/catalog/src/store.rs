@@ -423,7 +423,7 @@ fn refuse_while_libraries_exist(home: &Path) -> Result<(), String> {
 ///
 /// Retired: the app no longer offers moving the store, model libraries replace
 /// it, and this refuses once any library is listed (see
-/// [`refuse_while_libraries_exist`]). Its C export `ts_store_relocate` and the
+/// `refuse_while_libraries_exist`). Its C export `ts_store_relocate` and the
 /// Swift wrapper were removed, so no FFI or app path reaches it; it stays as a
 /// Rust API with its own tests.
 pub fn relocate_default_store(
@@ -871,7 +871,7 @@ impl Store {
     /// `error`, where `staging` is the staged install or staging folder the
     /// step used and `library` names the library:
     /// [`StoreError::LibraryDisconnected`] when the staging or the external
-    /// root is gone (see [`Self::library_gone`]), else [`StoreError::Io`].
+    /// root is gone (see `Self::library_gone`), else [`StoreError::Io`].
     ///
     /// The one rule for every install step, so a disconnect reads the same
     /// whichever step saw it: [`Self::publish_staged`] applies it, and the

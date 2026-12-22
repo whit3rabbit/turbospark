@@ -25,10 +25,10 @@ permission story is explicit rather than inherited.
 
 No ACP adapter exists in the Swift tree or the FFI. The outward-facing
 surfaces are the OpenAI-compatible HTTP server
-([ServerConnectionView.swift](swift/TurboSparkApp/Sources/TurboSparkApp/Server/ServerConnectionView.swift)),
+([ServerConnectionView.swift](../../../swift/TurboSparkApp/Sources/TurboSparkApp/Server/ServerConnectionView.swift)),
 which carries no sessions, tools, or permissions, and inbound reads of
 other agents' MCP configs
-([ExternalAgentMcpReader.swift](swift/TurboSparkApp/Sources/TurboSparkApp/Tools/MCP/ExternalAgentMcpReader.swift)).
+([ExternalAgentMcpReader.swift](../../../swift/TurboSparkApp/Sources/TurboSparkApp/Tools/MCP/ExternalAgentMcpReader.swift)).
 An editor cannot drive a TurboSpark agent session today. OpenCode can
 be embedded in third-party editors because its agent core is
 frontend-agnostic; the same protocol surface is the portable way for

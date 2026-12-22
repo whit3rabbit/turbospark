@@ -18,8 +18,8 @@ and
 
 Add a version and capability handshake between the Swift app and the
 serving surfaces it can attach to: the background daemon
-([ServerDaemonLaunch.swift](swift/TurboSparkApp/Sources/TurboSparkApp/Server/ServerDaemonLaunch.swift),
-[TurboSparkServer.swift](swift/TurboSpark/Sources/TurboSpark/TurboSparkServer.swift))
+([ServerDaemonLaunch.swift](../../../swift/TurboSparkApp/Sources/TurboSparkApp/Server/ServerDaemonLaunch.swift),
+[TurboSparkServer.swift](../../../swift/TurboSpark/Sources/TurboSpark/TurboSparkServer.swift))
 and any future attach path. OpenCode enforces exact version predicates
 at sidecar discovery; TurboSpark's in-process FFI is compile-time
 coupled (same build, no skew possible), so the handshake only guards

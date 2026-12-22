@@ -148,7 +148,7 @@ impl<'a> StructuredAssistantDecoder<'a> {
     /// own template ends `<|im_start|>assistant\n<think>\n` when thinking is on
     /// and `<|im_start|>assistant\n<think>\n\n</think>\n\n` when it is off, so
     /// the FIRST token of a thinking turn is already scratchpad. A decoder that
-    /// always starts in [`Channel::Visible`] therefore stays there -- the
+    /// always starts in `Channel::Visible` therefore stays there -- the
     /// `</think>` that arrives later flips Visible to Visible, a no-op -- and
     /// the whole scratchpad is reported as the answer, with the reasoning
     /// stream empty. That is what `--reasoning` did on every ChatML checkpoint

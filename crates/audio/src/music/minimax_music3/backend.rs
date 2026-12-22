@@ -344,7 +344,7 @@ pub trait ComputeBackend {
             why: "backend does not implement audio erf-GELU".into(),
         })
     }
-    /// Normalize checkpoint [channel,input,kernel] weights in sanitized reduction order.
+    /// Normalize checkpoint `[channel,input,kernel]` weights in sanitized reduction order.
     fn weight_norm(
         &self,
         _x: &[f32],

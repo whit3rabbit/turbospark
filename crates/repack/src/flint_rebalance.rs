@@ -116,7 +116,7 @@ pub fn shift_bf16_plane(bits: &mut [u16], delta: i32) {
 /// checkpoint's own bytes. Absent means a net shift of zero.
 pub const MARKER_FILE: &str = "flint_rebalance.json";
 
-/// The net shift an install carries, from [`MARKER_FILE`] (zero when absent).
+/// The net shift an install carries, from `MARKER_FILE` (zero when absent).
 pub fn recorded_shift(dir: &Path) -> Result<i32, String> {
     let path = dir.join(MARKER_FILE);
     if !path.exists() {
