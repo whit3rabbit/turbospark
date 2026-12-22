@@ -15,8 +15,8 @@ pub(crate) const DFLASH_PREFIX: &str = "dflash";
 /// [`DFLASH_SERVING_BLOCK`].
 pub const DFLASH_BLOCK: usize = 8;
 
-/// What `auto` serves with the 8-row INT4 tile off (the default): block 3.
-/// With the tile on it serves [`DFLASH_SERVING_BLOCK_TILE`];
+/// What `auto` serves with the 8-row INT4 tile off: block 3. With the tile
+/// on, the default on a dense trunk, it serves [`DFLASH_SERVING_BLOCK_TILE`];
 /// [`dflash_auto_block`] picks between them.
 ///
 /// **RE-MEASURED 2026-10-26 on the current engine** (lazy GDN tape, `Dk = 128`

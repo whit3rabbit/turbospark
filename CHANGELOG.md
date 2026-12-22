@@ -26,9 +26,10 @@ when this file gets updated relative to the version bump and the tag.
   from another engine's reports and has not run on an M1 or M2.
   `TURBOSPARK_GPU_FAMILY=7` runs it on a newer Mac. See
   `docs/SPLASH_KERNELS.md`.
-- `TURBOSPARK_INT4_MMA8=dflash` runs the 8-row INT4 tile only during DFlash2
-  speculative runs, which then draft 7 tokens a round. Off by default: its
-  real-model gate has not run.
+- DFlash2 on Qwen3.8-27B decodes about 10% faster at the median (+1%, +14% and
+  +10% on the three protocol prompts, M4 Max). It drafts 7 tokens a round with a
+  matrix-unit verify kernel that is on only during speculative runs.
+  `TURBOSPARK_INT4_MMA8=0` restores the old behavior.
 
 ### Changed
 - Muse Glimmer text prompts prefill in micro-batches of up to 64 tokens

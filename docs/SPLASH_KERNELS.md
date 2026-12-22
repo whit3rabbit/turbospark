@@ -5,7 +5,9 @@ families, and of `paperniuk/splash`, a fork that ports it to M1 and M2. Two
 questions: does either make Qwen3.8-27B with DFlash2 faster on an M3 or later,
 and what does an M1 or M2 need from this engine.
 
-- **Speed:** the M1/M2 port has nothing for a newer Mac, and its README says
+- **Speed:** DFlash2 decode on the 27B is about 10% faster at the median, from
+  running our 8-row INT4 tile only while the drafter is in use, as Splash does.
+- **Next lever:** the M1/M2 port has nothing for a newer Mac, and its README says
   so. Splash's weight layout does. In a kernel bench it takes the 8-row INT4
   tile from about 1.25x of a one-row GEMV to about 1.03x. It is not built into
   the engine, because it needs a new install format.
@@ -24,7 +26,7 @@ and what does an M1 or M2 need from this engine.
 | # | Idea | Status |
 |---|---|---|
 | 1 | Weights in 64-row strips, for the INT4 tile | Passes its kernel bar. Not built: needs an install format |
-| 2 | Flat verify only while a drafter is in use | Opt-in, `TURBOSPARK_INT4_MMA8=dflash`. Real-model gate not run |
+| 2 | Flat verify only while a drafter is in use | **Default** for DFlash2 on dense Qwen: +10% decode at the median |
 | 3 | Report an aborted command buffer as an error | Adopted, every GPU |
 | 4 | Bound the length of a prefill command buffer | Adopted below Apple9 |
 | 5 | `precise::` trig in RoPE | Adopted below Apple9 |
@@ -62,7 +64,7 @@ read on aligned row-major weights: it stays at 1.23-1.26x (`mma8_ablation`,
 `uint2`). The gain is the layout.
 
 What it would mean: plain decode and verify could share one kernel at almost no
-cost, which removes the reason the tile is opt-in. The 5 to 7% of a DFlash2
+cost, for every request and not only DFlash2 runs. The 5 to 7% of a DFlash2
 round that this should save is an estimate, not a measurement.
 
 What it needs before it ships:
@@ -81,24 +83,41 @@ cargo test -p turbospark-gpu --release --test int4_mma8_reg_bench -- \
 ## 2. The tile for DFlash2 runs only
 
 Lever E1 of [MLX_SERVE_KERNELS.md](MLX_SERVE_KERNELS.md), which Splash also
-does. The recorded sweep has DFlash2 at 42.1 tok/s with block 7 and the tile,
-against 37.5 with block 3 and no tile (2026-10-26, `DFLASH_SERVING_BLOCK`). The
-tile stays off by default because it slows plain decode.
+does. The tile was opt-in because it slows plain decode, so DFlash2 served
+3 tokens a round without it instead of 7 with it.
 
-`TURBOSPARK_INT4_MMA8=dflash` turns it on when a DFlash2 speculative run starts
-and off when it ends, on a dense trunk at block 3 or more, and `auto` then
-drafts 7 tokens a round. It follows the run and not the open: a sampled request
-on the same runner cannot use the drafter, and would only pay for the tile.
+It now turns on when a DFlash2 speculative run starts and off when it ends, on
+a dense trunk, and `auto` drafts 7 tokens a round. It follows the run and not
+the open: a sampled request on the same runner cannot use the drafter, and would
+only pay for the tile. `TURBOSPARK_INT4_MMA8=0` restores block 3 and the GEMV.
 
-Decode and verify share the tile inside a run, so the rounds are lossless
-against the sequential stream of the same arithmetic. Text can differ from a
-non-speculative run where two tokens are nearly tied.
+Decode tok/s on `qwen38-27b-dflash2` (2026-12-22, M4 Max 36 GB, AC power, 256
+greedy tokens, 3 clean interleaved pairs per prompt):
 
-Checked on a synthetic install only. To make it the default, on the real
-install: `dflash_generation_gate` with chains and with trees,
-`qwen38_quality_gate`, the memory oracle, unchanged digests without a drafter,
-and a paired decode gain of 5% or more with no prompt losing. The default is one
-constant, `INT4_MMA8_DEFAULT` in `real_forward_dispatch.rs`.
+| Prompt | Block 3, no tile | Block 7, tile | Median change |
+|---|---:|---:|---|
+| short-explanation | 35.4-36.5 | 36.5-36.9 | +1.1%, inside the noise floor |
+| medium-review | 38.8-39.0 | 44.1-44.2 | +13.5%, CI [+13.4%, +13.8%] |
+| long-synthesis | 33.2-39.1 | 36.7-43.1 | +10.3%, CI [+10.0%, +14.7%] |
+
+The bar was +5% at the median with no prompt losing. The null run read +0.02%.
+Experiments: `splash-b1-short-explanation`, `splash-b1-medium-review`,
+`splash-b1-long2`, `splash-b1-null-medium`. A first long-synthesis run had one
+clean pair, because other sessions were compiling, and is not counted. The two
+arms differ in the block and the tile together, since that is the choice `auto`
+makes.
+
+Other gates on the same install:
+
+- `dflash_generation_gate`: lossless at blocks 2, 3 and 7, with chains and with
+  trees. Decode and verify share the tile inside a run.
+- `qwen38_quality_gate`: perplexity 4.9444 and both digests, the same as the
+  frozen row. Plain decode does not move.
+- `qwen38_memory_oracle`: 664 MiB against a 750 MiB ceiling. It runs without the
+  drafter. Between the two arms above, peak footprint grew by about 10 MB.
+
+Text can differ from a non-speculative run where two tokens are nearly tied,
+because the two use different kernels.
 
 ## 3 to 6. What older GPUs need
 

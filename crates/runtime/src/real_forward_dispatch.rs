@@ -478,10 +478,10 @@ pub(crate) enum Int4Mma8Setting {
     Dflash,
 }
 
-/// Unset. `Dflash` is meant to replace it once `dflash_generation_gate`,
-/// `qwen38_quality_gate` and a paired decode run have passed with it on the
-/// real 27B install (`docs/SPLASH_KERNELS.md`); no such run exists yet.
-const INT4_MMA8_DEFAULT: Int4Mma8Setting = Int4Mma8Setting::Always(Int4Mma8Mode::Off);
+/// Unset. Qualified on the real 27B on 2026-12-22: lossless, plain decode
+/// digests unchanged, and faster than block 3 on the GEMV
+/// (`docs/SPLASH_KERNELS.md`, section 2).
+const INT4_MMA8_DEFAULT: Int4Mma8Setting = Int4Mma8Setting::Dflash;
 
 /// `TURBOSPARK_INT4_MMA8`, read once.
 ///
@@ -497,8 +497,8 @@ const INT4_MMA8_DEFAULT: Int4Mma8Setting = Int4Mma8Setting::Always(Int4Mma8Mode:
 /// fusion) step aside whenever one of their matrices is served
 /// ([`int4_mma8_takes`]), so both sides meet the same kernel.
 ///
-/// `dflash` is the same route for DFlash2 speculative runs only, so plain
-/// decode keeps the faster GEMV and its digests.
+/// `dflash`, the default, is the same route for DFlash2 speculative runs
+/// only, so plain decode keeps the faster GEMV and its digests.
 ///
 /// `verify` is the DRIFT-BOUND arm instead: only the batched dispatcher
 /// takes the tile, one-row decode and the fused decode kernels keep GEMV
@@ -506,7 +506,7 @@ const INT4_MMA8_DEFAULT: Int4Mma8Setting = Int4Mma8Setting::Always(Int4Mma8Mode:
 /// speculation is no longer bit-exact against plain decode;
 /// `int4_mma8_drift_probe.rs` measures by how much.
 ///
-/// Anything else, `0` included, keeps the tile off. The mode in force is a
+/// Any other value, `0` included, keeps the tile off. The mode in force is a
 /// field of the runner's `MetalContext`, seeded from here at open.
 pub(crate) fn int4_mma8_setting() -> Int4Mma8Setting {
     static SETTING: std::sync::OnceLock<Int4Mma8Setting> = std::sync::OnceLock::new();

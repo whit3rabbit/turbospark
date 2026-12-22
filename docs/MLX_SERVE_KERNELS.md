@@ -878,10 +878,10 @@ route never fires without a drafter. Measure: `tslab ab` on
 DFlash2 install `d7~dflash:7`. Expected: the prose loss disappears on the
 headless install by construction, and the code gain (+16% at block 4) stays.
 
-Status (2026-12-22): the gating half is built opt-in for DFlash2 as
-`TURBOSPARK_INT4_MMA8=dflash`, checked on a synthetic install only. The MTP
-head and the per-shape probe are not built. The gate and the measurement above
-have not run ([SPLASH_KERNELS.md](SPLASH_KERNELS.md), section 2).
+Status (2026-12-22): the gating half is built and is the default for DFlash2 on
+a dense trunk, +10% decode at the median
+([SPLASH_KERNELS.md](SPLASH_KERNELS.md), section 2). The MTP head and the
+per-shape probe are not built.
 
 **E2. Build the DFlash2 tree verify at depth 7 to 8 over the flat verify.**
 

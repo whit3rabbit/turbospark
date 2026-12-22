@@ -123,8 +123,8 @@ threadgroup shape, or normalization convention on the device.
   `dequant_int4_gate_up_act_gemv_simd` and `dequant_int4_down_epi_gemv_simd`
   must remain bit-exact to separate GEMV and activation dispatches.
 - The small-M INT4 matrix-unit GEMM (`dequant_int4_mma8.rs`) serves 1..=8
-  token rows and is opt-in end to end (`TURBOSPARK_INT4_MMA8`, read by the
-  runtime; default off). It is not bit-identical to the INT4 GEMV (another
+  token rows. The runtime turns it on (`TURBOSPARK_INT4_MMA8`; by default only
+  during DFlash2 speculative runs on a dense trunk). It is not bit-identical to the INT4 GEMV (another
   summation order), but a row's bits depend only on its own inputs, never on
   how many rows share the tile. That holds only while the K split stays a
   function of the shape alone and the code mode stays subnormal-only, both

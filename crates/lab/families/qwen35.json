@@ -51,8 +51,9 @@
       "knob": "int4_mma8",
       "value": "<unset>",
       "when": [],
-      "why": "the 8-row tile costs plain decode 17-23% and sequential prefill 27-31%; it pays only with a block of 4 or more (DFlash2 7: +10% on medium-review, 1.8x on copy-heavy), so it stays opt-in until the per-request block choice is decided",
+      "why": "the 8-row tile costs plain decode 17-23% and sequential prefill 27-31%; it pays only with a block of 4 or more (DFlash2 7: +10% on medium-review, 1.8x on copy-heavy), so unset turns it on for DFlash2 speculative runs on a dense trunk only, where auto then drafts 7: +1.1%, +13.5% and +10.3% over block 3 on the three protocol prompts",
       "findings": [
+        "qwen35.dflash-tile-default-2026-12-22",
         "qwen35.mma8-plain-decode-2026-10-25",
         "qwen35.mma8-plain-reconfirm-2026-10-28",
         "qwen35.full-sweep-tile-2026-10-23",
@@ -194,9 +195,9 @@
       },
       "baseline": "plain",
       "candidates": [
-        "d2~dflash:2",
-        "d4~dflash:4",
-        "d7~dflash:7"
+        "d2~dflash:2:int4_mma8=0",
+        "d4~dflash:4:int4_mma8=0",
+        "d7~dflash:7:int4_mma8=0"
       ]
     },
     {
@@ -215,7 +216,7 @@
         ],
         "decode_tokens": 128
       },
-      "baseline": "off~dflash:7",
+      "baseline": "off~dflash:7:int4_mma8=0",
       "candidates": [
         "shared~dflash:7:int4_mma8=1",
         "verify~dflash:7:int4_mma8=verify"
@@ -2415,13 +2416,92 @@
       },
       "conditions": "host at memory pressure level 2 throughout, load average about 3; the control (aligned 8-byte reads on row-major weights, mma8_ablation uint2) stays at 1.23 to 1.26x",
       "note": "the tile's one-row cost is the row-major layout, not the approach: the same arithmetic on 64-row strips gives the same bits at 1.01 to 1.04x. A kernel reading: no install stores weights this way and nothing was timed end to end"
+    },
+    {
+      "id": "qwen35.dflash-tile-default-2026-12-22",
+      "date": "2026-12-22",
+      "install": "qwen38-27b-dflash2 (mlx-community/Qwen3.8-27B-4bit@3e6447f0 plus incoai/Qwen3.8-27B-DFlash2@dedf8df6)",
+      "machine": "Apple M4 Max 36 GB",
+      "power": "ac",
+      "rev": "61f2f52a8",
+      "workload": "three protocol prompts, 256 decode tokens, greedy, tslab ab, fresh process per run",
+      "arms": {
+        "block3": {
+          "dflash": "3"
+        },
+        "block7_tile": {
+          "dflash": "7",
+          "int4_mma8": "dflash"
+        }
+      },
+      "metric": "decode_tok_s",
+      "values": {
+        "short_explanation": {
+          "median": 0.0111,
+          "ci": [
+            0.0015,
+            0.0408
+          ],
+          "verdict": "noise",
+          "id": "1797945844382-17534-20",
+          "block3": [
+            35.4,
+            36.5
+          ],
+          "block7_tile": [
+            36.5,
+            36.9
+          ]
+        },
+        "medium_review": {
+          "median": 0.1352,
+          "ci": [
+            0.1336,
+            0.1379
+          ],
+          "verdict": "win",
+          "id": "1797945948351-40879-16",
+          "block3": [
+            38.8,
+            39.0
+          ],
+          "block7_tile": [
+            44.1,
+            44.2
+          ]
+        },
+        "long_synthesis": {
+          "median": 0.1028,
+          "ci": [
+            0.0996,
+            0.1475
+          ],
+          "verdict": "win",
+          "id": "1797947323239-2685-20",
+          "block3": [
+            33.2,
+            39.1
+          ],
+          "block7_tile": [
+            36.7,
+            43.1
+          ]
+        }
+      },
+      "verdict": "win",
+      "provenance": {
+        "kind": "ledger",
+        "experiment": "splash-b1-medium-review",
+        "record": "1797945948351-40879-16"
+      },
+      "conditions": "3 clean pairs per prompt; the null on medium-review reads +0.02% (splash-b1-null-medium). A first long-synthesis run had 1 clean pair of 6, other sessions were compiling, and read +17.9%; it is not counted",
+      "note": "short-explanation alone is noise at +1.1%. The arms differ in the block and the tile together, which is the choice auto makes, so the gain is not the tile's alone. Lossless at blocks 2, 3 and 7, chain and tree. Quality digests without a drafter in use are unchanged"
     }
   ],
   "open_questions": [
     "an install format with INT4 weights in 64-row strips: the 8-row tile then costs 1.01 to 1.04x a one-row GEMV, but Steel prefill, the fused FFN and GDN kernels and the ANE split all read row-major weights today",
     "lever 10: the paired prefill verdict for the DFlash2 chunked driver (walk arms were dirty)",
     "the tree verify's extra 4-5 ms per verify on a quiet host, and whether a cheaper tree closes it",
-    "which int4_mma8 mode ships: shared is lossless and costs plain decode 21-23%, verify-only is free but drifts",
     "sampled (temperature above 0) speculative throughput",
     "decode at 16K context and beyond",
     "concurrent streams and aggregate tok/s",

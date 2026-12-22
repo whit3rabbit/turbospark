@@ -8,7 +8,7 @@
 //!
 //! ```sh
 //! TURBOSPARK_DFLASH_INSTALL_DIR=~/models/qwen38-27b-dflash2.gturbo \
-//!   TURBOSPARK_INT4_MMA8=dflash TURBOSPARK_BATCHED_GEMV=0 \
+//!   TURBOSPARK_BATCHED_GEMV=0 \
 //!   cargo test -p turbospark-bench --test dflash_generation_gate --release -- --ignored --nocapture
 //! # and again with TURBOSPARK_DFLASH_TREE=0 (the chain)
 //! ```
@@ -20,10 +20,10 @@
 //! the per-token chunked arm makes the two prefills identical, so a
 //! divergence below is the decode loop's.
 //!
-//! Under `=dflash` a speculative run takes the 8-row INT4 tile and plain
-//! decode does not (`dflash_tile_mode`), so the sequential arm here is told it is part of a
+//! A speculative run takes the 8-row INT4 tile and plain decode does not
+//! (`dflash_tile_mode`), so the sequential arm here is told it is part of a
 //! speculative run: the claim is that the rounds reproduce the sequential
-//! stream of the SAME arithmetic. Unset checks the GEMV
+//! stream of the SAME arithmetic. `TURBOSPARK_INT4_MMA8=0` checks the GEMV
 //! instead; `=verify` would part the streams by design.
 
 use runtime::{

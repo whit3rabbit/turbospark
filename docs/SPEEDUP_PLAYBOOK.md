@@ -33,6 +33,9 @@ carries over is in "What the audio ports add" below. Their own stories are in
 | Multi-row GQA prefill attention | `crates/gpu/src/shaders/attention.metal` (`attention_decode_gqa_rows_partial`) | prefill 1.12-1.13x at 18K tokens (156 s against 176 s), 1.02-1.06x at 2.7-5.8K; kernel 1.8-4.2x over the per-row loop |
 | Per-row elementwise and norm ops batched across the micro-batch | `families/qwen/batched_layers.rs`, `prefill_layers.rs`, `verify_layers.rs`, `mtp.rs`; `rope_neox_subdim_rows` in `rope.metal` | prefill 7.5% on 2,564 tokens (20.38 s against 18.85 s, 6 of 6 pairs, identical text); verify and MTP priming not measured, see below |
 
+Added 2026-12-22, for DFlash2 only: the 8-row INT4 tile runs during speculative
+runs, about +10% decode at the median ("What the Splash comparison adds").
+
 Together, block-2 MTP decode moved from 29.65 to 32.58 tok/s on a short
 prompt, and a 2.7K-token prompt plus ~100 generated tokens went from ~144 s
 to ~26 s. The memory oracle peak did not move (661 MiB). Perplexity went
@@ -1958,15 +1961,18 @@ was measured on one.
 
 ### 10. What the Splash comparison adds (2026-12-22)
 
-[SPLASH_KERNELS.md](SPLASH_KERNELS.md). Nothing from it is on by default, so
-nothing is in the table at the top of this page.
+[SPLASH_KERNELS.md](SPLASH_KERNELS.md).
 
 - **Interleaved INT4 weights, the next lever for this family.** In 64-row strips
   the 8-row tile costs 1.01-1.04x a one-row GEMV, against about 1.25x, with the
   same bits, and a one-row GEMV on the strips is 2-4% faster than the shipped
   one. Kernel bench only. It needs an install format.
-- **The tile for DFlash2 runs only** (`TURBOSPARK_INT4_MMA8=dflash`) is built and
-  waits for its real-model gate.
+- **The 8-row tile during DFlash2 runs only: on by default.** Decode moved +1.1%,
+  +13.5% and +10.3% on the three protocol prompts (block 7 with the tile against
+  block 3 without). What made it shippable was scope: the tile slows a one-row
+  step by about a fifth, so it is on for the length of a speculative run and off
+  for every other request. Any kernel that helps verify and hurts plain decode can
+  use the same switch (`SpeculativeProducer::set_speculating`).
 
 ## SPEEDUP-IMPROVE first pass (2026-11-26)
 

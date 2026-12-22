@@ -264,7 +264,7 @@ pub const KNOBS: &[Knob] = &[
     },
     Knob {
         // `1` runs decode and verify on the 8-row tile (bit-exact against
-        // each other, not against the GEMV), `dflash` the same for DFlash2
+        // each other, not against the GEMV), `dflash` (what unset means) the same for DFlash2
         // speculative runs alone, `verify` only the batched calls.
         // It reaches every family through the generic INT4 dispatchers.
         name: "int4_mma8",

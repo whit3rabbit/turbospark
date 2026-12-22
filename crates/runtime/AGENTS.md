@@ -190,11 +190,14 @@ policy.
   `families/qwen/mod.rs:fused_ffn`) selects fused INT4 FFN dispatches (gate+up+act
   GEMV and down+epilogue GEMV) for Qwen dense and MoE shared expert decode.
   Must remain bit-exact with the sequential separate GEMV and activation dispatches.
-- `TURBOSPARK_INT4_MMA8` (opt-in, experimental, read once) routes INT4
+- `TURBOSPARK_INT4_MMA8` (read once) routes INT4
   projections of at least 4096 output rows through the small-M matrix-unit
   GEMM: `1` in both decode and verify, `verify` in batched calls only. Decode
   and verify stay bit-exact against each other, but decode numerics change, so
-  frozen digests do not hold. `TURBOSPARK_INT4_MMA8_MIN_ROWS` overrides the
+  frozen digests do not hold. Unset means `dflash`: `1` for the length of a
+  DFlash2 speculative run on a dense trunk (`set_speculating`), off otherwise,
+  so a sequential arm compared with one must call `set_speculating(true)`.
+  `0` is the kill switch. `TURBOSPARK_INT4_MMA8_MIN_ROWS` overrides the
   row threshold for tests. The gate is shape-based (`int4_mma8_takes` in
   `real_forward_dispatch.rs`), not family-based: the Qwen dense and MoE shared
   expert fused FFN, the GDN in-proj and the DFlash serving block size all

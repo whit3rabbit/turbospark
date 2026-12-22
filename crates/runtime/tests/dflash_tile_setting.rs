@@ -1,5 +1,5 @@
 #![cfg(target_os = "macos")]
-//! Under `TURBOSPARK_INT4_MMA8=dflash` the 8-row INT4 tile is on for the
+//! With `TURBOSPARK_INT4_MMA8` unset the 8-row INT4 tile is on for the
 //! length of a DFlash2 speculative run and off for everything else the same
 //! runner does (`dflash_tile_mode`).
 //!
@@ -34,7 +34,7 @@ fn walk(runner: &mut RealForwardRunner) -> Vec<u16> {
 
 #[test]
 fn a_speculative_run_takes_the_tile_and_gives_it_back() {
-    std::env::set_var("TURBOSPARK_INT4_MMA8", "dflash");
+    std::env::remove_var("TURBOSPARK_INT4_MMA8");
     std::env::set_var("TURBOSPARK_INT4_MMA8_MIN_ROWS", "1");
     std::env::set_var("TURBOSPARK_BATCHED_GEMV", "0");
     let dir = std::env::temp_dir().join(format!(
