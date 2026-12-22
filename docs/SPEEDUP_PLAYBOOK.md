@@ -33,6 +33,12 @@ carries over is in "What the audio ports add" below. Their own stories are in
 | Multi-row GQA prefill attention | `crates/gpu/src/shaders/attention.metal` (`attention_decode_gqa_rows_partial`) | prefill 1.12-1.13x at 18K tokens (156 s against 176 s), 1.02-1.06x at 2.7-5.8K; kernel 1.8-4.2x over the per-row loop |
 | Per-row elementwise and norm ops batched across the micro-batch | `families/qwen/batched_layers.rs`, `prefill_layers.rs`, `verify_layers.rs`, `mtp.rs`; `rope_neox_subdim_rows` in `rope.metal` | prefill 7.5% on 2,564 tokens (20.38 s against 18.85 s, 6 of 6 pairs, identical text); verify and MTP priming not measured, see below |
 
+Added 2026-12-22, for DFlash2 only: the 8-row INT4 tile runs during speculative
+runs, about +10% decode at the median ("What the Splash comparison adds").
+On top of it, where enough memory is free, the weights are rearranged at open for
+another 10 to 13%, at 16 GiB of process memory on the 27B
+([designs/int4-strips.md](designs/int4-strips.md)).
+
 Together, block-2 MTP decode moved from 29.65 to 32.58 tok/s on a short
 prompt, and a 2.7K-token prompt plus ~100 generated tokens went from ~144 s
 to ~26 s. The memory oracle peak did not move (661 MiB). Perplexity went
@@ -1955,6 +1961,24 @@ depth 1 round took about 1.8 steps and 53% to 81% of drafts were accepted on
 battery; paired on AC, depth 1 won on one prompt of three (`docs/MTP.md`). The answer is for streamed experts: a
 Mac that holds all of them in memory pays no reads, and the reference's 1.5x
 was measured on one.
+
+### 10. What the Splash comparison adds (2026-12-22)
+
+[SPLASH_KERNELS.md](SPLASH_KERNELS.md).
+
+- **Interleaved INT4 weights, the next lever for this family.** In 64-row strips
+  the 8-row tile costs 1.01-1.04x a one-row GEMV, against about 1.25x, with the
+  same bits, and a one-row GEMV on the strips is 2-4% faster than the shipped
+  one. Kernel bench only. It needs an install format.
+- **Splash measured on this Mac**, same weights and drafter: still 1.2-1.4x ahead
+  on decode, and 2.5x on a cold 2,940-token prompt (1.4x without its Neural
+  Engine split).
+- **The 8-row tile during DFlash2 runs only: on by default.** Decode moved +1.1%,
+  +13.5% and +10.3% on the three protocol prompts (block 7 with the tile against
+  block 3 without). What made it shippable was scope: the tile slows a one-row
+  step by about a fifth, so it is on for the length of a speculative run and off
+  for every other request. Any kernel that helps verify and hurts plain decode can
+  use the same switch (`SpeculativeProducer::set_speculating`).
 
 ## SPEEDUP-IMPROVE first pass (2026-11-26)
 

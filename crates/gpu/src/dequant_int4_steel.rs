@@ -43,7 +43,7 @@ pub enum SteelTile {
 }
 
 impl SteelTile {
-    fn dims(self) -> (usize, usize, usize) {
+    pub(crate) fn dims(self) -> (usize, usize, usize) {
         match self {
             Self::M32K32N32 => (32, 32, 32),
             Self::M64K32N64 => (64, 32, 64),

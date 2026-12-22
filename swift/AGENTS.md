@@ -371,6 +371,10 @@ staging files changed.
   is `SessionInfo.expertSlotsWiring`. Wired memory is taken from the rest of
   the system for the session's life, which is why only measured families
   default to it.
+- Rearranged INT4 weights (`AppInt4StripsOption`, Engine settings) default to
+  `.auto`. The engine checks memory but cannot see the temperature, so
+  `openOption(temperature:)` sends `.off` for sampled chats: DFlash2 runs at 0
+  only. Pass the setting through that function, never as it is.
 
 ## Checks
 

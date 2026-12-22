@@ -234,12 +234,7 @@ impl KernelWarmup {
                 )?;
             }
             RopeNeoxSubdim => {
-                context.pipeline(
-                    crate::rope::SOURCE,
-                    "rope_neox_subdim",
-                    &crate::rope::unused_function_constants(),
-                    b"",
-                )?;
+                crate::rope::rope_pipeline(context, "rope_neox_subdim")?;
             }
             MoeAffine { phase2, use_silu } => {
                 let name = if phase2 {

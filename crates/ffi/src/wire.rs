@@ -84,6 +84,18 @@ pub fn expert_slots_wiring(value: &Option<String>) -> Result<model_io::ExpertSlo
     }
 }
 
+/// Reads the strip-layout request. Absent and `null` mean `off`, unlike the
+/// options around it: `auto` holds a second copy of the weights' size in
+/// memory, and a host whose turns are all sampled gets nothing for it.
+#[cfg(target_os = "macos")]
+pub fn int4_strips(value: &Option<String>) -> Result<runtime::Int4Strips, String> {
+    match value.as_deref() {
+        None => Ok(runtime::Int4Strips::Off),
+        Some(raw) => runtime::Int4Strips::parse(raw)
+            .ok_or_else(|| format!("int4Strips must be auto, on or off, got {raw:?}")),
+    }
+}
+
 /// Reads a load guard that may be a tier NAME, a byte ceiling, `null`, or
 /// absent.
 ///
@@ -232,6 +244,11 @@ pub struct OpenOptions {
     /// to an unwired cache when the OS will not lock it. The environment
     /// variable `TURBOSPARK_EXPERT_SLOTS_WIRED` wins over this.
     pub expert_slots_wiring: Option<String>,
+    /// `auto` | `on` | `off`: whether a dense Qwen install with a DFlash2
+    /// drafter holds its INT4 weights rearranged in process memory
+    /// (`docs/designs/int4-strips.md`). Absent means `off`. The environment
+    /// variable `TURBOSPARK_INT4_STRIPS` wins over this.
+    pub int4_strips: Option<String>,
     /// Enable the temporary Flash Next expert bank on eligible text prefill.
     /// Absent leaves the runtime experiment selection in effect.
     pub moe_prefill_bank: Option<bool>,
@@ -330,6 +347,18 @@ pub struct ExpertSlotsWiringInfo {
     /// Bytes wired; 0 when inactive.
     pub wired_bytes: u64,
     /// Why it is not active, or null when it is.
+    pub reason: Option<String>,
+}
+
+/// What a session resolved about rearranging its INT4 weights, once, at open.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Int4StripsInfo {
+    /// The request the open used: `"auto"`, `"on"` or `"off"`.
+    pub requested: String,
+    /// True when the weights are rearranged.
+    pub active: bool,
+    /// Why they are not, or null when they are.
     pub reason: Option<String>,
 }
 
@@ -808,6 +837,7 @@ pub struct SessionInfo {
     pub ane_prefill: AnePrefillInfo,
     /// Whether this session's expert slot cache is wired, and why not.
     pub expert_slots_wiring: ExpertSlotsWiringInfo,
+    pub int4_strips: Int4StripsInfo,
     pub moe_prefill_bank_supported: bool,
     pub moe_prefill_bank_enabled: bool,
 }

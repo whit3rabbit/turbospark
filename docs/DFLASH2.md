@@ -545,6 +545,10 @@ tile is now the verify pass itself, which roughly doubles from 5 rows. The
 table and the A/B ids are in `DFLASH_SERVING_BLOCK`'s doc comment
 (`crates/runtime/src/families/qwen/dflash_state.rs`).
 
+**Since 2026-12-22** the tile is on by default for DFlash2 runs on a dense
+trunk, so `auto` serves block 7 there. `TURBOSPARK_INT4_MMA8=0` goes back to
+block 3. Numbers and gates: [SPLASH_KERNELS.md](SPLASH_KERNELS.md), section 2.
+
 ### What was wrong, and why every instrument said it was fine
 
 The drafter proposed token id 0 at every position of every round (0 of 256
@@ -979,7 +983,7 @@ buffer) first, then the tree GDN delta kernel (+16% on that kernel). The tree
 attention and the per-row position table cost nothing measurable.
 
 The tree is the default since 2026-10-26, and `TURBOSPARK_DFLASH_TREE=0`
-keeps the chain. In the default configuration (MMA8 off) it wins +9.22% on
+keeps the chain. In what was then the default configuration (MMA8 off) it wins +9.22% on
 medium-review and +4.32% on short-explanation with under 1 MB more peak
 footprint (experiment `dflash-tree-default-d1`), and `dflash_generation_gate`
 stays lossless with it on and off. Conditions and ids are in

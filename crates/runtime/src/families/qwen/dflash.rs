@@ -129,7 +129,10 @@ impl DflashState {
                 if !install_has_dflash(index) {
                     return Ok(None);
                 }
-                super::dflash_state::dflash_serving_block()
+                super::dflash_auto_block(
+                    crate::real_forward_dispatch::int4_mma8_setting(),
+                    arch.num_experts == 0,
+                )
             }
             DflashDraftPolicy::Fixed(block) | DflashDraftPolicy::Dflash2(block) => {
                 // A drafterless MoE install gets the MoE reason, not the

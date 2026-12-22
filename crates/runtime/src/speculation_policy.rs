@@ -28,6 +28,7 @@ use crate::families::qwen::{
     install_has_dflash, install_has_mtp_head, DflashDraftPolicy, DraftPolicies, MtpDraftPolicy,
     MtpState,
 };
+use crate::power::RateControl;
 use crate::speculative::DEFAULT_SPECULATION_BLOCK;
 
 /// Whether and how far this run drafts ahead. The runtime-native mirror of
@@ -318,11 +319,15 @@ pub fn draft_policies(choice: &DrafterChoice, speculation: Speculation) -> Draft
 /// selection is a greedy structured search with no q(x) to ratio against.
 /// A named block on a sampled run under the block drafter is still a
 /// hard fail rather than a quiet downgrade, for the reason it always was.
+///
+/// `dflash_block` is what `auto` serves with the DFlash2 drafter:
+/// `RealForwardRunner::dflash_serving_block` of the opened runner.
 pub fn resolve_speculation(
     requested: Speculation,
     drafter: SpeculativeDrafter,
     engine_blocker: Option<String>,
     deterministic: bool,
+    dflash_block: usize,
 ) -> Result<SpeculationPlan, String> {
     let unavailable = if let Some(blocker) = engine_blocker {
         Some(blocker)
@@ -339,13 +344,11 @@ pub fn resolve_speculation(
     };
 
     // `auto` resolves to the drafter's own default block: the MTP head's
-    // measured optimum is 2 (`docs/MTP.md`), and DFlash2's is 3 with the
-    // 8-row INT4 tile off and 7 with it on (`DFLASH_SERVING_BLOCK`), read
-    // from the process's tile setting so it matches the drafter's open.
+    // measured optimum is 2 (`docs/MTP.md`), and DFlash2's depends on the
+    // trunk and the tile, so the caller passes what the runner opened
+    // (`RealForwardRunner::dflash_serving_block`).
     let auto_block = match drafter {
-        SpeculativeDrafter::Dflash | SpeculativeDrafter::Dflash2 => {
-            crate::families::qwen::dflash_serving_block()
-        }
+        SpeculativeDrafter::Dflash | SpeculativeDrafter::Dflash2 => dflash_block,
         _ => DEFAULT_SPECULATION_BLOCK,
     };
 
@@ -379,6 +382,32 @@ pub fn resolve_speculation(
             }
             Ok(SpeculationPlan::Enabled { block: n as usize })
         }
+    }
+}
+
+/// Turns an enabled plan off when the process has rate control.
+///
+/// The speculative loop has no pacer: it commits whole rounds and never polls
+/// thermal or memory pressure, so running it would ignore the cap. The C ABI
+/// makes the same choice per turn (`turn_block` in
+/// `crates/ffi/src/generate/mod.rs`).
+///
+/// A named block is turned off too, not refused. Low Power Mode alone selects
+/// a capped profile, so refusing would make the same command line fail to open
+/// on battery. Callers print the reason at startup.
+pub fn pace_speculation(plan: SpeculationPlan, rate: &RateControl) -> SpeculationPlan {
+    if !rate.is_active() || !matches!(plan, SpeculationPlan::Enabled { .. }) {
+        return plan;
+    }
+    let active = match rate.max_tokens_per_sec {
+        Some(cap) => format!("the {cap} tok/s rate cap"),
+        None => "the power profile's thermal and memory stepping".to_string(),
+    };
+    SpeculationPlan::Disabled {
+        reason: Some(format!(
+            "{active} is active and the speculative loop cannot pace itself; use \
+             --power-profile performance without --max-tokens-per-sec to speculate"
+        )),
     }
 }
 
@@ -419,7 +448,9 @@ pub fn install_speculation_blocker(
         .note
         .clone()
         .or_else(|| MtpState::speculation_blocker(&index, arch, install_has_mtp_head(&index)));
-    match resolve_speculation(Speculation::Auto, choice.drafter, blocker, true) {
+    // The MTP drafter, so the DFlash2 block is not read.
+    let unread = crate::families::qwen::DFLASH_SERVING_BLOCK;
+    match resolve_speculation(Speculation::Auto, choice.drafter, blocker, true, unread) {
         Ok(SpeculationPlan::Enabled { .. }) => None,
         Ok(SpeculationPlan::Disabled { reason }) => {
             Some(reason.unwrap_or_else(|| "speculation resolved to off".to_string()))

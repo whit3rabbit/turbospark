@@ -31,8 +31,8 @@ use tokenizer::MfTokenizer;
 
 use crate::session::{Engine, Session, SessionCore};
 use crate::wire::{
-    expert_residency, expert_slots_wiring, kv_bits, load_guard, sized, OpenOptions, SessionInfo,
-    SpeculationInfo,
+    expert_residency, expert_slots_wiring, int4_strips, kv_bits, load_guard, sized, OpenOptions,
+    SessionInfo, SpeculationInfo,
 };
 
 /// Maps the wire spelling of a power profile.
@@ -262,6 +262,7 @@ pub(crate) fn open_with_failure(
     let expert_cache_slots = crate::wire::expert_cache_slots(&options.expert_cache_slots)?;
     let requested_expert_residency = expert_residency(&options.expert_residency)?;
     let requested_wiring = expert_slots_wiring(&options.expert_slots_wiring)?;
+    let requested_strips = int4_strips(&options.int4_strips)?;
     // Mapped here with the rest, BEFORE anything is read from disk, so a
     // misspelled tier outranks a bad path in the error -- the rule this file
     // already follows, and what lets the SwiftPM target reach these spellings
@@ -419,6 +420,16 @@ pub(crate) fn open_with_failure(
     } else {
         runtime::SteeringPolicy::off()
     };
+
+    let profile = runtime::resolve_profile(requested_profile);
+    let rate = runtime::rate_control_for(profile, options.max_tokens_per_sec);
+    // The temperature is per turn and unknown here. A host that only samples
+    // asks for `off` (`turbospark.h`, int4Strips).
+    runtime::set_int4_strips(
+        requested_strips,
+        rate.is_active()
+            .then_some("DFlash2 does not run under a rate limit"),
+    );
 
     // THE DRAFTER IS RESOLVED BEFORE THE OPEN, exactly as the CLI's
     // `open_session` and the server's `RealChatModel::open` do it: the
@@ -580,6 +591,7 @@ pub(crate) fn open_with_failure(
                 .or_else(|| runner.speculation_blocker()),
         },
         true,
+        runner.dflash_serving_block(),
     )?;
     let speculation_block = match &speculation_plan {
         runtime::SpeculationPlan::Enabled { block } => Some(*block),
@@ -593,9 +605,6 @@ pub(crate) fn open_with_failure(
     // (`generate::turn_block`): the step drafter yes, a block drafter no.
     let speculation_step_drafter =
         speculation_block.is_some() && !choice.drafter.is_block_drafter();
-
-    let profile = runtime::resolve_profile(requested_profile);
-    let rate = runtime::rate_control_for(profile, options.max_tokens_per_sec);
 
     let info = SessionInfo {
         model_path: dir.display().to_string(),
@@ -678,6 +687,14 @@ pub(crate) fn open_with_failure(
                 requested: outcome.requested.as_str().to_string(),
                 active: outcome.active,
                 wired_bytes: outcome.wired_bytes,
+                reason: outcome.reason.clone(),
+            }
+        },
+        int4_strips: {
+            let outcome = runner.int4_strips();
+            crate::wire::Int4StripsInfo {
+                requested: outcome.requested.as_str().to_string(),
+                active: outcome.active,
                 reason: outcome.reason.clone(),
             }
         },

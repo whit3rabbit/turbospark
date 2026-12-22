@@ -72,7 +72,7 @@ impl RealForwardRunner {
             gdn: self
                 .real_qwen
                 .as_ref()
-                .map(|qwen| qwen.gdn.snapshot(self.context.queue())),
+                .map(|qwen| qwen.gdn.snapshot(&self.context)),
         }
     }
 
@@ -121,7 +121,7 @@ impl RealForwardRunner {
             self.deferred_gdn_snapshot = self
                 .real_qwen
                 .as_ref()
-                .map(|qwen| qwen.gdn.snapshot(self.context.queue()));
+                .map(|qwen| qwen.gdn.snapshot(&self.context));
             self.unsnapshotted_checkpoint_alive = false;
         }
     }
@@ -209,14 +209,14 @@ impl RealForwardRunner {
             if let (Some(qwen), Some(snapshot)) =
                 (self.real_qwen.as_mut(), self.deferred_gdn_snapshot.as_ref())
             {
-                qwen.gdn.restore(snapshot, self.context.queue());
+                qwen.gdn.restore(snapshot, &self.context);
             }
         } else {
             // A different point's restore moves the state under an alive
             // round checkpoint; it can no longer be answered.
             self.retire_round_checkpoint();
             if let (Some(qwen), Some(snapshot)) = (self.real_qwen.as_mut(), point.gdn.as_ref()) {
-                qwen.gdn.restore(snapshot, self.context.queue());
+                qwen.gdn.restore(snapshot, &self.context);
             }
         }
         // The state is back at the point's boundary -- exactly the
@@ -428,7 +428,7 @@ impl RealForwardRunner {
                 .real_qwen
                 .as_mut()
                 .ok_or_else(|| "retaining rollback needs a GDN install".to_string())?;
-            qwen.gdn.restore(snapshot, self.context.queue());
+            qwen.gdn.restore(snapshot, &self.context);
             // Restored to the block start: the cleanliness a following
             // checkpoint's snapshot-skip relies on.
             self.gdn_state_clean = true;

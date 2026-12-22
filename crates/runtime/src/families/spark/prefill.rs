@@ -23,6 +23,7 @@ use foundation::LogitValue;
 
 use super::state::RMS_EPS;
 use super::{attn, layer_tensor, mlp};
+use crate::layer_split::LayerSplit;
 use crate::real_forward::RealForwardRunner;
 use crate::real_forward_dispatch::{encode_embed_any, encode_gemv_any};
 use crate::real_forward_types::{RealForwardError, MAX_PREFILL_BATCH};
@@ -115,7 +116,8 @@ impl RealForwardRunner {
 
         let embed_name = "language_model.model.embed_tokens.weight";
 
-        let pass = self.context.begin_pass_labeled("spark chunk cb");
+        let mut pass = self.context.begin_pass_labeled("spark chunk cb");
+        let mut split = LayerSplit::new("spark chunk cb", arch.num_layers as usize);
         // Raw embedding rows, one per token: no scale, no norm.
         for (t, &token) in tokens.iter().enumerate() {
             let x_off = (t * hidden * 2) as u64;
@@ -191,6 +193,7 @@ impl RealForwardRunner {
                 encode_steering(context, &pass, scratch, steering, layer, hidden, 1, x_off)?;
                 encode_resid_capture(context, &pass, scratch, resid_capture, layer, hidden, x_off)?;
             }
+            split.after_layer(context, &mut pass, layer)?;
         }
 
         if want_head {
@@ -223,11 +226,7 @@ impl RealForwardRunner {
             pass.relabel("spark chunk cb (no head)");
         }
         let t_wait = Instant::now();
-        self.phases.final_cb_gpu_nanos += (pass
-            .commit_checked()
-            .map_err(RealForwardError::Gpu)?
-            .wait_with_gpu_time()
-            * 1e9) as u64;
+        self.phases.final_cb_gpu_nanos += (split.finish(pass)? * 1e9) as u64;
         self.phases.final_wait_nanos += t_wait.elapsed().as_nanos() as u64;
         self.kv.advance_by(m);
 

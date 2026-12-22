@@ -43,6 +43,7 @@ enum SettingsControlCatalog {
         .init(title: "Default Reasoning Level", pane: .engine, timing: .nextTurn),
         .init(title: "Enable server", pane: .engine, timing: .immediate),
         .init(title: "Expert Residency", pane: .engine, timing: .modelReload),
+        .init(title: "Faster DFlash2 Weights", pane: .engine, timing: .modelReload),
         .init(title: "Fixed Seed", pane: .engine, timing: .nextTurn),
         .init(title: "Guardrails Mode", pane: .engine, timing: .nextTurn),
         .init(title: "KV-Cache Width", pane: .engine, timing: .modelReload),

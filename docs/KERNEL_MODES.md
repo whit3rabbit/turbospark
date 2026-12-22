@@ -100,6 +100,23 @@ A projection cannot see everything. Past misses were made of these:
 Read `coverage` first, run the A/B, then `tslab calibrate`. `tslab calibrate
 --all` shows the bias per bench and arm pair.
 
+### Pricing a weight layout
+
+A layout can be priced before anything can load it: give it a bench arm and no
+knob, and name the arms instead:
+
+```sh
+tslab project --bench int4_matmul --default mma8 --mode strips_mma8 \
+  --curves E --x 8 --min-rows 4096 --round-from R --width 8
+```
+
+`strips_mma8` and `strips_gemv` are the 64-row strip layout of
+[designs/int4-strips.md](designs/int4-strips.md). That layout has a switch now
+(`int4_strips`, which rearranges the weights at open), so its A/B is an ordinary
+one. The projection still names the arms, because the switch has no lane row. Per-forward counts come from
+the resident index, which also holds a drafter's layers. Use `--counts` to set a
+shape to its trunk count, or to 0 to leave it out.
+
 ## What the first calibrations showed
 
 Four projections have been checked against a model A/B so far
@@ -115,7 +132,11 @@ passes, so the one-row unit was the device's state and not the kernel
 `subject.primer` says so). Read a tiny-shape projection from a bench that does
 not prime as suspect. With the primer the same lever projected +4.8% against a
 conclusive +2.3%, so the remaining miss is coverage (6% of the round) and the
-mode's own prep dispatches, not the bench's unit. Six points are too few to
+mode's own prep dispatches, not the bench's unit. The strips layout projected
++8.1% on a DFlash2 round and read +9.7 to +13.3%. The saving was priced about right
+(6.7 ms a round, 5 to 7 measured), but the base round it was divided by came from
+a slower run, 89.5 ms against about 77. Take the base on a quiet host. These are
+too few points to
 subtract a bias; `tslab calibrate --all` keeps counting.
 
 ## Process-cached switches
@@ -136,7 +157,7 @@ until one exists.
 
 | Knob | Env | Default | Class | Bench and arms | Parity | Doc |
 |------|-----|---------|-------|----------------|--------|-----|
-| `int4_mma8` | `TURBOSPARK_INT4_MMA8` | off | shared arithmetic (`1`), drift-bound (`verify`) | `int4_matmul`: `gemv_per_row` to `mma8` | `dequant_int4_mma8_parity.rs`, `qwen38_decode_verify_parity.rs` | [INT4_SMALL_M_MMA.md](INT4_SMALL_M_MMA.md) |
+| `int4_mma8` | `TURBOSPARK_INT4_MMA8` | `dflash` (on only in DFlash2 runs on a dense trunk) | shared arithmetic (`1`), drift-bound (`verify`) | `int4_matmul`: `gemv_per_row` to `mma8` | `dequant_int4_mma8_parity.rs`, `qwen38_decode_verify_parity.rs` | [INT4_SMALL_M_MMA.md](INT4_SMALL_M_MMA.md) |
 | `int4_mma8_min_rows` | `TURBOSPARK_INT4_MMA8_MIN_ROWS` | 4096 | routing parameter of `int4_mma8`, not a lane | `verify_ladder` | as `int4_mma8` | [INT4_SMALL_M_MMA.md](INT4_SMALL_M_MMA.md) |
 | `batched_gemv` | `TURBOSPARK_BATCHED_GEMV` | auto, on for INT4 | KL-bounded | none yet: `int4_matmul` has the arms, the knob-to-arm mapping is unchecked | `dequant_int4_gemm_parity.rs` | [ENV.md](ENV.md) |
 | `prefill_steel` | `TURBOSPARK_PREFILL_STEEL` | on | KL-bounded | none yet: which Steel tile it toggles is unchecked | `dequant_int4_steel_parity.rs` | [BATCHED_PREFILL.md](BATCHED_PREFILL.md) |

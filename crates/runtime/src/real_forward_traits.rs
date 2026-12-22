@@ -19,6 +19,8 @@ impl LogitProducer for RealForwardRunner {
         // `session_pool.capacity() > 0`, which is false at the default
         // `--session-slots 1`, so this is a true no-op there.
         self.session_slot_evicted = false;
+        // Taints a state a late buffer spoiled, before it can be parked.
+        self.live_state_is_sound();
         if self.session_pool.capacity() > 0 && self.kv.position() > 0 {
             let promoted = self.session_pool.take_lru();
             // The slot about to be overwritten (`kv.reset()` below) is an
@@ -42,7 +44,6 @@ impl LogitProducer for RealForwardRunner {
         if self.prompt_vision.is_some() {
             self.kv_prefix.taint();
         }
-        self.wait_pending_gdn_fold();
         self.batched_tape = None;
         self.batched_tape_row0 = None;
         // Zeroed state IS the committed boundary of an empty context.
@@ -111,6 +112,10 @@ impl LogitProducer for RealForwardRunner {
         // turn rather than the previous page's -- the safe direction, since a
         // model handed placeholder embeddings answers vaguely instead of
         // describing the wrong picture confidently.
+
+        // Last, because the resets above wait on passes they own: every state
+        // a failed buffer could have touched is empty now.
+        self.context.clear_fault();
     }
 
     fn produce(
@@ -151,6 +156,7 @@ impl LogitProducer for RealForwardRunner {
         }
         let result = gpu::autorelease_pool(|| self.produce_inner(token, position, logits))
             .map_err(|e| e.to_string());
+        let result = self.unless_gpu_fault(result);
         if let Some(hist) = &mut self.router_hist {
             hist.end_batch(result.is_ok());
         }
@@ -191,6 +197,9 @@ impl LogitProducer for RealForwardRunner {
         // particular, do not let `select_session` replace the tainted live
         // slot with an apparently matching parked slot from another request.
         if !self.prefix_reuse_enabled || self.prompt_vision.is_some() {
+            return 0;
+        }
+        if !self.live_state_is_sound() {
             return 0;
         }
         // Swap in whichever PARKED session best continues this prompt,
@@ -405,6 +414,16 @@ impl SpeculativeProducer for RealForwardRunner {
 
     type Checkpoint = RollbackPoint;
 
+    fn set_speculating(&mut self, on: bool) {
+        use crate::real_forward_dispatch::{dflash_tile_mode, int4_mma8_setting};
+        let setting = int4_mma8_setting();
+        let mode = match self.real_dflash.as_ref().filter(|_| on) {
+            Some(d) => dflash_tile_mode(setting, self.arch.num_experts == 0, d.block),
+            None => setting.plain(),
+        };
+        self.context.set_int4_mma8(mode);
+    }
+
     // WHICH DRAFTER answers is a property of the open state, and at most
     // one is ever open in practice: the CLI refuses a request that names
     // both. If both somehow are, the BLOCK drafter wins here, which keeps
@@ -508,6 +527,7 @@ impl SpeculativeProducer for RealForwardRunner {
             }
             .map_err(|e| e.to_string())
         });
+        let result = self.unless_gpu_fault(result);
         if result.is_ok() {
             self.kv_prefix.record(tokens, start_position);
         } else {
@@ -517,7 +537,7 @@ impl SpeculativeProducer for RealForwardRunner {
     }
 
     fn prime_drafter(&mut self, next: i32, position: usize) -> Result<(), String> {
-        gpu::autorelease_pool(|| {
+        let result = gpu::autorelease_pool(|| {
             if self.inkling2_dspark_open() {
                 // The context row needs only the taps of `position`.
                 self.inkling2_dspark_prime(position)
@@ -531,7 +551,8 @@ impl SpeculativeProducer for RealForwardRunner {
                 self.mtp_prime_step(next, position)
                     .map_err(|e| e.to_string())
             }
-        })
+        });
+        self.unless_gpu_fault(result)
     }
 
     // Only the heads that price their rounds reach a plain round through the
@@ -567,7 +588,8 @@ impl SpeculativeProducer for RealForwardRunner {
         if !self.qwen4_mtp_open() {
             return Ok(());
         }
-        gpu::autorelease_pool(|| self.qwen4_mtp_catch_up().map_err(|e| e.to_string()))
+        let result = gpu::autorelease_pool(|| self.qwen4_mtp_catch_up().map_err(|e| e.to_string()));
+        self.unless_gpu_fault(result)
     }
 
     fn draft_step(
@@ -576,10 +598,11 @@ impl SpeculativeProducer for RealForwardRunner {
         position: usize,
         logits: &mut [LogitValue],
     ) -> Result<(), String> {
-        gpu::autorelease_pool(|| {
+        let result = gpu::autorelease_pool(|| {
             self.mtp_draft_step(token, position, logits)
                 .map_err(|e| e.to_string())
-        })
+        });
+        self.unless_gpu_fault(result)
     }
 
     fn drafts_block_passes(&self) -> bool {
@@ -600,7 +623,10 @@ impl SpeculativeProducer for RealForwardRunner {
 
     fn skip_drafter_round(&mut self, base: usize) -> Result<(), String> {
         if self.inkling2_dspark_open() {
-            gpu::autorelease_pool(|| self.inkling2_dspark_sync(base).map_err(|e| e.to_string()))
+            let result = gpu::autorelease_pool(|| {
+                self.inkling2_dspark_sync(base).map_err(|e| e.to_string())
+            });
+            self.unless_gpu_fault(result)
         } else {
             Ok(())
         }
@@ -624,7 +650,8 @@ impl SpeculativeProducer for RealForwardRunner {
             let drafted = gpu::autorelease_pool(|| {
                 self.inkling2_dspark_draft(anchor, base)
                     .map_err(|e| e.to_string())
-            })?;
+            });
+            let drafted = self.unless_gpu_fault(drafted)?;
             proposals.clear();
             proposals.extend_from_slice(&drafted[..block.min(drafted.len())]);
             return Ok(());
@@ -645,10 +672,11 @@ impl SpeculativeProducer for RealForwardRunner {
                  {block}; open it at or above the block the loop is running"
             ));
         }
-        gpu::autorelease_pool(|| {
+        let result = gpu::autorelease_pool(|| {
             self.dflash_draft_block(anchor, base, proposals)
                 .map_err(|e| e.to_string())
-        })?;
+        });
+        self.unless_gpu_fault(result)?;
         proposals.truncate(block);
         Ok(())
     }
@@ -665,10 +693,11 @@ impl SpeculativeProducer for RealForwardRunner {
         tree: &mut Vec<crate::DflashTreeNode>,
         tokens: &mut Vec<i32>,
     ) -> Result<(), String> {
-        let (t, k) = gpu::autorelease_pool(|| {
+        let drafted = gpu::autorelease_pool(|| {
             self.dflash_draft_tree(anchor, base, nodes)
                 .map_err(|e| e.to_string())
-        })?;
+        });
+        let (t, k) = self.unless_gpu_fault(drafted)?;
         *tree = t;
         *tokens = k;
         Ok(())
@@ -681,17 +710,19 @@ impl SpeculativeProducer for RealForwardRunner {
         base: usize,
         logits: &mut [LogitValue],
     ) -> Result<(), String> {
-        gpu::autorelease_pool(|| {
+        let result = gpu::autorelease_pool(|| {
             self.dflash_verify_tree(feed, base, parent, logits)
                 .map_err(|e| e.to_string())
-        })
+        });
+        self.unless_gpu_fault(result)
     }
 
     fn compact_tree(&mut self, base: usize, path: &[u32]) -> Result<(), String> {
-        gpu::autorelease_pool(|| {
+        let result = gpu::autorelease_pool(|| {
             self.dflash_tree_compact(base, path)
                 .map_err(|e| e.to_string())
-        })
+        });
+        self.unless_gpu_fault(result)
     }
 
     fn rewind_drafter(&mut self, position: usize) -> Result<(), String> {
@@ -734,7 +765,8 @@ impl SpeculativeProducer for RealForwardRunner {
         point: &RollbackPoint,
         keep_rows: usize,
     ) -> Result<(), String> {
-        RealForwardRunner::rollback_retaining(self, point, keep_rows)
+        let result = RealForwardRunner::rollback_retaining(self, point, keep_rows);
+        self.unless_gpu_fault(result)
     }
 
     fn verify(
@@ -752,6 +784,7 @@ impl SpeculativeProducer for RealForwardRunner {
             self.produce_batched(feed, base, logits)
                 .map_err(|e| e.to_string())
         });
+        let result = self.unless_gpu_fault(result);
         if let Some(hist) = &mut self.router_hist {
             hist.end_batch(result.is_ok());
         }
@@ -774,7 +807,8 @@ impl SpeculativeProducer for RealForwardRunner {
     }
 
     fn commit_pending(&mut self, keep_rows: usize) -> Result<(), String> {
-        RealForwardRunner::commit_pending(self, keep_rows)
+        let result = RealForwardRunner::commit_pending(self, keep_rows);
+        self.unless_gpu_fault(result)
     }
 
     fn discard_pending(&mut self) {
@@ -824,6 +858,7 @@ impl ChunkedPrefillRunner for RealForwardRunner {
         // The server routes long prompts through here rather than through
         // `produce`, so without this the case prefix reuse exists for would
         // record nothing and never fire.
+        let result = self.unless_gpu_fault(result);
         if result.is_ok() {
             self.kv_prefix.record(tokens, start_position);
         } else {

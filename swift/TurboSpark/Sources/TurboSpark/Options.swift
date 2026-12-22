@@ -266,6 +266,23 @@ public struct OpenOptions: Encodable, Sendable {
 
     /// Expert slot cache wiring (`nil` means `.auto`).
     public var expertSlotsWiring: ExpertSlotsWiring?
+
+    /// Whether a dense Qwen install with a DFlash2 drafter holds its INT4
+    /// weights rearranged in memory, which makes DFlash2 replies faster.
+    public enum Int4Strips: String, Encodable, Sendable {
+        /// When memory measured at open leaves room for the weights and no
+        /// rate cap keeps DFlash2 from running.
+        case auto
+        /// Whenever the open can use them and the Mac could hold them.
+        case on
+        /// Never.
+        case off
+    }
+
+    /// Rearranged INT4 weights (`nil` means `.off`). DFlash2 runs at
+    /// temperature 0 only, so leave this off for sampled turns: they pay the
+    /// memory and gain nothing.
+    public var int4Strips: Int4Strips?
     /// Enable the experimental shared expert bank for supported text prefill.
     /// Nil preserves the engine's environment configuration.
     public var moePrefillBank: Bool?
@@ -293,6 +310,7 @@ public struct OpenOptions: Encodable, Sendable {
         anePrefill: AnePrefill? = nil,
         anePrefillDir: String? = nil,
         expertSlotsWiring: ExpertSlotsWiring? = nil,
+        int4Strips: Int4Strips? = nil,
         moePrefillBank: Bool? = nil
     ) {
         self.maxContext = maxContext
@@ -316,6 +334,7 @@ public struct OpenOptions: Encodable, Sendable {
         self.anePrefill = anePrefill
         self.anePrefillDir = anePrefillDir
         self.expertSlotsWiring = expertSlotsWiring
+        self.int4Strips = int4Strips
         self.moePrefillBank = moePrefillBank
     }
 }

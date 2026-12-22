@@ -1,6 +1,6 @@
 ---
 name: tslab
-description: Measures TurboSpark model installs on an Apple Silicon Mac with tslab, the kernel and method evaluator from crates/lab, using a TurboSpark checkout or the bundled binaries. Use when asked to profile an install, bench or A/B a Metal kernel or a knob (a TURBOSPARK_* switch), survey a new model family, trace GPU work, price speculative decoding, measure an audio pipeline, check output quality (golden answers, digests, KL against llama.cpp), load-test the HTTP server, look up pinned kernel settings, run the program.md autoresearch loop, read, export or plot ledgers (~/.turbospark/lab), or add a bench, knob, ledger kind or workflow to tslab. Not for freezing rows in docs/BENCHMARKS.md.
+description: Measures TurboSpark model installs on an Apple Silicon Mac with tslab, the kernel and method evaluator from crates/lab, using a TurboSpark checkout or the bundled binaries. Use when asked to profile an install, bench or A/B a Metal kernel or a knob (a TURBOSPARK_* switch), survey a new model family, trace GPU work, price speculative decoding or a weight layout, measure an audio pipeline, check output quality (golden answers, digests, KL against llama.cpp), load-test the HTTP server, look up pinned kernel settings, run the program.md autoresearch loop, read, export or plot ledgers (~/.turbospark/lab), or add a bench, knob, ledger kind or workflow to tslab. Not for freezing rows in docs/BENCHMARKS.md.
 ---
 
 # tslab
@@ -102,6 +102,7 @@ $TSLAB trace --model M --prompt protocol:short-explanation --decode 64 --experim
 $TSLAB profile --model A --audio-job <workloads>/audio/music-short.json --experiment E
 $TSLAB report --experiment E --html E.html
 $TSLAB project --knob int4_mma8 --curves E --x 1 --base-from E:base --floor-from E   # price a mode first
+$TSLAB project --bench int4_matmul --default mma8 --mode strips_mma8 --curves E --x 8 --min-rows 4096 --round-from R --width 8   # a weight layout: name the arms
 $TSLAB calibrate --projection E --verdict E                                          # then check the price
 $TSLAB pinned --repo kapitsa --class gemv        # verified settings of compared engines
 $TSLAB sweep --model M --sweep all --experiment E --json   # every profile sweep that applies, one verdict per candidate

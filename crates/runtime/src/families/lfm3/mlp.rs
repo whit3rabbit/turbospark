@@ -65,7 +65,7 @@ pub(crate) fn encode_mlp_block(
     // residual epilogue does not apply.
     let int4 = |name: &str| entry(index, name).map(|e| e.dtype == 4).unwrap_or(false);
     if fused_ffn
-        && !crate::real_forward_dispatch::int4_mma8_takes(inter, hidden)
+        && !crate::real_forward_dispatch::int4_mma8_takes(context, inter)
         && int4(&gate_name)
         && int4(&up_name)
     {

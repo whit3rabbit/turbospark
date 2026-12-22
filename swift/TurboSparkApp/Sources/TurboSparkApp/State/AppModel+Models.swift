@@ -279,6 +279,7 @@ extension AppModel {
         options.visionSidecar = VisionSidecar.automatic
         options.anePrefill = runtimeOptions.anePrefill.anePrefill
         options.expertSlotsWiring = runtimeOptions.expertSlotsWiring.expertSlotsWiring
+        options.int4Strips = runtimeOptions.int4Strips.openOption(temperature: temperature)
         // `.auto` needs no install facts; the others ask the engine what this
         // install's open would do first (`AppExpertResidencyOption`).
         let residency = runtimeOptions.expertResidency

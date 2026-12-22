@@ -80,6 +80,8 @@ mod dequant_int4_mma8;
 #[cfg(target_os = "macos")]
 mod dequant_int4_steel;
 #[cfg(target_os = "macos")]
+mod dequant_int4_strips;
+#[cfg(target_os = "macos")]
 mod dequant_int4_tensorop;
 #[cfg(target_os = "macos")]
 mod dequant_int8_batch;
@@ -123,6 +125,8 @@ mod gdn_state;
 mod gdp;
 #[cfg(target_os = "macos")]
 mod gemv_bf16;
+#[cfg(target_os = "macos")]
+mod gpu_policy;
 #[cfg(target_os = "macos")]
 mod hadamard;
 #[cfg(target_os = "macos")]
@@ -256,7 +260,8 @@ pub use conformer_stream::{
 pub use context::{
     autorelease_pool, dispatch_one_threadgroup_per_row, dispatch_one_threadgroup_per_row_offsets,
     dispatch_threads_3d, read_buffer_bytes, read_buffer_f16, read_buffer_f16_into,
-    write_buffer_bytes, CommittedPass, GpuError, MetalCompilationStats, MetalContext, PassEncoder,
+    write_buffer_bytes, CommandBufferFault, CommittedPass, GpuError, MetalCompilationStats,
+    MetalContext, PassEncoder,
 };
 #[cfg(target_os = "macos")]
 pub use dequant_1bit_gemm_batch::{dequant_int1_gemm_resident, encode_dequant_int1_gemm_resident};
@@ -299,13 +304,19 @@ pub use dequant_int4_gemv::{
 };
 #[cfg(target_os = "macos")]
 pub use dequant_int4_mma8::{
-    encode_dequant_int4_mma8_resident, int4_mma8_k_split, INT4_MMA8_MAX_ROWS,
+    encode_dequant_int4_mma8_resident, int4_mma8_k_split, Int4Mma8Mode, INT4_MMA8_MAX_ROWS,
 };
 #[cfg(target_os = "macos")]
 pub use dequant_int4_steel::{
     encode_dequant_int4_gemm_small_n, encode_dequant_int4_gemm_steel,
     encode_dequant_int4_gemm_steel_edge, small_n_supports, steel_edge_supports, steel_supports,
     SteelTile, SMALL_N_MAX_ROWS, SMALL_N_MMA8_MAX_BATCH,
+};
+#[cfg(target_os = "macos")]
+pub use dequant_int4_strips::{
+    encode_dequant_int4_strips_gemv, encode_dequant_int4_strips_mma8,
+    encode_dequant_int4_strips_steel, int4_strips_k_split, pack_int4_strips, pack_int4_strips_into,
+    strips_steel_supports, Int4StripMatrix, INT4_STRIP_ROWS,
 };
 #[cfg(target_os = "macos")]
 pub use dequant_int4_tensorop::{
@@ -416,6 +427,8 @@ pub use gdp::{
 };
 #[cfg(target_os = "macos")]
 pub use gemv_bf16::{encode_bf16_gemv_resident, encode_embed_lookup_bf16, Bf16ResidentMatrix};
+#[cfg(target_os = "macos")]
+pub use gpu_policy::GpuPolicy;
 #[cfg(target_os = "macos")]
 pub use hadamard::{
     encode_hadamard_fwht, hadamard_shape_error, HADAMARD_HYBRID_THREADS, HADAMARD_MAX_BLOCK,

@@ -171,6 +171,13 @@ pub trait SpeculativeProducer: LogitProducer {
         None
     }
 
+    /// Called with `true` before a speculative run's first forward and with
+    /// `false` after its last, on every exit. A producer that serves rounds
+    /// on different kernels from plain decode switches here, so that the
+    /// run's one-row steps and its verifies share one arithmetic. No-op by
+    /// default.
+    fn set_speculating(&mut self, _on: bool) {}
+
     /// Advance the drafter over a known pair without producing logits: the
     /// prompt walk. `next` is the token at `position + 1`, which during a
     /// prompt is known rather than guessed.

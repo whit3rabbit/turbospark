@@ -68,6 +68,9 @@ public struct SessionInfo: Decodable, Sendable, Equatable {
     public let prefixRewind: Bool?
     /// Whether this session's expert slot cache is wired, and why not.
     public let expertSlotsWiring: ExpertSlotsWiring?
+    /// Whether this session holds its INT4 weights rearranged for DFlash2,
+    /// and why not.
+    public let int4Strips: Int4Strips?
     /// Whether the loaded configuration can use the shared expert bank.
     public let moePrefillBankSupported: Bool?
     /// Whether the bank is configured for this session. Admission is per prefill.
@@ -238,6 +241,16 @@ public struct SessionInfo: Decodable, Sendable, Equatable {
         public let reason: String?
         /// The programs directory from which ANE prefill models are loaded, if any.
         public let programsDir: String?
+    }
+
+    /// What a session resolved about rearranging its INT4 weights.
+    public struct Int4Strips: Decodable, Sendable, Equatable {
+        /// The request the open used: "auto", "on" or "off".
+        public let requested: String
+        /// True when the weights are rearranged.
+        public let active: Bool
+        /// Why they are not, or nil when they are.
+        public let reason: String?
     }
 
     /// What a session resolved about wiring its expert slot cache.

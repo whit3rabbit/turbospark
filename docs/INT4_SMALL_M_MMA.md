@@ -8,8 +8,9 @@ technique, what was measured, and the checklist for bringing it to another
 kernel, weight format or model family.
 
 Status: production kernel wired behind `TURBOSPARK_INT4_MMA8=1` (shared
-arithmetic) and `=verify` (drift-bound, verify only), default off,
-shape-routed. Lossless under the flag on the real 27B MTP install.
+arithmetic) and `=verify` (drift-bound, verify only), shape-routed. Off by
+default except in DFlash2 speculative runs on a dense trunk, where it is on
+since 2026-12-22 ([SPLASH_KERNELS.md](SPLASH_KERNELS.md), section 2). Lossless under the flag on the real 27B MTP install.
 Workload-dependent end to end: on a code prompt, block 4 under the flag
 beats the shipped default by 16%. On the protocol's prose cases it is still
 9-12% behind (see "Shape routing" below). Prototype
@@ -330,8 +331,12 @@ second pass.
    variants (two loop shapes, persistent accumulator, wide loads, cached
    table) improved overlap. Kapitsa's own one-row tile is about 10% slower
    than its decode kernel. So under shared arithmetic, plain decode pays
-   about 20% on the large matrices, and that is a property of the
-   approach, not of this implementation.
+   about 20% on the large matrices. **This holds for row-major weights
+   only (corrected 2026-12-22).** On weights in 64-row strips the same tile
+   costs 1.01-1.04x at one row, with the same bits:
+   [SPLASH_KERNELS.md](SPLASH_KERNELS.md), section 1. No install stores
+   weights that way. The runtime can rearrange them at open
+   ([designs/int4-strips.md](designs/int4-strips.md)).
 3. A larger code-heavy corpus before any default changes.
 
 ### The drift-bound arm (2026-10-22)
@@ -521,7 +526,9 @@ Recorded so nobody has to reconstruct them. Each names what would answer it.
    Options: accept the documented divergence, make the speculative loop's
    prefill bit-exact (or match the sequential path's choice), or offer a
    reproducible mode.
-2. **Which INT4 MMA8 arm, if either, ever becomes a default?** Shared
+2. **Which INT4 MMA8 arm, if either, ever becomes a default?** Answered for
+   DFlash2 runs on 2026-12-22 (shared, for the run only). Still open for plain
+   decode and the MTP head. Shared
    arithmetic is bit-exact but slows plain decode about 20% on the large
    matrices. The drift-bound arm leaves decode alone but, now that shipped
    verify is exact, adds about 1e-5 nats of drift where there is none.

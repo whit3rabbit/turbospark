@@ -226,7 +226,7 @@ impl RealForwardRunner {
         let qwen4 = self.real_qwen4.as_ref().expect("qwen4 checkpoint");
         let tail_len = qwen4.ple_conv_tail.length() as usize;
         Qwen4Checkpoint {
-            gdn: qwen4.gdn.snapshot(self.context.queue()),
+            gdn: qwen4.gdn.snapshot(&self.context),
             ple_tail: gpu::read_buffer_bytes(&qwen4.ple_conv_tail, 0, tail_len),
             ngram: qwen4.ngram_context.clone(),
         }
@@ -235,9 +235,8 @@ impl RealForwardRunner {
     /// Restores the recurrent half of a checkpoint and rewinds the QSA
     /// pooled-block cursor to `position`. The caller rewinds the KV cursor.
     pub(crate) fn qwen4_restore(&mut self, point: &Qwen4Checkpoint, position: usize) {
-        let queue = self.context.queue().clone();
         let qwen4 = self.real_qwen4.as_mut().expect("qwen4 rollback");
-        qwen4.gdn.restore(&point.gdn, &queue);
+        qwen4.gdn.restore(&point.gdn, &self.context);
         gpu::write_buffer_bytes(&qwen4.ple_conv_tail, 0, &point.ple_tail);
         qwen4.ngram_context = point.ngram.clone();
         qwen4.qsa.rewind_to_position(position);

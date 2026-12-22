@@ -1,6 +1,7 @@
 //! INT4 affine matmul at the install's own shapes: M one-row GEMVs against
 //! the scalar batched GEMM, both Steel tiles, the 8-row MMA tile, the
-//! small-N prefill route and the Metal 4 tensor-op kernel, over a sweep of M.
+//! small-N prefill route, the Metal 4 tensor-op kernel and the tile on a
+//! weight layout no install has yet (64-row strips), over a sweep of M.
 //!
 //! The port of `crates/gpu/tests/qwen38_int4_prefill_gemm_probe.rs` with the
 //! shapes taken from `ArchConfig` instead of Qwen3.8's constants, and the
@@ -11,9 +12,11 @@ use std::collections::BTreeMap;
 use gpu::{
     autorelease_pool, encode_dequant_int4_gemm_resident, encode_dequant_int4_gemm_small_n,
     encode_dequant_int4_gemm_steel, encode_dequant_int4_gemm_tensorop,
-    encode_dequant_int4_gemv_resident, encode_dequant_int4_mma8_resident, read_buffer_bytes,
-    small_n_supports, steel_supports, tensorop_available, tensorop_supports, Int4ResidentMatrix,
-    MetalContext, SteelTile, INT4_MMA8_MAX_ROWS, MAX_BATCH_ROWS,
+    encode_dequant_int4_gemv_resident, encode_dequant_int4_mma8_resident,
+    encode_dequant_int4_strips_gemv, encode_dequant_int4_strips_mma8, pack_int4_strips,
+    read_buffer_bytes, small_n_supports, steel_supports, tensorop_available, tensorop_supports,
+    Int4ResidentMatrix, Int4StripMatrix, MetalContext, SteelTile, INT4_MMA8_MAX_ROWS,
+    MAX_BATCH_ROWS,
 };
 use model_io::ArchConfig;
 use serde_json::json;
@@ -42,7 +45,7 @@ impl KernelBench for Int4Matmul {
     }
 
     fn describe(&self) -> &'static str {
-        "INT4 projections at the install's shapes: per-row GEMV, scalar GEMM, Steel tiles, MMA8 tile, tensor-op over M"
+        "INT4 projections at the install's shapes: per-row GEMV, scalar GEMM, Steel tiles, MMA8 tile, tensor-op, 64-row-strip layout over M"
     }
 
     fn cases(&self, subject: &Subject, _opts: &BenchOpts) -> Result<Vec<Case>, String> {
@@ -124,6 +127,13 @@ pub enum Arm {
     /// unit path (`docs/designs/tensor-ops.md`). Unsupported where the OS
     /// cannot compile Metal 4. On M4 it runs as shader code.
     TensorOp,
+    /// [`Arm::Mma8`] on weights stored in 64-row strips
+    /// (`docs/SPLASH_KERNELS.md`). A LAYOUT arm: it prices an install format
+    /// that does not exist, so it is never a tile-pin candidate.
+    StripsMma8,
+    /// The one-row GEMV on the same strips. Timed at M = 1 only: it stands in
+    /// for plain decode, and more rows would run the tile.
+    StripsGemv,
 }
 
 impl Arm {
@@ -136,11 +146,13 @@ impl Arm {
             Arm::Mma8 => "mma8".into(),
             Arm::SmallN => "small_n".into(),
             Arm::TensorOp => "tensorop".into(),
+            Arm::StripsMma8 => "strips_mma8".into(),
+            Arm::StripsGemv => "strips_gemv".into(),
         }
     }
 }
 
-pub const ARMS: [Arm; 7] = [
+pub const ARMS: [Arm; 9] = [
     Arm::GemvPerRow,
     Arm::Scalar,
     Arm::Steel(SteelTile::M32K32N32),
@@ -148,6 +160,8 @@ pub const ARMS: [Arm; 7] = [
     Arm::Mma8,
     Arm::SmallN,
     Arm::TensorOp,
+    Arm::StripsMma8,
+    Arm::StripsGemv,
 ];
 
 /// The config-derived INT4 shapes, the fallback when the resident index
@@ -237,12 +251,16 @@ pub fn run_shape(
     cols: usize,
     opts: &BenchOpts,
 ) -> Result<BenchResult, String> {
-    // The tile only where the engine routes to it today.
-    let want = |arm: Arm, m: usize| arm != Arm::Mma8 || m <= MMA8_BENCH_MAX_M;
+    // The tile only where the engine routes to it today, on either layout.
+    let want = |arm: Arm, m: usize| match arm {
+        Arm::Mma8 | Arm::StripsMma8 => m <= MMA8_BENCH_MAX_M,
+        Arm::StripsGemv => m == 1,
+        _ => true,
+    };
     let mut r = run_shape_where(context, label, rows, cols, opts, &want, false)?;
     if opts.rows.iter().any(|&m| m > MMA8_BENCH_MAX_M) {
         r.notes.push(format!(
-            "mma8 is timed only up to M = {MMA8_BENCH_MAX_M}, the rows the engine routes to it"
+            "mma8 and strips_mma8 are timed only up to M = {MMA8_BENCH_MAX_M}, the rows the engine routes to it"
         ));
     }
     Ok(r)
@@ -276,9 +294,23 @@ pub fn run_shape_where(
         };
         MIN_DISPATCHES_PER_PASS.div_ceil(copies * slices).max(1)
     };
+    // The same weights a second time in strip order, only for a sweep that
+    // times a strip arm.
+    let wants_strips = ms
+        .iter()
+        .any(|&m| want(Arm::StripsMma8, m) || want(Arm::StripsGemv, m));
+    let mut strips = Vec::new();
     let mats: Vec<_> = (0..copies)
         .map(|i| {
             let (data, scales, biases) = int4_blob(rows, cols, 0xC0FF_EE00 + i as u64);
+            if wants_strips {
+                let (s, b) = (scales as usize, biases as usize);
+                let (mut packed, pairs) =
+                    pack_int4_strips(&data[..s], &data[s..b], &data[b..], rows, cols);
+                let pairs_offset = packed.len() as u64;
+                packed.extend(pairs);
+                strips.push((context.new_buffer_with_data(&packed), pairs_offset));
+            }
             (context.new_buffer_with_data(&data), scales, biases)
         })
         .collect();
@@ -336,7 +368,18 @@ pub fn run_shape_where(
                     let primed = primer.commit(context)?;
                     let pass = context.begin_pass();
                     for _ in 0..sweeps {
-                        for (buffer, scales, biases) in &mats {
+                        for (i, (buffer, scales, biases)) in mats.iter().enumerate() {
+                            if matches!(arm, Arm::StripsMma8 | Arm::StripsGemv) {
+                                let w = Int4StripMatrix {
+                                    buffer: &strips[i].0,
+                                    codes_offset: 0,
+                                    pairs_offset: strips[i].1,
+                                    rows,
+                                    cols,
+                                };
+                                encode_strips(context, &pass, arm, &w, &x, &y, m)?;
+                                continue;
+                            }
                             let w = Int4ResidentMatrix {
                                 buffer,
                                 weights_offset: 0,
@@ -443,7 +486,35 @@ pub fn run_shape_where(
     })
 }
 
-/// Encode M rows of one arm for one weight copy.
+/// Encode M rows of a strip arm for one weight copy.
+fn encode_strips(
+    context: &mut MetalContext,
+    pass: &gpu::PassEncoder,
+    arm: Arm,
+    w: &Int4StripMatrix<'_>,
+    x: &gpu::MetalBuffer,
+    y: &gpu::MetalBuffer,
+    m: usize,
+) -> Result<(), String> {
+    let mut done = 0;
+    while done < m {
+        let (xo, yo) = ((done * w.cols * 2) as u64, (done * w.rows * 2) as u64);
+        let take = if arm == Arm::StripsGemv {
+            encode_dequant_int4_strips_gemv(context, pass, w, (x, xo), (y, yo))
+                .map_err(|e| e.to_string())?;
+            1
+        } else {
+            let take = (m - done).min(INT4_MMA8_MAX_ROWS);
+            encode_dequant_int4_strips_mma8(context, pass, w, (x, xo), (y, yo), take)
+                .map_err(|e| e.to_string())?;
+            take
+        };
+        done += take;
+    }
+    Ok(())
+}
+
+/// Encode M rows of one row-major arm for one weight copy.
 fn encode_arm(
     context: &mut MetalContext,
     pass: &gpu::PassEncoder,
@@ -530,6 +601,12 @@ fn encode_arm(
                 m,
             ))?;
         }
+        Arm::StripsMma8 | Arm::StripsGemv => {
+            return Err(format!(
+                "{} reads strips, not {rows}x{cols} rows",
+                arm.label()
+            ));
+        }
     }
     Ok(())
 }
@@ -562,5 +639,33 @@ mod tests {
         } else {
             assert!(arm.unsupported.is_some());
         }
+    }
+
+    /// The strip arms run on the same weights as the row-major ones: the tile
+    /// hashes bit-equal to `mma8` where both layouts take one K split, and
+    /// each strip arm is timed only at the M it stands for.
+    #[test]
+    fn strip_arms_read_the_same_weights_and_keep_to_their_rows() {
+        let mut context = MetalContext::new().expect("Metal device");
+        let opts = BenchOpts {
+            rows: vec![1, 8, 32],
+            reps: 1,
+            hash: true,
+            ..BenchOpts::default()
+        };
+        let r = run_shape(&mut context, "t", 600, 1024, &opts).expect("bench runs");
+        let hashes = |label: &str| -> Vec<(f64, Option<String>)> {
+            let arm = r.arm(label).expect("arm recorded");
+            arm.points
+                .iter()
+                .map(|p| (p.x, p.out_fnv.clone()))
+                .collect()
+        };
+        let tile = hashes("mma8");
+        assert_eq!(tile.len(), 2, "M = 32 is past the tile's rows");
+        assert!(tile.iter().all(|(_, h)| h.is_some()));
+        assert_eq!(hashes("strips_mma8"), tile);
+        let gemv = hashes("strips_gemv");
+        assert_eq!(gemv.iter().map(|(x, _)| *x).collect::<Vec<_>>(), [1.0]);
     }
 }

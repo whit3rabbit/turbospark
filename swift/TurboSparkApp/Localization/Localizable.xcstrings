@@ -739678,6 +739678,268 @@
           }
         }
       }
+    },
+    "Faster DFlash2 Weights": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أوزان أسرع لـ DFlash2"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schnellere DFlash2-Gewichte"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Faster DFlash2 Weights"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pesos más rápidos para DFlash2"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poids plus rapides pour DFlash2"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "משקלים מהירים יותר ל-DFlash2"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DFlash2 के लिए तेज़ वेट्स"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bobot DFlash2 Lebih Cepat"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pesi più veloci per DFlash2"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DFlash2 用の高速な重み"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DFlash2용 빠른 가중치"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Snellere DFlash2-gewichten"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Szybsze wagi dla DFlash2"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pesos mais rápidos para DFlash2"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ускоренные веса для DFlash2"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Snabbare DFlash2-vikter"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DFlash2 için Daha Hızlı Ağırlıklar"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Швидші ваги для DFlash2"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trọng số nhanh hơn cho DFlash2"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更快的 DFlash2 权重"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更快的 DFlash2 權重"
+          }
+        }
+      }
+    },
+    "Keeps the weights of a Qwen 3.8 model rearranged in memory so DFlash2 runs faster. This takes as much memory as the model's size, and the model loads more slowly. Auto does it only when Temperature is 0 and enough memory is free as the model loads. Takes effect on the next model load.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يحتفظ بأوزان نموذج Qwen 3.8 معاد ترتيبها في الذاكرة ليعمل DFlash2 بشكل أسرع. يستهلك ذلك ذاكرة بقدر حجم النموذج، ويصبح تحميل النموذج أبطأ. يفعل الوضع التلقائي ذلك فقط عندما تكون درجة الحرارة 0 وتتوفر ذاكرة حرة كافية عند تحميل النموذج. يسري التغيير عند تحميل النموذج التالي."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hält die Gewichte eines Qwen 3.8-Modells umgeordnet im Arbeitsspeicher, damit DFlash2 schneller läuft. Das belegt so viel Arbeitsspeicher, wie das Modell groß ist, und das Modell lädt langsamer. Auto tut dies nur, wenn Temperatur 0 ist und beim Laden des Modells genug Arbeitsspeicher frei ist. Wird beim nächsten Laden des Modells wirksam."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keeps the weights of a Qwen 3.8 model rearranged in memory so DFlash2 runs faster. This takes as much memory as the model's size, and the model loads more slowly. Auto does it only when Temperature is 0 and enough memory is free as the model loads. Takes effect on the next model load."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mantiene los pesos de un modelo Qwen 3.8 reorganizados en memoria para que DFlash2 vaya más rápido. Ocupa tanta memoria como el tamaño del modelo, y el modelo tarda más en cargarse. Auto lo hace solo cuando Temperatura es 0 y hay suficiente memoria libre al cargar el modelo. Se aplica en la próxima carga del modelo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conserve en mémoire les poids d'un modèle Qwen 3.8 réorganisés pour que DFlash2 soit plus rapide. Cela occupe autant de mémoire que la taille du modèle, et le modèle se charge plus lentement. Auto ne le fait que lorsque Température est à 0 et que suffisamment de mémoire est libre au chargement du modèle. Prend effet au prochain chargement du modèle."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "שומר בזיכרון את המשקלים של מודל Qwen 3.8 בסידור מחדש כדי ש-DFlash2 ירוץ מהר יותר. הדבר תופס זיכרון בגודל המודל, וטעינת המודל איטית יותר. מצב אוטומטי עושה זאת רק כאשר הטמפרטורה היא 0 ויש מספיק זיכרון פנוי בעת טעינת המודל. ייכנס לתוקף בטעינת המודל הבאה."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qwen 3.8 मॉडल के वेट्स को मेमोरी में पुनर्व्यवस्थित रखता है ताकि DFlash2 तेज़ चले। इसमें मॉडल के आकार जितनी मेमोरी लगती है और मॉडल धीरे लोड होता है। ऑटो ऐसा तभी करता है जब तापमान 0 हो और मॉडल लोड होते समय पर्याप्त मेमोरी खाली हो। अगली बार मॉडल लोड होने पर लागू होता है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Menyimpan bobot model Qwen 3.8 dalam susunan baru di memori agar DFlash2 berjalan lebih cepat. Ini memakai memori sebesar ukuran model, dan model dimuat lebih lambat. Auto melakukannya hanya saat Suhu bernilai 0 dan memori bebas cukup ketika model dimuat. Berlaku pada pemuatan model berikutnya."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mantiene i pesi di un modello Qwen 3.8 riorganizzati in memoria per rendere DFlash2 più veloce. Occupa tanta memoria quanto la dimensione del modello, e il modello si carica più lentamente. Auto lo fa solo quando Temperatura è 0 e c'è abbastanza memoria libera al caricamento del modello. Ha effetto al prossimo caricamento del modello."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qwen 3.8 モデルの重みを並べ替えた状態でメモリに保持し、DFlash2 を高速化します。モデルのサイズと同じだけのメモリを使い、モデルの読み込みは遅くなります。自動では、温度が 0 で、モデルの読み込み時に十分な空きメモリがある場合にのみ行います。次回のモデル読み込み時に反映されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qwen 3.8 모델의 가중치를 재배열한 상태로 메모리에 유지하여 DFlash2를 더 빠르게 실행합니다. 모델 크기만큼의 메모리를 사용하며 모델 로드가 느려집니다. 자동은 온도가 0이고 모델을 로드할 때 여유 메모리가 충분한 경우에만 적용합니다. 다음 모델 로드 시 적용됩니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Houdt de gewichten van een Qwen 3.8-model herschikt in het geheugen, zodat DFlash2 sneller werkt. Dit kost evenveel geheugen als de grootte van het model, en het model laadt langzamer. Auto doet dit alleen als Temperatuur 0 is en er genoeg geheugen vrij is bij het laden van het model. Wordt van kracht bij het volgende laden van het model."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przechowuje w pamięci wagi modelu Qwen 3.8 w zmienionym układzie, aby DFlash2 działał szybciej. Zajmuje to tyle pamięci, ile wynosi rozmiar modelu, a model ładuje się wolniej. Auto robi to tylko wtedy, gdy Temperatura wynosi 0 i podczas ładowania modelu jest dość wolnej pamięci. Zmiana obowiązuje od następnego załadowania modelu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mantém os pesos de um modelo Qwen 3.8 reorganizados na memória para que o DFlash2 rode mais rápido. Isso ocupa tanta memória quanto o tamanho do modelo, e o modelo demora mais para carregar. Auto só faz isso quando Temperatura é 0 e há memória livre suficiente ao carregar o modelo. Entra em vigor no próximo carregamento do modelo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Держит веса модели Qwen 3.8 в памяти в переупорядоченном виде, чтобы DFlash2 работал быстрее. Это занимает столько памяти, каков размер модели, и модель загружается дольше. Auto делает это, только если Температура равна 0 и при загрузке модели достаточно свободной памяти. Вступает в силу при следующей загрузке модели."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Håller vikterna i en Qwen 3.8-modell omordnade i minnet så att DFlash2 går snabbare. Det tar lika mycket minne som modellens storlek, och modellen läses in långsammare. Auto gör det bara när Temperatur är 0 och tillräckligt med minne är ledigt när modellen läses in. Träder i kraft nästa gång modellen läses in."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DFlash2'nin daha hızlı çalışması için bir Qwen 3.8 modelinin ağırlıklarını bellekte yeniden düzenlenmiş olarak tutar. Bu, modelin boyutu kadar bellek kullanır ve model daha yavaş yüklenir. Otomatik, bunu yalnızca Sıcaklık 0 olduğunda ve model yüklenirken yeterli boş bellek bulunduğunda yapar. Bir sonraki model yüklemesinde geçerli olur."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Тримає ваги моделі Qwen 3.8 у пам'яті в переупорядкованому вигляді, щоб DFlash2 працював швидше. Це займає стільки пам'яті, який розмір моделі, і модель завантажується довше. Auto робить це, лише якщо Температура дорівнює 0 і під час завантаження моделі достатньо вільної пам'яті. Набуває чинності під час наступного завантаження моделі."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giữ trọng số của mô hình Qwen 3.8 ở dạng sắp xếp lại trong bộ nhớ để DFlash2 chạy nhanh hơn. Việc này tốn lượng bộ nhớ bằng kích thước mô hình và mô hình tải chậm hơn. Tự động chỉ làm vậy khi Nhiệt độ bằng 0 và còn đủ bộ nhớ trống lúc tải mô hình. Có hiệu lực ở lần tải mô hình tiếp theo."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将 Qwen 3.8 模型的权重重新排列后保存在内存中，使 DFlash2 运行更快。这会占用与模型大小相当的内存，并且模型加载会变慢。自动模式仅在温度为 0 且加载模型时有足够可用内存的情况下启用。下次加载模型时生效。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將 Qwen 3.8 模型的權重重新排列後保存在記憶體中，讓 DFlash2 執行得更快。這會佔用與模型大小相當的記憶體，而且模型載入會變慢。自動模式僅在溫度為 0 且載入模型時有足夠可用記憶體的情況下啟用。下次載入模型時生效。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

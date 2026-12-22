@@ -1504,12 +1504,61 @@ impl GqaRowsScratch {
             max_chunks,
         }
     }
+
+    /// The production scratch for `max_rows` rows, or `None` where a caller
+    /// must keep its per-row loop: a head shape the kernel does not serve, or
+    /// (checked on older GPUs only, since it costs a compile) a kernel that
+    /// compiled to fewer threads than its launch needs.
+    pub fn for_shape(
+        context: &mut MetalContext,
+        max_rows: u32,
+        num_q_heads: u32,
+        num_kv_heads: u32,
+        head_dim: u32,
+    ) -> Result<Option<Self>, GpuError> {
+        if !attention_decode_gqa_supported(head_dim, num_q_heads, num_kv_heads) {
+            return Ok(None);
+        }
+        if context.policy().check_attention_threads {
+            let group = num_q_heads / num_kv_heads;
+            let simdgroups = GQA_ROWS_PER_GROUP * group;
+            let (_, limit) = gqa_rows_partial(
+                context,
+                (1.0, 0, GQA_ROWS_SCRATCH_CHUNKS),
+                [
+                    group,
+                    simdgroups,
+                    head_dim,
+                    GQA_ROWS_UNROLL,
+                    GQA_ROWS_TILE,
+                    1,
+                ],
+            )?;
+            if u64::from(simdgroups * 32) > limit {
+                foundation::engaged!("rows_attention_fallback");
+                return Ok(None);
+            }
+        }
+        Ok(Some(Self::new(
+            context,
+            max_rows,
+            num_q_heads,
+            head_dim,
+            GQA_ROWS_SCRATCH_CHUNKS,
+        )))
+    }
 }
 
 /// Chunks per row a production [`GqaRowsScratch`] is sized for: the launch
 /// below runs 2 at a full micro-batch and more only for a short tail, which
 /// fits in the same (row, chunk) slots.
 pub const GQA_ROWS_SCRATCH_CHUNKS: u32 = 2;
+
+/// The production launch's fixed part: rows per threadgroup, positions in
+/// flight, and tile positions. One Q head per simdgroup.
+const GQA_ROWS_PER_GROUP: u32 = 2;
+const GQA_ROWS_UNROLL: u32 = 3;
+const GQA_ROWS_TILE: u32 = 12;
 
 /// The multi-row partial's production launch: (rows per threadgroup, heads
 /// per simdgroup, chunks, unroll, tile positions).
@@ -1529,13 +1578,47 @@ fn gqa_rows_launch(
     num_kv_heads: u32,
     scratch: &GqaRowsScratch,
 ) -> (u32, u32, u32, u32, u32) {
-    const ROWS: u32 = 2;
-    let groups = live_rows.div_ceil(ROWS) * num_kv_heads;
+    let groups = live_rows.div_ceil(GQA_ROWS_PER_GROUP) * num_kv_heads;
     let want = 64u32
         .div_ceil(groups)
         .clamp(GQA_ROWS_SCRATCH_CHUNKS, MAX_CHUNKS);
     let fit = scratch.max_rows * scratch.max_chunks / live_rows;
-    (ROWS, 1, want.min(fit).max(1), 3, 12)
+    (
+        GQA_ROWS_PER_GROUP,
+        1,
+        want.min(fit).max(1),
+        GQA_ROWS_UNROLL,
+        GQA_ROWS_TILE,
+    )
+}
+
+/// The multi-row partial for one launch, and the threads it allows per
+/// threadgroup here. `shape` is group, simdgroups, head_dim, unroll, tile and
+/// heads per simdgroup, baked in on top of the shared (scale, ring, chunks,
+/// sinks) set, and every one is in the cache key (`crates/gpu` Gotcha 1).
+fn gqa_rows_partial(
+    context: &mut MetalContext,
+    (scale, ring_capacity, num_chunks): (f32, u32, u32),
+    shape: [u32; 6],
+) -> Result<(metal::ComputePipelineState, u64), GpuError> {
+    let constants = attention_function_constants(scale, ring_capacity, num_chunks, false);
+    let mut key = attention_constants_key(scale, ring_capacity, num_chunks, false).to_vec();
+    for (value, index) in shape.iter().zip(71..) {
+        constants.set_constant_value_at_index(
+            (value as *const u32).cast(),
+            MTLDataType::UInt,
+            index,
+        );
+        key.extend_from_slice(&value.to_le_bytes());
+    }
+    let pipeline = context.pipeline(
+        SOURCE,
+        "attention_decode_gqa_rows_partial",
+        &constants,
+        &key,
+    )?;
+    let limit = context.policy().thread_limit(&pipeline);
+    Ok((pipeline, limit))
 }
 
 /// Decode attention for `live_rows` query rows at consecutive positions:
@@ -1668,46 +1751,22 @@ pub fn encode_attention_decode_gqa_rows_with(
     let chunk_len = (last_end - kv_start).div_ceil(num_chunks);
     let first_end = first_query_position + 1;
 
-    // Group, rows per threadgroup, head_dim, unroll and tile are baked in on
-    // top of the shared (scale, ring, chunks, sinks) set, and every one is in
-    // the cache key (`crates/gpu` Gotcha 1).
-    let constants = attention_function_constants(scale, ring_capacity, num_chunks, false);
-    for (value, index) in [
-        (group, 71),
-        (simdgroups, 72),
-        (head_dim, 73),
-        (unroll, 74),
-        (tile, 75),
-        (heads_per_simdgroup, 76),
-    ] {
-        constants.set_constant_value_at_index(
-            (&value as *const u32).cast(),
-            MTLDataType::UInt,
-            index,
-        );
-    }
     let base_key = attention_constants_key(scale, ring_capacity, num_chunks, false);
-    let mut partial_key = base_key.to_vec();
-    for value in [
-        group,
-        simdgroups,
-        head_dim,
-        unroll,
-        tile,
-        heads_per_simdgroup,
-    ] {
-        partial_key.extend_from_slice(&value.to_le_bytes());
-    }
-    let partial_pipeline = context.pipeline(
-        SOURCE,
-        "attention_decode_gqa_rows_partial",
-        &constants,
-        &partial_key,
+    let (partial_pipeline, limit) = gqa_rows_partial(
+        context,
+        (scale, ring_capacity, num_chunks),
+        [
+            group,
+            simdgroups,
+            head_dim,
+            unroll,
+            tile,
+            heads_per_simdgroup,
+        ],
     )?;
     // The compiler may cap a pipeline below the kernel's declared 1024
     // threads when it needs more registers; dispatching past the cap is
     // undefined, so refuse instead.
-    let limit = partial_pipeline.max_total_threads_per_threadgroup();
     if u64::from(simdgroups * 32) > limit {
         return Err(GpuError::PipelineCreate(format!(
             "attention_decode_gqa_rows_partial needs {} threads per threadgroup and the \

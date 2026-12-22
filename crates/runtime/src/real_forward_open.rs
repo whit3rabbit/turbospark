@@ -278,13 +278,23 @@ impl RealForwardRunner {
 
         startup_stats.manifest_index_ms = phase_started.elapsed().as_secs_f64() * 1000.0;
         let phase_started = std::time::Instant::now();
-        let buffer = ResidentBuffer::map(
+        let mut buffer = ResidentBuffer::map(
             &dir.join("model_weights.bin"),
             index.header.index_size,
             index.header.resident_size,
         )
         .map_err(RealForwardError::Model)?;
+        let int4_strips = crate::int4_strips::decide(
+            &expecting,
+            &index,
+            &speculation,
+            manifest.hadamard.is_some(),
+        );
+        if int4_strips.active {
+            (index, buffer) = crate::int4_strips::rearrange(&index, &buffer)?;
+        }
         let mut context = gpu::MetalContext::new().map_err(RealForwardError::Gpu)?;
+        context.set_int4_mma8(crate::real_forward_dispatch::int4_mma8_setting().plain());
         let weights = gpu::ResidentGpuWeights::wrap(context.device(), buffer)
             .map_err(RealForwardError::Gpu)?;
         startup_stats.resident_mapping_ms = phase_started.elapsed().as_secs_f64() * 1000.0;
@@ -445,6 +455,7 @@ impl RealForwardRunner {
             expert_cache_slots: resolved_slots,
             resolved_residency,
             expert_slot_wiring,
+            int4_strips,
             streamers,
             mapped,
             moe_offsets,

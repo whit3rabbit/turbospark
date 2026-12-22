@@ -73,7 +73,7 @@ Beyond chat, everything below runs on your Mac with no cloud service:
 
 ## Install
 
-TurboSpark targets Apple Silicon. The desktop app and Homebrew casks require macOS 14 Sonoma or newer.
+TurboSpark targets Apple Silicon. The desktop app and Homebrew casks require macOS 14 Sonoma or newer. Kernels are tuned and measured on an M4 Max. M1 and M2 have [safety handling of their own](docs/SPLASH_KERNELS.md) but no measurements.
 
 ### Homebrew, recommended
 

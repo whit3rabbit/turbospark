@@ -285,6 +285,12 @@ impl RealForwardRunner {
         &self.expert_slot_wiring
     }
 
+    /// Whether this open holds its large INT4 weights in 64-row strips, and
+    /// why not (`docs/designs/int4-strips.md`).
+    pub fn int4_strips(&self) -> &crate::Int4StripsOutcome {
+        &self.int4_strips
+    }
+
     /// How many distinct sessions this runner may hold reusable KV/
     /// recurrent state for at once: the one LIVE session plus however many
     /// this opened with in its parked pool (`--session-slots`,
@@ -470,6 +476,13 @@ impl RealForwardRunner {
     #[doc(hidden)]
     pub fn set_mtp_batched_prime(&mut self, on: bool) {
         self.mtp_batched_prime = on;
+    }
+
+    /// Runs `policy` instead of this device's, for tests and probes. Takes
+    /// effect at the next call.
+    #[doc(hidden)]
+    pub fn set_gpu_policy(&mut self, policy: gpu::GpuPolicy) {
+        self.context.set_policy(policy);
     }
 
     /// `TURBOSPARK_PREFILL_ROWS_ATTN` for tests: whether the qwen dense

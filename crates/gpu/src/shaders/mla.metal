@@ -19,6 +19,9 @@ using namespace metal;
 // unsigned -- see that file's note 1.
 // ============================================================================
 
+// `precise::` trig for the rope kernel (`gpu_policy.rs`).
+constant bool FC_MLA_PRECISE [[function_constant(0)]];
+
 constant constexpr uint kMlaQ8BlockElems = 32;
 constant constexpr uint kMlaQ8BlockBytes = 34;
 
@@ -81,8 +84,8 @@ kernel void mla_rope_q_pe(
     uint head = gid.y;
     device half* head_ptr = data + head * head_dim;
     float angle = float(position) * frequencies[pair];
-    float c = cos(angle) * mscale;
-    float s = sin(angle) * mscale;
+    float c = (FC_MLA_PRECISE ? precise::cos(angle) : cos(angle)) * mscale;
+    float s = (FC_MLA_PRECISE ? precise::sin(angle) : sin(angle)) * mscale;
     // CONSECUTIVE-element pairs, ggml's `ggml_rope_cache_init` layout
     // (cache[i0]/cache[i0+1], i0 even). NOT the half-split `(i, i + dim/2)`
     // pairing the rope.metal kernels use: ggml's own rope for this family

@@ -1795,3 +1795,455 @@ fn two_pass_split_k_sweep() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Interleaved weight layout (`docs/SPLASH_KERNELS.md`): the shipped tile's
+// arithmetic over weights stored in strips of 8 or 64 output rows, so that a
+// simdgroup reads its codes, and each group's scales, as one ascending run
+// instead of eight rows a whole row apart. `mma8_ablation` puts the tile's
+// one-row cost on weight streaming, and the layout is the variable it held
+// fixed. Only the addresses change, so at the shipped KS the output must be
+// BIT-equal to the production tile. `int4_il_gemv` is a one-row GEMV on the
+// same bytes: an install holds one layout, so plain decode has to be fast on
+// it too.
+//
+// Codes, in 8-byte lane words: [strip][group][8-row tile][lane].
+// Scale and bias, as one bf16 pair: [strip][group][row].
+
+static INTERLEAVED: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "{}{}",
+        include_str!("../src/shaders/dequant_int4_mma8.metal"),
+        r#"
+constant uint FC_IL_STRIP [[function_constant(43)]];   // rows per strip, 8 or 64
+
+struct IlRun {
+    device const uint2*   w;    // this lane's word of group 0
+    device const bfloat2* sb;   // this lane's scale and bias of group 0
+};
+
+inline IlRun il_run(device const uint2* W, device const bfloat2* SB, uint block, uint row, uint lane) {
+    const uint G = FC_MMA8_K / kG, tiles = FC_IL_STRIP / 8u;
+    const uint strip = block / tiles, tile = block % tiles;
+    return { W + strip * G * tiles * 32u + tile * 32u + lane,
+             SB + strip * G * FC_IL_STRIP + tile * 8u + row };
+}
+
+kernel void int4_il_mma8(
+    device const uint2*   W     [[buffer(0)]],
+    device const bfloat2* SB    [[buffer(1)]],
+    device const half*    table [[buffer(3)]],
+    device const float*   sums  [[buffer(4)]],
+    device half*          y     [[buffer(5)]],
+    constant uint&        R     [[buffer(6)]],
+    uint tg     [[threadgroup_position_in_grid]],
+    uint kslice [[simdgroup_index_in_threadgroup]],
+    uint lane   [[thread_index_in_simdgroup]]
+) {
+    threadgroup float2 red[16 * 32];
+    const uint N = FC_MMA8_N, KS = FC_MMA8_KS, G = FC_MMA8_K / kG;
+    const uint2 c = mma8_frag_coord(lane);
+    const uint fm = c.x, fn = c.y;
+    const uint n = tg * 8u + fm;
+    const uint g0 = kslice * G / KS, g1 = (kslice + 1u) * G / KS;
+    const IlRun run = il_run(W, SB, tg, fm, lane);
+
+    float2 acc = float2(0.0f);
+    for (uint g = g0; g < g1; ++g) {
+        device const half4* tb = (device const half4*)(table + (g * 32u + lane) * 16u);
+        const half4 x0 = tb[0], x1 = tb[1], x2 = tb[2], x3 = tb[3];
+        const half2 b[8] = {x0.xy, x0.zw, x1.xy, x1.zw, x2.xy, x2.zw, x3.xy, x3.zw};
+        const float2 sx = float2(sums[g * kRows + fn], sums[g * kRows + fn + 1u]);
+        const uint2 w = run.w[g * FC_IL_STRIP * 4u];
+        const float2 sb = float2(run.sb[g * FC_IL_STRIP]);
+        float2 dot = float2(0.0f);
+        for (uint f = 0; f < 8u; ++f) {
+            const uint word = f < 4u ? w.x : w.y;
+            mma8_mac(dot, as_type<half2>((word >> (4u * (f & 3u))) & 0x000F000Fu), b[f]);
+        }
+        acc = fma(dot, float2(sb.x * 16777216.0f), acc);
+        acc = fma(sx, float2(sb.y), acc);
+    }
+
+    if (KS > 1u) {
+        red[kslice * 32u + lane] = acc;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (kslice != 0u) return;
+        acc = float2(0.0f);
+        for (uint k = 0; k < KS; ++k) acc += red[k * 32u + lane];
+    }
+    if (n >= N) return;
+    if (fn < R) y[fn * N + n] = half(acc.x);
+    if (fn + 1u < R) y[(fn + 1u) * N + n] = half(acc.y);
+}
+
+// One simdgroup owns 8 output rows over one K slice: the four lanes that
+// share a row each hold 16 of a group's 64 inputs.
+kernel void int4_il_gemv(
+    device const uint2*   W  [[buffer(0)]],
+    device const bfloat2* SB [[buffer(1)]],
+    device const half*    x  [[buffer(3)]],
+    device half*          y  [[buffer(5)]],
+    uint tg     [[threadgroup_position_in_grid]],
+    uint kslice [[simdgroup_index_in_threadgroup]],
+    uint lane   [[thread_index_in_simdgroup]]
+) {
+    threadgroup float red[16 * 32];
+    const uint KS = FC_MMA8_KS, G = FC_MMA8_K / kG;
+    const uint2 c = mma8_frag_coord(lane);
+    const uint g0 = kslice * G / KS, g1 = (kslice + 1u) * G / KS;
+    const IlRun run = il_run(W, SB, tg, c.x, lane);
+    device const half4* xc = (device const half4*)(x + (c.y >> 1) * 16u);
+
+    float acc = 0.0f;
+    for (uint g = g0; g < g1; ++g) {
+        device const half4* xg = xc + g * (kG / 4u);
+        const uint2 w = run.w[g * FC_IL_STRIP * 4u];
+        const float2 sb = float2(run.sb[g * FC_IL_STRIP]);
+        float dot4 = 0.0f, sum = 0.0f;
+        for (uint q = 0; q < 4u; ++q) {
+            const uint bits = (q < 2u ? w.x : w.y) >> (16u * (q & 1u));
+            const float4 v = float4(xg[q]);
+            const float4 code = float4(uint4(bits, bits >> 4, bits >> 8, bits >> 12) & 0xFu);
+            dot4 += dot(code, v);
+            sum += dot(v, float4(1.0f));
+        }
+        acc = fma(sb.x, dot4, acc);
+        acc = fma(sb.y, sum, acc);
+    }
+
+    if (KS > 1u) {
+        red[kslice * 32u + lane] = acc;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (kslice != 0u) return;
+        acc = 0.0f;
+        for (uint k = 0; k < KS; ++k) acc += red[k * 32u + lane];
+    }
+    acc += simd_shuffle_xor(acc, 1u);   // fn bit 1
+    acc += simd_shuffle_xor(acc, 8u);   // fn bit 2
+    const uint n = tg * 8u + c.x;
+    if (c.y == 0u && n < FC_MMA8_N) y[n] = half(acc);
+}
+"#
+    )
+});
+
+/// One matrix in the interleaved layout: codes, then scale and bias pairs.
+struct Interleaved {
+    buffer: MetalBuffer,
+    pairs_offset: u64,
+    rows: usize,
+    cols: usize,
+    strip: usize,
+}
+
+impl Interleaved {
+    fn from_bytes(
+        context: &MetalContext,
+        mut codes: Vec<u8>,
+        pairs: &[[u16; 2]],
+        shape: (usize, usize),
+        strip: usize,
+    ) -> Self {
+        let pairs_offset = codes.len() as u64;
+        codes.extend(pairs.iter().flatten().flat_map(|v| v.to_le_bytes()));
+        Self {
+            buffer: context.new_buffer_with_data(&codes),
+            pairs_offset,
+            rows: shape.0,
+            cols: shape.1,
+            strip,
+        }
+    }
+
+    /// The bytes of `w` (which kept its host copy), rearranged. Rows that pad
+    /// the last strip are zero.
+    fn repack(context: &MetalContext, w: &Matrix, strip: usize) -> Self {
+        let (packed, scales, biases) = w.host.as_ref().expect("host copy");
+        let (n, groups) = (w.rows, w.cols / 64);
+        let padded = n.next_multiple_of(strip);
+        let mut codes = vec![0u8; padded * w.cols / 2];
+        let mut pairs = vec![[0u16; 2]; padded * groups];
+        for row in 0..n {
+            let (s, in_strip) = (row / strip, row % strip);
+            for g in 0..groups {
+                let run = s * groups * strip + g * strip + in_strip;
+                pairs[run] = [scales[row * groups + g], biases[row * groups + g]];
+                for chunk in 0..4 {
+                    let from = (row * groups + g) * 32 + chunk * 8;
+                    // The inverse of `mma8_frag_coord` for the even lane
+                    // pair that holds (in_strip % 8, 2 * chunk).
+                    let fm = in_strip % 8;
+                    let lane = (((fm & 4) | (chunk & 2)) << 2) | ((fm & 3) << 1) | (chunk & 1);
+                    let tile = (s * groups + g) * (strip / 8) + in_strip / 8;
+                    let to = (tile * 32 + lane) * 8;
+                    codes[to..to + 8].copy_from_slice(&packed[from..from + 8]);
+                }
+            }
+        }
+        Self::from_bytes(context, codes, &pairs, (n, w.cols), strip)
+    }
+
+    /// Random codes, for timing only.
+    fn random(context: &MetalContext, n: usize, k: usize, strip: usize, seed: u64) -> Self {
+        let mut next = xorshift(seed);
+        let padded = n.next_multiple_of(strip);
+        let codes: Vec<u8> = (0..padded * k / 16)
+            .flat_map(|_| next().to_le_bytes())
+            .collect();
+        let pairs = vec![[0x3C23u16, 0xBDA4]; padded * k / 64];
+        Self::from_bytes(context, codes, &pairs, (n, k), strip)
+    }
+}
+
+fn interleaved_constants(w: &Interleaved, ks: usize) -> (FunctionConstantValues, Vec<u8>) {
+    let (values, mut key) = two_pass_constants(w.rows, w.cols, ks);
+    let strip = w.strip as u32;
+    values.set_constant_value_at_index((&strip as *const u32).cast(), metal::MTLDataType::UInt, 43);
+    key.extend_from_slice(&strip.to_le_bytes());
+    (values, key)
+}
+
+/// The tile on `r` rows, table prep included, as the shipped encoder pays it.
+fn encode_interleaved_tile(
+    context: &mut MetalContext,
+    pass: &turbospark_gpu::PassEncoder,
+    w: &Interleaved,
+    rows: &Rows,
+    r: usize,
+    ks: usize,
+) {
+    let source: &'static str = INTERLEAVED.as_str();
+    let none = FunctionConstantValues::new();
+    let table = context
+        .pipeline(source, "dequant_int4_mma8_table", &none, b"")
+        .unwrap();
+    let (k32, r32) = ((w.cols as u32).to_le_bytes(), (r as u32).to_le_bytes());
+    pass.encode_threadgroups(
+        &table,
+        &[(&rows.x, 0, 0), (&rows.table, 1, 0), (&rows.sums, 2, 0)],
+        &[(&k32[..], 3), (&r32[..], 4)],
+        (w.cols / 64) as u64,
+        32,
+    );
+    let (values, key) = interleaved_constants(w, ks);
+    let tile = context
+        .pipeline(source, "int4_il_mma8", &values, &key)
+        .unwrap();
+    pass.encode_threadgroups(
+        &tile,
+        &[
+            (&w.buffer, 0, 0),
+            (&w.buffer, 1, w.pairs_offset),
+            (&rows.table, 3, 0),
+            (&rows.sums, 4, 0),
+            (&rows.y, 5, 0),
+        ],
+        &[(&r32[..], 6)],
+        w.rows.div_ceil(8) as u64,
+        (ks * 32) as u64,
+    );
+}
+
+fn encode_interleaved_gemv(
+    context: &mut MetalContext,
+    pass: &turbospark_gpu::PassEncoder,
+    w: &Interleaved,
+    rows: &Rows,
+    ks: usize,
+) {
+    let (values, key) = interleaved_constants(w, ks);
+    let gemv = context
+        .pipeline(INTERLEAVED.as_str(), "int4_il_gemv", &values, &key)
+        .unwrap();
+    pass.encode_threadgroups(
+        &gemv,
+        &[
+            (&w.buffer, 0, 0),
+            (&w.buffer, 1, w.pairs_offset),
+            (&rows.x, 3, 0),
+            (&rows.y, 5, 0),
+        ],
+        &[],
+        w.rows.div_ceil(8) as u64,
+        (ks * 32) as u64,
+    );
+}
+
+/// The layout moves no bit of the tile, at any live-row count, on whole
+/// strips and on a remainder, and the GEMV on it is as close to f64 as the
+/// shipped one.
+#[test]
+fn the_interleaved_layout_keeps_the_tiles_bits() {
+    let mut context = MetalContext::new().expect("Metal device");
+    let bits = |b: &MetalBuffer, len: usize| -> Vec<u16> {
+        let values = read_buffer_f16(b, 0, len);
+        values.iter().map(|v| v.to_bits()).collect()
+    };
+    for (n, k) in [(256usize, 2048usize), (100, 1024), (12, 128)] {
+        let ks = turbospark_gpu::int4_mma8_k_split(n, k);
+        let w = Matrix::quantized(&context, n, k, 0xD1_000 + n as u64);
+        let rows = Rows::new(&context, n, k, 0xD1_100 + k as u64);
+        let shipped_y = context.new_output_buffer((8 * n * 2) as u64);
+        for strip in [8usize, 64] {
+            let il = Interleaved::repack(&context, &w, strip);
+            for r in [1usize, 3, 8] {
+                let pass = context.begin_pass();
+                turbospark_gpu::encode_dequant_int4_mma8_resident(
+                    &mut context,
+                    &pass,
+                    &w.resident(),
+                    (&rows.x, 0),
+                    (&shipped_y, 0),
+                    r,
+                )
+                .unwrap();
+                encode_interleaved_tile(&mut context, &pass, &il, &rows, r, ks);
+                pass.commit_and_wait();
+                assert!(
+                    bits(&rows.y, r * n) == bits(&shipped_y, r * n),
+                    "{n}x{k} strip {strip} R {r}: the layout moved a bit"
+                );
+            }
+            let want = w.cpu_reference(&rows.host_x, 1);
+            let scale = want.iter().map(|v| v.abs()).fold(0.0, f64::max);
+            let pass = context.begin_pass();
+            encode_dequant_int4_gemv_resident(
+                &mut context,
+                &pass,
+                &w.resident(),
+                (&rows.x, 0),
+                (&shipped_y, 0),
+            )
+            .unwrap();
+            encode_interleaved_gemv(&mut context, &pass, &il, &rows, ks);
+            pass.commit_and_wait();
+            let shipped = max_abs_err(&read_buffer_f16(&shipped_y, 0, n), &want);
+            let got = max_abs_err(&read_buffer_f16(&rows.y, 0, n), &want);
+            assert!(
+                got <= 2.0 * shipped + scale * 2.0f64.powi(-10),
+                "{n}x{k} strip {strip}: GEMV error {got:.3e}, shipped {shipped:.3e}"
+            );
+        }
+    }
+}
+
+/// The layout's price per call, against the shipped one-row GEMV. The bar is
+/// 1.08x at one row and 1.12x at eight, on every shape. Each pass is queued
+/// behind about 50 ms of other work, because a pass that starts on a cold
+/// device runs several times slower for its whole length.
+#[test]
+#[ignore = "benchmark: needs a real Metal device, reports rather than asserts"]
+fn interleaved_layout_sweep() {
+    #[derive(Clone, Copy)]
+    enum Arm {
+        Gemv,
+        Tile { r: usize },
+        IlTile { r: usize, strip: usize, ks: usize },
+        IlGemv { strip: usize, ks: usize },
+    }
+    let mut context = MetalContext::new().expect("Metal device");
+    let mut arms = vec![Arm::Gemv, Arm::Tile { r: 1 }, Arm::Tile { r: 8 }];
+    for strip in [8usize, 64] {
+        for ks in [2usize, 4, 8] {
+            arms.push(Arm::IlTile { r: 1, strip, ks });
+            arms.push(Arm::IlTile { r: 8, strip, ks });
+            arms.push(Arm::IlGemv { strip, ks });
+        }
+    }
+    for (label, n, k) in [SHAPES[0], SHAPES[1], SHAPES[3]] {
+        let pool: Vec<Matrix> = (0..POOL)
+            .map(|i| Matrix::random(&context, n, k, 0xD5_000 + i as u64))
+            .collect();
+        let il: Vec<(usize, Vec<Interleaved>)> = [8usize, 64]
+            .into_iter()
+            .map(|strip| {
+                let copy = |i| Interleaved::random(&context, n, k, strip, 0xD5_100 + i as u64);
+                (strip, (0..POOL).map(copy).collect())
+            })
+            .collect();
+        let rows = Rows::new(&context, n, k, 0xD5_200);
+        let calls = (TARGET_BYTES / (n * k / 2 + n * k / 16)).max(POOL);
+        let mut time = |arm: Arm| -> f64 {
+            autorelease_pool(|| {
+                let gemv = |context: &mut MetalContext, pass: &_, i: usize| {
+                    encode_dequant_int4_gemv_resident(
+                        context,
+                        pass,
+                        &pool[i % POOL].resident(),
+                        (&rows.x, 0),
+                        (&rows.y, 0),
+                    )
+                    .unwrap()
+                };
+                let primer = context.begin_pass();
+                for i in 0..6 * calls {
+                    gemv(&mut context, &primer, i);
+                }
+                let primer = primer.commit();
+                let pass = context.begin_pass();
+                for i in 0..calls {
+                    let strips = |s| &il.iter().find(|(strip, _)| *strip == s).unwrap().1[i % POOL];
+                    match arm {
+                        Arm::Gemv => gemv(&mut context, &pass, i),
+                        Arm::Tile { r } => turbospark_gpu::encode_dequant_int4_mma8_resident(
+                            &mut context,
+                            &pass,
+                            &pool[i % POOL].resident(),
+                            (&rows.x, 0),
+                            (&rows.y, 0),
+                            r,
+                        )
+                        .unwrap(),
+                        Arm::IlTile { r, strip, ks } => encode_interleaved_tile(
+                            &mut context,
+                            &pass,
+                            strips(strip),
+                            &rows,
+                            r,
+                            ks,
+                        ),
+                        Arm::IlGemv { strip, ks } => {
+                            encode_interleaved_gemv(&mut context, &pass, strips(strip), &rows, ks)
+                        }
+                    }
+                }
+                let ms = pass.commit_and_wait_with_gpu_time() * 1e3 / calls as f64;
+                primer.wait();
+                ms
+            })
+        };
+        for &arm in &arms {
+            time(arm);
+        }
+        // Per round, each arm over that round's GEMV: drift cancels.
+        let mut ratios: Vec<Vec<f64>> = vec![Vec::new(); arms.len()];
+        let mut base = Vec::new();
+        for round in 0..7 {
+            let mut ms = vec![0.0; arms.len()];
+            for j in 0..arms.len() {
+                let j = (j + round * 5) % arms.len();
+                ms[j] = time(arms[j]);
+            }
+            base.push(ms[0]);
+            for (j, v) in ms.iter().enumerate() {
+                ratios[j].push(v / ms[0]);
+            }
+        }
+        base.sort_by(f64::total_cmp);
+        println!(
+            "\n{label}  gemv1 {:.4} ms  (ratio: median [min, max])",
+            base[3]
+        );
+        for (arm, v) in arms.iter().zip(&mut ratios) {
+            v.sort_by(f64::total_cmp);
+            let name = match arm {
+                Arm::Gemv => continue,
+                Arm::Tile { r } => format!("shipped tile          R={r}"),
+                Arm::IlTile { r, strip, ks } => format!("strip {strip:2} ks {ks}  tile    R={r}"),
+                Arm::IlGemv { strip, ks } => format!("strip {strip:2} ks {ks}  gemv    R=1"),
+            };
+            println!("  {name:<28} {:.3}x [{:.3}, {:.3}]", v[3], v[0], v[6]);
+        }
+    }
+}

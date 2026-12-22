@@ -131,6 +131,11 @@ pub fn session_for_testing_named(
                 wired_bytes: 0,
                 reason: Some("a scripted session has no slot cache".to_string()),
             },
+            int4_strips: wire::Int4StripsInfo {
+                requested: "off".to_string(),
+                active: false,
+                reason: Some("a scripted session has no weights".to_string()),
+            },
             special_tokens: wire::SpecialTokensInfo {
                 bos_id: (tokenizer.bos_id >= 0).then_some(tokenizer.bos_id),
                 eos_id: (tokenizer.eos_id >= 0).then_some(tokenizer.eos_id),

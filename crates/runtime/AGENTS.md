@@ -190,16 +190,25 @@ policy.
   `families/qwen/mod.rs:fused_ffn`) selects fused INT4 FFN dispatches (gate+up+act
   GEMV and down+epilogue GEMV) for Qwen dense and MoE shared expert decode.
   Must remain bit-exact with the sequential separate GEMV and activation dispatches.
-- `TURBOSPARK_INT4_MMA8` (opt-in, experimental, read once) routes INT4
+- `TURBOSPARK_INT4_MMA8` (read once) routes INT4
   projections of at least 4096 output rows through the small-M matrix-unit
   GEMM: `1` in both decode and verify, `verify` in batched calls only. Decode
   and verify stay bit-exact against each other, but decode numerics change, so
-  frozen digests do not hold. `TURBOSPARK_INT4_MMA8_MIN_ROWS` overrides the
+  frozen digests do not hold. Unset means `dflash`: `1` for the length of a
+  DFlash2 speculative run on a dense trunk (`set_speculating`), off otherwise,
+  so a sequential arm compared with one must call `set_speculating(true)`.
+  `0` is the kill switch. `TURBOSPARK_INT4_MMA8_MIN_ROWS` overrides the
   row threshold for tests. The gate is shape-based (`int4_mma8_takes` in
   `real_forward_dispatch.rs`), not family-based: the Qwen dense and MoE shared
   expert fused FFN, the GDN in-proj and the DFlash serving block size all
   consult it. See
   `docs/INT4_SMALL_M_MMA.md`.
+- `int4_strips.rs` rearranges those matrices into 64-row strips on a dense Qwen
+  open whose DFlash2 runs take the tile. Front ends ask with `set_int4_strips`
+  and `TURBOSPARK_INT4_STRIPS` wins; without either it is off, so keep harnesses
+  from calling the setter (`auto` depends on free memory). They carry dtype 244, which no install may store, so a reader that
+  checks for dtype 4 must either handle it or refuse by name: never read a
+  dtype 244 tensor as row-major. A batched pass over strips needs the tile on.
 - `TURBOSPARK_GDN_LAZY_TAPE` (default on, `=0` is the kill switch, read once in
   `real_forward_rollback.rs`) records rank-1 conv and delta updates during
   speculative verify and folds them asynchronously at round commit, bypassing
