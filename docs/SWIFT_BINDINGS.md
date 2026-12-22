@@ -157,6 +157,7 @@ options.prefixReuse = true                 // or false (default true)
 options.anePrefill = .auto                 // or .off, .split, .breakMode
 options.anePrefillDir = "/path/to/ane"     // custom compiled Core ML packages
 options.expertSlotsWiring = .auto          // or .on, .off
+options.int4Strips = .auto                 // or .on, .off (default off)
 
 let session = try await TurboSparkSession(modelPath: "gemma4", options: options)
 ```
@@ -275,6 +276,13 @@ fails the open on a refused lock. `.off` never wires. Wired memory is
 unavailable to other apps while the session is open.
 `SessionInfo.expertSlotsWiring` reports what happened and why
 (`docs/QWEN4_EXP.md`, "Wired expert slots").
+
+**`int4Strips` makes DFlash2 faster for the weights' size in memory.** It
+applies to a dense Qwen install opened with the DFlash2 drafter. `.auto` does
+it when memory measured at open leaves room. It is off unless set, because
+DFlash2 runs at temperature 0 only and the session cannot know your
+temperature: leave it off for sampled turns. `SessionInfo.int4Strips` reports
+what happened and why ([designs/int4-strips.md](designs/int4-strips.md)).
 
 **`moePrefillBank` opts into the temporary expert cache for streamed
 Flash Next text prefill.** Set it to `true` to request the bank or `false`

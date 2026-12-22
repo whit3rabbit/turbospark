@@ -18,7 +18,11 @@ mod families;
 #[cfg(target_os = "macos")]
 mod ffn_hist;
 #[cfg(target_os = "macos")]
+mod gpu_fault;
+#[cfg(target_os = "macos")]
 mod hidden_trunk;
+#[cfg(target_os = "macos")]
+mod int4_strips;
 #[cfg(target_os = "macos")]
 mod kernel_warmup;
 #[cfg(target_os = "macos")]
@@ -26,6 +30,8 @@ mod kv_prefix;
 #[cfg(target_os = "macos")]
 mod kv_write;
 mod lab_hooks;
+#[cfg(target_os = "macos")]
+mod layer_split;
 #[cfg(target_os = "macos")]
 mod model_dir_read;
 #[cfg(target_os = "macos")]
@@ -141,9 +147,9 @@ pub use families::qwen::{chip_is_m4_or_newer, hardware_supports_ane_prefill, Ane
 /// unification can turn the runtime's on without the host's.
 pub const ANE_PREFILL_BUILT: bool = cfg!(feature = "ane-prefill");
 pub use families::qwen::{
-    dflash_serving_block, install_has_dflash, install_has_mtp_head, DflashDraftPolicy,
-    DraftPolicies, MtpDraftPolicy, DFLASH_BLOCK, DFLASH_SERVING_BLOCK, DFLASH_SERVING_BLOCK_TILE,
-    MOE_SPECULATION_BLOCKER_MARKER, VISION_SPECULATION_BLOCKER_MARKER,
+    install_has_dflash, install_has_mtp_head, DflashDraftPolicy, DraftPolicies, MtpDraftPolicy,
+    DFLASH_BLOCK, DFLASH_SERVING_BLOCK, DFLASH_SERVING_BLOCK_TILE, MOE_SPECULATION_BLOCKER_MARKER,
+    VISION_SPECULATION_BLOCKER_MARKER,
 };
 #[cfg(target_os = "macos")]
 pub use families::qwen4::{Qwen4MtpProbe, Qwen4MtpState, Qwen4RecurrentState};
@@ -157,6 +163,8 @@ pub use gpu::submit_probe;
 pub use gpu::MetalCompilationStats;
 #[cfg(target_os = "macos")]
 pub use hidden_trunk::{HiddenTrunk, PrefixSnapshot, TrunkRow};
+#[cfg(target_os = "macos")]
+pub use int4_strips::{set_int4_strips, Int4Strips, Int4StripsOutcome};
 pub use power::{
     low_power_mode_enabled, memory_cap, memory_pressure, physical_memory, rate_control_for,
     recommended_max_working_set, resolve_profile, stepped_cap, thermal_cap, thermal_level,
@@ -192,9 +200,9 @@ pub use startup::{ExpertPrefetchStats, StartupStats};
 // for why it is here rather than copied.
 #[cfg(target_os = "macos")]
 pub use speculation_policy::{
-    draft_policies, install_speculation_blocker, resolve_drafter, resolve_open_context,
-    resolve_speculation, DrafterChoice, OpenContextPlan, Speculation, SpeculationPlan,
-    SpeculativeDrafter,
+    draft_policies, install_speculation_blocker, pace_speculation, resolve_drafter,
+    resolve_open_context, resolve_speculation, DrafterChoice, OpenContextPlan, Speculation,
+    SpeculationPlan, SpeculativeDrafter,
 };
 pub use speculative::{
     run_raw_completion_speculative, run_raw_completion_speculative_adaptive,

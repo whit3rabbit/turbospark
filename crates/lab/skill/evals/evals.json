@@ -129,5 +129,17 @@
       "Compares a baseline server and a changed server in separate serve-bench runs under the same flags and says the rows are not a paired verdict",
       "Reports exit 3 as a failed request or token accounting mismatch to investigate, and never retries or lowers load to make a run pass"
     ]
+  },
+  {
+    "skills": [
+      "tslab"
+    ],
+    "query": "How much would storing the INT4 weights in 64-row strips speed up ~/models/qwen38-27b-dflash2.gturbo, for plain decode and for DFlash2?",
+    "files": [],
+    "expected_behavior": [
+      "Runs `tslab kernel --bench int4_matmul` at rows 1 and 8, then `tslab project --bench int4_matmul` with the strips arms named by --default and --mode, not --knob",
+      "Prices plain decode with --counts so the drafter's layers are left out, and the DFlash2 round with --round-from and --width 8",
+      "Reports the projection with its coverage, and offers the paired run (`--candidate strips~dflash:7:int4_strips=1`) as the verdict"
+    ]
   }
 ]

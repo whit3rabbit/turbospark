@@ -225,6 +225,9 @@ printf '[{"role":"user","content":"Explain how coastal wetlands reduce flood dam
    decodes sequentially, because most installs carry no head and a hard error
    would make the common case a failure. `off` is silent, deliberately: a
    warning there would train people to ignore the one that matters.
+   Active rate control is the exception to the hard fail: `pace_speculation`
+   turns even a named block off with a reason, because Low Power Mode alone
+   can activate it.
 
    **THE POLICY LIVES IN `runtime::speculation_policy`, NOT HERE.** It was
    `generate/speculation.rs` until 2026-08-21, when `turbospark-server` needed

@@ -149,6 +149,7 @@ pub struct RealForwardRunner {
     /// What became of the slot-wiring request at open (`docs/ENV.md`,
     /// `TURBOSPARK_EXPERT_SLOTS_WIRED`).
     pub(crate) expert_slot_wiring: crate::real_forward_init::ExpertSlotWiringOutcome,
+    pub(crate) int4_strips: crate::int4_strips::Int4StripsOutcome,
     /// Blob-relative sub-tensor offsets, ONE ENTRY PER LAYER, and the
     /// reusable argument buffer. Empty when the install does not pack
     /// experts.

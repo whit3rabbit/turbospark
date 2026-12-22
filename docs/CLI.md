@@ -431,7 +431,7 @@ starts at the answer.
 | `--expert-residency` | `auto\|streamed\|mapped\|resident` | `auto` | routed-expert storage; `auto` selects mapped only when the minimum streamed cache cannot fit the measured headroom, and resident (every expert in GPU memory, routed on the GPU; Inkling 2 and Qwen 3.6) when the resident weights, the expert table and a 9 GiB reserve fit Metal's working set; on Qwen 3.6 also only when memory held by other processes at open leaves 5 GiB beyond what resident wires, and never with a DFlash2 drafter attached |
 | `--prefill-chunk` | `32\|64\|128\|256\|512\|1024\|2048\|4096`, or `auto` | `128` | prompt-processing chunk size; drives chunked prefill for supported families (Gemma 4, dense Llama/Mistral) and falls back to sequential prefill for others; on Mistral 5 the default means 1,024; `TURBOSPARK_PREFILL_CHUNK` environment variable overrides when set |
 | `--power-profile` | `performance\|balanced\|efficiency` | `performance` (or `efficiency` under Low Power Mode) | decode rate governance |
-| `--max-tokens-per-sec` | float `> 0` | uncapped (or the efficiency profile's reading speed) | hard decode rate cap |
+| `--max-tokens-per-sec` | float `> 0` | uncapped (or the efficiency profile's reading speed) | hard decode rate cap; while a cap, or the `balanced` or `efficiency` profile, is active, speculative decoding is off and the startup line says so |
 | `--kv-bits` | `off\|2\|3\|3.5\|4\|6` | `off` | TurboQuant KV-cache quantization width; `3.5` splits K3/V4. An unsupported `head_dim` or an install this decode flow does not carry the codec for REFUSES at open by name rather than silently running FP16; see [`docs/TRUBOQUANT.md`](TRUBOQUANT.md) |
 
 ### Speculative decoding
@@ -748,7 +748,7 @@ unimplemented and uses `GET /health` for liveness.
 | `--bind` | `loopback\|tailnet` | `loopback` | `tailnet` binds this machine's Tailscale IPv4 address and requires `--api-key` or `$TURBOSPARK_API_KEY`; there is no TLS |
 | `--api-key` | string | unset, `$TURBOSPARK_API_KEY` | require this key, as `x-api-key: <key>` or `Authorization: Bearer <key>`, on every route except `GET /health`; see [Bearer/x-api-key auth](#bearerx-api-key-auth) |
 | `--power-profile` | `performance\|balanced\|efficiency` | unset | same as `turbospark-check`'s |
-| `--max-tokens-per-sec` | float `> 0` | uncapped | same as `turbospark-check`'s |
+| `--max-tokens-per-sec` | float `> 0` | uncapped | same as `turbospark-check`'s; while a cap, or the `balanced` or `efficiency` profile, is active, speculative decoding is off and the startup line says so |
 | `--speculative` | `off\|auto`, or `1`-`15` | `auto` | resolved ONCE at process open, not per request; acceptance is exact only at temperature 0, so a request sampled above that falls back to sequential decode silently |
 | `--speculative-drafter` | `auto\|mtp\|dflash` | `auto` | same as `turbospark-check`'s |
 | `--kv-bits` | `off\|2\|3\|3.5\|4\|6` | `off` | same as `turbospark-check`'s, resolved once at open for every request the process serves |

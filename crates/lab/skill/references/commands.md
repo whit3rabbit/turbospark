@@ -199,7 +199,7 @@ case's `sidecar`. A trunk that already has a tower refuses the flag.
 
 | Bench | Measures |
 |---|---|
-| `int4_matmul` | Per-row GEMV, scalar GEMM, Steel tiles, the 8-row MMA tile and the small-N prefill route (`small_n`, only on shapes too narrow for a whole Steel tile, such as the 48-row GDN gates) over M, at every INT4 shape the install binds |
+| `int4_matmul` | Per-row GEMV, scalar GEMM, Steel tiles, the 8-row MMA tile and the small-N prefill route (`small_n`, only on shapes too narrow for a whole Steel tile, such as the 48-row GDN gates) over M, at every INT4 shape the install binds. `strips_mma8` (up to 16 rows) and `strips_gemv` (one row) time the tile and the GEMV on weights in 64-row strips, a layout no install has: they price a format and are never a setting to recommend |
 | `int8_matmul` | INT8 GEMV against the batched GEMM (routers, shared gates, INT8 installs) |
 | `attn_decode` | Decode attention over context, per variant (full, sliding, sinks). Arms `barrier`, `gqa`, `tq4_barrier`, `tq3.5_barrier` (TurboQuant KV at 4 and 3.5 bits), `tq4_unpacked` (4-bit rows decoded into an FP16 scratch, then `gqa`, as Qwen2 runs it). The TurboQuant arms run only on full-attention layers with a head_dim the RHT supports and are marked unsupported elsewhere |
 | `attn_decode_gemma4` | `attn_decode` at Gemma 4's head_dim 512 shapes (`gemma4_full_attn`, `gemma4_sliding_attn`, window 1024) on any install. Records keep `bench: "attn_decode"` |
@@ -259,6 +259,22 @@ shared expert's in the resident index records the shared one), and `--scale S`
 multiplies every count (layers, or routes per row group). Read `coverage` first: a
 projection that explains 40% of the base says nothing about the other 60%,
 and the 8-row tile's lever 9 was exactly that.
+
+A weight layout is priced by its arms, not by `--knob`:
+`project --bench int4_matmul --default mma8 --mode strips_mma8 --curves E --x 8
+--min-rows 4096 --round-from R --width 8`. Two traps:
+
+- Counts come from the resident index, which holds a drafter's layers too. On
+  a DFlash2 or MTP install, price plain decode with `--counts` at the trunk's
+  counts, and `LABEL=0` for shapes only the drafter has.
+- `round_cost` records need `spec_stats=1` on the profiled arm, but that switch
+  is not part of their flags label. `--flags` stays at its default.
+
+To pair the strips layout on a model:
+`ab --model M --baseline row~dflash:7 --candidate strips~dflash:7:int4_strips=1`.
+The switch rearranges the weights at open and is ignored without a drafter that
+takes the tile. It adds about 16 GiB of process memory on the 27B, so run one
+model at a time.
 
 ## Results out
 

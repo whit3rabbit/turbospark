@@ -151,7 +151,8 @@ impl RealForwardRunner {
         // Two disjoint fields of `self`, which is what lets the tower take
         // the context mutably while it is itself borrowed mutably.
         let tower = self.vision.as_mut().expect("opened just above");
-        tower.run(&mut self.context, &self.weights, image, params)
+        let result = tower.run(&mut self.context, &self.weights, image, params);
+        self.image_unless_gpu_fault(result)
     }
 
     /// [`Self::encode_image`] plus the residual stream at three intermediate
@@ -213,7 +214,8 @@ impl RealForwardRunner {
         }
         self.open_vision_tower()?;
         let tower = self.vision.as_mut().expect("opened just above");
-        tower.run_with_stages(&mut self.context, &self.weights, image, params)
+        let result = tower.run_with_stages(&mut self.context, &self.weights, image, params);
+        self.image_unless_gpu_fault(result)
     }
 
     /// Whether this install's tower is the MiniCPM-V one, which has its own
@@ -332,7 +334,8 @@ impl RealForwardRunner {
             )?);
         }
         let tower = self.minicpm_vision.as_mut().expect("opened just above");
-        tower.run(&mut self.context, &self.weights, image, params, stages)
+        let result = tower.run(&mut self.context, &self.weights, image, params, stages);
+        self.image_unless_gpu_fault(result)
     }
 
     /// An `lfm3_vl` tower's embedding plus the FP16 residual stream after the
@@ -387,7 +390,8 @@ impl RealForwardRunner {
             )?);
         }
         let tower = self.lfm3_vision.as_mut().expect("opened just above");
-        tower.run(&mut self.context, &self.weights, image, params, stages)
+        let result = tower.run(&mut self.context, &self.weights, image, params, stages);
+        self.image_unless_gpu_fault(result)
     }
 
     /// The Muse-Glimmer arm of [`Self::encode_image`]: the same
@@ -429,7 +433,8 @@ impl RealForwardRunner {
             });
         }
         let tower = self.muse_vision.as_mut().expect("opened just above");
-        tower.run(&mut self.context, &self.weights, image, params, capture)
+        let result = tower.run(&mut self.context, &self.weights, image, params, capture);
+        self.image_unless_gpu_fault(result)
     }
 
     /// The Qwen2.5-VL arm of [`Self::encode_image`]: the same
@@ -470,7 +475,8 @@ impl RealForwardRunner {
             });
         }
         let tower = self.qwen25_vision.as_mut().expect("opened just above");
-        tower.run(&mut self.context, &self.weights, image, params, capture)
+        let result = tower.run(&mut self.context, &self.weights, image, params, capture);
+        self.image_unless_gpu_fault(result)
     }
 
     /// The Qwen2-VL (and Mage-ViT) arm of [`Self::encode_image`]: the same
@@ -511,7 +517,8 @@ impl RealForwardRunner {
             });
         }
         let tower = self.qwen2_vision.as_mut().expect("opened just above");
-        tower.run(&mut self.context, &self.weights, image, params, capture)
+        let result = tower.run(&mut self.context, &self.weights, image, params, capture);
+        self.image_unless_gpu_fault(result)
     }
 
     /// Hand this runner one prompt's image rows and mRoPE position table, so
@@ -904,20 +911,23 @@ impl RealForwardRunner {
         self.open_clip_tower()?;
         if self.arch.vision.tower == model_io::VisionTowerKind::SigLipOv {
             let tower = self.onevision_vision.as_mut().expect("opened just above");
-            return tower
+            let result = tower
                 .run(&mut self.context, &self.weights, patches, false)
                 .map(|(rows, _)| rows);
+            return self.image_unless_gpu_fault(result);
         }
         if self.arch.vision.tower == model_io::VisionTowerKind::Pixtral {
             let tower = self.pixtral_vision.as_mut().expect("opened just above");
-            return tower
+            let result = tower
                 .run(&mut self.context, &self.weights, patches, false)
                 .map(|(rows, _)| rows);
+            return self.image_unless_gpu_fault(result);
         }
         let tower = self.clip_vision.as_mut().expect("opened just above");
-        tower
+        let result = tower
             .run(&mut self.context, &self.weights, patches, false)
-            .map(|(rows, _)| rows)
+            .map(|(rows, _)| rows);
+        self.image_unless_gpu_fault(result)
     }
 
     /// [`Self::encode_image_clip`] plus the residual stream at three points,
@@ -928,16 +938,17 @@ impl RealForwardRunner {
         patches: &turbospark_vision_io::ClipPatches,
     ) -> Result<(Vec<u16>, crate::vision::ClipStages), RealForwardError> {
         self.open_clip_tower()?;
-        let (rows, stages) = if self.arch.vision.tower == model_io::VisionTowerKind::SigLipOv {
+        let result = if self.arch.vision.tower == model_io::VisionTowerKind::SigLipOv {
             let tower = self.onevision_vision.as_mut().expect("opened just above");
-            tower.run(&mut self.context, &self.weights, patches, true)?
+            tower.run(&mut self.context, &self.weights, patches, true)
         } else if self.arch.vision.tower == model_io::VisionTowerKind::Pixtral {
             let tower = self.pixtral_vision.as_mut().expect("opened just above");
-            tower.run(&mut self.context, &self.weights, patches, true)?
+            tower.run(&mut self.context, &self.weights, patches, true)
         } else {
             let tower = self.clip_vision.as_mut().expect("opened just above");
-            tower.run(&mut self.context, &self.weights, patches, true)?
+            tower.run(&mut self.context, &self.weights, patches, true)
         };
+        let (rows, stages) = self.image_unless_gpu_fault(result)?;
         Ok((rows, stages.expect("requested just above")))
     }
 
@@ -1045,9 +1056,10 @@ impl RealForwardRunner {
     ) -> Result<Vec<u16>, RealForwardError> {
         self.open_siglip_tower()?;
         let tower = self.siglip_vision.as_mut().expect("opened just above");
-        tower
+        let result = tower
             .run(&mut self.context, &self.weights, tiles, false)
-            .map(|(rows, _)| rows)
+            .map(|(rows, _)| rows);
+        self.image_unless_gpu_fault(result)
     }
 
     /// [`Self::encode_image_siglip`] plus the residual stream at the points the
@@ -1059,7 +1071,8 @@ impl RealForwardRunner {
     ) -> Result<(Vec<u16>, crate::vision::SiglipStages), RealForwardError> {
         self.open_siglip_tower()?;
         let tower = self.siglip_vision.as_mut().expect("opened just above");
-        let (rows, stages) = tower.run(&mut self.context, &self.weights, tiles, true)?;
+        let result = tower.run(&mut self.context, &self.weights, tiles, true);
+        let (rows, stages) = self.image_unless_gpu_fault(result)?;
         Ok((rows, stages.expect("requested just above")))
     }
 
@@ -1127,9 +1140,10 @@ impl RealForwardRunner {
             .deepseek_ocr_vision
             .as_mut()
             .expect("opened just above");
-        tower
+        let result = tower
             .run(&mut self.context, &self.weights, view, false)
-            .map(|(rows, _)| rows)
+            .map(|(rows, _)| rows);
+        self.image_unless_gpu_fault(result)
     }
 
     /// [`Self::encode_image_deepseek_ocr`] plus the residual stream at the
@@ -1144,7 +1158,8 @@ impl RealForwardRunner {
             .deepseek_ocr_vision
             .as_mut()
             .expect("opened just above");
-        let (rows, stages) = tower.run(&mut self.context, &self.weights, view, true)?;
+        let result = tower.run(&mut self.context, &self.weights, view, true);
+        let (rows, stages) = self.image_unless_gpu_fault(result)?;
         Ok((rows, stages.expect("requested just above")))
     }
 
@@ -1292,7 +1307,8 @@ impl RealForwardRunner {
             )?);
         }
         let tower = self.internvl_vision.as_mut().expect("opened just above");
-        tower.run(&mut self.context, &self.weights, tiles)
+        let result = tower.run(&mut self.context, &self.weights, tiles);
+        self.image_unless_gpu_fault(result)
     }
 
     /// The text each image part must become before this install's template
@@ -1475,7 +1491,8 @@ impl RealForwardRunner {
             )?);
         }
         let tower = self.idefics3_vision.as_mut().expect("opened just above");
-        tower.run(&mut self.context, &self.weights, tiles)
+        let result = tower.run(&mut self.context, &self.weights, tiles);
+        self.image_unless_gpu_fault(result)
     }
 
     /// One Idefics3 / SmolVLM turn, end to end: read the processor settings
@@ -1694,7 +1711,8 @@ impl RealForwardRunner {
             });
         }
         let tower = self.inkling2_vision.as_mut().expect("opened just above");
-        tower.run(&mut self.context, &self.weights, patches, capture)
+        let result = tower.run(&mut self.context, &self.weights, patches, capture);
+        self.image_unless_gpu_fault(result)
     }
 
     /// Encode one image through this install's Gemma 4 tower
@@ -1735,7 +1753,8 @@ impl RealForwardRunner {
                 .gemma4_unified_vision
                 .as_mut()
                 .expect("opened just above");
-            return embedder.run(&mut self.context, patches);
+            let result = embedder.run(&mut self.context, patches);
+            return self.image_unless_gpu_fault(result);
         }
         if self.gemma4_vision.is_none() {
             self.gemma4_vision = Some(crate::vision::gemma4::Gemma4VisionTower::open(
@@ -1747,7 +1766,8 @@ impl RealForwardRunner {
             )?);
         }
         let tower = self.gemma4_vision.as_mut().expect("opened just above");
-        tower.run(&mut self.context, &self.weights, patches)
+        let result = tower.run(&mut self.context, &self.weights, patches);
+        self.image_unless_gpu_fault(result)
     }
 }
 

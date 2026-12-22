@@ -284,6 +284,18 @@ void ts_string_free(char *s);
  *                       environment variable TURBOSPARK_EXPERT_SLOTS_WIRED
  *                       (1, 0) overrides this. The outcome is reported as
  *                       sessionInfo.expertSlotsWiring.
+ *   int4Strips        "auto" | "on" | "off" | null (default OFF). Whether a
+ *                       dense Qwen install with a DFlash2 drafter open holds
+ *                       its INT4 weights rearranged for that drafter. It makes
+ *                       DFlash2 decode faster and turns the weights from a file
+ *                       mapping into process memory of the same size, with a
+ *                       longer open. "auto" does it when memory measured at
+ *                       open leaves room and no rate cap keeps DFlash2 from
+ *                       running. DFlash2 runs at temperature 0 only and the
+ *                       temperature is not known at open, so a host whose turns
+ *                       are sampled should send "off". The environment variable
+ *                       TURBOSPARK_INT4_STRIPS (1, 0, auto) overrides this. The
+ *                       outcome is reported as sessionInfo.int4Strips.
  *   moePrefillBank     boolean | null. Enables the experimental temporary expert
  *                       bank for eligible streamed Flash Next text sessions.
  *                       Null preserves TURBOSPARK_QWEN4_PREFILL.
@@ -583,6 +595,9 @@ void ts_image_buffer_free(uint8_t *bytes, size_t len);
  * expertSlotsWiring is {requested, active, wiredBytes, reason}: the request
  * the open used, whether the slot cache is wired, the bytes wired, and why it
  * is not (null when it is). An auto request that fell back says why here.
+ *
+ * int4Strips is {requested, active, reason}: the request the open used,
+ * whether the INT4 weights are rearranged, and why not (null when they are).
  *
  * moePrefillBankSupported and moePrefillBankEnabled describe the session's
  * configuration. Each prompt still needs to pass memory admission.

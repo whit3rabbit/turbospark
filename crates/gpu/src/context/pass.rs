@@ -1,9 +1,12 @@
 //! Pass encoder and committed pass types (`PassEncoder`, `CommittedPass`).
 
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use metal::{ComputePipelineState, MTLSize};
 
+use super::faults::GpuFaults;
 use crate::dispatch_profile::PassProfile;
 use crate::launch_count;
 
@@ -62,6 +65,7 @@ pub struct PassEncoder {
     /// the checked commit turns it into `Err` without committing, and the
     /// unchecked ones panic, because their callers would read stale output.
     violation: RefCell<Option<String>>,
+    faults: Arc<GpuFaults>,
 }
 
 impl PassEncoder {
@@ -69,6 +73,7 @@ impl PassEncoder {
         command_buffer: metal::CommandBuffer,
         encoder: RefCell<metal::ComputeCommandEncoder>,
         profile: Option<RefCell<PassProfile>>,
+        faults: Arc<GpuFaults>,
     ) -> Self {
         Self {
             command_buffer,
@@ -76,6 +81,7 @@ impl PassEncoder {
             profile,
             ended: std::cell::Cell::new(false),
             violation: RefCell::new(None),
+            faults,
         }
     }
 
@@ -259,19 +265,13 @@ impl PassEncoder {
         let pass = self.commit();
         pass.command_buffer.wait_until_completed();
         crate::submit_probe::completed(&pass.command_buffer);
-        let status = pass.command_buffer.status();
-        if status != metal::MTLCommandBufferStatus::Completed {
-            warn_on_command_buffer_error(&pass.command_buffer);
-            return Err(super::GpuError::InvalidInput(format!(
-                "command buffer failed with status {status:?}"
-            )));
-        }
-        Ok(())
+        pass.finished()
     }
 
     /// [`Self::commit`] for callers that pipeline buffers and still need the
     /// thread-limit guard as an error: returns `Err` without committing when
-    /// a dispatch was skipped. Device faults surface later, at the wait.
+    /// a dispatch was skipped. A device fault surfaces later, through
+    /// [`MetalContext::fault`](super::MetalContext::fault).
     pub fn commit_checked(self) -> Result<CommittedPass, super::GpuError> {
         if let Some(violation) = self.violation.borrow_mut().take() {
             return Err(super::GpuError::InvalidInput(violation));
@@ -310,6 +310,8 @@ impl PassEncoder {
         CommittedPass {
             command_buffer: self.command_buffer.clone(),
             wait_on_drop: false,
+            checked: AtomicBool::new(false),
+            faults: Arc::clone(&self.faults),
         }
     }
 }
@@ -336,47 +338,21 @@ impl Drop for PassEncoder {
 pub struct CommittedPass {
     command_buffer: metal::CommandBuffer,
     wait_on_drop: bool,
-}
-
-/// `waitUntilCompleted` returns NORMALLY on a buffer whose work the GPU
-/// aborted (fault, timeout, or a device-wide restart another process
-/// triggered), leaving whatever was written before the fault in the output
-/// buffers -- which decodes as fluent wrong tokens with no error anywhere.
-/// Observed 2026-08-28 as a greedy divergence under concurrent Metal test
-/// load (AGENTS.md Gotcha 27's class, but the hidden state was the GPU's,
-/// not the cache's). Warn loudly rather than panic: the check must not be
-/// able to change tokens, only to make a corrupted run attributable.
-// The allow is for objc's `sel_impl!`, whose expansion carries a
-// `cfg(feature = "cargo-clippy")` this crate does not declare.
-#[allow(unexpected_cfgs)]
-pub(crate) fn warn_on_command_buffer_error(command_buffer: &metal::CommandBufferRef) {
-    use metal::objc::{msg_send, sel, sel_impl};
-    let status = command_buffer.status();
-    if status == metal::MTLCommandBufferStatus::Completed {
-        return;
-    }
-    // SAFETY: `error` is a documented `NSError*` accessor on
-    // `MTLCommandBuffer`, called on a live, waited-on buffer; `code` is a
-    // documented NSInteger accessor on NSError, called only when non-nil.
-    #[allow(unsafe_code)]
-    let code: i64 = unsafe {
-        let err: *mut metal::objc::runtime::Object = msg_send![command_buffer, error];
-        if err.is_null() {
-            0
-        } else {
-            msg_send![err, code]
-        }
-    };
-    eprintln!(
-        "[gpu] command buffer '{}' finished with status {:?} (error code {}); \
-         its outputs are not trustworthy and this generation may be corrupt",
-        command_buffer.label(),
-        status,
-        code
-    );
+    /// A wait already looked at the buffer's status, so dropping the handle
+    /// has nothing left to report.
+    checked: AtomicBool,
+    faults: Arc<GpuFaults>,
 }
 
 impl CommittedPass {
+    /// Checks the buffer after a wait, once.
+    fn finished(&self) -> Result<(), super::GpuError> {
+        if self.checked.swap(true, Ordering::Relaxed) {
+            return Ok(());
+        }
+        self.faults.check(&self.command_buffer)
+    }
+
     /// Makes dropping this handle wait for completion. Use this whenever
     /// resources referenced by the pass can otherwise be released after an
     /// error; Metal retaining its buffer objects does not retain external
@@ -392,7 +368,7 @@ impl CommittedPass {
     pub fn wait_ref(&self) {
         self.command_buffer.wait_until_completed();
         crate::submit_probe::completed(&self.command_buffer);
-        warn_on_command_buffer_error(&self.command_buffer);
+        let _ = self.finished();
     }
 
     /// Blocks until this buffer finishes. Its shared-storage outputs are
@@ -401,7 +377,7 @@ impl CommittedPass {
     pub fn wait(mut self) {
         self.command_buffer.wait_until_completed();
         crate::submit_probe::completed(&self.command_buffer);
-        warn_on_command_buffer_error(&self.command_buffer);
+        let _ = self.finished();
         self.wait_on_drop = false;
     }
 
@@ -419,7 +395,7 @@ impl CommittedPass {
         use metal::objc::{msg_send, sel, sel_impl};
         self.command_buffer.wait_until_completed();
         crate::submit_probe::completed(&self.command_buffer);
-        warn_on_command_buffer_error(&self.command_buffer);
+        let _ = self.finished();
         // SAFETY: `GPUStartTime`/`GPUEndTime` are documented
         // `CFTimeInterval` (f64) accessors on `MTLCommandBuffer`, called
         // on a live, completed buffer.
@@ -457,7 +433,7 @@ impl CommittedPass {
         use metal::objc::{msg_send, sel, sel_impl};
         self.command_buffer.wait_until_completed();
         crate::submit_probe::completed(&self.command_buffer);
-        warn_on_command_buffer_error(&self.command_buffer);
+        let _ = self.finished();
         // SAFETY: documented `CFTimeInterval` accessors on a live,
         // completed buffer (as in `wait_with_gpu_time`).
         #[allow(unsafe_code)]
@@ -472,7 +448,9 @@ impl Drop for CommittedPass {
     fn drop(&mut self) {
         if self.wait_on_drop {
             self.command_buffer.wait_until_completed();
-            warn_on_command_buffer_error(&self.command_buffer);
+            let _ = self.finished();
+        } else if !self.checked.load(Ordering::Relaxed) {
+            self.faults.park(self.command_buffer.clone());
         }
     }
 }
@@ -521,7 +499,12 @@ mod tests {
         let queue = context.queue();
         let buffer = queue.new_command_buffer().to_owned();
         let encoder = buffer.new_compute_command_encoder().to_owned();
-        let pass = PassEncoder::new(buffer, std::cell::RefCell::new(encoder), None);
+        let pass = PassEncoder::new(
+            buffer,
+            std::cell::RefCell::new(encoder),
+            None,
+            context.faults(),
+        );
         let limit = pipeline.max_total_threads_per_threadgroup();
         pass.encode_threadgroups(&pipeline, &[(&out, 0, 0)], &[], 1, limit + extra);
         finish(pass, &out, limit)
@@ -584,5 +567,71 @@ mod tests {
     #[should_panic(expected = "threads per threadgroup")]
     fn a_threadgroup_past_the_limit_panics_on_a_bare_commit() {
         probe(1, |pass, _, _| drop(pass.commit()));
+    }
+
+    /// Commits `count` empty passes labelled `label` and waits on none.
+    fn commit_unwaited(context: &MetalContext, label: &'static str, count: usize) {
+        for _ in 0..count {
+            drop(context.begin_pass_labeled(label).commit());
+        }
+    }
+
+    #[test]
+    fn a_failed_wait_is_reported_until_cleared() {
+        let context = MetalContext::new().expect("Metal device");
+        context.begin_pass_labeled("sound").commit_and_wait();
+        assert!(context.fault().is_none());
+
+        context.inject_fault_after(2);
+        context.begin_pass_labeled("first").commit_and_wait();
+        assert!(context.fault().is_none(), "the hook counts checks");
+        context.begin_pass_labeled("second").commit_and_wait();
+        context.begin_pass_labeled("third").commit_and_wait();
+        for _ in 0..2 {
+            let fault = context.fault().expect("a sticky fault").to_string();
+            assert!(fault.contains("'second'"), "{fault}");
+        }
+        context.clear_fault();
+        assert!(context.fault().is_none());
+    }
+
+    #[test]
+    fn a_failed_checked_wait_returns_the_fault() {
+        let context = MetalContext::new().expect("Metal device");
+        context.inject_fault_after(1);
+        let error = context
+            .begin_pass_labeled("checked")
+            .commit_and_wait_checked()
+            .expect_err("the injected fault");
+        assert!(
+            matches!(&error, crate::GpuError::CommandBuffer(f) if f.label == "checked"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_buffer_nobody_waited_on_is_still_checked() {
+        let context = MetalContext::new().expect("Metal device");
+        commit_unwaited(&context, "unwaited", 3);
+        context.wait_until_idle();
+        assert!(context.fault().is_none());
+
+        commit_unwaited(&context, "unwaited", 1);
+        // Armed after the commit and before the only check that can see it:
+        // the drain itself is checked second.
+        context.inject_fault_after(2);
+        context.wait_until_idle();
+        let fault = context.fault().expect("the parked buffer's fault");
+        assert!(fault.to_string().contains("'unwaited'"), "{fault}");
+    }
+
+    #[test]
+    fn a_handle_waited_on_twice_is_checked_once() {
+        let context = MetalContext::new().expect("Metal device");
+        let pass = context.begin_pass_labeled("held").commit();
+        pass.wait_ref();
+        context.inject_fault_after(1);
+        drop(pass.waiting_on_drop());
+        assert!(context.fault().is_none(), "the second look is not a check");
     }
 }

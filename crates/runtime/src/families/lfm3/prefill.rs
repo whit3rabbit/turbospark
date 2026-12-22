@@ -37,6 +37,7 @@ use foundation::LogitValue;
 use super::state::{Lfm3Batched, RMS_EPS};
 use super::{attn::rope_params_for, layer_tensor};
 use crate::kv_write::encode_attention_any;
+use crate::layer_split::LayerSplit;
 use crate::real_forward::RealForwardRunner;
 use crate::real_forward_dispatch::{encode_embed_any, encode_gemm_rows, encode_gemv_any};
 use crate::real_forward_types::{RealForwardError, MAX_PREFILL_ROWS};
@@ -144,7 +145,7 @@ impl RealForwardRunner {
             .is_some_and(|s| s.batched.as_ref().is_none_or(|b| b.rows != width))
         {
             let arch = self.arch.clone();
-            let batched = Lfm3Batched::new(&mut self.context, &arch, width);
+            let batched = Lfm3Batched::new(&mut self.context, &arch, width)?;
             self.real_lfm3.as_mut().expect("checked above").batched = Some(batched);
         }
         foundation::engaged!("lfm3_chunked_prefill");
@@ -240,12 +241,12 @@ impl RealForwardRunner {
                 .collect(),
             None => vec![None; m],
         };
-        let pass = self.context.begin_pass_labeled("lfm3 chunk cb");
+        let mut pass = self.context.begin_pass_labeled("lfm3 chunk cb");
+        let mut split = LayerSplit::new("lfm3 chunk cb", arch.num_layers as usize);
         for (t, &token) in tokens.iter().enumerate() {
             match &embed_blits[t] {
-                // A host write into shared storage landing BEFORE the single
-                // commit at the end of this pass, so it is visible to every
-                // dispatch below.
+                // A host write into shared storage landing BEFORE this pass
+                // commits, so it is visible to every dispatch below.
                 Some(row) => gpu::write_buffer_bytes(&self.scratch.x, t * hidden * 2, row),
                 None => encode_embed_any(
                     &mut self.context,
@@ -279,6 +280,7 @@ impl RealForwardRunner {
         // An M-row norm is the per-head kernel with M "heads" of width
         // `hidden`: the whole-vector kernel's helper, loop and launch width.
         let norm_rows = |context: &mut gpu::MetalContext,
+                         pass: &gpu::PassEncoder,
                          x: &gpu::MetalBuffer,
                          name: &str,
                          out: &gpu::MetalBuffer|
@@ -286,7 +288,7 @@ impl RealForwardRunner {
             let w = norm_view(weights, index, name, hidden)?;
             gpu::encode_rms_norm_bf16w_perhead(
                 context,
-                &pass,
+                pass,
                 (x, 0),
                 w,
                 (out, 0),
@@ -297,6 +299,7 @@ impl RealForwardRunner {
             .map_err(gpu_err)
         };
         let gemm = |context: &mut gpu::MetalContext,
+                    pass: &gpu::PassEncoder,
                     name: &str,
                     rows: usize,
                     cols: usize,
@@ -305,7 +308,7 @@ impl RealForwardRunner {
          -> Result<(), RealForwardError> {
             encode_gemm_rows(
                 context,
-                &pass,
+                pass,
                 weights,
                 index,
                 name,
@@ -321,6 +324,7 @@ impl RealForwardRunner {
         for layer in 0..arch.num_layers as usize {
             norm_rows(
                 context,
+                &pass,
                 &scratch.x,
                 &layer_tensor(layer, "operator_norm.weight"),
                 &b.normed,
@@ -329,6 +333,7 @@ impl RealForwardRunner {
                 let name = |suffix: &str| layer_tensor(layer, &format!("conv.{suffix}"));
                 gemm(
                     context,
+                    &pass,
                     &name("in_proj.weight"),
                     3 * hidden,
                     hidden,
@@ -355,6 +360,7 @@ impl RealForwardRunner {
                 .map_err(gpu_err)?;
                 gemm(
                     context,
+                    &pass,
                     &name("out_proj.weight"),
                     hidden,
                     hidden,
@@ -381,6 +387,7 @@ impl RealForwardRunner {
             }
             norm_rows(
                 context,
+                &pass,
                 &b.o,
                 &layer_tensor(layer, "post_operator_norm.weight"),
                 &b.normed,
@@ -396,12 +403,14 @@ impl RealForwardRunner {
 
             norm_rows(
                 context,
+                &pass,
                 &scratch.x,
                 &layer_tensor(layer, "ffn_norm.weight"),
                 &b.ffn_normed,
             )?;
             gemm(
                 context,
+                &pass,
                 &layer_tensor(layer, "feed_forward.w1.weight"),
                 inter,
                 hidden,
@@ -410,6 +419,7 @@ impl RealForwardRunner {
             )?;
             gemm(
                 context,
+                &pass,
                 &layer_tensor(layer, "feed_forward.w3.weight"),
                 inter,
                 hidden,
@@ -427,6 +437,7 @@ impl RealForwardRunner {
             .map_err(gpu_err)?;
             gemm(
                 context,
+                &pass,
                 &layer_tensor(layer, "feed_forward.w2.weight"),
                 hidden,
                 inter,
@@ -435,6 +446,7 @@ impl RealForwardRunner {
             )?;
             norm_rows(
                 context,
+                &pass,
                 &b.ffn_out,
                 &layer_tensor(layer, "post_ffn_norm.weight"),
                 &b.ffn_normed,
@@ -475,6 +487,7 @@ impl RealForwardRunner {
                     )?;
                 }
             }
+            split.after_layer(context, &mut pass, layer)?;
         }
 
         if want_head {
@@ -511,11 +524,7 @@ impl RealForwardRunner {
             pass.relabel("lfm3 chunk cb (no head)");
         }
         let t_wait = Instant::now();
-        self.phases.final_cb_gpu_nanos += (pass
-            .commit_checked()
-            .map_err(RealForwardError::Gpu)?
-            .wait_with_gpu_time()
-            * 1e9) as u64;
+        self.phases.final_cb_gpu_nanos += (split.finish(pass)? * 1e9) as u64;
         self.phases.final_wait_nanos += t_wait.elapsed().as_nanos() as u64;
         self.kv.advance_by(m);
         if let Some(capture) = self.resid_capture.as_mut() {

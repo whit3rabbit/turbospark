@@ -75,7 +75,7 @@ pub(crate) fn encode_linear_block(
     // per-tensor arm below takes over so decode meets verify's kernel.
     let mma8_served = in_proj
         .iter()
-        .any(|(_, rows, _)| crate::real_forward_dispatch::int4_mma8_takes(*rows, hidden));
+        .any(|(_, rows, _)| crate::real_forward_dispatch::int4_mma8_takes(context, *rows));
     if pre.is_some() {
         // Projected already, as one GEMM per matrix over the micro-batch.
     } else if entry(index, &name(in_proj[0].0))?.dtype == 4 && !mma8_served {

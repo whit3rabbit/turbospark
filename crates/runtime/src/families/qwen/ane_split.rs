@@ -1013,12 +1013,11 @@ impl RealForwardRunner {
                     "[ane-prefill] {reason} in the micro-batch at {start_position}; redoing it on \
                      Steel"
                 );
-                let queue = self.context.queue();
                 self.real_qwen
                     .as_mut()
                     .expect("checked dense above")
                     .gdn
-                    .restore(&snapshot, queue);
+                    .restore(&snapshot, &self.context);
                 drop(snapshot);
                 self.ane_prefill.redo = true;
                 // The redo rewrites the drafter's capture rows too: the
@@ -1518,7 +1517,7 @@ fn run_micro_batch(
     // The recurrent state as of before this micro-batch, so a failure can
     // redo it on Steel. A blit committed ahead of seg(0) on the same queue,
     // so it reads the state before any of this micro-batch's passes write it.
-    let snapshot = (mode == SplitMode::Ane).then(|| qwen.gdn.snapshot(context.queue()));
+    let snapshot = (mode == SplitMode::Ane).then(|| qwen.gdn.snapshot(context));
 
     // Commit in queue order: seg(0), rows(0), seg(1), rows(1), ..., seg(n).
     let t_commit = ane::host_seconds();

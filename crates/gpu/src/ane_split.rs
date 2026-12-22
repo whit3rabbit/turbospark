@@ -403,7 +403,12 @@ pub fn begin_pass_after(
     command_buffer.set_label(label);
     command_buffer.encode_wait_for_event(&event.event, value);
     let encoder = command_buffer.new_compute_command_encoder().to_owned();
-    PassEncoder::new(command_buffer, std::cell::RefCell::new(encoder), None)
+    PassEncoder::new(
+        command_buffer,
+        std::cell::RefCell::new(encoder),
+        None,
+        context.faults(),
+    )
 }
 
 /// Commits `pass` with a GPU-side signal of `event` to `value` at its end.

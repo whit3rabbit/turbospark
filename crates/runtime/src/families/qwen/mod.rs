@@ -85,9 +85,10 @@ pub(crate) use attn::{encode_full_attention_block, QkNormConvention};
 pub(crate) use batched_layers::{commit_linear_state_batched, replay_linear_state_batched};
 pub(crate) use batched_scratch::BatchedScratch;
 pub(crate) use dflash::{dflash_chunked_prefill, DflashState};
+pub(crate) use dflash_state::dflash_auto_block;
 pub use dflash_state::{
-    dflash_serving_block, install_has_dflash, DflashDraftPolicy, DFLASH_BLOCK,
-    DFLASH_SERVING_BLOCK, DFLASH_SERVING_BLOCK_TILE,
+    install_has_dflash, DflashDraftPolicy, DFLASH_BLOCK, DFLASH_SERVING_BLOCK,
+    DFLASH_SERVING_BLOCK_TILE,
 };
 pub(crate) use hadamard::HadamardPlan;
 pub(crate) use looped::{expand as expand_loop, LoopState};

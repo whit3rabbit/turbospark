@@ -6,6 +6,7 @@ mod buffer_io;
 mod device;
 mod dispatch;
 mod error;
+mod faults;
 mod pass;
 mod pipeline_cache;
 
@@ -15,5 +16,6 @@ pub use dispatch::{
     dispatch_one_threadgroup_per_row, dispatch_one_threadgroup_per_row_offsets, dispatch_threads_3d,
 };
 pub use error::{autorelease_pool, GpuError};
+pub use faults::CommandBufferFault;
 pub use pass::{CommittedPass, PassEncoder};
 pub use pipeline_cache::MetalCompilationStats;

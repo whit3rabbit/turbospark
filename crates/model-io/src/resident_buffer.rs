@@ -75,6 +75,20 @@ impl ResidentBuffer {
         })
     }
 
+    /// Wraps a region this process built, in place of a file mapping. It
+    /// becomes read-only, as the mapping is.
+    pub fn from_anonymous(region: memmap2::MmapMut) -> Result<Self, ModelError> {
+        let mapping = region.make_read_only().map_err(|e| ModelError::IoFailed {
+            call: "mprotect".to_string(),
+            detail: e.to_string(),
+        })?;
+        Ok(Self {
+            resident_size: mapping.len(),
+            mapping,
+            slice_shift: 0,
+        })
+    }
+
     /// The resident bytes, starting at logical offset 0 (== `file_offset`
     /// passed to [`ResidentBuffer::map`]).
     pub fn data(&self) -> &[u8] {

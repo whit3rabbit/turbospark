@@ -4,11 +4,11 @@
 //! question for the block drafter, owed since the flat verify made depth 7
 //! the serving shape (`docs/KAPITSA_KERNELS.md`, levers 3 and 4).
 //!
-//! Run it once per tree setting; both switches are read once per process:
+//! Run it once per tree setting; the switches are read once per process:
 //!
 //! ```sh
 //! TURBOSPARK_DFLASH_INSTALL_DIR=~/models/qwen38-27b-dflash2.gturbo \
-//!   TURBOSPARK_INT4_MMA8=1 TURBOSPARK_BATCHED_GEMV=0 \
+//!   TURBOSPARK_BATCHED_GEMV=0 \
 //!   cargo test -p turbospark-bench --test dflash_generation_gate --release -- --ignored --nocapture
 //! # and again with TURBOSPARK_DFLASH_TREE=0 (the chain)
 //! ```
@@ -18,13 +18,17 @@
 //! runs Steel and is not bit-exact against the token walk the sequential
 //! loop takes with a drafter open (`docs/DFLASH2.md`, section 6). Pinning
 //! the per-token chunked arm makes the two prefills identical, so a
-//! divergence below is the decode loop's. `TURBOSPARK_INT4_MMA8=1` runs the
-//! tile in decode and verify alike (lossless by its exactness class); `=verify`
-//! would part the streams by design.
+//! divergence below is the decode loop's.
+//!
+//! A speculative run takes the 8-row INT4 tile and plain decode does not
+//! (`dflash_tile_mode`), so the sequential arm here is told it is part of a
+//! speculative run: the claim is that the rounds reproduce the sequential
+//! stream of the SAME arithmetic. `TURBOSPARK_INT4_MMA8=0` checks the GEMV
+//! instead; `=verify` would part the streams by design.
 
 use runtime::{
     run_raw_completion, run_raw_completion_speculative, DflashDraftPolicy, DraftPolicies,
-    GenerationConfig, MtpDraftPolicy, RateControl, RawDecodeProgress,
+    GenerationConfig, MtpDraftPolicy, RateControl, RawDecodeProgress, SpeculativeProducer,
 };
 use selection::ShapingConfig;
 use tokenizer::{Message, Role};
@@ -32,9 +36,9 @@ use turbospark_bench::real_model::open_model_runner_speculative;
 
 const SLOTS: usize = 16;
 const GENERATE: u32 = 96;
-/// The drafter's own depth; block 2 runs truncated rounds on it.
+/// The drafter's own depth; the smaller blocks run truncated rounds on it.
 const DEPTH: usize = 7;
-const BLOCKS: [usize; 2] = [2, 7];
+const BLOCKS: [usize; 3] = [2, 3, 7];
 
 fn tokens_of(events: &[RawDecodeProgress]) -> Vec<i32> {
     events
@@ -49,20 +53,20 @@ fn tokens_of(events: &[RawDecodeProgress]) -> Vec<i32> {
 #[test]
 #[ignore = "needs a real DFlash2 install via TURBOSPARK_DFLASH_INSTALL_DIR"]
 fn the_wired_dflash_loop_reproduces_the_sequential_stream() {
-    gate(DflashDraftPolicy::Fixed(DEPTH), DEPTH, &BLOCKS);
+    gate(DflashDraftPolicy::Fixed(DEPTH), Some(&BLOCKS));
 }
 
-/// What `auto` ships: the drafter opened at `dflash_serving_block()` (3 with
-/// the 8-row tile off, 7 with it on), its rounds at that block, so the tree
-/// is the one `auto` serves rather than a truncated round of a deeper one.
+/// What `auto` ships: the drafter and its rounds at the block the open picks
+/// (7 with the 8-row tile, 3 without), so the tree is the one `auto` serves
+/// rather than a truncated round of a deeper one.
 #[test]
 #[ignore = "needs a real DFlash2 install via TURBOSPARK_DFLASH_INSTALL_DIR"]
 fn the_auto_depth_reproduces_the_sequential_stream() {
-    let depth = runtime::dflash_serving_block();
-    gate(DflashDraftPolicy::Auto, depth, &[depth]);
+    gate(DflashDraftPolicy::Auto, None);
 }
 
-fn gate(policy: DflashDraftPolicy, depth: usize, blocks: &[usize]) {
+/// `blocks` is `None` for the depth the open picked.
+fn gate(policy: DflashDraftPolicy, blocks: Option<&[usize]>) {
     assert_eq!(
         std::env::var("TURBOSPARK_BATCHED_GEMV").as_deref(),
         Ok("0"),
@@ -86,6 +90,9 @@ fn gate(policy: DflashDraftPolicy, depth: usize, blocks: &[usize]) {
         runner.dflash_speculation_blocker().is_none(),
         "this install cannot speculate with DFlash2"
     );
+    let depth = runner.dflash_serving_block();
+    let own = [depth];
+    let blocks = blocks.unwrap_or(&own);
     if tree {
         assert_eq!(
             runner.dflash_tree_nodes(),
@@ -112,6 +119,7 @@ fn gate(policy: DflashDraftPolicy, depth: usize, blocks: &[usize]) {
         let prompt = tokenizer.encode(&rendered, false);
 
         let mut seq_events = Vec::new();
+        runner.set_speculating(true);
         let seq = run_raw_completion(
             &mut runner,
             &tokenizer,

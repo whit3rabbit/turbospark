@@ -175,7 +175,7 @@ impl RealForwardRunner {
             .as_mut()
             .expect("checked by take")
             .tower = Some(tower);
-        rows
+        self.image_unless_gpu_fault(rows)
     }
 
     /// One view with its intermediate rows, for the cross-engine parity gate.
@@ -192,7 +192,7 @@ impl RealForwardRunner {
             .as_mut()
             .expect("checked by take")
             .tower = Some(tower);
-        ran?;
+        self.image_unless_gpu_fault(ran)?;
         Ok(stages)
     }
 

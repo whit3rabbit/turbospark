@@ -11,9 +11,12 @@ use metal::{
 };
 
 use super::error::GpuError;
+use super::faults::GpuFaults;
 use super::pass::PassEncoder;
 use super::pipeline_cache::{MetalCompilationStats, PipelineDiskCache};
+use crate::device_caps::GpuCaps;
 use crate::dispatch_profile::{self, PassProfile};
+use crate::gpu_policy::GpuPolicy;
 use crate::launch_count;
 
 /// Owns the Metal device and command queue, and caches one
@@ -41,6 +44,9 @@ pub struct MetalContext {
     /// `keep_warm::now_ms` time. Shared with a [`crate::KeepWarm`], which
     /// reads it as the owner's last use of its buffers.
     activity: std::sync::Arc<AtomicU64>,
+    faults: std::sync::Arc<GpuFaults>,
+    policy: GpuPolicy,
+    int4_mma8: crate::Int4Mma8Mode,
 }
 
 /// Every specialization of one cached function, keyed by its caller-supplied
@@ -105,6 +111,7 @@ impl MetalContext {
         );
         #[cfg(not(feature = "ane-prefill"))]
         let queue = device.new_command_queue();
+        let policy = GpuPolicy::from_environment(&GpuCaps::from_device(&device));
         let stats = MetalCompilationStats {
             cache_enabled: disk_cache.is_some(),
             ..MetalCompilationStats::default()
@@ -124,7 +131,34 @@ impl MetalContext {
             buffer_allocation_ns: AtomicU64::new(0),
             int4_mma8_scratch: None,
             activity: std::sync::Arc::new(AtomicU64::new(crate::keep_warm::now_ms())),
+            faults: std::sync::Arc::default(),
+            policy,
+            int4_mma8: crate::Int4Mma8Mode::Off,
         }
+    }
+
+    /// Which INT4 projections run the 8-row tile.
+    pub fn int4_mma8(&self) -> crate::Int4Mma8Mode {
+        self.int4_mma8
+    }
+
+    /// Changes INT4 numerics from the next encode on, so decode and the
+    /// verify it is compared with must run under one setting.
+    pub fn set_int4_mma8(&mut self, mode: crate::Int4Mma8Mode) {
+        self.int4_mma8 = mode;
+    }
+
+    /// How this context treats the GPU it runs on.
+    pub fn policy(&self) -> &GpuPolicy {
+        &self.policy
+    }
+
+    /// Runs another family's policy on this device. Tests only. Compiled
+    /// pipelines are keyed by what the policy put in them, so it may change
+    /// between passes.
+    #[doc(hidden)]
+    pub fn set_policy(&mut self, policy: GpuPolicy) {
+        self.policy = policy;
     }
 
     /// Records a pass beginning now (see the `activity` field).
@@ -387,7 +421,47 @@ impl MetalContext {
             let command_buffer = self.queue.new_command_buffer();
             command_buffer.commit();
             command_buffer.wait_until_completed();
+            self.check_completed(command_buffer);
         });
+    }
+
+    /// The first command buffer on this context the GPU did not finish, or
+    /// `None`. Sticky until [`Self::clear_fault`]: everything computed since
+    /// may rest on a buffer with a hole in it.
+    ///
+    /// Waits return nothing, so an owner that reads GPU results asks this
+    /// once after its last wait, before it uses them. Buffers it committed
+    /// and never waited on are covered once they finish.
+    pub fn fault(&self) -> Option<GpuError> {
+        self.faults.first().map(GpuError::CommandBuffer)
+    }
+
+    /// Forgets a fault, for an owner that has dropped every result and state
+    /// computed on this context since it was last sound. Drains the queue
+    /// first, so a late buffer of the abandoned work cannot fail the next one.
+    pub fn clear_fault(&self) {
+        if self.faults.first().is_some() {
+            self.wait_until_idle();
+            self.faults.clear();
+        }
+    }
+
+    /// Test hook: the `checks`-th command buffer checked from now on (1 is the
+    /// next) reads as failed. The GPU still runs it, so its output is sound
+    /// and only the reporting is under test.
+    #[doc(hidden)]
+    pub fn inject_fault_after(&self, checks: u32) {
+        self.faults.inject_after(checks);
+    }
+
+    /// Records the outcome of a raw command buffer that was waited on.
+    pub(crate) fn check_completed(&self, command_buffer: &metal::CommandBufferRef) {
+        // The record carries it; these callers have no `Result` to return.
+        let _ = self.faults.check(command_buffer);
+    }
+
+    pub(crate) fn faults(&self) -> std::sync::Arc<GpuFaults> {
+        std::sync::Arc::clone(&self.faults)
     }
 
     /// Opens one command buffer + one serial compute encoder to batch many
@@ -417,6 +491,7 @@ impl MetalContext {
             dispatch_profile::enabled()
                 .then(|| PassProfile::new(&self.device, label).map(RefCell::new))
                 .flatten(),
+            self.faults(),
         )
     }
 
@@ -452,6 +527,7 @@ impl MetalContext {
             // counters at encoder boundaries; that scheme is meaningless on a
             // concurrent encoder, so a concurrent pass profiles as one row.
             None,
+            self.faults(),
         )
     }
 

@@ -4,7 +4,7 @@ use metal::{ComputePipelineState, MTLSize};
 
 use super::device::MetalContext;
 use super::error::autorelease_pool;
-use super::pass::{assert_threadgroup_fits, warn_on_command_buffer_error};
+use super::pass::assert_threadgroup_fits;
 use crate::launch_count;
 
 /// One threadgroup per row/head, `threads_per_group` threads each -- the
@@ -37,7 +37,7 @@ pub fn dispatch_one_threadgroup_per_row(
         encoder.end_encoding();
         command_buffer.commit();
         command_buffer.wait_until_completed();
-        warn_on_command_buffer_error(command_buffer);
+        context.check_completed(command_buffer);
     });
 }
 
@@ -79,7 +79,7 @@ pub fn dispatch_one_threadgroup_per_row_offsets(
         encoder.end_encoding();
         command_buffer.commit();
         command_buffer.wait_until_completed();
-        warn_on_command_buffer_error(command_buffer);
+        context.check_completed(command_buffer);
     });
 }
 
@@ -115,6 +115,6 @@ pub fn dispatch_threads_3d(
         encoder.end_encoding();
         command_buffer.commit();
         command_buffer.wait_until_completed();
-        warn_on_command_buffer_error(command_buffer);
+        context.check_completed(command_buffer);
     });
 }

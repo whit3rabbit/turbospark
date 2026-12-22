@@ -9,7 +9,7 @@
 //! the row itself.
 
 use half::f16;
-use metal::FunctionConstantValues;
+use metal::{FunctionConstantValues, MTLDataType};
 
 use crate::bytes::{f32_bytes, half_slice_to_le_bytes, read_half_buffer, u32_bytes};
 use crate::context::{dispatch_threads_3d, GpuError, MetalContext, PassEncoder};
@@ -24,6 +24,16 @@ const ROWS_PER_THREADGROUP: u64 = 8;
 
 fn no_function_constants() -> FunctionConstantValues {
     FunctionConstantValues::new()
+}
+
+/// `mla_rope_q_pe` for this context's policy. Constant 0 selects `precise::`
+/// trig, as `rope.metal`'s 54 does.
+fn rope_pipeline(context: &mut MetalContext) -> Result<metal::ComputePipelineState, GpuError> {
+    let precise = context.policy().precise_rope;
+    let values = FunctionConstantValues::new();
+    values.set_constant_value_at_index((&precise as *const bool).cast(), MTLDataType::Bool, 0);
+    let key: &[u8] = if precise { b"precise" } else { b"" };
+    context.pipeline(SOURCE, "mla_rope_q_pe", &values, key)
 }
 
 /// In-place `mla_kv_norm` over `rows` fused `[rank ; tail]` rows of
@@ -116,7 +126,7 @@ pub fn encode_mla_rope_q_pe(
              is not a valid even window"
         )));
     }
-    let pipeline = context.pipeline(SOURCE, "mla_rope_q_pe", &no_function_constants(), b"")?;
+    let pipeline = rope_pipeline(context)?;
     pass.encode_threadgroups_3d(
         &pipeline,
         &[(data.0, 0, data.1), (frequencies.0, 1, frequencies.1)],
@@ -154,7 +164,7 @@ pub fn mla_rope_q_pe(
     let buffer = context.new_buffer_with_data(&half_slice_to_le_bytes(data));
     let f_bytes: Vec<u8> = frequencies.iter().flat_map(|f| f.to_le_bytes()).collect();
     let f_buffer = context.new_buffer_with_data(&f_bytes);
-    let pipeline = context.pipeline(SOURCE, "mla_rope_q_pe", &no_function_constants(), b"")?;
+    let pipeline = rope_pipeline(context)?;
     dispatch_threads_3d(
         context,
         &pipeline,

@@ -5,6 +5,20 @@ constant uint FC_ROPE_HEAD_DIM [[function_constant(50)]];
 constant uint FC_ROPE_NUM_HEADS [[function_constant(51)]];
 constant uint FC_ROPE_ROTATED_PAIRS [[function_constant(52)]];
 constant bool FC_ROPE_USE_FC [[function_constant(53)]];
+// Fast-math trig may compile differently in two kernels. Older GPUs take the
+// `precise::` forms, so decode and a batched verify rotate a row by the same
+// angle (`gpu_policy.rs`).
+constant bool FC_ROPE_PRECISE [[function_constant(54)]];
+
+static inline float rope_cos(float angle) {
+    return FC_ROPE_PRECISE ? precise::cos(angle) : cos(angle);
+}
+static inline float rope_sin(float angle) {
+    return FC_ROPE_PRECISE ? precise::sin(angle) : sin(angle);
+}
+static inline float rope_pow(float base, float exponent) {
+    return FC_ROPE_PRECISE ? precise::pow(base, exponent) : pow(base, exponent);
+}
 
 static inline uint rope_head_dim(constant uint& runtime_value) {
     return (is_function_constant_defined(FC_ROPE_USE_FC) &&
@@ -38,9 +52,9 @@ static inline void apply_neox_pair(
     float theta
 ) {
     const float exponent = -float(2u * pair) / float(frequency_divisor);
-    const float angle = position * pow(theta, exponent);
-    const float cosine = cos(angle);
-    const float sine = sin(angle);
+    const float angle = position * rope_pow(theta, exponent);
+    const float cosine = rope_cos(angle);
+    const float sine = rope_sin(angle);
     const uint lower = pair;
     const uint upper = half_dim + pair;
     const float x0 = float(head[lower]);
@@ -400,8 +414,8 @@ kernel void rope_neox_freqs(
         + head_index * dimension;
 
     const float angle = float(position) * frequencies[pair];
-    const float cosine = cos(angle) * mscale;
-    const float sine = sin(angle) * mscale;
+    const float cosine = rope_cos(angle) * mscale;
+    const float sine = rope_sin(angle) * mscale;
     const uint lower = pair;
     const uint upper = half_dimension + pair;
     const float x0 = float(head[lower]);

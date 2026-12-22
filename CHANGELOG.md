@@ -21,6 +21,24 @@ when this file gets updated relative to the version bump and the tag.
   `vision_config.use_ij_pos_encoding` is stored in the manifest as
   `visionUseIjPosEncoding`. A 1.5 install pulled by 0.18.0 or earlier lacks
   that key, reads as the 1.0 order, and must be pulled again.
+- Handling for M1 and M2 GPUs: shorter prefill command buffers, precise RoPE
+  trig, and a fallback where multi-row attention does not fit. It is written
+  from another engine's reports and has not run on an M1 or M2.
+  `TURBOSPARK_GPU_FAMILY=7` runs it on a newer Mac. See
+  `docs/SPLASH_KERNELS.md`.
+- DFlash2 on Qwen3.8-27B decodes about 10% faster at the median (+1%, +14% and
+  +10% on the three protocol prompts, M4 Max). It drafts 7 tokens a round with a
+  matrix-unit verify kernel that is on only during speculative runs.
+  `TURBOSPARK_INT4_MMA8=0` restores the old behavior.
+- `tslab kernel --bench int4_matmul` times the INT4 tile on weights stored in
+  64-row strips, so `tslab project` can price that layout.
+- A Qwen3.8 install opened with the DFlash2 drafter at temperature 0 rearranges
+  its INT4 weights in memory when enough is free. DFlash2 decode on the 27B is 10
+  to 13% faster on an M4 Max, on top of the gain above. The process holds about
+  16 GiB instead of 1 GiB, and the model takes several seconds longer to open.
+  Turn it off in Settings, Engine, "Faster DFlash2 Weights", or with
+  `TURBOSPARK_INT4_STRIPS=0`. Installs are not changed. See
+  `docs/designs/int4-strips.md`.
 
 ### Changed
 - Building from source needs Rust 1.91 or newer. The declared minimum was 1.82,
@@ -46,6 +64,16 @@ when this file gets updated relative to the version bump and the tag.
   `TURBOSPARK_BATCHED_GEMV=0` restores it everywhere.
 
 ### Fixed
+- Text generation stops with an error when macOS aborts a GPU command buffer.
+  It used to print a warning and continue on incomplete data.
+- `turbospark-check` and `turbospark-server` keep to `--max-tokens-per-sec` and
+  to the `balanced` and `efficiency` power profiles on an install with a
+  drafter. They decoded speculatively, which ignored the cap and the thermal and
+  memory stepping. Speculative decoding is now off while any of these is active,
+  including a block size named with `--speculative`, and the startup line says
+  why. Low Power Mode selects `efficiency` when no profile is named.
+- The app's API server keeps to the loaded model's token rate cap and power
+  profile when a drafter is open, as the app's chat already did.
 - Muse-Glimmer 1.5 vision refused every image tried with "the FP16 tower
   overflowed". Its last block writes activations past FP16's range; that
   block's residual is now carried at 1/32 scale, which `ln_post` cancels.

@@ -174,6 +174,34 @@ pub const KNOBS: &[Knob] = &[
         engagement: &[off("0", "prefill_rows_attn")],
     },
     Knob {
+        // Lowers the Apple GPU family the runner believes it is on, so the
+        // handling for M1 and M2 (`gpu::GpuPolicy`) runs here: split prefill
+        // buffers, `precise::` RoPE trig and the attention thread check. The
+        // trig moves bits. A pass here says nothing about speed on an M1.
+        name: "gpu_family",
+        env: "TURBOSPARK_GPU_FAMILY",
+        values: &["<unset>", "7", "8"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::KlBounded,
+        families: &[],
+        quotable: false,
+        doc: "docs/SPLASH_KERNELS.md",
+        engagement: &[],
+    },
+    Knob {
+        // Layers a dense prefill chunk encodes per command buffer. `0` keeps
+        // one buffer on an older GPU too.
+        name: "prefill_layers_per_buffer",
+        env: "TURBOSPARK_PREFILL_LAYERS_PER_BUFFER",
+        values: &["<unset>", "0", "4"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::BitExact,
+        families: &[],
+        quotable: true,
+        doc: "docs/SPLASH_KERNELS.md",
+        engagement: &[on("4", "prefill_layer_split")],
+    },
+    Knob {
         name: "qwen_batched_row_ops",
         env: "TURBOSPARK_QWEN_BATCHED_ROW_OPS",
         values: &["<unset>", "0"],
@@ -236,17 +264,23 @@ pub const KNOBS: &[Knob] = &[
     },
     Knob {
         // `1` runs decode and verify on the 8-row tile (bit-exact against
-        // each other, not against the GEMV), `verify` only the batched calls.
+        // each other, not against the GEMV), `dflash` (what unset means) the same for DFlash2
+        // speculative runs alone, `verify` only the batched calls.
         // It reaches every family through the generic INT4 dispatchers.
         name: "int4_mma8",
         env: "TURBOSPARK_INT4_MMA8",
-        values: &["<unset>", "1", "verify"],
+        values: &["<unset>", "0", "1", "dflash", "verify"],
         read_at: ReadAt::ProcessCached,
         exactness: Exactness::KlBounded,
         families: &[],
         quotable: true,
         doc: "docs/INT4_SMALL_M_MMA.md",
-        engagement: &[on("*", "int4_mma8")],
+        engagement: &[
+            off("0", "int4_mma8"),
+            on("1", "int4_mma8"),
+            on("dflash", "int4_mma8"),
+            on("verify", "int4_mma8"),
+        ],
     },
     Knob {
         // Which shapes the tile serves under `int4_mma8`; meaningless without it.
@@ -259,6 +293,23 @@ pub const KNOBS: &[Knob] = &[
         quotable: true,
         doc: "docs/INT4_SMALL_M_MMA.md",
         engagement: &[],
+    },
+    Knob {
+        // Rearranges the matrices `int4_mma8` serves at open, in memory, on a
+        // dense qwen install whose DFlash2 runs take the tile. Every other
+        // open ignores it, and so does one without the memory, so the line is
+        // what proves the arm. Unset is off in the worker, which asks for
+        // nothing, and `auto` in the server. Large matrices split K differently, which is
+        // why it is not bit-exact.
+        name: "int4_strips",
+        env: "TURBOSPARK_INT4_STRIPS",
+        values: &["<unset>", "1"],
+        read_at: ReadAt::Open,
+        exactness: Exactness::KlBounded,
+        families: &["qwen35"],
+        quotable: true,
+        doc: "docs/designs/int4-strips.md",
+        engagement: &[on("1", "int4_strips")],
     },
     Knob {
         // The per-family default lives at the runner's scratch

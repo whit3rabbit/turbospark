@@ -16,6 +16,18 @@ use crate::dequant_int4_gemv::Int4ResidentMatrix;
 
 static SOURCE: &str = include_str!("shaders/dequant_int4_mma8.metal");
 
+/// Which INT4 projections run the tile instead of the GEMV and the batched
+/// GEMM. Held by [`MetalContext::int4_mma8`]; the runtime picks it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Int4Mma8Mode {
+    #[default]
+    Off,
+    /// One-row and batched calls (bit-exact against each other).
+    Shared,
+    /// Batched calls only (drift-bound).
+    Verify,
+}
+
 /// Token rows one call serves: one 8x8 tile's columns.
 pub const INT4_MMA8_MAX_ROWS: usize = 8;
 
@@ -76,37 +88,8 @@ pub fn encode_dequant_int4_mma8_resident(
         }
     }
 
-    let groups = k / 64;
-    let need = groups;
-    let grow = context
-        .int4_mma8_scratch
-        .as_ref()
-        .is_none_or(|(_, _, have)| *have < need);
-    if grow {
-        let table = context.new_output_buffer((groups * 32 * 16 * 2) as u64);
-        let sums = context.new_output_buffer((groups * 8 * 4) as u64);
-        context.int4_mma8_scratch = Some((table, sums, need));
-    }
-    let (table, sums, _) = context
-        .int4_mma8_scratch
-        .clone()
-        .expect("scratch was just ensured");
-
-    let (k32, r32, n32) = (k as u32, rows as u32, n as u32);
-    let prep = context.pipeline(
-        SOURCE,
-        "dequant_int4_mma8_table",
-        &FunctionConstantValues::new(),
-        b"",
-    )?;
-    pass.encode_threadgroups(
-        &prep,
-        &[(x.0, 0, x.1), (&table, 1, 0), (&sums, 2, 0)],
-        &[(u32_bytes(&k32), 3), (u32_bytes(&r32), 4)],
-        groups as u64,
-        32,
-    );
-
+    let (table, sums) = encode_int4_mma8_table(context, pass, x, k, rows)?;
+    let (r32, n32, k32) = (rows as u32, n as u32, k as u32);
     let ks = int4_mma8_k_split(n, k) as u32;
     let values = FunctionConstantValues::new();
     values.set_constant_value_at_index((&n32 as *const u32).cast(), MTLDataType::UInt, 40);
@@ -132,6 +115,48 @@ pub fn encode_dequant_int4_mma8_resident(
         (ks * 32) as u64,
     );
     Ok(())
+}
+
+/// Encode the activation table and per-group sums the tile reads. The scratch
+/// is the context's, so the next call on it overwrites this one's.
+pub(crate) fn encode_int4_mma8_table(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    x: (&metal::Buffer, u64),
+    k: usize,
+    rows: usize,
+) -> Result<(metal::Buffer, metal::Buffer), GpuError> {
+    let groups = k / 64;
+    let need = groups;
+    let grow = context
+        .int4_mma8_scratch
+        .as_ref()
+        .is_none_or(|(_, _, have)| *have < need);
+    if grow {
+        let table = context.new_output_buffer((groups * 32 * 16 * 2) as u64);
+        let sums = context.new_output_buffer((groups * 8 * 4) as u64);
+        context.int4_mma8_scratch = Some((table, sums, need));
+    }
+    let (table, sums, _) = context
+        .int4_mma8_scratch
+        .clone()
+        .expect("scratch was just ensured");
+
+    let (k32, r32) = (k as u32, rows as u32);
+    let prep = context.pipeline(
+        SOURCE,
+        "dequant_int4_mma8_table",
+        &FunctionConstantValues::new(),
+        b"",
+    )?;
+    pass.encode_threadgroups(
+        &prep,
+        &[(x.0, 0, x.1), (&table, 1, 0), (&sums, 2, 0)],
+        &[(u32_bytes(&k32), 3), (u32_bytes(&r32), 4)],
+        groups as u64,
+        32,
+    );
+    Ok((table, sums))
 }
 
 #[cfg(test)]

@@ -90,6 +90,8 @@ public struct MacAppSettings: Codable, Equatable, Sendable {
     public var anePrefillDir: String
     /// Expert cache locking ("auto", "on", "off").
     public var expertSlotsWiring: String
+    /// INT4 weights rearranged in memory for DFlash2 ("auto", "on", "off").
+    public var int4Strips: String
     public var moePrefillBank: Bool
     /// Expert residency ("auto", "streamed", "mapped").
     public var expertResidency: String
@@ -375,6 +377,7 @@ public struct MacAppSettings: Codable, Equatable, Sendable {
         anePrefill: String = "auto",
         anePrefillDir: String = "",
         expertSlotsWiring: String = "auto",
+        int4Strips: String = "auto",
         moePrefillBank: Bool = false,
         expertResidency: String = "auto",
         maxTokensPerSec: Double = 0,
@@ -477,6 +480,7 @@ public struct MacAppSettings: Codable, Equatable, Sendable {
         self.anePrefill = anePrefill
         self.anePrefillDir = anePrefillDir
         self.expertSlotsWiring = expertSlotsWiring
+        self.int4Strips = int4Strips
         self.moePrefillBank = moePrefillBank
         self.expertResidency = expertResidency
         self.maxTokensPerSec = maxTokensPerSec
@@ -630,6 +634,7 @@ public struct MacAppSettings: Codable, Equatable, Sendable {
         self.anePrefill = c.decodeLenient(String.self, forKey: .anePrefill, fallback: "auto")
         self.anePrefillDir = c.decodeLenient(String.self, forKey: .anePrefillDir, fallback: "")
         self.expertSlotsWiring = c.decodeLenient(String.self, forKey: .expertSlotsWiring, fallback: "auto")
+        self.int4Strips = c.decodeLenient(String.self, forKey: .int4Strips, fallback: "auto")
         self.moePrefillBank = c.decodeLenient(Bool.self, forKey: .moePrefillBank, fallback: false)
         self.expertResidency = c.decodeLenient(String.self, forKey: .expertResidency, fallback: "auto")
         self.maxTokensPerSec = c.decodeLenient(Double.self, forKey: .maxTokensPerSec, fallback: 0)

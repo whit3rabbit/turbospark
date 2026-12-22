@@ -878,6 +878,11 @@ route never fires without a drafter. Measure: `tslab ab` on
 DFlash2 install `d7~dflash:7`. Expected: the prose loss disappears on the
 headless install by construction, and the code gain (+16% at block 4) stays.
 
+Status (2026-12-22): the gating half is built and is the default for DFlash2 on
+a dense trunk, +10% decode at the median
+([SPLASH_KERNELS.md](SPLASH_KERNELS.md), section 2). The MTP head and the
+per-shape probe are not built.
+
 **E2. Build the DFlash2 tree verify at depth 7 to 8 over the flat verify.**
 
 Why: our replay gives 1.07 to 1.12x committed per round at depth 7 and the
