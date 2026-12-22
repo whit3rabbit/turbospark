@@ -7,6 +7,8 @@ and what does an M1 or M2 need from this engine.
 
 - **Speed:** DFlash2 decode on the 27B is about 10% faster at the median, from
   running our 8-row INT4 tile only while the drafter is in use, as Splash does.
+- **Splash is still ahead** on the same weights and drafter: 1.2 to 1.4x on
+  decode and 2.5x on a cold 2,940-token prompt.
 - **Next lever:** the M1/M2 port has nothing for a newer Mac, and its README says
   so. Splash's weight layout does. In a kernel bench it takes the 8-row INT4
   tile from about 1.25x of a one-row GEMV to about 1.03x. It is not built into
@@ -34,6 +36,40 @@ and what does an M1 or M2 need from this engine.
 | 7 | Fewer live registers in the prefill tile | Does not apply to our tile |
 | 8 | The port's M1-tuned tiles and thresholds | Not adopted: no M1 to measure on |
 | 9 | Narrow draft vocabulary, submitting the next draft early, blocked GDN prefill | Not built: 1.5 to 2% each by estimate |
+
+## Splash and this engine on the same Mac
+
+2026-12-22, M4 Max with 32 GPU cores and 36 GB, AC power. Both ran
+`mlx-community/Qwen3.8-27B-4bit@3e6447f0` or its current head, with the same
+DFlash2 file (sha256 `67fc76d6...`), over HTTP through `scripts/bench_api.py`:
+256 tokens, temperature 0, thinking off. Servers alternated for two rounds of 3
+runs per prompt, after a discarded warmup. Splash was 1.9.1 with its defaults,
+apart from `--max-context 32K --language-only --max-cache-disk 0`.
+
+Median decode tok/s, round 1 / round 2:
+
+| Prompt | This engine, new default | Splash | Splash ahead by |
+|---|---:|---:|---:|
+| short-explanation | 36.7 / 37.1 | 42.5 / 47.2 | 1.16x / 1.27x |
+| medium-review | 42.6 / 44.0 | 50.8 / 56.5 | 1.19x / 1.28x |
+| long-synthesis | 38.7 / 41.3 | 51.1 / 57.3 | 1.32x / 1.39x |
+| copy-heavy | 90.0 / 97.9 | 119.1 / 120.7 | 1.32x / 1.23x |
+
+Time to first token on a cold 2,940-token prompt, 3 runs each: 17.1 to 17.7 s
+here, 6.6 to 7.0 s for Splash, and 12.3 to 13.0 s for Splash with
+`--disable-ane`. So its Neural Engine split accounts for about half of its
+prefill lead, and its GPU kernels for the rest.
+
+This is a reading, not a verdict. Other sessions were active (load average 3 to
+11), Splash keeps an INT8 KV cache by default where ours is FP16, and its text
+varied between runs on two prompts because it picks verify widths by measured
+cost.
+
+Where the decode gap sits: Splash logs 54 ms for an 8-row step, measured at its
+own warmup. Our round on long-synthesis spends 69.5 ms in verify and 12 ms
+drafting (`TURBOSPARK_SPEC_STATS=1`, 3.51 tokens committed a round). The two are
+not measured at the same history length, but the gap is in the verify step, which
+is what section 1 would shorten.
 
 ## 1. Interleaved weights for the INT4 tile
 
