@@ -2816,7 +2816,7 @@ fn validate_frontend(frontend: &AudioFrontendProvenance) -> Result<(), String> {
         )?;
         if !paths.insert(&resource.path)
             || resource.bundled_size != bundled[index].len() as u64
-            || resource.bundled_sha256 != model_io::hash_data(&bundled[index])
+            || resource.bundled_sha256 != model_io::hash_data(bundled[index])
         {
             return Err(
                 "Kokoro frontend bundled resource is missing, changed or duplicated".into(),
