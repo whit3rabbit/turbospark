@@ -9,13 +9,14 @@
 //! untested by construction.
 
 use super::{
-    resolve_drafter, resolve_speculation, DrafterChoice, Speculation, SpeculationPlan,
-    SpeculativeDrafter,
+    pace_speculation, resolve_drafter, resolve_speculation, DrafterChoice, Speculation,
+    SpeculationPlan, SpeculativeDrafter,
 };
 use crate::families::qwen::{
     install_has_dflash, install_has_mtp_head, DFLASH_SERVING_BLOCK, MOE_SPECULATION_BLOCKER_MARKER,
     VISION_SPECULATION_BLOCKER_MARKER,
 };
+use crate::power::{rate_control_for, PowerProfile, RateControl};
 use crate::speculative::DEFAULT_SPECULATION_BLOCK;
 
 /// `auto` takes its block from the drafter's OWN default.
@@ -843,4 +844,45 @@ fn adaptive_on_a_headless_install_does_not_ask_the_open_for_a_head() {
         super::draft_policies(&headless, Speculation::Adaptive(8)).mtp,
         crate::families::qwen::MtpDraftPolicy::Off
     );
+}
+
+/// Every way rate control can be on turns speculation off with a reason that
+/// names it: the speculative loop has no pacer to honor any of them.
+#[test]
+fn active_rate_control_turns_speculation_off_and_says_why() {
+    let paced =
+        |rate: RateControl| match pace_speculation(SpeculationPlan::Enabled { block: 2 }, &rate) {
+            SpeculationPlan::Disabled { reason: Some(why) } => why,
+            other => panic!("expected a disabled plan with a reason, got {other:?}"),
+        };
+    let capped = paced(rate_control_for(PowerProfile::Performance, Some(30.0)));
+    assert!(capped.contains("30 tok/s"), "{capped}");
+    // Low Power Mode selects this one without any flag.
+    let efficiency = paced(rate_control_for(PowerProfile::Efficiency, None));
+    assert!(efficiency.contains("rate cap"), "{efficiency}");
+    // `balanced` has no cap, only the probes.
+    let balanced = paced(rate_control_for(PowerProfile::Balanced, None));
+    assert!(balanced.contains("thermal and memory"), "{balanced}");
+}
+
+#[test]
+fn an_uncapped_run_keeps_its_plan() {
+    let rate = rate_control_for(PowerProfile::Performance, None);
+    for plan in [
+        SpeculationPlan::Enabled { block: 7 },
+        SpeculationPlan::Disabled { reason: None },
+    ] {
+        assert_eq!(pace_speculation(plan.clone(), &rate), plan);
+    }
+}
+
+/// `off` stays silent and an install's own blocker stays the reported reason:
+/// lifting the cap would not make either of them speculate.
+#[test]
+fn a_cap_does_not_replace_the_reason_speculation_was_already_off() {
+    let rate = rate_control_for(PowerProfile::Performance, Some(30.0));
+    for reason in [None, Some("no head".to_string())] {
+        let plan = SpeculationPlan::Disabled { reason };
+        assert_eq!(pace_speculation(plan.clone(), &rate), plan);
+    }
 }

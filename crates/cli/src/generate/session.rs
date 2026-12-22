@@ -2,8 +2,8 @@
 
 use invocation::InvocationRequest;
 use runtime::{
-    resolve_drafter, resolve_speculation, DrafterChoice, RateControl, RealForwardRunner,
-    SpeculationPlan,
+    pace_speculation, resolve_drafter, resolve_speculation, DrafterChoice, RateControl,
+    RealForwardRunner, SpeculationPlan,
 };
 use selection::ShapingConfig;
 use tokenizer::MfTokenizer;
@@ -224,9 +224,19 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
     // drafter on disk. `Auto` reads the resident index, which is the index
     // region alone and not the weights.
     let steering = resolve_steering(request)?;
+    // ROADMAP Phase P2. `resolve_profile` is where the OS gets asked about
+    // Low Power Mode, and it is asked exactly once per process.
+    let profile = runtime::resolve_profile(request.power_profile.map(map_power_profile));
+    let rate = runtime::rate_control_for(profile, request.max_tokens_per_sec);
     runtime::set_int4_strips(
         runtime::Int4Strips::Auto,
-        (request.temperature > 0.0).then_some("DFlash2 runs at temperature 0 only"),
+        if request.temperature > 0.0 {
+            Some("DFlash2 runs at temperature 0 only")
+        } else if rate.is_active() {
+            Some("DFlash2 does not run under a rate limit")
+        } else {
+            None
+        },
     );
     let mut runner = RealForwardRunner::open_with_residency(
         model_dir,
@@ -416,6 +426,7 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
         shaping.is_deterministic(),
         runner.dflash_serving_block(),
     )?;
+    let speculation = pace_speculation(speculation, &rate);
     if !request.quiet {
         match &speculation {
             SpeculationPlan::Enabled { block } => {
@@ -454,11 +465,6 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
             SpeculationPlan::Disabled { reason: None } => {}
         }
     }
-
-    // ROADMAP Phase P2. `resolve_profile` is where the OS gets asked about
-    // Low Power Mode, and it is asked exactly once per process.
-    let profile = runtime::resolve_profile(request.power_profile.map(map_power_profile));
-    let rate = runtime::rate_control_for(profile, request.max_tokens_per_sec);
 
     if let Some(marker) = runner.image_part_marker() {
         tokenizer.set_image_part_marker(marker);

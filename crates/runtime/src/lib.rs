@@ -200,9 +200,9 @@ pub use startup::{ExpertPrefetchStats, StartupStats};
 // for why it is here rather than copied.
 #[cfg(target_os = "macos")]
 pub use speculation_policy::{
-    draft_policies, install_speculation_blocker, resolve_drafter, resolve_open_context,
-    resolve_speculation, DrafterChoice, OpenContextPlan, Speculation, SpeculationPlan,
-    SpeculativeDrafter,
+    draft_policies, install_speculation_blocker, pace_speculation, resolve_drafter,
+    resolve_open_context, resolve_speculation, DrafterChoice, OpenContextPlan, Speculation,
+    SpeculationPlan, SpeculativeDrafter,
 };
 pub use speculative::{
     run_raw_completion_speculative, run_raw_completion_speculative_adaptive,

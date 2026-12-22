@@ -28,6 +28,7 @@ use crate::families::qwen::{
     install_has_dflash, install_has_mtp_head, DflashDraftPolicy, DraftPolicies, MtpDraftPolicy,
     MtpState,
 };
+use crate::power::RateControl;
 use crate::speculative::DEFAULT_SPECULATION_BLOCK;
 
 /// Whether and how far this run drafts ahead. The runtime-native mirror of
@@ -381,6 +382,32 @@ pub fn resolve_speculation(
             }
             Ok(SpeculationPlan::Enabled { block: n as usize })
         }
+    }
+}
+
+/// Turns an enabled plan off when the process has rate control.
+///
+/// The speculative loop has no pacer: it commits whole rounds and never polls
+/// thermal or memory pressure, so running it would ignore the cap. The C ABI
+/// makes the same choice per turn (`turn_block` in
+/// `crates/ffi/src/generate/mod.rs`).
+///
+/// A named block is turned off too, not refused. Low Power Mode alone selects
+/// a capped profile, so refusing would make the same command line fail to open
+/// on battery. Callers print the reason at startup.
+pub fn pace_speculation(plan: SpeculationPlan, rate: &RateControl) -> SpeculationPlan {
+    if !rate.is_active() || !matches!(plan, SpeculationPlan::Enabled { .. }) {
+        return plan;
+    }
+    let active = match rate.max_tokens_per_sec {
+        Some(cap) => format!("the {cap} tok/s rate cap"),
+        None => "the power profile's thermal and memory stepping".to_string(),
+    };
+    SpeculationPlan::Disabled {
+        reason: Some(format!(
+            "{active} is active and the speculative loop cannot pace itself; use \
+             --power-profile performance without --max-tokens-per-sec to speculate"
+        )),
     }
 }
 

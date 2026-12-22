@@ -14,6 +14,7 @@ works as it is.
 - Greedy output. DFlash2 runs at temperature 0 only, and the app's default is 0.2.
   The app and the CLI know the temperature and keep the weights as they are for
   sampled output. The server does not, and assumes some requests are greedy.
+- No tokens-per-second cap or pacing power profile, which keep DFlash2 from running.
 - Room: what other programs hold, plus the weights, plus 5 GiB, within installed
   memory (`resident_auto_headroom_fits`, the rule resident experts use). The 27B
   needs 20.3 GiB, so a 36 GB Mac qualifies while other programs hold at most

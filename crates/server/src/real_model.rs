@@ -296,7 +296,11 @@ impl RealChatModel {
         // with the CLI rather than reimplemented (`runtime::speculation_policy`)
         // -- two copies would name different causes the first time they
         // disagreed.
-        runtime::set_int4_strips(runtime::Int4Strips::Auto, None);
+        runtime::set_int4_strips(
+            runtime::Int4Strips::Auto,
+            rate.is_active()
+                .then_some("DFlash2 does not run under a rate limit"),
+        );
         let mut runner = RealForwardRunner::open_with_residency(
             model_dir,
             arch,
@@ -479,6 +483,8 @@ impl RealChatModel {
             true,
             runner.dflash_serving_block(),
         )?;
+        // The rate is process-level, so unlike the temperature it is settled here.
+        let plan = runtime::pace_speculation(plan, &rate);
         if choice.drafter.is_block_drafter()
             && trunk_family.as_str() == "qwen35"
             && matches!(plan, runtime::SpeculationPlan::Enabled { .. })

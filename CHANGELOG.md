@@ -56,6 +56,12 @@ when this file gets updated relative to the version bump and the tag.
 ### Fixed
 - Text generation stops with an error when macOS aborts a GPU command buffer.
   It used to print a warning and continue on incomplete data.
+- `turbospark-check` and `turbospark-server` keep to `--max-tokens-per-sec` and
+  to the `balanced` and `efficiency` power profiles on an install with a
+  drafter. They decoded speculatively, which ignored the cap and the thermal and
+  memory stepping. Speculative decoding is now off while any of these is active,
+  including a block size named with `--speculative`, and the startup line says
+  why. Low Power Mode selects `efficiency` when no profile is named.
 - Muse-Glimmer 1.5 vision refused every image tried with "the FP16 tower
   overflowed". Its last block writes activations past FP16's range; that
   block's residual is now carried at 1/32 scale, which `ln_post` cancels.
