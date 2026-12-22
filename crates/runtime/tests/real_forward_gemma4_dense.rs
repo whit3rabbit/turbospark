@@ -76,6 +76,9 @@ fn dense_install_opens_and_decodes_deterministically() {
     let dir = temp_dir();
     let arch = install(&dir);
     let mut runner = RealForwardRunner::open(&dir, arch).expect("dense install opens");
+    // The digest below is the Apple9 path's. An older GPU, or a virtual one on
+    // a CI host, rotates with `precise::` trig and has other bits.
+    runner.set_gpu_policy(gpu::GpuPolicy::for_family(9));
 
     let first = decode_probs(&mut runner, &PROBE_TOKENS);
     assert_finite_and_capped(&first);
