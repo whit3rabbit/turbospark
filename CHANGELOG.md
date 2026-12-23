@@ -84,6 +84,10 @@ when this file gets updated relative to the version bump and the tag.
   `TURBOSPARK_BATCHED_GEMV=0` restores it everywhere.
 
 ### Fixed
+- `unsloth/Muse-Glimmer-30B-GGUF` (Q8_0) is no longer refused with "GGUF
+  metadata has no muse-glimmer.attention.sliding_window_pattern". It writes
+  the window pattern as one number instead of a list, and both are now read.
+  Checked on its header and sampled tensors, not on a full install.
 - Text generation stops with an error when macOS aborts a GPU command buffer.
   It used to print a warning and continue on incomplete data.
 - `turbospark-check` and `turbospark-server` keep to `--max-tokens-per-sec` and
