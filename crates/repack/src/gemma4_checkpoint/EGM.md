@@ -10,7 +10,8 @@ This module walks safetensors (MLX 4-bit and related) checkpoints and repacks th
 - Per-family streamed writers [mod.rs:write_qwen_gdn_moe_install_streamed]: `write_qwen_gdn_moe_install_streamed`, `write_qwen_gdn_dense_install_streamed`, `write_qwen4_exp_install_streamed`, `write_qwen2_dense_install_streamed`, `write_flint_install_streamed`, `write_deepseek_vl2_install_streamed`, `write_lfm3_install_streamed`, `write_qwen3_vl_install_streamed`, `write_muse_glimmer_install_streamed`
 - `graft_qwen_gdn_dense_mtp_head` [mod.rs:graft_qwen_gdn_dense_mtp_head]: graft an MTP head from another repository onto an install
 - `write_vision_sidecar` [mod.rs:write_vision_sidecar]: vision-only sidecar write from an HF-native repo
-- `sibling_work_dir` / `publish_staged_install` (both private) [mod.rs:publish_staged_install]: staging dir creation and swap-with-backup publish
+- `write_gemma4_install_streamed_then` (crate-private) [mod.rs:write_gemma4_install_streamed_then]: the same write with a `finish` step for files the walk does not write; it runs on the staged install, before publish
+- `StagedInstall` / `recover_abandoned` (both private) [staging.rs:StagedInstall]: staging dir creation (`begin`, `path`), swap-with-backup `publish`, and removal of what an interrupted attempt left
 - `orchestrate_gemma4_checkpoint` / `orchestrate_gemma4_checkpoint_sharded` [orchestrate.rs:orchestrate_gemma4_checkpoint_sharded]: non-streamed walk returning `Gemma4RepackOutput` (resident entries, layers, expert stride, lossy narrowing, vision, ngram plan)
 - `classify_all` / `ClassifiedNames` [orchestrate.rs:classify_all]: partition all shard tensor names by role
 - `read_resident_entries_from_shards` / `ResidentRead` [orchestrate.rs:read_resident_entries_from_shards]: ordered resident entries plus lossy narrowing report
@@ -38,7 +39,7 @@ This module walks safetensors (MLX 4-bit and related) checkpoints and repacks th
   - Muse-Glimmer: `read_muse_vision_entries` [vision_muse.rs:read_muse_vision_entries]
 
 ## Invariants
-- A failed streamed write removes the staging dir and never touches the target dir; publish renames staging over the target with backup rollback [mod.rs:write_gemma4_install_streamed, mod.rs:publish_staged_install]
+- A failed streamed write removes the staging dir and never touches the target dir; publish renames staging over the target with backup rollback [mod.rs:write_gemma4_install_streamed_then, staging.rs:StagedInstall]
 - MTP head, DFlash2 drafter, vision tower and ngram table arms must exist in both the streamed writer and `orchestrate_gemma4_checkpoint_sharded`, otherwise the install is silently headless [mod.rs:write_gemma4_install_streamed_in_place]
 - Vision tower and hadamard.bin are written before `finish_streaming` because the manifest hashes every listed file [mod.rs:write_gemma4_install_streamed_in_place]
 - A checkpoint with .signs tensors but no parsed hadamard contract is refused, not written sign-less [mod.rs:write_gemma4_install_streamed_in_place]
@@ -53,8 +54,8 @@ This module walks safetensors (MLX 4-bit and related) checkpoints and repacks th
 - mxfp4 conversions are exact; exponent byte 0xFF and f32-overflowing elements are refused [mlx_mxfp4.rs:check_planes]
 
 ## Side Effects
-- Creates hidden sibling staging and backup dirs `.<name>.<kind>.<pid>.<n>` beside the install dir; process-global `WORK_DIR_COUNTER` [mod.rs:sibling_work_dir]
-- Renames and removes install directories (backup swap, `remove_dir_all` on failure) [mod.rs:publish_staged_install]
+- Creates one hidden sibling `.<name>.staging.<pid>.<n>` beside the install dir, holding `lock` (exclusively locked for the attempt), `install` and `previous`; process-global counter `NEXT` [staging.rs:StagedInstall::begin]
+- Renames and removes install directories (backup swap, staging dir removed on drop, abandoned ones swept when the next install of that name starts) [staging.rs:StagedInstall::publish, staging.rs:recover_abandoned]
 - Writes model_weights.bin, expert layers, manifest, hadamard.bin, packed_vision/ and ngram_table/ into the install dir [mod.rs:write_gemma4_install_streamed_in_place, ngram.rs:NgramTableWriter::finish]
 - Reads checkpoint bytes via `RangeSource` (local file or network ranged reads) [shards.rs:Gemma4Shards::read]
 - The non-streamed path holds all resident and expert blobs in memory [orchestrate.rs:orchestrate_gemma4_checkpoint_sharded]

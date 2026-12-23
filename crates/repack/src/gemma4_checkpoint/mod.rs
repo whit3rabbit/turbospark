@@ -166,7 +166,7 @@ pub fn write_gemma4_install_streamed(
 /// [`write_gemma4_install_streamed`] with a last step for the files the walk
 /// does not write. `finish` gets the staged install, before it is published:
 /// if it fails, `dir` keeps its old install and its download cache.
-fn write_gemma4_install_streamed_then(
+pub(crate) fn write_gemma4_install_streamed_then(
     dir: &Path,
     arch: &ArchConfig,
     model_id: &str,

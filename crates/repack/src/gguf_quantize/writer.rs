@@ -371,17 +371,32 @@ fn imatrix_for<'a>(
     })
 }
 
-/// Whether `encoded` holds an infinity or NaN. Only for F16 and BF16, where a
-/// finite F32 can round to infinity.
+/// Above what any block type with an F16 scale can store: the largest F16
+/// times the largest multiplier one applies to its scale (Q6_K, a 7-bit
+/// sub-scale of 128 times a level of 32), doubled.
+const F16_SCALE_REACH: f32 = 65504.0 * 8192.0;
+
+/// Whether `encoded` holds an infinity or NaN: a stored F16 or BF16 weight, or
+/// the F16 scale (or minimum) of a block. A finite F32 can round to infinity
+/// in either, and an infinite scale loses every weight of its block.
 fn overflowed(target: Target, encoded: &[u8]) -> bool {
     let exponent = match target {
-        Target::F16 => 0x7c00u16,
-        Target::Bf16 => 0x7f80,
-        _ => return false,
+        Target::Bf16 => 0x7f80u16,
+        _ => 0x7c00,
     };
-    encoded
-        .chunks_exact(2)
-        .any(|b| u16::from_le_bytes([b[0], b[1]]) & exponent == exponent)
+    let bad = |bits: u16| bits & exponent == exponent;
+    let at = |b: &[u8], i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
+    let blocks = || encoded.chunks_exact(target.block().1);
+    match target {
+        Target::Iq1M => blocks().any(|b| {
+            // The scale is split over the top four bits of four u16 fields.
+            bad((0..4).fold(0, |d, i| d | (at(b, 48 + 2 * i) >> 12) << (4 * i)))
+        }),
+        _ => {
+            let fields = target.f16_fields();
+            blocks().any(|b| fields.iter().any(|&i| bad(at(b, i))))
+        }
+    }
 }
 
 /// Convert and encode `nr` whole rows of `raw` on up to `threads` threads.
@@ -409,9 +424,16 @@ fn encode_parallel(
                 "the source holds a {bad} weight; the file is damaged"
             ));
         }
+        let too_large = || format!("a source weight is too large for {target:?}");
+        // Asked before encoding: the scale searches square the weights, and a
+        // square past F32 can come out as a zero scale, which stores the whole
+        // block as zeros and looks healthy afterwards.
+        if target.has_f16_scale() && f.iter().any(|v| v.abs() > F16_SCALE_REACH) {
+            return Err(too_large());
+        }
         let encoded = target.encode_rows(&f, ne0, im);
         if overflowed(target, &encoded) {
-            return Err(format!("a source weight is too large for {target:?}"));
+            return Err(too_large());
         }
         Ok(encoded)
     };

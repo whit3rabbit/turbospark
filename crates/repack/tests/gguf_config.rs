@@ -618,3 +618,118 @@ fn llama_flow_moe_families_refuse_rope_scaling_too() {
         );
     }
 }
+
+/// One header per remaining family whose flow hands its kernels a bare theta.
+fn unscaled_flow_headers() -> Vec<(&'static str, Vec<u8>)> {
+    let pattern = |n: usize| {
+        GgufValue::Array(
+            (0..n)
+                .map(|l| GgufValue::Bool(l % 4 != 3))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let windowed = |a: &'static str, kv_heads: GgufValue| {
+        GgufBuilder::new()
+            .metadata_str("general.architecture", a)
+            .metadata_u32(&format!("{a}.block_count"), 4)
+            .metadata_u32(&format!("{a}.embedding_length"), 128)
+            .metadata_u32(&format!("{a}.feed_forward_length"), 256)
+            .metadata_u32(&format!("{a}.attention.head_count"), 4)
+            .metadata(&format!("{a}.attention.head_count_kv"), kv_heads)
+            .metadata_u32(&format!("{a}.attention.key_length"), 32)
+            .metadata_u32(&format!("{a}.attention.value_length"), 32)
+            .metadata_u32(&format!("{a}.attention.sliding_window"), 64)
+            .metadata(&format!("{a}.attention.sliding_window_pattern"), pattern(4))
+            .metadata_f32(&format!("{a}.rope.freq_base"), 500_000.0)
+            .q8_0_tensor("token_embd.weight", &[128, 256], 1)
+    };
+    vec![
+        (
+            "gemma4",
+            build_synthetic_gemma4_gguf(SyntheticGgufShape::default()).0,
+        ),
+        ("qwen35moe", qwen_gdn_moe_header(128, 4)),
+        (
+            "qwen35",
+            turbospark_repack::build_synthetic_qwen35_dense_gguf(false).0,
+        ),
+        (
+            "qwen4exp",
+            turbospark_repack::build_synthetic_qwen4exp_gguf(true, false, 0),
+        ),
+        (
+            "spark2_5",
+            windowed("spark2_5", GgufValue::U32(2))
+                .metadata_f32("spark2_5.rope.freq_base_swa", 10_000.0)
+                .metadata_u32("spark2_5.rope.dimension_count", 8)
+                .metadata_u32("spark2_5.rope.dimension_count_swa", 32)
+                .build()
+                .0,
+        ),
+        (
+            "lfm3",
+            windowed(
+                "lfm3",
+                // Zero marks a short-conv layer.
+                GgufValue::Array([2, 2, 2, 0].map(GgufValue::U32).to_vec()),
+            )
+            .metadata_f32("lfm3.attention.layer_norm_rms_epsilon", 1e-5)
+            .metadata_f32("lfm3.rope.freq_base_swa", 10_000.0)
+            .metadata_u32("lfm3.rope.dimension_count", 32)
+            .metadata_u32("lfm3.shortconv.l_cache", 3)
+            .build()
+            .0,
+        ),
+        (
+            "muse-glimmer",
+            windowed("muse-glimmer", GgufValue::U32(2))
+                .metadata_f32("muse-glimmer.attention.layer_norm_rms_epsilon", 1e-5)
+                .metadata_f32("muse-glimmer.final_logit_softcapping", 20.0)
+                .metadata_f32("muse-glimmer.logit_scale", 0.196_116_13)
+                .q8_0_tensor("output.weight", &[128, 256], 2)
+                .build()
+                .0,
+        ),
+    ]
+}
+
+/// Dropping the scaling installs a model that decodes fluently at the wrong
+/// frequencies, so the import refuses it.
+#[test]
+fn flows_that_apply_no_rope_scaling_refuse_it() {
+    for (architecture, bytes) in unscaled_flow_headers() {
+        let base = parse_gguf_header(&bytes, GGUF_DEFAULT_MAX_HEADER_BYTES).unwrap();
+        let with = |keys: &[(&str, GgufValue)]| {
+            let mut h = base.clone();
+            for (key, value) in keys {
+                h.metadata
+                    .insert(format!("{architecture}.rope.{key}"), value.clone());
+            }
+            arch_from_gguf(&h)
+        };
+        let kind = |s: &str| ("scaling.type", GgufValue::String(s.into()));
+        let factor = |f: f32| ("scaling.factor", GgufValue::F32(f));
+
+        let plain = with(&[]).unwrap_or_else(|e| panic!("{architecture} derives: {e}"));
+        let context = ("scaling.original_context_length", GgufValue::U32(4096));
+        for keys in [
+            vec![kind("linear"), factor(4.0)],
+            vec![factor(4.0)],
+            vec![kind("yarn"), factor(4.0), context],
+        ] {
+            assert_eq!(
+                refused_key(with(&keys)),
+                format!("{architecture}.rope.scaling.factor"),
+                "{keys:?}"
+            );
+        }
+        // Declared but without effect.
+        for keys in [
+            vec![kind("none")],
+            vec![kind("none"), factor(4.0)],
+            vec![kind("linear"), factor(1.0)],
+        ] {
+            assert_eq!(with(&keys).unwrap(), plain, "{architecture} {keys:?}");
+        }
+    }
+}

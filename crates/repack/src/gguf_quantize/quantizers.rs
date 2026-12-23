@@ -229,6 +229,47 @@ impl Target {
         }
     }
 
+    /// Whether a block holds quantized levels under an F16 scale.
+    pub(super) fn has_f16_scale(self) -> bool {
+        !matches!(
+            self,
+            Target::F32 | Target::F16 | Target::Bf16 | Target::Mxfp4 | Target::Nvfp4
+        )
+    }
+
+    /// Byte offsets in a block of the half floats it stores: the scale, and
+    /// for some types the minimum. IQ1_M splits its scale over four fields, so
+    /// the caller reads that one itself. MXFP4 and NVFP4 have a byte exponent.
+    pub(super) fn f16_fields(self) -> &'static [usize] {
+        match self {
+            Target::F32 | Target::Mxfp4 | Target::Nvfp4 | Target::Iq1M => &[],
+            Target::Q4_1 | Target::Q5_1 | Target::Q4K | Target::Q5K => &[0, 2],
+            Target::Q2K => &[80, 82],
+            Target::Q3K => &[108],
+            Target::Q6K => &[208],
+            Target::Tq1_0 => &[52],
+            Target::Tq2_0 => &[64],
+            Target::F16
+            | Target::Bf16
+            | Target::Q4_0
+            | Target::Q5_0
+            | Target::Q8_0
+            | Target::Q1_0
+            | Target::Q2_0
+            | Target::Iq4Nl
+            | Target::Iq4Xs
+            | Target::Iq2Xxs
+            | Target::Iq2Xs
+            | Target::Iq2S
+            | Target::Iq3Xxs
+            | Target::Iq3S
+            | Target::Iq1S
+            | Target::Iq1Xs
+            | Target::Iq1Xxs
+            | Target::Iq1Xxxs => &[0],
+        }
+    }
+
     /// `general.file_type` (`llama_ftype`) for a file made wholly of this type.
     pub fn file_type(self) -> u32 {
         match self {

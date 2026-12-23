@@ -450,15 +450,13 @@ pub fn arch_from_gguf(header: &GgufHeader) -> Result<ArchConfig, GgufConfigError
         };
     }
 
-    // The families that share the llama decode flow.
-    if matches!(
+    // Only these four read their own scaling: gpt-oss and DeepSeek V2 apply the
+    // YaRN block above, Gemma 3 applies a linear factor, and Gemma 2 refuses
+    // every type itself. Every other flow hands its kernels a bare theta, so a
+    // new family starts out refused until its flow applies the scaling.
+    if !matches!(
         family,
-        ModelFamily::Llama
-            | ModelFamily::Qwen2Dense
-            | ModelFamily::Qwen3Dense
-            | ModelFamily::Qwen3Moe
-            | ModelFamily::Qwen3Vl
-            | ModelFamily::MiniMaxM2
+        ModelFamily::GptOss | ModelFamily::Deepseek2 | ModelFamily::Gemma3 | ModelFamily::Gemma2
     ) {
         refuse_unapplied_rope_scaling(&m, architecture == "phi3")?;
     }
@@ -757,9 +755,10 @@ pub fn arch_from_gguf(header: &GgufHeader) -> Result<ArchConfig, GgufConfigError
     Ok(arch)
 }
 
-/// Refuses rope scaling the llama flow would drop, which decodes fluently at
-/// the wrong frequencies. The flow applies only `phi3`'s LongRoPE vectors
-/// (and `rope_freqs.weight`, which has no metadata key).
+/// Refuses rope scaling the family's flow would drop, which decodes fluently
+/// at the wrong frequencies. The only scaling applied by a family that reaches
+/// this check is `phi3`'s LongRoPE vectors (and `rope_freqs.weight`, which has
+/// no metadata key).
 ///
 /// Reads the keys as llama.cpp does: a missing type means linear, a type of
 /// `none` ignores the factor, `rope.scale_linear` is the factor's older name,
@@ -775,7 +774,7 @@ fn refuse_unapplied_rope_scaling(m: &Meta<'_>, longrope: bool) -> Result<(), Ggu
         Some(other) => {
             return Err(GgufConfigError::BadValue {
                 key: m.key("rope.scaling.type"),
-                detail: format!("{other} is not applied by this port's Llama flow"),
+                detail: format!("{other} rope scaling is not applied by this port for this family"),
             })
         }
     }
@@ -786,7 +785,7 @@ fn refuse_unapplied_rope_scaling(m: &Meta<'_>, longrope: bool) -> Result<(), Ggu
         Some((key, v)) if v != 0.0 && v != 1.0 => Err(GgufConfigError::BadValue {
             key: m.key(key),
             detail: format!(
-                "{} rope scaling by {v} is not applied by this port's Llama flow",
+                "{} rope scaling by {v} is not applied by this port for this family",
                 kind.unwrap_or("linear")
             ),
         }),

@@ -14,6 +14,8 @@ mod qwen4;
 mod qwen4_decode;
 mod vision;
 
+#[cfg(test)]
+pub(crate) use dense::dense_checkpoint_tensors;
 pub(crate) use dense_arch::DFLASH_LAYERS;
 pub(crate) use dense_tensors::dflash_drafter_tensors_at;
 
