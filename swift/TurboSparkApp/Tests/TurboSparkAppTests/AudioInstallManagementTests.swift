@@ -64,6 +64,25 @@ final class AudioInstallManagementTests: XCTestCase {
         XCTAssertFalse(controller.canDeleteSelectedModel, "one install operation at a time")
     }
 
+    func testDeleteIsOfferedForAnInstallThatNeedsAttention() throws {
+        let (controller, root) = try controller()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let broken = profile(alias: "music-a")
+        XCTAssertFalse(controller.canDelete(broken), "nothing on disk yet")
+        let json = """
+        {"record":{"alias":"music-a","path":"/models/music-a","family":"minimax_music3",
+                   "status":"runs","install_bytes":10},"error":"the pin changed"}
+        """
+        let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
+        controller.incompatibleInstalls = [
+            try decoder.decode(AudioIncompatibleInstall.self, from: Data(json.utf8))
+        ]
+        XCTAssertTrue(controller.canDelete(broken))
+        XCTAssertFalse(controller.canDelete(profile(alias: "music-b")), "another model's broken install")
+        controller.isBusy = true
+        XCTAssertFalse(controller.canDelete(broken), "never delete under a running job")
+    }
+
     func testLoadAndUnloadModelGating() throws {
         let (controller, root) = try controller()
         defer { try? FileManager.default.removeItem(at: root) }

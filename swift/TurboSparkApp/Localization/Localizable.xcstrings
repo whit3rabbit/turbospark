@@ -239133,6 +239133,137 @@
         }
       }
     },
+    "Files not listed: %lld. They belong to multi-part sets with missing parts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ملفات غير مدرجة: %lld. تنتمي إلى مجموعات متعددة الأجزاء تنقصها أجزاء."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht aufgeführte Dateien: %lld. Sie gehören zu mehrteiligen Sätzen, bei denen Teile fehlen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files not listed: %lld. They belong to multi-part sets with missing parts."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archivos no listados: %lld. Pertenecen a conjuntos de varias partes a los que les faltan partes."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fichiers non listés : %lld. Ils appartiennent à des ensembles en plusieurs parties dont certaines manquent."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "קבצים שלא נכללו: %lld. הם שייכים לסטים מרובי חלקים שחסרים בהם חלקים."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "सूची में नहीं दिखाई गई फ़ाइलें: %lld। ये ऐसे बहु-भाग सेट की हैं जिनके कुछ भाग मौजूद नहीं हैं।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File yang tidak dicantumkan: %lld. File ini termasuk set multi-bagian yang sebagian bagiannya tidak ada."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File non elencati: %lld. Appartengono a set in più parti a cui mancano delle parti."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一覧にないファイル: %lld。一部のパートが欠けている分割セットのファイルです。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "목록에 없는 파일: %lld. 일부 파트가 누락된 다중 파트 세트에 속한 파일입니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Niet-weergegeven bestanden: %lld. Ze horen bij meerdelige sets waarvan delen ontbreken."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pominięte pliki: %lld. Należą do zestawów wieloczęściowych, w których brakuje części."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arquivos não listados: %lld. Eles pertencem a conjuntos em várias partes com partes faltando."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не показано файлов: %lld. Они относятся к многочастным наборам, в которых не хватает частей."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filer som inte listas: %lld. De hör till flerdelade uppsättningar där delar saknas."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listelenmeyen dosyalar: %lld. Bunlar, bazı parçaları eksik olan çok parçalı kümelere ait."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не показано файлів: %lld. Вони належать до багаточастинних наборів, у яких бракує частин."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tệp không được liệt kê: %lld. Chúng thuộc các bộ nhiều phần bị thiếu phần."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未列出的文件：%lld。它们属于缺少部分分片的分片集。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未列出的檔案：%lld。它們屬於缺少部分分片的分片集。"
+          }
+        }
+      }
+    },
     "Files without line changes: %lld": {
       "extractionState": "manual",
       "localizations": {
@@ -351520,137 +351651,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "具 mRoPE 位置排程的多模態視覺管線"
-          }
-        }
-      }
-    },
-    "Multi-part files not listed: %lld. This port cannot walk a shard set.": {
-      "extractionState": "manual",
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ملفات متعددة الأجزاء غير مدرجة: %lld. لا يستطيع هذا المنفذ قراءة مجموعة أجزاء."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nicht aufgeführte mehrteilige Dateien: %lld. Diese Portierung kann keine Shard-Sätze durchlaufen."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Multi-part files not listed: %lld. This port cannot walk a shard set."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Archivos de varias partes no listados: %lld. Esta versión no puede recorrer un conjunto de fragmentos."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fichiers en plusieurs parties non listés : %lld. Ce portage ne peut pas parcourir un ensemble de fragments."
-          }
-        },
-        "he": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "קבצים מרובי חלקים שלא נכללו: %lld. הפורט הזה לא יכול לעבור על סט מקטעים."
-          }
-        },
-        "hi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "सूची में नहीं दिखाई गई बहु-भाग फ़ाइलें: %lld। यह पोर्ट शार्ड सेट नहीं पढ़ सकता।"
-          }
-        },
-        "id": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "File multi-bagian yang tidak dicantumkan: %lld. Port ini tidak dapat menelusuri set shard."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "File in più parti non elencati: %lld. Questo port non può scorrere un set di shard."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一覧にない分割ファイル: %lld。この移植版はシャードセットを読み込めません。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "목록에 없는 다중 파트 파일: %lld. 이 포트는 샤드 세트를 탐색할 수 없습니다."
-          }
-        },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Niet-weergegeven bestanden uit meerdere delen: %lld. Deze port kan geen shardset doorlopen."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pominięte pliki wieloczęściowe: %lld. Ten port nie obsługuje zestawów fragmentów."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Arquivos em várias partes não listados: %lld. Este port não consegue percorrer um conjunto de fragmentos."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Не показано многочастных файлов: %lld. Этот порт не умеет читать наборы шардов."
-          }
-        },
-        "sv": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Flerdelade filer som inte listas: %lld. Den här porten kan inte gå igenom en shard-uppsättning."
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Listelenmeyen çok parçalı dosyalar: %lld. Bu port parça kümelerini işleyemez."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Не показано багаточастинних файлів: %lld. Цей порт не вміє читати набори шардів."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tệp nhiều phần không được liệt kê: %lld. Bản port này không thể duyệt bộ phân đoạn."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未列出的分片文件：%lld。此移植版本无法遍历分片集。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未列出的分片檔案：%lld。此移植版本無法走訪分片集。"
           }
         }
       }

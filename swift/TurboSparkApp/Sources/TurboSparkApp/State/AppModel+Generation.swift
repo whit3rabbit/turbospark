@@ -267,7 +267,7 @@ extension AppModel {
                     },
                     fitWindow: { messages in
                         fittedRequestMessages = messages
-                        return await self.fitRequestHistoryPreservingInstructionPins(
+                        return try await self.fitRequestHistoryPreservingInstructionPins(
                             messages,
                             injectedBlockIndex: turnHistoryProjection.instructionPinBlockIndex,
                             chatID: turnChatID,
@@ -327,7 +327,7 @@ extension AppModel {
                         let continuationPromptBudget = session.info.maxContext > reservedOutputTokens
                             ? session.info.maxContext - reservedOutputTokens
                             : session.info.maxContext
-                        let continuationFit = await self.fitRequestHistoryPreservingInstructionPins(
+                        let continuationFit = try await self.fitRequestHistoryPreservingInstructionPins(
                             messages,
                             injectedBlockIndex: fittedInstructionPinBlockIndex,
                             chatID: turnChatID,

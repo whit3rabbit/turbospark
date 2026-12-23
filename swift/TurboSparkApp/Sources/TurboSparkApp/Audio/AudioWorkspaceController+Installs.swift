@@ -21,9 +21,12 @@ extension AudioWorkspaceController {
     }
 
     /// Whether `profile` has a managed install, adopted or not, that can be
-    /// deleted now.
+    /// deleted now. One that needs attention counts: deleting it is how the
+    /// user gets rid of it, and the engine checks that the folder is its own.
     func canDelete(_ profile: AudioProfile) -> Bool {
-        (installedPaths[profile.identity.alias] != nil || adoptable(profile.identity.alias) != nil) && !isBusy && !isInstalling
+        let alias = profile.identity.alias
+        return (installedPaths[alias] != nil || adoptable(alias) != nil
+            || incompatibleInstalls.contains { $0.record.alias == alias }) && !isBusy && !isInstalling
             && !isManagingInstall && !hasRecordingActivity
     }
 
@@ -109,6 +112,7 @@ extension AudioWorkspaceController {
                 self.installedPaths[profile.identity.alias] = nil
                 self.installedRecords.removeAll { $0.alias == profile.identity.alias }
                 self.needsAdoption.removeAll { $0.identity.alias == profile.identity.alias }
+                self.incompatibleInstalls.removeAll { $0.record.alias == profile.identity.alias }
                 self.forgetChoices(of: profile.identity.alias)
                 self.flushPreferences()
                 self.status = AppStrings.localized("Model deleted")

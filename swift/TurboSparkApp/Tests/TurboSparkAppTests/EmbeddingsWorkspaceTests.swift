@@ -58,6 +58,25 @@ final class EmbeddingsWorkspaceTests: XCTestCase {
             serverRunning: true, selection: "m", probe: try probe(runnable: true), busy: false, attached: []))
     }
 
+    /// The server names a folder by its last path component, so the id its
+    /// attach returned decides, not the path.
+    func testAFolderIsKnownAsAttachedByTheIDItsAttachReturned() {
+        let model = AppModel()
+        defer { model.stopCronScheduler() }
+        func block(_ selection: String) -> EmbeddingAttachBlock? {
+            AppModel.embeddingAttachBlock(
+                serverRunning: true, selection: selection, probe: nil, busy: false,
+                attached: ["bge"], idsByArgument: model.serverEmbeddingIDsByArgument)
+        }
+        model.recordEmbeddingAttach(argument: "/a/bge", id: "bge")
+        XCTAssertEqual(block("/a/bge"), .alreadyAttached)
+        XCTAssertNil(block("/b/bge"), "another folder with the same name is not attached")
+
+        model.recordEmbeddingAttach(argument: "/b/bge", id: "bge")
+        XCTAssertEqual(block("/b/bge"), .alreadyAttached)
+        XCTAssertNil(block("/a/bge"), "one id serves one folder")
+    }
+
     /// A stop pressed while an embedding attach holds the server's lock is
     /// recorded instead of blocking the main thread on that lock.
     func testStopDuringAnAttachIsDeferred() throws {

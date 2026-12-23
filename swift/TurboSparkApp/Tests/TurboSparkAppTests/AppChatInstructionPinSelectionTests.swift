@@ -138,6 +138,24 @@ final class AppChatInstructionPinSelectionTests: XCTestCase {
         XCTAssertTrue(outcome.hasRoomForGeneration)
     }
 
+    /// A template that refuses the conversation is not a full window: its own
+    /// error reaches the user, with and without a pinned block.
+    func testAFitThatCannotBeMeasuredReportsItsOwnError() async {
+        struct TemplateRefused: Error {}
+        let messages = [ChatMessage(role: .user, content: "Question")]
+        for pin in [nil, AppChatInstructionPin.injectionBlock(["Keep this."])] {
+            do {
+                _ = try await AppChatInstructionPin.fitPreservingBlock(
+                    messages, injectedBlockIndex: nil, pinnedBlock: pin, maximumTokens: 100,
+                    countTokens: { _ in 1 },
+                    fitWindow: { _, _ in throw TemplateRefused() })
+                XCTFail("reported as a conversation with no room")
+            } catch {
+                XCTAssertTrue(error is TemplateRefused)
+            }
+        }
+    }
+
     func testContinuationWindowFitKeepsPinsUnderContextPressure() async {
         let system = ChatMessage(role: .system, content: "System")
         let pin = AppChatInstructionPin.injectionBlock(["Keep this instruction verbatim."])

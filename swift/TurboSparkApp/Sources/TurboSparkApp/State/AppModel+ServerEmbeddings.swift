@@ -23,16 +23,33 @@ extension AppModel {
 
     nonisolated static func embeddingAttachBlock(
         serverRunning: Bool, selection: String, probe: EmbeddingProbe?, busy: Bool,
-        attached: [String]
+        attached: [String], idsByArgument: [String: String] = [:]
     ) -> EmbeddingAttachBlock? {
         let key = selection.trimmingCharacters(in: .whitespacesAndNewlines)
         guard serverRunning else { return .serverStopped }
         guard !key.isEmpty else { return .noSelection }
         if busy { return .busy }
-        // The server keys an embedding model on the attach argument.
-        if attached.contains(key) { return .alreadyAttached }
+        if embeddingIsAttached(key, attached: attached, idsByArgument: idsByArgument) {
+            return .alreadyAttached
+        }
         if let probe, !probe.runnable { return .refused(probe.refusedBecause ?? "") }
         return nil
+    }
+
+    /// An alias is its own id. A folder is matched only through the id its own
+    /// attach returned: another folder with the same name has the same id but
+    /// is not attached.
+    nonisolated static func embeddingIsAttached(
+        _ argument: String, attached: [String], idsByArgument: [String: String]
+    ) -> Bool {
+        attached.contains(idsByArgument[argument] ?? argument)
+    }
+
+    /// One id serves one argument, so an earlier argument with the same id is
+    /// forgotten.
+    func recordEmbeddingAttach(argument: String, id: String) {
+        serverEmbeddingIDsByArgument = serverEmbeddingIDsByArgument.filter { $0.value != id }
+        serverEmbeddingIDsByArgument[argument] = id
     }
 
     /// Attaches an embedding model (pinned alias or directory) to the
@@ -50,6 +67,7 @@ extension AppModel {
             serverEmbeddingAttachInFlight = false
             serverBusy = false
             if self.server === server {
+                if case .success(let id) = result { recordEmbeddingAttach(argument: arg, id: id) }
                 refreshServerInfo()
                 switch result {
                 case .success(let id):
