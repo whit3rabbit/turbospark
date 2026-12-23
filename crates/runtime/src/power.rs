@@ -273,6 +273,20 @@ pub fn recommended_max_working_set() -> Option<(u64, String)> {
     None
 }
 
+/// Memory everything on this machine holds that the kernel cannot drop, or
+/// `None` when it cannot be read. Moves with the rest of the machine: it is
+/// for the one rule that wants that (`model_io::auto_keeps_experts_resident`).
+#[cfg(target_os = "macos")]
+pub fn committed_memory_bytes() -> Option<u64> {
+    gpu::committed_memory_bytes()
+}
+
+/// Off macOS there is no probe here, so this answers `None`.
+#[cfg(not(target_os = "macos"))]
+pub fn committed_memory_bytes() -> Option<u64> {
+    None
+}
+
 /// An explicit profile wins; otherwise Low Power Mode selects
 /// `efficiency` and its absence selects `performance`.
 ///

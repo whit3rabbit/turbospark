@@ -24,6 +24,7 @@ fn gemma4_shape() -> Shape {
         arch: Some(arch(ModelFamily::Gemma4)),
         measured_counted: None,
         mtp_draft: None,
+        resident_experts: ResidentExperts::No,
     }
 }
 
@@ -68,6 +69,7 @@ fn the_counted_terms_reproduce_the_three_frozen_peaks() {
         arch: Some(arch(ModelFamily::Gemma4)),
         measured_counted: None,
         mtp_draft: None,
+        resident_experts: ResidentExperts::No,
     };
     // qwen38-27b: dense, so no slot cache at all. Peak 661 MiB, of which
     // the oracle attributes 256 MiB to KV at 4,096.
@@ -77,6 +79,7 @@ fn the_counted_terms_reproduce_the_three_frozen_peaks() {
         arch: Some(arch(ModelFamily::QwenGdnDense)),
         measured_counted: None,
         mtp_draft: None,
+        resident_experts: ResidentExperts::No,
     };
     // mistral7b: dense GGUF at 8,192, where the oracle attributes
     // 1,024 MiB of the 1,203 MiB peak to KV.
@@ -86,6 +89,7 @@ fn the_counted_terms_reproduce_the_three_frozen_peaks() {
         arch: Some(arch(ModelFamily::Llama)),
         measured_counted: None,
         mtp_draft: None,
+        resident_experts: ResidentExperts::No,
     };
 
     for (name, shape, context, peak_mib, slot_cache_expected) in [
@@ -147,6 +151,7 @@ fn the_estimate_tracks_the_slot_count_a_recommendation_resolves_to() {
         arch: Some(arch(ModelFamily::Gemma4)),
         measured_counted: None,
         mtp_draft: None,
+        resident_experts: ResidentExperts::No,
     };
     let auto = fit(
         &gemma,
@@ -201,6 +206,7 @@ fn a_coarse_grained_moe_is_refused_on_the_slot_cache_and_not_on_its_size() {
         arch: Some(arch(ModelFamily::Llama)),
         measured_counted: None,
         mtp_draft: None,
+        resident_experts: ResidentExperts::No,
     };
     let f = fit(
         &mixtral,
@@ -244,6 +250,7 @@ fn mistral_large5_is_fitted_at_its_slot_cap() {
         }),
         measured_counted: None,
         mtp_draft: None,
+        resident_experts: ResidentExperts::No,
     };
     let slots = |family, policy| fit(&shape(family), M4_MAX, 4096, policy, DEFAULT_GUARD).slots;
     let auto = model_io::ExpertCacheSlots::Auto;
@@ -265,6 +272,7 @@ fn a_large_install_on_a_small_machine_streams_rather_than_being_refused() {
         arch: Some(arch(ModelFamily::Gemma4)),
         measured_counted: None,
         mtp_draft: None,
+        resident_experts: ResidentExperts::No,
     };
     assert_eq!(
         fit(
@@ -302,6 +310,7 @@ fn a_measured_peak_wins_over_the_estimate() {
         arch: Some(arch(ModelFamily::Gemma4)),
         measured_counted: Some(2175 * MIB),
         mtp_draft: None,
+        resident_experts: ResidentExperts::No,
     };
     let f = fit(
         &shape,
@@ -354,6 +363,7 @@ fn the_tight_threshold_decides_the_verdict_at_the_boundary() {
         arch: Some(arch(ModelFamily::Llama)),
         measured_counted: None,
         mtp_draft: None,
+        resident_experts: ResidentExperts::No,
     };
     // Llama's KV at 8,192 is exactly 1,024 MiB (the mistral oracle's own
     // subtraction). Budget is `physical - 4 GiB`, so a 5 GiB machine has
@@ -405,6 +415,7 @@ fn the_largest_context_is_the_one_the_engine_would_resolve() {
         arch: Some(arch(ModelFamily::Llama)),
         measured_counted: None,
         mtp_draft: None,
+        resident_experts: ResidentExperts::No,
     };
     let f = fit(
         &dense,
@@ -560,6 +571,7 @@ fn the_context_ladder_is_not_linear_and_the_two_families_prove_it() {
             arch: Some(arch),
             measured_counted: None,
             mtp_draft: None,
+            resident_experts: ResidentExperts::No,
         };
         let rungs = context_ladder(
             &shape,
@@ -610,6 +622,7 @@ fn the_ladder_marks_the_trained_window_and_reports_past_it() {
         arch: Some(model_io::known_architecture(model_io::ModelFamily::Llama)),
         measured_counted: None,
         mtp_draft: None,
+        resident_experts: ResidentExperts::No,
     };
     let rungs = context_ladder(
         &shape,
@@ -654,6 +667,7 @@ fn an_unprobed_shape_has_no_ladder_rather_than_a_guessed_one() {
         arch: None,
         measured_counted: None,
         mtp_draft: None,
+        resident_experts: ResidentExperts::No,
     };
     assert!(context_ladder(
         &shape,
@@ -693,6 +707,7 @@ fn qwen4_35b_shape(mtp_draft: Option<MtpDraft>) -> Shape {
         arch: Some(a),
         measured_counted: None,
         mtp_draft,
+        resident_experts: ResidentExperts::No,
     }
 }
 
@@ -990,4 +1005,275 @@ fn a_dense_lead_layer_holds_no_expert_slots() {
         f.resident_bytes,
         shape.install_bytes - a.num_experts as u64 * routed * stride
     );
+}
+
+/// Qwen 3.6 35B-A3B: 40 layers of 256 experts, 16.88 GiB of table and
+/// 1.74 GiB of resident weights (`docs/EXPERT_RESIDENCY.md`).
+fn qwen36_shape(resident_experts: ResidentExperts) -> Shape {
+    moe_shape(
+        ModelFamily::QwenGdnMoe,
+        1_770_000,
+        1_868_000_000,
+        resident_experts,
+    )
+}
+
+/// Inkling 2 Mini: 24 layers of 128 experts, 14.6 GiB of table and 3.0 GiB
+/// of resident weights.
+fn inkling2_shape(resident_experts: ResidentExperts) -> Shape {
+    moe_shape(
+        ModelFamily::Inkling2Loop,
+        5_103_000,
+        3_221_000_000,
+        resident_experts,
+    )
+}
+
+fn moe_shape(
+    family: ModelFamily,
+    stride: u64,
+    weights: u64,
+    resident_experts: ResidentExperts,
+) -> Shape {
+    let a = arch(family);
+    Shape {
+        install_bytes: weights + table_bytes(&a, stride),
+        expert_stride: Some(stride),
+        arch: Some(a),
+        resident_experts,
+        ..Shape::default()
+    }
+}
+
+fn table_bytes(a: &ArchConfig, stride: u64) -> u64 {
+    a.routed_layers().len() as u64 * a.num_experts as u64 * stride
+}
+
+/// A 36 GB M4 Max with 8 GiB held by other processes, which `auto` takes
+/// resident experts on for both families.
+const ROOMY: ResidentExperts = ResidentExperts::IfFits(ResidencyRoom {
+    working_set_bytes: 30_150_672_384,
+    committed_bytes: Some(8 * GIB),
+});
+
+const AUTO: model_io::ExpertCacheSlots = model_io::ExpertCacheSlots::Auto;
+
+/// What the open commits for a resident `shape`, as
+/// `model_io::committed_breakdown_with_wiring` splits it.
+fn resident_commitment(shape: &Shape) -> model_io::CommittedBytes {
+    let a = shape.arch.as_ref().unwrap();
+    let stride = shape.expert_stride.unwrap();
+    let table = table_bytes(a, stride);
+    let unread_cache = a.top_k_experts as u64 * a.routed_layers().len() as u64 * stride;
+    let maps = model_io::resident_maps_experts(a.family);
+    model_io::CommittedBytes {
+        resident: shape.install_bytes - table,
+        slot_cache: if maps { 0 } else { table + unread_cache },
+        mapped_experts: if maps { table } else { 0 },
+    }
+}
+
+fn open_at(
+    shape: &Shape,
+    physical: u64,
+    context: u32,
+    guard: model_io::LoadGuard,
+) -> Result<model_io::ContextPlan, model_io::ContextRefused> {
+    model_io::resolve_max_context(
+        model_io::MaxContext::Fixed(context),
+        shape.arch.as_ref().unwrap(),
+        None,
+        4096,
+        physical,
+        resident_commitment(shape),
+        &model_io::LoadPolicy {
+            guard,
+            ..model_io::LoadPolicy::default()
+        },
+    )
+}
+
+/// `auto` maps Qwen 3.6's whole table and wires it. The fit priced a slot
+/// cache of a few GiB instead.
+#[test]
+fn qwen36_is_priced_with_its_experts_resident_where_auto_keeps_them() {
+    let shape = qwen36_shape(ROOMY);
+    let a = shape.arch.clone().unwrap();
+    let table = table_bytes(&a, 1_770_000);
+    let f = fit(&shape, M4_MAX, 4096, AUTO, DEFAULT_GUARD);
+    assert!(f.resident_experts);
+    assert_eq!((f.mapped_experts, f.slot_cache_bytes), (table, 0));
+    assert_eq!(f.counted, table + f.kv_bytes);
+    assert_eq!(f.counted_source, CountedSource::Estimated);
+    assert_eq!(f.verdict, FitVerdict::Resident);
+    let streamed = fit(
+        &qwen36_shape(ResidentExperts::No),
+        M4_MAX,
+        4096,
+        AUTO,
+        DEFAULT_GUARD,
+    );
+    assert!(streamed.counted < f.counted / 2);
+    assert!(f.largest_context < streamed.largest_context);
+}
+
+/// Inkling 2 copies its table, and the open keeps a `top_k`-slot cache beside
+/// the copy that nothing reads.
+#[test]
+fn inkling2_is_priced_with_the_table_it_copies() {
+    let shape = inkling2_shape(ROOMY);
+    let a = shape.arch.clone().unwrap();
+    let table = table_bytes(&a, 5_103_000);
+    let f = fit(&shape, M4_MAX, 4096, AUTO, DEFAULT_GUARD);
+    assert!(f.resident_experts);
+    assert_eq!(f.slots, a.top_k_experts as usize);
+    assert_eq!(f.mapped_experts, 0);
+    assert_eq!(f.slot_cache_bytes, table + 8 * 24 * 5_103_000);
+    assert_eq!(f.counted, f.slot_cache_bytes + f.kv_bytes);
+    assert_eq!(f.verdict, FitVerdict::Resident);
+    // It reads no headroom, so a full machine changes nothing.
+    let full = ResidentExperts::IfFits(ResidencyRoom {
+        working_set_bytes: 30_150_672_384,
+        committed_bytes: None,
+    });
+    let g = fit(&inkling2_shape(full), M4_MAX, 4096, AUTO, DEFAULT_GUARD);
+    assert_eq!(g.counted, f.counted);
+}
+
+/// Resident is an option, not a requirement: where `auto` streams, the fit is
+/// the streamed one in every term and the model still runs.
+#[test]
+fn a_machine_where_only_streaming_fits_is_priced_streamed() {
+    let room = |working_set_bytes, committed_bytes| {
+        ResidentExperts::IfFits(ResidencyRoom {
+            working_set_bytes,
+            committed_bytes,
+        })
+    };
+    let small = room(12 * GIB, Some(4 * GIB));
+    let cases = [
+        // 16 GB Mac: the table is larger than the working set.
+        (qwen36_shape(small), 16 * GIB, "qwen36 on 16 GB"),
+        (inkling2_shape(small), 16 * GIB, "inkling2 on 16 GB"),
+        // It fits the working set, but other processes hold too much, or an
+        // unread amount.
+        (
+            qwen36_shape(room(30_150_672_384, Some(13 * GIB))),
+            M4_MAX,
+            "qwen36 on a loaded Mac",
+        ),
+        (
+            qwen36_shape(room(30_150_672_384, None)),
+            M4_MAX,
+            "qwen36 with memory in use unread",
+        ),
+    ];
+    for (shape, physical, name) in cases {
+        let streamed = Shape {
+            resident_experts: ResidentExperts::No,
+            ..shape.clone()
+        };
+        let f = fit(&shape, physical, 4096, AUTO, DEFAULT_GUARD);
+        let s = fit(&streamed, physical, 4096, AUTO, DEFAULT_GUARD);
+        assert_eq!(format!("{f:?}"), format!("{s:?}"), "{name}");
+        assert!(f.verdict.runs(), "{name}: {:?}", f.verdict);
+        assert!(f.slot_cache_bytes > 0 && !f.resident_experts, "{name}");
+    }
+}
+
+/// Every other family's fit does not move, however much room there is.
+#[test]
+fn no_other_family_is_priced_resident() {
+    let room = ResidentExperts::IfFits(ResidencyRoom {
+        working_set_bytes: 512 * GIB,
+        committed_bytes: Some(0),
+    });
+    let mut checked = 0;
+    for &family in ModelFamily::ALL.iter() {
+        if model_io::resident_residency_supported(family) {
+            continue;
+        }
+        let with = moe_shape(family, 2_000_000, 2 * GIB, room);
+        let without = moe_shape(family, 2_000_000, 2 * GIB, ResidentExperts::No);
+        let of = |s: &Shape| format!("{:?}", fit(s, 512 * GIB, 8192, AUTO, DEFAULT_GUARD));
+        assert_eq!(of(&with), of(&without), "{family:?}");
+        checked += 1;
+    }
+    assert_eq!(checked, ModelFamily::ALL.len() - 2);
+}
+
+/// The fit never refuses a window the open accepts, and its largest window is
+/// one the open accepts, under each kind of guard. A `Custom` ceiling counts
+/// Inkling 2's copied table and not Qwen 3.6's mapped one, as the open does.
+#[test]
+fn a_resident_fit_agrees_with_the_open_about_what_is_refused() {
+    let cap = |bytes| model_io::LoadGuard::Custom {
+        max_counted_bytes: bytes,
+    };
+    let guards = [
+        DEFAULT_GUARD,
+        model_io::LoadGuard::Strict,
+        cap(GIB),
+        cap(4 * GIB),
+        cap(17 * GIB),
+    ];
+    for shape in [qwen36_shape(ROOMY), inkling2_shape(ROOMY)] {
+        for guard in guards {
+            for context in [4096u32, 65_536, 262_144, 1_048_576] {
+                let f = fit(&shape, M4_MAX, context, AUTO, guard);
+                assert!(f.resident_experts);
+                let open = open_at(&shape, M4_MAX, context, guard);
+                assert!(
+                    f.verdict != FitVerdict::Refused || open.is_err(),
+                    "{guard:?} at {context}: the open takes it"
+                );
+                if f.largest_context > 0 {
+                    assert!(open_at(&shape, M4_MAX, f.largest_context, guard).is_ok());
+                }
+            }
+        }
+    }
+    let at = |shape: &Shape| fit(shape, M4_MAX, 4096, AUTO, cap(4 * GIB)).verdict;
+    assert_eq!(at(&qwen36_shape(ROOMY)), FitVerdict::Resident);
+    assert_eq!(at(&inkling2_shape(ROOMY)), FitVerdict::Refused);
+}
+
+/// A probe that read no expert stride (every Inkling 2 repository) leaves the
+/// split between weights and table unknown. A resident open holds both, so
+/// the whole install is charged, and no ceiling is checked against a table
+/// nobody sized.
+#[test]
+fn resident_experts_of_unknown_size_are_charged_as_the_whole_install() {
+    let shape = Shape {
+        expert_stride: None,
+        ..inkling2_shape(ROOMY)
+    };
+    let guard = model_io::LoadGuard::Custom {
+        max_counted_bytes: 4 * GIB,
+    };
+    let f = fit(&shape, M4_MAX, 4096, AUTO, guard);
+    assert!(f.resident_experts);
+    assert_eq!(f.counted, shape.install_bytes + f.kv_bytes);
+    assert_eq!(f.resident_bytes, 0);
+    assert_eq!(f.verdict, FitVerdict::Resident);
+    // A dense shape has no experts to keep, whatever a caller claims.
+    let dense = Shape {
+        install_bytes: 4 * GIB,
+        arch: Some(arch(ModelFamily::Qwen2Dense)),
+        resident_experts: ResidentExperts::Yes,
+        ..Shape::default()
+    };
+    assert!(!fit(&dense, M4_MAX, 4096, AUTO, DEFAULT_GUARD).resident_experts);
+}
+
+/// Every rung of a ladder is priced in the one mode the runtime resolved.
+#[test]
+fn a_ladder_is_priced_in_the_mode_the_runtime_resolved() {
+    let shape = qwen36_shape(ResidentExperts::Yes);
+    let table = table_bytes(shape.arch.as_ref().unwrap(), 1_770_000);
+    let ladder = context_ladder(&shape, M4_MAX, AUTO, DEFAULT_GUARD, None);
+    assert!(ladder.len() > 3);
+    for rung in &ladder {
+        assert_eq!(rung.counted, table + rung.kv_bytes, "{}", rung.context);
+    }
 }

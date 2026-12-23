@@ -115,7 +115,8 @@ pub use recommend::{
     rank_recommendations, recommend_catalog, recommend_catalog_probed,
     recommend_catalog_probed_with_draft, recommend_catalog_probed_with_progress, CountedSource,
     DiscoverOptions, DraftAsk, Evidence, Fit, FitVerdict, GgufVariant, GgufVariants, LadderRung,
-    Machine, MtpDraft, Origin, Recommendation, Shape, ThroughputBand,
+    Machine, MtpDraft, Origin, Recommendation, ResidencyRoom, ResidentExperts, Shape,
+    ThroughputBand,
 };
 pub use speech::{
     embedded_entries as embedded_speech_entries, embedded_entry as embedded_speech_entry,

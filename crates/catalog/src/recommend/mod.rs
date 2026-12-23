@@ -37,7 +37,8 @@ pub use discover::{
     discover, gguf_variants, gguf_variants_from_files, DiscoverOptions, GgufVariant, GgufVariants,
 };
 pub use fit::{
-    context_ladder, fit, CountedSource, DraftAsk, Fit, FitVerdict, LadderRung, MtpDraft, Shape,
+    context_ladder, fit, CountedSource, DraftAsk, Fit, FitVerdict, LadderRung, MtpDraft,
+    ResidencyRoom, ResidentExperts, Shape,
 };
 pub use rank::{name_params_hint, rank, Evidence, Key};
 
@@ -70,6 +71,11 @@ pub struct Machine {
     /// see the two disagree. `Default` is `Relaxed`, which is the arithmetic
     /// every frozen row in `models.json` was measured under.
     pub load_guard: model_io::LoadGuard,
+    /// What decides whether an `auto` open keeps the experts resident here.
+    /// `None` prices every model streamed: off macOS, and for a machine that
+    /// is not this one (`recommend --budget`), whose working set and memory
+    /// in use nobody has read.
+    pub residency_room: Option<ResidencyRoom>,
     /// The chip's brand string, used to find the matching [`Measured`] row.
     /// Empty means no measured row can match, which is correct rather than
     /// unfortunate: a peak measured on an M4 Max says nothing about an M2.
@@ -475,6 +481,9 @@ pub fn from_entry_with_draft(
         arch: probed.and_then(|p| p.arch.clone()),
         measured_counted: None,
         mtp_draft,
+        resident_experts: probed
+            .map(|p| p.resident_experts(machine.residency_room))
+            .unwrap_or_default(),
     };
     let mut notes = probed.map(|p| p.warnings.clone()).unwrap_or_default();
 
@@ -509,6 +518,7 @@ pub fn from_entry_with_draft(
         Some(m)
             if m.context == context
                 && fitted.mtp_bytes == 0
+                && !fitted.resident_experts
                 && (!shape_known || m.expert_cache_slots as usize == fitted.slots) =>
         {
             fitted.counted = m.peak_footprint_mib * 1024 * 1024;
@@ -522,6 +532,13 @@ pub fn from_entry_with_draft(
                      on this machine is unknown (probe it)",
                     m.expert_cache_slots
                 ));
+                if may_keep_experts_resident(entry, machine) {
+                    notes.push(format!(
+                        "that peak streams its experts; this machine has room to keep them all \
+                         in memory, and an automatic open that does so uses about {} instead",
+                        crate::human_bytes(entry.install_bytes)
+                    ));
+                }
             }
         }
         Some(m) => {
@@ -529,7 +546,10 @@ pub fn from_entry_with_draft(
             if m.context != context {
                 why.push(format!("at {} context, not {context}", m.context));
             }
-            if m.expert_cache_slots as usize != fitted.slots {
+            // Resident experts leave no slot count to compare.
+            if fitted.resident_experts {
+                why.push("with streamed experts".to_string());
+            } else if m.expert_cache_slots as usize != fitted.slots {
                 why.push(format!(
                     "at {} expert-cache slots, and this machine resolves {}",
                     m.expert_cache_slots, fitted.slots
@@ -546,6 +566,13 @@ pub fn from_entry_with_draft(
             ));
         }
         None => {}
+    }
+    if fitted.resident_experts {
+        notes.push(
+            "an automatic open keeps every expert in memory on this machine; \
+             `--expert-residency streamed` uses less memory"
+                .to_string(),
+        );
     }
     if machine.exceeds_working_set(fitted.counted) {
         notes.push(
@@ -575,6 +602,27 @@ pub fn from_entry_with_draft(
             }),
         notes,
     }
+}
+
+/// Whether an `auto` open of a row nobody has probed might keep its experts
+/// resident. A row names its family but not its expert format, and the install
+/// is the weights plus the table, which is all the rule compares.
+fn may_keep_experts_resident(entry: &CatalogEntry, machine: &Machine) -> bool {
+    let (Some(room), Some(family)) = (
+        machine.residency_room,
+        model_io::ModelFamily::parse(&entry.family),
+    ) else {
+        return false;
+    };
+    model_io::auto_keeps_experts_resident(
+        family,
+        false,
+        room.working_set_bytes,
+        machine.physical_bytes,
+        || room.committed_bytes,
+        entry.install_bytes,
+        0,
+    )
 }
 
 #[cfg(test)]

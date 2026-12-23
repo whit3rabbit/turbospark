@@ -759,8 +759,17 @@ argument for keeping it the default meanwhile.
 Anything else resolves as before (streamed here). An explicit
 `--expert-residency resident` skips 2 and still refuses 3 by name, and
 Inkling 2 keeps its fit-only rule. The gates are a pure function
-(`resident_auto_allowed`) with unit tests, mutation-checked on both the
-headroom and the verify gate.
+(`model_io::resident_auto_allowed`) with unit tests, mutation-checked on both
+the headroom and the verify gate.
+
+**The memory estimates use the same rule.** `model_io::auto_keeps_experts_resident`
+is conditions 1 to 3 in one function, called by the open and by `catalog::fit`
+(`recommend`, `probe` and the app's estimates), so an estimate counts the table
+only where `auto` would keep it. Like the open's admission, the estimates do not
+know about a drafter and answer condition 3 as if there were none. The context
+ladder of an installed model asks the open's own resolver. No estimate knows
+about an explicit `--expert-residency streamed`, so it counts the table for that
+open too.
 
 Known limits, kept as they are:
 

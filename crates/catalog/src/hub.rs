@@ -1830,6 +1830,7 @@ fn variant_fit_summary(probe: &ProbeReport, total_bytes: u64, hub: &HubClient<'_
         arch: probe.arch.clone(),
         measured_counted: None,
         mtp_draft: None,
+        resident_experts: probe.resident_experts(hub.machine.residency_room),
     };
     let mut fit = calculate_fit(
         &shape,

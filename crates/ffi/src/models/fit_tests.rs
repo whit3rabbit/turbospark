@@ -162,3 +162,122 @@ fn a_bad_speculation_spelling_is_refused_by_the_open_parser() {
         }
     );
 }
+
+const MIB: u64 = 1024 * 1024;
+
+/// An install directory holding only what a ladder reads: a manifest naming
+/// `arch` and a layout of two routed layers whose experts are `blob`.
+fn moe_install(arch: &model_io::ArchConfig, blob: serde_json::Value) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "turbospark-ffi-fit-resident-{}-{}",
+        arch.family.as_str(),
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("packed_experts")).unwrap();
+    let experts: Vec<_> = (0..arch.num_experts as u64)
+        .map(|e| {
+            serde_json::json!({"expert": e, "offset": e * MIB, "size": MIB, "tensors": blob.clone()})
+        })
+        .collect();
+    let layers: Vec<_> = (0..2)
+        .map(|l| {
+            serde_json::json!({"layer": l, "file": format!("layer_{l:02}.bin"),
+                "expertStride": MIB, "experts": experts.clone()})
+        })
+        .collect();
+    let layout = serde_json::json!({
+        "expertStride": MIB, "numLayers": 2, "expertsPerLayer": arch.num_experts,
+        "layers": layers,
+    });
+    std::fs::write(
+        dir.join("packed_experts/layout.json"),
+        serde_json::to_vec(&layout).unwrap(),
+    )
+    .unwrap();
+    let manifest = serde_json::json!({
+        "magic": "GTURBO", "versionMajor": 1, "versionMinor": 1, "flags": {},
+        "modelID": "toy", "files": {}, "expertsPerLayer": arch.num_experts,
+        "numLayers": 2, "expertStride": MIB,
+        "arch": {
+            "family": arch.family.as_str(),
+            "hiddenSize": 64, "ffnIntermediate": 0, "moeIntermediateSize": 64,
+            "numHeads": 2, "numKVHeads": 1, "numFullKVHeads": 1, "headDim": 32,
+            "fullHeadDim": 32, "vocabSize": 100, "slidingWindow": 16,
+            "finalLogitSoftcap": 0.0, "ropeTheta": 0.0, "fullRopeTheta": 0.0,
+            "partialRotaryFactor": 0.0, "numLayers": 2,
+            "numExperts": arch.num_experts, "topKExperts": arch.top_k_experts,
+            "tieWordEmbeddings": false, "attentionKEqV": false,
+            "hiddenActivation": "silu", "fullAttentionLayerMask": [1, 1]
+        }
+    });
+    std::fs::write(
+        dir.join("manifest.json"),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
+    dir
+}
+
+/// One INT4 group-64 role: 32 weight bytes per 2-byte scale.
+fn affine_blob() -> serde_json::Value {
+    let mut roles = serde_json::Map::new();
+    for role in ["gate", "up", "down"] {
+        roles.insert(
+            role.into(),
+            serde_json::json!({"offset": 0, "size": 2048, "dtype": "int4", "shape": [64, 64]}),
+        );
+        roles.insert(
+            format!("{role}_scales"),
+            serde_json::json!({"offset": 0, "size": 128, "dtype": "bf16", "shape": [64]}),
+        );
+    }
+    roles.into()
+}
+
+/// The ladder charges the experts what `ts_session_open` commits for them, in
+/// whatever mode this machine's own resolver picks for the install.
+#[test]
+fn the_ladder_prices_the_expert_residency_the_open_resolves() {
+    let nvfp4 = serde_json::json!({
+        "gate": {"offset": 0, "size": 2048, "dtype": "inkling2_nvfp4", "shape": [64, 64]}
+    });
+    let installs = [
+        (model_io::ModelFamily::QwenGdnMoe, affine_blob()),
+        (model_io::ModelFamily::Inkling2Loop, nvfp4),
+    ];
+    let (working_set, _) = runtime::recommended_max_working_set().unwrap_or_default();
+    for (family, blob) in installs {
+        let arch = model_io::known_architecture(family);
+        let dir = moe_install(&arch, blob);
+        assert!(runtime::install_resident_experts_supported(&dir, family));
+        let physical = runtime::physical_memory();
+        let resolved = runtime::resolve_expert_residency_for_install(
+            &dir,
+            family,
+            model_io::ExpertResidency::Auto,
+            physical,
+        )
+        .unwrap();
+        let committed =
+            model_io::committed_breakdown_with_residency(&dir, physical, SLOTS, resolved);
+        let experts = committed.slot_cache + committed.mapped_experts;
+        let ladder = ladder(&dir, serde_json::json!("off"), None);
+        let first = rung(&ladder, 4096);
+        assert_eq!(
+            first["counted"].as_u64().unwrap() - first["kvBytes"].as_u64().unwrap(),
+            experts,
+            "{family:?} resolved {resolved:?}"
+        );
+        // Inkling 2 is decided by the working set alone, so the resident arm
+        // is known to have run wherever the device is large enough.
+        let table = 2 * arch.num_experts as u64 * MIB;
+        if family == model_io::ModelFamily::Inkling2Loop
+            && model_io::mapped_residency_fits(working_set, 0, table)
+        {
+            assert_eq!(resolved, model_io::ResolvedExpertResidency::Resident);
+            assert!(experts > table);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

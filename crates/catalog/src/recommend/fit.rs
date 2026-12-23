@@ -23,7 +23,9 @@
 //!
 //! - **counted** = slot cache + KV. What the engine ALLOCATES, and what
 //!   `phys_footprint` charges for. Exceeding the budget is a failed
-//!   allocation, which is a refusal.
+//!   allocation, which is a refusal. The one term `phys_footprint` misses is
+//!   a resident expert table read in place ([`Fit::mapped_experts`]): the GPU
+//!   wires it, so no other process can have that memory back.
 //! - **mapped** = the install on disk, resident core and expert table alike.
 //!   What the engine READS. Exceeding memory is not an error at all; it is
 //!   the streaming this engine is built around, and it costs throughput
@@ -77,6 +79,41 @@ pub struct Shape {
     /// draft depth and the install carries a head. `None` (the default) is
     /// trunk-only, byte for byte the fit before this field existed.
     pub mtp_draft: Option<MtpDraft>,
+    /// Whether an open keeps every routed expert in memory instead of
+    /// streaming them. `No` (the default) prices the slot cache.
+    pub resident_experts: ResidentExperts,
+}
+
+/// What a fit knows about resident experts, the mode the runtime's `auto`
+/// takes on `QwenGdnMoe` and Inkling 2 when they fit
+/// (`docs/EXPERT_RESIDENCY.md`).
+///
+/// It is an option the open takes, never a requirement: where it does not
+/// fit, the experts stream and the fit prices the slot cache.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ResidentExperts {
+    /// Streamed: another family, expert blobs with no resident kernels, or a
+    /// caller with no machine reading.
+    #[default]
+    No,
+    /// The expert blobs have resident kernels, so
+    /// `model_io::auto_keeps_experts_resident` decides from this reading.
+    IfFits(ResidencyRoom),
+    /// The runtime's own resolver already answered resident for this install.
+    Yes,
+}
+
+/// The two machine readings `auto` decides resident experts from. Both are
+/// the caller's, because this crate is portable and cannot ask Metal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResidencyRoom {
+    /// `MTLDevice.recommendedMaxWorkingSetSize`.
+    pub working_set_bytes: u64,
+    /// Memory everything else holds (`gpu::committed_memory_bytes`). `None`
+    /// when it could not be read, which streams Qwen 3.6. It moves with the
+    /// rest of the machine, so the same model can be priced differently on
+    /// two calls, as it can open differently.
+    pub committed_bytes: Option<u64>,
 }
 
 /// What a speculative open adds to [`Shape`]: the draft depth (an adaptive
@@ -165,16 +202,28 @@ pub struct Fit {
     pub resident_bytes: u64,
     /// What [`model_io::ExpertCacheSlots::Auto`] would resolve to here -- the
     /// same call `open()` makes, so a recommendation cannot promise a slot
-    /// count the engine then declines to use.
+    /// count the engine then declines to use. The router's `top_k` with
+    /// resident experts, which is what that open reports.
     pub slots: usize,
+    /// The streamed slot cache, or, when Inkling 2 keeps its experts resident,
+    /// the table it copies plus the `top_k`-slot cache it leaves unread
+    /// (`model_io::CommittedBytes::slot_cache`).
     pub slot_cache_bytes: u64,
+    /// The expert table a resident open wires in place
+    /// (`model_io::CommittedBytes::mapped_experts`). It is inside
+    /// [`Self::counted`], because the GPU holds it for as long as the model is
+    /// open, but a `Custom` guard's ceiling does not count it. Zero when the
+    /// experts stream.
+    pub mapped_experts: u64,
+    /// Whether this fit prices resident experts ([`ResidentExperts`]).
+    pub resident_experts: bool,
     pub kv_bytes: u64,
     /// The MTP drafter's bytes at this window and slot count (head KV and
     /// QSA, scratch, the head's expert slots, verify scratch and the
     /// `min(depth, 4)` per-row verify states). Zero with no [`MtpDraft`],
     /// and zero where an optional ([`MtpDraft::optional`]) head is dropped.
     pub mtp_bytes: u64,
-    /// `slot cache + KV + MTP drafter`, or the measured peak when one
+    /// `slot cache + mapped experts + KV + MTP drafter`, or the measured peak when one
     /// applies. The resident core is deliberately NOT here; see the module
     /// header.
     pub counted: u64,
@@ -231,12 +280,13 @@ const TIGHT_FRACTION: f64 = 0.9;
 /// arithmetic and is what every caller that has not been told otherwise
 /// passes.
 ///
-/// **The expert table is always priced as a STREAMED slot cache.** Where the
-/// open picks resident experts (`QwenGdnMoe` and Inkling 2, decided from
-/// Metal's working set, which this portable crate cannot read) it charges the
-/// whole table instead (`model_io::CommittedBytes`), so its `auto` window can
-/// be smaller than [`Fit::largest_context`], and a [`model_io::LoadGuard`]
-/// cap below Inkling 2's table refuses the open but not the fit.
+/// **The expert table is priced as a streamed slot cache unless
+/// [`Shape::resident_experts`] says the open keeps it resident**, by the
+/// runtime's own rule (`model_io::auto_keeps_experts_resident`). The whole
+/// table is then charged where the open charges it
+/// (`model_io::CommittedBytes`), so the window and the verdict stay the
+/// open's: that includes a refusal the open makes without falling back to
+/// streaming, such as a `Custom` ceiling below Inkling 2's copied table.
 pub fn fit(
     shape: &Shape,
     physical_bytes: u64,
@@ -263,6 +313,24 @@ pub fn fit(
     // contains, and a resident core of zero is closer to true than a wrap.
     let expert_table = bytes_per_slot.saturating_mul(experts);
     let resident_bytes = shape.install_bytes.saturating_sub(expert_table);
+    // A measured peak replaces the estimate outright, whatever mode it is in.
+    let resident_experts = experts > 0
+        && shape.measured_counted.is_none()
+        && match (shape.resident_experts, &shape.arch) {
+            (ResidentExperts::Yes, _) => true,
+            (ResidentExperts::IfFits(room), Some(arch)) => model_io::auto_keeps_experts_resident(
+                arch.family,
+                // The open's own admission does not know about a DFlash2
+                // drafter either (`resolve_expert_residency_for_install`).
+                false,
+                room.working_set_bytes,
+                physical_bytes,
+                || room.committed_bytes,
+                resident_bytes,
+                expert_table,
+            ),
+            _ => false,
+        };
 
     // The open's default wiring request, so a family that wires by default
     // (qwen4_exp) is fitted at the wired budget it will actually allocate.
@@ -274,6 +342,26 @@ pub fn fit(
         .resolve_wired(physical_bytes, resident_bytes, bytes_per_slot, wired)
         .min(slot_policy.cap_for(shape.arch.as_ref().map(|a| a.family)));
     let slot_cache_bytes = (slots as u64).saturating_mul(bytes_per_slot);
+    // Resident experts replace the policy's slot cache with the whole table,
+    // split as `model_io::committed_breakdown_with_wiring` splits it.
+    let (resident_bytes, slots, slot_cache_bytes, mapped_experts) = match &shape.arch {
+        Some(arch) if resident_experts => {
+            let top_k = arch.top_k_experts.clamp(1, arch.num_experts) as usize;
+            if stride == 0 {
+                // Nothing read the split between weights and table, and the
+                // open holds both. Charged as wired rather than allocated, so
+                // no ceiling is checked against a table nobody sized.
+                (0, top_k, 0, shape.install_bytes)
+            } else if model_io::resident_maps_experts(arch.family) {
+                (resident_bytes, top_k, 0, expert_table)
+            } else {
+                let unread_cache = bytes_per_slot.saturating_mul(top_k as u64);
+                let copied = expert_table.saturating_add(unread_cache);
+                (resident_bytes, top_k, copied, 0)
+            }
+        }
+        _ => (resident_bytes, slots, slot_cache_bytes, 0),
+    };
     let kv_bytes = shape
         .arch
         .as_ref()
@@ -304,6 +392,7 @@ pub fn fit(
 
     let counted_with = |mtp_bytes: u64| {
         let estimated = slot_cache_bytes
+            .saturating_add(mapped_experts)
             .saturating_add(kv_bytes)
             .saturating_add(mtp_bytes);
         match (shape.measured_counted, shape.arch.is_some()) {
@@ -319,6 +408,7 @@ pub fn fit(
         shape.install_bytes,
         budget,
         &guard_budget,
+        resident_experts.then_some(mapped_experts),
     );
     // `auto`'s head yields where it would refuse: the open drops it and
     // opens plain at this window (`runtime::resolve_open_context`).
@@ -333,6 +423,7 @@ pub fn fit(
             shape.install_bytes,
             budget,
             &guard_budget,
+            resident_experts.then_some(mapped_experts),
         );
     }
 
@@ -340,7 +431,12 @@ pub fn fit(
         .arch
         .as_ref()
         .map(|a| {
-            let room = budget.saturating_sub(resident_bytes.saturating_add(slot_cache_bytes));
+            let committed = model_io::CommittedBytes {
+                resident: resident_bytes,
+                slot_cache: slot_cache_bytes,
+                mapped_experts,
+            };
+            let room = budget.saturating_sub(committed.total());
             // A `Custom` ceiling bounds what `counted` sums, as the open's
             // `auto` window does (`model_io::resolve_max_context`).
             let room = guard_budget
@@ -364,6 +460,8 @@ pub fn fit(
         resident_bytes,
         slots,
         slot_cache_bytes,
+        mapped_experts,
+        resident_experts,
         kv_bytes,
         mtp_bytes,
         counted,
@@ -389,6 +487,7 @@ pub(super) fn verdict_for_counted(f: &Fit) -> FitVerdict {
         f.mapped,
         f.budget,
         &f.guard.budget(),
+        f.resident_experts.then_some(f.mapped_experts),
     )
 }
 
@@ -396,20 +495,26 @@ pub(super) fn verdict_for_counted(f: &Fit) -> FitVerdict {
 /// which tiers on achievable bits-per-weight; the shape of the function is
 /// the same and every threshold is different, because the quantity being
 /// tiered is not the same quantity.
+///
+/// `resident` is `Some` when the open keeps every expert resident, with the
+/// part of `counted` it wires in place ([`Fit::mapped_experts`]).
 fn verdict_for(
     counted: u64,
     source: CountedSource,
     mapped: u64,
     budget: u64,
     guard: &model_io::GuardBudget,
+    resident: Option<u64>,
 ) -> FitVerdict {
     if source == CountedSource::Unknown {
         return FitVerdict::Unknown;
     }
     // The Custom tier's ceiling is checked BEFORE the budget and refuses
     // regardless of headroom: it is the user naming an allocation they do not
-    // want exceeded, not a second estimate of what the machine holds.
-    if guard.hard_cap.is_some_and(|cap| counted > cap) {
+    // want exceeded, not a second estimate of what the machine holds. A table
+    // wired in place is not an allocation, and the open does not count it.
+    let allocated = counted.saturating_sub(resident.unwrap_or(0));
+    if guard.hard_cap.is_some_and(|cap| allocated > cap) {
         return FitVerdict::Refused;
     }
     // `Off` is the one tier that declines to refuse. It still TIERS -- a
@@ -421,7 +526,9 @@ fn verdict_for(
     if budget > 0 && counted as f64 > budget as f64 * guard.tight_fraction {
         return FitVerdict::Tight;
     }
-    if counted.saturating_add(mapped) <= budget {
+    // Resident experts are already inside `counted`; adding the install would
+    // charge them twice.
+    if resident.is_some() || counted.saturating_add(mapped) <= budget {
         FitVerdict::Resident
     } else {
         FitVerdict::Streams

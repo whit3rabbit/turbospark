@@ -275,7 +275,10 @@ measured on this chip.
 
 - **ALLOCS** is what the engine allocates and what `phys_footprint` charges
   for: the expert-cache slot cache plus the KV cache. Exceeding memory here
-  is a failed `open()`.
+  is a failed `open()`. On Qwen 3.6 MoE and Inkling 2 it counts the whole expert
+  table instead of the slot cache when an automatic open keeps the experts in
+  memory on this Mac ([expert residency](EXPERT_RESIDENCY.md)). With `--budget`
+  they are always priced streamed.
 - **ON DISK** is the whole install, weights included. Exceeding memory here is
   not an error at all -- it is the streaming this engine is built around, and
   it costs throughput rather than correctness.
