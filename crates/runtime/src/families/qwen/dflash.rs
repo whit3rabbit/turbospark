@@ -41,8 +41,8 @@ use model_io::{ArchConfig, ResidentIndex};
 use super::batched::BatchedScratch;
 pub use super::dflash_state::{dflash_speculation_blocker, install_has_dflash};
 pub(crate) use super::dflash_state::{
-    DflashConfig, DflashDraftPolicy, DflashShape, DFLASH_RESIDUAL_EPS, DFLASH_RESIDUAL_SCALE,
-    DFLASH_RING_SLACK, DFLASH_TOP_K, DFLASH_WINDOW,
+    DflashConfig, DflashDraftPolicy, DflashShape, DFLASH_RESIDUAL_SCALE, DFLASH_RING_SLACK,
+    DFLASH_TOP_K, DFLASH_WINDOW,
 };
 use crate::real_forward::{RealForwardError, RealForwardRunner};
 use crate::real_forward_types::QWEN_STEEL_PREFILL_BATCH;
@@ -85,9 +85,10 @@ pub(crate) struct DflashState {
     /// The drafter's taps, mask id, rope theta and depth, from the install's
     /// sidecar or the 27B defaults ([`DflashConfig::for_install`]).
     pub(crate) config: DflashConfig,
-    /// The M-row scratch the trunk's verify pass runs on, owned here so a
-    /// dflash-only install (no MTP head) can still verify batched.
-    pub(crate) batched: BatchedScratch,
+    /// The M-row scratch the QWEN trunk's verify pass runs on, owned here so
+    /// a dflash-only install (no MTP head) can still verify batched. `None`
+    /// on a trunk that brings its own (Muse, `families/museglimmer/verify.rs`).
+    pub(crate) batched: Option<BatchedScratch>,
     // The draft pass's own buffers, sized MAX_BATCH_ROWS rows.
     pub(crate) x: gpu::MetalBuffer,
     pub(crate) normed: gpu::MetalBuffer,
@@ -121,7 +122,7 @@ impl DflashState {
         install_dir: &std::path::Path,
         max_context: usize,
         policy: DflashDraftPolicy,
-        gdn_shape: gpu::GdnShape,
+        gdn_shape: Option<gpu::GdnShape>,
     ) -> Result<Option<Self>, RealForwardError> {
         let block = match policy {
             DflashDraftPolicy::Off => return Ok(None),
@@ -230,7 +231,9 @@ impl DflashState {
         // scratch's argument buffer needs it mutably. The tape records: a
         // partial round replays the accepted prefix over it instead of
         // re-verifying (`RealForwardRunner::rollback_retaining`).
-        let batched = BatchedScratch::new(context, arch, gdn_shape, block + 1, true)
+        let batched = gdn_shape
+            .map(|shape| BatchedScratch::new(context, arch, shape, block + 1, true))
+            .transpose()
             .map_err(RealForwardError::Gpu)?;
         let halfs = |n: u64| context.new_output_buffer(rows * n * 2);
         let state = Self {
@@ -304,6 +307,43 @@ impl DflashState {
         self.capture_rows = 0;
     }
 
+    /// The Qwen trunk's verify scratch, or an error on a trunk that verifies
+    /// on its own.
+    pub(crate) fn verify_scratch(&self) -> Result<&BatchedScratch, RealForwardError> {
+        self.batched.as_ref().ok_or_else(|| {
+            RealForwardError::Unsupported(
+                "this DFlash2 drafter was opened beside a trunk with no Qwen verify scratch"
+                    .to_string(),
+            )
+        })
+    }
+
+    /// Encodes the copy of trunk `layer`'s output rows (`x`'s first `rows`)
+    /// into this drafter's capture, or nothing if it does not tap the layer.
+    pub(crate) fn encode_tap(
+        &self,
+        context: &mut gpu::MetalContext,
+        pass: &gpu::PassEncoder,
+        x: &gpu::MetalBuffer,
+        layer: usize,
+        rows: usize,
+    ) -> Result<(), RealForwardError> {
+        let Some(aux) = self.aux_slot(layer) else {
+            return Ok(());
+        };
+        let hidden = self.shape.hidden;
+        gpu::encode_dflash_copy_rows(
+            context,
+            pass,
+            (x, 0),
+            (&self.capture, (aux * hidden) as u64 * 2),
+            rows as u32,
+            hidden as u32,
+            (self.shape.aux_count * hidden) as u32,
+        )
+        .map_err(RealForwardError::Gpu)
+    }
+
     /// Records what a trunk pass just captured. Called by the hooks in
     /// `produce_real_qwen` / `produce_batched` after their pass commits.
     pub(crate) fn note_capture(&mut self, base: usize, rows: usize) {
@@ -326,6 +366,11 @@ impl RealForwardRunner {
         // the routed-MoE refusal below is about Qwen's drafters.
         if self.real_inkling2.is_some() {
             return self.inkling2_speculation_blocker();
+        }
+        if self.real_muse.is_some() && self.real_dflash.is_some() {
+            if let Some(reason) = self.muse_batched_refusal() {
+                return Some(reason);
+            }
         }
         dflash_speculation_blocker(&self.index, &self.arch, self.real_dflash.is_some())
     }

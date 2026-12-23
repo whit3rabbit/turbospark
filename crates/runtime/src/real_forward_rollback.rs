@@ -343,6 +343,10 @@ impl RealForwardRunner {
             self.kv_prefix.rewind_to(point.position + keep_rows);
             return Ok(());
         }
+        // Muse has no recurrent state: keeping rows is only a KV rewind.
+        if self.real_muse.is_some() {
+            return self.muse_settle_verify(Some(point.position), keep_rows);
+        }
         // qwen4_exp restores its checkpoint and re-runs the kept rows
         // without the output head (`families/qwen4/verify.rs`).
         if self.real_qwen4.is_some() {
@@ -455,7 +459,7 @@ impl RealForwardRunner {
                 .ok_or_else(|| "retaining rollback needs a GDN install".to_string())?;
             let batched = match (&self.real_mtp, &self.real_dflash) {
                 (Some(m), _) => &m.batched,
-                (None, Some(d)) => &d.batched,
+                (None, Some(d)) => d.verify_scratch().map_err(|e| e.to_string())?,
                 (None, None) => {
                     return Err(
                         "retaining rollback needs a drafter's batched scratch; none is open"
@@ -580,6 +584,13 @@ impl RealForwardRunner {
         if self.real_mistral5.is_some() {
             return self.mistral5_settle_verify(keep_rows).map(|_| ());
         }
+        if self.real_muse.is_some() {
+            // A partial round already settled in `rollback_retaining`.
+            return match self.batched_tape {
+                Some(_) => self.muse_settle_verify(None, keep_rows),
+                None => Ok(()),
+            };
+        }
         if !gdn_lazy_tape() {
             return Ok(());
         }
@@ -621,7 +632,7 @@ impl RealForwardRunner {
             .ok_or_else(|| "the lazy GDN tape needs a GDN install".to_string())?;
         let batched = match (&self.real_mtp, &self.real_dflash) {
             (Some(m), _) => &m.batched,
-            (None, Some(d)) => &d.batched,
+            (None, Some(d)) => d.verify_scratch().map_err(|e| e.to_string())?,
             (None, None) => {
                 return Err(
                     "the lazy GDN tape needs a drafter's batched scratch; none is open".to_string(),

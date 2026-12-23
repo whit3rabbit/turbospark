@@ -953,14 +953,18 @@ pub fn classify_for_family(name: &str, num_layers: usize, family: ModelFamily) -
     }
     // THE DFLASH2 DRAFTER, gated the same way and for the same reason: the
     // published checkpoints target this family's 27B model
-    // (`incoai/Qwen3.8-27B-DFlash2`) and the MoE half's 35B-A3B
-    // (`incoai/Qwen3.6-35B-A3B-DFlash2`), and a `dflash.` tensor under any
-    // other family is a pairing this walk has never seen, which `Unknown`
-    // refuses by name rather than ingesting a drafter no decode flow would
-    // look for. The drafter's taps and mask id are NOT tensors: the caller
+    // (`incoai/Qwen3.8-27B-DFlash2`), the MoE half's 35B-A3B
+    // (`incoai/Qwen3.6-35B-A3B-DFlash2`) and Muse Glimmer 1.5
+    // (`meta-models/Muse-Glimmer-1.5-30B-assistant`), and a `dflash.` tensor
+    // under any other family is a pairing this walk has never seen, which
+    // `Unknown` refuses by name rather than ingesting a drafter no decode
+    // flow would look for. The drafter's taps and mask id are NOT tensors: the caller
     // writes its config.json beside the install (`dflash2/config.json`).
     if name.starts_with(DFLASH_PREFIX)
-        && matches!(family, ModelFamily::QwenGdnDense | ModelFamily::QwenGdnMoe)
+        && matches!(
+            family,
+            ModelFamily::QwenGdnDense | ModelFamily::QwenGdnMoe | ModelFamily::MuseGlimmer
+        )
     {
         return Gemma4Bucket::DflashDrafter;
     }

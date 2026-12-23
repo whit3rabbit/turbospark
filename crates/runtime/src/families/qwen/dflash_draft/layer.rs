@@ -1,8 +1,7 @@
 //! Per-layer sublayer encoding (attention + MLP) for the DFlash drafter.
 
 use super::RESIDUAL_RESCALE;
-use crate::families::qwen::dflash::{DflashState, DFLASH_RESIDUAL_EPS, DFLASH_WINDOW};
-use crate::families::qwen::RMS_EPS;
+use crate::families::qwen::dflash::{DflashState, DFLASH_WINDOW};
 use crate::real_forward::RealForwardError;
 use crate::real_forward_dispatch::encode_gemm_any;
 use crate::real_forward_utils::norm_view;
@@ -61,7 +60,7 @@ pub(crate) fn encode_dflash_layer(
         (&dflash.normed, 0),
         rows as u32,
         hidden as u32,
-        DFLASH_RESIDUAL_EPS,
+        dflash.config.residual_eps(),
     )
     .map_err(gpu_err)?;
 
@@ -158,7 +157,7 @@ pub(crate) fn encode_dflash_layer(
         (&dflash.q, 0),
         (rows * s.num_heads) as u32,
         s.head_dim as u32,
-        RMS_EPS,
+        dflash.config.rms_eps,
     )
     .map_err(gpu_err)?;
     for &(row0, count) in kv_spans.iter().filter(|s| s.1 > 0) {
@@ -171,7 +170,7 @@ pub(crate) fn encode_dflash_layer(
             (k_buf, k_off as u64),
             (count * s.num_kv_heads) as u32,
             s.head_dim as u32,
-            RMS_EPS,
+            dflash.config.rms_eps,
         )
         .map_err(gpu_err)?;
     }
@@ -280,7 +279,7 @@ pub(crate) fn encode_dflash_layer(
         (&dflash.normed, 0),
         rows as u32,
         hidden as u32,
-        DFLASH_RESIDUAL_EPS,
+        dflash.config.residual_eps(),
     )
     .map_err(gpu_err)?;
 

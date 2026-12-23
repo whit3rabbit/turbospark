@@ -1,7 +1,6 @@
 use foundation::TokenId;
 
 use super::{ring_spans, RESIDUAL_RESCALE};
-use crate::families::qwen::dflash::DFLASH_RESIDUAL_EPS;
 use crate::real_forward::{RealForwardError, RealForwardRunner};
 use crate::real_forward_dispatch::{encode_embed_any, encode_gemm_any};
 use crate::real_forward_utils::norm_view;
@@ -86,7 +85,7 @@ impl RealForwardRunner {
             (&dflash.normed, 0),
             rows as u32,
             hidden as u32,
-            DFLASH_RESIDUAL_EPS,
+            dflash.config.residual_eps(),
         )
         .map_err(gpu_err)?;
         encode_gemm_any(

@@ -118,6 +118,10 @@ impl RealForwardRunner {
         if self.real_mistral5.is_some() {
             return self.verify_real_mistral5(tokens, start_position, logits);
         }
+        // Muse Glimmer (`families/museglimmer/verify.rs`).
+        if self.real_muse.is_some() {
+            return self.verify_real_muse(tokens, start_position, logits);
+        }
         // THE VISION-BLIND REFUSAL, and the defense-in-depth half of the
         // blockers' vision arm: this pass embeds every row from the token
         // table and rotates at the raw position, so a vision prompt would be
@@ -142,7 +146,7 @@ impl RealForwardRunner {
         // drafter's scratch serves.
         let batched = match (&self.real_mtp, &self.real_dflash) {
             (Some(m), _) => &m.batched,
-            (None, Some(d)) => &d.batched,
+            (None, Some(d)) => d.verify_scratch()?,
             (None, None) => return Err(RealForwardError::Unsupported(
                 "no batched scratch; set TURBOSPARK_MTP_DRAFT or TURBOSPARK_DFLASH_DRAFT before \
                      opening the model"

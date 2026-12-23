@@ -25,6 +25,15 @@
       "machine": "Apple M4 Max 36 GB",
       "drafters": [],
       "note": "same text geometry as museglimmer; measured 2026-12-20"
+    },
+    {
+      "name": "muse15-dflash2",
+      "quant": "MLX INT4 trunk (mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit) + meta-models/Muse-Glimmer-1.5-30B-assistant",
+      "machine": "Apple M4 Max 36 GB",
+      "drafters": [
+        "dflash"
+      ],
+      "note": "text only, built by crates/repack/tests/muse_dflash2_local.rs; measured 2026-12-22"
     }
   ],
   "recommended": [
@@ -78,6 +87,29 @@
       "baseline": "default",
       "candidates": [
         "barrier:attn_decode_kernel=barrier"
+      ]
+    },
+    {
+      "id": "dflash_depth",
+      "description": "DFlash2 rounds of 4 to 7 tokens against plain decode",
+      "when": [
+        "dflash"
+      ],
+      "metric": "decode_tok_s",
+      "exactness": "dense_kl",
+      "workload": {
+        "prompts": [
+          {
+            "protocol": "short-explanation"
+          }
+        ],
+        "decode_tokens": 128
+      },
+      "baseline": "plain",
+      "candidates": [
+        "d4~dflash:4",
+        "d5~dflash:5",
+        "d7~dflash:7"
       ]
     }
   ],
@@ -335,19 +367,183 @@
       },
       "conditions": "timings from the one quiet session (load under 1, almost no page-ins); three earlier sessions on a busy host read as low as 1.4 tok/s decode and are discarded",
       "note": "both are the family default since this date. A launch sweep at this shape (crates/gpu/tests/muse_attention_launch_probe.rs) found 16 chunks 10 to 24% faster than gqa_launch's 8 in the kernel from 2,916 tokens up and slower at 200, which is about 0.4% of a decode token, so the shared launch stays"
+    },
+    {
+      "id": "museGlimmer.dflash2-prose-2026-12-22",
+      "date": "2026-12-22",
+      "install": "muse15-dflash2",
+      "machine": "Apple M4 Max 36 GB",
+      "power": "ac",
+      "rev": "3953fc370 plus the uncommitted Muse DFlash2 port",
+      "metric": "decode_tok_s",
+      "workload": "tslab sweep: protocol short-explanation, 128 decode, context 4096",
+      "arms": {
+        "plain": {},
+        "d5": {}
+      },
+      "values": {
+        "plain_tok_s": 21.14,
+        "d3_tok_s": 33.03,
+        "d5_tok_s": 36.75,
+        "d7_tok_s": 33.34,
+        "d7_tile_off_tok_s": 16.21,
+        "clean_pairs": 3,
+        "median_improvement": 0.7382,
+        "ci": [
+          0.7376,
+          0.7403
+        ],
+        "d7_median_improvement": 0.5796,
+        "null_floor": 0.0203
+      },
+      "verdict": "win",
+      "provenance": {
+        "kind": "ledger",
+        "experiment": "muse15-dflash2",
+        "record": "1797986758806-68240-59"
+      },
+      "conditions": "the record is d5 against plain; the tile is on for every drafted arm but d7_tile_off, which lost by 23.3% (record 1797986758814-68240-61); one decode digest across every arm",
+      "note": "the 8-row INT4 tile is what makes the drafter pay on this trunk"
+    },
+    {
+      "id": "museGlimmer.dflash2-depth-2026-12-22",
+      "date": "2026-12-22",
+      "install": "muse15-dflash2",
+      "machine": "Apple M4 Max 36 GB",
+      "power": "ac",
+      "rev": "3953fc370 plus the uncommitted Muse DFlash2 port",
+      "metric": "decode_tok_s",
+      "workload": "tslab sweep, d5 as baseline: protocol medium-review, 128 decode, context 4096; also code and reasoning messages",
+      "arms": {
+        "d5": {},
+        "d7": {}
+      },
+      "values": {
+        "review_plain_d4_d5_d6_d7": [
+          21.04,
+          63.1,
+          72.45,
+          81.62,
+          92.94
+        ],
+        "reasoning_plain_d4_d5_d6_d7": [
+          21.1,
+          61.63,
+          70.45,
+          75.11,
+          80.42
+        ],
+        "code_plain_d4_d5_d6_d7": [
+          21.15,
+          39.07,
+          40.05,
+          40.06,
+          39.95
+        ],
+        "clean_pairs": 3,
+        "median_improvement": 0.2766,
+        "ci": [
+          0.2748,
+          0.2844
+        ]
+      },
+      "verdict": "win",
+      "provenance": {
+        "kind": "ledger",
+        "experiment": "muse15-dflash2-depth",
+        "record": "1797987415951-4829-61"
+      },
+      "conditions": "the record is d7 against d5 on medium-review; reasoning is record 1797987171878-62772-61 (+14.6%), code 1797986986413-19796-61 (noise); no null floor for these workloads, so the 2.00% default floor applies; one decode digest per prompt across every arm",
+      "note": "block 7, the auto depth with the tile, stays. The model restates the prompt first, which drafts easily, so 128 tokens flatter reasoning and review"
+    },
+    {
+      "id": "museGlimmer.strips-2026-12-22",
+      "date": "2026-12-22",
+      "install": "muse15-dflash2",
+      "machine": "Apple M4 Max 36 GB",
+      "power": "ac",
+      "rev": "3953fc370 plus the uncommitted Muse DFlash2 port",
+      "metric": "decode_tok_s",
+      "workload": "tslab sweep: protocol short-explanation, 128 decode, context 4096, block 7",
+      "arms": {
+        "d7": {},
+        "strips": {
+          "env": {
+            "TURBOSPARK_INT4_STRIPS": "1"
+          }
+        }
+      },
+      "values": {
+        "d7_tok_s": 33.38,
+        "strips_tok_s": 37.71,
+        "clean_pairs": 3,
+        "median_improvement": 0.1298,
+        "ci": [
+          0.1239,
+          0.1314
+        ],
+        "d7_peak_mib": 570,
+        "strips_peak_mib": 17155
+      },
+      "verdict": "win",
+      "provenance": {
+        "kind": "ledger",
+        "experiment": "muse15-strips",
+        "record": "1797987631521-58275-16"
+      },
+      "conditions": "int4_strips asked for by name; no null floor in this experiment, so the 2.00% default floor applies; same decode digest in both arms",
+      "note": "opt-in on this family: 16.8 GiB of process memory against 0.6"
+    },
+    {
+      "id": "museGlimmer.dflash2-long-2026-12-22",
+      "date": "2026-12-22",
+      "install": "muse15-dflash2",
+      "machine": "Apple M4 Max 36 GB",
+      "power": "ac",
+      "rev": "3953fc370 plus the uncommitted Muse DFlash2 port",
+      "workload": "tslab sweep, d7 as baseline: protocol long-synthesis (2,916 prompt tokens), 512 decode, context 8192; also short-explanation",
+      "arms": {
+        "d7": {},
+        "plain": {}
+      },
+      "metric": "decode_tok_s",
+      "values": {
+        "long_plain_tok_s": 19.78,
+        "long_d7_tok_s": 50.34,
+        "short_plain_tok_s": 20.26,
+        "short_d5_tok_s": 30.05,
+        "short_d7_tok_s": 27.91,
+        "clean_pairs": 3,
+        "median_improvement": -0.6068,
+        "ci": [
+          -0.6093,
+          -0.6067
+        ]
+      },
+      "verdict": "loss",
+      "provenance": {
+        "kind": "ledger",
+        "experiment": "muse15-dflash2-long2",
+        "record": "1797991809511-53104-16"
+      },
+      "conditions": "the record is PLAIN against a d7 baseline, so the loss is plain decode's; short-explanation is record 1797991468987-98829-30 (plain -31.1%) and 1797991468991-98829-31 (d5 +4.1%, CI 1.4 to 12.7); default 2.00% floor; one decode digest per prompt across every arm",
+      "note": "the rows to quote for a whole reply: prose gains less over 512 tokens than over 128"
     }
   ],
   "open_questions": [
     "Steel prefill and the gqa decode kernel on Muse Glimmer 1.0: both are family defaults gated on 1.5 only, and 1.0's frozen quality row predates them",
     "QKV projection fusion on decode",
     "multi-row prefill attention: group 16 and a window start per row both need kernel work",
-    "the 2,048 budget against the 8,192 window under a chat workload"
+    "the 2,048 budget against the 8,192 window under a chat workload",
+    "DFlash2 blocks past 7: the drafter was trained at 16 rows, which is two 8-row tiles a verify"
   ],
   "traps": [
     "softcap 20 on the logits: a sampling change moves the distribution probe; declare dense_kl",
-    "group-16 geometry (32 q over 2 kv): the one-row GQA decode kernel serves it as two sub-groups of 8, but the multi-row kernel keeps its group <= 8 gate; builds from before the split measured barrier under attn_decode_kernel=gqa"
+    "group-16 geometry (32 q over 2 kv): the one-row GQA decode kernel serves it as two sub-groups of 8, but the multi-row kernel keeps its group <= 8 gate; builds from before the split measured barrier under attn_decode_kernel=gqa",
+    "dflash on this family needs the 8-row tile: int4_mma8=0 makes a drafted run slower than plain decode"
   ],
   "docs": [
+    "docs/DFLASH2.md",
     "docs/BENCHMARKS.md",
     "docs/POWER_BASELINE.md"
   ]

@@ -91,10 +91,10 @@ impl RealForwardRunner {
         let spec = TreeSpec::new(parent).map_err(RealForwardError::Unsupported)?;
         foundation::engaged!("dflash_tree");
         let d = self.real_dflash.as_ref().expect("checked above");
-        *d.batched.tree.borrow_mut() = Some(spec);
+        *d.verify_scratch()?.tree.borrow_mut() = Some(spec);
         let result = self.produce_batched(tokens, start_position, logits);
         let d = self.real_dflash.as_ref().expect("checked above");
-        *d.batched.tree.borrow_mut() = None;
+        *d.verify_scratch()?.tree.borrow_mut() = None;
         result
     }
 
@@ -137,7 +137,7 @@ impl RealForwardRunner {
             .as_ref()
             .ok_or_else(|| RealForwardError::Unsupported("not a Qwen install".to_string()))?;
         let shape = qwen.shape;
-        let gdn_tape = d.batched.verify_tape.as_ref().ok_or_else(|| {
+        let gdn_tape = d.verify_scratch()?.verify_tape.as_ref().ok_or_else(|| {
             RealForwardError::Unsupported("the DFlash2 verify scratch records no tape".to_string())
         })?;
         let rank1 = gdn_tape.rank1.as_ref().ok_or_else(|| {

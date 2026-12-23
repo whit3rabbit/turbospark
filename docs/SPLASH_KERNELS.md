@@ -29,9 +29,9 @@ and what does an M1 or M2 need from this engine.
 
 | # | Idea | Status |
 |---|---|---|
-| 1 | Weights in 64-row strips, for the INT4 tile | **Auto**, rearranged at open when memory allows: +10 to 13% DFlash2 decode, 16 GiB of process memory |
+| 1 | Weights in 64-row strips, for the INT4 tile | **Auto**, rearranged at open when memory allows: +10 to 13% DFlash2 decode, 16 GiB of process memory. Muse Glimmer 1.5 gains 13% and takes it only when asked by name |
 | 1b | The same for Qwen4's K-quant experts | Layout not adopted. Wider loads on today's layout get most of the gain and are the **default** ([QWEN4_EXP.md](QWEN4_EXP.md#weight-layout-for-the-matrix-unit-expert-pair-2026-12-22)) |
-| 2 | Flat verify only while a drafter is in use | **Default** for DFlash2 on dense Qwen: +10% decode at the median |
+| 2 | Flat verify only while a drafter is in use | **Default** for DFlash2 on dense Qwen (+10% decode at the median) and Muse Glimmer 1.5, where drafting loses to plain decode without it ([DFLASH2.md](DFLASH2.md), section 11) |
 | 3 | Report an aborted command buffer as an error | Adopted, every GPU |
 | 4 | Bound the length of a prefill command buffer | Adopted below Apple9 |
 | 5 | `precise::` trig in RoPE | Adopted below Apple9 |

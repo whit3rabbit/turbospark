@@ -132,12 +132,12 @@ fn deepseek2_gets_latent_projections_not_generic_attention() {
 }
 
 #[test]
-fn drafters_are_qwen_qwen4exp_inkling_and_mistral5_only() {
+fn drafters_are_qwen_qwen4exp_inkling_mistral5_and_muse_only() {
     for f in ModelFamily::ALL {
         let fa = facts(f);
         // Qwen's MTP head and DFlash2; qwen4_exp's grafted, opt-in MTP head;
         // Inkling 2's DSpark block drafter; mistral_large5's bundled, opt-in
-        // MTP head.
+        // MTP head; Muse Glimmer 1.5's DFlash2.
         let has = matches!(
             f,
             ModelFamily::QwenGdnDense
@@ -145,6 +145,7 @@ fn drafters_are_qwen_qwen4exp_inkling_and_mistral5_only() {
                 | ModelFamily::Qwen4Exp
                 | ModelFamily::Inkling2Loop
                 | ModelFamily::MistralLarge5
+                | ModelFamily::MuseGlimmer
         );
         assert_eq!(!fa.drafters.is_empty(), has, "{f:?}");
         if matches!(

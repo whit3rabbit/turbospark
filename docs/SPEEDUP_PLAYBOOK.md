@@ -1583,6 +1583,10 @@ lookup") so the next drafter is held to it from the start.
 6. **Count tokens, not stream chunks.** A speculative round commits several
    tokens in one event. Decode tok/s is generated tokens over the time from
    the first to the last token, with TTFT reported separately.
+7. **Time a whole reply, against true plain decode.** The first 128 tokens can be
+   the easy part: on Muse Glimmer 1.5, which restates the prompt, prose read 1.6x
+   there and 1.4x over 512. `dflash_generation_gate`'s sequential arm also feeds
+   the drafter, so its ratios read high.
 
 ### Checklist for a new or changed kernel
 
@@ -1966,10 +1970,12 @@ was measured on one.
 
 [SPLASH_KERNELS.md](SPLASH_KERNELS.md).
 
-- **Interleaved INT4 weights, the next lever for this family.** In 64-row strips
+- **Interleaved INT4 weights.** In 64-row strips
   the 8-row tile costs 1.01-1.04x a one-row GEMV, against about 1.25x, with the
   same bits, and a one-row GEMV on the strips is 2-4% faster than the shipped
-  one. Kernel bench only. It needs an install format.
+  one. Built the same day, rearranged at open instead of in the install
+  ([designs/int4-strips.md](designs/int4-strips.md)): +10 to 13% DFlash2 decode
+  on the 27B, and +13% on Muse Glimmer 1.5, where it is opt-in.
 - **Splash measured on this Mac**, same weights and drafter: still 1.2-1.4x ahead
   on decode, and 2.5x on a cold 2,940-token prompt (1.4x without its Neural
   Engine split).
@@ -1979,6 +1985,13 @@ was measured on one.
   step by about a fifth, so it is on for the length of a speculative run and off
   for every other request. Any kernel that helps verify and hurts plain decode can
   use the same switch (`SpeculativeProducer::set_speculating`).
+- **The same drafter design on Muse Glimmer 1.5.** Its plain decode is bound by
+  reading 16 GB of weights a token, so a drafter was the lever left. Same tokens,
+  1.4x on a 512-token prose reply and 2.5x after a 2,916-token prompt
+  ([DFLASH2.md](DFLASH2.md), section 11). A trunk with only a KV cache is the
+  cheap case to port: undoing a round is a rewind, with no recurrent state.
+  The tile is what makes it pay: with the GEMV the same rounds ran 23% slower
+  than plain decode.
 
 ## SPEEDUP-IMPROVE first pass (2026-11-26)
 

@@ -456,6 +456,9 @@ impl SpeculativeProducer for RealForwardRunner {
         let dflash = crate::families::qwen::dflash_chunked_prefill()
             && self.real_dflash.is_some()
             && self.real_mtp.is_none();
+        if self.real_muse.is_some() {
+            return dflash && self.prompt_vision.is_none();
+        }
         (mtp || dflash)
             && self.real_qwen.as_ref().is_some_and(|q| q.dense)
             && self.prompt_vision.is_none()
@@ -510,6 +513,13 @@ impl SpeculativeProducer for RealForwardRunner {
                 let result = self.prefill_chunk_real_mistral5(tokens, start_position, logits);
                 self.prefill_chunk_is_final = true;
                 result
+            } else if self.real_muse.is_some() {
+                self.prefill_chunk_real_muse_priming_dflash(
+                    tokens,
+                    start_position,
+                    logits,
+                    next_token.is_none(),
+                )
             } else if self.real_dflash.is_some() {
                 self.prefill_chunk_real_qwen_dense_priming_dflash(
                     tokens,
@@ -753,8 +763,10 @@ impl SpeculativeProducer for RealForwardRunner {
         // run without it. Inkling 2 keeps per-row conv-tail snapshots
         // instead (`families/inkling2/verify.rs`), and qwen4_exp re-runs the
         // kept rows without the output head (`families/qwen4/verify.rs`).
-        // mistral_large5 keeps per-row states (`families/mistral5/mtp.rs`).
-        self.real_qwen.is_some()
+        // mistral_large5 keeps per-row states (`families/mistral5/mtp.rs`),
+        // and Muse has only a KV cache to rewind.
+        self.real_muse.is_some()
+            || self.real_qwen.is_some()
             || self.real_inkling2.is_some()
             || self.real_mistral5.is_some()
             || self.qwen4_retains_on_rollback()

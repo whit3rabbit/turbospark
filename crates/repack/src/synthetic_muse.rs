@@ -152,6 +152,58 @@ pub fn build_synthetic_muse_glimmer_install(
     num_layers: i64,
     model_id: &str,
 ) -> Result<ArchConfig, Box<dyn std::error::Error>> {
+    write_install(dir, vocab_size, num_layers, model_id, false)
+}
+
+/// [`build_synthetic_muse_glimmer_install`] plus a DFlash2 drafter and its
+/// `dflash2/config.json`, shaped as Meta's published one is: the same tensors
+/// as the Qwen drafters, `rms_norm_eps` 1e-5 and the trunk's rope theta.
+pub fn build_synthetic_muse_glimmer_install_with_dflash(
+    dir: &std::path::Path,
+    vocab_size: i64,
+    num_layers: i64,
+    model_id: &str,
+) -> Result<ArchConfig, Box<dyn std::error::Error>> {
+    let drafter_layers = crate::synthetic_qwen::DFLASH_LAYERS;
+    if (num_layers as usize) < drafter_layers {
+        return Err(format!(
+            "the drafter taps {drafter_layers} trunk layers; num_layers is {num_layers}"
+        )
+        .into());
+    }
+    let arch = write_install(dir, vocab_size, num_layers, model_id, true)?;
+    let last = num_layers as usize - 1;
+    let taps: Vec<usize> = (0..drafter_layers)
+        .map(|i| i * last / (drafter_layers - 1))
+        .collect();
+    let config = serde_json::json!({
+        "architectures": ["DFlash2DraftModel"],
+        "dflash_config": {
+            "block_size": 16,
+            "mask_token_id": vocab_size - 1,
+            "target_layer_ids": taps,
+        },
+        "is_causal": false,
+        "num_hidden_layers": drafter_layers,
+        "rms_norm_eps": 1e-5,
+        "rope_parameters": {"rope_theta": ROPE_THETA, "rope_type": "default"},
+        "sliding_window": 2048,
+    });
+    std::fs::create_dir_all(dir.join("dflash2"))?;
+    std::fs::write(
+        dir.join("dflash2/config.json"),
+        serde_json::to_vec_pretty(&config)?,
+    )?;
+    Ok(arch)
+}
+
+fn write_install(
+    dir: &std::path::Path,
+    vocab_size: i64,
+    num_layers: i64,
+    model_id: &str,
+    with_dflash: bool,
+) -> Result<ArchConfig, Box<dyn std::error::Error>> {
     let arch = tiny_muse_glimmer_arch(vocab_size, num_layers);
     let vocab = vocab_size as usize;
     let q_dim = NUM_HEADS * HEAD_DIM;
@@ -257,6 +309,14 @@ pub fn build_synthetic_muse_glimmer_install(
         1.0,
         7,
     ));
+
+    if with_dflash {
+        ts.extend(crate::synthetic_qwen::dflash_drafter_tensors_at(
+            vocab,
+            HIDDEN,
+            crate::synthetic_qwen::DFLASH_LAYERS,
+        ));
+    }
 
     let blob = assemble_safetensors(&ts);
     let source = MemoryRangeSource::new(&blob);

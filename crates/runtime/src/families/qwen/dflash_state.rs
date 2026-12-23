@@ -87,11 +87,6 @@ pub const DFLASH_AUX_LAYERS: [usize; 5] = [5, 19, 33, 47, 61];
 /// FP16.
 pub const DFLASH_RESIDUAL_SCALE: f32 = 8.0;
 
-/// The RMS epsilon for the norms that read the SCALED residual stream, so
-/// they compute what the reference's unscaled norm computes.
-pub const DFLASH_RESIDUAL_EPS: f32 =
-    super::RMS_EPS / (DFLASH_RESIDUAL_SCALE * DFLASH_RESIDUAL_SCALE);
-
 /// The drafter's sliding window (all five layers are sliding_attention).
 pub const DFLASH_WINDOW: usize = 2048;
 
@@ -133,6 +128,9 @@ pub struct DflashConfig {
     pub mask_token: i32,
     /// `rope_parameters.rope_theta`.
     pub theta: f32,
+    /// `rms_norm_eps`: 1e-6 on the Qwen drafters, 1e-5 on Muse's. The Qwen
+    /// value where a sidecar does not state one.
+    pub rms_eps: f32,
     /// `num_hidden_layers`, cross-checked against the tensors.
     pub layers: usize,
 }
@@ -145,8 +143,15 @@ impl DflashConfig {
             aux_layers: DFLASH_AUX_LAYERS.to_vec(),
             mask_token: DFLASH_MASK_TOKEN,
             theta: DFLASH_THETA,
+            rms_eps: super::RMS_EPS,
             layers: DFLASH_LAYERS,
         }
+    }
+
+    /// The RMS epsilon for the norms that read the SCALED residual stream, so
+    /// they compute what the reference's unscaled norm computes.
+    pub(crate) fn residual_eps(&self) -> f32 {
+        self.rms_eps / (DFLASH_RESIDUAL_SCALE * DFLASH_RESIDUAL_SCALE)
     }
 
     /// Parses a published drafter `config.json` and checks it against the
@@ -182,6 +187,13 @@ impl DflashConfig {
             .or_else(|| v.get("rope_theta"))
             .and_then(|t| t.as_f64())
             .ok_or_else(|| bad("no rope_theta".into()))?;
+        let rms_eps = match v.get("rms_norm_eps") {
+            None => f64::from(super::RMS_EPS),
+            Some(e) => e
+                .as_f64()
+                .filter(|e| e.is_finite() && *e > 0.0)
+                .ok_or_else(|| bad(format!("rms_norm_eps {e}")))?,
+        };
         let layers = v
             .get("num_hidden_layers")
             .and_then(|n| n.as_u64())
@@ -226,12 +238,13 @@ impl DflashConfig {
             aux_layers,
             mask_token: mask as i32,
             theta: theta as f32,
+            rms_eps: rms_eps as f32,
             layers,
         })
     }
 
-    /// The install's sidecar if it has one, the 27B values on a dense trunk
-    /// that does not, an error on an MoE trunk that does not.
+    /// The install's sidecar if it has one, the 27B values on a dense Qwen
+    /// trunk that does not, an error on any other trunk that does not.
     pub fn for_install(
         install_dir: &std::path::Path,
         arch: &ArchConfig,
@@ -240,9 +253,9 @@ impl DflashConfig {
         match std::fs::read_to_string(&path) {
             Ok(json) => Self::parse(&json, arch),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                if arch.num_experts != 0 {
+                if arch.num_experts != 0 || arch.family == model_io::ModelFamily::MuseGlimmer {
                     return Err(RealForwardError::Unsupported(format!(
-                        "this MoE install carries a DFlash2 drafter but no {}; the drafter's \
+                        "this install carries a DFlash2 drafter but no {}; the drafter's \
                          taps and mask id are read from it (docs/DFLASH2.md)",
                         path.display()
                     )));
@@ -500,12 +513,17 @@ pub fn dflash_speculation_blocker(
     arch: &ArchConfig,
     has_drafter: bool,
 ) -> Option<String> {
+    // Muse Glimmer verifies on its own driver, whose rows sit at raw
+    // positions with or without an image, so a tower blocks nothing: the
+    // reply to an image prompt is text, and `verify_real_muse` refuses a row
+    // that is not.
+    let muse = arch.family == model_io::ModelFamily::MuseGlimmer;
     // The vision arm and its ordering mirror `speculation_blocker`'s exactly:
     // first, because every check below would wave a tower-carrying install
     // through into wrong numbers rather than an error. See that function's
     // comment for the full reasoning; the runner passes its own post-attach
     // `arch`, so a sidecar-attached trunk trips this arm too.
-    if arch.vision.is_active() {
+    if arch.vision.is_active() && !muse {
         return Some(format!(
             "{VISION_SPECULATION_BLOCKER_MARKER}: this runner has a vision tower, and the \
              batched verify embeds every row from the token table and rotates at the raw \
@@ -737,6 +755,24 @@ mod tests {
         assert_eq!(c.mask_token, 248_077);
         assert_eq!(c.layers, 6);
         assert_eq!(c.theta, 1e7);
+    }
+
+    // `meta-models/Muse-Glimmer-1.5-30B-assistant` (read 2026-12-22).
+    const MUSE15_CONFIG: &str = r#"{"dflash_config": {"block_size": 16,
+        "mask_token_id": 201818, "target_layer_ids": [1, 13, 25, 37, 49]},
+        "num_hidden_layers": 5, "sliding_window": 2048, "is_causal": false,
+        "rms_norm_eps": 1e-05,
+        "rope_parameters": {"rope_theta": 500000.0, "rope_type": "default"}}"#;
+
+    #[test]
+    fn the_muse_config_carries_its_own_epsilon_and_theta() {
+        let c = DflashConfig::parse(MUSE15_CONFIG, &trunk(52, 0)).unwrap();
+        assert_eq!((c.rms_eps, c.theta), (1e-5, 5e5));
+        assert_eq!(c.residual_eps(), 1e-5 / 64.0);
+        assert_eq!(DflashConfig::qwen38_27b().residual_eps(), 1e-6 / 64.0);
+        let zero = MUSE15_CONFIG.replace("1e-05", "0");
+        let msg = unsupported(DflashConfig::parse(&zero, &trunk(52, 0)));
+        assert!(msg.contains("rms_norm_eps"), "{msg}");
     }
 
     #[test]

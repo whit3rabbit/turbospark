@@ -283,7 +283,10 @@ pub use synthetic_model::{
     expert_up_proj_name, gate_proj_name, k_proj_name, o_proj_name, q_proj_name, router_name,
     tiny_gemma4_arch, up_proj_name,
 };
-pub use synthetic_muse::{build_synthetic_muse_glimmer_install, tiny_muse_glimmer_arch};
+pub use synthetic_muse::{
+    build_synthetic_muse_glimmer_install, build_synthetic_muse_glimmer_install_with_dflash,
+    tiny_muse_glimmer_arch,
+};
 pub use synthetic_qwen::{
     build_synthetic_fish_drama3_install, build_synthetic_qwen4_exp_decode_install,
     build_synthetic_qwen4_exp_decode_install_raw_router,

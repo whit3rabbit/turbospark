@@ -1,4 +1,5 @@
-//! The large INT4 matrices of a dense Qwen install with a DFlash2 drafter,
+//! The large INT4 matrices of a dense Qwen (or, asked for by name, Muse
+//! Glimmer) install with a DFlash2 drafter,
 //! rearranged at open into 64-row strips (`docs/designs/int4-strips.md`). The
 //! install's files are not touched. A front end asks with [`set_int4_strips`],
 //! `TURBOSPARK_INT4_STRIPS` overrides it, and an open nobody asked for keeps
@@ -118,7 +119,7 @@ pub(crate) fn decide(
     let reason = refusal(
         requested,
         idle,
-        || usable(arch, index, speculation, folded),
+        || usable(requested, arch, index, speculation, folded),
         index.header.resident_size,
         gpu::physical_memory(),
         gpu::committed_memory_bytes,
@@ -149,7 +150,10 @@ fn refusal(
         return Some("off".to_string());
     }
     if !usable() {
-        return Some("only dense Qwen models with DFlash2 on use it".to_string());
+        return Some(
+            "only dense Qwen models with DFlash2 on use it, and Muse Glimmer when asked by name"
+                .to_string(),
+        );
     }
     if requested == Int4Strips::On {
         let fits = model_io::LoadGuard::default().available(physical, 0) >= need;
@@ -182,6 +186,7 @@ fn refusal(
 /// Whether this open has a use for strips: tied to the 8-row tile being on
 /// for the drafter's runs, because nothing else gains from the layout.
 fn usable(
+    requested: Int4Strips,
     arch: &ArchConfig,
     index: &ResidentIndex,
     speculation: &DraftPolicies,
@@ -198,7 +203,13 @@ fn usable(
     // this says otherwise, and a front end may turn it on after the open.
     let ane = cfg!(feature = "ane-prefill")
         && env("TURBOSPARK_ANE_PREFILL_DFLASH").as_deref() == Some("1");
-    arch.family == model_io::ModelFamily::QwenGdnDense
+    let family = match arch.family {
+        model_io::ModelFamily::QwenGdnDense => true,
+        // No verdict of its own yet, so `Auto` leaves its weights alone.
+        model_io::ModelFamily::MuseGlimmer => requested == Int4Strips::On,
+        _ => false,
+    };
+    family
         && !folded
         && !matches!(speculation.mtp, MtpDraftPolicy::Fixed(_))
         && crate::families::qwen::install_has_dflash(index)

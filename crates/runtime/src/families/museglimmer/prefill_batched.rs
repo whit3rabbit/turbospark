@@ -25,13 +25,14 @@ use model_io::{ArchConfig, ResidentIndex};
 
 use super::layer_tensor;
 use super::state::{RealMuseState, POST_NORM_EPS, QK_SCALE_FACTOR, RMS_EPS};
+use crate::int4_strips::DTYPE_INT4_STRIPS;
 use crate::kv_write::{encode_attention_any, kv_write_target, KvHalf};
 use crate::real_forward::RealForwardRunner;
 use crate::real_forward_dispatch::encode_gemm_rows;
 use crate::real_forward_types::{
     DecodeScratch, RealForwardError, MAX_PREFILL_BATCH, QWEN_STEEL_PREFILL_BATCH,
 };
-use crate::real_forward_utils::{entry, norm_view};
+use crate::real_forward_utils::{entry, norm_view, ring_spans};
 use crate::resid_capture::encode_resid_capture;
 use crate::steering::encode_steering;
 
@@ -67,6 +68,43 @@ pub(crate) struct MuseBatchScratch {
     ffn_out: gpu::MetalBuffer,
 }
 
+impl MuseBatchScratch {
+    pub(super) fn new(
+        context: &gpu::MetalContext,
+        arch: &ArchConfig,
+        rows: usize,
+        steel: bool,
+    ) -> Self {
+        let hidden = arch.hidden_size as usize;
+        let inter = arch.intermediate_size as usize;
+        let q_dim = arch.num_heads as usize * arch.full_head_dim as usize;
+        let buffer = |dim: usize| context.new_output_buffer((dim.max(1) * rows * 2) as u64);
+        Self {
+            rows,
+            steel,
+            normed: buffer(hidden),
+            q: buffer(q_dim),
+            gate: buffer(q_dim),
+            attn_out: buffer(q_dim),
+            o: buffer(hidden),
+            o_normed: buffer(hidden),
+            ffn_gate: buffer(inter),
+            ffn_up: buffer(inter),
+            ffn_act: buffer(inter),
+            ffn_out: buffer(hidden),
+        }
+    }
+
+    pub(super) fn rows(&self) -> usize {
+        self.rows
+    }
+
+    /// The transient the verify's final norm writes into.
+    pub(super) fn normed(&self) -> &gpu::MetalBuffer {
+        &self.normed
+    }
+}
+
 impl RealForwardRunner {
     /// Which arm the next prefill chunk runs. Forced
     /// (`TURBOSPARK_BATCHED_GEMV=1`) refuses BY NAME where the batched arm
@@ -89,7 +127,7 @@ impl RealForwardRunner {
     }
 
     /// Why the batched arm cannot serve this install, or `None` if it can.
-    pub(super) fn muse_batched_refusal(&self) -> Option<String> {
+    pub(crate) fn muse_batched_refusal(&self) -> Option<String> {
         let arch = &self.arch;
         if self.context.int4_mma8() == gpu::Int4Mma8Mode::Verify {
             return Some("TURBOSPARK_INT4_MMA8=verify makes M-row kernels drift".into());
@@ -100,6 +138,9 @@ impl RealForwardRunner {
             return Some("the FFN activation census runs per token".into());
         }
         let kv_bytes = arch.num_full_kv_heads as usize * arch.full_head_dim as usize * 2;
+        // Weights in strips have the tile and Steel, and no batched GEMV.
+        let strips =
+            self.context.int4_mma8() != gpu::Int4Mma8Mode::Off || self.muse_steel_rows().is_some();
         for layer in 0..arch.num_layers as usize {
             // A quantized layer stages ONE row; an M-row projection needs M
             // consecutive FP16 slots.
@@ -124,7 +165,11 @@ impl RealForwardRunner {
                     return Some(format!("tensor {name} is not resident"));
                 };
                 // The dtypes `encode_gemm_any` serves.
-                if !matches!(e.dtype, 1 | 4 | 5 | 6 | 7 | 8 | 13 | 15 | 16) {
+                let served = match e.dtype {
+                    DTYPE_INT4_STRIPS => strips,
+                    dtype => matches!(dtype, 1 | 4 | 5 | 6 | 7 | 8 | 13 | 15 | 16),
+                };
+                if !served {
                     return Some(format!(
                         "tensor {name} (dtype {}) has no M-row kernel",
                         e.dtype
@@ -164,7 +209,8 @@ impl RealForwardRunner {
                 rows = rows.min((ring + 1).saturating_sub(window));
             }
             let int4 = PROJECTIONS.iter().all(|suffix| {
-                entry(&self.index, &layer_tensor(layer, suffix)).is_ok_and(|e| e.dtype == 4)
+                entry(&self.index, &layer_tensor(layer, suffix))
+                    .is_ok_and(|e| matches!(e.dtype, 4 | DTYPE_INT4_STRIPS))
             });
             if !int4 {
                 return None;
@@ -179,31 +225,18 @@ impl RealForwardRunner {
         let steel_rows = self.muse_steel_rows();
         let steel = steel_rows.is_some();
         let width = steel_rows.unwrap_or(MAX_PREFILL_BATCH);
-        let hidden = self.arch.hidden_size as usize;
-        let inter = self.arch.intermediate_size as usize;
-        let q_dim = self.arch.num_heads as usize * self.arch.full_head_dim as usize;
-        let context = &self.context;
         let muse = self
             .real_muse
             .as_mut()
             .ok_or_else(|| RealForwardError::Unsupported("not a muse_glimmer install".into()))?;
         let current = muse.prefill_batch.as_ref().map(|b| (b.rows, b.steel));
         if current != Some((width, steel)) {
-            let rows = |dim: usize| context.new_output_buffer((dim.max(1) * width * 2) as u64);
-            muse.prefill_batch = Some(MuseBatchScratch {
-                rows: width,
+            muse.prefill_batch = Some(MuseBatchScratch::new(
+                &self.context,
+                &self.arch,
+                width,
                 steel,
-                normed: rows(hidden),
-                q: rows(q_dim),
-                gate: rows(q_dim),
-                attn_out: rows(q_dim),
-                o: rows(hidden),
-                o_normed: rows(hidden),
-                ffn_gate: rows(inter),
-                ffn_up: rows(inter),
-                ffn_act: rows(inter),
-                ffn_out: rows(hidden),
-            });
+            ));
         }
         Ok(width)
     }
@@ -215,6 +248,7 @@ pub(super) struct LayerBatch<'a> {
     pub(super) index: &'a ResidentIndex,
     pub(super) arch: &'a ArchConfig,
     pub(super) muse: &'a RealMuseState,
+    pub(super) batch: &'a MuseBatchScratch,
     pub(super) scratch: &'a DecodeScratch,
     pub(super) kv: &'a gpu::KvCacheManager,
     pub(super) steering: Option<&'a crate::steering::SteeringState>,
@@ -235,6 +269,7 @@ pub(super) fn encode_layer_batched(
         index,
         arch,
         muse,
+        batch,
         scratch,
         kv,
         layer,
@@ -242,10 +277,6 @@ pub(super) fn encode_layer_batched(
         m,
         ..
     } = *l;
-    let batch = muse
-        .prefill_batch
-        .as_ref()
-        .expect("ensure_muse_prefill_batch ran before the batched arm");
     debug_assert!(m <= batch.rows, "{m} rows in a {}-row scratch", batch.rows);
     let hidden = arch.hidden_size as usize;
     let inter = arch.intermediate_size as usize;
@@ -261,7 +292,8 @@ pub(super) fn encode_layer_batched(
                 rows: usize,
                 cols: usize,
                 x: (&gpu::MetalBuffer, u64),
-                y: (&gpu::MetalBuffer, u64)| {
+                y: (&gpu::MetalBuffer, u64),
+                m: usize| {
         encode_gemm_rows(
             context,
             pass,
@@ -306,10 +338,17 @@ pub(super) fn encode_layer_batched(
         RMS_EPS,
     )?;
 
-    // K and V go straight into M consecutive cache slots; the driver cuts
-    // the batch where a ring would wrap.
-    let (k_buf, k_off) = kv_write_target(kv, scratch, KvHalf::K, layer, start_position);
-    let (v_buf, v_off) = kv_write_target(kv, scratch, KvHalf::V, layer, start_position);
+    // K and V go straight into consecutive cache slots, so a batch that
+    // crosses a ring's wrap writes two runs. Prefill cuts its batches there
+    // and always has one; a verify cannot.
+    let spans = match kv.ring_capacity(layer) {
+        0 => [(0, m), (m, 0)],
+        ring => ring_spans(ring, start_position, m),
+    };
+    let spans = || spans.into_iter().filter(|s| s.1 > 0);
+    let slot = |half: KvHalf, first: usize| {
+        kv_write_target(kv, scratch, half, layer, start_position + first)
+    };
     let normed = (&batch.normed, 0);
     gemm(
         context,
@@ -318,23 +357,17 @@ pub(super) fn encode_layer_batched(
         hidden,
         normed,
         (&batch.q, 0),
+        m,
     )?;
-    gemm(
-        context,
-        "self_attn.k_proj.weight",
-        kv_dim,
-        hidden,
-        normed,
-        (k_buf, k_off),
-    )?;
-    gemm(
-        context,
-        "self_attn.v_proj.weight",
-        kv_dim,
-        hidden,
-        normed,
-        (v_buf, v_off),
-    )?;
+    for (suffix, half) in [
+        ("self_attn.k_proj.weight", KvHalf::K),
+        ("self_attn.v_proj.weight", KvHalf::V),
+    ] {
+        for (first, count) in spans() {
+            let x = (&batch.normed, row(hidden, first));
+            gemm(context, suffix, kv_dim, hidden, x, slot(half, first), count)?;
+        }
+    }
     gemm(
         context,
         "self_attn.gate_proj.weight",
@@ -342,16 +375,18 @@ pub(super) fn encode_layer_batched(
         hidden,
         normed,
         (&batch.gate, 0),
+        m,
     )?;
 
     // No-scale per-head norms on q and k (not v), one head per threadgroup,
     // so M rows are M times the heads of one.
-    for (data, heads) in [
-        ((&batch.q, 0u64), num_heads * m as u32),
-        ((k_buf, k_off), num_kv * m as u32),
-    ] {
+    let no_scale = |context: &mut gpu::MetalContext, data: (&gpu::MetalBuffer, u64), heads| {
         gpu::encode_rms_norm_no_scale_perhead(context, pass, data, data, heads, head_dim, RMS_EPS)
-            .map_err(gpu_err)?;
+            .map_err(gpu_err)
+    };
+    no_scale(context, (&batch.q, 0), num_heads * m as u32)?;
+    for (first, count) in spans() {
+        no_scale(context, slot(KvHalf::K, first), num_kv * count as u32)?;
     }
     gpu::encode_scalar_mul(
         context,
@@ -370,19 +405,27 @@ pub(super) fn encode_layer_batched(
         == 1;
     if !is_full {
         let theta = arch.rope_theta as f32;
-        for (data, heads) in [((&batch.q, 0u64), num_heads), ((k_buf, k_off), num_kv)] {
+        let rope = |context: &mut gpu::MetalContext,
+                    data: (&gpu::MetalBuffer, u64),
+                    first: usize,
+                    count: usize,
+                    heads: u32| {
             gpu::encode_rope_proportional_neox_rows(
                 context,
                 pass,
                 data,
-                start_position as u32,
-                m as u32,
+                (start_position + first) as u32,
+                count as u32,
                 heads,
                 head_dim,
                 muse.rotated_pairs,
                 theta,
             )
-            .map_err(gpu_err)?;
+            .map_err(gpu_err)
+        };
+        rope(context, (&batch.q, 0), 0, m, num_heads)?;
+        for (first, count) in spans() {
+            rope(context, slot(KvHalf::K, first), first, count, num_kv)?;
         }
     }
 
@@ -434,6 +477,7 @@ pub(super) fn encode_layer_batched(
         q_dim,
         (&batch.attn_out, 0),
         (&batch.o, 0),
+        m,
     )?;
 
     // Sandwich tail, half one.
@@ -468,6 +512,7 @@ pub(super) fn encode_layer_batched(
         hidden,
         ffn_in,
         (&batch.ffn_gate, 0),
+        m,
     )?;
     gemm(
         context,
@@ -476,6 +521,7 @@ pub(super) fn encode_layer_batched(
         hidden,
         ffn_in,
         (&batch.ffn_up, 0),
+        m,
     )?;
     gpu::encode_silu_mul(
         context,
@@ -493,6 +539,7 @@ pub(super) fn encode_layer_batched(
         inter,
         (&batch.ffn_act, 0),
         (&batch.ffn_out, 0),
+        m,
     )?;
 
     // Sandwich tail, half two.
