@@ -350,6 +350,39 @@ fn a_text_install_is_deleted_with_its_row_and_marker_entry() {
     );
 }
 
+/// What a pull killed during a graft left beside an install goes with it, on
+/// a drive and on This Mac. A link of the same name and a lookalike stay.
+#[test]
+fn an_interrupted_grafts_folders_are_deleted_with_the_install() {
+    for place in [Place::Library, Place::ThisMac] {
+        let fx = Fixture::new();
+        let outside = fx.outside("outside");
+        let outside_before = tree(&outside);
+        let qwen = fx.text(place, "qwen", None);
+        let beside = |name: &str| PathBuf::from(format!("{}.{name}", qwen.dir.display()));
+        fx.fill(&beside("trunk-ranges"), "ranges");
+        fx.fill(&beside("mtp-graft"), "graft");
+        fx.fill(&beside("trunk-ranges-notes"), "mine");
+        symlink(&outside, beside("mtp-graft.partial")).unwrap();
+
+        fx.store.delete_install(&qwen.id, &fx.env).unwrap();
+
+        assert!(is_gone(&qwen.dir));
+        assert_eq!(fx.recorded(), Vec::<String>::new());
+        assert_eq!(
+            names(qwen.dir.parent().unwrap()),
+            [
+                "qwen.gturbo.mtp-graft.partial",
+                "qwen.gturbo.trunk-ranges-notes"
+            ]
+        );
+        assert_eq!(tree(&outside), outside_before);
+        if place == Place::Library {
+            assert_eq!(names(&fx.staging()), Vec::<String>::new());
+        }
+    }
+}
+
 /// A vision tower is its own install in the text folder, under its own
 /// suffix. Deleting it removes that folder and nothing else: not a text
 /// install, and not an unrecorded folder named for the tower's alias.

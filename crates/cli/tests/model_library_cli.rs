@@ -881,16 +881,29 @@ fn out_into_a_folder_with_foreign_files_is_refused_before_any_network_request() 
     assert_eq!(fs::read(user.join("notes.txt")).unwrap(), b"mine");
     assert!(user.join("photos").is_dir());
 
+    // Only the record's own names pass, not a name that starts like one.
+    let near = fixture.base.join("near-miss");
+    fs::create_dir_all(&near).unwrap();
+    fs::write(near.join(".resume-provenance.json.bak"), b"mine").unwrap();
+    let outcome = pull(&near);
+    assert_eq!(outcome.code, 2, "{}", outcome.stderr);
+    assert_eq!(hub.connections(), 0, "a refused --out reached the network");
+
     // Leftovers of an interrupted pull, and a finished install with extra
     // files, both pass the guard and go on to the (dead) hub.
     let leftovers = fixture.base.join("interrupted");
     fs::create_dir_all(leftovers.join(".download-cache")).unwrap();
     fs::write(leftovers.join("tokenizer.json"), b"{}").unwrap();
+    // A GGUF pull stopped mid-weights, whose finished layers the retry reuses.
+    let resumable = fixture.base.join("interrupted-gguf");
+    fs::create_dir_all(resumable.join("packed_experts")).unwrap();
+    fs::write(resumable.join(".resume-provenance.json"), b"{}").unwrap();
+    fs::write(resumable.join(".resume-provenance.json.tmp"), b"{").unwrap();
     let installed = fixture.base.join("installed");
     fs::create_dir_all(installed.join("packed_experts")).unwrap();
     fs::write(installed.join("manifest.json"), b"{}").unwrap();
     fs::write(installed.join("notes.txt"), b"x").unwrap();
-    for dir in [leftovers, installed] {
+    for dir in [leftovers, resumable, installed] {
         let before = hub.connections();
         let outcome = pull(&dir);
         assert!(
@@ -1849,6 +1862,51 @@ fn checking_a_model_on_an_unplugged_library_names_the_drive_to_connect() {
     );
 }
 
+/// `path` for a model on an unplugged drive names the drive. "Not installed.
+/// Pull it first" would have the user download a second copy.
+#[test]
+fn path_of_a_model_on_an_unplugged_library_names_the_drive_to_connect() {
+    let fixture = Fixture::new("path-unplugged");
+    fixture.add("T7", "T7");
+    let root = fixture.volume("T7").join("TurboSpark");
+    let id = fixture.id_of("T7");
+    let text = text_row(
+        "qq-away",
+        &root.join("text").join("qq-away.gturbo"),
+        Some((&id, "text/qq-away.gturbo")),
+    );
+    let mut audio = text_row(
+        "qq-voice",
+        &root.join("audio").join("qq-voice"),
+        Some((&id, "audio/qq-voice")),
+    );
+    audio["modality"] = serde_json::json!("audio");
+    fixture.write_rows(&[text, audio]);
+    fs::remove_dir_all(fixture.volume("T7")).unwrap();
+
+    for alias in ["qq-away", "qq-voice"] {
+        let outcome = fixture.run(&["path", alias]);
+        assert_eq!(outcome.code, 1, "{}", outcome.stderr);
+        assert_eq!(outcome.stdout, "", "a script would use it as the path");
+        assert!(
+            outcome.stderr.contains(&connect_t7(alias)),
+            "{}",
+            outcome.stderr
+        );
+        assert!(
+            !outcome.stderr.contains("not installed"),
+            "{}",
+            outcome.stderr
+        );
+    }
+    let unknown = fixture.run(&["path", "qq-nothing"]);
+    assert!(
+        unknown.stderr.contains("not installed"),
+        "{}",
+        unknown.stderr
+    );
+}
+
 /// After the library's drive mounts under a new name, its alias opens where
 /// the library is now, not at the recorded path. The folder holds no model,
 /// so the run fails reading the manifest at the path it resolved, which is
@@ -2330,6 +2388,121 @@ fn an_image_pull_removes_the_source_folders_older_builds_abandoned() {
     expected.push("pic.gturbo".to_string());
     expected.sort();
     assert_eq!(names_in(&image), expected);
+}
+
+/// A stopped pull that is never repeated can hold the whole model. The user
+/// is told where it is and how large, and `rm` clears it.
+#[test]
+fn a_stopped_image_pull_is_named_and_removed_by_rm() {
+    let fixture = Fixture::new("image-stopped");
+    let hub = hub_that_stops_an_image_pull(&fixture);
+    let (code, stderr) = pull_pic(&fixture, &hub);
+    assert_eq!(code, 1, "{stderr}");
+    let image = fixture.home.join("models").join("image");
+    let source = image.join(format!(".pic.{REVISION}.image-source-cli"));
+    assert!(source.is_dir());
+    let started = format!("downloading into {}", source.display());
+    let kept = format!("is kept in {}", source.display());
+    assert!(stderr.contains(&started), "{stderr}");
+    let note = stderr.lines().find(|line| line.contains(&kept));
+    assert!(note.is_some_and(|line| line.contains("B)")), "{stderr}");
+
+    // Another alias's, and a name that is not one of ours.
+    let others = [
+        format!(".pic2.{REVISION}.image-source-cli"),
+        ".pic.notes.image-source-cli".to_string(),
+    ];
+    for name in &others {
+        fs::create_dir_all(image.join(name)).unwrap();
+    }
+    let held = fs::File::open(&source).unwrap();
+    held.try_lock().unwrap();
+    let busy = fixture.run(&["rm", "pic", "--yes"]);
+    assert_eq!(busy.code, 1, "{}", busy.stderr);
+    assert!(source.is_dir(), "a pull in progress lost its folder");
+    drop(held);
+
+    let removed = fixture.run(&["rm", "pic", "--yes"]);
+    assert_eq!(removed.code, 0, "{}", removed.stderr);
+    let mut expected = others.to_vec();
+    expected.sort();
+    assert_eq!(names_in(&image), expected);
+}
+
+/// `rm` of an alias whose audio model is on an unplugged drive names the drive.
+/// It does not delete a stopped image download of the same name instead.
+#[cfg(target_os = "macos")]
+#[test]
+fn rm_of_an_unplugged_audio_model_keeps_an_image_download_of_its_name() {
+    let fixture = Fixture::new("image-stopped-audio");
+    fixture.add("T7", "T7");
+    let root = fixture.volume("T7").join("TurboSpark");
+    let id = fixture.id_of("T7");
+    let mut audio = text_row(
+        "pic",
+        &root.join("audio").join("pic"),
+        Some((&id, "audio/pic")),
+    );
+    audio["modality"] = serde_json::json!("audio");
+    fixture.write_rows(&[audio]);
+    fs::remove_dir_all(fixture.volume("T7")).unwrap();
+    let image = fixture.home.join("models").join("image");
+    let kept = image.join(format!(".pic.{REVISION}.image-source-cli"));
+    fs::create_dir_all(&kept).unwrap();
+
+    let outcome = fixture.run(&["rm", "pic", "--yes"]);
+    assert_eq!(outcome.code, 1, "{}", outcome.stderr);
+    assert!(outcome.stderr.contains("T7"), "{}", outcome.stderr);
+    assert!(kept.is_dir());
+}
+
+/// Installing a model supersedes the stopped download of another revision of
+/// it, which nothing would ever resume.
+#[test]
+fn an_image_pull_removes_a_stopped_download_of_another_revision() {
+    let fixture = Fixture::new("image-superseded");
+    let hub = hub_that_stops_an_image_pull(&fixture);
+    let image = fixture.home.join("models").join("image");
+    let old = |commit: char| {
+        let name = format!(".pic.{}.image-source-cli", String::from(commit).repeat(40));
+        fs::create_dir_all(image.join(&name)).unwrap();
+        name
+    };
+    let (stale, held) = (old('b'), old('c'));
+    let foreign = ".pic.notes.image-source-cli".to_string();
+    fs::create_dir_all(image.join(&foreign)).unwrap();
+    // A failed pull removes none of them.
+    let (code, stderr) = pull_pic(&fixture, &hub);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(image.join(&stale).is_dir());
+
+    let lock = fs::File::open(image.join(&held)).unwrap();
+    lock.try_lock().unwrap();
+    *hub.withheld.lock().unwrap() = None;
+    let (code, stderr) = pull_pic(&fixture, &hub);
+    assert_eq!(code, 0, "{stderr}");
+    let mut expected = vec![held, foreign, "pic.gturbo".to_string()];
+    expected.sort();
+    assert_eq!(names_in(&image), expected);
+}
+
+/// A pull killed while it grafts a head leaves a trunk folder with no row and
+/// the trunk's downloaded ranges beside it. `rm` clears both.
+#[test]
+fn rm_of_a_killed_graft_removes_what_it_left_beside_the_model() {
+    let fixture = Fixture::new("rm-graft");
+    let text = fixture.home.join("models").join("text");
+    let dir = text.join("qq-graft.gturbo");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("manifest.json"), b"{}").unwrap();
+    for name in ["trunk-ranges", "mtp-graft", "mtp-graft.partial", "notes"] {
+        let folder = text.join(format!("qq-graft.gturbo.{name}"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("data"), [0u8; 4096]).unwrap();
+    }
+    let removed = fixture.run(&["rm", "qq-graft", "--yes"]);
+    assert_eq!(removed.code, 0, "{}", removed.stderr);
+    assert_eq!(names_in(&text), ["qq-graft.gturbo.notes"]);
 }
 
 /// Two pulls of one model would share the source folder, so the second is

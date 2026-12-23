@@ -19,7 +19,9 @@
 use super::transfer::{create_private_dir, install_path};
 use super::{new_library_id, Availability, LibraryRegistry, LocationEnv, INTERNAL_LIBRARY_ID};
 use crate::store::{external_library, install_in};
-use crate::{InstalledEntry, InstalledModel, ModelModality, Store, StoreError};
+use crate::{
+    interrupted_graft_leftovers, InstalledEntry, InstalledModel, ModelModality, Store, StoreError,
+};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
@@ -59,6 +61,9 @@ impl Store {
     /// folder, or a custom location that holds nothing the store manages: not
     /// the home or the models folder, another install, or a library. A row
     /// whose folder is gone is forgotten.
+    ///
+    /// What a pull killed part way left beside the folder
+    /// ([`interrupted_graft_leftovers`]) is removed with it.
     ///
     /// `env` locates libraries, as for [`Store::forget_install`], which this
     /// runs. Audio installs have their own receipt-checked delete.
@@ -170,10 +175,16 @@ impl Store {
             path: root.join(&own),
             ..row.clone()
         };
+        // What a killed pull left beside it goes too: nothing else names it.
+        let mut folders: Vec<PathBuf> = interrupted_graft_leftovers(&root.join(&own))
+            .iter()
+            .filter_map(|path| path.strip_prefix(&root).ok().map(Path::to_path_buf))
+            .collect();
+        folders.insert(0, own);
         delete_through_tombstone(
             self,
             &root,
-            &[own],
+            &folders,
             || self.forget_install(&entry.install_id, env),
             || {
                 let _ = self.record_in_library(std::slice::from_ref(&restored), env);
@@ -199,6 +210,13 @@ impl Store {
                 fs::remove_dir_all(path).map_err(|error| {
                     StoreError::Io(format!("failed to remove {}: {error}", path.display()))
                 })?;
+                // What a killed pull left beside it: nothing else names it, and
+                // it can be as large as the model.
+                for leftover in interrupted_graft_leftovers(path) {
+                    fs::remove_dir_all(&leftover).map_err(|error| {
+                        StoreError::Io(format!("failed to remove {}: {error}", leftover.display()))
+                    })?;
+                }
                 self.forget_install(&entry.install_id, env)
             }
         }

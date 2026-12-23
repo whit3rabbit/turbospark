@@ -19,9 +19,9 @@ Subcommand implementations for the `turbospark-model` binary. Each module prints
 
 ## Invariants
 - Decisions live in `catalog`; this module only renders them [mod.rs module doc].
-- Image staging has one fixed name per alias and revision, locked for the pull. On This Mac a failed or interrupted download keeps it, so the next pull reuses its range cache. In a library it is always cleared first, never followed, because a drive is untrusted [image_source.rs:claim].
+- Image staging has one fixed name per alias and revision, locked for the pull. On This Mac a failed or interrupted download keeps it, so the next pull reuses its range cache. Two things remove a kept one: installing the alias at another revision, and `rm` of an alias that names no text or audio install [image_source.rs:remove_kept]. In a library it is always cleared first, never followed, because a drive is untrusted [image_source.rs:claim].
 - `pull-image` settles that its destination is free before any request [mod.rs:clear_image_destination].
-- `rm` of a recorded text install goes through `Store::delete_install`, so a library's marker loses the row too and only the alias's own folder is deleted. A missing install is only forgotten, and an unplugged one names its library [mod.rs:remove], [audio.rs:remove_audio].
+- `rm` of a recorded text install goes through `Store::delete_install`, so a library's marker loses the row too and only the alias's own folder is deleted, with what a killed head graft left beside it (`catalog::interrupted_graft_leftovers`). A missing install is only forgotten, and an unplugged one names its library [mod.rs:remove], [audio.rs:remove_audio].
 - Text from a drive's marker (names, kinds, dates, paths) is escaped before printing [library.rs:clean].
 - Moves use the absolute `/bin/df` so PATH cannot substitute a program [transfer.rs:DF].
 - Move kinds are limited to text, vision, audio, image [transfer.rs:KINDS].

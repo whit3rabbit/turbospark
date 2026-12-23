@@ -4,10 +4,10 @@
 //! it along (1.1). "This Mac" is implicit: it is never written into the
 //! `libraries` array, only its default flag is, as `internal_is_default`.
 //!
-//! The CLI and the app both write the list, and `std` file locking needs a
-//! newer Rust than the MSRV, so every write re-reads the file just before
-//! its rename and applies only its own change to that fresh copy. A write
-//! from another process is then lost only if it lands inside that window.
+//! The CLI and the app both write the list, and no lock covers it, so every
+//! write re-reads the file just before its rename and applies only its own
+//! change to that fresh copy. A write from another process is then lost only
+//! if it lands inside that window.
 
 use super::locate::{locate, Located, SharedMountTable};
 use super::marker::{replace_file, validate_id, validate_relative_path};

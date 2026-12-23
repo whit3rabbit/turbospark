@@ -21,6 +21,11 @@ fn staging_for(dir: &Path) -> PathBuf {
     PathBuf::from(format!("{}.mtp-graft", dir.display()))
 }
 
+/// Where the repack crate builds the graft before it renames it to `staging`.
+fn partial_for(staging: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.partial", staging.display()))
+}
+
 /// Where the trunk's network ranges wait while a head is grafted onto the
 /// trunk in `dir`: a sibling, so the graft does not clone them. While it
 /// exists, `dir` holds a trunk still missing its head, not an install, which
@@ -39,7 +44,7 @@ pub(crate) fn graft_head_into(
     progress: &mut impl FnMut(&str),
 ) -> Result<(), String> {
     let staging = staging_for(dir);
-    let partial = PathBuf::from(format!("{}.partial", staging.display()));
+    let partial = partial_for(&staging);
     // Leftovers of an earlier interrupted pull of this same install. Both
     // names derive from `dir`, so nothing else owns them.
     for stale in [&staging, &partial] {
@@ -133,6 +138,18 @@ pub fn restore_interrupted_graft(dir: &Path) -> Result<bool, String> {
             .map_err(|e| format!("clearing {}: {e}", parked.display()))?;
     }
     Ok(true)
+}
+
+/// The folders a pull killed during a graft into `dir` can leave beside it:
+/// the parked ranges and the graft's own staging. Each can be as large as the
+/// trunk. Only exact names, and only plain folders: a link is not ours.
+pub fn interrupted_graft_leftovers(dir: &Path) -> Vec<PathBuf> {
+    let staging = staging_for(dir);
+    let partial = partial_for(&staging);
+    [parked_ranges_for(dir), staging, partial]
+        .into_iter()
+        .filter(|path| std::fs::symlink_metadata(path).is_ok_and(|found| found.is_dir()))
+        .collect()
 }
 
 fn remove_manifest(dir: &Path) -> Result<(), String> {

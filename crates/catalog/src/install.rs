@@ -462,21 +462,34 @@ fn install_with_selected_files(
         human_bytes(plan.install_bytes),
     ));
 
+    let pinned = plan
+        .vision_only
+        .then(|| pin_vision_plan(plan, client, cancel))
+        .transpose()?;
+
     // Step 1, and it is first on purpose: see the module header. A
     // vision-tower install fetches the same two files (`preprocessor_config
     // .json`, `config.json`) through this call -- they are its
     // `sidecar_files` -- but needs no tokenizer verification, since a tower
     // has no tokenizer.
     fetch_sidecars(
-        plan,
+        pinned.as_ref().unwrap_or(plan),
         dir,
         client,
         &mut progress,
         byte_progress.as_ref(),
         cancel,
     )?;
-    if plan.vision_only {
-        return install_vision_only(plan, dir, client, &mut progress, byte_progress, cancel);
+    if let Some(pinned) = &pinned {
+        return install_vision_only(
+            plan,
+            &pinned.weights,
+            dir,
+            client,
+            &mut progress,
+            byte_progress,
+            cancel,
+        );
     }
     verify_tokenizer(dir, &mut progress)?;
 
@@ -530,6 +543,28 @@ fn install_with_selected_files(
     Ok(Installed { model, arch })
 }
 
+/// `plan` with its repositories at the commit each names now. A branch can
+/// move between requests, and a tower whose config and shards come from two
+/// commits still loads. The caller keeps the plan it passed, so the recorded
+/// row still names the revision it asked for.
+fn pin_vision_plan(
+    plan: &InstallPlan,
+    client: &Client,
+    cancel: Option<&CancelFlag>,
+) -> Result<InstallPlan, String> {
+    let weights = client.pin_revision(&plan.weights, cancel)?;
+    let sidecars = if plan.sidecars == plan.weights {
+        weights.clone()
+    } else {
+        client.pin_revision(&plan.sidecars, cancel)?
+    };
+    Ok(InstallPlan {
+        weights,
+        sidecars,
+        ..plan.clone()
+    })
+}
+
 /// The vision-tower branch of [`install_with_byte_progress`]: stream the
 /// tower through [`crate::stream::stream_vision_sidecar`] and verify the
 /// result through [`model_io::load_vision_sidecar`] rather than through
@@ -541,6 +576,7 @@ fn install_with_selected_files(
 /// hidden size agrees with the manifest's own).
 fn install_vision_only(
     plan: &InstallPlan,
+    pinned: &RepoRef,
     dir: &Path,
     client: &Client,
     progress: &mut impl FnMut(&str),
@@ -548,6 +584,7 @@ fn install_vision_only(
     cancel: Option<&CancelFlag>,
 ) -> Result<Installed, String> {
     let vision = crate::stream::stream_vision_sidecar(
+        pinned,
         &plan.weights,
         dir,
         plan.vision_file.as_deref(),
@@ -1251,6 +1288,48 @@ mod vision_gate_tests {
         model.sidecars.files = vec!["tokenizer.json".to_string()];
         let plan = InstallPlan::from_entry(&model);
         assert!(!plan.vision_only);
+    }
+
+    /// `main` can move while a tower installs, so the config, the preprocessor
+    /// and every shard come from the commit it named first. The fixture serves
+    /// files at that commit only.
+    #[test]
+    fn a_floating_vision_tower_pull_reads_every_file_at_one_commit() {
+        use crate::gguf_source::tests::{fixture_server, set_endpoint, ENDPOINT_LOCK};
+
+        let _lock = ENDPOINT_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let checkpoint = repack::synthetic_llava_next_checkpoint(64);
+        let server = fixture_server(std::collections::BTreeMap::from([
+            (
+                "config.json".to_string(),
+                checkpoint.config_json.into_bytes(),
+            ),
+            (
+                "preprocessor_config.json".to_string(),
+                checkpoint.preprocessor_json.into_bytes(),
+            ),
+            ("model.safetensors".to_string(), checkpoint.safetensors),
+        ]));
+        let (_reset, client) = set_endpoint(&server);
+        let dir = std::env::temp_dir().join(format!("tsp_floating_tower_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let plan = InstallPlan::for_vision_tower("eyes", RepoRef::new("owner/model", "main"), None);
+        let installed = install_with_byte_progress(&plan, &dir, &client, |_| {}, None, None);
+        let record = model_io::load_vision_sidecar(&dir).map(|(record, _)| record);
+        let config = dir.join("config.json").is_file();
+        // Ranges of a floating row are still not kept.
+        let cached = dir.join(crate::stream::DOWNLOAD_CACHE_DIR).exists();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // The row keeps the branch it was asked for, the record the commit.
+        assert_eq!(installed.unwrap().model.revision, "main");
+        assert_eq!(
+            record.unwrap().source.revision,
+            "0123456789abcdef0123456789abcdef01234567"
+        );
+        assert!(config && !cached);
     }
 
     #[test]
