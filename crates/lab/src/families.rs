@@ -169,7 +169,9 @@ pub fn facts(f: ModelFamily) -> FamilyFacts {
         MuseGlimmer => FamilyFacts {
             flow: "museglimmer",
             chunked_prefill: Support::Yes,
-            drafters: &[],
+            // A Muse Glimmer 1.5 install carries it only when it was built
+            // with Meta's drafter beside the trunk.
+            drafters: &["dflash"],
             steel_prefill: true,
             decode_attention: "gqa",
             phase_buckets: "final_only",

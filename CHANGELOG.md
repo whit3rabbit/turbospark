@@ -30,6 +30,12 @@ when this file gets updated relative to the version bump and the tag.
   +10% on the three protocol prompts, M4 Max). It drafts 7 tokens a round with a
   matrix-unit verify kernel that is on only during speculative runs.
   `TURBOSPARK_INT4_MMA8=0` restores the old behavior.
+- DFlash2 speculative decoding on Muse Glimmer 1.5 with Meta's drafter, for
+  greedy output. On an M4 Max a 512-token reply decodes at 28 tok/s against 20
+  on a short prose prompt and 50 against 20 after a 2,916-token one, with the
+  same tokens as plain decode. Select it with `--speculative-drafter dflash`. No
+  catalog entry carries the drafter yet, so an install has to be built from the
+  two checkpoints. See `docs/DFLASH2.md`, section 11.
 - `tslab kernel --bench int4_matmul` times the INT4 tile on weights stored in
   64-row strips, so `tslab project` can price that layout.
 - `tslab kernel --bench moe_kquant` times Qwen4's K-quant expert kernels against

@@ -55,6 +55,7 @@ mod mlp;
 mod prefill;
 mod prefill_batched;
 mod state;
+mod verify;
 
 pub(crate) use state::RealMuseState;
 use state::{OUTPUT_MULTIPLIER, POST_NORM_EPS, RMS_EPS};
@@ -164,6 +165,7 @@ impl RealForwardRunner {
             steering,
             phases,
             ffn_hist,
+            dflash,
         ) = (
             &mut self.context,
             &self.weights,
@@ -176,6 +178,7 @@ impl RealForwardRunner {
             self.steering.as_ref(),
             &mut self.phases,
             self.ffn_hist.as_ref(),
+            self.real_dflash.as_ref(),
         );
 
         // `embed_norm`. A no-scale RMS over the embedding row, before any
@@ -257,6 +260,9 @@ impl RealForwardRunner {
             //
             // STEERING FIRST, THEN THE CAPTURE, matching every other flow.
             encode_steering(context, &pass, scratch, steering, layer, hidden, 1, 0)?;
+            if let Some(d) = dflash {
+                d.encode_tap(context, &pass, &scratch.x, layer, 1)?;
+            }
             encode_resid_capture(context, &pass, scratch, resid_capture, layer, hidden, 0)?;
         }
 
@@ -311,6 +317,9 @@ impl RealForwardRunner {
             * 1e9) as u64;
         phases.final_wait_nanos += t_wait.elapsed().as_nanos() as u64;
         self.kv.advance();
+        if let Some(d) = self.real_dflash.as_mut() {
+            d.note_capture(position, 1);
+        }
         // The command buffer has been waited on, so every layer's
         // resid-capture region is final. `record_pass` decides whether THIS
         // pass is the one worth keeping (`crates/runtime` Gotcha 20 -- the

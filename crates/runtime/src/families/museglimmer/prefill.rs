@@ -57,6 +57,31 @@ impl RealForwardRunner {
         start_position: usize,
         logits: &mut [LogitValue],
     ) -> Result<(), RealForwardError> {
+        self.prefill_chunk_real_muse_inner(tokens, start_position, logits, None)
+    }
+
+    /// The same chunk with the DFlash2 drafter primed over it, by the rule of
+    /// `prefill_chunk_real_qwen_dense_priming_dflash`: `prompt_ends` leaves
+    /// the last prompt row for the first round to write.
+    pub(crate) fn prefill_chunk_real_muse_priming_dflash(
+        &mut self,
+        tokens: &[i32],
+        start_position: usize,
+        logits: &mut [LogitValue],
+        prompt_ends: bool,
+    ) -> Result<(), RealForwardError> {
+        foundation::engaged!("dflash_chunked_prefill");
+        self.prefill_chunk_real_muse_inner(tokens, start_position, logits, Some(prompt_ends))
+    }
+
+    /// `prime` is `None` for a plain chunk, else whether it ends the prompt.
+    fn prefill_chunk_real_muse_inner(
+        &mut self,
+        tokens: &[i32],
+        start_position: usize,
+        logits: &mut [LogitValue],
+        prime: Option<bool>,
+    ) -> Result<(), RealForwardError> {
         if tokens.is_empty() {
             return Err(RealForwardError::Unsupported(
                 "prefill_chunk called with an empty chunk".to_string(),
@@ -82,8 +107,12 @@ impl RealForwardRunner {
                 start_position + offset,
                 last,
                 batched,
+                prime.is_some(),
                 logits,
             )?;
+            if let Some(prompt_ends) = prime {
+                self.dflash_write_micro_batch(start_position + offset, take, last && prompt_ends)?;
+            }
             offset += take;
         }
         Ok(())
@@ -95,11 +124,18 @@ impl RealForwardRunner {
         start_position: usize,
         want_head: bool,
         batched: bool,
+        capture_taps: bool,
         logits: &mut [LogitValue],
     ) -> Result<(), RealForwardError> {
         let started = Instant::now();
-        let result =
-            self.prefill_micro_batch_muse_inner(tokens, start_position, want_head, batched, logits);
+        let result = self.prefill_micro_batch_muse_inner(
+            tokens,
+            start_position,
+            want_head,
+            batched,
+            capture_taps,
+            logits,
+        );
         self.phases.calls += tokens.len() as u64;
         self.phases.total_nanos += started.elapsed().as_nanos() as u64;
         result
@@ -111,6 +147,7 @@ impl RealForwardRunner {
         start_position: usize,
         want_head: bool,
         batched: bool,
+        capture_taps: bool,
         logits: &mut [LogitValue],
     ) -> Result<(), RealForwardError> {
         let arch = self.arch.clone();
@@ -179,7 +216,7 @@ impl RealForwardRunner {
             .map_err(gpu_err)?;
         }
 
-        let (context, weights, index, scratch, kv, muse, resid_capture, steering, ffn_hist) = (
+        let (context, weights, index, scratch, kv, muse, resid_capture, steering, ffn_hist, dflash) = (
             &mut self.context,
             &self.weights,
             &self.index,
@@ -189,6 +226,7 @@ impl RealForwardRunner {
             self.resid_capture.as_ref(),
             self.steering.as_ref(),
             self.ffn_hist.as_ref(),
+            self.real_dflash.as_ref().filter(|_| capture_taps),
         );
 
         if batched {
@@ -204,6 +242,10 @@ impl RealForwardRunner {
                         index,
                         arch: &arch,
                         muse,
+                        batch: muse
+                            .prefill_batch
+                            .as_ref()
+                            .expect("ensure_muse_prefill_batch ran before the batched arm"),
                         scratch,
                         kv,
                         steering,
@@ -213,6 +255,9 @@ impl RealForwardRunner {
                         m,
                     },
                 )?;
+                if let Some(d) = dflash {
+                    d.encode_tap(context, &pass, &scratch.x, layer, m)?;
+                }
                 split.after_layer(context, &mut pass, layer)?;
                 continue;
             }
@@ -281,6 +326,9 @@ impl RealForwardRunner {
                 // flow's order and this token's own row.
                 encode_steering(context, &pass, scratch, steering, layer, hidden, 1, x_off)?;
                 encode_resid_capture(context, &pass, scratch, resid_capture, layer, hidden, x_off)?;
+            }
+            if let Some(d) = dflash {
+                d.encode_tap(context, &pass, &scratch.x, layer, m)?;
             }
             split.after_layer(context, &mut pass, layer)?;
         }

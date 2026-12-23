@@ -669,7 +669,7 @@ impl RealForwardRunner {
                     &runner.install_dir,
                     max_context,
                     dflash_policy,
-                    gdn_shape,
+                    Some(gdn_shape),
                 )?;
                 let mtp_policy = if runner.real_dflash.is_some() {
                     MtpDraftPolicy::Off
@@ -892,6 +892,17 @@ impl RealForwardRunner {
                     &runner.index,
                     &runner.arch,
                 )?);
+                // Builds nothing unless asked for, as on the Qwen flow.
+                runner.real_dflash = crate::families::qwen::DflashState::build(
+                    &mut runner.context,
+                    &runner.index,
+                    &runner.arch,
+                    &runner.install_dir,
+                    max_context,
+                    speculation.dflash,
+                    None,
+                )?;
+                runner.open_muse_verify();
             }
             // A NINTH FLOW, on the same reasoning: fused QKV, per-class rope
             // with a per-class partial factor, a headwise scalar output gate

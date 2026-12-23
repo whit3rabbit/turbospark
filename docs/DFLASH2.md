@@ -1180,3 +1180,79 @@ A round's verify costs about 82 to 95 ms against about 25 ms per plain token,
 so a round needs about 4 committed tokens to break even. Prose falls short and
 runs at half speed, so `auto` should keep not enabling DFlash2 on this
 install, the same verdict the 27B has on prose.
+
+## 11. Muse Glimmer 1.5 (`meta-models/Muse-Glimmer-1.5-30B-assistant`)
+
+Meta's own drafter for the 30B, revision
+`f8417c127ef82fd30337acd210ea2a89c9f9f65c`, 5.5 GB, Apache-2.0. The tensors have
+the 27B drafter's names and layout at hidden 6656, so the draft pass is the
+Qwen one. What differs:
+
+- From the sidecar: taps `[1, 13, 25, 37, 49]`, mask 201818, theta 500000 and
+  `rms_norm_eps` 1e-5 (the Qwen drafters use 1e-6). A Muse install with the
+  drafter and no `dflash2/config.json` is refused.
+- Draft scores are the trunk's raw `lm_head` output, without the logit
+  multiplier or the softcap. Draft rows are raw embeddings, without the
+  trunk's embedding norm.
+- It was trained at block 16. This port runs at most 7 drafted tokens, one
+  8-row tile. Longer blocks were not tried.
+
+The trunk half is `families/museglimmer/verify.rs`. The verify runs the exact
+batched prefill layers with the head on every row. Undoing one is a KV rewind,
+since the family has no recurrent state. The ring can wrap inside a round, so
+K/V rows are written in two spans there. The reply to an image prompt is
+drafted too: only a row on the image itself is refused.
+
+Trees are not built for this trunk, so it drafts chains.
+
+**Install.** No catalog row carries the drafter. The ignored test
+`crates/repack/tests/muse_dflash2_local.rs` builds a text-only install from the
+two checkpoints on disk. Run it with `--speculative-drafter dflash` at
+temperature 0. `auto` detects the drafter and leaves it off, as on Qwen.
+
+**Lossless.** `dflash_generation_gate` on the real install (chains, exact
+prefill arm): blocks 2, 3 and 7 commit the sequential stream on both prompts.
+Every timed arm below also decoded the same tokens as plain decode, with the
+default Steel prefill.
+
+**Speed.** `tslab sweep`, M4 Max 36 GB, AC, 128 greedy tokens, 4,096 context,
+medians of clean runs, 3 clean pairs per verdict, experiments `muse15-dflash2`
+and `muse15-dflash2-depth`, 2026-12-22:
+
+| prompt | plain | block 4 | block 5 | block 6 | block 7 |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| short-explanation (prose) | 21.1 | - | **36.8** | - | 33.3 |
+| code | 21.2 | 39.1 | 40.1 | 40.1 | 40.0 |
+| reasoning | 21.1 | 61.6 | 70.5 | 75.1 | **80.4** |
+| medium-review | 21.0 | 63.1 | 72.5 | 81.6 | **92.9** |
+
+Block 3 read 33.0 on the prose prompt. Muse restates the prompt before it
+answers, which drafts easily, so 128 tokens flatter the reasoning and review
+rows.
+
+Over 512 tokens at 8,192 context (`muse15-dflash2-long2`) the gain on prose
+shrinks, so quote these for a whole reply:
+
+| prompt | plain | block 5 | block 7 |
+| :--- | ---: | ---: | ---: |
+| short-explanation, 198 tokens | 20.3 | **30.1** | 27.9 |
+| long-synthesis, 2,916 tokens | 19.8 | - | **50.3** |
+
+Block 7, what `auto` depth picks with the tile, is the best or level on three
+of the four 128-token prompts. On prose it gives up 9%, and 4% (95% CI 1 to 13)
+over 512 tokens.
+
+The 8-row tile is what makes it pay. With `TURBOSPARK_INT4_MMA8=0` block 7
+decodes at 16.2 tok/s, 23% slower than plain decode. Peak memory rises from
+about 471-499 MiB to 543-571 MiB, and from 551 to 623 MiB on the 512-token
+runs.
+
+**Weights in strips** ([designs/int4-strips.md](designs/int4-strips.md)) add
+13.0% (95% CI 12.4 to 13.1) at block 7 on short-explanation, 33.4 to 37.7
+tok/s, and take the process from 0.6 to 16.8 GiB (`muse15-strips`). `auto` does
+not use them on this family; `TURBOSPARK_INT4_STRIPS=1` does.
+`int4_strips_kl_gate` passes on this install: median KL 5.5e-6 on strips against
+5.6e-6 for the row-major tile, top-1 195/196 on the tile and 196/196 on the GEMV.
+
+**Not measured:** power, image replies on a real install (the synthetic test
+covers them), the server and app paths, and any chip but the M4 Max.

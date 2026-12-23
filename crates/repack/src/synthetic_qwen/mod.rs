@@ -14,6 +14,9 @@ mod qwen4;
 mod qwen4_decode;
 mod vision;
 
+pub(crate) use dense_arch::DFLASH_LAYERS;
+pub(crate) use dense_tensors::dflash_drafter_tensors_at;
+
 pub use dense::{
     build_synthetic_qwen_gdn_dense_install, build_synthetic_qwen_gdn_dense_install_at_bits,
     build_synthetic_qwen_gdn_dense_install_with_both_drafters,

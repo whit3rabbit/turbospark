@@ -14,6 +14,8 @@ The `muse_glimmer` decode flow for `RealForwardRunner`: a dense 52-layer GQA sta
 - `RealForwardRunner::prefill_chunk_real_muse` [prefill.rs:prefill_chunk_real_muse]: chunked prefill in micro-batches of up to 64 rows (Steel arm) or 16 (exact arm and per-token loop)
 - `prefill_micro_batch_muse_inner` [prefill.rs:prefill_micro_batch_muse_inner]: one command buffer for all layers of the micro-batch; head only on the last chunk
 - `encode_layer_batched` [prefill_batched.rs:encode_layer_batched]: one layer over M rows: the eight projections as M-row GEMMs, one multi-row dispatch per norm and RoPE, and the one-row attention kernel row by row
+- `verify_real_muse`, `muse_settle_verify` [verify.rs:verify_real_muse]: the DFlash2 verify, a head on every row over the exact batched layers, and the KV rewind that keeps a prefix of it
+- `prefill_chunk_real_muse_priming_dflash` [prefill.rs:prefill_chunk_real_muse_priming_dflash]: chunked prefill that also feeds the drafter
 
 ## Invariants
 - Positions must be sequential against `kv.position()` and token ids below vocab [mod.rs:produce_real_muse_inner, prefill.rs:prefill_micro_batch_muse_inner]
@@ -30,7 +32,9 @@ The `muse_glimmer` decode flow for `RealForwardRunner`: a dense 52-layer GQA sta
 - Norms, RoPE and attention in both batched arms compute the per-token loop's bits; only Steel's INT4 GEMMs round differently, so `TURBOSPARK_PREFILL_STEEL=0` (16 rows) is bit-identical and the default is held to `muse15_prefill_arm_probe` [prefill_batched.rs:encode_layer_batched]
 - The Steel arm needs every projection INT4 and at most `ring - window + 1` rows, because M rows are written before the first one attends [prefill_batched.rs:muse_steel_rows]
 - A text prompt takes the batched prefill arm; an image prompt, a TurboQuant-quantized layer, the FFN census, `TURBOSPARK_INT4_MMA8=verify` or a ring too small for the batch keeps the loop, as does `TURBOSPARK_BATCHED_GEMV=0`, and `=1` refuses those by name (image prompts excepted) [prefill_batched.rs:muse_takes_batched_prefill, muse_batched_refusal]
-- A batch is cut where a sliding ring wraps [prefill.rs:prefill_chunk_real_muse]
+- A prefill batch is cut where a sliding ring wraps [prefill.rs:prefill_chunk_real_muse]; a verify cannot be, so its K/V rows are written in two spans [real_forward_utils.rs:ring_spans]
+- Verify rows equal the one-token step's bits, so a speculative run commits the plain stream. No other pass may run until the round is settled [verify.rs:verify_real_muse]
+- A verify row on an image position is refused; text rows after an image are served [verify.rs:verify_real_muse]
 - Producer returns softcapped raw logits and the caller's slice length must equal vocab [mod.rs:produce_real_muse_inner]
 
 ## Side Effects

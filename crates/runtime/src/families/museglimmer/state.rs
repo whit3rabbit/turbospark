@@ -60,6 +60,8 @@ pub(crate) struct RealMuseState {
     pub(crate) attn_gate: gpu::MetalBuffer,
     /// The batched prefill arm's M-row buffers, allocated on its first use.
     pub(crate) prefill_batch: Option<super::prefill_batched::MuseBatchScratch>,
+    /// The DFlash2 verify's buffers, present iff a drafter is open.
+    pub(crate) verify: Option<super::verify::MuseVerifyScratch>,
 }
 
 impl RealMuseState {
@@ -234,6 +236,7 @@ impl RealMuseState {
             rotated_pairs: rotated_pairs as u32,
             attn_gate: context.new_output_buffer((q_dim.max(1) * 2) as u64),
             prefill_batch: None,
+            verify: None,
         })
     }
 }

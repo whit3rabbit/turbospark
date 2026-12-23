@@ -329,7 +329,7 @@ impl RealForwardRunner {
     /// drafter's KV. `ends_prompt` writes all but the last row and leaves
     /// that one noted alone at capture row 0 (see
     /// [`Self::prefill_chunk_real_qwen_dense_priming_dflash`]).
-    fn dflash_write_micro_batch(
+    pub(crate) fn dflash_write_micro_batch(
         &mut self,
         start: usize,
         m: usize,

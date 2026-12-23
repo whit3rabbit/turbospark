@@ -296,17 +296,18 @@ pub const KNOBS: &[Knob] = &[
     },
     Knob {
         // Rearranges the matrices `int4_mma8` serves at open, in memory, on a
-        // dense qwen install whose DFlash2 runs take the tile. Every other
-        // open ignores it, and so does one without the memory, so the line is
-        // what proves the arm. Unset is off in the worker, which asks for
-        // nothing, and `auto` in the server. Large matrices split K differently, which is
-        // why it is not bit-exact.
+        // dense qwen or Muse Glimmer install whose DFlash2 runs take the tile
+        // (Muse only by name: `auto` skips it). Every other open ignores it,
+        // and so does one without the memory, so the line is what proves the
+        // arm. Unset is off in the worker, which asks for nothing, and `auto`
+        // in the server. Large matrices split K differently, which is why it
+        // is not bit-exact.
         name: "int4_strips",
         env: "TURBOSPARK_INT4_STRIPS",
         values: &["<unset>", "1"],
         read_at: ReadAt::Open,
         exactness: Exactness::KlBounded,
-        families: &["qwen35"],
+        families: &["qwen35", "museGlimmer"],
         quotable: true,
         doc: "docs/designs/int4-strips.md",
         engagement: &[on("1", "int4_strips")],

@@ -9,8 +9,8 @@ works as it is.
 
 `auto` needs all of these when the model opens:
 
-- A dense Qwen install, with the DFlash2 drafter chosen by name. No default picks
-  that drafter.
+- A dense Qwen install (Muse Glimmer only with `1` or On, never `auto`), with
+  the DFlash2 drafter chosen by name. No default picks that drafter.
 - Greedy output. DFlash2 runs at temperature 0 only, and the app's default is 0.2.
   The app and the CLI know the temperature and keep the weights as they are for
   sampled output. The server does not, and assumes some requests are greedy.

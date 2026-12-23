@@ -1,5 +1,4 @@
 use super::ring_spans;
-use crate::families::qwen::RMS_EPS;
 use crate::real_forward::{RealForwardError, RealForwardRunner};
 use crate::real_forward_dispatch::encode_gemm_any;
 use crate::real_forward_utils::norm_view;
@@ -113,7 +112,7 @@ impl RealForwardRunner {
             (&dflash.ctx_normed, 0),
             rows as u32,
             hidden as u32,
-            RMS_EPS,
+            dflash.config.rms_eps,
         )
         .map_err(RealForwardError::Gpu)?;
         let spans = ring_spans(dflash.kv.capacity(0), base_pos, rows);
@@ -159,7 +158,7 @@ impl RealForwardRunner {
                     (k_buf, k_row),
                     (num_kv * count) as u32,
                     head_dim as u32,
-                    RMS_EPS,
+                    dflash.config.rms_eps,
                 )
                 .map_err(RealForwardError::Gpu)?;
                 gpu::encode_rope_proportional_neox_rows(

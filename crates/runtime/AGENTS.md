@@ -204,7 +204,8 @@ policy.
   consult it. See
   `docs/INT4_SMALL_M_MMA.md`.
 - `int4_strips.rs` rearranges those matrices into 64-row strips on a dense Qwen
-  open whose DFlash2 runs take the tile. Front ends ask with `set_int4_strips`
+  open whose DFlash2 runs take the tile (Muse Glimmer when asked by name, never
+  under `auto`). Front ends ask with `set_int4_strips`
   and `TURBOSPARK_INT4_STRIPS` wins; without either it is off, so keep harnesses
   from calling the setter (`auto` depends on free memory). They carry dtype 244, which no install may store, so a reader that
   checks for dtype 4 must either handle it or refuse by name: never read a
