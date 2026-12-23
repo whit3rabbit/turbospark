@@ -370,6 +370,27 @@ fn extract_api_key(args: &[String]) -> (Vec<String>, Option<String>) {
     (redacted, api_key)
 }
 
+/// What `server.meta` records about a server, the same fields `turbospark
+/// start` writes: without the last two a bare `turbospark restart` cannot tell
+/// whether it would drop an API key, and refuses. The key itself is never
+/// written down.
+fn daemon_meta(
+    pid: i32,
+    port: u16,
+    args: &[String],
+    had_api_key: bool,
+    cwd: Option<PathBuf>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "pid": pid,
+        "port": port,
+        "args": args,
+        "engineVersion": env!("CARGO_PKG_VERSION"),
+        "hadApiKey": had_api_key,
+        "cwd": cwd,
+    })
+}
+
 /// Sets what the spawned server needs beyond its inherited environment.
 ///
 /// `store_root` goes over as `TURBOSPARK_HOME` because the app's moved store
@@ -439,6 +460,12 @@ fn start_daemon_internal(args: &[String]) -> Result<(), String> {
     let (args, api_key) = extract_api_key(args);
     let port = extract_port(&args);
 
+    // The child inherits a key set in this process's own environment.
+    let had_api_key = api_key
+        .clone()
+        .or_else(|| std::env::var("TURBOSPARK_API_KEY").ok())
+        .is_some_and(|key| !key.is_empty());
+
     let mut cmd = std::process::Command::new(&server_bin);
     cmd.args(&args);
     apply_child_env(&mut cmd, api_key, catalog::default_root());
@@ -458,12 +485,7 @@ fn start_daemon_internal(args: &[String]) -> Result<(), String> {
     let pid = child.id() as i32;
     fs::write(pid_file(), format!("{pid}\n")).map_err(|e| format!("writing pid file: {e}"))?;
 
-    let meta = serde_json::json!({
-        "pid": pid,
-        "port": port,
-        "args": args,
-        "engineVersion": env!("CARGO_PKG_VERSION"),
-    });
+    let meta = daemon_meta(pid, port, &args, had_api_key, std::env::current_dir().ok());
     let _ = fs::write(meta_file(), meta.to_string());
 
     if !survives_startup(child) {
