@@ -1,0 +1,157 @@
+{
+  "schema": "turbospark.lab.pinned/1",
+  "id": "inferrax.expert_cache",
+  "kernel": "bounded global SLRU GPU slab pool with scan-resistant prefill promotion and background reader threads",
+  "kernel_class": "moe",
+  "repo": "inferrax",
+  "summary": "A single cross-layer byte-bounded 2-segment SLRU cache (75% protected, 25% probationary) backed by fixed-size Metal slabs (128 MiB at >= 256 MiB budgets, 64 MiB at >= 64 MiB). Misses enter the probationary segment and are fetched asynchronously on a bounded reader pool; reuse promotes entries to the protected segment, while prefill scans use get_scan/promote_hot to avoid evicting hot decode experts.",
+  "source": {
+    "url": "https://github.com/erfanzar/inferrax",
+    "rev": "e2abe334fa745112e5eb55cbbabbb40c1117104a",
+    "rev_date": "2026-12-23",
+    "license": "MIT",
+    "files": [
+      "src/experts.rs",
+      "src/checkpoint.rs",
+      "src/qwen4/prefill.rs"
+    ],
+    "symbols": [
+      "ExpertCache",
+      "MAX_RESIDENT_EXPERTS",
+      "alloc_slab_slice",
+      "promote_hot",
+      "get_scan",
+      "touch_scan",
+      "clear_eviction_backoff",
+      "ensure_experts_resident"
+    ]
+  },
+  "models": [
+    {
+      "name": "Mistral-Large-5-95B-A7B",
+      "quant": "46.55 GiB on disk, 512 routed experts per layer, top-10 active, 2-plane weights",
+      "family": "mistral_large5",
+      "machine": "Apple M5 Max 64 GiB, macOS 27.3, Metal 4.1",
+      "role": "primary"
+    },
+    {
+      "name": "Qwen4-35B-A3B",
+      "quant": "MLX affine 4-bit group-64, BF16 scales/biases, 256 experts top-8",
+      "family": "qwen4_moe_text",
+      "machine": "Apple M5 Max 64 GiB, macOS 27.3, Metal 4.1",
+      "role": "secondary (bounded MoE cache residency)"
+    }
+  ],
+  "settings": [
+    {
+      "name": "max_resident_experts",
+      "value": 512,
+      "unit": "experts",
+      "condition": "fixed-size ready_addrs and ready_slots lookup arrays per layer key",
+      "kind": "hardcoded",
+      "source": "src/experts.rs:106"
+    },
+    {
+      "name": "protected_segment_ratio",
+      "value": 0.75,
+      "unit": "fraction",
+      "condition": "SLRU protected target is budget - budget / 4; remaining 25% is probationary",
+      "kind": "hardcoded",
+      "source": "src/experts.rs:262"
+    },
+    {
+      "name": "slab_bytes_large",
+      "value": 134217728,
+      "unit": "bytes",
+      "condition": "budget >= 256 MiB (64 MiB slabs when budget >= 64 MiB, else unslabbed)",
+      "kind": "hardcoded",
+      "source": "src/experts.rs:177"
+    },
+    {
+      "name": "reader_threads_range",
+      "value": "4..=10",
+      "unit": "threads",
+      "condition": "budget >= 256 MiB and file_count > 0: available_parallelism().clamp(4, 10); else 4 if budget > 0 else 1",
+      "kind": "derived",
+      "source": "src/experts.rs:144"
+    },
+    {
+      "name": "reader_channel_cap",
+      "value": 1024,
+      "unit": "jobs",
+      "condition": "budget >= 256 MiB (64 otherwise)",
+      "kind": "hardcoded",
+      "source": "src/experts.rs:139"
+    },
+    {
+      "name": "direct_binding_min_bytes",
+      "value": 16384,
+      "unit": "bytes",
+      "condition": "3-range affine (w, s, b) or 2-range MXFP4 (w, s) with 256-byte-aligned lengths",
+      "kind": "hardcoded",
+      "source": "src/experts.rs:304"
+    },
+    {
+      "name": "eviction_backoff_hits",
+      "value": 128,
+      "unit": "hits",
+      "condition": "unslabbed indirect-routing backoff after an eviction; bypassed when uses_slabs() is true",
+      "kind": "hardcoded",
+      "source": "src/experts.rs:327"
+    },
+    {
+      "name": "prefill_hot_threshold",
+      "value": "median_count.max(2)",
+      "unit": "selections",
+      "condition": "Qwen4 prefill with p >= 64 and unique_experts > 16 promotes top-half frequency experts",
+      "kind": "derived",
+      "source": "src/qwen4/prefill.rs:369"
+    }
+  ],
+  "gates": [
+    {
+      "condition": "uses_slabs() requires slab_bytes != 0, !has_unslabbed, and at least one allocated slab handle",
+      "source": "src/experts.rs:226"
+    },
+    {
+      "condition": "stable() is true immediately when uses_slabs() holds, otherwise requires hits >= resume_at_hit",
+      "source": "src/experts.rs:597"
+    }
+  ],
+  "measured": [
+    {
+      "metric": "decode_tok_s",
+      "value": "12 GiB cap: 25.5 (16.08 GiB peak); 16 GiB cap: 52.8 (20.32 GiB peak); 19 GiB cap: 91.1 (23.19 GiB peak); 28 GiB cap: 160.1 (24.95 GiB peak, 0 B swap)",
+      "model": "Mistral 5 95B-A7B MXFP4 + native MTP",
+      "machine": "Apple M5 Max 64 GiB, macOS 27.3, Metal 4.1",
+      "conditions": "greedy decoding, 128 output tokens, Dijkstra coding prompt via inferrax serve, warm weights, fresh KV/GDP state, Mach phys_footprint",
+      "provenance": "upstream_reported",
+      "source": "BENCHMARKS.md"
+    }
+  ],
+  "lab_mapping": [
+    {
+      "setting": "protected_segment_ratio, prefill_hot_threshold",
+      "maps_to": "tslab moe-cache-replay --policies global_slru,global_slru_scan",
+      "env": null,
+      "note": "offline replay comparing per-layer LRU/LFU/decay against global LRU/SLRU/SLRU-scan on real or synthetic traces"
+    },
+    {
+      "setting": "slab_bytes_large",
+      "maps_to": "tslab moe-cache-replay --budget-gib and tslab expert-census",
+      "env": "TURBOSPARK_EXPERT_CACHE_DECAY",
+      "note": "nearest existing runtime cache-policy knob is LFU decay; SLRU slab pool is Phase 1"
+    },
+    {
+      "setting": "direct_binding_min_bytes",
+      "maps_to": "tslab ab residency comparison (streamed vs mapped)",
+      "env": "TURBOSPARK_EXPERT_RESIDENCY",
+      "note": "TurboSpark has streamed, mapped, and resident; bounded slab residency is Phase 1/2"
+    }
+  ],
+  "docs": [
+    "docs/inferrax.md#bounded-global-slru-slab-pool",
+    "docs/inferrax.md#lab-evaluation-plan-available-now"
+  ],
+  "notes": "Upstream numbers are M5 Max 64 GiB / macOS 27.3 / Metal 4.1 only and are not TurboSpark measurements. TurboSpark's own Qwen4 REAP-288 and Drama 3 measurements show macOS compresses large unwired caches and wires bound no-copy mmaps in full, so any Phase 1 slab pool must size against committed_memory_bytes and test optional mlock wiring plus ~ballast pressure."
+}

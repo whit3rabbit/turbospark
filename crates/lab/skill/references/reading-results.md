@@ -11,6 +11,7 @@
 - [Pricing a route against the model run](#pricing-a-route-against-the-model-run)
 - [Quoting a number](#quoting-a-number)
 - [Phase buckets and blocks](#phase-buckets-and-blocks)
+- [Offline MoE cache replay](#offline-moe-cache-replay)
 - [Kernel curves](#kernel-curves)
 
 ## Verdicts
@@ -133,6 +134,27 @@ router readback, expert I/O, bind, retire, final wait). Dense flows fill only
 the final wait and the remainder, and the table says which buckets read zero.
 For a dense install, price blocks with `--standin` and dispatches with
 `--dispatch-probe`. Both are rankings, not throughput.
+
+## Offline MoE cache replay
+
+`tslab moe-cache-replay` is a deterministic CPU replay of eviction policies
+(`per_layer_lru`, `per_layer_lfu`, `per_layer_lfu_decay32`, `global_lru`,
+`global_slru`, `global_slru_scan`) and verify-block expert sharing. Read:
+
+- `optimistic_layer_hit_rate`: fraction of decode `(token, layer)` calls where
+  all `top_k` experts were already resident before admitting any misses.
+- `optimistic_token_hit_rate`: fraction of decode tokens where every active
+  layer hit with zero host fallback.
+- `layer_residency` (`min` / `max`): reveals whether a global pool is
+  starving or monopolizing layers during layer-major prefill (for example,
+  early layers filling the protected SLRU segment at tight budgets).
+- `coalesced_4way_ratio`: weight-read ratio under 4-token-per-expert verify
+  pairing (`ceil(count / 4.0)` per unique expert in each window).
+
+Offline replay does NOT measure macOS memory-compressor pressure, wired-memory
+cliffs, SSD latency, or GPU wall-clock speedup. Never quote replay hit rates
+as decode throughput; validate real residency or policy changes with
+`tslab ab`, `~ballast`, the memory oracle, and KL/digest gates.
 
 ## Kernel curves
 

@@ -1,0 +1,156 @@
+{
+  "schema": "turbospark.lab.pinned/1",
+  "id": "inferrax.prefill_moe",
+  "kernel": "layer-major outer-slab MoE prefill with route-only overlapped I/O, 25% probationary group cap, and 64-slot grouped wave tiles",
+  "kernel_class": "prefill_matmul",
+  "repo": "inferrax",
+  "summary": "Processes prompts in large outer slabs across all layers so each MoE expert loads at most once per slab. On MoE layers with p >= 64, Mistral 5 runs a route-only pass first, launches non-blocking selected-only reads for group 0 on the reader pool, and overlaps that I/O with GPU attention and shared FFN. Cache groups are capped at 25% of the cache budget (the SLRU probationary segment) to avoid self-eviction, and wave tiles group up to 64 slots per expert with deterministic non-atomic combine.",
+  "source": {
+    "url": "https://github.com/erfanzar/inferrax",
+    "rev": "e2abe334fa745112e5eb55cbbabbb40c1117104a",
+    "rev_date": "2026-12-23",
+    "license": "MIT",
+    "files": [
+      "src/linear/prefill.rs",
+      "src/qwen4/prefill.rs",
+      "src/mistral5.rs",
+      "src/checkpoint.rs",
+      "native/prefill.metal"
+    ],
+    "symbols": [
+      "PREFILL_MAX_SLOTS",
+      "PREFILL_OUTER_MAX",
+      "DEFAULT_PREFILL_MIN",
+      "prefetch_experts_2",
+      "ensure_experts_resident_2_scan",
+      "prefill_moe_gather_x",
+      "prefill_moe_gate_up_u4",
+      "prefill_moe_down_u4",
+      "prefill_moe_wave_add",
+      "prefill_u4_nax",
+      "prefill_q8_nax"
+    ]
+  },
+  "models": [
+    {
+      "name": "Mistral-Large-5-95B-A7B",
+      "quant": "46.55 GiB on disk, 512 experts top-10, hybrid GDP + sparse-indexer MQA",
+      "family": "mistral_large5",
+      "machine": "Apple M5 Max 64 GiB, macOS 27.3, Metal 4.1",
+      "role": "primary"
+    },
+    {
+      "name": "Qwen4-35B-A3B",
+      "quant": "MLX affine 4-bit group-64, BF16 scales/biases, 256 experts top-8",
+      "family": "qwen4_moe_text",
+      "machine": "Apple M5 Max 64 GiB, macOS 27.3, Metal 4.1",
+      "role": "secondary (layer-major wave-tiled NAX prefill)"
+    }
+  ],
+  "settings": [
+    {
+      "name": "prefill_outer_max",
+      "value": 24576,
+      "unit": "tokens",
+      "condition": "maximum outer slab width processed layer-major before moving to the next slab",
+      "kind": "hardcoded",
+      "source": "src/linear/prefill.rs:9"
+    },
+    {
+      "name": "prefill_max_slots",
+      "value": 8192,
+      "unit": "slots",
+      "condition": "maximum routed token-rank slots packed into a single GPU MoE wave",
+      "kind": "hardcoded",
+      "source": "src/linear/prefill.rs:8"
+    },
+    {
+      "name": "default_prefill_min",
+      "value": 64,
+      "unit": "tokens",
+      "condition": "minimum prompt chunk length to engage batched layer-major prefill (and route-only overlap in Mistral 5)",
+      "kind": "hardcoded",
+      "source": "src/qwen4/prefill.rs:19"
+    },
+    {
+      "name": "cache_group_budget_divisor",
+      "value": 4,
+      "unit": "divisor",
+      "condition": "max_exp_per_group = ((cache_budget / 4) / bytes_per_expert).clamp(1, experts) to fit inside 25% probationary segment",
+      "kind": "hardcoded",
+      "source": "src/qwen4/prefill.rs:365"
+    },
+    {
+      "name": "moe_tile_slot_chunk",
+      "value": 64,
+      "unit": "slots",
+      "condition": "per-expert routed slots are partitioned into chunks of at most 64 rows per NAX tile",
+      "kind": "hardcoded",
+      "source": "src/qwen4/prefill.rs:412"
+    },
+    {
+      "name": "nax_tile_shape",
+      "value": "BM=64, BN=64, BK=64, NSG=4",
+      "unit": "tile",
+      "condition": "Metal 4.1 double-buffered TG dequant + FP16 matmul2d prefill kernel (__METAL_VERSION__ >= 400)",
+      "kind": "hardcoded",
+      "source": "native/prefill.metal:189"
+    },
+    {
+      "name": "overlap_prefetch_limit",
+      "value": 1024,
+      "unit": "planes",
+      "condition": "prefetch_experts_2 queues up to 1024 missing selected expert planes non-blockingly",
+      "kind": "hardcoded",
+      "source": "src/checkpoint.rs:1216"
+    },
+    {
+      "name": "scan_mode_min_tokens",
+      "value": 128,
+      "unit": "tokens",
+      "condition": "Mistral 5 uses ensure_experts_resident_2_scan when p >= 128 and cache_budget >= 4 * layer_bytes",
+      "kind": "hardcoded",
+      "source": "src/mistral5.rs:1695"
+    }
+  ],
+  "gates": [
+    {
+      "condition": "Mistral 5 enables route-only overlapped I/O when p >= 64 on MoE layers",
+      "source": "src/mistral5.rs:1612"
+    },
+    {
+      "condition": "NAX hybrid prefill kernels compile only under __METAL_VERSION__ >= 400",
+      "source": "native/prefill.metal:87"
+    }
+  ],
+  "measured": [
+    {
+      "metric": "ttft_ms",
+      "value": "19 GiB cap: 166 ms warm / 1.62 s cold; 28 GiB cap: 105 ms warm / 1.57 s cold",
+      "model": "Mistral 5 95B-A7B MXFP4 + native MTP",
+      "machine": "Apple M5 Max 64 GiB, macOS 27.3, Metal 4.1",
+      "conditions": "Dijkstra coding prompt via inferrax serve, greedy decoding, 128 output tokens, warm vs cold weights",
+      "provenance": "upstream_reported",
+      "source": "BENCHMARKS.md"
+    }
+  ],
+  "lab_mapping": [
+    {
+      "setting": "cache_group_budget_divisor, scan_mode_min_tokens",
+      "maps_to": "tslab moe-cache-replay --policies global_slru_scan",
+      "env": "TURBOSPARK_ROUTED_BATCH_OVERLAP",
+      "note": "models scan-resistant prefill passes feeding into decode on bounded caches"
+    },
+    {
+      "setting": "moe_tile_slot_chunk",
+      "maps_to": "tslab kernel --bench moe_routed and moe_kquant",
+      "env": "TURBOSPARK_MISTRAL5_CHUNKED_PREFILL",
+      "note": "NAX 64x64x64 tiles are Phase 4 (M5 / Metal 4.1 hardware only)"
+    }
+  ],
+  "docs": [
+    "docs/inferrax.md#layer-major-prefill-overlapped-selected-only-io-and-adaptive-depth",
+    "docs/inferrax.md#phased-implementation-roadmap-and-gates"
+  ],
+  "notes": "On M4 Max / Metal 3 TurboSpark cannot execute Metal 4.1 NAX matmul2d kernels; only the route-only overlapped I/O, 25% probationary group cap, and wave tiling transfer before M5 hardware is available."
+}

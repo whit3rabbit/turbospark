@@ -1,0 +1,23 @@
+{
+  "name": "moe-survey",
+  "description": "multi-family MoE survey: capabilities, inventory, phase profile, router expert census, offline cache/SLRU/verify-sharing replay (real capture + Zipf fallback), routed kernel benches, report",
+  "vars": {"prompt": "protocol:medium-review", "decode": "128", "slots": "16,32,64,96", "zipf": "1.1"},
+  "steps": [
+    {"id": "capabilities", "command": "capabilities", "args": {"model": "{model}"}},
+    {"id": "inventory", "command": "inventory", "args": {"model": "{model}"}, "when": ["text"]},
+    {"id": "profile", "command": "profile", "when": ["text", "runs", "moe"], "continue_on_error": true,
+     "args": {"model": "{model}", "experiment": "{experiment}", "prompt": "{prompt}", "decode": "{decode}", "rounds": 2}},
+    {"id": "expert_census", "command": "expert-census", "when": ["text", "runs", "moe"], "continue_on_error": true,
+     "args": {"model": "{model}", "experiment": "{experiment}", "prompt": "{prompt}", "decode": "{decode}"}},
+    {"id": "cache_replay_capture", "command": "moe-cache-replay", "needs": ["expert_census"], "when": ["text", "runs", "moe"], "continue_on_error": true,
+     "args": {"from-experiment": "{experiment}", "experiment": "{experiment}", "slots": "{slots}"}},
+    {"id": "cache_replay_zipf", "command": "moe-cache-replay", "when": ["text", "moe"], "continue_on_error": true,
+     "args": {"model": "{model}", "routes": "zipf:{zipf}", "slots": "{slots}", "experiment": "{experiment}"}},
+    {"id": "moe_routed", "command": "kernel", "when": ["bench:moe_routed"], "continue_on_error": true,
+     "args": {"model": "{model}", "experiment": "{experiment}", "bench": "moe_routed", "rows": "1,2,4,8,16,32", "routes": "zipf:{zipf}", "hash": true}},
+    {"id": "moe_kquant", "command": "kernel", "when": ["bench:moe_kquant"], "continue_on_error": true,
+     "args": {"model": "{model}", "experiment": "{experiment}", "bench": "moe_kquant", "rows": "3,8,16,64", "routes": "zipf:{zipf}", "hash": true}},
+    {"id": "report", "command": "report",
+     "args": {"experiment": "{experiment}", "html": "{lab}/{experiment}/report.html", "force": true}}
+  ]
+}

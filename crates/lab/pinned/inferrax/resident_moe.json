@@ -1,0 +1,140 @@
+{
+  "schema": "turbospark.lab.pinned/1",
+  "id": "inferrax.resident_moe",
+  "kernel": "optimistic sparse-table GPU-routed MoE decode and 4-way cross-token paired verify kernels",
+  "kernel_class": "moe",
+  "repo": "inferrax",
+  "summary": "GPU router selects top-k experts against a sparse table[experts + 1] where missing planes are null and index experts holds the shared expert. Any null plane sets atomic status bit 0 so downstream kernels early-exit and the host finishes only the misses using the GPU-computed scores buffer. For M = 2..8, resident_select_match_256 links duplicate expert selections into groups of up to 4 tokens; combine disables FMA contraction so hit and miss paths stay bit-identical.",
+  "source": {
+    "url": "https://github.com/erfanzar/inferrax",
+    "rev": "e2abe334fa745112e5eb55cbbabbb40c1117104a",
+    "rev_date": "2026-12-23",
+    "license": "MIT",
+    "files": [
+      "native/resident_moe.metal",
+      "native/resident_moe.inc",
+      "src/qwen/mlp.rs"
+    ],
+    "symbols": [
+      "resident_error",
+      "resident_select_256",
+      "resident_select_match_256",
+      "resident_shared_gate_up_k4",
+      "resident_shared_gate_up_k2",
+      "resident_shared_gate_up_q8",
+      "resident_paired_gate_up",
+      "resident_paired_gate_up_4",
+      "resident_paired_down",
+      "resident_paired_down_r4",
+      "resident_down_combine",
+      "resident_combine",
+      "resident_no_fma_madd",
+      "resident_experts"
+    ]
+  },
+  "models": [
+    {
+      "name": "Qwen4-35B-A3B",
+      "quant": "MLX affine 4-bit group-64, BF16 scales/biases, 256 experts top-8, hidden 2048, intermediate 512",
+      "family": "qwen4_moe_text",
+      "machine": "Apple M5 Max 64 GiB, macOS 27.3, Metal 4.1",
+      "role": "primary"
+    }
+  ],
+  "settings": [
+    {
+      "name": "miss_abort_bit",
+      "value": 1,
+      "unit": "bitmask",
+      "condition": "atomic_fetch_or_explicit(status, 1u) when any selected routed expert plane pointer is null",
+      "kind": "hardcoded",
+      "source": "native/resident_moe.metal:12"
+    },
+    {
+      "name": "select_256_threads",
+      "value": 32,
+      "unit": "threads",
+      "condition": "experts == 256 and k <= 8: 1-SIMD zero-barrier zero-SRAM top-k with optional inline SharedGate4",
+      "kind": "hardcoded",
+      "source": "native/resident_moe.metal:129"
+    },
+    {
+      "name": "verify_pair_max_tokens",
+      "value": 4,
+      "unit": "tokens",
+      "condition": "resident_select_match_256 links duplicate expert selections into groups of up to 4 tokens for M in 2..=8",
+      "kind": "hardcoded",
+      "source": "native/resident_moe.metal:182"
+    },
+    {
+      "name": "shared_expert_k_split_decode",
+      "value": 4,
+      "unit": "simdgroups",
+      "condition": "resident_shared_gate_up_k4 runs concurrently with router selection when count == 1 and encoder is non-serial",
+      "kind": "hardcoded",
+      "source": "native/resident_moe.inc:149"
+    },
+    {
+      "name": "shared_expert_k_split_batch",
+      "value": 2,
+      "unit": "simdgroups",
+      "condition": "resident_shared_gate_up_k2 runs concurrently with router selection for count >= 2 (up to 8 tokens per group)",
+      "kind": "hardcoded",
+      "source": "native/resident_moe.inc:162"
+    },
+    {
+      "name": "no_fma_combine",
+      "value": true,
+      "unit": null,
+      "condition": "resident_no_fma_madd and resident_combine use #pragma clang fp contract(off) in strict ascending rank order",
+      "kind": "hardcoded",
+      "source": "native/resident_moe.metal:440"
+    }
+  ],
+  "gates": [
+    {
+      "condition": "resident_experts requires Tier-2 argument buffers, stacked 4-bit g64 or g32 routed weights, experts <= 256, top_k <= 8, and width/hidden multiples of 256",
+      "source": "src/qwen/mlp.rs:260"
+    },
+    {
+      "condition": "fused select+match kernel runs when experts == 256, k <= 8, hidden != 0, and count in 2..=8",
+      "source": "native/resident_moe.inc:120"
+    }
+  ],
+  "measured": [
+    {
+      "metric": "decode_tok_s",
+      "value": "182.8 coding / 181.1 chat (ordinary greedy, 11.03-12.51 GiB peak) vs 81.5 / 84.9 Apple MLX (19.72 GiB)",
+      "model": "Qwen4-35B-A3B 4-bit",
+      "machine": "Apple M5 Max 64 GiB, macOS 27.3, Metal 4.1",
+      "conditions": "greedy decoding, 128 output tokens, warm weights, fresh KV/recurrent state, 41-token coding and 54-token chat prompts, Mach phys_footprint",
+      "provenance": "upstream_reported",
+      "source": "BENCHMARKS.md"
+    }
+  ],
+  "lab_mapping": [
+    {
+      "setting": "miss_abort_bit, select_256_threads",
+      "maps_to": "tslab moe-cache-replay optimistic_layer_hit_rate and optimistic_token_hit_rate",
+      "env": "TURBOSPARK_EXPERT_RESIDENCY",
+      "note": "models how often all top-k experts hit in cache so optimistic GPU routing avoids host fallback"
+    },
+    {
+      "setting": "verify_pair_max_tokens",
+      "maps_to": "tslab moe-cache-replay verify_sharing coalesced_4way_groups_mean and tslab kernel --bench moe_routed",
+      "env": "TURBOSPARK_ROUTED_BATCH",
+      "note": "exact 4-token-per-expert coalescing ratio on decode/verify windows"
+    },
+    {
+      "setting": "shared_expert_k_split_decode",
+      "maps_to": "existing TurboSpark decode overlap switches",
+      "env": "TURBOSPARK_MISTRAL5_DECODE_OVERLAP",
+      "note": "analogous to running mixer/shared work beside routing; full sparse-table GPU routing is Phase 2"
+    }
+  ],
+  "docs": [
+    "docs/inferrax.md#optimistic-sparse-table-gpu-routing-and-verify-pairing",
+    "docs/inferrax.md#applicability-across-turbospark-moe-families"
+  ],
+  "notes": "Unlike TurboSpark's current Qwen 3.6 resident mode (where GPU exp differs from host libm expf by 1 f16 ulp on 4/32000 weights), reusing the GPU-computed scores buffer on miss fallback plus fp contract(off) keeps hit and miss paths bit-identical to each other."
+}

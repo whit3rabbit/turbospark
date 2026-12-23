@@ -48,6 +48,7 @@ pub mod knobs;
 pub mod ledger;
 pub mod lock;
 pub mod logit_trace;
+pub mod moe_cache_replay;
 pub mod out;
 pub mod paths;
 pub mod pinned;

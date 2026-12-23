@@ -52,6 +52,7 @@ pub const BUILTIN: &[(&str, &str)] = &[
     ("ane-sweep", include_str!("../workflows/ane-sweep.json")),
     ("fill-ladder", include_str!("../workflows/fill-ladder.json")),
     ("slot-curve", include_str!("../workflows/slot-curve.json")),
+    ("moe-survey", include_str!("../workflows/moe-survey.json")),
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

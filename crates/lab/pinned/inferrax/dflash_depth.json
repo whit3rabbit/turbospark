@@ -1,0 +1,128 @@
+{
+  "schema": "turbospark.lab.pinned/1",
+  "id": "inferrax.dflash_depth",
+  "kernel": "online Dinkelbach renewal-reward adaptive speculative depth controller for non-linear MoE verify cost curves",
+  "kernel_class": "drafter",
+  "repo": "inferrax",
+  "summary": "Tracks both a damped EWLS linear fit (v0 + v1 * j) with outlier rejection and empirical per-depth latency EMAs (ema_v[j]) to capture non-linear MoE verify knees. Chooses draft depth j maximizing expected committed tokens minus throughput_rate * (draft_ms + verify_cost(j)), with online confidence sharpness calibration.",
+  "source": {
+    "url": "https://github.com/erfanzar/inferrax",
+    "rev": "e2abe334fa745112e5eb55cbbabbb40c1117104a",
+    "rev_date": "2026-12-23",
+    "license": "MIT",
+    "files": [
+      "src/dflash2.rs",
+      "src/scheduler/lookahead.rs"
+    ],
+    "symbols": [
+      "DepthModel",
+      "choose_optimal_depth",
+      "observe_verification",
+      "observe_verify_timing",
+      "propose"
+    ]
+  },
+  "models": [
+    {
+      "name": "Qwen4-35B-A3B + DFlash2",
+      "quant": "target MLX affine 4-bit group-64; draft quantized on-load to MXFP4 (135.9 MiB)",
+      "family": "qwen4_moe_text",
+      "machine": "Apple M5 Max 64 GiB, macOS 27.3, Metal 4.1",
+      "role": "primary"
+    }
+  ],
+  "settings": [
+    {
+      "name": "ewls_decay",
+      "value": 0.92,
+      "unit": "factor",
+      "condition": "damped exponentially-weighted least squares decay for verify_ms ~ v0 + v1 * j",
+      "kind": "hardcoded",
+      "source": "src/dflash2.rs:251"
+    },
+    {
+      "name": "verify_prior_v0_ms",
+      "value": 5.3,
+      "unit": "ms",
+      "condition": "weak initial intercept prior centered on Apple Silicon MoE verify curve (decays over ~10 rounds)",
+      "kind": "hardcoded",
+      "source": "src/dflash2.rs:206"
+    },
+    {
+      "name": "verify_prior_v1_ms",
+      "value": 1.08,
+      "unit": "ms",
+      "condition": "weak initial slope prior per verified token",
+      "kind": "hardcoded",
+      "source": "src/dflash2.rs:207"
+    },
+    {
+      "name": "outlier_reject_factor",
+      "value": 1.75,
+      "unit": "ratio",
+      "condition": "drops cold-cache or contention spikes above max(1.75 * linear_model, 12.0 ms) from EWLS fit",
+      "kind": "hardcoded",
+      "source": "src/dflash2.rs:250"
+    },
+    {
+      "name": "ema_blend_prior_count",
+      "value": 1.5,
+      "unit": "rounds",
+      "condition": "blends empirical per-depth ema_v[j] with linear fallback via seen / (seen + 1.5)",
+      "kind": "hardcoded",
+      "source": "src/dflash2.rs:235"
+    },
+    {
+      "name": "monotone_step_floor",
+      "value": 0.25,
+      "unit": "ratio",
+      "condition": "enforces cur_v(j) >= cur_v(j-1) + 0.25 * v1_ms in choose_optimal_depth",
+      "kind": "hardcoded",
+      "source": "src/dflash2.rs:1419"
+    },
+    {
+      "name": "sharpness_range",
+      "value": "0.5..=2.5",
+      "unit": "exponent",
+      "condition": "online confidence calibration clamping sharp after each verification round",
+      "kind": "hardcoded",
+      "source": "src/dflash2.rs:1491"
+    }
+  ],
+  "gates": [
+    {
+      "condition": "observe_verify ignores non-finite timings, values <= 0.1 ms, or values > 60.0 ms",
+      "source": "src/dflash2.rs:243"
+    }
+  ],
+  "measured": [
+    {
+      "metric": "decode_tok_s",
+      "value": "274.9 coding (68.9% acc) / 227.5 chat (63.5% acc), 12.51 GiB peak phys_footprint",
+      "model": "Qwen4-35B-A3B 4-bit + MXFP4 DFlash2",
+      "machine": "Apple M5 Max 64 GiB, macOS 27.3, Metal 4.1",
+      "conditions": "greedy decoding, 128 output tokens, adaptive Dinkelbach depth sizing, exact greedy parity claimed vs ordinary inferrax",
+      "provenance": "upstream_reported",
+      "source": "BENCHMARKS.md"
+    }
+  ],
+  "lab_mapping": [
+    {
+      "setting": "ewls_decay, verify_prior_v0_ms, verify_prior_v1_ms, ema_blend_prior_count",
+      "maps_to": "tslab depth-replay over chain-capture records and measured round_cost tables",
+      "env": null,
+      "note": "evaluate against fixed depths on each MoE family before porting the online controller"
+    },
+    {
+      "setting": "sharpness_range",
+      "maps_to": "tslab hybrid-replay for prompt lookup + head evaluation",
+      "env": null,
+      "note": "counter extrapolation in src/scheduler/lookahead.rs can be tested offline via hybrid-replay"
+    }
+  ],
+  "docs": [
+    "docs/inferrax.md#layer-major-prefill-overlapped-selected-only-io-and-adaptive-depth",
+    "docs/inferrax.md#phased-implementation-roadmap-and-gates"
+  ],
+  "notes": "Upstream speedups combine Metal 4.1 NAX kernels, MXFP4 draft requantization, and adaptive depth; isolate the depth controller itself via tslab depth-replay and paired A/B before adopting."
+}

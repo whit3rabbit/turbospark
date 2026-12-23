@@ -60,6 +60,10 @@ pub const KINDS: &[(&str, &str)] = &[
         "one router capture run reduced: expert reuse within batches, union against slot counts, sub-batch replay",
     ),
     (
+        "moe_cache_replay",
+        "offline replay of MoE expert cache policies (per-layer LRU/LFU/decay vs global LRU/SLRU/SLRU-scan), optimistic GPU-routing hit rates, and verify-block expert sharing",
+    ),
+    (
         "experiment_start",
         "run-experiment began: spec, base, integrity result",
     ),

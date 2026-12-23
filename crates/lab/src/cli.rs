@@ -59,6 +59,10 @@ tslab: the evaluator for kernel and method experiments (macOS).
   tslab expert-census --model M [workload] [host] [--experiment NAME]
                 (one router capture run, then how experts repeat within batches, the union per
                  batch against slot counts, and the routed sub-batch replay; a MoE install)
+  tslab moe-cache-replay (--capture PATH | --from-experiment EXP | --model M [--routes uniform|zipf:<s>])
+                [--slots 16,32,64,96] [--budget-gib G,...] [--policies P,...] [--verify-widths 2,4,8]
+                [--prefill-tokens 512] [--decode-tokens 128] [--layer-skew 0.0] [--expert-bytes N]
+                [--experiment NAME]  (offline CPU replay: per-layer vs global SLRU, verify sharing)
   tslab chain-capture --model M [--prompt ...]... [--tokens 512] [--depth 8] [--experiment NAME]
   tslab depth-replay [--experiment NAME] [--costs flag_off,flag_on,ledger:EXP[@FLAGS][#KV]] [--tokens 512] [--top 10]
   tslab hybrid-replay [--experiment NAME] [--costs flag_on,ledger:EXP[@FLAGS][#KV]] [--tokens 512]
@@ -73,7 +77,7 @@ tslab: the evaluator for kernel and method experiments (macOS).
   tslab family  [--model M | --family F] [--findings] [--sweeps] [--dir DIR]
                 (the family profile: recommended settings, sweeps, findings with provenance, open questions)
   tslab inventory --model M                       (the install's weight shapes by dtype)
-  tslab pinned  [--repo kapitsa|omlx|mlx-serve] [--class C] [--id ID] [--dir PATH]
+  tslab pinned  [--repo kapitsa|omlx|mlx-serve|inferrax] [--class C] [--id ID] [--dir PATH]
                 (the verified kernel settings pinned from the compared engines)
   tslab knobs
   tslab export  --experiment A[,B]|--all [--kind K[,K]] [--format jsonl|json|csv] [--redact-paths]
@@ -197,6 +201,7 @@ pub const COMMANDS: &[&str] = &[
     "kernel",
     "ane-plan",
     "expert-census",
+    "moe-cache-replay",
     "chain-capture",
     "depth-replay",
     "hybrid-replay",
@@ -246,6 +251,7 @@ pub fn dispatch(cmd: &str, args: Args) -> Result<CmdOutput, String> {
         "kernel" => unit(crate::kernel::kernel_cmd(args)),
         "ane-plan" => unit(crate::ane::ane_plan_cmd(args)),
         "expert-census" => unit(crate::census::census_cmd(args)),
+        "moe-cache-replay" => crate::moe_cache_replay::moe_cache_replay_cmd(args),
         "chain-capture" => unit(crate::depth_replay::chain_capture_cmd(args)),
         "depth-replay" => unit(crate::depth_replay::depth_replay_cmd(args)),
         "hybrid-replay" => unit(crate::hybrid_replay::hybrid_replay_cmd(args)),

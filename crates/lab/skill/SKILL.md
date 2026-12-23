@@ -1,6 +1,6 @@
 ---
 name: tslab
-description: Measures TurboSpark model installs on an Apple Silicon Mac with tslab, the kernel and method evaluator from crates/lab, using a TurboSpark checkout or the bundled binaries. Use when asked to profile an install, bench or A/B a Metal kernel or a knob (a TURBOSPARK_* switch), survey a new model family, trace GPU work, price speculative decoding or a weight layout, measure an audio pipeline, check output quality (golden answers, digests, KL against llama.cpp), load-test the HTTP server, look up pinned kernel settings, run the program.md autoresearch loop, read, export or plot ledgers (~/.turbospark/lab), or add a bench, knob, ledger kind or workflow to tslab. Not for freezing rows in docs/BENCHMARKS.md.
+description: Measures TurboSpark model installs on an Apple Silicon Mac with tslab, the kernel and method evaluator from crates/lab, using a TurboSpark checkout or the bundled binaries. Use when asked to profile an install, bench or A/B a Metal kernel or a knob (a TURBOSPARK_* switch), survey a new model family, replay MoE expert-cache policies, trace GPU work, price speculative decoding or a weight layout, measure an audio pipeline, check output quality (golden answers, digests, KL against llama.cpp), load-test the HTTP server, look up pinned kernel settings, run the program.md autoresearch loop, read, export or plot ledgers (~/.turbospark/lab), or add a bench, knob, ledger kind or workflow to tslab. Not for freezing rows in docs/BENCHMARKS.md.
 ---
 
 # tslab
@@ -106,6 +106,9 @@ $TSLAB project --knob int4_mma8 --curves E --x 1 --base-from E:base --floor-from
 $TSLAB project --bench int4_matmul --default mma8 --mode strips_mma8 --curves E --x 8 --min-rows 4096 --round-from R --width 8   # a weight layout: name the arms
 $TSLAB calibrate --projection E --verdict E                                          # then check the price
 $TSLAB pinned --repo kapitsa --class gemv        # verified settings of compared engines
+$TSLAB pinned --repo inferrax                    # bounded SLRU, sparse-table MoE, prefill, Dinkelbach depth
+$TSLAB moe-cache-replay --model shape:mistral_large5 --routes zipf:1.1 --slots 16,32,64,96 --experiment E   # offline SLRU vs per-layer cache and 4-way verify sharing, nothing installed
+$TSLAB workflow moe-survey --model M --experiment E --dry-run   # multi-family MoE survey (profile, census, cache replay, routed benches)
 $TSLAB sweep --model M --sweep all --experiment E --json   # every profile sweep that applies, one verdict per candidate
 $TSLAB sweep --model M --baseline plain --candidate mtp2~mtp:2 --candidate mtp4~mtp:4 --metric decode_tok_s --experiment E
 $TSLAB family --family qwen35 --findings         # the recorded findings with their provenance
@@ -142,6 +145,6 @@ built from it.
 - Do not edit `crates/lab` while it grades you (`run-experiment` refuses).
 - Readings belong in the family profile (`crates/lab/families/<family>.json`,
   with the ledger id or the doc heading they came from) and the topic docs
-  (`docs/MLX_SERVE_KERNELS.md`, `docs/KAPITSA_KERNELS.md`, the playbook) with
-  their conditions, never in an AGENTS.md. A profile's `reading` is a doc
-  table, not a tslab verdict: do not quote it as one.
+  (`docs/MLX_SERVE_KERNELS.md`, `docs/KAPITSA_KERNELS.md`, `docs/inferrax.md`,
+  the playbook) with their conditions, never in an AGENTS.md. A profile's
+  `reading` is a doc table, not a tslab verdict: do not quote it as one.

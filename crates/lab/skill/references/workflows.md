@@ -26,6 +26,7 @@ tslab workflow new-family --model M --experiment E --resume <run>
 | `audio-survey` | capabilities, the family profile, hashed audio kernel benches, profile of a job (music or speak, by the install's task), null floor | an audio install; `--var job=PATH` or `--var speak_job=PATH` to change the job |
 | `fill-ladder` | paired A/B of a switch at 0.3K, 8K and 32K tokens of real KV fill (`corpus:` prompts, so a checkout only), with a per-context-bucket ratio table and footprints. It has no null step: run `ab --null` at each rung's workload first, or the floor is the 2% default | `--var candidate=KNOB=V`, `--var baseline=` (default `baseline`); raise `--var context=` and edit the plan for longer rungs (the 12-file corpus ends near 100K tokens; longer `corpus:N` prompts fall back to all sorted `docs/*.md` and deterministic tiling) |
 | `slot-curve` | paired sweep of 16, 64 and 96 expert slots against 32 on a streamed MoE, with decode hit rate | an MoE install |
+| `moe-survey` | capabilities, inventory, phase profile, `expert-census`, `moe-cache-replay` (real capture + Zipf fallback), `moe_routed`/`moe_kquant` kernel benches, report | an MoE install (or `shape:<family>` for offline steps); `--var slots=` and `--var zipf=` |
 | `report` | export (JSON, paths redacted) and HTML beside the ledger | `--experiment` |
 
 A step whose `when` fails for the install is skipped, and the reason is

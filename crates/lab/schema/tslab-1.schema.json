@@ -22,6 +22,7 @@
         "ane_plan",
         "vision_encode",
         "expert_census",
+        "moe_cache_replay",
         "experiment_start",
         "gate",
         "experiment",

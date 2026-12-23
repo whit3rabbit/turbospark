@@ -1,7 +1,8 @@
 # Pinned kernel references
 
 Verified, reproducible settings for kernels in the engines this repository
-compares against: `nace-ai/kapitsa`, `jundot/omlx`, and `ddalcu/mlx-serve`.
+compares against: `nace-ai/kapitsa`, `jundot/omlx`, `ddalcu/mlx-serve`, and
+`erfanzar/inferrax`.
 One JSON file per kernel entry, named `<short_name>.json` under the repo's
 directory (`pinned/<repo>/`); the entry's id is `<repo>.<short_name>`. `crates/lab/src/pinned.rs` reads and validates them; every
 file is also embedded into the lab binary at compile time, so the verified
@@ -81,7 +82,8 @@ exactly what the baseline was.
 ## Field rules (enforced by the reader and its tests)
 
 - `schema` is exactly `turbospark.lab.pinned/1`.
-- `repo` is one of `kapitsa`, `omlx`, `mlx-serve`. `id` is `<repo>.<short>`
+- `repo` is one of `kapitsa`, `omlx`, `mlx-serve`, `inferrax`. `id` is
+  `<repo>.<short>`
   with a lowercase `[a-z0-9_]` short name, unique across the directory, and
   the short name is the file's stem.
 - `kernel_class` is one of `gemv`, `verify_matmul`, `prefill_matmul`,
@@ -118,6 +120,7 @@ exactly what the baseline was.
 | `nace-ai/kapitsa` | `14d1b03f306032f20426375651c8181a9105857d` | 2026-10-25 | Apache-2.0 |
 | `jundot/omlx` | `78fa08bc1aef7290c93c83bb70811547763ebf33` | 2026-10-25 | Apache-2.0 |
 | `ddalcu/mlx-serve` | `191da71de32a65f69ebceeb6cb2e91036ab50b30` (tag v26.10.3) | 2026-10-22 | MIT (incorporated parts Apache-2.0, per its NOTICE) |
+| `erfanzar/inferrax` | `e2abe334fa745112e5eb55cbbabbb40c1117104a` | 2026-12-23 | MIT |
 
 Note: `docs/MLX_SERVE_KERNELS.md` recorded mlx-serve as Apache-2.0; the
 repository's own LICENSE is MIT with `LICENSE-APACHE-2.0` for the

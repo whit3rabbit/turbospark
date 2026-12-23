@@ -1,6 +1,6 @@
 //! Pinned kernel references: verified settings from the engines this
 //! repository compares against (`nace-ai/kapitsa`, `jundot/omlx`,
-//! `ddalcu/mlx-serve`).
+//! `ddalcu/mlx-serve`, `erfanzar/inferrax`).
 //!
 //! One JSON file per kernel entry under `pinned/<repo>/`, each carrying the
 //! repo and revision it was read at, the models it serves, and the
@@ -24,7 +24,7 @@ use std::path::Path;
 pub const SCHEMA: &str = "turbospark.lab.pinned/1";
 
 /// The upstream engines a pinned entry may come from.
-pub const REPOS: &[&str] = &["kapitsa", "omlx", "mlx-serve"];
+pub const REPOS: &[&str] = &["kapitsa", "omlx", "mlx-serve", "inferrax"];
 
 /// What class of kernel an entry covers.
 pub const KERNEL_CLASSES: &[&str] = &[
@@ -51,6 +51,26 @@ pub const MEASURED_PROVENANCE: &str = "upstream_reported";
 
 /// The verified baseline, embedded at compile time: (repo, file stem, file).
 const EMBEDDED: &[(&str, &str, &str)] = &[
+    (
+        "inferrax",
+        "dflash_depth",
+        include_str!("../pinned/inferrax/dflash_depth.json"),
+    ),
+    (
+        "inferrax",
+        "expert_cache",
+        include_str!("../pinned/inferrax/expert_cache.json"),
+    ),
+    (
+        "inferrax",
+        "prefill_moe",
+        include_str!("../pinned/inferrax/prefill_moe.json"),
+    ),
+    (
+        "inferrax",
+        "resident_moe",
+        include_str!("../pinned/inferrax/resident_moe.json"),
+    ),
     (
         "kapitsa",
         "attn",
