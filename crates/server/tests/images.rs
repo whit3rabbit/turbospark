@@ -272,6 +272,41 @@ async fn a_text_only_backend_reports_the_dropped_image_on_anthropic() {
     assert!(header.contains("no vision tower"), "{header}");
 }
 
+/// A tool result carrying a screenshot beside its text, as Codex sends it.
+#[tokio::test]
+async fn a_text_only_backend_reports_the_dropped_image_on_responses() {
+    let base = spawn_server().await;
+    for stream in [false, true] {
+        let body = serde_json::json!({
+            "model": "m", "max_output_tokens": 4, "stream": stream,
+            "input": [
+                {"role": "user", "content": "look at it"},
+                {"type": "function_call", "call_id": "c1", "name": "view", "arguments": "{}"},
+                {"type": "function_call_output", "call_id": "c1", "output": [
+                    {"type": "input_text", "text": "a.png"},
+                    {"type": "input_image",
+                     "image_url": format!("data:image/png;base64,{TINY_PNG}")}
+                ]}
+            ]
+        });
+        let response = reqwest::Client::new()
+            .post(format!("{base}/v1/responses"))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let header = response
+            .headers()
+            .get("x-anyllm-degradation")
+            .expect("a dropped image must be reported")
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(header.contains("no vision tower"), "{header}");
+    }
+}
+
 /// F22: `count_tokens` reuses `plan` precisely so the count means what a
 /// real `/v1/messages` call on this request would prefill (this module's
 /// own doc on `count_tokens`) -- so an image this backend cannot serve must

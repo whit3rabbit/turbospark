@@ -186,13 +186,32 @@ async fn an_openai_system_message_suppresses_the_default() {
     assert_eq!(served_with, served_without);
 }
 
-// **NO `developer`-ROLE CASE, AND THAT IS THE FIXTURE'S LIMIT RATHER THAN A
-// GAP IN THE RULE.** The suppression check reads
-// `ChatRole::System | ChatRole::Developer`, mirroring `role_from`. The ChatML
-// fixture's own `chat_template.jinja` refuses that role before any of this is
-// reached ("Unexpected message role", chat:144), so a test here would assert
-// the template's refusal rather than the default's suppression. Cover it when
-// a fixture whose template renders `developer` lands.
+/// A developer message is the caller's own instruction too. The fixture's
+/// template does not know the role, so this also covers that it renders.
+#[tokio::test]
+async fn an_openai_developer_message_suppresses_the_default() {
+    let with_default = spawn_server(Some(DEFAULT_SYSTEM)).await;
+    let without = spawn_server(None).await;
+    let body = |role: &str| {
+        serde_json::json!({
+            "model": "m",
+            "max_tokens": 4,
+            "messages": [
+                {"role": role, "content": CALLER_SYSTEM},
+                {"role": "user", "content": "hi"}
+            ]
+        })
+    };
+
+    let served_with = openai_prompt_tokens(&with_default, body("developer")).await;
+    let served_without = openai_prompt_tokens(&without, body("developer")).await;
+
+    assert_eq!(served_with, served_without);
+    assert_eq!(
+        served_without,
+        openai_prompt_tokens(&without, body("system")).await
+    );
+}
 
 // ---------------------------------------------------------------------------
 // One insertion, every wire format

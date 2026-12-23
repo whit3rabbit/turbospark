@@ -600,3 +600,79 @@ fn unterminated_block_returns_tokenizer_error_rather_than_panic() {
         render_generic_chat_template(&tok, &messages, &[], true, ReasoningEffort::Off).unwrap_err();
     assert!(matches!(err, TokenizerError::InvalidChatTemplate(_)));
 }
+
+/// What Codex sends: a system message, developer messages, then the user, and
+/// a developer message again later on.
+fn codex_messages() -> Vec<Message> {
+    vec![
+        Message::new(Role::System, "be nice"),
+        Message::new(Role::Developer, "sandbox: read-only"),
+        Message::new(Role::User, "hi"),
+        Message::new(Role::Assistant, "hello"),
+        Message::new(Role::Developer, "sandbox: full"),
+        Message::new(Role::User, "go on"),
+    ]
+}
+
+fn render_codex(tok: &MfTokenizer) -> String {
+    render_generic_chat_template(tok, &codex_messages(), &[], true, ReasoningEffort::Off).unwrap()
+}
+
+/// Qwen's template refuses the developer role ("Unexpected message role.") and
+/// a system message past the first.
+#[test]
+fn developer_turns_render_through_a_template_without_the_role() {
+    let rendered = render_codex(&load());
+    assert!(
+        rendered.starts_with(
+            "<|im_start|>system\nbe nice\n\nsandbox: read-only<|im_end|>\n\
+             <|im_start|>user\nhi<|im_end|>\n"
+        ),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("<|im_start|>user\nsandbox: full<|im_end|>\n"),
+        "{rendered}"
+    );
+
+    let alone = vec![
+        Message::new(Role::Developer, "be nice"),
+        Message::new(Role::User, "hi"),
+    ];
+    let rendered =
+        render_generic_chat_template(&load(), &alone, &[], true, ReasoningEffort::Off).unwrap();
+    assert!(
+        rendered.starts_with("<|im_start|>system\nbe nice<|im_end|>\n"),
+        "{rendered}"
+    );
+}
+
+/// gpt-oss's shape: the role is known, but only on the first message, so a
+/// second instruction was skipped without an error.
+#[test]
+fn a_template_that_reads_one_instruction_gets_all_of_them() {
+    let tok = tokenizer_with_template(
+        "first-only",
+        "{% if messages[0].role in ['developer', 'system'] %}[{{ messages[0].content }}]\
+         {% endif %}{% for m in messages %}{% if m.role == 'user' %}<{{ m.content }}>\
+         {% endif %}{% endfor %}",
+    );
+    assert_eq!(
+        render_codex(&tok),
+        "[be nice\n\nsandbox: read-only]<hi><go on>"
+    );
+}
+
+/// A template that renders the role wherever it stands keeps a later one.
+#[test]
+fn a_known_developer_role_is_kept_after_the_first_turn() {
+    let tok = tokenizer_with_template(
+        "every-role",
+        "{# developer #}{% for m in messages %}{{ m.role }}={{ m.content }};{% endfor %}",
+    );
+    assert_eq!(
+        render_codex(&tok),
+        "system=be nice\n\nsandbox: read-only;user=hi;assistant=hello;\
+         developer=sandbox: full;user=go on;"
+    );
+}

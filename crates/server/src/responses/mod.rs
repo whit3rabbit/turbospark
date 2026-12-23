@@ -11,7 +11,7 @@
 //! generation back into Responses' own `output[]` item shapes
 //! (see `crates/server/CLAUDE.md` Gotcha 24).
 //!
-//! Scope: text and tool calling, matching the other two endpoints.
+//! Scope: text, images and tool calling, matching the other two endpoints.
 //! `previous_response_id` is refused with a 400 (this server is stateless --
 //! there is no prior turn to continue) and `store` is accepted and reported
 //! on `x-anyllm-degradation` rather than honoured. Reasoning is included as
@@ -108,7 +108,7 @@ pub async fn responses(
     // > 0, a remote image URL) must 400 like it does on those two endpoints,
     // not 500.
     let (chat_request, planned) = plan_off_worker(&model, chat_request).await;
-    let planned = match planned {
+    let mut planned = match planned {
         Ok(p) => p,
         Err(e) => return error_response(StatusCode::BAD_REQUEST, e),
     };
@@ -120,6 +120,7 @@ pub async fn responses(
         responses_warnings(&request, streaming && may_produce_reasoning(&model, effort)),
         openai_request_warnings(&chat_request),
     );
+    let degraded = merge_degradation(degraded, planned.dropped_images.take());
     let request_model = request.model.clone();
     let cancel = crate::cancel::new_cancel();
 
