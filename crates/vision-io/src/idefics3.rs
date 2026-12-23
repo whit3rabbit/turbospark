@@ -77,10 +77,13 @@ impl Idefics3Params {
                 .ok_or_else(|| bad(field, "missing three numbers".into()))?;
             let mut out = [0.0f32; 3];
             for (slot, item) in out.iter_mut().zip(items) {
+                // Read as f32 before the check: a value past f32's range is
+                // infinite there and would blank the channel.
                 *slot = item
                     .as_f64()
-                    .ok_or_else(|| bad(field, "not a number".into()))?
-                    as f32;
+                    .map(|x| x as f32)
+                    .filter(|x| x.is_finite())
+                    .ok_or_else(|| bad(field, "not a finite number".into()))?;
             }
             Ok(out)
         };
@@ -123,8 +126,17 @@ impl Idefics3Params {
                 ),
             ));
         }
-        if params.std.iter().any(|&s| s <= 0.0) {
-            return Err(bad("image_std", "every entry must be positive".into()));
+        // The normalization divides by it, so an entry too small to invert is
+        // as useless as a zero: its pixels come out infinite.
+        if params
+            .std
+            .iter()
+            .any(|&s| s <= 0.0 || !s.recip().is_finite())
+        {
+            return Err(bad(
+                "image_std",
+                "every entry must be positive and invertible".into(),
+            ));
         }
         Ok(params)
     }
@@ -382,6 +394,33 @@ mod tests {
                 Idefics3Params::from_preprocessor_config_json(&broken).is_err(),
                 "{to}"
             );
+        }
+    }
+
+    /// Values that survive as JSON numbers and break the f32 normalization: an
+    /// entry past f32's range is infinite, which blanks a channel, and one too
+    /// small to invert makes its pixels infinite.
+    #[test]
+    fn normalization_entries_outside_the_f32_range_are_refused() {
+        let with = |key: &str, first: &str| {
+            let from = format!("\"{key}\": [0.5,");
+            assert!(SMOL.contains(&from));
+            SMOL.replace(&from, &format!("\"{key}\": [{first},"))
+        };
+        for (key, first) in [
+            ("image_std", "0"),
+            ("image_std", "1e-50"),
+            ("image_std", "1e-40"),
+            ("image_std", "1e50"),
+            ("image_mean", "1e50"),
+        ] {
+            assert!(
+                Idefics3Params::from_preprocessor_config_json(&with(key, first)).is_err(),
+                "{key} {first}"
+            );
+        }
+        for first in ["1e-30", "1"] {
+            Idefics3Params::from_preprocessor_config_json(&with("image_std", first)).expect(first);
         }
     }
 

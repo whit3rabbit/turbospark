@@ -40,7 +40,8 @@ use model_io::ResidentIndex;
 use crate::families::qwen::batched_scratch::BatchedScratch;
 use crate::families::qwen::{layer_tensor, RealQwenState};
 use crate::moe_prefill_pipeline::{
-    encode_routes, next_routed_sub_batch, plan_and_stream_union, try_plan_and_stream_union,
+    batched_rank_refusal, encode_routes, next_routed_sub_batch, plan_and_stream_union,
+    try_plan_and_stream_union,
 };
 use crate::real_forward_dispatch::{encode_gemv_any, router_topk_gemma4};
 use crate::real_forward_init::MappedResidency;
@@ -80,6 +81,11 @@ pub(crate) fn encode_qwen_layer_moe_batched(
     batch: usize,
 ) -> Result<gpu::CommittedPass, RealForwardError> {
     let gpu_err = RealForwardError::Gpu;
+    if let Some(why) = batched_rank_refusal(top_k) {
+        return Err(RealForwardError::Unsupported(format!(
+            "batched verify: {why}"
+        )));
+    }
     let routed = batched.routed.as_ref().ok_or_else(|| {
         RealForwardError::Unsupported(
             "batched routed half on an install with no routed scratch".to_string(),

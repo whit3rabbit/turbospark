@@ -623,7 +623,7 @@ impl RealForwardRunner {
         }
         let core_blocks = n_blocks;
         if let Some(l) = lcd.filter(|l| l.mode == loopcd::Mode::Hidden) {
-            tr.gpu_ms += resubmit(&mut c, &mut pass);
+            tr.gpu_ms += resubmit(&mut c, &mut pass)?;
             let r = st.loopcd.as_ref().expect("policy implies state");
             let first = prelude_blocks + 1;
             let k = r.rows;
@@ -830,11 +830,13 @@ fn output_head(
 
 /// Commits the pass, waits, and starts the next one, so the host can read and
 /// write activations in between. Returns the GPU milliseconds.
-fn resubmit(c: &mut Ctx<'_>, pass: &mut gpu::PassEncoder) -> f64 {
-    std::mem::replace(pass, c.context.begin_pass_labeled("inkling2 loopcd"))
-        .commit()
+fn resubmit(c: &mut Ctx<'_>, pass: &mut gpu::PassEncoder) -> Result<f64, RealForwardError> {
+    let done = std::mem::replace(pass, c.context.begin_pass_labeled("inkling2 loopcd"));
+    Ok(done
+        .commit_checked()
+        .map_err(RealForwardError::Gpu)?
         .wait_with_gpu_time()
-        * 1e3
+        * 1e3)
 }
 
 fn read_half(buf: &gpu::MetalBuffer, byte_offset: usize, n: usize) -> Vec<f16> {

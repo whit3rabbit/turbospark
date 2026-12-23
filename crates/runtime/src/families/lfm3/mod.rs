@@ -279,7 +279,7 @@ impl RealForwardRunner {
             capture.record_pass(position, skip_capture);
         }
         if let Some(hist) = self.ffn_hist.as_mut() {
-            if self.skip_head {
+            if skip_capture {
                 hist.note_prefill_pass();
             } else {
                 hist.record_pass();

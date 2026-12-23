@@ -370,4 +370,86 @@ mod tests {
         let id_0_selected = prev[0] & 1 == 1;
         assert!(!id_0_selected, "NaN must not rank in top-K");
     }
+
+    /// A prompt read in chunks must count what the sequential walk counts: one
+    /// pass, the prompt's last token. Every chunk runs the head on its own last
+    /// token, so a driver that asks only that records one prefill token per
+    /// chunk as if it were decode.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_chunked_prompt_records_only_its_last_token() {
+        use crate::real_forward::RealForwardRunner;
+        use crate::{ChunkedPrefillRunner, LogitProducer};
+
+        /// Three chunks, the last one partial.
+        const PROMPT: usize = 20;
+        const CHUNK: usize = 8;
+        type Build = fn(&std::path::Path) -> ArchConfig;
+        let cases: [(&str, Build); 3] = [
+            ("muse", |d| {
+                turbospark_repack::build_synthetic_muse_glimmer_install(d, 64, 4, "m").unwrap()
+            }),
+            ("spark", |d| {
+                turbospark_repack::build_synthetic_spark_install(d, 64, 4, "s").unwrap()
+            }),
+            ("lfm3", |d| {
+                turbospark_repack::build_synthetic_lfm3_mlx_install(d, 64, 4, "l", 64).unwrap()
+            }),
+        ];
+        let root = std::env::temp_dir().join(format!("turbospark-ffn-hist-{}", std::process::id()));
+        for (name, build) in cases {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let arch = build(&dir);
+            let vocab = arch.vocab_size as usize;
+            let census = |chunked: bool| {
+                let mut runner =
+                    RealForwardRunner::open_with_options(&dir, arch.clone(), 512, 8).unwrap();
+                let (layers, inter) = (arch.num_layers as usize, arch.intermediate_size as usize);
+                // Attached by hand: `from_env` serves one family and a
+                // process-wide variable.
+                runner.ffn_hist = Some(FfnActHist {
+                    path: root.join("census.json"),
+                    capture: runner
+                        .context
+                        .new_output_buffer((layers * inter * 2) as u64),
+                    accum: FfnActAccum::new(layers, inter),
+                });
+                let tokens: Vec<i32> = (0..PROMPT as i32).map(|i| (i * 7 + 3) % 60).collect();
+                let mut logits = vec![half::f16::ZERO; vocab];
+                for start in (0..PROMPT).step_by(CHUNK) {
+                    let end = (start + CHUNK).min(PROMPT);
+                    let span = &tokens[start..end];
+                    if !chunked {
+                        for (i, &t) in span.iter().enumerate() {
+                            if start + i == PROMPT - 1 {
+                                runner.produce(t, start + i, &mut logits).unwrap();
+                            } else {
+                                runner.produce_prefill(t, start + i, &mut logits).unwrap();
+                            }
+                        }
+                    } else if name == "lfm3" {
+                        // Its chunk driver refuses the census, and the walk it
+                        // names instead sits behind a once-per-process switch.
+                        runner.prefill_chunk_is_final = end == PROMPT;
+                        runner
+                            .prefill_chunk_lfm3_sequential(span, start, &mut logits)
+                            .unwrap();
+                    } else {
+                        runner
+                            .prefill_chunk_with_status(span, start, &mut logits, end == PROMPT)
+                            .unwrap();
+                    }
+                }
+                let accum = &runner.ffn_hist.as_ref().unwrap().accum;
+                (accum.decode_passes, accum.prefill_passes, accum.to_json())
+            };
+            let want = census(false);
+            assert_eq!((want.0, want.1), (1, PROMPT as u64 - 1), "{name}");
+            let got = census(true);
+            assert_eq!((got.0, got.1), (want.0, want.1), "{name}: passes");
+            assert_eq!(got.2, want.2, "{name}: census");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

@@ -246,6 +246,30 @@ fn a_chunk_starting_off_the_kv_cursor_is_refused() {
 // setter is the `TURBOSPARK_ROUTED_BATCH` seam; setting the env var instead
 // would race the other test threads in this process.
 
+/// The batched pair reduces 8 ranks where the per-token one reduces up to 16,
+/// so an install that routes more is refused by name, not asserted on.
+#[test]
+fn the_batched_routed_half_refuses_more_than_eight_routed_experts() {
+    let dir = temp_dir();
+    let arch = build_synthetic_gemma4_real_install(&dir, VOCAB, 2, 16, 10, 8, "tiny-gemma4-top10")
+        .expect("real-naming install builds");
+    let mut runner =
+        RealForwardRunner::open_with_options(&dir, arch, 4096, 16).expect("a top-10 install opens");
+    let want = sequential_prefill(&mut runner, &PROMPT);
+    assert_eq!(chunked_prefill(&mut runner, &PROMPT, PROMPT.len()), want);
+
+    runner.reset();
+    runner.set_routed_batch_prefill(true);
+    let mut logits = vec![half::f16::from_f32(0.0); VOCAB as usize];
+    let err = runner
+        .prefill_chunk(&PROMPT, 0, &mut logits)
+        .expect_err("ten ranks through the eight-rank pair");
+    assert!(
+        err.contains("TURBOSPARK_ROUTED_BATCH") && err.contains("10 experts"),
+        "got {err}"
+    );
+}
+
 #[test]
 fn a_batched_routed_chunked_prefill_is_byte_identical_to_the_sequential_one() {
     let dir = temp_dir();

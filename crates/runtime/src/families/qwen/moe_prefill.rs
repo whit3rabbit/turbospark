@@ -84,7 +84,7 @@ use super::attn::{
 };
 use super::moe_prefill_batched::encode_qwen_moe_cb1_batched;
 use super::{layer_tensor, moe, moe_batch, RMS_EPS, TRUNK_PREFIX};
-use crate::moe_prefill_pipeline::routed_pipeline_banks;
+use crate::moe_prefill_pipeline::{batched_rank_refusal, routed_pipeline_banks};
 use crate::real_forward::RealForwardRunner;
 use crate::real_forward_dispatch::encode_embed_any;
 use crate::real_forward_types::{RealForwardError, MAX_PREFILL_BATCH};
@@ -149,6 +149,17 @@ impl RealForwardRunner {
                  steering or the residual capture; turn those off or unset the seam"
                     .to_string(),
             ));
+        }
+        // Asked here, before any row is encoded, so a refusal leaves the KV
+        // cache where the caller had it.
+        if let Some(why) = self
+            .routed_batch_prefill
+            .then(|| batched_rank_refusal(self.arch.top_k_experts as usize))
+            .flatten()
+        {
+            return Err(RealForwardError::Unsupported(format!(
+                "TURBOSPARK_ROUTED_BATCH: {why}; unset the seam"
+            )));
         }
         // WHICH ARM, as in the dense driver (`prefill.rs`): `=1` forces the
         // batched arm and refuses BY NAME where it cannot serve, unset is

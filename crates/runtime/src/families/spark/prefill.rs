@@ -231,7 +231,7 @@ impl RealForwardRunner {
         self.kv.advance_by(m);
 
         // A chunk that does not end the prompt still runs the head on its last
-        // token, and the capture wants the prompt's.
+        // token, and the capture and the census want the prompt's.
         let skip_head = !want_head || !self.prefill_chunk_is_final;
         let last_position = start_position + m - 1;
         if let Some(capture) = self.resid_capture.as_mut() {
@@ -239,7 +239,7 @@ impl RealForwardRunner {
         }
         if let Some(hist) = self.ffn_hist.as_mut() {
             for t in 0..m {
-                if t == m - 1 && want_head {
+                if t == m - 1 && !skip_head {
                     hist.record_pass();
                 } else {
                     hist.note_prefill_pass();

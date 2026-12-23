@@ -131,6 +131,44 @@ fn the_batched_moe_pass_matches_sequential_produce_bit_for_bit() {
     );
 }
 
+/// Rewrites a built install to route `top_k` experts per token. Nothing else in
+/// it depends on the count.
+fn set_top_k(dir: &std::path::Path, top_k: i64) -> model_io::ArchConfig {
+    let path = dir.join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let field = &mut manifest["arch"]["topKExperts"];
+    assert!(
+        field.is_i64(),
+        "the manifest's routed-expert count: {field}"
+    );
+    *field = top_k.into();
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    turbospark_repack::peek_manifest_arch(dir).expect("manifest peeks")
+}
+
+/// The same limit on the verify pass: it reduces 8 ranks, and an install may
+/// route more. Refused by name, where the kernel would abort the process.
+#[test]
+fn more_than_eight_routed_experts_are_refused_rather_than_asserted() {
+    let dir = temp_dir("top10");
+    build_synthetic_qwen_gdn_moe_install_with_mtp(&dir, VOCAB, LAYERS, 16, "tiny-qwen36-top10")
+        .expect("install builds");
+    set_top_k(&dir, 10);
+    let mut runner = open_with_slots(&dir, 16).expect("a top-10 install opens");
+    let _ = std::fs::remove_dir_all(&dir);
+    let vocab = VOCAB as usize;
+    let mut row = vec![f16::from_f32(0.0); vocab];
+    runner.produce(5, 0, &mut row).expect("decode reduces ten");
+    runner.reset();
+    let mut out = vec![f16::from_f32(0.0); 2 * vocab];
+    let err = runner
+        .produce_batched(&[5, 9], 0, &mut out)
+        .expect_err("ten ranks through the eight-rank pair")
+        .to_string();
+    assert!(err.contains("10 experts"), "got {err}");
+}
+
 /// THE ROUTED HALF MUST BE REACHED, and nothing above proves it is.
 ///
 /// A `produce_batched` that silently ran a dense FFN would still agree with

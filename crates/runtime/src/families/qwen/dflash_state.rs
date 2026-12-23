@@ -545,6 +545,14 @@ pub fn dflash_speculation_blocker(
             arch.num_experts
         ));
     }
+    // The verify itself refuses such an install, at the first round. Said here
+    // so `auto` keeps plain decode instead of failing a generation.
+    if let Some(why) = (arch.num_experts != 0)
+        .then(|| crate::moe_prefill_pipeline::batched_rank_refusal(arch.top_k_experts as usize))
+        .flatten()
+    {
+        return Some(why);
+    }
     let full = (0..arch.num_layers as usize).find(|&l| !arch.layer_is_linear(l));
     let Some(full) = full else {
         return Some(
@@ -809,6 +817,49 @@ mod tests {
         let c = DflashConfig::for_install(&dir, &trunk(40, 256)).unwrap();
         assert_eq!(c.mask_token, 248_077);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The verify is refused at the first round on such an install, so every
+    /// front end has to hear of it when it asks whether to speculate.
+    #[test]
+    fn an_moe_install_past_the_batched_ranks_is_blocked_by_name() {
+        let index = index_with_drafter_and_int4_trunk();
+        let mut arch = trunk(4, 256);
+        arch.top_k_experts = 8;
+        assert_eq!(dflash_speculation_blocker(&index, &arch, true), None);
+        arch.top_k_experts = 10;
+        let why = dflash_speculation_blocker(&index, &arch, true).expect("ten ranks");
+        assert!(why.contains("10 experts"), "{why}");
+    }
+
+    fn index_with_drafter_and_int4_trunk() -> ResidentIndex {
+        let int4 = || model_io::ResidentIndexEntry {
+            name: String::new(),
+            dtype: 4,
+            file_offset: 0,
+            size_bytes: 0,
+            shape: (1, 1, 1, 1),
+            scale_offset: 0,
+            scale_size: 0,
+            bias_offset: 0,
+            bias_size: 0,
+        };
+        let mut entries = std::collections::HashMap::new();
+        entries.insert("dflash.fc.weight".to_string(), int4());
+        for layer in 0..4 {
+            entries.insert(
+                prefixed_layer_tensor(TRUNK_PREFIX, layer, "self_attn.q_proj.weight"),
+                int4(),
+            );
+        }
+        ResidentIndex {
+            header: model_io::ResidentIndexHeader {
+                index_size: 0,
+                resident_size: 0,
+                entry_count: entries.len() as u64,
+            },
+            entries,
+        }
     }
 
     #[test]
