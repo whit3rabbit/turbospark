@@ -117,6 +117,10 @@ pub struct SessionCore {
     /// This session's own KV cache at [`Self::max_context`], i.e.
     /// `ContextPlan::kv_bytes`.
     pub(crate) kv_bytes: u64,
+    /// What an in-process server answers for `ChatModel::vision`, resolved at
+    /// open. Outside `engine` because the server asks from an async worker
+    /// while a turn holds that lock (`server_model::resolve_vision`).
+    pub(crate) server_vision: Option<turbospark_server::vision::VisionInfo>,
 }
 
 impl SessionCore {

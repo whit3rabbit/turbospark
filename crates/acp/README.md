@@ -12,8 +12,8 @@ no login.
   owns protocol, workspace root, file tools and the permission gate; the engine
   owns the model. `UnwiredEngine` fails every turn with an explanatory error.
 - Methods handled: `initialize`, `session/new`, `session/prompt`,
-  `session/cancel`. Outbound: `session/request_permission`, `fs/read_text_file`,
-  `fs/write_text_file`.
+  `session/cancel`, `session/close`. Outbound: `session/request_permission`,
+  `fs/read_text_file`, `fs/write_text_file`.
 - Tools: `read_file`, `list_dir` (read, no prompt), `write_file`, `edit_file`
   (need editor approval). Nothing else exists.
 - Binary `turbospark-acp` ships `UnwiredEngine`: flags `--allow-root DIR`

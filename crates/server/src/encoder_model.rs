@@ -1,18 +1,26 @@
 //! The real encoder embedding backend: a live `TextEncoder` behind [`ChatModel`].
 
 use std::path::Path;
+use std::sync::Arc;
 
 use runtime::encoder::TextEncoder;
 use runtime::{GenerationConfig, LogitProducer, RawDecodeProgress, RawDecodeResult, RuntimeError};
 use tokenizer::MfTokenizer;
 
 use crate::model::ChatModel;
+use crate::queue::GenerationQueue;
+
+/// Batches encoded at once. The encoder is single-threaded CPU work over
+/// shared weights, so a few run side by side; without a limit, a client's
+/// timed-out retries pile up on the blocking pool that chat generation needs.
+const ENCODER_PERMITS: usize = 4;
 
 /// A live encoder model for embedding generation.
 pub struct RealEncoderModel {
     tokenizer: MfTokenizer,
     runner: TextEncoder,
     model_id: String,
+    queue: Arc<GenerationQueue>,
 }
 
 impl RealEncoderModel {
@@ -33,6 +41,7 @@ impl RealEncoderModel {
             tokenizer,
             runner,
             model_id,
+            queue: GenerationQueue::with_permits(ENCODER_PERMITS),
         })
     }
 
@@ -68,6 +77,10 @@ impl ChatModel for RealEncoderModel {
 
     fn supports_embeddings(&self) -> bool {
         true
+    }
+
+    fn generation_queue(&self) -> Option<Arc<GenerationQueue>> {
+        Some(Arc::clone(&self.queue))
     }
 
     fn encode(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {

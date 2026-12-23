@@ -15,6 +15,7 @@
 //! | client to agent  | `session/new`                | request      |
 //! | client to agent  | `session/prompt`             | request      |
 //! | client to agent  | `session/cancel`             | notification |
+//! | client to agent  | `session/close`              | request      |
 //! | agent to client  | `session/update`             | notification |
 //! | agent to client  | `session/request_permission` | request      |
 //! | agent to client  | `fs/read_text_file`          | request      |
@@ -35,6 +36,9 @@ pub const INVALID_PARAMS: i64 = -32602;
 pub const INTERNAL_ERROR: i64 = -32603;
 /// ACP/LSP-style "request issued before initialize".
 pub const NOT_INITIALIZED: i64 = -32002;
+/// ACP "resource not found": the code the v1 spec asks for when a request
+/// names a session that is not active, with the id echoed in `data`.
+pub const RESOURCE_NOT_FOUND: i64 = -32002;
 /// Implementation-defined: a prompt arrived while one is already running.
 pub const SESSION_BUSY: i64 = -32000;
 
@@ -42,6 +46,7 @@ pub const SESSION_BUSY: i64 = -32000;
 pub struct RpcError {
     pub code: i64,
     pub message: String,
+    pub data: Option<Value>,
 }
 
 impl RpcError {
@@ -49,6 +54,18 @@ impl RpcError {
         RpcError {
             code,
             message: message.into(),
+            data: None,
+        }
+    }
+
+    pub fn unknown_session(session_id: &str) -> Self {
+        RpcError {
+            data: Some(json!({"sessionId": session_id})),
+            ..RpcError::new(
+                RESOURCE_NOT_FOUND,
+                "unknown session: it was closed, or dropped to make room for a newer one; \
+                 start a new session",
+            )
         }
     }
 }
@@ -136,7 +153,7 @@ pub fn parse_inbound(bytes: &[u8]) -> Result<Inbound, (Value, RpcError)> {
             .to_string();
         return Ok(Inbound::Response {
             id,
-            result: Err(RpcError { code, message }),
+            result: Err(RpcError::new(code, message)),
         });
     }
     match obj.get("result") {
@@ -156,7 +173,11 @@ pub fn response_ok(id: &Value, result: Value) -> Value {
 }
 
 pub fn response_err(id: &Value, e: &RpcError) -> Value {
-    json!({"jsonrpc": "2.0", "id": id, "error": {"code": e.code, "message": e.message}})
+    let mut error = json!({"code": e.code, "message": e.message});
+    if let Some(data) = &e.data {
+        error["data"] = data.clone();
+    }
+    json!({"jsonrpc": "2.0", "id": id, "error": error})
 }
 
 pub fn request(id: u64, method: &str, params: Value) -> Value {
@@ -212,6 +233,12 @@ pub struct CancelParams {
     pub session_id: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloseParams {
+    pub session_id: String,
+}
+
 /// Flattens prompt content blocks to text. Baseline ACP agents must accept
 /// `text` and `resource_link`; everything else is refused by name because
 /// `initialize` advertised no image, audio, or embedded-context support.
@@ -261,7 +288,8 @@ pub fn initialize_result(agent_version: &str) -> Value {
         "agentCapabilities": {
             "loadSession": false,
             "promptCapabilities": {"image": false, "audio": false, "embeddedContext": false},
-            "mcpCapabilities": {"http": false, "sse": false}
+            "mcpCapabilities": {"http": false, "sse": false},
+            "sessionCapabilities": {"close": {}}
         },
         "agentInfo": {"name": "turbospark", "title": "TurboSpark", "version": agent_version},
         "authMethods": []

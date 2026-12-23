@@ -25,6 +25,13 @@ Checkpoint intake and `.gturbo` writing.
   real-install checks are required before publishing a new path.
 - Update both writers when a multimodal or vision component is present. A
   headless install can compile and still be invalid for the advertised model.
+- A streamed install is built in `.<name>.staging.<pid>.<n>/install` and holds
+  a file lock beside it (`gemma4_checkpoint/staging.rs`). The next install of
+  the same name removes a directory only if it is marked and the lock is free.
+  Never decide from the pid, never sweep from a listing path, and never drop
+  the lock before the directory is gone or published. Directories without the
+  marker (0.18.0 and earlier) are left alone: nothing in them shows whether
+  their writer is alive.
 - MLX mxfp4 and GGUF MXFP4 hold the same values in a different nibble order.
   MLX packs adjacent elements per byte; GGUF pairs element `j` with `j + 16`
   and folds the exponent into a 17-byte block. `gemma4_checkpoint/mlx_mxfp4.rs` re-blocks.

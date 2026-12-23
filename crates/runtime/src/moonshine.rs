@@ -51,6 +51,12 @@ fn gpu_result<T>(result: Result<T, gpu::GpuError>) -> Result<T, String> {
     result.map_err(|error| error.to_string())
 }
 
+/// Waits for `pass` and fails when the GPU did not finish it: its outputs then
+/// hold the previous request's or token's values, which decode as fluent text.
+fn finish(pass: PassEncoder) -> Result<(), String> {
+    gpu_result(pass.commit_and_wait_checked())
+}
+
 struct LayerCache {
     self_k: MetalBuffer,
     self_v: MetalBuffer,
@@ -942,30 +948,21 @@ impl MoonshineMetalEngine {
                 autorelease_pool(|| -> Result<(), String> {
                     let pass = self.context.borrow_mut().begin_pass();
                     self.encode_frontend(&pass, &work, samples.len(), seq)?;
-                    pass.commit_checked()
-                        .map_err(|error| error.to_string())?
-                        .wait();
-                    Ok(())
+                    finish(pass)
                 })?;
                 frontend_ms = started.elapsed().as_secs_f64() * 1_000.0;
                 let started = Instant::now();
                 autorelease_pool(|| -> Result<(), String> {
                     let pass = self.context.borrow_mut().begin_pass();
                     self.encode_transformer(&pass, &work, seq, &cos, &sin)?;
-                    pass.commit_checked()
-                        .map_err(|error| error.to_string())?
-                        .wait();
-                    Ok(())
+                    finish(pass)
                 })?;
                 encoder_ms = started.elapsed().as_secs_f64() * 1_000.0;
                 let started = Instant::now();
                 autorelease_pool(|| -> Result<(), String> {
                     let pass = self.context.borrow_mut().begin_pass();
                     self.build_cross_caches(&pass, &work, seq)?;
-                    pass.commit_checked()
-                        .map_err(|error| error.to_string())?
-                        .wait();
-                    Ok(())
+                    finish(pass)
                 })?;
                 cross_ms = started.elapsed().as_secs_f64() * 1_000.0;
             } else {
@@ -974,10 +971,7 @@ impl MoonshineMetalEngine {
                     self.encode_frontend(&pass, &work, samples.len(), seq)?;
                     self.encode_transformer(&pass, &work, seq, &cos, &sin)?;
                     self.build_cross_caches(&pass, &work, seq)?;
-                    pass.commit_checked()
-                        .map_err(|error| error.to_string())?
-                        .wait();
-                    Ok(())
+                    finish(pass)
                 })?;
             }
             let decode_started = Instant::now();
@@ -987,10 +981,7 @@ impl MoonshineMetalEngine {
                 autorelease_pool(|| -> Result<(), String> {
                     let pass = self.context.borrow_mut().begin_pass();
                     self.decode_step(&pass, &mut work, token, pos, seq)?;
-                    pass.commit_checked()
-                        .map_err(|error| error.to_string())?
-                        .wait();
-                    Ok(())
+                    finish(pass)
                 })?;
                 let logits = read_f32_buffer(&work.logits, self.config.vocab_size);
                 let best = logits
@@ -1108,6 +1099,120 @@ mod tests {
         assert_eq!(device_choice(Some("cpu")), Ok(DeviceChoice::Cpu));
         assert_eq!(device_choice(Some("metal")), Ok(DeviceChoice::Metal));
         assert!(device_choice(Some("metla")).is_err());
+    }
+
+    /// Writes a one-layer Tiny-profile checkpoint of patterned weights.
+    fn write_checkpoint(dir: &Path) {
+        const VOCAB: usize = 64;
+        let (d, mid) = (288usize, 1152usize);
+        let mut shapes: Vec<(String, Vec<usize>)> = vec![
+            ("encoder.conv1.weight".into(), vec![d, 1, 127]),
+            ("encoder.groupnorm.weight".into(), vec![d]),
+            ("encoder.groupnorm.bias".into(), vec![d]),
+            ("encoder.conv2.weight".into(), vec![2 * d, d, 7]),
+            ("encoder.conv2.bias".into(), vec![2 * d]),
+            ("encoder.conv3.weight".into(), vec![d, 2 * d, 3]),
+            ("encoder.conv3.bias".into(), vec![d]),
+            ("encoder.layer_norm.weight".into(), vec![d]),
+            ("decoder.embed_tokens.weight".into(), vec![VOCAB, d]),
+            ("decoder.norm.weight".into(), vec![d]),
+        ];
+        for (base, attentions, gate) in [
+            ("encoder.layers.0", &["self_attn"][..], 1),
+            ("decoder.layers.0", &["self_attn", "encoder_attn"][..], 2),
+        ] {
+            for attention in attentions {
+                for projection in ["q", "k", "v", "o"] {
+                    shapes.push((
+                        format!("{base}.{attention}.{projection}_proj.weight"),
+                        vec![d, d],
+                    ));
+                }
+            }
+            shapes.extend([
+                (format!("{base}.input_layernorm.weight"), vec![d]),
+                (format!("{base}.post_attention_layernorm.weight"), vec![d]),
+                (format!("{base}.final_layernorm.weight"), vec![d]),
+                (format!("{base}.mlp.fc1.weight"), vec![gate * mid, d]),
+                (format!("{base}.mlp.fc1.bias"), vec![gate * mid]),
+                (format!("{base}.mlp.fc2.weight"), vec![d, mid]),
+                (format!("{base}.mlp.fc2.bias"), vec![d]),
+            ]);
+        }
+        let mut header = serde_json::Map::new();
+        let mut payload = Vec::new();
+        let mut state = 7u64;
+        for (name, shape) in shapes {
+            let start = payload.len();
+            let norm = name.contains("norm") && name.ends_with("weight");
+            for _ in 0..shape.iter().product::<usize>() {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let noise = (state >> 33) as f32 / u32::MAX as f32 - 0.25;
+                let value = if norm { 1.0 } else { noise * 0.2 };
+                payload.extend_from_slice(&value.to_le_bytes());
+            }
+            header.insert(
+                name,
+                serde_json::json!({
+                    "dtype": "F32",
+                    "shape": shape,
+                    "data_offsets": [start, payload.len()],
+                }),
+            );
+        }
+        let header = serde_json::to_vec(&header).unwrap();
+        let mut file = (header.len() as u64).to_le_bytes().to_vec();
+        file.extend_from_slice(&header);
+        file.extend_from_slice(&payload);
+        std::fs::write(dir.join("model.safetensors"), file).unwrap();
+        std::fs::write(
+            dir.join("config.json"),
+            serde_json::json!({
+                "vocab_size": VOCAB, "hidden_size": d, "intermediate_size": mid,
+                "encoder_num_hidden_layers": 1, "decoder_num_hidden_layers": 1,
+                "encoder_num_attention_heads": 8, "decoder_num_attention_heads": 8,
+                "encoder_num_key_value_heads": 8, "decoder_num_key_value_heads": 8,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let vocab: serde_json::Map<String, serde_json::Value> = (0..VOCAB)
+            .map(|id| (format!("t{id} "), id.into()))
+            .collect();
+        std::fs::write(
+            dir.join("tokenizer.json"),
+            serde_json::json!({ "model": { "vocab": vocab } }).to_string(),
+        )
+        .unwrap();
+    }
+
+    /// A pass the GPU did not finish leaves the last request's or token's
+    /// values behind, and Metal's wait does not say so. The clip must fail,
+    /// and the next one must match a run that never failed.
+    #[test]
+    fn a_failed_gpu_pass_fails_its_clip_and_only_that() {
+        let dir = std::env::temp_dir().join(format!("moonshine-gpu-fault-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        write_checkpoint(&dir);
+        let engine = MoonshineMetalEngine::open(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut engine = engine.expect("synthetic checkpoint opens");
+        let samples: Vec<f32> = (0..4_000).map(|i| (i as f32 * 0.05).sin()).collect();
+        let clean = engine.transcribe(&samples).expect("a sound clip");
+        assert!(!clean.is_empty(), "the fixture must decode past the start");
+        // The encoder's pass, then the first two decoder steps.
+        for n in 1..=3 {
+            engine.context.borrow().inject_fault_after(n);
+            let error = engine.transcribe(&samples).expect_err("the fault");
+            assert!(error.contains("did not finish command buffer"), "{error}");
+            assert_eq!(
+                engine.transcribe(&samples).as_ref(),
+                Ok(&clean),
+                "after pass {n}"
+            );
+        }
     }
 
     /// Run with TURBOSPARK_MOONSHINE_TEST_MODEL and TEST_WAV set to a pinned

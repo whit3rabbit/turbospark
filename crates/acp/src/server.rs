@@ -67,10 +67,12 @@ enum ReqErr {
     Timeout,
     Cancelled,
     Closed,
+    /// The reply arrived but was over `max_frame_bytes`, so it was discarded.
+    TooLarge,
     Rpc(RpcError),
 }
 
-type Reply = Result<Value, RpcError>;
+type Reply = Result<Value, ReqErr>;
 
 struct Shared<'a> {
     cfg: &'a AcpConfig,
@@ -80,6 +82,8 @@ struct Shared<'a> {
     pending: Mutex<HashMap<String, Sender<Reply>>>,
     next_id: AtomicU64,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
+    /// Ticks on every session use; orders sessions for eviction.
+    clock: AtomicU64,
     fs_caps: Mutex<p::FsCapabilities>,
     initialized: AtomicBool,
     closed: AtomicBool,
@@ -106,6 +110,7 @@ where
         pending: Mutex::new(HashMap::new()),
         next_id: AtomicU64::new(1),
         sessions: Mutex::new(HashMap::new()),
+        clock: AtomicU64::new(0),
         fs_caps: Mutex::new(p::FsCapabilities::default()),
         initialized: AtomicBool::new(false),
         closed: AtomicBool::new(false),
@@ -118,8 +123,13 @@ where
             }
             match read_frame(&mut input, cfg.max_frame_bytes) {
                 Ok(Frame::Eof) => break,
-                Ok(Frame::Oversized) => {
+                Ok(Frame::Oversized { reply_to }) => {
                     log("dropped an oversized frame");
+                    // The request it answered will never get another reply, so
+                    // fail it now rather than let it run into its timeout.
+                    if let Some(id) = reply_to {
+                        shared.complete(&id, Err(ReqErr::TooLarge));
+                    }
                     shared.send(&p::response_err(
                         &Value::Null,
                         &RpcError::new(
@@ -189,17 +199,7 @@ impl<'a> Shared<'a> {
     {
         match msg {
             Inbound::Response { id, result } => {
-                let tx = self
-                    .pending
-                    .lock()
-                    .ok()
-                    .and_then(|mut m| m.remove(&id.to_string()));
-                match tx {
-                    Some(tx) => {
-                        let _ = tx.send(result);
-                    }
-                    None => log("reply to an unknown or expired request ignored"),
-                }
+                self.complete(&id.to_string(), result.map_err(ReqErr::Rpc));
             }
             Inbound::Notification { method, params } => {
                 if method == "session/cancel" {
@@ -219,7 +219,9 @@ impl<'a> Shared<'a> {
                     let r = self.initialize(params);
                     self.reply(&id, r);
                 }
-                "session/new" | "session/prompt" if !self.initialized.load(Ordering::SeqCst) => {
+                "session/new" | "session/prompt" | "session/close"
+                    if !self.initialized.load(Ordering::SeqCst) =>
+                {
                     self.reply(
                         &id,
                         Err(RpcError::new(p::NOT_INITIALIZED, "initialize first")),
@@ -227,6 +229,10 @@ impl<'a> Shared<'a> {
                 }
                 "session/new" => {
                     let r = self.new_session(params);
+                    self.reply(&id, r);
+                }
+                "session/close" => {
+                    let r = self.close_session(params);
                     self.reply(&id, r);
                 }
                 "session/prompt" => match self.start_prompt(params) {
@@ -255,6 +261,22 @@ impl<'a> Shared<'a> {
         self.sessions.lock().ok().and_then(|m| m.get(id).cloned())
     }
 
+    /// Hands `result` to whoever waits on our request `key`.
+    fn complete(&self, key: &str, result: Reply) {
+        let tx = self.pending.lock().ok().and_then(|mut m| m.remove(key));
+        match tx {
+            Some(tx) => {
+                let _ = tx.send(result);
+            }
+            None => log("reply to an unknown or expired request ignored"),
+        }
+    }
+
+    fn touch(&self, s: &Session) {
+        let now = self.clock.fetch_add(1, Ordering::SeqCst) + 1;
+        s.last_used.store(now, Ordering::SeqCst);
+    }
+
     fn initialize(&self, params: Value) -> Result<Value, RpcError> {
         let ip: p::InitializeParams = serde_json::from_value(params)
             .map_err(|_| RpcError::new(p::INVALID_PARAMS, "invalid initialize params"))?;
@@ -276,11 +298,29 @@ impl<'a> Shared<'a> {
             .sessions
             .lock()
             .map_err(|_| RpcError::new(p::INTERNAL_ERROR, "session registry unavailable"))?;
+        // Editors open a session per chat thread and many never close one, so
+        // a full registry drops the least recently used idle session. `busy`
+        // is only ever set on this (the reader) thread, so an idle session
+        // cannot pick up a prompt between this check and the removal.
         if map.len() >= self.cfg.max_sessions {
-            return Err(RpcError::new(p::INVALID_PARAMS, "too many open sessions"));
+            let idle = map
+                .values()
+                .filter(|s| !s.busy.load(Ordering::SeqCst))
+                .min_by_key(|s| s.last_used.load(Ordering::SeqCst))
+                .map(|s| s.id.clone());
+            let Some(idle) = idle else {
+                return Err(RpcError::new(
+                    p::INVALID_PARAMS,
+                    "too many open sessions, and every one has a prompt running; \
+                     cancel or close one first",
+                ));
+            };
+            map.remove(&idle);
+            log("session limit reached; dropped the least recently used idle session");
         }
         let id = sessions::new_session_id();
         let s = Arc::new(Session::new(id.clone(), root));
+        self.touch(&s);
         map.insert(id.clone(), s.clone());
         drop(map);
         if let Err(e) = self.store.save(&s, &self.engine.model_id()) {
@@ -289,12 +329,29 @@ impl<'a> Shared<'a> {
         Ok(json!({"sessionId": id}))
     }
 
+    /// Closing a session that is not open succeeds, as the spec asks, so a
+    /// client may close one that eviction already dropped.
+    fn close_session(&self, params: Value) -> Result<Value, RpcError> {
+        let cp: p::CloseParams = serde_json::from_value(params)
+            .map_err(|_| RpcError::new(p::INVALID_PARAMS, "session/close needs a sessionId"))?;
+        let removed = self
+            .sessions
+            .lock()
+            .map_err(|_| RpcError::new(p::INTERNAL_ERROR, "session registry unavailable"))?
+            .remove(&cp.session_id);
+        if let Some(s) = removed {
+            // A running prompt keeps its own reference and answers `cancelled`.
+            s.cancel.store(true, Ordering::SeqCst);
+        }
+        Ok(json!({}))
+    }
+
     fn start_prompt(&self, params: Value) -> Result<(Arc<Session>, String), RpcError> {
         let pp: p::PromptParams = serde_json::from_value(params)
             .map_err(|_| RpcError::new(p::INVALID_PARAMS, "invalid session/prompt params"))?;
         let sess = self
             .session(&pp.session_id)
-            .ok_or_else(|| RpcError::new(p::INVALID_PARAMS, "unknown session"))?;
+            .ok_or_else(|| RpcError::unknown_session(&pp.session_id))?;
         let text = p::prompt_to_text(&pp.prompt)?;
         if sess
             .busy
@@ -311,6 +368,7 @@ impl<'a> Shared<'a> {
         // must not be erased by a worker that starts late.
         sess.cancel
             .store(self.closed.load(Ordering::SeqCst), Ordering::SeqCst);
+        self.touch(&sess);
         Ok((sess, text))
     }
 
@@ -378,6 +436,8 @@ impl<'a> Shared<'a> {
                 ))
             }
         };
+        // The end of a long turn is a use too: the user is reading the answer.
+        self.touch(&sess);
         // Free the session BEFORE answering so a client that re-prompts the
         // instant it sees the response is never told the session is busy.
         sess.busy.store(false, Ordering::SeqCst);
@@ -405,7 +465,7 @@ impl<'a> Shared<'a> {
         let deadline = Instant::now() + timeout;
         loop {
             match rx.recv_timeout(Duration::from_millis(25)) {
-                Ok(r) => return r.map_err(ReqErr::Rpc),
+                Ok(r) => return r,
                 Err(RecvTimeoutError::Timeout) => {
                     if self.closed.load(Ordering::SeqCst) {
                         self.forget(&key);
@@ -480,6 +540,7 @@ impl<'a> Shared<'a> {
             ))),
             Err(ReqErr::Cancelled) => Err(deny("the turn was cancelled")),
             Err(ReqErr::Closed) => Err(deny("the editor connection closed")),
+            Err(ReqErr::TooLarge) => Err(deny("the editor's answer was over the message limit")),
             Err(ReqErr::Rpc(e)) => Err(deny(&format!(
                 "the editor does not support or failed the permission request, code {}",
                 e.code
@@ -655,32 +716,88 @@ struct EditorFs<'h, 'a> {
     caps: p::FsCapabilities,
 }
 
+impl EditorFs<'_, '_> {
+    /// `if_too_large` tells the model what it can do about an oversized reply.
+    fn request_read(
+        &self,
+        path: &Path,
+        line: Option<usize>,
+        limit: Option<usize>,
+        if_too_large: &str,
+    ) -> Result<String, String> {
+        let mut params = json!({"sessionId": self.session.id, "path": path.to_string_lossy()});
+        // Sent only when asked for: both are optional uint32 in the ACP schema.
+        let uint32 = |n: usize| n.min(u32::MAX as usize);
+        if let Some(n) = line {
+            params["line"] = json!(uint32(n.max(1)));
+        }
+        if let Some(n) = limit {
+            params["limit"] = json!(uint32(n));
+        }
+        let timeout = self.shared.cfg.fs_timeout;
+        let reply = self
+            .shared
+            .request("fs/read_text_file", params, self.session, timeout);
+        match reply {
+            Ok(mut v) => match v.get_mut("content").map(Value::take) {
+                Some(Value::String(content)) => Ok(content),
+                _ => Err("the editor returned no file content".to_string()),
+            },
+            // Not a disk read instead: the editor may hold unsaved changes.
+            Err(ReqErr::TooLarge) => Err(format!(
+                "the file is too large to read through the editor: its reply was over the \
+                 {} byte message limit. {if_too_large}",
+                self.shared.cfg.max_frame_bytes
+            )),
+            Err(e) => Err(fs_err(e)),
+        }
+    }
+}
+
+fn cut_at(mut content: String, max_bytes: usize) -> (String, bool) {
+    if content.len() <= max_bytes {
+        return (content, false);
+    }
+    let mut cut = max_bytes;
+    while !content.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    content.truncate(cut);
+    (content, true)
+}
+
 impl FileBackend for EditorFs<'_, '_> {
     fn read_text(&self, path: &Path, max_bytes: usize) -> Result<(String, bool), String> {
         if !self.caps.read_text_file {
             return DiskBackend.read_text(path, max_bytes);
         }
-        let v = self
-            .shared
-            .request(
-                "fs/read_text_file",
-                json!({"sessionId": self.session.id, "path": path.to_string_lossy()}),
-                self.session,
-                self.shared.cfg.fs_timeout,
-            )
-            .map_err(fs_err)?;
-        let content = v
-            .get("content")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "the editor returned no file content".to_string())?;
-        if content.len() <= max_bytes {
-            return Ok((content.to_string(), false));
+        self.request_read(path, None, None, "It cannot be edited with this tool.")
+            .map(|content| cut_at(content, max_bytes))
+    }
+
+    fn read_lines(
+        &self,
+        path: &Path,
+        line: Option<usize>,
+        limit: Option<usize>,
+        max_bytes: usize,
+    ) -> Result<(String, bool), String> {
+        if !self.caps.read_text_file {
+            return DiskBackend.read_lines(path, line, limit, max_bytes);
         }
-        let mut cut = max_bytes;
-        while !content.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        Ok((content[..cut].to_string(), true))
+        let content = self.request_read(
+            path,
+            line,
+            limit,
+            "Read a smaller part of it with 'line' and 'limit'.",
+        )?;
+        // More lines than asked for means the editor ignored the range and
+        // sent the whole file, so the range is still to be applied.
+        let content = match limit {
+            Some(n) if content.lines().count() > n => tools::select_lines(content, line, limit),
+            _ => content,
+        };
+        Ok(cut_at(content, max_bytes))
     }
 
     fn write_text(&self, path: &Path, content: &str) -> Result<(), String> {
@@ -704,6 +821,7 @@ fn fs_err(e: ReqErr) -> String {
         ReqErr::Timeout => "the editor did not answer the file request in time".to_string(),
         ReqErr::Cancelled => "the turn was cancelled".to_string(),
         ReqErr::Closed => "the editor connection closed".to_string(),
+        ReqErr::TooLarge => "the editor's reply was over the message limit".to_string(),
         ReqErr::Rpc(e) => format!("the editor refused the file request, code {}", e.code),
     }
 }

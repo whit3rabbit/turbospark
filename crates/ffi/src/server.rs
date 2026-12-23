@@ -338,6 +338,7 @@ impl Server {
                     Arc::clone(&events),
                     Arc::clone(&stopping),
                     guardrails,
+                    prefix_reuse,
                     default_system.clone(),
                     default_reasoning,
                 ));
@@ -792,6 +793,10 @@ struct HostLoader {
     events: std::sync::Arc<EventRing>,
     stopping: std::sync::Arc<AtomicBool>,
     guardrails: turbospark_server::GuardrailConfig,
+    /// The server's own [`Server::prefix_reuse`]. A model a request opened is
+    /// shared by every client like an attached one, so it takes the same
+    /// posture, from open, before any request can reach it.
+    prefix_reuse: Option<bool>,
     default_system: Option<String>,
     default_reasoning: tokenizer::ReasoningEffort,
     single_flight: SingleFlight,
@@ -803,6 +808,7 @@ impl HostLoader {
         events: std::sync::Arc<EventRing>,
         stopping: std::sync::Arc<AtomicBool>,
         guardrails: turbospark_server::GuardrailConfig,
+        prefix_reuse: Option<bool>,
         default_system: Option<String>,
         default_reasoning: tokenizer::ReasoningEffort,
     ) -> Self {
@@ -811,6 +817,7 @@ impl HostLoader {
             events,
             stopping,
             guardrails,
+            prefix_reuse,
             default_system,
             default_reasoning,
             single_flight: SingleFlight::default(),
@@ -824,15 +831,18 @@ impl HostLoader {
         #[cfg(target_os = "macos")]
         {
             let path = row.path.to_string_lossy().into_owned();
-            let session =
-                match crate::open::open_with_failure(&path, &crate::wire::OpenOptions::default()) {
-                    Ok(session) => session,
-                    Err(error) => {
-                        return turbospark_server::registry::LoadOutcome::Refused(
-                            open_failure_to_refusal(error),
-                        )
-                    }
-                };
+            let options = crate::wire::OpenOptions {
+                prefix_reuse: self.prefix_reuse,
+                ..Default::default()
+            };
+            let session = match crate::open::open_with_failure(&path, &options) {
+                Ok(session) => session,
+                Err(error) => {
+                    return turbospark_server::registry::LoadOutcome::Refused(
+                        open_failure_to_refusal(error),
+                    )
+                }
+            };
             let model_id = std::path::Path::new(&session.info.model_path)
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
@@ -1359,6 +1369,7 @@ mod single_flight_tests {
             Arc::new(std::sync::atomic::AtomicBool::new(false)),
             turbospark_server::GuardrailConfig::default(),
             None,
+            None,
             tokenizer::ReasoningEffort::Off,
         );
         let candidates = loader.candidates("qwen");
@@ -1368,6 +1379,80 @@ mod single_flight_tests {
             .any(|row| row.sources.contains(&SuggestionSource::Catalog)));
         assert!(registry.ids().is_empty());
         assert!(events.drain(10).0.is_empty());
+    }
+
+    /// `prefixReuse` applies to every model of the server, so a model that a
+    /// request opened must not fall back to a bare session's default (on),
+    /// which would let one client time another's prompts again.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_request_loaded_model_takes_the_servers_prefix_reuse() {
+        let dir = std::env::temp_dir().join(format!(
+            "turbospark-ffi-request-load-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tokenizer =
+            include_str!("../../tokenizer/tests/fixtures/ChatMLTokenizer/tokenizer.json");
+        repack::build_synthetic_internvl_install(&dir, tokenizer, 2, "tiny-internvl")
+            .expect("the synthetic install builds");
+
+        // How much of a repeated prompt a request-loaded model reuses.
+        let reused = |prefix_reuse: Option<bool>| {
+            let registry = Arc::new(LiveRegistry::default());
+            let loader = super::HostLoader::new(
+                Arc::clone(&registry),
+                Arc::new(crate::server_registry::EventRing::default()),
+                Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                turbospark_server::GuardrailConfig::default(),
+                prefix_reuse,
+                None,
+                tokenizer::ReasoningEffort::Off,
+            );
+            let outcome = loader.open_installed(catalog::InstalledModel {
+                alias: "loaded".to_string(),
+                repo: "owner/model".to_string(),
+                revision: "main".to_string(),
+                path: dir.clone(),
+                family: "internvl".to_string(),
+                install_bytes: 0,
+                installed_on: "2026-12-22".to_string(),
+                status: "runs".to_string(),
+                kind: None,
+                modality: catalog::ModelModality::Text,
+                variant: None,
+                library: None,
+                relative_path: None,
+            });
+            let model = match outcome {
+                LoadOutcome::Loaded(model) => model,
+                LoadOutcome::Refused(why) => panic!("refused: {why:?}"),
+                LoadOutcome::Unavailable { .. } => panic!("unavailable"),
+            };
+            let config = runtime::GenerationConfig {
+                shaping: selection::ShapingConfig::new(0.0, 0, None, 1.0, None).unwrap(),
+                max_new_tokens: 1,
+                stop_strings: Vec::new(),
+                extra_stop_tokens: Vec::new(),
+                rate: runtime::RateControl::default(),
+            };
+            let turn = || {
+                model
+                    .run_completion(&[1, 2, 3, 4, 5, 6], &config, None, &|| false, &mut |_| {})
+                    .expect("generates")
+                    .reused_prefix_tokens
+            };
+            assert_eq!(turn(), 0, "nothing to reuse yet");
+            turn()
+        };
+
+        assert_eq!(reused(Some(false)), 0, "the server turned reuse off");
+        // The control: the same model does reuse when the server allows it, so
+        // the zero above is the setting and not a model that never reuses.
+        assert!(reused(Some(true)) > 0);
+        assert!(reused(None) > 0, "null keeps the open-time default");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

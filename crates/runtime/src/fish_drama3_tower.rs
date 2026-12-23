@@ -422,6 +422,12 @@ impl MetalTower {
         Ok(tower)
     }
 
+    /// Test hook: see `gpu::MetalContext::inject_fault_after`.
+    #[doc(hidden)]
+    pub fn inject_gpu_fault_after(&self, checks: u32) {
+        self.context.inject_fault_after(checks);
+    }
+
     fn resident(buffer: &gpu::MetalBuffer, m: Mat) -> gpu::Int8ResidentMatrix<'_> {
         gpu::Int8ResidentMatrix {
             buffer,
@@ -738,8 +744,7 @@ impl TowerModel for MetalTower {
                 (&self.logits, 0),
             )
             .map_err(gpu_err)?;
-            pass.commit_checked().map_err(gpu_err)?.wait();
-            Ok(())
+            pass.commit_and_wait_checked().map_err(gpu_err)
         })?;
         Ok(self.read_logits(rows))
     }
@@ -793,8 +798,7 @@ impl TowerModel for MetalTower {
                             .map_err(gpu_err)?;
                     }
                 }
-                pass.commit_checked().map_err(gpu_err)?.wait();
-                Ok(())
+                pass.commit_and_wait_checked().map_err(gpu_err)
             })?;
             self.position += end - start;
         }
@@ -895,8 +899,7 @@ impl MetalTower {
                 (&logits, 0),
             )
             .map_err(gpu_err)?;
-            pass.commit_checked().map_err(gpu_err)?.wait();
-            Ok(())
+            pass.commit_and_wait_checked().map_err(gpu_err)
         })?;
         Ok(self.read_logits(self.cfg.vocab_size))
     }

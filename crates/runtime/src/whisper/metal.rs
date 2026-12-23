@@ -174,6 +174,29 @@ fn f32_le_bytes(slice: &[f32]) -> Vec<u8> {
     out
 }
 
+/// Waits for `pass` and fails when the GPU did not finish it: its outputs then
+/// hold the previous window's or token's values, which decode as fluent text.
+fn finish(pass: PassEncoder) -> Result<(), String> {
+    pass.commit_and_wait_checked()
+        .map_err(|error| error.to_string())
+}
+
+/// [`finish`] that also returns the pass's GPU seconds.
+pub(super) fn finish_timed(context: &MetalContext, pass: PassEncoder) -> Result<f64, String> {
+    // The timed wait returns no error, so the failure is read off the context.
+    // Every pass is waited on before the next, so one recorded earlier belongs
+    // to a call that already failed.
+    context.clear_fault();
+    let seconds = pass
+        .commit_checked()
+        .map_err(|error| error.to_string())?
+        .wait_with_gpu_time();
+    match context.fault() {
+        None => Ok(seconds),
+        Some(fault) => Err(fault.to_string()),
+    }
+}
+
 impl WhisperMetalEngine {
     /// Uploads the weights and allocates the scratch for a full window.
     /// Fails when no Metal device initializes or a shader fails to build;
@@ -314,6 +337,12 @@ impl WhisperMetalEngine {
         self.seq
     }
 
+    /// Test hook: see `gpu::MetalContext::inject_fault_after`.
+    #[cfg(test)]
+    pub(super) fn inject_gpu_fault_after(&self, checks: u32) {
+        self.context.borrow().inject_fault_after(checks);
+    }
+
     /// Clears the self-attention caches. Stale rows are never read (the
     /// attention kernel attends over `0..=pos`), so the reset is the
     /// counter alone; each window's decode starts from position 0.
@@ -413,10 +442,7 @@ impl WhisperMetalEngine {
             // When bounded, stop at the layer output (no final norm): the
             // bisection compares per-layer hidden states.
             if stop_after.is_some() {
-                pass.commit_checked()
-                    .map_err(|error| error.to_string())?
-                    .wait();
-                return Ok(());
+                return finish(pass);
             }
 
             // Final encoder layer norm straight into enc_out.
@@ -432,10 +458,7 @@ impl WhisperMetalEngine {
                 eps,
             )
             .map_err(|e| e.to_string())?;
-            pass.commit_checked()
-                .map_err(|error| error.to_string())?
-                .wait();
-            Ok(())
+            finish(pass)
         })
     }
 
@@ -729,10 +752,7 @@ impl WhisperMetalEngine {
                 )
                 .map_err(|e| e.to_string())?;
             }
-            pass.commit_checked()
-                .map_err(|error| error.to_string())?
-                .wait();
-            Ok(())
+            finish(pass)
         })
     }
 
@@ -1023,13 +1043,9 @@ impl WhisperMetalEngine {
             }
             let wall = std::time::Instant::now();
             let gpu_seconds = if super::whisper_profile() {
-                pass.commit_checked()
-                    .map_err(|error| error.to_string())?
-                    .wait_with_gpu_time()
+                finish_timed(&self.context.borrow(), pass)?
             } else {
-                pass.commit_checked()
-                    .map_err(|error| error.to_string())?
-                    .wait();
+                finish(pass)?;
                 0.0
             };
             if super::whisper_profile() {

@@ -82,9 +82,9 @@ fn embedding_value(v: &[f32], format: &EncodingFormat) -> serde_json::Value {
 /// Above this many inputs (OpenAI's own documented ceiling) or this many
 /// total bytes of text, a request is refused before it ever reaches the
 /// encoder. `spawn_blocking` (below) keeps a real forward pass off the
-/// async runtime, but nothing here streams partial results or cancels a
-/// batch mid-flight, so an unbounded one would still tie up a blocking
-/// thread for an unreasonable span on nothing but request size.
+/// async runtime, but nothing here streams partial results, so an unbounded
+/// one would still tie up a blocking thread for an unreasonable span on
+/// nothing but request size.
 const MAX_EMBEDDING_INPUTS: usize = 2048;
 const MAX_EMBEDDING_BYTES: usize = 1 << 20;
 
@@ -108,39 +108,49 @@ fn check_embedding_input_size(texts: &[String]) -> Result<(), String> {
 /// path's own `spawn_blocking` (`handler::exec::run_full`,
 /// `completions::run_full`): a real embedding model's forward pass is
 /// synchronous CPU/GPU work, not I/O, and running it inline here parked a
-/// tokio worker for its whole duration with no cancellation and no
-/// `CancelGuard` -- enough concurrent embedding requests could starve
-/// `/health` the same way an un-`spawn_blocking`ed generation would
-/// (Gotcha 22). `texts` is threaded through and back so the caller keeps
+/// tokio worker for its whole duration -- enough concurrent embedding
+/// requests could starve `/health` the same way an un-`spawn_blocking`ed
+/// generation would (Gotcha 22). `texts` is threaded through and back so the caller keeps
 /// ownership after the `.await` for its own token-count accounting.
 async fn encode_blocking(
     model: std::sync::Arc<dyn ChatModel>,
     texts: Vec<String>,
     ticket: Option<crate::queue::QueueTicket>,
 ) -> (Vec<String>, Result<Vec<Vec<f32>>, String>) {
-    // The FIFO gate's acquisition point for embeddings: the encoder holds
-    // the same runner a generation would (`RealEncoderModel` lends through
-    // `with_producer`), so an embedding burst must queue behind generations
-    // rather than barge past waiters the gate exists to order. There is no
-    // cancellation on this path, so the flag the gate reads is one nobody
-    // can set -- admission waits, and a queued request cannot be skipped
-    // for a disconnect the protocol has no way to observe.
-    let never = crate::cancel::new_cancel();
-    match crate::queue::run_gated(ticket, &never, move || {
-        let text_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
-        let result = model.encode(&text_refs);
-        (texts, result)
+    // The FIFO gate's acquisition point for embeddings, on the encoder's own
+    // queue. The guard fires when the client disconnects and this future is
+    // dropped: the detached blocking body would otherwise finish the whole
+    // batch for nobody while the client's retry adds another one.
+    let cancel = crate::cancel::new_cancel();
+    let mut guard = crate::cancel::CancelGuard::new(cancel.clone());
+    let abandoned = cancel.clone();
+    let outcome = crate::queue::run_gated(ticket, &cancel, move || {
+        let mut vectors = Vec::with_capacity(texts.len());
+        // One text per call, so the flag is read between texts. Every backend
+        // embeds the texts of a call independently, so the vectors are the
+        // same as for one call.
+        for text in &texts {
+            if abandoned.load(std::sync::atomic::Ordering::Acquire) {
+                return (texts, Err("embedding request cancelled".to_string()));
+            }
+            match model.encode(&[text.as_str()]) {
+                Ok(encoded) => vectors.extend(encoded),
+                Err(e) => return (texts, Err(e)),
+            }
+        }
+        (texts, Ok(vectors))
     })
-    .await
-    {
+    .await;
+    guard.defuse();
+    match outcome {
         Some(Ok(pair)) => pair,
         Some(Err(e)) => (Vec::new(), Err(format!("embedding task panicked: {e}"))),
-        // Unreachable in practice: nothing can fire `never`.
+        // Unreachable in practice: only dropping this future sets the flag.
         None => (Vec::new(), Err("embedding admission cancelled".to_string())),
     }
 }
 
-/// 429 for a full generation queue: the encoder shares the runner's gate.
+/// 429 when the encoder's queue is full.
 fn queue_full_response() -> Response {
     crate::queue::with_retry_after(error_response(
         StatusCode::TOO_MANY_REQUESTS,

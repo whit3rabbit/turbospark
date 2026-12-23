@@ -17,7 +17,9 @@
 //! 25 ms and on every delta, and mapped onto a flag the backend hands to the
 //! runtime's cancellable decode loop, which checks it between tokens (and
 //! between prefill chunks). Cancel latency is therefore one token or one
-//! prefill chunk, not one turn.
+//! prefill chunk, not one turn. A round that is still queued, or waiting for
+//! the model to load, is withdrawn from the queue and answers right away; the
+//! worker skips what was withdrawn.
 //!
 //! Release: dropping the engine closes the job channel, the worker exits its
 //! loop and drops the backend (session, KV, model lock) on its own thread, and
@@ -35,7 +37,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -144,8 +146,22 @@ pub trait ChatBackend {
 /// it failed, so a model that was busy can be retried once it is free.
 pub type BackendFactory = Box<dyn FnMut() -> Result<Box<dyn ChatBackend>, String> + Send>;
 
+/// A queued round's conversation. Whoever takes it owns the round: the worker
+/// to run it, or a cancelled turn to withdraw it. Taking is atomic, so a round
+/// never both runs and reports that it did not, and a withdrawn one leaves no
+/// conversation behind in the queue.
+type Claim = Arc<Mutex<Option<Vec<ChatMsg>>>>;
+
+fn take(claim: &Claim) -> Option<Vec<ChatMsg>> {
+    claim.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+fn withdrawn(claim: &Claim) -> bool {
+    claim.lock().unwrap_or_else(|e| e.into_inner()).is_none()
+}
+
 struct Job {
-    history: Vec<ChatMsg>,
+    claim: Claim,
     cancel: Arc<AtomicBool>,
     events: Sender<Event>,
 }
@@ -180,6 +196,11 @@ impl LocalEngine {
 fn worker_loop(mut factory: BackendFactory, jobs: Receiver<Job>) {
     let mut backend: Option<Box<dyn ChatBackend>> = None;
     while let Ok(job) = jobs.recv() {
+        // Checked before the load too: nobody is waiting for this one, so it
+        // must not cost a multi-gigabyte model open.
+        if withdrawn(&job.claim) {
+            continue;
+        }
         if backend.is_none() {
             match catch_unwind(AssertUnwindSafe(&mut factory)) {
                 Ok(Ok(b)) => backend = Some(b),
@@ -196,12 +217,15 @@ fn worker_loop(mut factory: BackendFactory, jobs: Receiver<Job>) {
             }
         }
         let Some(b) = backend.as_mut() else { continue };
+        let Some(history) = take(&job.claim) else {
+            continue;
+        };
         let cancel = job.cancel.clone();
         let events = job.events.clone();
         let events2 = job.events.clone();
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             b.generate(
-                &job.history,
+                &history,
                 true,
                 &|| cancel.load(Ordering::Relaxed),
                 &mut |text| {
@@ -263,8 +287,9 @@ impl LocalEngine {
     ) -> Result<(Finish, String, Vec<ToolReq>), String> {
         let (events_tx, events_rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
+        let claim: Claim = Arc::new(Mutex::new(Some(history.to_vec())));
         let job = Job {
-            history: history.to_vec(),
+            claim: claim.clone(),
             cancel: cancel.clone(),
             events: events_tx,
         };
@@ -292,6 +317,11 @@ impl LocalEngine {
             }
             if host.cancelled() {
                 cancel.store(true, Ordering::Relaxed);
+                // Not started: answer now instead of after another session's
+                // turn or the model load. Started: the worker sees the flag.
+                if take(&claim).is_some() {
+                    return Ok((Finish::Cancelled, text, calls));
+                }
             }
         }
     }
@@ -365,7 +395,6 @@ impl Drop for LocalEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
     use turbospark_acp::ToolOutput;
 
     struct Host {
@@ -575,6 +604,171 @@ mod tests {
         // since the factory returns Boom again), not "worker exited".
         let err2 = e.run_turn(&req("x"), &mut h).unwrap_err();
         assert!(err2.contains("panicked"), "{err2}");
+    }
+
+    // ---- cancelling a turn that has not started ----
+
+    const SOON: Duration = Duration::from_secs(10);
+
+    /// A host whose cancel is flipped from outside, like the adapter's.
+    struct Stoppable {
+        stop: Arc<AtomicBool>,
+        text: String,
+    }
+    impl TurnHost for Stoppable {
+        fn text_delta(&mut self, text: &str) {
+            self.text.push_str(text);
+        }
+        fn call_tool(&mut self, _c: ToolCall) -> ToolOutput {
+            unreachable!("no tools here")
+        }
+        fn cancelled(&self) -> bool {
+            self.stop.load(Ordering::SeqCst)
+        }
+    }
+
+    type TurnEnd = (Result<StopReason, String>, String);
+
+    /// Runs one turn on its own thread, as the adapter does.
+    fn turn(e: &Arc<LocalEngine>, prompt: &'static str) -> (Arc<AtomicBool>, Receiver<TurnEnd>) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = channel();
+        let (e, s) = (e.clone(), stop.clone());
+        std::thread::spawn(move || {
+            let mut h = Stoppable {
+                stop: s,
+                text: String::new(),
+            };
+            let r = e.run_turn(&req(prompt), &mut h);
+            // Released first, so the test's own drop is the last one and
+            // joins the worker.
+            drop(e);
+            let _ = tx.send((r, h.text));
+        });
+        (stop, rx)
+    }
+
+    /// Echoes the prompt. "slow" first reports that it started, then waits for
+    /// the gate.
+    struct Gated {
+        started: Sender<()>,
+        gate: Receiver<()>,
+        seen: Arc<Mutex<Vec<String>>>,
+    }
+    impl ChatBackend for Gated {
+        fn generate(
+            &mut self,
+            history: &[ChatMsg],
+            _tools: bool,
+            _cancel: &dyn Fn() -> bool,
+            delta: &mut dyn FnMut(&str),
+            _call: &mut dyn FnMut(ToolReq),
+        ) -> Result<Finish, String> {
+            let prompt = last_user(history);
+            self.seen.lock().unwrap().push(prompt.clone());
+            if prompt == "slow" {
+                self.started.send(()).unwrap();
+                let _ = self.gate.recv();
+            }
+            delta(&format!("answer to {prompt}"));
+            Ok(Finish::EndTurn)
+        }
+    }
+
+    #[test]
+    fn cancelling_a_queued_turn_answers_before_the_running_one_ends() {
+        let (started_tx, started) = channel();
+        let (gate, gate_rx) = channel();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut backend = Some(Gated {
+            started: started_tx,
+            gate: gate_rx,
+            seen: seen.clone(),
+        });
+        let factory: BackendFactory =
+            Box::new(move || Ok(Box::new(backend.take().unwrap()) as Box<dyn ChatBackend>));
+        let e = Arc::new(LocalEngine::new("fake".into(), factory));
+
+        let (_running, slow) = turn(&e, "slow");
+        started.recv_timeout(SOON).unwrap();
+        let (stop, queued) = turn(&e, "queued");
+        stop.store(true, Ordering::SeqCst);
+        // The gate is still shut, so only the withdrawal can answer.
+        let (r, text) = queued
+            .recv_timeout(SOON)
+            .expect("the cancelled turn waited for the running one");
+        assert_eq!((r, text.as_str()), (Ok(StopReason::EndTurn), ""));
+
+        // The same session prompts again while the first turn still runs. It
+        // gets its own answer, not one meant for the withdrawn prompt.
+        let (_go, next) = turn(&e, "next");
+        gate.send(()).unwrap();
+        assert_eq!(slow.recv_timeout(SOON).unwrap().1, "answer to slow");
+        assert_eq!(next.recv_timeout(SOON).unwrap().1, "answer to next");
+        assert_eq!(*seen.lock().unwrap(), ["slow", "next"], "skipped");
+    }
+
+    #[test]
+    fn cancelling_during_the_model_load_answers_before_the_load_ends() {
+        let (loading_tx, loading) = channel();
+        let (gate, gate_rx) = channel::<()>();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let s = seen.clone();
+        let factory: BackendFactory = Box::new(move || {
+            loading_tx.send(()).unwrap();
+            let _ = gate_rx.recv();
+            Ok(Box::new(Fake {
+                seen: s.clone(),
+                dropped: Arc::new(AtomicBool::new(false)),
+                words: 1,
+            }) as Box<dyn ChatBackend>)
+        });
+        let e = Arc::new(LocalEngine::new("fake".into(), factory));
+
+        let (stop, first) = turn(&e, "first");
+        loading.recv_timeout(SOON).unwrap();
+        stop.store(true, Ordering::SeqCst);
+        let (r, text) = first
+            .recv_timeout(SOON)
+            .expect("the cancelled turn waited for the model load");
+        assert_eq!((r, text.as_str()), (Ok(StopReason::EndTurn), ""));
+
+        // The load was not wasted, and its first prompt is the live one.
+        let (_go, next) = turn(&e, "next");
+        gate.send(()).unwrap();
+        assert_eq!(next.recv_timeout(SOON).unwrap().1, "w0 ");
+        assert_eq!(*seen.lock().unwrap(), ["next"]);
+        assert!(loading.try_recv().is_err(), "loaded once");
+    }
+
+    #[test]
+    fn a_withdrawn_turn_does_not_start_a_model_load() {
+        let loads = Arc::new(Mutex::new(0u32));
+        let (loading_tx, loading) = channel();
+        let (gate, gate_rx) = channel::<()>();
+        let l = loads.clone();
+        let factory: BackendFactory = Box::new(move || {
+            *l.lock().unwrap() += 1;
+            loading_tx.send(()).unwrap();
+            let _ = gate_rx.recv();
+            Err("model is busy".to_string())
+        });
+        let e = Arc::new(LocalEngine::new("fake".into(), factory));
+        let (_go, failing) = turn(&e, "failing");
+        loading.recv_timeout(SOON).unwrap();
+        let (stop, queued) = turn(&e, "queued");
+        stop.store(true, Ordering::SeqCst);
+        assert_eq!(
+            queued.recv_timeout(SOON).unwrap().0,
+            Ok(StopReason::EndTurn)
+        );
+        gate.send(()).unwrap();
+        assert!(failing.recv_timeout(SOON).unwrap().0.is_err());
+        // Dropping the engine drains the queue and joins the worker. The gate
+        // is closed first so a wrong second load returns instead of hanging.
+        drop(gate);
+        drop(e);
+        assert_eq!(*loads.lock().unwrap(), 1);
     }
 
     // ---- tool rounds ----

@@ -1063,8 +1063,13 @@ TURBOSPARK_GEMMA4_INSTALL_DIR=~/models/gemma4.gturbo \
     starts: queued work cancels, running work does not (no runner exposes a
     cancel hook). Three further constraints: HTTP `POST /v1/audio/models`
     resolves catalog aliases only (never `Store::resolve_audio`, which accepts
-    any directory), the audio worker is NOT gated against chat generation on
-    the same GPU (`HeavyWorkGuard` is FFI-only), and "streaming" is
-    segment-granular because every runner decodes a whole clip. Contract:
+    any directory), the audio worker is NOT gated against this server's chat
+    generation on the same GPU (`HeavyWorkGuard` is taken by `runtime`'s native
+    audio and by the FFI, not by `RealChatModel`), and "streaming" is
+    segment-granular because every runner decodes a whole clip. A streamed
+    speech body must keep going through `audio/speech_spool.rs`: native audio
+    holds the heavy-work permit until its last chunk is taken, so a body that
+    pulls from the worker directly lets one slow client block every other
+    native audio model. Contract:
     `docs/openapi/audio.openapi.yaml`, compared to
     `audio::AUDIO_ROUTE_PATHS` by a test. User guide: `docs/AUDIO_API.md`.

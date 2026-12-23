@@ -38,7 +38,8 @@ Shipping it is not an editor-interop claim: no editor has been run against it.
 * stdout carries protocol messages only; diagnostics go to stderr and never
   contain prompts, file contents or message bodies.
 * One JSON message per line, at most 1 MiB. A longer line is discarded with a
-  JSON-RPC error and the stream stays aligned.
+  JSON-RPC error and the stream stays aligned. If that line was the reply to
+  one of the adapter's own requests, the request fails at once.
 * Closing stdin (the editor exiting) cancels running turns and exits.
 
 ## Pointing an editor at it
@@ -73,7 +74,9 @@ workspaces must lie inside), `--state-dir DIR`, `--no-persist`.
   trimmed oldest first (the same window fit as `--chat`).
 * Cancel and editor disconnect set a flag the runtime's decode loop polls
   between tokens and between prefill chunks, so a cancel lands within one token
-  or one prefill chunk. stdin EOF drops the engine, which joins the worker and
+  or one prefill chunk. A prompt that is cancelled while it is queued behind
+  another session's turn, or while the model loads, answers `cancelled` right
+  away and is never run. stdin EOF drops the engine, which joins the worker and
   unmaps the model.
 * **Tools are wired.** The four file tools (`read_file`, `list_dir`,
   `write_file`, `edit_file`) are rendered into the prompt through the
@@ -87,7 +90,9 @@ workspaces must lie inside), `--state-dir DIR`, `--no-persist`.
   model; a result is clipped to 16 KiB characters for the model (the editor
   gets the full output). Trimming for the context window drops a leading tool
   result whose call was trimmed. A checkpoint whose template cannot render
-  tools falls back to text-only, with a note on stderr. Tool rounds live only
+  tools falls back to text-only, with a note on stderr. That is decided once,
+  when the model opens, on a small fixed conversation: a history that is too
+  long to render is trimmed and keeps its tools. Tool rounds live only
   inside one turn: the stored session history is text, so a later turn does not
   replay earlier calls. Verified with a fake backend (rounds, caps, cancel,
   clipping), through the real `serve` loop (silent, rejecting and allowing
@@ -112,6 +117,7 @@ The policy is to refuse, never to wait or share:
 ## What it speaks (ACP protocol version 1)
 
 `initialize`, `session/new`, `session/prompt`, `session/cancel`,
+`session/close` (advertised as `sessionCapabilities.close`),
 `session/update` (text chunks and tool-call events), and, towards the editor,
 `session/request_permission`, `fs/read_text_file`, `fs/write_text_file`.
 Not offered: `authenticate`, `session/load`, terminals, MCP servers, images,
@@ -139,6 +145,11 @@ There is no shell.
   reads and writes go through the editor so unsaved buffers are respected
   (a failure fails the tool; it does not fall back to disk). Otherwise they use
   the disk.
+* `read_file`'s `line` and `limit` are passed on to the editor. An editor reply
+  over the 1 MiB message limit, counted after JSON escaping, fails the tool at
+  once with an error that names the limit. The model can still read such a file
+  in parts, but `edit_file` needs all of it, so through the editor it stops
+  somewhat below its own 1 MiB file limit.
 
 ## Sessions are separate from the app's chats
 
@@ -147,6 +158,14 @@ Sessions live in the adapter's own records
 else `~/.turbospark/acp-sessions`), one JSON file per session, mode 0600 in a
 0700 directory. The macOS app does not read them: an editor transcript does not
 appear in the app. v1 writes records but cannot resume them.
+
+At most 32 sessions are open at once. Opening another drops the least recently
+used session that has no prompt running or queued; `session/new` is refused only
+when all 32 have one. A session dropped this way, or closed with
+`session/close`, keeps its record on disk (none with `--no-persist`), but its
+conversation cannot be continued: a later prompt in it is answered with error
+`-32002` and its id in `data.sessionId`, the ACP answer for a session that is
+not active, and the editor has to start a new one.
 
 ## Scripted-client interop
 

@@ -349,117 +349,124 @@ impl FfiChatModel {
     }
 }
 
+/// What the HTTP server would accept as an image on this install, or `None`
+/// when it would accept nothing. Called once, at session open, for
+/// [`SessionCore::server_vision`].
+///
+/// **THE ANSWER CANNOT GO STALE.** A tower attaches only during open, before
+/// this runs (`open.rs` is the one caller of `attach_vision_sidecar`), and
+/// everything read here is fixed from then on. Releasing the tower's memory
+/// closes it without changing what the install would serve.
+///
+/// Gated on `active` (`info.vision.active`), which already means "an image
+/// would be SERVED" rather than "a tower exists", so this and
+/// `run_with_images` cannot disagree about whether the preprocessing config
+/// is readable.
+#[cfg(target_os = "macos")]
+pub(crate) fn resolve_vision(
+    runner: &runtime::RealForwardRunner,
+    tokenizer: &MfTokenizer,
+    active: bool,
+    guard: model_io::LoadGuard,
+    committed_bytes: u64,
+    kv_bytes: u64,
+) -> Option<turbospark_server::vision::VisionInfo> {
+    if !active {
+        return None;
+    }
+    // No server splice for the Idefics3 / SmolVLM prompt layout yet.
+    // `ts_generate` serves their images; this server refuses them.
+    if runner.idefics3_image_ids().is_some() {
+        return None;
+    }
+    if let Some(ids) = runner.unlimited_ocr2_image_ids() {
+        return Some(turbospark_server::vision::VisionInfo::UnlimitedOcr2 { ids });
+    }
+    if let Some(ids) = runner.gemma4_image_ids() {
+        // The KV ring of a Gemma 4 vision install is sized for the
+        // default soft-token budget, so that is the budget served.
+        return Some(turbospark_server::vision::VisionInfo::Gemma4 {
+            max_soft_tokens: turbospark_vision_io::GEMMA4_DEFAULT_SOFT_TOKENS,
+            ids,
+        });
+    }
+    if let Some((marker, fill)) = runner.clip_image_ids() {
+        return Some(turbospark_server::vision::VisionInfo::Clip {
+            params: crate::vision::clip_params(runner).ok()?,
+            marker,
+            fill,
+            break_end: runner.pixtral_break_end_ids(),
+        });
+    }
+    if runner.is_minicpm_vision() {
+        // The tokenizer must agree with the kind's constant marker
+        // ids; a disagreement reports "no vision" rather than serving
+        // a prompt layout that names other tokens.
+        for (id, want) in turbospark_vision_io::MINICPM_MARKER_TOKENS {
+            if tokenizer.id_to_token(id).as_deref() != Some(want) {
+                return None;
+            }
+        }
+        let json =
+            std::fs::read_to_string(runner.vision_dir().join("preprocessor_config.json")).ok()?;
+        let params =
+            turbospark_vision_io::MiniCpmParams::from_preprocessor_config_json(&json).ok()?;
+        return Some(turbospark_server::vision::VisionInfo::MiniCpm {
+            params,
+            ids: runner.minicpm_ids(),
+        });
+    }
+    if let Some((marker, fill)) = runner.siglip_image_ids() {
+        return Some(turbospark_server::vision::VisionInfo::SigLip {
+            params: crate::vision::siglip_params(runner).ok()?,
+            marker,
+            fill,
+        });
+    }
+    if runner.inkling2_image_ids().is_some() {
+        return Some(turbospark_server::vision::VisionInfo::Inkling2 {
+            max_tokens: turbospark_vision_io::INKLING2_MAX_TOKENS,
+        });
+    }
+    if runner.internvl_image_ids().is_some() {
+        return Some(turbospark_server::vision::VisionInfo::InternVl {
+            layout: crate::vision::internvl_layout(runner, tokenizer).ok()?,
+        });
+    }
+    if let Some((marker, fill)) = runner.deepseek_ocr_image_ids() {
+        return Some(turbospark_server::vision::VisionInfo::DeepseekOcr {
+            params: crate::vision::deepseek_ocr_params(runner).ok()?,
+            marker,
+            fill,
+        });
+    }
+    let params = crate::vision::preprocess_params(
+        runner,
+        guard,
+        runtime::physical_memory(),
+        committed_bytes,
+        kv_bytes,
+    )
+    .ok()?;
+    Some(turbospark_server::vision::VisionInfo::Qwen {
+        params,
+        specials: crate::vision::special_ids(runner),
+        wrap_end: runner.image_wrap_ids().map(|(_, end)| end),
+    })
+}
+
 impl ChatModel for FfiChatModel {
     fn tokenizer(&self) -> &MfTokenizer {
         &self.core.tokenizer
     }
 
     /// What this install would accept, or `None` when it would accept
-    /// nothing.
-    ///
-    /// Gated on `info.vision.active`, which is resolved at open and already
-    /// means "an image would be SERVED" rather than "a tower exists" -- so
-    /// this method and `run_with_images` cannot disagree about whether the
-    /// preprocessing config is readable.
+    /// nothing. Resolved once at open ([`resolve_vision`]), never here:
+    /// `plan` calls this on the async executor for every image request, and
+    /// the engine lock is held for a whole turn, so taking it here parked one
+    /// tokio worker per waiting request until `/health` stopped answering.
     fn vision(&self) -> Option<turbospark_server::vision::VisionInfo> {
-        #[cfg(target_os = "macos")]
-        {
-            if !self.core.info.vision.active {
-                return None;
-            }
-            // No `Result` to carry a poison refusal through this trait
-            // method; a poisoned lock reports "no vision" rather than
-            // reading through, matching `vocab_size`'s fallback.
-            let engine = self.core.engine.lock().ok()?;
-            let Engine::Real(runner) = &*engine else {
-                return None;
-            };
-            // No server splice for the Idefics3 / SmolVLM prompt layout yet.
-            // `ts_generate` serves their images; this server refuses them.
-            if runner.idefics3_image_ids().is_some() {
-                return None;
-            }
-            if let Some(ids) = runner.unlimited_ocr2_image_ids() {
-                return Some(turbospark_server::vision::VisionInfo::UnlimitedOcr2 { ids });
-            }
-            if let Some(ids) = runner.gemma4_image_ids() {
-                // The KV ring of a Gemma 4 vision install is sized for the
-                // default soft-token budget, so that is the budget served.
-                return Some(turbospark_server::vision::VisionInfo::Gemma4 {
-                    max_soft_tokens: turbospark_vision_io::GEMMA4_DEFAULT_SOFT_TOKENS,
-                    ids,
-                });
-            }
-            if let Some((marker, fill)) = runner.clip_image_ids() {
-                return Some(turbospark_server::vision::VisionInfo::Clip {
-                    params: crate::vision::clip_params(runner).ok()?,
-                    marker,
-                    fill,
-                    break_end: runner.pixtral_break_end_ids(),
-                });
-            }
-            if runner.is_minicpm_vision() {
-                // The tokenizer must agree with the kind's constant marker
-                // ids; a disagreement reports "no vision" rather than serving
-                // a prompt layout that names other tokens.
-                for (id, want) in turbospark_vision_io::MINICPM_MARKER_TOKENS {
-                    if self.core.tokenizer.id_to_token(id).as_deref() != Some(want) {
-                        return None;
-                    }
-                }
-                let json =
-                    std::fs::read_to_string(runner.vision_dir().join("preprocessor_config.json"))
-                        .ok()?;
-                let params =
-                    turbospark_vision_io::MiniCpmParams::from_preprocessor_config_json(&json)
-                        .ok()?;
-                return Some(turbospark_server::vision::VisionInfo::MiniCpm {
-                    params,
-                    ids: runner.minicpm_ids(),
-                });
-            }
-            if let Some((marker, fill)) = runner.siglip_image_ids() {
-                return Some(turbospark_server::vision::VisionInfo::SigLip {
-                    params: crate::vision::siglip_params(runner).ok()?,
-                    marker,
-                    fill,
-                });
-            }
-            if runner.inkling2_image_ids().is_some() {
-                return Some(turbospark_server::vision::VisionInfo::Inkling2 {
-                    max_tokens: turbospark_vision_io::INKLING2_MAX_TOKENS,
-                });
-            }
-            if runner.internvl_image_ids().is_some() {
-                return Some(turbospark_server::vision::VisionInfo::InternVl {
-                    layout: crate::vision::internvl_layout(runner, &self.core.tokenizer).ok()?,
-                });
-            }
-            if let Some((marker, fill)) = runner.deepseek_ocr_image_ids() {
-                return Some(turbospark_server::vision::VisionInfo::DeepseekOcr {
-                    params: crate::vision::deepseek_ocr_params(runner).ok()?,
-                    marker,
-                    fill,
-                });
-            }
-            let params = crate::vision::preprocess_params(
-                runner,
-                self.core.load_policy.guard,
-                runtime::physical_memory(),
-                self.core.committed_bytes,
-                self.core.kv_bytes,
-            )
-            .ok()?;
-            Some(turbospark_server::vision::VisionInfo::Qwen {
-                params,
-                specials: crate::vision::special_ids(runner),
-                wrap_end: runner.image_wrap_ids().map(|(_, end)| end),
-            })
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            None
-        }
+        self.core.server_vision.clone()
     }
 
     fn vocab_size(&self) -> usize {
@@ -710,6 +717,53 @@ mod tests {
             result.new_tokens <= 1,
             "expected the stop flag to be observed within one token, got {} new tokens",
             result.new_tokens
+        );
+    }
+
+    /// The server asks for the vision answer on its async executor for every
+    /// image request, and a turn holds the engine lock from start to end. So
+    /// the answer must be there while the lock is held.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn vision_answers_while_a_generation_holds_the_engine() {
+        let dir =
+            std::env::temp_dir().join(format!("turbospark-ffi-vision-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tokenizer =
+            include_str!("../../tokenizer/tests/fixtures/ChatMLTokenizer/tokenizer.json");
+        repack::build_synthetic_internvl_install(&dir, tokenizer, 2, "tiny-internvl")
+            .expect("the synthetic install builds");
+        let session = crate::open::open_with_failure(
+            dir.to_str().unwrap(),
+            &serde_json::from_str(r#"{"maxContext":512}"#).unwrap(),
+        )
+        .unwrap_or_else(|_| panic!("the synthetic install opens"));
+        let core = session.core();
+        let model = Arc::new(FfiChatModel::new(
+            Arc::clone(&core),
+            "vision".to_string(),
+            turbospark_server::GuardrailConfig::default(),
+            None,
+            tokenizer::ReasoningEffort::Off,
+            Arc::new(AtomicBool::new(false)),
+        ));
+
+        let turn = core.engine.lock().unwrap();
+        let (answer_tx, answer) = std::sync::mpsc::channel();
+        let asked = Arc::clone(&model);
+        let asker = std::thread::spawn(move || answer_tx.send(asked.vision()));
+        let answered = answer.recv_timeout(std::time::Duration::from_secs(5));
+        drop(turn);
+        asker.join().unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(
+            matches!(
+                answered.expect("vision() waited for the generation"),
+                Some(turbospark_server::vision::VisionInfo::InternVl { .. })
+            ),
+            "the cached answer is this install's own"
         );
     }
 

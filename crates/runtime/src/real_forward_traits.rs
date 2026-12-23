@@ -262,12 +262,11 @@ impl LogitProducer for RealForwardRunner {
         // the PURE-CONTINUATION case: nothing rewound, nothing swapped,
         // and the drafter's cursor within ONE row of the reuse point. The
         // one row is the BONUS LAG: the loop rewinds the drafter to the
-        // last accepted proposal, and the bonus row's context write happens
-        // at the next round's start, from the captures the last verify
-        // left pending -- which is exactly the heal, and why those captures
-        // must still be unconsumed for this to be safe. A bigger lag (a
-        // run that ended on plain steps, whose produce-captures cover one
-        // row) refuses: the hole would draft over rows nobody wrote.
+        // last accepted proposal and leaves the bonus row for the next
+        // round to write. A continued turn prefills first, so the row is
+        // written before that (`write_pending_drafter_row`). A bigger lag
+        // (a run that ended on plain steps, whose produce-captures cover
+        // one row) refuses: the hole would draft over rows nobody wrote.
         // A GDN model cannot rewind on its own, but a turn snapshot at or
         // below the match can stand in for the state there
         // (`crate::turn_snapshot`, off by default). Never after a swap: the
@@ -283,32 +282,21 @@ impl LogitProducer for RealForwardRunner {
             }
         }
         // Inkling 2's conv tails advance in place and have no snapshot at an
-        // earlier position, so only a pure continuation keeps them right; its
-        // DSpark context may lag the reuse point by the one pending row the
-        // next draft writes from the last pass's taps.
-        if let Some(ink) = &self.real_inkling2 {
-            if back != 0 || swapped {
-                return 0;
-            }
-            if let Some(d) = &ink.dspark {
-                if keep.saturating_sub(d.ctx_rows) > 1 {
-                    return 0;
-                }
-            }
+        // earlier position, so only a pure continuation keeps them right.
+        if self.real_inkling2.is_some() && (back != 0 || swapped) {
+            return 0;
         }
-        if self.real_dflash.is_some() || self.real_mtp.is_some() {
+        if self.real_dflash.is_some() || self.real_mtp.is_some() || self.inkling2_dspark_open() {
             if back != 0 || swapped {
                 return 0;
             }
-            if let Some(d) = &self.real_dflash {
-                if keep.saturating_sub(d.kv.position()) > 1 {
-                    return 0;
-                }
-            }
-            if let Some(m) = &self.real_mtp {
-                if keep.saturating_sub(m.kv_position()) > 1 {
-                    return 0;
-                }
+            // Written HERE, not left for the next pass: the prefill about to
+            // run overwrites the residual or capture this row is made from.
+            if let Err(e) =
+                gpu::autorelease_pool(|| self.write_pending_drafter_row(prompt_ids, keep))
+            {
+                eprintln!("[drafter] prefix reuse refused: {e}");
+                return 0;
             }
         }
         // mistral_large5's next pass caches the row its head is behind by.
@@ -894,6 +882,48 @@ impl ChunkedPrefillRunner for RealForwardRunner {
 }
 
 impl RealForwardRunner {
+    /// Brings an open drafter level with a trunk that covers `keep` tokens,
+    /// before the reused turn's first pass. A drafter ends a turn at most one
+    /// row behind, and what that row is made from is overwritten by the next
+    /// trunk pass: the MTP head's by any pass (row 0 of `scratch.x`, where
+    /// the last verify, rollback or prefill left the residual of `keep - 1`),
+    /// a block drafter's by the pass's own captures. `Err` means the drafter
+    /// cannot be made to cover `keep`, and the caller re-prefills.
+    fn write_pending_drafter_row(
+        &mut self,
+        prompt_ids: &[TokenId],
+        keep: usize,
+    ) -> Result<(), String> {
+        let behind = |at: usize| match keep.checked_sub(at) {
+            Some(lag) if lag <= 1 => Ok(lag == 1),
+            _ => Err(format!(
+                "the drafter covers {at} tokens and the prefix {keep}"
+            )),
+        };
+        if let Some(d) = self.real_inkling2.as_ref().and_then(|i| i.dspark.as_ref()) {
+            if behind(d.ctx_rows)? {
+                self.inkling2_dspark_sync(keep).map_err(|e| e.to_string())?;
+            }
+        }
+        if let Some(d) = &self.real_dflash {
+            if behind(d.kv.position())? {
+                let row = (keep - 1)
+                    .checked_sub(d.capture_base)
+                    .filter(|row| *row < d.capture_rows)
+                    .ok_or_else(|| format!("no captured state for position {}", keep - 1))?;
+                self.dflash_context_write(row, 1)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        if let Some(m) = &self.real_mtp {
+            if behind(m.kv_position())? {
+                self.mtp_prime_step(prompt_ids[keep], keep - 1)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        self.unless_gpu_fault(Ok(()))
+    }
+
     /// Swap in whichever PARKED session best continues `prompt_ids`, if any
     /// beats the LIVE session's own match. See `crate::session_pool`.
     ///

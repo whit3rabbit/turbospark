@@ -297,25 +297,9 @@ pub(crate) async fn speech(
                 Some(Err(e)) => return audio_error(e),
                 None => None,
             };
-            let rest = synthesized.chunks;
-            let body = futures::stream::unfold((first, rest), |(first, mut rest)| async move {
-                let next = match first {
-                    Some(c) => Some(Ok(c)),
-                    None => rest.recv().await,
-                };
-                // A mid-stream failure can only end the body: the status is
-                // already sent. The truncated chunked body is the signal.
-                match next {
-                    Some(Ok(samples)) => Some((
-                        Ok::<_, std::io::Error>(axum::body::Bytes::from(pcm_s16le(&samples))),
-                        (None, rest),
-                    )),
-                    Some(Err(e)) => {
-                        Some((Err(std::io::Error::other(format!("{e:?}"))), (None, rest)))
-                    }
-                    None => None,
-                }
-            });
+            // A mid-stream failure can only end the body: the status is
+            // already sent. The truncated chunked body is the signal.
+            let body = super::speech_spool::spool(first, synthesized.chunks);
             let mut response = Response::new(Body::from_stream(body));
             let headers = response.headers_mut();
             headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("audio/pcm"));

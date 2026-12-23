@@ -12,7 +12,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Mutex;
 
 /// In-memory and persisted history are both capped; the engine is
@@ -32,6 +32,8 @@ pub struct Session {
     pub created_unix: u64,
     pub cancel: AtomicBool,
     pub busy: AtomicBool,
+    /// Registry clock value of the last use, for least-recently-used eviction.
+    pub last_used: AtomicU64,
     pub state: Mutex<SessionState>,
 }
 
@@ -43,6 +45,7 @@ impl Session {
             created_unix: now_unix(),
             cancel: AtomicBool::new(false),
             busy: AtomicBool::new(false),
+            last_used: AtomicU64::new(0),
             state: Mutex::new(SessionState {
                 history: Vec::new(),
                 grants: HashMap::new(),

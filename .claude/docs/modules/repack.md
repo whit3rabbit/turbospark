@@ -470,8 +470,9 @@ the failure this head has already had once.
     can produce a blob whose Metal indexing contract is already broken.
 
 23. **PRESERVE TOKENIZER AND TEMPLATE SIDECARS DURING STAGED REPACK PUBLISH.**
-    A staged repack writes files to a temporary staging sibling before renaming
-    it to replace the target directory. If the existing directory already
+    A staged repack writes to `install/` inside a locked, hidden sibling
+    (`.<name>.staging.<pid>.<n>/`, `gemma4_checkpoint/staging.rs`) before
+    renaming it to replace the target directory. If the existing directory already
     contained sidecar files (such as `tokenizer.json`, `tokenizer_config.json`,
     or `chat_template.jinja`), the staged writer must preserve those regular
     files by copying them into staging before atomic rename, while skipping

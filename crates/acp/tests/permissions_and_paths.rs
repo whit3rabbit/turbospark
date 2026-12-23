@@ -21,6 +21,7 @@ fn tool_engine() -> impl Fn(
             "write" => ("write_file", json!({"path":"out.txt","content":"data"})),
             "write2" => ("write_file", json!({"path":"out2.txt","content":"data2"})),
             "read" => ("read_file", json!({"path":"in.txt"})),
+            "read lines" => ("read_file", json!({"path":"in.txt","line":3,"limit":2})),
             "edit" => (
                 "edit_file",
                 json!({"path":"in.txt","old_text":"hello","new_text":"bye"}),
@@ -402,6 +403,102 @@ fn editor_fs_failure_fails_the_tool_instead_of_falling_back_to_disk() {
     c.reply_err(&rd["id"], -32603, "nope");
     c.response(id);
     assert!(tool_result_text(&mut c).starts_with("ERR|"));
+    c.close().unwrap();
+}
+
+/// A client whose editor owns reads, with an fs timeout longer than the test
+/// harness waits: a reply that is dropped without an answer fails the test.
+fn editor_reads(t: &Tmp) -> (Client, String) {
+    let mut cfg = cfg_in(&t.0);
+    cfg.max_frame_bytes = 4096;
+    cfg.fs_timeout = WAIT * 6;
+    let ws = t.ws();
+    std::fs::write(ws.join("in.txt"), "hello on disk").unwrap();
+    let mut c = start(cfg, tool_engine());
+    c.initialize(true, true);
+    let sid = c.new_session(ws.to_str().unwrap());
+    (c, sid)
+}
+
+#[test]
+fn an_oversized_editor_reply_fails_the_read_at_once_and_says_why() {
+    let t = Tmp::new("bigreply");
+    let (mut c, sid) = editor_reads(&t);
+    let id = c.prompt(&sid, "read");
+    let rd = c.expect_request("fs/read_text_file");
+    c.reply(&rd["id"], json!({"content": "x".repeat(10_000)}));
+    c.response(id);
+    let text = tool_result_text(&mut c);
+    assert!(text.starts_with("ERR|"), "{text}");
+    assert!(text.contains("too large"), "{text}");
+    assert!(text.contains("4096 byte"), "{text}");
+    assert!(text.contains("'line' and 'limit'"), "{text}");
+    // The disk copy is not a substitute for the editor's buffer.
+    assert!(!text.contains("on disk"), "{text}");
+
+    // An edit reads through the editor too.
+    let id = c.prompt(&sid, "edit");
+    let perm = c.expect_request("session/request_permission");
+    select(&c, &perm, "allow_once");
+    let rd = c.expect_request("fs/read_text_file");
+    c.reply(&rd["id"], json!({"content": "x".repeat(10_000)}));
+    c.response(id);
+    let text = tool_result_text(&mut c);
+    assert!(text.starts_with("ERR|the file is too large"), "{text}");
+    c.close().unwrap();
+}
+
+#[test]
+fn an_oversized_frame_fails_only_the_request_it_answers() {
+    let t = Tmp::new("bigother");
+    let (mut c, a) = editor_reads(&t);
+    let b = c.new_session(t.ws().to_str().unwrap());
+    let pa = c.prompt(&a, "read");
+    let ra = c.expect_request("fs/read_text_file");
+    let pb = c.prompt(&b, "read");
+    let rb = c.expect_request("fs/read_text_file");
+    // A prompt that is too long, under an id equal to the pending read's: it
+    // is a request, not a reply.
+    c.send(
+        &json!({"jsonrpc":"2.0","id":ra["id"],"method":"session/prompt",
+        "params":{"sessionId":a,"prompt":[{"type":"text","text":"p".repeat(10_000)}]}}),
+    );
+    c.reply(&rb["id"], json!({"content": "x".repeat(10_000)}));
+    c.response(pb);
+    assert!(tool_result_text(&mut c).starts_with("ERR|"));
+    c.reply(&ra["id"], json!({"content": "small"}));
+    c.response(pa);
+    assert_eq!(tool_result_text(&mut c), "OK|small");
+    c.close().unwrap();
+}
+
+#[test]
+fn a_line_range_is_forwarded_to_the_editor_and_not_applied_twice() {
+    let t = Tmp::new("range");
+    let (mut c, sid) = editor_reads(&t);
+    let id = c.prompt(&sid, "read lines");
+    let rd = c.expect_request("fs/read_text_file");
+    assert_eq!(rd["params"]["line"], 3);
+    assert_eq!(rd["params"]["limit"], 2);
+    c.reply(&rd["id"], json!({"content": "three\nfour\n"}));
+    c.response(id);
+    assert_eq!(tool_result_text(&mut c), "OK|three\nfour\n");
+    // An editor that ignores the range and sends the whole file.
+    let id = c.prompt(&sid, "read lines");
+    let rd = c.expect_request("fs/read_text_file");
+    c.reply(
+        &rd["id"],
+        json!({"content": "one\ntwo\nthree\nfour\nfive\n"}),
+    );
+    c.response(id);
+    assert_eq!(tool_result_text(&mut c), "OK|three\nfour");
+    // No range asked for, none sent.
+    let id = c.prompt(&sid, "read");
+    let rd = c.expect_request("fs/read_text_file");
+    assert!(rd["params"].get("line").is_none(), "{rd}");
+    assert!(rd["params"].get("limit").is_none(), "{rd}");
+    c.reply(&rd["id"], json!({"content": "all"}));
+    c.response(id);
     c.close().unwrap();
 }
 

@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Semaphore;
 use turbospark_audio::waveform::Waveform;
 use turbospark_server::registry::StaticRegistry;
@@ -41,8 +42,12 @@ struct Fake {
     /// `*-slow` models wait for a permit before answering.
     gate: Semaphore,
     started: AtomicUsize,
+    /// A cancelled transcription, or a speech whose last sample was taken.
     dropped: Arc<AtomicBool>,
 }
+
+const LONG_CHUNKS: usize = 160;
+const LONG_FRAMES: usize = 100_000;
 
 impl Fake {
     fn new() -> Arc<Self> {
@@ -57,6 +62,7 @@ impl Fake {
                 m("stt-busy", AudioTask::SpeechToText),
                 m("stt-slow", AudioTask::SpeechToText),
                 m("tts-test", AudioTask::TextToSpeech),
+                m("tts-long", AudioTask::TextToSpeech),
                 m("music-test", AudioTask::Music),
                 AudioModelInfo {
                     family: Some("megatts3".into()),
@@ -138,13 +144,22 @@ impl AudioProvider for Fake {
                     request.voice
                 )));
             }
-            let (tx, rx) = tokio::sync::mpsc::channel(4);
+            // `tts-long` speaks for 11 minutes, more than sockets can buffer,
+            // two chunks ahead of its reader as the real provider does.
+            let (depth, count, frames) = if request.model == "tts-long" {
+                (2, LONG_CHUNKS, LONG_FRAMES)
+            } else {
+                (4, 2, 240)
+            };
+            let (tx, rx) = tokio::sync::mpsc::channel(depth);
+            let finished = Arc::clone(&self.dropped);
             tokio::spawn(async move {
-                for _ in 0..2 {
-                    if tx.send(Ok(vec![0.25f32; 240])).await.is_err() {
+                for _ in 0..count {
+                    if tx.send(Ok(vec![0.25f32; frames])).await.is_err() {
                         return;
                     }
                 }
+                finished.store(true, Ordering::SeqCst);
             });
             Ok(SpeechStream {
                 sample_rate: rate,
@@ -1562,7 +1577,7 @@ async fn metrics_count_requests_by_endpoint_and_status() {
         "turbospark_audio_requests_total{endpoint=\"transcriptions\",status=\"429\"} 1",
         "turbospark_audio_requests_total{endpoint=\"transcriptions\",status=\"404\"} 1",
         "turbospark_audio_busy_total 1",
-        "turbospark_audio_models_loaded 8",
+        "turbospark_audio_models_loaded 9",
         "turbospark_audio_jobs{status=\"running\"} 0",
         // The same body holds the text series.
         "turbospark_text_requests_total 0",
@@ -1839,4 +1854,101 @@ async fn load_route_refuses_path_shaped_aliases_before_the_provider() {
     .await;
     assert_eq!(r.status(), 201);
     assert_eq!(*fake.load_attempts.lock().unwrap(), ["installed-stt"]);
+}
+
+/// An upload of undeclared size whose first bytes are sent and whose rest is
+/// up to the caller. By hand, since this reqwest build has no body streams.
+async fn open_upload(base: &str, query: &str) -> tokio::net::TcpStream {
+    let addr = base.strip_prefix("http://").unwrap();
+    let mut socket = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let head = format!(
+        "POST /v1/audio/transcriptions?{query} HTTP/1.1\r\nHost: {addr}\r\n\
+         Authorization: Bearer {KEY}\r\nContent-Type: audio/wav\r\n\
+         Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\nRIFF\r\n"
+    );
+    socket.write_all(head.as_bytes()).await.unwrap();
+    socket
+}
+
+async fn status_of(socket: &mut tokio::net::TcpStream) -> u16 {
+    let mut line = [0u8; 12];
+    tokio::time::timeout(Duration::from_secs(10), socket.read_exact(&mut line))
+        .await
+        .expect("a response without the rest of the body")
+        .unwrap();
+    std::str::from_utf8(&line[9..]).unwrap().parse().unwrap()
+}
+
+/// Four uploads of unknown size may each grow to the 128 MiB limit, which is
+/// all the server will hold. The next one is told to retry, before its body
+/// is read, and gets in once there is room.
+#[tokio::test]
+async fn uploads_past_the_held_byte_budget_are_a_429() {
+    let base = spawn(&Fake::new()).await;
+    let mut open = Vec::new();
+    for _ in 0..4 {
+        open.push(open_upload(&base, "model=stt-test").await);
+    }
+    let small = wav(16_000, 1, 0.1);
+    let try_small = || {
+        reqwest::Client::new()
+            .post(format!("{base}/v1/audio/transcriptions?model=stt-test"))
+            .bearer_auth(KEY)
+            .header("content-type", "audio/wav")
+            .body(small.clone())
+            .send()
+    };
+    let mut refused = try_small().await.unwrap();
+    for _ in 0..100 {
+        if refused.status() == 429 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        refused = try_small().await.unwrap();
+    }
+    assert_eq!(refused.status(), 429);
+    assert!(refused.headers().contains_key("retry-after"));
+    // Multipart takes the same budget.
+    let multipart = post_stt(&base, &[("model", "stt-test")], Some(&small)).await;
+    assert_eq!(multipart.status(), 429);
+
+    // One upload ends (as a broken WAV, a 415) and its share comes back.
+    let mut ended = open.pop().unwrap();
+    ended.write_all(b"0\r\n\r\n").await.unwrap();
+    assert_eq!(status_of(&mut ended).await, 415);
+    assert_eq!(try_small().await.unwrap().status(), 200);
+}
+
+/// What the query string already decides is answered without the upload.
+#[tokio::test]
+async fn a_raw_upload_is_validated_before_its_body() {
+    let base = spawn(&Fake::new()).await;
+    for (query, status) in [
+        ("model=nope", 404),
+        ("language=en", 400),
+        ("model=stt-test&stream=true&async=true", 400),
+    ] {
+        let mut upload = open_upload(&base, query).await;
+        assert_eq!(status_of(&mut upload).await, status, "{query}");
+    }
+}
+
+/// The model worker holds the process-wide heavy-work permit until its last
+/// sample is taken, so a client that plays the audio as it arrives, or stops
+/// reading, must not be what it waits for. The audio is still all there.
+#[tokio::test]
+async fn streamed_speech_is_synthesized_without_waiting_for_the_client() {
+    let fake = Fake::new();
+    let base = spawn(&fake).await;
+    let response = post_json(
+        &base,
+        "/v1/audio/speech",
+        serde_json::json!({"model": "tts-long", "input": "hi", "voice": "af_heart",
+            "response_format": "pcm", "stream": true}),
+    )
+    .await;
+    assert_eq!(response.status(), 200);
+    until(|| fake.dropped.load(Ordering::SeqCst)).await;
+    let audio = response.bytes().await.unwrap();
+    assert_eq!(audio.len(), LONG_CHUNKS * LONG_FRAMES * 2);
 }

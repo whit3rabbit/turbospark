@@ -13,11 +13,14 @@ use runtime::{GenerationConfig, LogitProducer, RawDecodeProgress, RawDecodeResul
 use tokenizer::MfTokenizer;
 
 use crate::model::ChatModel;
+use crate::queue::GenerationQueue;
 
 pub struct CoreMlEmbeddingModel {
     tokenizer: MfTokenizer,
     model: EmbeddingGemma2CoreMl,
     model_id: String,
+    /// One at a time: every call runs on the same Neural Engine program.
+    queue: Arc<GenerationQueue>,
 }
 
 impl CoreMlEmbeddingModel {
@@ -37,6 +40,7 @@ impl CoreMlEmbeddingModel {
             tokenizer,
             model,
             model_id,
+            queue: GenerationQueue::shared(),
         })
     }
 
@@ -76,6 +80,10 @@ impl ChatModel for CoreMlEmbeddingModel {
 
     fn supports_embeddings(&self) -> bool {
         true
+    }
+
+    fn generation_queue(&self) -> Option<Arc<GenerationQueue>> {
+        Some(Arc::clone(&self.queue))
     }
 
     fn encode(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {

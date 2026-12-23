@@ -39,13 +39,13 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use futures::stream::{Stream, StreamExt};
-use runtime::GenerationConfig;
 use tokenizer::ReasoningEffort;
 
 use crate::guardrails::run_guarded;
 use crate::handler::{
-    merge_degradation, now_unix, plan, reasoning_effort, request_id, status_for, stream_blocking,
-    tool_names, AppState, GenError, Piece, ToolSet, SSE_KEEP_ALIVE,
+    merge_degradation, now_unix, plan, plan_for_count, reasoning_effort, request_id, status_for,
+    stream_turn, tool_names, AppState, GenError, Piece, Planned, QueuedTurn, ToolSet,
+    SSE_KEEP_ALIVE,
 };
 use crate::response::{
     completion_chunk, completion_response, finish_reason_for, reasoning_delta, role_delta,
@@ -178,23 +178,17 @@ pub async fn messages(
         }
     };
 
-    let planned = match plan(&model, &openai) {
+    let mut planned = match plan(&model, &openai) {
         Ok(p) => p,
         Err(e) => return error_body(StatusCode::BAD_REQUEST, ErrorType::InvalidRequestError, e),
     };
-    let (prompt_ids, config, images, dropped_images) = (
-        planned.prompt_ids,
-        planned.config,
-        planned.images,
-        planned.dropped_images,
-    );
     // **THE HEADER FINALLY NAMES A DROPPED IMAGE** (ROADMAP M-V8). This
     // module's own header used to record that `compute_request_warnings`
     // knows nothing about images, which was true and was the gap: a client
     // sending a picture to a text-only install got a plausible text answer
     // and no signal at all. Appended rather than replacing, so the vendored
     // warnings keep theirs.
-    let degraded = merge_degradation(degraded, dropped_images);
+    let degraded = merge_degradation(degraded, planned.dropped_images.take());
 
     let tools = tool_names(&openai);
     // See the OpenAI handler: `plan` has already rejected a bad value.
@@ -216,9 +210,7 @@ pub async fn messages(
     let mut response = if streaming {
         stream_response(
             model,
-            prompt_ids,
-            config,
-            images,
+            planned,
             tools,
             effort,
             &openai,
@@ -227,6 +219,9 @@ pub async fn messages(
             ticket,
         )
     } else {
+        // `run_guarded` plans again once admitted. Kept, this copy (pixels
+        // included) would sit through the whole wait and the generation.
+        drop(planned);
         full_response(model, &openai, effort, request.model, cancel, ticket).await
     };
 
@@ -297,7 +292,7 @@ pub async fn count_tokens(
             )
         }
     };
-    let planned = match plan(&model, &openai) {
+    let planned = match plan_for_count(&model, &openai) {
         Ok(p) => p,
         Err(e) => return error_body(StatusCode::BAD_REQUEST, ErrorType::InvalidRequestError, e),
     };
@@ -364,9 +359,7 @@ async fn full_response(
 #[allow(clippy::too_many_arguments)]
 fn stream_response(
     model: AppState,
-    prompt_ids: Vec<foundation::TokenId>,
-    config: GenerationConfig,
-    images: Option<crate::vision::RequestImages>,
+    planned: Planned,
     tools: ToolSet,
     effort: ReasoningEffort,
     openai: &ChatCompletionRequest,
@@ -393,6 +386,7 @@ fn stream_response(
     // The FIFO gate's acquisition point for this endpoint's live-stream
     // path (the non-streaming and buffered arms acquire inside
     // `run_guarded`). The ticket was reserved by the handler. See `queue.rs`.
+    let turn = QueuedTurn::new(planned, openai, ticket.as_ref());
     let gate = ticket;
     let cancel_for_gate = cancel.clone();
     tokio::spawn(async move {
@@ -429,31 +423,22 @@ fn stream_response(
 
             let mut call_index = 0u32;
             let flag = crate::cancel::as_cancel_flag(&cancel_for_task);
-            let result = stream_blocking(
-                &model,
-                &prompt_ids,
-                &config,
-                images.as_ref(),
-                &tools,
-                effort,
-                &flag,
-                &mut |piece| {
-                    let delta = match piece {
-                        Piece::Text(text) => text_delta(text),
-                        // The translator turns this into a `thinking` content block,
-                        // opened on the first one and closed on the first text delta.
-                        Piece::Reasoning(text) => reasoning_delta(text),
-                        Piece::Tool(call) => {
-                            call_index += 1;
-                            tool_call_delta(call_index - 1, call)
-                        }
-                    };
-                    send(
-                        completion_chunk(id.clone(), created, backend_model.clone(), delta, None),
-                        &mut translator,
-                    );
-                },
-            );
+            let result = stream_turn(&model, turn, &tools, effort, &flag, &mut |piece| {
+                let delta = match piece {
+                    Piece::Text(text) => text_delta(text),
+                    // The translator turns this into a `thinking` content block,
+                    // opened on the first one and closed on the first text delta.
+                    Piece::Reasoning(text) => reasoning_delta(text),
+                    Piece::Tool(call) => {
+                        call_index += 1;
+                        tool_call_delta(call_index - 1, call)
+                    }
+                };
+                send(
+                    completion_chunk(id.clone(), created, backend_model.clone(), delta, None),
+                    &mut translator,
+                );
+            });
 
             match result {
                 // Discarded silently: the client that would read the closing

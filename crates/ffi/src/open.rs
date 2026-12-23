@@ -719,6 +719,15 @@ pub(crate) fn open_with_failure(
         },
     };
 
+    let server_vision = crate::server_model::resolve_vision(
+        &runner,
+        &tokenizer,
+        info.vision.active,
+        load_policy.guard,
+        committed.total(),
+        plan.kv_bytes,
+    );
+
     Ok(Session::new(SessionCore {
         engine: Mutex::new(Engine::Real(Box::new(runner))),
         tokenizer,
@@ -732,6 +741,7 @@ pub(crate) fn open_with_failure(
         load_policy,
         committed_bytes: committed.total(),
         kv_bytes: plan.kv_bytes,
+        server_vision,
     }))
 }
 

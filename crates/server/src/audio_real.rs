@@ -635,8 +635,10 @@ impl AudioProvider for RealAudioProvider {
             // Refuse the caller's mistakes as 400 before a minutes-long job queues.
             runtime::native_audio::validate_request(&family, &native, &samples)
                 .map_err(AudioError::Invalid)?;
-            // Two chunks of look-ahead: synthesis stays a step ahead of the
-            // socket without buffering a whole paragraph.
+            // Short on purpose: the route drains this as fast as it fills and
+            // holds what the client has not read (`audio/speech_spool.rs`), so
+            // the worker, and the heavy-work permit it holds, never wait on a
+            // socket.
             let (chunks, rx) = mpsc::channel(2);
             worker.submit(Work::Speak {
                 request: Box::new(native),

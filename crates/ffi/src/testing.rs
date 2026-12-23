@@ -155,5 +155,6 @@ pub fn session_for_testing_named(
         load_policy: runtime::LoadPolicy::default(),
         committed_bytes: 0,
         kv_bytes: 0,
+        server_vision: None,
     })
 }

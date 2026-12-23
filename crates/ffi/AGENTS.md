@@ -31,7 +31,8 @@ The C ABI used by the Swift package and macOS app.
   default (which is reuse on: `open.rs` uses `prefix_reuse.unwrap_or(true)`,
   the opposite of the standalone server's off default), and
   `Server::attach` applies it again at the attach point both
-  paths share. A JSON `null` leaves the session's open-time decision alone; a
+  paths share. A model a request opened never goes through those two, so
+  `HostLoader` passes the setting to its open. A JSON `null` leaves the session's open-time decision alone; a
   wrong-typed value is refused by `ts_server_start` (`tests/c_surface.rs`),
   never dropped.
 - Enum-valued options (`speculativeDrafter`: auto, mtp, dflash, dflash2; `kvBits`; `anePrefill`) are validated in `open.rs` and mirrored in the header comments and `swift/TurboSpark` `Options.swift` and `SessionTypes.swift`. Change all four together.

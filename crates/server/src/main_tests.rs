@@ -986,3 +986,45 @@ fn speculative_accepts_the_clis_adaptive_spellings() {
         assert!(err.contains("--speculative"), "{bad}: {err}");
     }
 }
+
+/// Every embedding backend serves over a gate of its own, and `--max-queued`
+/// bounds it: without one, retries pile up on the blocking pool unbounded.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_embedding_model_gets_a_queue_bounded_by_max_queued() {
+    let source =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../embeddings/testdata/bert/tiny_bert");
+    let dir = std::env::temp_dir().join(format!("turbospark-emb-queue-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("1_Pooling")).unwrap();
+    for sub in ["", "1_Pooling"] {
+        for file in std::fs::read_dir(source.join(sub)).unwrap() {
+            let file = file.unwrap();
+            if file.file_type().unwrap().is_file() {
+                std::fs::copy(file.path(), dir.join(sub).join(file.file_name())).unwrap();
+            }
+        }
+    }
+    let vocab: serde_json::Map<String, serde_json::Value> =
+        (0..96).map(|i| (format!("t{i}"), i.into())).collect();
+    let tokenizer = serde_json::json!({
+        "version": "1.0", "truncation": null, "padding": null, "added_tokens": [],
+        "normalizer": null, "pre_tokenizer": {"type": "Whitespace"},
+        "post_processor": {"type": "BertProcessing", "sep": ["t3", 3], "cls": ["t2", 2]},
+        "decoder": null,
+        "model": {"type": "WordLevel", "unk_token": "t4", "vocab": vocab}
+    });
+    std::fs::write(dir.join("tokenizer.json"), tokenizer.to_string()).unwrap();
+
+    let path = dir.to_str().unwrap();
+    let args = parse(&["--embedding-model", path, "--max-queued", "2"])
+        .unwrap()
+        .unwrap();
+    let model = super::open_real_encoder_model(&args, path).unwrap();
+    let queue = model.generation_queue().expect("a gate");
+    let waiting = [queue.try_reserve().unwrap(), queue.try_reserve().unwrap()];
+    assert!(queue.try_reserve().is_err(), "the third waiter is refused");
+    drop(waiting);
+    assert_eq!(model.encode(&["t7 t12"]).unwrap().len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

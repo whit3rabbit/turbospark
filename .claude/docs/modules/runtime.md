@@ -1132,7 +1132,13 @@ cargo test -p turbospark-runtime
     `try_reuse_prefix` refuses it in two cases: a family with RECURRENT state
     (the qwen flows' gated DeltaNet folds history non-invertibly and nobody
     took the ~60 MiB snapshot last turn) and a SLIDING-WINDOW ring past its
-    slack (`max_safe_rewind`). Both return 0 and cost a full prefill.
+    slack (`max_safe_rewind`, which counts from the furthest position written,
+    so short turns that each step back share one budget). Both return 0 and
+    cost a full prefill.
+
+    An open drafter is one row behind when a turn ends. `try_reuse_prefix`
+    writes that row itself (`write_pending_drafter_row`), because the next
+    prefill overwrites the residual or capture it is made from.
 
     **AND IT HAS TO BE WIRED INTO THE LOOP CALLERS ACTUALLY TAKE.** Wiring it
     into `run_raw_completion` alone left the REPL at 0/33 for a third

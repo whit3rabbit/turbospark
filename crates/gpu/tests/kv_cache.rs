@@ -198,3 +198,53 @@ fn real_gemma4_shape_kv_bytes_match_swift_budget() {
     }
     assert_eq!(total, 319_815_680);
 }
+
+/// Window 4, chunk 8: a 12-row ring with 8 rows of slack.
+fn ringed_cache(context: &MetalContext) -> KvCacheManager {
+    let arch = toy_arch(vec![0, 1]);
+    KvCacheManager::new(context.device(), &arch, 1000, true, Some(4), 8, None).unwrap()
+}
+
+#[test]
+fn successive_rewinds_share_one_ring_slack() {
+    let context = MetalContext::new().unwrap();
+    let mut cache = ringed_cache(&context);
+    cache.advance_by(100);
+    assert_eq!(cache.max_safe_rewind(), 8);
+    cache.rewind_by(5);
+    assert_eq!(cache.max_safe_rewind(), 3, "5 of the 8 rows are spent");
+    // Rewriting 2 rows gives 2 back: positions 95 and 96 are current again.
+    cache.advance_by(2);
+    assert_eq!(cache.max_safe_rewind(), 5);
+    cache.rewind_by(5);
+    assert_eq!(cache.max_safe_rewind(), 0);
+    // Past the old high water the whole slack is back.
+    cache.advance_by(50);
+    assert_eq!(cache.max_safe_rewind(), 8);
+}
+
+#[test]
+#[should_panic(expected = "exceeds the ring slack")]
+fn a_second_rewind_past_the_shared_slack_panics() {
+    let context = MetalContext::new().unwrap();
+    let mut cache = ringed_cache(&context);
+    cache.advance_by(100);
+    cache.rewind_by(5);
+    cache.rewind_by(5);
+}
+
+/// A ring that has not wrapped has overwritten nothing, so short chats keep
+/// reusing their prefix however often they step back.
+#[test]
+fn rewinds_before_the_ring_wraps_are_not_charged() {
+    let context = MetalContext::new().unwrap();
+    let mut cache = ringed_cache(&context);
+    cache.advance_by(12);
+    cache.rewind_by(8);
+    assert_eq!(cache.max_safe_rewind(), 8);
+    cache.reset();
+    cache.advance_by(100);
+    cache.rewind_by(8);
+    cache.reset();
+    assert_eq!(cache.max_safe_rewind(), 8, "a reset clears the high water");
+}

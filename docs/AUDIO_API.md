@@ -38,6 +38,10 @@ curl http://127.0.0.1:8080/v1/audio/transcriptions \
 - Input is WAV only: PCM at 8, 16, 24, or 32 bits, or float32, at any rate
   and channel count. It is downmixed and resampled to 16 kHz mono. The limit
   is 128 MiB and 30 minutes. Anything else is 415.
+- Uploads being read or waiting to be decoded share 512 MiB. One that does not
+  fit is 429 with `retry-after`, before its body is read. An upload with no
+  `content-length` counts as the full 128 MiB. One that sends nothing for 60 s
+  is 408.
 - `response_format`: `json` (default), `verbose_json`, `text`, `srt`, `vtt`.
 - A raw `audio/wav` body works too: `POST ...?model=ID` with `--data-binary`.
 - Options the runners cannot honour are refused with 400: a non-empty
@@ -147,7 +151,9 @@ Output is 24 kHz mono (44.1 kHz for Drama 3, reported in the
 `x-audio-sample-rate` header): `wav` (default) or `pcm` (16-bit little-endian).
 OpenAI's default is mp3. This server cannot encode it and refuses by name.
 `stream=true` needs `pcm` and sends one chunk per synthesized segment. A failure
-after the first chunk ends the body early.
+after the first chunk ends the body early. Synthesis does not wait for the
+client: up to 128 MiB of unread audio is held for it. A client that reads
+nothing for 180 s is cut off the same way as a failure.
 
 ## Music generation
 

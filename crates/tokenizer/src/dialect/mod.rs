@@ -15,8 +15,9 @@ mod resolvers;
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
+use std::sync::OnceLock;
 
-use tokenizers::Tokenizer;
+use tokenizers::{ModelWrapper, Tokenizer};
 
 use self::config::{EosTokenIds, GenerationConfig, TokenizerConfig, MAX_EOS_TOKEN_IDS};
 pub(crate) use self::resolve::{
@@ -26,6 +27,7 @@ pub(crate) use self::resolve::{
     SPARK_BOS_MARK, SPARK_BOT_MARK, SPARK_EOS_MARK, SPARK_USER_MARK,
 };
 use crate::error::TokenizerError;
+use crate::token_bound::TokenBound;
 
 const MAX_GENERATION_CONFIG_BYTES: u64 = 1 << 20;
 /// Bound for the other checkpoint sidecars (`tokenizer_config.json`, both
@@ -514,6 +516,10 @@ pub struct MfTokenizer {
     /// then drops exactly these and keeps the protocol tokens as text. Empty
     /// for every other checkpoint, which keeps their decode byte-identical.
     hidden_special_ids: BTreeSet<i32>,
+    /// Built on the first [`Self::min_token_count`] call: it walks the whole
+    /// vocabulary, and only a server asks. `None` inside means no bound holds
+    /// for this tokenizer.
+    token_bound: OnceLock<Option<TokenBound>>,
 }
 
 /// Special tokens that are a model's OUTPUT PROTOCOL rather than framing,
@@ -559,6 +565,31 @@ fn hidden_special_ids(tokenizer: &Tokenizer) -> BTreeSet<i32> {
         .collect()
 }
 
+/// Reads a `tokenizer.json` with the BPE word cache off.
+///
+/// `tokenizers` keeps that cache in a thread local keyed by model instance and
+/// never removes a dropped instance's entries, so every model reload left up to
+/// 10,000 words (about 3.5 MB) behind on every thread that had encoded. At
+/// capacity 0 an instance leaves only an empty map. The ids do not change:
+/// the cache only skips repeating the merge of a word.
+fn read_tokenizer(path: &Path) -> Result<Tokenizer, tokenizers::Error> {
+    let mut tokenizer = Tokenizer::from_file(path)?;
+    // The model is reachable only by shared reference, hence the copy.
+    let uncached = match tokenizer.get_model() {
+        ModelWrapper::BPE(bpe) => {
+            let mut bpe = bpe.clone();
+            bpe.resize_cache(0);
+            Some(bpe)
+        }
+        // Unigram's cache belongs to the instance and is freed with it.
+        _ => None,
+    };
+    if let Some(bpe) = uncached {
+        tokenizer.with_model(bpe);
+    }
+    Ok(tokenizer)
+}
+
 impl MfTokenizer {
     /// Load a `tokenizer.json` (and, if present alongside it,
     /// `tokenizer_config.json` for the Gemma dialect's BOS/EOS token names,
@@ -566,7 +597,7 @@ impl MfTokenizer {
     /// from a directory.
     pub fn load_from_dir(dir: &Path) -> Result<Self, TokenizerError> {
         let tokenizer_path = dir.join("tokenizer.json");
-        let tokenizer = Tokenizer::from_file(&tokenizer_path)
+        let tokenizer = read_tokenizer(&tokenizer_path)
             .map_err(|e| TokenizerError::InvalidChatTemplate(e.to_string()))?;
         let config_path = dir.join("tokenizer_config.json");
         let config: TokenizerConfig = read_sidecar_string(&config_path)
@@ -608,7 +639,7 @@ impl MfTokenizer {
     /// truncation and padding are cleared, since both would miscount.
     pub fn load_for_embeddings(dir: &Path) -> Result<Self, TokenizerError> {
         let invalid = |e: tokenizers::Error| TokenizerError::InvalidChatTemplate(e.to_string());
-        let mut tokenizer = Tokenizer::from_file(dir.join("tokenizer.json")).map_err(invalid)?;
+        let mut tokenizer = read_tokenizer(&dir.join("tokenizer.json")).map_err(invalid)?;
         tokenizer.with_padding(None);
         tokenizer.with_truncation(None).map_err(invalid)?;
         let none = NO_SUCH_TOKEN_ID;
@@ -707,6 +738,7 @@ impl MfTokenizer {
             image_part_marker: None,
             string_content_as_parts: false,
             hidden_special_ids,
+            token_bound: OnceLock::new(),
         }
     }
 
@@ -745,6 +777,17 @@ impl MfTokenizer {
             }
             _ => ids,
         }
+    }
+
+    /// Fewest tokens [`Self::encode`] can return for `text`, without encoding
+    /// it, so a host can refuse a prompt that cannot fit before paying for the
+    /// encode. Never above the real count, usually far below it, and 0 for a
+    /// tokenizer whose pipeline can shrink or drop text (see `token_bound`).
+    pub fn min_token_count(&self, text: &str) -> usize {
+        self.token_bound
+            .get_or_init(|| TokenBound::of(&self.tokenizer))
+            .as_ref()
+            .map_or(0, |bound| bound.min_tokens(text))
     }
 
     /// Decode token IDs to text. `skip_special_tokens` strips BOS/EOS/turn

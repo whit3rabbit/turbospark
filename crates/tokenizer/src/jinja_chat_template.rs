@@ -426,8 +426,19 @@ impl MfTokenizer {
         tools: &[FunctionDefinition],
         reasoning: ReasoningEffort,
     ) -> Result<Vec<i32>, TokenizerError> {
-        let rendered = render_generic_chat_template(self, messages, tools, true, reasoning)?;
+        let rendered = self.render_generic_tool_chat(messages, tools, reasoning)?;
         Ok(self.encode(&rendered, false))
+    }
+
+    /// The text [`Self::encode_generic_tool_chat`] encodes, for a host that
+    /// has to check its size first.
+    pub fn render_generic_tool_chat(
+        &self,
+        messages: &[Message],
+        tools: &[FunctionDefinition],
+        reasoning: ReasoningEffort,
+    ) -> Result<String, TokenizerError> {
+        render_generic_chat_template(self, messages, tools, true, reasoning)
     }
 }
 

@@ -7,9 +7,10 @@
 
 use std::{
     cell::{Cell, RefCell},
+    ops::{Deref, DerefMut},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc,
+        Arc, Weak,
     },
 };
 
@@ -20,6 +21,77 @@ use crate::runtime::ImageWorkTracker;
 
 const SOURCE: &str = include_str!("shaders/image.metal");
 const THREADS: u64 = 256;
+
+/// The backend's Metal context plus the passes no host read has checked yet.
+///
+/// The context's fault record sees a pass once it was waited on or its handle
+/// dropped. A tensor that is still in use (the timestep embedding feeds every
+/// block) keeps its handle, so its failure would stay unseen while results
+/// computed from it are read. This list is what lets a read check those too.
+pub(crate) struct ImageGpu {
+    context: MetalContext,
+    /// In commit order. Weak, so a finished pass is still released with the
+    /// last tensor that uses it.
+    unread: RefCell<Vec<Weak<gpu::CommittedPass>>>,
+}
+
+impl ImageGpu {
+    pub(crate) fn new() -> Result<Self, gpu::GpuError> {
+        Ok(Self {
+            context: MetalContext::new()?,
+            unread: RefCell::new(Vec::new()),
+        })
+    }
+
+    /// Starts a stage whose inputs are all host values, so nothing it computes
+    /// rests on earlier GPU work and an earlier failure must not fail it.
+    pub(crate) fn begin_stage(&self) {
+        // A completed stage ends in a read, which leaves the list empty. Only
+        // an abandoned one can have work in flight whose failure would arrive
+        // after the clear below.
+        if !self.unread.take().is_empty() {
+            self.context.wait_until_idle();
+        }
+        self.context.clear_fault();
+    }
+
+    /// Waits for `ready` and reports the first failure among it and every
+    /// pass committed before it.
+    fn finish_through(&self, ready: Option<&Arc<gpu::CommittedPass>>) -> Result<(), String> {
+        if let Some(ready) = ready {
+            ready.wait_ref();
+            let mut unread = self.unread.borrow_mut();
+            let last = unread
+                .iter()
+                .rposition(|pass| std::ptr::eq(pass.as_ptr(), Arc::as_ptr(ready)));
+            // Queue order put these ahead of `ready`, so they are done and
+            // the wait only looks at their status.
+            for pass in unread.drain(..last.map_or(0, |index| index + 1)) {
+                if let Some(pass) = pass.upgrade() {
+                    pass.wait_ref();
+                }
+            }
+        }
+        match self.context.fault() {
+            None => Ok(()),
+            Some(fault) => Err(format!("image generation failed: {fault}")),
+        }
+    }
+}
+
+impl Deref for ImageGpu {
+    type Target = MetalContext;
+
+    fn deref(&self) -> &MetalContext {
+        &self.context
+    }
+}
+
+impl DerefMut for ImageGpu {
+    fn deref_mut(&mut self) -> &mut MetalContext {
+        &mut self.context
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct WeightRef {
@@ -415,10 +487,7 @@ pub(crate) fn upload(context: &MetalContext, values: &[f32]) -> GpuTensor {
 /// This is diagnostic storage emulation for the Z-Image checkpoint probe. The
 /// native image path remains FP32 unless the caller explicitly inserts this
 /// pass between operations.
-pub(crate) fn round_bf16(
-    context: &mut MetalContext,
-    input: &GpuTensor,
-) -> Result<GpuTensor, String> {
+pub(crate) fn round_bf16(context: &mut ImageGpu, input: &GpuTensor) -> Result<GpuTensor, String> {
     let output = GpuTensor {
         buffer: context.new_output_buffer((input.len * 4) as u64),
         len: input.len,
@@ -435,19 +504,20 @@ pub(crate) fn round_bf16(
         &[(&params, 2)],
         output.len,
     );
-    let ready = commit_deferred(pass);
+    let ready = commit_deferred(context, pass);
     Ok(with_ready(output, ready))
 }
 
-pub(crate) fn read(tensor: &GpuTensor) -> Vec<f32> {
-    if let Some(ready) = &tensor.ready {
-        ready.wait_ref();
-    }
+/// Copies a tensor to the host, or fails when a pass it may depend on did not
+/// finish: Metal's wait returns normally on such a pass and leaves whatever
+/// the buffer held before.
+pub(crate) fn read(context: &ImageGpu, tensor: &GpuTensor) -> Result<Vec<f32>, String> {
+    context.finish_through(tensor.ready.as_ref())?;
     let bytes = gpu::read_buffer_bytes(&tensor.buffer, 0, tensor.len * 4);
-    bytes
+    Ok(bytes
         .chunks_exact(4)
         .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
-        .collect()
+        .collect())
 }
 
 // Image generation submits hundreds of small command buffers. Keep the
@@ -455,8 +525,9 @@ pub(crate) fn read(tensor: &GpuTensor) -> Vec<f32> {
 // CPU wait, while every CPU read still waits for the producing pass. Record
 // the latest pass on the component so its mmap cannot be released before an
 // early-return teardown drains all resident-backed work.
-fn commit_deferred(pass: PassEncoder) -> Arc<gpu::CommittedPass> {
+fn commit_deferred(context: &ImageGpu, pass: PassEncoder) -> Arc<gpu::CommittedPass> {
     let ready = Arc::new(gpu::autorelease_pool(|| pass.commit()));
+    context.unread.borrow_mut().push(Arc::downgrade(&ready));
     // Diagnostic only: force a CPU completion after every primitive so a
     // seeded parity trace can distinguish same-queue hazard handling from
     // arithmetic or layout drift. The production path keeps the asynchronous
@@ -467,8 +538,12 @@ fn commit_deferred(pass: PassEncoder) -> Arc<gpu::CommittedPass> {
     ready
 }
 
-fn commit_component_deferred(pass: PassEncoder, component: &Component) -> Arc<gpu::CommittedPass> {
-    let ready = commit_deferred(pass);
+fn commit_component_deferred(
+    context: &ImageGpu,
+    pass: PassEncoder,
+    component: &Component,
+) -> Arc<gpu::CommittedPass> {
+    let ready = commit_deferred(context, pass);
     component.record_pass(Arc::clone(&ready));
     ready
 }
@@ -514,7 +589,7 @@ fn dispatch_tiled(
 }
 
 pub(crate) fn lookup(
-    context: &mut MetalContext,
+    context: &mut ImageGpu,
     component: &Component,
     weight: WeightRef,
     ids: &[u32],
@@ -551,7 +626,7 @@ pub(crate) fn lookup(
         &[(&params, 3)],
         output.len,
     );
-    let ready = commit_component_deferred(pass, component);
+    let ready = commit_component_deferred(context, pass, component);
     Ok(with_ready(output, ready))
 }
 
@@ -559,7 +634,7 @@ pub(crate) fn lookup(
 // explicit shape and storage contract.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn linear(
-    context: &mut MetalContext,
+    context: &mut ImageGpu,
     component: &Component,
     weight: WeightRef,
     bias: Option<WeightRef>,
@@ -583,7 +658,7 @@ pub(crate) fn linear(
 
 #[allow(clippy::too_many_arguments)]
 fn linear_with_pipeline(
-    context: &mut MetalContext,
+    context: &mut ImageGpu,
     component: &Component,
     weight: WeightRef,
     bias: Option<WeightRef>,
@@ -633,12 +708,12 @@ fn linear_with_pipeline(
     } else {
         dispatch_tiled(&pass, &shader, &buffers, &[(&params, 4)], rows, out_dim);
     }
-    let ready = commit_component_deferred(pass, component);
+    let ready = commit_component_deferred(context, pass, component);
     Ok(with_ready(output, ready))
 }
 
 pub(crate) fn rms_norm(
-    context: &mut MetalContext,
+    context: &mut ImageGpu,
     component: &Component,
     weight: WeightRef,
     input: &GpuTensor,
@@ -669,13 +744,13 @@ pub(crate) fn rms_norm(
         (rows as u64, 1, 1),
         (THREADS, 1, 1),
     );
-    let ready = commit_component_deferred(pass, component);
+    let ready = commit_component_deferred(context, pass, component);
     Ok(with_ready(output, ready))
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn rope(
-    context: &mut MetalContext,
+    context: &mut ImageGpu,
     component: &Component,
     weight: WeightRef,
     input: &GpuTensor,
@@ -710,13 +785,13 @@ pub(crate) fn rope(
         &[(&params, 4)],
         output.len,
     );
-    let ready = commit_component_deferred(pass, component);
+    let ready = commit_component_deferred(context, pass, component);
     Ok(with_ready(output, ready))
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn adjacent_rope(
-    context: &mut MetalContext,
+    context: &mut ImageGpu,
     component: &Component,
     weight: WeightRef,
     input: &GpuTensor,
@@ -750,13 +825,13 @@ pub(crate) fn adjacent_rope(
         ((rows * heads) as u64, 1, 1),
         (THREADS, 1, 1),
     );
-    let ready = commit_component_deferred(pass, component);
+    let ready = commit_component_deferred(context, pass, component);
     Ok(with_ready(output, ready))
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn attention(
-    context: &mut MetalContext,
+    context: &mut ImageGpu,
     q: &GpuTensor,
     k: &GpuTensor,
     v: &GpuTensor,
@@ -814,12 +889,12 @@ pub(crate) fn attention(
         (threadgroups as u64, 1, 1),
         ((head_dim * 4) as u64, 1, 1),
     );
-    let ready = commit_deferred(pass);
+    let ready = commit_deferred(context, pass);
     Ok(with_ready(output, ready))
 }
 
 pub(crate) fn add(
-    context: &mut MetalContext,
+    context: &mut ImageGpu,
     left: &GpuTensor,
     right: &GpuTensor,
 ) -> Result<GpuTensor, String> {
@@ -846,12 +921,12 @@ pub(crate) fn add(
         &[(&params, 3)],
         output.len,
     );
-    let ready = commit_deferred(pass);
+    let ready = commit_deferred(context, pass);
     Ok(with_ready(output, ready))
 }
 
 pub(crate) fn silu_mul(
-    context: &mut MetalContext,
+    context: &mut ImageGpu,
     left: &GpuTensor,
     right: &GpuTensor,
 ) -> Result<GpuTensor, String> {
@@ -878,12 +953,12 @@ pub(crate) fn silu_mul(
         &[(&params, 3)],
         output.len,
     );
-    let ready = commit_deferred(pass);
+    let ready = commit_deferred(context, pass);
     Ok(with_ready(output, ready))
 }
 
 pub(crate) fn scale_rows(
-    context: &mut MetalContext,
+    context: &mut ImageGpu,
     input: &GpuTensor,
     scale: &GpuTensor,
     rows: usize,
@@ -912,12 +987,12 @@ pub(crate) fn scale_rows(
         &[(&params, 3)],
         output.len,
     );
-    let ready = commit_deferred(pass);
+    let ready = commit_deferred(context, pass);
     Ok(with_ready(output, ready))
 }
 
 pub(crate) fn gate_add(
-    context: &mut MetalContext,
+    context: &mut ImageGpu,
     residual: &GpuTensor,
     value: &GpuTensor,
     gate: &GpuTensor,
@@ -948,12 +1023,12 @@ pub(crate) fn gate_add(
         &[(&params, 4)],
         output.len,
     );
-    let ready = commit_deferred(pass);
+    let ready = commit_deferred(context, pass);
     Ok(with_ready(output, ready))
 }
 
 pub(crate) fn layer_norm(
-    context: &mut MetalContext,
+    context: &mut ImageGpu,
     input: &GpuTensor,
     scale: &GpuTensor,
     rows: usize,
@@ -984,12 +1059,12 @@ pub(crate) fn layer_norm(
         &[(&params, 3)],
         output.len,
     );
-    let ready = commit_deferred(pass);
+    let ready = commit_deferred(context, pass);
     Ok(with_ready(output, ready))
 }
 
 pub(crate) fn scheduler_step(
-    context: &mut MetalContext,
+    context: &mut ImageGpu,
     sample: &GpuTensor,
     velocity: &GpuTensor,
     delta: f32,
@@ -1018,13 +1093,13 @@ pub(crate) fn scheduler_step(
         &[(&params, 3), (&count, 4)],
         output.len,
     );
-    let ready = commit_deferred(pass);
+    let ready = commit_deferred(context, pass);
     Ok(with_ready(output, ready))
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn conv2d(
-    context: &mut MetalContext,
+    context: &mut ImageGpu,
     component: &Component,
     weight: WeightRef,
     bias: Option<WeightRef>,
@@ -1077,13 +1152,13 @@ pub(crate) fn conv2d(
         ),
         (256, 1, 1),
     );
-    let ready = commit_component_deferred(pass, component);
+    let ready = commit_component_deferred(context, pass, component);
     Ok(with_ready(output, ready))
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn group_norm(
-    context: &mut MetalContext,
+    context: &mut ImageGpu,
     component: &Component,
     weight: WeightRef,
     bias: WeightRef,
@@ -1125,12 +1200,12 @@ pub(crate) fn group_norm(
         (groups as u64, 1, 1),
         (256, 1, 1),
     );
-    let ready = commit_component_deferred(pass, component);
+    let ready = commit_component_deferred(context, pass, component);
     Ok(with_ready(output, ready))
 }
 
 pub(crate) fn upsample(
-    context: &mut MetalContext,
+    context: &mut ImageGpu,
     component: &Component,
     input: &GpuTensor,
     channels: usize,
@@ -1156,12 +1231,12 @@ pub(crate) fn upsample(
         &[(&params, 2)],
         output.len,
     );
-    let ready = commit_component_deferred(pass, component);
+    let ready = commit_component_deferred(context, pass, component);
     Ok(with_ready(output, ready))
 }
 
 pub(crate) fn silu(
-    context: &mut MetalContext,
+    context: &mut ImageGpu,
     component: &Component,
     input: &GpuTensor,
 ) -> Result<GpuTensor, String> {
@@ -1181,13 +1256,13 @@ pub(crate) fn silu(
         &[(&params, 2)],
         output.len,
     );
-    let ready = commit_component_deferred(pass, component);
+    let ready = commit_component_deferred(context, pass, component);
     Ok(with_ready(output, ready))
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn vae_attention(
-    context: &mut MetalContext,
+    context: &mut ImageGpu,
     q: &GpuTensor,
     k: &GpuTensor,
     v: &GpuTensor,
@@ -1233,7 +1308,7 @@ pub(crate) fn vae_attention(
         ((area / 8) as u64, 1, 1),
         (256, 1, 1),
     );
-    let ready = commit_deferred(pass);
+    let ready = commit_deferred(context, pass);
     Ok(with_ready(output, ready))
 }
 
@@ -1265,7 +1340,7 @@ mod tests {
     #[test]
     #[ignore = "opt-in Metal kernel parity test"]
     fn simd_linear_matches_f32_int4_and_all_mlx_affine_packed_rows() {
-        let Ok(mut context) = MetalContext::new() else {
+        let Ok(mut context) = ImageGpu::new() else {
             eprintln!("NOTE: skipping image Metal parity test, no Metal device");
             return;
         };
@@ -1391,7 +1466,7 @@ mod tests {
         )
         .expect("F32 tiled linear");
         let expected_f32 = cpu_linear(&input, &matrix, &bias, rows, in_dim, out_dim);
-        assert_close(&read(&f32_output), &expected_f32, 2e-5);
+        assert_close(&read(&context, &f32_output).unwrap(), &expected_f32, 2e-5);
 
         let int4_output = linear(
             &mut context,
@@ -1412,7 +1487,7 @@ mod tests {
             })
             .collect();
         let expected_int4 = cpu_linear(&input, &dequantized, &[], rows, in_dim, out_dim);
-        assert_close(&read(&int4_output), &expected_int4, 2e-5);
+        assert_close(&read(&context, &int4_output).unwrap(), &expected_int4, 2e-5);
         let expected_mlx = cpu_linear(&input, &mlx_matrix, &[], rows, in_dim, out_dim);
         for bits in MLX_AFFINE_BITS {
             let mlx_output = linear(
@@ -1428,7 +1503,7 @@ mod tests {
                 out_dim,
             )
             .expect("MLX affine tiled linear");
-            assert_close(&read(&mlx_output), &expected_mlx, 2e-3);
+            assert_close(&read(&context, &mlx_output).unwrap(), &expected_mlx, 2e-3);
         }
         drop(component);
 
@@ -1450,7 +1525,11 @@ mod tests {
             out_dim,
         )
         .expect("streamed F32 tiled linear");
-        assert_close(&read(&streamed_output), &expected_f32, 2e-5);
+        assert_close(
+            &read(&context, &streamed_output).unwrap(),
+            &expected_f32,
+            2e-5,
+        );
         drop(streamed);
         fs::remove_dir_all(root).expect("remove synthetic component");
     }
@@ -1458,7 +1537,7 @@ mod tests {
     #[test]
     #[ignore = "opt-in Metal kernel parity test"]
     fn simd_conv2d_matches_cpu_for_padded_stride_one() {
-        let Ok(mut context) = MetalContext::new() else {
+        let Ok(mut context) = ImageGpu::new() else {
             eprintln!("NOTE: skipping image Metal parity test, no Metal device");
             return;
         };
@@ -1549,7 +1628,7 @@ mod tests {
                 }
             }
         }
-        assert_close(&read(&actual), &expected, 2e-5);
+        assert_close(&read(&context, &actual).unwrap(), &expected, 2e-5);
         drop(component);
         fs::remove_dir_all(root).expect("remove synthetic component");
     }
@@ -1557,7 +1636,7 @@ mod tests {
     #[test]
     #[ignore = "opt-in Metal kernel parity test"]
     fn cooperative_group_norm_matches_cpu() {
-        let Ok(mut context) = MetalContext::new() else {
+        let Ok(mut context) = ImageGpu::new() else {
             eprintln!("NOTE: skipping image Metal parity test, no Metal device");
             return;
         };
@@ -1621,7 +1700,7 @@ mod tests {
         let expected =
             crate::vae::group_norm(&input, channels, height, width, &weight, &bias, groups, eps)
                 .expect("CPU GroupNorm");
-        assert_close(&read(&actual), &expected, 2e-5);
+        assert_close(&read(&context, &actual).unwrap(), &expected, 2e-5);
         drop(component);
         fs::remove_dir_all(root).expect("remove synthetic component");
     }
@@ -1629,7 +1708,7 @@ mod tests {
     #[test]
     #[ignore = "opt-in Metal kernel parity test"]
     fn grouped_attention_matches_cpu_for_gqa_and_causal_mask() {
-        let Ok(mut context) = MetalContext::new() else {
+        let Ok(mut context) = ImageGpu::new() else {
             eprintln!("NOTE: skipping image Metal parity test, no Metal device");
             return;
         };
@@ -1668,7 +1747,7 @@ mod tests {
             let expected = cpu_attention(
                 &q, &k, &v, q_rows, kv_rows, q_heads, kv_heads, head_dim, causal,
             );
-            assert_close(&read(&actual), &expected, 2e-5);
+            assert_close(&read(&context, &actual).unwrap(), &expected, 2e-5);
         }
 
         // The production DiT uses 30 heads of width 128. Keep a small exact
@@ -1707,13 +1786,13 @@ mod tests {
         let expected = cpu_attention(
             &q, &k, &v, q_rows, kv_rows, q_heads, kv_heads, head_dim, false,
         );
-        assert_close(&read(&actual), &expected, 2e-5);
+        assert_close(&read(&context, &actual).unwrap(), &expected, 2e-5);
     }
 
     #[test]
     #[ignore = "opt-in Metal kernel parity test"]
     fn vae_attention_matches_cpu_for_production_channels() {
-        let Ok(mut context) = MetalContext::new() else {
+        let Ok(mut context) = ImageGpu::new() else {
             eprintln!("NOTE: skipping image Metal parity test, no Metal device");
             return;
         };
@@ -1770,7 +1849,7 @@ mod tests {
                 expected[channel * area + query] /= denominator;
             }
         }
-        assert_close(&read(&actual), &expected, 2e-5);
+        assert_close(&read(&context, &actual).unwrap(), &expected, 2e-5);
     }
 
     #[allow(clippy::too_many_arguments)]

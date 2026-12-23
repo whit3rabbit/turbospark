@@ -170,7 +170,7 @@ struct IntraBlockProbe<'a> {
 impl IntraBlockProbe<'_> {
     fn capture(
         &mut self,
-        context: &mut gpu::MetalContext,
+        context: &mut metal_ops::ImageGpu,
         tensor: metal_ops::GpuTensor,
         label: &str,
     ) -> Result<metal_ops::GpuTensor, String> {
@@ -179,7 +179,7 @@ impl IntraBlockProbe<'_> {
         } else {
             tensor
         };
-        let values = metal_ops::read(&tensor);
+        let values = metal_ops::read(context, &tensor)?;
         (self.observe)(label, &values);
         Ok(tensor)
     }
@@ -202,7 +202,7 @@ struct DenoiseOptions<'a> {
 /// the lifetime contract explicit instead of retaining all three heavy
 /// components for the duration of a request.
 pub struct MetalImageBackend {
-    context: gpu::MetalContext,
+    context: metal_ops::ImageGpu,
     root: PathBuf,
     tokenizer: MfTokenizer,
     manifest: ImageManifest,
@@ -228,7 +228,7 @@ impl MetalImageBackend {
 
     /// Open and verify an install with an explicit component residency mode.
     pub fn open_with_residency(root: &Path, residency: ImageResidency) -> Result<Self, String> {
-        let context = gpu::MetalContext::new().map_err(|e| {
+        let context = metal_ops::ImageGpu::new().map_err(|e| {
             format!(
                 "native image generation requires a Metal device: {e}; use the explicit reference backend for diagnostics"
             )
@@ -573,7 +573,7 @@ impl MetalImageBackend {
             Z_IMAGE_TIME_DIM,
             1024,
         )?;
-        let first_values = metal_ops::read(&first)
+        let first_values = metal_ops::read(&self.context, &first)?
             .into_iter()
             .map(crate::transformer::silu)
             .collect::<Vec<_>>();
@@ -626,7 +626,7 @@ impl MetalImageBackend {
             Z_IMAGE_TIME_DIM,
             4 * Z_IMAGE_DIM,
         )?;
-        let values = metal_ops::read(&raw);
+        let values = metal_ops::read(&self.context, &raw)?;
         let scale_msa = metal_ops::upload(&self.context, &values[..Z_IMAGE_DIM]);
         let gate_msa = metal_ops::upload(
             &self.context,
@@ -1405,6 +1405,7 @@ impl MetalImageBackend {
                 timestep.len()
             ));
         }
+        self.context.begin_stage();
         let rows = input.len() / Z_IMAGE_DIM;
         let cap_padded_len = rows - IMAGE_TOKENS;
         let image_ids = create_coordinate_grid((1, 64, 64), (cap_padded_len + 1, 0, 0));
@@ -1451,9 +1452,9 @@ impl MetalImageBackend {
         timestep: &metal_ops::GpuTensor,
     ) -> Result<metal_ops::GpuTensor, String> {
         component.load_prefix(&self.context, "all_final_layer.2-1")?;
-        let values = metal_ops::read(unified);
+        let values = metal_ops::read(&self.context, unified)?;
         let image = metal_ops::upload(&self.context, &values[..image_padded_len * Z_IMAGE_DIM]);
-        let timestep_values = metal_ops::read(timestep)
+        let timestep_values = metal_ops::read(&self.context, timestep)?
             .into_iter()
             .map(crate::transformer::silu)
             .collect::<Vec<_>>();
@@ -1474,7 +1475,7 @@ impl MetalImageBackend {
             Z_IMAGE_TIME_DIM,
             Z_IMAGE_DIM,
         )?;
-        let mut scale_values = metal_ops::read(&final_scale);
+        let mut scale_values = metal_ops::read(&self.context, &final_scale)?;
         for value in &mut scale_values {
             *value += 1.0;
         }
@@ -1497,7 +1498,7 @@ impl MetalImageBackend {
             Z_IMAGE_DIM,
             64,
         )?;
-        let projected = metal_ops::read(&projected);
+        let projected = metal_ops::read(&self.context, &projected)?;
         let mut output = unpatchify(
             &projected[..image_len * 64],
             token_size.0,
@@ -1540,6 +1541,7 @@ impl ImageBackend for MetalImageBackend {
             return Err("image prompt produced no active tokens".to_string());
         }
         let seq_len = ids.len();
+        self.context.begin_stage();
         let component = self.component(TEXT_COMPONENT)?;
         let embedding_shape = component
             .store
@@ -1581,7 +1583,7 @@ impl ImageBackend for MetalImageBackend {
             progress((layer + 1) as u32, total);
         }
         Self::cancelled(cancellation)?;
-        Ok(metal_ops::read(&x))
+        metal_ops::read(&self.context, &x)
     }
 
     fn denoise(
@@ -1646,6 +1648,7 @@ impl MetalImageBackend {
         if conditioning.is_empty() || conditioning.len() % Z_IMAGE_CAP_DIM != 0 {
             return Err("image conditioning is not a nonzero whole-token sequence".to_string());
         }
+        self.context.begin_stage();
         let component = self.component(TRANSFORMER_COMPONENT)?;
         let cap_len = conditioning.len() / Z_IMAGE_CAP_DIM;
         let cap_padded_len = round_up(cap_len, SEQ_MULTI_OF)?;
@@ -1693,7 +1696,7 @@ impl MetalImageBackend {
             64,
             Z_IMAGE_DIM,
         )?;
-        let mut image_values = metal_ops::read(&image_embed);
+        let mut image_values = metal_ops::read(&self.context, &image_embed)?;
         if image_padded_len > image_len {
             let pad = component.store.load_tensor("x_pad_token")?;
             if pad.len() != Z_IMAGE_DIM {
@@ -1731,7 +1734,7 @@ impl MetalImageBackend {
             Z_IMAGE_CAP_DIM,
             Z_IMAGE_DIM,
         )?;
-        let mut caption_values = metal_ops::read(&caption_embed);
+        let mut caption_values = metal_ops::read(&self.context, &caption_embed)?;
         if cap_padded_len > cap_len {
             let pad = component.store.load_tensor("cap_pad_token")?;
             if pad.len() != Z_IMAGE_DIM {
@@ -1770,7 +1773,7 @@ impl MetalImageBackend {
         if let Some(observer) = options.trace.as_deref_mut() {
             observer(
                 ImageFirstStepBoundary::NoiseRefiner,
-                &metal_ops::read(&image),
+                &metal_ops::read(&self.context, &image)?,
             );
         }
         let mut caption = caption;
@@ -1785,12 +1788,12 @@ impl MetalImageBackend {
                 None,
             )?;
         }
-        let image_values = metal_ops::read(&image);
+        let image_values = metal_ops::read(&self.context, &image)?;
         // The context refiner has no timestep modulation and always starts
         // from the same caption embedding. Keep its output as the immutable
         // conditioning input for every denoising step instead of rebuilding
         // the two context-refiner blocks after each scheduler update.
-        let refined_caption_values = metal_ops::read(&caption);
+        let refined_caption_values = metal_ops::read(&self.context, &caption)?;
         let mut unified_values =
             Vec::with_capacity((image_padded_len + cap_padded_len) * Z_IMAGE_DIM);
         unified_values.extend_from_slice(&image_values);
@@ -1817,7 +1820,7 @@ impl MetalImageBackend {
                 )?;
                 if step == 0 && FIRST_STEP_MAIN_TRACE_BLOCKS.contains(&index) {
                     if let Some(observer) = options.trace.as_deref_mut() {
-                        let values = metal_ops::read(&unified);
+                        let values = metal_ops::read(&self.context, &unified)?;
                         observer(ImageFirstStepBoundary::MainTransformerBlock(index), &values);
                         if index == 29 {
                             observer(ImageFirstStepBoundary::MainTransformer, &values);
@@ -1837,7 +1840,7 @@ impl MetalImageBackend {
                 if let Some(observer) = options.trace.as_deref_mut() {
                     observer(
                         ImageFirstStepBoundary::Velocity,
-                        &metal_ops::read(&velocity),
+                        &metal_ops::read(&self.context, &velocity)?,
                     );
                 }
             }
@@ -1848,7 +1851,7 @@ impl MetalImageBackend {
                 &velocity,
                 scheduler.sigmas[step + 1] - scheduler.sigmas[step],
             )?;
-            latent = metal_ops::read(&next);
+            latent = metal_ops::read(&self.context, &next)?;
             if step == 0 {
                 if let Some(observer) = options.trace.as_deref_mut() {
                     observer(ImageFirstStepBoundary::SchedulerLatent, &latent);
@@ -1881,7 +1884,7 @@ impl MetalImageBackend {
                     64,
                     Z_IMAGE_DIM,
                 )?;
-                let mut next_image = metal_ops::read(&unified);
+                let mut next_image = metal_ops::read(&self.context, &unified)?;
                 if image_padded_len > image_len {
                     let pad = component.store.load_tensor("x_pad_token")?;
                     for _ in image_len..image_padded_len {
@@ -1906,7 +1909,7 @@ impl MetalImageBackend {
                         None,
                     )?;
                 }
-                let next_image = metal_ops::read(&next_image);
+                let next_image = metal_ops::read(&self.context, &next_image)?;
                 let mut next_unified =
                     Vec::with_capacity((image_padded_len + cap_padded_len) * Z_IMAGE_DIM);
                 next_unified.extend_from_slice(&next_image);
@@ -1939,6 +1942,7 @@ impl MetalImageBackend {
             ));
         }
         Self::cancelled(cancellation)?;
+        self.context.begin_stage();
         let component = self.component(VAE_COMPONENT)?;
         let scaled = latents
             .iter()
@@ -2078,7 +2082,7 @@ impl MetalImageBackend {
         )?;
         Self::cancelled(cancellation)?;
         progress(1, 1);
-        Ok(metal_ops::read(&output))
+        metal_ops::read(&self.context, &output)
     }
 }
 
@@ -2111,3 +2115,7 @@ fn uniform(state: &mut u64) -> f64 {
     *state ^= *state << 8;
     (*state as f64) / (u64::MAX as f64)
 }
+
+#[cfg(test)]
+#[path = "metal_tests.rs"]
+mod tests;

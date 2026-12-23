@@ -358,6 +358,28 @@ fn apply_child_env(
     }
 }
 
+/// Whether the server just spawned is still running after its startup grace.
+///
+/// `child.wait()` runs on its own thread for the child's whole life. An
+/// exited child stays a zombie until its parent waits for it, and a zombie
+/// answers `kill(pid, 0)` as alive, so without the wait a server that
+/// failed or crashed reads as running until this host quits.
+/// This waits on the one pid only: any other child belongs to the host.
+///
+/// If the thread cannot be started the server counts as running, and the pid
+/// checks are all that is left.
+fn survives_startup(mut child: std::process::Child) -> bool {
+    let (exited_tx, exited) = std::sync::mpsc::channel();
+    let _ = thread::Builder::new()
+        .name("daemon-reaper".to_string())
+        .spawn(move || {
+            // An error means the child is gone too (reaped by someone else).
+            let _ = child.wait();
+            let _ = exited_tx.send(());
+        });
+    exited.recv_timeout(Duration::from_millis(400)).is_err()
+}
+
 fn start_daemon_internal(args: &[String]) -> Result<(), String> {
     let run = run_dir();
     fs::create_dir_all(&run)
@@ -412,8 +434,7 @@ fn start_daemon_internal(args: &[String]) -> Result<(), String> {
     });
     let _ = fs::write(meta_file(), meta.to_string());
 
-    thread::sleep(Duration::from_millis(400));
-    if !is_pid_alive(pid) {
+    if !survives_startup(child) {
         let _ = fs::remove_file(pid_file());
         let _ = fs::remove_file(meta_file());
         let snippet = fs::read_to_string(&log_path)

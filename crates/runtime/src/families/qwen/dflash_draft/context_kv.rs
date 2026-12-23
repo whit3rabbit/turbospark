@@ -78,6 +78,15 @@ impl RealForwardRunner {
                     base_pos + rows
                 )));
             }
+            // `advance_by` below would step over the missing rows, and the
+            // drafter would then attend to whatever their slots hold.
+            if base_pos > d.kv.position() {
+                return Err(RealForwardError::Unsupported(format!(
+                    "the DFlash2 context write at {base_pos} would leave a gap: its cache \
+                     covers [0, {})",
+                    d.kv.position()
+                )));
+            }
         }
 
         let pass = self.context.begin_pass_labeled("dflash ctx kv");
