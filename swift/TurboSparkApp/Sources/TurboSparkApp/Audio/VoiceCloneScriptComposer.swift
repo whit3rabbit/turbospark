@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Voice Cloning script box, styled as the chat composer: radius 20, the
+/// The Voice Cloning script box, styled as the chat composer: radius 24, the
 /// composer fill and the accent focus glow, with the run controls in its
 /// footer so the reason Generate is disabled sits next to the button.
 @MainActor

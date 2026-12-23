@@ -110,7 +110,7 @@ struct ImageModelManagerView: View {
                 }
                 .themedFont(.tiny)
                 .foregroundStyle(
-                    model.hasInstalledMLXImageModel ? AnyShapeStyle(.appAccent) : AnyShapeStyle(.appSecondary))
+                    model.hasInstalledMLXImageModel ? AnyShapeStyle(.appAccentText) : AnyShapeStyle(.appSecondary))
                 Spacer()
                 Button {
                     model.activeSection = .images
@@ -248,12 +248,12 @@ struct ImageModelManagerView: View {
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
                             .background(.appAccentTint, in: Capsule())
-                            .foregroundStyle(.appAccent)
+                            .foregroundStyle(.appAccentText)
                     }
                     if isTested {
                         Text("Install-tested", bundle: .module)
                             .themedFont(.micro, weight: .medium)
-                            .foregroundStyle(.appAccent)
+                            .foregroundStyle(.appAccentText)
                     }
                 }
                 Text(verbatim: "\(source.quantization)  |  \(source.modelID)")

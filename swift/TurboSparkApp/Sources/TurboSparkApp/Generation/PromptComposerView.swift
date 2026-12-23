@@ -16,42 +16,52 @@ struct PromptComposerView: View {
     @State private var isCreatingSkill = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if model.interactionMode == .projects {
-                ProjectPickerView(model: model) {
-                    showingProjectSettingsSheet = true
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                if model.interactionMode == .projects {
+                    ProjectPickerView(model: model) {
+                        showingProjectSettingsSheet = true
+                    }
+                }
+                if !model.promptAttachments.isEmpty {
+                    PromptAttachmentsView(model: model)
+                }
+                if let documentImportError {
+                    Text(documentImportError)
+                        .themedFont(.small)
+                        .foregroundStyle(AppAttention.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if autocomplete.isVisible {
+                    ComposerSuggestionPopup(controller: autocomplete) {
+                        acceptAutocomplete()
+                    }
+                    .tsPopup(anchor: .bottom)
+                }
+                QueuedPromptsSection(model: model)
+                PromptComposerEditor(
+                    model: model, promptFocused: $promptFocused, autocomplete: autocomplete)
+                    // Cancels the text view's own insets, so what is typed
+                    // starts on the same edge as everything above it.
+                    .padding(.horizontal, -5)
+                    .padding(.vertical, -8)
+                if model.isInGhostChat {
+                    // Under the text box, before sending: the one place the user
+                    // is certain to look as they compose. Persistent rather than
+                    // first-send-only, so a return to the chat re-warns too.
+                    HStack(spacing: 4) {
+                        GhostGlyph(size: 11, color: theme.secondaryText)
+                            .accessibilityHidden(true)
+                        Text("Temporary chat: this conversation can't be recovered.", bundle: .module)
+                    }
+                    .font(theme.ui(.tiny, weight: .medium))
+                    .foregroundStyle(.appSecondary)
+                    .accessibilityElement(children: .combine)
                 }
             }
-            if !model.promptAttachments.isEmpty {
-                PromptAttachmentsView(model: model)
-            }
-            if let documentImportError {
-                Text(documentImportError)
-                    .themedFont(.small)
-                    .foregroundStyle(AppAttention.color)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if autocomplete.isVisible {
-                ComposerSuggestionPopup(controller: autocomplete) {
-                    acceptAutocomplete()
-                }
-            }
-            QueuedPromptsSection(model: model)
-            PromptComposerEditor(
-                model: model, promptFocused: $promptFocused, autocomplete: autocomplete)
-            if model.isInGhostChat {
-                // Under the text box, before sending: the one place the user
-                // is certain to look as they compose. Persistent rather than
-                // first-send-only, so a return to the chat re-warns too.
-                HStack(spacing: 4) {
-                    GhostGlyph(size: 11, color: theme.secondaryText)
-                        .accessibilityHidden(true)
-                    Text("Temporary chat: this conversation can't be recovered.", bundle: .module)
-                }
-                .font(theme.ui(.tiny, weight: .medium))
-                .foregroundStyle(.appSecondary)
-                .accessibilityElement(children: .combine)
-            }
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 6)
             PromptComposerFooter(
                 model: model,
                 showingPromptTips: $showingPromptTips,
@@ -78,10 +88,8 @@ struct PromptComposerView: View {
                 },
                 promptFocused: $promptFocused
             )
+            .padding(AppMetrics.composerInset)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 12)
         // The shared composer surface, edge only: the welcome screen's
         // composer keeps its look without the accent halo.
         .appComposerSurface(focused: promptFocused, halo: false)

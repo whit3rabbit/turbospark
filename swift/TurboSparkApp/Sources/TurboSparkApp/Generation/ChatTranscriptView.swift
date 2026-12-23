@@ -66,7 +66,7 @@ struct ChatTranscriptView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
+                LazyVStack(alignment: .leading, spacing: ConversationLayout.turnSpacing) {
                     // The compaction divider sits above the boundary rows,
                     // which are a PREFIX of the transcript.
                     let compaction = model.selectedCompactionState
@@ -79,8 +79,7 @@ struct ChatTranscriptView: View {
                     let byID = messagesByID
                     let pinnedID = pinnedActionsID
                     let followUpID = followUpRowID
-                    ForEach(turns, id: \.offset) { index, turn in
-                        if index > 0 { ConversationDivider().padding(.vertical, 8) }
+                    ForEach(turns, id: \.offset) { _, turn in
                         turnRows(turn, byID: byID, pinnedID: pinnedID, followUpID: followUpID)
                     }
 
@@ -142,6 +141,13 @@ struct ChatTranscriptView: View {
                             reasoning: model.outputReasoningText,
                             isRunning: model.isRunningInSelectedChat
                         )
+                        .tsArrival(
+                            isNew: ConversationLayout.isFresh(model.selectedTurnMessages.last),
+                            anchor: .bottomLeading)
+                        // The committed reply sits inside its turn. The live
+                        // one is its own row here, so it takes the turn's
+                        // gap or the text would jump when it commits.
+                        .padding(.top, ConversationLayout.partSpacing - ConversationLayout.turnSpacing)
                     }
 
                     BackgroundAgentsStripView(model: model)
@@ -153,7 +159,8 @@ struct ChatTranscriptView: View {
                         .id("bottom")
                 }
                 .conversationColumn()
-                .padding(.vertical, 24)
+                // No bottom padding: the gap above the "bottom" anchor is it.
+                .padding(.top, 16)
                 .background(TranscriptScrollObserver(follower: follower))
             }
             .overlay(alignment: .bottom) {
@@ -164,7 +171,7 @@ struct ChatTranscriptView: View {
                         }
                     }
                     .padding(.bottom, 12)
-                    .transition(.opacity)
+                    .tsPopup(anchor: .bottom)
                 }
             }
             .overlay(alignment: .trailing) {
@@ -343,7 +350,7 @@ struct ChatTranscriptView: View {
             model.recallInspection(forTurnAnchor: $0, chatID: chatID)
         }
         let recallRowID = recallInspection == nil ? nil : TurnSources.replyRowID(in: turnMessages)
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: ConversationLayout.partSpacing) {
             // checkpoint: above the prompt, keyed by it; renders nothing for
             // a turn that changed no files.
             if let anchor = turn.anchorID {
@@ -360,7 +367,10 @@ struct ChatTranscriptView: View {
                         recallInspection: messageID == recallRowID ? recallInspection : nil,
                         pinsActions: messageID == pinnedID,
                         showsFollowUps: messageID == followUpID)
+                        .tsArrival(isNew: ConversationLayout.isFresh(message), anchor: .bottomTrailing)
                         .id(message.id)
+                        .padding(.bottom, message.role == .user
+                            ? ConversationLayout.replySpacing - ConversationLayout.partSpacing : 0)
                     if messageID == turn.anchorID && hidden > 0 && !model.isRunning {
                         TurnActivityDisclosure(count: hidden, isExpanded: !isCollapsed) {
                             if let anchor = turn.anchorID {
@@ -372,7 +382,6 @@ struct ChatTranscriptView: View {
                 }
             }
         }
-        .padding(.bottom, 8)
     }
 }
 

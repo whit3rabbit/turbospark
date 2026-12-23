@@ -269,10 +269,10 @@ struct AudioModelPickerView: View {
                 Spacer(minLength: 0)
                 if controller.isProfileLoaded(profile) {
                     Label { Text("Loaded", bundle: .module) } icon: { Image(systemName: "bolt.circle.fill") }
-                        .foregroundStyle(.appAccent)
+                        .foregroundStyle(.appAccentText)
                 } else if controller.modelInstalled {
                     Label { Text("Installed", bundle: .module) } icon: { Image(systemName: "checkmark.circle") }
-                        .foregroundStyle(.appAccent)
+                        .foregroundStyle(.appAccentText)
                 } else if case .notConnected = controller.installStatus(for: profile) {
                     // A shape and a word: the state survives color blindness.
                     Label { Text("Not connected", bundle: .module) } icon: { Image(systemName: LibraryRowStatus.notConnected.glyph) }

@@ -127,7 +127,7 @@ struct PromptAudioInputButton: View {
     var body: some View {
         // The shared icon button: the label is the tooltip and the VoiceOver
         // name at once (the two spellings had already drifted apart here).
-        let btnSize = (28 * AppMetrics.textScale(theme)).rounded()
+        let btnSize = (AppMetrics.composerControlSize * AppMetrics.textScale(theme)).rounded()
         return AppIconButton("mic", label: Text("Start voice dictation", bundle: .module)) {
             if promptFocused {
                 NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil)

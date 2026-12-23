@@ -15,5 +15,6 @@ SidebarFooterView(model: model)
 - Both fit the narrowest sidebar (220pt) at Extra Large text through `ViewThatFits`: the selector falls back from words to symbols, the tools line drops symbols, then words. Never truncate a name. `testTheSidebarFitsItsNarrowestWidth` holds it in six languages.
 - Right-click hides or restores a section (`SidebarCustomizationMenu`, `SidebarLayout`). Chat and Models cannot be hidden, and an open section never disappears.
 - Do not add a fourth segment or a second selector. A page of a mode is a row in its content, as Projects and Humanize are in Chat. To switch one pane between a few jobs, use `AppPillPicker`.
+- The system draws the selected segment in neutral gray, so accent blue stays with Send and live work. Judge it in the window: an offscreen render paints it blue.
 
 The consumer supplies the app model. Sections, names, and symbols come from `AppNavigationSection`.

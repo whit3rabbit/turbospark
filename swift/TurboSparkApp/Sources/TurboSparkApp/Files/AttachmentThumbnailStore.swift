@@ -137,8 +137,6 @@ struct AttachmentThumbnailView: View {
         let loaded = await AttachmentThumbnailStore.shared.thumbnail(
             for: url, pixelSize: pixelSize)
         guard !Task.isCancelled else { return }
-        // A crossfade rather than a slide, which is what reduce-motion asks
-        // for in the first place, so this needs no accessibility guard.
-        withAnimation(.easeIn(duration: 0.15)) { image = loaded }
+        TSMotion.animate(TSMotion.reveal) { image = loaded }
     }
 }

@@ -117,7 +117,7 @@ struct GitInfoSheet: View {
         }
         if line.hasPrefix("+") { return theme.success }
         if line.hasPrefix("-") { return theme.warning }
-        if line.hasPrefix("@@") { return theme.accent }
+        if line.hasPrefix("@@") { return theme.accentText }
         return theme.foreground
     }
 
@@ -135,7 +135,7 @@ struct GitInfoSheet: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(commit.shortHash)
                             .themedCode(.tiny, weight: .semibold)
-                            .foregroundStyle(.appAccent)
+                            .foregroundStyle(.appAccentText)
                             .textSelection(.enabled)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(commit.summary)
@@ -184,7 +184,7 @@ struct GitInfoSheet: View {
                         prStateIcon(pr.state)
                         Text(verbatim: "#\(pr.number)")
                             .themedCode(.tiny, weight: .semibold)
-                            .foregroundStyle(.appAccent)
+                            .foregroundStyle(.appAccentText)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(pr.title)
                                 .themedFont(.small, weight: .medium)

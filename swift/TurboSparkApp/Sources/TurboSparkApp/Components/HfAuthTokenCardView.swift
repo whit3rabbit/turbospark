@@ -75,7 +75,7 @@ public struct HfAuthTokenCardView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(theme.accentTint)
-                            .foregroundStyle(theme.accent)
+                            .foregroundStyle(theme.accentText)
                             .clipShape(Capsule())
 
                         if let source = tokenSource {
@@ -185,7 +185,7 @@ public struct HfAuthTokenCardView: View {
                         HStack(spacing: 4) {
                             Text("Valid token", bundle: .module)
                                 .font(theme.ui(.small, weight: .semibold))
-                                .foregroundStyle(theme.accent)
+                                .foregroundStyle(theme.accentText)
                             if let name, !name.isEmpty {
                                 Text("signed in as @\(name)", bundle: .module)
                                     .font(theme.ui(.small))

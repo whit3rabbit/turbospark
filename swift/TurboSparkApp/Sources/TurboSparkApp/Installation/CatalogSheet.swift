@@ -141,7 +141,7 @@ struct CatalogSheet: View {
                         if model.selected?.alias == item.alias && model.session != nil {
                             Text("Active", bundle: .module)
                                 .themedFont(.small, weight: .semibold)
-                                .foregroundStyle(.appAccent)
+                                .foregroundStyle(.appAccentText)
                         }
                         Button(role: .destructive) {
                             model.deleteModel(item)

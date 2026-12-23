@@ -26,9 +26,9 @@ final class AppearanceSettingsTests: XCTestCase {
     /// the real user's `appearance.json` under `AppStorageRoot`.
     ///
     /// **A persisted config still wins**, which is the whole reason this is
-    /// worth pinning: changing the default moves nobody who has ever opened
-    /// the Appearance pane, so the constant below is the only thing that
-    /// decides what a new install looks like.
+    /// worth pinning: changing the default moves nobody who has ever changed a
+    /// setting, except an exact copy of the outgoing macOS palette
+    /// (`MacOSPaletteMoveTests`).
     func testAFreshArchiveDefaultsToTheMacOSPreset() throws {
         let archive = try JSONDecoder().decode(
             AppearanceArchive.self, from: Data("{}".utf8))
@@ -37,8 +37,8 @@ final class AppearanceSettingsTests: XCTestCase {
             XCTAssertEqual(config.preset, "macOS", "\(mode) default preset")
             XCTAssertEqual(config.accentName, "Blue", "\(mode) default accent name")
         }
-        XCTAssertEqual(archive.lightConfig.accentHex, "#0071E3")
-        XCTAssertEqual(archive.darkConfig.accentHex, "#0A84FF")
+        XCTAssertEqual(archive.lightConfig.accentHex, "#0088FF")
+        XCTAssertEqual(archive.darkConfig.accentHex, "#0091FF")
         // Neutral pages are load-bearing: they are what lets the sidebar show
         // the bare system material (`Color.isNeutral`).
         XCTAssertEqual(Color(hex: archive.lightConfig.backgroundHex)?.isNeutral, true)

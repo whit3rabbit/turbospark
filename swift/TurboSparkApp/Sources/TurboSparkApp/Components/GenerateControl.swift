@@ -5,7 +5,7 @@ import SwiftUI
 /// Primary generation action: Send while idle, Stop while a reply runs.
 ///
 /// Both are the same circle, so the composer toolbar never reflows when a
-/// turn starts. The old running state was a wide accent pill that repeated
+/// turn starts, and the arrow turns into the square in place. The old running state was a wide accent pill that repeated
 /// the phase in text ("Reading 41/512", "38.0 tok/s"); the transcript's
 /// activity line now owns that text, and Stop carries only a ring: the
 /// prefill (or image) fraction when there is one, a slow sweep otherwise.
@@ -19,7 +19,7 @@ import SwiftUI
 struct GenerateControl: View {
     @ObservedObject var model: AppModel
     @Environment(\.appTheme) private var theme
-    @ScaledMetric private var circularButtonSize: CGFloat = 31
+    @ScaledMetric private var circularButtonSize = AppMetrics.composerControlSize
     /// How far the progress ring sits outside the Stop circle. Drawn as an
     /// overlay, so it never changes the control's frame.
     @ScaledMetric private var ringOutset: CGFloat = 4
@@ -28,91 +28,71 @@ struct GenerateControl: View {
         (circularButtonSize * AppMetrics.textScale(theme)).rounded()
     }
 
+    // One button for both states, so the glyph turns from an arrow into a
+    // square where it is and keyboard focus stays put. The Stop state belongs
+    // to the chat that owns the running turn (ZP-23). In any other chat the
+    // button is Send, which queues behind the running turn.
     var body: some View {
-        Group {
-            // The Stop button belongs to the chat that owns the running turn
-            // (ZP-23). In any other chat the button is Send, which queues
-            // behind the running turn.
-            if model.isRunningInSelectedChat {
-                stopButton
-            } else {
-                generateButton
+        let isRunning = model.isRunningInSelectedChat
+        let isActive = isRunning || model.canRunOrQueue
+        let onAccent = theme.prominentFill.contrastForeground
+
+        Button {
+            if model.isRunningInSelectedChat { model.cancel() } else { model.run() }
+        } label: {
+            ZStack {
+                Image(systemName: "arrow.up")
+                    .themedFont(.callout, weight: .bold)
+                    .scaleEffect(isRunning ? 0.4 : 1)
+                    .opacity(isRunning ? 0 : 1)
+                Image(systemName: "stop.fill")
+                    .themedFont(.tiny, weight: .bold)
+                    .scaleEffect(isRunning ? 1 : 0.4)
+                    .opacity(isRunning ? 1 : 0)
             }
-        }
-        // The swap between the two is a real change of state, not a redraw:
-        // animating it stops the footer from flickering at the moment a turn
-        // starts or ends.
-        .tsAnimation(TSMotion.select, value: model.isRunningInSelectedChat)
-    }
-
-    // MARK: - Idle
-
-    private var generateButton: some View {
-        let ready = model.canRunOrQueue
-        let fill = ready
-            ? AnyShapeStyle(theme.prominentFill)
-            : AnyShapeStyle(theme.foreground.opacity(0.08))
-        let ink = ready ? theme.prominentFill.contrastForeground : theme.secondaryText.opacity(0.5)
-
-        return Button {
-            model.run()
-        } label: {
-            Image(systemName: "arrow.up")
-                .themedFont(.callout, weight: .bold)
-                .foregroundStyle(ink)
-                .frame(width: buttonSize, height: buttonSize)
-                .background(Circle().fill(fill))
-                .overlay {
-                    Circle().stroke(
-                        // The edge tints from on-accent, not a white literal:
-                        // a custom theme's accent fill is not always dark.
-                        ready ? theme.prominentFill.contrastForeground.opacity(0.2)
-                              : theme.foreground.opacity(0.06),
-                        lineWidth: 0.5)
-                }
-                .appPrimaryGlow(ready)
-                .contentShape(Circle())
-        }
-        .buttonStyle(TSPressScaleStyle(scale: 0.9))
-        .keyboardShortcut(.return, modifiers: .command)
-        .disabled(!ready)
-        .tsAnimation(TSMotion.hover, value: ready)
-        .help(ready
-            ? Text("Generate (Cmd+Return)", bundle: .module)
-            : Text("Type a message first", bundle: .module))
-        .accessibilityLabel(Text("Generate", bundle: .module))
-    }
-
-    // MARK: - Running
-
-    private var stopButton: some View {
-        let ink = theme.prominentFill.contrastForeground
-        return Button {
-            model.cancel()
-        } label: {
-            Image(systemName: "stop.fill")
-                .themedFont(.tiny, weight: .bold)
-                .foregroundStyle(ink)
-                .frame(width: buttonSize, height: buttonSize)
-                .background(Circle().fill(theme.prominentFill))
-                .overlay {
+            .foregroundStyle(isActive ? onAccent : theme.secondaryText.opacity(0.5))
+            .frame(width: buttonSize, height: buttonSize)
+            .background(Circle().fill(isActive ? theme.prominentFill : theme.foreground.opacity(0.08)))
+            .overlay {
+                Circle().stroke(
+                    // The edge tints from on-accent, not a white literal:
+                    // a custom theme's accent fill is not always dark.
+                    isActive ? onAccent.opacity(0.2) : theme.foreground.opacity(0.06),
+                    lineWidth: 0.5)
+            }
+            .overlay {
+                if isRunning {
                     // Waiting on the user (an approval) or on the stop is
                     // not progress, so the sweep holds still.
                     StopProgressRing(
                         fraction: prefillFraction,
                         isMoving: !model.isCancellationPending && model.pendingToolCall == nil)
                         .padding(-ringOutset)
+                        .transition(.opacity)
                 }
-                .contentShape(Circle())
+            }
+            .appPrimaryGlow(isActive && !isRunning)
+            .contentShape(Circle())
         }
         .buttonStyle(TSPressScaleStyle(scale: 0.9))
-        .keyboardShortcut(".", modifiers: .command)
-        .disabled(!model.canCancel)
-        .help(Text("Stop generation (Cmd+.)", bundle: .module))
-        // VoiceOver hears the action as "Stop" and the live phase as its
-        // value, since the ring alone says nothing to a listener.
-        .accessibilityLabel(Text("Stop generation", bundle: .module))
-        .accessibilityValue(stopButtonStatusText)
+        .keyboardShortcut(isRunning
+            ? KeyboardShortcut(".", modifiers: .command) : KeyboardShortcut(.return, modifiers: .command))
+        .disabled(isRunning ? !model.canCancel : !model.canRunOrQueue)
+        .tsAnimation(TSMotion.hover, value: isActive)
+        .tsAnimation(TSMotion.select, value: isRunning)
+        .help(helpText(isRunning: isRunning))
+        // VoiceOver hears Stop's live phase as its value, since the ring alone
+        // says nothing to a listener.
+        .accessibilityLabel(isRunning
+            ? Text("Stop generation", bundle: .module) : Text("Generate", bundle: .module))
+        .accessibilityValue(isRunning ? stopButtonStatusText : Text(verbatim: ""))
+    }
+
+    private func helpText(isRunning: Bool) -> Text {
+        if isRunning { return Text("Stop generation (Cmd+.)", bundle: .module) }
+        return model.canRunOrQueue
+            ? Text("Generate (Cmd+Return)", bundle: .module)
+            : Text("Type a message first", bundle: .module)
     }
 
     /// Nil unless prefill is running against a known total.

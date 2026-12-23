@@ -32,7 +32,7 @@ struct ChatSidebarView: View {
     var body: some View {
         VStack(spacing: 0) {
             pageRows
-                .padding(.horizontal, 8)
+                .padding(.horizontal, SidebarMetrics.gutter)
                 .padding(.top, 4)
                 .padding(.bottom, 8)
 
@@ -45,13 +45,13 @@ struct ChatSidebarView: View {
                 searchToggleButton
                 GhostChatButton(model: model)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, SidebarMetrics.gutter)
             .padding(.bottom, 4)
 
             if isSearchVisible || !searchText.isEmpty {
                 filterBar
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 6)
+                    .padding(.horizontal, SidebarMetrics.gutter)
+                    .padding(.bottom, 4)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
@@ -160,7 +160,7 @@ struct ChatSidebarView: View {
             Text("Projects", bundle: .module)
                 .font(theme.ui(.small, weight: .semibold))
                 .foregroundStyle(.appSecondary)
-                .padding(.leading, 4)
+                .padding(.leading, SidebarMetrics.rowInset)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 4)
             AppIconButton("plus", label: Text("Add Project", bundle: .module)) {
@@ -170,7 +170,7 @@ struct ChatSidebarView: View {
             .buttonStyle(.plain)
             .font(theme.ui(.label, weight: .medium))
             .foregroundStyle(.appSecondary)
-            .frame(width: theme.sidebarRowHeight - 2, height: theme.sidebarRowHeight - 2)
+            .frame(width: theme.sidebarRowHeight, height: theme.sidebarRowHeight)
             .contentShape(.rect)
         }
     }
@@ -195,7 +195,7 @@ struct ChatSidebarView: View {
         .buttonStyle(.plain)
         .font(theme.ui(.label, weight: .medium))
         .foregroundStyle(isActive ? theme.accentText : theme.secondaryText)
-        .frame(width: theme.sidebarRowHeight - 2, height: theme.sidebarRowHeight - 2)
+        .frame(width: theme.sidebarRowHeight, height: theme.sidebarRowHeight)
         .background {
             RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
                 .fill(isActive ? theme.selection : Color.clear)
@@ -258,12 +258,13 @@ struct ChatSidebarView: View {
         VStack(spacing: 0) {
             if let activeProject = model.selectedProject {
                 activeProjectScopeBar(activeProject)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, SidebarMetrics.gutter)
                     .padding(.top, 8)
             }
 
             recentsHeaderRow
-                .padding(.horizontal, 12)
+                .padding(.leading, SidebarMetrics.gutter + SidebarMetrics.rowInset)
+                .padding(.trailing, SidebarMetrics.gutter)
                 .padding(.top, 8)
                 .padding(.bottom, 4)
 
@@ -417,6 +418,7 @@ struct ChatSidebarView: View {
         } icon: {
             Image(systemName: "square.and.pencil")
                 .font(theme.ui(.label, weight: .medium))
+                .frame(width: SidebarMetrics.glyphWidth * theme.sidebarScale)
                 .accessibilityHidden(true)
         }
     }
@@ -431,7 +433,7 @@ struct ChatSidebarView: View {
                 }
                 archivedSection
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, SidebarMetrics.gutter)
             .padding(.bottom, 8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -493,7 +495,7 @@ struct ChatSidebarView: View {
                 Text(LocalizedStringKey(group.bucket.label), bundle: .module)
                     .font(theme.ui(.micro, weight: .semibold))
                     .foregroundStyle(.appSecondary)
-                    .padding(.leading, 10)
+                    .padding(.leading, SidebarMetrics.rowInset)
                     .padding(.top, 8)
                     .padding(.bottom, 2)
                     .textCase(nil)
@@ -572,7 +574,8 @@ struct ChatSidebarView: View {
                     .font(theme.ui(.small, weight: .medium))
                     .foregroundStyle(.appSecondary)
             }
-            .padding(.top, 10)
+            .padding(.leading, SidebarMetrics.rowInset)
+            .padding(.top, 8)
         }
     }
 

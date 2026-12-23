@@ -18,9 +18,9 @@ struct ActiveStreamingRowView: View {
     @State private var showsReasoning = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: ConversationLayout.partSpacing) {
             activityLine
-                .padding(.bottom, -6)
+                .padding(.vertical, -ChatActivityLine.hitPadding)
 
             if showsReasoning && !reasoning.isEmpty {
                 ReasoningTraceView(reasoning: reasoning)
@@ -40,6 +40,10 @@ struct ActiveStreamingRowView: View {
                 // Live text only: a dangling `**` or backtick at the tail
                 // waits for its next token instead of flashing as literal.
                 ChatMessageMarkdownView(isRunning ? StreamingMarkdownTail.visible(output) : output)
+                    // Once, as the first words land. The Markdown package gives
+                    // a growing paragraph a new identity on every token, so
+                    // fading each phrase would flash the whole paragraph.
+                    .tsReveal(isNew: isRunning)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

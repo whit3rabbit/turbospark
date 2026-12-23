@@ -393,7 +393,7 @@ struct ModelDetailPaneView: View {
                 if let fraction = model.installProgressFraction {
                     Text(verbatim: MetricFormat.percent(fraction * 100))
                         .themedFont(.small, weight: .semibold).monospacedDigit()
-                        .foregroundStyle(.appAccent)
+                        .foregroundStyle(.appAccentText)
                 }
             }
             // Combine the stage text and percentage into one announcement

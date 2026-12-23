@@ -44,7 +44,7 @@ struct PromptComposerPlusMenu: View {
                         .foregroundStyle(.appSecondary)
                 }
                 .frame(height: iconButtonSize)
-                .padding(.horizontal, 7)
+                .padding(.horizontal, 10)
                 .background(
                     isHovered ? .appElevated : .appSurface,
                     in: Capsule()

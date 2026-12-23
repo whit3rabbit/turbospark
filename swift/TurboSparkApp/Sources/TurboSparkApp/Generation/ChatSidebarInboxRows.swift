@@ -61,7 +61,7 @@ struct ChatSidebarInboxRows: View {
         }
         .font(theme.ui(.small, weight: .semibold))
         .foregroundStyle(.appSecondary)
-        .padding(.leading, 10)
+        .padding(.leading, SidebarMetrics.rowInset)
         .padding(.top, 8)
         .textCase(nil)
         .accessibilityElement(children: .ignore)

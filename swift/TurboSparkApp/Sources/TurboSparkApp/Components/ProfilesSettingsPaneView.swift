@@ -183,7 +183,7 @@ struct ProfilesSettingsPaneView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(theme.accentTint, in: Capsule())
-                            .foregroundStyle(theme.accent)
+                            .foregroundStyle(theme.accentText)
                     }
                 }
                 subtitle

@@ -50,6 +50,13 @@ when this file gets updated relative to the version bump and the tag.
   `docs/designs/int4-strips.md`.
 
 ### Changed
+- The Mac app's macOS theme uses the current system blue, a cooler dark page
+  and quieter sidebar and card shades. Your messages have a light blue tint,
+  controls in a row share one height, and a sent message, its reply and the
+  Send button's change to Stop are animated. Reduce Motion turns that off.
+  The bar under the composer no longer has an Eject button: use the toolbar's.
+  A profile from 0.18.0 that still has the old macOS colors moves to the new
+  ones once. Colors you edited and themes you saved by name stay as they are.
 - Qwen4's matrix-unit expert kernels read GGUF K-quant weights 16 codes at a
   time. The expert kernels take 11 to 18% less GPU time in a synthetic bench on
   an M4 Max, with bit-identical output. Whole-model speed was not measured. See

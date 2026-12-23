@@ -141,7 +141,7 @@ struct ComputerUsePermissionRow: View {
                             .accessibilityHidden(true)
                     }
                     .themedFont(.small, weight: .medium)
-                    .foregroundStyle(granted ? AnyShapeStyle(.appAccent) : AnyShapeStyle(.appSecondary))
+                    .foregroundStyle(granted ? AnyShapeStyle(.appAccentText) : AnyShapeStyle(.appSecondary))
                 }
             }
             .accessibilityElement(children: .combine)

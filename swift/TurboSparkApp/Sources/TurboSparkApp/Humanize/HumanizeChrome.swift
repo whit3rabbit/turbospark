@@ -27,7 +27,7 @@ enum HumanizeMetrics {
 }
 
 /// The composer's surface (`appComposerSurface`, as `PromptComposerView`
-/// draws it): radius 20, the composer fill, an accent edge while focused,
+/// draws it): radius 24, the composer fill, an accent edge while focused,
 /// and a soft shadow. Neutral at rest: the run button is the only color. A fixed header and footer around a flexible body keep
 /// two cards aligned row for row.
 struct HumanizeCard<Header: View, Content: View, Footer: View>: View {
@@ -163,14 +163,14 @@ struct HumanizeModelBar: View {
             barButton("Eject", systemImage: "eject.fill", tint: nil) { controller.unload() }
                 .disabled(controller.isBusy)
         } else if controller.isInstalled {
-            barButton("Load", systemImage: "play.fill", tint: theme.accent) { controller.load() }
+            barButton("Load", systemImage: "play.fill", tint: theme.accentText) { controller.load() }
                 .disabled(controller.isBusy)
         } else if downloadPending {
             barButton("Downloads", systemImage: "arrow.down.circle", tint: nil) {
                 model.isDownloadManagerExpanded = true
             }
         } else {
-            barButton("Download", systemImage: "arrow.down.circle.fill", tint: theme.accent) {
+            barButton("Download", systemImage: "arrow.down.circle.fill", tint: theme.accentText) {
                 controller.installHandler()
             }
             .disabled(!model.canQueueModelDownload(.catalog(alias: HumanizeController.modelAlias)))

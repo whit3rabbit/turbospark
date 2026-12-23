@@ -104,7 +104,7 @@ struct ProfileMenuButton: View {
                         .foregroundStyle(.appSecondary)
                         .accessibilityHidden(true)
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, SidebarMetrics.rowInset)
                 .padding(.vertical, 4)
                 .contentShape(.rect)
             } else {

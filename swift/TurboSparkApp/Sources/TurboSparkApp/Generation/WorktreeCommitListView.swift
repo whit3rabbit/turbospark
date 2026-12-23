@@ -93,7 +93,7 @@ public struct WorktreeCommitListView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(commit.summary)
                     .font(theme.ui(.tiny, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? AnyShapeStyle(theme.accent) : AnyShapeStyle(.appText))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(theme.accentText) : AnyShapeStyle(.appText))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .help(commit.summary)

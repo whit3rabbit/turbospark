@@ -52,8 +52,8 @@ enum AppAccentText {
 
     /// The fill of a prominent button. AppKit labels one in white until the
     /// fill is so light that white is under about 1.85:1 (measured on macOS
-    /// 26 by rendering each preset), so a mid accent such as #0A84FF or
-    /// #3B9EFF left its own label at 3.6:1 or 2.7:1. It darkens until white
+    /// 26 by rendering each preset), so a mid accent such as #0091FF or
+    /// #3B9EFF left its own label at 3.2:1 or 2.7:1. It darkens until white
     /// clears `textFloor`; a light accent AppKit labels in black is unchanged.
     static func prominentFillHex(accent: String) -> String {
         let white = "#FFFFFF"

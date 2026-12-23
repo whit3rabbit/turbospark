@@ -6,11 +6,11 @@ import SwiftUI
 /// (`.easeInOut(duration: 0.12)`, `.smooth(duration: 0.15)`,
 /// `.easeInOut(duration: 0.2)`), which is why hover, selection and pane
 /// transitions all felt slightly out of step with each other. These are the
-/// four curves the redesign uses; a call site picks the one that names what
-/// it is doing rather than inventing a number.
+/// curves the app uses; a call site picks the one that names what it is doing
+/// rather than inventing a number.
 ///
-/// All four are cheap: nothing here animates layout on a per-token basis, so
-/// they are safe to apply to rows in a `LazyVStack`.
+/// All of them are cheap: nothing here animates layout on a per-token basis,
+/// so they are safe to apply to rows in a `LazyVStack`.
 public enum TSMotion {
     /// Hover in/out, chip highlight, focus ring. Should feel instant.
     public static let hover: Animation = .easeOut(duration: 0.13)
@@ -23,6 +23,16 @@ public enum TSMotion {
 
     /// Panes sliding, greeting entrance, anything that moves a whole block.
     public static let pane: Animation = .spring(response: 0.44, dampingFraction: 0.86)
+
+    /// Something new landing: a sent message, the reply under it, a popup.
+    public static let insert: Animation = .spring(response: 0.36, dampingFraction: 0.84)
+
+    /// Content fading in where it already sits, such as a reply's first words
+    /// or a loaded thumbnail.
+    public static let reveal: Animation = .easeOut(duration: 0.22)
+
+    /// Something leaving. Quicker than `insert`, so it never holds the eye.
+    public static let dismiss: Animation = .easeIn(duration: 0.16)
 
     /// One pass of a progress sheen or an indeterminate sweep.
     public static let sweep: Animation = .easeInOut(duration: 1.4)
@@ -109,7 +119,82 @@ private struct TSEntrance: ViewModifier {
     }
 }
 
+/// Brings a message in from just below, once, when it has only now been sent.
+///
+/// `isNew` is read when the row is first built and never again, so scrolling a
+/// message back into a `LazyVStack`, or opening an old conversation, moves
+/// nothing.
+private struct TSArrival: ViewModifier {
+    let anchor: UnitPoint
+    @State private var hasArrived: Bool
+
+    init(isNew: Bool, anchor: UnitPoint) {
+        self.anchor = anchor
+        _hasArrived = State(initialValue: !isNew)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(hasArrived ? 1 : 0)
+            .scaleEffect(hasArrived ? 1 : 0.97, anchor: anchor)
+            .offset(y: hasArrived ? 0 : 16)
+            .onAppear {
+                guard !hasArrived else { return }
+                TSMotion.animate(TSMotion.insert) { hasArrived = true }
+            }
+    }
+}
+
+/// Fades content in where it sits, once, if it is `isNew` when first built.
+private struct TSReveal: ViewModifier {
+    @State private var isShown: Bool
+
+    init(isNew: Bool) {
+        _isShown = State(initialValue: !isNew)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(isShown ? 1 : 0)
+            .onAppear {
+                guard !isShown else { return }
+                TSMotion.animate(TSMotion.reveal) { isShown = true }
+            }
+    }
+}
+
+/// A popup the app draws itself: it grows from the control that opened it and
+/// leaves with a quick fade. Reduce Motion shows and hides it at once.
+private struct TSPopup: ViewModifier {
+    let anchor: UnitPoint
+    @ObservedObject private var appearanceManager = AppearanceManager.shared
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+
+    func body(content: Content) -> some View {
+        let reduce = appearanceManager.shouldReduceMotion(systemReduceMotion: systemReduceMotion)
+        content.transition(reduce ? .identity : .asymmetric(
+            insertion: .scale(scale: 0.96, anchor: anchor).combined(with: .opacity).animation(TSMotion.insert),
+            removal: .opacity.animation(TSMotion.dismiss)))
+    }
+}
+
 public extension View {
+    /// The entrance of a message that was only just sent.
+    func tsArrival(isNew: Bool, anchor: UnitPoint = .bottom) -> some View {
+        modifier(TSArrival(isNew: isNew, anchor: anchor))
+    }
+
+    /// A one-time fade for content that lands while the reader watches.
+    func tsReveal(isNew: Bool = true) -> some View {
+        modifier(TSReveal(isNew: isNew))
+    }
+
+    /// The way an in-window popup comes and goes. `anchor` is the side of the
+    /// popup nearest the control that opens it.
+    func tsPopup(anchor: UnitPoint) -> some View {
+        modifier(TSPopup(anchor: anchor))
+    }
+
     /// Hover lift for rows, cards and chips. Default is deliberately subtle.
     func tsHoverLift(scale: CGFloat = 1.012) -> some View {
         modifier(TSHoverLift(scale: scale))

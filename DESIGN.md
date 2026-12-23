@@ -473,7 +473,21 @@ Generate, and the take near its waveform and transcript.
   cannot reach 3:1 on the page and the composer
   (`ResolvedAppTheme.focusEdge`). Under Increase Contrast glows become solid
   rings or nothing, so never rely on a glow alone to show focus or readiness.
-- Corners are continuous (`style: .continuous`) and use `AppMetrics` radii.
+- Corners are continuous (`style: .continuous`) and use `AppMetrics` radii. An
+  inner corner follows the outer one: its radius is the outer radius minus the
+  inset between them.
+
+### Spacing
+
+- Take the gaps in a new or reworked view from one ladder: 4, 8, 12, 16, 20,
+  24, 32, with 2 and 6 for tight spots inside a control. Shipped views that
+  use other values keep them until the whole view is reworked, so one view
+  never mixes the two.
+- Padding inside a control may leave the ladder when it sets the height.
+  Controls that share a row share one height.
+- Group with distance, not dividers: parts of one reply sit closer than a
+  message and its reply, which sit closer than two turns.
+- An action that shows only on hover never moves anything when it appears.
 
 ## 5. Accessibility
 
@@ -511,8 +525,12 @@ Generate, and the take near its waveform and transcript.
 
 ### Motion and display settings
 
-- Use the `TSMotion` curves (hover, select, press, pane, and sweep, breathe
-  and snap for looping indicators). No inline durations.
+- Use the `TSMotion` curves (hover, select, press, pane, insert, reveal and
+  dismiss, and sweep, breathe and snap for looping indicators). No inline
+  durations. A message just sent enters with `tsArrival`, a popup the app
+  draws with `tsPopup`.
+- Things leave faster than they arrive, a menu grows from the control that
+  opened it, and streamed text never moves the line it lands on.
 - A looping animation is a `phaseAnimator` inside a modifier that is applied
   only while the state is live (`tsPulse`, `AppProgressBar`), so it stops with
   that state. Never a `repeatForever` started from `withAnimation`.

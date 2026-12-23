@@ -75,7 +75,7 @@ struct ModelProviderDiscoverySheet: View {
                     Spacer()
                     statusText(candidate)
                         .themedFont(.tiny)
-                        .foregroundStyle(candidate.supportedModelCount > 0 ? AnyShapeStyle(.appAccent) : AnyShapeStyle(AppAttention.color))
+                        .foregroundStyle(candidate.supportedModelCount > 0 ? AnyShapeStyle(.appAccentText) : AnyShapeStyle(AppAttention.color))
                 }
                 SettingsPathText(candidate.path, size: .tiny)
                 if candidate.provider == .ollama && candidate.supportedModelCount == 0 {

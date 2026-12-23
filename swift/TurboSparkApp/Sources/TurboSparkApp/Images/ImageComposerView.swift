@@ -294,7 +294,7 @@ struct ImageComposerView: View {
                 Text("Download an image model, or choose one in Image settings.", bundle: .module)
             }
             .appAction(.quiet, size: .small)
-            .foregroundStyle(.appAccent)
+            .foregroundStyle(.appAccentText)
             .padding(.top, 8)
         }
     }

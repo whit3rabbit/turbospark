@@ -46,7 +46,7 @@ public struct WelcomeHeroView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 26) {
+        VStack(spacing: 24) {
             greetingHeader
                 .tsEntrance()
 
@@ -71,7 +71,7 @@ public struct WelcomeHeroView: View {
                 .tsEntrance(delay: 0.16)
         }
         .padding(.horizontal, 24)
-        .padding(.vertical, 28)
+        .padding(.vertical, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // A soft accent wash behind the hero, plus a scattering of tiny
         // dots in dark mode for a "night sky" backdrop. This is the only
@@ -126,7 +126,7 @@ public struct WelcomeHeroView: View {
     }
 
     private var greetingHeader: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 16) {
             TSIdlingSparkView(size: size)
 
             Button(action: cycleGreeting) {

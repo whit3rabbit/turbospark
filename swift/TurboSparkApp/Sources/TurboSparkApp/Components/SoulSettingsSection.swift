@@ -80,7 +80,7 @@ struct SoulSettingsSection: View {
             if let statusMessage {
                 Text(verbatim: statusMessage)
                     .themedFont(.small)
-                    .foregroundStyle(.appAccent)
+                    .foregroundStyle(.appAccentText)
             }
         }
         .settingsControl("SOUL.md", pane: .soul, timing: .nextTurn)

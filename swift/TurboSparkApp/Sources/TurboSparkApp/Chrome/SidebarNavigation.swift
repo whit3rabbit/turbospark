@@ -26,9 +26,8 @@ struct SidebarModeSelector: View {
         // the segmented control drew over its own padding, out to the sidebar's
         // edges, once any accessibility client (VoiceOver) read the window.
         .contextMenu { SidebarCustomizationMenu(store: layoutStore, section: nil) }
-        .padding(.horizontal, 10)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
+        .padding(.horizontal, SidebarMetrics.gutter)
+        .padding(.vertical, 8)
     }
 
     private func picker(symbols: Bool) -> some View {
@@ -63,8 +62,8 @@ struct SidebarToolStrip: View {
             row(icon: false, title: true)
             row(icon: true, title: false)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
+        .padding(.horizontal, SidebarMetrics.gutter)
+        .padding(.vertical, 4)
     }
 
     private func row(icon: Bool, title: Bool) -> some View {
@@ -107,7 +106,7 @@ private struct SidebarToolButton: View {
             }
             .font(theme.ui(.label, weight: isSelected ? .medium : .regular))
             .padding(.horizontal, 6)
-            .frame(maxWidth: .infinity, minHeight: theme.sidebarRowHeight - 2)
+            .frame(maxWidth: .infinity, minHeight: theme.sidebarRowHeight)
             .background {
                 RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
                     .fill(theme.sidebarRowFill(isSelected: isSelected, isHovered: isHovered))
@@ -159,8 +158,8 @@ struct SidebarFooterView: View {
                     TSMotion.animate(TSMotion.select) { isSettingsHovered = hovering }
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.horizontal, SidebarMetrics.gutter)
+            .padding(.vertical, 4)
         }
     }
 }

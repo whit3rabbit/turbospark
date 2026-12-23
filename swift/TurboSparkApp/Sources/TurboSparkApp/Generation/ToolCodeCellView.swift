@@ -69,7 +69,7 @@ struct ToolCodeCellView: View {
                     (isCopied ? Text("Copied", bundle: .module) : Text("Copy", bundle: .module))
                         .themedFont(.tiny, weight: .medium)
                 }
-                .foregroundStyle(isCopied ? AnyShapeStyle(theme.accent) : AnyShapeStyle(.appSecondary))
+                .foregroundStyle(isCopied ? AnyShapeStyle(theme.accentText) : AnyShapeStyle(.appSecondary))
             }
             .buttonStyle(.plain)
             .help(Text("Copy \(label) to clipboard", bundle: .module))

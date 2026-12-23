@@ -30,8 +30,7 @@ struct ToolApprovalDropdown: View {
                     .themedFont(.micro, weight: .bold)
                     .foregroundStyle(.appSecondary)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
+            .appPillFrame()
             .background(
                 isHovered ? AnyShapeStyle(.appElevated) : AnyShapeStyle(.appSurface),
                 in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)

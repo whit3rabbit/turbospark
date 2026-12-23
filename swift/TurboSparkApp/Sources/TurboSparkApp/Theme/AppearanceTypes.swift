@@ -87,7 +87,7 @@ public struct ThemeModeConfig: Codable, Equatable, Sendable {
     public init(
         preset: String = "macOS",
         accentName: String = "Blue",
-        accentHex: String = "#0071E3",
+        accentHex: String = "#0088FF",
         backgroundHex: String = "#FFFFFF",
         foregroundHex: String = "#1D1D1F",
         uiFontFamily: String = "System default",
@@ -122,14 +122,15 @@ public struct ThemeModeConfig: Codable, Equatable, Sendable {
 
     /// The system's own look: a neutral page and the system blue, so the
     /// content carries the color and the window sits beside Apple's apps.
-    /// Light uses #0071E3 rather than #007AFF, which is 4.0:1 behind a
-    /// button's white label. Neutral also means the sidebar is the bare
-    /// system material (`SidebarBackground`).
+    /// Both accents are macOS 26's own system blue. White on either misses
+    /// 4.5:1, so a filled button darkens it (`AppAccentText.prominentFillHex`)
+    /// and accent text moves to `accentText`. The page counts as neutral, so
+    /// the sidebar is the bare system material (`SidebarBackground`).
     public static let defaultLight = ThemeModeConfig()
 
     public static let defaultDark = ThemeModeConfig(
-        accentHex: "#0A84FF",
-        backgroundHex: "#1E1E1E",
+        accentHex: "#0091FF",
+        backgroundHex: "#1B1C1F",
         foregroundHex: "#F5F5F7",
         contrast: 60.0
     )
@@ -370,7 +371,7 @@ public struct AccentOption: Identifiable, Equatable, Sendable {
     public static func curated(isDark: Bool) -> [AccentOption] {
         [
             AccentOption(name: "Emerald", hex: isDark ? "#6ABA71" : "#237D32"),
-            AccentOption(name: "Blue", hex: isDark ? "#0A84FF" : "#0071E3"),
+            AccentOption(name: "Blue", hex: isDark ? "#0091FF" : "#0088FF"),
             AccentOption(name: "Purple", hex: isDark ? "#C084FC" : "#7C3AED"),
             AccentOption(name: "Orange", hex: isDark ? "#FB923C" : "#EA580C"),
             AccentOption(name: "Black", hex: "#000000"),

@@ -300,7 +300,7 @@ public struct SkillsSettingsPaneView: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
         .background(.appAccent.opacity(0.15))
-        .foregroundStyle(.appAccent)
+        .foregroundStyle(.appAccentText)
         .clipShape(Capsule())
         .help(Text("A project skill with this name takes precedence while that project is open.", bundle: .module))
     }

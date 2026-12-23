@@ -28,6 +28,12 @@ public struct AppearanceArchive: Codable, Equatable, Sendable {
     public var diffMarkers: String
     public var savedThemes: [SavedTheme]
     public var selectedThemeID: String?
+    /// The macOS palette the file was written under, absent through 0.18.0.
+    /// It makes the move in `init(from:)` happen once, so someone who picks
+    /// the old colors on purpose afterwards keeps them.
+    public private(set) var macOSPaletteRevision = Self.currentMacOSPaletteRevision
+
+    static let currentMacOSPaletteRevision = 1
 
     public init(
         appearance: String = AppAppearance.system.rawValue,
@@ -62,8 +68,8 @@ public struct AppearanceArchive: Codable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.appearance = try container.decodeIfPresent(String.self, forKey: .appearance) ?? AppAppearance.system.rawValue
         self.textSize = try container.decodeIfPresent(String.self, forKey: .textSize) ?? AppTextSize.standard.rawValue
-        self.lightConfig = try container.decodeIfPresent(ThemeModeConfig.self, forKey: .lightConfig) ?? .defaultLight
-        self.darkConfig = try container.decodeIfPresent(ThemeModeConfig.self, forKey: .darkConfig) ?? .defaultDark
+        var light = try container.decodeIfPresent(ThemeModeConfig.self, forKey: .lightConfig) ?? .defaultLight
+        var dark = try container.decodeIfPresent(ThemeModeConfig.self, forKey: .darkConfig) ?? .defaultDark
         self.statusBarViewMode = try container.decodeIfPresent(String.self, forKey: .statusBarViewMode) ?? StatusBarViewMode.text.rawValue
         self.usePointerCursors = try container.decodeIfPresent(Bool.self, forKey: .usePointerCursors) ?? false
         self.dockIcon = try container.decodeIfPresent(String.self, forKey: .dockIcon) ?? AppDockIcon.emeraldSpark.rawValue
@@ -72,13 +78,49 @@ public struct AppearanceArchive: Codable, Equatable, Sendable {
         self.codeFontSize = try container.decodeIfPresent(Double.self, forKey: .codeFontSize) ?? AppFontCatalog.factoryCodeSize
         self.diffMarkers = try container.decodeIfPresent(String.self, forKey: .diffMarkers) ?? DiffMarkerPreference.color.rawValue
         self.savedThemes = (try container.decodeIfPresent([SavedTheme].self, forKey: .savedThemes) ?? []).compactMap { try? $0.validated() }
+        let storedThemeID = try container.decodeIfPresent(String.self, forKey: .selectedThemeID)
+
+        // Every change writes both configs, so a 0.18.0 profile that touched any
+        // setting holds the old macOS colors as if they had been chosen. A theme
+        // the user saved by name is a choice, so it keeps them.
+        let revision = try container.decodeIfPresent(Int.self, forKey: .macOSPaletteRevision) ?? 0
+        if revision < Self.currentMacOSPaletteRevision, !savedThemes.contains(where: { $0.id == storedThemeID }) {
+            light = light.movingPalette(from: .macOSLight018, to: .defaultLight)
+            dark = dark.movingPalette(from: .macOSDark018, to: .defaultDark)
+        }
+        self.lightConfig = light
+        self.darkConfig = dark
+
         if container.contains(.selectedThemeID) {
-            self.selectedThemeID = try container.decodeIfPresent(String.self, forKey: .selectedThemeID)
+            self.selectedThemeID = storedThemeID
         } else {
             self.selectedThemeID = (ThemePreset.presets + ThemePreset.additionalPresets).first {
-                lightConfig.matchesPalette($0.light) && darkConfig.matchesPalette($0.dark)
+                light.matchesPalette($0.light) && dark.matchesPalette($0.dark)
             }?.id
         }
+    }
+}
+
+private extension ThemeModeConfig {
+    // The macOS preset as 0.18.0 shipped it, spelled out in full: these must not
+    // follow a later change to the defaults. Only for recognizing saved copies.
+    static let macOSLight018 = ThemeModeConfig(
+        accentHex: "#0071E3", backgroundHex: "#FFFFFF", foregroundHex: "#1D1D1F",
+        translucentSidebar: true, contrast: 50.0)
+    static let macOSDark018 = ThemeModeConfig(
+        accentHex: "#0A84FF", backgroundHex: "#1E1E1E", foregroundHex: "#F5F5F7",
+        translucentSidebar: true, contrast: 60.0)
+
+    /// Takes `new`'s palette when this one is still exactly `old`. Fonts stay.
+    func movingPalette(from old: ThemeModeConfig, to new: ThemeModeConfig) -> ThemeModeConfig {
+        guard matchesPalette(old) else { return self }
+        var moved = self
+        moved.accentHex = new.accentHex
+        moved.backgroundHex = new.backgroundHex
+        moved.foregroundHex = new.foregroundHex
+        moved.translucentSidebar = new.translucentSidebar
+        moved.contrast = new.contrast
+        return moved
     }
 }
 

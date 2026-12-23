@@ -111,7 +111,7 @@ struct ToolGroupView: View {
                 if hasRunningTool {
                     Text("running...", bundle: .module)
                         .themedFont(.tiny, weight: .medium)
-                        .foregroundStyle(.appAccent)
+                        .foregroundStyle(.appAccentText)
                 } else if hasPendingApproval {
                     HStack(spacing: 3) {
                         Image(systemName: "exclamationmark.triangle.fill")

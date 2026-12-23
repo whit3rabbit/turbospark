@@ -9,8 +9,16 @@ extension ResolvedAppTheme {
     }
     /// One ladder: page, surface, elevated. The fill carries the structure and
     /// the border only finishes its edge, the way AppKit draws a group box.
-    public var surface: Color { blendedSurface(isDark ? 0.075 : 0.04) }
-    public var elevatedSurface: Color { blendedSurface(isDark ? 0.10 : 0.07) }
+    public var surface: Color { blendedSurface(0.04) }
+    public var elevatedSurface: Color { blendedSurface(0.07) }
+    /// The user's own message. A wash of the accent over the page: strong
+    /// enough to tell whose words these are, light enough that body text on it
+    /// keeps the contrast it has on a card. Increase Contrast drops the tint
+    /// for the plain surface, and the bubble draws a border instead.
+    public var bubble: Color {
+        guard !isHighContrast else { return surface }
+        return Color(hex: AppContrast.blend(backgroundHex, toward: accentHex, isDark ? 0.18 : 0.10)) ?? surface
+    }
     /// 0.66 in light mode failed AA on the Sandstone and Forest presets.
     public var secondaryText: Color {
         foreground.opacity(isHighContrast ? 0.96 : (contrast > 70 ? 0.9 : (isDark ? 0.62 : 0.70)))
@@ -31,7 +39,7 @@ extension ResolvedAppTheme {
 /// Environment-aware styles work even in leaves without an explicit theme property.
 public struct AppThemeColor: ShapeStyle {
     enum Role {
-        case page, surface, elevated, text, secondary, border, accent, accentText, accentTint
+        case page, surface, elevated, bubble, text, secondary, border, accent, accentText, accentTint
         case success, warning, danger, successTint, warningTint, dangerTint
         case category(Int), categoryText(Int)
     }
@@ -45,6 +53,7 @@ public struct AppThemeColor: ShapeStyle {
         case .page: color = theme.background
         case .surface: color = theme.surface
         case .elevated: color = theme.elevatedSurface
+        case .bubble: color = theme.bubble
         case .text: color = theme.foreground
         case .secondary: color = theme.secondaryText
         case .border: color = theme.border
@@ -61,7 +70,7 @@ public struct AppThemeColor: ShapeStyle {
         case .categoryText(let slot): color = theme.categoryText(slot)
         }
         switch role {
-        case .page, .surface, .elevated:
+        case .page, .surface, .elevated, .bubble:
             return color.opacity(theme.surfaceOpacity(alpha))
         case .text, .secondary, .border, .accent, .accentText, .accentTint, .success, .warning, .danger,
              .successTint, .warningTint, .dangerTint, .category, .categoryText:
@@ -74,6 +83,8 @@ public extension ShapeStyle where Self == AppThemeColor {
     static var appPage: AppThemeColor { .init(role: .page) }
     static var appSurface: AppThemeColor { .init(role: .surface) }
     static var appElevated: AppThemeColor { .init(role: .elevated) }
+    /// The user's message bubble (`ResolvedAppTheme.bubble`).
+    static var appBubble: AppThemeColor { .init(role: .bubble) }
     static var appText: AppThemeColor { .init(role: .text) }
     static var appSecondary: AppThemeColor { .init(role: .secondary) }
     static var appBorder: AppThemeColor { .init(role: .border) }

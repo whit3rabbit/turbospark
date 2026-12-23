@@ -4,18 +4,18 @@ import TurboSpark
 
 // Isolated explicitly: only `body` is isolated by the protocol on the
 // macOS 14 SDK (swift/CLAUDE.md Gotcha 45).
-/// The chat's model loader, under the prompt composer: pick a model, watch
-/// it open, eject it.
+/// The chat's model bar, under the prompt composer: pick a model, watch it
+/// open, load it.
 ///
 /// Replaces the round-1-era control that read `gptoss-20b [play] Load` with
-/// no status line and no eject affordance until a session already existed.
-/// The pill now always carries three things in a fixed order -- a status dot,
-/// the alias, and a secondary line naming the state -- so the control's
-/// appearance does not reflow as the state changes underneath it.
+/// no status line. The chooser always carries three things in a fixed order --
+/// a status dot, the alias, and a secondary line naming the state -- so the
+/// bar does not reflow as the state changes underneath it.
 ///
-/// Load and eject stay separate hit targets rather than one toggle, because
-/// the two have different costs: an accidental eject discards a warm session
-/// (weights, KV cache and expert slots) that takes seconds to rebuild.
+/// Quiet text with no box of its own, so the composer above is the one
+/// surface. Ejecting is in the toolbar (`UnloadModelButton`), not here: beside
+/// the chooser, a slip discarded a warm session (weights, KV cache and expert
+/// slots) that takes seconds to rebuild.
 ///
 /// ## What the secondary line says, per state
 ///
@@ -67,48 +67,36 @@ struct ModelLoaderControl: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            chooser
+        HStack(spacing: 4) {
+            AppWidthCap(maxWidth: ((density == .compact ? 280 : 320) * AppMetrics.textScale(theme)).rounded()) {
+                chooser
+            }
+            .modifier(ModelBarHoverFill())
+            if model.session == nil && model.canLoadModel {
+                loadButton.modifier(ModelBarHoverFill())
+            }
+            Spacer(minLength: 8)
             // Only once a session exists: the accepted levels are read off
             // the checkpoint's own template at open, so before that there is
             // nothing honest to put in the menu.
             if model.reasoningPickerEnabled {
-                separator
-                reasoningPicker
+                reasoningPicker.modifier(ModelBarHoverFill())
             }
-            separator
             SamplingTonePillControl(model: model)
                 .padding(.horizontal, 8)
-            separator
+                .frame(maxHeight: .infinity)
+                .modifier(ModelBarHoverFill())
             SteeringPillControl(model: model)
                 .padding(.horizontal, 8)
-            if model.session != nil {
-                separator
-                ejectButton
-            } else if model.canLoadModel {
-                separator
-                loadButton
-            }
+                .frame(maxHeight: .infinity)
+                .modifier(ModelBarHoverFill())
         }
         .frame(height: barHeight)
-        .background(.appSurface, in: Capsule())
-        .overlay {
-            Capsule().stroke(strokeColor, lineWidth: 0.5)
-        }
+        // Starts and ends with the composer's own row of controls.
+        .padding(.horizontal, AppMetrics.composerInset)
         .tsAnimation(TSMotion.select, value: model.session != nil)
         .tsAnimation(TSMotion.hover, value: loaderState)
         .fixedSize(horizontal: false, vertical: true)
-    }
-
-    /// The pill's own border picks up the accent while a session is live, so
-    /// "a model is loaded" is legible from the shape of the chrome and not
-    /// only from reading the words. Under Increase Contrast the partial edge
-    /// becomes the solid accent, the same status-edge treatment the Humanize
-    /// model bar uses (a quiet edge alone must never carry the state there).
-    private var strokeColor: Color {
-        model.session != nil
-            ? (theme.isHighContrast ? theme.accent : theme.accent.opacity(0.32))
-            : theme.border
     }
 
     // MARK: - Chooser
@@ -168,8 +156,7 @@ struct ModelLoaderControl: View {
                         .accessibilityHidden(true)
                 }
             }
-            .padding(.leading, density == .compact ? 8 : 10)
-            .padding(.trailing, density == .compact ? 7 : 9)
+            .padding(.horizontal, density == .compact ? 8 : 10)
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
         }
@@ -183,10 +170,8 @@ struct ModelLoaderControl: View {
         .popover(isPresented: $isPickerPresented, arrowEdge: .top) {
             ModelPickerPopover(model: model, remote: model.remoteProviders, isPresented: $isPickerPresented)
         }
-        // Honor the available width so long model aliases cannot draw
-        // outside the capsule in a narrow conversation column.
-        .frame(maxWidth: density == .compact ? 280 : 320)
-        .fixedSize(horizontal: false, vertical: true)
+        // The alias gives way first: in a narrow column it truncates and the
+        // controls beside it keep their words.
         .help(chooserHelp)
         // Without this the two Texts are two elements, and VoiceOver reads
         // "Active model" twice.
@@ -253,13 +238,7 @@ struct ModelLoaderControl: View {
         AppStrings.localized(String.LocalizationValue(model.reasoningLabel(for: model.reasoning)))
     }
 
-    private var separator: some View {
-        Rectangle()
-            .fill(.appBorder)
-            .frame(width: 0.5, height: barHeight * 0.55)
-    }
-
-    // MARK: - Load / eject
+    // MARK: - Load
 
     private var loadButton: some View {
         Button {
@@ -269,7 +248,7 @@ struct ModelLoaderControl: View {
                 .font(theme.ui(.tiny, weight: .semibold))
                 .labelStyle(.titleAndIcon)
                 .imageScale(.small)
-                .foregroundStyle(theme.accent)
+                .foregroundStyle(theme.accentText)
                 .padding(.horizontal, 11)
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
@@ -281,39 +260,11 @@ struct ModelLoaderControl: View {
         .accessibilityLabel(Text("Load model", bundle: .module))
     }
 
-    /// The board drew a pause glyph here. This keeps `eject.fill`.
-    ///
-    /// Pause implies the session is suspended and resumable at no cost, which
-    /// is the opposite of what `unloadModel()` does: it frees the weights and
-    /// the KV cache, and coming back means paying the full open again. The
-    /// glyph should not describe a cheaper action than the one it performs.
-    private var ejectButton: some View {
-        Button {
-            model.unloadModel()
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "eject.fill")
-                    .font(theme.ui(.tiny, weight: .semibold))
-                Text("Eject", bundle: .module)
-                    .font(theme.ui(.tiny, weight: .medium))
-            }
-            .foregroundStyle(.appSecondary)
-            .padding(.horizontal, 11)
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(TSPressScaleStyle(scale: 0.94))
-        .disabled(!model.canUnloadModel)
-        .help(Text("Eject the loaded model and free its memory", bundle: .module))
-        .accessibilityLabel(Text("Eject model", bundle: .module))
-        .accessibilityHint(Text("Unloads the model and frees its memory. Loading it again takes several seconds.", bundle: .module))
-    }
-
     // MARK: - State
 
-    /// How much vertical room the pill has. `.regular` is the two-line 34pt
-    /// capsule this control was designed as; `.compact` is the one-line 24pt
-    /// capsule the chat carries under its composer, where every point of
+    /// How much vertical room the bar has. `.regular` is the two-line 34pt
+    /// form this control was designed as; `.compact` is the one-line 24pt
+    /// form the chat carries under its composer, where every point of
     /// height comes out of the transcript.
     enum Density: Equatable {
         case regular
@@ -399,5 +350,21 @@ struct ModelLoaderControl: View {
     private var accessibilityValue: Text {
         guard let secondaryText else { return primaryText }
         return primaryText + Text(verbatim: ", ") + secondaryText
+    }
+}
+
+/// The only fill a model bar control has: a faint capsule under the pointer,
+/// so borderless text still reads as something to press.
+@MainActor
+private struct ModelBarHoverFill: ViewModifier {
+    @Environment(\.appTheme) private var theme
+    @State private var isHovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(theme.foreground.opacity(isHovered ? 0.07 : 0), in: Capsule())
+            .onHover { hovering in
+                TSMotion.animate(TSMotion.hover) { isHovered = hovering }
+            }
     }
 }

@@ -279,7 +279,7 @@ struct SpeechToTextModelOptions: View {
                 }
                 Spacer(minLength: 8)
                 if inUse {
-                    Text("In use", bundle: .module).themedFont(.tiny, weight: .semibold).foregroundStyle(.appAccent)
+                    Text("In use", bundle: .module).themedFont(.tiny, weight: .semibold).foregroundStyle(.appAccentText)
                 } else {
                     AudioModelStateLabel(state: controller.modelState(option, download: model.audioDownload(for: option)))
                 }

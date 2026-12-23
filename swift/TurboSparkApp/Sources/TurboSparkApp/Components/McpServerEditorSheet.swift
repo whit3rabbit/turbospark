@@ -209,7 +209,7 @@ public struct McpServerEditorSheet: View {
             if let testResult {
                 Text(testResult)
                     .themedFont(.small)
-                    .foregroundStyle(testIsError ? theme.warning : theme.accent)
+                    .foregroundStyle(testIsError ? theme.warning : theme.accentText)
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(testIsError ? theme.warning.opacity(0.12) : theme.accentTint)

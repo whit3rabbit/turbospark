@@ -126,8 +126,7 @@ struct PromptProjectContextPill: View {
                 }
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
+        .appPillFrame()
         .background(.appElevated, in: Capsule())
         .overlay(Capsule().stroke(.appBorder, lineWidth: 1))
         .contentShape(Capsule())

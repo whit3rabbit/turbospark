@@ -90,6 +90,10 @@ struct ChatActivityLine: View {
         case attention
     }
 
+    /// Extra height that makes the line easier to click. A stack that sets
+    /// the gaps around it takes this back, so the gap is what the eye sees.
+    static let hitPadding: CGFloat = 4
+
     @Environment(\.appTheme) private var theme
 
     /// The model alias. Nil for a reply row whose turn header already names
@@ -214,7 +218,7 @@ struct ChatActivityLine: View {
 
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, Self.hitPadding)
         .contentShape(Rectangle())
     }
 }

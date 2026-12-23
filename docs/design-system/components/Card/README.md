@@ -4,10 +4,10 @@ A grouped card: the raised theme surface, the theme border, and the card radius.
 
 ```swift
 VStack(alignment: .leading) { ... }
-    .appCardSurface()          // padding 18
+    .appCardSurface()          // padding 16
 ```
 
-- `surface` fill, 1px `border`, `radius-card` (12), `space-18` padding.
+- `surface` fill, 1px `border`, `radius-card` (12), `space-16` padding on all four sides.
 - Cards separate from the page by fill step and border, never by drop shadow.
 - Start a card with an `AppSectionHeader` when it has a title. Card titles are `callout` or the section header's `base` semibold.
 - Machine facts inside a card (sizes, token counts, ids) are set in `code`.

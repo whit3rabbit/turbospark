@@ -1,8 +1,18 @@
 import AppKit
 import SwiftUI
 
-/// Hover action row under a message: icon-only copy, share, read out loud
-/// and the editing actions, then the timestamp.
+extension MessageTimestampFormatter {
+    /// "Sent 4 minutes ago, 22 December 2026 at 15:30", the one sentence the
+    /// badge speaks and the More menu shows.
+    static func sentText(for date: Date, locale: Locale) -> Text {
+        Text("Sent \(relativeString(for: date, locale: locale)), \(exactString(for: date, locale: locale))",
+             bundle: .module)
+    }
+}
+
+/// Hover actions of a message: icon-only copy, share, read out loud and the
+/// editing actions, then the timestamp. Under a reply it is the whole row;
+/// beside a bubble it folds to copy, edit and a More menu (`foldsExtras`).
 ///
 /// The optional actions are the message-editing affordances (`AppModel+
 /// MessageEditing.swift`): variant navigation, in-place edit, branch, and
@@ -13,6 +23,9 @@ struct MessageActionBarView: View {
     let messageID: UUID
     let date: Date
     let isVisible: Bool
+    /// Keeps copy and edit, and moves the rest and the sent time into a menu.
+    /// Beside a bubble there is no room for eight buttons.
+    var foldsExtras = false
     /// Steps to a neighbouring version of this message. Rendered with the
     /// position/count when the message has more than one version.
     var variantStep: ((Int) -> Void)? = nil
@@ -34,6 +47,7 @@ struct MessageActionBarView: View {
     /// Greyed while a turn runs; the model-side guards refuse anyway, this
     /// is the affordance half.
     var actionsDisabled: Bool = false
+    @Environment(\.locale) private var locale
 
     var body: some View {
         HStack(spacing: 2) {
@@ -42,7 +56,10 @@ struct MessageActionBarView: View {
                     position: variantPosition, count: variantCount, step: variantStep)
             }
 
-            if let standingInstructionAction {
+            if foldsExtras {
+                if hasText { MessageStopSpeechButton(messageID: messageID) }
+                moreMenu
+            } else if let standingInstructionAction {
                 AppIconButton(
                     isStandingInstruction ? "pin.fill" : "pin",
                     label: standingInstructionTitle,
@@ -54,12 +71,12 @@ struct MessageActionBarView: View {
 
             MessageCopyButton(text: text)
 
-            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if hasText && !foldsExtras {
                 MessageShareButton(text: text)
                 MessageSpeechButton(text: text, messageID: messageID)
             }
 
-            if let quoteAction {
+            if let quoteAction, !foldsExtras {
                 MessageIconActionButton(
                     icon: "text.quote",
                     name: "Quote in reply",
@@ -76,7 +93,7 @@ struct MessageActionBarView: View {
                     disabled: actionsDisabled, action: editAction)
             }
 
-            if let branchAction {
+            if let branchAction, !foldsExtras {
                 MessageIconActionButton(
                     icon: "arrow.triangle.branch",
                     name: "Branch message",
@@ -92,8 +109,10 @@ struct MessageActionBarView: View {
                     disabled: actionsDisabled, action: retryAction)
             }
 
-            MessageTimestampBadge(date: date)
-                .padding(.leading, 4)
+            if !foldsExtras {
+                MessageTimestampBadge(date: date)
+                    .padding(.leading, 4)
+            }
         }
         // Keep the row height stable when revealing actions. Otherwise a
         // legacy scrollbar can appear on hover and change the wrapping width.
@@ -102,6 +121,62 @@ struct MessageActionBarView: View {
         .disabled(!isVisible)
         .accessibilityHidden(!isVisible)
         .tsAnimation(TSMotion.hover, value: isVisible)
+    }
+
+    private var hasText: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            if let standingInstructionAction {
+                Button(action: standingInstructionAction) {
+                    Label { standingInstructionTitle } icon: {
+                        Image(systemName: isStandingInstruction ? "pin.slash" : "pin")
+                    }
+                }
+                .disabled(actionsDisabled)
+                .accessibilityIdentifier("message-standing-instruction-toggle")
+            }
+            if let quoteAction {
+                Button(action: quoteAction) {
+                    Label { Text("Quote in reply", bundle: .module) } icon: { Image(systemName: "text.quote") }
+                }
+                .accessibilityIdentifier("message-quote-in-reply")
+            }
+            if let branchAction {
+                Button(action: branchAction) {
+                    Label { Text("Branch message", bundle: .module) } icon: {
+                        Image(systemName: "arrow.triangle.branch")
+                    }
+                }
+                .disabled(actionsDisabled)
+            }
+            if hasText {
+                ShareLink(item: text) {
+                    Label { Text("Share message", bundle: .module) } icon: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                }
+                Button {
+                    AppSpeechSynthesizer.shared.toggleSpeech(text: text, messageID: messageID)
+                } label: {
+                    Label { Text("Read message out loud", bundle: .module) } icon: {
+                        Image(systemName: "speaker.wave.2")
+                    }
+                }
+            }
+            Divider()
+            MessageTimestampFormatter.sentText(for: date, locale: locale)
+        } label: {
+            Label { Text("More", bundle: .module) } icon: { Image(systemName: "ellipsis") }
+        }
+        // `.button`, so the label keeps the look of the icons beside it.
+        .menuStyle(.button)
+        .buttonStyle(MessageIconActionStyle())
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(Text("More", bundle: .module))
     }
 
     private var standingInstructionTitle: Text {
@@ -215,6 +290,22 @@ struct MessageSpeechButton: View {
     }
 }
 
+/// The way out while a message is being read, for a bar that keeps Read in its
+/// menu. Draws nothing otherwise.
+struct MessageStopSpeechButton: View {
+    let messageID: UUID
+    @ObservedObject private var speechManager = AppSpeechSynthesizer.shared
+
+    var body: some View {
+        if speechManager.isSpeaking && speechManager.speakingMessageID == messageID {
+            AppIconButton("stop.fill", label: Text("Stop reading message out loud", bundle: .module)) {
+                speechManager.stop()
+            }
+            .buttonStyle(MessageIconActionStyle(isActive: true))
+        }
+    }
+}
+
 /// Timestamp badge showing human-readable relative time and exact time on hover.
 struct MessageTimestampBadge: View {
     let date: Date
@@ -232,9 +323,7 @@ struct MessageTimestampBadge: View {
                 }
             }
             .help(MessageTimestampFormatter.exactString(for: date, locale: locale))
-            .accessibilityLabel(Text(
-                "Sent \(MessageTimestampFormatter.relativeString(for: date, locale: locale)), \(MessageTimestampFormatter.exactString(for: date, locale: locale))",
-                bundle: .module))
+            .accessibilityLabel(MessageTimestampFormatter.sentText(for: date, locale: locale))
     }
 }
 
@@ -254,6 +343,7 @@ struct MessageCopyButton: View {
                 isCopied = true
             }
         }
+        .contentTransition(.symbolEffect(.replace))
         .buttonStyle(MessageIconActionStyle(isActive: isCopied))
         .accessibilityHint(Text("Copies this message to the clipboard", bundle: .module))
         .task(id: isCopied) {

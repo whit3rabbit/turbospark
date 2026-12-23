@@ -31,8 +31,7 @@ struct ProjectPickerView: View {
                     Image(systemName: "chevron.down")
                 }
                 .themedFont(.small, weight: .medium)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .appPillFrame()
                 .background(.appSurface, in: Capsule())
                 .overlay(Capsule().strokeBorder(.appBorder, lineWidth: 1))
             }
