@@ -15,9 +15,10 @@ Tokenizer wrapper, chat-template rendering (checkpoint Jinja first, dialect fall
 
 ## Invariants
 - The reasoning level lives in the checkpoint template, not the weights; a level only matters if the template reads the relevant key [reasoning.rs:ReasoningSupport].
+- Leading system and developer messages render as one instruction, and a later developer message becomes a user turn when the template never names the role. Without this such a template refuses or skips them [jinja_chat_template.rs:fold_developer_turns].
 - JSON values nest at most 64 levels [json_value.rs:MAXIMUM_DEPTH].
 - Token IDs are signed 32-bit ([crates/core/src/primitives.rs:TokenId], re-exported by [lib.rs]).
-- A pinned chat date is YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS] (seconds default to 0), else rendering errors. Day is range-checked only as 1..=31, so 2026-02-31 is accepted [jinja_date.rs:parse_pinned].
+- A pinned chat date is YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS] (seconds default to 0), else rendering errors. The day must fit the month, leap years included, so 2026-02-31 is refused [jinja_date.rs:parse_pinned].
 
 ## Side Effects
 - Reads env var `TURBOSPARK_CHAT_DATE` when rendering `strftime_now`; when unset it reads the system clock in UTC, so output is non-deterministic [jinja_date.rs:strftime_now].

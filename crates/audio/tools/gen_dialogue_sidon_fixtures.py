@@ -162,7 +162,13 @@ def main() -> None:
     dac = DAC(**dac_cfg)
     seed_parameters(dac, 4321)
     dac_flat = dict(tree_flatten(dac.parameters()))
-    dec_flat = {f"decoder.{k}": v for k, v in flat.items() if k.startswith("decoder.")}
+    # Both trees name the decoder "decoder.model.*". A key the DAC lacks would
+    # leave its random decoder in place and the parity test would compare two
+    # different decoders.
+    dec_flat = {k: v for k, v in flat.items() if k.startswith("decoder.")}
+    expected = {k: v.shape for k, v in dac_flat.items() if k.startswith("decoder.")}
+    if {k: v.shape for k, v in dec_flat.items()} != expected:
+        raise SystemExit("the sidon decoder does not match the DAC decoder subtree")
     merged = dict(dac_flat)
     merged.update(dec_flat)
     mx.save_safetensors(str(OUT / "tiny_dac.safetensors"), merged)

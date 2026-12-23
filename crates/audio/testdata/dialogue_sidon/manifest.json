@@ -14,7 +14,7 @@
     "prediction.npy": "88390495fdfcfd29570b8ad83dc621005fdf844b3f2406c8ab9cc97683ed31a7",
     "second.npy": "b477c5cfd5412b8fc0920fd83b075b80262265c5b747c132290e4dfbdd8ae1fa",
     "speakers.npy": "9f22678c98e7457a65b10f28297a6487c85bcaf330006560cc25c048ad56850f",
-    "tiny_dac.safetensors": "08f4290685d0a31c5d3d9b59fd4e4e5648d5bf5b59f1325318c4e7c8f0b208e4",
+    "tiny_dac.safetensors": "3ae9948a47199f54b36479213bc2736bc70e25511647205539b671d358968f56",
     "tiny_dac_config.json": "b88aaaf1176502826e10721a4c29ae89ea35df3aba4d4e9c04234324feaa738c",
     "tiny_weights.safetensors": "0e83ea4028c71c77b138d798c04d09961e975f1a97878f4bac6f44c43a34cbbf",
     "wave.npy": "0d8c42cbb7bd00c443947e6d9c87ca0c37d1ff9ffaff0ffc4259b4462ed0c2cb"

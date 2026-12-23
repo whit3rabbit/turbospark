@@ -450,8 +450,52 @@ fn velocity_matches_reference() {
     let (_, golden) = read_npy("velocity.npy");
     let diff = max_diff(&velocity, &golden);
     eprintln!("velocity diff {diff}");
-    assert!(diff < 5e-3, "velocity diff {diff}");
+    // Tight on purpose: a wrong head order in the attention output stayed
+    // under the old 5e-3 bound because the seeded weights are small.
+    assert!(diff < 2e-7, "velocity diff {diff}");
     let _ = ids;
+
+    let (_, anchor_ids) = read_npy_i32("anchor_ids.npy");
+    let (_, alignment) = read_npy("anchor_alignment.npy");
+    let alignment: Vec<i32> = alignment.iter().map(|&v| v as i32).collect();
+    let velocity = model.velocity(
+        &noise,
+        &features,
+        &golden_text,
+        tshape[1],
+        0.25,
+        Some(&mask),
+        Some(&anchor_ids),
+        Some(&alignment),
+    );
+    let (_, golden) = read_npy("velocity_with_anchors.npy");
+    let diff = max_diff(&velocity, &golden);
+    eprintln!("anchored velocity diff {diff}");
+    // The fixture's gate is small, so an unsquashed gate is only 1.4e-6 off.
+    assert!(diff < 2e-7, "anchored velocity diff {diff}");
+}
+
+/// The decoded waveforms hardly depend on the latents, so the ODE state is
+/// compared before the codec hides it.
+#[test]
+fn midpoint_step_matches_reference() {
+    let model = load_model();
+    let (_, features) = read_npy("audio_features.npy");
+    let (tshape, text) = read_npy("text_features.npy");
+    let (_, mask) = read_npy("token_mask.npy");
+    let (_, noise) = read_npy("noise.npy");
+    let dt = 0.125;
+    let velocity =
+        model.ode_step_midpoint(0.0, dt, &noise, &features, &text, tshape[1], Some(&mask));
+    let state: Vec<f32> = noise
+        .iter()
+        .zip(&velocity)
+        .map(|(n, v)| n + dt * v)
+        .collect();
+    let (_, golden) = read_npy("noisy_after_step.npy");
+    let diff = max_diff(&state, &golden);
+    eprintln!("midpoint state diff {diff}");
+    assert!(diff < 1e-6, "midpoint state diff {diff}");
 }
 
 #[test]

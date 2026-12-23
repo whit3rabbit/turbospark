@@ -16,7 +16,7 @@ Japanese flow-matching TTS: a Rectified Flow DiT over continuous DACVAE latents 
 ## Invariants
 - `cfg_guidance_mode="alternating"` is refused; only independent or joint [mod.rs:generate_latents]
 - The codec is optional at load, but `generate` and `decode_latents` error without `dacvae/` [mod.rs:Model::open] [mod.rs:Model::generate] [mod.rs:Model::decode_latents]
-- Duration-predicted seconds are clamped to `min_seconds..max_seconds`; bounds that are not finite, non-negative and ordered are refused [mod.rs:Model::generate_latents]
+- Duration-predicted seconds are clamped to `min_seconds..max_seconds`; bounds that are not finite, non-negative and ordered are refused, and so is a requested `seconds` that clamps to no audio (NaN, or 0 with a zero minimum) [mod.rs:Model::generate_latents]
 - `speaker_kv_min_t` defaults to 0.9 when the config has no such key; an explicit null turns the rollback off [mod.rs:SamplerConfig::from_json]
 - Predicted-duration path requires caller-supplied duration features [mod.rs:Model::generate_latents]
 - Output audio is trimmed to the predicted length and trailing silence [mod.rs:Model::generate]

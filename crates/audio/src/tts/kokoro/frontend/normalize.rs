@@ -40,6 +40,9 @@ pub(super) struct Token {
     pub start: usize,
     pub end: usize,
     pub spoken: Option<String>,
+    /// The word is followed by an audible possessive that `word` and `spoken`
+    /// leave out.
+    pub possessive: bool,
     pub punctuation: Option<Punctuation>,
     pub tag: String,
     pub phones: String,
@@ -127,6 +130,8 @@ pub(super) fn tokens(text: &str) -> Result<Vec<Token>> {
         let start = i;
         let mut spoken = None;
         let mut punctuation = None;
+        // End of the word proper, and whether a sounded 's follows it.
+        let mut possessive = None;
         if bytes[i].is_ascii_alphabetic() {
             i += 1;
             while i < bytes.len()
@@ -177,9 +182,23 @@ pub(super) fn tokens(text: &str) -> Result<Vec<Token>> {
                     "St" => Some(Some("street")),
                     _ => None,
                 };
-                if let Some(word) = expansion {
+                if &text[start..i] == "St" && opens_sentence(&text[i + 1..]) {
+                    // "Main St. Then he left": the period also ends the
+                    // sentence, so it stays a token of its own.
+                    spoken = Some("street".to_string());
+                } else if let Some(word) = expansion {
                     spoken = word.map(str::to_string);
                     i += 1;
+                }
+            }
+            // An abbreviation keeps its period before a possessive ("Jr.'s",
+            // "the U.S.'s", "Apple Inc.'s"), and no sentence ends there.
+            let dotted = bytes[i - 1] == b'.';
+            if dotted || bytes.get(i) == Some(&b'.') {
+                let mark = i + usize::from(!dotted);
+                if let Some((end, sounded)) = possessive_end(bytes, mark, dotted) {
+                    possessive = Some((i, sounded));
+                    i = end;
                 }
             }
         } else if bytes[i].is_ascii_digit()
@@ -229,8 +248,21 @@ pub(super) fn tokens(text: &str) -> Result<Vec<Token>> {
             } else {
                 i
             };
-            let scale = text[i..scale_end].to_ascii_lowercase();
+            let mut scale = text[i..scale_end].to_ascii_lowercase();
             i = scale_end;
+            if !scale.is_empty() {
+                // "$1.5 million" is 1.5 million dollars. The writer may have
+                // named the currency already ("a $5 million-dollar house").
+                let (unit, end) = currency_word(text, i).unwrap_or(("dollars", i));
+                scale = format!("{scale} {unit}");
+                if end > i {
+                    i = end;
+                    if let Some((end, sounded)) = possessive_end(bytes, i, true) {
+                        possessive = Some((i, sounded));
+                        i = end;
+                    }
+                }
+            }
             spoken = Some(number_words(number, ordinal, currency, &scale, negative)?);
         } else {
             let ch = text[i..]
@@ -258,7 +290,8 @@ pub(super) fn tokens(text: &str) -> Result<Vec<Token>> {
                 _ => return Err(input("unrecognized text token")),
             }
         }
-        let mut word = text[start..i].to_string();
+        let (word_end, possessive) = possessive.unwrap_or((i, false));
+        let mut word = text[start..word_end].to_string();
         if word == "-" {
             word = "\u{2014}".into();
             punctuation = Some(Punctuation::Pause);
@@ -269,6 +302,7 @@ pub(super) fn tokens(text: &str) -> Result<Vec<Token>> {
             start,
             end: i,
             spoken,
+            possessive,
             punctuation,
             tag: String::new(),
             phones: String::new(),
@@ -287,6 +321,83 @@ fn starts_number(before: &str) -> bool {
                 Some(Punctuation::Opening | Punctuation::Quote | Punctuation::Pause)
             )
     })
+}
+
+/// Whether `rest` begins with a capitalized word that starts sentences and is
+/// never a saint's name.
+fn opens_sentence(rest: &str) -> bool {
+    let rest = rest.trim_start();
+    let len = rest
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(rest.len());
+    matches!(
+        &rest[..len],
+        "A" | "An"
+            | "And"
+            | "As"
+            | "At"
+            | "But"
+            | "By"
+            | "For"
+            | "From"
+            | "He"
+            | "Her"
+            | "His"
+            | "I"
+            | "If"
+            | "In"
+            | "It"
+            | "Its"
+            | "My"
+            | "On"
+            | "Our"
+            | "She"
+            | "So"
+            | "That"
+            | "The"
+            | "Their"
+            | "Then"
+            | "There"
+            | "These"
+            | "They"
+            | "This"
+            | "Those"
+            | "To"
+            | "We"
+            | "When"
+            | "With"
+            | "You"
+            | "Your"
+    )
+}
+
+/// The end of a possessive whose apostrophe is at `at`, and whether it is
+/// sounded ('s). The silent form is a bare apostrophe, taken when `silent`.
+fn possessive_end(bytes: &[u8], at: usize, silent: bool) -> Option<(usize, bool)> {
+    let word_follows = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_alphanumeric);
+    if bytes.get(at) != Some(&b'\'') {
+        None
+    } else if matches!(bytes.get(at + 1), Some(b's' | b'S')) && !word_follows(at + 2) {
+        Some((at + 2, true))
+    } else {
+        (silent && !word_follows(at + 1)).then_some((at + 1, false))
+    }
+}
+
+/// The currency word that follows a scaled dollar amount ending at `end`,
+/// after a hyphen or whitespace, and where it ends.
+fn currency_word(text: &str, end: usize) -> Option<(&'static str, usize)> {
+    let rest = &text[end..];
+    let word = rest
+        .strip_prefix('-')
+        .unwrap_or_else(|| rest.trim_start_matches(|c: char| c.is_ascii_whitespace()));
+    let len = word
+        .find(|c: char| !c.is_ascii_alphanumeric())
+        .unwrap_or(word.len());
+    let unit = ["dollar", "dollars"]
+        .into_iter()
+        .find(|unit| word[..len].eq_ignore_ascii_case(unit))?;
+    (word.len() < rest.len()).then_some((unit, end + rest.len() - word.len() + len))
 }
 
 /// End of the scale words ("million", "hundred thousand") that follow a
@@ -308,7 +419,8 @@ fn scale_words_end(text: &str, mut end: usize) -> usize {
     }
 }
 
-/// `scale` holds the scale words of a dollar amount, or is empty.
+/// `scale` holds the scale words and currency of a dollar amount ("million
+/// dollars"), or is empty.
 fn number_words(
     number: &str,
     ordinal: bool,
@@ -403,8 +515,7 @@ fn number_words(
         }
     }
     if !scale.is_empty() {
-        // "$1.5 million" is 1.5 million dollars, not dollars and cents.
-        spoken = format!("{spoken} {scale} dollars");
+        spoken = format!("{spoken} {scale}");
     }
     if negative {
         spoken = format!("minus {spoken}");

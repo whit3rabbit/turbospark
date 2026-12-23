@@ -299,6 +299,11 @@ impl EnglishFrontend {
                         ),
                     })?
             };
+            let phones = if token.possessive {
+                engine.lexicon.append_s(&phones)
+            } else {
+                phones
+            };
             // Kokoro v1 uses T for the American flap and t for the glottal stop.
             let phones = phones.replace('\u{27e}', "T").replace('\u{294}', "t");
             if phones.chars().count() > vocab.max_chars {

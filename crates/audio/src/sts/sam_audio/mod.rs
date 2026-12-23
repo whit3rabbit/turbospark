@@ -480,17 +480,10 @@ impl Attention {
             }
         }
 
-        // Merge heads back with the same strided layout.
-        let mut merged = vec![0.0f32; seq * dim];
-        for t in 0..seq {
-            for d in 0..self.head_dim {
-                for h in 0..self.n_heads {
-                    merged[t * dim + d * self.n_heads + h] =
-                        out[(t * self.n_heads + h) * self.head_dim + d];
-                }
-            }
-        }
-        self.wo.run(&merged, seq)
+        // The heads are read strided but written back whole, one after the
+        // other: the reference merges with "b h n d -> b n (h d)", which is
+        // the order `out` already has.
+        self.wo.run(&out, seq)
     }
 }
 
@@ -975,12 +968,13 @@ impl T5Attention {
     }
 }
 
-/// Anchor embedding: `proj(embed(alignment_ids)) * gate` added to the
+/// Anchor embedding: `proj(embed(alignment_ids)) * tanh(gate)` added to the
 /// aligned inputs.
 struct EmbedAnchors {
     embed: Vec<f32>,
     embedding_dim: usize,
     proj: Linear,
+    /// `tanh` of the stored gate, as the reference applies it.
     gate: f32,
 }
 
@@ -1410,7 +1404,8 @@ impl SamAudio {
                 .ok_or_else(|| SpeechError::Tensor {
                     name: "embed_anchors.gate".to_string(),
                     why: "empty tensor".to_string(),
-                })?,
+                })?
+                .tanh(),
         };
         let memory_proj = linear("memory_proj", true)?;
         if memory_proj.in_dim != config.text_encoder.dim {

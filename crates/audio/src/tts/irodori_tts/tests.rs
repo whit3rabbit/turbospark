@@ -587,6 +587,26 @@ fn unusable_duration_bounds_are_refused() {
     }
 }
 
+/// The clamp keeps NaN and, with a zero minimum, zero: both used to return
+/// `Ok` with no audio in it.
+#[test]
+fn a_duration_without_any_audio_is_refused() {
+    for (seconds, min) in [
+        (f32::NAN, 0.1f32),
+        (0.0, 0.0),
+        (-1.0, 0.0),
+        // Under one sample at 24 kHz.
+        (1e-6, 0.0),
+    ] {
+        let error = run_duration_bounds(Some(seconds), min, 0.2)
+            .err()
+            .unwrap_or_else(|| panic!("{seconds} seconds was accepted"));
+        assert!(error.to_string().contains("seconds"), "{seconds}: {error}");
+    }
+    // The minimum still lifts a short request.
+    assert!(run_duration_bounds(Some(0.0), 0.1, 0.2).unwrap() > 0);
+}
+
 /// Ordered bounds inside one frame round to a floor above the ceiling
 /// (1.5 frames: ceil 2, floor 1). The reference `max(min, min(max, x))`
 /// takes the floor.

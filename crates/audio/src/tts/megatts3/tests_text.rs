@@ -128,6 +128,14 @@ fn normalizer_spells_supported_numbers() {
         ("$5 hundred thousand", "five hundred thousand dollars"),
         ("$5 millionaires", "five dollars millionaires"),
         ("$5  million", "five million dollars"),
+        // The currency already written after the scale is not repeated.
+        ("a $5 million-dollar house", "a five million dollar house"),
+        (
+            "$1.5 million Dollar deal",
+            "one point five million Dollar deal",
+        ),
+        ("$5 million dollars.", "five million dollars."),
+        ("$5 million dollarized", "five million dollars dollarized"),
         ("It is -5 degrees", "It is minus five degrees"),
         ("(-3)", "(minus three)"),
         ("0", "zero"),

@@ -223,6 +223,9 @@ fn decoded_speakers_match_reference() {
     let peak = golden.iter().fold(0.0f32, |a, &v| a.max(v.abs())).max(1e-6);
     let diff = max_diff(&speakers, &golden);
     eprintln!("speakers diff {diff} peak {peak}");
-    assert!(diff < 5e-2, "speakers diff {diff} peak {peak}");
+    // The decoder is a few seeded layers with no feedback, so only f32
+    // rounding is left. A loose bound here once hid a fixture whose decoder
+    // was not the reference's.
+    assert!(diff < 2e-7, "speakers diff {diff} peak {peak}");
     assert!(speakers.iter().all(|v| v.is_finite()));
 }

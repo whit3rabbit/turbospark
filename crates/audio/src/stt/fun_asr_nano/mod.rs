@@ -40,6 +40,9 @@ pub const FUN_ASR_NANO_2512: FunAsrNanoProfile = FunAsrNanoProfile {
 /// `nn::LayerNorm` stores it instead of hardcoding it in `apply`.
 const LAYER_NORM_EPS: f32 = 1e-5;
 
+/// `min_chunk_duration` of the reference's `split_audio_into_chunks`.
+const MIN_CLIP_SECONDS: usize = 1;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Config {
     input_size: usize,
@@ -309,24 +312,7 @@ impl FunAsrNano {
     }
 
     fn encode_audio(&self, samples: &[f32]) -> Result<AudioStages> {
-        if samples.is_empty() {
-            return Err(SpeechError::Input {
-                why: "audio must contain at least one sample".into(),
-            });
-        }
-        if samples.iter().any(|sample| !sample.is_finite()) {
-            return Err(SpeechError::Input {
-                why: "audio samples must be finite".into(),
-            });
-        }
-
-        let fbank = compute_fbank(samples, self.config.frontend())?;
-        let (features, feature_rows) = stack_lfr(
-            &fbank,
-            self.config.num_mels,
-            self.config.lfr_m,
-            self.config.lfr_n,
-        )?;
+        let (features, feature_rows) = audio_features(samples, self.config.frontend())?;
         let encoded = self.audio_encoder.forward(&features, feature_rows)?;
         let adapted = self.audio_adaptor.forward(&encoded, feature_rows)?;
         Ok(AudioStages {
@@ -416,6 +402,32 @@ impl FunAsrNano {
         )?;
         decode_transcript(&self.tokenizer, &generated)
     }
+}
+
+/// FBANK and LFR rows for one clip. A clip under one second is padded with
+/// zeros at its end, as the reference does before its frontend; the padding
+/// counts toward the rows and the audio tokens. Without it a very short clip
+/// has no analysis frame at all.
+fn audio_features(samples: &[f32], frontend: FrontendConfig) -> Result<(Vec<f32>, usize)> {
+    if samples.is_empty() {
+        return Err(SpeechError::Input {
+            why: "audio must contain at least one sample".into(),
+        });
+    }
+    if samples.iter().any(|sample| !sample.is_finite()) {
+        return Err(SpeechError::Input {
+            why: "audio samples must be finite".into(),
+        });
+    }
+    let min_samples = MIN_CLIP_SECONDS * frontend.sample_rate;
+    let fbank = if samples.len() < min_samples {
+        let mut padded = samples.to_vec();
+        padded.resize(min_samples, 0.0);
+        compute_fbank(&padded, frontend)?
+    } else {
+        compute_fbank(samples, frontend)?
+    };
+    stack_lfr(&fbank, frontend.num_mels, frontend.lfr_m, frontend.lfr_n)
 }
 
 /// Detokenizes like the reference's `_generate_single_chunk`: special tokens
@@ -765,7 +777,7 @@ impl AudioAdaptor {
 
 #[cfg(test)]
 mod tests {
-    use super::{fake_token_length, stack_lfr};
+    use super::{audio_features, fake_token_length, stack_lfr, FrontendConfig};
     use serde_json::Value;
     use std::path::Path;
 
@@ -793,6 +805,47 @@ mod tests {
             stacked,
             vec![1.0, 10.0, 1.0, 10.0, 2.0, 20.0, 2.0, 20.0, 3.0, 30.0, 3.0, 30.0,]
         );
+    }
+
+    /// The reference's `split_audio_into_chunks` appends zeros to a clip under
+    /// one second. Values are its `prepare_audio` output at the pinned commit
+    /// for the first 8,000 samples of the input below, padded that way.
+    #[test]
+    fn clips_under_one_second_are_padded_at_the_end_like_the_reference() {
+        let frontend = FrontendConfig {
+            sample_rate: 16_000,
+            num_mels: 80,
+            frame_length_ms: 25,
+            frame_shift_ms: 10,
+            lfr_m: 7,
+            lfr_n: 6,
+        };
+        let audio: Vec<f32> = (0..16_001)
+            .map(|i| (((i * 29) % 113) as f32 / 113.0 - 0.5) * 0.2)
+            .collect();
+        for length in [1usize, 200, 8_000, 15_999, 16_000, 16_001] {
+            let (_, rows) = audio_features(&audio[..length], frontend)
+                .unwrap_or_else(|error| panic!("{length} samples: {error}"));
+            assert_eq!((rows, fake_token_length(rows)), (17, 3), "{length} samples");
+        }
+        let (features, _) = audio_features(&audio[..8_000], frontend).unwrap();
+        for (row, column, expected) in [
+            (0, 0, 9.565_578),
+            (0, 300, 24.679_49),
+            (7, 0, 10.158_576),
+            (7, 559, 24.959_465),
+            (8, 10, 12.997_853),
+            // Padding only: the log floor.
+            (8, 559, -18.420_68),
+            (16, 0, -18.420_68),
+            (16, 559, -18.420_68f32),
+        ] {
+            let got = features[row * 560 + column];
+            assert!(
+                (got - expected).abs() < 2e-3,
+                "({row}, {column}): got {got}, expected {expected}"
+            );
+        }
     }
 
     #[test]
