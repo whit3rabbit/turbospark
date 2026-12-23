@@ -448,6 +448,150 @@ fn opening_by_path_verifies_whichever_install_owns_the_folder() {
     assert_eq!(open(&fx, &fx.install_path(&identity.alias)), managed);
 }
 
+/// What opening `path` gives: the profile's alias when it was checked, or
+/// `None` for a folder opened as the user's own model.
+fn open_alias(fx: &Library, catalog: &AudioCatalog, path: &Path) -> Result<Option<String>, String> {
+    catalog
+        .verify_opened(&fx.store, path, &fx.env, &|| false, &mut |_, _, _| {})
+        .map(|profile| profile.map(|p| p.identity.alias.clone()))
+}
+
+/// Rewrites every row as a writer from before libraries does, without its
+/// library fields.
+fn strip_rows(fx: &Library) {
+    let path = fx.store.root().join("installed.json");
+    let mut rows: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for row in rows.as_array_mut().unwrap() {
+        let row = row.as_object_mut().unwrap();
+        assert!(row.remove("library").is_some());
+        assert!(row.remove("relative_path").is_some());
+    }
+    fs::write(&path, serde_json::to_vec_pretty(&rows).unwrap()).unwrap();
+}
+
+/// Without its marker a library is not connected wherever its drive is
+/// mounted, and its installs are refused there, not opened unchecked.
+#[test]
+fn a_library_without_its_marker_is_refused_at_another_mount() {
+    let mut fx = Library::new();
+    let (catalog, identity, files) = pinned_fixture();
+    install(&fx, &catalog, &identity, &files, Some(&fx.id))
+        .result
+        .unwrap();
+    fs::remove_file(fx.root.join(MARKER_FILE)).unwrap();
+    fx.unplug();
+    fx.plug_in_as("T7 1");
+
+    let path = fx.install_path(&identity.alias);
+    let link = fx.base.join("link");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    fs::create_dir(path.join("inside")).unwrap();
+    for opened in [path.clone(), link, path.join("inside")] {
+        let error = open_alias(&fx, &catalog, &opened).unwrap_err();
+        assert!(error.contains("\"T7\""), "{error}");
+    }
+    // Another folder on that drive is not the library's.
+    let mine = fx.volume().join("mine");
+    fs::create_dir(&mine).unwrap();
+    assert_eq!(open_alias(&fx, &catalog, &mine), Ok(None));
+}
+
+/// A row an older writer stripped of its library is still the library's when
+/// the marker that would restore it is gone, at the recorded mount or another.
+#[test]
+fn a_stripped_row_without_its_marker_is_refused() {
+    let mut fx = Library::new();
+    let (catalog, identity, files) = pinned_fixture();
+    install(&fx, &catalog, &identity, &files, Some(&fx.id))
+        .result
+        .unwrap();
+    strip_rows(&fx);
+    fs::remove_file(fx.root.join(MARKER_FILE)).unwrap();
+    let error = open_alias(&fx, &catalog, &fx.install_path(&identity.alias)).unwrap_err();
+    assert!(error.contains("\"T7\""), "{error}");
+
+    fx.unplug();
+    fx.plug_in_as("T7 1");
+    let error = open_alias(&fx, &catalog, &fx.install_path(&identity.alias)).unwrap_err();
+    assert!(error.contains("\"T7\""), "{error}");
+}
+
+/// A stripped row is restored by its path, which is stale once the drive is
+/// mounted under another name, so the listing leaves it stripped even with
+/// the marker there. Its folder is not opened unchecked.
+#[test]
+fn a_stripped_row_in_a_library_that_moved_is_refused() {
+    let mut fx = Library::new();
+    let (catalog, identity, files) = pinned_fixture();
+    install(&fx, &catalog, &identity, &files, Some(&fx.id))
+        .result
+        .unwrap();
+    strip_rows(&fx);
+    fx.unplug();
+    fx.plug_in_as("T7 1");
+    let error = open_alias(&fx, &catalog, &fx.install_path(&identity.alias)).unwrap_err();
+    assert!(error.contains("\"T7\""), "{error}");
+}
+
+/// A row with no library that was never in one keeps opening while a library
+/// is not connected, even where its path has the shape of a library's.
+#[test]
+fn custom_locations_still_open_while_a_library_is_not_connected() {
+    let fx = Library::new();
+    let (catalog, identity, files) = pinned_fixture();
+    let installed = install(&fx, &catalog, &identity, &files, Some(&fx.id))
+        .result
+        .unwrap();
+    fs::remove_file(fx.root.join(MARKER_FILE)).unwrap();
+    let managed = format!("TurboSpark/audio/{}.gturbo", identity.alias);
+    for custom in [
+        fx.base.join("mine"),
+        fx.base.join(&managed),
+        fx.volume().join("mine.gturbo"),
+        fx.base.join("Volumes/Backup").join(&managed),
+    ] {
+        fs::create_dir_all(&custom).unwrap();
+        let row = InstalledModel {
+            path: custom.clone(),
+            library: None,
+            relative_path: None,
+            ..installed.clone()
+        };
+        fs::write(
+            fx.store.root().join("installed.json"),
+            serde_json::to_vec(&[&row]).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(fx.store.audio_records(), vec![row]);
+        assert_eq!(
+            open_alias(&fx, &catalog, &custom),
+            Ok(None),
+            "{}",
+            custom.display()
+        );
+    }
+}
+
+/// An imported store is a library whose root is named `models`, as This Mac's
+/// is, so This Mac's rows have the shape of its rows without being them.
+#[test]
+fn a_this_mac_row_does_not_claim_a_folder_in_an_imported_store() {
+    let fx = Library::new();
+    let (catalog, identity, files) = pinned_fixture();
+    install(&fx, &catalog, &identity, &files, None)
+        .result
+        .unwrap();
+    let root = fx.volume().join("models");
+    fs::rename(&fx.root, &root).unwrap();
+    let listed = fx.store.root().join(LIBRARIES_FILE);
+    let text = fs::read_to_string(&listed).unwrap();
+    assert!(text.contains("\"TurboSpark\""), "{text}");
+    fs::write(&listed, text.replace("\"TurboSpark\"", "\"models\"")).unwrap();
+    let copy = root.join(format!("audio/{}.gturbo", identity.alias));
+    fs::create_dir_all(&copy).unwrap();
+    assert_eq!(open_alias(&fx, &catalog, &copy), Ok(None));
+}
+
 /// A link planted at an install's place cannot claim the folder it points at,
 /// which would refuse a model of the user's own.
 #[test]
