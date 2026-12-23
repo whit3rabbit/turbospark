@@ -30,6 +30,7 @@ Byte-range reads over a remote (HTTP) or in-memory source, used by the repacker 
 - With a pinned identity the cache key hashes the identity instead of the URL, so one pinned source shares a cache across URLs [http.rs:HttpRangeSource::cache_path]
 - Cache entries are `<sha256 hex (64 bytes)> + bytes`; a wrong length or hash mismatch deletes the entry and refetches [http.rs:read_cached_chunk, http.rs:persist_cached_chunk]
 - The bearer token is sent only to https `huggingface.co`/`hf.co` hosts and their subdomains, refusing userinfo, IPv6 literals, and lookalike hosts [http.rs:hf_token_allowed_for_url, http.rs:send_range]
+- `download_batch` starts no new range once one has failed for good and ends the other workers' retry waits; requests on the wire finish and are cached. It reports the earliest dispatched failure with its file index, and `Cancelled` only when the cancel came first [http.rs:download_batch, http.rs:with_retries_unless, http.rs:root_failure]
 - `download_batch` refuses to overwrite an existing destination (checked at creation and again at publish), fsyncs, and renames a complete file only; the partial file is removed on drop [http.rs:PendingDownload, http.rs:DownloadPartial]
 
 ## Side Effects

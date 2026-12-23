@@ -1046,6 +1046,83 @@ fn failed_streamed_install_leaves_an_existing_install_unchanged() {
     assert_eq!(manifest.model_id, "existing-install");
 }
 
+/// The child half of the test below: a real streamed install that stops
+/// inside the walk until it is killed. Under a plain run it does nothing.
+#[test]
+fn child_that_streams_an_install_and_waits_to_be_killed() {
+    use turbospark_repack::write_gemma4_install_streamed;
+
+    let Some(dir) = std::env::var_os("TURBOSPARK_TEST_STREAM_CHILD").map(PathBuf::from) else {
+        return;
+    };
+    let blob = assemble(&fixture());
+    let source = MemoryRangeSource::new(&blob);
+    let header = turbospark_repack::fetch_safetensors_header(&source).expect("header");
+    let arch = parse_gemma4_config(&config_json()).expect("config");
+    let quant = parse_gemma4_quantization(&config_json()).expect("quant");
+    let shards = Gemma4Shards::single(&header, &source);
+    write_gemma4_install_streamed(&dir, &arch, "killed", &shards, &quant, |stage| {
+        if stage.starts_with("layer 0 written") {
+            std::fs::write(dir.with_extension("ready"), "").expect("ready file");
+            std::thread::sleep(std::time::Duration::from_secs(60));
+        }
+    })
+    .expect("streamed install");
+}
+
+/// Ctrl-C during a pull kills the process mid-walk. Its staging directory, as
+/// large as the layers already converted, must go when the pull is retried.
+#[cfg(unix)]
+#[test]
+fn a_retried_install_removes_what_a_killed_one_left() {
+    use std::process::{Command, Stdio};
+    use turbospark_repack::write_gemma4_install_streamed;
+
+    let parent = temp_dir();
+    let dir = parent.join("model");
+    let hidden = || {
+        std::fs::read_dir(&parent)
+            .expect("parent")
+            .map(|entry| entry.expect("entry").file_name().into_string().unwrap())
+            .filter(|name| name.starts_with('.'))
+            .collect::<Vec<_>>()
+    };
+    let mut child = Command::new(std::env::current_exe().expect("test binary"))
+        .args([
+            "--exact",
+            "child_that_streams_an_install_and_waits_to_be_killed",
+        ])
+        .env("TURBOSPARK_TEST_STREAM_CHILD", &dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("child");
+    let ready = dir.with_extension("ready");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !ready.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let started = ready.exists();
+    child.kill().expect("kill");
+    child.wait().expect("wait");
+    assert!(started, "the child never reached layer 0");
+    assert_eq!(hidden().len(), 1, "the killed install left its directory");
+
+    let blob = assemble(&fixture());
+    let source = MemoryRangeSource::new(&blob);
+    let header = turbospark_repack::fetch_safetensors_header(&source).expect("header");
+    let arch = parse_gemma4_config(&config_json()).expect("config");
+    let quant = parse_gemma4_quantization(&config_json()).expect("quant");
+    let shards = Gemma4Shards::single(&header, &source);
+    write_gemma4_install_streamed(&dir, &arch, "retried", &shards, &quant, |_| {})
+        .expect("the retry");
+    assert_eq!(hidden(), Vec::<String>::new());
+    let manifest = model_io::load_manifest(&dir, &arch, model_io::DEFAULT_MAX_BYTES)
+        .expect("the retried install loads");
+    assert_eq!(manifest.model_id, "retried");
+    let _ = std::fs::remove_dir_all(parent);
+}
+
 /// A packed weight whose declared column count only matches its bytes after
 /// the `cols * factor` and `rows * words * 4` products wrap (shape
 /// `[1, 2^62 + 16]` at 8 bits wraps both to the 64-element, 64-byte run the

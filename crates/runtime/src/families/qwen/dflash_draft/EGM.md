@@ -22,7 +22,7 @@ The DFlash2 block-diffusion drafter for the Qwen family (`docs/DFLASH2.md`). A r
 - Attention inside the block is non-causal: every row uses `seq_len = base + rows` [layer.rs:encode_dflash_layer]
 - Per-row k norms and RoPE run before any attention encode, so no row reads a raw key [layer.rs:encode_dflash_layer]
 - Projections into the ring are split at the wrap via `ring_spans`, and RoPE uses per-position slots [context_kv.rs:dflash_context_write]
-- Context write never moves the cursor backward and rejects capture ranges beyond capacity [context_kv.rs:dflash_context_write]
+- Context write never moves the cursor backward, refuses to leave a gap above it, and rejects capture ranges beyond capacity [context_kv.rs:dflash_context_write]
 - A drafter cursor past the round base or a base behind the capture base is refused [mod.rs:dflash_run_block]
 - Rewind to a position at or ahead of the cursor is a no-op; rewinds beyond `max_safe_rewind` are refused [mod.rs:dflash_rewind_to]
 - A non-finite logit row is refused rather than walked (NaN would silently yield token 0) [select.rs:top_k_finite]

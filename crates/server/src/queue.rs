@@ -36,7 +36,9 @@
 //! as they are today (they serialize on nothing, and the integration suite
 //! keeps its timing), and `RealChatModel` constructs one at open -- one per
 //! RUNNER, so a future multi-runner registry serializes each runner's
-//! traffic on its own gate rather than one global one. The acquisition
+//! traffic on its own gate rather than one global one. Each embedding
+//! backend owns one too; the CPU encoder's admits a few batches at once
+//! ([`GenerationQueue::with_permits`]). The acquisition
 //! points are a closed, NON-NESTED set: `run_guarded` (which wraps the
 //! guardrail retry loop, so a retry keeps its queue position rather than
 //! going back to the tail), the five live-stream spawn sites that bypass
@@ -79,9 +81,12 @@ pub struct GenerationPermit {
 /// refused.
 pub const DEFAULT_MAX_QUEUED: usize = 64;
 
-/// A one-at-a-time FIFO admission gate. See the module docs.
+/// A FIFO admission gate, one at a time unless built with
+/// [`GenerationQueue::with_permits`]. See the module docs.
 pub struct GenerationQueue {
     permits: Arc<Semaphore>,
+    /// How many permits exist, so the ones in use can be counted.
+    slots: usize,
     queued: AtomicUsize,
     /// Waiters allowed at once; 0 means unbounded.
     max_queued: AtomicUsize,
@@ -107,6 +112,14 @@ impl Drop for QueueTicket {
 }
 
 impl QueueTicket {
+    /// Whether this request has to wait, as far as can be told now: the
+    /// requests ahead of it fill every permit. A request between its permit
+    /// and its ticket's drop counts twice, so this can say `true` for one that
+    /// would have run at once, never `false` for a second one that waits.
+    pub(crate) fn would_wait(&self) -> bool {
+        self.queue.load() > self.queue.slots
+    }
+
     /// Waits for admission in ARRIVAL order, or returns `None` when the
     /// request was cancelled while queued (client gone: fold into the
     /// silent-discard path rather than starting a generation nobody will
@@ -138,8 +151,17 @@ impl GenerationQueue {
     /// behind an `Arc` because tickets and permits are OWNED (they must
     /// outlive `&self` across a `spawn_blocking` move).
     pub fn shared() -> Arc<Self> {
+        Self::with_permits(1)
+    }
+
+    /// A gate that admits `slots` requests at once, for a backend whose calls
+    /// are independent (the CPU encoder). A backend that owns one runner needs
+    /// exactly one.
+    pub fn with_permits(slots: usize) -> Arc<Self> {
+        let slots = slots.max(1);
         Arc::new(Self {
-            permits: Arc::new(Semaphore::new(1)),
+            permits: Arc::new(Semaphore::new(slots)),
+            slots,
             queued: AtomicUsize::new(0),
             max_queued: AtomicUsize::new(DEFAULT_MAX_QUEUED),
         })
@@ -196,11 +218,16 @@ impl GenerationQueue {
         self.queued.load(Ordering::Acquire)
     }
 
+    /// Requests holding a permit now.
+    fn active(&self) -> usize {
+        self.slots.saturating_sub(self.permits.available_permits())
+    }
+
     /// How many requests either hold the generation permit or are waiting
     /// for it. This is the pool dispatcher's advisory load metric; unlike
     /// [`Self::queued`], it does not mistake an active runner for an idle one.
     pub fn load(&self) -> usize {
-        self.queued.load(Ordering::Acquire) + usize::from(self.permits.available_permits() == 0)
+        self.queued.load(Ordering::Acquire) + self.active()
     }
 }
 

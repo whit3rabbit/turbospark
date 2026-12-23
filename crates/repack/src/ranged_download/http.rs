@@ -733,12 +733,27 @@ impl HttpRangeSource {
     /// first attempt rather than eight times.
     fn with_retries(
         &self,
-        mut attempt_once: impl FnMut() -> Result<(), DownloadError>,
+        attempt_once: impl FnMut() -> Result<(), DownloadError>,
     ) -> Result<(), DownloadError> {
+        self.with_retries_unless(|| false, attempt_once).map(|_| ())
+    }
+
+    /// [`Self::with_retries`] that also gives up, answering `Ok(false)`, once
+    /// `abandoned` says the result is no longer wanted. That is not an error
+    /// so that a caller cannot mistake the transient failure being retried
+    /// for the one that ended its download.
+    fn with_retries_unless(
+        &self,
+        abandoned: impl Fn() -> bool,
+        mut attempt_once: impl FnMut() -> Result<(), DownloadError>,
+    ) -> Result<bool, DownloadError> {
         let mut last = None;
         for attempt in 0..RANGE_ATTEMPTS {
+            if abandoned() {
+                return Ok(false);
+            }
             match attempt_once() {
-                Ok(()) => return Ok(()),
+                Ok(()) => return Ok(true),
                 // A cancel is not a network condition: retrying it would
                 // spend the ladder's backoffs pretending the caller did not
                 // just ask the walk to stop.
@@ -753,16 +768,17 @@ impl HttpRangeSource {
                         retry_after,
                     });
                     if attempt + 1 < RANGE_ATTEMPTS {
-                        self.wait_retry_delay(throttle_backoff(attempt, retry_after))?;
+                        self.wait_retry_delay(throttle_backoff(attempt, retry_after), &abandoned)?;
                     }
                 }
                 Err(e @ DownloadError::UnexpectedStatus { .. }) => return Err(e),
                 Err(e) => {
                     last = Some(e);
                     if attempt + 1 < RANGE_ATTEMPTS {
-                        self.wait_retry_delay(std::time::Duration::from_millis(
-                            250 << attempt.min(4),
-                        ))?;
+                        self.wait_retry_delay(
+                            std::time::Duration::from_millis(250 << attempt.min(4)),
+                            &abandoned,
+                        )?;
                     }
                 }
             }
@@ -770,14 +786,27 @@ impl HttpRangeSource {
         Err(last.expect("RANGE_ATTEMPTS is nonzero, so a failed loop recorded an error"))
     }
 
-    fn wait_retry_delay(&self, duration: std::time::Duration) -> Result<(), DownloadError> {
-        match &self.cancel {
-            Some(cancel) => cancel.wait_for_retry(duration),
-            None => {
-                std::thread::sleep(duration);
-                Ok(())
+    /// Waits in short steps, because `abandoned` has nothing to wake a sleep
+    /// with and a throttled backoff can last thirty seconds.
+    fn wait_retry_delay(
+        &self,
+        duration: Duration,
+        abandoned: impl Fn() -> bool,
+    ) -> Result<(), DownloadError> {
+        const STEP: Duration = Duration::from_millis(100);
+        let started = Instant::now();
+        while !abandoned() {
+            let remaining = duration.saturating_sub(started.elapsed());
+            if remaining.is_zero() {
+                break;
+            }
+            let step = remaining.min(STEP);
+            match &self.cancel {
+                Some(cancel) => cancel.wait_for_retry(step)?,
+                None => std::thread::sleep(step),
             }
         }
+        Ok(())
     }
 
     /// The number of files and range workers available to one download batch.
@@ -792,6 +821,10 @@ impl HttpRangeSource {
 
     /// Download up to eight files using one pool of range workers. A failure
     /// carries the file's index in the input so callers can report its path.
+    ///
+    /// The first range that fails for good ends the batch: no new range is
+    /// started and waiting retries stop. Ranges already on the wire finish,
+    /// so with a cache directory the next try does not fetch them again.
     pub fn download_batch(files: &[(&Self, &Path, u64)]) -> Result<(), (usize, DownloadError)> {
         if files.len() > Self::FILE_DOWNLOAD_WORKERS {
             return Err((
@@ -809,14 +842,16 @@ impl HttpRangeSource {
 
         // Rotate among files so even a large first shard leaves slots for the
         // other files. Idle slots go to any file that still has ranges.
-        let queue = Mutex::new(
+        // The number beside the queue counts dispatched ranges.
+        let queue = Mutex::new((
             pending
                 .iter()
                 .enumerate()
                 .filter(|(_, file)| file.size != 0)
                 .map(|(index, _)| (index, 0u64))
                 .collect::<std::collections::VecDeque<_>>(),
-        );
+            0u64,
+        ));
         let workers = pending
             .iter()
             .map(|file| {
@@ -827,35 +862,40 @@ impl HttpRangeSource {
             .sum::<usize>()
             .min(RANGE_CONCURRENCY);
         let failures = Mutex::new(Vec::new());
+        let failed = AtomicBool::new(false);
         std::thread::scope(|scope| {
             for _ in 0..workers {
                 scope.spawn(|| loop {
-                    let (index, start, end) = {
-                        let mut queue = queue.lock().expect("download queue lock");
+                    if failed.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let (order, index, start, end) = {
+                        let mut guard = queue.lock().expect("download queue lock");
+                        let (queue, dispatched) = &mut *guard;
                         let Some((index, start)) = queue.pop_front() else {
                             break;
                         };
+                        *dispatched += 1;
                         let size = pending[index].size;
                         let end = start.saturating_add(MAX_RANGE_BYTES).min(size);
                         if end < size {
                             queue.push_back((index, end));
                         }
-                        (index, start, end)
+                        (*dispatched, index, start, end)
                     };
-                    if let Err(error) = pending[index].fetch(start, end) {
+                    let abandoned = || failed.load(Ordering::Relaxed);
+                    if let Err(error) = pending[index].fetch(start, end, abandoned) {
+                        failed.store(true, Ordering::Relaxed);
                         failures
                             .lock()
                             .expect("download failure lock")
-                            .push((index, start, error));
+                            .push((order, index, error));
                     }
                 });
             }
         });
-        if let Some((index, _, error)) = failures
-            .into_inner()
-            .expect("download failure lock")
-            .into_iter()
-            .min_by_key(|(index, start, _)| (*index, *start))
+        if let Some((index, error)) =
+            root_failure(failures.into_inner().expect("download failure lock"))
         {
             return Err((index, error));
         }
@@ -864,6 +904,24 @@ impl HttpRangeSource {
         }
         Ok(())
     }
+}
+
+/// The failure a batch reports, from `(dispatch order, file index, error)`
+/// entries in the order they happened.
+///
+/// A cancel that came first is the user's answer whatever else then broke. A
+/// cancel after a real failure is not what stopped the batch, so it must not
+/// hide that failure. Among real failures the earliest dispatched one is
+/// reported: every range started after it has a higher number, so the choice
+/// does not depend on which worker lost the race.
+fn root_failure(failures: Vec<(u64, usize, DownloadError)>) -> Option<(usize, DownloadError)> {
+    let cancelled = |error: &DownloadError| matches!(error, DownloadError::Cancelled);
+    let first_is_cancel = cancelled(&failures.first()?.2);
+    failures
+        .into_iter()
+        .filter(|(_, _, error)| cancelled(error) == first_is_cancel)
+        .min_by_key(|(order, _, _)| *order)
+        .map(|(_, index, error)| (index, error))
 }
 
 struct PendingDownload<'a> {
@@ -928,9 +986,21 @@ impl<'a> PendingDownload<'a> {
         Ok(pending)
     }
 
-    fn fetch(&self, start: u64, end: u64) -> Result<(), DownloadError> {
+    /// Fetches one range into the partial file, or gives up without an error
+    /// between two attempts once `abandoned` says the batch has failed.
+    fn fetch(
+        &self,
+        start: u64,
+        end: u64,
+        abandoned: impl Fn() -> bool,
+    ) -> Result<(), DownloadError> {
         let mut bytes = vec![0u8; (end - start) as usize];
-        self.source.read_chunk_retrying(start, end, &mut bytes)?;
+        if !self
+            .source
+            .with_retries_unless(abandoned, || self.source.read_chunk(start, end, &mut bytes))?
+        {
+            return Ok(());
+        }
         let mut output = self.output.lock().expect("download output lock");
         output
             .seek(std::io::SeekFrom::Start(start))
@@ -1156,13 +1226,15 @@ impl RangeSource for HttpRangeSource {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::io::Write as _;
+    use std::io::{Read as _, Write as _};
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
 
     use super::super::{DownloadError, RangeSource};
     use super::{
-        throttle_backoff, throttled_status, ByteProgressCallback, CancelFlag, HttpRangeSource,
+        root_failure, throttle_backoff, throttled_status, ByteProgressCallback, CancelFlag,
+        HttpRangeSource,
     };
 
     fn temp_dir(label: &str) -> std::path::PathBuf {
@@ -1248,6 +1320,213 @@ mod tests {
         );
         assert!(!root.join(".model.safetensors.partial").exists());
         let _ = fs::remove_dir_all(root);
+    }
+
+    /// A loopback server answering each request with `respond(path, range)`,
+    /// where `range` is the `start-end` of its `Range` header. The thread is
+    /// left waiting in `accept` when the test ends, like the process's others.
+    fn serve(
+        respond: impl Fn(&str, &str) -> Vec<u8> + Send + Sync + 'static,
+    ) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&log);
+        let respond = Arc::new(respond);
+        std::thread::spawn(move || {
+            for socket in listener.incoming() {
+                let (Ok(mut socket), seen, respond) =
+                    (socket, Arc::clone(&seen), Arc::clone(&respond))
+                else {
+                    return;
+                };
+                std::thread::spawn(move || {
+                    let mut request = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while !request.ends_with(b"\r\n\r\n") {
+                        if socket.read(&mut byte).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        request.push(byte[0]);
+                    }
+                    let request = String::from_utf8(request).unwrap().to_ascii_lowercase();
+                    let path = request.split(' ').nth(1).unwrap().to_string();
+                    let range = request
+                        .lines()
+                        .find_map(|line| line.strip_prefix("range: bytes="))
+                        .unwrap()
+                        .to_string();
+                    seen.lock().unwrap().push(path.clone());
+                    let _ = socket.write_all(&respond(&path, &range));
+                });
+            }
+        });
+        (base, log)
+    }
+
+    fn status(line: &str) -> Vec<u8> {
+        format!("HTTP/1.1 {line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes()
+    }
+
+    fn partial(body: &[u8]) -> Vec<u8> {
+        let mut out = format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        out.extend(body);
+        out
+    }
+
+    /// Waits until `log` holds a request for `path`, so a server can order
+    /// two files' answers.
+    fn wait_for(log: &Mutex<Vec<String>>, path: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !log.lock().unwrap().iter().any(|seen| seen == path) {
+            assert!(Instant::now() < deadline, "no request for {path}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// The defect: every range of the file was still requested after the
+    /// first answer had already lost the download.
+    #[test]
+    fn a_fatal_range_stops_the_batch_from_starting_more() {
+        let root = temp_dir("batch-fatal");
+        let (base, log) = serve(|_, _| status("404 Not Found"));
+        let source = HttpRangeSource::new(format!("{base}/a"));
+        let error = source
+            .download_to(&root.join("a"), 64 * super::MAX_RANGE_BYTES)
+            .expect_err("every range is missing");
+        assert_eq!(
+            error,
+            DownloadError::UnexpectedStatus {
+                status: 404,
+                retry_after: None
+            }
+        );
+        // One each at most: a worker that failed takes no second range.
+        let requests = log.lock().unwrap().len();
+        assert!(requests <= super::RANGE_CONCURRENCY, "{requests} requests");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0, "partial removed");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// A range waiting out a rate limit is the EARLIER dispatched one here,
+    /// so reporting its 503 would blame a file that had not failed. With and
+    /// without a cancel flag, because the two wait differently.
+    #[test]
+    fn a_fatal_range_ends_another_files_backoff_and_is_the_error_reported() {
+        for cancel in [None, Some(CancelFlag::new())] {
+            let root = temp_dir("batch-backoff");
+            let log_cell: Arc<std::sync::OnceLock<Arc<Mutex<Vec<String>>>>> = Arc::default();
+            let log = Arc::clone(&log_cell);
+            let (base, seen) = serve(move |path, _| {
+                if path == "/throttled" {
+                    return status("503 Service Unavailable\r\nRetry-After: 10");
+                }
+                wait_for(log.wait(), "/throttled");
+                // Time for the 503 to be read and its backoff to begin.
+                std::thread::sleep(Duration::from_millis(300));
+                status("404 Not Found")
+            });
+            log_cell.set(seen).unwrap();
+            let source = |path: &str| {
+                let source = HttpRangeSource::new(format!("{base}{path}"));
+                match &cancel {
+                    Some(flag) => source.with_cancel(flag.clone()),
+                    None => source,
+                }
+            };
+            let (throttled, missing) = (source("/throttled"), source("/missing"));
+            let started = Instant::now();
+            let (index, error) = HttpRangeSource::download_batch(&[
+                (&throttled, &root.join("throttled"), 8),
+                (&missing, &root.join("missing"), 8),
+            ])
+            .expect_err("one file is missing");
+            assert_eq!(index, 1);
+            assert_eq!(
+                error,
+                DownloadError::UnexpectedStatus {
+                    status: 404,
+                    retry_after: None
+                }
+            );
+            let elapsed = started.elapsed();
+            assert!(elapsed < Duration::from_secs(8), "{elapsed:?}");
+            let _ = fs::remove_dir_all(root);
+        }
+    }
+
+    /// A range already on the wire when the batch fails is finished and
+    /// cached, so the retry does not fetch it again.
+    #[test]
+    fn a_range_in_flight_when_the_batch_fails_is_cached_for_the_retry() {
+        let root = temp_dir("batch-cache");
+        let (base, log) = serve(|path, _| {
+            if path == "/missing" {
+                return status("404 Not Found");
+            }
+            std::thread::sleep(Duration::from_millis(400));
+            partial(b"complete")
+        });
+        let good = HttpRangeSource::new(format!("{base}/good")).with_cache_dir(root.join("cache"));
+        let missing = HttpRangeSource::new(format!("{base}/missing"));
+        let destination = root.join("good");
+        let (index, _) = HttpRangeSource::download_batch(&[
+            (&good, &destination, 8),
+            (&missing, &root.join("missing"), 8),
+        ])
+        .expect_err("one file is missing");
+        assert_eq!(index, 1);
+        assert!(!destination.exists(), "a failed batch publishes nothing");
+
+        good.download_to(&destination, 8).expect("the retry");
+        assert_eq!(fs::read(&destination).unwrap(), b"complete");
+        let requests = log.lock().unwrap();
+        assert_eq!(requests.iter().filter(|path| *path == "/good").count(), 1);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_cancel_during_a_batch_backoff_is_reported_as_a_cancel() {
+        let root = temp_dir("batch-cancel");
+        let (base, log) = serve(|_, _| status("503 Service Unavailable\r\nRetry-After: 10"));
+        let flag = CancelFlag::new();
+        let source = HttpRangeSource::new(format!("{base}/a")).with_cancel(flag.clone());
+        let started = Instant::now();
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                wait_for(&log, "/a");
+                flag.cancel();
+            });
+            source.download_to(&root.join("a"), 8)
+        });
+        assert_eq!(result, Err(DownloadError::Cancelled));
+        assert!(started.elapsed() < Duration::from_secs(8));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_batch_reports_what_stopped_it_first() {
+        let failed = |n: u64| DownloadError::Request(format!("failure {n}"));
+        let cancelled = || DownloadError::Cancelled;
+        assert_eq!(root_failure(Vec::new()), None);
+        assert_eq!(
+            root_failure(vec![
+                (7, 1, failed(7)),
+                (3, 2, failed(3)),
+                (1, 0, cancelled())
+            ]),
+            Some((2, failed(3))),
+            "a cancel after a failure does not hide it"
+        );
+        assert_eq!(
+            root_failure(vec![(5, 1, cancelled()), (2, 0, failed(2))]),
+            Some((1, cancelled())),
+            "a failure after a cancel does not turn it into an error"
+        );
     }
 
     /// A fired flag aborts `read_range` BEFORE any request: the port here

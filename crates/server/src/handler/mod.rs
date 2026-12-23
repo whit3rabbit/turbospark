@@ -9,6 +9,7 @@
 
 mod exec;
 mod plan;
+mod queued_turn;
 
 #[cfg(test)]
 mod tests;
@@ -24,7 +25,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use futures::stream::{Stream, StreamExt};
-use runtime::{GenerationConfig, RuntimeError};
+use runtime::RuntimeError;
 use tokenizer::ReasoningEffort;
 
 /// How often an idle SSE stream sends a comment line to keep loopback
@@ -37,6 +38,7 @@ pub(crate) const SSE_KEEP_ALIVE: Duration = Duration::from_secs(15);
 pub(crate) use exec::*;
 pub use plan::AppState;
 pub(crate) use plan::*;
+pub(crate) use queued_turn::*;
 
 use crate::guardrails::run_guarded;
 use crate::response::{
@@ -530,16 +532,10 @@ pub async fn chat_completions(
     // Planned here as well as inside `run_guarded` so an unparseable request
     // is still refused with a 400 before any generation starts. The guarded
     // path re-plans because a retry turn changes the messages.
-    let planned = match plan(&model, &request) {
+    let mut planned = match plan(&model, &request) {
         Ok(p) => p,
         Err(e) => return error_response(axum::http::StatusCode::BAD_REQUEST, e),
     };
-    let (prompt_ids, config, images, dropped_images) = (
-        planned.prompt_ids,
-        planned.config,
-        planned.images,
-        planned.dropped_images,
-    );
 
     let tools = tool_names(&request);
     // Re-read rather than threaded out of `plan`: `plan` already REFUSED an
@@ -562,7 +558,10 @@ pub async fn chat_completions(
     // answer with nothing anywhere saying part of the request was ignored.
     // Computed once, before either branch, so it applies identically to the
     // streaming and non-streaming responses below.
-    let degraded = merge_degradation(openai_request_warnings(&request), dropped_images);
+    let degraded = merge_degradation(
+        openai_request_warnings(&request),
+        planned.dropped_images.take(),
+    );
     let cancel = crate::cancel::new_cancel();
     // Reserved before either branch: a streaming 200 cannot turn into a 429.
     let ticket = match crate::queue::reserve(model.as_ref()) {
@@ -573,9 +572,7 @@ pub async fn chat_completions(
     let mut response = if request.stream.unwrap_or(false) {
         stream_response(
             model,
-            prompt_ids,
-            config,
-            images,
+            planned,
             tools,
             effort,
             &request,
@@ -584,6 +581,9 @@ pub async fn chat_completions(
             ticket,
         )
     } else {
+        // `run_guarded` plans again once admitted. Kept, this copy (pixels
+        // included) would sit through the whole wait and the generation.
+        drop(planned);
         // Set if THIS async fn's own future is dropped (client gone) before
         // `run_guarded` resolves -- the generation it `.await`s keeps
         // running on a detached blocking task otherwise. Defused right
@@ -649,9 +649,7 @@ pub async fn chat_completions(
 #[allow(clippy::too_many_arguments)]
 fn stream_response(
     model: AppState,
-    prompt_ids: Vec<foundation::TokenId>,
-    config: GenerationConfig,
-    images: Option<crate::vision::RequestImages>,
+    planned: Planned,
     tools: ToolSet,
     effort: ReasoningEffort,
     request: &ChatCompletionRequest,
@@ -678,6 +676,7 @@ fn stream_response(
     // The FIFO gate's acquisition point for this endpoint's live-stream
     // path (the non-streaming and buffered arms acquire inside
     // `run_guarded`). The ticket was reserved by the handler. See `queue.rs`.
+    let turn = QueuedTurn::new(planned, request, ticket.as_ref());
     let gate = ticket;
     let cancel_for_gate = cancel.clone();
     tokio::spawn(async move {
@@ -712,32 +711,23 @@ fn stream_response(
 
             let mut call_index = 0u32;
             let flag = crate::cancel::as_cancel_flag(&cancel_for_task);
-            let result = stream_blocking(
-                &model,
-                &prompt_ids,
-                &config,
-                images.as_ref(),
-                &tools,
-                effort,
-                &flag,
-                &mut |piece| {
-                    let delta = match piece {
-                        Piece::Text(text) => text_delta(text),
-                        Piece::Reasoning(text) => reasoning_delta(text),
-                        Piece::Tool(call) => {
-                            call_index += 1;
-                            tool_call_delta(call_index - 1, call)
-                        }
-                    };
-                    send(completion_chunk(
-                        id.clone(),
-                        created,
-                        model_name.clone(),
-                        delta,
-                        None,
-                    ));
-                },
-            );
+            let result = stream_turn(&model, turn, &tools, effort, &flag, &mut |piece| {
+                let delta = match piece {
+                    Piece::Text(text) => text_delta(text),
+                    Piece::Reasoning(text) => reasoning_delta(text),
+                    Piece::Tool(call) => {
+                        call_index += 1;
+                        tool_call_delta(call_index - 1, call)
+                    }
+                };
+                send(completion_chunk(
+                    id.clone(),
+                    created,
+                    model_name.clone(),
+                    delta,
+                    None,
+                ));
+            });
 
             match result {
                 // A cancelled generation is discarded silently: the client that

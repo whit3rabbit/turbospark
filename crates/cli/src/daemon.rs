@@ -283,6 +283,29 @@ fn create_private_run_dir(path: &Path) -> Result<(), std::io::Error> {
     Ok(())
 }
 
+/// Whether the server just spawned is still running after its startup grace.
+///
+/// `child.wait()` runs on its own thread for the child's whole life. An
+/// exited child stays a zombie until its parent waits for it, and a zombie
+/// answers `kill(pid, 0)` as alive, so without the wait a server that
+/// failed at startup is reported as started, and an agent launch then waits
+/// out its whole health timeout for it.
+/// This waits on the one pid only: any other child belongs to the host.
+///
+/// If the thread cannot be started the server counts as running, and the pid
+/// checks are all that is left.
+fn survives_startup(mut child: std::process::Child) -> bool {
+    let (exited_tx, exited) = std::sync::mpsc::channel();
+    let _ = thread::Builder::new()
+        .name("daemon-reaper".to_string())
+        .spawn(move || {
+            // An error means the child is gone too (reaped by someone else).
+            let _ = child.wait();
+            let _ = exited_tx.send(());
+        });
+    exited.recv_timeout(Duration::from_millis(400)).is_err()
+}
+
 /// Start the server as a background daemon.
 pub fn start(args: &[String]) -> Result<(), String> {
     require_root()?;
@@ -339,9 +362,7 @@ pub fn start(args: &[String]) -> Result<(), String> {
     });
     let _ = write_private_file(meta_file(), meta.to_string().as_bytes());
 
-    // Give process a moment to verify it didn't abort on startup.
-    thread::sleep(Duration::from_millis(400));
-    if !is_pid_alive(pid) {
+    if !survives_startup(child) {
         let _ = fs::remove_file(pid_file());
         let _ = fs::remove_file(meta_file());
         let snippet = fs::read_to_string(&log_path)
@@ -506,6 +527,31 @@ mod tests {
         drop(open_private_log(&path).unwrap());
         assert_eq!(mode(&path), 0o600);
         fs::remove_file(path).unwrap();
+    }
+
+    /// A child of this process that exits is a zombie, which `kill(pid, 0)`
+    /// calls alive, so only waiting for it tells a failed start from a running
+    /// one, at startup and later.
+    #[cfg(unix)]
+    #[test]
+    fn a_child_that_exits_is_not_reported_as_running() {
+        let failed = Command::new("false").spawn().unwrap();
+        assert!(!survives_startup(failed), "a failed start read as running");
+
+        let server = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = server.id() as i32;
+        assert!(survives_startup(server));
+        assert!(is_pid_alive(pid));
+        // Not reaped yet, so this pid is still the child spawned above.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while is_pid_alive(pid) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "a crashed server still reads as running"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[cfg(unix)]

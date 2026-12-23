@@ -1,8 +1,10 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokenizer::MfTokenizer;
-use turbospark_server::{build_router, ScriptedChatModel};
+use turbospark_server::{build_router, ChatModel, GenerationQueue, ScriptedChatModel};
 
 fn load_tokenizer() -> MfTokenizer {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ChatMLTokenizer");
@@ -304,4 +306,128 @@ async fn an_oversized_total_input_is_refused() {
     assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
     let text = response.text().await.unwrap();
     assert!(text.contains("input too large"), "{text}");
+}
+
+/// An embedding backend that takes its time, behind a gate of its own.
+struct SlowEncoder {
+    tokenizer: MfTokenizer,
+    queue: Arc<GenerationQueue>,
+    encoded: Arc<AtomicUsize>,
+}
+
+impl ChatModel for SlowEncoder {
+    fn tokenizer(&self) -> &MfTokenizer {
+        &self.tokenizer
+    }
+    fn vocab_size(&self) -> usize {
+        self.tokenizer.vocab_size
+    }
+    fn max_context(&self) -> u32 {
+        512
+    }
+    fn model_id(&self) -> &str {
+        "slow"
+    }
+    fn supports_embeddings(&self) -> bool {
+        true
+    }
+    fn generation_queue(&self) -> Option<Arc<GenerationQueue>> {
+        Some(Arc::clone(&self.queue))
+    }
+    fn encode(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
+        std::thread::sleep(Duration::from_millis(20) * texts.len() as u32);
+        self.encoded.fetch_add(texts.len(), Ordering::SeqCst);
+        Ok(vec![vec![1.0, 0.0]; texts.len()])
+    }
+    fn with_producer(
+        &self,
+        _f: &mut dyn FnMut(
+            &mut dyn runtime::LogitProducer,
+        ) -> Result<runtime::RawDecodeResult, runtime::RuntimeError>,
+    ) -> Result<runtime::RawDecodeResult, runtime::RuntimeError> {
+        unreachable!("an encoder")
+    }
+}
+
+async fn spawn_slow(queue: &Arc<GenerationQueue>) -> (String, Arc<AtomicUsize>) {
+    let encoded = Arc::new(AtomicUsize::new(0));
+    let model: Arc<dyn ChatModel> = Arc::new(SlowEncoder {
+        tokenizer: load_tokenizer(),
+        queue: Arc::clone(queue),
+        encoded: Arc::clone(&encoded),
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, build_router(model)).await.unwrap() });
+    (base, encoded)
+}
+
+/// The batch runs on a detached blocking thread, so nothing but the flag
+/// between texts stops it once the client has given up.
+#[tokio::test]
+async fn a_client_that_gives_up_stops_its_batch() {
+    let queue = GenerationQueue::shared();
+    let (base, encoded) = spawn_slow(&queue).await;
+    let gave_up = reqwest::Client::new()
+        .post(format!("{base}/v1/embeddings"))
+        .json(&serde_json::json!({"model": "slow", "input": vec!["x"; 400]}))
+        .timeout(Duration::from_millis(600))
+        .send()
+        .await;
+    assert!(gave_up.is_err(), "400 texts take 8 s");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while queue.load() > 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the abandoned batch still holds the encoder"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let done = encoded.load(Ordering::SeqCst);
+    assert!(done < 400, "encoded {done} of 400 texts for nobody");
+}
+
+/// A gate with more than one permit admits that many batches at once, and
+/// `--max-queued` bounds the ones behind them with a 429 on both routes.
+#[tokio::test]
+async fn embedding_batches_run_side_by_side_and_the_overflow_is_a_429() {
+    let queue = GenerationQueue::with_permits(2);
+    queue.set_max_queued(1);
+    let (base, _) = spawn_slow(&queue).await;
+    let send = || {
+        tokio::spawn(
+            reqwest::Client::new()
+                .post(format!("{base}/v1/embeddings"))
+                .json(&serde_json::json!({"model": "slow", "input": vec!["x"; 150]}))
+                .send(),
+        )
+    };
+    let wait = |load: usize| {
+        let queue = Arc::clone(&queue);
+        async move {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+            while queue.load() != load || queue.queued() != load.saturating_sub(2) {
+                assert!(tokio::time::Instant::now() < deadline, "load {load}");
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+    };
+    let mut admitted = Vec::new();
+    for load in 1..=3 {
+        admitted.push(send());
+        wait(load).await;
+    }
+    for path in ["/v1/embeddings", "/api/embed"] {
+        let refused = reqwest::Client::new()
+            .post(format!("{base}{path}"))
+            .json(&serde_json::json!({"model": "slow", "input": "x"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), 429, "{path}");
+        assert!(refused.headers().contains_key("retry-after"), "{path}");
+    }
+    for request in admitted {
+        assert_eq!(request.await.unwrap().unwrap().status(), 200);
+    }
 }

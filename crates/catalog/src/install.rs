@@ -890,6 +890,60 @@ pub struct InstallTarget {
     pub relative_path: PathBuf,
 }
 
+impl InstallTarget {
+    /// Refuses a folder that already holds a finished install of `plan`.
+    ///
+    /// The walk writes in place: it deletes the expert layers and truncates
+    /// `model_weights.bin`, which an open session may have mapped, so walking
+    /// over a working install loses it on a cancel and can crash its readers.
+    ///
+    /// The manifest is what the walk writes last, so an interrupted walk has
+    /// none and is resumed. One case has one: a row whose prediction head is
+    /// grafted after the trunk is written, stopped before the head landed.
+    /// That is unfinished, and its manifest is dropped so the walk that
+    /// follows leaves none either if it too is interrupted.
+    fn refuse_finished_install(&self, plan: &InstallPlan) -> Result<(), StoreError> {
+        let manifest = self.dir.join("manifest.json");
+        // In a library a linked manifest is not one the walk wrote: the
+        // folder is cleared below, never read through.
+        let finished = if self.library_id.is_some() {
+            fs::symlink_metadata(&manifest).is_ok_and(|found| found.file_type().is_file())
+        } else {
+            manifest.is_file()
+        };
+        if !finished {
+            return Ok(());
+        }
+        if plan.mtp_file.is_some() && lacks_prediction_head(&self.dir) {
+            return fs::remove_file(&manifest)
+                .map_err(|e| StoreError::Io(format!("removing {}: {e}", manifest.display())));
+        }
+        Err(StoreError::Io(format!(
+            "{} already holds an install. Remove it first.",
+            self.dir.display()
+        )))
+    }
+
+    /// Drops the manifest of an install that failed after writing it: its
+    /// check, its head graft or its registry row. Left in place it would name
+    /// a finished install that nothing lists, so a retry would be refused and
+    /// a host would have no row to delete. Never through a linked folder.
+    fn drop_unrecorded_manifest(&self) {
+        let own =
+            self.library_id.is_none() || self.dir.canonicalize().is_ok_and(|real| real == self.dir);
+        if own {
+            let _ = fs::remove_file(self.dir.join("manifest.json"));
+        }
+    }
+}
+
+/// Whether the install in `dir` reads back and has no prediction-head tensor.
+/// An unreadable one is not proof of anything, so it counts as having one.
+fn lacks_prediction_head(dir: &Path) -> bool {
+    model_io::load_resident_index(&dir.join("model_weights.bin"))
+        .is_ok_and(|index| !index.entries.keys().any(|name| name.starts_with("mtp.")))
+}
+
 /// Where an install of `alias` as `kind` into `library` (This Mac for
 /// `None` or [`crate::library::INTERNAL_LIBRARY_ID`]) lands. Installers
 /// call it before anything is downloaded, so these all fail up front:
@@ -989,6 +1043,11 @@ pub fn record_into(
 /// [`record_into`]: the one text and vision-tower install step the CLI and
 /// the native interface share. The returned model is the row recorded.
 ///
+/// A folder that already holds a finished install is refused with nothing
+/// touched and no request made ([`InstallTarget::refuse_finished_install`]).
+/// An interrupted install is resumed, and so is one that failed its check or
+/// its registry row at the end.
+///
 /// The walk writes in place, with no staging rename. Into a library, the
 /// modality and install folders are made one level at a time first, so a
 /// library whose drive went away since `target` was settled is never rebuilt
@@ -1014,6 +1073,7 @@ pub fn install_text_into(
     let failed = |error: String| {
         store.install_failure(&target.root, &target.root, &target.library_name, error)
     };
+    target.refuse_finished_install(plan)?;
     if target.library_id.is_some() {
         let modality_dir = target.dir.parent().unwrap_or(&target.root);
         for dir in [modality_dir, target.dir.as_path()] {
@@ -1039,8 +1099,15 @@ pub fn install_text_into(
     }
     let installed =
         install_with_byte_progress(plan, &target.dir, client, progress, byte_progress, cancel)
-            .map_err(failed)?;
-    let model = record_into(store, &installed.model, target, env)?;
+            .map_err(failed)
+            .inspect_err(|_| target.drop_unrecorded_manifest())?;
+    let model = record_into(store, &installed.model, target, env).inspect_err(|_| {
+        // A library's marker is written before the registry, and the next
+        // listing restores the row from it, so its install must stay whole.
+        if target.library_id.is_none() {
+            target.drop_unrecorded_manifest();
+        }
+    })?;
     Ok(Installed {
         model,
         arch: installed.arch,
@@ -1320,5 +1387,96 @@ mod vision_gate_tests {
         model.sidecars.files = vec!["tokenizer.json".to_string()];
         let plan = InstallPlan::from_entry(&model);
         assert!(!plan.vision_only);
+    }
+}
+
+#[cfg(test)]
+mod finished_install_tests {
+    use super::*;
+    use repack::{
+        build_resident_weights_bin_mixed, build_synthetic_qwen4exp_gguf,
+        orchestrate_gguf_checkpoint, parse_gguf_header, MemoryRangeSource, StreamingGturboWriter,
+    };
+
+    /// A finished headless trunk, as the walk leaves it before a graft.
+    fn trunk(dir: &Path) {
+        let bytes = build_synthetic_qwen4exp_gguf(true, false, 0);
+        let header = parse_gguf_header(&bytes, bytes.len() as u64).unwrap();
+        let out = orchestrate_gguf_checkpoint(&header, &MemoryRangeSource::new(&bytes)).unwrap();
+        let mut writer =
+            StreamingGturboWriter::new(dir, out.expert_stride, out.arch.num_experts as usize)
+                .unwrap();
+        for layer in &out.layers {
+            writer.write_layer(layer).unwrap();
+        }
+        writer
+            .finish_streaming(&out.arch, "synthetic/qwen4exp", |w| {
+                w.write_all(&build_resident_weights_bin_mixed(&out.resident))
+            })
+            .unwrap();
+    }
+
+    fn plan(alias: &str) -> InstallPlan {
+        let catalog = crate::Catalog::embedded().unwrap();
+        InstallPlan::from_entry(catalog.get(alias).unwrap())
+    }
+
+    /// A manifest says the walk finished, except for a row whose head is
+    /// grafted afterwards: a pull stopped in that second step left the trunk's
+    /// manifest and no registry row, so refusing it would leave an install
+    /// that can be neither retried nor deleted by alias.
+    #[test]
+    fn only_a_trunk_still_waiting_for_its_head_is_not_a_finished_install() {
+        let root = std::env::temp_dir().join(format!(
+            "turbospark-finished-install-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let dir = root.join("text/model.gturbo");
+        let manifest = dir.join("manifest.json");
+        let target = InstallTarget {
+            library_id: None,
+            library_name: "This Mac".to_string(),
+            root: root.clone(),
+            dir: dir.clone(),
+            relative_path: PathBuf::from("text/model.gturbo"),
+        };
+        let headless = plan("qwen4-35b-a3b-q4kxl");
+        let with_head = plan("qwen4-35b-a3b-q4kxl-mtp");
+        assert!(headless.mtp_file.is_none() && with_head.mtp_file.is_some());
+
+        // No folder, and a folder an interrupted walk left with no manifest.
+        assert_eq!(target.refuse_finished_install(&headless), Ok(()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("tokenizer.json"), b"{}").unwrap();
+        assert_eq!(target.refuse_finished_install(&headless), Ok(()));
+
+        trunk(&dir);
+        let refused = target.refuse_finished_install(&headless).unwrap_err();
+        assert!(
+            refused.to_string().contains("already holds an install"),
+            "{refused}"
+        );
+        assert!(manifest.is_file(), "a refusal changes nothing");
+
+        // The same trunk under the row that wants a head is unfinished.
+        assert_eq!(target.refuse_finished_install(&with_head), Ok(()));
+        assert!(!manifest.exists());
+        assert!(dir.join("model_weights.bin").is_file());
+
+        // With its head in place that row is finished too.
+        trunk(&dir);
+        let head = build_synthetic_qwen4exp_gguf(false, true, 0);
+        crate::gguf_head_graft::graft_head_into(
+            &dir,
+            &dir,
+            &MemoryRangeSource::new(&head),
+            "synthetic head",
+            &mut |_: &str| {},
+        )
+        .unwrap();
+        assert!(target.refuse_finished_install(&with_head).is_err());
+        assert!(manifest.is_file());
+        fs::remove_dir_all(root).unwrap();
     }
 }

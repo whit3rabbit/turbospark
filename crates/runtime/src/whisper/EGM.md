@@ -31,6 +31,7 @@ The runtime path for the Whisper speech-to-text family. `WhisperRunner` opens a 
 - Decode is greedy: ids above eot are masked, repeated 8 identical tokens stop, budget is max_target_positions minus prompt, capped at 440 [decode.rs:decode_with_progress]
 - Metal engine requires d_model divisible by both head counts and exactly 2*seq mel frames; decoder position must equal the filled cache length [metal.rs:new]
 - One Metal engine serves one transcription at a time behind a Mutex [mod.rs:WhisperRunner]
+- A pass the GPU did not finish fails the call before its outputs are read [metal.rs:finish]
 - Metal encode loops run inside `autorelease_pool` [metal.rs:encode_partial]
 - A device path is used for a whole call; Metal build failure silently falls back to CPU [mod.rs:try_metal]
 

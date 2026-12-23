@@ -175,7 +175,31 @@ pub fn plan(root: &Path, name: &str, args: &Value, limits: &Limits) -> Result<Pl
 pub trait FileBackend {
     /// Returns the text and whether it was cut at `max_bytes`.
     fn read_text(&self, path: &Path, max_bytes: usize) -> Result<(String, bool), String>;
+    /// Like `read_text`, for `limit` lines from the 1-based `line`. The
+    /// default selects them from the first `max_bytes` of the file; a backend
+    /// that can seek by line should override it.
+    fn read_lines(
+        &self,
+        path: &Path,
+        line: Option<usize>,
+        limit: Option<usize>,
+        max_bytes: usize,
+    ) -> Result<(String, bool), String> {
+        let (text, truncated) = self.read_text(path, max_bytes)?;
+        Ok((select_lines(text, line, limit), truncated))
+    }
     fn write_text(&self, path: &Path, content: &str) -> Result<(), String>;
+}
+
+pub(crate) fn select_lines(text: String, line: Option<usize>, limit: Option<usize>) -> String {
+    if line.is_none() && limit.is_none() {
+        return text;
+    }
+    text.lines()
+        .skip(line.unwrap_or(1).max(1) - 1)
+        .take(limit.unwrap_or(usize::MAX))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub struct DiskBackend;
@@ -228,17 +252,8 @@ pub fn utf8_prefix(buf: Vec<u8>, truncated: bool) -> Result<(String, bool), Stri
 pub fn execute(plan: &Plan, backend: &dyn FileBackend, limits: &Limits) -> Result<String, String> {
     match &plan.action {
         Action::ReadFile { line, limit } => {
-            let (text, truncated) = backend.read_text(&plan.path, limits.max_output_bytes)?;
-            let selected: String = if line.is_some() || limit.is_some() {
-                let start = line.unwrap_or(1).max(1) - 1;
-                let it = text.lines().skip(start);
-                match limit {
-                    Some(n) => it.take(*n).collect::<Vec<_>>().join("\n"),
-                    None => it.collect::<Vec<_>>().join("\n"),
-                }
-            } else {
-                text
-            };
+            let (selected, truncated) =
+                backend.read_lines(&plan.path, *line, *limit, limits.max_output_bytes)?;
             Ok(if truncated {
                 format!(
                     "{selected}\n[truncated at {} bytes]",

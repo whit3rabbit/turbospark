@@ -1074,7 +1074,8 @@ int32_t ts_vectorize(const TsSession *s, const char *image_json,
  *             than one client; true is for a single trusted client, which
  *             is the multi-turn shape the optimization is for. Applies to
  *             every model attached to this server, including ones attached
- *             later through ts_server_attach_session.
+ *             later through ts_server_attach_session and ones a request
+ *             opened (allowRequestModelLoad).
  *   embeddingModel
  *           string | null. An embedding model (.safetensors directory or
  *             alias) to attach at startup, enabling /v1/embeddings.
@@ -1936,6 +1937,14 @@ int32_t ts_install_bytes_json(const char *alias, char **out);
  * ranges for a later ts_install call. Conversion may restart. Floating
  * revisions never reuse cached ranges.
  *
+ * An alias that is already installed at the destination is refused, never
+ * reinstalled over: TS_ERR_GENERATE, with no code first, "<folder> already
+ * holds an install. Remove it first." in ts_last_error(). (An Inkling 2 row,
+ * which is downloaded whole, refuses any existing folder as "already
+ * exists".) No request is made and nothing is changed. Delete the install
+ * first (ts_model_delete, ts_model_delete_install). An interrupted install is
+ * not an install, and the same call resumes it.
+ *
  * `cb` receives TS_INSTALL_STAGE lines on the calling thread and
  * TS_INSTALL_BYTES updates FROM WORKER THREADS, CONCURRENTLY and possibly
  * out of order -- ranged downloads are split across connections. A callback
@@ -2252,7 +2261,9 @@ int32_t ts_daemon_stop(void);
 /*
  * Starts the background turbospark server daemon with optional arguments.
  * args_json is a JSON array of string arguments, e.g. ["--port", "8080", "--model", "gemma4"].
- * Pass NULL or "[]" for defaults.
+ * Pass NULL or "[]" for defaults. A server that exits at once (a taken port, a
+ * rejected argument) fails with TS_ERR_OPEN and the end of its log in
+ * ts_last_error(). One that exits later reads as not running.
  */
 int32_t ts_daemon_start(const char *args_json);
 

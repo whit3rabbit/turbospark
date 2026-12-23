@@ -28,6 +28,7 @@ mod jobs;
 mod metrics;
 mod models;
 mod speech;
+mod speech_spool;
 mod stt;
 mod ws;
 
@@ -57,13 +58,24 @@ pub(crate) use ws::realtime;
 /// cap sits well below the 1 GiB the WAV reader itself tolerates.
 pub(crate) const MAX_AUDIO_UPLOAD_BYTES: usize = 128 * 1024 * 1024;
 
+/// Upload bytes resident at once, across every transcription request, from
+/// before a body is read until it is decoded. A request reserves its declared
+/// size and is refused with a 429 when it does not fit, so parallel uploads
+/// cannot each buffer a full body and then wait for a decode slot.
+const MAX_HELD_UPLOAD_BYTES: usize = 4 * MAX_AUDIO_UPLOAD_BYTES;
+
+/// The unit upload reservations are counted in; a semaphore's permit count
+/// is 32-bit per request.
+const UPLOAD_UNIT: usize = 1024;
+
 /// Concurrent realtime WebSockets.
 const MAX_REALTIME_SOCKETS: usize = 8;
 
 /// Concurrent upload decodes. Each decode of a full-size upload transiently
 /// holds up to 4x `MAX_AUDIO_UPLOAD_BYTES` of f32 plus the resampled copy, so
 /// without a gate a handful of parallel uploads commit several GiB at once.
-/// Excess requests wait for a slot rather than fail.
+/// Excess requests wait for a slot rather than fail; the uploads they hold
+/// meanwhile are bounded by [`MAX_HELD_UPLOAD_BYTES`].
 const MAX_CONCURRENT_DECODES: usize = 2;
 
 /// Longest decoded clip a transcription request may carry. Qwen3-ASR refuses
@@ -259,6 +271,9 @@ pub(crate) struct AudioState {
     pub(crate) realtime_slots: Arc<tokio::sync::Semaphore>,
     /// Bounds concurrent WAV decodes; see [`MAX_CONCURRENT_DECODES`].
     pub(crate) decode_slots: Arc<tokio::sync::Semaphore>,
+    /// [`UPLOAD_UNIT`]s of upload that may be resident; see
+    /// [`MAX_HELD_UPLOAD_BYTES`].
+    upload_budget: Arc<tokio::sync::Semaphore>,
 }
 
 impl AudioState {
@@ -269,7 +284,24 @@ impl AudioState {
             metrics: Arc::new(AudioMetrics::default()),
             realtime_slots: Arc::new(tokio::sync::Semaphore::new(MAX_REALTIME_SOCKETS)),
             decode_slots: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_DECODES)),
+            upload_budget: Arc::new(tokio::sync::Semaphore::new(
+                MAX_HELD_UPLOAD_BYTES / UPLOAD_UNIT,
+            )),
         }
+    }
+
+    /// Room for an upload of `declared` bytes, or for the largest one when the
+    /// size is not declared. A larger declared size still fits here: reading
+    /// it is what ends in the 413.
+    pub(crate) fn reserve_upload(
+        &self,
+        declared: Option<usize>,
+    ) -> Result<tokio::sync::OwnedSemaphorePermit, Response> {
+        let bytes = declared.map_or(MAX_AUDIO_UPLOAD_BYTES, |n| n.min(MAX_AUDIO_UPLOAD_BYTES));
+        let units = bytes.div_ceil(UPLOAD_UNIT) as u32;
+        Arc::clone(&self.upload_budget)
+            .try_acquire_many_owned(units)
+            .map_err(|_| audio_error(AudioError::Busy))
     }
 
     /// The model named `id`, which must exist and do `task`.

@@ -332,6 +332,9 @@ pub async fn completions(
         Err(response) => return response,
     };
     config.rate = model.rate_control();
+    if let Err(e) = crate::handler::check_prompt_size(model.as_ref(), &prompt, 1) {
+        return error_response(StatusCode::BAD_REQUEST, e);
+    }
     let prompt_ids = model.tokenizer().encode(&prompt, true);
     let cancel = crate::cancel::new_cancel();
     // Reserved before either branch: a streaming 200 cannot turn into a 429.

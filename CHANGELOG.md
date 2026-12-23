@@ -142,6 +142,64 @@ when this file gets updated relative to the version bump and the tag.
   thinking. On Muse Glimmer 1.5, Off ran at the model's highest level, and that
   level (Extra High) was missing from the list. A saved Off now runs as the
   lowest level there, and is Off again on the next model.
+- Image generation, Whisper, Moonshine and Fish Drama 3 stop with an error when
+  macOS aborts a GPU command buffer. They used to return a damaged image, or
+  text or speech from the previous request, as a success.
+- A chat that continues an earlier turn no longer stops with an error when a
+  drafter is open. Reusing the last turn's work left the drafter (a dense Qwen
+  MTP head, DFlash2, or Inkling 2's) one row behind the model.
+- Models with a sliding attention window (Gemma 4, gpt-oss, Muse Glimmer) no
+  longer read overwritten state after several edited, cancelled or very short
+  turns in a row in a long chat, which could change the reply without an error.
+- `turbospark-server` refuses a prompt that cannot fit the context before
+  tokenizing it. Four 23 MB prompts sent at once to a 4,096-token model used to
+  take 12 GB before all were refused. The answer is a 400 that starts "prompt
+  needs at least", also for a streamed `/v1/completions`, which used to answer
+  200 and then send an error. `/v1/messages/count_tokens` still counts a prompt
+  that is too long, up to 16 times the context. A few tokenizer types are not
+  covered and are checked after tokenizing, as before.
+- Memory no longer grows each time a model is loaded again. The tokenizer kept
+  up to 3.5 MB per load on every thread that had used it. Tokenizing takes up to
+  twice the CPU time without that cache, about 0.1 s for a 400 KB prompt.
+- Streaming chat requests with images no longer hold the decoded pictures, up to
+  128 MiB each, while they wait for another reply to finish.
+- One client that reads streamed speech slowly, or stops reading, no longer
+  blocks other native audio models, or chat in the app. The server holds up to
+  128 MiB of unread audio for it and ends the stream after 180 seconds without a
+  read.
+- Audio uploads share a 512 MiB limit and get a 429 past it, instead of all
+  being held in memory while they wait to be decoded. An upload that sends
+  nothing for 60 seconds gets a 408.
+- `/v1/embeddings` stops work when the client disconnects, and requests past
+  `--max-queued` get a 429. Retries from clients that had given up used to pile up.
+- Installing a text model that is already installed is refused, with "already
+  holds an install. Remove it first." The C interface used to write over the
+  working files in place, which lost the model if the install was then cancelled.
+- The next install of a model removes the hidden, partly built copy that an
+  interrupted one left in the models folder, up to the size of the model.
+  Copies left by 0.18.0 or earlier are not removed, because nothing shows
+  whether they are in use. They are the `.<name>.staging.*` and
+  `.<name>.backup.*` folders in the models folder. A `.backup.` folder can be
+  the only copy of a model, so check that the model is there before deleting it.
+- A download stops soon after one of its files fails for good. It used to
+  fetch everything that was left first.
+- A background server that quits at startup (a port in use, a rejected option)
+  is reported as failed, with the end of its log. The app used to say it had
+  started, and showed a server that crashed later as running.
+- The app's API server keeps answering while image requests wait for a reply in
+  progress. Enough of them at once used to stall every request.
+- A model that a request loads into the app's API server follows that server's
+  prefix reuse setting. It always had reuse on.
+- ACP: an editor can open more than 32 chats in one run (the oldest idle one is
+  closed), and `session/close` is supported. An unknown session is answered
+  with error -32002 instead of -32602.
+- ACP: one very long chat no longer turns off file and terminal tools for every
+  chat until the agent restarts.
+- ACP: Stop works at once on a prompt that is waiting for another chat or for
+  the model to load.
+- ACP: reading a file over 1 MiB through the editor fails at once with the
+  reason, instead of a 30 second wait and a false timeout. A line range asked
+  for is now passed to the editor.
 
 ## [0.18.0] - 2026-12-20
 

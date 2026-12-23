@@ -16,6 +16,7 @@ mod json_value;
 mod reasoning;
 mod stop_matcher;
 mod structured_decoder;
+mod token_bound;
 mod tool_call;
 
 pub use chat_template::{ContentPart, FunctionDefinition, HistoricalToolCall, Message, Role};

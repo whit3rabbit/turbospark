@@ -258,7 +258,9 @@ pub(crate) fn library_name_of(store: &Store, model: &InstalledModel) -> String {
 /// Installs the catalog row named `alias` into `library`, This Mac for
 /// `None`. Where it lands is settled before the first request: a library that
 /// is not connected, one a newer TurboSpark wrote, or an alias another library
-/// holds fails here, before anything is downloaded.
+/// holds fails here, before anything is downloaded. So does an alias already
+/// installed at the destination (`catalog::install_text_into`, which refuses it
+/// for the CLI's library pulls and [`install_repo`] too).
 ///
 /// **IMMUTABLE-REVISION NETWORK RANGES RESUME.** Completed, SHA-256 checked
 /// ranges survive a failed or cancelled walk. Conversion and repacking still
@@ -393,12 +395,6 @@ pub(crate) fn install_repo(
         return result_json(&installed.model, &target);
     }
     let plan = InstallPlan::from_probe(alias, &report, sidecars);
-    if target.dir.join("manifest.json").is_file() {
-        return Err(StoreError::Io(format!(
-            "{} already holds an install",
-            target.dir.display()
-        )));
-    }
     on_stage(
         "failed or cancelled immutable-revision downloads reuse completed ranges; \
          conversion restarts, and pause keeps in-memory progress",

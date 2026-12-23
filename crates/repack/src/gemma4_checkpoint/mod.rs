@@ -24,6 +24,7 @@ mod narrow;
 pub(crate) mod ngram;
 mod orchestrate;
 mod shards;
+mod staging;
 mod vision;
 mod vision_clip;
 mod vision_deepseek_ocr;
@@ -139,8 +140,7 @@ pub use vision_siglip::{
     SIGLIP_SOURCE_PREFIXES,
 };
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
 use model_io::{ArchConfig, ModelFamily};
 
@@ -160,24 +160,21 @@ pub fn write_gemma4_install_streamed(
     quant: &Gemma4Quant,
     mut progress: impl FnMut(&str),
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let staging = sibling_work_dir(dir, "staging")?;
-    let result = (|| {
-        preserve_sidecars(dir, &staging)?;
-        write_gemma4_install_streamed_in_place(
-            &staging,
-            arch,
-            model_id,
-            shards,
-            quant,
-            None,
-            &mut progress,
-        )
-    })();
-    if let Err(error) = result {
-        let _ = std::fs::remove_dir_all(&staging);
-        return Err(error);
-    }
-    publish_staged_install(&staging, dir)?;
+    // Before the new staging directory: what an interrupted attempt left can
+    // be as large as the model, and this one needs the space.
+    staging::recover_abandoned(dir, &mut progress);
+    let staged = staging::StagedInstall::begin(dir)?;
+    preserve_sidecars(dir, &staged.path())?;
+    write_gemma4_install_streamed_in_place(
+        &staged.path(),
+        arch,
+        model_id,
+        shards,
+        quant,
+        None,
+        &mut progress,
+    )?;
+    staged.publish(dir)?;
     Ok(())
 }
 
@@ -481,8 +478,6 @@ fn write_gemma4_install_streamed_in_place(
     Ok(())
 }
 
-static WORK_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
-
 fn preserve_sidecars(dir: &Path, staging: &Path) -> Result<(), crate::WriterError> {
     if !dir.exists() {
         return Ok(());
@@ -514,56 +509,6 @@ fn preserve_sidecars(dir: &Path, staging: &Path) -> Result<(), crate::WriterErro
             detail: error.to_string(),
         })?;
     }
-    Ok(())
-}
-
-fn sibling_work_dir(dir: &Path, kind: &str) -> Result<PathBuf, crate::WriterError> {
-    let parent = dir.parent().unwrap_or_else(|| Path::new("."));
-    let name = dir
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("install");
-    loop {
-        let n = WORK_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(".{name}.{kind}.{}.{n}", std::process::id()));
-        match std::fs::create_dir(&candidate) {
-            Ok(()) => return Ok(candidate),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => {
-                return Err(crate::WriterError::Io {
-                    path: candidate.display().to_string(),
-                    detail: error.to_string(),
-                })
-            }
-        }
-    }
-}
-
-fn publish_staged_install(staging: &Path, dir: &Path) -> Result<(), crate::WriterError> {
-    if !dir.exists() {
-        return std::fs::rename(staging, dir).map_err(|error| crate::WriterError::Io {
-            path: dir.display().to_string(),
-            detail: error.to_string(),
-        });
-    }
-
-    let backup = sibling_work_dir(dir, "backup")?;
-    std::fs::remove_dir(&backup).map_err(|error| crate::WriterError::Io {
-        path: backup.display().to_string(),
-        detail: error.to_string(),
-    })?;
-    std::fs::rename(dir, &backup).map_err(|error| crate::WriterError::Io {
-        path: dir.display().to_string(),
-        detail: error.to_string(),
-    })?;
-    if let Err(error) = std::fs::rename(staging, dir) {
-        let _ = std::fs::rename(&backup, dir);
-        return Err(crate::WriterError::Io {
-            path: dir.display().to_string(),
-            detail: error.to_string(),
-        });
-    }
-    let _ = std::fs::remove_dir_all(backup);
     Ok(())
 }
 

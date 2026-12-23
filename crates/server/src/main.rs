@@ -190,9 +190,7 @@ fn open_real_model(
     if let Some(ref mcp) = args.mcp_config {
         eprintln!("  mcp config: {} (accepted, not honoured)", mcp.display());
     }
-    if let Some(queue) = turbospark_server::ChatModel::generation_queue(&model) {
-        queue.set_max_queued(args.max_queued);
-    }
+    apply_max_queued(args, &model);
     Ok(Arc::new(model))
 }
 
@@ -206,8 +204,17 @@ fn open_real_model(
         .to_string())
 }
 
+/// `--max-queued` on a model's own gate, generation or embedding alike.
+#[cfg(target_os = "macos")]
+fn apply_max_queued(args: &ModelArgs, model: &dyn turbospark_server::ChatModel) {
+    if let Some(queue) = model.generation_queue() {
+        queue.set_max_queued(args.max_queued);
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn open_real_encoder_model(
+    args: &ModelArgs,
     model_arg: &str,
 ) -> Result<Arc<dyn turbospark_server::ChatModel>, String> {
     let dir = catalog::resolve_model_arg(model_arg);
@@ -227,6 +234,7 @@ fn open_real_encoder_model(
         );
     }
     let model = turbospark_server::open_embedding_model(&dir, model_arg.to_string())?;
+    apply_max_queued(args, model.as_ref());
     eprintln!("embedding model open ({model_arg})");
     Ok(model)
 }
@@ -244,7 +252,7 @@ fn open_models_registry(
                 .iter()
                 .map(|model_arg| open_real_model(parsed, model_arg))
                 .collect::<Result<_, _>>()?;
-            models.push(open_real_encoder_model(emb_arg)?);
+            models.push(open_real_encoder_model(parsed, emb_arg)?);
             let registry = turbospark_server::registry::StaticRegistry::new(models)?;
             Ok(Arc::new(registry))
         }
@@ -285,7 +293,7 @@ fn open_models_registry(
                             .to_string(),
                     );
                 }
-                let emb_model = open_real_encoder_model(model_arg)?;
+                let emb_model = open_real_encoder_model(parsed, model_arg)?;
                 Ok(Arc::new(turbospark_server::registry::SingleModel::new(
                     emb_model,
                 )))
@@ -329,7 +337,7 @@ fn open_models_registry(
             }
         }
         (false, Some(emb_arg)) => {
-            let emb_model = open_real_encoder_model(emb_arg)?;
+            let emb_model = open_real_encoder_model(parsed, emb_arg)?;
             Ok(Arc::new(turbospark_server::registry::SingleModel::new(
                 emb_model,
             )))

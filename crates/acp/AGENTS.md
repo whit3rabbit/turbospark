@@ -18,7 +18,12 @@ record first. Root rules in `/AGENTS.md` still apply.
   `session/cancel` and client replies. All writes share one mutex. Engines
   must poll `TurnHost::cancelled`.
 - Frames are bounded (`max_frame_bytes`, 1 MiB). Keep `framing::read_frame`
-  from buffering an unbounded line.
+  from buffering an unbounded line. An oversized reply must still complete the
+  request it answers (`Frame::Oversized::reply_to`), or a tool waits out its
+  timeout.
+- Sessions are bounded by evicting the least recently used idle one. Only the
+  reader thread may mark a session busy or evict one (workers only clear
+  `busy`); that is what keeps a session with a prompt from being dropped.
 - Session records are written, never read back (`session/load` is not
   advertised). Dir 0700, files 0600. Add a quarantine path before adding a
   loader.

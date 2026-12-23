@@ -4,7 +4,8 @@
 //! liveness probe alone then reports that process as the daemon, and stop
 //! sends it SIGTERM and SIGKILL. These tests point the pid file at real
 //! child processes and check that only one whose executable is the server
-//! binary is signalled.
+//! binary is signalled. The last two start a stand-in server through
+//! `ts_daemon_start` and check that its exit is noticed.
 //!
 //! The store root is process-wide (`ts_store_root_set`), so every test holds
 //! one lock for its whole run.
@@ -20,7 +21,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use turbospark_ffi::{
-    abi, ts_daemon_status_json, ts_daemon_stop, ts_store_root_set, ts_string_free,
+    abi, ts_daemon_start, ts_daemon_status_json, ts_daemon_stop, ts_last_error, ts_store_root_set,
+    ts_string_free,
 };
 
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -89,6 +91,65 @@ fn exited_within(child: &mut Child, limit: Duration) -> bool {
     false
 }
 
+/// Makes `program` a copy of `/bin/sleep` that runs. macOS kills a copy of a
+/// system binary at launch while it keeps Apple's signature, so it is signed
+/// again, ad hoc. Run once here, which proves that and keeps the OS's check of
+/// a new executable out of the start's short grace.
+fn server_binary(program: &std::path::Path) {
+    fs::copy("/bin/sleep", program).unwrap();
+    if cfg!(target_os = "macos") {
+        let signed = Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(program)
+            .output()
+            .unwrap();
+        assert!(signed.status.success(), "{signed:?}");
+    }
+    assert!(Command::new(program).arg("0").status().unwrap().success());
+}
+
+/// Puts a stand-in server first on `PATH`, where `ts_daemon_start` looks once
+/// it finds none beside this test binary, and restores `PATH` when dropped. It
+/// is `/bin/sleep` under the server's name: a number runs it, any other
+/// argument makes it exit at once with an error.
+struct FakeServer(Option<std::ffi::OsString>);
+
+impl FakeServer {
+    fn install(fixture: &Fixture) -> Self {
+        let beside = std::env::current_exe().unwrap();
+        assert!(
+            !beside.with_file_name("turbospark-server").exists(),
+            "this test would start the real server"
+        );
+        let bin = fixture.base.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        server_binary(&bin.join("turbospark-server"));
+        let saved = std::env::var_os("PATH");
+        std::env::set_var("PATH", &bin);
+        Self(saved)
+    }
+}
+
+impl Drop for FakeServer {
+    fn drop(&mut self) {
+        match self.0.take() {
+            Some(path) => std::env::set_var("PATH", path),
+            None => std::env::remove_var("PATH"),
+        }
+    }
+}
+
+fn start(args: &str) -> Result<(), String> {
+    let args = CString::new(args).unwrap();
+    if unsafe { ts_daemon_start(args.as_ptr()) } == abi::TS_OK {
+        return Ok(());
+    }
+    let mut error = vec![0u8; 4096];
+    let len = unsafe { ts_last_error(error.as_mut_ptr().cast(), error.len()) };
+    error.truncate(len.min(4095));
+    Err(String::from_utf8_lossy(&error).into_owned())
+}
+
 fn status_running() -> bool {
     let mut out: *mut std::os::raw::c_char = ptr::null_mut();
     assert_eq!(unsafe { ts_daemon_status_json(&mut out) }, abi::TS_OK);
@@ -128,15 +189,68 @@ fn a_recycled_pid_is_not_signalled_by_stop() {
 fn a_process_running_the_server_binary_is_stopped() {
     let fixture = Fixture::new("server");
     let fake = fixture.base.join("turbospark-server");
-    fs::copy("/bin/sleep", &fake).unwrap();
+    server_binary(&fake);
     let mut server = spawn_sleep(&fake);
     fixture.write_pid(&server.0);
 
     assert!(status_running());
+    assert!(
+        server.0.try_wait().unwrap().is_none(),
+        "it exited by itself"
+    );
     assert_eq!(unsafe { ts_daemon_stop() }, abi::TS_OK);
     assert!(
         exited_within(&mut server.0, Duration::from_secs(5)),
         "the server process was not stopped"
     );
     assert!(!fixture.pid_file().exists());
+}
+
+/// A server that exits at startup (a taken port, a bad flag) is a child of
+/// this process, so it is a zombie rather than gone. The start must fail, and
+/// must not leave a status that says running.
+#[test]
+fn a_server_that_exits_at_startup_fails_the_start() {
+    let fixture = Fixture::new("early-exit");
+    let _server = FakeServer::install(&fixture);
+
+    let error = start(r#"["--no-such-flag"]"#).expect_err("the server exited at once");
+
+    assert!(error.contains("exited immediately"), "{error}");
+    assert!(!status_running());
+    assert!(!fixture.pid_file().exists(), "pid file of a dead server");
+}
+
+/// A server this process started and that crashes later reads as stopped, and
+/// the next start replaces it instead of answering "already running".
+#[test]
+fn a_server_that_crashes_later_reads_as_stopped_and_can_be_started_again() {
+    let fixture = Fixture::new("crash");
+    let _server = FakeServer::install(&fixture);
+    let pid = || -> String { fs::read_to_string(fixture.pid_file()).unwrap() };
+
+    start(r#"["30"]"#).unwrap();
+    assert!(status_running());
+    let first = pid();
+    // The pid file was just written by the start above, for a child of ours.
+    let killed = Command::new("/bin/kill")
+        .args(["-9", first.trim()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while status_running() {
+        assert!(
+            Instant::now() < deadline,
+            "a crashed server still reads as running"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    start(r#"["30"]"#).unwrap();
+    assert!(status_running());
+    assert_ne!(pid(), first, "the start did not launch a new server");
+    // Leaves nothing running, and proves stop still works on a child of ours.
+    assert_eq!(unsafe { ts_daemon_stop() }, abi::TS_OK);
+    assert!(!status_running());
 }

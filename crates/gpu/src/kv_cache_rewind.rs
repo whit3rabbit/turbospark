@@ -23,13 +23,25 @@ impl KvCacheManager {
     /// `sliding_window + max_prefill_chunk_tokens`, so the chunk budget is
     /// also the rewind budget. A ring that was never allowed to wrap
     /// (`capacity == max_context`) has no constraint at all.
+    ///
+    /// What was overwritten depends on the furthest position ever written,
+    /// not on the cursor, so once a ring has wrapped, rows already rewound
+    /// and not yet written again come off the budget. Checking each rewind
+    /// alone let several short turns in a row step back past the slack.
     pub fn max_safe_rewind(&self) -> usize {
         let mut budget = usize::MAX;
         for layer in 0..self.num_layers {
             if self.ring_capacity(layer) == 0 || self.capacity_tokens[layer] >= self.max_context {
                 continue;
             }
-            budget = budget.min(self.capacity_tokens[layer].saturating_sub(self.swa_window));
+            let capacity = self.capacity_tokens[layer];
+            let slack = capacity.saturating_sub(self.swa_window);
+            let already_back = if self.high_water > capacity {
+                self.high_water - self.position
+            } else {
+                0
+            };
+            budget = budget.min(slack.saturating_sub(already_back));
         }
         budget
     }
@@ -68,6 +80,7 @@ impl KvCacheManager {
     /// resident into the next turn.
     pub fn reset(&mut self) {
         self.position = 0;
+        self.high_water = 0;
         let page_size = page_size_bytes();
         let mut advised: Vec<*const std::ffi::c_void> = Vec::new();
         for layer in 0..self.num_layers {

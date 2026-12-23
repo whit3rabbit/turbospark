@@ -450,6 +450,47 @@ pub(crate) struct Planned {
 }
 
 pub(crate) fn plan(model: &AppState, request: &ChatCompletionRequest) -> Result<Planned, String> {
+    plan_within(model, request, 1)
+}
+
+/// How many context windows `count_tokens` will tokenize. A client asks for a
+/// count to learn how far over the context it is, so a prompt that is merely
+/// too long still gets one; far past this the encode only costs memory.
+const COUNTED_CONTEXTS: usize = 16;
+
+/// [`plan`] for a request that is only counted, never generated.
+pub(crate) fn plan_for_count(
+    model: &AppState,
+    request: &ChatCompletionRequest,
+) -> Result<Planned, String> {
+    plan_within(model, request, COUNTED_CONTEXTS)
+}
+
+/// Refuses a prompt that cannot fit in `contexts` context windows, before it
+/// is tokenized. Encoding costs hundreds of bytes per byte of text, so four
+/// 23 MB prompts to a 4,096-token model peaked at 12 GB and were then all
+/// refused. The bound is a floor on the token count, so this never refuses a
+/// prompt that would have fit; the exact check still follows the encode.
+pub(crate) fn check_prompt_size(
+    model: &dyn ChatModel,
+    prompt: &str,
+    contexts: usize,
+) -> Result<(), String> {
+    let at_least = model.tokenizer().min_token_count(prompt);
+    let max_context = model.max_context();
+    if at_least > contexts.saturating_mul(max_context as usize) {
+        return Err(format!(
+            "prompt needs at least {at_least} tokens, exceeding the {max_context}-token context"
+        ));
+    }
+    Ok(())
+}
+
+fn plan_within(
+    model: &AppState,
+    request: &ChatCompletionRequest,
+    contexts: usize,
+) -> Result<Planned, String> {
     let mut messages: Vec<Message> = request.messages.iter().filter_map(to_message).collect();
 
     // IMAGES, before anything is rendered: the splice needs each one's
@@ -606,21 +647,22 @@ pub(crate) fn plan(model: &AppState, request: &ChatCompletionRequest) -> Result<
     }
 
     let reasoning = reasoning_effort(request, model.default_reasoning())?;
-    let mut prompt_ids = if tools.is_empty() {
-        let prompt = model
+    let prompt = if tools.is_empty() {
+        model
             .tokenizer()
             .apply_chat_template_with_reasoning(&messages, reasoning)
-            .map_err(|e| e.to_string())?;
-        // `add_bos` is false on purpose: the Gemma template emits the literal
-        // `<bos>` mark itself, so encoding with a BOS prefix would double it
-        // (the CLI's proven path does the same).
-        model.tokenizer().encode(&prompt, false)
     } else {
         model
             .tokenizer()
-            .encode_generic_tool_chat(&messages, &tools, reasoning)
-            .map_err(|e| e.to_string())?
-    };
+            .render_generic_tool_chat(&messages, &tools, reasoning)
+    }
+    .map_err(|e| e.to_string())?;
+    check_prompt_size(model.as_ref(), &prompt, contexts)?;
+    // `add_bos` is false on purpose: the Gemma template emits the literal
+    // `<bos>` mark itself, so encoding with a BOS prefix would double it
+    // (the CLI's proven path does the same).
+    let mut prompt_ids = model.tokenizer().encode(&prompt, false);
+    drop(prompt);
 
     let mut config = build_config(request)?;
     config.rate = model.rate_control();

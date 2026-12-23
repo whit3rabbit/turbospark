@@ -18,6 +18,31 @@ fn end_turn() -> impl Fn(
     }
 }
 
+/// The v1 spec's answer for a session that is not active: "resource not
+/// found", with the id echoed.
+fn assert_unknown_session(r: &Value, sid: &str) {
+    assert_eq!(r["error"]["code"], -32002, "{r}");
+    assert_eq!(r["error"]["data"]["sessionId"], sid, "{r}");
+}
+
+/// An engine whose turn echoes the prompt, or for "hold" streams one chunk
+/// and then runs until it is cancelled.
+fn holding() -> impl Fn(
+    &turbospark_acp::TurnRequest,
+    &mut dyn turbospark_acp::TurnHost,
+) -> Result<StopReason, String>
+       + Send
+       + Sync {
+    |req, h| {
+        let last = req.history.last().unwrap().text.clone();
+        h.text_delta(&last);
+        while last == "hold" && !h.cancelled() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(StopReason::EndTurn)
+    }
+}
+
 #[test]
 fn initialize_negotiates_and_session_new_requires_it() {
     let t = Tmp::new("init");
@@ -28,6 +53,10 @@ fn initialize_negotiates_and_session_new_requires_it() {
     let r = c.initialize(false, false);
     assert_eq!(r["result"]["protocolVersion"], 1);
     assert_eq!(r["result"]["agentCapabilities"]["loadSession"], false);
+    assert_eq!(
+        r["result"]["agentCapabilities"]["sessionCapabilities"],
+        json!({"close": {}})
+    );
     assert_eq!(r["result"]["authMethods"], json!([]));
     // Authentication is not offered.
     let id = c.request("authenticate", json!({"methodId": "x"}));
@@ -140,7 +169,7 @@ fn bad_prompts_are_refused() {
         "session/prompt",
         json!({"sessionId":"sess_nope","prompt":[]}),
     );
-    assert_eq!(c.response(id)["error"]["code"], -32602);
+    assert_unknown_session(&c.response(id), "sess_nope");
     c.close().unwrap();
 }
 
@@ -319,5 +348,87 @@ fn engine_tool_call_limit_is_enforced() {
         .map(|u| u["content"]["text"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(texts, ["errs=2"]);
+    c.close().unwrap();
+}
+
+#[test]
+fn opening_sessions_past_the_limit_drops_the_least_recently_used_idle_one() {
+    let t = Tmp::new("lru");
+    let ws = t.ws();
+    let ws = ws.to_str().unwrap();
+    let mut cfg = cfg_in(&t.0);
+    cfg.max_sessions = 3;
+    let mut c = start(cfg, holding());
+    c.initialize(false, false);
+    let busy = c.new_session(ws);
+    let used = c.new_session(ws);
+    let idle = c.new_session(ws);
+    // The oldest session is generating, and the second was used after the
+    // third was opened, so the third is the one to drop.
+    let running = c.prompt(&busy, "hold");
+    let id = c.prompt(&used, "one");
+    assert_eq!(c.response(id)["result"]["stopReason"], "end_turn");
+    let fourth = c.new_session(ws);
+
+    let id = c.prompt(&idle, "still there?");
+    assert_unknown_session(&c.response(id), &idle);
+    for sid in [&used, &fourth] {
+        let id = c.prompt(sid, "two");
+        assert_eq!(c.response(id)["result"]["stopReason"], "end_turn");
+    }
+    // The dropped session keeps its record.
+    assert!(t.0.join("state").join(format!("{idle}.json")).exists());
+
+    // Far past the limit, new sessions still open.
+    for _ in 0..40 {
+        c.new_session(ws);
+    }
+    // The running prompt was never touched.
+    c.notify("session/cancel", json!({"sessionId": busy}));
+    assert_eq!(c.response(running)["result"]["stopReason"], "cancelled");
+    c.close().unwrap();
+}
+
+#[test]
+fn a_session_with_a_running_prompt_is_never_dropped() {
+    let t = Tmp::new("allbusy");
+    let ws = t.ws();
+    let ws = ws.to_str().unwrap();
+    let mut cfg = cfg_in(&t.0);
+    cfg.max_sessions = 2;
+    let mut c = start(cfg, holding());
+    c.initialize(false, false);
+    let (a, b) = (c.new_session(ws), c.new_session(ws));
+    let (ra, rb) = (c.prompt(&a, "hold"), c.prompt(&b, "hold"));
+    let id = c.request("session/new", json!({"cwd": ws}));
+    let r = c.response(id);
+    assert_eq!(r["error"]["code"], -32602, "{r}");
+    // Once one of them ends there is room again.
+    c.notify("session/cancel", json!({"sessionId": a}));
+    assert_eq!(c.response(ra)["result"]["stopReason"], "cancelled");
+    c.new_session(ws);
+    c.notify("session/cancel", json!({"sessionId": b}));
+    assert_eq!(c.response(rb)["result"]["stopReason"], "cancelled");
+    c.close().unwrap();
+}
+
+#[test]
+fn session_close_cancels_the_prompt_and_frees_the_session() {
+    let t = Tmp::new("sessclose");
+    let ws = t.ws();
+    let mut c = start(cfg_in(&t.0), holding());
+    c.initialize(false, false);
+    let sid = c.new_session(ws.to_str().unwrap());
+    let running = c.prompt(&sid, "hold");
+    let id = c.request("session/close", json!({"sessionId": sid}));
+    assert_eq!(c.response(id)["result"], json!({}));
+    assert_eq!(c.response(running)["result"]["stopReason"], "cancelled");
+    let id = c.prompt(&sid, "again");
+    assert_unknown_session(&c.response(id), &sid);
+    // Closing what is not open succeeds.
+    let id = c.request("session/close", json!({"sessionId": sid}));
+    assert_eq!(c.response(id)["result"], json!({}));
+    let id = c.request("session/close", json!({}));
+    assert_eq!(c.response(id)["error"]["code"], -32602);
     c.close().unwrap();
 }

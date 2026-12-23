@@ -7,15 +7,18 @@
 //! rather than silently ignored.
 
 use std::convert::Infallible;
+use std::io;
 use std::sync::Arc;
+use std::time::Duration;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{FromRequest, Multipart, Query, Request, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_stream::wrappers::ReceiverStream;
+use tokio_stream::StreamExt;
 use turbospark_audio::conversion::{to_mono_resampled, MonoResampleStrategy};
 use turbospark_audio::error::AudioError as WavError;
 use turbospark_audio::resample::SincHannOptions;
@@ -145,21 +148,103 @@ impl Params {
     }
 }
 
-fn multipart_error(e: axum::extract::multipart::MultipartError) -> Response {
-    let status = e.status();
-    let message = if status == StatusCode::PAYLOAD_TOO_LARGE {
+/// How long an upload may send nothing. It holds its share of the upload
+/// budget meanwhile, so a few hung clients would otherwise refuse every other
+/// upload until they went away.
+const UPLOAD_STALL: Duration = Duration::from_secs(60);
+
+fn without_stalls(body: Body, limit: Duration) -> Body {
+    let frames = body.into_data_stream();
+    Body::from_stream(futures::stream::unfold(
+        frames,
+        move |mut frames| async move {
+            let next = match tokio::time::timeout(limit, frames.next()).await {
+                Ok(next) => next?.map_err(io::Error::other),
+                Err(_) => Err(io::Error::from(io::ErrorKind::TimedOut)),
+            };
+            Some((next, frames))
+        },
+    ))
+}
+
+/// Whether reading a body failed because of [`without_stalls`].
+fn stalled(error: &(dyn std::error::Error + 'static)) -> bool {
+    let mut cause = Some(error);
+    while let Some(e) = cause {
+        if e.downcast_ref::<io::Error>()
+            .is_some_and(|e| e.kind() == io::ErrorKind::TimedOut)
+        {
+            return true;
+        }
+        cause = e.source();
+    }
+    false
+}
+
+fn stalled_response() -> Response {
+    error(
+        StatusCode::REQUEST_TIMEOUT,
+        "the upload stopped before it was complete",
+        None,
+    )
+}
+
+fn too_large() -> Response {
+    error(
+        StatusCode::PAYLOAD_TOO_LARGE,
         format!(
             "request body too large; audio uploads are limited to {} MiB",
             MAX_AUDIO_UPLOAD_BYTES / (1024 * 1024)
-        )
-    } else {
-        e.body_text()
-    };
-    error(status, message, None)
+        ),
+        None,
+    )
 }
 
-/// The WAV bytes and options of a request, from either encoding.
-async fn read_input(state: &ServerState, request: Request) -> Result<(Params, Vec<u8>), Response> {
+fn multipart_error(e: axum::extract::multipart::MultipartError) -> Response {
+    if stalled(&e) {
+        return stalled_response();
+    }
+    match e.status() {
+        StatusCode::PAYLOAD_TOO_LARGE => too_large(),
+        status => error(status, e.body_text(), None),
+    }
+}
+
+/// The options a transcription cannot run without, checked as soon as they are
+/// known: before the body for a raw upload, and at the file part for a
+/// multipart one whose fields come first.
+fn check_params(audio: &AudioState, params: &Params) -> Result<String, Response> {
+    let Some(model) = params.model.clone().filter(|m| !m.is_empty()) else {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "model is required",
+            Some("model"),
+        ));
+    };
+    if params.stream && params.asynchronous {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "stream and async cannot be combined",
+            Some("stream"),
+        ));
+    }
+    audio.model_for(&model, AudioTask::SpeechToText)?;
+    Ok(model)
+}
+
+/// The WAV bytes and options of a request, from either encoding, and the
+/// upload's share of the budget, which lives as long as the bytes do.
+async fn read_input(
+    audio: &AudioState,
+    state: &ServerState,
+    request: Request,
+) -> Result<(Params, Bytes, OwnedSemaphorePermit), Response> {
+    let declared = request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok());
+    let request = request.map(|body| without_stalls(body, UPLOAD_STALL));
     let content_type = request
         .headers()
         .get(header::CONTENT_TYPE)
@@ -169,10 +254,11 @@ async fn read_input(state: &ServerState, request: Request) -> Result<(Params, Ve
     let mut params = Params::default();
 
     if content_type.starts_with("multipart/form-data") {
+        let budget = audio.reserve_upload(declared)?;
         let mut multipart = Multipart::from_request(request, state)
             .await
             .map_err(|e| error(StatusCode::BAD_REQUEST, e.body_text(), None))?;
-        let mut file: Option<Vec<u8>> = None;
+        let mut file: Option<Bytes> = None;
         while let Some(field) = multipart.next_field().await.map_err(multipart_error)? {
             let name = field.name().unwrap_or("").to_string();
             if name == "file" {
@@ -183,7 +269,12 @@ async fn read_input(state: &ServerState, request: Request) -> Result<(Params, Ve
                         Some("file"),
                     ));
                 }
-                file = Some(field.bytes().await.map_err(multipart_error)?.to_vec());
+                // A client may send `model` after the file, so its absence
+                // is not an error yet.
+                if params.model.is_some() {
+                    check_params(audio, &params)?;
+                }
+                file = Some(field.bytes().await.map_err(multipart_error)?);
             } else {
                 let value = field.text().await.map_err(multipart_error)?;
                 params.set(&name, &value)?;
@@ -196,7 +287,7 @@ async fn read_input(state: &ServerState, request: Request) -> Result<(Params, Ve
                 Some("file"),
             )
         })?;
-        return Ok((params, file));
+        return Ok((params, file, budget));
     }
 
     let raw_ok = content_type.is_empty()
@@ -221,19 +312,18 @@ async fn read_input(state: &ServerState, request: Request) -> Result<(Params, Ve
     for (name, value) in pairs {
         params.set(&name, &value)?;
     }
+    check_params(audio, &params)?;
+    let budget = audio.reserve_upload(declared)?;
     let body = axum::body::to_bytes(request.into_body(), MAX_AUDIO_UPLOAD_BYTES)
         .await
-        .map_err(|_| {
-            error(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                format!(
-                    "request body too large; audio uploads are limited to {} MiB",
-                    MAX_AUDIO_UPLOAD_BYTES / (1024 * 1024)
-                ),
-                None,
-            )
+        .map_err(|e| {
+            if stalled(&e) {
+                stalled_response()
+            } else {
+                too_large()
+            }
         })?;
-    Ok((params, body.to_vec()))
+    Ok((params, body, budget))
 }
 
 /// WAV bytes to the mono 16 kHz f32 every runner takes. CPU-bound, so callers
@@ -276,7 +366,8 @@ pub(crate) fn decode_wav_16k(bytes: &[u8]) -> Result<Vec<f32>, (StatusCode, Stri
 
 pub(crate) async fn decode_blocking(
     slots: &Arc<Semaphore>,
-    bytes: Vec<u8>,
+    bytes: Bytes,
+    budget: OwnedSemaphorePermit,
 ) -> Result<Vec<f32>, Response> {
     // The semaphore is never closed, so acquire only fails if that changes.
     let permit = slots.clone().acquire_owned().await.map_err(|_| {
@@ -289,7 +380,7 @@ pub(crate) async fn decode_blocking(
     // The permit moves into the blocking task: a client that disconnects
     // drops this future but not the decode, which keeps its memory until done.
     tokio::task::spawn_blocking(move || {
-        let _permit = permit;
+        let _permits = (permit, budget);
         decode_wav_16k(&bytes)
     })
     .await
@@ -418,24 +509,15 @@ pub(crate) async fn transcriptions(State(state): State<ServerState>, request: Re
 }
 
 async fn run(audio: AudioState, state: ServerState, request: Request) -> Response {
-    let (params, bytes) = match read_input(&state, request).await {
+    let (params, bytes, budget) = match read_input(&audio, &state, request).await {
         Ok(v) => v,
         Err(r) => return r,
     };
-    let Some(model) = params.model.clone().filter(|m| !m.is_empty()) else {
-        return error(StatusCode::BAD_REQUEST, "model is required", Some("model"));
+    let model = match check_params(&audio, &params) {
+        Ok(m) => m,
+        Err(r) => return r,
     };
-    if params.stream && params.asynchronous {
-        return error(
-            StatusCode::BAD_REQUEST,
-            "stream and async cannot be combined",
-            Some("stream"),
-        );
-    }
-    if let Err(r) = audio.model_for(&model, AudioTask::SpeechToText) {
-        return r;
-    }
-    let samples = match decode_blocking(&audio.decode_slots, bytes).await {
+    let samples = match decode_blocking(&audio.decode_slots, bytes, budget).await {
         Ok(s) => s,
         Err(r) => return r,
     };
@@ -581,7 +663,12 @@ mod decode_gate_tests {
         let held = slots.clone().acquire_owned().await.unwrap();
         let task = {
             let slots = slots.clone();
-            tokio::spawn(async move { decode_blocking(&slots, tiny_wav()).await.is_ok() })
+            tokio::spawn(async move {
+                let budget = Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap();
+                decode_blocking(&slots, tiny_wav().into(), budget)
+                    .await
+                    .is_ok()
+            })
         };
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(
@@ -595,5 +682,33 @@ mod decode_gate_tests {
             .unwrap();
         assert!(ok, "the tiny WAV must decode once admitted");
         assert_eq!(slots.available_permits(), 1, "the decode slot leaked");
+    }
+
+    /// A client that stops mid-upload gives its budget back as a 408, from
+    /// either encoding, and is not mistaken for one that sent too much.
+    #[tokio::test]
+    async fn an_upload_that_stops_is_cut_off_and_named() {
+        let hung = || {
+            let sent = futures::stream::iter([Ok::<_, io::Error>(Bytes::from_static(b"--b\r\n"))]);
+            let body = Body::from_stream(sent.chain(futures::stream::pending()));
+            without_stalls(body, Duration::from_millis(50))
+        };
+        let raw = axum::body::to_bytes(hung(), 1024).await.unwrap_err();
+        assert!(stalled(&raw));
+
+        let request = Request::builder()
+            .header(header::CONTENT_TYPE, "multipart/form-data; boundary=b")
+            .body(hung())
+            .unwrap();
+        let mut multipart = Multipart::from_request(request, &()).await.unwrap();
+        let failure = multipart.next_field().await.expect_err("the body hangs");
+        assert_eq!(
+            multipart_error(failure).status(),
+            StatusCode::REQUEST_TIMEOUT
+        );
+
+        let long = Body::from(vec![0u8; 2048]);
+        let over = axum::body::to_bytes(long, 1024).await.unwrap_err();
+        assert!(!stalled(&over), "an oversized body stays a 413");
     }
 }

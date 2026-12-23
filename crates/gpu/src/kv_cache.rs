@@ -55,6 +55,10 @@ pub struct KvCacheManager {
     kinds: Vec<LayerKind>,
     capacity_tokens: Vec<usize>,
     position: usize,
+    /// One past the furthest position written since the last reset. A ring
+    /// keeps rows by this, not by the cursor, so [`Self::max_safe_rewind`]
+    /// charges successive rewinds against it.
+    high_water: usize,
     /// The sliding window the SWA ring layers are read over, kept only so
     /// [`Self::max_safe_rewind`] can derive the ring's slack. Zero when the
     /// model has no SWA layers.
@@ -246,6 +250,7 @@ impl KvCacheManager {
             kinds,
             capacity_tokens,
             position: 0,
+            high_water: 0,
             swa_window: sliding_window.unwrap_or(config.sliding_window as usize),
             quant,
             tables,
@@ -394,6 +399,7 @@ impl KvCacheManager {
             "advance would exceed max_context"
         );
         self.position += count;
+        self.high_water = self.high_water.max(self.position);
     }
 
     fn validate_range(&self, start: usize, count: usize) {

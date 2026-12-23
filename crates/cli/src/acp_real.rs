@@ -21,9 +21,10 @@
 //!   `turbospark-server` uses) and the splicer's allowlist is exactly those
 //!   names, so a parsed call comes back as a `ToolReq`. Executing it, the
 //!   permission gate and the round caps live in `acp_engine.rs`; nothing here
-//!   runs a tool. A checkpoint whose template cannot render tools falls back
-//!   to the text-only prompt for the rest of the process, with a note on
-//!   stderr; it never gets a tool call it could not have been offered.
+//!   runs a tool. A checkpoint whose template cannot render tools (decided once,
+//!   at open, on a small fixed conversation) gets the text-only prompt for the
+//!   rest of the process, with a note on stderr; it never gets a tool call it
+//!   could not have been offered.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -44,8 +45,7 @@ use crate::generate::{clamp_max_new, map_reasoning_effort, open_session, render_
 pub struct RealBackend {
     session: Session,
     request: InvocationRequest,
-    /// False once the checkpoint's template failed to render the tools.
-    tools_render: bool,
+    prompter: Prompter,
     // Declared last: dropped after the session, so the model is unmapped
     // before another process can take the lock.
     _lock: ModelLock,
@@ -91,10 +91,11 @@ impl RealBackend {
         // the last one; a divergent turn re-prefills and is byte-identical to
         // a cold run (`runtime::kv_prefix`), same as `--chat`.
         session.runner.set_prefix_reuse(true);
+        let prompter = Prompter::probe(&session.tokenizer, map_reasoning_effort(request.reasoning));
         Ok(RealBackend {
             session,
             request,
-            tools_render: true,
+            prompter,
             _lock: lock,
         })
     }
@@ -161,6 +162,93 @@ fn render(
     }
 }
 
+/// Builds the prompt of a turn, and holds the one fact about the checkpoint
+/// that needs: whether its chat template can render tools.
+struct Prompter {
+    tools_render: bool,
+    reasoning: tokenizer::ReasoningEffort,
+}
+
+impl Prompter {
+    /// Asks the template with a small fixed conversation: a prompt, a call and
+    /// its result. Never with a user's conversation, whose render also fails
+    /// for being too long, which says nothing about tool support and must not
+    /// take the tools away from every session in the process.
+    fn probe(tokenizer: &tokenizer::MfTokenizer, reasoning: tokenizer::ReasoningEffort) -> Self {
+        let round = to_tokenizer(&[
+            ChatMsg::User("hi".to_string()),
+            ChatMsg::Assistant {
+                text: "ok".to_string(),
+                calls: vec![ToolReq {
+                    id: "call_1".to_string(),
+                    name: "list_dir".to_string(),
+                    args: serde_json::json!({"path": "."}),
+                }],
+            },
+            ChatMsg::Tool {
+                call_id: "call_1".to_string(),
+                name: "list_dir".to_string(),
+                text: "a.txt".to_string(),
+            },
+        ]);
+        let probed = render(tokenizer, &round, Some(&tool_definitions()), reasoning);
+        if let Err(e) = &probed {
+            eprintln!(
+                "turbospark-acp-agent: this checkpoint's chat template cannot render tools \
+                 ({e}); continuing text-only"
+            );
+        }
+        Prompter {
+            tools_render: probed.is_ok(),
+            reasoning,
+        }
+    }
+
+    /// The prompt ids for `turn`, trimmed oldest first to fit `max_context`,
+    /// and whether the tools were offered in it.
+    fn build(
+        &self,
+        tokenizer: &tokenizer::MfTokenizer,
+        turn: &[TokMessage],
+        tools: bool,
+        max_context: u32,
+    ) -> Result<(Vec<i32>, bool), String> {
+        let use_tools = tools && self.tools_render;
+        let defs = tool_definitions();
+        let defs = use_tools.then_some(defs.as_slice());
+        // A slice that does not render, for one because it is over the
+        // renderer's size bound, counts as too long: trimming goes on.
+        let measure =
+            |messages: &[TokMessage]| match render(tokenizer, messages, defs, self.reasoning) {
+                Ok(ids) => ids.len() as u64,
+                Err(_) => u64::MAX,
+            };
+        let fitted = window_fit::fit_conversation_window(turn, false, max_context as u64, measure);
+        if !fitted.has_room_for_generation() {
+            if fitted.measured_length() == u64::MAX {
+                return Err("the conversation failed to render through the chat template".into());
+            }
+            return Err(format!(
+                "the message needs {} tokens and does not fit the context of {max_context}",
+                fitted.measured_length(),
+            ));
+        }
+        // Trimming drops the oldest turns first, which can leave a tool result
+        // whose call was dropped at the front; a template rejects that orphan.
+        let retained = fitted.retained_turns();
+        let orphans = retained
+            .iter()
+            .take_while(|m| m.role == TokRole::Tool)
+            .count();
+        let retained = &retained[orphans..];
+        if retained.is_empty() {
+            return Err("the conversation does not fit the context window".to_string());
+        }
+        let ids = render(tokenizer, retained, defs, self.reasoning)?;
+        Ok((ids, use_tools))
+    }
+}
+
 impl ChatBackend for RealBackend {
     fn generate(
         &mut self,
@@ -174,56 +262,11 @@ impl ChatBackend for RealBackend {
         if turn.is_empty() {
             return Err("the conversation has no user or assistant message".to_string());
         }
-        let reasoning = map_reasoning_effort(self.request.reasoning);
-        let defs = tool_definitions();
-        // Tools are offered only while the checkpoint's template renders them.
-        // The first render of this turn is the probe: if it fails, fall back
-        // to text-only for good and say so once.
-        if tools && self.tools_render {
-            if let Err(e) = render(&self.session.tokenizer, &turn, Some(&defs), reasoning) {
-                eprintln!(
-                    "turbospark-acp-agent: this checkpoint's chat template cannot render tools \
-                     ({e}); continuing text-only"
-                );
-                self.tools_render = false;
-            }
-        }
-        let use_tools = tools && self.tools_render;
+        let reasoning = self.prompter.reasoning;
         let session = &mut self.session;
-        let defs_ref = use_tools.then_some(defs.as_slice());
-        let measure = |messages: &[TokMessage]| match render(
-            &session.tokenizer,
-            messages,
-            defs_ref,
-            reasoning,
-        ) {
-            Ok(ids) => ids.len() as u64,
-            Err(_) => u64::MAX,
-        };
-        let fitted =
-            window_fit::fit_conversation_window(&turn, false, session.max_context as u64, measure);
-        if !fitted.has_room_for_generation() {
-            if fitted.measured_length() == u64::MAX {
-                return Err("the conversation failed to render through the chat template".into());
-            }
-            return Err(format!(
-                "the message needs {} tokens and does not fit the context of {}",
-                fitted.measured_length(),
-                session.max_context
-            ));
-        }
-        // Trimming drops the oldest turns first, which can leave a tool result
-        // whose call was dropped at the front; a template rejects that orphan.
-        let mut retained: Vec<TokMessage> = fitted.retained_turns().to_vec();
-        let orphans = retained
-            .iter()
-            .take_while(|m| m.role == TokRole::Tool)
-            .count();
-        retained.drain(..orphans);
-        if retained.is_empty() {
-            return Err("the conversation does not fit the context window".to_string());
-        }
-        let prompt_ids = render(&session.tokenizer, &retained, defs_ref, reasoning)?;
+        let (prompt_ids, use_tools) =
+            self.prompter
+                .build(&session.tokenizer, &turn, tools, session.max_context)?;
         let max_new = clamp_max_new(session, &self.request, prompt_ids.len())?;
 
         let config = GenerationConfig {
@@ -310,5 +353,79 @@ impl ChatBackend for RealBackend {
             RtStop::MaxTokens => Finish::MaxTokens,
             _ => Finish::EndTurn,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokenizer::{MfTokenizer, ReasoningEffort};
+
+    fn fixture(name: &str) -> MfTokenizer {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../tokenizer/tests/fixtures")
+            .join(name);
+        MfTokenizer::load_from_dir(&dir).unwrap()
+    }
+
+    #[test]
+    fn a_history_too_long_to_render_is_trimmed_and_keeps_its_tools() {
+        let tokenizer = fixture("ChatMLTokenizer");
+        let prompter = Prompter::probe(&tokenizer, ReasoningEffort::Off);
+        // Over the renderer's 1 MiB bound, so the whole history cannot render.
+        let long = to_tokenizer(&[
+            ChatMsg::User("x ".repeat(600 * 1024)),
+            ChatMsg::Assistant {
+                text: "done".to_string(),
+                calls: Vec::new(),
+            },
+            ChatMsg::User("what now".to_string()),
+        ]);
+        let whole = render(
+            &tokenizer,
+            &long,
+            Some(&tool_definitions()),
+            ReasoningEffort::Off,
+        );
+        assert!(whole.is_err(), "the premise: this history does not render");
+
+        let (ids, offered) = prompter.build(&tokenizer, &long, true, 4096).unwrap();
+        assert!(offered, "the long history turned the tools off");
+        let text = tokenizer.decode(&ids, false);
+        assert!(text.contains("edit_file"), "{text}");
+        assert!(text.contains("what now"), "{text}");
+
+        // And so does the next session's short prompt.
+        let short = to_tokenizer(&[ChatMsg::User("hello".to_string())]);
+        let (_, offered) = prompter.build(&tokenizer, &short, true, 4096).unwrap();
+        assert!(offered, "the tools stayed off for a later session");
+    }
+
+    #[test]
+    fn a_template_that_cannot_render_tools_is_text_only() {
+        // This fixture has no chat template to render tools with.
+        let tokenizer = fixture("GemmaTokenizer");
+        let prompter = Prompter::probe(&tokenizer, ReasoningEffort::Off);
+        let turn = to_tokenizer(&[ChatMsg::User("hello".to_string())]);
+        let (ids, offered) = prompter.build(&tokenizer, &turn, true, 4096).unwrap();
+        assert!(!offered);
+        assert!(!ids.is_empty());
+    }
+
+    /// The probe replays a whole tool round, so it must not be stricter than
+    /// the templates it is meant to accept.
+    #[test]
+    fn the_probe_accepts_the_tool_templates_in_the_repository() {
+        for name in [
+            "ChatMLTokenizer",
+            "Mistral5Tokenizer",
+            "MuseGlimmer15Tokenizer",
+            "ReasoningEffortTokenizer",
+        ] {
+            assert!(
+                Prompter::probe(&fixture(name), ReasoningEffort::Off).tools_render,
+                "{name}"
+            );
+        }
     }
 }

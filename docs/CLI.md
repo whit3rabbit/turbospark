@@ -740,7 +740,7 @@ unimplemented and uses `GET /health` for liveness.
 | `--pool-size` | positive integer | `1` | how many independent runners to open of `--model`'s ONE install; N > 1 serves N concurrent generations behind one public id, routed to the least-busy member. Each member pays the load guard on its own, so one that does not fit refuses at startup |
 | `--session-slots` | positive integer | `1` | concurrent conversation KV states maintained in pool |
 | `--max-concurrent-requests` | positive integer | `1` | alias for `--session-slots` (omlx compatibility) |
-| `--max-queued` | integer, `0` = no limit | `64` | requests allowed to wait behind the active generation per runner; past it a request gets 429 with `Retry-After: 2` instead of queueing |
+| `--max-queued` | integer, `0` = no limit | `64` | requests allowed to wait behind the active generation per runner, or behind the running batches of an embedding model; past it a request gets 429 with `Retry-After: 2` instead of queueing |
 | `--hf-endpoint` | url | unset, `$HF_ENDPOINT` | Hugging Face mirror endpoint (e.g. `https://hf-mirror.com`) |
 | `--paged-ssd-cache-dir` | path | none | tiered KV SSD cache directory hint (omlx compatibility) |
 | `--hot-cache-max-size` | string | none | in-memory hot cache size hint, e.g. `20%` (omlx compatibility) |

@@ -871,6 +871,143 @@ fn an_install_without_a_library_installs_into_this_mac() {
     assert!(hub.connections() > 0);
 }
 
+/// Every file under `dir` with its inode, modification time and bytes, so a
+/// file that was deleted and rewritten differs even with equal bytes.
+#[cfg(target_os = "macos")]
+fn snapshot(dir: &Path) -> BTreeMap<PathBuf, (u64, std::time::SystemTime, Vec<u8>)> {
+    let mut found = BTreeMap::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(at) = stack.pop() {
+        for entry in fs::read_dir(&at).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let meta = fs::metadata(&path).unwrap();
+            let bytes = fs::read(&path).unwrap();
+            found.insert(path, (meta.ino(), meta.modified().unwrap(), bytes));
+        }
+    }
+    found
+}
+
+/// Installing an alias that is already installed is refused, by the curated
+/// and the repository entry points alike, in This Mac and in a library, with
+/// every file of the working install untouched. The walk writes in place, so
+/// going ahead would destroy it, under any session that has it mapped.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_installed_alias_is_refused_and_its_files_are_untouched() {
+    let fx = Fixture::new("twice");
+    let id = fx.add_library("T7");
+    let hub = Hub::start({
+        let mut repos = curated_repos(TEXT);
+        repos.push(owner_model());
+        repos
+    });
+    let watch = Watch::new();
+    let in_library = library(&id);
+    type Install = fn(&str, Option<&str>, &Watch) -> Reply;
+    // One alias per place: an alias lives in one library only.
+    let cases: [(Install, &str, Option<&str>, PathBuf); 3] = [
+        (
+            install_curated,
+            TEXT,
+            None,
+            fx.home.join("models/text/tinyllama.gturbo"),
+        ),
+        (
+            install_repo,
+            "mine",
+            None,
+            fx.home.join("models/text/mine.gturbo"),
+        ),
+        (
+            install_repo,
+            "theirs",
+            Some(&in_library),
+            fx.root("T7").join("text/theirs.gturbo"),
+        ),
+    ];
+    for (install, alias, options, dir) in cases {
+        install(alias, options, &watch).ok();
+        let (files, rows) = (snapshot(&dir), fx.recorded());
+        assert!(files.contains_key(&dir.join("model_weights.bin")));
+        let requests = hub.connections();
+
+        let again = install(alias, options, &watch);
+
+        assert_eq!(again.code, abi::TS_ERR_GENERATE, "{alias}: {}", again.error);
+        assert!(
+            again.error.contains("already holds an install"),
+            "{alias}: {}",
+            again.error
+        );
+        assert!(again.text.is_none());
+        assert!(snapshot(&dir) == files, "{alias}: the install was touched");
+        assert_eq!(fx.recorded(), rows, "{alias}");
+        if alias == TEXT {
+            // A repository install probes first, a curated row asks nothing.
+            assert_eq!(hub.connections(), requests);
+        }
+    }
+}
+
+/// The refusal is for finished installs only: a walk cancelled part way holds
+/// no manifest, and the same call picks it up where it stopped.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_cancelled_install_is_resumed_by_the_same_call() {
+    let fx = Fixture::new("resume");
+    let _hub = Hub::start(vec![owner_model()]);
+    let dir = fx.home.join("models/text/mine.gturbo");
+    let watch = Watch::at("layer 0 written", || {
+        assert_eq!(unsafe { ts_install_cancel() }, 1);
+    });
+
+    let ended = install_repo("mine", None, &watch);
+
+    assert!(ended.error.contains("cancelled"), "{}", ended.error);
+    assert!(dir.join("tokenizer.json").is_file(), "nothing was left");
+    assert!(!dir.join("manifest.json").exists());
+
+    let retry = Watch::new();
+    install_repo("mine", None, &retry).ok();
+
+    let stages = retry.stages();
+    assert!(
+        stages.iter().any(|line| line.contains("layer 0 adopted")),
+        "the retry started over: {stages:?}"
+    );
+    assert!(dir.join("manifest.json").is_file());
+    assert_eq!(fx.recorded().len(), 1);
+}
+
+/// An install that could not be recorded is in no list, so there is no row to
+/// delete: the same call must be able to finish it once the cause is gone.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_install_that_could_not_be_recorded_can_be_retried() {
+    let fx = Fixture::new("unrecorded");
+    let _hub = Hub::start(vec![owner_model()]);
+    let dir = fx.home.join("models/text/mine.gturbo");
+    // A folder where the registry file goes: its write fails, as on a full disk.
+    let registry = fx.home.join("installed.json");
+    fs::create_dir_all(registry.join("in-the-way")).unwrap();
+
+    let failed = install_repo("mine", None, &Watch::new());
+
+    assert_ne!(failed.code, 0, "the premise: the row cannot be written");
+    assert!(dir.join("model_weights.bin").is_file(), "{}", failed.error);
+    fs::remove_dir_all(&registry).unwrap();
+
+    install_repo("mine", None, &Watch::new()).ok();
+
+    assert!(dir.join("manifest.json").is_file());
+    assert_eq!(fx.recorded().len(), 1);
+}
+
 /// An image install lands in the library's image folder, built through its
 /// staging folder and published there, and is listed with its library.
 #[test]
@@ -1372,17 +1509,14 @@ fn install_over_planted_links(tag: &str, curated: bool) {
     let victim = outside.join("victim.txt");
     fs::write(&victim, b"keep").unwrap();
     fs::create_dir_all(&dir).unwrap();
-    let mut files = vec![
+    // A linked manifest is not one an install wrote, so it is no "already
+    // holds an install" for either entry point.
+    for name in [
         "tokenizer.json",
         "tokenizer_config.json",
         "model_weights.bin",
-    ];
-    if curated {
-        // A repository install refuses a manifest it finds, as "already
-        // holds an install", so only the curated path gets one.
-        files.push("manifest.json");
-    }
-    for name in files {
+        "manifest.json",
+    ] {
         std::os::unix::fs::symlink(&victim, dir.join(name)).unwrap();
     }
     for name in ["packed_experts", ".download-cache"] {

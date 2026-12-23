@@ -1411,3 +1411,63 @@ fn audio_mel_from_band(band: &[f32], n_mels: usize) -> Vec<Vec<f32>> {
         .map(|t| (0..n_mels).map(|b| band[b * frames + t]).collect())
         .collect()
 }
+
+/// A pass the GPU did not finish leaves the previous token's or window's
+/// values behind, and Metal's wait does not say so. Each pass of a window is
+/// failed in turn: the call must error, and the next one must match a run that
+/// never failed.
+#[test]
+fn a_failed_gpu_pass_fails_its_window_and_only_that() {
+    use crate::whisper::metal::{MetalWindowDecoder, WhisperMetalEngine};
+
+    // `from_parts` leaves the CPU path selected, so the engine is built here.
+    let mut runner = synthetic_runner();
+    let engine = WhisperMetalEngine::new(&runner.weights, &runner.config).expect("Metal engine");
+    runner.metal = Some(std::sync::Mutex::new(engine));
+    let mut engine = runner.metal.as_ref().unwrap().lock().unwrap();
+    let prompt = build_prompt(&runner.tokens, 0);
+    let mel: Vec<f32> = (0..runner.config.n_mels * 2 * engine.seq())
+        .map(|i| (i as f32 * 0.37).sin())
+        .collect();
+    let window = |engine: &mut WhisperMetalEngine| -> Result<Vec<u32>, String> {
+        let frames = 2 * engine.seq();
+        engine.encode(&mel, frames)?;
+        engine.build_cross_caches()?;
+        let (embed, positions) = (&runner.weights.embed_tokens, &runner.weights.dec_positions);
+        MetalWindowDecoder::new(engine, embed, positions, runner.tokens, &prompt)?;
+        let logits = engine.step_with_logits(embed, positions, 100, prompt.len())?;
+        Ok(logits.iter().map(|v| v.to_bits()).collect())
+    };
+    let clean = window(&mut engine).expect("a sound window");
+    // The encoder, the cross caches, each prompt token and one more step.
+    let passes = prompt.len() as u32 + 3;
+    for n in 1..=passes {
+        engine.inject_gpu_fault_after(n);
+        let error = window(&mut engine).expect_err("the injected fault");
+        assert!(error.contains("did not finish command buffer"), "{error}");
+        assert!(window(&mut engine).as_ref() == Ok(&clean), "after pass {n}");
+    }
+    engine.inject_gpu_fault_after(passes + 1);
+    assert!(window(&mut engine).as_ref() == Ok(&clean), "passes counted");
+    engine.inject_gpu_fault_after(1);
+    drop(engine);
+
+    let pcm = vec![0.25; WHISPER_SAMPLE_RATE as usize];
+    let error = runner.transcribe(&pcm, None).expect_err("the fault");
+    assert!(error.contains("did not finish command buffer"), "{error}");
+    runner
+        .transcribe(&pcm, None)
+        .expect("a sound transcription");
+}
+
+/// The profiled step waits through a call that returns no error.
+#[test]
+fn a_failed_timed_pass_errors_once() {
+    use crate::whisper::metal::finish_timed;
+
+    let context = gpu::MetalContext::new().expect("Metal device");
+    context.inject_fault_after(1);
+    let error = finish_timed(&context, context.begin_pass()).expect_err("the injected fault");
+    assert!(error.contains("did not finish command buffer"), "{error}");
+    finish_timed(&context, context.begin_pass()).expect("a sound pass");
+}
