@@ -355,7 +355,7 @@ pub fn read_clip_vision_entries(
             vision.tower, vision.depth
         )));
     }
-    let depth = vision.depth as usize;
+    let depth = super::vision::checked_depth(vision, vision_bases)?;
     let hidden = vision.hidden_size as usize;
     let inter = vision.intermediate_size as usize;
     let out_hidden = vision.out_hidden_size as usize;

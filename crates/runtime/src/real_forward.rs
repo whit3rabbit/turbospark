@@ -104,6 +104,9 @@ pub struct RealForwardRunner {
     pub(crate) session_slot_evicted: bool,
     pub(crate) context: gpu::MetalContext,
     pub(crate) startup_stats: crate::startup::StartupStats,
+    /// GPU work that reads `weights` with nobody waiting on it. Declared
+    /// before `weights`, so that it stops before the mapping goes away.
+    pub(crate) trunk_readers: crate::families::inkling2::TrunkReaders,
     /// The whole resident region as one zero-copy `MTLBuffer` over the
     /// mmap (see `gpu::ResidentGpuWeights`); every GPU projection binds
     /// weights/scales/biases as offsets into it, Swift-style. No weight

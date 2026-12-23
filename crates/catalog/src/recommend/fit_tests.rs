@@ -891,3 +891,103 @@ fn an_optional_head_is_counted_where_it_fits_and_dropped_where_it_would_refuse()
     assert!(n.largest_context < trunk.largest_context);
     assert_eq!(a.largest_context, trunk.largest_context);
 }
+
+/// Inkling 2 allocates its own loop rings beside the shared cache, so the fit
+/// prices what the open's window check does: 48 KiB per token, not 16.
+#[test]
+fn inkling2_is_fitted_with_its_loop_rings() {
+    let a = arch(ModelFamily::Inkling2Loop);
+    let shape = Shape {
+        install_bytes: 18 * GIB,
+        arch: Some(a.clone()),
+        ..Shape::default()
+    };
+    let at = |context| {
+        let slots = model_io::ExpertCacheSlots::Auto;
+        fit(
+            &shape,
+            64 * GIB,
+            context,
+            slots,
+            model_io::LoadGuard::Relaxed,
+        )
+    };
+    let (small, large) = (at(1 << 16), at(1 << 17));
+    assert_eq!(large.kv_bytes - small.kv_bytes, (48 * 1024) << 16);
+    let plan = model_io::resolve_max_context(
+        model_io::MaxContext::Fixed(1 << 16),
+        &a,
+        None,
+        4096,
+        0,
+        model_io::CommittedBytes::default(),
+        &model_io::LoadPolicy::default(),
+    )
+    .unwrap();
+    assert_eq!(small.kv_bytes, plan.kv_bytes);
+}
+
+/// The largest window is one the same guard would open: a `Custom` ceiling
+/// bounds the slot cache plus KV, not only the machine's memory.
+#[test]
+fn a_custom_ceiling_bounds_the_largest_context() {
+    let asks = [
+        gemma4_shape(),
+        qwen4_35b_shape(None),
+        qwen4_35b_shape(Some(MtpDraft {
+            depth: 2,
+            head_expert_stride: HEAD_STRIDE_35B,
+            optional: false,
+        })),
+    ];
+    for shape in asks {
+        let free = fit(&shape, M4_MAX, 16_384, PROTOCOL_SLOTS, DEFAULT_GUARD);
+        assert!(free.largest_context > 16_384, "{}", free.largest_context);
+        let guard = model_io::LoadGuard::Custom {
+            max_counted_bytes: free.counted,
+        };
+        let capped = fit(&shape, M4_MAX, 16_384, PROTOCOL_SLOTS, guard);
+        assert!(capped.largest_context >= 16_384);
+        assert!(capped.largest_context < free.largest_context);
+        let at_largest = fit(
+            &shape,
+            M4_MAX,
+            capped.largest_context,
+            PROTOCOL_SLOTS,
+            guard,
+        );
+        assert_ne!(at_largest.verdict, FitVerdict::Refused);
+
+        let ladder = context_ladder(&shape, M4_MAX, PROTOCOL_SLOTS, guard, None);
+        let largest: Vec<_> = ladder.iter().filter(|r| r.is_largest_fitting).collect();
+        assert_eq!(largest.len(), 1);
+        assert_ne!(largest[0].verdict, FitVerdict::Refused);
+        // It is the largest: every wider rung is past the ceiling.
+        assert!(ladder
+            .iter()
+            .filter(|r| r.context > largest[0].context)
+            .all(|r| r.verdict == FitVerdict::Refused));
+    }
+}
+
+/// Only the routed layers hold expert slots. DeepSeek-V2-Lite has a dense
+/// lead layer, which was priced as though it streamed too.
+#[test]
+fn a_dense_lead_layer_holds_no_expert_slots() {
+    let a = arch(ModelFamily::Deepseek2);
+    assert_eq!(a.num_dense_leading_layers, 1);
+    let stride = 3_000_000;
+    let routed = a.num_layers as u64 - 1;
+    let shape = Shape {
+        install_bytes: 16_700_000_000,
+        expert_stride: Some(stride),
+        arch: Some(a.clone()),
+        ..Shape::default()
+    };
+    let f = fit(&shape, 16 * GIB, 4096, PROTOCOL_SLOTS, DEFAULT_GUARD);
+    assert_eq!(f.slot_cache_bytes, 16 * routed * stride);
+    assert_eq!(
+        f.resident_bytes,
+        shape.install_bytes - a.num_experts as u64 * routed * stride
+    );
+}

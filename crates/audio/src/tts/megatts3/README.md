@@ -240,8 +240,8 @@ normalizer this port does not have). `chunk_english` is an exact port of
 WeTextProcessing's English grammar is NeMo's, compiled from large pynini FAR
 files, and pynini ships no macOS wheel, so its output could not be generated.
 This is a conservative subset (whitespace, integers with comma grouping,
-decimals, percent, ordinals, dollar amounts, negatives; NeMo-style wording
-with no "and"; everything else, including dates, times, phone numbers, codes
+decimals, percent, ordinals, dollar amounts with an optional scale word such as
+"million", negatives; NeMo-style wording with no "and"; everything else, including dates, times, phone numbers, codes
 and 13+ digit numbers, passes through unchanged). It is unverified against the
 FST; callers who need exact reference behavior should normalize first.
 

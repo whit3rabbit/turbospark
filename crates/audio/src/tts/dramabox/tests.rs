@@ -237,3 +237,95 @@ fn config_defaults_match_the_reference_dataclasses() {
     assert!(config.transformer.frequencies_precision_float64);
     assert_eq!(config.text_encoder_hidden_size, 8);
 }
+
+/// D7: a left-padded prompt, the layout the reference tokenizer produces.
+/// The valid rows move to the front and registers fill the rest.
+#[test]
+fn a_left_padded_prompt_keeps_its_text() {
+    let generate = read_json(&testdata("generate/traces.json"));
+    let left = read_json(&testdata("text/left_padded.json"));
+    let m = Model::open(&testdata("generate")).expect("dramabox model loads");
+    let hidden = f32_vec(&generate["conditioner_inputs"]);
+    let mask: Vec<i32> = left["attention_mask"]
+        .as_array()
+        .expect("mask")
+        .iter()
+        .map(|v| v.as_i64().expect("mask entry") as i32)
+        .collect();
+    assert_eq!(mask, [0, 0, 0, 0, 0, 1, 1, 1]);
+    let got = m.encode_context(&hidden, 8, &mask).expect("encodes");
+    assert_relative(
+        &got,
+        &f32_vec(&left["context"]),
+        1e-5,
+        "left-padded context",
+    );
+}
+
+/// D8: the silence patch addresses `[channels, frames, mel_bins]`.
+#[test]
+fn the_silence_patch_interpolates_two_frames_of_every_channel() {
+    use super::diffusion::patch_long_clip_silence_prior;
+    let (channels, mels) = (2usize, 3usize);
+    let value = |c: usize, f: usize, m: usize| (f * f + 1000 * m) as f32 + 1e6 * c as f32;
+    let build = |frames: usize| -> Vec<f32> {
+        let mut out = Vec::new();
+        for c in 0..channels {
+            for f in 0..frames {
+                for m in 0..mels {
+                    out.push(value(c, f, m));
+                }
+            }
+        }
+        out
+    };
+    let frames = 521;
+    let mut got = build(frames);
+    patch_long_clip_silence_prior(&mut got, channels, frames, mels);
+    for c in 0..channels {
+        for f in 0..frames {
+            for m in 0..mels {
+                let (a, b) = (value(c, 511, m), value(c, 514, m));
+                let want = match f {
+                    512 => (2.0 * a + b) / 3.0,
+                    513 => (a + 2.0 * b) / 3.0,
+                    _ => value(c, f, m),
+                };
+                let cell = got[(c * frames + f) * mels + m];
+                assert!((cell - want).abs() <= 0.5, "({c},{f},{m}) {cell} vs {want}");
+            }
+        }
+    }
+    // 513 frames and fewer are left alone, and 514 has no frame 514.
+    let mut short = build(513);
+    patch_long_clip_silence_prior(&mut short, channels, 513, mels);
+    assert_eq!(short, build(513));
+    patch_long_clip_silence_prior(&mut build(514), channels, 514, mels);
+}
+
+/// D9: the nonverbal seconds equal the reference estimator's, one
+/// sentence per pattern plus the forms its regexes reject.
+#[test]
+fn nonverbal_durations_match_the_reference_table() {
+    let rows = read_json(&testdata("text/nonverbal.json"));
+    let mut wrong = Vec::new();
+    for row in rows.as_array().expect("rows") {
+        let text = row["text"].as_str().expect("text");
+        let want = row["seconds"].as_f64().expect("seconds") as f32;
+        let got = super::estimate_nonverbal_duration(text);
+        if (got - want).abs() > 1e-4 {
+            wrong.push(format!("{got} vs {want}: {text}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// D10: the laugh context is 40 characters, not 40 bytes.
+#[test]
+fn a_multi_byte_character_after_a_laugh_does_not_panic() {
+    for pad in 30..45 {
+        let text = format!("She laughs {} \u{201c}no\u{201d}", "a".repeat(pad));
+        let got = super::estimate_nonverbal_duration(&text);
+        assert!((got - 1.5).abs() < 1e-6, "pad {pad}: {got}");
+    }
+}

@@ -595,4 +595,150 @@ fn punc_norm_matches_the_turbo_table() {
     assert_eq!(punc_norm("really? "), "Really?");
     assert_eq!(punc_norm("no, "), "No,");
     assert_eq!(punc_norm("stop-"), "Stop-");
+    // Leading whitespace goes too, after the capitalization saw it.
+    assert_eq!(punc_norm("\n hello"), "hello.");
+}
+
+/// The harmonic phase must not drift: at 40 s an f32 running sum is off by
+/// several percent in pitch. The expected phase is the closed form in f64.
+#[test]
+fn sine_generator_holds_its_pitch_on_a_long_clip() {
+    let model = open_model();
+    let f0 = vec![220.0f32; 40 * 24_000];
+    let sine = model.hift.sine_gen(&f0, None).unwrap();
+    let harmonics = sine.len() / f0.len();
+    let mut worst = 0.0f64;
+    for h in 0..harmonics {
+        for t in 39 * 24_000..40 * 24_000 {
+            let cycles = 220.0 * (h + 1) as f64 * (t + 1) as f64 / 24_000.0;
+            let expected = 0.1 * (2.0 * std::f64::consts::PI * cycles.fract()).sin();
+            worst = worst.max((sine[h * f0.len() + t] as f64 - expected).abs());
+        }
+    }
+    assert!(worst < 1e-5, "sine drift {worst}");
+}
+
+/// Rebuilds the generator's long CAMPPlus input: gain-scaled copies of the
+/// recorded features, over 100 frames after the stride-2 TDNN, so the CAM
+/// gate differs between two segments.
+#[test]
+fn campplus_gates_each_segment_on_a_long_clip() {
+    let model = open_model();
+    let (shape, fbank) = read_npy(&testdata("campplus/fbank.npy"));
+    let (_, expected) = read_npy(&testdata("campplus/long_embedding.npy"));
+    let mut long = Vec::with_capacity(fbank.len() * 5);
+    for gain in [0.25f32, 0.5, 1.0, 2.0, 4.0] {
+        long.extend(fbank.iter().map(|v| v * gain));
+    }
+    let embedding = model.s3gen.speaker_embed(&long, shape[0] * 5);
+    let diff = max_diff(&embedding, &expected);
+    assert!(diff < 2e-4, "long campplus embedding difference {diff}");
+}
+
+/// The sibling family's reference wavebands: 0.6 s of noise per band.
+fn wavebands() -> [Vec<f32>; 3] {
+    ["wav_16k_full", "wav_24k", "wav_16k_from_24k"].map(|name| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("testdata/tts_chatterbox/conditioning")
+            .join(format!("{name}.npy"));
+        read_npy(&path).1
+    })
+}
+
+/// `embed_ref` keeps an odd prompt mel frame; the flow output then starts
+/// one frame later. The mel is the reference's for the frozen flow inputs
+/// with the last prompt frame repeated.
+#[test]
+fn odd_prompt_mel_matches_reference() {
+    let traces = read_json(&testdata("flow/traces.json"));
+    let mut model = open_model();
+    let inputs = flow_inputs();
+    let mut prompt_feat = inputs.prompt_feat.clone();
+    prompt_feat.extend_from_slice(&inputs.prompt_feat[inputs.prompt_feat.len() - 80..]);
+    let mel = model
+        .s3gen
+        .infer(
+            &inputs.gen_tokens,
+            &inputs.prompt_tokens,
+            &prompt_feat,
+            &inputs.embedding,
+            traces["n_timesteps"].as_u64().unwrap() as usize,
+            Some(&flow_noise(&inputs)),
+            &mut rng::KeySequence::new(0),
+        )
+        .unwrap();
+    let (_, expected) = read_npy(&testdata("flow/odd_prompt_mel.npy"));
+    let diff = max_diff(&mel, &expected);
+    assert!(diff < 1e-4, "odd prompt mel difference {diff}");
+
+    // A prompt mel longer than the whole encoder output is still refused.
+    let too_long = vec![0.0f32; 80 * 1000];
+    let error = model
+        .s3gen
+        .infer(
+            &inputs.gen_tokens,
+            &inputs.prompt_tokens,
+            &too_long,
+            &inputs.embedding,
+            2,
+            None,
+            &mut rng::KeySequence::new(0),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("1000-frame prompt"), "{error}");
+}
+
+/// A 31-frame reference clip (31 * 480 samples at 24 kHz) goes through
+/// conditioning and the flow.
+#[test]
+fn reference_clip_with_an_odd_mel_length_is_accepted() {
+    let mut model = open_model();
+    let [full, mut wav_24k, mut from_24k] = wavebands();
+    wav_24k.extend_from_within(..480);
+    from_24k.extend_from_within(..320);
+    let conds = model
+        .prepare_conditionals(&full, &wav_24k, &from_24k)
+        .unwrap();
+    let gen_tokens = [1, 2, 3, 4];
+    let mel = model
+        .s3gen
+        .infer(
+            &gen_tokens,
+            &conds.gen.prompt_token,
+            &conds.gen.prompt_feat,
+            &conds.gen.embedding,
+            2,
+            None,
+            &mut rng::KeySequence::new(0),
+        )
+        .unwrap();
+    let prompt_frames = conds.gen.prompt_feat.len() / 80;
+    let total = 2 * (conds.gen.prompt_token.len() + gen_tokens.len());
+    assert_eq!(mel.len(), (total - prompt_frames) * 80);
+    assert!(mel.iter().all(|v| v.is_finite()));
+}
+
+/// The reference embeds `ref_wav_16k[:ENC_COND_LEN]` and the audio cut to
+/// `DEC_COND_LEN`, so later audio must not reach either speaker embedding.
+#[test]
+fn speaker_embeddings_ignore_audio_past_the_conditioning_windows() {
+    let mut model = open_model();
+    let [full, wav_24k, from_24k] = wavebands();
+    model.config.enc_cond_len = 6400; // 0.4 s of the 0.6 s bands
+    model.config.dec_cond_len = 9600;
+    let long = model
+        .prepare_conditionals(&full, &wav_24k, &from_24k)
+        .unwrap();
+    let cut = model
+        .prepare_conditionals(&full[..6400], &wav_24k[..9600], &from_24k[..6400])
+        .unwrap();
+    assert_eq!(long.gen.prompt_token, cut.gen.prompt_token);
+    assert_eq!(
+        long.gen.embedding, cut.gen.embedding,
+        "CAMPPlus embedding used audio past the decoder window"
+    );
+    assert_eq!(
+        long.t3.speaker_emb, cut.t3.speaker_emb,
+        "voice encoder used audio past the encoder window"
+    );
 }

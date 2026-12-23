@@ -4,7 +4,6 @@ use std::os::raw::{c_char, c_int, c_void};
 
 use crate::abi::{self, guard_result, parse_json_or_default};
 use crate::generate;
-use crate::heavy::HeavyWorkGuard;
 use crate::session;
 use crate::strings;
 use crate::wire;
@@ -44,11 +43,10 @@ pub unsafe extern "C" fn ts_generate(
         let messages: Vec<wire::WireMessage> = serde_json::from_str(raw)
             .map_err(|e| (abi::TS_ERR_JSON, format!("messagesJson: {e}")))?;
         let options = parse_json_or_default::<wire::GenerateOptions>(options_json, "options")?;
-        // Armed BEFORE the gate: a Stop pressed between turns is discarded
-        // here, and a Stop pressed while this call queues behind another
-        // heavyweight job survives until the decode loop sees it.
+        // Armed BEFORE the heavy-work gate, which `run_turn` takes: a Stop
+        // pressed between turns is discarded here, and one pressed while this
+        // call queues behind another heavyweight job ends the wait.
         session.arm();
-        let _heavy_work = HeavyWorkGuard::acquire();
 
         let result = generate::generate(session, &messages, &options, |kind, text, a, b| {
             if let Some(f) = cb {
@@ -109,7 +107,6 @@ pub unsafe extern "C" fn ts_humanize(
         let options = parse_json_or_default::<generate::HumanizeOptions>(options_json, "options")?;
         // Armed before the gate, for the reason `ts_generate` states.
         session.arm();
-        let _heavy_work = HeavyWorkGuard::acquire();
 
         let result = generate::humanize(session, draft, &options, |kind, text, a, b| {
             if let Some(f) = cb {
@@ -169,7 +166,6 @@ pub unsafe extern "C" fn ts_vectorize(
         let options = parse_json_or_default::<generate::VectorizeOptions>(options_json, "options")?;
         // Armed before the gate, for the reason `ts_generate` states.
         session.arm();
-        let _heavy_work = HeavyWorkGuard::acquire();
 
         let result = generate::vectorize(session, &image, &options, |kind, text, a, b| {
             if let Some(f) = cb {

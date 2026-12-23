@@ -416,3 +416,25 @@ fn adopt_layer_records_the_same_layout_entry_write_layer_would_have() {
 // `crates/streaming/tests/pread_streamer.rs`: repack does not depend on
 // streaming, and the two together are what matter (bytes written narrow,
 // bytes read narrow).
+
+/// Linear rope scaling is read by value, and a reader from before it ignores
+/// `linearFactor` and decodes with unscaled frequencies. The minor is what
+/// makes that reader refuse the install.
+#[test]
+fn an_install_with_linear_rope_scaling_is_stamped_past_the_base_minor() {
+    let dir = tempdir();
+    let mut arch = toy_arch();
+    arch.rope_scaling.linear_factor = 8.0;
+    turbospark_repack::write_gturbo_install(
+        &dir,
+        &arch,
+        "toy-model",
+        EXPERT_STRIDE,
+        EXPERTS_PER_LAYER,
+        &synthetic_layers(),
+        &[1, 2, 3, 4],
+    )
+    .unwrap();
+    let manifest = model_io::load_manifest(&dir, &arch, model_io::DEFAULT_MAX_BYTES).unwrap();
+    assert_eq!(manifest.version_minor, model_io::MANIFEST_VERSION_MINOR);
+}

@@ -19,7 +19,8 @@ pub const GLM_TOOL_CALL_OPEN_MARK: &str = "<tool_call>";
 pub const GLM_TOOL_CALL_CLOSE_MARK: &str = "</tool_call>";
 
 /// The argument pair. Inside one block the keys and values alternate:
-/// `<arg_key>K</arg_key>` immediately followed by `<arg_value>V</arg_value>`.
+/// `<arg_key>K</arg_key>` followed by `<arg_value>V</arg_value>`, with nothing
+/// between the tags (GLM-4.7) or a newline after each (GLM-4.5).
 pub const GLM_ARG_KEY_OPEN_MARK: &str = "<arg_key>";
 pub const GLM_ARG_KEY_CLOSE_MARK: &str = "</arg_key>";
 pub const GLM_ARG_VALUE_OPEN_MARK: &str = "<arg_value>";
@@ -64,9 +65,7 @@ impl GlmToolCallParser {
         }
         // The name runs from the top of the body to the first argument pair
         // (or the end of the body for a call with no arguments).
-        let name_end = body
-            .find(GLM_ARG_KEY_OPEN_MARK)
-            .ok_or(ToolCallParserError::Malformed)?;
+        let name_end = body.find(GLM_ARG_KEY_OPEN_MARK).unwrap_or(body.len());
         let name = body[..name_end].trim();
         if !is_valid_function_name(name) {
             return Err(ToolCallParserError::Malformed);
@@ -80,6 +79,7 @@ impl GlmToolCallParser {
         while !rest.is_empty() {
             let (key, value) = argument(&mut rest)?;
             arguments.insert(key, value);
+            rest = rest.trim_start();
         }
         let arguments_value = JsonValue::Object(arguments);
         let arguments_json = arguments_value.encoded();
@@ -114,6 +114,7 @@ fn argument(body: &mut &str) -> Result<(String, JsonValue), ToolCallParserError>
     }
     *body = &body[close + GLM_ARG_KEY_CLOSE_MARK.len()..];
 
+    *body = body.trim_start();
     if !body.starts_with(GLM_ARG_VALUE_OPEN_MARK) {
         return Err(ToolCallParserError::Malformed);
     }

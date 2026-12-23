@@ -72,6 +72,50 @@ fn gemma_custom_quoted_string_matches_json_quoted() {
     );
 }
 
+/// The template writes `<|"|>` strings raw, so a backslash is a backslash.
+/// Unescaping put a real newline inside a C literal and refused both a
+/// Windows path and a regex.
+#[test]
+fn gemma_custom_quoted_strings_are_raw() {
+    let parser = GemmaToolCallParser::new();
+    for raw in [
+        r#"printf("hi\n");"#,
+        r"C:\Users\new",
+        r"\d+",
+        r"ends in \",
+        "two\nlines",
+    ] {
+        let call = parser
+            .parse(
+                &format!("call:f{{a:<|\"|>{raw}<|\"|>,b:1}}"),
+                &tools(&["f"]),
+                "id1",
+            )
+            .unwrap_or_else(|e| panic!("{raw:?}: {e:?}"));
+        let args = call.arguments.as_object().unwrap();
+        assert_eq!(args["a"], JsonValue::String(raw.to_string()));
+        assert_eq!(args["b"], JsonValue::Integer(1));
+    }
+    // A JSON-quoted string still carries JSON escapes.
+    let call = parser
+        .parse(r#"call:f{a:"x\ny"}"#, &tools(&["f"]), "id1")
+        .unwrap();
+    assert_eq!(
+        call.arguments.as_object().unwrap()["a"],
+        JsonValue::String("x\ny".to_string())
+    );
+}
+
+/// MCP tool names carry hyphens, and the shared name check allows them.
+#[test]
+fn gemma_accepts_a_hyphenated_tool_name() {
+    let call = GemmaToolCallParser::new()
+        .parse("call:get-weather{a:1}", &tools(&["get-weather"]), "id1")
+        .unwrap();
+    assert_eq!(call.name, "get-weather");
+    assert_eq!(call.arguments_json, r#"{"a":1}"#);
+}
+
 #[test]
 fn qwen_parses_function_with_parameters() {
     let parser = QwenToolCallParser::new();

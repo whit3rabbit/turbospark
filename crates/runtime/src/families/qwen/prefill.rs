@@ -106,11 +106,13 @@
 //!   encoder is shared with the MTP/DFlash2 verify pass, which has its own
 //!   vision gap, so it is left alone rather than given a parameter one of its
 //!   two callers would fill with a placeholder.
-//! - **An open drafter on the plain entry point.** A drafter must be primed
-//!   over the prompt, which only the priming entry points do (the MTP head
-//!   per row, the DFlash2 drafter from its aux captures, `Priming` below);
-//!   the plain one refuses rather than prefilling a prompt whose drafter
-//!   cache would read back empty.
+//!
+//! An open drafter is not refused. A drafter must be primed over the prompt,
+//! which only the priming entry points do (the MTP head per row, the DFlash2
+//! drafter from its aux captures, `Priming` below), and the speculative loop
+//! calls only those. The plain entry point serves a turn that does not
+//! speculate; `try_reuse_prefix` keeps a later speculative turn from starting
+//! on rows the drafter never saw.
 
 use std::time::Instant;
 
@@ -152,15 +154,6 @@ impl RealForwardRunner {
         start_position: usize,
         logits: &mut [LogitValue],
     ) -> Result<(), RealForwardError> {
-        if self.real_mtp.is_some() || self.real_dflash.is_some() {
-            return Err(RealForwardError::Unsupported(
-                "the qwen chunked prefill driver's plain entry point does not prime the \
-                 drafter; with TURBOSPARK_MTP_DRAFT / TURBOSPARK_DFLASH_DRAFT open, prefill \
-                 through the priming entry point (prefill_chunk_priming_drafter) or \
-                 sequentially"
-                    .to_string(),
-            ));
-        }
         self.prefill_chunk_real_qwen_dense_inner(tokens, start_position, logits, Priming::None)
     }
 
@@ -219,12 +212,15 @@ impl RealForwardRunner {
                     .to_string(),
             ));
         }
-        self.prefill_chunk_real_qwen_dense_inner(
+        self.prefill_chunk_is_final = prompt_ends;
+        let result = self.prefill_chunk_real_qwen_dense_inner(
             tokens,
             start_position,
             logits,
             Priming::Dflash { prompt_ends },
-        )
+        );
+        self.prefill_chunk_is_final = true;
+        result
     }
 
     fn prefill_chunk_real_qwen_dense_inner(
@@ -440,7 +436,9 @@ impl RealForwardRunner {
     /// Why the batched arm cannot serve this install and prompt, or `None`
     /// when it can. The forced arm turns a reason into an error; auto takes
     /// the per-token arm instead.
-    fn qwen_dense_batched_prefill_refusal(&self) -> Result<Option<String>, RealForwardError> {
+    pub(super) fn qwen_dense_batched_prefill_refusal(
+        &self,
+    ) -> Result<Option<String>, RealForwardError> {
         // A folded install's input transforms are wired into the per-token
         // encoders only: the batched arm's M-row GEMMs would consume
         // untransformed rows.
@@ -843,7 +841,9 @@ impl RealForwardRunner {
         let vocab = self.arch.vocab_size as usize;
         self.kv.advance_by(m);
 
-        let skip_head = !want_head;
+        // A chunk that does not end the prompt still runs the head on its last
+        // token, and the capture wants the prompt's.
+        let skip_head = !want_head || !self.prefill_chunk_is_final;
         let last_position = start_position + m - 1;
         if let Some(capture) = self.resid_capture.as_mut() {
             capture.record_pass(last_position, skip_head);

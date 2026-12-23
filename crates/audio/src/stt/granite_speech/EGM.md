@@ -17,7 +17,9 @@ Local-only speech-to-text and speech-translation pipeline for IBM Granite Speech
 - `frontend` constants and `features` are `pub(crate)` only [frontend.rs:features]
 
 ## Invariants
-- Pinned checkpoints: 1B `ibm-granite/granite-4.0-1b-speech` rev `bd87ab86...`, Plus `ibm-granite/granite-speech-4.1-2b-plus` rev `a7593c7d...` [mod.rs:GRANITE_4_0_1B_SPEECH] [mod.rs:GRANITE_SPEECH_4_1_2B_PLUS]
+- Pinned checkpoints: 1B `ibm-granite/granite-4.0-1b-speech` rev `bd87ab86...`, Plus `ibm-granite/granite-speech-4.1-2b-plus` rev `1454e6e1...` [mod.rs:GRANITE_4_0_1B_SPEECH] [mod.rs:GRANITE_SPEECH_4_1_2B_PLUS]
+- `tie_word_embeddings` comes from `text_config`, then the root, then `false`. Tied (Plus) projects through the embeddings and loads no `lm_head`; the 1B pin states `false` only at the root [config.rs:GraniteSpeechConfig::from_json] [llm.rs:GraniteLm]
+- Projector windows use `encoder_hidden_size`, which Plus makes wider than the QFormer `hidden_size` [projector.rs:EncoderProjector::forward]
 - Quantized checkpoints are refused: any `.scales` or `.bias_packed` tensor, `quantization_config`, or `has_lora_adapter == true` returns `Unsupported` [mod.rs:GraniteSpeech::load] [config.rs:GraniteSpeechConfig::from_json]
 - Config rejects non-GELU projector, non-SiLU text MLP, attention/MLP bias, `rope_scaling`, non-default `rope_type`, even `conv_kernel_size`, `hidden_dim != num_heads * dim_head`, `input_dim` not a multiple of 160, and `window_size % downsample_rate != 0` [config.rs:EncoderConfig::from_value] [config.rs:TextConfig::from_value] [config.rs:GraniteSpeechConfig::from_json]
 - `projector.encoder_hidden_size` must equal `(1 + cat_hidden_layers.len()) * hidden_dim` [config.rs:GraniteSpeechConfig::from_json]

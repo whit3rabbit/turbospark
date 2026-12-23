@@ -140,7 +140,9 @@ policy.
   `capture_base` on the last prompt row, `capture_rows = 1`, that row at
   capture row 0. Its context write is sliced at 16 rows because
   `encode_gemm_any` caps the batch there. `TURBOSPARK_DFLASH_CHUNKED_PREFILL=0`
-  keeps the walk. `real_forward_qwen35_dflash_chunked.rs` is the check.
+  keeps the walk. `real_forward_qwen35_dflash_chunked.rs` is the check. The
+  plain entry point serves a turn that does not speculate and leaves the open
+  drafter unprimed.
 - The ACE Music V1 Flash language model (`ModelFamily::AceFlashLoop`,
   `ace_flash_lm.rs`) runs the dense qwen flow over a list in which layers 8 to
   15 appear once per pass, with shared weights and separate state
@@ -216,7 +218,9 @@ policy.
   recurrent state snapshots on clean state. `checkpoint_round` snapshots recurrent
   state only when the trunk was dirtied. Eager advances take deferred snapshots.
   Checkpoints remain valid across speculative rollbacks prior to commit. On
-  verify failure, `discard_pending` restores clean state. See `docs/KAPITSA_KERNELS.md`.
+  verify failure, `discard_pending` restores clean state; with `=0` the verify
+  already advanced it, so prefix reuse is refused until a reset. See
+  `docs/KAPITSA_KERNELS.md`.
 
 ## Checks
 

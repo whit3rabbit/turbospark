@@ -24,16 +24,61 @@ struct Linear {
     b: Vec<f32>,
 }
 
+fn check_len(name: String, actual: usize, expected: usize) -> Result<()> {
+    if actual == expected {
+        return Ok(());
+    }
+    Err(SpeechError::Tensor {
+        name,
+        why: format!("holds {actual} values, config.json implies {expected}"),
+    })
+}
+
+/// Loads a `[rows, columns]` matrix. The forward slices by the config
+/// dimensions, so a checkpoint that disagrees must fail here: a wider head
+/// would shift every generated id instead of erroring.
+fn load_matrix(
+    file: &SafetensorsFile,
+    base: &str,
+    rows: usize,
+    columns: usize,
+    scheme: QuantScheme,
+) -> Result<(Vec<f32>, Option<Vec<f32>>)> {
+    let (w, b) = load_quantized(file, base, scheme)?;
+    let name = format!("{base}.weight");
+    // Quantized or not, the first dimension is the row count; the second is
+    // packed when quantized, so it is checked through the value count.
+    let stored_rows = file
+        .descriptor(&name)
+        .and_then(|descriptor| descriptor.shape.first().copied());
+    if stored_rows != Some(rows) || rows.checked_mul(columns) != Some(w.len()) {
+        return Err(SpeechError::Tensor {
+            name,
+            why: format!(
+                "expected [{rows}, {columns}], got {} values in {} rows",
+                w.len(),
+                stored_rows.unwrap_or(0)
+            ),
+        });
+    }
+    Ok((w, b))
+}
+
 impl Linear {
-    fn load(file: &SafetensorsFile, base: &str, scheme: QuantScheme) -> Result<Self> {
-        let (w, b) = load_quantized(file, base, scheme)?;
-        Ok(Self {
-            w,
-            b: b.ok_or_else(|| SpeechError::Tensor {
-                name: format!("{base}.bias"),
-                why: "missing from the Canary checkpoint".into(),
-            })?,
-        })
+    fn load(
+        file: &SafetensorsFile,
+        base: &str,
+        input: usize,
+        output: usize,
+        scheme: QuantScheme,
+    ) -> Result<Self> {
+        let (w, b) = load_matrix(file, base, output, input, scheme)?;
+        let b = b.ok_or_else(|| SpeechError::Tensor {
+            name: format!("{base}.bias"),
+            why: "missing from the Canary checkpoint".into(),
+        })?;
+        check_len(format!("{base}.bias"), b.len(), output)?;
+        Ok(Self { w, b })
     }
 
     fn forward(&self, x: &[f32], rows: usize, in_dim: usize) -> Vec<f32> {
@@ -57,12 +102,12 @@ struct Attention {
 }
 
 impl Attention {
-    fn load(file: &SafetensorsFile, base: &str, scheme: QuantScheme) -> Result<Self> {
+    fn load(file: &SafetensorsFile, base: &str, d: usize, scheme: QuantScheme) -> Result<Self> {
         Ok(Self {
-            q: Linear::load(file, &format!("{base}.linear_q"), scheme)?,
-            k: Linear::load(file, &format!("{base}.linear_k"), scheme)?,
-            v: Linear::load(file, &format!("{base}.linear_v"), scheme)?,
-            out: Linear::load(file, &format!("{base}.linear_out"), scheme)?,
+            q: Linear::load(file, &format!("{base}.linear_q"), d, d, scheme)?,
+            k: Linear::load(file, &format!("{base}.linear_k"), d, d, scheme)?,
+            v: Linear::load(file, &format!("{base}.linear_v"), d, d, scheme)?,
+            out: Linear::load(file, &format!("{base}.linear_out"), d, d, scheme)?,
         })
     }
 }
@@ -79,23 +124,35 @@ struct DecoderBlock {
     ff2: Linear,
 }
 
-fn load_norm(file: &SafetensorsFile, base: &str) -> Result<(Vec<f32>, Vec<f32>)> {
+fn load_norm(file: &SafetensorsFile, base: &str, d: usize) -> Result<(Vec<f32>, Vec<f32>)> {
+    let load = |name: String| {
+        let values = file.load_as_f32(&name)?;
+        check_len(name, values.len(), d)?;
+        Ok::<_, SpeechError>(values)
+    };
     Ok((
-        file.load_as_f32(&format!("{base}.weight"))?,
-        file.load_as_f32(&format!("{base}.bias"))?,
+        load(format!("{base}.weight"))?,
+        load(format!("{base}.bias"))?,
     ))
 }
 
 impl DecoderBlock {
-    fn load(file: &SafetensorsFile, prefix: &str, scheme: QuantScheme) -> Result<Self> {
+    fn load(
+        file: &SafetensorsFile,
+        prefix: &str,
+        cfg: &DecoderConfig,
+        scheme: QuantScheme,
+    ) -> Result<Self> {
+        let (d, inner) = (cfg.hidden_size, cfg.inner_size);
+        let ff = format!("{prefix}.third_sub_layer");
         Ok(Self {
-            self_attn_norm: load_norm(file, &format!("{prefix}.layer_norm_1"))?,
-            self_attn: Attention::load(file, &format!("{prefix}.first_sub_layer"), scheme)?,
-            cross_attn_norm: load_norm(file, &format!("{prefix}.layer_norm_2"))?,
-            cross_attn: Attention::load(file, &format!("{prefix}.second_sub_layer"), scheme)?,
-            ff_norm: load_norm(file, &format!("{prefix}.layer_norm_3"))?,
-            ff1: Linear::load(file, &format!("{prefix}.third_sub_layer.linear1"), scheme)?,
-            ff2: Linear::load(file, &format!("{prefix}.third_sub_layer.linear2"), scheme)?,
+            self_attn_norm: load_norm(file, &format!("{prefix}.layer_norm_1"), d)?,
+            self_attn: Attention::load(file, &format!("{prefix}.first_sub_layer"), d, scheme)?,
+            cross_attn_norm: load_norm(file, &format!("{prefix}.layer_norm_2"), d)?,
+            cross_attn: Attention::load(file, &format!("{prefix}.second_sub_layer"), d, scheme)?,
+            ff_norm: load_norm(file, &format!("{prefix}.layer_norm_3"), d)?,
+            ff1: Linear::load(file, &format!("{ff}.linear1"), d, inner, scheme)?,
+            ff2: Linear::load(file, &format!("{ff}.linear2"), inner, d, scheme)?,
         })
     }
 }
@@ -133,7 +190,8 @@ pub struct CanaryDecoder {
 }
 
 impl CanaryDecoder {
-    /// Loads the decoder weights from the checkpoint.
+    /// Loads the decoder weights, refusing any tensor whose shape disagrees
+    /// with `cfg` and `vocab_size`.
     pub fn load(
         file: &SafetensorsFile,
         cfg: &DecoderConfig,
@@ -146,16 +204,23 @@ impl CanaryDecoder {
                 why: "missing from safetensors".into(),
             });
         }
-        let (embedding, _) = load_quantized(file, "transf_decoder.token_embedding", scheme)?;
+        let d = cfg.hidden_size;
+        let (embedding, _) = load_matrix(
+            file,
+            "transf_decoder.token_embedding",
+            vocab_size,
+            d,
+            scheme,
+        )?;
         let blocks = (0..cfg.num_layers)
-            .map(|i| DecoderBlock::load(file, &format!("transf_decoder.layers.{i}"), scheme))
+            .map(|i| DecoderBlock::load(file, &format!("transf_decoder.layers.{i}"), cfg, scheme))
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             embedding,
-            embedding_layer_norm: load_norm(file, "transf_decoder.embedding_layer_norm")?,
+            embedding_layer_norm: load_norm(file, "transf_decoder.embedding_layer_norm", d)?,
             blocks,
-            final_norm: load_norm(file, "transf_decoder.final_layer_norm")?,
-            output_proj: Linear::load(file, "head.classifier", scheme)?,
+            final_norm: load_norm(file, "transf_decoder.final_layer_norm", d)?,
+            output_proj: Linear::load(file, "head.classifier", d, vocab_size, scheme)?,
             d_model: cfg.hidden_size,
             heads: cfg.num_attention_heads,
             head_dim: cfg.hidden_size / cfg.num_attention_heads,
@@ -501,4 +566,115 @@ pub fn fixed_positional_encoding(d_model: usize, max_len: usize) -> Vec<f32> {
         }
     }
     table
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stt::voxtral_realtime::tests_support::write_safetensors;
+
+    const D: usize = 8;
+    const INNER: usize = 16;
+    const VOCAB: usize = 4;
+
+    /// Loads a one-layer decoder whose tensors are well formed except for
+    /// `name`, which is written as `[rows, columns]` (or `[rows]`).
+    fn load_with(name: &str, shape: &[usize]) -> Result<CanaryDecoder> {
+        let mut shapes: Vec<(String, Vec<usize>)> = vec![
+            (
+                "transf_decoder.token_embedding.weight".into(),
+                vec![VOCAB, D],
+            ),
+            ("head.classifier.weight".into(), vec![VOCAB, D]),
+            ("head.classifier.bias".into(), vec![VOCAB]),
+        ];
+        let layer = "transf_decoder.layers.0";
+        for norm in [
+            "transf_decoder.embedding_layer_norm".to_owned(),
+            "transf_decoder.final_layer_norm".to_owned(),
+            format!("{layer}.layer_norm_1"),
+            format!("{layer}.layer_norm_2"),
+            format!("{layer}.layer_norm_3"),
+        ] {
+            shapes.push((format!("{norm}.weight"), vec![D]));
+            shapes.push((format!("{norm}.bias"), vec![D]));
+        }
+        for attention in ["first_sub_layer", "second_sub_layer"] {
+            for linear in ["linear_q", "linear_k", "linear_v", "linear_out"] {
+                shapes.push((format!("{layer}.{attention}.{linear}.weight"), vec![D, D]));
+                shapes.push((format!("{layer}.{attention}.{linear}.bias"), vec![D]));
+            }
+        }
+        for (linear, output, input) in [("linear1", INNER, D), ("linear2", D, INNER)] {
+            let base = format!("{layer}.third_sub_layer.{linear}");
+            shapes.push((format!("{base}.weight"), vec![output, input]));
+            shapes.push((format!("{base}.bias"), vec![output]));
+        }
+        let entry = shapes
+            .iter_mut()
+            .find(|(candidate, _)| candidate == name)
+            .expect("the tensor under test is part of the decoder");
+        entry.1 = shape.to_vec();
+        let tensors: Vec<(&str, &str, Vec<usize>, Vec<u8>)> = shapes
+            .iter()
+            .map(|(name, shape)| {
+                let bytes = vec![0u8; 4 * shape.iter().product::<usize>()];
+                (name.as_str(), "F32", shape.clone(), bytes)
+            })
+            .collect();
+
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "turbospark-canary-decoder-{}-{}.safetensors",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        write_safetensors(&path, &tensors);
+        let file = SafetensorsFile::open(&path).unwrap();
+        let config = DecoderConfig {
+            num_layers: 1,
+            hidden_size: D,
+            num_attention_heads: 2,
+            inner_size: INNER,
+            max_sequence_length: 16,
+        };
+        let scheme = QuantScheme {
+            bits: 8,
+            group_size: 64,
+        };
+        let decoder = CanaryDecoder::load(&file, &config, VOCAB, scheme);
+        let _ = std::fs::remove_file(&path);
+        decoder
+    }
+
+    /// A head with extra rows shifts every generated id and one with missing
+    /// rows underflows the step slice, so both must fail at load.
+    #[test]
+    fn load_refuses_tensors_that_disagree_with_the_config() {
+        let layer = "transf_decoder.layers.0";
+        assert!(load_with("head.classifier.weight", &[VOCAB, D]).is_ok());
+        for (name, shape) in [
+            ("head.classifier.weight", vec![VOCAB + 1, D]),
+            ("head.classifier.weight", vec![VOCAB - 1, D]),
+            // Same element count, wrong orientation.
+            ("head.classifier.weight", vec![D, VOCAB]),
+            ("head.classifier.bias", vec![VOCAB + 1]),
+            ("transf_decoder.token_embedding.weight", vec![VOCAB - 1, D]),
+            ("transf_decoder.final_layer_norm.weight", vec![D - 1]),
+            (
+                &format!("{layer}.first_sub_layer.linear_q.weight"),
+                vec![D, D + 1],
+            ),
+            (
+                &format!("{layer}.third_sub_layer.linear1.weight"),
+                vec![INNER + 1, D],
+            ),
+        ] {
+            assert!(
+                matches!(load_with(name, &shape), Err(SpeechError::Tensor { .. })),
+                "{name} {shape:?} must be refused"
+            );
+        }
+    }
 }

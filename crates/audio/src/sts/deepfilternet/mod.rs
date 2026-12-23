@@ -562,8 +562,8 @@ impl DfNet {
         }
 
         // DF coefficients consume c0_df (96 bins), not c1.
-        let (c0, _, _) = self.df_dec.convp_main.forward(&c0_df, t_len, f_c0);
-        let mut c0 = self.df_dec.convp_pw.forward(&c0, t_len, self.nb_df);
+        let (c0, _, f_c0) = self.df_dec.convp_main.forward(&c0_df, t_len, f_c0);
+        let mut c0 = self.df_dec.convp_pw.forward(&c0, t_len, f_c0);
         self.df_dec.convp_bn.forward(&mut c0, 10);
         relu_in_place(&mut c0);
         // c0 layout [10, T, 96] -> [T, 96, 10]
@@ -770,13 +770,13 @@ impl DeepFilterNet {
         // ---- encoder convs ----
         // erb_conv0: non-separable {1: conv 3x3, 2: BN}
         let erb_conv0 = ConvStage {
-            main: load_conv2d(&file, "enc.erb_conv0.1.weight", 1, 64, 3, 3, 2, 0, 1, 1)?,
+            main: load_conv2d(&file, "enc.erb_conv0.1.weight", 1, 64, 3, 3, 2, 0, 1)?,
             pointwise: None,
             bn: BatchNorm::load(&file, "enc.erb_conv0.2")?,
         };
         // erb_conv1/2/3: depthwise {0: conv k[1,3], 1: pointwise, 2: BN}
         let erb_conv1 = ConvStage {
-            main: load_conv2d(&file, "enc.erb_conv1.0.weight", 64, 64, 1, 3, 0, 0, 1, 2)?,
+            main: load_conv2d(&file, "enc.erb_conv1.0.weight", 64, 64, 1, 3, 0, 0, 2)?,
             pointwise: Some((
                 load_pointwise(&file, "enc.erb_conv1.1.weight", 64, 64)?,
                 BatchNorm::load(&file, "enc.erb_conv1.2")?,
@@ -784,7 +784,7 @@ impl DeepFilterNet {
             bn: BatchNorm::load(&file, "enc.erb_conv1.2")?,
         };
         let erb_conv2 = ConvStage {
-            main: load_conv2d(&file, "enc.erb_conv2.0.weight", 64, 64, 1, 3, 0, 0, 1, 2)?,
+            main: load_conv2d(&file, "enc.erb_conv2.0.weight", 64, 64, 1, 3, 0, 0, 2)?,
             pointwise: Some((
                 load_pointwise(&file, "enc.erb_conv2.1.weight", 64, 64)?,
                 BatchNorm::load(&file, "enc.erb_conv2.2")?,
@@ -792,7 +792,7 @@ impl DeepFilterNet {
             bn: BatchNorm::load(&file, "enc.erb_conv2.2")?,
         };
         let erb_conv3 = ConvStage {
-            main: load_conv2d(&file, "enc.erb_conv3.0.weight", 64, 64, 1, 3, 0, 0, 1, 1)?,
+            main: load_conv2d(&file, "enc.erb_conv3.0.weight", 64, 64, 1, 3, 0, 0, 1)?,
             pointwise: Some((
                 load_pointwise(&file, "enc.erb_conv3.1.weight", 64, 64)?,
                 BatchNorm::load(&file, "enc.erb_conv3.2")?,
@@ -801,7 +801,7 @@ impl DeepFilterNet {
         };
         // df_conv0: {1: conv 3x3 groups 2, 2: pointwise, 3: BN}
         let df_conv0 = ConvStage {
-            main: load_conv2d(&file, "enc.df_conv0.1.weight", 2, 64, 3, 3, 2, 0, 1, 1)?,
+            main: load_conv2d(&file, "enc.df_conv0.1.weight", 2, 64, 3, 3, 2, 0, 1)?,
             pointwise: Some((
                 load_pointwise(&file, "enc.df_conv0.2.weight", 64, 64)?,
                 BatchNorm::load(&file, "enc.df_conv0.3")?,
@@ -810,7 +810,7 @@ impl DeepFilterNet {
         };
         // df_conv1: {0: depthwise k[1,3] stride 2, 1: pointwise, 2: BN}
         let df_conv1 = ConvStage {
-            main: load_conv2d(&file, "enc.df_conv1.0.weight", 64, 64, 1, 3, 0, 0, 1, 2)?,
+            main: load_conv2d(&file, "enc.df_conv1.0.weight", 64, 64, 1, 3, 0, 0, 2)?,
             pointwise: Some((
                 load_pointwise(&file, "enc.df_conv1.1.weight", 64, 64)?,
                 BatchNorm::load(&file, "enc.df_conv1.2")?,
@@ -870,7 +870,7 @@ impl DeepFilterNet {
         );
         // convt3: regular conv block {0: depthwise k[1,3], 1: pw, 2: BN}
         let convt3 = (
-            load_conv2d(&file, "erb_dec.convt3.0.weight", 64, 64, 1, 3, 0, 0, 1, 1)?,
+            load_conv2d(&file, "erb_dec.convt3.0.weight", 64, 64, 1, 3, 0, 0, 1)?,
             load_pointwise(&file, "erb_dec.convt3.1.weight", 64, 64)?,
             BatchNorm::load(&file, "erb_dec.convt3.2")?,
         );
@@ -885,7 +885,7 @@ impl DeepFilterNet {
             BatchNorm::load(&file, "erb_dec.convt1.2")?,
         );
         let conv0_out = (
-            load_conv2d(&file, "erb_dec.conv0_out.0.weight", 1, 1, 1, 3, 0, 0, 1, 1)?,
+            load_conv2d(&file, "erb_dec.conv0_out.0.weight", 1, 1, 1, 3, 0, 0, 1)?,
             BatchNorm::load(&file, "erb_dec.conv0_out.1")?,
         );
         let erb_dec = ErbDecoder {
@@ -901,7 +901,7 @@ impl DeepFilterNet {
         };
 
         // ---- DF decoder ----
-        let convp_main = load_conv2d(&file, "df_dec.df_convp.1.weight", 2, 10, 5, 1, 4, 0, 1, 1)?;
+        let convp_main = load_conv2d(&file, "df_dec.df_convp.1.weight", 2, 10, 5, 1, 4, 0, 1)?;
         let convp_pw = load_pointwise(&file, "df_dec.df_convp.2.weight", 10, 10)?;
         let convp_bn = BatchNorm::load(&file, "df_dec.df_convp.3")?;
         let df_gru = load_squeezed_gru(&file, "df_dec.df_gru", 2, None)?;
@@ -1093,7 +1093,6 @@ fn load_conv2d(
     kf: usize,
     left_t: usize,
     crop_t: usize,
-    pad_f: usize,
     fstride: usize,
 ) -> Result<Conv2d> {
     let t = f32t(file, name)?;
@@ -1119,7 +1118,8 @@ fn load_conv2d(
         kf,
         left_t,
         crop_t,
-        pad_f,
+        // Reference `freq_pad = kernel[1] // 2`: none for a 1-bin kernel.
+        pad_f: kf / 2,
         fstride,
     })
 }
@@ -1292,6 +1292,45 @@ mod tests {
             Err(SpeechError::BadConfig { field, .. }) => assert_eq!(field, "sample_rate"),
             Err(other) => panic!("expected BadConfig(sample_rate), got {other:?}"),
             Ok(_) => panic!("expected BadConfig(sample_rate), got a loaded model"),
+        }
+    }
+
+    /// The deep-filter pathway conv is 5 frames by 1 bin. It must keep the 96
+    /// bins the next layer reads, so frequency padding follows the kernel.
+    #[test]
+    fn deep_filter_pathway_conv_keeps_the_bin_count() {
+        let (channels, kt, t_len, bins) = (4usize, 5usize, 3usize, 7usize);
+        // Every output channel copies its group's input at the current frame.
+        let mut weight = vec![0.0f32; channels * kt];
+        for o in 0..channels {
+            weight[o * kt + kt - 1] = 1.0;
+        }
+        let header = format!(
+            r#"{{"w":{{"dtype":"F32","shape":[{channels},1,{kt},1],"data_offsets":[0,{}]}}}}"#,
+            weight.len() * 4
+        );
+        let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+        bytes.extend_from_slice(header.as_bytes());
+        bytes.extend(weight.iter().flat_map(|v| v.to_le_bytes()));
+        let path = std::env::temp_dir().join(format!(
+            "turbospark-dfn-pathway-{}.safetensors",
+            std::process::id()
+        ));
+        std::fs::write(&path, bytes).unwrap();
+        let file = SafetensorsFile::open(&path).unwrap();
+        let conv = load_conv2d(&file, "w", 2, channels, kt, 1, kt - 1, 0, 1).unwrap();
+        let _ = std::fs::remove_file(&path);
+
+        let x: Vec<f32> = (0..2 * t_len * bins).map(|i| i as f32).collect();
+        let (y, out_t, out_f) = conv.forward(&x, t_len, bins);
+        assert_eq!((out_t, out_f), (t_len, bins));
+        let plane = t_len * bins;
+        for o in 0..channels {
+            let group = o / 2;
+            assert_eq!(
+                y[o * plane..(o + 1) * plane],
+                x[group * plane..(group + 1) * plane]
+            );
         }
     }
 

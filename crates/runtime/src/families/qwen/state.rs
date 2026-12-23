@@ -111,8 +111,8 @@ pub(crate) struct RealQwenState {
     /// this struct is the same [`BatchedScratch`] the drafters allocate, so
     /// it is ~10 MiB on the real install rather than a rounding error.
     ///
-    /// It is never allocated BESIDE a drafter's copy: the chunked driver
-    /// refuses an open drafter by name, so at most one of the two exists.
+    /// With a drafter open it is allocated BESIDE the drafter's copy, whose
+    /// rows are sized for a verify block and not for a prefill micro-batch.
     pub(crate) batched_prefill: Option<BatchedScratch>,
     /// The opt-in ANE prefill split's planes, programs and event
     /// (`ane_split.rs`), loaded on its first micro-batch.

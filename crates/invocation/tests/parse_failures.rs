@@ -399,3 +399,52 @@ fn more_knob_values_than_steering_paths_are_refused() {
         "--steering-mode",
     );
 }
+
+#[test]
+fn humanize_file_excludes_every_other_mode_and_images() {
+    let base = ["--model", "m", "--humanize-file", "d.txt"];
+    for (extra, want) in [
+        (&["--prompt", "p"][..], "--prompt"),
+        (&["--messages-file", "f"][..], "--messages-file"),
+        (&["--chat"][..], "--chat"),
+        // The rewrite is text only: a picture would be dropped silently.
+        (&["--image", "p.png"][..], "--image"),
+        (&["--image", "p.png", "--image-batch"][..], "--image"),
+    ] {
+        let failure = expect_failure(parse(&tok(&[&base[..], extra].concat())));
+        assert_eq!(
+            failure,
+            ParseFailure::MutuallyExclusive {
+                first: "--humanize-file",
+                second: want,
+            }
+        );
+    }
+}
+
+/// With no `--image` the flag does nothing, in every mode.
+#[test]
+fn image_batch_without_an_image_is_refused() {
+    for mode in [
+        &["--prompt", "p"][..],
+        &["--messages-file", "f"][..],
+        &["--humanize-file", "d"][..],
+        &["--chat"][..],
+    ] {
+        let tokens = [&["--model", "m"][..], mode, &["--image-batch"][..]].concat();
+        expect_invalid_value(parse(&tok(&tokens)), "--image-batch");
+    }
+}
+
+#[test]
+fn guard_drafter_and_context_values_outside_their_sets_are_refused() {
+    for (option, value) in [
+        ("--load-guard", "0"),
+        ("--load-guard", "tight"),
+        ("--speculative-drafter", "dspark"),
+        ("--min-auto-context", "-1"),
+    ] {
+        let tokens = ["--model", "m", "--prompt", "hi", option, value];
+        expect_invalid_value(parse(&tok(&tokens)), option);
+    }
+}

@@ -581,3 +581,41 @@ fn speaker_codes_outside_i32_are_refused_not_wrapped() {
         .expect_err("out-of-range code must be refused");
     assert!(error.to_string().contains("i32"), "{error}");
 }
+
+#[test]
+fn unmeasurable_loudness_leaves_the_audio_alone() {
+    // Every block under the -70 LUFS gate measures -inf; the gain was
+    // then infinite and the output NaN.
+    let silence = vec![0.0f32; 24_000];
+    assert_eq!(
+        super::loudness::process_audio_array(&silence, 24_000, -18.0, -1.0, 0.4),
+        silence
+    );
+    let faint: Vec<f32> = (0..24_000)
+        .map(|i| 1e-6 * (i as f32 * 0.115).sin())
+        .collect();
+    assert_eq!(
+        super::loudness::process_audio_array(&faint, 24_000, -18.0, -1.0, 0.4),
+        faint
+    );
+}
+
+#[test]
+fn an_unlimited_token_budget_does_not_allocate_up_front() {
+    let traces = read_json(&testdata("generate/traces.json"));
+    let scenario = traces["scenarios"]
+        .as_array()
+        .expect("scenarios")
+        .iter()
+        .find(|s| s["name"] == "stop")
+        .expect("stop scenario");
+    let params = scenario_params(
+        usize::MAX,
+        scenario["repetition_penalty"].as_f64().expect("penalty") as f32,
+    );
+    let (tokens, stopped_by) = generate_model()
+        .generate_tokens_from_prompt(&i32_vec(&traces["prompt"]), &params, 0)
+        .expect("generate");
+    assert_eq!(tokens, i32_vec(&scenario["generated"]));
+    assert_eq!(stopped_by, StopReason::StopToken);
+}

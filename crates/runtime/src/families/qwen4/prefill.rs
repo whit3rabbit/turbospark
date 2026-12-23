@@ -892,14 +892,14 @@ impl RealForwardRunner {
                     self.retire_routed(&mut pending_routed);
                 }
                 debug_assert!(pending_routed.is_none(), "routed pipeline depth is 1");
-                let committed = routed_pass
-                    .commit_checked()
-                    .map_err(RealForwardError::Gpu)?;
-                pending_routed = Some(if loaded_bank.is_some() {
-                    committed.waiting_on_drop()
-                } else {
-                    committed
-                });
+                // Waits on drop, so that an error cannot free the expert
+                // slots while this pass still reads them.
+                pending_routed = Some(
+                    routed_pass
+                        .commit_checked()
+                        .map_err(RealForwardError::Gpu)?
+                        .waiting_on_drop(),
+                );
                 previous_slots = used.into_iter().collect();
             }
 

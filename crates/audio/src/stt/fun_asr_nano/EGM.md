@@ -15,7 +15,7 @@ Speech recognition for the pinned Fun-ASR-Nano-2512 profile: Kaldi-style FBANK w
 - Audio must be non-empty and finite; `max_tokens` must be positive [mod.rs:FunAsrNano::encode_audio] [mod.rs:FunAsrNano::transcribe_with_max_tokens].
 - Audio token count is ceil-divided by 2 three times (min 1) and must not exceed feature rows [mod.rs:fake_token_length] [mod.rs:FunAsrNano::decode_audio].
 - Prompt audio positions are placeholder id 0, overwritten with adaptor rows before prefill; token ids are checked to fit i32 [mod.rs:FunAsrNano::decode_audio].
-- Decoding stops on `<|im_end|>` or `<|endoftext|>` and the text is trimmed [mod.rs:FunAsrNano::decode_audio].
+- Decoding stops on `<|im_end|>` or `<|endoftext|>`; special tokens and `/sil` markers are dropped and whitespace is collapsed [mod.rs:decode_transcript].
 - LFR stacking replicates edge frames at boundaries [mod.rs:stack_lfr].
 
 ## Side Effects

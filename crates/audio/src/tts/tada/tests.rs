@@ -217,3 +217,23 @@ fn config_defaults_match_the_reference_dataclass() {
     assert_eq!(config.decoder.num_hidden_layers, 2);
     assert_eq!(config.decoder.head_dim, 8);
 }
+
+/// T6: expected values come from running the pinned `text_utils.py`.
+#[test]
+fn normalize_text_matches_the_reference_cases() {
+    for (input, want) in [
+        (
+            "hello there. how are you? fine",
+            "Hello there. How are you? Fine",
+        ),
+        ("wait?!  no... ok", "Wait?! No... Ok"),
+        // Only whitespace directly before `.,?!` goes.
+        ("One.\n\nTwo here", "One.\n\nTwo here"),
+        ("a\tb  c", "A\tb c"),
+        ("hi  , there", "Hi, there"),
+        (" x \t. y", " x. Y"),
+        ("end.  ", "End. "),
+    ] {
+        assert_eq!(super::normalize_text(input), want, "input {input:?}");
+    }
+}

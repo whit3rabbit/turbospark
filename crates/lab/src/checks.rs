@@ -318,10 +318,17 @@ pub fn noise_cmd(mut args: Args) -> Result<CmdOutput, String> {
     Ok(CmdOutput::ok(rec))
 }
 
-/// The share of prompts on which the newest `tslab noise` record for `model`
-/// saw more than one output. Zero with no record: nothing is excused without
-/// a measurement.
-pub fn noise_floor(lab: &Path, model: &str) -> f64 {
+/// The share of prompts on which the newest `tslab noise` record of this arm
+/// on `model` saw more than one output. Only the arm's own record counts:
+/// another arm's noise would excuse a divergence this one never shows. The
+/// name is a label, so it is not compared. `None` with no such record, and
+/// the caller then excuses nothing.
+pub fn noise_floor(lab: &Path, model: &str, arm: &Arm) -> Option<f64> {
+    let same_arm = |r: &Value| {
+        serde_json::from_value::<Arm>(r["arm"].clone()).is_ok_and(|a| {
+            a.env == arm.env && a.open == arm.open && a.speculation == arm.speculation
+        })
+    };
     let records = crate::paths::experiment_dir(lab, "noise")
         .and_then(|d| Ledger::open(&d))
         .and_then(|l| l.of_kind("noise"))
@@ -329,7 +336,7 @@ pub fn noise_floor(lab: &Path, model: &str) -> f64 {
     records
         .iter()
         .rev()
-        .find(|r| r["model"] == model)
+        .find(|r| r["model"] == model && same_arm(r))
         .and_then(|r| {
             let p = r["prompts"].as_array()?;
             let parted = p
@@ -338,7 +345,6 @@ pub fn noise_floor(lab: &Path, model: &str) -> f64 {
                 .count();
             Some(parted as f64 / p.len().max(1) as f64)
         })
-        .unwrap_or(0.0)
 }
 
 // ---- spec-rounds (LAB-23, LAB-25, LAB-13) ----
@@ -1029,6 +1035,32 @@ pub fn release_status(
     }
 }
 
+/// The outcome the two warmups already decide, or `None` to measure. An
+/// install the released build could not run either says nothing about this
+/// one; an install only this build cannot run is the regression the gate is
+/// for, whether it refused, crashed or hung.
+pub fn warmup_status(base: &str, head: &str, declared: Option<&str>) -> Option<&'static str> {
+    match (base, head, declared) {
+        ("ok", "ok", _) => None,
+        ("ok", _, None) => Some("FAIL"),
+        ("ok", _, Some(_)) => Some("PASS-with-note"),
+        _ => Some("SKIP"),
+    }
+}
+
+/// The status of a finished [`release_row`].
+fn row_status(row: &Value, declared: Option<&str>) -> Result<&'static str, String> {
+    let warmup = |build: &str| row["warmup"][build].as_str().unwrap_or("not run");
+    if let Some(status) = warmup_status(warmup("base"), warmup("head"), declared) {
+        return Ok(status);
+    }
+    Ok(release_status(
+        serde_json::from_value(row["verdict"]["verdict"].clone()).map_err(|e| e.to_string())?,
+        row["digests_equal"] == true,
+        declared,
+    ))
+}
+
 /// `tslab release-gate --base-worker PATH --model M [--model M] [--declared
 /// FILE]`: the same plain arm on a released build and on this one,
 /// interleaved, one install at a time.
@@ -1072,15 +1104,13 @@ pub fn release_gate_cmd(mut args: Args) -> Result<CmdOutput, String> {
         let row = release_row(&head, &base, &arm, &w, metric, pairs)?;
         let family = row["family"].as_str().unwrap_or("").to_string();
         let reason = declared_reason(&declared, &family);
-        let status = match (row["skip"].as_str(), row["verdict"]["verdict"].clone()) {
-            (Some(_), _) => "SKIP",
-            (None, v) => release_status(
-                serde_json::from_value(v).map_err(|e| e.to_string())?,
-                row["digests_equal"] == true,
-                reason,
-            ),
-        };
-        crate::say!("  {model} ({family}): {status} {}", reason.unwrap_or(""));
+        let status = row_status(&row, reason)?;
+        let why = row["skip"].as_str().or(row["failure"].as_str());
+        crate::say!(
+            "  {model} ({family}): {status} {}{}",
+            why.map(|w| format!("{w} ")).unwrap_or_default(),
+            reason.unwrap_or("")
+        );
         let mut row = row;
         row["status"] = json!(status);
         row["declared"] = json!(reason);
@@ -1104,12 +1134,25 @@ fn release_row(
     pairs: usize,
 ) -> Result<Value, String> {
     // Discarded warmup of each build.
-    for s in [base, head] {
-        let o = s.run_once(arm, w, Mode::Timing, 0, true)?;
-        if o.status != "ok" {
-            return Ok(json!({"model": s.model, "skip": format!("{} ({})",
-                o.status, o.record["refusal"].as_str().unwrap_or("see stderr"))}));
-        }
+    let why = |o: &Outcome| {
+        let refusal = o.record["refusal"].as_str().unwrap_or("see stderr");
+        format!("{} ({refusal})", o.status)
+    };
+    let released = base.run_once(arm, w, Mode::Timing, 0, true)?;
+    if released.status != "ok" {
+        return Ok(
+            json!({"model": head.model, "family": released.record["family"],
+                         "warmup": {"base": released.status}, "skip": why(&released)}),
+        );
+    }
+    let new = head.run_once(arm, w, Mode::Timing, 0, true)?;
+    let warmup = json!({"base": released.status, "head": new.status});
+    if new.status != "ok" {
+        // The dead worker wrote no family; a declared change is keyed by it.
+        return Ok(
+            json!({"model": head.model, "family": released.record["family"],
+                         "warmup": warmup, "failure": format!("this build: {}", why(&new))}),
+        );
     }
     let digests = |o: &Outcome| -> Vec<Value> {
         o.record["prompts"]
@@ -1157,7 +1200,7 @@ fn release_row(
     let floor = stats::MIN_EFFECT_FLOOR + spread(&a_values).max(spread(&b_values));
     let verdict = stats::decide(&improvements, floor);
     Ok(
-        json!({"model": head.model, "family": family, "verdict": verdict,
+        json!({"model": head.model, "family": family, "warmup": warmup, "verdict": verdict,
               "digests_equal": equal, "floor": floor}),
     )
 }
@@ -1321,6 +1364,120 @@ mod tests {
         assert_eq!(declared_reason(&d, "gemma4"), None);
         // An empty reason declares nothing.
         assert_eq!(declared_reason(&d, "lfm3"), None);
+    }
+}
+
+#[cfg(test)]
+mod noise_and_release_tests {
+    use super::*;
+    use crate::host::HostRules;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("tslab-{tag}-{}", crate::ledger::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn arm(spec: &str) -> Arm {
+        parse_arm(spec, OpenParams::default(), &BTreeMap::new()).unwrap()
+    }
+
+    #[test]
+    fn the_divergence_floor_is_read_from_the_baseline_arms_own_noise_record() {
+        let lab = scratch("noise-floor");
+        let ledger = Ledger::open(&lab.join("noise")).unwrap();
+        let add = |spec: &str, distinct: u64| {
+            ledger
+                .append(
+                    "noise",
+                    json!({"model": "M", "arm": arm(spec),
+                           "prompts": [{"digest_distinct_count": distinct},
+                                       {"digest_distinct_count": 1}]}),
+                )
+                .unwrap();
+        };
+        add("quiet~mtp:2", 1);
+        add("half~mtp:2:prefill_steel=0", 2);
+        add("noisy", 5);
+        // The newest record is another arm's: it excuses nothing here.
+        assert_eq!(noise_floor(&lab, "M", &arm("base~mtp:2")), Some(0.0));
+        // The arm's name does not matter; its env, speculation and open do.
+        assert_eq!(
+            noise_floor(&lab, "M", &arm("b~mtp:2:prefill_steel=0")),
+            Some(0.5)
+        );
+        assert_eq!(noise_floor(&lab, "M", &arm("b~mtp:3")), None);
+        assert_eq!(noise_floor(&lab, "M", &arm("b@32/streamed~mtp:2")), None);
+        assert_eq!(noise_floor(&lab, "other", &arm("b~mtp:2")), None);
+        std::fs::remove_dir_all(&lab).unwrap();
+    }
+
+    /// A build in place of `tslab-worker`: a shell script that writes an ok
+    /// record, refuses, crashes, or hangs.
+    fn build(dir: &Path, name: &str, body: &str, timeout_s: u64) -> Session {
+        use std::os::unix::fs::PermissionsExt;
+        let worker = dir.join(name);
+        std::fs::write(
+            &worker,
+            format!("#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = --out ] && out=\"$2\"; shift; done\n{body}\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let rules = HostRules {
+            quiet_wait_s: 0.0,
+            min_free_gb: 0.0,
+            ..HostRules::default()
+        };
+        let mut s = Session::new(
+            &dir.join("lab"),
+            "release_gate",
+            "/nonexistent/fake-model",
+            rules,
+            Duration::from_secs(timeout_s),
+        )
+        .unwrap()
+        .with_worker(worker);
+        s.verbose = false;
+        s
+    }
+
+    /// The bug this exists for: a build that no longer runs an install was a
+    /// SKIP, and the gate passed.
+    #[test]
+    fn a_model_only_the_new_build_cannot_run_fails_the_release_gate() {
+        let dir = scratch("release-row");
+        let ok = build(
+            &dir,
+            "ok.sh",
+            r#"printf '{"status":"ok","family":"qwen35"}' > "$out""#,
+            60,
+        );
+        let refuse = build(
+            &dir,
+            "refuse.sh",
+            r#"printf '{"status":"refused","refusal":"no"}' > "$out"; exit 3"#,
+            60,
+        );
+        let crash = build(&dir, "crash.sh", "exit 1", 60);
+        // Only this one is meant to time out: a slow start on a loaded host
+        // must not turn the others into timeouts.
+        let hang = build(&dir, "hang.sh", "exec /bin/sleep 60", 2);
+        let w = workload(protocol_prompts(), 4, 512);
+        let row = |head: &Session, base: &Session| {
+            release_row(head, base, &plain_arm("r"), &w, Metric::DecodeTokS, 3).unwrap()
+        };
+        for head in [&crash, &hang, &refuse] {
+            let r = row(head, &ok);
+            assert_eq!(row_status(&r, None).unwrap(), "FAIL", "{r}");
+            assert_eq!(row_status(&r, Some("dropped")).unwrap(), "PASS-with-note");
+            // The declaration is looked up by family.
+            assert_eq!(r["family"], "qwen35", "{r}");
+        }
+        for (head, base) in [(&refuse, &refuse), (&ok, &refuse), (&crash, &crash)] {
+            let r = row(head, base);
+            assert_eq!(row_status(&r, None).unwrap(), "SKIP", "{r}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 

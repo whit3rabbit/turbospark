@@ -72,7 +72,8 @@ never rerun a NOISE verdict until it wins.
 Some commands reuse the codes, with `ok: true` in the envelope: `sanity`,
 `quant-ab` and `release-gate` exit 1 when a check failed (a finding, not a
 tool error), and `hash-diff`, `anchor`, `image-stage`, `serve-bench` and
-`soak` exit 3 when an output changed or a request failed. Read `ok` and the
+`soak` exit 3 when an output changed or a request failed. `hash-diff` exits 4
+when baseline points were missing from the second run. Read `ok` and the
 record before reading the code.
 
 On a family you have not measured before, run `$TSLAB sanity --model M`

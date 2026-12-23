@@ -39,6 +39,8 @@ codes for their own outcome, with `ok: true`:
   to tell a failed check from an error.
 - 3: `hash-diff`, `anchor` and `image-stage` when an output changed;
   `serve-bench` and `soak` when a request or the soak failed.
+- 4: `hash-diff` when no output changed but some baseline points were missing
+  from the second run (`missing`), so they were not compared.
 
 ## Ledger records
 
@@ -51,7 +53,7 @@ is `$TURBOSPARK_LAB_DIR`, else `$TURBOSPARK_HOME/lab`, else
 |---|---|
 | `run` | One worker process: arm, env, host samples (with `low_power` and `memory_pressure`), `eligible`, `reasons`, `totals` (with `prefill_j`, `decode_j`, `run_j`, joules per token and `energy_model` when the host meters), `engaged`, `spec_stats`, `ane_stats`, `controlled_contention`, `audio`, `open_pressure` (compressor and swap movement while the install opened), `synthetic_accept` |
 | `profile_summary` | Per-arm medians over clean runs, each phase with a `moe_bound` class and shares, plus `prefill_j`/`decode_j` when metered |
-| `null_calibration` | The noise floor (`floor`) for a workload and metric |
+| `null_calibration` | The noise floor (`floor`) and peak noise (`memory_noise`) of one install (`model`; absent on older records) for a workload and metric |
 | `verdict` | A paired A/B: `verdict.{verdict, median, ci_low, ci_high, improvements}`, `memory`, `null_floor`, `noninferiority`, `baseline_route.{default_missing, default_extra}`, `methodology`, `buckets`; from a sweep also `sweep_id` and `family` |
 | `sweep` | `tslab sweep`: `sweep_id`, `family`, `baseline`, `metric`, `floor`, `baseline_route`, `false_wins_upper_bound`, `candidates[].{arm, verdict, memory, clean_pairs, dirty_pairs, refused, rejected, secondary_guard, buckets, expert_hit_rate, methodology, verdict_record}`, `best.{arm, median}` (the largest median among WINs not rejected, else null), `stopped` |
 | `kernel_curve` | One kernel bench case: `result` is a `BenchResult` |
@@ -72,7 +74,8 @@ is `$TURBOSPARK_LAB_DIR`, else `$TURBOSPARK_HOME/lab`, else
 A run is `eligible: false` when the host guard rejected it, the worker
 refused, an unquotable knob was set, or its engagement lines contradict its
 arm. `reasons` says which. Each run also carries `methodology` (`id` is kind,
-version and a hash of the workload with its prompt files' bytes: records with
+version and a hash of the workload with its input files' bytes (prompts, a
+chat's document, an audio job's WAV): records with
 different ids are not comparable; `kind` is `timing`, `quality`,
 `forced_decode`, `idle_gap` or `spec_probe`, at version 3), `file_age_s` (the
 install's newest file), and `ballast_gib` and `cold` when the arm set them.

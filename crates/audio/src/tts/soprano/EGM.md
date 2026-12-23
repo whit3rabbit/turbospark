@@ -12,6 +12,7 @@ Port of mlx-audio `tts/models/soprano`: a dense qwen3 backbone whose per-step po
 ## Invariants
 - A `model_path` not containing "soprano-1.1" forces decoder_dim 512, intermediate 1536, input_kernel 3 [mod.rs:ModelConfig::from_json]
 - Empty prompt rejected; logits length must equal prompt_len * vocab [mod.rs:Model::generate_hidden]
+- `max_tokens == 0` returns the prefill hidden row and no tokens [mod.rs:Model::generate_hidden]
 - The stop token is dropped: no push, no hidden row, no forward step [mod.rs:Model::generate_hidden]
 - `temperature == 0.0` is argmax; top_p applies only in (0,1) [mod.rs:Model::generate_hidden]
 - Decode keeps the last `tokens * token_size` samples [mod.rs:Model::decode_hidden]

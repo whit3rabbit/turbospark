@@ -32,7 +32,8 @@
 //! the results and generate again. The caps are [`MAX_TOOL_ROUNDS`] and
 //! [`MAX_TOOL_CALLS`]; hitting either ends the turn as `max_turn_requests`.
 //! Tool-call ids are assigned here (`call_N`, unique within the turn), not
-//! taken from the model.
+//! taken from the model. The adapter makes them unique in the session for the
+//! editor.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};

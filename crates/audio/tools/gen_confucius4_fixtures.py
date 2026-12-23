@@ -390,6 +390,22 @@ def main() -> None:
     camp_fbank = np.array(kaldi_fbank(mx.array(audio), num_mel_bins=80))
     camp_fbank = camp_fbank - camp_fbank.mean(axis=0, keepdims=True)
     style = np.array(camp_model.inference(mx.array(audio))).reshape(1, -1)
+    # Two gain-scaled copies of the features: 126 frames after the stride-2
+    # TDNN, so the CAM segment pooling sees two segments. These tiny weights
+    # barely move the embedding, hence the wide level step: one averaged gate
+    # must land well outside the test tolerance (1.2e-4 against 2e-5). The
+    # power-of-two gains let the Rust test rebuild the same input exactly.
+    gains = [1024.0, 1.0]
+    long_fbank = np.concatenate([camp_fbank * gain for gain in gains]).astype(np.float32)
+    (case / "campplus_long.json").write_text(
+        json.dumps(
+            {
+                "gains": gains,
+                "style": floats(np.array(camp_model(mx.array(long_fbank)[None]))),
+            }
+        )
+        + "\n"
+    )
 
     ref_mel_np = np.array(_ref_mel(audio))
     t_ref = ref_mel_np.shape[1]

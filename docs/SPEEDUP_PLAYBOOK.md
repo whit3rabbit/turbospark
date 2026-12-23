@@ -347,9 +347,12 @@ TURBOSPARK_ANE_PREFILL=1 TURBOSPARK_ANE_PREFILL_DIR=~/models/ane-prefill/qwen38 
 
 The generator writes the Core ML programs and a `manifest.json` with the
 shares. A library caller uses `RealForwardRunner::set_ane_prefill` instead
-of the env vars. The split needs micro-batches of at least 512 rows, so a
-prefill chunk of 2048. It steps aside while an MTP head or DFlash2 drafter
-is open, and for image micro-batches.
+of the env vars. The split needs micro-batches of at least 512 rows, so
+`default_prefill_chunk` answers 2048 while the split is on, its programs fit
+the install, and no drafter is open. Cancelling is polled between chunks, so
+it can then wait for a whole 2048-token chunk. Without usable programs the
+chunk stays at 128 and nothing is widened. The split steps aside while an MTP
+head or DFlash2 drafter is open, and for image micro-batches.
 
 The programs load on the first split micro-batch, outside the timed prefill
 above. That took about 6 s the first time a new build ran them and about

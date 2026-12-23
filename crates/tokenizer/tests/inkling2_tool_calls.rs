@@ -128,3 +128,20 @@ fn a_bad_or_unclosed_call_is_an_error_not_a_call() {
     let (_, ok) = run(&[], &[M, CALL]);
     assert_eq!(ok, Err(()), "unclosed");
 }
+
+/// A call cut off by the token budget is handed back, not dropped.
+#[test]
+fn an_unclosed_call_keeps_its_body_reachable() {
+    let tok = fixture();
+    let id = |s: &str| tok.token_to_id(s).unwrap();
+    let mut decoder =
+        StructuredAssistantDecoder::new(&tok, HashSet::new(), || "c".into(), &[id(M)]);
+    let body = r#"{"name":"get_weather","args":{"ci"#;
+    decoder.consume(id(CALL), "").unwrap();
+    for t in tok.encode(body, false) {
+        decoder.consume(t, &tok.decode(&[t], false)).unwrap();
+    }
+    decoder.finish().expect_err("unclosed");
+    assert_eq!(decoder.take_failed_span_text().as_deref(), Some(body));
+    assert!(decoder.finish().is_err(), "a failed decoder stays failed");
+}

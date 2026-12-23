@@ -70,5 +70,8 @@ see which steps will run.
   `nomodel`.
 - `needs`: earlier step ids. A step whose need failed or was skipped is
   skipped.
+- `--step ID` and `--from ID` leave the other steps out. A picked step whose need
+  has not finished is an error: add `--resume <run>` of a run that finished the
+  need, or start `--from` it. An id the plan lacks is an error too.
 - A failed step stops the run unless it sets `continue_on_error`.
 - Exit code: the worst step's, in the order error, discard, inconclusive.

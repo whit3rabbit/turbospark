@@ -9,8 +9,8 @@ use std::path::Path;
 
 pub(crate) use quant::validate_quant;
 pub use quant::{
-    EXECUTABLE_GGUF_TYPES, INKLING2_GGUF_ROUTED_SCHEME, INKLING2_LAMQ_ROUTED_SCHEME,
-    INKLING2_ROUTED_SCHEME, LAMQ_SCHEME, RESIDENT_ONLY_GGUF_TYPES,
+    check_manifest_quant, EXECUTABLE_GGUF_TYPES, INKLING2_GGUF_ROUTED_SCHEME,
+    INKLING2_LAMQ_ROUTED_SCHEME, INKLING2_ROUTED_SCHEME, LAMQ_SCHEME, RESIDENT_ONLY_GGUF_TYPES,
 };
 pub use types::{
     Manifest, ManifestArch, ManifestFileEntry, ManifestHadamard, ManifestHadamardSigns,
@@ -36,10 +36,12 @@ pub const MANIFEST_VERSION_MAJOR: i64 = 1;
 /// trailer (`resident_index::INDEX_MAGIC`). Minor 0 installs have none and
 /// still load.
 ///
-/// Minor 2: `arch.ropeFreqFactors` (Llama 3.x per-pair rope divisors).
+/// Minor 2: `arch.ropeFreqFactors` (Llama 3.x per-pair rope divisors),
+/// `arch.ropeScalingLinearFactor` (Gemma 3 4B and up) or
+/// `arch.ropeScalingLongropeAttnFactor` (Phi-3.5).
 /// Unlike minor 1 this is NOT something an older reader may skip: it would
 /// decode with unscaled frequencies, fluent and wrong. So the writer stamps
-/// minor 2 ONLY on an install that carries the field
+/// minor 2 ONLY on an install that carries one of them
 /// ([`MANIFEST_VERSION_MINOR_BASE`] otherwise), and a pre-minor-2 reader
 /// refuses exactly those installs by version while every other install it
 /// can read stays readable.
@@ -352,9 +354,8 @@ fn is_production_arch(expected: &ArchConfig) -> bool {
     })
 }
 
-/// Decode just enough of `manifest.json` to identify the model family,
-/// without arch validation.
-pub fn peek_family(dir: &Path, max_bytes: u64) -> Result<ModelFamily, ModelError> {
+/// `manifest.json` parsed, without arch validation.
+fn peek(dir: &Path, max_bytes: u64) -> Result<Manifest, ModelError> {
     let manifest_path = dir.join("manifest.json");
     if !manifest_path.exists() {
         return Err(ModelError::PartialInstall {
@@ -375,11 +376,20 @@ pub fn peek_family(dir: &Path, max_bytes: u64) -> Result<ModelFamily, ModelError
         .ok_or_else(|| ModelError::IndexCorrupt {
             detail: format!("manifest.json size exceeds metadata cap {max_bytes}"),
         })?;
-    let manifest: Manifest =
-        serde_json::from_slice(&data).map_err(|e| ModelError::IndexCorrupt {
-            detail: format!("manifest.json: {e}"),
-        })?;
-    let Some(raw) = manifest.arch.family else {
+    serde_json::from_slice(&data).map_err(|e| ModelError::IndexCorrupt {
+        detail: format!("manifest.json: {e}"),
+    })
+}
+
+/// The experts one token routes to, as the manifest declares them.
+pub(crate) fn peek_top_k_experts(dir: &Path, max_bytes: u64) -> Result<i64, ModelError> {
+    Ok(peek(dir, max_bytes)?.arch.top_k_experts)
+}
+
+/// Decode just enough of `manifest.json` to identify the model family,
+/// without arch validation.
+pub fn peek_family(dir: &Path, max_bytes: u64) -> Result<ModelFamily, ModelError> {
+    let Some(raw) = peek(dir, max_bytes)?.arch.family else {
         return Ok(ModelFamily::Gemma4);
     };
     ModelFamily::parse(&raw).ok_or_else(|| ModelError::IndexCorrupt {

@@ -775,7 +775,28 @@ impl RealForwardRunner {
                 None => crate::families::mistral5::closed_head_blocker(&self.index),
             };
         }
-        MtpState::speculation_blocker(&self.index, &self.arch, self.real_mtp.is_some())
+        // An open under `--kv-bits` leaves an `Auto` head closed, so its
+        // absence there is the flag's doing and not the install's.
+        let kv_bits = self.qwen_kv_bits_speculation_blocker();
+        let has_head = self.real_mtp.is_some()
+            || (kv_bits.is_some() && super::install_has_mtp_head(&self.index));
+        MtpState::speculation_blocker(&self.index, &self.arch, has_head).or(kv_bits)
+    }
+
+    /// Why neither qwen drafter can run beside `--kv-bits`: the batched verify
+    /// projects every row's K/V straight into the cache, and has no form that
+    /// writes TurboQuant codes. Without this the first verify refuses, with
+    /// the generation already under way.
+    pub(crate) fn qwen_kv_bits_speculation_blocker(&self) -> Option<String> {
+        self.real_qwen.as_ref()?;
+        (0..self.arch.num_layers as usize)
+            .any(|l| !self.arch.layer_is_linear(l) && self.kv.layer_quant(l).is_some())
+            .then(|| {
+                "--kv-bits quantizes this install's KV cache, and the batched verify writes \
+                 K/V rows it cannot quantize; use --kv-bits off to speculate, or disable \
+                 speculation"
+                    .to_string()
+            })
     }
 
     pub fn mtp_draft_depth(&self) -> usize {

@@ -13,6 +13,8 @@ use catalog::{CatalogEntry, ProbeReport, SpeechCatalogEntry, Store, Verdict};
 
 pub use catalog::human_bytes;
 
+use super::library::{clean, clean_path, NAME_LIMIT};
+
 /// One catalog row in full.
 pub fn entry(entry: &CatalogEntry, is_user_row: bool, store: &Store) {
     println!("{}  ({})", entry.alias, entry.name);
@@ -73,8 +75,8 @@ pub fn entry(entry: &CatalogEntry, is_user_row: bool, store: &Store) {
     match store.installed().get(&entry.alias) {
         Some(row) => println!(
             "  installed   {} on {} ({})",
-            row.path.display(),
-            row.installed_on,
+            clean_path(&row.path),
+            clean(&row.installed_on, NAME_LIMIT),
             human_bytes(row.install_bytes)
         ),
         None => {
@@ -105,8 +107,8 @@ pub fn speech_entry(entry: &SpeechCatalogEntry, store: &Store) {
     match store.installed().get(&entry.alias) {
         Some(row) => println!(
             "  installed   {} on {}",
-            row.path.display(),
-            row.installed_on
+            clean_path(&row.path),
+            clean(&row.installed_on, NAME_LIMIT)
         ),
         None => println!("  installed   no"),
     }

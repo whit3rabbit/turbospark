@@ -138,6 +138,27 @@ fn encode_codes_match_reference() {
     assert!(margin > 1e-4, "lfq margin {margin}");
 }
 
+/// 43 samples pad to 48, but only 86 / 4 = 21 of the 24 frames are valid.
+/// The padded tail must not come back as codes. The tiny encoder is causal,
+/// so this does not show that attention masks the padding too.
+#[test]
+fn encode_drops_the_padded_tail_like_the_reference() {
+    let model = load_tiny();
+    let traces = read_json("traces.json");
+    let (_, wave) = read_npy("ragged_wave.npy");
+    assert_eq!(wave.len() % model.config.downsample_rate, 3);
+    let (codes, code_len) = model.encode(&wave).unwrap();
+    assert_eq!(code_len, 21);
+    assert_eq!(codes, read_codes("ragged_codes.npy"));
+    let margin = traces["ragged_lfq_min_margin"].as_f64().unwrap();
+    assert!(margin > 1e-4, "lfq margin {margin}");
+
+    // One stereo sample is less than a frame: nothing valid to return.
+    let (codes, code_len) = model.encode(&wave[..1]).unwrap();
+    assert_eq!(code_len, 0);
+    assert!(codes.iter().all(Vec::is_empty));
+}
+
 #[test]
 fn decode_matches_reference() {
     let model = load_tiny();

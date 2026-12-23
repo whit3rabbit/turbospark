@@ -260,9 +260,10 @@ fn install_mtp_draft(
 /// The layout file is the authority, and a missing one means DENSE rather
 /// than an error, because that is exactly what a dense install looks like.
 ///
-/// **THE MEAN PER-LAYER STRIDE, NOT THE MAXIMUM.** `Fit` models the slot
-/// cache as `expert_stride * num_layers`, so the stride it wants is whatever
-/// makes that product equal the real `sum(per-layer strides)`. A mixed
+/// **THE MEAN STRIDE OF THE ROUTED LAYERS, NOT THE MAXIMUM.** The layout lists
+/// only the layers that have experts, and the mean is over those, not over the
+/// model's `num_layers`: a family with dense layers has fewer. `Fit` multiplies
+/// it by the same routed count, which gives back `sum(per-layer strides)`. A mixed
 /// sub-4-bit install has one layer 1.6x its siblings and the model-wide
 /// maximum over-states a slot by 35% (`model-io` Gotcha 2), which would walk
 /// a fitting model down the verdict ladder for a reason nothing measured.

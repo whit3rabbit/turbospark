@@ -112,6 +112,10 @@ impl RealChatModel {
     /// generation call, so a panic between `set_prompt_vision` and that
     /// clear would otherwise leave the map installed for the next TEXT
     /// request (Gotcha 21's failure through a different door).
+    ///
+    /// The poison is cleared once that is done. A mutex stays poisoned until
+    /// told otherwise, so without it every later request would reset too, and
+    /// prefix reuse would be off until the process restarts.
     fn locked_runner(&self) -> std::sync::MutexGuard<'_, RealForwardRunner> {
         match self.runner.lock() {
             Ok(guard) => guard,
@@ -119,6 +123,13 @@ impl RealChatModel {
                 let mut guard = poisoned.into_inner();
                 guard.reset();
                 guard.clear_prompt_vision();
+                self.runner.clear_poison();
+                // Not `eprintln!`: it panics on a closed stderr, which here
+                // would poison the lock again.
+                let _ = std::io::Write::write_all(
+                    &mut std::io::stderr(),
+                    b"a generation panicked; the runner was reset for the next request\n",
+                );
                 guard
             }
         }

@@ -37,6 +37,8 @@ mod chat;
 #[cfg(target_os = "macos")]
 #[path = "../generate/mod.rs"]
 mod generate;
+#[path = "../pid_identity.rs"]
+mod pid_identity;
 
 fn default_state_dir() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("TURBOSPARK_STATE_DIR") {

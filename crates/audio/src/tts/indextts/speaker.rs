@@ -84,7 +84,8 @@ impl BatchNorm {
 
 /// Reflect-pad `pad` rows (edge sample excluded, mirrored) ahead of and
 /// behind the `[T, C]` rows: the reference slices
-/// `x[1:pad+1][::-1]` / `x[-(pad+1):-1][::-1]`.
+/// `x[1:pad+1][::-1]` / `x[-(pad+1):-1][::-1]`. Needs `len > pad`, which
+/// `SpeakerEncoder::check_frames` guarantees.
 fn reflect_pad(x: &[f32], len: usize, dim: usize, pad: usize) -> Vec<f32> {
     let mut out = vec![0.0f32; (len + 2 * pad) * dim];
     for t in 0..pad {
@@ -93,22 +94,9 @@ fn reflect_pad(x: &[f32], len: usize, dim: usize, pad: usize) -> Vec<f32> {
     }
     out[pad * dim..(pad + len) * dim].copy_from_slice(x);
     for t in 0..pad {
-        let source = len.checked_sub(2 + t).ok_or_else(|| SpeechError::Input {
-            why: "reflect padding needs at least pad + 1 rows".to_string(),
-        });
-        match source {
-            Ok(source) => {
-                out[(len + pad + t) * dim..(len + pad + t + 1) * dim]
-                    .copy_from_slice(&x[source * dim..(source + 1) * dim]);
-            }
-            Err(_) => {
-                // Fewer rows than the pad: torch reflect would fail; the
-                // conditioning windows are always long enough, so keep
-                // the edge row as the least-surprising fallback.
-                out[(len + pad + t) * dim..(len + pad + t + 1) * dim]
-                    .copy_from_slice(&x[(len - 1) * dim..len * dim]);
-            }
-        }
+        let source = len - 2 - t;
+        out[(len + pad + t) * dim..(len + pad + t + 1) * dim]
+            .copy_from_slice(&x[source * dim..(source + 1) * dim]);
     }
     out
 }
@@ -586,17 +574,15 @@ impl AttentiveStatisticsPooling {
         for value in attn.iter_mut() {
             *value = value.tanh();
         }
-        let mut attn = ops::conv1d(
+        // The rows are `[T, C]` here and in the softmax below. A 1x1 conv
+        // over them is a linear, and `ops::conv1d` wants `[C, T]`.
+        let mut attn = ops::linear(
             &attn,
             &self.conv_weight,
             self.conv_bias.as_deref(),
+            len,
             self.attention_channels,
             c,
-            1,
-            1,
-            0,
-            1,
-            1,
         );
         let mut max = vec![f32::NEG_INFINITY; c];
         for t in 0..len {
@@ -653,6 +639,8 @@ pub struct SpeakerEncoder {
     asp_bn: BatchNorm,
     fc: Conv1d,
     lin_neurons: usize,
+    /// Fewest frames the widest reflect pad can mirror.
+    min_frames: usize,
 }
 
 impl SpeakerEncoder {
@@ -735,12 +723,34 @@ impl SpeakerEncoder {
             asp_bn,
             fc,
             lin_neurons: args.lin_neurons,
+            min_frames: args
+                .kernel_sizes
+                .iter()
+                .zip(&args.dilations)
+                .map(|(kernel, dilation)| (kernel - 1) * dilation / 2)
+                .max()
+                .unwrap_or(0)
+                + 1,
         })
+    }
+
+    /// Refuses a reference shorter than the reflect padding needs.
+    pub fn check_frames(&self, frames: usize) -> Result<()> {
+        if frames < self.min_frames {
+            return Err(SpeechError::Input {
+                why: format!(
+                    "reference mel has {frames} frames, the speaker encoder needs at least {}",
+                    self.min_frames
+                ),
+            });
+        }
+        Ok(())
     }
 
     /// The mel rows `[T, num_mels]` to the one-row speaker embedding
     /// `[lin_neurons]`.
     pub fn forward(&self, x: &[f32], frames: usize) -> Result<Vec<f32>> {
+        self.check_frames(frames)?;
         let mut collected: Vec<Vec<f32>> = Vec::new();
         let mut h = x.to_vec();
         for block in &self.blocks {

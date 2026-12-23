@@ -80,7 +80,7 @@ fn load_inner(
             }
         };
         let length = client
-            .content_length(&url)?
+            .content_length_with_cancel(&url, cancel)?
             .ok_or_else(|| format!("{name}: missing content length"))?;
         shards.push((header, source, length));
     }
@@ -98,7 +98,7 @@ pub(crate) mod tests {
     use std::thread::{self, JoinHandle};
     use std::time::Duration;
 
-    const REVISION: &str = "0123456789abcdef0123456789abcdef01234567";
+    pub(crate) const REVISION: &str = "0123456789abcdef0123456789abcdef01234567";
     const SHARD_BYTES: usize = 1 << 20;
     pub(crate) static ENDPOINT_LOCK: Mutex<()> = Mutex::new(());
 
@@ -205,7 +205,9 @@ pub(crate) mod tests {
         files: &BTreeMap<String, Vec<u8>>,
     ) -> Vec<u8> {
         // The revision's file list, for walks that resolve shard names.
-        if path == format!("/api/models/owner/model/revision/{REVISION}") {
+        if path == format!("/api/models/owner/model/revision/{REVISION}")
+            || path == "/api/models/owner/model/revision/main"
+        {
             let siblings: Vec<_> = files
                 .keys()
                 .map(|name| serde_json::json!({"rfilename": name}))
@@ -223,6 +225,10 @@ pub(crate) mod tests {
             return response(404, "Not Found", b"not found", &[]);
         };
         if method.eq_ignore_ascii_case("HEAD") {
+            if name.starts_with("throttled") {
+                let wait = [("Retry-After", "1".to_string())];
+                return response(429, "Too Many Requests", b"", &wait);
+            }
             return response(
                 200,
                 "OK",
@@ -321,6 +327,74 @@ pub(crate) mod tests {
         assert!(
             requests.iter().all(|request| !request.ends_with(unrelated)),
             "no request should cross into another same-label variant: {requests:?}"
+        );
+    }
+
+    /// A throttled size request waits before it asks again, and a cancelled
+    /// install must not sit those waits out.
+    #[test]
+    fn cancelling_during_a_throttled_size_request_ends_the_load() {
+        let _lock = ENDPOINT_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let file = "throttled-Q8_0.gguf";
+        let (mut bytes, _) = repack::GgufBuilder::new().build();
+        bytes.resize(SHARD_BYTES, 0);
+        let server = fixture_server(BTreeMap::from([(file.to_string(), bytes)]));
+        let (_reset, client) = set_endpoint(&server);
+        let repo = RepoRef::new("owner/model", REVISION);
+        let flag = CancelFlag::new();
+        let loaded = thread::scope(|scope| {
+            let load = scope.spawn(|| load(&client, &repo, file, None, Some(&flag), None));
+            while !load.is_finished() && !server.requests().iter().any(|r| r.starts_with("HEAD ")) {
+                thread::sleep(Duration::from_millis(2));
+            }
+            flag.cancel();
+            load.join().expect("the load does not panic")
+        });
+        assert_eq!(
+            loaded.err().as_deref(),
+            Some(crate::install::INSTALL_CANCELLED)
+        );
+    }
+
+    /// `main` can move while a walk runs, so every request must name the
+    /// commit it pointed at when the walk began.
+    #[test]
+    fn a_floating_revision_is_read_at_the_commit_it_named_first() {
+        let _lock = ENDPOINT_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let first = "alpha-Q8_0-00001-of-00002.gguf";
+        let second = "alpha-Q8_0-00002-of-00002.gguf";
+        let server = fixture_server(BTreeMap::from([
+            (first.to_string(), split_shard(0)),
+            (second.to_string(), split_shard(1)),
+        ]));
+        let (_reset, client) = set_endpoint(&server);
+        let mut plan = crate::install::InstallPlan::for_vision_tower(
+            "model",
+            RepoRef::new("owner/model", "main"),
+            None,
+        );
+        plan.file = Some(first.to_string());
+        let dir = std::env::temp_dir().join(format!("turbospark-floating-{}", std::process::id()));
+        // The fixture holds no model, so the walk ends once it has read both
+        // shards; which URLs it read them from is what this checks.
+        let walked =
+            crate::stream::stream_gguf(&plan, &dir, &client, &mut |_| {}, None, None, None);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(walked.is_err());
+        let requests = file_requests(&server);
+        for shard in [first, second] {
+            assert!(
+                requests.iter().any(|request| request.ends_with(shard)),
+                "{shard} was not read: {walked:?} {requests:?}"
+            );
+        }
+        assert!(
+            requests.iter().all(|request| request.contains(REVISION)),
+            "a request followed the branch: {requests:?}"
         );
     }
 

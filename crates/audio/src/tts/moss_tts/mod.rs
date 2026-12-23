@@ -150,6 +150,14 @@ pub struct ModelConfig {
     pub use_static_local_kv_cache: bool,
 }
 
+/// Interleaved samples to drop from the front of the first decoded segment:
+/// `start_length` of its `codes` code rows. The count is whole frames, because
+/// the reference trims a `[frames, channels]` array; a float ratio over the
+/// interleaved length can come out one sample short and swap the channels.
+fn prompt_trim(samples: usize, channels: usize, start_length: usize, codes: usize) -> usize {
+    samples / channels * start_length.min(codes) / codes * channels
+}
+
 impl ModelConfig {
     pub fn from_json(value: &Value) -> Result<Self> {
         let language_value = value
@@ -1505,11 +1513,12 @@ impl Model {
                 .collect();
             let mut audio = tokenizer.decode(&books)?;
             if start_length > 0 && audio_segments.is_empty() && !codes.is_empty() {
-                let first_codes_length = codes.len();
-                // f64 like the reference: f32 loses integer precision past
-                // 2^24 samples, which long generations reach.
-                let trim_ratio = (start_length as f64 / first_codes_length as f64).clamp(0.0, 1.0);
-                let trim_samples = ((audio.len() as f64 * trim_ratio) as usize).min(audio.len());
+                let trim_samples = prompt_trim(
+                    audio.len(),
+                    tokenizer.config.number_channels,
+                    start_length,
+                    codes.len(),
+                );
                 audio.drain(..trim_samples);
             }
             audio_segments.push(audio);

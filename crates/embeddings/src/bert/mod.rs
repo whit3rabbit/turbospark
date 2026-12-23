@@ -294,9 +294,11 @@ fn read_module_list(dir: &Path) -> Result<(String, bool)> {
 /// length falls back to
 /// `min(max_position_embeddings, tokenizer.model_max_length)` where an
 /// absent `model_max_length` is transformers' effectively infinite
-/// default.
+/// default. Either way the result is cut to [`BertConfig::max_tokens`]: the
+/// reference's own number fails its position lookup past that on XLM-R.
 fn read_text_rules(dir: &Path, config: &BertConfig) -> Result<(usize, bool)> {
     let limit = config.max_position_embeddings;
+    let usable = config.max_tokens();
     let mut do_lower_case = false;
     if let Some(path) = ST_CONFIG_FILES
         .iter()
@@ -321,7 +323,7 @@ fn read_text_rules(dir: &Path, config: &BertConfig) -> Result<(usize, bool)> {
                         format!("{n} outside 1..=max_position_embeddings {limit}"),
                     ));
                 }
-                return Ok((n as usize, do_lower_case));
+                return Ok(((n as usize).min(usable), do_lower_case));
             }
         }
     }
@@ -339,8 +341,8 @@ fn read_text_rules(dir: &Path, config: &BertConfig) -> Result<(usize, bool)> {
         None
     };
     let max_seq_length = match model_max {
-        Some(m) if m < limit as f64 => m as usize,
-        _ => limit,
+        Some(m) if m < usable as f64 => m as usize,
+        _ => usable,
     };
     Ok((max_seq_length, do_lower_case))
 }

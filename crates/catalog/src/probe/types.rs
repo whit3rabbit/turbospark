@@ -118,9 +118,11 @@ impl ProbeReport {
         let (Some(stride), Some(arch)) = (self.expert_stride, self.arch.as_ref()) else {
             return Vec::new();
         };
+        // A dense lead layer has no experts, so it holds no slots.
+        let layers = arch.routed_layers().len() as u64;
         SLOT_COUNTS
             .iter()
-            .map(|&slots| (slots, slots * arch.num_layers.max(0) as u64 * stride))
+            .map(|&slots| (slots, slots * layers * stride))
             .collect()
     }
 }

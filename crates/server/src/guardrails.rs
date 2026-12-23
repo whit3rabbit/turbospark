@@ -38,8 +38,8 @@ use tokenizer::{JsonValue, ParsedToolCall, ReasoningEffort};
 
 use crate::cancel::Cancel;
 use crate::handler::{
-    cancelled_before_start, plan, run_full, tool_names, AppState, GenError, Generated, RunControl,
-    ToolSet,
+    cancelled_before_start, plan_off_worker, run_full, tool_names, AppState, GenError, Generated,
+    RunControl, ToolSet,
 };
 
 mod extra_formats;
@@ -551,26 +551,53 @@ pub(crate) async fn run_guarded(
 
     let mut attempt = request.clone();
     let mut budget = config.retries;
+    // The turn a retry is replacing. The retry's prompt is longer than the
+    // request's, so it can overflow a context the request itself fits.
+    let mut kept: Option<Generated> = None;
     loop {
         // Re-planned every round: the retry turn changes the messages, so the
         // prompt has to be re-rendered through the template rather than
         // patched. `plan` already succeeded on the caller's own request, so a
-        // failure here belongs to the nudge turn and is reported as one.
-        let planned =
-            plan(&model, &attempt).map_err(|e| GenError::Join(format!("guardrail replan: {e}")))?;
-        let generated = run_full(
-            model.clone(),
-            planned.prompt_ids,
-            planned.config,
-            planned.images,
-            offered.clone(),
-            effort,
-            RunControl {
-                cancel: cancel.clone(),
-                permit: gate.clone(),
-            },
-        )
-        .await?;
+        // failure here belongs to the nudge turn, and the turn that asked for
+        // it is returned instead.
+        let (planned_from, planned) = plan_off_worker(&model, attempt).await;
+        attempt = planned_from;
+        let round = match planned {
+            Ok(planned) => {
+                run_full(
+                    model.clone(),
+                    planned.prompt_ids,
+                    planned.config,
+                    planned.images,
+                    offered.clone(),
+                    effort,
+                    RunControl {
+                        cancel: cancel.clone(),
+                        permit: gate.clone(),
+                    },
+                )
+                .await
+            }
+            Err(e) => Err(GenError::Join(format!("guardrail replan: {e}"))),
+        };
+        let generated = match (round, kept.take()) {
+            (Ok(generated), _) => generated,
+            (Err(e), Some(first)) => {
+                let why = match e {
+                    GenError::Runtime(e) => e.to_string(),
+                    GenError::Join(m) => m,
+                };
+                // Not `eprintln!`, which would panic on a closed stderr.
+                let _ = std::io::Write::write_fmt(
+                    &mut std::io::stderr(),
+                    format_args!(
+                        "guardrails: the retry failed, returning the first answer: {why}\n"
+                    ),
+                );
+                return Ok(first);
+            }
+            (Err(e), None) => return Err(e),
+        };
 
         // A cancelled generation is not a bad one to retry -- the client
         // that would read the retry is the one already gone. Discarded here
@@ -605,6 +632,7 @@ pub(crate) async fn run_guarded(
                 }
                 budget -= 1;
                 attempt = with_retry_turn(&attempt, &generated.text, &generated.calls, &nudge);
+                kept = Some(generated);
             }
         }
     }

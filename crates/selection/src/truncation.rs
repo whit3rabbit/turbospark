@@ -196,6 +196,16 @@ pub fn rank_top_k_u32_into(keys: &[f64], k: usize, out: &mut Vec<u32>) {
     out.sort_unstable_by(rank_order_u32(keys));
 }
 
+/// Every index whose key is at least `cut`, in [`rank_indices_u32_into`]'s
+/// order. That set is a PREFIX of the full ranked order, so a caller that
+/// drops everything below `cut` anyway need not sort the rest.
+pub fn rank_at_least_u32_into(keys: &[f64], cut: f64, out: &mut Vec<u32>) {
+    assert_u32_domain(keys.len());
+    out.clear();
+    out.extend((0..keys.len() as u32).filter(|&i| keys[i as usize] >= cut));
+    out.sort_unstable_by(rank_order_u32(keys));
+}
+
 /// The `k`th largest VALUE in `keys`, counting duplicates with
 /// multiplicity, or `None` if any key is NaN.
 ///

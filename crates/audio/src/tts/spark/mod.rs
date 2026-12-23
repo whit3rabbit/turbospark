@@ -448,14 +448,16 @@ impl Model {
                 Some(&mut caches),
             )?;
         }
-        let mut context: Vec<i32> = Vec::with_capacity(params.max_tokens + 1);
+        // Capacities are hints, capped so a huge caller max_tokens does not
+        // allocate up front.
+        let mut context: Vec<i32> = Vec::with_capacity(params.max_tokens.min(4096));
         context.push(prompt_ids[prompt_ids.len() - 1]);
         let mut logits = self.backbone.forward(
             lm::Input::Tokens(&[prompt_ids[prompt_ids.len() - 1]]),
             Some(&mut caches),
         )?;
         let width = self.backbone.config.vocab_size;
-        let mut tokens = Vec::with_capacity(params.max_tokens);
+        let mut tokens = Vec::with_capacity(params.max_tokens.min(4096));
         let mut stopped_by = StopReason::MaxTokens;
         let mut keys = rng::KeySequence::new(seed);
         for step in 0..params.max_tokens {

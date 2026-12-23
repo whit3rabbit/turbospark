@@ -14,7 +14,10 @@ fn split_declared(header: &GgufHeader) -> Result<bool, String> {
     if !split && header.metadata.keys().any(|key| key.starts_with("split.")) {
         return Err("split metadata requires split.count".into());
     }
-    Ok(split)
+    // `llama-gguf-split --merge` leaves the first shard's keys in the whole
+    // file it writes and marks it with a count of 0.
+    let merged = header.metadata.get("split.count").and_then(|v| v.as_u64()) == Some(0);
+    Ok(split && !merged)
 }
 
 /// Resolve the standard split filename, requiring the caller to name shard 1.

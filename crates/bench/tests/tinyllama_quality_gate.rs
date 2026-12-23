@@ -49,6 +49,11 @@ mod quality_common;
 ///   old row exactly (perplexity and both digests);
 /// - three fresh processes on the fixed install agree byte for byte, and
 ///   greedy chat output is coherent.
+///
+/// THE TWO DIGESTS ARE DUE A RE-FREEZE. They were taken before templates
+/// rendered with transformers' `trim_blocks`, when this checkpoint's prompt
+/// carried a blank line per template tag. The prompt bytes moved, so expect a
+/// digest mismatch until the gate is re-run on the real install.
 const BASELINES: &[quality_common::ChipQuality] = &[quality_common::ChipQuality {
     brand_substr: "Apple M4 Max",
     perplexity: 12.5191,

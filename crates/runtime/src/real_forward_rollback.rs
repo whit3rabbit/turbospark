@@ -546,7 +546,9 @@ impl RealForwardRunner {
     /// tape's start position and leaving the runner clean for another trunk
     /// pass. This is the cleanup hook for speculative rounds cut short by an
     /// error (such as a sampling failure) between `verify` and
-    /// `commit_pending`.
+    /// `commit_pending`. With `TURBOSPARK_GDN_LAZY_TAPE=0` the recurrent state
+    /// stays past the rewound KV, so the next generation must start from a
+    /// reset; prefix reuse is refused until then.
     pub fn discard_pending(&mut self) {
         self.mistral5_abandon_verify();
         if let Some(tape) = self.batched_tape.take() {
@@ -555,7 +557,14 @@ impl RealForwardRunner {
                 self.kv.rewind_by(self.kv.position() - tape.start_position);
                 self.kv_prefix.rewind_to(tape.start_position);
             }
-            self.gdn_state_clean = true;
+            // The eager verify already folded the dropped rows into the
+            // recurrent state, and the round's snapshot is the caller's: only
+            // a reset makes this state usable, so nothing may reuse it.
+            let advanced = self.real_qwen.is_some() && !gdn_lazy_tape();
+            if advanced {
+                self.kv_prefix.taint();
+            }
+            self.gdn_state_clean = !advanced;
         }
     }
 

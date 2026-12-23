@@ -924,7 +924,9 @@ impl S3TokenizerV2 {
             } else {
                 codes.len()
             };
-            merged.extend_from_slice(&codes[left..right]);
+            // A last window shorter than the overlap adds nothing, as in the
+            // reference's `tokens[left:right]`.
+            merged.extend_from_slice(&codes[left.min(right)..right]);
         }
         let len = merged.len();
         Ok((merged, len))
@@ -1012,6 +1014,10 @@ fn load_config_json(dir: &Path) -> Result<serde_json::Value> {
 /// at `max - 8`, and `(x + 4) / 4`. Unlike whisper's own frontend the
 /// final centered frame is kept.
 pub fn log_mel_spectrogram(samples: &[f32], n_mels: usize) -> Result<Vec<Vec<f32>>> {
+    Ok(compress_log_mel(power_mel(samples, n_mels)?))
+}
+
+fn power_mel(samples: &[f32], n_mels: usize) -> Result<Vec<Vec<f32>>> {
     let options = mel::MelSpectrogramOptions {
         stft: stft::StftOptions {
             fft_size: WHISPER_N_FFT,
@@ -1026,14 +1032,18 @@ pub fn log_mel_spectrogram(samples: &[f32], n_mels: usize) -> Result<Vec<Vec<f32
         scale: mel::MelScale::Slaney,
         power: 2.0,
     };
-    let frames = mel::mel_spectrogram(samples, &options)?;
+    Ok(mel::mel_spectrogram(samples, &options)?)
+}
+
+/// `log10` floored at 1e-10, the `max - 8` clamp, and `(x + 4) / 4`.
+fn compress_log_mel(frames: Vec<Vec<f32>>) -> Vec<Vec<f32>> {
     let mut peak = f32::NEG_INFINITY;
     for frame in &frames {
         for &x in frame {
             peak = peak.max(x.max(1e-10).log10());
         }
     }
-    Ok(frames
+    frames
         .into_iter()
         .map(|frame| {
             frame
@@ -1041,7 +1051,18 @@ pub fn log_mel_spectrogram(samples: &[f32], n_mels: usize) -> Result<Vec<Vec<f32
                 .map(|x| ((x.max(1e-10).log10().max(peak - 8.0)) + 4.0) / 4.0)
                 .collect()
         })
-        .collect())
+        .collect()
+}
+
+/// The chatterbox `s3tokenizer/utils.py::log_mel_spectrogram`: the same
+/// front end with the final centered frame dropped before the peak and
+/// clamp, so a loud last frame cannot raise the floor of the others.
+/// The window stays periodic, as in the PyTorch tokenizer; that MLX helper
+/// builds a symmetric one.
+pub fn tokenizer_log_mel_spectrogram(samples: &[f32], n_mels: usize) -> Result<Vec<Vec<f32>>> {
+    let mut frames = power_mel(samples, n_mels)?;
+    frames.pop();
+    Ok(compress_log_mel(frames))
 }
 
 #[cfg(test)]

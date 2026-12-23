@@ -58,7 +58,12 @@ pub fn probe(
     sidecar_repo: Option<&RepoRef>,
 ) -> Result<ProbeReport, String> {
     let files = client.file_list(repo)?;
-    let ggufs: Vec<&String> = files.iter().filter(|f| f.ends_with(".gguf")).collect();
+    // A projector or draft head beside the model is not a candidate, but one
+    // named outright is still read, and refused by its own header.
+    let ggufs: Vec<&String> = files
+        .iter()
+        .filter(|f| f.ends_with(".gguf") && !crate::quant::is_companion_gguf(f))
+        .collect();
     let has_safetensors = files.iter().any(|f| f.ends_with(".safetensors"));
 
     // A LookAtMyQuant Inkling release (a `manifest.json` and no GGUF) has no
@@ -95,8 +100,8 @@ pub fn probe(
         probe_safetensors(client, repo, &files)?
     } else {
         return Err(format!(
-            "{repo} has neither a .gguf nor a .safetensors file, so there is nothing \
-             here this port could install."
+            "{repo} has neither a .gguf nor a .safetensors file that holds a model, so \
+             there is nothing here this port could install."
         ));
     };
 

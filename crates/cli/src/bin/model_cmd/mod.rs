@@ -19,11 +19,14 @@ mod render;
 mod transfer;
 mod views;
 
-use catalog::{Catalog, Client, InstallKind, InstallPlan, RepoRef, Store, Verdict};
+use catalog::library::{Availability, LocationEnv};
+use catalog::{
+    Catalog, Client, InstallKind, InstallPlan, ModelModality, RepoRef, Store, StoreError, Verdict,
+};
 use destination::Destination;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::{Error, Options};
+use crate::{out_path, Error, Options};
 
 /// Set by Ctrl-C once [`install_sigint_handler`] runs. An audio pull and a
 /// move each clear it before they start and stop when it is set.
@@ -245,62 +248,123 @@ pub fn path(store: &Store, alias: &str) -> Result<(), Error> {
     }
 }
 
-/// Delete an install directory.
+/// Delete an install: its folder, its row, and in a library its entry in the
+/// drive's marker. `Store::delete_install` holds the rules for a recorded one.
 pub fn remove(store: &Store, alias: &str, yes: bool) -> Result<(), Error> {
-    let Some(path) = store.resolve(alias) else {
-        // Not a text install: an audio alias has its own ownership-checked delete.
-        return audio::remove_audio(store, alias, yes);
-    };
-    // `resolve` lets any existing directory stand in for an alias, which
-    // suits `--model` but would make `rm` a recursive delete of whatever
-    // folder it is handed (or a same-named folder in the cwd). A path form
-    // is honored only when it is a recorded install, and that row is the one
-    // forgotten.
-    let mut record_alias = alias.to_string();
-    if std::path::Path::new(alias).is_dir() {
-        let canonical = std::fs::canonicalize(&path).ok();
-        let owner = store
-            .installed()
-            .into_values()
-            .find(|row| canonical.is_some() && std::fs::canonicalize(&row.path).ok() == canonical);
-        match owner {
-            Some(row) => record_alias = row.alias,
-            None => {
-                return Err(Error::Failed(format!(
-                    "{} is not a recorded install, nothing deleted. `rm` takes \
-                     an installed alias.",
-                    path.display()
-                )))
-            }
+    let env = LocationEnv::system(store.root()).map_err(Error::Failed)?;
+    let mut texts = store
+        .installed_with_availability(&env)
+        .into_iter()
+        .filter(|entry| entry.row.effective_modality() == ModelModality::Text);
+    // An existing directory stands in for an alias, which suits `--model`
+    // but would make `rm` a recursive delete of whatever folder it is handed
+    // (or a same-named folder in the cwd). A path form is honored only when
+    // it is a recorded install, and that row is the one removed.
+    let entry = if std::path::Path::new(alias).is_dir() {
+        let canonical = std::fs::canonicalize(alias).ok();
+        let owner = texts.find(|entry| {
+            entry.availability == Availability::Available
+                && canonical.is_some()
+                && std::fs::canonicalize(&entry.row.path).ok() == canonical
+        });
+        if owner.is_none() {
+            return Err(Error::Failed(format!(
+                "{alias} is not a recorded install, nothing deleted. `rm` takes \
+                 an installed alias."
+            )));
         }
-    }
+        owner
+    } else {
+        texts.find(|entry| entry.row.alias == alias)
+    };
+    let path = match &entry {
+        Some(entry) => match &entry.availability {
+            Availability::Available => entry.row.path.clone(),
+            Availability::NotConnected { library } => {
+                return Err(destination::failure(StoreError::NotConnected {
+                    library: library.clone(),
+                }))
+            }
+            // A home that was moved by hand leaves rows at their old paths
+            // while the installs still resolve in it. Those are deleted.
+            Availability::Missing => match store.resolve(alias) {
+                Some(path) if entry.row.library.is_none() => path,
+                _ => return forget_missing(store, &env, entry, alias, yes),
+            },
+        },
+        // No text row. A folder under the store's own model directories, put
+        // there by hand, still goes; anything else may be an audio alias,
+        // which has its own ownership-checked delete.
+        None => match store.resolve(alias) {
+            Some(path) => path,
+            None => return audio::remove_audio(store, alias, yes),
+        },
+    };
     let bytes = catalog::directory_bytes(&path);
+    let shown = library::clean_path(&path);
     if !yes {
         // The re-download cost is the thing a user actually wants to weigh,
         // so it is in the prompt rather than left to be remembered.
-        eprintln!(
-            "delete {} ({})? This cannot be undone and re-installing means \
-             streaming the checkpoint again.",
-            path.display(),
-            human_bytes(bytes)
-        );
-        eprint!("type the alias to confirm: ");
-        use std::io::Write;
-        let _ = std::io::stderr().flush();
-        let mut typed = String::new();
-        std::io::stdin()
-            .read_line(&mut typed)
-            .map_err(|e| Error::Failed(format!("reading confirmation: {e}")))?;
-        if typed.trim() != alias {
-            return Err(Error::Failed("not confirmed, nothing deleted".to_string()));
-        }
+        confirm_removal(
+            &format!(
+                "delete {shown} ({})? This cannot be undone and re-installing means \
+                 streaming the checkpoint again.",
+                human_bytes(bytes)
+            ),
+            alias,
+        )?;
     }
-    let pb = progress::spinner(format!("removing {}...", path.display()));
-    let rm_res = std::fs::remove_dir_all(&path);
+    let pb = progress::spinner(format!("removing {shown}..."));
+    let removed = match &entry {
+        Some(entry) if entry.availability == Availability::Available => store
+            .delete_install(&entry.install_id, &env)
+            .map_err(destination::failure),
+        _ => std::fs::remove_dir_all(&path)
+            .map_err(|e| Error::Failed(format!("removing {shown}: {e}")))
+            .and_then(|()| store.forget(alias).map_err(Error::Failed)),
+    };
     pb.finish_and_clear();
-    rm_res.map_err(|e| Error::Failed(format!("removing {}: {e}", path.display())))?;
-    store.forget(&record_alias).map_err(Error::Failed)?;
-    println!("removed {} ({})", path.display(), human_bytes(bytes));
+    removed?;
+    println!("removed {shown} ({})", human_bytes(bytes));
+    Ok(())
+}
+
+/// Drops the row of an install whose folder is gone, so `rm` can clear what
+/// `ls` lists as missing. No file is touched.
+fn forget_missing(
+    store: &Store,
+    env: &LocationEnv,
+    entry: &catalog::InstalledEntry,
+    alias: &str,
+    yes: bool,
+) -> Result<(), Error> {
+    let shown = library::clean_path(&entry.row.path);
+    if !yes {
+        confirm_removal(
+            &format!("{shown} is missing. Remove only the record of {alias}?"),
+            alias,
+        )?;
+    }
+    store
+        .forget_install(&entry.install_id, env)
+        .map_err(destination::failure)?;
+    println!("removed the record of {alias}; its folder {shown} was already gone");
+    Ok(())
+}
+
+/// Asks `question` and requires `alias` typed back.
+fn confirm_removal(question: &str, alias: &str) -> Result<(), Error> {
+    eprintln!("{question}");
+    eprint!("type the alias to confirm: ");
+    use std::io::Write;
+    let _ = std::io::stderr().flush();
+    let mut typed = String::new();
+    std::io::stdin()
+        .read_line(&mut typed)
+        .map_err(|e| Error::Failed(format!("reading confirmation: {e}")))?;
+    if typed.trim() != alias {
+        return Err(Error::Failed("not confirmed, nothing deleted".to_string()));
+    }
     Ok(())
 }
 
@@ -321,6 +385,9 @@ fn text_destination(
     if let Destination::Out(_) = destination {
         this_mac_destination(store, kind, alias)?;
     }
+    store
+        .refuse_alias_of_other_kind(alias, kind)
+        .map_err(destination::failure)?;
     Ok(destination)
 }
 
@@ -492,6 +559,11 @@ pub fn pull(
         plan.reuse_trunk_from = Some(resolve_reuse_trunk_from(store, &plan, alias)?);
     }
     let dir = destination.dir();
+    // A pull killed while adding a head leaves a manifest that is not an
+    // install's, which the check below would refuse for good.
+    if catalog::restore_interrupted_graft(dir).map_err(Error::Failed)? {
+        println!("resuming an install that stopped while its head was being added");
+    }
     if dir.join("manifest.json").is_file() {
         return Err(Error::Failed(format!(
             "{} already holds an install. Remove it first, or pass --out.",
@@ -540,6 +612,36 @@ pub fn pull(
         installed.model.alias
     );
     Ok(())
+}
+
+/// Refuses an image destination the packer would refuse, before the download
+/// rather than after it. An empty folder is allowed, as `--out` documents,
+/// but the packer makes the folder itself, so it is removed here. Now rather
+/// than before the build, since the working directory or a volume's root
+/// cannot be removed.
+fn clear_image_destination(dir: &std::path::Path) -> Result<(), Error> {
+    let Ok(found) = std::fs::symlink_metadata(dir) else {
+        return Ok(());
+    };
+    let empty =
+        found.is_dir() && std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none());
+    if empty {
+        return std::fs::remove_dir(dir).map_err(|error| {
+            Error::Failed(format!(
+                "the empty folder {} cannot be replaced by an install ({error}); pass a \
+                 new folder",
+                dir.display()
+            ))
+        });
+    }
+    Err(Error::Failed(if dir.join("manifest.json").is_file() {
+        format!(
+            "{} already holds an image install; remove it first",
+            dir.display()
+        )
+    } else {
+        format!("{} already exists; remove it first", dir.display())
+    }))
 }
 
 /// Package a pinned local Diffusers image export. This deliberately bypasses
@@ -598,7 +700,10 @@ pub fn pull_image(
             })?;
             Some((target, staging))
         }
-        _ => None,
+        _ => {
+            clear_image_destination(destination.dir())?;
+            None
+        }
     };
     // Classified by the store's one rule, so a library step that failed
     // because the drive went away reads as a disconnect.
@@ -613,7 +718,8 @@ pub fn pull_image(
     };
     let output = match &library {
         Some((_, staging)) => staging.join(format!("{alias}.gturbo")),
-        None => destination.dir().to_path_buf(),
+        // The packer checks the output's parent, which a bare name has as "".
+        None => out_path::with_parent(destination.dir()),
     };
     let catalog_repo = if explicit_remote_repo.is_none() && options.source.is_none() {
         catalog::ImageCatalog::embedded()
@@ -635,7 +741,8 @@ pub fn pull_image(
             ));
         }
         let repo = RepoRef::parse(repo_text).map_err(Error::Usage)?;
-        if repo.revision == "main" {
+        // The revision names the staging folder below, so it has to be one.
+        if repo.revision.len() != 40 || !repo.revision.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(Error::Usage(
                 "pull-image --repo needs an immutable @<40-hex-commit> revision".to_string(),
             ));
@@ -660,21 +767,30 @@ pub fn pull_image(
                 ))
             })?;
         }
-        let source = output_parent.join(format!(".{alias}.image-source-{}", std::process::id()));
-        // A drive's staging folder is untrusted: whatever already sits at
-        // this name, a link included, is removed without being followed, so
-        // the download cannot be redirected off the drive. Neither call
-        // follows a link; one of them fails harmlessly.
-        if library.is_some() {
-            let _ = std::fs::remove_dir_all(&source);
-            let _ = std::fs::remove_file(&source);
-        }
+        image_source::sweep_abandoned(&output_parent, alias);
+        // One fixed name, so a stopped download is found again. Not the
+        // app's `.image-source`, which it keeps beside an MLX install.
+        let source = output_parent.join(format!(".{alias}.{}.image-source-cli", repo.revision));
+        // Held until the folder is removed below.
+        let claimed = image_source::claim(&source, library.is_none()).map_err(&failed)?;
         let downloaded = image_source::materialize(client, &repo, &source).map_err(|error| {
-            let _ = std::fs::remove_dir_all(&source);
+            if library.is_some() {
+                let _ = std::fs::remove_dir_all(&source);
+            } else if std::fs::remove_dir(&source).is_err() {
+                eprintln!(
+                    "note: the partial download is kept in {}; the same command resumes it",
+                    source.display()
+                );
+            }
             failed(error)
         })?;
         println!("downloaded {} image source bytes", downloaded);
-        (source.clone(), repo.repo, repo.revision, Some(source))
+        (
+            source.clone(),
+            repo.repo,
+            repo.revision,
+            Some((source, claimed)),
+        )
     } else {
         if !positionals.is_empty() {
             return Err(Error::Usage(
@@ -728,7 +844,9 @@ pub fn pull_image(
         model_id: model_id.clone(),
         model_revision: model_revision.clone(),
     });
-    let _ = cleanup_source.as_deref().map(std::fs::remove_dir_all);
+    if let Some((source, _claimed)) = cleanup_source {
+        let _ = std::fs::remove_dir_all(source);
+    }
     let report = report.map_err(failed)?;
     let path = match &library {
         Some((target, _)) => {
@@ -862,6 +980,7 @@ fn resolve_vision_plan(
         }
         (None, 1) => {
             let alias = aliases[0];
+            refuse_repo_flags(options)?;
             let entry = catalog
                 .get(alias)
                 .ok_or_else(|| Error::Failed(unknown_alias(catalog, alias)))?;
@@ -905,6 +1024,23 @@ fn check_row_alias(alias: &str) -> Result<(), Error> {
             "a catalog alias must contain only ASCII letters, digits, '.', '_' or '-'".to_string(),
         )
     })
+}
+
+/// A catalog row pins its own name and files, so a flag that picks them for
+/// a `--repo` pull is an error beside one rather than a silent no-op.
+fn refuse_repo_flags(options: &Options) -> Result<(), Error> {
+    for (flag, value) in [
+        ("--alias", &options.alias),
+        ("--file", &options.file),
+        ("--sidecar-repo", &options.sidecar_repo),
+    ] {
+        if value.is_some() {
+            return Err(Error::Usage(format!(
+                "{flag} applies to a --repo pull; a catalog row pins its own name and files"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Read `pull`'s two argument forms, without the probe a `--repo` pull
@@ -952,6 +1088,7 @@ fn pull_source(
             // from the user's `models.json` is not curated, and its alias
             // becomes the same folder name and raw printed text as `--alias`.
             check_row_alias(alias)?;
+            refuse_repo_flags(options)?;
             let entry = catalog
                 .get(alias)
                 .ok_or_else(|| Error::Failed(unknown_alias(catalog, alias)))?;
@@ -1208,5 +1345,36 @@ mod alias_tests {
         let model = ["unlimited-svg".to_string()];
         assert!(pull_source(&catalog, &model, &options).is_ok());
         assert!(resolve_vision_plan(&catalog, &model, &options).is_err());
+    }
+
+    /// A catalog row pins its name and its files. A flag that would change
+    /// them is refused, or the user gets another model than the one named.
+    #[test]
+    fn a_catalog_row_refuses_the_flags_of_a_repo_pull() {
+        let catalog = Catalog::embedded().expect("embedded catalog");
+        let with = |flag: &str| {
+            let value = Some("mine".to_string());
+            let mut options = Options::default();
+            match flag {
+                "--alias" => options.alias = value,
+                "--file" => options.file = value,
+                _ => options.sidecar_repo = value,
+            }
+            options
+        };
+        let model = ["unlimited-svg".to_string()];
+        for flag in ["--alias", "--file", "--sidecar-repo"] {
+            let Err(Error::Usage(why)) = pull_source(&catalog, &model, &with(flag)) else {
+                panic!("pull ignored {flag}");
+            };
+            assert!(why.contains(flag), "{why}");
+        }
+        let tower = ["unlimited-svg-vision-tower".to_string()];
+        for flag in ["--alias", "--file"] {
+            let Err(Error::Usage(why)) = resolve_vision_plan(&catalog, &tower, &with(flag)) else {
+                panic!("pull-vision ignored {flag}");
+            };
+            assert!(why.contains(flag), "{why}");
+        }
     }
 }

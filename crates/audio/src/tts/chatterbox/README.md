@@ -107,7 +107,8 @@ produces the 256-dim speaker embedding the T3 conditioning consumes.
   three reference wavebands directly (16 kHz full for the voice encoder
   and T3 prompt tokens, 24 kHz truncated to `dec_cond_len` for the S3Gen
   mel, and the 16 kHz resample of that band for its tokens) instead of
-  running the polyphase resampler.
+  running the polyphase resampler. The resample is cut to the same
+  duration as the 24 kHz band before it is tokenized or embedded.
 - Deterministic filter math; recorded-uniform replay for sampled paths.
   The T3 categorical draws use the crate-local MLX-compatible threefry
   RNG, and the fixture proves the replay: the seeded Python stream is
@@ -158,7 +159,8 @@ Case coverage:
   load-bearing; `end_to_end/`: greedy ids -> token crop -> flow ->
   vocoder -> fade on one realization.
 - `campplus/`: kaldi fbank (mean-removed, the embedding input) and the
-  embedding through the full batchnorm CAMPPlus structure.
+  embedding through the full batchnorm CAMPPlus structure, plus the
+  embedding of a 290-frame input whose CAM pooling spans two segments.
 - `voice_encoder/`: trim + 40-mel + partial windows + stacked LSTM ->
   the L2-normalized speaker embedding.
 - `conditioning/`: `prepare_conditionals` on the three wavebands
@@ -267,3 +269,7 @@ cd ../mlx-audio
   iSTFT head and the waveform pins at the 0.99 audio limit, which
   carries no parity information. `build_s3gen` re-seeds the vocoder at
   0.04 so the fixture waveform stays unsaturated (peak ~0.03).
+- The reference S3 tokenizer front end (`s3tokenizer/utils.py`) builds a
+  symmetric Hann window; the port keeps the periodic one of the PyTorch
+  tokenizer and `codec/s3`. Log-mel values move by up to about 0.01, so
+  the `tail_burst_log_mel` case is recorded with the periodic window.

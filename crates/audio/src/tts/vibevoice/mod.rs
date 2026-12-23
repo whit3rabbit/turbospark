@@ -394,6 +394,7 @@ fn voice_tensor(file: &SafetensorsFile, name: &str) -> Result<(Vec<usize>, Vec<f
 /// One layer's cached keys and values, head-major
 /// `[kv_heads, rows, head_dim]`.
 struct KvRows {
+    rows: usize,
     keys: Vec<f32>,
     values: Vec<f32>,
 }
@@ -403,18 +404,24 @@ struct KvRows {
 /// tensor on load, so Swift-style files store
 /// `(B, kv_heads, rows, head_dim)`; files without the batch axis
 /// (`ndim == 3`) are used as-is, which at batch 1 means
-/// `(rows, kv_heads, head_dim)` row-major.
-fn voice_kv(name: &str, shape: &[usize], data: Vec<f32>) -> Result<Vec<f32>> {
-    match shape {
+/// `(rows, kv_heads, head_dim)` row-major. Returns the row count, which
+/// each cache of a voice file has of its own.
+fn voice_kv(
+    name: &str,
+    shape: &[usize],
+    data: Vec<f32>,
+    kv_heads: usize,
+    head_dim: usize,
+) -> Result<(usize, Vec<f32>)> {
+    match *shape {
         // (1, kv_heads, rows, head_dim): already head-major once the
         // batch axis is dropped.
-        [1, kv, rows, dim] => {
+        [1, kv, rows, dim] if (kv, dim) == (kv_heads, head_dim) => {
             debug_assert_eq!(kv * rows * dim, data.len());
-            Ok(data)
+            Ok((rows, data))
         }
         // (rows, kv_heads, head_dim): rotate to head-major.
-        [rows, kv, dim] => {
-            let (rows, kv, dim) = (*rows, *kv, *dim);
+        [rows, kv, dim] if (kv, dim) == (kv_heads, head_dim) => {
             let mut out = vec![0.0f32; data.len()];
             for r in 0..rows {
                 for kvh in 0..kv {
@@ -423,35 +430,55 @@ fn voice_kv(name: &str, shape: &[usize], data: Vec<f32>) -> Result<Vec<f32>> {
                     }
                 }
             }
-            Ok(out)
+            Ok((rows, out))
         }
-        other => Err(SpeechError::Tensor {
+        _ => Err(SpeechError::Tensor {
             name: name.to_owned(),
-            why: format!("expected a 3D or Swift-style 4D cache tensor, got shape {other:?}"),
+            why: format!(
+                "expected a 3D or Swift-style 4D cache tensor of {kv_heads} heads x {head_dim}, got shape {shape:?}"
+            ),
         }),
     }
 }
 
-/// Reads one keys/values pair per layer from the voice file.
-fn load_voice_kv(file: &SafetensorsFile, prefix: &str, layers: usize) -> Result<Vec<KvRows>> {
-    (0..layers)
-        .map(|i| {
-            let (k_shape, k_data) = voice_tensor(file, &format!("{prefix}_key_{i}"))?;
-            let (v_shape, v_data) = voice_tensor(file, &format!("{prefix}_value_{i}"))?;
-            Ok(KvRows {
-                keys: voice_kv(&format!("{prefix}_key_{i}"), &k_shape, k_data)?,
-                values: voice_kv(&format!("{prefix}_value_{i}"), &v_shape, v_data)?,
-            })
-        })
-        .collect()
+/// Reads one keys/values pair per layer from the voice file. The layers of
+/// one branch advance together, so they must hold the same rows.
+fn load_voice_kv(
+    file: &SafetensorsFile,
+    prefix: &str,
+    config: &crate::lm::DenseConfig,
+) -> Result<Vec<KvRows>> {
+    let mut layers: Vec<KvRows> = Vec::with_capacity(config.num_hidden_layers);
+    for i in 0..config.num_hidden_layers {
+        let load = |kind: &str| -> Result<(usize, Vec<f32>)> {
+            let name = format!("{prefix}_{kind}_{i}");
+            let (shape, data) = voice_tensor(file, &name)?;
+            voice_kv(
+                &name,
+                &shape,
+                data,
+                config.num_key_value_heads,
+                config.head_dim,
+            )
+        };
+        let (rows, keys) = load("key")?;
+        let (value_rows, values) = load("value")?;
+        let expected = layers.first().map_or(rows, |first| first.rows);
+        if rows != expected || value_rows != expected {
+            return Err(SpeechError::Tensor {
+                name: format!("{prefix}_key_{i}"),
+                why: format!(
+                    "{rows} key and {value_rows} value rows, but the branch holds {expected}"
+                ),
+            });
+        }
+        layers.push(KvRows { rows, keys, values });
+    }
+    Ok(layers)
 }
 
 /// Reads a hidden-state tensor `[1, rows, hidden]` from the voice file.
-fn load_voice_hidden(
-    file: &SafetensorsFile,
-    name: &str,
-    hidden: usize,
-) -> Result<(usize, Vec<f32>)> {
+fn load_voice_hidden(file: &SafetensorsFile, name: &str, hidden: usize) -> Result<Vec<f32>> {
     let (shape, data) = voice_tensor(file, name)?;
     if shape.len() != 3 || shape[0] != 1 || shape[2] != hidden {
         return Err(SpeechError::Tensor {
@@ -459,7 +486,7 @@ fn load_voice_hidden(
             why: format!("expected [1, rows, {hidden}]"),
         });
     }
-    Ok((shape[1], data))
+    Ok(data)
 }
 
 /// One loaded voice cache (`load_voice`): the upper-backbone hidden
@@ -471,28 +498,14 @@ struct VoiceCache {
     lm_kv: Vec<KvRows>,
     tts_kv: Vec<KvRows>,
     neg_tts_kv: Vec<KvRows>,
-    rows: usize,
 }
 
-/// Seeds one appending cache with precomputed key/value rows.
-fn seed_cache(
-    cache: &mut crate::lm::KvCache,
-    rows: &KvRows,
-    kv_heads: usize,
-    len: usize,
-    dim: usize,
-) -> Result<()> {
-    if rows.keys.len() != kv_heads * len * dim || rows.values.len() != kv_heads * len * dim {
-        return Err(SpeechError::Tensor {
-            name: "voice cache".into(),
-            why: format!(
-                "cached rows {} do not match {kv_heads} heads x {len} x {dim}",
-                rows.keys.len()
-            ),
-        });
+/// Seeds one branch's caches with the voice's key/value rows, whose head
+/// layout [`load_voice_kv`] checked.
+fn seed_caches(caches: &mut [crate::lm::KvCache], layers: &[KvRows], heads: usize, dim: usize) {
+    for (cache, layer) in caches.iter_mut().zip(layers) {
+        let _ = cache.update_and_fetch(&layer.keys, &layer.values, heads, layer.rows, dim);
     }
-    let _ = cache.update_and_fetch(&rows.keys, &rows.values, kv_heads, len, dim);
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -654,26 +667,15 @@ impl Model {
     pub fn load_voice(&mut self, path: &std::path::Path) -> Result<()> {
         let file = SafetensorsFile::open(path)?;
         let hidden = self.config.decoder.hidden_size;
-        let (rows, tts_hidden) = load_voice_hidden(&file, "tts_lm_hidden", hidden)?;
-        let (_, neg_tts_hidden) = load_voice_hidden(&file, "neg_tts_lm_hidden", hidden)?;
-        let lm_kv = load_voice_kv(&file, "lm", self.language_model.config.num_hidden_layers)?;
-        let tts_kv = load_voice_kv(
-            &file,
-            "tts_lm",
-            self.tts_language_model.config.num_hidden_layers,
-        )?;
-        let neg_tts_kv = load_voice_kv(
-            &file,
-            "neg_tts_lm",
-            self.tts_language_model.config.num_hidden_layers,
-        )?;
+        let tts_hidden = load_voice_hidden(&file, "tts_lm_hidden", hidden)?;
+        let neg_tts_hidden = load_voice_hidden(&file, "neg_tts_lm_hidden", hidden)?;
+        let upper = &self.tts_language_model.config;
         self.voice = Some(VoiceCache {
             tts_hidden,
             neg_tts_hidden,
-            lm_kv,
-            tts_kv,
-            neg_tts_kv,
-            rows,
+            lm_kv: load_voice_kv(&file, "lm", &self.language_model.config)?,
+            tts_kv: load_voice_kv(&file, "tts_lm", upper)?,
+            neg_tts_kv: load_voice_kv(&file, "neg_tts_lm", upper)?,
         });
         Ok(())
     }
@@ -780,15 +782,9 @@ impl Model {
                     why: "layer counts do not match the model".into(),
                 });
             }
-            for (cache, rows) in lm_cache.iter_mut().zip(&voice.lm_kv) {
-                seed_cache(cache, rows, kv_heads, voice.rows, head_dim)?;
-            }
-            for (cache, rows) in tts_cache.iter_mut().zip(&voice.tts_kv) {
-                seed_cache(cache, rows, kv_heads, voice.rows, head_dim)?;
-            }
-            for (cache, rows) in neg_tts_cache.iter_mut().zip(&voice.neg_tts_kv) {
-                seed_cache(cache, rows, kv_heads, voice.rows, head_dim)?;
-            }
+            seed_caches(&mut lm_cache, &voice.lm_kv, kv_heads, head_dim);
+            seed_caches(&mut tts_cache, &voice.tts_kv, kv_heads, head_dim);
+            seed_caches(&mut neg_tts_cache, &voice.neg_tts_kv, kv_heads, head_dim);
             tts_hidden = voice.tts_hidden.clone();
             neg_hidden = voice.neg_tts_hidden.clone();
         }

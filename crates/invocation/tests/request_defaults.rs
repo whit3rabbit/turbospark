@@ -6,8 +6,8 @@
 
 use foundation::runtime_config::DEFAULT_CHUNK_SIZE;
 use turbospark_invocation::{
-    parse, ExpertCacheSlots, KvBits, MaxContext, Mode, ParseFailure, ParseOutcome, PrefillChunk,
-    ReadAheadMode, ReasoningEffort,
+    parse, ExpertCacheSlots, KvBits, LoadGuard, MaxContext, Mode, ParseFailure, ParseOutcome,
+    PrefillChunk, ReadAheadMode, ReasoningEffort, SpeculativeDrafter,
 };
 
 fn tok(items: &[&str]) -> Vec<String> {
@@ -63,6 +63,9 @@ fn documented_defaults_are_applied() {
     // an opt-out caller reproduces the exact bytes every release before it
     // existed produced (docs/TRUBOQUANT.md).
     assert_eq!(req.kv_bits, KvBits::Off);
+    assert_eq!(req.load_guard, LoadGuard::Relaxed);
+    assert_eq!(req.min_auto_context, 0);
+    assert_eq!(req.speculative_drafter, SpeculativeDrafter::Auto);
 }
 
 #[test]

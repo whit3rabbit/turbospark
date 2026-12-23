@@ -23,7 +23,7 @@ Speech-to-text pipeline: a 128-band whisper-style audio encoder, an MLP projecto
 - Decoding stops on Qwen EOS ids 151645 and 151643 before emission [mod.rs:STOP_IDS]
 - Prompt layout is one user turn: prompt text, `<|audio_bos|>`, one placeholder per chunk, `<|audio_eos|>`, assistant header, placeholder id must be found or an `Input` error returns [mod.rs:prompt_token_ids] [mod.rs:transcribe_impl]
 - Chunks are zero-padded to the longest chunk before the frontend, VAD failure or a missing VAD degrades to uniform chunking [mod.rs:transcribe_impl] [vad.rs:chunk_ranges]
-- Encoder asserts `features.len() == frames * bins`, errors when conv frames exceed `max_source_positions`, and drops an odd trailing frame in pooling [encoder.rs:HiggsAudioEncoder]
+- Encoder asserts `features.len() == frames * bins`, errors when conv frames exceed `max_source_positions` or are too few to pool (one frame), and drops an odd trailing frame in pooling [encoder.rs:HiggsAudioEncoder]
 - `k_proj` must be bias-free, every tensor length is checked on load [encoder.rs:AudioAttention] [encoder.rs:load_vector]
 - Log-mel drops the final STFT frame before the global peak, clamps at peak minus 8, then `(x + 4) / 4` [encoder.rs:log_mel_128]
 - `parse_output` mirrors the reference regexes: no DOTALL for `<|...|>` spans, unclosed `<think>` keeps the tail [mod.rs:parse_output] [mod.rs:remove_special_spans]

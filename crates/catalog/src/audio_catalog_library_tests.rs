@@ -347,6 +347,130 @@ fn an_install_lands_in_the_library_and_lists_resolves_verifies_and_deletes_there
     assert!(catalog.resolve_with(&fx.store, &identity, &fx.env).is_err());
 }
 
+/// An install in a library made under an older pin is still this alias's, so
+/// it deletes there with its row. A receipt naming another alias is refused.
+#[test]
+fn a_library_install_of_an_older_pin_is_deleted_but_another_aliass_is_not() {
+    let fx = Library::new();
+    let (catalog, identity, files) = pinned_fixture();
+    let path = install(&fx, &catalog, &identity, &files, Some(&fx.id))
+        .result
+        .unwrap()
+        .path;
+    let receipt_path = path.join(RECEIPT_FILENAME);
+    let mut wire: serde_json::Value =
+        serde_json::from_slice(&fs::read(&receipt_path).unwrap()).unwrap();
+    wire["identity"]["repository"] = "Old-Owner/Old".into();
+    let old = wire.clone();
+    wire["identity"]["alias"] = "another-model".into();
+    fs::write(&receipt_path, serde_json::to_vec(&wire).unwrap()).unwrap();
+    assert!(catalog.delete_with(&fx.store, &identity, &fx.env).is_err());
+    assert!(path.exists());
+
+    fs::write(&receipt_path, serde_json::to_vec(&old).unwrap()).unwrap();
+    assert!(catalog.resolve_with(&fx.store, &identity, &fx.env).is_err());
+    catalog.delete_with(&fx.store, &identity, &fx.env).unwrap();
+    assert!(!path.exists());
+    assert!(fx.store.audio_records().is_empty());
+    assert!(fx.marker().models.is_empty());
+}
+
+/// Opening by path runs the full check on a managed install, on This Mac or in
+/// a library, and names its profile. A folder no install owns has none.
+#[test]
+fn opening_by_path_verifies_whichever_install_owns_the_folder() {
+    let mut fx = Library::new();
+    let (catalog, identity, files) = pinned_fixture();
+    let open = |fx: &Library, path: &Path| {
+        let mut hashed = 0;
+        catalog
+            .verify_opened(&fx.store, path, &fx.env, &|| false, &mut |_, _, _| {
+                hashed += 1
+            })
+            .map(|profile| (profile.map(|p| p.identity.alias.clone()), hashed > 0))
+    };
+    let managed = Ok((Some(identity.alias.clone()), true));
+
+    for library in [None, Some(fx.id.clone())] {
+        let path = install(&fx, &catalog, &identity, &files, library.as_deref())
+            .result
+            .unwrap()
+            .path;
+        assert_eq!(open(&fx, &path), managed);
+        let link = fx.base.join("link");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert_eq!(open(&fx, &link), managed);
+        fs::remove_file(&link).unwrap();
+        // macOS shows the same folder under the data volume's mount point,
+        // and canonicalizing keeps that spelling.
+        let alias = Path::new("/System/Volumes/Data").join(path.strip_prefix("/").unwrap());
+        if alias.is_dir() {
+            assert_eq!(open(&fx, &alias), managed);
+        }
+        // Part of an install is not a model of the user's own.
+        fs::create_dir(path.join("inside")).unwrap();
+        assert!(open(&fx, &path.join("inside")).is_err());
+        fs::remove_dir(path.join("inside")).unwrap();
+
+        // The same size, other bytes: the quick check passes, the open fails.
+        let weight = path.join(&files[0].0);
+        fs::write(&weight, vec![b'x'; files[0].1.len()]).unwrap();
+        assert!(catalog.resolve_with(&fx.store, &identity, &fx.env).is_ok());
+        let error = open(&fx, &path).unwrap_err();
+        assert!(error.contains("SHA-256"), "{error}");
+        fs::write(&weight, &files[0].1).unwrap();
+
+        let mine = fx.base.join("mine");
+        fs::create_dir_all(&mine).unwrap();
+        assert_eq!(open(&fx, &mine), Ok((None, false)));
+        if library.is_none() {
+            catalog.delete_with(&fx.store, &identity, &fx.env).unwrap();
+        }
+    }
+
+    // A copy left on This Mac of an install that is in the library: the check
+    // by alias covers the library's folder, not this one.
+    let copy = fx.store.audio_install_path(&identity.alias);
+    fs::create_dir_all(&copy).unwrap();
+    assert!(open(&fx, &copy).is_err());
+
+    // Without its marker the library is not connected, and the folder is
+    // refused rather than opened unchecked.
+    let marker = fs::read(fx.root.join(MARKER_FILE)).unwrap();
+    fs::remove_file(fx.root.join(MARKER_FILE)).unwrap();
+    let error = open(&fx, &fx.install_path(&identity.alias)).unwrap_err();
+    assert!(error.contains("T7"), "{error}");
+    fs::write(fx.root.join(MARKER_FILE), marker).unwrap();
+
+    // Under another mount name it opens where it is now.
+    fx.unplug();
+    fx.plug_in_as("T7 1");
+    assert_eq!(open(&fx, &fx.install_path(&identity.alias)), managed);
+}
+
+/// A link planted at an install's place cannot claim the folder it points at,
+/// which would refuse a model of the user's own.
+#[test]
+fn a_link_in_a_library_does_not_claim_the_folder_it_points_at() {
+    let fx = Library::new();
+    let (catalog, identity, files) = pinned_fixture();
+    let path = install(&fx, &catalog, &identity, &files, Some(&fx.id))
+        .result
+        .unwrap()
+        .path;
+    let mine = fx.base.join("mine");
+    fs::rename(&path, &mine).unwrap();
+    std::os::unix::fs::symlink(&mine, &path).unwrap();
+    let open = |path: &Path| {
+        catalog
+            .verify_opened(&fx.store, path, &fx.env, &|| false, &mut |_, _, _| {})
+            .map(|profile| profile.is_some())
+    };
+    assert_eq!(open(&mine), Ok(false));
+    let error = open(&path).unwrap_err();
+    assert!(error.contains("must not be a symlink"), "{error}");
+}
+
 /// The completion check of 2.9: unplugged, the install is listed as not
 /// connected with no error, and plugged back in under another name it
 /// resolves and deletes at the new mount point, not its recorded path.

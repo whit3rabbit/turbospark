@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -34,7 +35,8 @@ const MAX_RESULT_BYTES: usize = 256 * 1024 * 1024;
 
 pub(crate) struct JobOutput {
     pub(crate) content_type: &'static str,
-    pub(crate) body: Vec<u8>,
+    /// Cheap to clone, so a result is served without copying it under the lock.
+    pub(crate) body: Bytes,
 }
 
 pub(crate) struct JobFailure {
@@ -82,10 +84,21 @@ struct Inner {
     order: VecDeque<String>,
 }
 
-#[derive(Default)]
 pub(crate) struct JobStore {
     inner: Mutex<Inner>,
     counter: AtomicU64,
+    /// [`FINISHED_TTL`], shorter in tests.
+    ttl: Duration,
+}
+
+impl Default for JobStore {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::default(),
+            counter: AtomicU64::new(0),
+            ttl: FINISHED_TTL,
+        }
+    }
 }
 
 fn splitmix(mut x: u64) -> u64 {
@@ -110,14 +123,14 @@ impl JobStore {
     }
 
     /// Drops expired results and, if over the byte budget, the oldest ones.
-    fn gc(inner: &mut Inner) {
+    fn gc(&self, inner: &mut Inner) {
         let now = Instant::now();
         let expired: Vec<String> = inner
             .jobs
             .iter()
             .filter(|(_, j)| {
                 j.finished_at
-                    .is_some_and(|t| now.duration_since(t) > FINISHED_TTL)
+                    .is_some_and(|t| now.duration_since(t) > self.ttl)
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -165,7 +178,7 @@ impl JobStore {
         let id = self.new_id();
         {
             let mut inner = self.lock();
-            Self::gc(&mut inner);
+            self.gc(&mut inner);
             let active = inner
                 .jobs
                 .values()
@@ -192,6 +205,14 @@ impl JobStore {
         let handle = tokio::spawn(async move {
             let result = work.await;
             store.finish(&task_id, result);
+            // On an idle server nothing else would free the result. Weak, so
+            // this does not keep a dropped server's results until then.
+            let ttl = store.ttl;
+            let store = Arc::downgrade(&store);
+            tokio::time::sleep(ttl + Duration::from_millis(1)).await;
+            if let Some(store) = store.upgrade() {
+                store.gc(&mut store.lock());
+            }
         });
         if let Some(job) = self.lock().jobs.get_mut(&id) {
             if matches!(job.state, State_::Running) {
@@ -216,12 +237,13 @@ impl JobStore {
         };
         job.finished_at = Some(Instant::now());
         job.abort = None;
-        Self::gc(&mut inner);
+        self.gc(&mut inner);
     }
 
     /// Per-status job counts for the metrics endpoint.
     pub(crate) fn counts(&self) -> Vec<(&'static str, usize)> {
-        let inner = self.lock();
+        let mut inner = self.lock();
+        self.gc(&mut inner);
         ["running", "succeeded", "failed", "cancelled"]
             .into_iter()
             .map(|name| {
@@ -273,7 +295,7 @@ pub(crate) async fn get_job(State(state): State<ServerState>, Path(id): Path<Str
         return super::unavailable();
     };
     let mut inner = audio.jobs.lock();
-    JobStore::gc(&mut inner);
+    audio.jobs.gc(&mut inner);
     match inner.jobs.get(&id) {
         Some(job) => Json(describe(&id, job)).into_response(),
         None => error(StatusCode::NOT_FOUND, "no such job", Some("id")),
@@ -287,7 +309,8 @@ pub(crate) async fn get_job_result(
     let Some(audio) = state.audio else {
         return super::unavailable();
     };
-    let inner = audio.jobs.lock();
+    let mut inner = audio.jobs.lock();
+    audio.jobs.gc(&mut inner);
     let Some(job) = inner.jobs.get(&id) else {
         return error(StatusCode::NOT_FOUND, "no such job", Some("id"));
     };
@@ -335,4 +358,116 @@ pub(crate) async fn delete_job(
     inner.jobs.remove(&id);
     inner.order.retain(|x| x != &id);
     Json(serde_json::json!({"id": id, "deleted": true})).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        AudioError, AudioModelInfo, AudioProvider, AudioState, BoxFuture, GenerateRequest,
+        GeneratedAudio, SpeechRequest, SpeechStream, TranscribeRequest, Transcription,
+    };
+    use super::*;
+
+    struct NoAudio;
+
+    impl AudioProvider for NoAudio {
+        fn models(&self) -> Vec<AudioModelInfo> {
+            Vec::new()
+        }
+        fn transcribe(
+            &self,
+            _: TranscribeRequest,
+        ) -> BoxFuture<'_, Result<Transcription, AudioError>> {
+            unreachable!()
+        }
+        fn speak(&self, _: SpeechRequest) -> BoxFuture<'_, Result<SpeechStream, AudioError>> {
+            unreachable!()
+        }
+        fn generate(
+            &self,
+            _: GenerateRequest,
+        ) -> BoxFuture<'_, Result<GeneratedAudio, AudioError>> {
+            unreachable!()
+        }
+    }
+
+    fn store(ttl: Duration) -> Arc<JobStore> {
+        Arc::new(JobStore {
+            ttl,
+            ..Default::default()
+        })
+    }
+
+    fn submit(store: &Arc<JobStore>) -> String {
+        let work = Box::pin(async {
+            Ok(JobOutput {
+                content_type: "audio/wav",
+                body: vec![7; 1024].into(),
+            })
+        });
+        let Ok(id) = store.submit("generation", "m".into(), work) else {
+            panic!("the store has room");
+        };
+        id
+    }
+
+    async fn until(what: &str, mut done: impl FnMut() -> bool) {
+        for _ in 0..500 {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("not within 5 s: {what}");
+    }
+
+    /// Nothing but the clock runs after the job, as on an idle server.
+    #[tokio::test]
+    async fn an_idle_store_frees_an_expired_result() {
+        let store = store(Duration::from_millis(300));
+        submit(&store);
+        until("the job finishes", || {
+            store.lock().jobs.values().any(|j| j.finished_at.is_some())
+        })
+        .await;
+        until("the result is freed", || store.lock().jobs.is_empty()).await;
+    }
+
+    #[tokio::test]
+    async fn a_result_is_served_until_its_ttl_and_not_after() {
+        for (ttl, status) in [
+            (FINISHED_TTL, StatusCode::OK),
+            (Duration::ZERO, StatusCode::NOT_FOUND),
+        ] {
+            let store = store(ttl);
+            // Put in place directly, so no sweep of the store's own can run.
+            store.lock().jobs.insert(
+                "job_x".into(),
+                Job {
+                    kind: "generation",
+                    model: "m".into(),
+                    created: 0,
+                    state: State_::Succeeded(Arc::new(JobOutput {
+                        content_type: "audio/wav",
+                        body: vec![7; 1024].into(),
+                    })),
+                    finished_at: Some(Instant::now() - Duration::from_millis(5)),
+                    abort: None,
+                },
+            );
+            store.lock().order.push_back("job_x".into());
+            let registry = crate::registry::StaticRegistry::new(vec![]).unwrap();
+            let mut state = ServerState::new(Arc::new(registry));
+            let mut audio = AudioState::new(Arc::new(NoAudio));
+            audio.jobs = Arc::clone(&store);
+            state.audio = Some(audio);
+            let response = get_job_result(State(state), Path("job_x".into())).await;
+            assert_eq!(response.status(), status, "{ttl:?}");
+            let succeeded = store.counts()[1];
+            assert_eq!(
+                succeeded,
+                ("succeeded", usize::from(status == StatusCode::OK))
+            );
+        }
+    }
 }

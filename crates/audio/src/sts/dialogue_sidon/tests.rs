@@ -140,7 +140,9 @@ fn diffusion_head_matches_reference() {
     let (_, golden) = read_npy("prediction.npy");
     let diff = max_diff(&prediction, &golden);
     eprintln!("prediction diff {diff}");
-    assert!(diff < 1e-2, "prediction diff {diff}");
+    // Conditioning differs per frame, so one frame's adaLN modulation applied
+    // to all of them is off by 1.4e-3 here.
+    assert!(diff < 1e-5, "prediction diff {diff}");
 }
 
 #[test]
@@ -162,7 +164,47 @@ fn dpm_solver_matches_reference() {
     let (_, golden) = read_npy("latents.npy");
     let diff = max_diff(&latents, &golden);
     eprintln!("latents diff {diff}");
-    assert!(diff < 1e-2, "latents diff {diff}");
+    assert!(diff < 1e-5, "latents diff {diff}");
+}
+
+/// The published checkpoint sets `latent_norm_initialized`; the statistics
+/// cover one frame and apply to every frame.
+#[test]
+fn latent_normalization_applies_to_every_frame() {
+    let plain = load_model();
+    let mut model = load_model();
+    let width = 2 * model.config.latent_dim;
+    let mean: Vec<f32> = (0..width).map(|i| 0.1 * i as f32 - 0.3).collect();
+    let std: Vec<f32> = (0..width).map(|i| 0.5 + 0.25 * i as f32).collect();
+    model.config.latent_norm_initialized = true;
+    model.config.latent_norm_mean = mean.clone();
+    model.config.latent_norm_std = std.clone();
+
+    let (fshape, features) = read_npy("features.npy");
+    let (_, mask) = read_npy("mask.npy");
+    let frames = fshape[0];
+    let raw = plain.conditioning(&features, frames, &mask);
+    let normed = model.conditioning(&features, frames, &mask);
+    let row = model.config.encoder.hidden_size + width;
+    assert_eq!(normed.len(), frames * row);
+    for f in 0..frames {
+        for c in 0..row {
+            let v = raw[f * row + c];
+            let want = if c < width { (v - mean[c]) / std[c] } else { v };
+            assert_eq!(normed[f * row + c], want, "frame {f} channel {c}");
+        }
+    }
+
+    let (_, latents) = read_npy("latents.npy");
+    let scaled: Vec<f32> = latents
+        .iter()
+        .enumerate()
+        .map(|(i, v)| v * std[i % width] + mean[i % width])
+        .collect();
+    assert_eq!(
+        model.decode_latents(&latents, frames).unwrap(),
+        plain.decode_latents(&scaled, frames).unwrap()
+    );
 }
 
 fn model() -> DialogueSidon {

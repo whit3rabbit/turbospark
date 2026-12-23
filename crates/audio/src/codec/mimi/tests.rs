@@ -421,3 +421,106 @@ fn decode_refuses_codes_outside_the_codebook() {
     let error = model.decode(&oversized).unwrap_err();
     assert!(error.to_string().contains("outside codebook"), "{error}");
 }
+
+/// The fixture rewritten the way kyutai publishes it: the names below are
+/// the ones in the header of `tokenizer-e351c8d8-checkpoint125.safetensors`
+/// and the layouts are torch's.
+fn raw_checkpoint(path: &Path) {
+    let tiny = SafetensorsFile::open(&testdata("tiny_weights.safetensors")).unwrap();
+    let mut header = serde_json::Map::new();
+    let mut data: Vec<u8> = Vec::new();
+    for name in tiny.tensor_names() {
+        let mut shape = tiny.descriptor(name).unwrap().shape.clone();
+        let mut values = tiny.load_as_f32(name).unwrap();
+        if shape.len() == 3 {
+            // MLX [a, K, b] holds torch conv [a, b, K] and convtr
+            // [b, a, K]; the depthwise convtr [C, K, 1] is torch [C, 1, K].
+            let (a, k, b) = (shape[0], shape[1], shape[2]);
+            let swap = name.contains("convtr") && !name.starts_with("upsample.");
+            let mut out = vec![0.0f32; values.len()];
+            for i in 0..a {
+                for t in 0..k {
+                    for j in 0..b {
+                        let at = if swap {
+                            (j * a + i) * k + t
+                        } else {
+                            (i * b + j) * k + t
+                        };
+                        out[at] = values[(i * k + t) * b + j];
+                    }
+                }
+            }
+            values = out;
+            shape = if swap { vec![b, a, k] } else { vec![a, b, k] };
+        }
+        let mut raw = name.to_string();
+        for (mlx, torch) in [
+            ("encoder.init_conv1d.", "encoder.model.0."),
+            ("encoder.final_conv1d.", "encoder.model.14."),
+            ("decoder.init_conv1d.", "decoder.model.0."),
+            ("decoder.final_conv1d.", "decoder.model.14."),
+            ("encoder.layers.0.residuals.0.", "encoder.model.1."),
+            ("encoder.layers.0.downsample.", "encoder.model.3."),
+            ("encoder.layers.1.residuals.0.", "encoder.model.4."),
+            ("encoder.layers.1.downsample.", "encoder.model.6."),
+            ("encoder.layers.2.residuals.0.", "encoder.model.7."),
+            ("encoder.layers.2.downsample.", "encoder.model.9."),
+            ("encoder.layers.3.residuals.0.", "encoder.model.10."),
+            ("encoder.layers.3.downsample.", "encoder.model.12."),
+            ("decoder.layers.0.upsample.", "decoder.model.2."),
+            ("decoder.layers.0.residuals.0.", "decoder.model.3."),
+            ("decoder.layers.1.upsample.", "decoder.model.5."),
+            ("decoder.layers.1.residuals.0.", "decoder.model.6."),
+            ("decoder.layers.2.upsample.", "decoder.model.8."),
+            ("decoder.layers.2.residuals.0.", "decoder.model.9."),
+            ("decoder.layers.3.upsample.", "decoder.model.11."),
+            ("decoder.layers.3.residuals.0.", "decoder.model.12."),
+        ] {
+            if let Some(rest) = name.strip_prefix(mlx) {
+                raw = format!("{torch}{rest}")
+                    .replace(".block.1.", ".block.3.")
+                    .replace(".block.0.", ".block.1.");
+            }
+        }
+        let raw = raw
+            .replace(".gating.linear", ".linear")
+            .replace(".in_proj.weight", ".in_proj_weight")
+            .replace(".codebook.", "._codebook.");
+        let start = data.len();
+        data.extend(values.iter().flat_map(|v| v.to_le_bytes()));
+        header.insert(
+            raw,
+            serde_json::json!({"dtype": "F32", "shape": shape, "data_offsets": [start, data.len()]}),
+        );
+    }
+    let header = serde_json::to_vec(&serde_json::Value::Object(header)).unwrap();
+    let mut out = (header.len() as u64).to_le_bytes().to_vec();
+    out.extend(header);
+    out.extend(data);
+    std::fs::write(path, out).unwrap();
+}
+
+#[test]
+fn published_names_and_layouts_load_like_the_converted_tree() {
+    let dir = std::env::temp_dir().join(format!("turbospark_mimi_raw_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("tokenizer.safetensors");
+    raw_checkpoint(&path);
+    let file = SafetensorsFile::open(&path).unwrap();
+    assert!(file.contains_tensor("encoder.model.1.block.3.conv.conv.weight"));
+    let config = MimiConfig::from_json(&read_json("tiny_config.json")).unwrap();
+    let raw = Mimi::load(config, &file);
+    drop(file);
+    let _ = std::fs::remove_dir_all(&dir);
+    let raw = raw.expect("published names load");
+
+    let model = load_tiny();
+    let (_, wave) = read_npy("a_wave.npy");
+    let codes = model.encode(&wave).unwrap();
+    assert_eq!(raw.encode(&wave).unwrap(), codes);
+    let bits = |v: Vec<f32>| v.into_iter().map(f32::to_bits).collect::<Vec<_>>();
+    assert_eq!(
+        bits(raw.decode(&codes).unwrap()),
+        bits(model.decode(&codes).unwrap())
+    );
+}

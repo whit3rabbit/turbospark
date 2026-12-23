@@ -278,7 +278,7 @@ impl Model {
 
     /// [`Self::open`] with a caller-supplied config document.
     pub fn open_with_config(dir: &Path, config_value: Value) -> Result<Self> {
-        let config = ModelConfig::from_json(&config_value);
+        let mut config = ModelConfig::from_json(&config_value);
         let open = |name: &str| -> Result<turbospark_model_io::safetensors::SafetensorsFile> {
             turbospark_model_io::safetensors::SafetensorsFile::open(&dir.join(name))
                 .map_err(crate::SpeechError::from)
@@ -292,6 +292,10 @@ impl Model {
             BigvganConfig::from_json(&config.bigvgan)?,
             &open("bigvgan_mlx.safetensors")?,
         )?;
+        // The loaders take the table lengths from the tensors.
+        config.prefix = prefix.config.clone();
+        config.t2s = t2s.config.clone();
+        config.s2a = s2a.config.clone();
         let campplus = CampPlus::load(&open("campplus.safetensors")?, config.campplus.clone())?;
         // The reference reads `w2v_stats.npz` and `fbank_filters.npz`;
         // the port reads the same-key safetensors files the conversion
@@ -365,7 +369,7 @@ impl Model {
     ) -> Result<(Vec<f32>, Vec<f32>)> {
         let cond_emb = self
             .prefix
-            .cond_emb(cond_vec, cond_vec.len() / self.config.prefix.cond_dim);
+            .cond_emb(cond_vec, cond_vec.len() / self.config.prefix.cond_dim)?;
         let text_emb = self.prefix.text_emb(text_ids)?;
         Ok((cond_emb, text_emb))
     }
@@ -384,7 +388,6 @@ impl Model {
         greedy: bool,
         seed: u64,
     ) -> Result<(Vec<i32>, Vec<f32>)> {
-        let key = crate::music::minimax_music3::rng::Key::new(seed);
         self.t2s.generate(
             cond_emb,
             text_emb,
@@ -394,7 +397,7 @@ impl Model {
             top_p,
             rep_pen,
             greedy,
-            key,
+            seed,
         )
     }
 
@@ -480,6 +483,13 @@ impl Model {
             greedy,
             seed,
         )?;
+        // An immediate EOS (or a budget of one token) leaves no code, so
+        // no mel frame for the vocoder.
+        if codes.is_empty() {
+            return Err(SpeechError::Input {
+                why: "the text-to-semantic stage produced no codes".into(),
+            });
+        }
         let mu = self.s2a.build_mu(&codes, &latent, t_ref)?;
         let total = mu.len() / self.config.s2a.hidden;
         // The draw fills the channel-major [mels, total] plane in

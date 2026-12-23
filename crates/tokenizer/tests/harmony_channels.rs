@@ -412,3 +412,154 @@ fn the_tool_call_stop_is_call_and_is_neither_the_turn_end_nor_a_response_marker(
     assert_ne!(tok.end_of_turn_id, call, "the turn end is <|return|>");
     assert_eq!(tok.tool_response_id, turbospark_tokenizer::NO_SUCH_TOKEN_ID);
 }
+
+const ROLE_RECIPIENT: &str = " to=functions.get_weather";
+
+/// THE FORM `gpt-oss`'S OWN TEMPLATE RENDERS EVERY PRIOR CALL IN puts the
+/// recipient after the role, before `<|channel|>`:
+/// `<|start|>assistant to=functions.NAME<|channel|>commentary json<|message|>`.
+/// The generation prompt ends in `<|start|>assistant`, so when the call opens
+/// the turn its recipient is the first thing the model writes.
+#[test]
+fn a_recipient_in_the_role_section_is_a_call_on_the_first_message() {
+    let tok = fixture();
+    let t = text_id(&tok);
+    let call = call_of(&tok, t);
+    for opening in [
+        &[(t, ROLE_RECIPIENT)][..],
+        &[(t, " to"), (t, "=fun"), (t, "ctions.get_"), (t, "weather")][..],
+    ] {
+        let events = run_with(tool_decoder(&tok), &[opening, &call[..]].concat());
+        let [Event::ToolCall(parsed)] = events.as_slice() else {
+            panic!("expected one call, got {events:?}");
+        };
+        assert_eq!(parsed.name, "get_weather");
+        assert_eq!(parsed.arguments_json, r#"{"city":"Oslo"}"#);
+        // Not offered: the body is reasoning and the recipient is framing.
+        assert_eq!(
+            run(&tok, &[opening, &call[..]].concat()),
+            vec![Event::Reasoning(r#"{"city":"Oslo"}"#.to_string())]
+        );
+    }
+}
+
+fn call_of(tok: &MfTokenizer, t: i32) -> [(i32, &'static str); 4] {
+    [
+        mark(tok.channel_start_id),
+        (t, "commentary json"),
+        mark(tok.message_start_id),
+        (t, r#"{"city":"Oslo"}"#),
+    ]
+}
+
+#[test]
+fn a_recipient_in_the_role_section_is_a_call_after_an_analysis_message() {
+    let tok = fixture();
+    let t = text_id(&tok);
+    let start = tok.token_to_id("<|start|>").expect("<|start|> resolves");
+    let mut transcript = vec![
+        mark(tok.channel_start_id),
+        (t, "analysis"),
+        mark(tok.message_start_id),
+        (t, "look it up"),
+        mark(tok.message_end_id),
+        mark(start),
+        (t, "assistant"),
+        (t, " to=functions."),
+        (t, "get_weather"),
+    ];
+    transcript.extend(call_of(&tok, t));
+    // One message's recipient must not carry into the next.
+    transcript.extend([
+        mark(tok.message_end_id),
+        mark(start),
+        (t, "assistant"),
+        mark(tok.channel_start_id),
+        (t, "final"),
+        mark(tok.message_start_id),
+        (t, "done"),
+    ]);
+    let events = run_with(tool_decoder(&tok), &transcript);
+    let [Event::Reasoning(thought), Event::ToolCall(call), Event::Content(reply)] =
+        events.as_slice()
+    else {
+        panic!("expected reasoning, a call and a reply, got {events:?}");
+    };
+    assert_eq!(thought, "look it up");
+    assert_eq!(call.name, "get_weather");
+    assert_eq!(reply, "done");
+}
+
+/// Text held back as a possible recipient is still reply text when it turns
+/// out not to be one, at a mismatch and at the end of the turn alike.
+#[test]
+fn held_opening_text_is_released_when_it_is_not_a_recipient() {
+    let tok = fixture();
+    let t = text_id(&tok);
+    let text = |transcript: &[(i32, &str)]| -> String {
+        run_with(tool_decoder(&tok), transcript)
+            .into_iter()
+            .map(|e| match e {
+                Event::Content(c) => c,
+                other => panic!("expected content, got {other:?}"),
+            })
+            .collect()
+    };
+    assert_eq!(text(&[(t, " to"), (t, " be"), (t, " sure")]), " to be sure");
+    assert_eq!(text(&[(t, " to")]), " to");
+    assert_eq!(text(&[(t, " to=x and y")]), " to=x and y");
+    // An endless word is not a recipient.
+    let long = format!(" to={}", "a".repeat(4096));
+    assert_eq!(text(&[(t, &long), (t, "b")]), format!("{long}b"));
+    // `<|end|>` releases it in its place, not after the message that follows.
+    let framed = [
+        (t, " to"),
+        mark(tok.message_end_id),
+        mark(tok.channel_start_id),
+        (t, "final"),
+        mark(tok.message_start_id),
+        (t, " be"),
+    ];
+    assert_eq!(text(&framed), " to be");
+    // Only the opening of the turn is held.
+    assert_eq!(text(&[(t, "ask"), (t, " to=me")]), "ask to=me");
+}
+
+/// A call cut off mid-JSON is handed back with the name it was addressed to;
+/// the name sits in the header, so the body alone would lose it.
+#[test]
+fn an_unfinished_call_keeps_its_text_reachable() {
+    let tok = fixture();
+    let t = text_id(&tok);
+    let mut decoder = tool_decoder(&tok);
+    let mut transcript = tool_call_transcript(&tok, HEADER);
+    transcript.pop();
+    transcript.push((t, r#"{"city":"Os"#));
+    for (id, delta) in transcript {
+        decoder.consume(id, delta).unwrap();
+    }
+    decoder.finish().expect_err("half a JSON object");
+    assert_eq!(
+        decoder.take_failed_span_text().as_deref(),
+        Some(r#"to=functions.get_weather {"city":"Os"#)
+    );
+    assert!(decoder.finish().is_err(), "a failed decoder stays failed");
+}
+
+/// The delta that trips the size limit stays out of the released text: the
+/// caller prints it itself.
+#[test]
+fn an_oversized_call_keeps_what_it_buffered() {
+    let tok = fixture();
+    let t = text_id(&tok);
+    let mut decoder = tool_decoder(&tok);
+    for (id, delta) in tool_call_transcript(&tok, HEADER) {
+        decoder.consume(id, delta).unwrap();
+    }
+    let big = "x".repeat(300 * 1024);
+    decoder.consume(t, &big).expect_err("over the limit");
+    assert_eq!(
+        decoder.take_failed_span_text().as_deref(),
+        Some(r#"to=functions.get_weather {"city":"Oslo"}"#)
+    );
+}

@@ -299,8 +299,11 @@ impl RealForwardRunner {
         self.phases.final_wait_nanos += t_wait.elapsed().as_nanos() as u64;
         self.kv.advance_by(m);
 
+        // A chunk that does not end the prompt still runs the head on its last
+        // token, and the capture wants the prompt's.
+        let skip_head = !want_head || !self.prefill_chunk_is_final;
         if let Some(capture) = self.resid_capture.as_mut() {
-            capture.record_pass(start_position + m - 1, !want_head);
+            capture.record_pass(start_position + m - 1, skip_head);
         }
         if !want_head {
             return Ok(());
@@ -577,10 +580,13 @@ impl RealForwardRunner {
                 self.retire_routed(pending_routed);
             }
             debug_assert!(pending_routed.is_none(), "routed pipeline depth is 1");
+            // Waits on drop, so that an error cannot free the expert slots
+            // while this pass still reads them.
             *pending_routed = Some(
                 routed_pass
                     .commit_checked()
-                    .map_err(RealForwardError::Gpu)?,
+                    .map_err(RealForwardError::Gpu)?
+                    .waiting_on_drop(),
             );
             previous_slots = used.into_iter().collect();
         }

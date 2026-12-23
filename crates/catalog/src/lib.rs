@@ -66,6 +66,7 @@ pub use embedding::{EmbeddingCatalog, EmbeddingProfile};
 pub use entry::{
     CatalogEntry, EntryKind, Measured, MtpSource, Sidecars, Source, SourceKind, Status,
 };
+pub use gguf_head_graft::restore_interrupted_graft;
 pub use hf::{hf_endpoint, set_hf_endpoint_override, Client, PopularRepo, RepoFile, RepoRef};
 pub use hub::{
     matches_exact_source, BundledTarget, DownloadReceipt, EntryProvenance, FitSummary, HubClient,

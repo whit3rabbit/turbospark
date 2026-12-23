@@ -701,6 +701,11 @@ and the FFI reports it (`kvQuantSupported`):
 - `gemma2`: the quantized kernel has no attention score soft cap. It used to
   open and then fail on the first dispatch.
 
+The two Qwen hybrid families take `--kv-bits` but do not speculate under it:
+the batched verify writes K/V rows it cannot quantize. `--speculative auto`
+leaves the drafter closed and decodes plainly, and a depth or drafter asked for
+by name is refused at open with that reason.
+
 ## The original assessment (2026-08-15)
 
 Kept for the record: this is what made KV quantization look like a bad

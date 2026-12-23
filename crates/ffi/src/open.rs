@@ -84,7 +84,9 @@ pub(crate) fn speculation(
             runtime::Speculation::Adaptive(foundation::runtime_config::DEFAULT_ADAPTIVE_CAP),
         ),
         Some(serde_json::Value::String(s))
-            if s.len() > "adaptive:".len() && s[..9].eq_ignore_ascii_case("adaptive:") =>
+            if s.len() > "adaptive:".len()
+                && s.get(.."adaptive:".len())
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("adaptive:")) =>
         {
             let min = foundation::runtime_config::MIN_ADAPTIVE_CAP;
             match s["adaptive:".len()..].parse::<u32>() {
@@ -221,6 +223,42 @@ pub(crate) fn open(model: &str, options: &OpenOptions) -> Result<Session, String
     open_with_failure(model, options).map_err(|error| error.to_string())
 }
 
+/// Holds the runtime's process-wide open settings (the expert-slot wiring and
+/// INT4 strips requests) for one open, from setting them to the engine having
+/// read them. Without it two opens at once can take each other's.
+fn hold_open_settings() -> std::sync::MutexGuard<'static, ()> {
+    static SETTINGS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // It guards no data, so a panicked open leaves nothing to distrust.
+    SETTINGS.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// What an open of `dir` with default options commits before its KV cache.
+/// The open adds the cache and any drafter, so this never overstates it.
+/// `None` when the install cannot be read, which the open reports better.
+pub(crate) fn committed_floor(dir: &Path) -> Option<u64> {
+    let arch = repack::peek_manifest_arch(dir).ok()?;
+    let physical = runtime::physical_memory();
+    let residency = runtime::resolve_expert_residency_for_install(
+        dir,
+        arch.family,
+        expert_residency(&None).ok()?,
+        physical,
+    )
+    .ok()?;
+    let _settings = hold_open_settings();
+    runtime::set_expert_slot_wiring(expert_slots_wiring(&None).ok()?);
+    Some(
+        model_io::committed_breakdown_with_wiring(
+            dir,
+            physical,
+            crate::wire::expert_cache_slots(&None).ok()?,
+            residency,
+            runtime::effective_expert_slot_wiring(),
+        )
+        .total(),
+    )
+}
+
 pub(crate) fn open_with_failure(
     model: &str,
     options: &OpenOptions,
@@ -347,6 +385,7 @@ pub(crate) fn open_with_failure(
     )?;
     // Set before the sizing below and the open, so both see the same
     // request (the environment override included).
+    let open_settings = hold_open_settings();
     runtime::set_expert_slot_wiring(requested_wiring);
     let committed = model_io::committed_breakdown_with_wiring(
         dir,
@@ -455,6 +494,7 @@ pub(crate) fn open_with_failure(
         requested_expert_residency,
     )
     .map_err(|e| e.to_string())?;
+    drop(open_settings);
     // **THE ONE PLACE THIS FILE DELIBERATELY DOES NOT MIRROR
     // `open_session`.** A GUI session is multi-turn by construction --
     // `swift/TurboSparkApp` opens one session per loaded model and calls

@@ -1134,10 +1134,26 @@ impl FishDownsampleRvq {
 
     /// The reference `quantizer.decode` head: clipped-code embedding sums
     /// (semantic book plus the residual books) at the downsampled rate.
+    /// The clip keeps one stray sampled code from failing the whole clip.
     fn quantized_from_codes(&self, codes: &[Vec<i32>], frames: usize) -> Result<Vec<f32>> {
-        let semantic = self.semantic.from_codes(&codes[..1], frames)?;
+        let clip = |books: &[Vec<i32>], rvq: &FishRvq| -> Vec<Vec<i32>> {
+            let last = |b: usize| {
+                rvq.quantizers
+                    .get(b)
+                    .map_or(0, |q| (q.codebook_size as i32 - 1).max(0))
+            };
+            books
+                .iter()
+                .enumerate()
+                .map(|(b, book)| book.iter().map(|&c| c.clamp(0, last(b))).collect())
+                .collect()
+        };
+        let semantic = self
+            .semantic
+            .from_codes(&clip(&codes[..1], &self.semantic), frames)?;
         let z_q = if codes.len() > 1 {
-            self.residual.from_codes(&codes[1..], frames)?
+            self.residual
+                .from_codes(&clip(&codes[1..], &self.residual), frames)?
         } else {
             vec![0.0f32; semantic.len()]
         };

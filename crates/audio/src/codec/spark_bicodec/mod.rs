@@ -11,14 +11,14 @@
 //! (Wav2Vec2 features, the BiCodec encoder, the ECAPA/Perceiver speaker
 //! path) is an open item recorded in the family README.
 //!
-//! Checkpoint notes: the published module tree keeps the MLX conv
-//! layouts (`[out, K, in]`), so conv loads here go through the shared
-//! MLX-layout loaders. The reference sanitize chain (torch-layout
+//! Checkpoint notes: a converted module tree keeps the MLX conv
+//! layouts (`[out, K, in]`), so conv loads here try the shared
+//! MLX-layout loaders first. The reference sanitize chain (torch-layout
 //! `weight_v` transposes, snake alpha `[1, C, 1]` -> `[1, 1, C]`, the
 //! WaveGenerator `block` -> `block.layers` rename, and the transposed
 //! conv `transpose(1, 2, 0)`) is applied to raw torch-layout tensors
-//! when the MLX layout is absent, so both the converted-for-mlx
-//! checkpoints and raw PyTorch-conversion exports load.
+//! when the MLX layout is absent, which is how `Spark-TTS-0.5B`
+//! publishes the codec.
 
 use std::path::Path;
 
@@ -288,8 +288,8 @@ fn linear_cm(
 }
 
 /// A weight-norm conv1d in either checkpoint layout: MLX
-/// `[out, K, in/groups]` (the published module tree) or torch
-/// `[out, in/groups, K]` (a raw conversion export). The fold runs per
+/// `[out, K, in/groups]` (a converted module tree) or torch
+/// `[out, in/groups, K]` (the published checkpoint). The fold runs per
 /// output channel on the contiguous row either way.
 #[allow(clippy::too_many_arguments)]
 fn load_wn_conv1d(
@@ -309,7 +309,7 @@ fn load_wn_conv1d(
     }
     let in_g = in_ch;
     let mut v = load_f32_shaped(file, &format!("{prefix}.weight_v"), &[out_ch, in_g, kernel])?;
-    let g = load_f32_shaped(file, &format!("{prefix}.weight_g"), &[out_ch])?;
+    let g = load_f32_shaped(file, &format!("{prefix}.weight_g"), &[out_ch, 1, 1])?;
     conv::wn_fold_in_place(&mut v, &g, in_g * kernel, WnFold::Div);
     let bias = conv::load_bias(
         file,
@@ -331,7 +331,7 @@ fn load_wn_conv1d(
 }
 
 /// A weight-norm transposed conv in either checkpoint layout: MLX
-/// `[out, K, in]` (the published tree) or torch `[in, out, K]`.
+/// `[out, K, in]` (a converted tree) or torch `[in, out, K]`.
 fn load_wn_convt(
     file: &SafetensorsFile,
     prefix: &str,
@@ -351,7 +351,7 @@ fn load_wn_convt(
         &format!("{prefix}.weight_v"),
         &[in_ch, out_ch, kernel],
     )?;
-    let g = load_f32_shaped(file, &format!("{prefix}.weight_g"), &[in_ch])?;
+    let g = load_f32_shaped(file, &format!("{prefix}.weight_g"), &[in_ch, 1, 1])?;
     // The torch row per input channel is contiguous; fold in place.
     conv::wn_fold_in_place(&mut v, &g, out_ch * kernel, WnFold::Div);
     let bias = conv::load_bias(
@@ -701,7 +701,13 @@ fn load_vocos_backbone(
         input_kernel_size: 7,
         dw_kernel_size: 7,
     };
-    vocos::load_backbone(file, &config, prefix, ConvLayout::Mlx)
+    // The published checkpoint keeps the torch axes; a converted tree does
+    // not. The stem conv tells them apart for the whole backbone.
+    let layout = match file.descriptor(&format!("{prefix}.embed.weight")) {
+        Some(d) if d.shape == [dim, input_channels, config.input_kernel_size] => ConvLayout::Torch,
+        _ => ConvLayout::Mlx,
+    };
+    vocos::load_backbone(file, &config, prefix, layout)
 }
 
 /// A residual unit block (snake, dilated conv, snake, 1x1 conv).

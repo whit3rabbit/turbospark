@@ -13,10 +13,11 @@ use serde_json::Value;
 use turbospark_model_io::safetensors::SafetensorsFile;
 
 use crate::ops;
-use crate::quant::{load_quantized, QuantScheme};
+use crate::quant::QuantScheme;
 use crate::stt::qwen3_asr::config::TextConfig;
 use crate::stt::qwen3_asr::decoder::{Decoder, TokenDecoder};
 use crate::stt::voxtral_realtime::tokenizer::TekkenTokenizer;
+use crate::stt::voxtral_realtime::VoxtralTranscription;
 use crate::{Result, SpeechError};
 
 /// Immutable Hugging Face checkpoint profile.
@@ -41,6 +42,10 @@ const TARGET_FRAMES: usize = TARGET_SAMPLES / HOP_LENGTH;
 // The audio tower's second k3 convolution has stride 2 and padding 1.
 const TOWER_POSITION_ROWS: usize = (TARGET_FRAMES - 1) / 2 + 1;
 const FRAMES_PER_MERGE: usize = 4;
+/// Token budget of [`Voxtral::transcribe`] (upstream `max_tokens`).
+const DEFAULT_MAX_TOKENS: usize = 128;
+/// `</s>`, `[/INST]` and `<pad>`, the reference's `_VOXTRAL_EOS_TOKEN_IDS`.
+const STOP_IDS: [i32; 3] = [2, 4, 11];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct VoxtralConfig {
@@ -113,12 +118,28 @@ impl VoxtralConfig {
             qk_norm: false,
             tie_word_embeddings: false,
         };
+        let d_model = positive(audio, "hidden_size")?;
+        let encoder_heads = positive(audio, "num_attention_heads")?;
+        let intermediate_size = positive(audio, "intermediate_size")?;
+        if d_model % encoder_heads != 0 {
+            return Err(bad_config(
+                "audio_config.num_attention_heads",
+                "must divide hidden_size",
+            ));
+        }
+        // The projector input is FRAMES_PER_MERGE tower rows side by side.
+        if d_model.checked_mul(FRAMES_PER_MERGE) != Some(intermediate_size) {
+            return Err(bad_config(
+                "audio_config.intermediate_size",
+                format!("must be {FRAMES_PER_MERGE} times hidden_size"),
+            ));
+        }
         Ok(Self {
             encoder_layers: positive(audio, "num_hidden_layers")?,
-            d_model: positive(audio, "hidden_size")?,
-            encoder_heads: positive(audio, "num_attention_heads")?,
-            encoder_ffn_dim: positive(audio, "intermediate_size")?,
-            intermediate_size: positive(audio, "intermediate_size")?,
+            d_model,
+            encoder_heads,
+            encoder_ffn_dim: intermediate_size,
+            intermediate_size,
             text,
             audio_token_id: root
                 .get("audio_token_id")
@@ -631,6 +652,55 @@ pub fn compute_features(samples: &[f32]) -> Result<(Vec<f32>, usize)> {
 
 const SAMPLE_RATE: u32 = 16_000;
 
+fn argmax(logits: &[f32]) -> i32 {
+    logits
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .map(|(index, _)| index as i32)
+        .unwrap_or(0)
+}
+
+/// Greedy loop from the prefill's first token. `step` returns the token
+/// after the one it is given. Returns the ids without the stop token, and
+/// whether `max_tokens` ended the loop before the model did.
+fn greedy_ids(
+    first: i32,
+    max_tokens: usize,
+    mut step: impl FnMut(i32) -> Result<i32>,
+) -> Result<(Vec<i32>, bool)> {
+    let mut token = first;
+    let mut generated = Vec::new();
+    while !STOP_IDS.contains(&token) && generated.len() < max_tokens {
+        generated.push(token);
+        token = step(token)?;
+    }
+    Ok((generated, !STOP_IDS.contains(&token)))
+}
+
+/// Loads one bias-free projector layer from whichever shard holds it.
+fn load_projector(
+    files: &[SafetensorsFile],
+    name: &str,
+    input: usize,
+    output: usize,
+) -> Result<Linear> {
+    let file = files
+        .iter()
+        .find(|f| f.contains_tensor(&format!("{name}.weight")))
+        .ok_or_else(|| SpeechError::Tensor {
+            name: name.to_owned(),
+            why: "tensor is missing".into(),
+        })?;
+    if file.contains_tensor(&format!("{name}.bias")) {
+        return Err(SpeechError::Tensor {
+            name: name.to_owned(),
+            why: "projector bias is not expected".into(),
+        });
+    }
+    Linear::load(file, name, input, output, false)
+}
+
 /// Loaded Voxtral Mini model.
 pub struct Voxtral {
     config: VoxtralConfig,
@@ -660,34 +730,14 @@ impl Voxtral {
         .map(|name| SafetensorsFile::open(&model_dir.join(name)).map_err(SpeechError::from))
         .collect::<Result<Vec<_>>>()?;
         let tower = AudioTower::load(&files[0], &config)?;
-        let load_projector = |name: &str, input: usize, output: usize| -> Result<Linear> {
-            let file = files
-                .iter()
-                .find(|f| f.contains_tensor(&format!("{name}.weight")))
-                .ok_or_else(|| SpeechError::Tensor {
-                    name: name.to_owned(),
-                    why: "tensor is missing".into(),
-                })?;
-            let (weight, bias) = load_quantized(file, name, config.scheme)?;
-            if bias.is_some() {
-                return Err(SpeechError::Tensor {
-                    name: name.to_owned(),
-                    why: "projector bias is not expected".into(),
-                });
-            }
-            Ok(Linear {
-                weight,
-                bias: None,
-                input,
-                output,
-            })
-        };
         let projector_1 = load_projector(
+            &files,
             "multi_modal_projector.linear_1",
             config.intermediate_size,
             config.text.hidden_size,
         )?;
         let projector_2 = load_projector(
+            &files,
             "multi_modal_projector.linear_2",
             config.text.hidden_size,
             config.text.hidden_size,
@@ -712,9 +762,27 @@ impl Voxtral {
         &self.config
     }
 
-    /// Transcribe one mono 16 kHz waveform.
-    pub fn transcribe(&self, samples: &[f32], prompt_ids: &[i32]) -> Result<String> {
+    /// Transcribe one mono 16 kHz waveform with the upstream default budget
+    /// of 128 tokens. Dense speech can need more within one 30 s window: the
+    /// result then has `truncated` set, and
+    /// [`Self::transcribe_with_max_tokens`] raises the budget.
+    pub fn transcribe(&self, samples: &[f32], prompt_ids: &[i32]) -> Result<VoxtralTranscription> {
+        self.transcribe_with_max_tokens(samples, prompt_ids, DEFAULT_MAX_TOKENS)
+    }
+
+    /// [`Self::transcribe`] with an explicit token budget.
+    pub fn transcribe_with_max_tokens(
+        &self,
+        samples: &[f32],
+        prompt_ids: &[i32],
+        max_tokens: usize,
+    ) -> Result<VoxtralTranscription> {
         validate_samples(samples)?;
+        if max_tokens == 0 {
+            return Err(SpeechError::Input {
+                why: "Voxtral max_tokens must be positive".into(),
+            });
+        }
         let (features, frames) = compute_features(samples)?;
         let tower_out = self.tower.forward(&features, frames)?;
         let steps = tower_out.len() / self.config.d_model;
@@ -762,34 +830,17 @@ impl Voxtral {
                         ..(row + 1) * self.config.text.hidden_size],
                 );
         }
-        let (mut hidden, mut cache) = self.decoder.prefill(&inputs, prompt_ids.len());
-        let mut token = self
-            .decoder
-            .logits(&hidden)
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.total_cmp(b.1))
-            .map(|(index, _)| index as i32)
-            .unwrap_or(0);
-        let mut generated: Vec<i32> = Vec::new();
-        for _ in 0..128 {
-            // Tekken ids 0-2 are control tokens (bos/eos boundaries in the
-            // reference tokenizer's eos_token_ids set).
-            if token <= 2 {
-                break;
-            }
-            generated.push(token);
-            hidden = self.decoder.next_hidden(token, &mut cache)?;
-            token = self
-                .decoder
-                .logits(&hidden)
-                .iter()
-                .enumerate()
-                .max_by(|a, b| a.1.total_cmp(b.1))
-                .map(|(index, _)| index as i32)
-                .unwrap_or(0);
-        }
-        Ok(self.tokenizer.decode(&generated))
+        let (hidden, mut cache) = self.decoder.prefill(&inputs, prompt_ids.len());
+        let first = argmax(&self.decoder.logits(&hidden));
+        let (token_ids, truncated) = greedy_ids(first, max_tokens, |token| {
+            let hidden = self.decoder.next_hidden(token, &mut cache)?;
+            Ok(argmax(&self.decoder.logits(&hidden)))
+        })?;
+        Ok(VoxtralTranscription {
+            text: self.tokenizer.decode(&token_ids),
+            token_ids,
+            truncated,
+        })
     }
 }
 
@@ -836,6 +887,131 @@ mod tests {
         rows: Vec<usize>,
         columns: Vec<usize>,
         values: Vec<Vec<f32>>,
+    }
+
+    /// Worst absolute difference at the fixture's recorded spots of a
+    /// row-major `[rows, width]` stage; an error when it reaches `gate`.
+    fn check_spots(
+        stage: &str,
+        actual: &[f32],
+        width: usize,
+        spots: &Spots,
+        gate: f32,
+    ) -> Result<f32, String> {
+        let mut worst = 0.0f32;
+        for (&row, expected_row) in spots.rows.iter().zip(&spots.values) {
+            for (&column, &expected) in spots.columns.iter().zip(expected_row) {
+                let diff = (actual[row * width + column] - expected).abs();
+                if diff.is_nan() || diff >= gate {
+                    return Err(format!("{stage} [{row},{column}] diff {diff}, gate {gate}"));
+                }
+                worst = worst.max(diff);
+            }
+        }
+        Ok(worst)
+    }
+
+    #[test]
+    fn tower_gate_fails_on_a_drifted_output() {
+        let spots: Spots = serde_json::from_value(load_fixture()["tower_output"].clone()).unwrap();
+        let width = spots.shape[1];
+        let mut output = vec![0.0f32; spots.shape[0] * width];
+        for (&row, values) in spots.rows.iter().zip(&spots.values) {
+            for (&column, &value) in spots.columns.iter().zip(values) {
+                output[row * width + column] = value;
+            }
+        }
+        assert_eq!(
+            check_spots("tower", &output, width, &spots, 5.0e-2),
+            Ok(0.0)
+        );
+        let last = spots.rows[spots.rows.len() - 1] * width + spots.columns[0];
+        for drift in [0.1, f32::NAN] {
+            let mut drifted = output.clone();
+            drifted[last] += drift;
+            assert!(
+                check_spots("tower", &drifted, width, &spots, 5.0e-2).is_err(),
+                "drift {drift}"
+            );
+        }
+    }
+
+    #[test]
+    fn greedy_loop_reports_a_transcript_cut_by_the_budget() {
+        use super::greedy_ids;
+        // Never stops: the budget cuts it.
+        assert_eq!(greedy_ids(9, 4, Ok).unwrap(), (vec![9; 4], true));
+        // Stops exactly at the budget: complete.
+        let mut left = 4;
+        let finite = |token| {
+            left -= 1;
+            Ok(if left == 0 { 2 } else { token })
+        };
+        assert_eq!(greedy_ids(9, 4, finite).unwrap(), (vec![9; 4], false));
+        // The reference's three stop ids, end, [/INST] and pad, all count as a
+        // finished transcript; the control ids beside them do not.
+        for stop in [2, 4, 11] {
+            assert_eq!(greedy_ids(stop, 4, Ok).unwrap(), (vec![], false), "{stop}");
+        }
+        assert_eq!(greedy_ids(1, 1, Ok).unwrap(), (vec![1], true));
+    }
+
+    #[test]
+    fn config_refuses_audio_geometry_the_tower_cannot_run() {
+        let config = |heads: usize, intermediate: usize| {
+            VoxtralConfig::from_json(&serde_json::json!({
+                "audio_config": {
+                    "num_hidden_layers": 32, "hidden_size": 1280,
+                    "num_attention_heads": heads, "intermediate_size": intermediate
+                },
+                "text_config": {
+                    "hidden_size": 3072, "num_attention_heads": 32,
+                    "num_key_value_heads": 8, "vocab_size": 131072,
+                    "intermediate_size": 8192, "num_hidden_layers": 30,
+                    "rms_norm_eps": 1e-5, "rope_theta": 1e8
+                },
+                "audio_token_id": 24
+            }))
+        };
+        assert!(config(20, 5120).is_ok());
+        for (heads, intermediate) in [(3, 5120), (20, 4096)] {
+            assert!(
+                matches!(
+                    config(heads, intermediate),
+                    Err(SpeechError::BadConfig { .. })
+                ),
+                "{heads} heads, intermediate {intermediate}"
+            );
+        }
+    }
+
+    #[test]
+    fn projector_loader_refuses_a_short_weight() {
+        use crate::stt::voxtral_realtime::tests_support::write_safetensors;
+
+        let temp_dir = TempDir::new();
+        let path = temp_dir.0.join("model.safetensors");
+        let name = "multi_modal_projector.linear_1";
+        let load = |rows: usize, columns: usize| {
+            write_safetensors(
+                &path,
+                &[(
+                    &format!("{name}.weight"),
+                    "F32",
+                    vec![rows, columns],
+                    vec![0u8; 4 * rows * columns],
+                )],
+            );
+            let files = [super::SafetensorsFile::open(&path).unwrap()];
+            super::load_projector(&files, name, 4, 2)
+        };
+        assert!(load(2, 4).is_ok());
+        for (rows, columns) in [(1, 4), (4, 2)] {
+            assert!(
+                matches!(load(rows, columns), Err(SpeechError::Tensor { .. })),
+                "[{rows}, {columns}]"
+            );
+        }
     }
 
     fn load_fixture() -> Value {
@@ -1027,19 +1203,8 @@ mod tests {
             let tower_spots: Spots =
                 serde_json::from_value(fixture["tower_output"].clone()).unwrap();
             let d = model.config.d_model;
-            let mut worst = 0.0f32;
-            for (row_index, &row) in tower_spots.rows.iter().enumerate() {
-                for (column_index, &column) in tower_spots.columns.iter().enumerate() {
-                    let expected = tower_spots.values[row_index][column_index];
-                    let diff = (tower_out[row * d + column] - expected).abs();
-                    worst = worst.max(diff);
-                    if diff >= 5.0e-2 {
-                        eprintln!(
-                            "voxtral tower diag: [{row},{column}] diff {diff} expected {expected}"
-                        );
-                    }
-                }
-            }
+            let worst = check_spots("tower_output", &tower_out, d, &tower_spots, 5.0e-2)
+                .expect("tower output matches the reference");
             eprintln!("voxtral tower parity: worst {worst:.3e} (gate 5e-2)");
         }
         let embed_spots: Spots = serde_json::from_value(fixture["audio_embeds"].clone()).unwrap();
@@ -1078,15 +1243,15 @@ mod tests {
             .transcribe(&waveform.samples, &prompt_ids)
             .expect("transcribes");
         let expected = fixture["transcript"].as_str().unwrap();
-        assert_eq!(transcript, expected, "transcript must match the reference");
-        let expected_generated: Vec<i64> = fixture["generated_token_ids"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| v.as_i64().unwrap())
-            .collect();
+        assert_eq!(
+            transcript.text, expected,
+            "transcript must match the reference"
+        );
+        let expected_generated: Vec<i32> =
+            serde_json::from_value(fixture["generated_token_ids"].clone()).unwrap();
+        assert_eq!(transcript.token_ids, expected_generated, "generated ids");
+        assert!(!transcript.truncated);
         eprintln!("voxtral gated test: transcript {transcript:?}");
-        let _ = expected_generated;
     }
 
     #[test]

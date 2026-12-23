@@ -4,7 +4,8 @@
 Voxtral Mini 4B Realtime speech-to-text, ported from mlx-audio 0.5.7. It runs the offline buffered branch only: silence padding, Slaney log-mel, a 32-layer causal sliding-window audio encoder with a 4x downsample adapter, a 26-layer Mistral-style GQA decoder with adaptive RMSNorm and tied embeddings, greedy decoding, and a decode-only Tekken tokenizer. The checkpoint profile, quantization (4-bit affine, group 64), and geometry are pinned; any other value is refused at config parse.
 
 ## Interface
-- `VoxtralRealtime` with `load`, `profile`, `config`, `prepare`, `transcribe` [mod.rs:VoxtralRealtime]
+- `VoxtralRealtime` with `load`, `profile`, `config`, `prepare`, `transcribe`, `transcribe_with_max_tokens` [mod.rs:VoxtralRealtime]
+- `VoxtralTranscription` (`text`, `token_ids`, `truncated`), also returned by `stt::voxtral` [mod.rs:VoxtralTranscription]
 - `VoxtralRealtimeProfile` and `VOXTRAL_MINI_4B_REALTIME_4BIT` [mod.rs:VoxtralRealtimeProfile, mod.rs:VOXTRAL_MINI_4B_REALTIME_4BIT]
 - `VoxtralRealtimeConfig` with `from_json` [mod.rs:VoxtralRealtimeConfig]
 - `PreparedAudio` (padded, mel, adapter output, frame counts, n_delay) [mod.rs:PreparedAudio]
@@ -17,7 +18,7 @@ Voxtral Mini 4B Realtime speech-to-text, ported from mlx-audio 0.5.7. It runs th
 - Config refuses `model_type` other than `voxtral_realtime`, a missing `quantization`, any mode other than `affine`, and anything other than 4-bit group 64 [mod.rs:VoxtralRealtimeConfig::from_json]
 - Geometry keys may be absent (pinned default) but a present, different value is an error [mod.rs:pinned_int, mod.rs:pinned_float]
 - Non-causal encoder, untied embeddings, or a disabled ada RMSNorm conditioning are refused [mod.rs:VoxtralRealtimeConfig::from_json]
-- Transcription delay is fixed at 480 ms (6 tokens), left pad 32 tokens, BOS 1, EOS 2, STREAMING_PAD 32, generation stops once 4096 tokens are recorded (the check runs after the push via `cap_reached`, so at most 4096 entries including a final EOS) [mod.rs:TRANSCRIPTION_DELAY_MS, mod.rs:N_LEFT_PAD_TOKENS, mod.rs:BOS_TOKEN_ID, mod.rs:MAX_NEW_TOKENS, mod.rs:cap_reached]
+- Transcription delay is fixed at 480 ms (6 tokens), left pad 32 tokens, BOS 1, EOS 2, STREAMING_PAD 32, `transcribe` keeps at most 4096 tokens (about 327 s of audio, one token per 80 ms) and sets `truncated` when that budget ends the decode; `transcribe_with_max_tokens` raises it [mod.rs:greedy_over_positions] [mod.rs:TRANSCRIPTION_DELAY_MS, mod.rs:N_LEFT_PAD_TOKENS, mod.rs:BOS_TOKEN_ID, mod.rs:MAX_NEW_TOKENS]
 - Non-finite samples are rejected in `prepare` and in the mel stage [mod.rs:VoxtralRealtime::prepare, mod.rs:mel_spectrogram]
 - `transcribe` errors if the adapter yields fewer rows than the prompt length [mod.rs:VoxtralRealtime::transcribe]
 - `precompute_ada_scales` must run before `prefill` or `step`, which index `ada_scales` directly; `load` does this [decoder.rs:Decoder::precompute_ada_scales, mod.rs:VoxtralRealtime::load]

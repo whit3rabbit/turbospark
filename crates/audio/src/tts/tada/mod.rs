@@ -107,26 +107,22 @@ pub fn normalize_text(text: &str) -> String {
 /// `re.sub(r"\s+([.,?!])", r"\1", text)`: any whitespace run directly
 /// before `.` `,` `?` `!` collapses to nothing.
 fn collapse_space_before_punctuation(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
-    let mut pending_space = false;
-    for &ch in &chars {
+    // The run waits for the next character, which decides whether it goes.
+    let mut run = String::new();
+    for ch in text.chars() {
         if ch.is_whitespace() {
-            pending_space = true;
+            run.push(ch);
             continue;
         }
-        if pending_space {
-            if !matches!(ch, '.' | ',' | '?' | '!') {
-                out.push(' ');
-            }
-            pending_space = false;
+        if !matches!(ch, '.' | ',' | '?' | '!') {
+            out.push_str(&run);
         }
+        run.clear();
         out.push(ch);
     }
     // Trailing whitespace survives the regex (no punctuation follows).
-    if pending_space {
-        out.push(' ');
-    }
+    out.push_str(&run);
     out
 }
 
@@ -144,7 +140,10 @@ fn capitalize_after_sentence_end(text: &str) -> String {
             armed = false;
             continue;
         }
-        armed = matches!(ch, '.' | '!' | '?');
+        // `\s*` spans whitespace between the punctuation and the word.
+        if !ch.is_whitespace() {
+            armed = matches!(ch, '.' | '!' | '?');
+        }
         out.push(ch);
     }
     out

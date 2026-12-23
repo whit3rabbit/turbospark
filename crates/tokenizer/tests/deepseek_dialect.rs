@@ -3,7 +3,9 @@
 
 use std::path::PathBuf;
 
-use turbospark_tokenizer::{ChatDialect, Message, MfTokenizer, Role};
+use turbospark_tokenizer::{
+    ChatDialect, Message, MfTokenizer, Role, StructuredAssistantDecoder, StructuredAssistantEvent,
+};
 
 fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/DeepseekTokenizer")
@@ -55,4 +57,33 @@ fn encode_text_continuation_prefixes_end_of_turn() {
     let tok = load();
     let ids = tok.encode_text_continuation("more please");
     assert_eq!(ids[0], tok.end_of_turn_id);
+}
+
+/// A DSML block cut off by the token budget is handed back at `finish`, and a
+/// refused one beside the error.
+#[test]
+fn an_unfinished_or_refused_dsml_block_gives_its_body_back() {
+    const DSML: &str = "\u{ff5c}DSML\u{ff5c}";
+    let tok = load();
+    let body = format!("<{DSML}invoke name=\"g\">");
+    for close in [false, true] {
+        let allowed = ["f".to_string()].into_iter().collect();
+        let mut decoder = StructuredAssistantDecoder::new(&tok, allowed, || "c".to_string(), &[]);
+        let events = decoder
+            .consume_flushed_text(&format!("Hi <{DSML}tool_calls>"))
+            .unwrap();
+        assert_eq!(
+            events,
+            vec![StructuredAssistantEvent::Content("Hi ".to_string())]
+        );
+        assert!(decoder.consume_flushed_text(&body).unwrap().is_empty());
+        if close {
+            decoder
+                .consume_flushed_text(&format!("</{DSML}tool_calls>"))
+                .expect_err("not a call");
+        } else {
+            decoder.finish().expect_err("no closing mark");
+        }
+        assert_eq!(decoder.take_failed_span_text(), Some(body.clone()));
+    }
 }

@@ -17,6 +17,8 @@ use std::process::ExitCode;
 use catalog::{Catalog, Client, RepoRef, Store};
 
 mod model_cmd;
+#[path = "../out_path.rs"]
+mod out_path;
 #[path = "../ui/mod.rs"]
 mod ui;
 

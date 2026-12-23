@@ -15,6 +15,9 @@ use runtime::native_audio::{
     AudioTask, FISH_DRAMA3_FAMILY,
 };
 
+#[path = "../out_path.rs"]
+mod out_path;
+
 const USAGE: &str = "\
 turbospark-speak: speak text with Fish Audio Drama 3
 
@@ -358,9 +361,20 @@ fn encode(wave: &Waveform, format: WavFormat) -> Vec<u8> {
 }
 
 fn speak(options: &SpeakOptions) -> Result<(), Error> {
+    // Writing over the reference would lose the only copy of the recording.
+    let reference = options.reference.as_deref();
+    if reference.is_some_and(|path| out_path::same_file(&options.output, path)) {
+        return Err(Error::Usage("--output must differ from --reference".into()));
+    }
+    out_path::check(&options.output).map_err(Error::Failed)?;
     let model = resolve_model(&options.model)?;
     require_drama3(&model)?;
     let (request, samples) = prepare_request(options)?;
+    // Before anything can fail or be interrupted: a take drawn without --seed
+    // can be made again only from this.
+    if let Some(seed) = request.seed {
+        eprintln!("seed {seed}");
+    }
 
     let started = Instant::now();
     let session = AudioSession::open(model.clone(), AudioTask::TextToSpeech, false)

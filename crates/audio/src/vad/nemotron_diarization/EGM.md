@@ -22,6 +22,8 @@ NVIDIA Nemotron 3 streaming speaker diarization (FastConformer encoder, speaker 
 ## Invariants
 - `StreamingProfile` is re-used from sortformer [mod.rs:pub use ...StreamingProfile]; the two models share latency semantics.
 - Bad config or tensor shapes surface as `SpeechError` (Audio, BadConfig, Input, Tensor, Unsupported) at load or call time, not as panics [mod.rs:load].
+- `load` refuses the configs the reference refuses, plus zero sizes, before opening the weights; `feed` repeats the check because a preset or profile can change the geometry [mod.rs:validate].
+- `DiarizationOutput::speaker_probs` is on the output grid, so `output_subsampling_factor` applies to it as well as to the segments [mod.rs:output].
 - Inference is CPU f32 over host `Vec<f32>` buffers; no GPU state is held here.
 
 ## Side Effects

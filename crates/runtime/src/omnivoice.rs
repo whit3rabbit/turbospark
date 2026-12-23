@@ -12,7 +12,9 @@ use std::rc::Rc;
 use audio::backend::{
     AttentionShape, ComputeBackend, ConvShape, DType, DeviceWeight, WeightData, WeightEncoding,
 };
-use audio::tts::omnivoice::pipeline::{GenerateParams, OmniVoicePipeline};
+use audio::tts::omnivoice::pipeline::{
+    activation_reserve_bytes, target_frames, GenerateParams, OmniVoicePipeline, SAMPLES_PER_FRAME,
+};
 use audio::{Result as AudioResult, SpeechError};
 use gpu::{Music3Device, Music3Encoding, Music3Weight};
 
@@ -325,6 +327,27 @@ pub fn open_bytes(install: &Path) -> Result<u64, String> {
         .saturating_mul(4)
         .saturating_add(tokenizer)
         .saturating_add(512 << 20))
+}
+
+/// Activation bytes one run needs, for run admission: the target length its
+/// text estimates to, the text and reference rows in front of it, and the
+/// fixed overhead every engine reserves.
+pub fn run_bytes(request: &OmniVoiceRequest) -> u64 {
+    // Close enough for a reserve: ordinary text is at most about one token
+    // per character.
+    let characters =
+        request.text.chars().count() + request.reference_text.map_or(0, |t| t.chars().count());
+    // Frames of the 24 kHz codec.
+    let reference = request.reference.map_or(0, |samples| {
+        let frame_rate = 24_000 / SAMPLES_PER_FRAME;
+        (samples.len() * frame_rate).div_ceil(request.reference_rate.max(1) as usize)
+    });
+    activation_reserve_bytes(
+        target_frames(request.text, request.speed),
+        characters,
+        reference,
+    )
+    .saturating_add(512 << 20)
 }
 
 /// The engine-side instruction bound, applied to the raw request before

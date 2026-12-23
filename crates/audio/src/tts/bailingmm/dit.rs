@@ -713,11 +713,14 @@ impl FlowLoss {
         channels: usize,
     ) -> Vec<f32> {
         if params.cfg < 1e-5 {
-            // The reference fn returns the FULL sequence output on this
-            // branch (not cropped to the patch).
-            return self
+            // The DiT returns the whole [condition, history, patch]
+            // sequence and only the tail is the patch velocity. The
+            // reference does not crop here, so its solver fails to
+            // broadcast; cropping gives the zero-guidance limit instead.
+            let full = self
                 .model
                 .forward(y, t, z, latent_history, 1, history_len, patch);
+            return full[full.len() - patch * channels..].to_vec();
         }
         // forward_with_cfg doubles the batch: x and the history are
         // concatenated along batch with a zero condition on the null

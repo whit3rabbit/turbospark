@@ -15,7 +15,7 @@ Offline single-window speech-to-text for the pinned VibeVoice-ASR-Streaming 1.5B
 
 ## Invariants
 - Pinned repo and revision constants are immutable: `microsoft/VibeVoice-ASR-Streaming-1.5B` at `4262d23d8a539a6530cf64fbd0b1751ef9a30853` [mod.rs:VIBEVOICE_ASR_STREAMING_1_5B]
-- Config refuses anything but model_type `vibevoice`, architecture `VibeVoiceForASRStreamingTraining`, `use_semantic_feature=true`, causal encoders with `disable_last_norm=true`, RMSNorm, constant padding, vae_dim 64 (acoustic) and 128 (semantic) [mod.rs:VibeVoiceAsrConfig::from_json]
+- Config refuses anything but model_type `vibevoice`, architecture `VibeVoiceForASRStreamingTraining`, `use_semantic_feature=true`, causal encoders with `disable_last_norm=true`, RMSNorm, constant padding, vae_dim 64 (acoustic) and 128 (semantic), and one more `encoder_depths` entry than `encoder_ratios` [mod.rs:VibeVoiceAsrConfig::from_json]
 - Decoder must be qwen2/silu with `tie_word_embeddings=true`; `rope_scaling` and sliding window are errors; head geometry must divide evenly [mod.rs:VibeVoiceAsrConfig::from_json]
 - `normalize_audio` must be false, and preprocessor sample rate and compress ratio must equal config.json values [mod.rs:from_preprocessor, VibeVoiceAsr::load]
 - Tensors ending `.scales` or `.biases` (MLX quantized) are refused at load [mod.rs:VibeVoiceAsr::load]
@@ -27,7 +27,7 @@ Offline single-window speech-to-text for the pinned VibeVoice-ASR-Streaming 1.5B
 - `embed` rejects ids outside the vocab (token ids are signed 32-bit) [language_model.rs:Qwen2::embed]
 - The `lm_head` tensor is never read; the embedding matrix is the head [language_model.rs:Qwen2::tied_logits]
 - Cached prefill plus steps must match the cache-free forward bitwise [language_model.rs:Qwen2::prefill, Qwen2::step]
-- Resampling uses f64 design and accumulation and rounds through f32; `pad` is grown so `pad*up` divisible by `down`; zero rates are an error [resample_poly.rs:resample_poly_edge, resample_mono_polyphase]
+- Resampling uses f64 design and accumulation and rounds through f32; only the taps on an input sample are summed, pinned bitwise to the zero-stuffed form; zero rates are an error [resample_poly.rs:resample_poly_edge, resample_mono_polyphase]
 - Resampler constants (64 zeros, rolloff 0.9475937167399596, beta 14.769656459379492) are pinned [resample_poly.rs:NUM_ZEROS, ROLLOFF, BETA]
 
 ## Side Effects

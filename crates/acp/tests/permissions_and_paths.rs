@@ -70,7 +70,7 @@ fn write_asks_the_editor_and_allow_once_executes() {
     let req = c.expect_request("session/request_permission");
     assert_eq!(req["params"]["sessionId"], sid);
     assert_eq!(req["params"]["toolCall"]["kind"], "edit");
-    assert_eq!(req["params"]["toolCall"]["toolCallId"], "call1");
+    let call_id = req["params"]["toolCall"]["toolCallId"].clone();
     let kinds: Vec<&str> = req["params"]["options"]
         .as_array()
         .unwrap()
@@ -90,7 +90,7 @@ fn write_asks_the_editor_and_allow_once_executes() {
     let statuses: Vec<String> = c
         .updates()
         .iter()
-        .filter(|u| u["toolCallId"] == "call1")
+        .filter(|u| u["toolCallId"] == call_id)
         .map(|u| u["status"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(statuses, ["pending", "completed"]);
@@ -518,4 +518,126 @@ fn tool_output_is_bounded() {
     assert!(text.len() < 200, "unbounded read: {} bytes", text.len());
     assert!(text.contains("[truncated at 100 bytes]"));
     c.close().unwrap();
+}
+
+/// ACP: `toolCallId` is unique within the session, and an update is keyed by
+/// it. An engine numbers its calls per turn, so the same id comes back.
+#[test]
+fn tool_call_ids_are_unique_across_the_turns_of_a_session() {
+    let t = Tmp::new("callids");
+    let ws = t.ws();
+    std::fs::write(ws.join("in.txt"), "hello").unwrap();
+    let mut c = start(cfg_in(&t.0), tool_engine());
+    c.initialize(false, false);
+    let sid = c.new_session(ws.to_str().unwrap());
+    // The last one fails before it has a plan, which is announced elsewhere.
+    for prompt in ["read", "read", "../outside.txt"] {
+        let id = c.prompt(&sid, prompt);
+        c.response(id);
+    }
+    let updates = c.updates();
+    let ids = |kind: &str| -> Vec<Value> {
+        updates
+            .iter()
+            .filter(|u| u["sessionUpdate"] == kind)
+            .map(|u| u["toolCallId"].clone())
+            .collect()
+    };
+    let announced = ids("tool_call");
+    assert_eq!(announced.len(), 3);
+    assert_ne!(announced[0], announced[1]);
+    assert_ne!(announced[1], announced[2]);
+    assert_eq!(
+        announced,
+        ids("tool_call_update"),
+        "each status names its call"
+    );
+    c.close().unwrap();
+}
+
+/// Prompts "write" and returns the `toolCall` the editor is asked about.
+fn write_prompt(existing: Option<&[u8]>) -> Value {
+    let t = Tmp::new("overwrite");
+    let ws = t.ws();
+    if let Some(bytes) = existing {
+        std::fs::write(ws.join("out.txt"), bytes).unwrap();
+    }
+    let mut c = start(cfg_in(&t.0), tool_engine());
+    c.initialize(false, false);
+    let sid = c.new_session(ws.to_str().unwrap());
+    let id = c.prompt(&sid, "write");
+    let req = c.expect_request("session/request_permission");
+    select(&c, &req, "reject_once");
+    c.response(id);
+    c.close().unwrap();
+    req["params"]["toolCall"].clone()
+}
+
+/// A null `oldText` is how ACP spells a new file, so it may only be sent for
+/// one: the prompt is where the user learns that content will be replaced.
+#[test]
+fn a_write_prompt_says_whether_it_replaces_a_file() {
+    let new = write_prompt(None);
+    assert_eq!(new["title"], "Write out.txt");
+    assert_eq!(new["content"][0]["oldText"], Value::Null);
+    assert_eq!(new["content"][0]["newText"], "data");
+
+    let over = write_prompt(Some(b"old"));
+    assert_eq!(over["title"], "Overwrite out.txt");
+    assert_eq!(over["rawInput"]["overwrites"], true);
+    assert_eq!(over["content"][0]["oldText"], "old");
+    assert_eq!(over["content"][0]["newText"], "data");
+
+    // Not showable as text, or too big to: no diff rather than a wrong one.
+    for hidden in [vec![0xff, 0xfe], vec![b'x'; 64 * 1024 + 1]] {
+        let over = write_prompt(Some(&hidden));
+        assert_eq!(over["title"], "Overwrite out.txt");
+        assert!(over.get("content").is_none(), "{over}");
+    }
+}
+
+/// Prompts an edit that inserts `new` and returns its `toolCall`.
+fn edit_prompt(new: String) -> Value {
+    let t = Tmp::new("longedit");
+    let ws = t.ws();
+    std::fs::write(ws.join("in.txt"), "hello").unwrap();
+    let mut c = start(cfg_in(&t.0), move |_, h| {
+        h.call_tool(ToolCall {
+            id: "c".into(),
+            name: "edit_file".into(),
+            args: json!({"path":"in.txt","old_text":"hello","new_text":new}),
+        });
+        Ok(StopReason::EndTurn)
+    });
+    c.initialize(false, false);
+    let sid = c.new_session(ws.to_str().unwrap());
+    let id = c.prompt(&sid, "go");
+    let req = c.expect_request("session/request_permission");
+    select(&c, &req, "reject_once");
+    c.response(id);
+    c.close().unwrap();
+    req["params"]["toolCall"].clone()
+}
+
+#[test]
+fn an_edit_prompt_shows_the_whole_change_or_says_it_was_cut() {
+    let short = edit_prompt("bye".into());
+    assert_eq!(short["title"], "Edit in.txt");
+    assert_eq!(short["content"][0]["type"], "diff");
+    assert_eq!(short["content"][0]["oldText"], "hello");
+    assert_eq!(short["content"][0]["newText"], "bye");
+    assert!(short["rawInput"].get("truncated").is_none(), "{short}");
+
+    let long = edit_prompt("x".repeat(5000) + "SENTINEL");
+    let shown = long["content"][0]["newText"].as_str().expect("a diff");
+    assert!(shown.ends_with("SENTINEL"));
+    assert_eq!(long["rawInput"]["new_text_bytes"], 5008);
+
+    let huge = edit_prompt("x".repeat(100_000) + "SENTINEL");
+    assert!(huge.get("content").is_none(), "over a reasonable frame");
+    assert_eq!(huge["rawInput"]["truncated"], true);
+    assert_eq!(huge["rawInput"]["new_text_bytes"], 100_008);
+    // A client need not render rawInput, so the title says it too.
+    let title = huge["title"].as_str().unwrap();
+    assert!(title.contains("100008 bytes"), "{title}");
 }

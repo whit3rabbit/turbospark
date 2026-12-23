@@ -13,6 +13,7 @@ Binary entry points of `turbospark-cli`: the `turbospark` front door and the pee
 
 ## Invariants
 - Model and steer commands are separate binaries so `crates/invocation` keeps its flat `--model` plus one mode contract [model.rs module doc], [steer.rs module doc].
+- The commands that write a file check its path with [out_path.rs:check] before opening a model, and refuse an output that is their input [out_path.rs:same_file].
 
 ## Side Effects
 - Process exit codes, stdout/stderr output, and child process spawning via the front door [turbospark.rs].

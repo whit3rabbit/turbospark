@@ -41,6 +41,7 @@ pub fn parse_qwen2_config(json: &str) -> Result<ArchConfig, Gemma4Error> {
             "hidden size, attention heads, and layer count must be positive".into(),
         ));
     }
+    crate::config_checks::check_layer_count(num_layers)?;
     if hidden_size % num_heads != 0 {
         return Err(Gemma4Error::Config(format!(
             "hidden_size {hidden_size} is not divisible by num_attention_heads {num_heads}"
@@ -69,6 +70,10 @@ pub fn parse_qwen2_config(json: &str) -> Result<ArchConfig, Gemma4Error> {
             "rope_theta must be finite and positive, got {rope_theta}"
         )));
     }
+    // `dynamic` is plain RoPE up to `max_position_embeddings`: transformers
+    // rescales the base only for a longer sequence. The gated
+    // `mlx-community/InternVL3-1B-4bit` install declares it.
+    crate::config_checks::refuse_scaled_rope(tc, &["default", "mrope", "dynamic"])?;
     let hidden_activation = tc
         .get("hidden_act")
         .and_then(serde_json::Value::as_str)

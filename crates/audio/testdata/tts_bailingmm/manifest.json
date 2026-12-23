@@ -2,9 +2,9 @@
   "reference_commit": "e1b19b9054bf163f5d812221a54fcc346f1890e9",
   "generator": "tools/gen_bailingmm_fixtures.py",
   "files": {
-    "dense_generate/config.json": "sha256:9aef20299df0bae47f4c47d1d92b33b11b45bf75008c84cef8441c1153c82bad",
-    "dense_generate/model.safetensors": "sha256:0241264ae5becc631b88c914bcd7a66b8e6301b4ee9613e7255ed8d2451d6d38",
-    "dense_generate/traces.json": "sha256:4be61f81d138b9eb0850354399e670a48f8aae44e1426a406319d2104f723e5d",
+    "dense_generate/config.json": "sha256:0cd8d7047260c83afcf4b3dfe01eb3a2d62a2930a29b6fb8891fc7d3f3d2e2ca",
+    "dense_generate/model.safetensors": "sha256:4c8a962406ac89cc82495dfb2fa9de926180772259a13140f058823ea4f7fe4f",
+    "dense_generate/traces.json": "sha256:611e028dab17414ba3049645a45b94fcede7a437139a3b864c5f211814cf11b1",
     "manifest.json": "sha256:1f7a6e4cace781c6c27fe2ed44bd48b62fdb0c746fd1910f5e9e7e80e012e07a",
     "moe_generate/config.json": "sha256:e50666942791d518d6e55fcf188ad9448798df238833906cbcdb1bf41a2a3f26",
     "moe_generate/model.safetensors": "sha256:e31a63ea541666f2758807a3a83e4830af1cd542feaa742412a46df1da96f7cd",

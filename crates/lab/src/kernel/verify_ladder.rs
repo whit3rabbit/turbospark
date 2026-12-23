@@ -9,7 +9,9 @@
 //! and `encode_gemm_rows`: one row runs the GEMV, 2..=16 rows the scalar
 //! batched GEMM, and a wider batch is that GEMM in `gpu::MAX_BATCH_ROWS`
 //! slices; under `TURBOSPARK_INT4_MMA8=1` every shape of at least 4096 rows
-//! runs the 8-row tile, in 8-row slices, at any M. Steel serves prefill
+//! runs the 8-row tile, in 8-row slices, at any M. Routed experts bypass
+//! those dispatchers: a verify runs one row-times-matrix product per (token,
+//! expert) route, so they are priced as M one-row GEMVs. Steel serves prefill
 //! micro-batches of 32+ rows and never a verify, so it is not on the ladder.
 //!
 //! Widths above 16 price that sliced route; no speculative verify takes
@@ -19,7 +21,7 @@
 //!
 //! With `--verify-from EXPERIMENT`, the speculative runs in that ledger
 //! supply measured verify ms per round at their width; the difference from
-//! the ladder at the same width and flag is the non-GEMM marginal
+//! the ladder at the same width and route is the non-GEMM marginal
 //! (attention, GDN, glue), the decomposition that told mlx-serve its 16-row
 //! marginal was 69% qmm.
 
@@ -135,6 +137,29 @@ struct Term {
     /// Times one forward runs it.
     count: usize,
     label: String,
+    /// Runs in the routed-expert half, outside the shared dispatchers.
+    routed: bool,
+}
+
+/// ms one forward spends on `t` at verify width `m`, from the timed
+/// `(arm, width)` points of its shape.
+fn term_ms(
+    t: &Term,
+    m: usize,
+    mma8: bool,
+    ms_at: &dyn Fn(&str, usize) -> Option<f64>,
+) -> Result<f64, String> {
+    // The verify's route-list kernels (`gpu::encode_moe_prefill_phase1`)
+    // compute every (token, expert) route on its own, even when two tokens
+    // share an expert, so no batch forms and the tile never serves them.
+    let (arm, width, times) = if t.routed {
+        ("gemv_per_row", 1, m)
+    } else {
+        (routed_arm(t.dtype, t.rows, m, mma8), m, 1)
+    };
+    let ms =
+        ms_at(arm, width).ok_or_else(|| format!("{} has no {arm} point at M={width}", t.label))?;
+    Ok(ms * (times * t.count) as f64)
 }
 
 fn terms(subject: &Subject) -> Result<Vec<Term>, String> {
@@ -156,13 +181,12 @@ fn terms(subject: &Subject) -> Result<Vec<Term>, String> {
                 cols: s.cols,
                 count: s.count,
                 label: s.roles.join("+"),
+                routed: false,
             });
         }
     }
-    // Routed experts: top-k experts per MoE layer per row. At M rows a
-    // layer binds at most min(M*k, E) distinct experts; the ladder counts
-    // M*k expert-rows through the per-expert GEMVs as an upper end, and the
-    // record says so.
+    // Routed experts: top-k experts per MoE layer per row, priced per
+    // route ([`term_ms`]).
     let moe_layers = (arch.num_layers - arch.num_dense_leading_layers).max(0) as usize;
     if arch.num_experts > 0 && moe_layers > 0 {
         for (rows, cols) in int4_matmul::routed_shapes(arch) {
@@ -172,6 +196,7 @@ fn terms(subject: &Subject) -> Result<Vec<Term>, String> {
                 cols,
                 count: moe_layers * arch.top_k_experts.max(1) as usize,
                 label: "routed_expert".into(),
+                routed: true,
             });
         }
     }
@@ -270,10 +295,7 @@ impl KernelBench for VerifyLadder {
         let ladder = |m: usize, mma8: bool| -> Result<f64, String> {
             let mut sum = 0.0;
             for t in &terms {
-                let arm = routed_arm(t.dtype, t.rows, m, mma8);
-                let ms = ms_at(t, arm, m)
-                    .ok_or_else(|| format!("{} has no {arm} point at M={m}", t.label))?;
-                sum += ms * t.count as f64;
+                sum += term_ms(t, m, mma8, &|arm, m| ms_at(t, arm, m))?;
             }
             Ok(sum)
         };
@@ -317,7 +339,7 @@ impl KernelBench for VerifyLadder {
         let shares: Vec<Value> = terms
             .iter()
             .filter_map(|t| {
-                let ms = ms_at(t, routed_arm(t.dtype, t.rows, top, false), top)? * t.count as f64;
+                let ms = term_ms(t, top, false, &|arm, m| ms_at(t, arm, m)).ok()?;
                 Some(json!({"term": t.label, "rows": t.rows, "cols": t.cols,
                             "dtype": crate::inventory::dtype_name(t.dtype),
                             "count": t.count, "ms": ms, "share": ms / top_total}))
@@ -363,7 +385,8 @@ impl KernelBench for VerifyLadder {
         subject_map.insert(format!("shares_at_m{top}"), json!(shares));
         let mut notes = vec![
             "GEMM time only: attention, GDN, norms and glue are not on the ladder".into(),
-            "routed experts count M*top_k expert rows per MoE layer, an upper end".into(),
+            "routed experts are priced per (token, expert) route: M*top_k one-row GEMVs per MoE layer"
+                .into(),
             "c(M) is the ladder at M over M one-row ladders".into(),
             format!(
                 "widths above {MAX_BATCH_ROWS} price the sliced GEMM route; no speculative verify accepts them today"
@@ -382,6 +405,12 @@ impl KernelBench for VerifyLadder {
                 "{} measured verify widths from {exp}; non_gemm_ms = verify ms per round minus the ladder",
                 measured.len()
             ));
+            let unpriced = measured.iter().filter(|m| m["mma8"].is_null()).count();
+            if unpriced > 0 {
+                notes.push(format!(
+                    "{unpriced} of them have no gemm_ms: no engagement list in the run, or int4_strips"
+                ));
+            }
             subject_map.insert("measured_verify".into(), json!(measured));
         }
         Ok(BenchResult {
@@ -398,7 +427,7 @@ impl KernelBench for VerifyLadder {
 }
 
 /// Verify ms per round from an experiment's speculative runs, set against
-/// the ladder at the same width and flag. A round of block k verifies k + 1
+/// the ladder at the same width and route. A round of block k verifies k + 1
 /// rows. The first `[spec-stats]` call of a run is its warm pass.
 fn measured_verify(
     experiment: &str,
@@ -406,8 +435,29 @@ fn measured_verify(
 ) -> Result<Vec<Value>, String> {
     let lab = crate::paths::lab_dir();
     let ledger = crate::ledger::Ledger::open(&crate::paths::experiment_dir(&lab, experiment)?)?;
+    Ok(measured_rows(&ledger.of_kind("run")?, totals))
+}
+
+/// The ladder route a run's verify took, from the lanes it printed: the
+/// variable alone cannot say, since unset runs DFlash2 on the tile. `None`
+/// for a run without the list, or one on the strip layout, which the ladder
+/// does not price.
+fn verify_route(run: &Value) -> Option<&'static str> {
+    let engaged = run["engaged"].as_array()?;
+    let has = |lane: &str| engaged.iter().any(|l| l == lane);
+    if has("int4_strips") {
+        return None;
+    }
+    Some(if has("int4_mma8") {
+        "mma8_route"
+    } else {
+        "default_route"
+    })
+}
+
+fn measured_rows(runs: &[Value], totals: &BTreeMap<&str, BTreeMap<usize, f64>>) -> Vec<Value> {
     let mut out = Vec::new();
-    for r in ledger.of_kind("run")? {
+    for r in runs {
         if r["eligible"] != true || r["warmup"] == true {
             continue;
         }
@@ -425,17 +475,17 @@ fn measured_verify(
         if verify.is_empty() {
             continue;
         }
-        let mma8 = r["arm_env"]["TURBOSPARK_INT4_MMA8"] == "1";
-        let route = if mma8 { "mma8_route" } else { "default_route" };
-        let gemm = totals.get(route).and_then(|t| t.get(&width)).copied();
+        let route = verify_route(r);
+        let gemm = route
+            .and_then(|route| totals.get(route)?.get(&width))
+            .copied();
         let v = crate::stats::median(&verify);
-        out.push(
-            json!({"run": r["id"], "arm": r["arm"], "width": width, "mma8": mma8,
+        out.push(json!({"run": r["id"], "arm": r["arm"], "width": width,
+                        "mma8": route.map(|route| route == "mma8_route"),
                         "verify_ms": v, "gemm_ms": gemm,
-                        "non_gemm_ms": gemm.map(|g| v - g)}),
-        );
+                        "non_gemm_ms": gemm.map(|g| v - g)}));
     }
-    Ok(out)
+    out
 }
 
 #[cfg(test)]
@@ -475,6 +525,70 @@ mod tests {
         );
         assert!((e[0].add_ms - 1.1).abs() < 1e-9, "{}", e[0].add_ms);
         assert!((within_slice_per_row(&pts, 16).unwrap() - 0.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_routed_term_pays_one_row_per_token_and_a_dense_one_a_batch() {
+        let ms_at = |arm: &str, m: usize| match (arm, m) {
+            ("gemv_per_row", 1) => Some(1.0),
+            ("scalar_gemm", 8) => Some(2.0),
+            ("mma8", 1) => Some(1.5),
+            ("mma8", 8) => Some(1.75),
+            _ => None,
+        };
+        let mut t = Term {
+            dtype: DTYPE_INT4_AFFINE,
+            rows: 14336,
+            cols: 4096,
+            count: 3,
+            label: "t".into(),
+            routed: false,
+        };
+        let ms = |t: &Term, m, mma8| term_ms(t, m, mma8, &ms_at).unwrap();
+        assert_eq!((ms(&t, 1, false), ms(&t, 8, false)), (3.0, 6.0));
+        assert_eq!((ms(&t, 1, true), ms(&t, 8, true)), (4.5, 5.25));
+        // The routed kernels never take the tile, whatever the flag.
+        t.routed = true;
+        for mma8 in [false, true] {
+            assert_eq!((ms(&t, 1, mma8), ms(&t, 8, mma8)), (3.0, 24.0));
+        }
+    }
+
+    #[test]
+    fn a_measured_verify_is_set_against_the_route_the_run_engaged() {
+        let run = |env: Value, engaged: Value| {
+            json!({"id": "r", "arm": "d7", "eligible": true, "warmup": false,
+                   "arm_env": env, "speculation": {"drafter": "dflash", "block": 7},
+                   "engaged": engaged,
+                   "spec_stats": [{"ms_per_round": {"verify": 90.0}},
+                                  {"ms_per_round": {"verify": 50.0}}]})
+        };
+        let totals = BTreeMap::from([
+            ("default_route", BTreeMap::from([(8, 40.0)])),
+            ("mma8_route", BTreeMap::from([(8, 25.0)])),
+        ]);
+        let row = |env: Value, engaged: Value| {
+            let rows = measured_rows(&[run(env, engaged)], &totals);
+            assert_eq!(rows.len(), 1);
+            (rows[0]["mma8"].clone(), rows[0]["non_gemm_ms"].clone())
+        };
+        // Unset runs DFlash2 on the tile, so the variable cannot tell.
+        assert_eq!(
+            row(json!({}), json!(["int4_mma8"])),
+            (json!(true), json!(25.0))
+        );
+        let env = json!({"TURBOSPARK_INT4_MMA8": "verify"});
+        assert_eq!(row(env, json!(["int4_mma8"])), (json!(true), json!(25.0)));
+        assert_eq!(
+            row(json!({}), json!(["attn_decode_gqa"])),
+            (json!(false), json!(10.0))
+        );
+        // No engagement list, or a layout the ladder does not price.
+        assert_eq!(row(json!({}), Value::Null), (Value::Null, Value::Null));
+        assert_eq!(
+            row(json!({}), json!(["int4_mma8", "int4_strips"])),
+            (Value::Null, Value::Null)
+        );
     }
 
     #[test]

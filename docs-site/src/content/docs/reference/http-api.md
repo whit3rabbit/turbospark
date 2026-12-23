@@ -132,10 +132,11 @@ own Jinja tool template; everything else renders the text-only template.
 | `stop` | string or array of strings | Stop strings |
 | `stream` | bool | Default false |
 | `stream_options.include_usage` | bool | Emits a final usage chunk when streaming |
-| `response_format` | object | Warned on `x-anyllm-degradation` when `type` is not `"text"` |
+| `response_format` | object | `json_schema` with `strict: true` is refused with 400; any other `type` but `"text"` is warned on `x-anyllm-degradation` |
 | `reasoning_effort` (top-level extra) | string | `off`, `low`, `medium`, `high`, `xhigh`. Per-request; a misspelled value is refused with 400 |
 | `seed`, `top_k`, `repetition_penalty`, `min_p` (top-level extra) | numbers | `top_k` defaults to 64, `repetition_penalty` to 1.0 |
-| `n`, `logprobs`, `top_logprobs`, `logit_bias` (top-level extra) | any | `n > 1` and the others are accepted and reported on `x-anyllm-degradation`, not honored |
+| `n` (top-level extra) | integer | More than 1 is refused with 400 |
+| `logprobs`, `top_logprobs`, `logit_bias` (top-level extra) | any | Accepted and reported on `x-anyllm-degradation`, not honored |
 
 Messages carry `tool_calls` (assistant turns, `id`/`name`/`arguments`) and
 `tool_call_id` (tool turns); both are rendered by the template. An assistant
@@ -253,13 +254,16 @@ path, one shaping path.
 | Field | Notes |
 |---|---|
 | `model` | Routing |
-| `input` | A plain string, or an array of items: `message` (roles user/assistant/system/developer; content string or typed parts), `function_call`, `function_call_output`. Other item types are refused with 400 |
+| `input` | A plain string, or an array of items: `message` (roles user/assistant/system/developer; content string or typed parts), `function_call`, `function_call_output`. A `message` may omit `type`. `reasoning` items, which this endpoint emits, are accepted and dropped. An assistant message and the calls right after it become one turn. A tool `output` is a string or an array of text parts; one with no text is refused. Other item types are refused with 400 |
 | `instructions` | Becomes the system message |
 | `max_output_tokens` | Maps to `max_tokens` |
 | `temperature` | Sampling |
 | `stream` | Default false |
 | `tools` | FLAT shape `{"type":"function","name","description","parameters"}` (one layer less than chat completions) |
 | `top_p`, `tool_choice`, `stop` (extra) | No explicit field on the Responses wire type; read out of the extra map |
+| `reasoning.effort` (extra) | Read as `reasoning_effort`, with `none` as `off`, `minimal` as `low` and `max` as `xhigh`. A top-level `reasoning_effort` wins |
+| `text.format` (extra) | Read as `response_format`: `json_schema` with `strict: true` is refused with 400, any other non-text format is reported on `x-anyllm-degradation` |
+| `n` (extra) | More than 1 is refused with 400 |
 | `reasoning_effort`, `seed`, `top_k`, `repetition_penalty` (extra) | Pass through to the shared readers |
 | `previous_response_id` (extra) | Refused with 400: this server is stateless and keeps no prior turn |
 | `store` (extra) | Accepted, reported on `x-anyllm-degradation`, not honored |
@@ -445,7 +449,9 @@ speaks Ollama by default and offers no way to change it.
 | `messages` | `role` (`system`, `assistant`, `tool`, anything else is `user`) and `content`. Plain text only |
 | `stream` | Default TRUE (Ollama's own default, unlike every OpenAI-shaped route here) |
 | `options.temperature`, `options.top_p` | Sampling |
-| `options.num_predict` | Maps to `max_tokens`; `-1` (context-full) is this server's own absent-`max_tokens` behaviour |
+| `options.num_predict` | Maps to `max_tokens`. Absent or negative runs until the context is full (Ollama's default), not the 256 tokens of the OpenAI routes. A non-number is refused with 400 |
+| `options.stop` | String or array of strings; anything else is refused with 400 |
+| `options.presence_penalty`, `options.frequency_penalty`, `options.min_p` | Honored, as on chat completions |
 | `options.top_k`, `options.seed`, `options.repeat_penalty` | Mapped onto the internal `top_k`/`seed`/`repetition_penalty` keys |
 | `options.num_ctx` | Silently dropped: the context window is fixed when the model is opened |
 

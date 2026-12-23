@@ -1269,7 +1269,8 @@ fn apply_top_p_probs(probs: &mut [f32], codebooks: usize, vocab: usize, top_p: f
         let mut cumulative = 0.0f32;
         let mut keep = vec![false; vocab];
         for &index in &order {
-            if cumulative - row[index] > top_p {
+            // Still the mass before this entry.
+            if cumulative > top_p {
                 continue;
             }
             keep[index] = true;
@@ -1581,8 +1582,9 @@ impl Model {
         // _inject_speaker at an integer position.
         if let (Some(embedding), Some(pos)) = (speaker_embedding, speaker_token_position) {
             if pos < rows {
-                let projected = self.project_speaker(embedding)?;
-                h[pos * dim..(pos + 1) * dim].copy_from_slice(&projected);
+                if let Some(projected) = self.project_speaker(embedding) {
+                    h[pos * dim..(pos + 1) * dim].copy_from_slice(&projected);
+                }
             }
         }
         let (normed, _) = self.emb_norm.forward(&h, rows, None);
@@ -1632,16 +1634,14 @@ impl Model {
     }
 
     /// The speaker path: the optional LDA projection then the
-    /// dimension projection.
-    fn project_speaker(&self, embedding: &[f32]) -> Result<Vec<f32>> {
-        let mut emb = embedding.to_vec();
-        if let Some(lda) = &self.speaker_lda_projection {
-            emb = lda.forward(&emb, 1);
-        }
-        match &self.speaker_projection {
-            Some(projection) => Ok(projection.forward(&emb, 1)),
-            None => Ok(emb),
-        }
+    /// dimension projection. `None` when the checkpoint has speakers off,
+    /// where the reference leaves the hidden states alone.
+    fn project_speaker(&self, embedding: &[f32]) -> Option<Vec<f32>> {
+        let projection = self.speaker_projection.as_ref()?;
+        Some(match &self.speaker_lda_projection {
+            Some(lda) => projection.forward(&lda.forward(embedding, 1), 1),
+            None => projection.forward(embedding, 1),
+        })
     }
 
     /// `_build_prompt_rows`: the optional speaker prefix, the
@@ -1746,6 +1746,17 @@ impl Model {
         seed: u64,
     ) -> Result<(Vec<Vec<i32>>, Option<usize>)> {
         let config = &self.config;
+        if let Some(embedding) = speaker_embedding {
+            if embedding.len() != config.speaker_embedding_dim {
+                return Err(SpeechError::Input {
+                    why: format!(
+                        "speaker_embedding must have {} values, got {}",
+                        config.speaker_embedding_dim,
+                        embedding.len()
+                    ),
+                });
+            }
+        }
         let (rows, speaker_pos) = self.build_prompt_rows(
             text,
             speaking_rate_bucket,

@@ -601,3 +601,126 @@ fn parity_transpose_and_transposed_attn() {
     let err = max_diff(&want, &gpu);
     assert!(err < 1e-3, "transposed attn max abs diff {err}");
 }
+
+/// Both kernels reduce into `shared`, read the total from `shared[0]`, then
+/// reuse `shared` for the next reduction. Without a barrier between the read
+/// and the reuse, a late SIMD group reads lane 0's new partial as the total.
+/// The wrong rows are rare and move from run to run, hence many rows and many
+/// passes: the single small pass of the tests above does not see it.
+#[test]
+fn reductions_do_not_race_over_many_passes() {
+    const PASSES: usize = 200;
+    let mut context = MetalContext::new().expect("Metal device available");
+    let mut bad = Vec::new();
+
+    for (rows, d) in [(1500usize, 384usize), (1500, 512)] {
+        let x: Vec<f32> = (0..rows * d).map(|i| unit(i, 41) * 5.0 + 2.0).collect();
+        let weight = vec![1.0f32; d];
+        let bias = vec![0.0f32; d];
+        let want: Vec<f32> = x
+            .chunks_exact(d)
+            .flat_map(|row| turbospark_compute::vision::layer_norm(row, &weight, &bias, 1e-5))
+            .collect();
+        let x_buf = buf(&context, &x);
+        let w_buf = buf(&context, &weight);
+        let b_buf = buf(&context, &bias);
+        let y = out_buf(&context, rows * d);
+        let mut failed = 0;
+        for _ in 0..PASSES {
+            let pass = context.begin_pass();
+            encode_whisper_layer_norm(
+                &mut context,
+                &pass,
+                F32View::new(&x_buf),
+                F32View::new(&w_buf),
+                F32View::new(&b_buf),
+                F32View::new(&y),
+                rows as u32,
+                d as u32,
+                1e-5,
+            )
+            .expect("layer_norm dispatch");
+            pass.commit_and_wait();
+            let gpu = turbospark_gpu::read_f32_buffer(&y, rows * d);
+            failed += usize::from(max_diff(&want, &gpu) >= 1e-4);
+        }
+        if failed > 0 {
+            bad.push(format!("layer_norm {rows}x{d}: {failed}"));
+        }
+    }
+
+    for (rows, n) in [(200usize, 200usize), (1600, 200)] {
+        let x: Vec<f32> = (0..rows * n).map(|i| unit(i, 42) * 5.0).collect();
+        let want: Vec<f32> = x
+            .chunks_exact(n)
+            .flat_map(|row| {
+                let max = row.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+                let total: f32 = row.iter().map(|v| (v - max).exp()).sum();
+                row.iter().map(move |v| (v - max).exp() / total)
+            })
+            .collect();
+        let mut failed = 0;
+        for _ in 0..PASSES {
+            // In place, as the encoder runs it.
+            let x_buf = buf(&context, &x);
+            let pass = context.begin_pass();
+            encode_whisper_softmax_rows(
+                &mut context,
+                &pass,
+                F32View::new(&x_buf),
+                F32View::new(&x_buf),
+                rows as u32,
+                n as u32,
+            )
+            .expect("softmax dispatch");
+            pass.commit_and_wait();
+            let gpu = turbospark_gpu::read_f32_buffer(&x_buf, rows * n);
+            failed += usize::from(max_diff(&want, &gpu) >= 1e-5);
+        }
+        if failed > 0 {
+            bad.push(format!("softmax {rows}x{n}: {failed}"));
+        }
+    }
+    assert!(bad.is_empty(), "bad passes of {PASSES}: {bad:?}");
+}
+
+/// The same hazard as above, checked in the source, because in the attention
+/// step and in Moonshine's GroupNorm the window is too narrow to hit in a test:
+/// after a total is read from element 0, the scratch array may not be written
+/// again in that kernel without a barrier first.
+#[test]
+fn a_reduction_total_is_read_before_its_scratch_is_reused() {
+    let mut reads = 0;
+    let mut unordered = Vec::new();
+    for (file, source, scratch) in [
+        (
+            "whisper_encoder.metal",
+            include_str!("../src/shaders/whisper_encoder.metal"),
+            "shared",
+        ),
+        (
+            "moonshine_frontend.metal",
+            include_str!("../src/shaders/moonshine_frontend.metal"),
+            "scratch",
+        ),
+    ] {
+        // The unsynchronised read, as (line number, text).
+        let mut pending: Option<(usize, &str)> = None;
+        for (i, line) in source.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("").trim();
+            if code.starts_with("kernel void") || code.contains("threadgroup_barrier") {
+                pending = None;
+            } else if code.starts_with(&format!("{scratch}[")) {
+                if let Some((at, read)) = pending.take() {
+                    unordered.push(format!("{file}:{at} `{read}` before {}", i + 1));
+                }
+            } else if code.contains(&format!("{scratch}[0]")) {
+                reads += 1;
+                pending = Some((i + 1, code));
+            }
+        }
+    }
+    // softmax 2, layer norm 2, attention step 2, GroupNorm 2.
+    assert_eq!(reads, 8, "the scan no longer sees every reduction");
+    assert!(unordered.is_empty(), "no barrier after: {unordered:#?}");
+}

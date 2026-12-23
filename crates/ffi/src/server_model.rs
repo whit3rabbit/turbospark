@@ -67,6 +67,7 @@ pub(crate) struct FfiChatModel {
 }
 
 impl FfiChatModel {
+    #[cfg(test)]
     pub(crate) fn new(
         core: Arc<SessionCore>,
         model_id: String,
@@ -541,8 +542,23 @@ impl ChatModel for FfiChatModel {
         // The server shares the process with direct FFI text/image calls.
         // Hold the same heavyweight gate for the complete request, including
         // vision preprocessing and the final decode, so a server request
-        // cannot overlap an app image job on the same Metal device.
-        let _heavy_work = crate::heavy::HeavyWorkGuard::acquire();
+        // cannot overlap an app image job on the same Metal device. A request
+        // whose client left, or a stopping server, does not wait for it.
+        let combined = self.cancel_or_stopped(cancel);
+        let Some(_heavy_work) = crate::heavy::HeavyWorkGuard::acquire_cancellable(&combined) else {
+            return Ok(RawDecodeResult {
+                prompt_tokens: prompt_ids.len(),
+                new_tokens: 0,
+                prefill_seconds: 0.0,
+                decode_seconds: 0.0,
+                reason: runtime::StopReason::Cancelled,
+                kv_position: 0,
+                kv_backed_token_ids: Vec::new(),
+                reused_prefix_tokens: 0,
+                session_slot_evicted: false,
+                peak_memory_pressure: runtime::MemoryPressure::Normal,
+            });
+        };
         #[cfg(target_os = "macos")]
         if let Some(images) = images {
             return self.run_with_images(prompt_ids, config, images, cancel, on_progress);
@@ -562,7 +578,6 @@ impl ChatModel for FfiChatModel {
             config.rate.is_active(),
             self.core.speculation_step_drafter,
         );
-        let combined = self.cancel_or_stopped(cancel);
         let mut engine = self.lock_engine()?;
         match (&mut *engine, block) {
             #[cfg(target_os = "macos")]
@@ -640,7 +655,7 @@ impl ChatModel for FfiChatModel {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 
     use foundation::LogitValue;
@@ -664,10 +679,10 @@ mod tests {
     }
 
     /// `Server::stop` sets `stopping` before it blocks on the background
-    /// thread's join (`server.rs`'s doc). This constructs an `FfiChatModel`
-    /// with that flag already `true` -- exactly the state a request already
-    /// in flight sees -- and a `cancel` closure that never fires on its own,
-    /// so the ONLY thing that can end the run is `stopping`.
+    /// thread's join (`server.rs`'s doc). This sets that flag from the run's
+    /// own first progress event, past the heavy-work gate and so in flight,
+    /// and passes a `cancel` closure that never fires on its own, so the ONLY
+    /// thing that can end the run is `stopping`.
     ///
     /// A wall-clock test against the real `ts_server_stop` is not reliable
     /// here: a scripted producer decodes in microseconds, so there is no
@@ -675,6 +690,7 @@ mod tests {
     /// portable substitute the plan settles for.
     #[test]
     fn the_server_stopping_flag_cancels_a_request_within_one_token() {
+        let _serial = crate::heavy::serial_test_lock();
         let tokenizer = fixture();
         let vocab = tokenizer.vocab_size;
         let id = tokenizer.token_to_id("h").unwrap() as usize;
@@ -688,14 +704,14 @@ mod tests {
         );
         let core = session.core();
 
-        let stopping = Arc::new(AtomicBool::new(true));
+        let stopping = Arc::new(AtomicBool::new(false));
         let model = FfiChatModel::new(
             core,
             "test".to_string(),
             turbospark_server::GuardrailConfig::default(),
             None,
             tokenizer::ReasoningEffort::Off,
-            stopping,
+            Arc::clone(&stopping),
         );
 
         let prompt_ids = vec![0i32, 1, 2];
@@ -707,16 +723,59 @@ mod tests {
             rate: runtime::RateControl::default(),
         };
         let never_cancel = || false;
-        let mut on_progress = |_event: RawDecodeProgress| {};
+        let mut on_progress = |_event: RawDecodeProgress| stopping.store(true, Ordering::Release);
 
         let result = model
             .run_completion(&prompt_ids, &config, None, &never_cancel, &mut on_progress)
             .expect("a stopped run still returns Ok, not Err");
         assert_eq!(result.reason, StopReason::Cancelled);
+        assert!(stopping.load(Ordering::Acquire), "the run never started");
         assert!(
             result.new_tokens <= 1,
             "expected the stop flag to be observed within one token, got {} new tokens",
             result.new_tokens
+        );
+    }
+
+    /// A client that hung up, or a stopping server, must not leave its request
+    /// queued until the job in front of it is done.
+    #[test]
+    fn a_request_queued_behind_other_heavy_work_can_be_cancelled() {
+        let _serial = crate::heavy::serial_test_lock();
+        let tokenizer = fixture();
+        let vocab = tokenizer.vocab_size;
+        let session =
+            crate::testing::session_for_testing(tokenizer, vec![one_hot(vocab, 0); 4], vocab, 4096);
+        let model = FfiChatModel::new(
+            session.core(),
+            "queued".to_string(),
+            turbospark_server::GuardrailConfig::default(),
+            None,
+            tokenizer::ReasoningEffort::Off,
+            Arc::new(AtomicBool::new(false)),
+        );
+        let config = GenerationConfig {
+            shaping: ShapingConfig::new(0.0, 0, None, 1.0, None).unwrap(),
+            max_new_tokens: 2,
+            stop_strings: Vec::new(),
+            extra_stop_tokens: Vec::new(),
+            rate: runtime::RateControl::default(),
+        };
+
+        let gate = crate::heavy::HeavyWorkGuard::acquire();
+        let (answer_tx, answer) = std::sync::mpsc::channel();
+        let request = std::thread::spawn(move || {
+            let result = model.run_completion(&[0, 1, 2], &config, None, &|| true, &mut |_| {});
+            answer_tx.send(result.map(|r| (r.reason, r.new_tokens)))
+        });
+        let answered = answer.recv_timeout(std::time::Duration::from_secs(5));
+        drop(gate);
+        request.join().unwrap().unwrap();
+        assert_eq!(
+            answered
+                .expect("the cancel waited for the other job")
+                .unwrap(),
+            (StopReason::Cancelled, 0)
         );
     }
 

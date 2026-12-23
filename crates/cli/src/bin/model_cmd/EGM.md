@@ -15,11 +15,14 @@ Subcommand implementations for the `turbospark-model` binary. Each module prints
 - [render.rs:entry], [render.rs:speech_entry], [render.rs:report], [render.rs:recommendations], [render.rs:human_bytes]: text rendering.
 - [progress.rs:spinner], [progress.rs:byte_progress_bar], [progress.rs:count_progress_bar]: indicatif helpers.
 - [destination.rs:Destination]: `--out`, library, or This Mac target for a pull.
-- [image_source.rs:materialize]: stages a pinned image repo by calling `catalog::materialize_image_source`.
+- [image_source.rs:claim], [image_source.rs:materialize], [image_source.rs:sweep_abandoned]: takes the staging folder for a pinned image repo, fills it through `catalog::materialize_image_source`, and removes the folders older builds abandoned.
 
 ## Invariants
 - Decisions live in `catalog`; this module only renders them [mod.rs module doc].
-- Image staging refuses to overwrite an existing directory [image_source.rs:materialize].
+- Image staging has one fixed name per alias and revision, locked for the pull. On This Mac a failed or interrupted download keeps it, so the next pull reuses its range cache. In a library it is always cleared first, never followed, because a drive is untrusted [image_source.rs:claim].
+- `pull-image` settles that its destination is free before any request [mod.rs:clear_image_destination].
+- `rm` of a recorded text install goes through `Store::delete_install`, so a library's marker loses the row too and only the alias's own folder is deleted. A missing install is only forgotten, and an unplugged one names its library [mod.rs:remove], [audio.rs:remove_audio].
+- Text from a drive's marker (names, kinds, dates, paths) is escaped before printing [library.rs:clean].
 - Moves use the absolute `/bin/df` so PATH cannot substitute a program [transfer.rs:DF].
 - Move kinds are limited to text, vision, audio, image [transfer.rs:KINDS].
 - A user-chosen `--alias` (`--repo` pulls, image and vision pulls) is ASCII-checked before network work [mod.rs:check_alias]. A positional `pull` alias gets the same predicate [mod.rs:check_row_alias], because a row merged from the user's `models.json` is not curated; a test holds that every embedded curated alias passes [mod.rs:alias_tests]. Destination is settled before any request [destination.rs module doc].

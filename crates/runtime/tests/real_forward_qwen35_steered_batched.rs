@@ -25,7 +25,7 @@
 use half::f16;
 use model_io::{LayerDirection, SteeringSet};
 use turbospark_repack::build_synthetic_qwen_gdn_dense_install_with_mtp;
-use turbospark_runtime::{LogitProducer, RealForwardRunner, SteeringPolicy};
+use turbospark_runtime::{ChunkedPrefillRunner, LogitProducer, RealForwardRunner, SteeringPolicy};
 
 const VOCAB: i64 = 128;
 const LAYERS: i64 = 4;
@@ -244,8 +244,10 @@ fn the_batched_null_control_is_bit_identical_to_steering_off() {
 /// which is the exact silent mixture the lifted refusal used to prevent
 /// wholesale.
 ///
-/// **THE STEERING GUARD CANNOT ACTUALLY FIRE, AND MEASURING THAT IS THE
-/// POINT OF THIS CASE.** `MAX_STEER_ROWS` IS `gpu::MAX_BATCH_ROWS`, so the
+/// **THE STEERING GUARD CANNOT FIRE ON A VERIFY, AND MEASURING THAT IS THE
+/// POINT OF THIS CASE.** (Chunked prefill takes wider blocks and slices them;
+/// see `a_steered_prompt_longer_than_the_coefficient_buffer_prefills`.)
+/// `MAX_STEER_ROWS` IS `gpu::MAX_BATCH_ROWS`, so the
 /// batched INT4 GEMM refuses the same block one level down and one layer
 /// earlier -- for its own reason (a per-thread register array), on the first
 /// projection of layer 0, before anything is steered. So the assertion is
@@ -282,6 +284,62 @@ fn a_block_wider_than_the_widest_dispatch_is_refused_by_name() {
             || text.contains("coefficient buffer")
             || text.contains("scratch sized for"),
         "the refusal must NAME what is too small; got {text}"
+    );
+}
+
+/// The chunked PREFILL driver, whose Steel micro-batch is 64 rows and so
+/// wider than the coefficient buffer. The steered token walk is the reference:
+/// every row past the first slice has to be steered at its own offset to land
+/// near it. Steel is not bit-equal to the walk, hence a bound and not equality.
+#[test]
+fn a_steered_prompt_longer_than_the_coefficient_buffer_prefills() {
+    let dir = temp_dir("prefill");
+    build(&dir);
+    let open = |policy: SteeringPolicy| {
+        let peeked = arch_of(&dir);
+        RealForwardRunner::open_with_slot_policy_speculation_and_steering(
+            &dir,
+            peeked,
+            4096,
+            turbospark_runtime::ExpertCacheSlots::Fixed(8),
+            turbospark_runtime::DraftPolicies::off(),
+            policy,
+        )
+        .expect("a steered install opens")
+    };
+    // Two whole slices and a part of one, inside one Steel micro-batch.
+    let tokens: Vec<i32> = (0..2 * turbospark_runtime::MAX_STEER_ROWS as i32 + 8)
+        .map(|i| (i * 7 + 3) % VOCAB as i32)
+        .collect();
+    let prefill = |runner: &mut RealForwardRunner| -> Vec<f32> {
+        let mut row = vec![f16::from_f32(0.0); VOCAB as usize];
+        runner
+            .prefill_chunk(&tokens, 0, &mut row)
+            .expect("a steered prompt prefills through the chunked driver");
+        row.iter().map(|v| v.to_f32()).collect()
+    };
+    let distance = |a: &[f32], b: &[f32]| -> f32 {
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0, f32::max)
+    };
+
+    let mut walk = open(policy(&arch_of(&dir), 0.35));
+    let want: Vec<f32> = sequential(&mut walk, &tokens)[(tokens.len() - 1) * VOCAB as usize..]
+        .iter()
+        .map(|v| v.to_f32())
+        .collect();
+    let steel = prefill(&mut open(policy(&arch_of(&dir), 0.35)));
+    let unsteered = prefill(&mut open(SteeringPolicy::off()));
+
+    let edit = distance(&unsteered, &want);
+    let drift = distance(&steel, &want);
+    assert!(edit > 0.0, "the fixture must see the edit");
+    assert!(
+        drift < edit / 10.0,
+        "a steered Steel prefill is {drift} from the steered walk, against {edit} for no \
+         steering at all"
     );
 }
 

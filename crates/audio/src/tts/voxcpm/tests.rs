@@ -553,3 +553,22 @@ fn degenerate_generation_parameters_are_refused() {
         .unwrap_err();
     assert!(matches!(error, SpeechError::Input { .. }), "{error}");
 }
+
+/// V11: a reference clip with no samples is refused, not a panic.
+#[test]
+fn empty_reference_audio_is_refused() {
+    let traces = read_json(&testdata("voice_clone/traces.json"));
+    let mut m = Model::open(&testdata("voice_clone")).expect("voxcpm model loads");
+    let error = m.encode_prompt_audio(&[]).unwrap_err();
+    assert!(matches!(error, SpeechError::Input { .. }), "{error}");
+    let mut noise = RecordedNoise::new(&[]);
+    let error = m
+        .generate(
+            &text_ids_of(&traces),
+            &params_of(&traces),
+            &mut noise,
+            Some(&VoicePrompt::default()),
+        )
+        .unwrap_err();
+    assert!(matches!(error, SpeechError::Input { .. }), "{error}");
+}

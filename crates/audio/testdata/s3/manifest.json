@@ -18,6 +18,7 @@
     "v2_long_mel.npy": "2a76cb0bbd8f4d2556c8677afc650de341df0bec75a2e56b345d911a87f6f298",
     "mel_wave.npy": "060bc963cf6ba7be980643e26d1a41ab7da10f4916275fe3a9199dd7ce6bf373",
     "mel_golden.npy": "f82d4406d7fff94a43309180b05d71bf5419171134026e76c0d763e309a347dc",
-    "v2_long_code.npy": "bd73e9a64abaf48fdfa5c0903985f5a69fbdb82a58535dec0f72bf2b21d9793d"
+    "v2_long_code.npy": "bd73e9a64abaf48fdfa5c0903985f5a69fbdb82a58535dec0f72bf2b21d9793d",
+    "v2_short_tail_code.npy": "54c9f88d1914bc82c7ff0ea48ac7af74d6eb5c4a7fd4a1828ac574b4339bb584"
   }
 }

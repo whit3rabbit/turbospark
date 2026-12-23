@@ -547,3 +547,52 @@ fn out_of_range_codes_are_refused_not_read_from_the_next_codebook() {
         "{error}"
     );
 }
+
+/// The wrapper-level fields are leftovers of another architecture: a
+/// nested null is the backbone's own value, not a missing one.
+#[test]
+fn nested_null_rope_scaling_beats_the_wrapper_field() {
+    let llama3 = serde_json::json!({
+        "rope_type": "llama3",
+        "factor": 32.0,
+        "low_freq_factor": 0.125,
+        "high_freq_factor": 0.5,
+        "original_max_position_embeddings": 1024,
+    });
+    let mut config = read_json(&testdata("generate/config.json"));
+    assert!(config["backbone_config"]["rope_scaling"].is_null());
+    config["rope_scaling"] = llama3.clone();
+    let parsed = ModelConfig::from_json(&config).unwrap();
+    assert_eq!(parsed.backbone.rope_scaling, None);
+    // An absent nested key still falls back to the wrapper.
+    config["backbone_config"]
+        .as_object_mut()
+        .unwrap()
+        .remove("rope_scaling");
+    let parsed = ModelConfig::from_json(&config).unwrap();
+    assert_eq!(parsed.backbone.rope_scaling, Some(llama3));
+}
+
+#[test]
+fn depth_rope_scaling_matches_the_reference_logits() {
+    let case = read_json(&testdata("generate/depth_rope_scaled.json"));
+    let dir = testdata("generate");
+    let mut config = read_json(&dir.join("config.json"));
+    config["depth_decoder_config"]["rope_scaling"] = case["rope_scaling"].clone();
+    let weights = crate::lm::Weights::open(&dir).unwrap();
+    let model = Model::load(&weights, &config).unwrap();
+    for (index, row) in case["rows"].as_array().unwrap().iter().enumerate() {
+        let got = model
+            .depth_decoder
+            .next_logits(
+                &i32_vec(&row["token_ids"]),
+                &f32_vec(&row["backbone_hidden"]),
+            )
+            .unwrap();
+        let diff = max_abs_diff(&got, &f32_vec(&row["logits"]));
+        assert!(
+            diff <= LOGIT_TOLERANCE,
+            "scaled depth row {index} diff {diff}"
+        );
+    }
+}

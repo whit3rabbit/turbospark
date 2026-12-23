@@ -17,7 +17,7 @@ use crate::{Result, SpeechError};
 pub(crate) fn clean_caption(caption: &str) -> String {
     let text = rewrite_special_tags(caption);
     let mut lines = Vec::new();
-    for line in text.split('\n') {
+    for line in text.lines() {
         let line = strip_heading(line);
         let line = strip_bullet(&line);
         let line = unmark_bold(&line);
@@ -37,7 +37,7 @@ pub(crate) fn clean_caption(caption: &str) -> String {
 /// bracket contents, and prefix `[start]`.
 pub(crate) fn normalize_lyrics(lyrics: &str) -> String {
     let mut lines = Vec::new();
-    for line in lyrics.split('\n') {
+    for line in lyrics.lines() {
         match leading_tag_group(line) {
             Some(group) => lines.push(group.trim_matches([' ', '\t']).to_string()),
             None => lines.push(line.to_string()),

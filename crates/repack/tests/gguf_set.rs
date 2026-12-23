@@ -191,3 +191,43 @@ fn minimax_missing_output_head_is_not_treated_as_tied() {
         })
     );
 }
+
+/// `llama-gguf-split --merge` writes `split.count = 0` on the merged file and
+/// copies the first shard's `split.no` and `split.tensors.count`.
+fn merged(count: u32) -> (GgufHeader, Bytes, u64) {
+    let (bytes, _) = GgufBuilder::new()
+        .metadata_str("general.architecture", "llama")
+        .metadata_u32("split.no", 0)
+        .metadata_u32("split.count", count)
+        .metadata_u32("split.tensors.count", 2)
+        .tensor("a", 0, &[1], 1f32.to_le_bytes().to_vec())
+        .tensor("b", 0, &[1], 2f32.to_le_bytes().to_vec())
+        .build();
+    let len = bytes.len() as u64;
+    (parse_gguf_header(&bytes, len).unwrap(), Bytes(bytes), len)
+}
+
+#[test]
+fn a_file_merged_by_gguf_split_is_one_whole_file() {
+    assert_eq!(
+        gguf_shard_names("dir/merged.gguf", &merged(0).0).unwrap(),
+        ["dir/merged.gguf"]
+    );
+    let set = GgufSet::new(vec![merged(0)]).unwrap();
+    assert_eq!(set.header.tensors.len(), 2);
+    let (start, end) = set.header.absolute_range("b").unwrap().unwrap();
+    assert_eq!(set.read_range(start, end).unwrap(), 2f32.to_le_bytes());
+    // Only a lone file can be a merged one.
+    assert_eq!(
+        error(vec![merged(0), shard(1, "c")]),
+        "incomplete GGUF shard set"
+    );
+}
+
+#[test]
+fn a_shard_count_above_the_limit_is_refused() {
+    assert_eq!(
+        gguf_shard_names("m-00001-of-01025.gguf", &merged(1025).0).unwrap_err(),
+        "split.count must be between 1 and 1024"
+    );
+}

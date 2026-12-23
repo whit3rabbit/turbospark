@@ -20,7 +20,8 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use turbospark_tokenizer::{
-    ChatDialect, MfTokenizer, StructuredAssistantDecoder, StructuredAssistantEvent, ToolCallSupport,
+    ChatDialect, GlmToolCallParser, MfTokenizer, StructuredAssistantDecoder,
+    StructuredAssistantEvent, ToolCallParserError, ToolCallSupport,
 };
 
 fn fixture() -> MfTokenizer {
@@ -223,8 +224,7 @@ fn an_unoffered_tool_is_refused() {
 
 /// A truncation -- the turn ends inside an open block -- is malformed at
 /// finish, the same verdict the id-bracket arms reach on an unterminated
-/// span. An empty block and a name with no arguments at all are refused by
-/// the parser, not silently emitted as argument-less calls.
+/// span.
 #[test]
 fn a_truncated_block_is_malformed_at_finish() {
     let tok = fixture();
@@ -241,5 +241,59 @@ fn a_truncated_block_is_malformed_at_finish() {
     assert!(
         decoder.finish().is_err(),
         "an unterminated block is a malformed turn"
+    );
+}
+
+/// GLM-4.7's template renders a call with no arguments as the bare name, and
+/// GLM-4.5's teaches one tag per line. Both are calls.
+#[test]
+fn a_bare_name_and_the_one_tag_per_line_layout_both_parse() {
+    let allowed: HashSet<String> = ["f".to_string()].into_iter().collect();
+    let parse = |body: &str| GlmToolCallParser::new().parse(body, &allowed, || "id".to_string());
+
+    let bare = parse("f").expect("no arguments");
+    assert_eq!((bare.name.as_str(), &*bare.arguments_json), ("f", "{}"));
+
+    let lines = parse(
+        "f\n<arg_key>a</arg_key>\n<arg_value>v w</arg_value>\n\
+         <arg_key>n</arg_key>\n<arg_value>[1, 2]</arg_value>\n",
+    )
+    .expect("one tag per line");
+    assert_eq!(lines.arguments_json, r#"{"a":"v w","n":[1,2]}"#);
+
+    // Text that is not a name, and text between the tags, still refuse.
+    for bad in [
+        "f and more",
+        "f<arg_key>a</arg_key>x<arg_value>v</arg_value>",
+        "f<arg_key>a</arg_key><arg_value>v</arg_value>x",
+    ] {
+        assert_eq!(parse(bad), Err(ToolCallParserError::Malformed), "{bad}");
+    }
+}
+
+/// The markup is consumed into the block buffer, so a block that never became
+/// a call has to be handed back or the reply loses it.
+#[test]
+fn an_unfinished_or_refused_block_gives_its_body_back() {
+    let tok = fixture();
+    let open = |tail: &str| {
+        let allowed: HashSet<String> = ["get_weather".to_string()].into_iter().collect();
+        let mut decoder =
+            StructuredAssistantDecoder::new(&tok, allowed, || "call_1".to_string(), &[]);
+        let mut failed = false;
+        for (id, text) in deltas(&tok, &format!("<tool_call>{tail}")) {
+            failed = decoder.consume(id, &text).is_err();
+        }
+        assert!(failed || decoder.finish().is_err());
+        assert_eq!(decoder.finish(), Err(ToolCallParserError::Malformed));
+        decoder.take_failed_span_text()
+    };
+    let cut = "get_weather<arg_key>city</arg_key><arg_value>Os";
+    assert_eq!(open(cut).as_deref(), Some(cut));
+    // Without the closing mark: the caller prints that delta itself.
+    assert_eq!(
+        open("rm_rf</tool_call>").as_deref(),
+        Some("rm_rf"),
+        "a refused block"
     );
 }

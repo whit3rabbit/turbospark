@@ -184,8 +184,8 @@ pub fn mla_rope_q_pe(
 
 /// Encoder-level `mla_absorb_q_q8_0`: `W` is the whole kv_b resident tensor
 /// (rows of `nope` and `v_dim` halves interleave per head), `q` the nope
-/// halves, `out` receives `heads * kv_lora` halves. Grid
-/// `(kv_lora/8, heads)` threadgroups of 256.
+/// halves, `out` receives `heads * (kv_lora + rope_dim)` halves. One
+/// threadgroup of 256 per head.
 #[allow(clippy::too_many_arguments)]
 pub fn encode_mla_absorb_q(
     context: &mut MetalContext,
@@ -215,12 +215,9 @@ pub fn encode_mla_absorb_q(
             (u32_bytes(&v_dim), 6),
             (u32_bytes(&rope_dim), 7),
         ],
-        // The grid covers the FUSED row: kv_lora dot rows plus the pe tail.
-        (
-            ((kv_lora + rope_dim) as u64 / ROWS_PER_THREADGROUP).max(1),
-            heads.max(1) as u64,
-            1,
-        ),
+        // One threadgroup computes a whole head and the kernel reads only x, so
+        // any other axis repeats every head.
+        (heads.max(1) as u64, 1, 1),
         (THREADS_PER_GROUP, 1, 1),
     );
     Ok(())
@@ -254,26 +251,21 @@ pub fn mla_absorb_q(
     let q_buffer = context.new_buffer_with_data(&half_slice_to_le_bytes(q));
     let out_rows = kv_lora + rope_dim;
     let out_buffer = context.new_output_buffer((heads * out_rows * 2) as u64);
-    let pipeline = context.pipeline(SOURCE, "mla_absorb_q_q8_0", &no_function_constants(), b"")?;
-    dispatch_threads_3d(
+    // Through the production encoder, so the fixture checks its grid too.
+    let pass = context.begin_pass();
+    encode_mla_absorb_q(
         context,
-        &pipeline,
-        &[(&w_buffer, 0), (&q_buffer, 1), (&out_buffer, 2)],
-        &[
-            (u32_bytes(&(heads as u32)), 3),
-            (u32_bytes(&(nope as u32)), 4),
-            (u32_bytes(&(kv_lora as u32)), 5),
-            (u32_bytes(&(v_dim as u32)), 6),
-            (u32_bytes(&(rope_dim as u32)), 7),
-        ],
-        // dispatch_threads takes TOTAL threads; the grid covers the FUSED row.
-        (
-            (out_rows as u64 / ROWS_PER_THREADGROUP).max(1) * THREADS_PER_GROUP,
-            heads.max(1) as u64,
-            1,
-        ),
-        (THREADS_PER_GROUP, 1, 1),
-    );
+        &pass,
+        (&w_buffer, 0),
+        (&q_buffer, 0),
+        (&out_buffer, 0),
+        heads as u32,
+        nope as u32,
+        kv_lora as u32,
+        v_dim as u32,
+        rope_dim as u32,
+    )?;
+    pass.commit_and_wait();
     Ok(read_half_buffer(&out_buffer, heads * out_rows))
 }
 

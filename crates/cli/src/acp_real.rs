@@ -83,7 +83,7 @@ impl RealBackend {
             &run_dir,
             &model_dir,
             catalog::resolve_model_arg,
-            acp_lock::pid_alive,
+            acp_lock::daemon_alive,
         )?;
         let lock = acp_lock::acquire(&run_dir, &model_dir)?;
         let mut session = open_session(&request)?;
@@ -204,8 +204,8 @@ impl Prompter {
         }
     }
 
-    /// The prompt ids for `turn`, trimmed oldest first to fit `max_context`,
-    /// and whether the tools were offered in it.
+    /// The prompt ids for `turn`, trimmed to fit `max_context` (see
+    /// [`fit_turn`]), and whether the tools were offered in it.
     fn build(
         &self,
         tokenizer: &tokenizer::MfTokenizer,
@@ -223,29 +223,58 @@ impl Prompter {
                 Ok(ids) => ids.len() as u64,
                 Err(_) => u64::MAX,
             };
-        let fitted = window_fit::fit_conversation_window(turn, false, max_context as u64, measure);
-        if !fitted.has_room_for_generation() {
-            if fitted.measured_length() == u64::MAX {
-                return Err("the conversation failed to render through the chat template".into());
-            }
-            return Err(format!(
-                "the message needs {} tokens and does not fit the context of {max_context}",
-                fitted.measured_length(),
-            ));
-        }
-        // Trimming drops the oldest turns first, which can leave a tool result
-        // whose call was dropped at the front; a template rejects that orphan.
-        let retained = fitted.retained_turns();
-        let orphans = retained
-            .iter()
-            .take_while(|m| m.role == TokRole::Tool)
-            .count();
-        let retained = &retained[orphans..];
-        if retained.is_empty() {
-            return Err("the conversation does not fit the context window".to_string());
-        }
-        let ids = render(tokenizer, retained, defs, self.reasoning)?;
+        let retained = fit_turn(turn, max_context, measure)?;
+        let ids = render(tokenizer, &retained, defs, self.reasoning)?;
         Ok((ids, use_tools))
+    }
+}
+
+/// The messages of `turn` to send so that they measure under `max_context`.
+///
+/// `window_fit` is not used here: it protects the newest message only, and in
+/// a tool round that is a result, so it would drop the prompt being worked on.
+/// What goes, oldest first, is whole earlier turns, then whole rounds (a reply
+/// with its calls and their results) of this turn. The last user message and
+/// the newest round stay, or it is an error.
+fn fit_turn(
+    turn: &[TokMessage],
+    max_context: u32,
+    mut measure: impl FnMut(&[TokMessage]) -> u64,
+) -> Result<Vec<TokMessage>, String> {
+    let is_prompt = |m: &TokMessage| m.role == TokRole::User;
+    let is_reply = |m: &TokMessage| m.role == TokRole::Assistant;
+    let Some(prompt) = turn.iter().rposition(is_prompt) else {
+        return Err("the conversation has no user message".to_string());
+    };
+    let mut kept = turn.to_vec();
+    let mut prompt = prompt;
+    loop {
+        let needs = measure(&kept);
+        if needs < max_context as u64 {
+            return Ok(kept);
+        }
+        if prompt > 0 {
+            // Up to the next user message, which is at most this turn's own.
+            let next = 1 + kept[1..].iter().position(is_prompt).unwrap_or(prompt - 1);
+            kept.drain(..next);
+            prompt -= next;
+            continue;
+        }
+        let newest = kept.iter().rposition(is_reply).unwrap_or(0);
+        if newest > 1 {
+            let next = 2 + kept[2..].iter().position(is_reply).unwrap_or(newest - 2);
+            kept.drain(1..next);
+            continue;
+        }
+        return Err(if needs == u64::MAX {
+            "the conversation failed to render through the chat template".to_string()
+        } else if kept.len() > 1 {
+            format!("the newest tool results do not fit the context of {max_context}")
+        } else {
+            format!(
+                "the message needs {needs} tokens and does not fit the context of {max_context}"
+            )
+        });
     }
 }
 
@@ -399,6 +428,118 @@ mod tests {
         let short = to_tokenizer(&[ChatMsg::User("hello".to_string())]);
         let (_, offered) = prompter.build(&tokenizer, &short, true, 4096).unwrap();
         assert!(offered, "the tools stayed off for a later session");
+    }
+
+    fn round(n: usize, result: String) -> Vec<ChatMsg> {
+        vec![
+            ChatMsg::Assistant {
+                text: format!("looking {n}"),
+                calls: vec![ToolReq {
+                    id: format!("call_{n}"),
+                    name: "read_file".to_string(),
+                    args: serde_json::json!({"path": format!("f{n}")}),
+                }],
+            },
+            ChatMsg::Tool {
+                call_id: format!("call_{n}"),
+                name: "read_file".to_string(),
+                text: result,
+            },
+        ]
+    }
+
+    /// Mid-turn the newest message is a tool result, not the prompt, so
+    /// trimming has to know which messages the turn cannot do without.
+    #[test]
+    fn tool_rounds_never_push_out_the_prompt_they_serve() {
+        let tokenizer = fixture("ChatMLTokenizer");
+        let prompter = Prompter::probe(&tokenizer, ReasoningEffort::Off);
+        let mut turn = vec![
+            ChatMsg::User("an older question".to_string()),
+            ChatMsg::Assistant {
+                text: "an older answer".to_string(),
+                calls: Vec::new(),
+            },
+            ChatMsg::User("fix the parser".to_string()),
+        ];
+        let newest = round(2, "two ".repeat(200));
+        let wanted = to_tokenizer(&[&turn[2..], &newest[..]].concat());
+        let defs = tool_definitions();
+        let wanted = render(&tokenizer, &wanted, Some(&defs), ReasoningEffort::Off).unwrap();
+        let bound = wanted.len() as u32 + 1;
+
+        turn.extend(round(1, "one ".repeat(200)));
+        turn.extend(newest);
+        let messages = to_tokenizer(&turn);
+        let (ids, offered) = prompter.build(&tokenizer, &messages, true, bound).unwrap();
+        assert!(offered);
+        assert_eq!(ids, wanted, "{}", tokenizer.decode(&ids, false));
+
+        let e = prompter
+            .build(&tokenizer, &messages, true, bound - 1)
+            .unwrap_err();
+        assert!(e.contains("tool result"), "{e}");
+    }
+
+    /// Over every bound, on every shape a turn can have.
+    #[test]
+    fn trimming_keeps_the_prompt_the_newest_round_and_whole_groups() {
+        let reply = |calls: usize| ChatMsg::Assistant {
+            text: "r".to_string(),
+            calls: (0..calls)
+                .map(|i| ToolReq {
+                    id: format!("c{i}"),
+                    name: "list_dir".to_string(),
+                    args: serde_json::json!({"path": "."}),
+                })
+                .collect(),
+        };
+        let mut turn = vec![reply(0), ChatMsg::User("old".to_string()), reply(0)];
+        turn.push(ChatMsg::User("now".to_string()));
+        for calls in [1, 2, 1] {
+            turn.push(reply(calls));
+            for i in 0..calls {
+                turn.push(ChatMsg::Tool {
+                    call_id: format!("c{i}"),
+                    name: "list_dir".to_string(),
+                    text: "t".to_string(),
+                });
+            }
+        }
+        let shape = |messages: &[TokMessage]| -> String {
+            messages
+                .iter()
+                .map(|m| match m.role {
+                    TokRole::User if m.content.as_deref() == Some("now") => 'P',
+                    TokRole::User => 'u',
+                    TokRole::Assistant => 'a',
+                    _ => 't',
+                })
+                .collect()
+        };
+        let messages = to_tokenizer(&turn);
+        assert_eq!(shape(&messages), "auaPatattat");
+        let fit =
+            |bound: u32| fit_turn(&messages, bound, |m| m.len() as u64).map(|kept| shape(&kept));
+        for (bound, want) in [
+            (12, "auaPatattat"),
+            (11, "uaPatattat"),
+            (10, "Patattat"),
+            (9, "Patattat"),
+            (8, "Pattat"),
+            (7, "Pattat"),
+            (6, "Pat"),
+            (4, "Pat"),
+        ] {
+            assert_eq!(fit(bound).as_deref(), Ok(want), "bound {bound}");
+        }
+        assert!(fit(3).unwrap_err().contains("tool results"));
+        // A template that refuses the conversation is not a matter of size.
+        let broken = fit_turn(&messages, 9, |_| u64::MAX).unwrap_err();
+        assert!(broken.contains("failed to render"), "{broken}");
+        let alone = fit_turn(&messages[3..4], 1, |m| m.len() as u64).unwrap_err();
+        assert!(alone.contains("the message needs 1 tokens"), "{alone}");
+        assert!(fit_turn(&messages[..1], 9, |_| 0).is_err(), "no prompt");
     }
 
     #[test]

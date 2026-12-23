@@ -3,6 +3,11 @@
     20,
     3
   ],
+  "ragged_codes_shape": [
+    21,
+    3
+  ],
+  "ragged_lfq_min_margin": 0.005069613456726074,
   "code_len": 20,
   "hidden_shape": [
     32,

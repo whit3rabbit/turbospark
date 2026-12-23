@@ -381,13 +381,10 @@ impl Model {
         let mel_len = mel.len();
         let dec_trim =
             self.config.dec_cond_len * self.config.s3_sr as usize / self.config.s3gen_sr as usize;
-        let mut log_mel = s3::log_mel_spectrogram(
-            &wav_16k_from_24k[..wav_16k_from_24k.len().min(dec_trim)],
-            128,
-        )?;
-        // The reference tokenizer front end drops the final centered
-        // frame (`spec[:, :-1]`); the codec helper keeps it.
-        log_mel.truncate(log_mel.len().saturating_sub(1));
+        // The reference cuts the audio before both uses, so the speaker
+        // embedding sees the same window as the tokens.
+        let wav_16k_from_24k = &wav_16k_from_24k[..wav_16k_from_24k.len().min(dec_trim)];
+        let log_mel = s3::tokenizer_log_mel_spectrogram(wav_16k_from_24k, 128)?;
         // The codec tokenizer consumes channel-major `[n_mels, frames]`.
         let n_frames = log_mel.len();
         let mut mel_flat = vec![0.0f32; n_frames * 128];
@@ -410,8 +407,9 @@ impl Model {
         }
         let embedding = self.s3gen.speaker_embed(&flat, frames);
 
-        // Align mel/token lengths: mel frames must equal twice the
-        // token count; truncate whichever side is longer.
+        // Align mel/token lengths by truncating whichever side is longer.
+        // An odd trailing mel frame stays, as in the reference; the flow
+        // accepts it.
         let expected_tokens = mel_len / 2;
         let mut actual = tokens.len();
         if actual != expected_tokens {
@@ -431,8 +429,7 @@ impl Model {
 
         // --- T3 band: prompt tokens from the 16 kHz full band ---
         let wav_16k = &wav_16k_full[..wav_16k_full.len().min(self.config.enc_cond_len)];
-        let mut t3_log_mel = s3::log_mel_spectrogram(wav_16k, 128)?;
-        t3_log_mel.truncate(t3_log_mel.len().saturating_sub(1));
+        let t3_log_mel = s3::tokenizer_log_mel_spectrogram(wav_16k, 128)?;
         let t3_frames = t3_log_mel.len();
         let mut t3_flat = vec![0.0f32; t3_frames * 128];
         for (t, frame) in t3_log_mel.iter().enumerate() {
@@ -445,7 +442,8 @@ impl Model {
         t3_tokens.truncate(plen);
 
         // --- Voice encoder speaker embedding ---
-        let speaker = self.ve.embeds_from_wav(wav_16k_full, Some(20.0))?;
+        // Unlike the sibling family, turbo embeds only `enc_cond_len`.
+        let speaker = self.ve.embeds_from_wav(wav_16k, Some(20.0))?;
         let _ = actual;
         Ok(Conditionals {
             t3: T3Cond {
@@ -536,21 +534,8 @@ pub fn punc_norm(text: &str) -> String {
             out = format!("{upper}{}", &out[first.len_utf8()..]);
         }
     }
-    // Collapse whitespace runs to single spaces.
-    let mut collapsed = String::with_capacity(out.len());
-    let mut in_space = false;
-    for c in out.chars() {
-        if c.is_whitespace() {
-            if !in_space {
-                collapsed.push(' ');
-                in_space = true;
-            }
-        } else {
-            collapsed.push(c);
-            in_space = false;
-        }
-    }
-    let mut text = collapsed;
+    // `" ".join(text.split())`: collapse runs and strip both ends.
+    let mut text = out.split_whitespace().collect::<Vec<_>>().join(" ");
     // Replace uncommon/LLM punctuation.
     for (old, new) in [
         ("\u{2026}", ", "),

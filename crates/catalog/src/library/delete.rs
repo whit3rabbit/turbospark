@@ -43,7 +43,8 @@ impl Store {
     /// - A library that is not connected is [`StoreError::NotConnected`],
     ///   one a newer TurboSpark wrote is [`StoreError::LibraryReadOnly`], and
     ///   a root that leads off its drive is refused. Nothing is touched.
-    /// - A row may name only its alias's own folder, as a move requires.
+    /// - A row may name only its alias's own folder, as a move requires, or
+    ///   its flat name from before modality folders.
     /// - A folder that is not there as a plain folder, because it is gone or
     ///   because a link stands in the way, is not followed or deleted: the
     ///   row is only forgotten. A path that cannot be examined at all is an
@@ -152,9 +153,11 @@ impl Store {
             .relative_path
             .clone()
             .or_else(|| row.path.strip_prefix(&root).ok().map(Path::to_path_buf));
-        if recorded.as_deref() != Some(own.as_path()) {
-            return Err(not_own(&row.path, &row.alias));
-        }
+        // The recorded path from here on: an imported store keeps its installs
+        // from before modality folders at their flat names.
+        let own = recorded
+            .filter(|recorded| is_own_folder(recorded, &own))
+            .ok_or_else(|| not_own(&row.path, &row.alias))?;
         if !matches!(install_in(&root, &own), Some((_, true))) {
             // Gone, or behind a link, which is never followed: only the row
             // goes, and no file is touched.
@@ -234,10 +237,7 @@ impl Store {
             )
             .map_err(|error| StoreError::Io(error.to_string()))?;
             let own = relative_to(&models, &own)?;
-            let flat = own
-                .file_name()
-                .is_some_and(|name| recorded == Path::new(name));
-            if recorded != own && !flat {
+            if !is_own_folder(recorded, &own) {
                 return Err(not_own(path, &row.alias));
             }
         } else if let Some(record) = LibraryRegistry::load(self.root())
@@ -384,6 +384,16 @@ fn not_own(path: &Path, alias: &str) -> StoreError {
     ))
 }
 
+/// Whether `recorded` is `own`, the install folder an alias owns in a
+/// library, or the flat `<alias>.gturbo` or `<alias>.gturbo-vision` a text
+/// install had before modality folders. An imported store keeps those too.
+pub(super) fn is_own_folder(recorded: &Path, own: &Path) -> bool {
+    recorded == own
+        || own
+            .file_name()
+            .is_some_and(|name| recorded == Path::new(name))
+}
+
 fn relative_to(root: &Path, path: &Path) -> Result<PathBuf, StoreError> {
     path.strip_prefix(root)
         .map(Path::to_path_buf)
@@ -428,7 +438,7 @@ fn covers(outer: &Path, inner: &Path) -> bool {
 
 /// The manifest of the image install `install`, when it is a plain file of
 /// a sane size that parses. The listing reads an install no other way.
-fn read_manifest(install: &Path) -> Option<serde_json::Value> {
+pub(super) fn read_manifest(install: &Path) -> Option<serde_json::Value> {
     let path = install.join(IMAGE_MANIFEST);
     if !fs::symlink_metadata(&path).ok()?.file_type().is_file() {
         return None;
@@ -449,7 +459,11 @@ fn read_manifest(install: &Path) -> Option<serde_json::Value> {
 /// the library root, when it is there as a plain folder. Its name is built
 /// from the revision in the manifest, which a drive supplies, so a revision
 /// that is not one plain path component names nothing.
-fn kept_source(root: &Path, alias: &str, manifest: &serde_json::Value) -> Option<PathBuf> {
+pub(super) fn kept_source(
+    root: &Path,
+    alias: &str,
+    manifest: &serde_json::Value,
+) -> Option<PathBuf> {
     let revision = manifest.get("source")?.get("model_revision")?.as_str()?;
     let name = format!(".{alias}.{revision}.image-source");
     let one_component = matches!(

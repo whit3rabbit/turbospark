@@ -475,3 +475,136 @@ fn degenerate_generation_parameters_are_refused() {
         .unwrap_err();
     assert!(matches!(error, SpeechError::Input { .. }), "{error}");
 }
+
+/// V11: the resample takes any clip length, as scipy does. The input is
+/// a full-band integer sequence that both sides build exactly; expected
+/// samples come from scipy 1.18.1 `signal.resample` on the same values.
+#[test]
+fn fourier_resample_takes_any_length() {
+    let input = |len: usize| -> Vec<f32> {
+        (0..len)
+            .map(|i| ((i * 7919) % 1009) as f32 / 1009.0 - 0.5)
+            .collect()
+    };
+    // (input length, (output index, value))
+    type Case = (usize, usize, [(usize, f32); 7]);
+    let cases: [Case; 4] = [
+        // Odd input.
+        (
+            48_001,
+            16_000,
+            [
+                (0, -0.03328856),
+                (1, 0.05040949),
+                (2, -0.13853677),
+                (5_333, 0.24570736),
+                (8_000, 0.24234302),
+                (15_998, -0.16791245),
+                (15_999, 0.2121658),
+            ],
+        ),
+        (
+            48_002,
+            16_000,
+            [
+                (0, -0.1421274),
+                (1, 0.09712559),
+                (2, -0.16876481),
+                (5_333, 0.3221619),
+                (8_000, 0.15791316),
+                (15_998, -0.06387949),
+                (15_999, 0.19588439),
+            ],
+        ),
+        // Odd output.
+        (
+            48_004,
+            16_001,
+            [
+                (0, -0.15489763),
+                (1, 0.05320649),
+                (2, -0.12618169),
+                (5_333, 0.2456197),
+                (8_000, 0.24241912),
+                (15_999, 0.3368092),
+                (16_000, -0.26183),
+            ],
+        ),
+        // 22 s at 48 kHz, past the frontends' plan bound.
+        (
+            1_056_000,
+            352_000,
+            [
+                (0, -0.15669845),
+                (1, 0.09677402),
+                (2, -0.16672027),
+                (117_333, 0.06513845),
+                (176_000, 0.09946976),
+                (351_998, -0.114961445),
+                (351_999, 0.1228217),
+            ],
+        ),
+    ];
+    for (len, num, points) in cases {
+        let got = super::audio_vae::fourier_resample(&input(len), num)
+            .unwrap_or_else(|error| panic!("{len} samples: {error}"));
+        assert_eq!(got.len(), num);
+        for (index, want) in points {
+            let diff = (got[index] - want).abs();
+            assert!(diff < 1e-5, "{len} samples, [{index}]: diff {diff:e}");
+        }
+    }
+    // Up from an even length, where the unpaired bin is halved.
+    let got = super::audio_vae::fourier_resample(&input(10), 16).expect("up");
+    let want = [
+        -0.5,
+        -0.015430322,
+        0.45614767,
+        0.26053807,
+        0.054881483,
+        0.03687691,
+        -0.072693996,
+        -0.12534654,
+        -0.25817642,
+        -0.49834836,
+        -0.21074906,
+        0.37612224,
+        0.42761457,
+        0.2743156,
+        0.24410558,
+        -0.16759779,
+    ];
+    assert!(max_abs_diff(&got, &want) < 1e-6, "{got:?}");
+    // No samples in, or a clip too short to give one out, stays an error.
+    assert!(super::audio_vae::fourier_resample(&[], 0).is_err());
+    assert!(super::audio_vae::fourier_resample(&[0.5, 0.5], 0).is_err());
+    let mut m = Model::open(&testdata("ref_clone")).expect("voxcpm2 model loads");
+    let error = m.encode_wav(&[], "right").unwrap_err();
+    assert!(matches!(error, SpeechError::Input { .. }), "{error}");
+}
+
+/// V12: zero-shot warmup runs the same loop and leaves its patches out of
+/// the output. The recorded run never stops, so one warmup patch and one
+/// patch less of budget replays the reference stream exactly and must
+/// collect its latents from the second patch on.
+#[test]
+fn zero_shot_warmup_patches_are_generated_and_dropped() {
+    let traces = read_json(&testdata("length/traces.json"));
+    let mut m = Model::open(&testdata("length")).expect("voxcpm2 model loads");
+    let recorded = params_of(&traces);
+    let params = GenerateParams {
+        max_tokens: recorded.max_tokens - 1,
+        warmup_patches: 1,
+        ..recorded
+    };
+    let draws = traces["noise_draws"].as_array().expect("draws");
+    let mut noise = RecordedNoise::new(draws);
+    let got = m
+        .generate(&ids_of(&traces), &params, &mut noise, None, None)
+        .expect("generate runs");
+    assert_eq!(noise.cursor, draws.len());
+    assert_eq!(got.steps, params.max_tokens);
+    let want = f32_vec(&traces["latents"]);
+    let patch = want.len() / recorded.max_tokens;
+    assert_feedback_relative(&got.latents, &want[patch..], "latents after warmup");
+}

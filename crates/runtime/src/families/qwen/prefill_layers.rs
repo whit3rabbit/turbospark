@@ -252,8 +252,24 @@ pub(crate) fn encode_qwen_dense_layer_batched_post_ffn(
     hidden: usize,
     m: usize,
 ) -> Result<(), RealForwardError> {
-    // ONE M-row steering dispatch rather than m.
-    encode_steering(context, pass, scratch, steering, layer, hidden, m, 0)?;
+    // Slices, because a Steel or ANE micro-batch is wider than the
+    // coefficient buffer. Slices may overwrite each other there: the edit
+    // never reads it back, it only reports what the last slice measured.
+    let mut row_off = 0usize;
+    while row_off < m {
+        let take = (m - row_off).min(crate::steering::MAX_STEER_ROWS);
+        encode_steering(
+            context,
+            pass,
+            scratch,
+            steering,
+            layer,
+            hidden,
+            take,
+            (row_off * hidden * 2) as u64,
+        )?;
+        row_off += take;
+    }
     // The M rows this layer just produced, into the fc input layout: the
     // same copy `produce_batched` encodes for a verify block, at the
     // micro-batch's width (`DFLASH_CAPTURE_ROWS`).

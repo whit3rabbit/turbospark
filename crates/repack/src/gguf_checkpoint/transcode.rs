@@ -62,13 +62,15 @@ fn dequantize_ssm_out(ggml_type: u32, bytes: &[u8], elements: usize) -> Vec<f32>
 /// wider than one V head, so the column de-interleave cannot copy bytes and
 /// the walk re-encodes it as Q8_0. Shared with the catalog probe so the probe
 /// and the install agree (the probe once called such a file runnable and the
-/// install refused it after the download).
+/// install refused it after the download). A source that already groups its V
+/// heads (`qwen3next`) has no columns to move, so its bytes are copied.
 pub fn gdn_out_proj_needs_q8_0_requant(canonical: &str, ggml_type: u32, arch: &ArchConfig) -> bool {
     if !matches!(
         arch.family,
         ModelFamily::QwenGdnDense | ModelFamily::QwenGdnMoe
     ) || !canonical.ends_with("linear_attn.out_proj.weight")
         || !QWEN4EXP_SSM_OUT_TRANSCODE_TYPES.contains(&ggml_type)
+        || arch.linear_attention.source_v_heads_grouped
     {
         return false;
     }
@@ -175,7 +177,10 @@ fn row_and_col(dims: &[u64]) -> (usize, usize) {
         (r as usize, c as usize)
     }
 }
-use super::conventions::{apply_source_convention, apply_source_convention_bytes};
+use super::conventions::{
+    apply_source_convention, apply_source_convention_bytes, needs_rotary_unpermute,
+    unpermute_rotary_rows,
+};
 
 /// Result of transcoding an F32 GGUF tensor into BF16 or INT8 resident format.
 pub struct Transcoded {
@@ -342,6 +347,22 @@ fn transcode_f16(
         .map(|pair| f32::from(F16::from_bits(u16::from_le_bytes([pair[0], pair[1]]))))
         .collect();
     dequantized_bf16_spec(name, canonical, dims, arch, values)
+}
+
+/// Widens an F16 tensor to F32, exactly, so it takes the F32 path (BF16, or
+/// INT8 for a router). The runtime has no reader for a raw FP16 text tensor
+/// and refuses one at open. Other types pass through.
+fn widen_f16(ggml_type: u32, bytes: Vec<u8>) -> (u32, Vec<u8>) {
+    if ggml_type != GGML_TYPE_F16 {
+        return (ggml_type, bytes);
+    }
+    let wide = bytes
+        .chunks_exact(2)
+        .flat_map(|pair| {
+            f32::from(F16::from_bits(u16::from_le_bytes([pair[0], pair[1]]))).to_le_bytes()
+        })
+        .collect();
+    (GGML_TYPE_F32, wide)
 }
 
 fn f32_values(bytes: &[u8]) -> Vec<f32> {
@@ -604,14 +625,10 @@ pub fn resident_entries(
                             && arch.num_experts == 0
                             && row_and_col(&info.dims).0 as i64 == 2 * arch.intermediate_size);
                     if fused {
-                        let bytes = read_tensor(header, &prefetched, name)?;
+                        let (ggml_type, bytes) =
+                            widen_f16(info.ggml_type, read_tensor(header, &prefetched, name)?);
                         let (specs, narrowed) = split_phi3_fused(
-                            name,
-                            &canonical,
-                            info.ggml_type,
-                            &info.dims,
-                            &bytes,
-                            arch,
+                            name, &canonical, ggml_type, &info.dims, &bytes, arch,
                         )?;
                         slot_lossy.extend(narrowed);
                         slot_out.extend(specs);
@@ -619,9 +636,10 @@ pub fn resident_entries(
                     }
                 }
                 if canonical.ends_with("linear_attn.in_proj_ba.weight") {
-                    let bytes = read_tensor(header, &prefetched, name)?;
+                    let (ggml_type, bytes) =
+                        widen_f16(info.ggml_type, read_tensor(header, &prefetched, name)?);
                     let (specs, narrowed) =
-                        split_fused_ba(name, &canonical, info.ggml_type, &info.dims, &bytes, arch)?;
+                        split_fused_ba(name, &canonical, ggml_type, &info.dims, &bytes, arch)?;
                     slot_lossy.extend(narrowed);
                     slot_out.extend(specs);
                     continue;
@@ -667,7 +685,14 @@ pub fn resident_entries(
                         continue;
                     }
                 }
-                if info.ggml_type == GGML_TYPE_F32 {
+                let (ggml_type, mut bytes) = widen_f16(info.ggml_type, bytes);
+                if ggml_type == GGML_TYPE_F32 {
+                    // Here and not in `transcode_f32`: the phi3 split shares
+                    // that one, and its q/k rows were never permuted.
+                    if needs_rotary_unpermute(&canonical, arch) {
+                        let rows = row_and_col(&info.dims).0;
+                        unpermute_rotary_rows(name, rows, arch.full_head_dim as usize, &mut bytes)?;
+                    }
                     let t = transcode_f32(name, canonical, &bytes, &info.dims, arch)?;
                     if t.lossy > 0 {
                         slot_lossy.push((name.to_string(), t.lossy));
@@ -764,7 +789,6 @@ pub fn resident_entries(
                     slot_out.push(spec);
                     continue;
                 }
-                let mut bytes = bytes;
                 apply_source_convention_bytes(
                     name,
                     &canonical,
@@ -1494,5 +1518,191 @@ mod tests {
         )
         .unwrap();
         assert_ne!(dt2, dt0);
+    }
+
+    /// `(ggml type, bytes)` of the same values as F32, F16 and BF16. Small
+    /// integers, so all three hold them exactly.
+    fn float_encodings(values: &[f32]) -> [(u32, Vec<u8>); 3] {
+        let bytes16 = |f: fn(f32) -> u16| values.iter().flat_map(|&v| f(v).to_le_bytes()).collect();
+        [
+            (0, values.iter().flat_map(|v| v.to_le_bytes()).collect()),
+            (1, bytes16(|v| F16::from_f32(v).to_bits())),
+            (30, bytes16(compute::f32_to_bf16)),
+        ]
+    }
+
+    /// One tensor through the walk.
+    fn walk_one(
+        name: &str,
+        dims: &[u64],
+        ggml_type: u32,
+        bytes: Vec<u8>,
+        arch: &ArchConfig,
+    ) -> ResidentSet {
+        let (file, _) = crate::GgufBuilder::new()
+            .tensor(name, ggml_type, dims, bytes)
+            .build();
+        let header = crate::parse_gguf_header(&file, file.len() as u64).unwrap();
+        resident_entries(&header, &MemorySource(file), arch, &[name]).expect("walk")
+    }
+
+    fn raw(entry: &ResidentEntrySpec) -> &RawTensorSpec {
+        match entry {
+            ResidentEntrySpec::Raw(spec) => spec,
+            other => panic!("expected a raw entry, got {other:?}"),
+        }
+    }
+
+    fn llama_arch() -> ArchConfig {
+        let mut arch = model_io::known_architecture(ModelFamily::Llama);
+        arch.num_layers = 1;
+        arch.num_experts = 0;
+        arch.num_heads = 2;
+        arch.num_full_kv_heads = 2;
+        arch.head_dim = 8;
+        arch.full_head_dim = 8;
+        arch.intermediate_size = 64;
+        arch
+    }
+
+    /// 16 rows of 32, every value in a row its own row number.
+    fn numbered_rows(rows: usize) -> Vec<f32> {
+        (0..rows * 32).map(|i| (i / 32) as f32).collect()
+    }
+
+    fn row_numbers(spec: &RawTensorSpec) -> Vec<u32> {
+        assert_eq!(spec.dtype, crate::resident_writer::DTYPE_BF16);
+        spec.bytes
+            .chunks_exact(64)
+            .map(|row| compute::bf16_to_f32(u16::from_le_bytes([row[0], row[1]])) as u32)
+            .collect()
+    }
+
+    /// The source's float type must not change what is installed: rotary rows
+    /// are restored on q and k (not v), and everything lands as BF16.
+    #[test]
+    fn llama_float_matrices_install_the_same_from_f32_f16_and_bf16() {
+        let arch = llama_arch();
+        // Install row i is GGUF row (i % 4) * 2 + i / 4 of each 8-row head.
+        let restored: Vec<u32> = [0, 8]
+            .iter()
+            .flat_map(|head| [0, 2, 4, 6, 1, 3, 5, 7].map(|r| head + r))
+            .collect();
+        for (name, want) in [
+            ("blk.0.attn_q.weight", restored.clone()),
+            ("blk.0.attn_k.weight", restored),
+            ("blk.0.attn_v.weight", (0..16).collect()),
+        ] {
+            for (ggml_type, bytes) in float_encodings(&numbered_rows(16)) {
+                let (entries, lossy) = walk_one(name, &[32, 16], ggml_type, bytes, &arch);
+                assert_eq!(
+                    row_numbers(raw(&entries[0])),
+                    want,
+                    "{name} from ggml type {ggml_type}"
+                );
+                assert!(lossy.is_empty());
+            }
+        }
+    }
+
+    /// phi3's fused rows were never permuted by the converter, so its split
+    /// must leave them alone whatever the float type.
+    #[test]
+    fn a_float_phi3_qkv_split_is_not_unpermuted() {
+        for (ggml_type, bytes) in float_encodings(&numbered_rows(48)) {
+            let (entries, _) = walk_one(
+                "blk.0.attn_qkv.weight",
+                &[32, 48],
+                ggml_type,
+                bytes,
+                &llama_arch(),
+            );
+            assert_eq!(entries.len(), 3);
+            for (part, entry) in entries.iter().enumerate() {
+                let first = part as u32 * 16;
+                assert_eq!(
+                    row_numbers(raw(entry)),
+                    (first..first + 16).collect::<Vec<_>>(),
+                    "part {part} from ggml type {ggml_type}"
+                );
+            }
+        }
+    }
+
+    /// Same for the fused `ssm_ba`.
+    #[test]
+    fn a_float_ssm_ba_split_does_not_depend_on_the_float_type() {
+        for (ggml_type, bytes) in float_encodings(&numbered_rows(16)) {
+            let (entries, _) = walk_one(
+                "blk.0.ssm_ba.weight",
+                &[32, 16],
+                ggml_type,
+                bytes,
+                &qwen3next_like_arch(),
+            );
+            assert_eq!(
+                row_numbers(raw(&entries[0])),
+                [0, 1, 4, 5, 8, 9, 12, 13],
+                "beta from ggml type {ggml_type}"
+            );
+        }
+    }
+
+    /// The 2023 Mixtral conversion ships its router F16, the 2025 one F32.
+    #[test]
+    fn an_f16_router_narrows_to_the_same_int8_as_an_f32_one() {
+        let values: Vec<f32> = (0..64 * 4).map(|i| (i * 37 % 101) as f32 - 50.0).collect();
+        let [f32_, f16_, _] = float_encodings(&values);
+        let install = |(ggml_type, bytes): (u32, Vec<u8>)| {
+            let name = "blk.0.ffn_gate_inp.weight";
+            let (entries, _) = walk_one(name, &[64, 4], ggml_type, bytes, &llama_arch());
+            assert!(
+                matches!(entries[0], ResidentEntrySpec::Int8(_)),
+                "ggml type {ggml_type} router: {:?}",
+                entries[0]
+            );
+            format!("{:?}", entries[0])
+        };
+        assert_eq!(install(f32_), install(f16_));
+    }
+
+    /// A grouped source needs no column restore, so its K-quant `ssm_out` is
+    /// carried verbatim. A tiled one still has to be dequantized.
+    #[test]
+    fn a_grouped_k_quant_ssm_out_is_copied_not_requantized() {
+        let grouped = qwen3next_like_arch();
+        let mut tiled = grouped.clone();
+        tiled.linear_attention.source_v_heads_grouped = false;
+        let cols = grouped.linear_attention.num_v_heads * grouped.linear_attention.value_head_dim;
+        let canonical = "language_model.model.layers.0.linear_attn.out_proj.weight";
+        assert!(gdn_out_proj_needs_q8_0_requant(
+            canonical,
+            GGML_TYPE_Q4_K,
+            &tiled
+        ));
+        assert!(!gdn_out_proj_needs_q8_0_requant(
+            canonical,
+            GGML_TYPE_Q4_K,
+            &grouped
+        ));
+
+        let row: Vec<f32> = (0..cols).map(|i| (i * 31 % 97) as f32 - 48.0).collect();
+        let bytes = compute::quantize_q4_k(&row);
+        let install = |arch: &ArchConfig| {
+            walk_one(
+                "blk.0.ssm_out.weight",
+                &[cols as u64, 1],
+                GGML_TYPE_Q4_K,
+                bytes.clone(),
+                arch,
+            )
+        };
+        let (entries, lossy) = install(&grouped);
+        assert_eq!(raw(&entries[0]).dtype, crate::DTYPE_GGUF_Q4_K);
+        assert_eq!(raw(&entries[0]).bytes, bytes);
+        assert!(lossy.is_empty());
+        let (entries, lossy) = install(&tiled);
+        assert_eq!(raw(&entries[0]).dtype, crate::DTYPE_GGUF_Q8_0);
+        assert_eq!(lossy.len(), 1);
     }
 }

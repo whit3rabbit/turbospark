@@ -979,11 +979,12 @@ pub fn compare_page(ix: &LabIndex, p: &Params) -> String {
             all.push(s);
         }
     }
-    let verdicts: Vec<&VerdictRow> = ix
+    let mut verdicts: Vec<&VerdictRow> = ix
         .verdicts
         .iter()
         .filter(|v| names.contains(&v.experiment))
         .collect();
+    sort_verdicts(&mut verdicts, p);
     if !verdicts.is_empty() {
         body.push_str("<h2>Verdict board</h2>");
         body.push_str(&verdict_table(&verdicts, p, "/compare", true));
@@ -1032,6 +1033,21 @@ pub fn compare_page(ix: &LabIndex, p: &Params) -> String {
     shell("compare - TurboSpark Lab", "/", &body)
 }
 
+/// The order [`verdict_table`]'s headers ask for, newest first by default.
+fn sort_verdicts(rows: &mut [&VerdictRow], p: &Params) {
+    match p.sort.as_deref() {
+        Some("median") => rows.sort_by(|a, b| {
+            a.median
+                .unwrap_or(f64::NEG_INFINITY)
+                .total_cmp(&b.median.unwrap_or(f64::NEG_INFINITY))
+        }),
+        _ => rows.sort_by_key(|v| v.ts_ms),
+    }
+    if p.desc() {
+        rows.reverse();
+    }
+}
+
 /// `/verdicts`: every paired A/B in the lab, filtered and sorted.
 pub fn verdicts_page(ix: &LabIndex, p: &Params) -> String {
     let mut rows: Vec<&VerdictRow> = ix
@@ -1055,17 +1071,7 @@ pub fn verdicts_page(ix: &LabIndex, p: &Params) -> String {
                 })
         })
         .collect();
-    match p.sort.as_deref() {
-        Some("median") => rows.sort_by(|a, b| {
-            a.median
-                .unwrap_or(f64::NEG_INFINITY)
-                .total_cmp(&b.median.unwrap_or(f64::NEG_INFINITY))
-        }),
-        _ => rows.sort_by_key(|v| v.ts_ms),
-    }
-    if p.desc() {
-        rows.reverse();
-    }
+    sort_verdicts(&mut rows, p);
     let mut body = format!(
         "<h1>Verdicts</h1><div class=\"meta\">{} of {} paired A/Bs. A WIN or LOSS needs 3 clean pairs over the effect floor; NOISE is a result, INCONCLUSIVE is not.</div>",
         rows.len(),
@@ -1088,6 +1094,11 @@ pub fn sweeps_page(ix: &LabIndex, p: &Params) -> String {
                 && p.model
                     .as_ref()
                     .is_none_or(|m| s.model.as_deref() == Some(m))
+                && p.chip.as_ref().is_none_or(|c| {
+                    ix.experiments
+                        .get(&s.experiment)
+                        .is_some_and(|e| e.summary.chips.contains(c))
+                })
                 && since_ok(s.ts_ms, &p.since)
                 && p.q
                     .as_ref()

@@ -583,8 +583,9 @@ pub fn chain_capture_cmd(mut args: crate::args::Args) -> Result<(), String> {
 
 /// Round costs measured in an experiment's speculative runs (L7):
 /// `ledger:EXPERIMENT`, optionally `@FLAGS` (a `round_cost` flags label such
-/// as `TURBOSPARK_INT4_MMA8=1`, default `default`) and `#KV` (one KV
-/// bucket, default all). Measured depths are exact; the rest sit on the
+/// as `TURBOSPARK_INT4_MMA8=1`, default `default`), `~SOURCE` (one drafter or
+/// install of a mixed experiment, `round_cost::select`) and `#KV` (one KV
+/// bucket, default all), in that order. Measured depths are exact; the rest sit on the
 /// line through them and the source says which.
 pub fn ledger_costs(spec: &str, max_depth: usize) -> Result<CostTable, String> {
     let rest = spec.trim_start_matches("ledger:");
@@ -595,13 +596,14 @@ pub fn ledger_costs(spec: &str, max_depth: usize) -> Result<CostTable, String> {
         ),
         None => (rest, None),
     };
+    let (rest, source) = rest.split_once('~').unwrap_or((rest, ""));
     let (experiment, flags) = rest.split_once('@').unwrap_or((rest, "default"));
     let ledger = crate::ledger::Ledger::open(&crate::paths::experiment_dir(
         &crate::paths::lab_dir(),
         experiment,
     )?)?;
     let records = ledger.of_kind("round_cost")?;
-    let measured = crate::round_cost::by_depth(&records, flags, kv);
+    let measured = crate::round_cost::by_depth(&records, flags, kv, source)?;
     let ms_per_round = crate::round_cost::fill(&measured, max_depth.max(2))?;
     Ok(CostTable {
         name: spec.to_string(),
@@ -616,14 +618,14 @@ pub fn ledger_costs(spec: &str, max_depth: usize) -> Result<CostTable, String> {
     })
 }
 
-/// One `--costs` entry: a built-in table or `ledger:EXP[@FLAGS][#KV]`.
+/// One `--costs` entry: a built-in table or `ledger:EXP[@FLAGS][~SOURCE][#KV]`.
 pub fn cost_table(name: &str, depth: usize) -> Result<CostTable, String> {
     match name {
         "flag_off" => Ok(flag_off()),
         "flag_on" => Ok(flag_on()),
         other if other.starts_with("ledger:") => ledger_costs(other, depth),
         other => Err(format!(
-            "--costs {other:?}: flag_off, flag_on or ledger:EXPERIMENT[@FLAGS][#KV_BUCKET]"
+            "--costs {other:?}: flag_off, flag_on or ledger:EXPERIMENT[@FLAGS][~SOURCE][#KV_BUCKET]"
         )),
     }
 }

@@ -50,8 +50,9 @@ use self::sse::{
 };
 use crate::guardrails::run_guarded;
 use crate::handler::{
-    error_response, plan, reasoning_effort, request_id, stream_blocking, tool_names, AppState,
-    GenError, Piece, ToolSet,
+    error_response, merge_degradation, openai_request_warnings, plan_off_worker, reasoning_effort,
+    request_id, stream_blocking, tool_names, unsupported_request_field, AppState, GenError, Piece,
+    Planned, ToolSet,
 };
 
 const SSE_KEEP_ALIVE: Duration = Duration::from_secs(15);
@@ -83,11 +84,21 @@ pub async fn responses(
         Ok(r) => r,
         Err(e) => return error_response(StatusCode::BAD_REQUEST, e),
     };
+    // The rule `/v1/chat/completions` applies: a field this server cannot
+    // honour is refused, never dropped.
+    if let Some(message) = unsupported_request_field(&chat_request) {
+        return error_response(StatusCode::BAD_REQUEST, message);
+    }
+    // Reserved before the plan, so a refused request costs no tokenizing, and
+    // before either branch: a streaming 200 cannot turn into a 429.
+    let ticket = match crate::queue::reserve(model.as_ref()) {
+        Ok(ticket) => ticket,
+        Err(crate::queue::QueueFull) => return crate::handler::queue_full_response(),
+    };
     // Planned here, before ANY of the three paths below (non-streaming, live
     // streaming, buffered/guarded streaming) are chosen. Without this, only
-    // the live streaming path validated its own request (`stream_response`'s
-    // internal `plan` call below) -- the non-streaming path went straight to
-    // `run_guarded`, whose OWN `plan` call exists for the retry turn and maps
+    // the live streaming path validated its own request -- the non-streaming
+    // path went straight to `run_guarded`, whose OWN `plan` call exists for the retry turn and maps
     // a failure to `GenError::Join` (a 500) on the reasoning that `plan`
     // already succeeded on the caller's request by the time it is reached
     // (`crates/server/CLAUDE.md`'s guardrails Gotcha). That reasoning does
@@ -96,25 +107,26 @@ pub async fn responses(
     // A malformed request (a bad `reasoning_effort`, a system turn at index
     // > 0, a remote image URL) must 400 like it does on those two endpoints,
     // not 500.
-    if let Err(e) = plan(&model, &chat_request) {
-        return error_response(StatusCode::BAD_REQUEST, e);
-    }
+    let (chat_request, planned) = plan_off_worker(&model, chat_request).await;
+    let planned = match planned {
+        Ok(p) => p,
+        Err(e) => return error_response(StatusCode::BAD_REQUEST, e),
+    };
     let tools = tool_names(&chat_request);
     let effort = reasoning_effort(&chat_request, model.default_reasoning())
         .unwrap_or_else(|_| model.default_reasoning());
     let streaming = request.stream.unwrap_or(false);
-    let degraded = responses_warnings(&request, streaming && may_produce_reasoning(&model, effort));
+    let degraded = merge_degradation(
+        responses_warnings(&request, streaming && may_produce_reasoning(&model, effort)),
+        openai_request_warnings(&chat_request),
+    );
     let request_model = request.model.clone();
     let cancel = crate::cancel::new_cancel();
-    // Reserved before either branch: a streaming 200 cannot turn into a 429.
-    let ticket = match crate::queue::reserve(model.as_ref()) {
-        Ok(ticket) => ticket,
-        Err(crate::queue::QueueFull) => return crate::handler::queue_full_response(),
-    };
 
     let mut response = if streaming {
         stream_response(
             model,
+            planned,
             chat_request,
             tools,
             effort,
@@ -123,6 +135,8 @@ pub async fn responses(
             ticket,
         )
     } else {
+        // `run_guarded` plans again once admitted.
+        drop(planned);
         // Set if THIS future is dropped (client gone) before `run_guarded`
         // resolves; defused right after, whatever it returned (Gotcha 25).
         let mut guard = crate::cancel::CancelGuard::new(cancel.clone());
@@ -149,6 +163,7 @@ pub async fn responses(
 #[allow(clippy::too_many_arguments)]
 fn stream_response(
     model: AppState,
+    planned: Planned,
     chat_request: ChatCompletionRequest,
     tools: ToolSet,
     effort: ReasoningEffort,
@@ -166,11 +181,6 @@ fn stream_response(
             ticket,
         );
     }
-    let planned = match plan(&model, &chat_request) {
-        Ok(p) => p,
-        Err(e) => return error_response(StatusCode::BAD_REQUEST, e),
-    };
-
     let (tx, rx) = tokio::sync::mpsc::channel::<Event>(crate::cancel::STREAM_BACKLOG);
     let id = request_id("resp_");
     let model_name = request_model;

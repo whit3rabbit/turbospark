@@ -22,6 +22,8 @@ use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 mod agent;
 #[path = "../daemon.rs"]
 mod daemon;
+#[path = "../pid_identity.rs"]
+mod pid_identity;
 #[path = "../ui/mod.rs"]
 mod ui;
 
@@ -138,6 +140,9 @@ enum Cmd {
     /// gemini, grok, hermes, openclaw, dsh
     #[command(disable_help_flag = true, after_help = LAUNCH_AFTER_HELP)]
     Launch {
+        // Hyphens too, so that `launch --help` arrives here. clap's own help
+        // flag would also take the one in `launch claude --help`.
+        #[arg(allow_hyphen_values = true)]
         agent: String,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -270,7 +275,7 @@ skips the question). Every turbospark-check flag works here: run
 const LAUNCH_AFTER_HELP: &str = "\
 Examples:
   turbospark launch claude --model qwen3.6
-  turbospark launch codex --model gemma4 -- --full-auto
+  turbospark launch codex --model gemma4 -- --sandbox read-only
   turbospark qwen3.6 claude                     the same, model first
 
 --model starts (or restarts) the background server on that model.
@@ -477,7 +482,25 @@ fn or_fail(result: Result<(), String>) -> ExitCode {
     }
 }
 
+/// An agent launch: the agent's own status, or 1 when it never started.
+fn agent_exit(result: Result<i32, String>) -> ExitCode {
+    match result {
+        Ok(code) => exit_code_of(code),
+        Err(e) => or_fail(Err(e)),
+    }
+}
+
 // ---------------------------------------------------------------- commands
+
+fn launch_help() -> ExitCode {
+    let mut command = Cli::command().styles(styles());
+    // Gives the subcommand its full name for the usage line.
+    command.build();
+    if let Some(launch) = command.find_subcommand_mut("launch") {
+        let _ = launch.print_help();
+    }
+    ExitCode::SUCCESS
+}
 
 fn handle_image(args: &[String]) -> ExitCode {
     let mut image_args = Vec::with_capacity(args.len() + 2);
@@ -529,7 +552,7 @@ fn handle_start(args: &[String]) -> ExitCode {
     if let Some(first) = args.first() {
         if agent::is_agent(first) {
             let rest = models::rewrite_model_flags(&args[1..]);
-            return or_fail(agent::start_agent(first, &rest));
+            return agent_exit(agent::start_agent(first, &rest));
         }
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
@@ -541,7 +564,15 @@ fn handle_start(args: &[String]) -> ExitCode {
         // endpoints a client needs.
         return server::status(false);
     }
-    or_fail(result)
+    or_fail(result.map(|_| ()))
+}
+
+fn handle_restart(args: &[String]) -> ExitCode {
+    // Before the server is stopped, not by the one started in its place.
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        return peer("turbospark-server", &["--help".to_string()]);
+    }
+    or_fail(daemon::restart(&models::rewrite_model_flags(args)))
 }
 
 /// Edit distance, for "did you mean" on an unknown command.
@@ -659,17 +690,20 @@ fn main() -> ExitCode {
         Cmd::Serve(p) => peer("turbospark-server", &models::rewrite_model_flags(&p.args)),
         Cmd::Start(p) => handle_start(&p.args),
         Cmd::Stop => or_fail(daemon::stop()),
-        Cmd::Restart(p) => or_fail(daemon::restart(&models::rewrite_model_flags(&p.args))),
+        Cmd::Restart(p) => handle_restart(&p.args),
         Cmd::Status { json } => server::status(json),
         Cmd::Ps { json } => server::ps(json),
         Cmd::Launch { agent: name, args } => {
+            if name == "--help" || name == "-h" {
+                return launch_help();
+            }
             if !agent::is_agent(&name) {
                 ui::error(&format!(
                     "unknown agent {name:?}. `turbospark launch --help` lists them."
                 ));
                 return ExitCode::from(2);
             }
-            or_fail(agent::start_agent(
+            agent_exit(agent::start_agent(
                 &name,
                 &models::rewrite_model_flags(&args),
             ))
@@ -753,6 +787,16 @@ mod tests {
             panic!("image did not parse");
         };
         assert_eq!(p.args, ["--help"]);
+    }
+
+    #[test]
+    fn help_after_the_agent_name_is_the_agents_own() {
+        let cli = Cli::try_parse_from(["turbospark", "launch", "claude", "--help"]).unwrap();
+        let Some(Cmd::Launch { agent, args }) = cli.command else {
+            panic!("launch did not parse");
+        };
+        assert_eq!(agent, "claude");
+        assert_eq!(args, ["--help"]);
     }
 
     #[test]

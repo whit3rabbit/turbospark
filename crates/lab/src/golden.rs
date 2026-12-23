@@ -108,9 +108,10 @@ fn unfinished() -> Reply {
     }
 }
 
-/// The text up to the first end marker a chat template uses.
+/// The text up to the first end marker a chat template uses. A fallback:
+/// `functional::judge` has already cut at the tokenizer's own stop ids.
 fn first_turn(text: &str) -> &str {
-    const END: [&str; 9] = [
+    const END: [&str; 13] = [
         "<|im_end|>",
         "<|eot_id|>",
         "<end_of_turn>",
@@ -120,6 +121,11 @@ fn first_turn(text: &str) -> &str {
         "</s>",
         "<|end_message|>",
         "<|content_model_end_sampling|>",
+        "<turn|>",
+        "<|eot|>",
+        "<|end_of_text|>",
+        // DeepSeek and Spark spell theirs with U+FF5C bars and U+2581 gaps.
+        "<\u{ff5c}end\u{2581}of\u{2581}sentence\u{ff5c}>",
     ];
     let cut = END
         .iter()
@@ -221,6 +227,23 @@ mod tests {
             visible_reply("Paris<|im_end|>a</think>London").answer,
             "Paris"
         );
+    }
+
+    #[test]
+    fn an_invented_later_turn_is_cut_for_every_end_mark() {
+        for end in [
+            "<turn|>",
+            "<|eot|>",
+            "<|end_of_text|>",
+            "<\u{ff5c}end\u{2581}of\u{2581}sentence\u{ff5c}>",
+        ] {
+            let later = format!("7{end}\n391");
+            assert_eq!(visible_reply(&later).answer, "7", "{end}");
+        }
+        // Gemma 4's invented turn opens a thought it may never close.
+        let r = visible_reply("391<turn|>\n<|turn>model\n<|channel>thought\nx");
+        assert_eq!(r.answer, "391");
+        assert!(!r.think_leak);
     }
 
     #[test]

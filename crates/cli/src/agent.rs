@@ -138,9 +138,10 @@ fn build_codex_launch(
     // a `[model_providers.<id>]` config table. The `-c` overrides below are
     // that table spelled on the command line, so `~/.codex/config.toml` is
     // never touched and there is nothing to restore afterwards. Values are
-    // parsed as TOML, so string values carry their own quotes. `wire_api`
-    // is "chat" because `/v1/chat/completions` is the wire this server
-    // exercises end to end.
+    // parsed as TOML, so string values carry their own quotes. Codex
+    // speaks only the Responses API since it dropped `wire_api = "chat"`. Its
+    // web search and multi-agent tools are not function tools, and the server
+    // refuses a request that carries any other kind.
     let mut args = vec![
         "-c".to_string(),
         "model_provider=\"turbospark\"".to_string(),
@@ -151,7 +152,11 @@ fn build_codex_launch(
         "-c".to_string(),
         "model_providers.turbospark.env_key=\"TURBOSPARK_API_KEY\"".to_string(),
         "-c".to_string(),
-        "model_providers.turbospark.wire_api=\"chat\"".to_string(),
+        "model_providers.turbospark.wire_api=\"responses\"".to_string(),
+        "-c".to_string(),
+        "web_search=\"disabled\"".to_string(),
+        "-c".to_string(),
+        "features.multi_agent=false".to_string(),
     ];
     if let Some(id) = model_id {
         // Ours first, so an agent-side `-m` in the passthrough args wins.
@@ -312,7 +317,8 @@ fn ensure_server(
     model_path: Option<&Path>,
     port_override: Option<u16>,
 ) -> Result<ServerTarget, String> {
-    if let Some(running) = daemon::running_server() {
+    let running = daemon::running_server();
+    if let Some(running) = &running {
         let same_model = match (model_path, &running.model) {
             (None, _) => true,
             (Some(want), Some(have)) => catalog::resolve_model_arg(have) == want,
@@ -322,25 +328,13 @@ fn ensure_server(
             if !http_health_ok(running.port) {
                 // Alive per its pid file but not answering yet: still
                 // opening. The wait loop below watches the same pid.
-                wait_for_server(running.port)?;
+                wait_for_server(running.port, daemon::get_running_pid())?;
             }
             return Ok(ServerTarget {
                 port: running.port,
                 model_id: running.model.as_deref().and_then(model_id_of),
             });
         }
-        // Serving something else. A server that silently kept the old model
-        // would launch the agent against the wrong weights, so restart on
-        // the same port and say why.
-        let have = running
-            .model
-            .clone()
-            .unwrap_or_else(|| "(no model)".to_string());
-        let want = model_path
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "(none)".to_string());
-        println!("restarting turbospark server to serve {want} (was serving {have}) ...");
-        daemon::stop().map_err(|e| format!("stopping the previous server: {e}"))?;
     }
 
     let want = model_path.ok_or_else(|| {
@@ -348,31 +342,48 @@ fn ensure_server(
          e.g. turbospark start claude --model gemma4"
             .to_string()
     })?;
-    let mut server_args = vec!["--model".to_string(), want.display().to_string()];
-    if let Some(port) = port_override {
-        server_args.push("--port".to_string());
-        server_args.push(port.to_string());
+    let old_port = running.as_ref().map(|s| s.port);
+    let port = port_override.or(old_port).unwrap_or(8080);
+    if let Some(running) = &running {
+        // On another port the check below can be made while the old server
+        // still runs, so a refusal does not leave the user without one.
+        if port != running.port && http_health_ok(port) {
+            return Err(unverified_listener_error(port));
+        }
+        // Serving something else. A server that silently kept the old model
+        // would launch the agent against the wrong weights, so restart on
+        // the same port and say why.
+        println!(
+            "restarting turbospark server on port {port} to serve {} (was serving {}); \
+             its other options are not carried over ...",
+            want.display(),
+            running.model.as_deref().unwrap_or("(no model)")
+        );
+        daemon::stop().map_err(|e| format!("stopping the previous server: {e}"))?;
     }
+    let server_args = [
+        "--model".to_string(),
+        want.display().to_string(),
+        "--port".to_string(),
+        port.to_string(),
+    ];
     // No daemon of ours is running, so anything answering /health here is a
     // listener we cannot verify (on a shared machine, another user's
     // process). The server binds only after opening the model, so without
     // this check wait_for_server would accept that listener within the first
     // poll and hand it the agent's prompts and code context. Refuse instead.
-    let port = port_override.unwrap_or(8080);
     if http_health_ok(port) {
         return Err(unverified_listener_error(port));
     }
-    if let Err(e) = daemon::start(&server_args) {
+    let pid = daemon::start(&server_args).map_err(|e| {
         // A listener that appeared after the check above is still not ours.
         if http_health_ok(port) {
-            return Err(format!("{e}\n{}", unverified_listener_error(port)));
+            return format!("{e}\n{}", unverified_listener_error(port));
         }
-        return Err(e);
-    }
-    let port = daemon::running_server()
-        .map(|s| s.port)
-        .unwrap_or(port_override.unwrap_or(8080));
-    wait_for_server(port)?;
+        e
+    })?;
+    let port = daemon::running_server().map_or(port, |s| s.port);
+    wait_for_server(port, Some(pid))?;
     Ok(ServerTarget {
         port,
         model_id: want.file_name().map(|n| n.to_string_lossy().into_owned()),
@@ -387,8 +398,24 @@ fn unverified_listener_error(port: u16) -> String {
     )
 }
 
-fn wait_for_server(port: u16) -> Result<(), String> {
-    let pid = daemon::get_running_pid();
+/// Whether the server `pid` has ended. One this process started is its child,
+/// and until it is waited for it stays a zombie that `kill(pid, 0)` still
+/// calls alive.
+#[cfg(unix)]
+fn server_exited(pid: i32) -> bool {
+    let mut status = 0;
+    // SAFETY: `status` is a valid int to write to. WNOHANG does not block, and
+    // a pid that is not our child only gives ECHILD.
+    let waited = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+    waited == pid || !daemon::is_pid_alive(pid)
+}
+
+#[cfg(not(unix))]
+fn server_exited(pid: i32) -> bool {
+    !daemon::is_pid_alive(pid)
+}
+
+fn wait_for_server(port: u16, pid: Option<i32>) -> Result<(), String> {
     let started = Instant::now();
     let mut last_report = Instant::now();
     loop {
@@ -396,7 +423,7 @@ fn wait_for_server(port: u16) -> Result<(), String> {
             return Ok(());
         }
         if let Some(pid) = pid {
-            if !daemon::is_pid_alive(pid) {
+            if server_exited(pid) {
                 return Err(format!(
                     "turbospark-server exited during startup (port {port}).\n\
                      Last log output:\n{}",
@@ -530,8 +557,9 @@ fn print_plan(agent: &str, flags: &LaunchFlags, model_path: Option<&Path>) -> Re
 ///
 /// `extra_args` are the arguments after the agent name: the launcher's own
 /// `--model`/`--port`/`--dry-run` are intercepted, `--` ends interception,
-/// and everything else passes through to the agent.
-pub fn start_agent(agent: &str, extra_args: &[String]) -> Result<(), String> {
+/// and everything else passes through to the agent. Returns the agent's exit
+/// status, or an error when it did not start.
+pub fn start_agent(agent: &str, extra_args: &[String]) -> Result<i32, String> {
     if !is_agent(agent) {
         return Err(format!(
             "unknown agent '{agent}'. Supported agents: {}",
@@ -542,6 +570,11 @@ pub fn start_agent(agent: &str, extra_args: &[String]) -> Result<(), String> {
     let model_path = flags.model.as_deref().map(catalog::resolve_model_arg);
     if let (Some(alias), Some(path)) = (flags.model.as_deref(), model_path.as_deref()) {
         if !path.is_dir() {
+            if let Some(message) =
+                catalog::not_connected_message(alias, catalog::ModelModality::Text)
+            {
+                return Err(message);
+            }
             return Err(format!(
                 "no such install: {alias} (resolved to {})",
                 path.display()
@@ -549,7 +582,16 @@ pub fn start_agent(agent: &str, extra_args: &[String]) -> Result<(), String> {
         }
     }
     if flags.dry_run {
-        return print_plan(agent, &flags, model_path.as_deref());
+        print_plan(agent, &flags, model_path.as_deref())?;
+        return Ok(0);
+    }
+    // Before the server: opening a model for an agent that is not there would
+    // be minutes of work for nothing.
+    if which(agent).is_none() {
+        return Err(format!(
+            "'{agent}' was not found in PATH. Install it first: {}",
+            install_hint(agent)
+        ));
     }
 
     let target = ensure_server(model_path.as_deref(), flags.port)?;
@@ -571,13 +613,6 @@ pub fn start_agent(agent: &str, extra_args: &[String]) -> Result<(), String> {
     if let Some(id) = &target.model_id {
         println!("  model: {id}");
     }
-    if which(&plan.program).is_none() {
-        println!();
-        println!("'{}' command was not found in PATH.", plan.program);
-        println!("Install it first:");
-        println!("    {}", install_hint(agent));
-        return Ok(());
-    }
 
     let mut cmd = Command::new(&plan.program);
     cmd.args(&plan.args);
@@ -588,10 +623,7 @@ pub fn start_agent(agent: &str, extra_args: &[String]) -> Result<(), String> {
     let status = cmd
         .status()
         .map_err(|e| format!("failed to launch {}: {e}", plan.program))?;
-    if !status.success() {
-        return Err(format!("{agent} exited with status {status}"));
-    }
-    Ok(())
+    Ok(super::status_code(status))
 }
 
 #[cfg(test)]
@@ -681,13 +713,44 @@ mod tests {
         assert!(joined.contains("model_provider=\"turbospark\""), "{joined}");
         assert!(joined.contains("model_providers.turbospark.base_url=\"http://127.0.0.1:8080/v1\""));
         assert!(joined.contains("model_providers.turbospark.env_key=\"TURBOSPARK_API_KEY\""));
-        assert!(joined.contains("model_providers.turbospark.wire_api=\"chat\""));
+        assert!(joined.contains("model_providers.turbospark.wire_api=\"responses\""));
+        // The server refuses any tool that is not a function.
+        assert!(joined.contains("-c web_search=\"disabled\""));
+        assert!(joined.contains("-c features.multi_agent=false"));
         // -m precedes the passthrough so an agent-side -m can override it.
         assert_eq!(plan.args[plan.args.len() - 2], "-m");
         assert_eq!(plan.args[plan.args.len() - 1], "gemma4.gturbo");
         assert!(plan
             .env
             .contains(&("TURBOSPARK_API_KEY".to_string(), "local".to_string())));
+    }
+
+    /// Codex drops config values between versions, and a dropped one stops it
+    /// at startup. Needs `codex` on PATH, so it is opt-in.
+    #[test]
+    #[ignore = "needs the codex CLI on PATH"]
+    fn installed_codex_loads_the_plan() {
+        let plan = build_launch(
+            "codex",
+            "http://127.0.0.1:8080",
+            None,
+            "local",
+            &inherited(&[]),
+        );
+        let home = std::env::temp_dir().join(format!("codex-plan-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let output = Command::new(&plan.program)
+            .args(&plan.args)
+            .args(["features", "list"])
+            .env("CODEX_HOME", &home)
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[test]

@@ -10,6 +10,9 @@ use audio::tts::megatts3::{
 use audio::Waveform;
 use catalog::Store;
 
+#[path = "../out_path.rs"]
+mod out_path;
+
 const USAGE: &str = "\
 turbospark-clone: clone a voice from a short recording and speak new English text
 
@@ -375,6 +378,11 @@ fn synthesize_metal(
 }
 
 fn speak(options: &SpeakOptions) -> Result<(), Error> {
+    // Writing over the reference would lose the only copy of the recording.
+    if out_path::same_file(&options.output, &options.reference) {
+        return Err(Error::Usage("--output must differ from --reference".into()));
+    }
+    out_path::check(&options.output).map_err(Error::Failed)?;
     let reference = load_reference(&options.reference)?;
     let model = resolve_model(&options.model)?;
     let params = SynthParams {

@@ -577,12 +577,13 @@ impl DiffusionHead {
             let mut c_silu = c.clone();
             ops::silu(&mut c_silu);
             let mods = block.ada.run(&c_silu, frames);
-            let seg = |i: usize| &mods[i * dim..(i + 1) * dim];
-            let (sa, ca, ga, sm, cm, gm) = (seg(0), seg(1), seg(2), seg(3), seg(4), seg(5));
+            // Each frame has its own shift, scale and gate because the
+            // conditioning differs per frame. `i` indexes `[frames, dim]`.
+            let seg = |part: usize, i: usize| mods[i / dim * 6 * dim + part * dim + i % dim];
             let mut h = x.clone();
             dit_norm(&mut h, frames, dim, self.eps);
             for i in 0..frames * dim {
-                h[i] = h[i] * (1.0 + ca[i % dim]) + sa[i % dim];
+                h[i] = h[i] * (1.0 + seg(1, i)) + seg(0, i);
             }
             let mut q = block.q.run(&h, frames);
             let mut k = block.k.run(&h, frames);
@@ -635,41 +636,30 @@ impl DiffusionHead {
                 }
             }
             let out = block.o.run(&merged, frames);
-            for (xv, (ov, g)) in x.iter_mut().zip(out.iter().zip(ga.iter().cycle())) {
-                *xv += ov * g;
+            for (i, (xv, ov)) in x.iter_mut().zip(&out).enumerate() {
+                *xv += ov * seg(2, i);
             }
             let mut h = x.clone();
             dit_norm(&mut h, frames, dim, self.eps);
             for i in 0..frames * dim {
-                h[i] = h[i] * (1.0 + cm[i % dim]) + sm[i % dim];
+                h[i] = h[i] * (1.0 + seg(4, i)) + seg(3, i);
             }
             let mut hidden = block.mlp.0.run(&h, frames);
             ops::gelu_erf(&mut hidden);
             let out = block.mlp.1.run(&hidden, frames);
-            for (xv, (ov, g)) in x.iter_mut().zip(out.iter().zip(gm.iter().cycle())) {
-                *xv += ov * g;
+            for (i, (xv, ov)) in x.iter_mut().zip(&out).enumerate() {
+                *xv += ov * seg(5, i);
             }
         }
         // Final layer.
         let mut c_silu = c.clone();
         ops::silu(&mut c_silu);
         let mods = self.final_ada.run(&c_silu, frames);
-        let mut shift = vec![0.0f32; dim];
-        let mut scale = vec![0.0f32; dim];
-        // The batch is one row; shift/scale come from frame 0.
-        shift
-            .iter_mut()
-            .zip(&mods[..dim])
-            .for_each(|(s, &m)| *s = m);
-        scale
-            .iter_mut()
-            .zip(&mods[dim..2 * dim])
-            .for_each(|(s, &m)| *s = m);
-        let _ = (&shift, &scale);
         let mut h = x.clone();
         dit_norm(&mut h, frames, dim, self.eps);
         for i in 0..frames * dim {
-            h[i] = h[i] * (1.0 + scale[i % dim]) + shift[i % dim];
+            let row = i / dim * 2 * dim + i % dim;
+            h[i] = h[i] * (1.0 + mods[row + dim]) + mods[row];
         }
         self.final_linear.run(&h, frames)
     }
@@ -1136,14 +1126,15 @@ impl DialogueSidon {
         cond
     }
 
+    /// The statistics hold one `[2 * latent_dim]` frame and repeat per frame.
     fn normalize_latents(&self, latents: &[f32]) -> Vec<f32> {
         if !self.config.latent_norm_initialized {
             return latents.to_vec();
         }
         latents
             .iter()
-            .zip(&self.config.latent_norm_mean)
-            .zip(&self.config.latent_norm_std)
+            .zip(self.config.latent_norm_mean.iter().cycle())
+            .zip(self.config.latent_norm_std.iter().cycle())
             .map(|((&v, &m), &s)| (v - m) / s)
             .collect()
     }
@@ -1154,8 +1145,8 @@ impl DialogueSidon {
         }
         latents
             .iter()
-            .zip(&self.config.latent_norm_mean)
-            .zip(&self.config.latent_norm_std)
+            .zip(self.config.latent_norm_mean.iter().cycle())
+            .zip(self.config.latent_norm_std.iter().cycle())
             .map(|((&v, &m), &s)| v * s + m)
             .collect()
     }

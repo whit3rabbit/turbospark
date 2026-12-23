@@ -89,6 +89,7 @@ pub fn parse_deepseek_vl2_config(json: &str) -> Result<ArchConfig, Gemma4Error> 
                 .into(),
         ));
     }
+    crate::config_checks::check_layer_count(num_layers)?;
     if hidden_size % num_heads != 0 {
         return Err(Gemma4Error::Config(format!(
             "hidden_size {hidden_size} is not divisible by num_attention_heads {num_heads}"

@@ -836,57 +836,70 @@ fn cam_forward(layer: &CamLayer, x: &[f32], frames: usize) -> Vec<f32> {
             y[oc * out_frames + t] = acc;
         }
     }
-    // Context: mean over time + segment pooling, then 1x1 relu sigmoid.
-    let mut context = vec![0.0f32; layer.bn_channels];
-    for c in 0..layer.bn_channels {
-        context[c] =
-            h[c * out_frames..(c + 1) * out_frames].iter().sum::<f32>() / out_frames as f32;
-    }
-    // Segment pooling: the reference zero-pads the tail to a whole
-    // number of segments, so every segment mean divides by seg_len.
-    let seg_len = 100;
-    let n_segs = out_frames.div_ceil(seg_len);
-    for c in 0..layer.bn_channels {
-        let mut seg_pool = vec![0.0f32; out_frames];
-        for s in 0..n_segs {
-            let start = s * seg_len;
-            let end = (start + seg_len).min(out_frames);
-            let mut acc = 0.0f32;
-            for t in start..end {
-                acc += h[c * out_frames + t];
-            }
-            let mean = acc / seg_len as f32;
-            seg_pool[start..end].fill(mean);
-        }
-        context[c] += seg_pool.iter().sum::<f32>() / out_frames as f32;
-    }
-    // context [bn_channels] -> linear1 (bn/2) -> relu -> linear2 (out)
-    // -> sigmoid, broadcast over time.
-    let mid = layer.bn_channels / 2;
-    let mut ctx = vec![0.0f32; mid];
-    for (oc, w_row) in layer
-        .cam_linear1
-        .chunks_exact(layer.bn_channels)
-        .enumerate()
-    {
-        let mut acc = layer.cam_linear1_bias[oc];
-        for (ic, w) in w_row.iter().enumerate() {
-            acc += w * context[ic];
-        }
-        ctx[oc] = acc.max(0.0);
-    }
-    let mut m = vec![0.0f32; layer.out_channels];
-    for (oc, w_row) in layer.cam_linear2.chunks_exact(mid).enumerate() {
-        let mut acc = layer.cam_linear2_bias[oc];
-        for (ic, w) in w_row.iter().enumerate() {
-            acc += w * ctx[ic];
-        }
-        m[oc] = 1.0 / (1.0 + (-acc).exp());
-    }
-    for (oc, m_value) in m.iter().enumerate() {
-        for t in 0..out_frames {
-            y[oc * out_frames + t] *= m_value;
-        }
-    }
+    apply_cam_gate(
+        &mut y,
+        &h,
+        out_frames,
+        (&layer.cam_linear1, &layer.cam_linear1_bias),
+        (&layer.cam_linear2, &layer.cam_linear2_bias),
+    );
     y
+}
+
+/// The gate half of `CAMLayer`: `sigmoid(linear2(relu(linear1(mean(x) +
+/// seg_pooling(x)))))`, multiplied into `y`. `x` is the layer input `[bn,
+/// frames]`, `y` the local conv output `[out, frames]`, both channel-major.
+/// The pooled context is constant inside a 100-frame segment, so there is
+/// one gate per segment and channel, never one for the whole clip.
+pub(crate) fn apply_cam_gate(
+    y: &mut [f32],
+    x: &[f32],
+    frames: usize,
+    linear1: (&[f32], &[f32]),
+    linear2: (&[f32], &[f32]),
+) {
+    const SEG_LEN: usize = 100;
+    let bn = x.len() / frames;
+    let mid = linear1.1.len();
+    let means: Vec<f32> = x
+        .chunks_exact(frames)
+        .map(|row| row.iter().sum::<f32>() / frames as f32)
+        .collect();
+    for start in (0..frames).step_by(SEG_LEN) {
+        let end = (start + SEG_LEN).min(frames);
+        // The reference zero-pads the tail segment, so every segment mean
+        // divides by the full segment length.
+        let context: Vec<f32> = x
+            .chunks_exact(frames)
+            .zip(&means)
+            .map(|(row, mean)| mean + row[start..end].iter().sum::<f32>() / SEG_LEN as f32)
+            .collect();
+        let hidden: Vec<f32> = linear1
+            .0
+            .chunks_exact(bn)
+            .zip(linear1.1)
+            .map(|(row, bias)| {
+                let mut acc = *bias;
+                for (w, c) in row.iter().zip(&context) {
+                    acc += w * c;
+                }
+                acc.max(0.0)
+            })
+            .collect();
+        for ((row, bias), out) in linear2
+            .0
+            .chunks_exact(mid)
+            .zip(linear2.1)
+            .zip(y.chunks_exact_mut(frames))
+        {
+            let mut acc = *bias;
+            for (w, h) in row.iter().zip(&hidden) {
+                acc += w * h;
+            }
+            let gate = 1.0 / (1.0 + (-acc).exp());
+            for v in &mut out[start..end] {
+                *v *= gate;
+            }
+        }
+    }
 }

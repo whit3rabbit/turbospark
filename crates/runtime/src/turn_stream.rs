@@ -625,4 +625,19 @@ mod tests {
         assert!(s.finish(&mut |e| sink.push(e)).is_ok());
         assert!(sink.is_empty());
     }
+
+    #[test]
+    fn a_call_cut_off_by_the_budget_is_released_at_finish() {
+        // No closing marker ever arrives, so `finish` is the only place this
+        // text can still reach the reply.
+        let tok = fixture("GemmaTokenizer");
+        let mut split = splitter(&tok, &["f"], ReasoningEffort::Off);
+        let mut events = Vec::new();
+        let body = "call:f{x:";
+        let mut inputs = vec![delta(tok.tool_call_start_id, "")];
+        inputs.extend(tok.encode(body, false).into_iter().map(|id| delta(id, "")));
+        feed_all(&mut split, &mut events, &inputs);
+        assert!(split.finish(&mut |e| events.push(e)).is_err());
+        assert_eq!(events, [TurnEvent::ReleasedToolSpan(body.into())]);
+    }
 }

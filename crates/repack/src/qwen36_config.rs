@@ -1324,6 +1324,7 @@ fn parse_qwen_family_config(json: &str, family: ModelFamily) -> Result<ArchConfi
         )));
     }
 
+    crate::config_checks::refuse_scaled_rope(tc, &["default", "mrope"])?;
     // Flat here, unlike Gemma's per-attention-kind sub-objects. The
     // partial rotary factor is duplicated at the text_config top level;
     // prefer the rope object and fall back to it.

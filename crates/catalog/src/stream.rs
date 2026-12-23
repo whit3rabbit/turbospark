@@ -42,11 +42,14 @@ pub(crate) fn range_source(
     }
 }
 
+/// The folder of completed network ranges inside an install being streamed.
+pub(crate) const DOWNLOAD_CACHE_DIR: &str = ".download-cache";
+
 /// Immutable repository URLs can safely retain completed network ranges
 /// between failed walks. Floating branches must never reuse cached bytes.
 pub(crate) fn immutable_download_cache(dir: &Path, repo: &RepoRef) -> Option<PathBuf> {
     (repo.revision.len() == 40 && repo.revision.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .then(|| dir.join(".download-cache"))
+        .then(|| dir.join(DOWNLOAD_CACHE_DIR))
 }
 
 fn download_cache_for_install(dir: &Path, repo: &RepoRef, disabled: bool) -> Option<PathBuf> {
@@ -72,6 +75,16 @@ fn check_cancelled(cancel: Option<&CancelFlag>) -> Result<(), String> {
     }
 }
 
+/// The error of a walk, as [`INSTALL_CANCELLED`] when its caller cancelled
+/// it. Every layer between a range read and here has turned its error into
+/// prose by then, so the flag, not the text, says which one this is.
+fn cancelled_walk<T>(result: Result<T, String>, cancel: Option<&CancelFlag>) -> Result<T, String> {
+    result.map_err(|error| match cancel {
+        Some(flag) if flag.is_cancelled() => INSTALL_CANCELLED.to_string(),
+        _ => error,
+    })
+}
+
 pub(crate) fn stream_gguf(
     plan: &InstallPlan,
     dir: &Path,
@@ -81,6 +94,30 @@ pub(crate) fn stream_gguf(
     cancel: Option<&CancelFlag>,
     selected_files: Option<&[String]>,
 ) -> Result<ArchConfig, String> {
+    let walked = walk_gguf(
+        plan,
+        dir,
+        client,
+        progress,
+        byte_progress,
+        cancel,
+        selected_files,
+    );
+    cancelled_walk(walked, cancel)
+}
+
+fn walk_gguf(
+    plan: &InstallPlan,
+    dir: &Path,
+    client: &Client,
+    progress: &mut impl FnMut(&str),
+    byte_progress: Option<&ByteProgressCallback>,
+    cancel: Option<&CancelFlag>,
+    selected_files: Option<&[String]>,
+) -> Result<ArchConfig, String> {
+    if crate::gguf_head_graft::restore_interrupted_graft(dir)? {
+        progress("an earlier pull stopped while adding its head; starting the install again");
+    }
     let file = plan
         .file
         .as_deref()
@@ -91,7 +128,7 @@ pub(crate) fn stream_gguf(
     let head = match (&plan.mtp, &plan.mtp_file) {
         (Some(repo), Some(head_file)) => Some((
             range_source(
-                repo.file_url(head_file),
+                client.pin_revision(repo, cancel)?.file_url(head_file),
                 byte_progress,
                 client,
                 cancel,
@@ -131,10 +168,13 @@ pub(crate) fn stream_gguf(
             "persistent range cache disabled; an interrupted download will fetch the source again",
         );
     }
+    // Only the URLs use the resolved commit. The cache and the resume identity
+    // above and below stay off for a floating row, as they were.
+    let weights = client.pin_revision(&plan.weights, cancel)?;
     let source = match selected_files {
         Some(files) => crate::gguf_source::load_selected(
             client,
-            &plan.weights,
+            &weights,
             file,
             files,
             byte_progress,
@@ -143,7 +183,7 @@ pub(crate) fn stream_gguf(
         )?,
         None => crate::gguf_source::load(
             client,
-            &plan.weights,
+            &weights,
             file,
             byte_progress,
             cancel,
@@ -176,15 +216,13 @@ pub(crate) fn stream_gguf(
         progress,
     );
     if let Some((source, label)) = &head {
-        // The trunk is complete, so its retained ranges are not needed, and
-        // left in place the graft would clone them with the install.
-        if let Some(trunk_cache) = &cache {
-            if trunk_cache.exists() {
-                std::fs::remove_dir_all(trunk_cache)
-                    .map_err(|e| format!("clearing {}: {e}", trunk_cache.display()))?;
-            }
-        }
-        crate::gguf_head_graft::graft_head_into(dir, dir, source, label, progress)?;
+        crate::gguf_head_graft::graft_onto_walked_trunk(
+            dir,
+            cache.as_deref(),
+            source,
+            label,
+            progress,
+        )?;
     }
     Ok(arch)
 }
@@ -219,9 +257,35 @@ pub(crate) fn stream_mlx(
     byte_progress: Option<&ByteProgressCallback>,
     cancel: Option<&CancelFlag>,
 ) -> Result<ArchConfig, String> {
+    let walked = walk_mlx(plan, dir, client, progress, byte_progress, cancel);
+    cancelled_walk(walked, cancel)
+}
+
+fn walk_mlx(
+    plan: &InstallPlan,
+    dir: &Path,
+    client: &Client,
+    progress: &mut impl FnMut(&str),
+    byte_progress: Option<&ByteProgressCallback>,
+    cancel: Option<&CancelFlag>,
+) -> Result<ArchConfig, String> {
     progress(PHASE_TRANSFER);
     let cache = download_cache_for_install(dir, &plan.weights, download_cache_disabled());
     check_cancelled(cancel)?;
+    // Every file of a repository is read at one commit, as in `walk_gguf`.
+    // The caller keeps the plan it passed, so the recorded revision and the
+    // cache above still follow the row.
+    let pin = |repo: &Option<RepoRef>| {
+        repo.as_ref()
+            .map(|repo| client.pin_revision(repo, cancel))
+            .transpose()
+    };
+    let plan = &InstallPlan {
+        weights: client.pin_revision(&plan.weights, cancel)?,
+        mtp: pin(&plan.mtp)?,
+        adapter: pin(&plan.adapter)?,
+        ..plan.clone()
+    };
     let config_text = String::from_utf8(client.get(&plan.weights.file_url("config.json"))?)
         .map_err(|e| format!("config.json is not UTF-8: {e}"))?;
     let config: serde_json::Value =
@@ -1639,6 +1703,30 @@ pub(crate) fn fetch_prefixed_shards(
 /// prefer one side of.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn stream_vision_sidecar(
+    weights: &RepoRef,
+    out_dir: &Path,
+    explicit_file: Option<&str>,
+    base_size: Option<u32>,
+    client: &Client,
+    progress: &mut impl FnMut(&str),
+    byte_progress: Option<&ByteProgressCallback>,
+    cancel: Option<&CancelFlag>,
+) -> Result<VisionConfig, String> {
+    let walked = walk_vision_sidecar(
+        weights,
+        out_dir,
+        explicit_file,
+        base_size,
+        client,
+        progress,
+        byte_progress,
+        cancel,
+    );
+    cancelled_walk(walked, cancel)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk_vision_sidecar(
     weights: &RepoRef,
     out_dir: &Path,
     explicit_file: Option<&str>,
@@ -3381,6 +3469,37 @@ mod tests {
             }
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    /// `main` can move while a walk runs, so shards and config must all come
+    /// from the commit it named first. The fixture serves files at that commit
+    /// only.
+    #[test]
+    fn a_floating_safetensors_pull_reads_every_file_at_one_commit() {
+        use crate::gguf_source::tests::{fixture_server, set_endpoint, ENDPOINT_LOCK};
+
+        let _lock = ENDPOINT_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (config, blob, _) = repack::synthetic_gemma4_unified_checkpoint(128, 6, 8);
+        let server = fixture_server(std::collections::BTreeMap::from([
+            ("config.json".to_string(), config.into_bytes()),
+            ("model.safetensors".to_string(), blob),
+        ]));
+        let (_reset, client) = set_endpoint(&server);
+        let dir = std::env::temp_dir().join(format!("tsp_floating_mlx_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut plan = probe_plan();
+        plan.weights = crate::hf::RepoRef::new("owner/model", "main");
+        plan.kind = crate::SourceKind::Mlx;
+        plan.vision_from_bytes = false;
+        let walked = crate::stream::stream_mlx(&plan, &dir, &client, &mut |_: &str| {}, None, None);
+        // Ranges of a floating row are still not kept.
+        let cached = dir.join(crate::stream::DOWNLOAD_CACHE_DIR).exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        walked.unwrap();
+        assert!(!cached);
     }
 
     /// The whole `stream_mlx` walk over a loopback `mage_vl` repo: the tower

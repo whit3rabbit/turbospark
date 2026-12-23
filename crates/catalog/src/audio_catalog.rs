@@ -1528,6 +1528,97 @@ impl AudioCatalog {
         Ok(path)
     }
 
+    /// The gate for opening an audio model by `path`: the full byte check of
+    /// the managed install at that folder, on This Mac or in a library, as
+    /// [`Self::verify_observed_with`] runs it. Returns the install's profile,
+    /// or `None` for a folder no install owns, which is the user's own model
+    /// and has no pin to check.
+    ///
+    /// Who owns the folder is asked before its contents are read, so a
+    /// damaged install is refused and never taken for a local model.
+    pub fn verify_opened(
+        &self,
+        store: &Store,
+        path: &Path,
+        env: &LocationEnv,
+        cancelled: &dyn Fn() -> bool,
+        on_progress: &mut dyn FnMut(&str, u64, u64),
+    ) -> Result<Option<&AudioProfile>, String> {
+        let Some(profile) = self.managed_profile_at(store, path, env)? else {
+            return Ok(None);
+        };
+        let verified =
+            self.verify_observed_with(store, &profile.identity, env, cancelled, on_progress)?;
+        // The check is by alias, so it can have covered another folder: a copy
+        // left here of an install that is now in a library, or a folder inside
+        // the install.
+        if folder_id(&verified) != folder_id(path) {
+            return Err(format!(
+                "this folder is not where {} is installed; open the installed model",
+                profile.identity.alias
+            ));
+        }
+        Ok(Some(profile))
+    }
+
+    /// The profile of the managed install whose folder is, or holds, `path`.
+    /// A managed folder with no profile is an error, since nothing pins it.
+    fn managed_profile_at(
+        &self,
+        store: &Store,
+        path: &Path,
+        env: &LocationEnv,
+    ) -> Result<Option<&AudioProfile>, String> {
+        let unpinned = || "managed audio model is not in the pinned catalog".to_string();
+        if path.starts_with(store.audio_models_dir()) {
+            return self
+                .entries()
+                .find(|p| store.audio_install_path(&p.identity.alias) == path)
+                .map(Some)
+                .ok_or_else(unpinned);
+        }
+        let opened = path.canonicalize().ok();
+        // The same folder under another spelling, or through a link.
+        if let Some(profile) = self.entries().find(|p| {
+            is_or_holds(
+                &store.audio_install_path(&p.identity.alias),
+                path,
+                opened.as_deref(),
+            )
+        }) {
+            return Ok(Some(profile));
+        }
+        // An older writer drops `library` from the rows it rewrites. The
+        // listing restores them, so it runs first.
+        let _ = store.installed_with_availability(env);
+        let rows: Vec<_> = store
+            .audio_records()
+            .into_iter()
+            .filter(|row| external_library(row).is_some())
+            .collect();
+        let places = library_places(store, &rows, &Locator::Given(env));
+        for row in &rows {
+            let Some(id) = external_library(row) else {
+                continue;
+            };
+            let folder = match place_of(&places, id) {
+                Ok(LibraryPlace::Connected { root, .. }) => {
+                    match Store::audio_install_path_in(root, &row.alias) {
+                        Ok(folder) => folder,
+                        Err(_) => continue,
+                    }
+                }
+                // The library cannot be used now, so the check refuses this
+                // folder when it is where the row was last seen.
+                Ok(LibraryPlace::NotConnected(_)) | Err(_) => row.path.clone(),
+            };
+            if is_or_holds(&folder, path, opened.as_deref()) {
+                return self.get(&row.alias).map(Some).ok_or_else(unpinned);
+            }
+        }
+        Ok(None)
+    }
+
     /// Full byte verification for the runtime-open boundary, separate from picker resolution.
     pub fn verify(
         &self,
@@ -1795,7 +1886,8 @@ impl AudioCatalog {
         delete_managed_audio_path(store, identity, Some(row))
     }
 
-    /// Callers must close idle native handles before deleting. Corrupt payloads remain deletable.
+    /// Callers must close idle native handles before deleting. Corrupt payloads remain deletable,
+    /// and so does an install of an older pin, which this build can neither resolve nor replace.
     ///
     /// An install in a library is located with the live environment, as
     /// [`Self::delete_with`] describes. This Mac's never needs it.
@@ -1827,12 +1919,12 @@ impl AudioCatalog {
         identity: &AudioProfileIdentity,
         locator: &Locator,
     ) -> Result<(), String> {
-        let profile = self.profile(identity)?;
+        self.profile(identity)?;
         let Some(mut row) = library_row(store, &identity.alias)? else {
             let path = store.audio_install_path(&identity.alias);
             require_directory(&store.models_root())?;
             require_directory(&store.audio_models_dir())?;
-            read_receipt(profile, &path)?;
+            require_own_receipt(identity, &path)?;
             let row = store.installed_audio().remove(&identity.alias);
             return delete_managed_audio_path(store, identity, row);
         };
@@ -1843,7 +1935,7 @@ impl AudioCatalog {
             }
             .to_string());
         }
-        read_receipt(profile, &install.path)?;
+        require_own_receipt(identity, &install.path)?;
         // Again, right before the rename: a slow drive takes a while to read,
         // and anyone with the drive could have swapped a link in meanwhile.
         require_library_audio_dirs(&install.root, &install.path)?;
@@ -2159,6 +2251,31 @@ fn require_library_audio_dirs(root: &Path, path: &Path) -> Result<(), String> {
     require_directory(root)?;
     require_directory(path.parent().unwrap_or(root))?;
     require_directory(path)
+}
+
+/// What names a folder however its path is spelled: macOS shows the data volume
+/// at `/` and at `/System/Volumes/Data`, and canonicalizing keeps either.
+fn folder_id(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.dev(), meta.ino()))
+}
+
+/// Whether `path`, or `opened`, its canonical form, is the install folder
+/// `folder` or inside it. A link planted at `folder` is matched by name alone:
+/// what it points at is not the install, or a drive could claim any folder.
+fn is_or_holds(folder: &Path, path: &Path, opened: Option<&Path>) -> bool {
+    if path.starts_with(folder) {
+        return true;
+    }
+    let plain = folder
+        .parent()
+        .is_some_and(|p| require_directory(p).is_ok())
+        && require_directory(folder).is_ok();
+    let id = folder_id(folder);
+    plain
+        && id.is_some()
+        && opened.is_some_and(|opened| opened.ancestors().any(|p| folder_id(p) == id))
 }
 
 /// Families whose generic catalog rows may run: a runtime adapter for them
@@ -3069,7 +3186,8 @@ fn verify_one_file(
     }
     Ok(())
 }
-fn read_receipt(profile: &AudioProfile, root: &Path) -> Result<AudioInstallReceipt, String> {
+/// The receipt in the install at `root`, not yet interpreted.
+fn receipt_bytes(root: &Path) -> Result<Vec<u8>, String> {
     require_directory(root)?;
     let path = root.join(RECEIPT_FILENAME);
     let meta =
@@ -3077,9 +3195,43 @@ fn read_receipt(profile: &AudioProfile, root: &Path) -> Result<AudioInstallRecei
     if !meta.is_file() || meta.len() > 256 * 1024 {
         return Err("audio receipt must be a bounded regular file".into());
     }
-    let receipt: AudioInstallReceipt =
-        serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
-            .map_err(|e| format!("invalid audio receipt: {e}"))?;
+    std::fs::read(path).map_err(|e| e.to_string())
+}
+
+/// What deleting the install at `root` needs: a receipt saying it is this
+/// alias's install for this task. Not that it matches the current pin, which
+/// is [`read_receipt`]'s question: after a catalog row moves to a new
+/// repository or conversion, the old install could then be neither deleted
+/// nor replaced. Only these fields are read, so a receipt an older build
+/// wrote in another shape still names its owner.
+fn require_own_receipt(identity: &AudioProfileIdentity, root: &Path) -> Result<(), String> {
+    #[derive(Deserialize)]
+    struct Owner {
+        schema_version: u32,
+        identity: OwnerIdentity,
+    }
+    #[derive(Deserialize)]
+    struct OwnerIdentity {
+        alias: String,
+        task: AudioTask,
+    }
+    let owner: Owner = serde_json::from_slice(&receipt_bytes(root)?)
+        .map_err(|e| format!("invalid audio receipt: {e}"))?;
+    if owner.schema_version != 1
+        || owner.identity.alias != identity.alias
+        || owner.identity.task != identity.task
+    {
+        return Err(format!(
+            "the audio receipt does not name {:?}, so it is not deleted",
+            identity.alias
+        ));
+    }
+    Ok(())
+}
+
+fn read_receipt(profile: &AudioProfile, root: &Path) -> Result<AudioInstallReceipt, String> {
+    let receipt: AudioInstallReceipt = serde_json::from_slice(&receipt_bytes(root)?)
+        .map_err(|e| format!("invalid audio receipt: {e}"))?;
     if receipt.schema_version != 1
         || receipt.identity != profile.identity
         || receipt.family != profile.family
@@ -4578,8 +4730,74 @@ mod tests {
         assert!(!store.audio_install_path(&identity.alias).exists());
     }
 
+    /// An install made under an older pin does not resolve, but it is still
+    /// this alias's install, so it can be deleted and installed again.
     #[test]
-    fn resolution_and_deletion_refuse_changed_receipt_identity_and_corrupt_bytes() {
+    fn an_install_of_an_older_pin_does_not_resolve_but_deletes_and_reinstalls() {
+        type Edit = fn(&mut serde_json::Value);
+        let edits: [Edit; 3] = [
+            |wire| wire["identity"]["repository"] = "Old-Owner/Kokoro".into(),
+            |wire| wire["files"] = serde_json::json!({}),
+            // A receipt field an older build wrote in another shape.
+            |wire| wire["identity"]["asset_fingerprint"] = 7.into(),
+        ];
+        for (index, edit) in edits.into_iter().enumerate() {
+            let root = Scratch::new();
+            let store = Store::new(root.0.join("store"));
+            let (catalog, identity, receipt) = fixture(&root.0);
+            let installed = catalog
+                .publish_verified(&store, &identity, &receipt, &CancelFlag::new())
+                .unwrap();
+            let receipt_path = installed.path.join("audio-receipt.json");
+            let mut wire: serde_json::Value =
+                serde_json::from_slice(&fs::read(&receipt_path).unwrap()).unwrap();
+            edit(&mut wire);
+            fs::write(&receipt_path, serde_json::to_vec(&wire).unwrap()).unwrap();
+            assert!(catalog.resolve(&store, &identity).is_err(), "edit {index}");
+
+            catalog.delete(&store, &identity).unwrap();
+            assert!(!installed.path.exists(), "edit {index}");
+            assert!(store.audio_records().is_empty(), "edit {index}");
+            let again = Scratch::new();
+            let (_, _, receipt) = fixture(&again.0);
+            let reinstalled = catalog
+                .publish_verified(&store, &identity, &receipt, &CancelFlag::new())
+                .unwrap();
+            assert_eq!(catalog.resolve(&store, &identity), Ok(reinstalled.path));
+        }
+    }
+
+    /// Deleting asks whose install the folder is: another alias or task, an
+    /// unknown receipt version, or no readable receipt is not this alias's.
+    #[test]
+    fn deletion_refuses_a_folder_whose_receipt_is_not_this_aliass() {
+        type Edit = fn(&mut serde_json::Value);
+        let edits: [Edit; 4] = [
+            |wire| wire["identity"]["alias"] = "another-model".into(),
+            |wire| wire["identity"]["task"] = "music".into(),
+            |wire| wire["schema_version"] = 2.into(),
+            |wire| *wire = serde_json::json!([]),
+        ];
+        for (index, edit) in edits.into_iter().enumerate() {
+            let root = Scratch::new();
+            let store = Store::new(root.0.join("store"));
+            let (catalog, identity, receipt) = fixture(&root.0);
+            let installed = catalog
+                .publish_verified(&store, &identity, &receipt, &CancelFlag::new())
+                .unwrap();
+            let receipt_path = installed.path.join("audio-receipt.json");
+            let mut wire: serde_json::Value =
+                serde_json::from_slice(&fs::read(&receipt_path).unwrap()).unwrap();
+            edit(&mut wire);
+            fs::write(&receipt_path, serde_json::to_vec(&wire).unwrap()).unwrap();
+            assert!(catalog.delete(&store, &identity).is_err(), "edit {index}");
+            assert!(installed.path.exists(), "edit {index}");
+            assert_eq!(store.audio_records().len(), 1, "edit {index}");
+        }
+    }
+
+    #[test]
+    fn resolution_refuses_a_changed_receipt_identity_and_verification_corrupt_bytes() {
         let root = Scratch::new();
         let store = Store::new(root.0.join("store"));
         let (catalog, identity, receipt) = fixture(&root.0);
@@ -4592,8 +4810,6 @@ mod tests {
         wire["identity"]["revision"] = "a".repeat(40).into();
         fs::write(&receipt_path, serde_json::to_vec(&wire).unwrap()).unwrap();
         assert!(catalog.resolve(&store, &identity).is_err());
-        assert!(catalog.delete(&store, &identity).is_err());
-        assert!(installed.path.exists());
         fs::write(receipt_path, bytes).unwrap();
         let weight = &catalog.get(&identity.alias).unwrap().assets[0];
         fs::write(

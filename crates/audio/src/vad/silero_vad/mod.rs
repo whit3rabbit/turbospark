@@ -243,8 +243,6 @@ impl Branch {
                 ),
             });
         }
-        // Reflect pad right: the reflected tail walks backwards from the
-        // second-to-last sample (reference `_reflect_pad_right`).
         let n = window.len();
         let pad = self.pad;
         if n <= pad + 2 {
@@ -252,11 +250,7 @@ impl Branch {
                 why: format!("reflect padding {pad} needs more than {pad} samples"),
             });
         }
-        let mut padded = Vec::with_capacity(n + pad);
-        padded.extend_from_slice(window);
-        for i in 0..pad {
-            padded.push(window[n - 2 - i]);
-        }
+        let padded = reflect_pad_right(window, pad);
         // Learned STFT conv: [1, seq] input, kernel = filter_length,
         // stride = hop, no bias.
         let frames = ops::conv1d(
@@ -439,6 +433,19 @@ pub struct SileroVad {
     vad_16k: Branch,
     vad_8k: Branch,
     pub timing: VadTiming,
+}
+
+/// Reflect pad right: the reflected tail walks backwards from the
+/// second-to-last sample (reference `_reflect_pad_right`). The caller checks
+/// that `window` is longer than `pad`.
+fn reflect_pad_right(window: &[f32], pad: usize) -> Vec<f32> {
+    let n = window.len();
+    let mut padded = Vec::with_capacity(n + pad);
+    padded.extend_from_slice(window);
+    for i in 0..pad {
+        padded.push(window[n - 2 - i]);
+    }
+    padded
 }
 
 impl SileroVad {
@@ -712,19 +719,10 @@ mod tests {
 
     #[test]
     fn reflect_pad_starts_at_second_to_last() {
-        // The branch forward validates and pads internally; here we pin
-        // the convention via a synthetic check on the pad math.
-        let window: Vec<f32> = (0..576).map(|i| i as f32).collect();
-        let n = window.len();
-        let pad = 64;
-        let reflected_last = window[n - 2]; // first reflected value
-        let mut padded = window.clone();
-        for i in 0..pad {
-            padded.push(window[n - 2 - i]);
-        }
-        assert_eq!(padded.len(), n + pad);
-        assert_eq!(padded[n], reflected_last);
-        assert_eq!(padded[n + pad - 1], window[n - 2 - (pad - 1)]);
+        assert_eq!(
+            reflect_pad_right(&[0.0, 1.0, 2.0, 3.0, 4.0], 2),
+            [0.0, 1.0, 2.0, 3.0, 4.0, 3.0, 2.0]
+        );
     }
 
     #[test]

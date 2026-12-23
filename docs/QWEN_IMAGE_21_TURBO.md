@@ -168,7 +168,8 @@ the two supported families. Removing it from the list excludes the path and
 leaves the files on disk, and Settings > Models restores it. Only installs in
 the shared store are deleted. An install copied to another drive runs only if
 its retained source tree (`.<alias>.<revision>.image-source`) was copied beside
-it, since the MLX runtime reads that tree and not the packed copy.
+it, since the MLX runtime reads that tree and not the packed copy. Moving an
+install between model libraries takes that tree along.
 
 Before this change the text-model scan treated an image install as a text
 model, because both are bundles with a `manifest.json`. It now skips bundles

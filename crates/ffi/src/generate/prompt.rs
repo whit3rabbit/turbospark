@@ -269,21 +269,36 @@ pub(crate) fn fit_window(
         .map(|m| m.role == "system" || m.role == "developer")
         .unwrap_or(false);
 
+    // `u64::MAX` is how a slice that does not render reads as too long. It is
+    // no count to report, so both answers a caller can use are kept beside it.
+    let mut last_measured = None;
+    let mut first_error = None;
     let measure = |slice: &[WireMessage]| -> u64 {
         // The offered tools are part of every slice's prompt, so a budget that
         // ignored them would keep turns the real prompt has no room for.
         match render(&session.tokenizer, slice, reasoning, tools) {
-            Ok((ids, _)) => ids.len() as u64,
-            Err(_) => u64::MAX,
+            Ok((ids, _)) => *last_measured.insert(ids.len() as u64),
+            Err(error) => {
+                first_error.get_or_insert(error);
+                u64::MAX
+            }
         }
     };
 
     let outcome =
         window_fit::fit_conversation_window(messages, has_leading_instruction, bound, measure);
 
+    let measured_tokens = match (outcome.measured_length(), last_measured, first_error) {
+        // Trimming ended at a slice the template refuses.
+        (u64::MAX, Some(tokens), _) => tokens,
+        // Nothing rendered at all, so there is no budget to report on.
+        (u64::MAX, None, Some(error)) => return Err(error),
+        (tokens, _, _) => tokens,
+    };
+
     Ok(crate::wire::WindowFitOutcome {
         retained: outcome.retained_turns().to_vec(),
-        measured_tokens: outcome.measured_length(),
+        measured_tokens,
         removed_turn_count: outcome.removed_turn_count(),
         has_room_for_generation: outcome.has_room_for_generation(),
     })

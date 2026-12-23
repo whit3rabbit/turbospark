@@ -70,7 +70,7 @@ pub fn claims_not_made(records: &[Value]) -> Vec<String> {
                 .into(),
         );
     }
-    if of_kind(records, "confirm").next().is_none() {
+    if !of_kind(records, "confirm").any(|r| r["decision"] != "inconclusive") {
         out.push("No held-out confirm pass.".into());
     }
     let methods: BTreeSet<String> = verdicts
@@ -195,6 +195,11 @@ mod tests {
         let claims = claims_not_made(&clean).join("\n");
         assert!(!claims.contains("No quality gate") && !claims.contains("No held-out"));
         assert!(claims.contains("2 methodology ids"), "{claims}");
+        // A confirm that judged nothing is not a held-out pass.
+        let busy = [json!({"kind": "confirm", "decision": "inconclusive"})];
+        assert!(claims_not_made(&busy)
+            .join("\n")
+            .contains("No held-out confirm pass"));
     }
 
     #[test]

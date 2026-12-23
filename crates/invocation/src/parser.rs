@@ -361,6 +361,13 @@ pub fn parse(tokens: &[String]) -> ParseOutcome {
             second: "--chat",
         });
     }
+    // The rewrite is text only, so a picture would be dropped silently.
+    if humanize_file.is_some() && !images.is_empty() {
+        return ParseOutcome::Failure(ParseFailure::MutuallyExclusive {
+            first: "--humanize-file",
+            second: "--image",
+        });
+    }
 
     let mode = if let Some(p) = prompt {
         Mode::Prompt(p)
@@ -396,6 +403,18 @@ pub fn parse(tokens: &[String]) -> ParseOutcome {
     // 0.95, top_k off), which is ordinary top-p sampling, and the two
     // surfaces come out together or not at all -- a CLI that accepted what
     // the sampler refused would just move the failure one layer down.
+
+    // Without a path the flag does nothing. A messages file that places its
+    // own images reaches this too, and adding `--image` there is refused
+    // later, so the text names that case.
+    if image_batch && images.is_empty() {
+        return ParseOutcome::Failure(ParseFailure::InvalidValue {
+            option: "--image-batch",
+            value: "it runs the prompt once per --image and needs at least one --image; a \
+                    messages file that carries its own image parts cannot be batched"
+                .to_string(),
+        });
+    }
 
     // A STEERING PARAMETER WITHOUT `--steering` IS REFUSED, NOT IGNORED, and
     // it is the same argument the inverted layer range is refused on: the run

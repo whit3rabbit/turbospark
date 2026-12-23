@@ -158,7 +158,7 @@ fn required_tensors() -> Vec<(String, usize)> {
 }
 
 /// `uocr2_tower.json` against the bin it indexes. This is the only check between
-/// a checkpoint's file and both readers: `host` slices with these numbers, and
+/// a checkpoint's file and both readers: `host` reads with these numbers, and
 /// the GPU binds the offsets with no bounds check of its own.
 fn parse_tower_index(
     index_bytes: &[u8],
@@ -183,8 +183,8 @@ fn parse_tower_index(
             .try_fold(1u64, |n, d| n.checked_mul(*d))
             .and_then(|n| n.checked_mul(2))
             .and_then(|n| offset.checked_add(n));
-        // Even, because the weights are FP16 and `host` halves this offset while
-        // the GPU binds it whole: odd, the two would read different weights.
+        // Even, because the weights are FP16: both `host` and the GPU need a
+        // 2-byte aligned offset.
         if offset % 2 != 0 || end.is_none_or(|end| end > bin_bytes) {
             return Err(bad(format!(
                 "{name} (offset {offset}, shape {shape:?}) does not fit a {bin_bytes} byte bin"
@@ -224,8 +224,9 @@ struct TableSet {
 }
 
 pub(crate) struct Uocr2Tower {
+    /// The whole bin, shared storage: the passes bind it and [`Self::host`]
+    /// reads its few host-side tables from it.
     weights: gpu::MetalBuffer,
-    bytes: Vec<u16>,
     index: HashMap<String, (u64, Vec<u64>)>,
     tables: HashMap<usize, TableSet>,
 }
@@ -239,13 +240,8 @@ impl Uocr2Tower {
             .map_err(|e| read_err("uocr2_tower.bin", e))?;
         let index = parse_tower_index(&index_bytes, raw.len() as u64)?;
         let weights = context.new_buffer_with_data(&raw);
-        let bytes = raw
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
-            .collect();
         Ok(Self {
             weights,
-            bytes,
             index,
             tables: HashMap::new(),
         })
@@ -273,11 +269,12 @@ impl Uocr2Tower {
         // `parse_tower_index` proved this range is inside the bin.
         let (offset, shape) = self.entry(name)?;
         let n: u64 = shape.iter().product();
-        let start = (*offset / 2) as usize;
-        Ok(self.bytes[start..start + n as usize]
-            .iter()
-            .map(|b| f16::from_bits(*b).to_f32())
-            .collect())
+        Ok(
+            gpu::read_buffer_f16(&self.weights, *offset as usize, n as usize)
+                .iter()
+                .map(|v| v.to_f32())
+                .collect(),
+        )
     }
 
     fn upload(context: &gpu::MetalContext, v: &[f32]) -> gpu::MetalBuffer {
@@ -952,5 +949,25 @@ mod tests {
         // Everything read, plus CLIP's patch embedding, which SAM's output
         // replaces and no pass reads.
         assert_eq!(index.len(), required_tensors().len() + 1);
+    }
+
+    /// `host` reads its tables out of the buffer the passes bind, so the
+    /// tower needs no second copy of its weights.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn host_tables_come_from_the_bound_weights() {
+        let context = gpu::MetalContext::new().expect("a Metal device");
+        let values: Vec<f16> = (0..12).map(|i| f16::from_f32(i as f32 * 0.5)).collect();
+        let tower = Uocr2Tower {
+            weights: context.new_buffer_with_data(&values),
+            index: HashMap::from([
+                ("a".to_string(), (0u64, vec![4u64])),
+                ("b".to_string(), (10, vec![2, 3])),
+            ]),
+            tables: HashMap::new(),
+        };
+        assert_eq!(tower.host("a").unwrap(), [0.0, 0.5, 1.0, 1.5]);
+        assert_eq!(tower.host("b").unwrap(), [2.5, 3.0, 3.5, 4.0, 4.5, 5.0]);
+        assert!(tower.host("c").is_err());
     }
 }

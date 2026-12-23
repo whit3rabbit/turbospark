@@ -167,6 +167,34 @@ fn an_assistant_turn_that_is_only_a_tool_call_survives() {
     assert!(rendered.contains("<tool_response>"), "{rendered}");
 }
 
+/// A command that prints nothing is still a result. Dropping its turn leaves
+/// the call unanswered in the history.
+#[test]
+fn an_empty_tool_result_keeps_its_turn() {
+    let model = state();
+    for content in [serde_json::json!(""), serde_json::json!(null)] {
+        let rendered = prompt(
+            &model,
+            serde_json::json!({
+                "model": "m",
+                "tools": [weather_tool()],
+                "messages": [
+                    {"role": "user", "content": "weather?"},
+                    {"role": "assistant", "tool_calls": [{
+                        "id": "call_1", "type": "function",
+                        "function": {"name": "get_weather", "arguments": "{}"}
+                    }]},
+                    {"role": "tool", "tool_call_id": "call_1", "content": content}
+                ]
+            }),
+        );
+        assert!(
+            rendered.contains("<tool_response>\n\n</tool_response>"),
+            "{content}: {rendered}"
+        );
+    }
+}
+
 #[test]
 fn tools_are_rendered_into_the_prompt() {
     let model = state();
@@ -637,5 +665,180 @@ fn merge_degradation_joins_two_notes_with_a_semicolon_and_passes_one_through() {
     assert_eq!(
         merge_degradation(Some("a".to_string()), Some("b".to_string())),
         Some("a; b".to_string())
+    );
+}
+
+#[test]
+fn a_null_top_k_or_reasoning_effort_is_an_absent_one() {
+    let model = state();
+    let plan_of = |extra: serde_json::Value| {
+        let mut body = serde_json::json!({
+            "model": "m", "messages": [{"role": "user", "content": "hi"}]
+        });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        plan(&model, &request(body))
+            .map(|p| (p.prompt_ids, format!("{:?}", p.config)))
+            .unwrap_or_else(|e| panic!("{extra}: {e}"))
+    };
+    let absent = plan_of(serde_json::json!({}));
+    for key in ["top_k", "reasoning_effort"] {
+        assert_eq!(plan_of(serde_json::json!({ key: null })), absent, "{key}");
+    }
+}
+
+/// Muse Glimmer 1.5 with a tower. Its template refuses a tool turn that names
+/// neither its function nor a known call id.
+struct MuseVisionModel {
+    tokenizer: MfTokenizer,
+    vision: crate::vision::VisionInfo,
+}
+
+impl MuseVisionModel {
+    fn new() -> Self {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../tokenizer/tests/fixtures/MuseGlimmer15Tokenizer");
+        // Tests here run in parallel in one process, so the pid is not enough.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "turbospark-muse-vision-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in ["chat_template.jinja", "tokenizer_config.json"] {
+            std::fs::copy(fixture.join(file), dir.join(file)).unwrap();
+        }
+        // The synthetic vocabulary has no image tokens.
+        let json = std::fs::read_to_string(fixture.join("tokenizer.json")).unwrap();
+        let mut json: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let added = json["added_tokens"].as_array_mut().unwrap();
+        for (id, content) in [
+            (290_100, "<|image_start|>"),
+            (290_101, "<|image_end|>"),
+            (290_102, "<|patch|>"),
+        ] {
+            added.push(serde_json::json!({
+                "id": id, "content": content, "single_word": false, "lstrip": false,
+                "rstrip": false, "normalized": false, "special": true
+            }));
+        }
+        std::fs::write(dir.join("tokenizer.json"), json.to_string()).unwrap();
+        let tokenizer = MfTokenizer::load_from_dir(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let id = |token: &str| tokenizer.token_to_id(token).unwrap();
+        let vision = crate::vision::VisionInfo::Qwen {
+            params: turbospark_vision_io::PreprocessParams {
+                patch_size: 16,
+                temporal_patch_size: 2,
+                merge_size: 2,
+                in_channels: 3,
+                min_pixels: 32 * 32,
+                max_pixels: 32 * 32,
+                image_mean: [0.5; 3],
+                image_std: [0.5; 3],
+                rescale_factor: 1.0 / 255.0,
+                resize: Default::default(),
+            },
+            specials: turbospark_vision_io::VisionSpecialIds {
+                vision_start: id("<|image_start|>"),
+                image_pad: id("<|patch|>"),
+            },
+            wrap_end: Some(id("<|image_end|>")),
+        };
+        Self { tokenizer, vision }
+    }
+}
+
+impl crate::ChatModel for MuseVisionModel {
+    fn tokenizer(&self) -> &MfTokenizer {
+        &self.tokenizer
+    }
+    fn vocab_size(&self) -> usize {
+        self.tokenizer.vocab_size
+    }
+    fn max_context(&self) -> u32 {
+        65_536
+    }
+    fn model_id(&self) -> &str {
+        "muse"
+    }
+    fn vision(&self) -> Option<crate::vision::VisionInfo> {
+        Some(self.vision.clone())
+    }
+    fn with_producer(
+        &self,
+        _: &mut dyn FnMut(
+            &mut dyn runtime::LogitProducer,
+        ) -> Result<runtime::RawDecodeResult, runtime::RuntimeError>,
+    ) -> Result<runtime::RawDecodeResult, runtime::RuntimeError> {
+        unreachable!("these tests only plan")
+    }
+}
+
+/// A tool that returns a picture, with and without text beside it. Splicing
+/// the image in must not cost the turn the id that names its function.
+#[test]
+fn an_image_in_a_tool_result_keeps_the_turns_call_id() {
+    let model: AppState = Arc::new(MuseVisionModel::new());
+    let image = serde_json::json!({"type": "image_url", "image_url": {"url":
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="}});
+    let text = serde_json::json!({"type": "text", "text": "a screenshot"});
+    for content in [serde_json::json!([image, text]), serde_json::json!([image])] {
+        let rendered = prompt(
+            &model,
+            serde_json::json!({
+                "model": "m",
+                "tools": [weather_tool()],
+                "messages": [
+                    {"role": "user", "content": "weather?"},
+                    {"role": "assistant", "content": null, "tool_calls": [{
+                        "id": "call_1", "type": "function",
+                        "function": {"name": "get_weather", "arguments": "{\"city\":\"Oslo\"}"}
+                    }]},
+                    {"role": "tool", "tool_call_id": "call_1", "content": content}
+                ]
+            }),
+        );
+        let turn = rendered
+            .split("<|start|>tool ")
+            .nth(1)
+            .unwrap_or_else(|| panic!("no tool turn: {rendered}"));
+        assert!(turn.starts_with("get_weather<|message|>"), "{turn}");
+        assert!(turn.contains("<|patch|>"), "{turn}");
+        assert_eq!(
+            turn.contains("a screenshot"),
+            content.as_array().unwrap().len() == 2,
+            "{turn}"
+        );
+    }
+}
+
+/// An assistant turn can carry a picture beside its calls. The calls have to
+/// survive the splice too, or the tool turn after it answers nothing.
+#[test]
+fn an_image_in_an_assistant_turn_keeps_its_tool_calls() {
+    let model: AppState = Arc::new(MuseVisionModel::new());
+    let rendered = prompt(
+        &model,
+        serde_json::json!({
+            "model": "m",
+            "tools": [weather_tool()],
+            "messages": [
+                {"role": "user", "content": "weather?"},
+                {"role": "assistant", "content": [{"type": "image_url", "image_url": {"url":
+                    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="}}],
+                 "tool_calls": [{
+                    "id": "call_1", "type": "function",
+                    "function": {"name": "get_weather", "arguments": "{}"}
+                }]},
+                {"role": "tool", "tool_call_id": "call_1", "content": "12C"}
+            ]
+        }),
+    );
+    assert!(
+        rendered.contains("<|start|>assistant to=get_weather<|message|>"),
+        "{rendered}"
     );
 }

@@ -338,10 +338,13 @@ impl crate::real_forward::RealForwardRunner {
                 self.retire_routed(pending_routed);
             }
             debug_assert!(pending_routed.is_none(), "routed pipeline depth is 1");
+            // Waits on drop, so that an error cannot free the expert slots
+            // while this pass still reads them.
             *pending_routed = Some(
                 routed_pass
                     .commit_checked()
-                    .map_err(RealForwardError::Gpu)?,
+                    .map_err(RealForwardError::Gpu)?
+                    .waiting_on_drop(),
             );
             previous_slots = used.into_iter().collect();
         }

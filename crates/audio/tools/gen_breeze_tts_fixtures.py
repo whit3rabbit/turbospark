@@ -29,6 +29,10 @@ Outputs into crates/audio/testdata/tts_breeze_tts/:
     Prompt-embedding builds (plain, voice clone, instruct), greedy
     scenarios (EOS stop, max-tokens stop, classifier-free guidance) with
     the sampled frames, and the depth-head mapping logits.
+- generate/depth_rope_scaled.json
+    The depth-head logits of the same weights with a llama3
+    rope_scaling in depth_decoder_config, strong enough to matter at the
+    few positions the decoder runs.
 - math/traces.json
     The reserved-logit mask, the _sample slice/argmax behavior, the
     sign-aware repetition penalty, and the T5Gemma2 text encoder
@@ -121,6 +125,17 @@ CONFIG = {
     ),
     "codebook_eos_token_id": 0,
     "sample_rate": 24000,
+}
+
+# The published Breeze-TTS-2 config carries a llama3 depth rope_scaling with
+# an original length of 16; the factors here are stronger so that a loader
+# that drops them fails at positions 0..3.
+DEPTH_ROPE_SCALING = {
+    "rope_type": "llama3",
+    "factor": 32.0,
+    "low_freq_factor": 0.5,
+    "high_freq_factor": 2.0,
+    "original_max_position_embeddings": 2,
 }
 
 SPECIAL = {"[S0]": 9, "<ins_bos>": 7, "<ins_eos>": 8}
@@ -372,6 +387,37 @@ def main() -> None:
                 "logits": floats(logits),
             }
         )
+
+    scaled_config = dict(CONFIG)
+    scaled_config["depth_decoder_config"] = dict(
+        CONFIG["depth_decoder_config"], rope_scaling=DEPTH_ROPE_SCALING
+    )
+    scaled_model = breeze_tts.Model(ModelConfig.from_dict(scaled_config))
+    scaled_model.update(
+        tree_unflatten({k: v.astype(mx.float32) for k, v in stored.items()})
+    )
+    scaled_rows = [
+        {
+            "token_ids": row["token_ids"],
+            "backbone_hidden": row["backbone_hidden"],
+            "logits": floats(
+                scaled_model.depth_decoder.next_logits(
+                    mx.array(row["token_ids"], dtype=mx.int32)[None, :],
+                    mx.array(backbone_hidden)[None],
+                )
+            ),
+        }
+        for row in depth_rows
+    ]
+    (case_dir / "depth_rope_scaled.json").write_text(
+        json.dumps(
+            {
+                "reference_commit": REFERENCE_COMMIT,
+                "rope_scaling": DEPTH_ROPE_SCALING,
+                "rows": scaled_rows,
+            }
+        )
+    )
 
     traces = {
         "reference_commit": REFERENCE_COMMIT,

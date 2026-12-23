@@ -644,3 +644,119 @@ fn frontend_spelling_refuses_to_drop_nonletters() {
         .unwrap_err();
     assert!(matches!(error, SpeechError::Unsupported { .. }));
 }
+
+fn phonemes(text: &str) -> Result<String> {
+    Ok(EnglishFrontend::new()
+        .prepare(&SynthesisRequest::new(text), &vocab())?
+        .iter()
+        .map(|s| s.phonemes())
+        .collect::<Vec<_>>()
+        .join(" "))
+}
+
+/// A name outside the dictionary is spelled out, and its possessive has to
+/// be too. One such word used to refuse the whole request.
+#[test]
+fn frontend_possessive_of_unknown_names_is_pronounced() {
+    let lexicon = Lexicon::new();
+    for name in ["OpenAI", "iPhone", "TikTok", "Zelensky", "Kokoro"] {
+        let bare = phonemes(name).unwrap();
+        assert_eq!(
+            phonemes(&format!("{name}'s")).unwrap(),
+            lexicon.append_s(&bare),
+            "{name}"
+        );
+        assert_eq!(phonemes(&format!("{name}'")).unwrap(), bare, "{name}");
+    }
+    let rourke = phonemes("Rourke").unwrap();
+    let with_prefix = phonemes("O'Rourke").unwrap();
+    assert!(with_prefix.ends_with(&rourke), "{with_prefix} {rourke}");
+    assert_ne!(with_prefix, rourke);
+    for text in [
+        "OpenAI's model",
+        "O'Rourke won",
+        "O'Rourke's plan",
+        "the vice-president's car",
+        "a Zelensky-Kokoro's deal",
+    ] {
+        phonemes(text).unwrap_or_else(|error| panic!("{text}: {error}"));
+    }
+}
+
+/// Only a hyphen that starts a number is a sign.
+#[test]
+fn frontend_hyphen_after_a_word_or_number_is_not_minus() {
+    let minus = "m\u{2c8}In\u{259}s";
+    for text in [
+        "COVID-19 cases",
+        "Read pages 10-20.",
+        "the F-16 jet",
+        "Call 555-1234.",
+        "2024-25 season",
+        "the 1st-2 rows",
+    ] {
+        let got = phonemes(text).unwrap();
+        assert!(!got.contains(minus), "{text}: {got}");
+    }
+    for text in [
+        "-5",
+        "It is -5 degrees",
+        "It is (-5)",
+        "He said \"-5\"",
+        "from 3,-5",
+        "a range\u{2014}-5",
+    ] {
+        let got = phonemes(text).unwrap();
+        assert!(got.contains(minus), "{text}: {got}");
+    }
+}
+
+/// A scale word belongs to the amount, so the currency follows it and the
+/// fraction is not cents.
+#[test]
+fn frontend_scaled_dollar_amounts_name_the_currency_last() {
+    for (text, spoken) in [
+        ("$1.5 million", "1.5 million dollars"),
+        ("$2 billion", "2 billion dollars"),
+        ("$1 Trillion", "1 trillion dollars"),
+        ("$5 hundred thousand", "5 hundred thousand dollars"),
+        ("$3  thousand.", "3 thousand dollars."),
+        // Four digits are an amount here, not a year.
+        ("$1250 million", "1,250 million dollars"),
+        ("$1905.5 billion", "1,905.5 billion dollars"),
+    ] {
+        assert_eq!(phonemes(text).unwrap(), phonemes(spoken).unwrap(), "{text}");
+    }
+    // A longer word is not a scale, and a bare amount still has cents.
+    let dollars = phonemes("dollars").unwrap();
+    assert!(phonemes("$5 millionaires").unwrap().contains(&dollars));
+    let cents = phonemes("cents").unwrap();
+    assert!(phonemes("$1.50").unwrap().contains(&cents));
+}
+
+/// The atomic abbreviations that no dictionary holds are read as words.
+#[test]
+fn frontend_abbreviations_are_read_as_words() {
+    for (short, word) in [
+        ("Prof.", "professor"),
+        ("Sr.", "senior"),
+        ("Jr.", "junior"),
+        ("vs.", "versus"),
+        ("St.", "street"),
+    ] {
+        assert_eq!(phonemes(short).unwrap(), phonemes(word).unwrap(), "{short}");
+    }
+    let saint = phonemes("saint").unwrap();
+    let street = phonemes("street").unwrap();
+    assert!(phonemes("St. Louis").unwrap().starts_with(&saint));
+    let main = phonemes("Main St. is closed").unwrap();
+    assert!(main.contains(&street), "{main}");
+    for text in [
+        "Prof. Smith spoke.",
+        "Lakers vs. Celtics",
+        "King Jr. spoke.",
+        "Dr. Mr. Mrs. Ms. Smith",
+    ] {
+        phonemes(text).unwrap_or_else(|error| panic!("{text}: {error}"));
+    }
+}

@@ -21,7 +21,8 @@ Lyrics transcription for the pinned MOSS-Music 8B Thinking 4-bit checkpoint. The
 - Every deepstack layer index must be reached by the encoder [mod.rs:MossMusicEncoder::forward]
 - Time marker every 2 s at 12.5 audio tokens/s, special ids (audio 151654, start 151669, end 151670, EOS 151645) are hardcoded [mod.rs:audio_placeholder_ids] [mod.rs:AUDIO_TOKEN_ID]
 - Greedy decoding is capped at 256 tokens and stops before emitting EOS [mod.rs:MAX_GENERATED_TOKENS] [mod.rs:MossMusic::transcribe]
-- Empty audio is rejected, no padding mask, one chunk covers the clip [mod.rs:compute_features] [mod.rs:MossMusicEncoder::forward]
+- Empty audio is rejected [mod.rs:compute_features]. The encoder runs `n_window * 2` (400) mel-frame chunks independently from position 0 and concatenates them. A short last chunk is zero-padded for the convs only, then cut to its valid steps, so attention needs no mask [mod.rs:MossMusicEncoder::forward]
+- Deepstack rows are scattered to the audio placeholder positions before injection [mod.rs:scatter_rows]
 - Logits are taken by argmax directly, no softmax here [mod.rs:MossMusic::transcribe]
 
 ## Side Effects

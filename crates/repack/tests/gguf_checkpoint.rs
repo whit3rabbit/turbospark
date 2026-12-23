@@ -1503,6 +1503,8 @@ fn a_phi3_gguf_splits_its_fused_tensors_and_carries_longrope() {
     let manifest: serde_json::Value =
         serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(manifest["arch"]["ropeScalingLongropeAttnFactor"], 1.25);
+    // A reader from before LongRoPE ignores that field and decodes unscaled.
+    assert_eq!(manifest["versionMinor"], model_io::MANIFEST_VERSION_MINOR);
     model_io::load_manifest(&dir, &arch, model_io::DEFAULT_MAX_BYTES)
         .expect("the phi3 manifest loads against its own arch");
     std::fs::remove_dir_all(&dir).ok();
@@ -1544,4 +1546,116 @@ fn a_llama_files_attention_scale_follows_its_head_dim() {
         arch_for(512, 4).attention_scale,
         model_io::known_architecture(model_io::ModelFamily::Llama).attention_scale
     );
+}
+
+/// A two-layer dense `llama` file at Q8_0 with some tensors stored F16.
+fn dense_llama_with_f16(f16: &[&str]) -> (Vec<u8>, turbospark_repack::GgufHeader) {
+    let mut b = GgufBuilder::new().metadata_str("general.architecture", "llama");
+    for (key, value) in [
+        ("block_count", 2),
+        ("embedding_length", 64),
+        ("feed_forward_length", 128),
+        ("attention.head_count", 2),
+        ("attention.head_count_kv", 2),
+    ] {
+        b = b.metadata_u32(&format!("llama.{key}"), value);
+    }
+    let mut matrices = vec![
+        ("token_embd.weight".to_string(), [64u64, 128]),
+        ("output.weight".to_string(), [64, 128]),
+    ];
+    b = b.f32_upcast_bf16_tensor("output_norm.weight", &[64], 1);
+    for layer in 0..2 {
+        for norm in ["attn_norm", "ffn_norm"] {
+            b = b.f32_upcast_bf16_tensor(&format!("blk.{layer}.{norm}.weight"), &[64], 2);
+        }
+        for (name, dims) in [
+            ("attn_q", [64, 64]),
+            ("attn_k", [64, 64]),
+            ("attn_v", [64, 64]),
+            ("attn_output", [64, 64]),
+            ("ffn_gate", [64, 128]),
+            ("ffn_up", [64, 128]),
+            ("ffn_down", [128, 64]),
+        ] {
+            matrices.push((format!("blk.{layer}.{name}.weight"), dims));
+        }
+    }
+    for (name, dims) in matrices {
+        b = if f16.contains(&name.as_str()) {
+            // 0x3c00 is F16 1.0.
+            let ones = [0x00, 0x3c].repeat((dims[0] * dims[1]) as usize);
+            b.tensor(&name, 1, &dims, ones)
+        } else {
+            b.q8_0_tensor(&name, &dims, 3)
+        };
+    }
+    let (bytes, _) = b.build();
+    let h = parse_gguf_header(&bytes, GGUF_DEFAULT_MAX_HEADER_BYTES).unwrap();
+    (bytes, h)
+}
+
+/// No byte of the weights may be asked for.
+struct NoReads;
+impl turbospark_repack::RangeSource for NoReads {
+    fn read_range(&self, _: u64, _: u64) -> Result<Vec<u8>, turbospark_repack::DownloadError> {
+        panic!("the header alone decides this install")
+    }
+}
+
+/// The manifest the walk would write is refused by the loader, and every
+/// input to it is in the header, so the refusal has to come before the
+/// download rather than after it.
+#[test]
+fn a_file_whose_manifest_cannot_load_is_refused_from_the_header() {
+    turbospark_repack::gguf_plan_refusal(&dense_llama_with_f16(&[]).1)
+        .expect("Q8_0 with F32 norms installs");
+    for (name, slot) in [
+        ("blk.0.attn_q.weight", "attention"),
+        ("token_embd.weight", "embedding"),
+        ("blk.0.ffn_gate.weight", "sharedExpert"),
+    ] {
+        let (_, h) = dense_llama_with_f16(&[name]);
+        let probe = turbospark_repack::gguf_plan_refusal(&h)
+            .expect_err(name)
+            .to_string();
+        assert!(probe.contains(slot) && probe.contains("F16"), "{probe}");
+        let dir = tempdir();
+        let walk = write_gguf_install_streamed(&dir, &h, &NoReads, "f16", |_| {})
+            .expect_err(name)
+            .to_string();
+        assert_eq!(walk, probe);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+/// F16 outside the manifest's slots installs as BF16: the runtime has no
+/// reader for a raw FP16 text tensor and refuses the install at open.
+#[test]
+fn f16_tensors_outside_the_manifest_slots_install_as_bf16() {
+    let f16 = [
+        "output.weight",
+        "blk.1.attn_k.weight",
+        "blk.1.ffn_down.weight",
+    ];
+    let (bytes, h) = dense_llama_with_f16(&f16);
+    turbospark_repack::gguf_plan_refusal(&h).expect("the probe and the walk agree");
+    let dir = tempdir();
+    let arch =
+        write_gguf_install_streamed(&dir, &h, &MemoryRangeSource::new(&bytes), "f16", |_| {})
+            .expect("installs");
+    model_io::load_manifest(&dir, &arch, model_io::DEFAULT_MAX_BYTES).expect("loads");
+    let index = model_io::load_resident_index(&dir.join("model_weights.bin")).unwrap();
+    for name in [
+        "language_model.lm_head.weight",
+        "language_model.model.layers.1.self_attn.k_proj.weight",
+        "language_model.model.layers.1.mlp.down_proj.weight",
+    ] {
+        assert_eq!(index.entries[name].dtype, DTYPE_BF16, "{name}");
+    }
+    assert!(index
+        .entries
+        .values()
+        .all(|e| e.dtype != turbospark_repack::DTYPE_FP16));
+    std::fs::remove_dir_all(&dir).ok();
 }

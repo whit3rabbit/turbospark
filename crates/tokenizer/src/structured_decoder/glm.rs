@@ -62,21 +62,27 @@ impl<'a> StructuredAssistantDecoder<'a> {
         self.held_text.push_str(delta);
         let mut events = Vec::new();
         'scanning: while !self.held_text.is_empty() {
-            if let Some(block) = &mut self.dsml_text {
+            if let Some(mut block) = self.dsml_text.take() {
+                // What came before this delta, which is all a failure may
+                // hand back: the caller still has the delta itself.
+                let earlier = block.len();
                 block.push_str(&self.held_text);
                 self.held_text.clear();
                 let Some(close_pos) = block.find(GLM_TOOL_CALL_CLOSE_MARK) else {
                     if block.len() > crate::tool_call::MAXIMUM_BYTES {
-                        self.failed = true;
-                        return Err(ToolCallParserError::Oversized);
+                        block.truncate(earlier);
+                        return Err(self.fail_text_span(block, ToolCallParserError::Oversized));
                     }
+                    self.dsml_text = Some(block);
                     break 'scanning;
                 };
-                let body = block[..close_pos].to_string();
                 self.held_text = block[close_pos + GLM_TOOL_CALL_CLOSE_MARK.len()..].to_string();
-                self.dsml_text = None;
                 let generator = &mut self.id_generator;
-                match GlmToolCallParser::new().parse(&body, &self.allowed_tools, generator) {
+                match GlmToolCallParser::new().parse(
+                    &block[..close_pos],
+                    &self.allowed_tools,
+                    generator,
+                ) {
                     Ok(call) => {
                         self.emitted_calls += 1;
                         debug_assert_eq!(
@@ -88,13 +94,8 @@ impl<'a> StructuredAssistantDecoder<'a> {
                         events.push(StructuredAssistantEvent::ToolCall(call));
                     }
                     Err(e) => {
-                        // The shipped text-marker arm (DeepSeek's DSML)
-                        // drops a refused body: the markup was consumed into
-                        // the block buffer, so unlike the id-bracket arms
-                        // there are no span TOKENS to release through
-                        // `take_failed_span_text`.
-                        self.failed = true;
-                        return Err(e);
+                        block.truncate(earlier);
+                        return Err(self.fail_text_span(block, e));
                     }
                 }
                 continue 'scanning;

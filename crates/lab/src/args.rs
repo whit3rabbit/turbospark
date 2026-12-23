@@ -154,11 +154,22 @@ pub fn parse_arm(
     let mut contention = None;
     let mut ballast_gib = None;
     let mut cold = false;
+    let add_env = |main: &mut String, env: &str| {
+        main.push(if main.contains(':') { ',' } else { ':' });
+        main.push_str(env);
+    };
     for seg in segments {
-        // `~cold` takes no value; an env tail may follow as `~cold::K=V`.
-        if seg == "cold" {
-            cold = true;
-            continue;
+        // `~cold` takes no value, so its env tail follows one ':' (or two,
+        // as if after an empty value).
+        if let Some(tail) = seg.strip_prefix("cold") {
+            if tail.is_empty() || tail.starts_with(':') {
+                cold = true;
+                let env = tail.trim_start_matches(':');
+                if !env.is_empty() {
+                    add_env(&mut main, env);
+                }
+                continue;
+            }
         }
         let mut it = seg.splitn(3, ':');
         let kind = it.next().unwrap_or("");
@@ -192,8 +203,7 @@ pub fn parse_arm(
             speculation = Some(parse_speculation(&format!("{kind}:{value}"))?);
         }
         if let Some(env) = it.next() {
-            main.push(if main.contains(':') { ',' } else { ':' });
-            main.push_str(env);
+            add_env(&mut main, env);
         }
     }
     let s = main.as_str();
@@ -373,6 +383,30 @@ mod tests {
         assert!(parse_arm("x~hog", OpenParams::default(), &BTreeMap::new()).is_err());
         let plain = parse_arm("base", OpenParams::default(), &BTreeMap::new()).unwrap();
         assert!(plain.contention.is_none());
+    }
+
+    #[test]
+    fn a_cold_arm_takes_an_env_tail() {
+        for (spec, env) in [
+            ("x~cold", None),
+            ("x~cold:prefill_steel=0", Some("0")),
+            ("x~cold::prefill_steel=0", Some("0")),
+            ("x~mtp:2~cold:prefill_steel=0", Some("0")),
+            ("x~cold:prefill_steel=0~mtp:2", Some("0")),
+        ] {
+            let a = parse_arm(spec, OpenParams::default(), &BTreeMap::new())
+                .unwrap_or_else(|e| panic!("{spec}: {e}"));
+            assert!(a.cold, "{spec}");
+            assert_eq!(a.name, "x", "{spec}");
+            assert_eq!(a.speculation.is_some(), spec.contains("mtp"), "{spec}");
+            assert_eq!(
+                a.env.get("TURBOSPARK_PREFILL_STEEL").map(String::as_str),
+                env,
+                "{spec}"
+            );
+        }
+        assert!(parse_arm("x~cold:nope", OpenParams::default(), &BTreeMap::new()).is_err());
+        assert!(parse_arm("x~colder:2", OpenParams::default(), &BTreeMap::new()).is_err());
     }
 
     #[test]

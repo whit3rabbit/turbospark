@@ -7,7 +7,7 @@
 //! dropped -- see [`resized_dims`].
 
 use crate::error::VisionIoError;
-use crate::params::{PreprocessParams, MAX_ASPECT_RATIO};
+use crate::params::{PreprocessParams, ResizeRule, MAX_ASPECT_RATIO};
 use crate::rounding::round_half_to_even;
 
 /// Round to the nearest multiple of `factor` under Python's `round()`.
@@ -32,7 +32,12 @@ fn ceil_by_factor(value: f64, factor: usize) -> usize {
     ((value / factor as f64).ceil() as usize) * factor
 }
 
-/// The resized `(height, width)` for a source image.
+/// The resized `(height, width)` for a source image, under the rule
+/// `params.resize` names: exactly the size [`crate::preprocess()`] resizes to,
+/// so a caller can reserve tokens from the header alone.
+///
+/// [`ResizeRule::MuseTokens`] is [`crate::muse::muse_resized_dims`], which has
+/// no aspect-ratio limit. The rest of this comment is the Qwen rule.
 ///
 /// THREE THINGS HERE ARE EXACT REQUIREMENTS RATHER THAN STYLE, and each
 /// produces a plausible wrong answer if changed:
@@ -56,6 +61,9 @@ pub fn resized_dims(
     params: &PreprocessParams,
 ) -> Result<(usize, usize), VisionIoError> {
     params.check_geometry()?;
+    if let ResizeRule::MuseTokens { max_tokens } = params.resize {
+        return crate::muse::muse_dims_for(orig_h, orig_w, params, max_tokens);
+    }
     if orig_h == 0 || orig_w == 0 {
         return Err(VisionIoError::InvalidDimensions {
             detail: format!("source image is {orig_w}x{orig_h}; both edges must be positive"),

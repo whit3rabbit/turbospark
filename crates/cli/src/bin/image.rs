@@ -19,6 +19,9 @@ use image::{
 };
 use indicatif::{ProgressBar, ProgressStyle};
 
+#[path = "../out_path.rs"]
+mod out_path;
+
 const USAGE: &str = "\
 usage: turbospark-image generate --model MODEL --prompt TEXT --output PNG [OPTIONS]
        turbospark-image pack --source ROOT --output INSTALL --model-id ID --model-revision REV
@@ -99,7 +102,10 @@ fn run_pack(args: &[String]) -> Result<(), String> {
     }
     let spec = ImageInstallSpec {
         source_root: source.ok_or_else(|| "--source is required".to_string())?,
-        output_root: output.ok_or_else(|| "--output is required".to_string())?,
+        // The packer checks `output_root.parent()`, which a bare name has as "".
+        output_root: out_path::with_parent(
+            &output.ok_or_else(|| "--output is required".to_string())?,
+        ),
         model_id: model_id.ok_or_else(|| "--model-id is required".to_string())?,
         model_revision: model_revision.ok_or_else(|| "--model-revision is required".to_string())?,
     };
@@ -196,6 +202,8 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             output.display()
         ));
     }
+    // Again when the PNG is written; here so a wrong path costs no generation.
+    out_path::check(&output)?;
     let model_path = catalog::resolve_image_arg(&model_arg);
     let manifest = ImageManifest::load(&model_path)?;
     let model_revision = manifest
@@ -344,13 +352,8 @@ fn progress_message(progress: ImageProgress) -> String {
 }
 
 fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    if !parent.is_dir() {
-        return Err(format!(
-            "output parent is not a directory: {}",
-            parent.display()
-        ));
-    }
+    out_path::check(path)?;
+    let parent = out_path::parent(path);
     if path.exists() {
         return Err(format!(
             "refusing to overwrite existing output {}",
@@ -490,6 +493,17 @@ mod tests {
             "the temporary publication file must not remain"
         );
         fs::remove_dir_all(root).expect("remove output test directory");
+    }
+
+    /// The documented command names the output with no directory at all.
+    #[test]
+    fn a_bare_output_name_is_written_to_the_working_directory() {
+        let output = PathBuf::from(format!("bare-image-{}.png", std::process::id()));
+        let written = write_new_file(&output, b"png");
+        let bytes = fs::read(&output);
+        let _ = fs::remove_file(&output);
+        written.expect("publish a bare output name");
+        assert_eq!(bytes.expect("read output"), b"png");
     }
 
     #[test]

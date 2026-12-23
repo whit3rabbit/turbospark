@@ -25,3 +25,10 @@ Voxtral Mini 3B is Mistral's speech understanding model combining a Whisper-larg
 The Rust implementation matches the reference MLX output on the shared 16 kHz audio clip:
 - Audio tower features match within 9e-3 relative tolerance vs BF16 reference.
 - Emitted token IDs and transcript are byte-identical.
+
+The checkpoint test (`TURBOSPARK_VOXTRAL_MODEL_DIR`, ignored by default)
+asserts the tower within 5e-2 absolute, the token IDs, and the transcript.
+
+`transcribe` decodes at most 128 tokens, the upstream default. The result's
+`truncated` flag reports a transcript cut there;
+`transcribe_with_max_tokens` raises the budget.

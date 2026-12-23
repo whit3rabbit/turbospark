@@ -52,6 +52,8 @@ pub(crate) struct KvPrefix {
     fed: Vec<TokenId>,
     /// The state consumed something the ids do not describe.
     tainted: bool,
+    /// The next record will taint; see [`KvPrefix::taint_on_record`].
+    taint_on_record: bool,
 }
 
 impl KvPrefix {
@@ -60,6 +62,7 @@ impl KvPrefix {
     pub(crate) fn clear(&mut self) {
         self.fed.clear();
         self.tainted = false;
+        self.taint_on_record = false;
     }
 
     /// Mark the state as holding something token ids cannot describe.
@@ -67,6 +70,20 @@ impl KvPrefix {
     /// described by its ids no matter what is fed afterwards.
     pub(crate) fn taint(&mut self) {
         self.tainted = true;
+    }
+
+    /// The next tokens fed will not be described by their ids (an image map
+    /// was just set). What is already held still is, so it stays reusable
+    /// until something is fed on top of it.
+    pub(crate) fn taint_on_record(&mut self) {
+        self.taint_on_record = true;
+    }
+
+    /// Undo a pending [`Self::taint_on_record`]: the map was cleared, or this
+    /// state was parked and will not be the one it feeds. An applied taint
+    /// stays.
+    pub(crate) fn cancel_taint_on_record(&mut self) {
+        self.taint_on_record = false;
     }
 
     /// Record `tokens` fed at consecutive positions starting at `pos0`.
@@ -77,6 +94,7 @@ impl KvPrefix {
     /// nothing fed, and silently truncating would describe a shorter state
     /// than the KV actually holds, which is the same lie one position over.
     pub(crate) fn record(&mut self, tokens: &[TokenId], pos0: usize) {
+        self.tainted |= self.taint_on_record;
         if pos0 != self.fed.len() {
             if pos0 < self.fed.len() {
                 // A rewind (speculative rollback, or a re-prefill of the
@@ -184,6 +202,23 @@ mod tests {
         p.clear();
         p.record(&[1, 2, 3], 0);
         assert_eq!(p.common_prefix(&[1, 2, 3, 4]), 3);
+    }
+
+    #[test]
+    fn a_pending_taint_lands_on_the_next_record_unless_cancelled() {
+        let mut p = built(&[1, 2, 3]);
+        p.taint_on_record();
+        assert_eq!(p.common_prefix(&[1, 2, 3, 4]), 3);
+        p.record(&[4], 3);
+        // Applied by now, so cancelling comes too late.
+        p.cancel_taint_on_record();
+        assert_eq!(p.common_prefix(&[1, 2, 3, 4, 5]), 0);
+
+        let mut p = built(&[1, 2, 3]);
+        p.taint_on_record();
+        p.cancel_taint_on_record();
+        p.record(&[4], 3);
+        assert_eq!(p.common_prefix(&[1, 2, 3, 4, 5]), 4);
     }
 
     #[test]

@@ -15,7 +15,7 @@
 //!
 //! # Where it hooks
 //!
-//! After every block's `pass.commit_and_wait()` in
+//! After every block's pass completes in
 //! `VisionTower::run_inner`, reading back `scratch.x` -- the buffer the
 //! Phase 0 probe measured the block 8->9 and 25->26 jumps on.
 //!

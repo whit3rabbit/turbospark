@@ -17,6 +17,7 @@
 //! renders a JSON conversation through the tokenizer's own chat template,
 //! and `--chat` runs the interactive REPL in [`crate::chat`].
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io::Write;
 
@@ -238,6 +239,18 @@ fn run_prompt(request: &InvocationRequest, prompt: &str) -> Outcome {
     outcome
 }
 
+/// The request the session opens with. A file's images are not in
+/// `request.images`, so without this the installed pairing tower that `--image`
+/// attaches by itself is never looked for.
+fn session_request(request: &InvocationRequest, file_images: bool) -> Cow<'_, InvocationRequest> {
+    if !file_images || request.vision_sidecar.is_some() {
+        return Cow::Borrowed(request);
+    }
+    let mut request = request.clone();
+    request.vision_sidecar = Some("auto".to_string());
+    Cow::Owned(request)
+}
+
 fn run_messages_file(request: &InvocationRequest, path: &str) -> Outcome {
     // Decode the conversation before loading the model: a typo in the JSON
     // should not cost a multi-gigabyte install open first.
@@ -261,17 +274,8 @@ fn run_messages_file(request: &InvocationRequest, path: &str) -> Outcome {
         );
         return Outcome::Failed;
     }
-    // A file that already carries parts cannot be BATCHED: it places its own
-    // markers inside the conversation, so "one page per turn" has no meaning
-    // -- which of the file's parts would each turn keep?
-    if request.image_batch && !file_images.is_empty() {
-        eprintln!(
-            "note: not attempting real generation: --image-batch runs the prompt once per \
-             --image, and {path} places its images itself; drop --image-batch, or move the paths \
-             to --image"
-        );
-        return Outcome::Failed;
-    }
+    // `--image-batch` needs no check here: the parser refuses it without an
+    // `--image`, and with one a file carrying parts was just refused above.
     // The messages are built PER TURN below, because under `--image-batch`
     // each turn carries one marker rather than all of them. A file's messages
     // already carry their parts and are used as they are.
@@ -281,7 +285,7 @@ fn run_messages_file(request: &InvocationRequest, path: &str) -> Outcome {
     } else {
         request.images.clone()
     };
-    let mut session = match open_session(request) {
+    let mut session = match open_session(&session_request(request, from_file)) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("note: not attempting real generation: {e}");
@@ -295,12 +299,6 @@ fn run_messages_file(request: &InvocationRequest, path: &str) -> Outcome {
     // per page, and `reset()` between turns -- so peak memory is flat in the
     // page count rather than growing with it.
     let turns: Vec<Vec<String>> = if request.image_batch {
-        if images.is_empty() {
-            eprintln!(
-                "note: not attempting real generation: --image-batch needs at least one --image"
-            );
-            return Outcome::Failed;
-        }
         images.iter().map(|p| vec![p.clone()]).collect()
     } else {
         vec![images]
@@ -548,12 +546,17 @@ pub(crate) fn stream_turn(
         split.feed(event, &mut emit);
     };
     let chunk_tokens = resolve_chunk_tokens(session, request);
+    // Asked again here: the plan was settled at open, before any image was
+    // attached, and Inkling 2 refuses a block drafter over image rows.
+    let drafts = turn_drafts(session.block_drafter, || {
+        session.runner.dflash_speculation_blocker()
+    });
     let result = match (&session.speculation, chunk_tokens) {
         // Speculation wins over the chunked-prefill seam when both are on:
         // the speculative loop has its own prefill (it primes the drafter as
         // it walks) and no chunked variant. They are not composable today and
         // pretending otherwise would silently run one of them.
-        (SpeculationPlan::Enabled { block }, _) if session.adaptive_depth => {
+        (SpeculationPlan::Enabled { block }, _) if drafts && session.adaptive_depth => {
             run_raw_completion_speculative_adaptive(
                 &mut session.runner,
                 &session.tokenizer,
@@ -566,7 +569,7 @@ pub(crate) fn stream_turn(
                 on_progress,
             )?
         }
-        (SpeculationPlan::Enabled { block }, _) => run_raw_completion_speculative(
+        (SpeculationPlan::Enabled { block }, _) if drafts => run_raw_completion_speculative(
             &mut session.runner,
             &session.tokenizer,
             prompt_ids,
@@ -576,7 +579,7 @@ pub(crate) fn stream_turn(
             *block,
             on_progress,
         )?,
-        (SpeculationPlan::Disabled { .. }, chunk_tokens) => match chunk_tokens {
+        (_, chunk_tokens) => match chunk_tokens {
             Some(chunk) => run_raw_completion_chunked(
                 &mut session.runner,
                 &session.tokenizer,
@@ -605,6 +608,12 @@ pub(crate) fn stream_turn(
     let _ = split.finish(&mut emit);
     let _ = writeln!(out);
     Ok((reply, result))
+}
+
+/// Whether this turn may use the session's drafter. Only a block drafter is
+/// asked about: the step drafter primes on image rows like any other.
+fn turn_drafts(block_drafter: bool, blocker: impl FnOnce() -> Option<String>) -> bool {
+    !block_drafter || blocker().is_none()
 }
 
 /// Whether, and at what chunk size, this turn's prefill should route
@@ -648,5 +657,46 @@ pub(crate) fn flag_chunk_tokens(
     match request.prefill_chunk.resolved() {
         foundation::DEFAULT_CHUNK_SIZE => Some(runner.default_prefill_chunk()),
         chunk => Some(chunk as usize),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{session_request, turn_drafts};
+    use invocation::InvocationRequest;
+
+    fn request(extra: &[&str]) -> InvocationRequest {
+        let args: Vec<String> = ["--model", "m", "--messages-file", "c.json"]
+            .iter()
+            .chain(extra)
+            .map(|s| s.to_string())
+            .collect();
+        match invocation::parse(&args) {
+            invocation::ParseOutcome::Success(request) => request,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A refused image turn decodes plainly, and a step drafter is not asked.
+    #[test]
+    fn a_turn_its_block_drafter_refuses_does_not_draft() {
+        assert!(!turn_drafts(true, || Some("image rows".to_string())));
+        assert!(turn_drafts(true, || None));
+        assert!(turn_drafts(false, || panic!("asked a step drafter")));
+    }
+
+    /// `{"type":"image"}` parts in the file are the same request as `--image`,
+    /// so they look for an installed vision tower too.
+    #[test]
+    fn a_files_images_ask_for_the_installed_vision_tower() {
+        let plain = request(&[]);
+        let sidecar =
+            |r: &InvocationRequest, images| session_request(r, images).vision_sidecar.clone();
+        assert_eq!(sidecar(&plain, true).as_deref(), Some("auto"));
+        assert_eq!(sidecar(&plain, false), None);
+        // The file's paths stay out of the request: the turn carries them.
+        assert!(session_request(&plain, true).images.is_empty());
+        let named = request(&["--vision-sidecar", "/tower"]);
+        assert_eq!(sidecar(&named, true).as_deref(), Some("/tower"));
     }
 }

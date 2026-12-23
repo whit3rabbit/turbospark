@@ -67,6 +67,9 @@ pub struct StructuredAssistantDecoder<'a> {
     /// `tool_tokens` into the parser; this is what happens to those tokens
     /// on the one route that used to drop them instead.
     failed_span_tokens: Option<Vec<i32>>,
+    /// The same for the arms that buffer a span as text rather than as ids
+    /// (Harmony, DeepSeek, GLM, Kimi).
+    failed_span_text: Option<String>,
     held_text: String,
     dsml_text: Option<String>,
     emitted_calls: usize,
@@ -179,11 +182,12 @@ impl<'a> StructuredAssistantDecoder<'a> {
             } else {
                 Channel::Visible
             },
-            harmony: HarmonyState::Unframed,
+            harmony: HarmonyState::Opening,
             muse: muse_state_for(tokenizer, prompt_ids),
             label: String::new(),
             tool_tokens: None,
             failed_span_tokens: None,
+            failed_span_text: None,
             held_text: String::new(),
             dsml_text: None,
             emitted_calls: 0,
@@ -222,12 +226,25 @@ impl<'a> StructuredAssistantDecoder<'a> {
     /// model writing a malformed body inside `<tool_call>` / `</tool_call>`
     /// loses the call twice over: the decoder refuses it AND the text the
     /// server's rescue layer would parse it out of never reaches
-    /// `generated.text`. `None` when the error came from somewhere with no
-    /// buffered span (a stray end token, a failed `finish`).
+    /// `generated.text`. A span still open when `finish` ran, because the
+    /// turn hit its token budget, is released here too. The text never holds
+    /// the delta whose `consume` failed, since the caller still has that one.
+    /// `None` when the error came from somewhere with no buffered span (a
+    /// stray end token).
     pub fn take_failed_span_text(&mut self) -> Option<String> {
-        let tokens = self.failed_span_tokens.take()?;
-        let text = self.tokenizer.decode(&tokens, false);
+        let text = match self.failed_span_tokens.take() {
+            Some(tokens) => self.tokenizer.decode(&tokens, false),
+            None => self.failed_span_text.take()?,
+        };
         (!text.is_empty()).then_some(text)
+    }
+
+    /// Fails the decoder on a span buffered as text, keeping `span` for
+    /// [`Self::take_failed_span_text`].
+    fn fail_text_span(&mut self, span: String, error: ToolCallParserError) -> ToolCallParserError {
+        self.failed_span_text = Some(span);
+        self.failed = true;
+        error
     }
 
     /// Consumes flushed text snippet during stream decoding.
@@ -381,6 +398,7 @@ impl<'a> StructuredAssistantDecoder<'a> {
             || token_id == self.tokenizer.tool_response_end_id
         {
             if self.emitted_calls == 0 || self.tool_tokens.is_some() {
+                self.failed_span_tokens = self.tool_tokens.take();
                 self.failed = true;
                 return Err(ToolCallParserError::Malformed);
             }
@@ -510,21 +528,34 @@ impl<'a> StructuredAssistantDecoder<'a> {
     /// an ordinary token that arrived or did not.
     pub fn finish(&mut self) -> Result<Vec<StructuredAssistantEvent>, ToolCallParserError> {
         let released = self.drain();
-        if self.failed || self.dsml_text.is_some() {
+        if self.failed {
             return Err(ToolCallParserError::Malformed);
+        }
+        if let Some(span) = self.dsml_text.take() {
+            return Err(self.fail_text_span(span, ToolCallParserError::Malformed));
         }
         let mut events = match self.tokenizer.dialect {
             ChatDialect::Harmony => self.close_harmony_tool()?,
             ChatDialect::Mistral => self.close_mistral_tool()?,
             ChatDialect::Inkling2 => self.finish_inkling2()?,
             _ => {
-                if self.tool_tokens.is_some() {
-                    return Err(ToolCallParserError::Malformed);
-                }
+                self.refuse_open_span()?;
                 Vec::new()
             }
         };
         events.extend(released);
         Ok(events)
+    }
+
+    /// Fails on a token span no end marker ever closed, keeping its body for
+    /// [`Self::take_failed_span_text`]: it is usually a call the token budget
+    /// cut off, and nothing else still holds the text.
+    fn refuse_open_span(&mut self) -> Result<(), ToolCallParserError> {
+        let Some(tokens) = self.tool_tokens.take() else {
+            return Ok(());
+        };
+        self.failed_span_tokens = Some(tokens);
+        self.failed = true;
+        Err(ToolCallParserError::Malformed)
     }
 }

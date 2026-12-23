@@ -497,7 +497,8 @@ fn speculative_loop<P: SpeculativeProducer>(
     // acceptance uniform must be independent of the uniform that drew the
     // proposal it judges, or the accepted stream is biased by construction.
     let sampled = !config.shaping.is_deterministic();
-    let mut draw_step: u64 = 0;
+    // It starts at 1: the first token below takes step 0 (`sink.generated`).
+    let mut draw_step: u64 = 1;
 
     let mut next = select(
         LogitsView::new(&logits),

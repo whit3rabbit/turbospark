@@ -12,6 +12,9 @@ use audio::music::minimax_music3::{
 use audio::Waveform;
 use catalog::Store;
 
+#[path = "../out_path.rs"]
+mod out_path;
+
 const USAGE: &str = "\
 turbospark-music: generate music (ACE-Step 1.5, ACE Music V1 Flash or
 MiniMax Music 3)
@@ -564,6 +567,12 @@ fn is_tiny_fixture(path: &Path) -> Result<bool, Error> {
 }
 
 fn generate_to_file(store: &Store, options: &GenerateOptions) -> Result<(), Error> {
+    // Writing over the source would lose the only copy of the song.
+    let source = options.source.as_deref();
+    if source.is_some_and(|path| out_path::same_file(&options.output, path)) {
+        return Err(Error::Usage("--output must differ from --source".into()));
+    }
+    out_path::check(&options.output).map_err(Error::Failed)?;
     let model_path = resolve_audio_model(store, &options.model)?;
     #[cfg(target_os = "macos")]
     if runtime::ace_step15::detect(&model_path) {

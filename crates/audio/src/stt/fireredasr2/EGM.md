@@ -17,6 +17,7 @@ Portable CPU port of the FireRedASR2-AED attention encoder-decoder from mlx-audi
 - CMVN needs exactly 80 finite `means` and `istd` values [frontend.rs:Frontend::from_json]
 - Audio must be non-empty and finite, a peak above 1.0 is divided by 32768 before the shared FBANK (25 ms/10 ms, 80 mel, 16 kHz), zero complete frames is an error [frontend.rs:Frontend::extract]
 - Encoder input length must equal frames * 80, two stride-2 3x3 convs follow 6 zero-padded frames [encoder.rs:Encoder::forward_layers]
+- Audio whose subsampled row count exceeds `encoder_position_limit` (pinned 5000 rows, 200 s) is an `Input` error before any convolution runs [encoder.rs:Encoder::forward_layers, encoder.rs:subsampled_rows]
 - Checkpoint tensor names are the raw PyTorch keys: `conv1`/`conv2`/`net_N` are remapped to `conv.0`/`conv.2`/`net.N`, every tensor shape is checked on load [encoder.rs:raw_tensor_name, encoder.rs:tensor, decoder.rs:tensor]
 - Attention only computes the T relative positions the MLX `_rel_shift` selects (index T-1+key-query), test pins bitwise equality with the full-matrix form [encoder.rs:RelativeAttention::forward, encoder.rs:relative_index]
 - `decode` rejects beam_size 0 or > vocab, non-finite or non-positive smoothing, negative length_penalty, non-finite eos_penalty, and max_len 0 or above the decoder position limit [decoder.rs:Decoder::decode]

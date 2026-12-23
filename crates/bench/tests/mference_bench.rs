@@ -110,6 +110,48 @@ fn speculation_and_chunked_prefill_are_refused_before_the_open() {
     );
 }
 
+/// The speculative loop has no pacer and polls no pressure watcher, so a
+/// capped or profiled speculative arm would run uncapped under a header that
+/// says otherwise. `balanced` is the case with no cap to compare tok/s with.
+#[test]
+fn speculation_and_rate_control_are_refused_before_the_open() {
+    for rate in [
+        ["--max-tokens-per-sec", "8"],
+        ["--power-profile", "efficiency"],
+        ["--power-profile", "balanced"],
+    ] {
+        let mut args = vec!["--shaping", "greedy", "--speculative", "2"];
+        args.extend(rate);
+        let output = run_bench(&args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{rate:?}: {stderr}");
+        assert!(
+            stderr.contains("--power-profile") && stderr.contains("--max-tokens-per-sec"),
+            "{rate:?}: the refusal must name the rate control; got {stderr}"
+        );
+        assert!(!stderr.contains("failed to open"), "{rate:?}: {stderr}");
+    }
+}
+
+/// `performance` with no cap needs no pacer, so `scripts/power.sh`'s spec arm
+/// still reaches the open. macOS only: elsewhere `--model` mode is a stub
+/// that also exits 2.
+#[cfg(target_os = "macos")]
+#[test]
+fn speculation_with_the_performance_profile_reaches_the_open() {
+    let output = run_bench(&[
+        "--shaping",
+        "greedy",
+        "--speculative",
+        "2",
+        "--power-profile",
+        "performance",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("failed to open"), "got {stderr}");
+}
+
 /// `TURBOSPARK_PREFILL_CHUNK` is REFUSED here, neither inherited nor ignored,
 /// and this binary is the one place that deliberately diverges from
 /// `crates/cli` (where the env var correctly wins, because the CLI serves a

@@ -757,8 +757,8 @@ fn custom_refuses_when_slot_cache_plus_kv_exceeds_the_cap() {
         DEFAULT,
         36 * GIB,
         CommittedBytes {
-            resident: 0,
             slot_cache: 2 * GIB,
+            ..CommittedBytes::default()
         },
         &LoadPolicy::new(LoadGuard::Custom {
             max_counted_bytes: cap,
@@ -991,4 +991,259 @@ fn qwen2_charges_its_recent_rows_and_scratch_only_when_quantized() {
     assert_eq!(bytes(100), 2 * row * (quantized * 100 + 100));
     assert_eq!(crate::recent_row_bytes(&qwen2, 8192, KvQuant::Off), 0);
     assert_eq!(crate::recent_row_bytes(&llama, 8192, kv4), 0);
+}
+
+/// An install directory with a manifest naming `arch`'s family and router
+/// width, and a packed layout of two layers (strides 1 MiB and 3 MiB) of
+/// `experts` experts each. No weight file, so `resident` is 0.
+fn moe_install(tag: &str, arch: &ArchConfig, experts: usize) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "turbospark-committed-{tag}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(dir.join("packed_experts")).unwrap();
+    let layer = |layer: usize, stride: usize| {
+        let experts: Vec<_> = (0..experts)
+            .map(|e| {
+                serde_json::json!({"expert": e, "offset": e * stride, "size": stride,
+                    "tensors": {}})
+            })
+            .collect();
+        serde_json::json!({"layer": layer, "file": format!("layer_{layer:02}.bin"),
+            "expertStride": stride, "experts": experts})
+    };
+    let layout = serde_json::json!({
+        "expertStride": 3 * MIB, "numLayers": 2, "expertsPerLayer": experts,
+        "layers": [layer(0, MIB as usize), layer(1, 3 * MIB as usize)]
+    });
+    std::fs::write(
+        dir.join("packed_experts").join("layout.json"),
+        layout.to_string(),
+    )
+    .unwrap();
+    std::fs::write(dir.join("manifest.json"), minimal_manifest(arch)).unwrap();
+    assert_eq!(crate::peek_family(&dir, 1 << 20).unwrap(), arch.family);
+    dir
+}
+
+const MIB: u64 = 1024 * 1024;
+
+/// The least `manifest.json` the family peek accepts, for `arch`.
+fn minimal_manifest(arch: &ArchConfig) -> String {
+    serde_json::json!({
+        "magic": "GTURBO", "versionMajor": 1, "versionMinor": 1, "flags": {},
+        "modelID": "toy", "files": {}, "expertsPerLayer": arch.num_experts,
+        "numLayers": 2, "expertStride": 3 * MIB,
+        "arch": {
+            "family": arch.family.as_str(),
+            "hiddenSize": 64, "ffnIntermediate": 0, "moeIntermediateSize": 64,
+            "numHeads": 2, "numKVHeads": 1, "numFullKVHeads": 1, "headDim": 32,
+            "fullHeadDim": 32, "vocabSize": 100, "slidingWindow": 16,
+            "finalLogitSoftcap": 0.0, "ropeTheta": 0.0, "fullRopeTheta": 0.0,
+            "partialRotaryFactor": 0.0, "numLayers": 2,
+            "numExperts": arch.num_experts, "topKExperts": arch.top_k_experts,
+            "tieWordEmbeddings": false, "attentionKEqV": false,
+            "hiddenActivation": "silu", "fullAttentionLayerMask": [1, 1]
+        }
+    })
+    .to_string()
+}
+
+/// Resident experts cost the whole table whatever `slots` says, and where it
+/// is charged follows how the family holds it: `QwenGdnMoe` maps it (spent,
+/// but not allocated, so a `Custom` cap does not count it), Inkling 2 copies
+/// it beside a `top_k`-slot cache nobody reads (both allocated). Streamed is
+/// the slot cache and mapped has none.
+#[test]
+fn resident_experts_are_charged_as_the_whole_table() {
+    use crate::{ExpertCacheSlots::Fixed, ResolvedExpertResidency as R};
+    const PER_SLOT: u64 = 4 * MIB;
+    let qwen = known_architecture(ModelFamily::QwenGdnMoe);
+    let inkling = known_architecture(ModelFamily::Inkling2Loop);
+    assert_eq!(inkling.top_k_experts, 8);
+    let qwen_dir = moe_install("qwen", &qwen, 64);
+    let inkling_dir = moe_install("inkling", &inkling, 64);
+    let of = |dir: &std::path::Path, slots, residency| {
+        crate::committed_breakdown_with_residency(dir, 36 * GIB, Fixed(slots), residency)
+    };
+    for dir in [&qwen_dir, &inkling_dir] {
+        assert_eq!(of(dir, 16, R::Streamed).slot_cache, 16 * PER_SLOT);
+        assert_eq!(of(dir, 16, R::Streamed).total(), 16 * PER_SLOT);
+        assert_eq!(of(dir, 16, R::Mapped).total(), 0);
+    }
+    for slots in [8, 32] {
+        let mapped = of(&qwen_dir, slots, R::Resident);
+        assert_eq!(mapped.total(), 64 * PER_SLOT, "{slots} slots");
+        assert_eq!(mapped.slot_cache, 0, "a mapping is not an allocation");
+        assert_eq!(mapped.mapped_experts, mapped.total());
+        let copied = of(&inkling_dir, slots, R::Resident);
+        assert_eq!(copied.total(), (64 + 8) * PER_SLOT, "{slots} slots");
+        assert_eq!(copied.slot_cache, copied.total(), "the copy is allocated");
+    }
+    std::fs::remove_dir_all(&qwen_dir).ok();
+    std::fs::remove_dir_all(&inkling_dir).ok();
+}
+
+fn fixed_kv(arch: &ArchConfig, context: u32) -> u64 {
+    resolve_max_context(
+        MaxContext::Fixed(context),
+        arch,
+        None,
+        DEFAULT,
+        0,
+        CommittedBytes::default(),
+        &LoadPolicy::default(),
+    )
+    .unwrap()
+    .kv_bytes
+}
+
+/// Inkling 2 keeps a K/V ring per LOOP slot of its own (48 on the Mini, 8 of
+/// them full-attention: layers 5 and 23 once, 11 and 17 three times), beside
+/// the shared 24-layer cache it never reads. So a live session costs 32 + 16
+/// KiB per token, while a parked slot holds a shared cache alone.
+#[test]
+fn inkling2_charges_the_live_session_its_loop_rings() {
+    let arch = known_architecture(ModelFamily::Inkling2Loop);
+    const KIB: u64 = 1024;
+    let step = 1u64 << 16;
+    let grown = fixed_kv(&arch, 2 << 16) - fixed_kv(&arch, 1 << 16);
+    assert_eq!(grown, step * 48 * KIB);
+    // The 40 window slots ring at window + slack rows of 4 KiB.
+    let rings = fixed_kv(&arch, 1 << 16) - kv_bytes_for_context(&arch, 1 << 16);
+    assert_eq!(rings, step * 32 * KIB + 40 * (1024 + 159) * 4 * KIB);
+    // Below the ring every slot holds the whole window.
+    assert_eq!(
+        fixed_kv(&arch, 512) - kv_bytes_for_context(&arch, 512),
+        48 * 512 * 4 * KIB
+    );
+    assert_eq!(
+        session_pool_bytes(&arch, 1 << 16, 2),
+        kv_bytes_for_context(&arch, 1 << 16) + short_conv_state_bytes(&arch)
+    );
+    // `Auto`, the refusal's largest fit and the catalog read the same price.
+    let fits = largest_context_within(&arch, 6 * GIB);
+    assert!(fixed_kv(&arch, fits) <= 6 * GIB);
+    assert!(fixed_kv(&arch, fits + CONTEXT_GRANULARITY) > 6 * GIB);
+    // An install's own sidecar decides the loop: a fourth pass adds two
+    // full-attention rings.
+    let dir = std::env::temp_dir().join(format!("ts-ink-side-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let at = |context| {
+        resolve_max_context_for_install(
+            MaxContext::Fixed(context),
+            &dir,
+            &arch,
+            None,
+            DEFAULT,
+            0,
+            CommittedBytes::default(),
+            &LoadPolicy::default(),
+            KvQuant::Off,
+        )
+        .unwrap()
+        .kv_bytes
+    };
+    assert_eq!(
+        at(1 << 16),
+        fixed_kv(&arch, 1 << 16),
+        "no sidecar: the Mini"
+    );
+    let four = crate::inkling2_config::Inkling2Config {
+        passes: 4,
+        ..crate::inkling2_config::Inkling2Config::mini()
+    };
+    std::fs::write(
+        dir.join("inkling2.json"),
+        serde_json::to_string(&four).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(at(2 << 16) - at(1 << 16), step * 56 * KIB);
+    std::fs::remove_dir_all(&dir).ok();
+    // No other family gets the term.
+    assert_eq!(
+        fixed_kv(&gemma4(), 8192),
+        kv_bytes_for_context(&gemma4(), 8192)
+    );
+}
+
+fn capped_auto(
+    cap: u64,
+    physical: u64,
+    slot_cache: u64,
+    min_auto_context: u32,
+) -> Result<ContextPlan, ContextRefused> {
+    let mut policy = LoadPolicy::new(LoadGuard::Custom {
+        max_counted_bytes: cap,
+    });
+    policy.min_auto_context = min_auto_context;
+    resolve_max_context(
+        MaxContext::Auto,
+        &dense_7b(),
+        Some(131_072),
+        DEFAULT,
+        physical,
+        CommittedBytes {
+            slot_cache,
+            ..CommittedBytes::resident_only(4 * GIB)
+        },
+        &policy,
+    )
+}
+
+/// `Auto` picks the window, so a `Custom` cap shrinks it instead of refusing
+/// a number nobody asked for. 128 KiB of KV per token: 4 GiB holds 32,768.
+#[test]
+fn a_custom_cap_shrinks_auto_instead_of_refusing_it() {
+    let plan = capped_auto(4 * GIB, 36 * GIB, 0, 0).unwrap();
+    assert_eq!((plan.resolved, plan.kv_bytes), (32_768, 4 * GIB));
+    assert_eq!(plan.suggested, 32_768);
+    // The slot cache is counted first.
+    let plan = capped_auto(4 * GIB, 36 * GIB, GIB, 0).unwrap();
+    assert_eq!((plan.resolved, plan.kv_bytes), (24_576, 3 * GIB));
+    // An unknown machine imposes no budget, but the cap still binds.
+    let plan = capped_auto(4 * GIB, 0, 0, 0).unwrap();
+    assert_eq!(plan.resolved, 32_768);
+}
+
+/// When the slot cache leaves no room for one step, the refusal names the
+/// cap and a real window, not machine memory or a zero window.
+#[test]
+fn a_slot_cache_that_fills_the_cap_refuses_auto_naming_the_cap() {
+    for slot_cache in [4 * GIB, 4 * GIB - 1, 5 * GIB] {
+        for physical in [36 * GIB, 0] {
+            let err = capped_auto(4 * GIB, physical, slot_cache, 0).unwrap_err();
+            let ContextRefused::OverCap(over) = err else {
+                panic!("expected OverCap at {slot_cache}, got {err:?}");
+            };
+            assert_eq!(over.requested, CONTEXT_GRANULARITY);
+            assert_eq!(over.kv_bytes, 128 * MIB);
+            assert_eq!(over.counted, slot_cache + 128 * MIB);
+            // Only a cache that leaves no room at all is the thing to shrink.
+            assert_eq!(
+                over.to_string().contains("--expert-residency streamed"),
+                slot_cache >= 4 * GIB
+            );
+        }
+    }
+}
+
+/// A floor the cap keeps out of reach is a memory bound (a looser guard
+/// raises it), and the largest window reported stays under the cap.
+#[test]
+fn a_floor_missed_because_of_the_cap_blames_the_cap() {
+    // With 36 GiB the machine's own share binds too; with 0 only the cap can.
+    for physical in [36 * GIB, 0] {
+        let err = capped_auto(4 * GIB, physical, 0, 65_536).unwrap_err();
+        let ContextRefused::FloorUnmet(floor) = err else {
+            panic!("expected FloorUnmet, got {err:?}");
+        };
+        assert_eq!(floor.resolved, 32_768);
+        assert_eq!(floor.capped_by, ContextCap::Memory);
+        assert_eq!(floor.largest_fitting, 32_768);
+    }
 }

@@ -14,15 +14,9 @@ pub(super) fn probe_safetensors(
     let config_bytes = client.get(&repo.file_url("config.json"))?;
     let config_text = String::from_utf8(config_bytes)
         .map_err(|e| format!("config.json of {repo} is not UTF-8: {e}"))?;
-    let shard_bytes: u64 = files
-        .iter()
-        .filter(|f| f.ends_with(".safetensors"))
-        .filter_map(|f| client.content_length(&repo.file_url(f)).ok().flatten())
-        .sum();
-
-    let mut report = evaluate_config(&config_text, repo, (shard_bytes > 0).then_some(shard_bytes))?;
+    let mut report = evaluate_config(&config_text, repo, download_bytes(client, repo, files))?;
     if let Some(arch) = &report.arch {
-        report.expert_stride = mlx_expert_stride(client.token(), repo, files, arch);
+        report.expert_stride = mlx_expert_stride(client, repo, files, arch);
     }
     Ok(report)
 }
@@ -329,8 +323,21 @@ pub fn evaluate_config(
     Ok(report)
 }
 
-/// Bytes of ONE routed expert in an MLX install, off the first shard's
-/// header.
+/// The length of every shard together. The first unknown one ends the walk: a
+/// total missing a shard understates the download, and each failure can
+/// already cost a full retry ladder.
+fn download_bytes(client: &Client, repo: &RepoRef, files: &[String]) -> Option<u64> {
+    files
+        .iter()
+        .filter(|f| f.ends_with(".safetensors"))
+        .map(|f| client.content_length(&repo.file_url(f)).ok().flatten())
+        .sum::<Option<u64>>()
+        .filter(|&bytes| bytes > 0)
+}
+
+/// Bytes of ONE routed expert in an MLX install, off the shard headers that
+/// hold the first routed layer. The first shard need not: a model with dense
+/// leading layers can have no expert in it.
 ///
 /// The two routed markers differ per family (`.mlp.switch_mlp.` for Qwen,
 /// `.experts.switch_glu.` for Gemma) and an unrecognized one is NOT an error
@@ -338,7 +345,7 @@ pub fn evaluate_config(
 /// probe does not look, and either way the answer is "no stride reported"
 /// rather than a wrong number.
 fn mlx_expert_stride(
-    token: Option<&str>,
+    client: &Client,
     repo: &RepoRef,
     files: &[String],
     arch: &ArchConfig,
@@ -346,15 +353,177 @@ fn mlx_expert_stride(
     if arch.num_experts <= 0 {
         return None;
     }
-    let first = files.iter().find(|f| f.ends_with(".safetensors"))?;
-    let source = repack::HttpRangeSource::new(repo.file_url(first)).with_optional_token(token);
-    let header = repack::fetch_safetensors_header(&source).ok()?;
+    let layer = format!("layers.{}.", arch.routed_layers().first()?);
+    let routed = |name: &str| {
+        (name.contains(".mlp.switch_mlp.") || name.contains(".experts.switch_glu."))
+            && name.contains(&layer)
+            // An MTP head numbers its own layers from 0.
+            && !name.contains("mtp.")
+    };
     let mut total = 0u64;
-    for (name, info) in &header.tensors {
-        let routed = name.contains(".mlp.switch_mlp.") || name.contains(".experts.switch_glu.");
-        if routed && (name.contains(".layers.0.") || name.contains(".0.")) {
-            total += info.data_offsets.1.saturating_sub(info.data_offsets.0);
+    for shard in shards_holding(client, repo, files, &routed)? {
+        let source =
+            repack::HttpRangeSource::new(repo.file_url(shard)).with_optional_token(client.token());
+        let header = repack::fetch_safetensors_header(&source).ok()?;
+        let here = header
+            .tensors
+            .iter()
+            .filter(|(name, _)| routed(name))
+            .map(|(_, info)| info.data_offsets.1.saturating_sub(info.data_offsets.0))
+            .fold(0u64, u64::saturating_add);
+        // Shards are written in layer order, so the layer ends at the first
+        // shard without it. Only an unindexed listing reaches this.
+        if here == 0 && total > 0 {
+            break;
         }
+        total = total.saturating_add(here);
     }
     (total > 0).then(|| total / arch.num_experts as u64)
+}
+
+/// The shards whose headers can hold a `wanted` tensor: the index's answer, or
+/// every shard in order when the repository publishes no index.
+fn shards_holding<'a>(
+    client: &Client,
+    repo: &RepoRef,
+    files: &'a [String],
+    wanted: &dyn Fn(&str) -> bool,
+) -> Option<Vec<&'a String>> {
+    const INDEX: &str = "model.safetensors.index.json";
+    let shards = files.iter().filter(|f| f.ends_with(".safetensors"));
+    if !files.iter().any(|f| f == INDEX) {
+        return Some(shards.collect());
+    }
+    let bytes = client.get(&repo.file_url(INDEX)).ok()?;
+    let index: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let named: std::collections::BTreeSet<&str> = index
+        .get("weight_map")?
+        .as_object()?
+        .iter()
+        .filter(|(name, _)| wanted(name))
+        .filter_map(|(_, shard)| shard.as_str())
+        .collect();
+    Some(shards.filter(|f| named.contains(f.as_str())).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gguf_source::tests::{fixture_server, set_endpoint, ENDPOINT_LOCK, REVISION};
+    use std::collections::BTreeMap;
+
+    /// A shard whose tensors are `(name, bytes)`, padded past the first range
+    /// the header fetch asks for.
+    fn shard(tensors: &[(&str, u64)]) -> Vec<u8> {
+        let mut at = 0;
+        let mut header = serde_json::Map::new();
+        for (name, bytes) in tensors {
+            header.insert(
+                name.to_string(),
+                serde_json::json!({"dtype": "U8", "shape": [bytes], "data_offsets": [at, at + bytes]}),
+            );
+            at += bytes;
+        }
+        let header = serde_json::to_vec(&header).unwrap();
+        let mut out = (header.len() as u64).to_le_bytes().to_vec();
+        out.extend(header);
+        out.resize(out.len() + at as usize + (1 << 20), 0);
+        out
+    }
+
+    fn stride(files: Vec<(&str, Vec<u8>)>, arch: &ArchConfig) -> Option<u64> {
+        let _lock = ENDPOINT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let names: Vec<String> = files.iter().map(|(name, _)| name.to_string()).collect();
+        let server = fixture_server(BTreeMap::from_iter(
+            files
+                .into_iter()
+                .map(|(name, body)| (name.to_string(), body)),
+        ));
+        let (_reset, client) = set_endpoint(&server);
+        let repo = RepoRef::new("owner/model", REVISION);
+        mlx_expert_stride(&client, &repo, &names, arch)
+    }
+
+    const FIRST: &str = "model-00001-of-00003.safetensors";
+    const SECOND: &str = "model-00002-of-00003.safetensors";
+    const THIRD: &str = "model-00003-of-00003.safetensors";
+
+    /// Flint's first two layers are dense, so its first shard need not hold a
+    /// single expert, and one routed layer can straddle two shards.
+    #[test]
+    fn the_stride_is_read_from_the_first_routed_layer_wherever_it_is() {
+        let arch = model_io::known_architecture(ModelFamily::Flint);
+        assert_eq!(arch.num_dense_leading_layers, 2);
+        let experts = arch.num_experts as u64;
+        let shards = || {
+            vec![
+                (FIRST, shard(&[("model.layers.0.mlp.gate_proj.weight", 64)])),
+                (
+                    SECOND,
+                    shard(&[(
+                        "model.layers.2.mlp.switch_mlp.gate_proj.weight",
+                        8 * experts,
+                    )]),
+                ),
+                (
+                    THIRD,
+                    shard(&[
+                        ("model.layers.2.mlp.switch_mlp.up_proj.weight", 8 * experts),
+                        ("model.layers.3.mlp.switch_mlp.up_proj.weight", 64 * experts),
+                        // Neither a deeper layer nor the drafter's own.
+                        (
+                            "model.layers.22.mlp.switch_mlp.up_proj.weight",
+                            64 * experts,
+                        ),
+                        ("mtp.layers.2.mlp.switch_mlp.up_proj.weight", 64 * experts),
+                    ]),
+                ),
+            ]
+        };
+        let index = serde_json::json!({"weight_map": {
+            "model.layers.0.mlp.gate_proj.weight": FIRST,
+            "model.layers.2.mlp.switch_mlp.gate_proj.weight": SECOND,
+            "model.layers.2.mlp.switch_mlp.up_proj.weight": THIRD,
+            "model.layers.3.mlp.switch_mlp.up_proj.weight": THIRD,
+        }});
+        let mut indexed = shards();
+        indexed.push((
+            "model.safetensors.index.json",
+            index.to_string().into_bytes(),
+        ));
+        assert_eq!(stride(indexed, &arch), Some(16));
+        // A sharded repository may publish no index.
+        assert_eq!(stride(shards(), &arch), Some(16));
+    }
+
+    /// A shard with no known length leaves the total unknown, never short.
+    #[test]
+    fn the_download_size_covers_every_shard_or_is_unknown() {
+        let _lock = ENDPOINT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let server = fixture_server(BTreeMap::from([
+            (FIRST.to_string(), vec![0; 40]),
+            (SECOND.to_string(), vec![0; 2]),
+        ]));
+        let (_reset, client) = set_endpoint(&server);
+        let repo = RepoRef::new("owner/model", REVISION);
+        let size = |names: &[&str]| {
+            let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+            download_bytes(&client, &repo, &names)
+        };
+        assert_eq!(size(&["config.json", FIRST, SECOND]), Some(42));
+        // The server does not have the third.
+        assert_eq!(size(&[FIRST, SECOND, THIRD]), None);
+        assert_eq!(size(&["config.json"]), None);
+    }
+
+    #[test]
+    fn a_layer_zero_expert_still_gives_the_stride() {
+        let arch = model_io::known_architecture(ModelFamily::Gemma4);
+        let experts = arch.num_experts as u64;
+        let name = "language_model.model.layers.0.experts.switch_glu.up_proj.weight";
+        let body = shard(&[(name, 24 * experts)]);
+        assert_eq!(stride(vec![("model.safetensors", body)], &arch), Some(24));
+        let dense = shard(&[("model.layers.0.mlp.up_proj.weight", 64)]);
+        assert_eq!(stride(vec![("model.safetensors", dense)], &arch), None);
+    }
 }

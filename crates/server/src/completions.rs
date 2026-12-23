@@ -332,16 +332,23 @@ pub async fn completions(
         Err(response) => return response,
     };
     config.rate = model.rate_control();
-    if let Err(e) = crate::handler::check_prompt_size(model.as_ref(), &prompt, 1) {
-        return error_response(StatusCode::BAD_REQUEST, e);
-    }
-    let prompt_ids = model.tokenizer().encode(&prompt, true);
-    let cancel = crate::cancel::new_cancel();
-    // Reserved before either branch: a streaming 200 cannot turn into a 429.
+    // Reserved before the plan, so a refused request costs no tokenizing, and
+    // before either branch: a streaming 200 cannot turn into a 429.
     let ticket = match crate::queue::reserve(model.as_ref()) {
         Ok(ticket) => ticket,
         Err(crate::queue::QueueFull) => return crate::handler::queue_full_response(),
     };
+    let encoder = model.clone();
+    let encoded = crate::handler::off_worker(move || {
+        crate::handler::check_prompt_size(encoder.as_ref(), &prompt, 1)?;
+        Ok(encoder.tokenizer().encode(&prompt, true))
+    })
+    .await;
+    let prompt_ids = match encoded {
+        Ok(ids) => ids,
+        Err(e) => return error_response(StatusCode::BAD_REQUEST, e),
+    };
+    let cancel = crate::cancel::new_cancel();
 
     let mut response = if request.stream.unwrap_or(false) {
         stream_response(model, prompt_ids, config, request.model, cancel, ticket)

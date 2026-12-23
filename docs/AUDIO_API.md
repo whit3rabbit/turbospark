@@ -64,7 +64,9 @@ Send binary frames of 16 kHz mono PCM (`s16le`, or `f32le` with
 
 This is utterance-level. The client decides where an utterance ends, there is
 no server-side endpointing, and there is no partial text. `{"type":"reset"}`
-or closing the socket discards uncommitted audio. Limits: 300 s buffered per socket, 1 MiB per
+or closing the socket discards uncommitted audio, and closing it also cancels
+the transcription it is waiting for. Audio sent during a
+transcription is kept for the next commit. Limits: 300 s buffered per socket, 1 MiB per
 frame, 60 s idle, 8 sockets.
 
 Authentication is the ordinary header on the upgrade request, so browsers

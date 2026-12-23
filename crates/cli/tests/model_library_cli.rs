@@ -15,7 +15,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -123,6 +123,7 @@ impl Fixture {
         // the test binary assumed target/<profile>/deps/<test>, which newer
         // cargo's build-dir layout (build/<pkg>/<hash>/out/<test>) breaks.
         let path = match binary {
+            "turbospark" => env!("CARGO_BIN_EXE_turbospark"),
             "turbospark-model" => env!("CARGO_BIN_EXE_turbospark-model"),
             "turbospark-check" => env!("CARGO_BIN_EXE_turbospark-check"),
             "turbospark-music" => env!("CARGO_BIN_EXE_turbospark-music"),
@@ -804,6 +805,40 @@ fn a_refused_destination_fails_before_any_network_request() {
     assert_eq!(fs::read(fixture.home.join("installed.json")).unwrap(), rows);
 }
 
+/// A tower pulled under a trunk's alias, or a trunk under a tower's, would
+/// replace its registry row and hide it. Both are refused before the network,
+/// with `--out` too, and the record is left as it was.
+#[test]
+fn an_alias_the_other_kind_of_install_holds_is_refused_before_any_request() {
+    let fixture = Fixture::new("pull-other-kind");
+    let text = fixture.home.join("models").join("text");
+    let (trunk, tower) = (text.join("llava.gturbo"), text.join("eyes.gturbo-vision"));
+    for dir in [&trunk, &tower] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let mut tower_row = text_row("eyes", &tower, None);
+    tower_row["kind"] = serde_json::json!("vision-tower");
+    fixture.write_rows(&[text_row("llava", &trunk, None), tower_row]);
+    let rows = fs::read(fixture.home.join("installed.json")).unwrap();
+    let hub = Hub::start();
+    let out = fixture.base.join("out");
+    for (command, alias) in [("pull-vision", "llava"), ("pull", "eyes")] {
+        let args = [command, "--repo", "owner/name", "--alias", alias];
+        let with_out = [&args[..], &["--out", out.to_str().unwrap()]].concat();
+        for args in [args.to_vec(), with_out] {
+            let outcome = fixture.run_against(&hub, &args);
+            assert_eq!(outcome.code, 1, "{args:?}: {}", outcome.stderr);
+            assert!(
+                outcome.stderr.contains("choose another alias"),
+                "{args:?}: {}",
+                outcome.stderr
+            );
+            assert_eq!(hub.connections(), 0, "{args:?} reached the network");
+        }
+    }
+    assert_eq!(fs::read(fixture.home.join("installed.json")).unwrap(), rows);
+}
+
 /// `--out` into a folder holding the user's own files is refused before the
 /// network: a streamed publish replaces the folder whole and
 /// would delete them. A folder with only an interrupted pull's leftovers, or
@@ -871,6 +906,38 @@ fn out_into_a_folder_with_foreign_files_is_refused_before_any_network_request() 
             outcome.stderr
         );
     }
+}
+
+/// A pull killed while its head was being added leaves the trunk's manifest,
+/// and the trunk's ranges beside the folder. That is not an install, so the
+/// next pull resumes it rather than refusing it.
+#[test]
+fn a_pull_killed_while_adding_its_head_is_resumed() {
+    let fixture = Fixture::new("pull-killed-graft");
+    let hub = Hub::start();
+    let out = fixture.base.join("model");
+    fs::create_dir_all(&out).unwrap();
+    fs::write(out.join("manifest.json"), b"{}").unwrap();
+    let args = ["pull", "tinyllama", "--out", out.to_str().unwrap()];
+    let outcome = fixture.run_against(&hub, &args);
+    assert!(
+        outcome.stderr.contains("already holds an install"),
+        "{}",
+        outcome.stderr
+    );
+    assert_eq!(hub.connections(), 0);
+
+    let ranges = fixture.base.join("model.trunk-ranges");
+    fs::create_dir_all(&ranges).unwrap();
+    fs::write(ranges.join("0-4.range"), b"bytes").unwrap();
+    let outcome = fixture.run_against(&hub, &args);
+    assert!(hub.connections() > 0, "{}", outcome.stderr);
+    assert!(!out.join("manifest.json").exists());
+    assert!(!ranges.exists());
+    assert_eq!(
+        fs::read(out.join(".download-cache/0-4.range")).unwrap(),
+        b"bytes"
+    );
 }
 
 /// Without `--library` a pull goes to the default library, and when that
@@ -1031,6 +1098,10 @@ fn list_shows_each_install_with_its_location_and_status() {
 /// answers metadata, HEAD, and ranged file requests.
 struct FileHub {
     endpoint: String,
+    /// The request line of every request so far.
+    requests: Arc<Mutex<Vec<String>>>,
+    /// A listed file answered with 404 while it is named here.
+    withheld: Arc<Mutex<Option<String>>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -1045,6 +1116,9 @@ impl FileHub {
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let withheld = Arc::new(Mutex::new(None::<String>));
+        let (log, missing) = (Arc::clone(&requests), Arc::clone(&withheld));
         let thread = thread::spawn(move || {
             while !stopped.load(Ordering::Acquire) {
                 let Ok((mut stream, _)) = listener.accept() else {
@@ -1075,14 +1149,32 @@ impl FileHub {
                 let mut parts = request.split_whitespace();
                 let method = parts.next().unwrap_or("GET").to_string();
                 let target = parts.next().unwrap_or("/").to_string();
-                let _ = stream.write_all(&answer(&method, &target, range.as_deref(), &files));
+                log.lock().unwrap().push(format!("{method} {target}"));
+                let missing = missing.lock().unwrap().clone();
+                let wire = if missing.is_some_and(|name| target.contains(&name)) {
+                    response(404, b"", &[])
+                } else {
+                    answer(&method, &target, range.as_deref(), &files)
+                };
+                let _ = stream.write_all(&wire);
             }
         });
         Self {
             endpoint,
+            requests,
+            withheld,
             stop,
             thread: Some(thread),
         }
+    }
+
+    /// How many times the bytes of `file` were asked for.
+    fn downloads_of(&self, file: &str) -> usize {
+        let requests = self.requests.lock().unwrap();
+        requests
+            .iter()
+            .filter(|line| line.starts_with("GET ") && line.ends_with(file))
+            .count()
     }
 }
 
@@ -1839,4 +1931,640 @@ fn generating_music_with_a_model_on_an_unplugged_library_names_the_drive() {
         outcome.stderr
     );
     assert!(!output.exists());
+}
+
+// The audio commands, `rm`, and the user views against a library.
+
+/// Lists `rows` in the registry and in the marker of the library on `T7`,
+/// as an install into it records them.
+fn record_on_t7(fixture: &Fixture, rows: &[serde_json::Value]) {
+    fixture.write_rows(rows);
+    let path = fixture.volume("T7").join("TurboSpark").join("library.json");
+    let mut marker: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let portable: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|row| {
+            let mut row = row.clone();
+            let fields = row.as_object_mut().unwrap();
+            fields.remove("path");
+            fields.remove("library");
+            row
+        })
+        .collect();
+    marker["models"] = serde_json::json!(portable);
+    fs::write(&path, serde_json::to_vec_pretty(&marker).unwrap()).unwrap();
+}
+
+/// A row of `modality` for `alias` at its own folder on `T7`.
+fn t7_row(fixture: &Fixture, modality: &str, alias: &str) -> serde_json::Value {
+    let relative = format!("{modality}/{alias}.gturbo");
+    let path = fixture.volume("T7").join("TurboSpark").join(&relative);
+    let mut row = text_row(alias, &path, Some((&fixture.id_of("T7"), &relative)));
+    row["modality"] = serde_json::json!(modality);
+    row
+}
+
+/// The aliases `installed.json` lists.
+fn registry_aliases(fixture: &Fixture) -> Vec<String> {
+    let rows: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture.home.join("installed.json")).unwrap()).unwrap();
+    let rows = rows.as_array().unwrap();
+    rows.iter()
+        .map(|row| row["alias"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// `path`, `list-audio` and `rm` find an audio install on a library's drive,
+/// as the commands that open one do. `rm` takes its row off the drive's
+/// marker too. The music model has no audio receipt, so it takes the branch
+/// that does not go through the audio catalog's delete.
+#[test]
+fn audio_installs_in_a_library_are_listed_located_and_removed() {
+    const CATALOG_ROW: &str = "speaker-diarization-coreml";
+    const MUSIC_ROW: &str = "minimax-music3-4bit";
+    let fixture = Fixture::new("audio-library");
+    fixture.add("T7", "T7");
+    let root = fixture.volume("T7").join("TurboSpark");
+    let (diarizer, music) = (
+        root.join(format!("audio/{CATALOG_ROW}.gturbo")),
+        root.join(format!("audio/{MUSIC_ROW}.gturbo")),
+    );
+    fs::create_dir_all(&diarizer).unwrap();
+    fs::create_dir_all(&music).unwrap();
+    let receipt = serde_json::json!({
+        "schema_version": 1,
+        "identity": {"alias": CATALOG_ROW, "task": "diarization"},
+    });
+    fs::write(diarizer.join("audio-receipt.json"), receipt.to_string()).unwrap();
+    fs::write(music.join("config.json"), b"{}").unwrap();
+    record_on_t7(
+        &fixture,
+        &[
+            t7_row(&fixture, "audio", CATALOG_ROW),
+            t7_row(&fixture, "audio", MUSIC_ROW),
+        ],
+    );
+
+    for (alias, dir) in [(CATALOG_ROW, &diarizer), (MUSIC_ROW, &music)] {
+        let located = fixture.run(&["path", alias]);
+        assert_eq!(located.code, 0, "{}", located.stderr);
+        assert_eq!(located.stdout.trim(), dir.display().to_string());
+        let listed = fixture.run(&["list-audio"]);
+        let line = line_with(&listed.stdout, &format!("{alias} "));
+        assert!(line.contains("installed"), "{line}");
+
+        let removed = fixture.run(&["rm", alias, "--yes"]);
+        assert_eq!(removed.code, 0, "{}", removed.stderr);
+        assert!(!dir.exists(), "{alias} is still on the drive");
+        assert!(!registry_aliases(&fixture).contains(&alias.to_string()));
+        assert!(!marker_aliases(&fixture, "T7").contains(&alias.to_string()));
+    }
+    // Only the installs went.
+    assert!(root.join("audio").is_dir());
+}
+
+/// An audio row whose folder is gone can be cleared, one on an unplugged
+/// drive names the drive, and one whose drive says it is somewhere other
+/// than its own folder deletes nothing.
+#[test]
+fn rm_of_an_audio_install_it_cannot_delete_says_why() {
+    const MUSIC_ROW: &str = "minimax-music3-4bit";
+    let fixture = Fixture::new("audio-rm-refusals");
+    fixture.add("T7", "T7");
+    let root = fixture.volume("T7").join("TurboSpark");
+
+    // The drive's marker supplies this path: the whole audio folder.
+    fs::create_dir_all(root.join("audio/other.gturbo")).unwrap();
+    let mut hostile = t7_row(&fixture, "audio", MUSIC_ROW);
+    hostile["relative_path"] = serde_json::json!("audio");
+    record_on_t7(&fixture, &[hostile]);
+    let refused = fixture.run(&["rm", MUSIC_ROW, "--yes"]);
+    assert_eq!(refused.code, 1, "{}", refused.stderr);
+    assert!(root.join("audio/other.gturbo").is_dir());
+    assert!(
+        refused.stderr.contains("not the install folder"),
+        "{}",
+        refused.stderr
+    );
+
+    record_on_t7(&fixture, &[t7_row(&fixture, "audio", MUSIC_ROW)]);
+    let cleared = fixture.run(&["rm", MUSIC_ROW, "--yes"]);
+    assert_eq!(cleared.code, 0, "{}", cleared.stderr);
+    assert!(registry_aliases(&fixture).is_empty());
+    assert!(marker_aliases(&fixture, "T7").is_empty());
+
+    record_on_t7(&fixture, &[t7_row(&fixture, "audio", MUSIC_ROW)]);
+    fs::remove_dir_all(fixture.volume("T7")).unwrap();
+    let away = fixture.run(&["rm", MUSIC_ROW, "--yes"]);
+    assert_eq!(away.code, 1, "{}", away.stderr);
+    assert!(away.stderr.contains(T7_NOT_CONNECTED), "{}", away.stderr);
+    assert_eq!(registry_aliases(&fixture), [MUSIC_ROW]);
+}
+
+/// `rm` of a text install in a library takes it off the drive's marker, so
+/// adding the library again does not list it as missing.
+#[test]
+fn rm_of_a_library_text_install_updates_the_drives_marker() {
+    let fixture = Fixture::new("rm-marker");
+    fixture.add("T7", "T7");
+    let root = fixture.volume("T7").join("TurboSpark");
+    let (gone, kept) = (
+        root.join("text/qq-gone.gturbo"),
+        root.join("text/qq-kept.gturbo"),
+    );
+    fs::create_dir_all(&gone).unwrap();
+    fs::create_dir_all(&kept).unwrap();
+    record_on_t7(
+        &fixture,
+        &[
+            t7_row(&fixture, "text", "qq-gone"),
+            t7_row(&fixture, "text", "qq-kept"),
+        ],
+    );
+
+    // Not confirmed: nothing changes.
+    let unconfirmed = fixture.run(&["rm", "qq-gone"]);
+    assert_eq!(unconfirmed.code, 1, "{}", unconfirmed.stderr);
+    assert!(gone.is_dir());
+    assert_eq!(marker_aliases(&fixture, "T7"), ["qq-gone", "qq-kept"]);
+
+    let removed = fixture.run(&["rm", "qq-gone", "--yes"]);
+    assert_eq!(removed.code, 0, "{}", removed.stderr);
+    assert!(!gone.exists() && kept.is_dir());
+    assert_eq!(registry_aliases(&fixture), ["qq-kept"]);
+    assert_eq!(marker_aliases(&fixture, "T7"), ["qq-kept"]);
+
+    // The path form deletes the recorded install the path names.
+    let removed = fixture.run(&["rm", kept.to_str().unwrap(), "--yes"]);
+    assert_eq!(removed.code, 0, "{}", removed.stderr);
+    assert!(!kept.exists());
+    assert!(marker_aliases(&fixture, "T7").is_empty());
+}
+
+/// `rm` clears a row whose folder is gone, on a drive and on This Mac, and
+/// names the drive for one it cannot reach.
+#[test]
+fn rm_clears_a_missing_install_and_names_an_unplugged_drive() {
+    let fixture = Fixture::new("rm-missing");
+    fixture.add("T7", "T7");
+    let home_row = text_row(
+        "qq-home",
+        &fixture.home.join("models/text/qq-home.gturbo"),
+        None,
+    );
+    record_on_t7(&fixture, &[t7_row(&fixture, "text", "qq-drive")]);
+    fixture.write_rows(&[t7_row(&fixture, "text", "qq-drive"), home_row]);
+    for alias in ["qq-drive", "qq-home"] {
+        let cleared = fixture.run(&["rm", alias, "--yes"]);
+        assert_eq!(cleared.code, 0, "{alias}: {}", cleared.stderr);
+        assert!(!registry_aliases(&fixture).contains(&alias.to_string()));
+    }
+    assert!(marker_aliases(&fixture, "T7").is_empty());
+
+    record_on_t7(&fixture, &[t7_row(&fixture, "text", "qq-away")]);
+    fs::remove_dir_all(fixture.volume("T7")).unwrap();
+    let away = fixture.run(&["rm", "qq-away", "--yes"]);
+    assert_eq!(away.code, 1, "{}", away.stderr);
+    assert!(away.stderr.contains(T7_NOT_CONNECTED), "{}", away.stderr);
+    assert_eq!(registry_aliases(&fixture), ["qq-away"]);
+}
+
+/// The path of a library row comes from the drive. One that names more than
+/// the alias's own folder must not make `rm` delete it.
+#[test]
+fn rm_does_not_delete_a_folder_the_drive_only_claims_is_the_install() {
+    let fixture = Fixture::new("rm-claimed");
+    fixture.add("T7", "T7");
+    let text = fixture.volume("T7").join("TurboSpark").join("text");
+    fs::create_dir_all(text.join("other.gturbo")).unwrap();
+    let mut row = t7_row(&fixture, "text", "qq-wide");
+    row["relative_path"] = serde_json::json!("text");
+    record_on_t7(&fixture, &[row]);
+
+    let refused = fixture.run(&["rm", "qq-wide", "--yes"]);
+    assert!(
+        text.join("other.gturbo").is_dir(),
+        "the drive lost its models"
+    );
+    assert_eq!(refused.code, 1, "{}", refused.stderr);
+}
+
+/// A library a newer TurboSpark wrote is not changed, and `rm` says so.
+#[test]
+fn rm_leaves_a_library_that_is_read_only_here_alone() {
+    const MUSIC_ROW: &str = "minimax-music3-4bit";
+    let fixture = Fixture::new("rm-read-only");
+    fixture.add("T7", "T7");
+    let root = fixture.volume("T7").join("TurboSpark");
+    let text = root.join("text/qq-kept.gturbo");
+    let music = root.join(format!("audio/{MUSIC_ROW}.gturbo"));
+    fs::create_dir_all(&text).unwrap();
+    fs::create_dir_all(&music).unwrap();
+    record_on_t7(
+        &fixture,
+        &[
+            t7_row(&fixture, "text", "qq-kept"),
+            t7_row(&fixture, "audio", MUSIC_ROW),
+        ],
+    );
+    let path = root.join("library.json");
+    let mut marker: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    marker["format"] = serde_json::json!(2);
+    fs::write(&path, marker.to_string()).unwrap();
+    for (alias, dir) in [("qq-kept", &text), (MUSIC_ROW, &music)] {
+        let refused = fixture.run(&["rm", alias, "--yes"]);
+        assert_eq!(refused.code, 1, "{alias}: {}", refused.stderr);
+        assert!(
+            refused.stderr.contains("is read-only here"),
+            "{alias}: {}",
+            refused.stderr
+        );
+        assert!(dir.is_dir(), "{alias} was deleted");
+    }
+    assert_eq!(registry_aliases(&fixture), ["qq-kept", MUSIC_ROW]);
+}
+
+/// An install or any other folder at the destination is refused before the
+/// download, not after it. An empty `--out` folder is allowed, as the help
+/// text says.
+#[test]
+fn an_image_pull_checks_its_destination_before_downloading() {
+    let fixture = Fixture::new("image-destination");
+    let hub = Hub::start();
+    let held = fixture.home.join("models/image/z-image-turbo.gturbo");
+    fs::create_dir_all(&held).unwrap();
+    fs::write(held.join("manifest.json"), b"{}").unwrap();
+    let out = fixture.base.join("held");
+    fs::create_dir_all(&out).unwrap();
+    fs::write(out.join("manifest.json"), b"{}").unwrap();
+    let pull = ["pull-image", "--alias", "z-image-turbo"];
+    let with_out = [&pull[..], &["--out", out.to_str().unwrap()]].concat();
+    for args in [&pull[..], &with_out] {
+        let refused = fixture.run_against(&hub, args);
+        assert_eq!(refused.code, 1, "{args:?}: {}", refused.stderr);
+        assert_eq!(hub.connections(), 0, "{args:?} reached the network");
+        assert!(
+            refused.stderr.contains("already holds an image install"),
+            "{args:?}: {}",
+            refused.stderr
+        );
+    }
+    assert!(held.join("manifest.json").is_file());
+
+    // Empty too, but nothing can replace the folder the command runs in.
+    let empty = fixture.base.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    let here = fixture
+        .command_with_home_device(fixture.device.wrapping_add(1))
+        .env("HF_ENDPOINT", &hub.endpoint)
+        .current_dir(&empty)
+        .args(pull)
+        .args(["--out", "."])
+        .output()
+        .expect("the binary runs");
+    let stderr = String::from_utf8_lossy(&here.stderr);
+    assert_eq!(here.status.code(), Some(1), "{stderr}");
+    assert_eq!(hub.connections(), 0, "--out . reached the network");
+    assert!(stderr.contains("cannot be replaced"), "{stderr}");
+
+    let source = fixture.base.join("export");
+    write_image_source(&source);
+    let installed = fixture.run(&[
+        "pull-image",
+        "--source",
+        source.to_str().unwrap(),
+        "--alias",
+        "pic",
+        "--model-id",
+        "Tongyi-MAI/Z-Image-Turbo",
+        "--model-revision",
+        REVISION,
+        "--out",
+        empty.to_str().unwrap(),
+    ]);
+    assert_eq!(installed.code, 0, "{}", installed.stderr);
+    assert!(empty.join("manifest.json").is_file());
+}
+
+/// The names in `dir`, sorted.
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// A hub serving `owner/model`, an image export of nine files, whose last one
+/// is withheld. Files download eight at a time, so the rest arrive first.
+fn hub_that_stops_an_image_pull(fixture: &Fixture) -> FileHub {
+    let source = fixture.base.join("export");
+    write_image_source(&source);
+    fs::write(source.join("tokenizer/merges.txt"), b"merges").unwrap();
+    let files: BTreeMap<String, Vec<u8>> = relative_snapshot(&source)
+        .into_iter()
+        .filter_map(|(path, bytes)| Some((path.to_str()?.to_string(), bytes?)))
+        .collect();
+    assert_eq!(files.len(), 9);
+    let hub = FileHub::start(files);
+    let last = "vae/diffusion_pytorch_model.safetensors";
+    *hub.withheld.lock().unwrap() = Some(last.to_string());
+    hub
+}
+
+/// `pull-image` of the hub's model as `pic`: the exit code and stderr.
+fn pull_pic(fixture: &Fixture, hub: &FileHub) -> (i32, String) {
+    let repo = format!("owner/model@{REVISION}");
+    let out = fixture
+        .command_with_home_device(fixture.device.wrapping_add(1))
+        .env("HF_ENDPOINT", &hub.endpoint)
+        .args(["pull-image", "--repo", &repo, "--alias", "pic"])
+        .output()
+        .expect("the binary runs");
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    (out.status.code().unwrap_or(-1), stderr)
+}
+
+/// A stopped image pull leaves its download where the next one finds it, so
+/// nothing is fetched twice.
+#[test]
+fn an_interrupted_image_pull_is_resumed() {
+    let fixture = Fixture::new("image-resume");
+    let hub = hub_that_stops_an_image_pull(&fixture);
+    let shard = "text_encoder/model.safetensors";
+    let (code, stderr) = pull_pic(&fixture, &hub);
+    assert_eq!(code, 1, "{stderr}");
+    assert_eq!(hub.downloads_of(shard), 1, "{stderr}");
+
+    *hub.withheld.lock().unwrap() = None;
+    let (code, stderr) = pull_pic(&fixture, &hub);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(hub.downloads_of(shard), 1, "the shard was fetched again");
+    let image = fixture.home.join("models").join("image");
+    assert_eq!(names_in(&image), ["pic.gturbo"]);
+}
+
+/// The folders older builds left when interrupted, named after the process
+/// that made them, are removed once that process is gone, and only then.
+#[test]
+fn an_image_pull_removes_the_source_folders_older_builds_abandoned() {
+    let fixture = Fixture::new("image-abandoned");
+    let hub = hub_that_stops_an_image_pull(&fixture);
+    *hub.withheld.lock().unwrap() = None;
+    let image = fixture.home.join("models").join("image");
+    let mut finished = Command::new("true").spawn().unwrap();
+    let dead = finished.id();
+    finished.wait().unwrap();
+    let kept = [
+        format!(".pic.image-source-{}", std::process::id()),
+        format!(".other.image-source-{dead}"),
+        format!(".pic.{REVISION}.image-source"),
+    ];
+    for name in kept.iter().chain([&format!(".pic.image-source-{dead}")]) {
+        fs::create_dir_all(image.join(name)).unwrap();
+    }
+    let (code, stderr) = pull_pic(&fixture, &hub);
+    assert_eq!(code, 0, "{stderr}");
+    let mut expected = kept.to_vec();
+    expected.push("pic.gturbo".to_string());
+    expected.sort();
+    assert_eq!(names_in(&image), expected);
+}
+
+/// Two pulls of one model would share the source folder, so the second is
+/// refused while the first holds it.
+#[test]
+fn an_image_pull_refuses_a_source_folder_another_pull_holds() {
+    let fixture = Fixture::new("image-held");
+    let hub = hub_that_stops_an_image_pull(&fixture);
+    let (code, stderr) = pull_pic(&fixture, &hub);
+    assert_eq!(code, 1, "{stderr}");
+    let image = fixture.home.join("models").join("image");
+    let staging = names_in(&image);
+    assert_eq!(staging.len(), 1, "one source folder is kept: {staging:?}");
+    let held = fs::File::open(image.join(&staging[0])).unwrap();
+    held.try_lock().unwrap();
+    let (code, stderr) = pull_pic(&fixture, &hub);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("another pull-image"), "{stderr}");
+}
+
+/// The staging name on a drive is fixed, so anyone with the drive can put
+/// something there first. Neither a link nor a folder holding one sends the
+/// download off the drive.
+#[test]
+fn an_image_pull_into_a_library_does_not_follow_a_planted_link() {
+    let fixture = Fixture::new("image-planted");
+    fixture.add("T7", "T7");
+    let hub = hub_that_stops_an_image_pull(&fixture);
+    *hub.withheld.lock().unwrap() = None;
+    let root = fixture.volume("T7").join("TurboSpark");
+    let staging = root.join(".staging");
+    fs::create_dir_all(&staging).unwrap();
+    let source = staging.join(format!(".pic.{REVISION}.image-source-cli"));
+    let outside = fixture.base.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("mine.txt"), b"mine").unwrap();
+    let before = snapshot(&outside);
+    let repo = format!("owner/model@{REVISION}");
+    for nested in [false, true] {
+        if nested {
+            fs::create_dir_all(&source).unwrap();
+            std::os::unix::fs::symlink(&outside, source.join("vae")).unwrap();
+        } else {
+            std::os::unix::fs::symlink(&outside, &source).unwrap();
+        }
+        let out = fixture
+            .command_with_home_device(fixture.device.wrapping_add(1))
+            .env("HF_ENDPOINT", &hub.endpoint)
+            .args(["pull-image", "--repo", &repo, "--alias", "pic"])
+            .args(["--library", "T7"])
+            .output()
+            .expect("the binary runs");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{stderr}");
+        assert_eq!(snapshot(&outside), before, "written through the link");
+        assert!(names_in(&staging).is_empty(), "{:?}", names_in(&staging));
+        fs::remove_dir_all(root.join("image/pic.gturbo")).unwrap();
+    }
+}
+
+/// `turbospark run` names the drive to connect too, by alias, by tag, and for
+/// an install the catalog does not know, instead of offering a download.
+#[test]
+fn running_a_model_on_an_unplugged_library_names_the_drive_to_connect() {
+    let fixture = Fixture::new("run-unplugged");
+    fixture.add("T7", "T7");
+    record_on_t7(
+        &fixture,
+        &[
+            t7_row(&fixture, "text", "qwen36"),
+            t7_row(&fixture, "text", "qq-away"),
+        ],
+    );
+    fs::remove_dir_all(fixture.volume("T7")).unwrap();
+    for (name, alias) in [
+        ("qwen36", "qwen36"),
+        ("qwen3.6:35b", "qwen36"),
+        ("qq-away", "qq-away"),
+    ] {
+        let outcome = fixture.run_binary("turbospark", &["run", name, "hi", "--yes"]);
+        assert_eq!(outcome.code, 1, "{name}: {}", outcome.stderr);
+        assert!(
+            outcome.stderr.contains(&connect_t7(alias)),
+            "{name}: {}",
+            outcome.stderr
+        );
+        assert!(
+            !outcome.stderr.contains("not installed"),
+            "{}",
+            outcome.stderr
+        );
+    }
+    let launched = fixture.run_binary(
+        "turbospark",
+        &["launch", "claude", "--model", "qq-away", "--dry-run"],
+    );
+    assert_eq!(launched.code, 1, "{}", launched.stderr);
+    assert!(
+        launched.stderr.contains(&connect_t7("qq-away")),
+        "{}",
+        launched.stderr
+    );
+}
+
+/// The user views escape what a drive's marker says, as `list` does, so a
+/// drive cannot write to the terminal.
+#[test]
+fn the_user_views_escape_names_from_a_drive() {
+    let fixture = Fixture::new("views-escape");
+    let root = fixture.volume("T9").join("TurboSpark");
+    let row = |alias: &str, folder: &str| {
+        fs::create_dir_all(root.join("text").join(folder)).unwrap();
+        serde_json::json!({
+            "alias": alias,
+            "repo": "owner/name",
+            "revision": "main",
+            "relative_path": format!("text/{folder}"),
+            "family": "qwen3",
+            "install_bytes": 4,
+            "installed_on": "2026\u{1b}[31m",
+            "status": "runs",
+            "kind": "kind\u{1b}[31m",
+            "modality": "text",
+        })
+    };
+    let marker = serde_json::json!({
+        "format": 1,
+        "id": "6d1f0c7e-2a4b-4c8d-9e3f-5a6b7c8d9e0f",
+        "name": "Drive\u{1b}[31m",
+        "created_on": "2026-10-01",
+        "models": [row("qq-bad\u{1b}[31m", "bad.gturbo"), row("qwen36", "qwen36\u{1b}[31m.gturbo")],
+    });
+    fs::write(root.join("library.json"), marker.to_string()).unwrap();
+    let path = fixture.volume("T9");
+    let added = fixture.run(&["library", "add", path.to_str().unwrap()]);
+    assert_eq!(added.code, 0, "{}", added.stderr);
+
+    let views = [
+        &["ls"][..],
+        &["home"],
+        &["show", "qwen36"],
+        &["show", "qwen36", "--verbose"],
+        &["info", "qwen36"],
+    ];
+    for args in views {
+        let view = fixture.run(args);
+        assert_eq!(view.code, 0, "{args:?}: {}", view.stderr);
+        assert!(!view.stdout.contains('\u{1b}'), "{args:?}: {}", view.stdout);
+        // Shown escaped rather than left out.
+        assert!(
+            view.stdout.contains("\\u{1b}[31m"),
+            "{args:?}: {}",
+            view.stdout
+        );
+    }
+}
+
+/// The home screen suggests running a model that `run` can open: not an
+/// audio model, not a vision tower.
+#[test]
+fn home_suggests_running_only_a_text_model() {
+    let fixture = Fixture::new("home-suggests");
+    let models = fixture.home.join("models");
+    let folder = |relative: &str| {
+        let dir = models.join(relative);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    };
+    let mut song = text_row("qq-song", &folder("audio/qq-song.gturbo"), None);
+    song["modality"] = serde_json::json!("audio");
+    let mut eyes = text_row("qq-eyes", &folder("text/qq-eyes.gturbo-vision"), None);
+    eyes["kind"] = serde_json::json!("vision-tower");
+    fixture.write_rows(&[song.clone(), eyes.clone()]);
+    let home = fixture.run(&["home"]);
+    assert_eq!(home.code, 0, "{}", home.stderr);
+    for alias in ["qq-song", "qq-eyes"] {
+        assert!(home.stdout.contains(alias), "{}", home.stdout);
+        assert!(
+            !home.stdout.contains(&format!("run {alias}"))
+                && !home.stdout.contains(&format!("--model {alias}")),
+            "{}",
+            home.stdout
+        );
+    }
+
+    let chat = text_row("qq-chat", &folder("text/qq-chat.gturbo"), None);
+    fixture.write_rows(&[song, eyes, chat]);
+    let home = fixture.run(&["home"]);
+    assert!(
+        home.stdout.contains("turbospark run qq-chat"),
+        "{}",
+        home.stdout
+    );
+}
+
+/// `ls --filter` with no match says so. It does not claim that nothing is
+/// installed.
+#[test]
+fn ls_with_a_filter_that_matches_nothing_does_not_say_nothing_is_installed() {
+    let fixture = Fixture::new("ls-filter");
+    this_mac_text_install(&fixture, "qq-llama");
+    let listed = fixture.run(&["ls", "--filter", "lama3"]);
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    assert!(
+        !listed.stdout.contains("No models installed yet"),
+        "{}",
+        listed.stdout
+    );
+    assert!(
+        listed
+            .stdout
+            .contains("No installed model matches \"lama3\""),
+        "{}",
+        listed.stdout
+    );
+}
+
+/// `turbospark pull` refuses a repo-only flag beside a catalog name before
+/// any of the names downloads.
+#[test]
+fn a_repo_only_flag_beside_a_catalog_name_is_refused_before_any_download() {
+    let fixture = Fixture::new("pull-repo-flags");
+    let hub = Hub::start();
+    for name in ["qwen36", "speaker-diarization-coreml", "z-image-turbo"] {
+        for flag in ["--alias", "--file", "--sidecar-repo"] {
+            let out = fixture
+                .binary_with_home_device("turbospark", fixture.device.wrapping_add(1))
+                .env("HF_ENDPOINT", &hub.endpoint)
+                .args(["pull", "owner/repo", name, flag, "x"])
+                .output()
+                .expect("the binary runs");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(hub.connections(), 0, "{name} {flag}: {stderr}");
+            assert_eq!(out.status.code(), Some(2), "{name} {flag}: {stderr}");
+            assert!(stderr.contains(flag), "{name} {flag}: {stderr}");
+        }
+    }
 }

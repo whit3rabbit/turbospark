@@ -13,7 +13,8 @@
 //!   English grammar is NeMo's, compiled from large pynini FAR files that cannot
 //!   run here (pynini ships no macOS wheel), so its output could not be
 //!   compared. This is a conservative subset (whitespace, integers, decimals,
-//!   percent, ordinals, dollar amounts; everything else is passed through
+//!   percent, ordinals, dollar amounts with an optional scale word such as
+//!   "million"; everything else is passed through
 //!   unchanged) that follows NeMo's wording, for example no "and" in "one hundred
 //!   twenty three". It is documented as unverified against the FST.
 
@@ -263,6 +264,32 @@ fn plain_words(p: &Plain) -> String {
     out
 }
 
+/// The scale words ("million", "hundred thousand") that follow an amount
+/// ending at `end`, as written, and where they end.
+fn scale_words(chars: &[char], mut end: usize) -> Option<(String, usize)> {
+    let mut words: Vec<String> = Vec::new();
+    loop {
+        let mut start = end;
+        while chars.get(start).is_some_and(|c| py_space(*c)) {
+            start += 1;
+        }
+        let mut stop = start;
+        while chars.get(stop).is_some_and(|c| c.is_alphanumeric()) {
+            stop += 1;
+        }
+        let word: String = chars[start..stop].iter().collect();
+        let is_scale = ["hundred", "thousand", "million", "billion", "trillion"]
+            .iter()
+            .any(|scale| word.eq_ignore_ascii_case(scale));
+        if start == end || !is_scale {
+            break;
+        }
+        words.push(word);
+        end = stop;
+    }
+    (!words.is_empty()).then(|| (words.join(" "), end))
+}
+
 fn money_words(p: &Plain) -> Option<String> {
     let cents = match &p.frac {
         None => 0,
@@ -358,7 +385,13 @@ pub fn normalize_english(text: &str) -> String {
         let plain = parse_plain(&run);
         let replaced: Option<(String, usize)> = match (sign_or_money, &plain) {
             (Some('$'), Some(p)) if !next.is_some_and(|n| n.is_alphanumeric()) => {
-                money_words(p).map(|w| (w, run_end))
+                match scale_words(&chars, run_end) {
+                    // "$1.5 million" names the currency after the scale.
+                    Some((scale, end)) => {
+                        Some((format!("{} {scale} dollars", plain_words(p)), end))
+                    }
+                    None => money_words(p).map(|w| (w, run_end)),
+                }
             }
             (Some('-'), Some(p)) if !next.is_some_and(|n| n.is_alphanumeric() || n == '%') => {
                 Some((format!("minus {}", plain_words(p)), run_end))

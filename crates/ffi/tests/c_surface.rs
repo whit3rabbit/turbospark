@@ -37,12 +37,12 @@ use turbospark_ffi::{
     ts_session_cancel, ts_session_count_text_tokens, ts_session_count_tokens,
     ts_session_count_tokens_with_tools, ts_session_detokenize_json, ts_session_fit_window_json,
     ts_session_fit_window_with_tools_json, ts_session_info_json, ts_session_open,
-    ts_session_render_prompt, ts_session_tokenize_json, ts_string_free, ts_stt_close, ts_stt_open,
-    ts_stt_stream_append, ts_stt_stream_cancel, ts_stt_stream_close, ts_stt_stream_finish,
-    ts_stt_stream_open, ts_system_info_json, ts_tokenizer_close, ts_tokenizer_count_text_tokens,
-    ts_tokenizer_detokenize_json, ts_tokenizer_open, ts_tokenizer_tokenize_json, Server, Session,
-    TsImageSession, TsSttModel, TsSttStream, TS_EVENT_CONTENT, TS_EVENT_FINISH, TS_EVENT_PREFILL,
-    TS_EVENT_REASONING, TS_EVENT_TOOL,
+    ts_session_render_prompt, ts_session_tokenize_json, ts_store_root_set, ts_string_free,
+    ts_stt_close, ts_stt_open, ts_stt_stream_append, ts_stt_stream_cancel, ts_stt_stream_close,
+    ts_stt_stream_finish, ts_stt_stream_open, ts_system_info_json, ts_tokenizer_close,
+    ts_tokenizer_count_text_tokens, ts_tokenizer_detokenize_json, ts_tokenizer_open,
+    ts_tokenizer_tokenize_json, Server, Session, TsImageSession, TsSttModel, TsSttStream,
+    TS_EVENT_CONTENT, TS_EVENT_FINISH, TS_EVENT_PREFILL, TS_EVENT_REASONING, TS_EVENT_TOOL,
 };
 
 fn fixture() -> MfTokenizer {
@@ -639,6 +639,57 @@ fn a_cancel_while_queued_behind_the_heavy_gate_still_cancels() {
     assert_eq!(result["stopReason"], "cancelled");
 }
 
+/// The same Stop has to END the queued call, not wait out the job in front of
+/// it: that job can be a long audio or image run.
+#[test]
+fn a_cancel_while_queued_returns_before_the_other_job_ends() {
+    let session = Arc::new(endless_session(fixture(), "h", 64));
+    let sink = Arc::new(Sink {
+        events: Mutex::new(Vec::new()),
+    });
+    let gate = runtime::heavy::HeavyWorkGuard::acquire();
+    let (done, returned) = mpsc::channel();
+    let generating = {
+        let (session, sink) = (Arc::clone(&session), Arc::clone(&sink));
+        std::thread::spawn(move || {
+            let messages = c(r#"[{"role":"user","content":"hi"}]"#);
+            let options = c(r#"{"maxNewTokens":5,"temperature":0.0,"topK":0,"topP":1.0}"#);
+            let mut out: *mut c_char = ptr::null_mut();
+            let code = unsafe {
+                ts_generate(
+                    Arc::as_ptr(&session),
+                    messages.as_ptr(),
+                    options.as_ptr(),
+                    Some(collect),
+                    Arc::as_ptr(&sink) as *mut c_void,
+                    &mut out,
+                )
+            };
+            done.send((code, unsafe { take(out) })).unwrap();
+        })
+    };
+    // Pressed until it answers: the first presses may land before the call.
+    let mut answer = None;
+    for _ in 0..250 {
+        unsafe { ts_session_cancel(Arc::as_ptr(&session)) };
+        if let Ok(result) = returned.recv_timeout(Duration::from_millis(20)) {
+            answer = Some(result);
+            break;
+        }
+    }
+    drop(gate);
+    generating.join().unwrap();
+
+    let (code, json) = answer.expect("the cancel waited for the other job");
+    assert_eq!(code, abi::TS_OK);
+    let result: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(result["stopReason"], "cancelled");
+    assert_eq!(result["newTokens"], 0);
+    let events = sink.events.lock().unwrap();
+    let kinds: Vec<_> = events.iter().map(|event| event.0).collect();
+    assert_eq!(kinds, [TS_EVENT_FINISH], "a cancelled turn still ends once");
+}
+
 // ----------------------------------------------------------- panic guard
 
 #[test]
@@ -976,6 +1027,79 @@ fn session_fits_conversation_window_correctly() {
     assert_eq!(retained.first().unwrap()["role"], "system");
     // Newest user turn should be preserved
     assert_eq!(retained.last().unwrap()["role"], "user");
+}
+
+fn fit_window(
+    session: &Session,
+    messages: &str,
+    max_tokens: u32,
+) -> Result<serde_json::Value, (i32, String)> {
+    let mut out: *mut c_char = ptr::null_mut();
+    let messages = c(messages);
+    let code = unsafe {
+        ts_session_fit_window_json(
+            session,
+            messages.as_ptr(),
+            ptr::null(),
+            max_tokens,
+            &mut out,
+        )
+    };
+    if code != abi::TS_OK {
+        return Err((code, last_error()));
+    }
+    Ok(serde_json::from_str(&unsafe { take(out) }).unwrap())
+}
+
+/// A conversation no trimming can render is an error naming the render's own
+/// reason, not a success that counts u64::MAX tokens.
+#[test]
+fn fitting_a_conversation_that_never_renders_is_an_error() {
+    let session = endless_session(fixture(), "h", 8);
+    let refused = fit_window(
+        &session,
+        r#"[{"role":"user","content":"hi"},{"role":"bogus","content":"there"}]"#,
+        0,
+    );
+    let (code, message) = refused.expect_err("an unrenderable conversation fitted");
+    assert_eq!(code, abi::TS_ERR_GENERATE);
+    assert!(message.contains("bogus"), "{message}");
+}
+
+/// Trimming may still remove the one turn that does not render.
+#[test]
+fn fitting_drops_an_old_turn_that_does_not_render() {
+    let session = endless_session(fixture(), "h", 8);
+    let fitted = fit_window(
+        &session,
+        r#"[{"role":"bogus","content":"hi"},{"role":"user","content":"there"}]"#,
+        0,
+    )
+    .unwrap();
+    assert_eq!(fitted["removedTurnCount"], 1);
+    assert_eq!(fitted["hasRoomForGeneration"], true);
+}
+
+/// This template refuses a conversation with no user turn, so trimming an
+/// overlong one down to its assistant turn stops rendering. The conversation
+/// did render, so the answer is "no room" with a count that was measured.
+#[test]
+fn fitting_reports_the_last_measured_count_when_trimming_stops_rendering() {
+    let session = endless_session(fixture(), "h", 8);
+    let conversation = r#"[
+        {"role":"user","content":"a question with some length"},
+        {"role":"assistant","content":"an answer with some length"}
+    ]"#;
+    let messages = c(conversation);
+    let mut whole: u32 = 0;
+    let code =
+        unsafe { ts_session_count_tokens(&session, messages.as_ptr(), ptr::null(), &mut whole) };
+    assert_eq!(code, abi::TS_OK, "{}", last_error());
+
+    let fitted = fit_window(&session, conversation, 5).unwrap();
+    assert_eq!(fitted["hasRoomForGeneration"], false);
+    assert_eq!(fitted["removedTurnCount"], 1);
+    assert_eq!(fitted["measuredTokens"], whole);
 }
 
 #[test]
@@ -1781,6 +1905,96 @@ async fn detaching_removes_a_model_from_routing() {
     );
 
     unsafe { ts_server_stop(server) };
+}
+
+/// A model that is answering a request stays attached. Saying "not attached"
+/// for it would make a host drop the row while the weights stay in memory.
+#[tokio::test(flavor = "multi_thread")]
+async fn detaching_a_model_in_use_is_refused_as_busy() {
+    let server = unsafe { start_server(ptr::null(), "{}") };
+    let base = server_base_url(server);
+    let alpha = named_session("/models/alpha.gturbo", 32);
+    unsafe { attach(server, &alpha) };
+    let _ = poll_events(server, 0);
+    let detach = |id: &str| {
+        let id = c(id);
+        let code = unsafe { ts_server_detach_model(server, id.as_ptr()) };
+        (code, last_error())
+    };
+
+    // Holding the gate keeps the request running for as long as needed.
+    let gate = runtime::heavy::HeavyWorkGuard::acquire();
+    let request = tokio::spawn(async move { chat(&base, "alpha.gturbo").await.0 });
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let events = poll_events(server, 0);
+        let events = events["events"].as_array().unwrap();
+        if events.iter().any(|e| e["kind"] == "requestRouted") {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "never routed");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let (code, message) = detach("alpha.gturbo");
+    drop(gate);
+    assert_eq!(request.await.unwrap(), 200);
+    assert_eq!(code, abi::TS_ERR_BUSY, "{message}");
+    assert!(message.contains("alpha.gturbo"), "{message}");
+    assert_eq!(server_info(server)["models"][0], "alpha.gturbo");
+
+    // The lease goes a moment after the response does.
+    while detach("alpha.gturbo").0 == abi::TS_ERR_BUSY {
+        assert!(std::time::Instant::now() < deadline, "still busy");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(detach("alpha.gturbo").0, abi::TS_ERR_INVALID_ARGUMENT);
+    unsafe { ts_server_stop(server) };
+}
+
+/// A host attaches an install under its folder's name, and the server's own
+/// suggestions name it by store alias. Asking for the alias has to reach the
+/// attached model, not open the install a second time.
+#[tokio::test]
+async fn a_host_attached_install_answers_to_its_store_alias() {
+    let home = std::env::temp_dir().join(format!("ts-ffi-alias-{}", std::process::id()));
+    let install = home.join("models").join("folder-name.gturbo");
+    std::fs::create_dir_all(&install).unwrap();
+    let row: catalog::InstalledModel = serde_json::from_value(serde_json::json!({
+        "alias": "store-alias", "repo": "fixture/model", "revision": "fixture",
+        "path": install, "family": "qwen3", "install_bytes": 0,
+        "installed_on": "2026-12-23", "status": "unlisted",
+    }))
+    .unwrap();
+    catalog::Store::new(&home).record(&row).unwrap();
+    let root = c(home.to_str().unwrap());
+    assert_eq!(unsafe { ts_store_root_set(root.as_ptr()) }, abi::TS_OK);
+
+    let server = unsafe { start_server(ptr::null(), r#"{"allowRequestModelLoad":true}"#) };
+    let base = server_base_url(server);
+    let session = named_session(install.to_str().unwrap(), 32);
+    let other = named_session("/models/other.gturbo", 32);
+    let id = unsafe { attach(server, &session) };
+    // A second model, so the single-model fallback cannot answer.
+    unsafe { attach(server, &other) };
+    let _ = poll_events(server, 0);
+    let (status, body) = chat(&base, "store-alias").await;
+    let events = poll_events(server, 0);
+    unsafe { ts_server_stop(server) };
+    unsafe { ts_store_root_set(ptr::null()) };
+    std::fs::remove_dir_all(&home).unwrap();
+
+    assert_eq!(
+        id, "folder-name.gturbo",
+        "the id is still the folder's name"
+    );
+    assert_eq!(status, 200, "{body}");
+    let served = events["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "requestRouted")
+        .expect("a routed event");
+    assert_eq!(served["served"], "folder-name.gturbo");
 }
 
 /// The idle-unload policy is reachable from the C surface: as a start option,

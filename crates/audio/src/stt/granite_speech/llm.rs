@@ -188,7 +188,7 @@ fn load_block(
 }
 
 /// The Granite decoder: the shared `Decoder` with its embedding
-/// multiplier, per-block residual multiplier, untied LM head, and the
+/// multiplier, per-block residual multiplier, tied or untied LM head, and the
 /// logits scaling applied at `GraniteLlm::logits`.
 pub struct GraniteLlm {
     decoder: Decoder,
@@ -215,16 +215,22 @@ impl GraniteLlm {
             config.hidden_size,
             config.rms_norm_eps,
         )?;
-        let lm_head = load_linear(
-            files,
-            "language_model.lm_head",
-            config.hidden_size,
-            config.vocab_size,
-        )?;
+        // The Plus checkpoint ties the head and ships no `lm_head`; the
+        // shared decoder then projects through the embeddings.
+        let lm_head = if config.tie_word_embeddings {
+            None
+        } else {
+            Some(load_linear(
+                files,
+                "language_model.lm_head",
+                config.hidden_size,
+                config.vocab_size,
+            )?)
+        };
         Ok(Self {
             decoder: Decoder {
                 embeddings,
-                lm_head: Some(lm_head),
+                lm_head,
                 layers,
                 final_norm,
                 vocab_size: config.vocab_size,
@@ -274,6 +280,88 @@ impl TokenDecoder for GraniteLlm {
 
 #[cfg(test)]
 mod tests {
+    use super::GraniteLlm;
+    use crate::stt::granite_speech::config::TextConfig;
+    use crate::stt::ramp_checkpoint::{assert_close, ramp, ramp_checkpoint};
+
+    fn tiny_config(tie_word_embeddings: bool) -> TextConfig {
+        TextConfig {
+            vocab_size: 5,
+            hidden_size: 4,
+            intermediate_size: 6,
+            num_hidden_layers: 1,
+            num_attention_heads: 2,
+            num_key_value_heads: 1,
+            rms_norm_eps: 1e-5,
+            rope_theta: 10_000.0,
+            attention_multiplier: 0.5,
+            embedding_multiplier: 12.0,
+            residual_multiplier: 0.22,
+            logits_scaling: 8.0,
+            tie_word_embeddings,
+        }
+    }
+
+    /// The Plus tensor list: no `lm_head` unless asked for.
+    fn tiny_tensors(with_head: bool) -> Vec<(String, Vec<usize>)> {
+        let layer = "language_model.model.layers.0";
+        let mut tensors = vec![
+            (
+                "language_model.model.embed_tokens.weight".into(),
+                vec![5, 4],
+            ),
+            ("language_model.model.norm.weight".into(), vec![4]),
+            (format!("{layer}.input_layernorm.weight"), vec![4]),
+            (format!("{layer}.post_attention_layernorm.weight"), vec![4]),
+            (format!("{layer}.self_attn.q_proj.weight"), vec![4, 4]),
+            (format!("{layer}.self_attn.k_proj.weight"), vec![2, 4]),
+            (format!("{layer}.self_attn.v_proj.weight"), vec![2, 4]),
+            (format!("{layer}.self_attn.o_proj.weight"), vec![4, 4]),
+            (format!("{layer}.mlp.gate_proj.weight"), vec![6, 4]),
+            (format!("{layer}.mlp.up_proj.weight"), vec![6, 4]),
+            (format!("{layer}.mlp.down_proj.weight"), vec![4, 6]),
+        ];
+        if with_head {
+            tensors.push(("language_model.lm_head.weight".into(), vec![5, 4]));
+        }
+        tensors
+    }
+
+    fn scaled_head(weight: &[f32], hidden: &[f32]) -> Vec<f32> {
+        weight
+            .chunks_exact(4)
+            .map(|row| row.iter().zip(hidden).map(|(w, h)| w * h).sum::<f32>() / 8.0)
+            .collect()
+    }
+
+    #[test]
+    fn lm_head_follows_the_tie_flag() {
+        let hidden = [0.5, -1.0, 2.0, 0.25];
+        let tied = [ramp_checkpoint(&tiny_tensors(false))];
+        let llm = GraniteLlm::load_sharded(&tied, &tiny_config(true))
+            .unwrap_or_else(|error| panic!("a tied checkpoint has no lm_head: {error}"));
+        assert_close(
+            &llm.logits(&hidden),
+            &scaled_head(
+                &ramp("language_model.model.embed_tokens.weight", 20),
+                &hidden,
+            ),
+            1e-6,
+            "tied logits",
+        );
+
+        let untied = [ramp_checkpoint(&tiny_tensors(true))];
+        let llm = GraniteLlm::load_sharded(&untied, &tiny_config(false)).unwrap();
+        assert_close(
+            &llm.logits(&hidden),
+            &scaled_head(&ramp("language_model.lm_head.weight", 20), &hidden),
+            1e-6,
+            "untied logits",
+        );
+
+        // An untied checkpoint without its head must not fall back.
+        assert!(GraniteLlm::load_sharded(&tied, &tiny_config(false)).is_err());
+    }
 
     #[test]
     fn head_transpose_and_neox_rope_match_known_values() {

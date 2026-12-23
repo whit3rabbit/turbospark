@@ -13,14 +13,23 @@
 //! gets the bytes in place, and the listing says which rows the Rust side can
 //! run.
 
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use catalog::{AudioCatalog, AudioProfile, Catalog, Client, InstallKind, Store};
+use catalog::library::{Availability, LocationEnv, INTERNAL_LIBRARY_ID};
+use catalog::{
+    AudioCatalog, AudioProfile, Catalog, Client, InstallKind, InstalledEntry, ModelModality, Store,
+    StoreError,
+};
 
-use super::{destination, human_bytes, install_sigint_handler, progress, INTERRUPTED};
+use super::library::clean_path;
+use super::{
+    confirm_removal, destination, human_bytes, install_sigint_handler, installs_matching, progress,
+    INTERRUPTED,
+};
 use crate::{Error, Options};
 
 /// What the listing says about where a row runs.
@@ -35,10 +44,28 @@ fn runs_where(profile: &AudioProfile) -> &'static str {
     }
 }
 
+fn is_audio(entry: &InstalledEntry) -> bool {
+    entry.row.effective_modality() == ModelModality::Audio
+}
+
 /// Every pinned audio profile, plus any MiniMax Music 3 row the audio
 /// catalog does not carry, marking the ones installed.
 pub fn list_audio(store: &Store) -> Result<(), Error> {
     let audio = AudioCatalog::embedded().map_err(Error::Failed)?;
+    // Read once: each listing locates every library. Not `resolve_audio`,
+    // which would take a folder of that name in the working directory.
+    let recorded: Vec<String> = installs_matching(store, None)
+        .into_iter()
+        .filter(|entry| is_audio(entry) && entry.availability == Availability::Available)
+        .map(|entry| entry.row.alias)
+        .collect();
+    let status = |alias: &String| {
+        if recorded.contains(alias) || store.audio_install_path(alias).is_dir() {
+            "installed"
+        } else {
+            "available"
+        }
+    };
     println!(
         "  {:<36} {:<16} {:<26} {:>10}  {:<10} {:<10} LICENSE TERMS",
         "ALIAS", "TASK", "FAMILY", "SIZE", "RUNS IN", "STATUS"
@@ -47,11 +74,6 @@ pub fn list_audio(store: &Store) -> Result<(), Error> {
     for profile in audio.entries() {
         let alias = &profile.identity.alias;
         seen.push(alias.clone());
-        let installed = if store.audio_install_path(alias).is_dir() {
-            "installed"
-        } else {
-            "available"
-        };
         let terms = if profile.acknowledgments.is_empty() {
             String::new()
         } else {
@@ -69,20 +91,20 @@ pub fn list_audio(store: &Store) -> Result<(), Error> {
             profile.family,
             human_bytes(profile.download_bytes),
             runs_where(profile),
-            installed,
+            status(alias),
             terms
         );
     }
     let music = catalog::embedded_music_entries().map_err(Error::Failed)?;
     for entry in music.iter().filter(|e| !seen.contains(&e.alias)) {
-        let installed = if store.audio_install_path(&entry.alias).is_dir() {
-            "installed"
-        } else {
-            "available"
-        };
         println!(
             "  {:<36} {:<16} {:<26} {:>10}  {:<10} {:<10}",
-            entry.alias, "music", "minimax_music3", "", "rust", installed
+            entry.alias,
+            "music",
+            "minimax_music3",
+            "",
+            "rust",
+            status(&entry.alias)
         );
     }
     Ok(())
@@ -226,51 +248,101 @@ pub fn pull_audio(
     Ok(())
 }
 
-/// The audio install directory, or `None` when the alias is not an installed
-/// audio row, so the caller can say so once for every kind.
+/// The audio install directory, on This Mac or in a library, or `None` when
+/// the alias is not an installed audio row, so the caller can say so once for
+/// every kind.
 pub fn path_audio(store: &Store, alias: &str) -> Option<std::path::PathBuf> {
-    let path = store.audio_install_path(alias);
-    path.is_dir().then_some(path)
+    store.resolve_audio(alias)
 }
 
 /// Delete an audio install. Catalog rows go through `AudioCatalog::delete`,
-/// which checks ownership before it removes anything; a music-only row has no
-/// catalog identity, so it is removed as a managed directory.
+/// which checks ownership before it removes anything; a music install has no
+/// audio receipt, which that would refuse, so it is removed as a managed
+/// directory. A row whose folder is gone is only forgotten.
 pub fn remove_audio(store: &Store, alias: &str, yes: bool) -> Result<(), Error> {
-    let path = store.audio_install_path(alias);
-    if !path.is_dir() {
-        return Err(Error::Failed(format!("{alias} is not installed")));
-    }
+    let env = LocationEnv::system(store.root()).map_err(Error::Failed)?;
+    let entry = store
+        .installed_with_availability(&env)
+        .into_iter()
+        .find(|entry| is_audio(entry) && entry.row.alias == alias);
+    // A library's row wins over This Mac's folder, as it does when resolving.
+    let library = entry.as_ref().and_then(|entry| {
+        let id = entry.row.library.as_deref()?;
+        (id != INTERNAL_LIBRARY_ID).then_some((entry, id))
+    });
+    let this_mac = store.audio_install_path(alias);
+    let path = match (&entry, library) {
+        (_, None) if this_mac.is_dir() => this_mac,
+        (None, _) => return Err(Error::Failed(format!("{alias} is not installed"))),
+        (Some(entry), _) => match &entry.availability {
+            Availability::Available if library.is_some() => entry.row.path.clone(),
+            Availability::NotConnected { library } => {
+                return Err(destination::failure(StoreError::NotConnected {
+                    library: library.clone(),
+                }))
+            }
+            Availability::Missing => return super::forget_missing(store, &env, entry, alias, yes),
+            // Recorded somewhere this store does not manage.
+            Availability::Available => {
+                return Err(Error::Failed(format!("{alias} is not installed")))
+            }
+        },
+    };
     let bytes = catalog::directory_bytes(&path);
+    let shown = clean_path(&path);
     if !yes {
-        eprintln!(
-            "delete {} ({})? This cannot be undone and re-installing means \
-             downloading the model again.",
-            path.display(),
-            human_bytes(bytes)
-        );
-        eprint!("type the alias to confirm: ");
-        use std::io::Write;
-        let _ = std::io::stderr().flush();
-        let mut typed = String::new();
-        std::io::stdin()
-            .read_line(&mut typed)
-            .map_err(|e| Error::Failed(format!("reading confirmation: {e}")))?;
-        if typed.trim() != alias {
-            return Err(Error::Failed("not confirmed, nothing deleted".to_string()));
-        }
+        confirm_removal(
+            &format!(
+                "delete {shown} ({})? This cannot be undone and re-installing means \
+                 downloading the model again.",
+                human_bytes(bytes)
+            ),
+            alias,
+        )?;
     }
     let audio = AudioCatalog::embedded().map_err(Error::Failed)?;
-    let pb = progress::spinner(format!("removing {}...", path.display()));
-    // A music install carries no audio receipt, so `delete` would refuse it.
-    let result = match audio.get(alias).filter(|p| p.family != "minimax_music3") {
-        Some(profile) => audio.delete(store, &profile.identity),
-        None => std::fs::remove_dir_all(&path)
-            .map_err(|e| format!("removing {}: {e}", path.display()))
-            .and_then(|()| store.forget_audio(alias)),
+    let pb = progress::spinner(format!("removing {shown}..."));
+    let removed = match audio.get(alias).filter(|p| p.family != "minimax_music3") {
+        Some(profile) => audio
+            .delete(store, &profile.identity)
+            .map_err(Error::Failed),
+        None => remove_music(store, &env, library, alias, &path),
     };
     pb.finish_and_clear();
-    result.map_err(Error::Failed)?;
-    println!("removed {} ({})", path.display(), human_bytes(bytes));
+    removed?;
+    println!("removed {shown} ({})", human_bytes(bytes));
     Ok(())
+}
+
+/// Removes the music install at `path` and its row, which in a library is in
+/// the drive's marker too.
+fn remove_music(
+    store: &Store,
+    env: &LocationEnv,
+    library: Option<(&InstalledEntry, &str)>,
+    alias: &str,
+    path: &Path,
+) -> Result<(), Error> {
+    if let Some((_, id)) = library {
+        // Refuses a read-only library. The path came from the drive's
+        // marker, which could name a folder holding other installs.
+        let own = store
+            .library_root_for_install(Some(id), env)
+            .and_then(|root| Store::audio_install_path_in(&root, alias))
+            .map_err(destination::failure)?;
+        if path != own {
+            return Err(Error::Failed(format!(
+                "{} is not the install folder of {alias:?}, so it is not deleted",
+                clean_path(path)
+            )));
+        }
+    }
+    std::fs::remove_dir_all(path)
+        .map_err(|e| Error::Failed(format!("removing {}: {e}", clean_path(path))))?;
+    match library {
+        Some((entry, _)) => store
+            .forget_install(&entry.install_id, env)
+            .map_err(destination::failure),
+        None => store.forget_audio(alias).map_err(Error::Failed),
+    }
 }

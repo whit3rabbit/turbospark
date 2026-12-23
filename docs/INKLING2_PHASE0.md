@@ -250,7 +250,8 @@ Conv state per slot: (2 x 1024 + 2 x 2304) x 3 rows. KV:
 (layers 5, 23 once, 11 and 17 three times) = 32 KiB per token, 32 GiB at 1M
 context; 40 SWA slots ring at 1024 rows (~160 MB fixed). The shared
 `KvCacheManager` still allocates its own 24-layer cache that this family
-never reads; dropping it is open work.
+never reads; dropping it is open work. Until then the context budget charges
+both, 48 KiB per token (`model_io::live_kv_bytes_with`).
 
 ## Speed and memory by install (2026-11-22)
 

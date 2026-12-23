@@ -72,14 +72,16 @@ pub fn detect_layout(dir: &Path) -> Option<CoreMlLayout> {
     {
         return Some(CoreMlLayout::ParakeetUnified);
     }
+    // The token table comes as bf16 or as int8 plus its row scales;
+    // `EmbeddingGemma2CoreMl::open` takes either, by what config.json names.
+    let has = |files: &[&str]| files.iter().all(|f| dir.join(f).is_file());
     if dir.join(embedding_gemma2::TEXT_PACKAGE).is_dir()
-        && [
-            embedding_gemma2::TOKEN_TABLE,
-            embedding_gemma2::TOKENIZER,
-            embedding_gemma2::CONFIG,
-        ]
-        .iter()
-        .all(|f| dir.join(f).is_file())
+        && has(&[embedding_gemma2::TOKENIZER, embedding_gemma2::CONFIG])
+        && (has(&[embedding_gemma2::TOKEN_TABLE])
+            || has(&[
+                embedding_gemma2::TOKEN_TABLE_I8,
+                embedding_gemma2::TOKEN_TABLE_I8_SCALE,
+            ]))
     {
         return Some(CoreMlLayout::EmbeddingGemma2);
     }
@@ -167,6 +169,44 @@ mod tests {
         std::fs::write(d.join(embedding_gemma2::CONFIG), b"{}").unwrap();
         assert_eq!(detect_layout(&d), Some(CoreMlLayout::EmbeddingGemma2));
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Every EmbeddingGemma 2 row the catalog ships, by the row's own file
+    /// list, so a new table layout cannot install and then fail to open.
+    #[test]
+    fn detects_every_catalog_embedding_gemma2_layout() {
+        let rows: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../catalog/src/embedding_models.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let mut seen = 0;
+        for row in rows["profiles"].as_array().unwrap() {
+            if row["family"] != "embeddinggemma2" {
+                continue;
+            }
+            seen += 1;
+            let alias = row["alias"].as_str().unwrap();
+            let d = std::env::temp_dir().join(format!("ts-coreml-{alias}-{}", std::process::id()));
+            for asset in row["assets"].as_array().unwrap() {
+                let path = d.join(asset["path"].as_str().unwrap());
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, b"x").unwrap();
+            }
+            assert_eq!(
+                detect_layout(&d),
+                Some(CoreMlLayout::EmbeddingGemma2),
+                "{alias}"
+            );
+            if d.join(embedding_gemma2::TOKEN_TABLE_I8).is_file() {
+                std::fs::remove_file(d.join(embedding_gemma2::TOKEN_TABLE_I8_SCALE)).unwrap();
+                assert_eq!(detect_layout(&d), None, "{alias} without its scales");
+            }
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+        assert_eq!(seen, 2, "the bf16 and the int8 row");
     }
 
     #[test]

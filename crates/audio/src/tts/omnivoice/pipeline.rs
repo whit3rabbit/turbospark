@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use tokenizers::Tokenizer;
 
-use super::{build_style_text, build_wrapped_text, duration, Model};
+use super::{build_style_text, build_wrapped_text, duration, Model, OmniVoiceConfig};
 use crate::backend::ComputeBackend;
 use crate::codec::higgs_audio::HiggsAudioTokenizer;
 use crate::{Result, SpeechError};
@@ -68,6 +68,59 @@ impl Default for GenerateParams {
             seed: 0,
         }
     }
+}
+
+/// Output samples the codec decodes per target frame.
+pub const SAMPLES_PER_FRAME: usize = 960;
+
+/// Target frames for `text` at `speed`, from the reference duration
+/// fallback: the rule estimator calibrated on `"Nice to meet you."` at 25
+/// frames, floored at 10. Needs no model, so a caller can refuse or size a
+/// run before it starts.
+pub fn target_frames(text: &str, speed: f32) -> usize {
+    let raw = duration::estimate_duration(text, "Nice to meet you.", 25.0, Some(50.0), 3.0);
+    at_speed((raw * 1.15).floor().max(10.0) as usize, speed)
+}
+
+fn at_speed(target_len: usize, speed: f32) -> usize {
+    if speed != 1.0 && speed.is_finite() && speed > 0.0 {
+        ((target_len as f64 / f64::from(speed)).ceil() as usize).max(10)
+    } else {
+        target_len
+    }
+}
+
+/// Peak activation bytes of one run for the released geometry, beyond the
+/// loaded weights. Counted from the buffers below, not measured.
+///
+/// A diffusion step holds three f32 logit grids at once: the conditional
+/// pass over every row (text, reference, then the target), the
+/// unconditional pass over the target, and the guided result.
+/// The codec then decodes the whole clip in one call, and its last block
+/// alone holds two 64-channel buffers at a third of the output rate and six
+/// 32-channel buffers at the full rate. That is about nine times the grids
+/// per frame, so it sets the peak of all but very short targets.
+/// A clone first encodes its whole reference, whose first block holds five
+/// 64-channel buffers at the full rate; that outweighs a short target.
+pub fn activation_reserve_bytes(
+    target_frames: usize,
+    text_rows: usize,
+    reference_frames: usize,
+) -> u64 {
+    let config = OmniVoiceConfig::default();
+    let row = (config.num_audio_codebook * config.audio_vocab_size * size_of::<f32>()) as u64;
+    let (target, reference) = (target_frames as u64, reference_frames as u64);
+    let grids = target
+        .saturating_mul(3)
+        .saturating_add(text_rows as u64)
+        .saturating_add(reference)
+        .saturating_mul(row);
+    let hop = SAMPLES_PER_FRAME;
+    let decode_frame = (2 * 64 * (hop / 3) + 6 * 32 * hop) * size_of::<f32>();
+    let encode_frame = 5 * 64 * hop * size_of::<f32>();
+    grids
+        .max(target.saturating_mul(decode_frame as u64))
+        .max(reference.saturating_mul(encode_frame as u64))
 }
 
 /// The loaded end-to-end pipeline: bidirectional backbone + audio heads,
@@ -139,21 +192,12 @@ impl OmniVoicePipeline {
         Ok((style_ids, text_ids))
     }
 
-    /// The reference duration fallback: the rule estimator calibrated on
-    /// `"Nice to meet you."` at 25 seconds, floored at 10 frames.
+    /// The target frame count: an explicit duration at the codec rate, or
+    /// [`target_frames`].
     pub fn estimate_target_len(&self, text: &str, duration_s: Option<f64>, speed: f32) -> usize {
-        let target_len = match duration_s {
-            Some(duration) => self.model.target_len_for(duration as f32),
-            None => {
-                let raw =
-                    duration::estimate_duration(text, "Nice to meet you.", 25.0, Some(50.0), 3.0);
-                (raw * 1.15).floor().max(10.0) as usize
-            }
-        };
-        if speed != 1.0 && speed.is_finite() && speed > 0.0 {
-            ((target_len as f64 / f64::from(speed)).ceil() as usize).max(10)
-        } else {
-            target_len
+        match duration_s {
+            Some(duration) => at_speed(self.model.target_len_for(duration as f32), speed),
+            None => target_frames(text, speed),
         }
     }
 

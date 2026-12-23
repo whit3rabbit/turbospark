@@ -62,8 +62,12 @@ impl RealForwardRunner {
             return Ok(());
         }
         foundation::engaged!("inkling2_prewarm");
-        // Not waited on: the command buffer retains what it references.
-        let _ = self.inkling2_prewarm_commit()?;
+        // Not waited on here. Metal retains the buffer objects but not the
+        // mapping behind the trunk, so the readers hold the pass until a real
+        // one has finished or the runner goes away.
+        self.trunk_readers.prewarm = self
+            .inkling2_prewarm_commit()?
+            .map(gpu::CommittedPass::waiting_on_drop);
         Ok(())
     }
 
@@ -89,7 +93,7 @@ impl RealForwardRunner {
         let Some(cfg) = cfg else {
             return Ok(());
         };
-        let Some(st) = self.real_inkling2.as_mut() else {
+        let Some(st) = self.real_inkling2.as_ref() else {
             return Ok(());
         };
         let Some(res) = st.resident.as_ref() else {
@@ -101,7 +105,7 @@ impl RealForwardRunner {
         };
         let mut buffers: Vec<gpu::MetalBuffer> = res.layers.to_vec();
         buffers.push(self.weights.buffer().to_owned());
-        st.keep_warm =
+        self.trunk_readers.keep_warm =
             Some(gpu::KeepWarm::start(&self.context, buffers, cfg).map_err(RealForwardError::Gpu)?);
         foundation::engaged!("inkling2_keep_warm");
         Ok(())
@@ -109,9 +113,9 @@ impl RealForwardRunner {
 
     /// The keep-warm's counters, or `None` when none is running.
     pub(crate) fn inkling2_keep_warm_stats(&self) -> Option<gpu::KeepWarmStats> {
-        self.real_inkling2
+        self.trunk_readers
+            .keep_warm
             .as_ref()
-            .and_then(|st| st.keep_warm.as_ref())
             .map(gpu::KeepWarm::stats)
     }
 
@@ -204,7 +208,10 @@ impl RealForwardRunner {
     ) -> Result<(), RealForwardError> {
         foundation::engaged!("dflash_chunked_prefill");
         let end = start_position + tokens.len() - usize::from(hold_last && !tokens.is_empty());
-        self.prefill_panels_inkling2(tokens, start_position, logits, Some(end))
+        self.prefill_chunk_is_final = hold_last;
+        let result = self.prefill_panels_inkling2(tokens, start_position, logits, Some(end));
+        self.prefill_chunk_is_final = true;
+        result
     }
 
     fn prefill_panels_inkling2(

@@ -505,3 +505,17 @@ fn zero_audio_downsample_factor_is_refused_at_load() {
         "unexpected error: {err}"
     );
 }
+
+#[test]
+fn the_seeded_source_advances_between_draws() {
+    // The blockwise sampler draws once per block. One fixed key started
+    // every block of the same size from the same latent.
+    use super::sampler::{GaussianNoise, SeededGaussian};
+    let mut a = SeededGaussian::new(7);
+    let mut b = SeededGaussian::new(7);
+    let first = a.normal(64);
+    let second = a.normal(64);
+    assert_ne!(first, second);
+    assert_eq!(first, b.normal(64));
+    assert_eq!(second, b.normal(64));
+}

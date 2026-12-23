@@ -40,6 +40,9 @@ struct State {
     first: Option<CommandBufferFault>,
     /// Committed buffers nobody waited on, in commit order.
     in_flight: Vec<metal::CommandBuffer>,
+    /// Every buffer ever parked. Unlike `in_flight` it does not depend on how
+    /// fast the GPU is, so a test can hold an error path to none.
+    parked: u64,
 }
 
 /// One per context, shared by every pass begun on it.
@@ -75,6 +78,11 @@ impl GpuFaults {
         // a context whose owner never asks.
         self.sweep(&mut state);
         state.in_flight.push(buffer);
+        state.parked += 1;
+    }
+
+    pub(crate) fn parked(&self) -> u64 {
+        self.state().parked
     }
 
     /// The first fault since the last [`Self::clear`], after checking every
@@ -88,7 +96,12 @@ impl GpuFaults {
     /// Forgets the fault and every parked buffer. The caller has drained the
     /// queue, so nothing parked can still fail.
     pub(crate) fn clear(&self) {
-        *self.state() = State::default();
+        let mut state = self.state();
+        let parked = state.parked;
+        *state = State {
+            parked,
+            ..State::default()
+        };
     }
 
     pub(crate) fn inject_after(&self, checks: u32) {
@@ -96,7 +109,9 @@ impl GpuFaults {
     }
 
     fn sweep(&self, state: &mut State) {
-        let State { first, in_flight } = state;
+        let State {
+            first, in_flight, ..
+        } = state;
         in_flight.retain(|buffer| match buffer.status() {
             MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error => {
                 if let Some(fault) = self.fault_of(buffer) {

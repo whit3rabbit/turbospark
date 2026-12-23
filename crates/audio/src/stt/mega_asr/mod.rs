@@ -17,7 +17,7 @@ use turbospark_tokenizer::Tokenizer;
 use crate::quant::QuantScheme;
 use crate::stt::qwen3_asr::decoder::{chat_stop_ids, greedy_generate, is_chat_stop, Decoder};
 use crate::stt::qwen3_asr::encoder::AudioEncoder;
-use crate::stt::qwen3_asr::frontend::compute_features;
+use crate::stt::qwen3_asr::frontend::compute_transcription_features;
 use crate::stt::qwen3_asr::{load_tokenizer, prompt_token_ids, transcript_from_tokens};
 use crate::{Result, SpeechError};
 
@@ -263,7 +263,7 @@ impl MegaAsr {
             }
         }
 
-        let features = compute_features(samples)?;
+        let features = compute_transcription_features(samples)?;
         if let Some(stages) = stages.as_deref_mut() {
             stages.input_features = Some(witness(
                 "input_features",

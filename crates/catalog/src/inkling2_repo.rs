@@ -639,17 +639,7 @@ pub fn install_inkling2_repo(
         ));
     }
 
-    // Every file is now whole at its listed size, so the range cache (kept
-    // only to resume a failed download) is a second copy of the weights.
-    // Left in place it doubles the folder the install sizes its free-space
-    // need from, and refused the 19.5 GB original with ~21 GiB really needed.
-    if let Some(cache) = &range_cache {
-        if let Err(e) = std::fs::remove_dir_all(cache) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                progress(&format!("could not remove {}: {e}", cache.display()));
-            }
-        }
-    }
+    remove_range_cache(range_cache.as_deref(), &mut progress);
 
     let local = match source.kind {
         Inkling2RepoKind::Lamq => Inkling2LocalSource::Lamq(dl.clone()),
@@ -758,6 +748,7 @@ pub fn install_inkling2_row(
             &RepoRef::new(&mtp.repo, &mtp.revision),
             ["mtp.safetensors", "config.json"],
             &into,
+            &mut progress,
             cancel,
         )
         .map_err(|e| store.install_failure(&target.root, &target.root, &target.library_name, e))?;
@@ -775,6 +766,7 @@ pub fn install_inkling2_row(
             &RepoRef::new(&draft.repo, &draft.revision),
             ["model.safetensors", "config.json"],
             &into,
+            &mut progress,
             cancel,
         )
         .map_err(|e| store.install_failure(&target.root, &target.root, &target.library_name, e))?;
@@ -810,6 +802,7 @@ fn fetch_drafter(
     repo: &RepoRef,
     names: [&str; 2],
     into: &Path,
+    progress: &mut impl FnMut(&str),
     cancel: Option<&CancelFlag>,
 ) -> Result<(), String> {
     let (pinned, listing) = pinned_listing(client, repo)?;
@@ -838,7 +831,24 @@ fn fetch_drafter(
             cancel,
         )?;
     }
+    // Also when both files were already here, so a retry clears what an
+    // earlier attempt left.
+    remove_range_cache(range_cache.as_deref(), progress);
     Ok(())
+}
+
+/// Removes the range cache of files that are now whole at their listed size.
+/// It is kept only to resume a failed download, and is then a second copy of
+/// the weights. Left in place it doubles the folder the install sizes its
+/// free-space need from, and refused the 19.5 GB original with ~21 GiB
+/// really needed.
+fn remove_range_cache(cache: Option<&Path>, progress: &mut impl FnMut(&str)) {
+    let Some(cache) = cache else { return };
+    if let Err(e) = std::fs::remove_dir_all(cache) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            progress(&format!("could not remove {}: {e}", cache.display()));
+        }
+    }
 }
 
 /// A row pinned to a full commit id must install that commit; a row that

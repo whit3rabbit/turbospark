@@ -40,8 +40,9 @@ https://huggingface.co/api/models?pipeline_tag=text-generation&sort=trendingScor
 | Bucket | Count | Examples |
 | --- | --- | --- |
 | Runs today (HF via quantize-on-install, GGUF, or MLX) | ~39 | Qwen3 0.6B-32B, Qwen2.5 0.5B-14B and Coder, Ornith `qwen35`/`qwen35moe` GGUF, Qwen3.8-27B GGUF finetunes, Bonsai MLX, Spark GGUF, Gemma 4 GGUF |
-| Family runs, only from another format | ~7 | gpt-oss 20B/120B (GGUF only), Qwen3-30B-A3B and Qwen3-Coder-30B-A3B (HF `qwen3_moe` unregistered, GGUF runs), Mistral-7B, TinyLlama, dolphin-yi (GGUF only) |
+| Family runs, only from another format | ~6 | gpt-oss 20B/120B (GGUF only), Qwen3-30B-A3B and Qwen3-Coder-30B-A3B (HF `qwen3_moe` unregistered, GGUF runs), Mistral-7B, TinyLlama (GGUF only) |
 | Supported family, unsupported HF quant | ~16 | AWQ (9), NVFP4 modelopt (6), FP8, bitsandbytes |
+| Llama flow at RMS epsilon 1e-6, refused in every format | 1 | dolphin-2.9.1-yi-1.5-34b |
 | Unsupported family | ~38 | Llama 3.x HF (7), gpt2/opt/pythia (6), Nemotron-H (6), DeepSeek V3/R1/V3.2/V4 (6), GLM 4.5/4.7/5/5.3 (5), LFM2 (3), MiniMax M2.5, Hy3 |
 
 GGUF quant types are effectively fully covered. Every type found in the 53
@@ -67,7 +68,7 @@ These reuse an existing forward pass.
 | Meta-Llama-3-8B-Instruct | 8 B | 16 GB | HF `llama` intake (no rope scaling) | same |
 | SmolLM2-135M(-Instruct), MiniCPM5-2B, TinyLlama HF | 0.1-2.5 B | 16 GB | HF `llama` intake | same |
 | Mistral-7B-Instruct-v0.2 HF | 7.2 B | 16 GB | HF `mistral` intake | same |
-| Nanbeige4.3-33B, dolphin-2.9.1-yi-1.5-34b | 33-34 B | 36 GB | HF `llama` intake; check `rope_scaling` and eps | same |
+| Nanbeige4.3-33B, dolphin-2.9.1-yi-1.5-34b | 33-34 B | 36 GB | HF `llama` intake; check `rope_scaling` and eps (the Yi 1.5 one publishes 1e-6, which is refused) | same |
 | Qwen3-30B-A3B, Qwen3-Coder-30B-A3B HF | 30.5 B | 36 GB | HF `qwen3_moe` row and MoE quantize-on-install | GGUF `qwen3moe` flow |
 | gpt-oss-20b HF (MXFP4 safetensors) | 20.9 B | 36 GB | HF `gpt_oss` intake mapping `*_blocks`/`*_scales` to the MXFP4 tag | gpt-oss flow, MXFP4 expert kernels |
 | granite-4.1-3b/8b, TwIL-8B HF | 3.7-8.8 B | 16 GB | HF `granite` intake (GGUF runs) | llama flow |
@@ -139,7 +140,9 @@ Still refused, by design:
   yet.
 - `openbmb/MiniCPM5-2B`: its `model_type` is `llama` with
   `rms_norm_eps: 1e-6`. The llama flow hardcodes 1e-5 for this family, so
-  the install is refused rather than run with the wrong epsilon.
+  the install is refused rather than run with the wrong epsilon. A `llama` or
+  `phi3` GGUF is held to the same rule, which also refuses Yi 1.5 and
+  DeepSeek-Coder conversions.
 - Mistral v0.1 (live `sliding_window`), attention or MLP biases, and
   `rope_scaling` kinds other than `llama3` (linear, dynamic, yarn, longrope).
 
@@ -155,14 +158,14 @@ Found and fixed while doing this:
   under this bug. It was re-frozen on 2026-11-18 at 12.5191
   (`crates/bench/tests/tinyllama_quality_gate.rs` records the evidence).
 
-Found while doing this, not fixed:
+Found while doing this and closed later: the llama flow (Qwen2, Qwen3, MiniMax,
+dense Llama) applies no `rope_scaling` but `phi3`'s LongRoPE, and a GGUF of one
+of those families that declared linear or YaRN scaling installed and decoded
+with unscaled frequencies. `gguf_config` now refuses any factor other than 1.
 
-- `gguf_config` reads YaRN for every family, but the llama flow (Qwen2,
-  Qwen3, MiniMax, dense Llama) never applies `rope_scaling`. A GGUF of one of
-  those families that declares YaRN installs and decodes with unscaled
-  frequencies.
-- `qwen2_config.rs` ignores `rope_scaling` and hardcodes none. This is the
-  same silent class on the HF path.
+The HF path of the same class is closed: `qwen2_config.rs` and the Qwen
+3.5/3.6/4 parser refuse a scaling the flow does not apply. Qwen2 still accepts
+`dynamic`, which is plain RoPE inside the trained window.
 
 ## Ranked order (reach against cost)
 

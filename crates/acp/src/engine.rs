@@ -22,6 +22,8 @@ use std::path::PathBuf;
 pub enum Role {
     User,
     Assistant,
+    /// Not written by the adapter: a tool's output goes to the engine that
+    /// asked for it, during its turn, and is not kept.
     Tool,
 }
 
@@ -42,7 +44,8 @@ pub struct TurnRequest {
 
 #[derive(Debug, Clone)]
 pub struct ToolCall {
-    /// Unique within the turn; echoed to the editor as `toolCallId`.
+    /// The engine's own id, unique within the turn. The editor sees it with a
+    /// session-wide suffix, because ACP keys `toolCallId` by session.
     pub id: String,
     /// `read_file`, `list_dir`, `write_file` or `edit_file`.
     pub name: String,

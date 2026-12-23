@@ -44,7 +44,7 @@ struct GenerateInput {
 fn encode(audio: GeneratedAudio) -> Result<JobOutput, String> {
     Ok(JobOutput {
         content_type: "audio/wav",
-        body: wav_bytes(audio.sample_rate, audio.channels, audio.samples)?,
+        body: wav_bytes(audio.sample_rate, audio.channels, audio.samples)?.into(),
     })
 }
 

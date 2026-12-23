@@ -198,7 +198,7 @@ impl GraniteSpeech5Ctc {
     /// Transcribes mono PCM already sampled at 16 kHz.
     pub fn transcribe(&self, samples: &[f32]) -> Result<String> {
         let (features, rows) = frontend::compute_features(samples, self.config.num_mel_bins)?;
-        let token_ids = self.encoder.forward(&features, rows, &self.config);
+        let token_ids = self.encoder.forward(&features, rows, &self.config)?;
         let ids = token_ids
             .into_iter()
             .map(|token| {

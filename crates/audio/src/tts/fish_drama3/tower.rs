@@ -98,6 +98,14 @@ impl TowerConfig {
                 self.num_codebooks, self.vq_backbone_codebooks
             ));
         }
+        // The overlap path steps the backbone on `[main, c0, c1]`, before
+        // the later books are drawn.
+        if self.vq_backbone_codebooks > 1 {
+            return bad(format!(
+                "vq_backbone_codebooks {} is not supported, only 0 or 1",
+                self.vq_backbone_codebooks
+            ));
+        }
         Ok(())
     }
 
@@ -1127,5 +1135,21 @@ mod tests {
             let err = rel_err(&got, w);
             assert!(err < 1e-2, "frame {frame:?}: relative error {err:.2e}");
         }
+    }
+
+    #[test]
+    fn a_backbone_mix_past_the_first_residual_book_is_refused() {
+        // The overlap path hands the backbone `[main, c0, c1]`, so a config
+        // that mixes in more books would index past that row.
+        let (golden, _) = golden();
+        let mut value = golden["tower"].clone();
+        assert!(value["num_codebooks"].as_u64().unwrap() > 3);
+        assert!(TowerConfig::from_json(&value).is_ok());
+        value["vq_backbone_codebooks"] = serde_json::json!(2);
+        let err = TowerConfig::from_json(&value).expect_err("two backbone books");
+        assert!(
+            matches!(&err, SpeechError::BadConfig { why, .. } if why.contains("vq_backbone_codebooks")),
+            "{err}"
+        );
     }
 }

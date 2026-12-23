@@ -5,6 +5,7 @@ use turbospark_server::ImageError;
 
 use crate::abi::{self, guard_result, parse_json_or_default};
 use crate::server::{self, Server};
+use crate::server_registry::DetachOutcome;
 use crate::session;
 use crate::strings;
 use crate::wire;
@@ -229,7 +230,8 @@ pub unsafe extern "C" fn ts_server_attach_embedding_model(
 /// `TS_ERR_INVALID_ARGUMENT` when none was -- a detach of something that is
 /// not there is reported rather than silently succeeding, because the
 /// caller's own model list and this one have gone out of step and the whole
-/// point of the call is to keep them together.
+/// point of the call is to keep them together. `TS_ERR_BUSY` means a request is
+/// still using the model, which stays attached.
 #[no_mangle]
 pub unsafe extern "C" fn ts_server_detach_model(
     server: *const TsServer,
@@ -239,13 +241,19 @@ pub unsafe extern "C" fn ts_server_detach_model(
         let server = server::borrow(server).map_err(|e| (abi::TS_ERR_INVALID_ARGUMENT, e))?;
         let id = strings::required(model_id, "modelId")
             .map_err(|e| (abi::TS_ERR_INVALID_ARGUMENT, e))?;
-        if server.detach(id) {
-            Ok(())
-        } else {
-            Err((
+        match server.detach(id) {
+            DetachOutcome::Detached => Ok(()),
+            DetachOutcome::Busy => Err((
+                abi::TS_ERR_BUSY,
+                format!(
+                    "model '{id}' is still answering a request and stays attached; \
+                     detach it again when the request has ended"
+                ),
+            )),
+            DetachOutcome::NotAttached => Err((
                 abi::TS_ERR_INVALID_ARGUMENT,
                 format!("no model with id '{id}' is attached to this server"),
-            ))
+            )),
         }
     })
 }

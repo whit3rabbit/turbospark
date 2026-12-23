@@ -30,6 +30,30 @@ fn files_outside_components_are_rejected() {
     assert!(error.contains("outside components"));
 }
 
+/// `Path::parent` answers "" for a bare name, which no filesystem call takes.
+#[test]
+fn a_bare_output_name_is_built_in_the_working_directory() {
+    let root = temporary_directory();
+    let name = format!("bare-{}.image.gturbo", std::process::id());
+    let spec = |output: &str| ImageInstallSpec {
+        source_root: root.clone(),
+        output_root: PathBuf::from(output),
+        model_id: "Tongyi-MAI/Z-Image-Turbo".to_string(),
+        model_revision: "test-revision".to_string(),
+    };
+    validate_spec(&spec(&name)).expect("a bare name is a valid output");
+    let working = std::env::current_dir()
+        .and_then(|dir| dir.canonicalize())
+        .expect("working directory");
+    let bare = Path::new(&name);
+    let recorded = super::builder_files::future_canonical_path(bare).expect("receipt path");
+    assert_eq!(Path::new(&recorded), working.join(&name));
+    assert_eq!(staging_path(bare).unwrap().parent(), Some(Path::new(".")));
+    let error = validate_spec(&spec("no-such-directory/image.gturbo")).expect_err("no parent");
+    assert!(error.contains("parent is not a directory"), "{error}");
+    fs::remove_dir_all(root).expect("remove test directory");
+}
+
 #[test]
 fn builds_and_reopens_a_complete_synthetic_install() {
     let root = temporary_directory();

@@ -570,6 +570,24 @@ def main():
         ),
     ))
 
+    # The same with a factor, which stretches the angle denominators.
+    # Without one the multiply and a divide agree.
+    proportional_factor_args = tiny_llama_args(
+        rope_scaling={
+            "type": "proportional",
+            "partial_rotary_factor": 0.5,
+            "factor": 2.0,
+        }
+    )
+    model = seeded_parameters(LlamaModel(proportional_factor_args))
+    cases.append(run_case(
+        "llama_proportional_factor_rope",
+        model,
+        tie_head=True,
+        num_layers=2,
+        args=proportional_factor_args,
+    ))
+
     # qwen2: attention q/k/v biases, head_dim derived.
     qwen2_args = Qwen2Args(
                 model_type="qwen2",

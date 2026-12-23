@@ -859,6 +859,20 @@ def run_flow_case(s3gen: TinyS3Token2Wav, flow_offset: int) -> dict:
     save_npy("flow/noised_mels.npy", noised_mels)
     save_npy("flow/z_prompt.npy", z_prompt)
     save_npy("flow/flow_mel.npy", mel_np[0].T)
+
+    # A prompt mel with one frame more than twice the prompt tokens
+    # (embed_ref keeps it): the output starts one frame later.
+    odd_dict = dict(ref_dict)
+    odd_feat = np.concatenate([inputs[2], inputs[2][-1:]])
+    odd_dict["prompt_feat"] = mx.array(odd_feat)[None]
+    odd_dict["prompt_feat_len"] = mx.array([odd_feat.shape[0]], dtype=mx.int32)
+    with DrawPatch(replay=recorder.draws):
+        odd_mel = s3gen(
+            mx.array(gen_tokens)[None], ref_dict=odd_dict, n_cfm_timesteps=N_TIMESTEPS
+        )
+    odd_mel = np.asarray(odd_mel)
+    assert odd_mel.shape == (1, 80, GEN_TOKENS * 2 - 1), odd_mel.shape
+    save_npy("flow/odd_prompt_mel.npy", odd_mel[0].T)
     return {
         "name": "flow",
         "mel_frames": int(mel_np.shape[2]),
@@ -987,6 +1001,15 @@ def run_campplus_case(model_campplus, seed: int) -> dict:
     save_npy("campplus/wave.npy", wave)
     save_npy("campplus/fbank.npy", fbank)
     save_npy("campplus/embedding.npy", embedding[0])
+    # Five gain-scaled copies of the features: 145 frames after the
+    # stride-2 TDNN, so the CAM segment pooling sees two segments with
+    # different levels. The gains are powers of two, which lets the Rust
+    # test rebuild the same input exactly.
+    long_fbank = np.concatenate([fbank * gain for gain in (0.25, 0.5, 1.0, 2.0, 4.0)])
+    save_npy(
+        "campplus/long_embedding.npy",
+        np.asarray(model_campplus(mx.array(long_fbank)[None]))[0],
+    )
     return {"name": "campplus", "fbank_frames": int(fbank.shape[0])}
 
 

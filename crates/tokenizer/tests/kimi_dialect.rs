@@ -279,3 +279,29 @@ fn a_truncated_call_is_malformed_at_finish() {
         "an unterminated call is malformed"
     );
 }
+
+/// The body comes back when the call was cut off or refused, minus the delta
+/// that carried the closing mark (the caller prints that one itself).
+#[test]
+fn an_unfinished_or_refused_call_gives_its_body_back() {
+    let tok = fixture();
+    for (body, close) in [
+        (
+            "functions.get_weather:0<|tool_call_argument_begin|>{\"city\":",
+            "",
+        ),
+        (
+            "functions.rm_rf:0<|tool_call_argument_begin|>{}",
+            "<|tool_call_end|>",
+        ),
+    ] {
+        let allowed: HashSet<String> = ["get_weather".to_string()].into_iter().collect();
+        let mut decoder = StructuredAssistantDecoder::new(&tok, allowed, || "x".to_string(), &[]);
+        let mut failed = false;
+        for (id, text) in deltas(&tok, &format!("<|tool_call_begin|>{body}{close}")) {
+            failed = decoder.consume(id, &text).is_err();
+        }
+        assert!(failed || decoder.finish().is_err());
+        assert_eq!(decoder.take_failed_span_text().as_deref(), Some(body));
+    }
+}

@@ -955,6 +955,9 @@ fn lacks_prediction_head(dir: &Path) -> bool {
 ///   ([`StoreError::Io`] naming it), since alias plus modality stays unique
 ///   across libraries and the install must be moved instead. Reinstalling
 ///   into the same library is allowed;
+/// - an alias a vision tower holds, for a model, or the reverse, since both
+///   are text rows and one would replace the other
+///   ([`Store::refuse_alias_of_other_kind`]);
 /// - in a library, a modality folder or install folder that is a link or
 ///   not a folder, since the walk writes through it.
 ///
@@ -970,6 +973,7 @@ pub fn install_destination(
     let (root, record) = store.library_for_install(library, env)?;
     let dir = kind.path_in(&root, alias)?;
     let library_id = (!record.is_internal()).then_some(record.id);
+    store.refuse_alias_of_other_kind(alias, kind)?;
     if let Some(place) = store.alias_elsewhere(alias, kind.modality(), library_id.as_deref(), env) {
         return Err(StoreError::AliasElsewhere {
             alias: alias.to_string(),

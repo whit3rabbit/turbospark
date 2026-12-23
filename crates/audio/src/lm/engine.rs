@@ -577,67 +577,76 @@ impl Attention {
         // window narrows it to the reference rotating-cache mask below.
         let rep = heads / kv_heads;
         let mut out = vec![0.0f32; heads * len * dim];
-        let mut scores = vec![0.0f32; total];
-        for h in 0..heads {
-            let kv = h / rep;
-            let q_head = &qh[h * len * dim..(h + 1) * len * dim];
-            let k_head = &keys[kv * total * dim..(kv + 1) * total * dim];
-            let v_head = &values[kv * total * dim..(kv + 1) * total * dim];
-            for i in 0..len {
-                let g = offset + i;
-                // Visible slot range (inclusive). `None` mirrors the
-                // reference "causal" mask. `Some(w)` mirrors the rotating
-                // cache masks: for multi-position calls
-                // `create_causal_mask(N, min(w - 1, offset), w)` lets
-                // query i see slots `(min(w - 1, offset) + i - w,
-                // min(w - 1, offset) + i]` (the trimmed ring holds exactly
-                // those rows), and a single-position call passes no mask
-                // because the ring only ever retains the last
-                // `min(offset, w)` positions.
-                let (low, high) = if self.bidirectional {
-                    // The NAR diffusion backbones disable the causal mask:
-                    // every query attends the whole buffer.
-                    (0, total - 1)
-                } else {
-                    match self.window {
-                        None => (0, g),
-                        Some(_) if len == 1 => (0, total - 1),
-                        Some(w) => {
-                            let end = offset.min(w - 1) + i;
-                            (end.saturating_sub(w - 1), end)
+        // Each (head, query) row is independent, so the pool may split them
+        // anywhere without changing a value. `self` stays out of the
+        // closure: `exec` is not `Sync`.
+        let (bidirectional, window, scale) = (self.bidirectional, self.window, self.scale);
+        ops::par_rows(
+            heads * len,
+            &mut out,
+            dim,
+            total * dim,
+            |start, end, rows| {
+                let mut scores = vec![0.0f32; total];
+                for (row, out_row) in (start..end).zip(rows.chunks_exact_mut(dim)) {
+                    let (h, i) = (row / len, row % len);
+                    let kv = h / rep;
+                    let k_head = &keys[kv * total * dim..(kv + 1) * total * dim];
+                    let v_head = &values[kv * total * dim..(kv + 1) * total * dim];
+                    let g = offset + i;
+                    // Visible slot range (inclusive). `None` mirrors the
+                    // reference "causal" mask. `Some(w)` mirrors the rotating
+                    // cache masks: for multi-position calls
+                    // `create_causal_mask(N, min(w - 1, offset), w)` lets
+                    // query i see slots `(min(w - 1, offset) + i - w,
+                    // min(w - 1, offset) + i]` (the trimmed ring holds exactly
+                    // those rows), and a single-position call passes no mask
+                    // because the ring only ever retains the last
+                    // `min(offset, w)` positions.
+                    let (low, high) = if bidirectional {
+                        // The NAR diffusion backbones disable the causal mask:
+                        // every query attends the whole buffer.
+                        (0, total - 1)
+                    } else {
+                        match window {
+                            None => (0, g),
+                            Some(_) if len == 1 => (0, total - 1),
+                            Some(w) => {
+                                let end = offset.min(w - 1) + i;
+                                (end.saturating_sub(w - 1), end)
+                            }
+                        }
+                    };
+                    let high = high.min(total - 1);
+                    let q_row = &qh[row * dim..(row + 1) * dim];
+                    let mut max = f32::NEG_INFINITY;
+                    for j in low..=high {
+                        let mut dot = 0.0f32;
+                        for d in 0..dim {
+                            dot += q_row[d] * k_head[j * dim + d];
+                        }
+                        let score = dot * scale;
+                        scores[j] = score;
+                        if score > max {
+                            max = score;
                         }
                     }
-                };
-                let high = high.min(total - 1);
-                let q_row = &q_head[i * dim..(i + 1) * dim];
-                let mut max = f32::NEG_INFINITY;
-                for j in low..=high {
-                    let mut dot = 0.0f32;
-                    for d in 0..dim {
-                        dot += q_row[d] * k_head[j * dim + d];
+                    let mut sum = 0.0f32;
+                    for score in &mut scores[low..=high] {
+                        let weight = (*score - max).exp();
+                        *score = weight;
+                        sum += weight;
                     }
-                    let score = dot * self.scale;
-                    scores[j] = score;
-                    if score > max {
-                        max = score;
-                    }
-                }
-                let mut sum = 0.0f32;
-                for score in &mut scores[low..=high] {
-                    let weight = (*score - max).exp();
-                    *score = weight;
-                    sum += weight;
-                }
-                let inv = 1.0 / sum;
-                let out_row = &mut out[(h * len + i) * dim..(h * len + i + 1) * dim];
-                for j in low..=high {
-                    let weight = scores[j] * inv;
-                    for d in 0..dim {
-                        out_row[d] += weight * v_head[j * dim + d];
+                    let inv = 1.0 / sum;
+                    for j in low..=high {
+                        let weight = scores[j] * inv;
+                        for d in 0..dim {
+                            out_row[d] += weight * v_head[j * dim + d];
+                        }
                     }
                 }
-            }
-        }
+            },
+        );
 
         // Back to [len, heads * dim] for the output projection.
         let mut joined = vec![0.0f32; len * heads * dim];
@@ -754,4 +763,102 @@ pub(crate) fn lookup_embeddings(
         })
         .collect::<Result<Vec<Vec<f32>>>>()
         .map(|rows| rows.concat())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::cache::KvCache;
+    use super::*;
+
+    fn wave(n: usize, step: f32) -> Vec<f32> {
+        (0..n).map(|i| (i as f32 * step).sin() * 0.2).collect()
+    }
+
+    /// Prefill and cached steps give the same bits on one worker and on
+    /// several, at sizes past the point where the head loop is split.
+    #[test]
+    fn attention_is_bit_identical_across_worker_counts() {
+        let (heads, kv_heads, dim, prefill) = (8, 2, 64, 600);
+        let hidden = heads * dim;
+        let proj = |out: usize, step: f32| Linear::new(wave(hidden * out, step), None, hidden, out);
+        // `Attention` holds an `Rc`, so each pool builds its own.
+        let job = || {
+            let attention = Attention {
+                q_proj: proj(hidden, 0.37),
+                k_proj: proj(kv_heads * dim, 0.73),
+                v_proj: proj(kv_heads * dim, 1.19),
+                o_proj: proj(hidden, 0.59),
+                q_norm: None,
+                k_norm: None,
+                n_heads: heads,
+                n_kv_heads: kv_heads,
+                head_dim: dim,
+                scale: 1.0 / (dim as f32).sqrt(),
+                rope: None,
+                window: None,
+                bidirectional: false,
+                exec: None,
+            };
+            let mut cache = KvCache::new();
+            let mut bits = Vec::new();
+            let mut offset = 0;
+            for len in [prefill, 1, 3] {
+                let x = wave(len * hidden, 0.11 + offset as f32);
+                let y = attention
+                    .forward(&x, len, offset, Some(&mut cache))
+                    .unwrap();
+                bits.extend(y.into_iter().map(f32::to_bits));
+                offset += len;
+            }
+            bits
+        };
+        let run = |threads: usize| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(job)
+        };
+        assert!(heads * prefill * dim >= 1 << 18, "a single step must split");
+        assert!(run(1) == run(4), "attention depends on the worker count");
+    }
+
+    /// Timing probe, not a gate: `cargo test ... attention_timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "timing probe"]
+    fn attention_timing() {
+        let (heads, kv_heads, dim) = (32, 8, 64);
+        let hidden = heads * dim;
+        let proj = |out: usize| Linear::new(vec![0.001; hidden * out], None, hidden, out);
+        let attention = Attention {
+            q_proj: proj(hidden),
+            k_proj: proj(kv_heads * dim),
+            v_proj: proj(kv_heads * dim),
+            o_proj: proj(hidden),
+            q_norm: None,
+            k_norm: None,
+            n_heads: heads,
+            n_kv_heads: kv_heads,
+            head_dim: dim,
+            scale: 0.125,
+            rope: None,
+            window: None,
+            bidirectional: false,
+            exec: None,
+        };
+        let mut cache = KvCache::new();
+        let start = std::time::Instant::now();
+        attention
+            .forward(&wave(1000 * hidden, 0.1), 1000, 0, Some(&mut cache))
+            .unwrap();
+        println!("MEASURE prefill 1000: {:?}", start.elapsed());
+        let x = wave(hidden, 0.2);
+        let start = std::time::Instant::now();
+        for step in 0..50 {
+            attention
+                .forward(&x, 1, 1000 + step, Some(&mut cache))
+                .unwrap();
+        }
+        println!("MEASURE step at 1000: {:?}", start.elapsed() / 50);
+    }
 }

@@ -176,7 +176,9 @@ impl std::fmt::Display for ControlVectorError {
             }
             Self::UnsupportedMode { key, value } => write!(
                 f,
-                "{key} = {value:?}: projective steering is not implemented; refusing the file rather than treating it as an additive or ablation vector"
+                "{key} = {value:?} is not a steering mode this build applies (it knows {}); \
+                 refusing the file rather than applying it as another mode",
+                foundation::STEERING_MODE_NAMES.join(", ")
             ),
             Self::RaggedWidths { first, then } => write!(
                 f,
@@ -304,7 +306,19 @@ fn declared_mode(header: &GgufHeader) -> Result<Option<SteeringMode>, ControlVec
             value: value.to_string(),
         });
     }
-    Ok(header.metadata_str(MODE_KEY).and_then(SteeringMode::parse))
+    // Presence first, as in `layer_base`: `None` means "not declared" to every
+    // caller, and an unknown mode is declared.
+    let Some(value) = header.metadata.get(MODE_KEY) else {
+        return Ok(None);
+    };
+    let name = value.as_str().unwrap_or("<not a string>");
+    match SteeringMode::parse(name) {
+        Some(mode) => Ok(Some(mode)),
+        None => Err(ControlVectorError::UnsupportedMode {
+            key: MODE_KEY.to_string(),
+            value: name.to_string(),
+        }),
+    }
 }
 
 fn read_set(header: &GgufHeader, bytes: &[u8]) -> Result<SteeringSet, ControlVectorError> {

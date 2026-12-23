@@ -297,6 +297,10 @@ impl Model {
         let mut step_logits = logits;
 
         let stopped_by = loop {
+            // Checked first, so a zero budget generates nothing.
+            if tokens.len() == params.max_tokens {
+                break StopReason::MaxTokens;
+            }
             // Sample from the last position's logits row.
             let last_row = &step_logits[step_logits.len() - vocab..];
             let logprobs = sampling::log_softmax(last_row);
@@ -322,9 +326,6 @@ impl Model {
                 .forward_hidden_and_logits(Input::Tokens(&[next]), Some(&mut caches))?;
             hidden_stack.extend_from_slice(&next_hidden[next_hidden.len() - hidden_size..]);
             tokens.push(next);
-            if tokens.len() == params.max_tokens {
-                break StopReason::MaxTokens;
-            }
             step_logits = next_logits;
         };
         Ok((tokens, hidden_stack, stopped_by))

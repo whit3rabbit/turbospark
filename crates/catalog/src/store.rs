@@ -32,6 +32,10 @@ use crate::library::{
 /// on the destination's drive because publication is a same-volume rename.
 const LIBRARY_STAGING_DIR: &str = ".staging";
 
+/// The file every writer of `installed.json` locks. Not the record itself,
+/// which each write replaces, taking a lock on it along.
+const RECORD_LOCK_FILE: &str = "installed.json.lock";
+
 /// Why a library-aware store operation failed. The store functions that
 /// predate libraries keep their `String` errors.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,7 +224,18 @@ impl InstalledModel {
         if self.modality != ModelModality::Text || in_library {
             return self.modality;
         }
-        let namespace = self.path.parent().and_then(|dir| dir.file_name());
+        // Under a folder called `models`, as This Mac's always is, so a `pull
+        // --out ~/audio/x` is not taken for one. The store root is not known
+        // here, so `--out ~/models/audio/x` still is.
+        let namespace = self
+            .path
+            .parent()
+            .filter(|dir| {
+                dir.parent()
+                    .and_then(Path::file_name)
+                    .is_some_and(|name| name == "models")
+            })
+            .and_then(Path::file_name);
         if self.kind.as_deref() == Some("speech")
             || namespace.is_some_and(|name| name == "audio")
             || self.path.join("audio-receipt.json").is_file()
@@ -556,6 +571,7 @@ pub fn relocate_default_store(
                     .map_err(|e| format!("removing {}: {e}", entry.display()))?;
             }
         }
+        let _ = std::fs::remove_file(source.join(RECORD_LOCK_FILE));
         let _ = std::fs::remove_dir(&source);
         Ok(StoreRelocation {
             source,
@@ -845,6 +861,44 @@ impl Store {
             .map(|record| named(&record.id))
     }
 
+    /// Refuses `alias` for an install of `kind` while the other kind of text
+    /// install holds it: a trunk for a vision tower, or a tower for a trunk.
+    /// Both are recorded as text rows, keyed by alias, so recording one would
+    /// replace the other's row and the alias would open the wrong folder.
+    ///
+    /// Any location counts, `pull --out` folders included, but only while the
+    /// row's folder is there: a row whose folder is gone is kept for a drive
+    /// that may come back, and must not hold its alias for good. Call it
+    /// before anything is downloaded.
+    pub fn refuse_alias_of_other_kind(
+        &self,
+        alias: &str,
+        kind: crate::InstallKind,
+    ) -> Result<(), StoreError> {
+        let tower = match kind {
+            crate::InstallKind::VisionTower => true,
+            crate::InstallKind::Text => false,
+            crate::InstallKind::Image | crate::InstallKind::Audio => return Ok(()),
+        };
+        let is_tower = |row: &InstalledModel| {
+            row.kind.as_deref() == Some(crate::EntryKind::VisionTower.as_str())
+        };
+        let holder = self.read_rows().into_iter().find(|row| {
+            row.alias == alias
+                && row.effective_modality() == ModelModality::Text
+                && is_tower(row) != tower
+                && row.path.is_dir()
+        });
+        match holder {
+            None => Ok(()),
+            Some(row) => Err(StoreError::Io(format!(
+                "{alias:?} is already the name of the {} at {}; choose another alias",
+                if tower { "model" } else { "vision tower" },
+                row.path.display()
+            ))),
+        }
+    }
+
     /// Whether `root` is This Mac's `<home>/models`, by spelling or, when
     /// both exist, by identity.
     fn is_internal_root(&self, root: &Path) -> bool {
@@ -1116,18 +1170,75 @@ impl Store {
         Ok(())
     }
 
-    /// Every recorded install whose directory still exists, alias order.
+    /// Every recorded row, for a reader.
     ///
     /// A missing or unreadable record is an EMPTY list rather than an error:
     /// the record is a convenience index over directories that are
-    /// self-describing, so a corrupt one must not stop `pull` from writing a
-    /// new install.
+    /// self-describing. A writer goes through [`Self::update_rows`], which
+    /// must not mistake a record it cannot read for an empty one.
     pub(crate) fn read_rows(&self) -> Vec<InstalledModel> {
-        let text = match std::fs::read_to_string(self.record_path()) {
-            Ok(t) => t,
-            Err(_) => return Vec::new(),
+        self.load_rows().ok().flatten().unwrap_or_default()
+    }
+
+    /// The recorded rows, none when there is no record yet, or `None` when
+    /// the record does not parse. Failing to read it is an error.
+    fn load_rows(&self) -> Result<Option<Vec<InstalledModel>>, String> {
+        let path = self.record_path();
+        match std::fs::read(&path) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Some(Vec::new())),
+            Err(e) => Err(format!("reading {}: {e}", path.display())),
+        }
+    }
+
+    /// Replaces the recorded rows with what `change` makes of them: the only
+    /// way a row is added or dropped. The read and the write happen under one
+    /// lock, so the app and the CLI recording at the same time both keep their
+    /// rows. A record that cannot be read refuses the write, which would
+    /// forget every other install. One that does not parse is set aside
+    /// first, so it does not stop a pull and its rows are not lost.
+    ///
+    /// The lock belongs to the open file, so `change` must not record
+    /// anything itself: it would wait for its own caller.
+    fn update_rows(
+        &self,
+        change: impl FnOnce(Vec<InstalledModel>) -> Vec<InstalledModel>,
+    ) -> Result<(), String> {
+        std::fs::create_dir_all(&self.root)
+            .map_err(|e| format!("creating {}: {e}", self.root.display()))?;
+        // Released when dropped, after the write.
+        let _lock = self.lock_record()?;
+        let rows = match self.load_rows()? {
+            Some(rows) => rows,
+            None => {
+                crate::library::quarantine(&self.record_path())?;
+                Vec::new()
+            }
         };
-        serde_json::from_str(&text).unwrap_or_default()
+        self.write_rows(&change(rows))
+    }
+
+    /// Waits for the record's lock. A home on a file system that cannot lock
+    /// is written unlocked, as it always was: refusing would lose the row of
+    /// an install that just finished downloading.
+    fn lock_record(&self) -> Result<fs::File, String> {
+        let path = self.root.join(RECORD_LOCK_FILE);
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            // One a pull run with `sudo` created can still be locked.
+            .or_else(|e| match e.kind() {
+                std::io::ErrorKind::PermissionDenied => fs::File::open(&path),
+                _ => Err(e),
+            })
+            .map_err(|e| format!("locking {}: {e}", path.display()))?;
+        while file
+            .lock()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::Interrupted)
+        {}
+        Ok(file)
     }
 
     /// Every recorded text install whose directory still exists, alias order.
@@ -1163,12 +1274,12 @@ impl Store {
 
     /// Forget one audio row without touching text or image aliases.
     pub fn forget_audio(&self, alias: &str) -> Result<(), String> {
-        let rows: Vec<_> = self
-            .read_rows()
-            .into_iter()
-            .filter(|row| !(row.alias == alias && row.effective_modality() == ModelModality::Audio))
-            .collect();
-        self.write_rows(&rows)
+        self.update_rows(|mut rows| {
+            rows.retain(|row| {
+                !(row.alias == alias && row.effective_modality() == ModelModality::Audio)
+            });
+            rows
+        })
     }
 
     /// Add or replace a row, then rewrite the record.
@@ -1226,13 +1337,16 @@ impl Store {
     /// The registry write alone, for rows that came from a marker (adopting
     /// a library, restoring stripped rows), which must not be written back.
     pub(crate) fn record_rows(&self, models: &[InstalledModel]) -> Result<(), String> {
-        let mut rows = self.read_rows();
-        for model in models {
-            let modality = model.effective_modality();
-            rows.retain(|row| !(row.alias == model.alias && row.effective_modality() == modality));
-            rows.push(model.clone());
-        }
-        self.write_rows(&rows)
+        self.update_rows(|mut rows| {
+            for model in models {
+                let modality = model.effective_modality();
+                rows.retain(|row| {
+                    !(row.alias == model.alias && row.effective_modality() == modality)
+                });
+                rows.push(model.clone());
+            }
+            rows
+        })
     }
 
     /// [`Self::record_in_library`], building the live environment only when
@@ -1444,23 +1558,22 @@ impl Store {
     /// as it was read, so a row another writer changed or forgot meanwhile
     /// stays as that writer left it. Markers are not touched.
     fn persist_restored(&self, restored: &[InstalledModel]) -> Result<(), String> {
-        let rows: Vec<InstalledModel> = self
-            .read_rows()
-            .into_iter()
-            .map(|row| {
-                restored
-                    .iter()
-                    .find(|done| {
-                        row.library.is_none()
-                            && done.alias == row.alias
-                            && done.effective_modality() == row.effective_modality()
-                            && done.path == row.path
-                    })
-                    .cloned()
-                    .unwrap_or(row)
-            })
-            .collect();
-        self.write_rows(&rows)
+        self.update_rows(|rows| {
+            rows.into_iter()
+                .map(|row| {
+                    restored
+                        .iter()
+                        .find(|done| {
+                            row.library.is_none()
+                                && done.alias == row.alias
+                                && done.effective_modality() == row.effective_modality()
+                                && done.path == row.path
+                        })
+                        .cloned()
+                        .unwrap_or(row)
+                })
+                .collect()
+        })
     }
 
     /// The availability of the text install `alias`, or `None` when there
@@ -1491,7 +1604,9 @@ impl Store {
     /// forgotten all the same, the marker keeps it, and the error says so.
     pub fn forget_install(&self, install_id: &str, env: &LocationEnv) -> Result<(), StoreError> {
         let Some(target) = self
-            .read_rows()
+            .load_rows()
+            .map_err(StoreError::Io)?
+            .unwrap_or_default()
             .into_iter()
             .find(|row| row.install_id() == install_id)
         else {
@@ -1516,12 +1631,11 @@ impl Store {
             None => None,
         };
         // Read again: the checks above can take a while on a slow drive.
-        let kept: Vec<InstalledModel> = self
-            .read_rows()
-            .into_iter()
-            .filter(|row| row.install_id() != install_id)
-            .collect();
-        self.write_rows(&kept).map_err(StoreError::Io)?;
+        self.update_rows(|mut rows| {
+            rows.retain(|row| row.install_id() != install_id);
+            rows
+        })
+        .map_err(StoreError::Io)?;
 
         let (Some(record), Some(root)) = (library, marker_root) else {
             return Ok(());
@@ -1553,35 +1667,33 @@ impl Store {
     /// Drop a row. Does not touch the install directory; deleting that is
     /// the caller's decision and its confirmation prompt.
     pub fn forget(&self, alias: &str) -> Result<(), String> {
-        let rows: Vec<InstalledModel> = self
-            .read_rows()
-            .into_iter()
-            .filter(|row| !(row.alias == alias && row.effective_modality() == ModelModality::Text))
-            .collect();
-        self.write_rows(&rows)
+        self.update_rows(|mut rows| {
+            rows.retain(|row| {
+                !(row.alias == alias && row.effective_modality() == ModelModality::Text)
+            });
+            rows
+        })
     }
 
     /// Drop every row of the library `library`, as removing that library
     /// does. Its files and marker are left alone, so re-adding the library
     /// restores the rows from the marker.
     pub(crate) fn forget_library_rows(&self, library: &str) -> Result<(), String> {
-        let rows = self.read_rows();
-        let kept: Vec<InstalledModel> = rows
-            .iter()
-            .filter(|row| row.library.as_deref() != Some(library))
-            .cloned()
-            .collect();
-        // No rewrite when nothing changed, so removing an empty library never
+        let held = |row: &InstalledModel| row.library.as_deref() == Some(library);
+        // No rewrite when nothing changes, so removing an empty library never
         // creates or touches the record.
-        if kept.len() == rows.len() {
+        if !self.load_rows()?.unwrap_or_default().iter().any(held) {
             return Ok(());
         }
-        self.write_rows(&kept)
+        self.update_rows(|mut rows| {
+            rows.retain(|row| !held(row));
+            rows
+        })
     }
 
-    /// Replaces the record through a temp file and a rename. A corrupt record
-    /// reads as empty, so a write a crash cut short would make the next
-    /// `record` drop every other install (6.4).
+    /// Replaces the record through a temp file and a rename, so a write a
+    /// crash cut short never leaves one that does not parse (6.4). Callers
+    /// hold the record's lock.
     fn write_rows(&self, rows: &[InstalledModel]) -> Result<(), String> {
         std::fs::create_dir_all(&self.root)
             .map_err(|e| format!("creating {}: {e}", self.root.display()))?;
@@ -2080,6 +2192,15 @@ mod tests {
             row(&format!("{home}/text/m.gturbo"), None).effective_modality(),
             ModelModality::Text
         );
+        // A `pull --out` folder the user happened to call audio or image is
+        // not This Mac's namespace folder.
+        for path in ["/Users/x/audio/m", "/Volumes/X/image/m", "/audio/m"] {
+            assert_eq!(
+                row(path, None).effective_modality(),
+                ModelModality::Text,
+                "{path}"
+            );
+        }
         // A folder called audio or image above the namespace is not one.
         assert_eq!(
             row("/Volumes/Media/audio/TurboSpark/text/m.gturbo", None).effective_modality(),

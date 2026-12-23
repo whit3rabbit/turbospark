@@ -18,6 +18,9 @@ use runtime::native_audio::{
     AudioSession, AudioTask,
 };
 
+#[path = "../out_path.rs"]
+mod out_path;
+
 const USAGE: &str = "\
 turbospark-enhance: clean speech in a recording (noise suppression), or
 separate the vocals from music
@@ -176,10 +179,13 @@ fn parse_args(args: &[String]) -> Result<EnhanceOptions, Error> {
         wav_format: wav_format.unwrap_or(WavFormat::Pcm16),
     };
     // Writing over the input would lose the only copy of the recording.
-    if options.output == options.input || options.background.as_ref() == Some(&options.input) {
+    let background = options.background.as_deref();
+    if out_path::same_file(&options.output, &options.input)
+        || background.is_some_and(|path| out_path::same_file(path, &options.input))
+    {
         return Err(Error::Usage("output paths must differ from --input".into()));
     }
-    if options.background.as_ref() == Some(&options.output) {
+    if background.is_some_and(|path| out_path::same_file(path, &options.output)) {
         return Err(Error::Usage(
             "--background must differ from --output".into(),
         ));
@@ -264,6 +270,9 @@ fn write(
 }
 
 fn enhance(options: &EnhanceOptions) -> Result<(), Error> {
+    for path in std::iter::once(&options.output).chain(&options.background) {
+        out_path::check(path).map_err(Error::Failed)?;
+    }
     let model = resolve_model(&options.model)?;
     let (input, rate, channels) = load_input(&options.input, options.task)?;
     let request = request(options.task, rate, channels);

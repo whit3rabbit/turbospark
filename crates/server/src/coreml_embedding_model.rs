@@ -109,9 +109,29 @@ impl ChatModel for CoreMlEmbeddingModel {
     }
 }
 
+/// The public id of the embedding model `model_arg` named: an alias keeps its
+/// name, and a path gives only its last component. `/v1/models` shows the id
+/// to every client, and a full path names the user and the disk layout.
+fn embedding_model_id(dir: &Path, model_arg: &str) -> String {
+    let path = Path::new(model_arg);
+    if dir != path && !path.is_dir() {
+        return model_arg.to_string();
+    }
+    // `.` and `..` have no name of their own.
+    path.file_name()
+        .map(|name| name.to_os_string())
+        .or_else(|| Some(dir.canonicalize().ok()?.file_name()?.to_os_string()))
+        .map_or_else(
+            || "embedding-model".to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        )
+}
+
 /// Opens an embedding model directory with the backend its layout needs:
-/// the Core ML EmbeddingGemma 2 export, or a safetensors encoder.
-pub fn open_embedding_model(dir: &Path, model_id: String) -> Result<Arc<dyn ChatModel>, String> {
+/// the Core ML EmbeddingGemma 2 export, or a safetensors encoder. `model_arg`
+/// is the alias or path that resolved to `dir`.
+pub fn open_embedding_model(dir: &Path, model_arg: String) -> Result<Arc<dyn ChatModel>, String> {
+    let model_id = embedding_model_id(dir, &model_arg);
     if runtime::coreml::detect_layout(dir) == Some(runtime::coreml::CoreMlLayout::EmbeddingGemma2) {
         return Ok(Arc::new(
             CoreMlEmbeddingModel::open(dir)?.with_model_id(model_id),
@@ -120,4 +140,36 @@ pub fn open_embedding_model(dir: &Path, model_id: String) -> Result<Arc<dyn Chat
     Ok(Arc::new(
         crate::RealEncoderModel::open(dir)?.with_model_id(model_id),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_argument_publishes_only_the_directory_name() {
+        let root = std::env::temp_dir().join(format!("turbospark-emb-id-{}", std::process::id()));
+        let dir = root.join("bge-small");
+        std::fs::create_dir_all(&dir).unwrap();
+        let absolute = dir.to_str().unwrap().to_string();
+        // The C ABI hands over the canonical directory, which on macOS is not
+        // the argument for anything under /var or /tmp.
+        let canonical = dir.canonicalize().unwrap();
+        for (resolved, arg) in [
+            (dir.as_path(), absolute.clone()),
+            (canonical.as_path(), absolute.clone()),
+            (dir.as_path(), format!("{absolute}/")),
+            (dir.as_path(), format!("{absolute}/.")),
+            (canonical.as_path(), format!("{absolute}/../bge-small/")),
+        ] {
+            assert_eq!(embedding_model_id(resolved, &arg), "bge-small", "{arg}");
+        }
+        // Tests run in the crate's directory, so these exist without a chdir.
+        for arg in ["src", "./src", "src/", "../server/src"] {
+            assert_eq!(embedding_model_id(Path::new(arg), arg), "src", "{arg}");
+        }
+        assert_eq!(embedding_model_id(Path::new("."), "."), "server");
+        assert_eq!(embedding_model_id(&canonical, "my-alias"), "my-alias");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

@@ -51,6 +51,9 @@ pub(crate) struct Session {
     /// Whether this session drafts ahead, resolved once at open against the
     /// install and the sampling settings. See [`resolve_speculation`].
     pub(crate) speculation: SpeculationPlan,
+    /// Whether the plan drafts with a block drafter, which some families
+    /// refuse once a turn carries an image ([`super::turn_drafts`]).
+    pub(crate) block_drafter: bool,
     /// Whether the plan's block is a CAP the adaptive controller moves under
     /// rather than a fixed round size. A separate flag and not a plan variant
     /// because the server and the C ABI also match on `SpeculationPlan` and
@@ -478,6 +481,7 @@ pub(crate) fn open_session(request: &InvocationRequest) -> Result<Session, Strin
         runner,
         shaping,
         speculation,
+        block_drafter: drafter.is_block_drafter(),
         adaptive_depth: matches!(asked, runtime::Speculation::Adaptive(_)),
         rate,
         max_context: plan.resolved,

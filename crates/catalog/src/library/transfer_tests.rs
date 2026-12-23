@@ -1107,3 +1107,143 @@ fn both_source_failures_after_a_move_are_reported() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].path, fx.destination(None, &source));
 }
+
+/// An image install with the MLX source tree its installer keeps beside it,
+/// and that tree's folder.
+fn image_with_source(fx: &Fixture, library: Option<&str>) -> (Source, PathBuf) {
+    let source = fx.install(library, Kind::Image, "pic");
+    fs::write(
+        source.dir.join("manifest.json"),
+        r#"{"source": {"model_id": "owner/pic", "model_revision": "r1"}}"#,
+    )
+    .unwrap();
+    let kept = source.dir.with_file_name(KEPT_SOURCE);
+    fs::create_dir_all(kept.join("transformer")).unwrap();
+    fs::write(kept.join("transformer/model.safetensors"), vec![5u8; 4000]).unwrap();
+    fs::write(kept.join("model_index.json"), b"{}").unwrap();
+    (source, kept)
+}
+
+const KEPT_SOURCE: &str = ".pic.r1.image-source";
+
+/// The MLX runtime reads the kept source tree, so it moves with its image:
+/// byte for byte beside the install, gone from the source, and counted in
+/// the free-space check and in progress.
+#[test]
+fn an_image_moves_with_its_kept_source_in_every_direction() {
+    for direction in ["This Mac to T7", "T7 to This Mac", "T7 to T8"] {
+        let fx = Fixture::new();
+        let (from, to) = fx.direction(direction);
+        let (source, kept) = image_with_source(&fx, from);
+        let payload = (snapshot(&source.dir), snapshot(&kept));
+        let total = directory_bytes(&source.dir) + directory_bytes(&kept);
+        let dest = fx.destination(to, &source);
+        let dest_kept = dest.with_file_name(KEPT_SOURCE);
+
+        let (refused, _) = move_with(&fx, &source.install_id, to, total - 1, false, &|_| {});
+        assert_eq!(
+            refused,
+            Err(MoveError::InsufficientSpace {
+                needed: total,
+                available: total - 1
+            }),
+            "{direction}"
+        );
+        let (moved, reports) = move_with(&fx, &source.install_id, to, total, false, &|_| {});
+
+        assert_eq!(moved, Ok(MoveOutcome::Moved), "{direction}");
+        assert_eq!(reports.last(), Some(&(total, total)), "{direction}");
+        assert_eq!((snapshot(&dest), snapshot(&dest_kept)), payload);
+        assert!(fs::symlink_metadata(&source.dir).is_err(), "{direction}");
+        assert!(fs::symlink_metadata(&kept).is_err(), "{direction}");
+        assert!(fx.leftovers().is_empty(), "{direction}");
+    }
+}
+
+/// A destination that already holds a tree of that name is refused before
+/// anything is copied, and is left as it was.
+#[test]
+fn an_image_is_not_moved_onto_another_kept_source() {
+    let fx = Fixture::new();
+    let (source, kept) = image_with_source(&fx, None);
+    let taken = fx.root(Some(&fx.t7)).join("image").join(KEPT_SOURCE);
+    fs::create_dir_all(&taken).unwrap();
+    fs::write(taken.join("old.bin"), b"old").unwrap();
+    let before = (snapshot(&source.dir), snapshot(&kept), snapshot(&taken));
+
+    let (result, reports) = move_with(
+        &fx,
+        &source.install_id,
+        Some(&fx.t7),
+        u64::MAX,
+        false,
+        &|_| {},
+    );
+
+    match result {
+        Err(MoveError::Io(reason)) => assert!(reason.contains(KEPT_SOURCE), "{reason}"),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    assert!(reports.is_empty());
+    let after = (snapshot(&source.dir), snapshot(&kept), snapshot(&taken));
+    assert_eq!(after, before);
+}
+
+/// A move that fails or is cancelled at any step takes both copies back:
+/// after the copy, and when the install itself cannot be published after its
+/// kept source was.
+#[test]
+fn a_failed_image_move_leaves_neither_copy() {
+    for case in ["cancelled", "altered copy", "unpublished install"] {
+        let fx = Fixture::new();
+        let (source, kept) = image_with_source(&fx, None);
+        let before = (snapshot(&source.dir), snapshot(&kept));
+        let dest = fx.destination(Some(&fx.t7), &source);
+        let (result, _) = move_with(
+            &fx,
+            &source.install_id,
+            Some(&fx.t7),
+            u64::MAX,
+            case == "cancelled",
+            &|staging| match case {
+                "altered copy" => fs::write(staging.join("extra"), b"x").unwrap(),
+                "unpublished install" => fs::create_dir_all(&dest).unwrap(),
+                _ => {}
+            },
+        );
+        assert!(result.is_err(), "{case}: {result:?}");
+        assert!(fx.leftovers().is_empty(), "{case}: {:?}", fx.leftovers());
+        assert!(
+            fs::symlink_metadata(dest.with_file_name(KEPT_SOURCE)).is_err(),
+            "{case}"
+        );
+        assert_eq!((snapshot(&source.dir), snapshot(&kept)), before, "{case}");
+    }
+}
+
+/// A source tree that cannot be deleted is reported by its own path, after
+/// the install itself is gone.
+#[test]
+fn a_kept_source_that_cannot_be_deleted_is_reported() {
+    let fx = Fixture::new();
+    let (source, kept) = image_with_source(&fx, None);
+    let _locked = Locked::new(&kept);
+    let (result, _) = move_with(
+        &fx,
+        &source.install_id,
+        Some(&fx.t7),
+        u64::MAX,
+        false,
+        &|_| {},
+    );
+    assert_eq!(
+        result,
+        Ok(MoveOutcome::SourceCleanupFailed {
+            path: kept.clone(),
+            stale_marker: None
+        })
+    );
+    assert!(fs::symlink_metadata(&source.dir).is_err());
+    let dest = fx.destination(Some(&fx.t7), &source);
+    assert!(dest.with_file_name(KEPT_SOURCE).is_dir());
+}

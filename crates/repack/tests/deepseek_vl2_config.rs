@@ -119,3 +119,11 @@ fn rope_theta_and_eps_default_to_the_references_values_when_the_config_is_silent
         500_000.0
     );
 }
+
+/// 4097 only: without the cap a larger count aborts the test process.
+#[test]
+fn an_absurd_layer_count_is_refused() {
+    let text = mutated(|v| v["language_config"]["num_hidden_layers"] = 4097.into());
+    let err = parse_deepseek_vl2_config(&text).unwrap_err().to_string();
+    assert!(err.contains("4096"), "{err}");
+}

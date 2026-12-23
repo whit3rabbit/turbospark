@@ -157,19 +157,37 @@ pub(super) fn tokens(text: &str) -> Result<Vec<Token>> {
                     i = dotted_end + 1;
                 }
             }
-            // Keep dictionary abbreviations atomic; the period is not a boundary.
-            if i < bytes.len()
-                && bytes[i] == b'.'
-                && matches!(
-                    &text[start..i],
-                    "Dr" | "Mr" | "Mrs" | "Ms" | "Prof" | "Sr" | "Jr" | "St" | "vs"
-                )
-            {
-                i += 1;
+            // Keep abbreviations atomic; the period is not a boundary. The
+            // dictionary holds the titles with their period and none of the
+            // others, so those are spoken as the word they stand for.
+            if bytes.get(i) == Some(&b'.') {
+                let expansion = match &text[start..i] {
+                    "Dr" | "Mr" | "Mrs" | "Ms" => Some(None),
+                    "Prof" => Some(Some("professor")),
+                    "Sr" => Some(Some("senior")),
+                    "Jr" => Some(Some("junior")),
+                    "vs" => Some(Some("versus")),
+                    // "St. Louis" against "Main St. is".
+                    "St" if text[i + 1..]
+                        .trim_start()
+                        .starts_with(|c: char| c.is_ascii_uppercase()) =>
+                    {
+                        Some(Some("saint"))
+                    }
+                    "St" => Some(Some("street")),
+                    _ => None,
+                };
+                if let Some(word) = expansion {
+                    spoken = word.map(str::to_string);
+                    i += 1;
+                }
             }
         } else if bytes[i].is_ascii_digit()
             || bytes[i] == b'$'
-            || (bytes[i] == b'-' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit())
+            || (bytes[i] == b'-'
+                && i + 1 < bytes.len()
+                && bytes[i + 1].is_ascii_digit()
+                && starts_number(&text[..i]))
         {
             let currency = bytes[i] == b'$';
             let negative = bytes[i] == b'-';
@@ -206,7 +224,14 @@ pub(super) fn tokens(text: &str) -> Result<Vec<Token>> {
                     "number suffix is unsupported; separate the number and word",
                 ));
             }
-            spoken = Some(number_words(number, ordinal, currency, negative)?);
+            let scale_end = if currency && !ordinal {
+                scale_words_end(text, i)
+            } else {
+                i
+            };
+            let scale = text[i..scale_end].to_ascii_lowercase();
+            i = scale_end;
+            spoken = Some(number_words(number, ordinal, currency, &scale, negative)?);
         } else {
             let ch = text[i..]
                 .chars()
@@ -252,7 +277,45 @@ pub(super) fn tokens(text: &str) -> Result<Vec<Token>> {
     Ok(out)
 }
 
-fn number_words(number: &str, ordinal: bool, currency: bool, negative: bool) -> Result<String> {
+/// Whether a hyphen after `before` can be a sign. After a word or a number
+/// ("COVID-19", "10-20") it is a separator.
+fn starts_number(before: &str) -> bool {
+    before.chars().next_back().is_none_or(|previous| {
+        previous.is_whitespace()
+            || matches!(
+                Punctuation::from_char(previous),
+                Some(Punctuation::Opening | Punctuation::Quote | Punctuation::Pause)
+            )
+    })
+}
+
+/// End of the scale words ("million", "hundred thousand") that follow a
+/// dollar amount ending at `end`, or `end` when there are none.
+fn scale_words_end(text: &str, mut end: usize) -> usize {
+    loop {
+        let rest = &text[end..];
+        let word = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
+        let len = word
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(word.len());
+        let is_scale = ["hundred", "thousand", "million", "billion", "trillion"]
+            .iter()
+            .any(|scale| word[..len].eq_ignore_ascii_case(scale));
+        if !is_scale || word.len() == rest.len() {
+            return end;
+        }
+        end += rest.len() - word.len() + len;
+    }
+}
+
+/// `scale` holds the scale words of a dollar amount, or is empty.
+fn number_words(
+    number: &str,
+    ordinal: bool,
+    currency: bool,
+    scale: &str,
+    negative: bool,
+) -> Result<String> {
     let parts: Vec<_> = number.split('.').collect();
     if parts.len() > 2 || (ordinal && (currency || parts.len() != 1)) {
         return Err(input(
@@ -297,7 +360,7 @@ fn number_words(number: &str, ordinal: bool, currency: bool, negative: bool) -> 
     } else {
         cardinal(n)
     };
-    if currency {
+    if currency && scale.is_empty() {
         let cents = if parts.len() == 2 {
             let s = parts[1];
             if s.is_empty() || s.len() > 2 {
@@ -338,6 +401,10 @@ fn number_words(number: &str, ordinal: bool, currency: bool, negative: bool) -> 
             spoken.push(' ');
             spoken.push_str(&cardinal((digit - b'0') as u64));
         }
+    }
+    if !scale.is_empty() {
+        // "$1.5 million" is 1.5 million dollars, not dollars and cents.
+        spoken = format!("{spoken} {scale} dollars");
     }
     if negative {
         spoken = format!("minus {spoken}");

@@ -220,6 +220,16 @@ def main() -> None:
     traces["v2_long_code_len"] = int(out_len[0])
     np.save(OUT / "v2_long_code.npy", np.ascontiguousarray(code))
 
+    # 5201 frames leave a one-frame last window, whose single code is
+    # shorter than the 50-code seam the merge drops. The mel is all zeros,
+    # so the test rebuilds it.
+    total = 5201
+    mel = np.zeros((cfg2["n_mels"], total), dtype=np.float32)
+    code, out_len = v2.quantize(mx.array(mel)[None], mx.array([total]))
+    code = np.asarray(code, dtype=np.int32)[0]
+    assert int(out_len[0]) == len(code)
+    np.save(OUT / "v2_short_tail_code.npy", np.ascontiguousarray(code))
+
     # ---- log-mel front end --------------------------------------------
     rng = np.random.default_rng(131)
     wave = rng.standard_normal(16000).astype(np.float32) * 0.1
@@ -241,6 +251,7 @@ def main() -> None:
         "traces.json",
         *trace_files,
         "v2_long_code.npy",
+        "v2_short_tail_code.npy",
     ]
     manifest = {
         "generator": "tools/gen_s3_fixtures.py",

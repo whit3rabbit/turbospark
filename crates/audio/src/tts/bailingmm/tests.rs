@@ -613,3 +613,52 @@ fn patch_geometry_refuses_zero_sizes_and_a_short_history() {
     let error = super::check_patch_geometry(4, 4, 2).unwrap_err();
     assert!(error.to_string().contains(">= patch_size 4"), "{error}");
 }
+
+/// The condition embedder is `llm hidden -> DiT hidden`; the dense case has
+/// a 48-wide LLM over a 32-wide DiT. Without an audio patch size the
+/// encoder needs no CLS row, so only the width decides the outcome.
+#[test]
+fn llm_width_sizes_the_condition_embedder() {
+    let dir = testdata("dense_generate");
+    let mut config = read_json(&dir.join("config.json"));
+    assert_ne!(
+        config["llm_config"]["hidden_size"],
+        config["ditar_config"]["hidden_size"]
+    );
+    config["audio_tokenizer_config"]["patch_size"] = serde_json::json!(-1);
+    let llm = crate::lm::Weights::open(&dir)
+        .unwrap()
+        .with_prefix("model.");
+    let flat = crate::lm::Weights::open(&dir).unwrap();
+    if let Err(error) = Model::load(&llm, &flat, &config) {
+        panic!("the dense case does not load: {error}");
+    }
+}
+
+/// `cfg < 1e-5` runs the DiT unguided; the solver must advance the patch
+/// with the patch's own velocity rows, so the result meets the guided path
+/// as the scale goes to zero.
+#[test]
+fn unguided_flow_uses_the_patch_rows() {
+    let traces = read_json(&testdata("moe_generate/traces.json"));
+    let model = Model::open(&testdata("moe_generate")).expect("model loads");
+    let step = &traces["flow_steps"][0];
+    let z = f32_vec(&step["z"]);
+    let history = f32_vec(&step["latent_history"]);
+    assert!(!history.is_empty());
+    let run = |cfg: f32| {
+        let flow = FlowParams {
+            cfg,
+            patch: 2,
+            sigma: 0.25,
+            temperature: 0.0,
+            steps: 5,
+            use_epss: true,
+            sway_sampling_coef: -1.0,
+        };
+        let mut noise = super::dit::SeededNoise::new(3);
+        model.flowloss.sample(&z, &history, &flow, &mut noise)
+    };
+    let diff = max_abs_diff(&run(0.0), &run(1.1e-5));
+    assert!(diff < 1e-3, "unguided latent diff {diff}");
+}

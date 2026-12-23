@@ -509,6 +509,7 @@ impl RealForwardRunner {
             ffn_hist,
             resid_capture,
             prefill_chunk_is_final: true,
+            trunk_readers: Default::default(),
             steering: None,
             install_dir: dir.to_path_buf(),
             vision: None,
@@ -656,6 +657,18 @@ impl RealForwardRunner {
                     }
                     (mtp @ MtpDraftPolicy::Fixed(_), _) => (mtp, DflashDraftPolicy::Off),
                     (mtp, dflash) => (mtp, dflash),
+                };
+                // Under `--kv-bits` no round can verify, so `Auto` builds
+                // nothing. A depth asked for by name still opens, and
+                // `speculation_blocker` refuses it with the reason.
+                let blocked = runner.qwen_kv_bits_speculation_blocker().is_some();
+                let mtp_policy = match mtp_policy {
+                    MtpDraftPolicy::Auto if blocked => MtpDraftPolicy::Off,
+                    policy => policy,
+                };
+                let dflash_policy = match dflash_policy {
+                    DflashDraftPolicy::Auto if blocked => DflashDraftPolicy::Off,
+                    policy => policy,
                 };
                 // The SECOND drafter, same doctrine: builds nothing unless
                 // asked for at open, so an install that carries one is
@@ -941,6 +954,13 @@ impl RealForwardRunner {
                 "--session-slots > 1 is not supported for mistral_large5: the gated \
                  DeltaProduct states and indexer keys are not swapped between slots \
                  (families/mistral5/state.rs)"
+                    .to_string(),
+            ));
+        }
+        if session_slots > 1 && runner.real_lfm3.is_some() {
+            return Err(RealForwardError::Unsupported(
+                "--session-slots > 1 is not supported for lfm3: the short-conv tails are \
+                 not swapped between slots (families/lfm3/state.rs)"
                     .to_string(),
             ));
         }

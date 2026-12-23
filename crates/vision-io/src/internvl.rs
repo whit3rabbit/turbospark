@@ -83,7 +83,8 @@ impl Default for InternVlParams {
 impl InternVlParams {
     /// Read the settings the published `preprocessor_config.json` states.
     /// Unknown keys are ignored; missing ones take the reference defaults,
-    /// which the published file's own values agree with.
+    /// which the published file's own values agree with. A malformed
+    /// `image_mean` or `image_std` is refused, not defaulted.
     pub fn from_preprocessor_config_json(json: &str) -> Result<Self, VisionIoError> {
         let v: serde_json::Value =
             serde_json::from_str(json).map_err(|e| VisionIoError::InvalidDimensions {
@@ -95,10 +96,18 @@ impl InternVlParams {
         } else if let Some(crop) = v.get("crop_size").and_then(serde_json::Value::as_u64) {
             params.tile = crop as usize;
         }
-        if let Some(mean) = float_triplet(v.get("image_mean")) {
+        if let Some(mean) = float_triplet(&v, "image_mean")? {
             params.mean = mean;
         }
-        if let Some(std) = float_triplet(v.get("image_std")) {
+        if let Some(std) = float_triplet(&v, "image_std")? {
+            // The normalization divides by it. Checked after the f32
+            // conversion, which rounds a tiny positive value to zero.
+            if std.iter().any(|&s| s <= 0.0) {
+                return Err(VisionIoError::BadConfig {
+                    field: "image_std".into(),
+                    why: format!("{std:?}; every entry must be positive"),
+                });
+            }
             params.std = std;
         }
         if params.tile == 0 {
@@ -110,16 +119,28 @@ impl InternVlParams {
     }
 }
 
-fn float_triplet(v: Option<&serde_json::Value>) -> Option<[f32; 3]> {
-    let items = v?.as_array()?;
-    if items.len() != 3 {
-        return None;
+/// `None` when the key is absent or null, an error when it is anything but
+/// three finite numbers.
+fn float_triplet(
+    config: &serde_json::Value,
+    field: &str,
+) -> Result<Option<[f32; 3]>, VisionIoError> {
+    let Some(value) = config.get(field).filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let items = value.as_array().map(Vec::as_slice).unwrap_or_default();
+    let floats: Vec<f32> = items
+        .iter()
+        .filter_map(|item| item.as_f64().map(|f| f as f32))
+        .filter(|f| f.is_finite())
+        .collect();
+    match <[f32; 3]>::try_from(floats) {
+        Ok(triplet) if items.len() == 3 => Ok(Some(triplet)),
+        _ => Err(VisionIoError::BadConfig {
+            field: field.into(),
+            why: format!("{value} is not three finite numbers"),
+        }),
     }
-    let mut out = [0.0f32; 3];
-    for (i, item) in items.iter().enumerate() {
-        out[i] = item.as_f64()? as f32;
-    }
-    Some(out)
 }
 
 /// The tower's tile grid for one image: the `(cols, rows)` pair the reference
@@ -741,5 +762,33 @@ mod tests {
         assert_eq!(p, InternVlParams::default());
         assert!(InternVlParams::from_preprocessor_config_json("not json").is_err());
         assert!(InternVlParams::from_preprocessor_config_json(r#"{"size": 0}"#).is_err());
+        let null = r#"{"image_mean": null, "image_std": null}"#;
+        assert_eq!(
+            InternVlParams::from_preprocessor_config_json(null).unwrap(),
+            InternVlParams::default()
+        );
+    }
+
+    /// A malformed triple must not quietly become the ImageNet one, and the
+    /// normalization divides by the std (1e-50 rounds to zero in f32).
+    #[test]
+    fn a_malformed_or_non_positive_normalization_is_refused() {
+        for bad in [
+            r#"{"image_std": [0, 0.2, 0.2]}"#,
+            r#"{"image_std": [0.2, -0.2, 0.2]}"#,
+            r#"{"image_std": [0.2, 0.2, 1e-50]}"#,
+            r#"{"image_std": [0.2, 0.2, 1e50]}"#,
+            r#"{"image_std": 0.2}"#,
+            r#"{"image_mean": [0.5, 0.5]}"#,
+            r#"{"image_mean": [0.5, "0.5", 0.5]}"#,
+        ] {
+            assert!(
+                matches!(
+                    InternVlParams::from_preprocessor_config_json(bad),
+                    Err(VisionIoError::BadConfig { .. })
+                ),
+                "{bad} must be refused"
+            );
+        }
     }
 }

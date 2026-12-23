@@ -3,33 +3,12 @@
 //! block (the UMT5 signature), RMS-style layer norms, gated
 //! exact-GELU feed forwards, and no score scaling.
 
+use super::dit::tensor;
+use crate::lm::Weights;
 use crate::nn::{Linear, RmsNorm};
 use crate::{ops, Result, SpeechError};
-use turbospark_model_io::safetensors::SafetensorsFile;
 
-fn tensor(file: &SafetensorsFile, name: &str, shape: &[usize]) -> Result<Vec<f32>> {
-    // Only the element count is fixed here; the file keeps the MLX
-    // tree shapes.
-    let descriptor = file.descriptor(name).ok_or_else(|| SpeechError::Tensor {
-        name: name.to_owned(),
-        why: "tensor is missing".into(),
-    })?;
-    if descriptor.shape.iter().product::<usize>() != shape.iter().product::<usize>() {
-        return Err(SpeechError::Tensor {
-            name: name.to_owned(),
-            why: format!("expected {shape:?} elements, got {:?}", descriptor.shape),
-        });
-    }
-    crate::nn::load_tensor(file, name, &descriptor.shape)
-}
-
-fn linear(
-    file: &SafetensorsFile,
-    name: &str,
-    input: usize,
-    output: usize,
-    bias: bool,
-) -> Result<Linear> {
+fn linear(file: &Weights, name: &str, input: usize, output: usize, bias: bool) -> Result<Linear> {
     let weight = tensor(file, &format!("{name}.weight"), &[input * output])?;
     let bias_value = if bias {
         Some(tensor(file, &format!("{name}.bias"), &[output])?)
@@ -87,7 +66,7 @@ impl T5Block {
         reason = "block construction carries the config geometry explicitly"
     )]
     fn load(
-        file: &SafetensorsFile,
+        file: &Weights,
         prefix: &str,
         d_model: usize,
         d_ff: usize,
@@ -185,7 +164,7 @@ struct T5Attention {
 
 impl T5Attention {
     fn load(
-        file: &SafetensorsFile,
+        file: &Weights,
         prefix: &str,
         d_model: usize,
         n_heads: usize,
@@ -293,7 +272,7 @@ pub(crate) struct Umt5Encoder {
 
 impl Umt5Encoder {
     pub(crate) fn load(
-        file: &SafetensorsFile,
+        file: &Weights,
         prefix: &str,
         config: &super::TextEncoderConfig,
     ) -> Result<Self> {

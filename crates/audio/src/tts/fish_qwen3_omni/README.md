@@ -76,10 +76,9 @@ resampling exact.
 - The threefry uniform streams replayed in the fixtures replace
   `mx.random.uniform`; the filtered distributions are pinned, and the
   recorded margins keep the draws decision-stable across engines.
-- The reference decodes garbage codes through unchecked MLX embedding
-  lookups (codes past a codebook size wrap silently); the Rust codec
-  refuses them by name, so the fixtures keep every emitted code inside
-  the tiny codebooks.
+- Codes past a codebook size are clipped to its last row, in the
+  reference's `DownsampleResidualVectorQuantize.decode` and in the Rust
+  codec. The fixtures keep every emitted code inside the tiny codebooks.
 
 ## Open items
 

@@ -361,9 +361,14 @@ pub struct HashChange {
 }
 
 /// Compare the hashed points of two sets of bench results, matched on
-/// (bench, case, arm, x). Points hashed on only one side are counted, not
-/// reported as changes.
-pub fn hash_diff(before: &[BenchResult], after: &[BenchResult]) -> (Vec<HashChange>, usize, usize) {
+/// (bench, case, arm, x). Returns the changes, the points compared, and the
+/// points hashed on only one side: those only in `after`, then those only in
+/// `before`. The last matter most: an arm the new build stopped serving was
+/// never compared.
+pub fn hash_diff(
+    before: &[BenchResult],
+    after: &[BenchResult],
+) -> (Vec<HashChange>, usize, usize, usize) {
     let key = |r: &BenchResult, a: &ArmCurve, p: &Point| {
         (
             r.bench.clone(),
@@ -383,13 +388,16 @@ pub fn hash_diff(before: &[BenchResult], after: &[BenchResult]) -> (Vec<HashChan
         }
     }
     let (mut changes, mut compared, mut unmatched) = (Vec::new(), 0, 0);
+    let mut matched = std::collections::BTreeSet::new();
     for r in after {
         for a in &r.arms {
             for p in &a.points {
                 let Some(h) = &p.out_fnv else { continue };
-                match old.get(&key(r, a, p)) {
+                let k = key(r, a, p);
+                match old.get(&k) {
                     Some(prev) => {
                         compared += 1;
+                        matched.insert(k);
                         if prev != h {
                             changes.push(HashChange {
                                 bench: r.bench.clone(),
@@ -406,7 +414,8 @@ pub fn hash_diff(before: &[BenchResult], after: &[BenchResult]) -> (Vec<HashChan
             }
         }
     }
-    (changes, compared, unmatched)
+    let missing = old.len() - matched.len();
+    (changes, compared, unmatched, missing)
 }
 
 #[cfg(test)]
@@ -523,15 +532,28 @@ mod tests {
 
     #[test]
     fn hash_diff_flags_a_changed_point_only() {
-        let (c, n, u) = hash_diff(&[result("aa")], &[result("aa")]);
-        assert!(c.is_empty() && n == 1 && u == 0);
-        let (c, n, _) = hash_diff(&[result("aa")], &[result("ab")]);
-        assert_eq!((c.len(), n), (1, 1));
+        let (c, n, u, m) = hash_diff(&[result("aa")], &[result("aa")]);
+        assert!(c.is_empty() && n == 1 && u == 0 && m == 0);
+        let (c, n, _, m) = hash_diff(&[result("aa")], &[result("ab")]);
+        assert_eq!((c.len(), n, m), (1, 1, 0));
         assert_eq!(c[0].arm, "scalar_gemm");
         let mut other = result("aa");
         other.case = "128x64".into();
-        let (c, n, u) = hash_diff(&[result("aa")], &[other]);
-        assert!(c.is_empty() && n == 0 && u == 1);
+        let (c, n, u, m) = hash_diff(&[result("aa")], &[other]);
+        assert!(c.is_empty() && n == 0 && u == 1 && m == 1);
+    }
+
+    #[test]
+    fn hash_diff_counts_baseline_points_the_second_run_lost() {
+        let gemv = || hashed_arm("gemv", &[(1.0, "a1", "r")]);
+        let before = with_arms(vec![
+            gemv(),
+            hashed_arm("tile", &[(1.0, "t1", "q"), (8.0, "t8", "q")]),
+        ]);
+        let after = with_arms(vec![gemv(), ArmCurve::unsupported("tile", "no tile")]);
+        let (c, n, u, m) = hash_diff(&[before], &[after]);
+        assert!(c.is_empty());
+        assert_eq!((n, u, m), (1, 0, 2));
     }
 
     #[test]

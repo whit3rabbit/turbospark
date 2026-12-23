@@ -775,7 +775,9 @@ Known limits, kept as they are:
   caller pins its residency (`open_with_options` pins streamed), so no
   frozen row depends on it. Admission (`resolve_expert_residency_for_install`)
   reads memory separately and does not know about the drafter, so it can
-  report resident for an open that then streams.
+  report resident for an open that then streams. The context budget then
+  charges the whole table (`model_io::CommittedBytes`), so that open gets a
+  smaller `auto` window, or a refusal, than streaming needed.
 - The verify gate rides on `dflash_batched_verify_opens`. Before
   2026-12-12 it counted only a named drafter block (`Fixed`, `Dflash2`), but
   `--speculative-drafter dflash` at the default `--speculative auto` opens

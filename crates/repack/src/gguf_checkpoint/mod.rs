@@ -39,16 +39,23 @@ use crate::gguf_header::GgufHeader;
 use crate::ranged_download::RangeSource;
 
 /// The install walk's header-only refusals: the merged-weight split, the
-/// arch derivation, and the per-tensor name pass, run exactly as both
-/// install entry points run them, with no tensor bytes read. The catalog
-/// probe calls this so it cannot print RUNNABLE for a file whose names the
-/// install refuses. Value checks (`rope_freqs`, the Muse q/k norms) need
-/// bytes and stay with the walk.
+/// arch derivation, the per-tensor name pass and the loader's check of the
+/// manifest this file would get, run exactly as the streamed install runs
+/// them, with no tensor bytes read. The catalog probe calls this so it cannot
+/// print RUNNABLE for a file the install refuses. Value checks (`rope_freqs`,
+/// the Muse q/k norms) need bytes and stay with the walk.
 pub fn gguf_plan_refusal(header: &GgufHeader) -> Result<(), GgufRepackError> {
     let header = &*defuse::split_merged_weights(header)?;
     let arch = arch_from_gguf(header)?;
-    plan::classify(header, arch.family, arch.num_layers as usize)?;
-    Ok(())
+    let plan = plan::classify(header, arch.family, arch.num_layers as usize)?;
+    check_manifest_quant(header, &plan)
+}
+
+/// The written install is refused at load when a quant slot has no kernel,
+/// and the slots come from the header alone.
+fn check_manifest_quant(header: &GgufHeader, plan: &plan::Plan<'_>) -> Result<(), GgufRepackError> {
+    model_io::check_manifest_quant(manifest::gguf_manifest_quant(header, plan))
+        .map_err(GgufRepackError::Manifest)
 }
 
 /// Plan a whole GGUF repack in memory. Fine for a fixture; use
@@ -126,6 +133,7 @@ pub fn write_gguf_install_streamed_resumable(
         });
     }
     let plan = plan::classify(header, arch.family, arch.num_layers as usize)?;
+    check_manifest_quant(header, &plan)?;
     // Before the first byte reaches disk: a vector that is not the exact
     // zero-tail pattern refuses the whole install.
     rope_freqs::verify_plan(header, source, &arch, &plan)?;

@@ -42,6 +42,7 @@
   "files": {
     "campplus/embedding.npy": "28fa394c86218ea1b6bd7352a03fc02a6ac844520619eca1d8a29fc3348a427b",
     "campplus/fbank.npy": "ece431b6c91432137fcf8765bbe5da198a8f9b47421e881b00e2eca31395befd",
+    "campplus/long_embedding.npy": "fac0a56fb35b58b7ffab87febf7d65835cc71e8d17c1394a57c830593815c7e0",
     "campplus/traces.json": "0a7b09fdc4c9e5b09a687b8dcfd3f2c76b973b875c53596bdb3bb011ca94e7b5",
     "campplus/wave.npy": "6628f6a89dc84a6d694a6ae18eb219d20a41698d849bfd1127e7c1412b78ead4",
     "config.json": "718eba2626a54f7c61ecd9b8f2a20b545088b640bf22a92cd2e4e70874ea038d",
@@ -55,6 +56,7 @@
     "flow/flow_mel.npy": "7f6e755dfece5a4e4999b97217469b9fd228fe10a6b23b1189fde31996f968ef",
     "flow/gen_tokens.npy": "32f063b4d7885761557c75d65c5e0f27a84e470af491f60b031629b73cf6a701",
     "flow/noised_mels.npy": "c2c496e7f1b94ceaca3e70547689f85a6382eeb2f2a0fa6653b11132c824c46f",
+    "flow/odd_prompt_mel.npy": "61ac6cbf8b21866c8590ea6517685c4f3aa5a9e13b140541b4615c551be6ecc5",
     "flow/prompt_feat.npy": "fea0d01f446b81f977fd4c0d97823dee26fefb6b029e29edf5e281ca69d51c63",
     "flow/prompt_tokens.npy": "19861078fd8900522e3dbef738517180c4d96c629ce883f249adb0c0b5e14703",
     "flow/traces.json": "8e1cdcdd90a0c191d914a579959e03f67c9f9e88f1d1f983f91fce7e295e81b5",

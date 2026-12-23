@@ -21,6 +21,8 @@ use crate::runtime::ImageWorkTracker;
 
 const SOURCE: &str = include_str!("shaders/image.metal");
 const THREADS: u64 = 256;
+/// Keys per tile of `image_vae_attention`, which loads the last tile whole.
+const VAE_ATTENTION_TILE: usize = 64;
 
 /// The backend's Metal context plus the passes no host read has checked yet.
 ///
@@ -53,6 +55,14 @@ impl ImageGpu {
             self.context.wait_until_idle();
         }
         self.context.clear_fault();
+    }
+
+    /// Shadows the context's own: Metal hands out the command buffer and its
+    /// encoder autoreleased, and the pass holds its own references. Without a
+    /// pool here a caller that has none keeps every one of the thousands a
+    /// generation makes.
+    fn begin_pass_labeled(&self, label: &'static str) -> PassEncoder {
+        gpu::autorelease_pool(|| self.context.begin_pass_labeled(label))
     }
 
     /// Waits for `ready` and reports the first failure among it and every
@@ -804,6 +814,11 @@ pub(crate) fn adjacent_rope(
     if input.len != rows * heads * dim {
         return Err("image adjacent RoPE input shape does not match".to_string());
     }
+    // The kernel reads a (cos, sin) pair per two columns of every row and
+    // cannot see where the buffer ends.
+    if freqs.length() < (rows * dim * 4) as u64 {
+        return Err("image adjacent RoPE frequency table is shorter than its rows".to_string());
+    }
     let output = GpuTensor {
         buffer: context.new_output_buffer((input.len * 4) as u64),
         len: input.len,
@@ -1115,9 +1130,12 @@ pub(crate) fn conv2d(
     if input.len != channels * height * width {
         return Err("image convolution input shape does not match".to_string());
     }
+    let len = out_channels * height * width;
     let output = GpuTensor {
-        buffer: context.new_output_buffer((out_channels * height * width * 4) as u64),
-        len: out_channels * height * width,
+        // The VAE attention reads its query and key planes past the end when
+        // the area is not a whole number of tiles, and discards what it read.
+        buffer: context.new_output_buffer(((len + VAE_ATTENTION_TILE) * 4) as u64),
+        len,
         ready: None,
     };
     let params = u32_bytes(&[
@@ -1279,14 +1297,18 @@ pub(crate) fn vae_attention(
     let area = height
         .checked_mul(width)
         .ok_or_else(|| "image VAE attention dimensions overflow".to_string())?;
-    if area == 0 || area % 64 != 0 {
-        return Err("image VAE attention area must be a non-zero multiple of 64".to_string());
+    if area == 0 {
+        return Err("image VAE attention area must be non-zero".to_string());
     }
     let len = channels
         .checked_mul(area)
         .ok_or_else(|| "image VAE attention dimensions overflow".to_string())?;
     if q.len != len || k.len != len || v.len != len {
         return Err("image VAE attention input shapes do not match".to_string());
+    }
+    let readable = ((channels - 1) * area + area.next_multiple_of(VAE_ATTENTION_TILE)) * 4;
+    if q.buffer.length() < readable as u64 || k.buffer.length() < readable as u64 {
+        return Err("image VAE attention needs its queries and keys padded to a tile".to_string());
     }
     let output = GpuTensor {
         buffer: context.new_output_buffer((len * 4) as u64),
@@ -1305,7 +1327,7 @@ pub(crate) fn vae_attention(
             (&output.buffer, 3, 0),
         ],
         &[(&params, 4)],
-        ((area / 8) as u64, 1, 1),
+        (area.div_ceil(8) as u64, 1, 1),
         (256, 1, 1),
     );
     let ready = commit_deferred(context, pass);

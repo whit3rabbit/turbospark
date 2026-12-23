@@ -99,8 +99,9 @@ snapshot at the pinned revision. The ten files total 421,484,269 bytes.
 - Waveform in, greedy CTC transcript out: `LasrCtc::transcribe(samples)`.
   `greedy_token_ids` exposes the collapsed id sequence, `logits` the raw
   `[steps, vocab_size]` CTC logits.
-- The frontend frames `(samples - 400) / 160 + 1` timesteps; shorter input
-  is refused, non-finite samples are refused.
+- The frontend frames `(samples - 400) / 160 + 1` timesteps. The two
+  subsampling convolutions need 13 of them, so input under 2320 samples is
+  refused, as are non-finite samples.
 - Conv weights load in the stored MLX `(out, kernel, in / groups)` layout,
   consumed over channels-last rows; linears load in the HF `[out, in]`
   layout; a non-F32 dtype or unexpected shape is refused (this pin is fp32

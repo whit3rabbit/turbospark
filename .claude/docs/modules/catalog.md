@@ -192,7 +192,9 @@ cargo run --release -p turbospark-cli --bin turbospark-model -- pull tinyllama
    Gotcha 5). `TypeShare` carries `transcoded` beside `executable` so the
    output can say "transcoded at repack" rather than "has kernels", because
    the second states something false about this port and is the version that
-   sends somebody looking for the F32 GEMV that does not exist.
+   sends somebody looking for the F32 GEMV that does not exist. A float tensor
+   that fills a manifest slot is still refused, by `repack::gguf_plan_refusal`,
+   which runs the loader's own quant check on the header.
 
 6. **`download_bytes` is a FINGERPRINT, not just a progress-bar input.** Every
    GGUF row is pinned at `main` because those publishers offer nothing else,
@@ -341,16 +343,19 @@ cargo run --release -p turbospark-cli --bin turbospark-model -- pull tinyllama
 
 15. **`gguf_variants` IS A LISTING AND `choose_quantization` IS A CHOICE, AND
     THE TWO FILTER DIFFERENTLY ON PURPOSE.** The scan picks the largest
-    runnable file, so it drops anything naming a type with no kernels. A
+    runnable file, so it drops anything naming a type with no kernels, and it
+    goes below 3 bits (`SCAN_FLOOR`) only when nothing better is published. A
     PICKER that dropped those would show three of a repository's eight files
-    and read as the repository having three, so the listing keeps them with
-    `executable: false` and lets the probe refuse them in the probe's own
-    words. Sharded files are the one real exclusion, for the scan's reason
-    (installing one shard installs a fraction of a model that then fails to
-    open) -- and they are COUNTED rather than merely dropped, because a
-    repository publishing nothing else would otherwise present an empty
-    picker, which reads as "no GGUF here" instead of "this port cannot walk a
-    shard set".
+    and read as the repository having three, so the listing keeps them all,
+    with `executable: false` where there are no kernels.
+    `QUANT_LADDER` must name exactly `model_io::EXECUTABLE_GGUF_TYPES` (a test
+    holds it there), because the app blocks an install on that flag.
+    A complete split set is ONE entry in both, named by its first part and
+    sized by all of them. Parts of an incomplete set are COUNTED rather than
+    merely dropped, because a repository publishing nothing else would
+    otherwise present an empty picker. Vision projectors and draft heads
+    (`quant::is_companion_gguf`) are not models and appear in neither: they
+    share a quantization label with the model and often sort before it.
 
 16. **A NEW MODALITY NEEDS ITS OWN STORE NAMESPACE AND RESOLVER.** New
     installs land below `models/text`, `models/image`, or `models/audio`, so an

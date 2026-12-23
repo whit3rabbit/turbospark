@@ -89,6 +89,7 @@ import sys
 sys.path.insert(0, str(Path.cwd()))
 
 import mlx_audio.tts.models.chatterbox.config as cb_config
+from mlx_audio import dsp
 from mlx_audio.tts.models.chatterbox.chatterbox import drop_invalid_tokens, SPEECH_VOCAB_SIZE
 from mlx_audio.tts.models.chatterbox.s3gen.decoder import ConditionalDecoder
 from mlx_audio.tts.models.chatterbox.s3gen.f0_predictor import ConvRNNF0Predictor
@@ -810,6 +811,15 @@ def run_campplus_case(model_campplus, seed: int) -> dict:
     save_npy("campplus/wave.npy", wave)
     save_npy("campplus/fbank.npy", fbank)
     save_npy("campplus/embedding.npy", embedding[0])
+    # Five gain-scaled copies of the features: 145 frames after the
+    # stride-2 TDNN, so the CAM segment pooling sees two segments with
+    # different levels. The gains are powers of two, which lets the Rust
+    # test rebuild the same input exactly.
+    long_fbank = np.concatenate([fbank * gain for gain in (0.25, 0.5, 1.0, 2.0, 4.0)])
+    save_npy(
+        "campplus/long_embedding.npy",
+        np.asarray(model_campplus(mx.array(long_fbank)[None]))[0],
+    )
     return {"name": "campplus", "fbank_frames": int(fbank.shape[0])}
 
 
@@ -918,6 +928,20 @@ def run_conditioning_case(s3gen: TinyS3Token2Wav, t3: T3, tiny_s3tok, seed: int)
     ve.eval()
     speaker = np.asarray(ve.embeds_from_wavs([mx.array(wav_16k_full)], sample_rate=16000))
 
+    # Near-silence with a burst in the last 20 samples: the centered frame
+    # the tokenizer front end drops is the loudest one, so taking the peak
+    # before dropping it raises the clamp floor.
+    ramp = np.array([(i * 37) % 101 - 50 for i in range(1600)], dtype=np.float32)
+    burst = ramp / np.float32(50.0) * np.float32(1e-6)
+    burst[-20:] = ramp[-20:] / np.float32(50.0)
+    # This helper's "hann" resolves to a symmetric window; the port keeps the
+    # periodic one of torch.hann_window and codec/models/s3. Record with the
+    # periodic window so the case tests only the drop-then-clamp order.
+    symmetric = dsp.STR_TO_WINDOW_FN["hann"]
+    dsp.STR_TO_WINDOW_FN["hann"] = lambda size: dsp.hanning(size, periodic=True)
+    burst_mel = np.asarray(log_mel_spectrogram(mx.array(burst)))
+    dsp.STR_TO_WINDOW_FN["hann"] = symmetric
+
     traces = {
         "reference_commit": REFERENCE_COMMIT,
         "wave_seed_offset": offset,
@@ -932,6 +956,7 @@ def run_conditioning_case(s3gen: TinyS3Token2Wav, t3: T3, tiny_s3tok, seed: int)
     }
     (OUT / "conditioning").mkdir(parents=True, exist_ok=True)
     (OUT / "conditioning" / "traces.json").write_text(json.dumps(traces))
+    save_npy("conditioning/tail_burst_log_mel.npy", burst_mel.T)
     save_npy("conditioning/wav_24k.npy", wav_24k)
     save_npy("conditioning/wav_16k_from_24k.npy", wav_16k_from_24k)
     save_npy("conditioning/wav_16k_full.npy", wav_16k_full)

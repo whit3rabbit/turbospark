@@ -144,6 +144,16 @@ pub fn report_cmd(mut args: Args) -> Result<CmdOutput, String> {
     // `--md`: the text record with its own limits (LAB-32).
     if let Some(md) = args.take("--md")? {
         args.finish()?;
+        // It prints the spec and environment verbatim, install paths
+        // included, and always covers every record kind. Ignoring either
+        // flag would write what the caller asked to leave out.
+        if paths == Paths::Basename || !kinds.is_empty() {
+            return Err(
+                "--redact-paths and --kind apply to --html and export, not to --md, which \
+                 prints the spec's own paths"
+                    .into(),
+            );
+        }
         return report_md_to(&names, &PathBuf::from(md), force);
     }
     let out = PathBuf::from(args.required("--html")?);

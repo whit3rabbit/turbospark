@@ -171,3 +171,29 @@ fn quantization_reads_the_router_and_shared_gate_as_int8() {
     assert_eq!(manifest["attention"]["weightBits"], 4);
     assert_eq!(manifest["embedding"]["weightBits"], 4);
 }
+
+/// Every published config of this parser's families declares `default`,
+/// under `rope_type` or (the oQ conversions) `type`. Anything else would
+/// decode with unscaled frequencies.
+#[test]
+fn rejects_scaled_rope() {
+    let edited = |key: &str, value: serde_json::Value| {
+        let mut tc = text_config();
+        let rope = tc["rope_parameters"].as_object_mut().unwrap();
+        rope.remove("rope_type");
+        rope.insert(key.into(), value);
+        parse_qwen_gdn_moe_config(&tc.to_string())
+    };
+    for key in ["rope_type", "type"] {
+        for kind in ["yarn", "linear", "dynamic"] {
+            let err = edited(key, serde_json::json!(kind))
+                .map(|_| ())
+                .expect_err(&format!("{key} {kind} was accepted"));
+            assert!(err.to_string().contains(kind), "{err}");
+        }
+        edited(key, serde_json::json!("default")).expect("plain rope parses");
+    }
+    let mut tc = text_config();
+    tc["rope_scaling"] = serde_json::json!({"type": "yarn", "factor": 4.0});
+    assert!(parse_qwen_gdn_moe_config(&tc.to_string()).is_err());
+}

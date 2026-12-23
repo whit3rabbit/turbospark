@@ -34,7 +34,7 @@ use crate::orchestrate::{sibling_worker, PASSTHROUGH, PASSTHROUGH_TURBOSPARK};
 use crate::paths::{experiment_dir, lab_dir};
 use crate::schema::CmdOutput;
 use crate::worker::{Mode, WorkerRequest, MEASURING_MARKER};
-use crate::workload::OpenParams;
+use crate::workload::{Arm, OpenParams};
 
 const ANALYZER: &str = include_str!("../tools/trace_tables.py");
 
@@ -59,6 +59,7 @@ pub fn trace_cmd(mut args: Args) -> Result<CmdOutput, String> {
         return Err("--record-s 1..=60: longer recordings were killed while saving here".into());
     }
     let arm = parse_arm(&arm_spec, OpenParams::default(), &common)?;
+    check_modifiers(&arm)?;
 
     let lab = lab_dir();
     let _lock = MachineLock::acquire(&lab, &format!("tslab trace {experiment}"))?;
@@ -171,6 +172,25 @@ pub fn trace_cmd(mut args: Args) -> Result<CmdOutput, String> {
         .warn("a traced run is never quotable: compare shares between traces, not times"))
 }
 
+/// Refuses the arm modifiers only a paired session applies
+/// (`orchestrate::Session::run_once`): the ledger would otherwise record an
+/// uncontended run as a contended one.
+fn check_modifiers(arm: &Arm) -> Result<(), String> {
+    for (set, name) in [
+        (arm.contention.is_some(), "~hog"),
+        (arm.ballast_gib.is_some(), "~ballast"),
+        (arm.cold, "~cold"),
+    ] {
+        if set {
+            return Err(format!(
+                "arm {:?}: trace does not apply {name}; drop it or use profile or ab",
+                arm.name
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn parse_window_tokens(value: Option<String>) -> Result<Option<u64>, String> {
     value
         .map(|v| match v.parse::<u64>() {
@@ -267,6 +287,24 @@ mod tests {
         let with = analyzer_args(Path::new("t.trace"), 7, Some(128));
         assert_eq!(with, ["t.trace", "7", "128"]);
         assert_eq!(analyzer_args(Path::new("t.trace"), 7, None).len(), 2);
+    }
+
+    #[test]
+    fn an_arm_modifier_the_trace_never_applies_is_refused() {
+        let check = |s: &str| {
+            check_modifiers(&parse_arm(s, OpenParams::default(), &Default::default()).unwrap())
+        };
+        for (arm, name) in [
+            ("x~hog:2", "~hog"),
+            ("x~ballast:1", "~ballast"),
+            ("x~cold", "~cold"),
+        ] {
+            assert!(check(arm).unwrap_err().contains(name), "{arm}");
+        }
+        // The worker runs these from the request itself.
+        for arm in ["plain", "x~mtp:2", "x@16/streamed:prefill_steel=0"] {
+            assert_eq!(check(arm), Ok(()), "{arm}");
+        }
     }
 
     #[test]

@@ -455,6 +455,15 @@ fn velocity_matches_reference() {
 }
 
 #[test]
+fn sources_split_by_channel_not_by_time() {
+    // Two frames of [t0 t1 r0 r1]; values are frame * 10 + channel.
+    let noisy = [0.0, 1.0, 2.0, 3.0, 10.0, 11.0, 12.0, 13.0];
+    let (target, residual) = super::split_sources(&noisy, 2);
+    assert_eq!(target, [0.0, 10.0, 1.0, 11.0]);
+    assert_eq!(residual, [2.0, 12.0, 3.0, 13.0]);
+}
+
+#[test]
 fn separation_matches_reference() {
     let model = load_model();
     let (_, wave) = read_npy("wave.npy");
@@ -478,17 +487,15 @@ fn separation_matches_reference() {
         .unwrap();
     let (_, golden_target) = read_npy("target.npy");
     let (_, golden_residual) = read_npy("residual.npy");
-    let peak = golden_target
-        .iter()
-        .chain(&golden_residual)
-        .fold(0.0f32, |a, &v| a.max(v.abs()))
-        .max(1e-6);
+    // The tiny codec's output hardly depends on its latents: latents split by
+    // time instead of by channel were only 2e-6 off. A looser bound cannot see
+    // a wrong split.
     let diff = max_diff(&target, &golden_target);
-    eprintln!("target diff {diff} peak {peak}");
-    assert!(diff < 5e-2, "target diff {diff} peak {peak}");
+    eprintln!("target diff {diff}");
+    assert!(diff < 2e-7, "target diff {diff}");
     let diff = max_diff(&residual, &golden_residual);
-    eprintln!("residual diff {diff} peak {peak}");
-    assert!(diff < 5e-2, "residual diff {diff} peak {peak}");
+    eprintln!("residual diff {diff}");
+    assert!(diff < 2e-7, "residual diff {diff}");
     let _ = (ashape, frames);
 }
 

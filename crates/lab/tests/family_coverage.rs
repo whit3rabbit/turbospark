@@ -5,6 +5,7 @@
 
 use model_io::{ArchConfig, ModelFamily};
 use turbospark_lab::families::{coverage, facts};
+use turbospark_lab::inventory::{group, DTYPE_INT4_AFFINE};
 use turbospark_lab::kernel::{int4_matmul, Subject};
 
 /// A small architecture of each family's shape. Families without a tiny
@@ -95,15 +96,51 @@ fn decode_attention_follows_the_runtime_default() {
     assert_eq!(decode(mixtral), "barrier");
     assert_eq!(decode(arch_for(ModelFamily::Qwen3Moe)), "barrier");
     assert_eq!(decode(arch_for(ModelFamily::MiniMaxM2)), "barrier");
-    for f in [
+    let gqa = [
+        ModelFamily::Llama,
         ModelFamily::QwenGdnDense,
         ModelFamily::Qwen2Dense,
         ModelFamily::Qwen3Dense,
         ModelFamily::Qwen3Vl,
         ModelFamily::Spark25,
-    ] {
-        assert_eq!(decode(arch_for(f)), "gqa", "{f:?}");
+        ModelFamily::Lfm3,
+        ModelFamily::Flint,
+        ModelFamily::MuseGlimmer,
+        ModelFamily::Qwen4Exp,
+    ];
+    // Every family, so a stale fact shows in either direction.
+    for f in ModelFamily::ALL {
+        let kernel = decode(arch_for(f));
+        assert_eq!(kernel == "gqa", gqa.contains(&f), "{f:?}: {kernel}");
     }
+}
+
+/// The dense Qwen2 matrix arm is on by default, but only when every
+/// projection is INT4 (`llama_dense_takes_matrix` in
+/// `crates/runtime/src/families/llama/prefill_batched.rs`).
+#[test]
+fn qwen2_reports_steel_only_with_int4_projections() {
+    let with = |mlp_dtype: u8| {
+        let mut s = subject(arch_for(ModelFamily::Qwen2Dense));
+        s.inventory = Ok(group(
+            [
+                ("model.embed_tokens.weight", 1),
+                ("model.layers.0.self_attn.q_proj.weight", DTYPE_INT4_AFFINE),
+                ("model.layers.0.self_attn.o_proj.weight", DTYPE_INT4_AFFINE),
+                ("model.layers.0.mlp.down_proj.weight", mlp_dtype),
+            ]
+            .map(|(name, dtype)| (name.to_string(), dtype, 256, 128)),
+        ));
+        let c = coverage(&s);
+        assert_eq!(c.has("steel"), c.facts.as_ref().unwrap().steel_prefill);
+        c.has("steel")
+    };
+    // The embedding's dtype does not matter: it is not a projection.
+    assert!(with(DTYPE_INT4_AFFINE));
+    assert!(!with(1), "a BF16 projection keeps the exact arm");
+    assert!(!with(7), "so does a GGUF one");
+    let llama = coverage(&subject(arch_for(ModelFamily::Llama)));
+    assert!(!llama.has("steel"), "dense Llama has no matrix arm");
 }
 
 #[test]

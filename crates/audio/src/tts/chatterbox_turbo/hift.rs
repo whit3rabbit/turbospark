@@ -532,7 +532,7 @@ impl Hift {
     /// (2*pi*cumsum(f0[t]*(h+1)/sr))[t] mod 2*pi` plus the constant
     /// initial phase (harmonic 0 zero). Returns
     /// `[harmonics + 1, T_wav]`.
-    fn sine_gen(&self, f0: &[f32], draws: Option<&SineDraws>) -> Result<Vec<f32>> {
+    pub(super) fn sine_gen(&self, f0: &[f32], draws: Option<&SineDraws>) -> Result<Vec<f32>> {
         let t_wav = f0.len();
         let harmonics = NB_HARMONICS + 1;
         let default_phase = vec![0.0f32; NB_HARMONICS];
@@ -569,11 +569,13 @@ impl Hift {
             .collect();
         let two_pi = 2.0 * std::f32::consts::PI;
         for (h, row) in sine.chunks_mut(t_wav).enumerate() {
-            let mut cum = 0.0f32;
+            // f64 and wrapped every sample: a growing f32 sum rounds away
+            // part of each increment and detunes long clips.
+            let mut cum = 0.0f64;
             let initial = if h == 0 { 0.0 } else { phase[h - 1] };
             for (t, slot) in row.iter_mut().enumerate() {
-                cum += f0[t] * (h + 1) as f32 / 24_000.0;
-                let theta = (two_pi * cum) % two_pi;
+                cum = (cum + f0[t] as f64 * (h + 1) as f64 / 24_000.0) % 1.0;
+                let theta = two_pi * cum as f32;
                 *slot = SINE_AMP * (theta + initial).sin();
             }
         }

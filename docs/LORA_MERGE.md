@@ -35,6 +35,14 @@ DoRA, `lora_bias`, `fan_in_fan_out`, non-empty `rank_pattern` or
 `alpha_pattern`, `modules_to_save`, any adapter tensor that is not a
 `lora_A`/`lora_B` weight. A partial merge would read as a fluent, wrong model.
 
+Also refused: an `init_lora_weights` that names an init which changes the base
+weights (`pissa`, `pissa_niter_N`, `olora`, `corda`, `astra`, `loftq`,
+`lora_ga`) or one this list does not know. Such an adapter is a delta on the
+changed base, so adding it to the published one is wrong. PEFT can save a
+PiSSA, CorDA or OLoRA adapter as a plain LoRA first
+(`path_initial_model_for_weight_conversion`). `true`, `false`, `gaussian`,
+`eva`, `orthogonal`, `mica` and `nora` leave the base alone and are accepted.
+
 ## Evidence
 
 `crates/repack/tests/lora_merge_parity_network.rs` (ignored, network): merging

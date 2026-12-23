@@ -48,7 +48,7 @@
 - Resident entries read back in file-offset order; GGUF block dtypes error out naming the tensor [resident_reader.rs:read_resident_entries]
 - Manifest reads are size-capped before allocation (cap+1 bytes) [manifest_peek.rs:read_manifest_capped]; `parse_header` rejects a declared header length above the cap, and data_offsets with end before start [safetensors_header.rs:parse_header]
 - Manifest keys must be non-empty relative Normal-component paths; the first hash mismatch aborts (case-insensitive compare) [install_verifier.rs:verify_install_full_sha256]
-- Split GGUF requires split.count in 1..=1024 and the caller must name shard 1 [gguf_set.rs:gguf_shard_names]
+- Split GGUF requires split.count in 1..=1024 and the caller must name shard 1; a count of 0 is a whole file that `llama-gguf-split --merge` wrote [gguf_set.rs:split_declared]
 - Control vector direction.N is block N (layer_base 1 default, 0 legacy, anything else refused); a non-integer layer_base is refused [control_vector.rs:layer_base]
 - Trained context of zero or above u32::MAX reads as unknown; `sane` does the bound check, and text_config beats root [trained_context.rs:sane, trained_context.rs:from_config_json]
 - Fixtures assert the walk-derived arch equals the tiny arch, and use binary-fraction attention_scale so validate_arch's exact f64 compare survives the manifest round trip [synthetic_flint.rs:tiny_flint_arch]

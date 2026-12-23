@@ -55,6 +55,36 @@ fn open(name: &str, build: impl FnOnce(&Path) -> ArchConfig) -> RealForwardRunne
     runner
 }
 
+/// A vision pass must report a dispatch over the pipeline's thread limit as
+/// an error. `commit_and_wait` and `commit` panic on one, and no GPU here
+/// compiles a kernel that low, so the sources are what can be checked.
+#[test]
+fn no_vision_tower_commits_a_pass_that_would_panic() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/vision");
+    let mut found = Vec::new();
+    let mut files = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        files += 1;
+        let text = std::fs::read_to_string(&path).unwrap();
+        for (i, line) in text.lines().enumerate() {
+            let line = line.trim_start();
+            if line.starts_with("#[cfg(test)]") || line.starts_with("#[cfg(all(test") {
+                break;
+            }
+            let panics = [".commit_and_wait()", ".commit()"];
+            if !line.starts_with("//") && panics.iter().any(|call| line.contains(call)) {
+                found.push(format!("{}:{}", path.display(), i + 1));
+            }
+        }
+    }
+    assert!(files > 10, "read {files} files from {}", dir.display());
+    assert!(found.is_empty(), "use commit_checked: {found:#?}");
+}
+
 /// Prefills `rows` tokens as one chunk, then decodes one more. Returns both
 /// rows' bits and the command buffers the chunk took.
 fn run(runner: &mut RealForwardRunner, rows: usize) -> (Vec<u16>, u64) {

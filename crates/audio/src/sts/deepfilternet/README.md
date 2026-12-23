@@ -48,7 +48,8 @@ Full-Band Audio (48 kHz) -> STFT (960 FFT, 480 hop, Vorbis Window)
 - **Audio Quality**: High PESQ and POLQA improvements, low speech distortion, significant suppression of stationary and non-stationary noises.
 - **Latency**: 10 ms algorithmic frame delay, with lookahead compensation.
 - **Verification Gates**:
-  - DeepFilterNet v3 local witness: waveform correlation `0.964`, max absolute error `0.021`.
+  - DeepFilterNet v3 real checkpoint, 2 s synthetic clip (2026-12-23): max absolute error `3.4e-7` on a `0.255` peak against mlx-audio at `e1b19b9`. The older figure of `0.021` was a frequency-padding bug in the 1-bin deep-filter pathway convolution.
+  - The mlx-audio loader folds GRU biases in Python `set` order, so some processes skip the `bias_hh` fold and drift by up to `0.06`. Load the weights in sorted name order before comparing.
   - Intermediate ERB and deep filter coefficient predictions validated against reference checkpoints.
 
 ## Example Usage

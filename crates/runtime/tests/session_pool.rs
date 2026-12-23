@@ -132,6 +132,59 @@ fn state_produced_with_an_image_map_remains_tainted_when_parked() {
     );
 }
 
+/// The image map is set while the PREVIOUS conversation is still live. That
+/// conversation holds no image rows, so it has to park reusable.
+#[test]
+fn an_image_request_leaves_the_parked_text_session_reusable() {
+    let dir = temp_dir();
+    let arch = build_install(&dir);
+    let mut runner = open(&dir, arch, 2);
+    let text = [1, 2, 3, 4, 5, 6];
+    let image_prompt = [7, 8, 9, 10, 11, 12];
+
+    runner.reset();
+    feed(&mut runner, &text);
+    runner
+        .set_prompt_vision(&[], &text_positions(image_prompt.len()), image_prompt.len())
+        .expect("the image prompt map validates");
+    assert_eq!(runner.try_reuse_prefix(&image_prompt), 0);
+    runner.reset();
+    feed(&mut runner, &image_prompt);
+    runner.clear_prompt_vision();
+
+    let continued = [1, 2, 3, 4, 5, 6, 20, 21];
+    assert_eq!(runner.try_reuse_prefix(&continued), text.len());
+    // And the turn after that one: parking dropped the pending mark.
+    let mut logits = vec![f16::from_f32(0.0); VOCAB as usize];
+    for (i, &t) in continued.iter().enumerate().skip(text.len()) {
+        runner.produce(t, i, &mut logits).expect("produce succeeds");
+    }
+    assert_eq!(
+        runner.try_reuse_prefix(&[1, 2, 3, 4, 5, 6, 20, 21, 22]),
+        continued.len()
+    );
+    // The image prompt itself is parked and still matches nothing.
+    assert_eq!(runner.try_reuse_prefix(&[7, 8, 9, 10, 11, 12, 13]), 0);
+}
+
+/// A caller that feeds an image prompt on without a reset: the live state
+/// then holds image rows, and no later text prompt may reuse it.
+#[test]
+fn rows_fed_under_an_image_map_taint_a_state_that_was_not_reset() {
+    let dir = temp_dir();
+    let arch = build_install(&dir);
+    let mut runner = open(&dir, arch, 1);
+    runner.reset();
+    feed(&mut runner, &[1, 2, 3]);
+    runner
+        .set_prompt_vision(&[], &text_positions(5), 5)
+        .expect("the image prompt map validates");
+    let mut logits = vec![f16::from_f32(0.0); VOCAB as usize];
+    runner.produce(4, 3, &mut logits).expect("produce succeeds");
+    runner.clear_prompt_vision();
+    assert_eq!(runner.try_reuse_prefix(&[1, 2, 3, 4, 5]), 0);
+}
+
 /// `--session-slots 1` (the default, no pool) must be a complete no-op: a
 /// shallow-then-diverging second prompt behaves exactly as it always did,
 /// with no swap machinery engaged. This is the byte-identity guarantee the

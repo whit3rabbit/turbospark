@@ -718,11 +718,8 @@ impl Model {
             encoded_text.push(TEXT_PAD_TOKEN);
         }
         let mut history: Vec<i32> = match semantic_history {
-            Some(rows) => {
-                let mut rows = rows.to_vec();
-                rows.truncate(256);
-                rows
-            }
+            // The most recent tokens, `semantic_history[-256:]`.
+            Some(rows) => rows[rows.len().saturating_sub(256)..].to_vec(),
             None => Vec::new(),
         };
         while history.len() < 256 {

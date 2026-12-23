@@ -73,12 +73,44 @@ pub fn os_version() -> (u32, u32, u32) {
     )
 }
 
-/// The OS build string ("Version 26.6.2 (Build 25G83)"), used in the
-/// compile-cache key.
+extern "C" {
+    fn sysctlbyname(
+        name: *const std::ffi::c_char,
+        oldp: *mut std::ffi::c_void,
+        oldlenp: *mut usize,
+        newp: *const std::ffi::c_void,
+        newlen: usize,
+    ) -> std::ffi::c_int;
+}
+
+/// The OS version and build ("26.6.2 25G83"), used in the compile-cache key.
+///
+/// Not `operatingSystemVersionString`: Foundation localizes it to the main
+/// bundle's language, so the app and a CLI sharing a cache would compute
+/// different keys and prune each other's entries. A failed lookup leaves the
+/// version alone for the same reason.
 fn os_tag() -> String {
-    NSProcessInfo::processInfo()
-        .operatingSystemVersionString()
-        .to_string()
+    let (major, minor, patch) = os_version();
+    let version = format!("{major}.{minor}.{patch}");
+    let mut buf = [0u8; 64];
+    let mut len = buf.len();
+    // SAFETY: the name is NUL-terminated, `len` is the buffer's length and
+    // the kernel writes at most that many bytes. Nothing is set.
+    let rc = unsafe {
+        sysctlbyname(
+            c"kern.osversion".as_ptr(),
+            buf.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null(),
+            0,
+        )
+    };
+    let build = buf.get(..len).unwrap_or(&[]);
+    let build = build.strip_suffix(&[0]).unwrap_or(build);
+    match std::str::from_utf8(build) {
+        Ok(build) if rc == 0 && !build.is_empty() => format!("{version} {build}"),
+        _ => version,
+    }
 }
 
 fn ml_dtype(t: MLMultiArrayDataType) -> Option<DType> {
@@ -848,11 +880,7 @@ pub fn compile_if_needed(path: &Path, cache_root: &Path) -> Result<PathBuf> {
             // The compiler writes to a temporary directory it may clean up, so move
             // the result into the cache now. A cross-volume install falls back to
             // a copy.
-            if fs::rename(&compiled_tmp, &staging).is_err() {
-                copy_dir(&compiled_tmp, &staging)
-                    .map_err(|e| CoreMlError::Compile(format!("copying compiled model: {e}")))?;
-                let _ = fs::remove_dir_all(&compiled_tmp);
-            }
+            move_to_staging(&compiled_tmp, &staging, |a, b| fs::rename(a, b))?;
             let source = source_id(path, cache_root);
             match fs::rename(&staging, &dest) {
                 // Best effort: a missing marker only makes this entry
@@ -875,6 +903,25 @@ pub fn compile_if_needed(path: &Path, cache_root: &Path) -> Result<PathBuf> {
             Ok(dest.clone())
         },
     )
+}
+
+/// Moves the compiler's output to `staging`, by copy when `rename` fails.
+fn move_to_staging(
+    compiled_tmp: &Path,
+    staging: &Path,
+    rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> Result<()> {
+    if rename(compiled_tmp, staging).is_err() {
+        let copied = copy_dir(compiled_tmp, staging);
+        // Both names are new on every attempt, so what a failed copy leaves
+        // behind would pile up, on a volume that may already be full.
+        let _ = fs::remove_dir_all(compiled_tmp);
+        if let Err(e) = copied {
+            let _ = fs::remove_dir_all(staging);
+            return Err(CoreMlError::Compile(format!("copying compiled model: {e}")));
+        }
+    }
+    Ok(())
 }
 
 // Core ML may return the same temporary directory to simultaneous
@@ -1549,5 +1596,61 @@ mod compile_serialization_tests {
             "second compiler entered before first publication"
         );
         assert_eq!(compiles.load(Ordering::Relaxed), 1);
+    }
+}
+
+#[cfg(test)]
+mod cache_input_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn sysctl(name: &str) -> String {
+        let out = std::process::Command::new("/usr/sbin/sysctl")
+            .args(["-n", name])
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    }
+
+    /// The tag must not be the localized `operatingSystemVersionString`: the
+    /// app (localized) and a CLI (English) share a cache and would prune each
+    /// other's entries. An unbundled test binary only ever sees the English
+    /// string, so its wording is what is ruled out.
+    #[test]
+    fn os_tag_is_the_build_number_and_no_localized_text() {
+        let tag = os_tag();
+        assert!(tag.contains(&sysctl("kern.osversion")), "{tag}");
+        assert!(tag.is_ascii(), "{tag}");
+        assert!(!tag.contains("Version") && !tag.contains("Build"), "{tag}");
+    }
+
+    #[test]
+    fn a_failed_copy_leaves_neither_the_temp_model_nor_the_staging_dir() {
+        let root = std::env::temp_dir().join(format!("ts-coreml-move-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (src, staging) = (root.join("tmp.mlmodelc"), root.join(".staging-m.mlmodelc"));
+        let refuse = |_: &Path, _: &Path| Err(std::io::ErrorKind::CrossesDevices.into());
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::write(src.join("sub/ok.bin"), b"x").unwrap();
+
+        // The copy that succeeds consumes the temp model.
+        move_to_staging(&src, &staging, refuse).unwrap();
+        assert_eq!(fs::read(staging.join("sub/ok.bin")).unwrap(), b"x");
+        assert!(!src.exists());
+        fs::rename(&staging, &src).unwrap();
+
+        let blocked = src.join("blocked.bin");
+        fs::write(&blocked, b"y").unwrap();
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(&blocked).is_ok() {
+            // Root reads mode 000, so the copy cannot be made to fail.
+            fs::remove_dir_all(&root).unwrap();
+            return;
+        }
+        let err = move_to_staging(&src, &staging, refuse).unwrap_err();
+        assert!(err.to_string().contains("copying compiled model"), "{err}");
+        assert!(!staging.exists(), "partial staging directory left behind");
+        assert!(!src.exists(), "compiled temp model left behind");
+        fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -13,6 +13,8 @@ use crate::{Result, SpeechError};
 pub const SAMPLE_RATE: u32 = 16_000;
 pub const MEL_BINS: usize = 128;
 const MAX_SAMPLES: usize = SAMPLE_RATE as usize * 1_200;
+/// The reference's `min_chunk_duration` of 1.0 s.
+const MIN_TRANSCRIPTION_SAMPLES: usize = SAMPLE_RATE as usize;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioFeatures {
@@ -52,6 +54,19 @@ pub fn compute_features(samples: &[f32]) -> Result<AudioFeatures> {
         }
     }
     Ok(AudioFeatures { values, frames })
+}
+
+/// [`compute_features`] for transcription, which zero-pads a clip under one
+/// second to one second like the reference's `split_audio_into_chunks`. The
+/// forced aligner calls [`compute_features`] directly: its reference path
+/// never pads, and padding would change its audio token count.
+pub fn compute_transcription_features(samples: &[f32]) -> Result<AudioFeatures> {
+    if samples.is_empty() || samples.len() >= MIN_TRANSCRIPTION_SAMPLES {
+        return compute_features(samples);
+    }
+    let mut padded = samples.to_vec();
+    padded.resize(MIN_TRANSCRIPTION_SAMPLES, 0.0);
+    compute_features(&padded)
 }
 
 #[cfg(test)]
@@ -101,6 +116,34 @@ mod tests {
         }
     }
 
+    /// `split_audio_into_chunks` zero-pads a chunk under one second to 16,000
+    /// samples; below 201 samples the centered STFT has no frame at all.
+    #[test]
+    fn transcription_features_pad_short_clips_to_one_second() {
+        let audio = reference_audio();
+        for length in [1usize, 80, 200, 8_000, 15_999] {
+            let mut padded = audio[..length].to_vec();
+            padded.resize(16_000, 0.0);
+            let expected = compute_features(&padded).unwrap();
+            let actual = compute_transcription_features(&audio[..length])
+                .unwrap_or_else(|error| panic!("{length} samples: {error}"));
+            assert_eq!(actual, expected, "{length} samples");
+        }
+        let long = &audio[..16_001];
+        assert_eq!(
+            compute_transcription_features(long).unwrap(),
+            compute_features(long).unwrap()
+        );
+        assert!(matches!(
+            compute_transcription_features(&[]),
+            Err(SpeechError::Input { .. })
+        ));
+        assert!(matches!(
+            compute_transcription_features(&[f32::NAN]),
+            Err(SpeechError::Input { .. })
+        ));
+    }
+
     #[test]
     fn rejects_invalid_and_overlong_audio_before_frontend_allocation() {
         assert!(matches!(
@@ -115,5 +158,13 @@ mod tests {
             compute_features(&vec![0.0; MAX_SAMPLES + 1]),
             Err(SpeechError::Input { .. })
         ));
+    }
+
+    /// The advertised limit has to be reachable: the shared STFT once
+    /// refused anything past 17.5 minutes.
+    #[test]
+    fn accepts_audio_at_the_frontend_limit() {
+        let output = compute_features(&vec![0.0; MAX_SAMPLES]).unwrap();
+        assert_eq!(output.frames, MAX_SAMPLES / 160);
     }
 }

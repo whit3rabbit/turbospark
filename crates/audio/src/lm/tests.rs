@@ -444,6 +444,7 @@ lm_case!(llama_linear_rope_untied);
 lm_case!(llama_yarn_rope);
 lm_case!(llama_longrope_rope);
 lm_case!(llama_proportional_rope);
+lm_case!(llama_proportional_factor_rope);
 lm_case!(qwen2_default);
 lm_case!(qwen3_default);
 lm_case!(gpt2_default);

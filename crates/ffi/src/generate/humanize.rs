@@ -17,9 +17,8 @@
 //! documents as wrong for this model.
 
 use foundation::humanizer::{
-    audit_rewrite, build_humanize_prompt, default_max_new, HUMANIZER_CONTEXT,
+    audit_rewrite, build_humanize_prompt, default_max_new, RewriteAudit, HUMANIZER_CONTEXT,
     HUMANIZER_REPETITION_PENALTY, HUMANIZER_TEMPERATURE, HUMANIZER_TOP_K, HUMANIZER_TOP_P,
-    REUSE_FLAG_THRESHOLD,
 };
 use serde::{Deserialize, Serialize};
 use tokenizer::ReasoningEffort;
@@ -54,10 +53,24 @@ pub struct AuditWire {
     pub invented_numbers: Vec<String>,
     pub language_drift: bool,
     pub reuse_ratio: f64,
-    /// `reuseRatio` is above the level the model was trained against.
+    /// `reuseRatio` is above the level for the rewrite's script (words, or
+    /// ideographs in Chinese), the same verdict `warnings` words.
     pub reuse_flagged: bool,
     /// Empty when the rewrite is clean.
     pub warnings: Vec<String>,
+}
+
+impl From<RewriteAudit> for AuditWire {
+    fn from(audit: RewriteAudit) -> Self {
+        Self {
+            warnings: audit.warnings(),
+            reuse_flagged: audit.reuse_flagged(),
+            dropped_numbers: audit.dropped_numbers,
+            invented_numbers: audit.invented_numbers,
+            language_drift: audit.language_drift,
+            reuse_ratio: audit.reuse_ratio,
+        }
+    }
 }
 
 /// `ts_humanize`'s `result_json`: the ordinary turn result (`content` is the
@@ -138,21 +151,36 @@ pub(crate) fn humanize(
         emit,
     )?;
 
-    let audit = audit_rewrite(draft, &generate.content);
-    let audit = AuditWire {
-        warnings: audit.warnings(),
-        reuse_flagged: audit.reuse_ratio > REUSE_FLAG_THRESHOLD,
-        dropped_numbers: audit.dropped_numbers,
-        invented_numbers: audit.invented_numbers,
-        language_drift: audit.language_drift,
-        reuse_ratio: audit.reuse_ratio,
-    };
+    let audit = audit_rewrite(draft, &generate.content).into();
     Ok(HumanizeResult { generate, audit })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The flag and the warning beside it are one verdict. A Chinese rewrite
+    /// is judged at 0.35, so a ratio between the two levels is clean.
+    #[test]
+    fn the_reuse_flag_agrees_with_the_warnings_in_chinese() {
+        let wire = |rewrite: &str, reuse_ratio| {
+            AuditWire::from(RewriteAudit {
+                reuse_ratio,
+                ..audit_rewrite("", rewrite)
+            })
+        };
+        let warned = |audit: &AuditWire| audit.warnings.iter().any(|w| w.contains("reuse"));
+        let chinese = "\u{4f60}\u{597d}\u{670b}\u{53cb}\u{4eec}";
+        for (rewrite, ratio, flagged) in [
+            (chinese, 0.30, false),
+            (chinese, 0.36, true),
+            ("plain English words", 0.30, true),
+        ] {
+            let audit = wire(rewrite, ratio);
+            assert_eq!(audit.reuse_flagged, flagged, "{rewrite} at {ratio}");
+            assert_eq!(warned(&audit), flagged, "{rewrite} at {ratio}");
+        }
+    }
 
     #[test]
     fn budget_follows_the_publishers_rule_when_unasked() {

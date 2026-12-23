@@ -37,7 +37,7 @@ Portable single-batch f32 ports of the mlx-audio `lm` subset that TTS families d
 - Optional device offload through `ComputeBackend::load_weight`, `linear`, `attention`; falls back to host on any backend error [execution.rs:Execution]
 - `Execution` caches uploaded weights in a `RefCell<HashMap>` keyed by weight pointer address, so a `Linear` weight buffer must not move or be reused [execution.rs:weight]
 - Device attention is used only when bidirectional, cacheless, and on device; panics via `expect` if called without a backend [engine.rs:Attention] [execution.rs:attention]
-- No env vars, threads, or global statics in this module
+- No env vars or global statics; the host attention splits its query rows over the kernels' rayon pool, which never changes a value [engine.rs:Attention]
 
 ## Verification
 - Run: `cargo test -p turbospark-audio lm`

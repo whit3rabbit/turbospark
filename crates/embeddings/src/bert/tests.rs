@@ -385,11 +385,19 @@ fn max_seq_length_follows_sentence_transformers() {
     let dir = scratch_copy("tiny_xlmr", "msl");
     // Tokenizer limit below the position table wins.
     assert_eq!(BertEmbedder::load(&dir).unwrap().max_seq_length(), 20);
-    // Absent model_max_length is transformers' huge default: table size.
+    // Absent model_max_length is transformers' huge default, so the table
+    // decides: 26 rows, less the pad + 1 the position offset spends.
     std::fs::write(dir.join("tokenizer_config.json"), b"{}").unwrap();
-    assert_eq!(BertEmbedder::load(&dir).unwrap().max_seq_length(), 26);
+    assert_eq!(BertEmbedder::load(&dir).unwrap().max_seq_length(), 24);
     std::fs::remove_file(dir.join("tokenizer_config.json")).unwrap();
-    assert_eq!(BertEmbedder::load(&dir).unwrap().max_seq_length(), 26);
+    assert_eq!(BertEmbedder::load(&dir).unwrap().max_seq_length(), 24);
+    // A tokenizer limit inside the table but past its tokens is cut too.
+    std::fs::write(
+        dir.join("tokenizer_config.json"),
+        br#"{"model_max_length": 25}"#,
+    )
+    .unwrap();
+    assert_eq!(BertEmbedder::load(&dir).unwrap().max_seq_length(), 24);
     // A later file in the reference's list is read when the first is absent.
     std::fs::write(
         dir.join("sentence_xlm-roberta_config.json"),
@@ -442,13 +450,106 @@ fn max_seq_length_beyond_the_position_table_is_refused() {
         )
         .unwrap();
     };
+    // Within the table, but only 24 tokens fit it.
     write(26);
-    assert_eq!(BertEmbedder::load(&dir).unwrap().max_seq_length(), 26);
+    assert_eq!(BertEmbedder::load(&dir).unwrap().max_seq_length(), 24);
     write(27);
     assert!(matches!(
         BertEmbedder::load(&dir),
         Err(EmbeddingError::BadConfig { .. })
     ));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_text_past_the_xlmr_position_table_is_cut_and_embeds() {
+    let dir = scratch_copy("tiny_xlmr", "long-text");
+    std::fs::write(
+        dir.join("tokenizer.json"),
+        r#"{"version":"1.0","truncation":null,"padding":null,"added_tokens":[],
+        "normalizer":null,"pre_tokenizer":{"type":"Whitespace"},
+        "post_processor":{"type":"BertProcessing","sep":["</s>",2],"cls":["<s>",0]},
+        "decoder":null,"model":{"type":"WordLevel","unk_token":"<unk>",
+        "vocab":{"<s>":0,"<pad>":1,"</s>":2,"<unk>":3,"fox":7}}}"#,
+    )
+    .unwrap();
+    let text = "fox ".repeat(40);
+    let embeds = |what: &str| {
+        let model = BertEmbedder::load(&dir).unwrap();
+        let ids = model.tokenize(&text, None).unwrap();
+        let out = model.embed_batch(&["fox", &text], None);
+        assert!(out.is_ok(), "{what}: {}", out.unwrap_err());
+        assert_eq!(ids.len(), model.config().max_tokens(), "{what}");
+        assert_eq!((ids[0], ids[ids.len() - 1]), (0, 2), "{what}");
+    };
+    std::fs::write(dir.join("tokenizer_config.json"), b"{}").unwrap();
+    embeds("no tokenizer limit");
+    std::fs::write(
+        dir.join("sentence_bert_config.json"),
+        br#"{"max_seq_length": 26}"#,
+    )
+    .unwrap();
+    embeds("max_seq_length 26");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Rewrites `dir`'s safetensors with `edit` applied to `name`'s bytes and
+/// dtype, its declared shape kept and later offsets shifted to match.
+fn edit_tensor(dir: &std::path::Path, name: &str, edit: impl Fn(&mut Vec<u8>, &mut Value)) {
+    let path = dir.join("model.safetensors");
+    let raw = std::fs::read(&path).unwrap();
+    let body = 8 + u64::from_le_bytes(raw[..8].try_into().unwrap()) as usize;
+    let mut header: Value = serde_json::from_slice(&raw[8..body]).unwrap();
+    let mut entries: Vec<(String, Value)> = header
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(k, _)| *k != "__metadata__")
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    entries.sort_by_key(|(_, v)| v["data_offsets"][0].as_u64());
+    let mut data = Vec::new();
+    for (k, v) in &mut entries {
+        let at = |i: usize| body + v["data_offsets"][i].as_u64().unwrap() as usize;
+        let mut bytes = raw[at(0)..at(1)].to_vec();
+        if k == name {
+            edit(&mut bytes, v);
+        }
+        let start = data.len();
+        data.extend_from_slice(&bytes);
+        v["data_offsets"] = serde_json::json!([start, data.len()]);
+        header[k.as_str()] = v.clone();
+    }
+    let header = serde_json::to_vec(&header).unwrap();
+    let mut out = (header.len() as u64).to_le_bytes().to_vec();
+    out.extend_from_slice(&header);
+    out.extend_from_slice(&data);
+    std::fs::write(&path, out).unwrap();
+}
+
+#[test]
+fn a_packed_table_shorter_than_its_shape_is_refused_at_load() {
+    const WORDS: &str = "embeddings.word_embeddings.weight";
+    let dir = scratch_copy("tiny_xlmr_mlx_q6", "short-table");
+    let load = || BertEmbedder::load_with_pooling(&dir, cls(64));
+    edit_tensor(&dir, WORDS, |_, _| {});
+    assert!(load().is_ok(), "the rewrite alone must stay loadable");
+    let refused = |what: &str| {
+        let err = load().err().unwrap_or_else(|| panic!("{what} loaded"));
+        assert!(
+            matches!(err, EmbeddingError::Tensor { .. }),
+            "{what}: {err}"
+        );
+    };
+    edit_tensor(&dir, WORDS, |bytes, _| {
+        bytes.truncate(bytes.len() - 48) // one row of 12 packed words
+    });
+    refused("a table one row short");
+    edit_tensor(&dir, WORDS, |bytes, v| {
+        bytes.resize(bytes.len() + 48, 0);
+        v["dtype"] = "I32".into();
+    });
+    refused("a packed table that is not U32");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

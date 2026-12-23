@@ -205,9 +205,26 @@ impl Weights {
         }
         let scales = self.load(&format!("{base}.scales"), &[rows, groups])?;
         let biases = self.load(&format!("{base}.biases"), &[rows, groups])?;
-        let packed = self.file(&weight_name)?.raw_bytes(&weight_name)?.to_vec();
+        // The reader never compares a shape with its byte range, and
+        // `gather` slices rows out of this without a bounds check of its own.
+        let file = self.file(&weight_name)?;
+        let dtype = file.descriptor(&weight_name).map(|d| d.dtype.as_str());
+        let packed = file.raw_bytes(&weight_name)?;
+        let expected = rows
+            .checked_mul(words_per_row)
+            .and_then(|words| words.checked_mul(4));
+        if dtype != Some("U32") || expected != Some(packed.len()) {
+            return Err(tensor_error(
+                &weight_name,
+                format!(
+                    "expected U32 [{rows}, {words_per_row}], got {} bytes of {}",
+                    packed.len(),
+                    dtype.unwrap_or("unknown")
+                ),
+            ));
+        }
         Ok(EmbeddingTable::Quantized {
-            packed,
+            packed: packed.to_vec(),
             scales,
             biases,
             scheme,

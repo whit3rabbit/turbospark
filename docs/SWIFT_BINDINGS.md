@@ -1611,7 +1611,7 @@ request metadata powers deterministic regeneration and the Gallery carousel.
 | `ts_server_start(s, options_json, out)` | start server; `s` may be NULL, `options_json` configures port, api_key, embedding, hf_endpoint, defaults |
 | `ts_server_attach_session(server, s, out_model_id)` | attach loaded session |
 | `ts_server_attach_embedding_model(server, model_path, out)` | attach embedding model for /v1/embeddings |
-| `ts_server_detach_model(server, model_id)` | detach model from server |
+| `ts_server_detach_model(server, model_id)` | detach model from server; `TS_ERR_BUSY` while a request is using it |
 | `ts_server_set_idle_unload(server, seconds)` | detach a model after it has been idle this long; 0 turns it off |
 | `ts_server_stop(server)` | stop server and drop all listeners |
 | `ts_server_info_json(server, out)` | host, port, active model IDs, auth, uptime |

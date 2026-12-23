@@ -773,14 +773,15 @@ fn quarantined(path: &Path) -> Result<(LibraryList, LoadReport), String> {
     Ok((LibraryList::only_this_mac(), report))
 }
 
-/// Moves the unparseable list at `path` to `libraries.json.corrupt-<secs>`
-/// beside it, as the app's JSON stores do, and returns the new path.
-fn quarantine(path: &Path) -> Result<PathBuf, String> {
+/// Moves the unparseable file at `path` to `<name>.corrupt-<secs>` beside it,
+/// as the app's JSON stores do, and returns the new path.
+pub(crate) fn quarantine(path: &Path) -> Result<PathBuf, String> {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())
         .unwrap_or(0);
-    let base = format!("{LIBRARIES_FILE}.corrupt-{secs}");
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let base = format!("{name}.corrupt-{secs}");
     let mut target = path.with_file_name(&base);
     // A second quarantine in the same second must not replace the first.
     let mut copy = 1;

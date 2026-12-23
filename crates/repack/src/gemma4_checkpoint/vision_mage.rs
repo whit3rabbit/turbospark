@@ -170,7 +170,7 @@ pub(super) fn read_mage_vl_vision_entries(
     if vision.tower != VisionTowerKind::MageVit || vision.depth < 1 {
         return Err(bad("not an active mage_vit tower"));
     }
-    let depth = vision.depth as usize;
+    let depth = super::vision::checked_depth(vision, vision_bases)?;
     let h = vision.hidden_size as u64;
     let inter = vision.intermediate_size as u64;
     let out = vision.out_hidden_size as u64;

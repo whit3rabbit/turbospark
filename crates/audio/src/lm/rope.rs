@@ -224,7 +224,7 @@ impl Rope {
                     .collect();
                 let mut freqs = thetas
                     .iter()
-                    .map(|&theta| theta / factor)
+                    .map(|&theta| theta * factor)
                     .collect::<Vec<f32>>();
                 freqs.resize(dims / 2, f32::INFINITY);
                 Ok(Self {

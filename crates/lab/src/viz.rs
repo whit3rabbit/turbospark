@@ -566,8 +566,8 @@ pub(crate) fn forest(series: &[&Series]) -> String {
             let _ = write!(
                 svg,
                 "<circle class=\"mark\" cx=\"{:.1}\" cy=\"{y:.1}\" r=\"4\" fill=\"{fill}\" stroke=\"{}\" stroke-width=\"2\"><title>pair {}: {:+.2}%</title></circle>",
-                if p.dirty { c.as_str() } else { "var(--surface-1)" },
                 sx.at(p.y),
+                if p.dirty { c.as_str() } else { "var(--surface-1)" },
                 p.x.unwrap_or(0.0),
                 p.y * 100.0
             );
@@ -744,6 +744,35 @@ mod tests {
         // The dirty verdict's dots are hollow.
         assert!(html.contains("fill=\"var(--surface-1)\""));
         assert!(html.contains("prefers-color-scheme: dark"));
+    }
+
+    #[test]
+    fn a_verdict_dot_sits_at_its_improvement_in_its_own_colours() {
+        let mut v: Vec<Series> = sample()
+            .into_iter()
+            .filter(|s| s.kind == "verdict")
+            .collect();
+        assert_eq!(v.len(), 1);
+        // Improvements 5% then -1%; the second pair is the dirty one.
+        v[0].points[0].dirty = false;
+        v[0].points[1].dirty = true;
+        let svg = forest(&v.iter().collect::<Vec<_>>());
+        let attr = |tag: &str, name: &str| -> String {
+            let from = tag.split(&format!(" {name}=\"")).nth(1).expect("attribute");
+            from.split('"').next().unwrap().to_string()
+        };
+        let dots: Vec<&str> = svg.split("<circle class=\"mark\"").skip(1).collect();
+        assert_eq!(dots.len(), 2, "{svg}");
+        let cx: Vec<f64> = dots
+            .iter()
+            .map(|d| attr(d, "cx").parse().expect("cx is a number"))
+            .collect();
+        assert!(cx.iter().all(|x| *x > 0.0 && *x < W), "{cx:?}");
+        assert!(cx[0] > cx[1], "the larger improvement is further right");
+        let (c, surface) = (color(0), "var(--surface-1)");
+        let paint = |d: &str| (attr(d, "fill"), attr(d, "stroke"));
+        assert_eq!(paint(dots[0]), (c.to_string(), surface.to_string()));
+        assert_eq!(paint(dots[1]), (surface.to_string(), c.to_string()));
     }
 
     #[test]

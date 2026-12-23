@@ -353,6 +353,9 @@ impl FamilyProfile {
     /// by `tests/family_profiles.rs`, which can see `model_io`.
     pub fn validate(&self) -> Result<(), String> {
         let bad = |what: &str| -> String { format!("{}: {what}", self.family) };
+        // First, because the id checks below slice by byte.
+        let as_json = serde_json::to_value(self).map_err(|e| bad(&e.to_string()))?;
+        check_ascii(&as_json, &self.family)?;
         if self.schema != SCHEMA {
             return Err(bad(&format!("schema {:?} is not {SCHEMA:?}", self.schema)));
         }
@@ -586,8 +589,7 @@ impl FamilyProfile {
                 return Err(bad(&format!("docs entry {d:?} is not repo-relative")));
             }
         }
-        let as_json = serde_json::to_value(self).map_err(|e| bad(&e.to_string()))?;
-        check_ascii(&as_json, &self.family)
+        Ok(())
     }
 
     /// The `recommended` entries and `sweeps` whose `when` holds for `tags`.
@@ -851,6 +853,12 @@ mod tests {
                 .contains("drafter")
         );
         assert!(mutate(&|v| v["title"] = "t\u{fffd}".into()).contains("ASCII"));
+        // A two-byte character across the date's first byte: the id is
+        // refused by name before anything slices it.
+        assert!(
+            mutate(&|v| v["findings"][0]["id"] = "qwen35.xx\u{e9}123456789".into())
+                .contains("findings[0].id: string is not ASCII")
+        );
         let mut v: Value = serde_json::from_str(&original).unwrap();
         v["findingz"] = serde_json::json!([]);
         assert!(parse(&v.to_string()).is_err());

@@ -274,3 +274,21 @@ fn real_checkpoint_gate() {
     let tok = S3TokenizerV2::open(&dir).expect("opens real checkpoint");
     assert_eq!(tok.config.n_codebook_size, 6561);
 }
+
+/// 5201 mel frames leave a one-frame last window: its single code is
+/// shorter than the 50-code seam, so it contributes nothing. The codes are
+/// the reference's for an all-zero mel.
+#[test]
+fn v2_last_window_shorter_than_the_overlap_matches_reference() {
+    let config_json = read_json("tiny_v2_config.json");
+    let config = S3Config::from_json_with_defaults(&config_json, S3Config::v2()).unwrap();
+    let file = SafetensorsFile::open(&testdata("tiny_v2_weights.safetensors")).unwrap();
+    let n_mels = config.n_mels;
+    let tok = S3TokenizerV2::load(config, &file).unwrap();
+    let mel_len = 5201;
+    let (codes, len) = tok.quantize(&vec![0.0; n_mels * mel_len], mel_len).unwrap();
+    let (_, golden) = read_npy_i32("v2_short_tail_code.npy");
+    assert_eq!(golden.len(), 1251);
+    assert_eq!(len, golden.len());
+    assert_eq!(codes, golden);
+}

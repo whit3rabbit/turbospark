@@ -938,8 +938,8 @@ impl S3GenFlow {
     }
 
     /// `S3Token2Mel.__call__` at batch-of-one exact lengths: prompt +
-    /// generated tokens and the length-matched prompt mel in, generated
-    /// mel frames out as rows `[2 * gen_tokens, num_mels]`.
+    /// generated tokens and the prompt mel in, the mel frames after the
+    /// prompt out as rows (`2 * gen_tokens`, one fewer for an odd prompt).
     #[allow(clippy::too_many_arguments)]
     pub fn infer(
         &mut self,
@@ -961,7 +961,10 @@ impl S3GenFlow {
         let mu = self.encode(prompt_token, speech_tokens)?;
         let total = mu.len() / mel;
         let prompt_len = prompt_feat.len() / mel;
-        if total != prompt_len + speech_tokens.len() * self.config.upsample_stride {
+        // `embed_ref` leaves an odd trailing mel frame on the prompt, so the
+        // prompt may be longer than twice its tokens; the reference takes
+        // the generated span as whatever follows it.
+        if prompt_len > total {
             return Err(SpeechError::Input {
                 why: format!(
                     "encoder produced {total} frames for a {}-frame prompt and {} tokens",

@@ -108,7 +108,7 @@ impl Parser {
         let start = self.index;
         while self.index < self.chars.len() {
             let c = self.chars[self.index];
-            if !(c.is_alphanumeric() || c == '_') {
+            if !(c.is_alphanumeric() || c == '_' || c == '-') {
                 break;
             }
             self.index += 1;
@@ -200,6 +200,8 @@ impl Parser {
         }
     }
 
+    /// A `<|"|>` string is RAW: the chat template writes the value between the
+    /// quote tokens with no escaping, so a backslash is only a backslash.
     fn gemma_string(&mut self) -> PResult<String> {
         self.consume("<|\"|>")?;
         let mut result = String::new();
@@ -208,13 +210,8 @@ impl Parser {
                 self.consume("<|\"|>")?;
                 return Ok(result);
             }
-            if self.chars[self.index] == '\\' && self.index + 1 < self.chars.len() {
-                self.index += 1;
-                result.push_str(&self.escaped_fragment()?);
-            } else {
-                result.push(self.chars[self.index]);
-                self.index += 1;
-            }
+            result.push(self.chars[self.index]);
+            self.index += 1;
         }
         Err(ToolCallParserError::Malformed)
     }

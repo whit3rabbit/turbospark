@@ -17,7 +17,7 @@ Word-level forced alignment of a known transcript against 16 kHz mono audio, por
 - `load` checks that tokenizer ids for `<|audio_pad|>`, `<|audio_start|>`, `<|audio_end|>`, `<timestamp>` match config.json [mod.rs:Qwen3ForcedAligner::load]
 - The head is loaded from `lm_head` with `classify_num` outputs and the base config's quant scheme [mod.rs:Qwen3ForcedAligner::load]
 - Japanese and Korean return `Unsupported` before any model work (no external segmenter) [mod.rs:Qwen3ForcedAligner::align_with_language, mod.rs:tokenize_alignment_text]
-- Words split on whitespace, CJK ideographs are one word each, apostrophes and alphanumerics stay in words, other punctuation splits, no words is an `Input` error [mod.rs:tokenize_alignment_text, mod.rs:is_cjk_char]
+- Words split on whitespace, CJK ideographs are one word each, apostrophes and alphanumerics stay in words, other punctuation is deleted ("well-known" is one word) except in Chinese, where it splits, no words is an `Input` error [mod.rs:tokenize_alignment_text, mod.rs:is_cjk_char]
 - Prompt must contain exactly one audio placeholder per encoder row and 2 timestamp markers per word, else `Input` error, encoder output must be a whole multiple of hidden_size [mod.rs:Qwen3ForcedAligner::align_with_language]
 - Time = class * 80 ms, repaired by longest nondecreasing subsequence (runs of <= 2 snap to nearest anchor, longer runs interpolate linearly, NaN excluded), then rounded to ms [mod.rs:fix_timestamps, mod.rs:round_millis]
 - Language names match `supported_languages` case-insensitively, default is "English" [mod.rs:Qwen3ForcedAligner::align]

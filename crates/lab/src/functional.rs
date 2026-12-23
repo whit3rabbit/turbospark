@@ -270,11 +270,26 @@ pub fn first_tool_call(
     Ok(decoder.finish().ok().and_then(take))
 }
 
+/// The ids before the first token this checkpoint stops on, which is all a
+/// real completion hands on. The worker decodes a fixed count, so without
+/// the cut a made-up later turn is judged as the reply.
+fn first_turn<'a>(tokenizer: &MfTokenizer, ids: &'a [i32]) -> &'a [i32] {
+    let end = ids
+        .iter()
+        .position(|id| tokenizer.stop_token_ids.contains(id));
+    &ids[..end.unwrap_or(ids.len())]
+}
+
 /// Judge one reply; returns pass and what was read.
 pub fn judge(check: &Check, tokenizer: &MfTokenizer, text: &str, ids: &[i32]) -> (bool, Value) {
+    let turn = first_turn(tokenizer, ids);
     match &check.expect {
         Expect::Answer(case) => {
-            let reply = crate::golden::visible_reply(text);
+            let reply = if turn.len() < ids.len() {
+                crate::golden::visible_reply(&tokenizer.decode(turn, false))
+            } else {
+                crate::golden::visible_reply(text)
+            };
             let answer: String = reply.answer.chars().take(120).collect();
             (
                 crate::golden::accepts(case, &reply.answer),
@@ -287,7 +302,7 @@ pub fn judge(check: &Check, tokenizer: &MfTokenizer, text: &str, ids: &[i32]) ->
                 PromptSource::TextFile(p) => std::fs::read_to_string(p).unwrap_or_default(),
                 _ => String::new(),
             };
-            match first_tool_call(tokenizer, &prompt, ids) {
+            match first_tool_call(tokenizer, &prompt, turn) {
                 Ok(Some((got, arguments, raw))) => (
                     call_matches(&got, &arguments, name, args),
                     json!({"answer": format!("{got} {raw}")}),
@@ -362,6 +377,83 @@ mod tests {
             "get_weather",
             &[]
         ));
+    }
+
+    /// The worker decodes a fixed count past the end of the turn. Whatever a
+    /// checkpoint stops on, text after it is not the answer.
+    #[test]
+    fn an_answer_is_read_up_to_the_tokenizers_own_stop_ids() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tokenizer/tests/fixtures");
+        let check = |accept: &str| Check {
+            id: "c".into(),
+            source: PromptSource::Corpus(1),
+            expect: Expect::Answer(Case {
+                id: "c".into(),
+                prompt: "p".into(),
+                accept: vec![accept.into()],
+            }),
+        };
+        for name in [
+            "ChatMLTokenizer",
+            "DeepseekTokenizer",
+            "FlintTokenizer",
+            "Gemma3Tokenizer",
+            "GemmaTokenizer",
+            "GlmTokenizer",
+            "HarmonyTokenizer",
+            "Inkling2Tokenizer",
+            "KimiK2Tokenizer",
+            "Llama3Tokenizer",
+            "Mistral5Tokenizer",
+            "MuseGlimmerTokenizer",
+            "MuseGlimmer15Tokenizer",
+            "Phi3Tokenizer",
+            "ZephyrTokenizer",
+        ] {
+            let t = MfTokenizer::load_from_dir(&fixtures.join(name)).unwrap();
+            assert!(!t.stop_token_ids.is_empty(), "{name}");
+            for &stop in &t.stop_token_ids {
+                let mut ids = t.encode("7", false);
+                ids.push(stop);
+                ids.extend(t.encode("391", false));
+                let text = t.decode(&ids, false);
+                let (first, read) = judge(&check("7"), &t, &text, &ids);
+                assert!(first, "{name} stop {stop}: {text:?} read as {read}");
+                let (later, read) = judge(&check("391"), &t, &text, &ids);
+                assert!(!later, "{name} stop {stop}: {text:?} read as {read}");
+            }
+        }
+    }
+
+    /// Mistral's call has no closing token: it ends at the stop token, and
+    /// what follows made it malformed. A call only a made-up later turn makes
+    /// is not the reply's.
+    #[test]
+    fn a_tool_call_is_read_up_to_the_stop_id() {
+        let dir = "../tokenizer/tests/fixtures/ZephyrTokenizer";
+        let t =
+            MfTokenizer::load_from_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir)).unwrap();
+        let check = Check {
+            id: "c".into(),
+            source: PromptSource::Corpus(1),
+            expect: Expect::Tool {
+                name: "get_weather",
+                args: vec![("city", "Oslo")],
+            },
+        };
+        let call = t.encode(
+            r#"[{"name": "get_weather", "arguments": {"city": "Oslo"}}]"#,
+            false,
+        );
+        let call = [&[t.tool_call_start_id][..], &call].concat();
+        let prose = t.encode("no", false);
+        let stop = [t.eos_id];
+        let judged = |parts: &[&[i32]]| judge(&check, &t, "", &parts.concat());
+        let (called, read) = judged(&[&call, &stop, &prose]);
+        assert!(called, "{read}");
+        let (later, read) = judged(&[&prose, &stop, &call, &stop]);
+        assert!(!later, "{read}");
+        assert_eq!(read["answer"], "no tool call");
     }
 
     #[test]

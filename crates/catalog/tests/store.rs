@@ -526,6 +526,139 @@ fn a_corrupt_record_reads_as_empty_rather_than_failing() {
     assert!(Store::new(&root).installed().is_empty());
 }
 
+/// A record that does not parse is set aside before a new one replaces it,
+/// so the rows it held can still be recovered.
+#[test]
+fn a_corrupt_record_is_set_aside_before_it_is_replaced() {
+    let root = temp_root("corrupt-kept");
+    std::fs::write(root.join("installed.json"), "{not json at all").unwrap();
+    let store = Store::new(&root);
+    store
+        .record(&row("new", &root.join("models/text/new.gturbo")))
+        .unwrap();
+    let on_disk: Vec<InstalledModel> =
+        serde_json::from_slice(&std::fs::read(root.join("installed.json")).unwrap()).unwrap();
+    assert_eq!(on_disk.len(), 1);
+    let kept: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            let name = path.file_name().unwrap().to_string_lossy();
+            name.starts_with("installed.json.corrupt-")
+        })
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(std::fs::read(&kept[0]).unwrap(), b"{not json at all");
+}
+
+/// A record that cannot be read is not an empty one: every write refuses
+/// rather than replacing it with only the row being written.
+#[test]
+fn a_record_that_cannot_be_read_is_never_replaced() {
+    let root = temp_root("unreadable-record");
+    let store = Store::new(&root);
+    let first = row("first", &root.join("models/text/first.gturbo"));
+    store.record(&first).unwrap();
+    let record = root.join("installed.json");
+    std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let second = row("second", &root.join("models/text/second.gturbo"));
+    assert!(store.record(&second).is_err());
+    assert!(store.forget("other").is_err());
+    assert!(store.forget_audio("other").is_err());
+
+    std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let on_disk: Vec<InstalledModel> =
+        serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+    assert_eq!(on_disk, vec![first]);
+}
+
+/// A lock file this user cannot write, as a pull run with `sudo` leaves,
+/// still locks. Refusing would fail every later install after its download.
+#[test]
+fn a_lock_file_owned_by_someone_else_does_not_stop_a_write() {
+    let root = temp_root("foreign-lock");
+    let lock = root.join("installed.json.lock");
+    std::fs::write(&lock, b"").unwrap();
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let store = Store::new(&root);
+    let model = row("m", &root.join("models/text/m.gturbo"));
+    store.record(&model).unwrap();
+    let on_disk: Vec<InstalledModel> =
+        serde_json::from_slice(&std::fs::read(root.join("installed.json")).unwrap()).unwrap();
+    assert_eq!(on_disk, vec![model]);
+}
+
+/// The app and the CLI write the record at the same time, as two installs
+/// that finish together do. No writer drops another's row. Threads stand in
+/// for processes: each write opens the lock file itself, and the lock belongs
+/// to that open file, so threads exclude each other just as processes do.
+#[test]
+fn concurrent_writers_keep_every_row() {
+    let root = temp_root("concurrent");
+    let store = Store::new(&root);
+    std::thread::scope(|scope| {
+        for writer in 0..8 {
+            let store = store.clone();
+            let models = root.join("models/text");
+            scope.spawn(move || {
+                for index in 0..10 {
+                    let alias = format!("m{writer}-{index}");
+                    let path = models.join(format!("{alias}.gturbo"));
+                    store.record(&row(&alias, &path)).unwrap();
+                    store.forget(&format!("absent-{alias}")).unwrap();
+                }
+            });
+        }
+    });
+    let on_disk: Vec<InstalledModel> =
+        serde_json::from_slice(&std::fs::read(root.join("installed.json")).unwrap()).unwrap();
+    assert_eq!(on_disk.len(), 80);
+}
+
+/// A trunk and a vision tower are both text rows keyed by alias, so one
+/// recorded under the other's alias would replace its row. The alias is
+/// refused both ways, in any location, while the other install is there. A
+/// row whose folder is gone does not hold the alias, and the same kind may
+/// always reinstall.
+#[test]
+fn an_alias_is_not_shared_by_a_trunk_and_a_vision_tower() {
+    use turbospark_catalog::InstallKind;
+    let root = temp_root("other-kind");
+    let store = Store::new(&root);
+    let trunk = store.install_path("llava");
+    let custom = root.join("elsewhere/tower");
+    for dir in [&trunk, &custom] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    store.record(&row("llava", &trunk)).unwrap();
+    let mut tower = row("tower", &custom);
+    tower.kind = Some("vision-tower".to_string());
+    store.record(&tower).unwrap();
+
+    let refused =
+        |alias: &str, kind: InstallKind| match store.refuse_alias_of_other_kind(alias, kind) {
+            Err(StoreError::Io(reason)) => reason,
+            other => panic!("{alias} as {kind:?}: {other:?}"),
+        };
+    let reason = refused("llava", InstallKind::VisionTower);
+    assert!(reason.contains(trunk.to_str().unwrap()), "{reason}");
+    let reason = refused("tower", InstallKind::Text);
+    assert!(reason.contains(custom.to_str().unwrap()), "{reason}");
+
+    let allowed = |alias: &str, kind: InstallKind| {
+        assert_eq!(store.refuse_alias_of_other_kind(alias, kind), Ok(()));
+    };
+    allowed("llava", InstallKind::Text);
+    allowed("tower", InstallKind::VisionTower);
+    allowed("new", InstallKind::VisionTower);
+    // Images and audio have their own namespaces.
+    allowed("llava", InstallKind::Image);
+    allowed("tower", InstallKind::Audio);
+    std::fs::remove_dir_all(&trunk).unwrap();
+    allowed("llava", InstallKind::VisionTower);
+}
+
 /// Because a corrupt record reads as empty, a write truncated by a crash
 /// would cost every install at the next `record`. So a write replaces the
 /// record through a rename and never rewrites it in place: a reader that
@@ -609,11 +742,13 @@ fn writing_the_record_leaves_no_temp_file_behind() {
     store.forget("a").unwrap();
     store.forget_audio("voice").unwrap();
 
-    let names: Vec<String> = std::fs::read_dir(&root)
+    let mut names: Vec<String> = std::fs::read_dir(&root)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(names, ["installed.json"]);
+    names.sort();
+    // The lock file stays: deleting it would let two writers lock two files.
+    assert_eq!(names, ["installed.json", "installed.json.lock"]);
 }
 
 /// **The order that matters.** An existing directory beats a recorded alias

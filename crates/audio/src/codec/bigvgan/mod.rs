@@ -20,6 +20,7 @@
 
 use turbospark_model_io::safetensors::SafetensorsFile;
 
+use crate::codec::conv::{load_bias, BiasMode};
 use crate::codec::wnconv::{load_f32_shaped, WnConv1d, WnConvTranspose1d};
 use crate::ops;
 use crate::{Result, SpeechError};
@@ -128,10 +129,15 @@ impl BigvganConfig {
                 .and_then(|v| v.as_str())
                 .unwrap_or("snakebeta")
                 .to_string(),
+            // No default, like the reference dataclass: a wrong guess
+            // loads and produces noise.
             snake_logscale: value
                 .get("snake_logscale")
                 .and_then(|v| v.as_bool())
-                .unwrap_or(false),
+                .ok_or_else(|| SpeechError::BadConfig {
+                    field: "snake_logscale".to_string(),
+                    why: "required".to_string(),
+                })?,
             use_bias_at_final: value
                 .get("use_bias_at_final")
                 .and_then(|v| v.as_bool())
@@ -290,6 +296,65 @@ pub struct Bigvgan {
     conv_post: WnConv1d,
 }
 
+/// A conv weight and its optional bias.
+type ConvWeights = (Vec<f32>, Option<Vec<f32>>);
+
+/// The weight of a conv stored with weight norm already folded, as
+/// `{prefix}.weight` in the torch layout (the Confucius4 conversion of
+/// `nvidia/bigvgan_v2_22khz_80band_256x`). `None` when the checkpoint has
+/// `weight_g`/`weight_v`. The torch layouts, `[out, in, K]` and for a
+/// transposed conv `[in, out, K]`, are the ones the convs hold.
+fn folded_conv(
+    file: &SafetensorsFile,
+    prefix: &str,
+    shape: [usize; 3],
+    out_ch: usize,
+) -> Result<Option<ConvWeights>> {
+    let name = format!("{prefix}.weight");
+    if file.contains_tensor(&format!("{prefix}.weight_v")) || !file.contains_tensor(&name) {
+        return Ok(None);
+    }
+    let weight = load_f32_shaped(file, &name, &shape)?;
+    let bias = load_bias(file, &format!("{prefix}.bias"), out_ch, BiasMode::Optional)?;
+    Ok(Some((weight, bias)))
+}
+
+/// A stride-1 conv in either stored form.
+fn load_conv(
+    file: &SafetensorsFile,
+    prefix: &str,
+    in_ch: usize,
+    out_ch: usize,
+    kernel: usize,
+    padding: usize,
+    dilation: usize,
+) -> Result<WnConv1d> {
+    match folded_conv(file, prefix, [out_ch, in_ch, kernel], out_ch)? {
+        Some((weight, bias)) => Ok(WnConv1d {
+            in_ch,
+            out_ch,
+            kernel,
+            stride: 1,
+            padding,
+            dilation,
+            groups: 1,
+            weight,
+            bias,
+        }),
+        None => WnConv1d::load(file, prefix, in_ch, out_ch, kernel, 1, padding, dilation, 1),
+    }
+}
+
+/// The 12 taps of an anti-aliasing filter, stored `[1, 12, 1]` (MLX) or
+/// `[1, 1, 12]` (torch).
+fn load_filter(file: &SafetensorsFile, name: &str) -> Result<Vec<f32>> {
+    let torch = file
+        .descriptor(name)
+        .is_some_and(|desc| desc.shape == [1, 1, 12]);
+    let shape = if torch { [1, 1, 12] } else { [1, 12, 1] };
+    load_f32_shaped(file, name, &shape)
+}
+
 impl Bigvgan {
     /// Opens a checkpoint directory with `config.json` plus
     /// `model.safetensors`.
@@ -328,19 +393,25 @@ impl Bigvgan {
                 why: format!("resblock {:?} not ported", config.resblock),
             });
         }
-        let conv_pre = WnConv1d::load(
+        let conv_pre = load_conv(
             file,
             "conv_pre",
             config.num_mels,
             config.upsample_initial_channel,
             7,
-            1,
             3,
-            1,
             1,
         )?;
         let mut ups = Vec::with_capacity(config.upsample_rates.len());
         let mut resblocks = Vec::new();
+        // Snake slopes are stored as logs only under `snake_logscale`.
+        let slopes = |raw: Vec<f32>| -> Vec<f32> {
+            if config.snake_logscale {
+                raw.into_iter().map(f32::exp).collect()
+            } else {
+                raw
+            }
+        };
         for (i, (&rate, &kernel)) in config
             .upsample_rates
             .iter()
@@ -349,15 +420,26 @@ impl Bigvgan {
         {
             let in_ch = config.upsample_initial_channel >> i;
             let out_ch = config.upsample_initial_channel >> (i + 1);
-            ups.push(WnConvTranspose1d::load_out_first(
-                file,
-                &format!("ups.{i}.0"),
-                in_ch,
-                out_ch,
-                kernel,
-                rate,
-                (kernel - rate) / 2,
-            )?);
+            let name = format!("ups.{i}.0");
+            let padding = (kernel - rate) / 2;
+            ups.push(
+                match folded_conv(file, &name, [in_ch, out_ch, kernel], out_ch)? {
+                    Some((weight, bias)) => WnConvTranspose1d {
+                        in_ch,
+                        out_ch,
+                        kernel,
+                        stride: rate,
+                        padding,
+                        output_padding: 0,
+                        groups: 1,
+                        weight,
+                        bias,
+                    },
+                    None => WnConvTranspose1d::load_out_first(
+                        file, &name, in_ch, out_ch, kernel, rate, padding,
+                    )?,
+                },
+            );
             // One AMPBlock per (kernel, dilation) pair per stage; the
             // stage output is the mean over its blocks. The reference
             // keeps all blocks in one flat list, so block `j` of stage
@@ -373,31 +455,27 @@ impl Bigvgan {
                 let mut convs1 = Vec::new();
                 let mut convs2 = Vec::new();
                 for (d_idx, &dilation) in d.iter().enumerate() {
-                    convs1.push(WnConv1d::load(
+                    convs1.push(load_conv(
                         file,
                         &format!("resblocks.{block}.convs1.{d_idx}"),
                         out_ch,
                         out_ch,
                         k,
-                        1,
                         ((k - 1) * dilation) / 2,
                         dilation,
-                        1,
                     )?);
-                    convs2.push(WnConv1d::load(
+                    convs2.push(load_conv(
                         file,
                         &format!("resblocks.{block}.convs2.{d_idx}"),
                         out_ch,
                         out_ch,
                         k,
-                        1,
                         (k - 1) / 2,
-                        1,
                         1,
                     )?);
                 }
-                // Each activation owns its own alpha/beta (checkpointed in
-                // log space), as in the reference's per-block list.
+                // Each activation owns its own alpha/beta, as in the
+                // reference's per-block list.
                 let mut activations = Vec::with_capacity(d.len() * 2);
                 for a in 0..d.len() * 2 {
                     let alpha_raw = load_f32_shaped(
@@ -411,18 +489,16 @@ impl Bigvgan {
                         &[out_ch],
                     )?;
                     activations.push(Activation1d {
-                        alpha: alpha_raw.iter().map(|v| v.exp()).collect(),
-                        beta: beta_raw.iter().map(|v| v.exp()).collect(),
+                        alpha: slopes(alpha_raw),
+                        beta: slopes(beta_raw),
                         channels: out_ch,
-                        up_filter: load_f32_shaped(
+                        up_filter: load_filter(
                             file,
                             &format!("resblocks.{block}.activations.{a}.upsample.filter"),
-                            &[1, 12, 1],
                         )?,
-                        down_filter: load_f32_shaped(
+                        down_filter: load_filter(
                             file,
                             &format!("resblocks.{block}.activations.{a}.downsample.lowpass.filter"),
-                            &[1, 12, 1],
                         )?,
                         kernel: 12,
                     });
@@ -439,18 +515,14 @@ impl Bigvgan {
         let alpha_raw = load_f32_shaped(file, "activation_post.act.alpha", &[last_ch])?;
         let beta_raw = load_f32_shaped(file, "activation_post.act.beta", &[last_ch])?;
         let activation_post = Activation1d {
-            alpha: alpha_raw.iter().map(|v| v.exp()).collect(),
-            beta: beta_raw.iter().map(|v| v.exp()).collect(),
+            alpha: slopes(alpha_raw),
+            beta: slopes(beta_raw),
             channels: last_ch,
-            up_filter: load_f32_shaped(file, "activation_post.upsample.filter", &[1, 12, 1])?,
-            down_filter: load_f32_shaped(
-                file,
-                "activation_post.downsample.lowpass.filter",
-                &[1, 12, 1],
-            )?,
+            up_filter: load_filter(file, "activation_post.upsample.filter")?,
+            down_filter: load_filter(file, "activation_post.downsample.lowpass.filter")?,
             kernel: 12,
         };
-        let conv_post = WnConv1d::load(file, "conv_post", last_ch, 1, 7, 1, 3, 1, 1)?;
+        let conv_post = load_conv(file, "conv_post", last_ch, 1, 7, 3, 1)?;
         Ok(Bigvgan {
             config,
             conv_pre,

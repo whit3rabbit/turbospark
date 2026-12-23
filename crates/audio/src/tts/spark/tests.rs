@@ -229,3 +229,22 @@ fn config_refuses_values_that_do_not_fit_their_fields() {
     let error = super::ModelConfig::from_json(&value).unwrap_err();
     assert!(error.to_string().contains("does not fit"), "{error}");
 }
+
+#[test]
+fn an_unlimited_token_budget_does_not_allocate_up_front() {
+    let traces = read_json("generate/traces.json");
+    let scenario = traces["scenarios"]
+        .as_array()
+        .expect("scenarios")
+        .iter()
+        .find(|s| s["name"] == "semantic_end")
+        .expect("semantic_end scenario");
+    let mut params: GenerateParams =
+        serde_json::from_value(scenario["params"].clone()).expect("params");
+    params.max_tokens = usize::MAX;
+    let generated = open_case(scenario["case"].as_str().unwrap())
+        .generate(&token_maps(), &ids(&scenario["prompt_ids"]), &params, 0)
+        .expect("generate");
+    assert_eq!(generated.tokens, ids(&scenario["tokens"]));
+    assert_eq!(generated.stopped_by, StopReason::SemanticEnd);
+}

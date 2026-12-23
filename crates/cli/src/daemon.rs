@@ -6,6 +6,8 @@ use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
+use crate::pid_identity::{pid_identity, PidIdentity, SERVER_BINARY_NAME};
+
 const API_KEY_ENV: &str = "TURBOSPARK_API_KEY";
 
 /// Locate the `turbospark-server` binary: adjacent to the current executable first,
@@ -111,22 +113,23 @@ pub fn is_pid_alive(_pid: i32) -> bool {
 }
 
 /// Read the pid file at `path` and report the pid only if that process is
-/// alive. Never touches the filesystem beyond the read, so read-only commands
-/// (`status`, `ps`) can use it without changing state.
-fn live_pid_at(path: &Path) -> Option<i32> {
+/// alive and is not known to be something else than the server. Never touches
+/// the filesystem beyond the read, so read-only commands (`status`, `ps`) can
+/// use it without changing state.
+fn live_pid_at(path: &Path, identity: impl Fn(i32) -> PidIdentity) -> Option<i32> {
     let text = fs::read_to_string(path).ok()?;
     let pid = text.trim().parse::<i32>().ok()?;
-    is_pid_alive(pid).then_some(pid)
+    (is_pid_alive(pid) && identity(pid) != PidIdentity::Other).then_some(pid)
 }
 
 /// The running daemon's pid, or `None`, WITHOUT cleaning up a stale pid file.
 /// Use this from read-only commands.
 pub fn live_pid() -> Option<i32> {
-    live_pid_at(&pid_file())
+    live_pid_at(&pid_file(), pid_identity)
 }
 
 /// Read the PID file, verifying whether the recorded process is alive. A dead
-/// pid deletes the pid and meta files, so only mutating paths (`start`,
+/// or reused pid deletes the pid and meta files, so only mutating paths (`start`,
 /// `stop`, the launcher) call this; read-only paths use [`live_pid`].
 pub fn get_running_pid() -> Option<i32> {
     let pid = live_pid();
@@ -306,8 +309,19 @@ fn survives_startup(mut child: std::process::Child) -> bool {
     exited.recv_timeout(Duration::from_millis(400)).is_err()
 }
 
-/// Start the server as a background daemon.
-pub fn start(args: &[String]) -> Result<(), String> {
+/// Whether the environment, which the server inherits, carries a key.
+fn api_key_in_environment() -> bool {
+    std::env::var_os(API_KEY_ENV).is_some_and(|key| !key.is_empty())
+}
+
+/// Start the server as a background daemon. Returns the pid of the server,
+/// or of the one that is already running.
+pub fn start(args: &[String]) -> Result<i32, String> {
+    start_in(args, None)
+}
+
+/// [`start`], with `dir` as the server's working directory.
+fn start_in(args: &[String], dir: Option<PathBuf>) -> Result<i32, String> {
     require_root()?;
     let run = run_dir();
     create_private_run_dir(&run)
@@ -318,7 +332,7 @@ pub fn start(args: &[String]) -> Result<(), String> {
 
     if let Some(pid) = get_running_pid() {
         crate::ui::note(&format!("the server is already running (pid {pid})"));
-        return Ok(());
+        return Ok(pid);
     }
 
     let logs = logs_dir();
@@ -335,6 +349,10 @@ pub fn start(args: &[String]) -> Result<(), String> {
 
     let mut cmd = Command::new(&server_bin);
     cmd.args(&server_args);
+    if let Some(dir) = &dir {
+        cmd.current_dir(dir);
+    }
+    let had_api_key = api_key.is_some() || api_key_in_environment();
     if let Some(api_key) = api_key {
         cmd.env(API_KEY_ENV, api_key);
     }
@@ -359,6 +377,9 @@ pub fn start(args: &[String]) -> Result<(), String> {
         "pid": pid,
         "port": port,
         "args": server_args,
+        // For `restart`. The key itself is never written down.
+        "hadApiKey": had_api_key,
+        "cwd": dir.or_else(|| std::env::current_dir().ok()),
     });
     let _ = write_private_file(meta_file(), meta.to_string().as_bytes());
 
@@ -385,7 +406,7 @@ pub fn start(args: &[String]) -> Result<(), String> {
     crate::ui::ok(&format!(
         "server started in the background on port {port} (pid {pid})"
     ));
-    Ok(())
+    Ok(pid)
 }
 
 /// Stop the background daemon if running.
@@ -406,6 +427,16 @@ pub fn stop() -> Result<(), String> {
         }
     };
 
+    // Only a process known to be the server is signalled. The files stay, so
+    // the user can still find it.
+    if pid_identity(pid) != PidIdentity::Server {
+        return Err(format!(
+            "process {pid}, recorded in {}, could not be verified as {SERVER_BINARY_NAME}; \
+             not stopping it",
+            pid_file().display()
+        ));
+    }
+
     #[cfg(unix)]
     {
         unsafe {
@@ -417,7 +448,8 @@ pub fn stop() -> Result<(), String> {
                 break;
             }
         }
-        if is_pid_alive(pid) {
+        // Asked again: the server can have ended and its pid been reused.
+        if is_pid_alive(pid) && pid_identity(pid) == PidIdentity::Server {
             unsafe {
                 libc::kill(pid, libc::SIGKILL);
             }
@@ -430,11 +462,90 @@ pub fn stop() -> Result<(), String> {
     Ok(())
 }
 
-/// Restart the background daemon.
+/// What a restart starts: the arguments, and the directory they are relative
+/// to when they are the old server's.
+#[derive(Debug, PartialEq)]
+struct RestartPlan {
+    args: Vec<String>,
+    dir: Option<PathBuf>,
+    /// The old server had a key and the new one will not.
+    drops_api_key: bool,
+}
+
+/// Plans a restart from the caller's arguments and the old server's record.
+/// Options given replace the old ones; `--api-key` alone only adds the key,
+/// which the record does not hold. An error means nothing should be stopped.
+fn restart_plan(
+    given: &[String],
+    meta: Option<&serde_json::Value>,
+    key_in_environment: bool,
+) -> Result<RestartPlan, String> {
+    let (options, key) = server_args_and_api_key(given);
+    let has_key = key.is_some() || key_in_environment;
+    let had_key = meta.and_then(|m| m["hadApiKey"].as_bool());
+    if !options.is_empty() {
+        return Ok(RestartPlan {
+            args: given.to_vec(),
+            dir: None,
+            drops_api_key: had_key == Some(true) && !has_key,
+        });
+    }
+    let mut args: Vec<String> = meta
+        .and_then(|m| m["args"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|a| a.as_str().map(str::to_string))
+        .collect();
+    if args.is_empty() {
+        return Err(
+            "there is nothing to restart: no options were given and no earlier server is \
+             recorded. Give them, for example `turbospark restart --model NAME`"
+                .to_string(),
+        );
+    }
+    let fix = format!(
+        "Give it again (`turbospark restart --api-key KEY`, or in {API_KEY_ENV}), or restart \
+         with all the options for a server without one"
+    );
+    match had_key {
+        _ if has_key => {}
+        Some(false) => {}
+        Some(true) => {
+            return Err(format!(
+                "the server uses an API key, which is not recorded. {fix}"
+            ))
+        }
+        None => {
+            return Err(format!(
+                "the server's record does not say whether it uses an API key. {fix}"
+            ))
+        }
+    }
+    args.extend_from_slice(given);
+    Ok(RestartPlan {
+        args,
+        dir: meta
+            .and_then(|m| m["cwd"].as_str())
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_dir()),
+        drops_api_key: false,
+    })
+}
+
+/// Restart the background daemon, with its old arguments when none are given.
 pub fn restart(args: &[String]) -> Result<(), String> {
+    require_root()?;
+    // Read and judged first: `stop` deletes the record.
+    let meta = fs::read_to_string(meta_file())
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    let plan = restart_plan(args, meta.as_ref(), api_key_in_environment())?;
+    if plan.drops_api_key {
+        crate::ui::note("the previous server used an API key; this one will not");
+    }
     stop()?;
     thread::sleep(Duration::from_millis(200));
-    start(args)
+    start_in(&plan.args, plan.dir).map(|_| ())
 }
 
 #[cfg(test)]
@@ -567,11 +678,64 @@ mod tests {
         child.wait().unwrap();
         fs::write(&path, format!("{dead}\n")).unwrap();
 
-        assert_eq!(live_pid_at(&path), None);
+        let as_server = |_| PidIdentity::Server;
+        assert_eq!(live_pid_at(&path, as_server), None);
         assert!(path.exists(), "a read-only lookup must not delete state");
 
-        fs::write(&path, format!("{}\n", std::process::id())).unwrap();
-        assert_eq!(live_pid_at(&path), Some(std::process::id() as i32));
+        let own = std::process::id() as i32;
+        fs::write(&path, format!("{own}\n")).unwrap();
+        assert_eq!(live_pid_at(&path, as_server), Some(own));
+        // Not proof that it is gone, so it still counts.
+        assert_eq!(live_pid_at(&path, |_| PidIdentity::Unknown), Some(own));
+        // This test process is alive, and is not the server.
+        assert_eq!(live_pid_at(&path, pid_identity), None);
+        assert!(path.exists(), "a read-only lookup must not delete state");
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_restart_reuses_the_record_only_when_no_options_are_given() {
+        let words = |text: &str| -> Vec<String> { text.split(' ').map(String::from).collect() };
+        let meta = |key: serde_json::Value| {
+            serde_json::json!({
+                "args": ["--model", "m", "--port", "9000"], "hadApiKey": key, "cwd": "/",
+            })
+        };
+        let (keyless, keyed, unsaid) = (
+            meta(false.into()),
+            meta(true.into()),
+            meta(serde_json::Value::Null),
+        );
+        let old = "--model m --port 9000";
+
+        let plan = restart_plan(&[], Some(&keyless), false).unwrap();
+        assert_eq!(plan.args, words(old));
+        assert_eq!(plan.dir, Some(PathBuf::from("/")));
+        assert!(!plan.drops_api_key);
+
+        // Options win, relative to where they were typed.
+        let given = words("--model other");
+        for (record, drops) in [(None, false), (Some(&keyless), false), (Some(&keyed), true)] {
+            let plan = restart_plan(&given, record, false).unwrap();
+            assert_eq!((plan.args, plan.dir), (given.clone(), None));
+            assert_eq!(plan.drops_api_key, drops);
+        }
+
+        for record in [&keyed, &unsaid] {
+            assert!(restart_plan(&[], Some(record), false).is_err());
+            assert_eq!(
+                restart_plan(&[], Some(record), true).unwrap().args,
+                words(old)
+            );
+            let key = words("--api-key k");
+            let plan = restart_plan(&key, Some(record), false).unwrap();
+            assert_eq!(plan.args, words("--model m --port 9000 --api-key k"));
+        }
+
+        let empty = serde_json::json!({"args": [], "hadApiKey": false});
+        for record in [None, Some(&empty)] {
+            assert!(restart_plan(&[], record, false).is_err());
+            assert!(restart_plan(&words("--api-key k"), record, false).is_err());
+        }
     }
 }

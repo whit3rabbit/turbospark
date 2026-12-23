@@ -520,3 +520,27 @@ fn raw_release_layout_intake_matches_the_converted_layout() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The reference pattern is `\s+` on either side of a CJK character, so
+/// the whole run goes, whatever kind of space it holds. Expected values
+/// come from running the pinned `_combine_text`.
+#[test]
+fn combine_text_drops_every_space_kind_next_to_cjk() {
+    assert_eq!(
+        super::combine_text(
+            "\u{7b2c}\u{4e00}\u{6bb5}\u{3002}\n\u{3000}\u{3000}\u{7b2c}\u{4e8c}\u{6bb5}",
+            None
+        ),
+        "\u{7b2c}\u{4e00}\u{6bb5}\u{3002}\u{7b2c}\u{4e8c}\u{6bb5}"
+    );
+    assert_eq!(super::combine_text("\u{6bb5}\u{a0}a", None), "\u{6bb5}a");
+    assert_eq!(super::combine_text("\u{6bb5} \u{3000}a", None), "\u{6bb5}a");
+    assert_eq!(
+        super::combine_text("a\u{a0} \u{3000}\u{6bb5}", None),
+        "a\u{6bb5}"
+    );
+    // Python's `\s` also covers the four ASCII separators.
+    assert_eq!(super::combine_text("a\u{1f}\u{6bb5}", None), "a\u{6bb5}");
+    // Away from CJK the run stays.
+    assert_eq!(super::combine_text("a\u{3000}b", None), "a\u{3000}b");
+}

@@ -47,6 +47,11 @@ fn bad(field: impl Into<String>, why: impl Into<String>) -> SpeechError {
     }
 }
 
+/// Largest decoder positional table a config may request (the pinned
+/// checkpoint uses 1024). No tensor carries this length, so nothing else
+/// stops a hostile `config.json` from sizing an allocation that aborts.
+const MAX_POSITIONS: usize = 1 << 16;
+
 impl CanaryConfig {
     /// Parses the checkpoint's `config.json`. Unsupported graph switches
     /// fail during open rather than silently selecting a similar but wrong
@@ -197,6 +202,12 @@ impl CanaryConfig {
             inner_size: usize_field(dec, "inner_size")?,
             max_sequence_length: usize_field(dec, "max_sequence_length")?,
         };
+        if decoder.max_sequence_length > MAX_POSITIONS {
+            return Err(bad(
+                "transf_decoder.max_sequence_length",
+                format!("must be at most {MAX_POSITIONS}"),
+            ));
+        }
         if decoder.hidden_size != hidden_size {
             return Err(bad(
                 "transf_decoder.hidden_size",

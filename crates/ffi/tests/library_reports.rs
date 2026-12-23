@@ -967,3 +967,180 @@ fn a_library_linked_off_its_drive_refuses_resolve_as_a_plain_capped_sentence() {
     assert!(bucket(&report, "not_connected").is_empty(), "{report}");
     assert!(bucket(&report, "installed").is_empty(), "{report}");
 }
+
+// ------------------------------------------------------------- opening audio
+
+/// What opening an audio session did: its status, its error, and every kind 1
+/// progress event it reported.
+#[cfg(target_os = "macos")]
+struct Opened {
+    code: c_int,
+    error: String,
+    events: Vec<String>,
+}
+
+#[cfg(target_os = "macos")]
+fn open_audio(path: &Path, options: Value) -> Opened {
+    use std::os::raw::c_void;
+    unsafe extern "C" fn collect(
+        userdata: *mut c_void,
+        kind: c_int,
+        json: *const c_char,
+        length: usize,
+        _: *const f32,
+        _: usize,
+    ) {
+        assert_eq!(kind, 1);
+        let json = std::slice::from_raw_parts(json.cast::<u8>(), length);
+        (*userdata.cast::<Vec<String>>()).push(String::from_utf8(json.to_vec()).unwrap());
+    }
+    let mut events: Vec<String> = Vec::new();
+    let mut session = ptr::null_mut();
+    let (path, options) = (c(path.to_str().unwrap()), c(&options.to_string()));
+    let code = unsafe {
+        turbospark_ffi::ts_audio_session_open_cancellable(
+            path.as_ptr(),
+            options.as_ptr(),
+            ptr::null(),
+            Some(collect),
+            (&mut events as *mut Vec<String>).cast(),
+            &mut session,
+        )
+    };
+    // Every file these tests open is a hole, so nothing may load.
+    assert_ne!(code, abi::TS_OK);
+    assert!(session.is_null());
+    Opened {
+        code,
+        error: last_error(),
+        events,
+    }
+}
+
+/// The bytes of an install in a library are hashed before it is opened, as
+/// This Mac's are. The fixture passes the quick check and fails the hash.
+#[cfg(target_os = "macos")]
+#[test]
+fn opening_a_library_audio_install_verifies_its_bytes() {
+    let fx = Fixture::new("audio-open");
+    let profile = audio_profile();
+    let alias = profile.identity.alias.clone();
+    let root = audio_library(&fx.volume("T7"), "Studio", &profile);
+    let path = root.join("audio").join(format!("{alias}.gturbo"));
+    let options = json!({"task": profile.identity.task});
+    let refused = |path: &Path, wanted: &str| {
+        let opened = open_audio(path, options.clone());
+        assert_eq!(opened.code, abi::TS_ERR_INVALID_ARGUMENT);
+        assert!(opened.error.contains(wanted), "{}", opened.error);
+        opened
+    };
+
+    let identity = serde_json::to_value(&profile.identity).unwrap();
+    assert_eq!(
+        resolve(&identity).ok().text.as_deref(),
+        Some(path.to_str().unwrap())
+    );
+    let opened = refused(&path, "SHA-256");
+    assert!(
+        opened.events.iter().any(|e| e.contains("\"verifying\"")),
+        "{:?}",
+        opened.events
+    );
+
+    // Another spelling of the same folder is the same install.
+    let link = fx.base.join("link");
+    symlink(&path, &link).unwrap();
+    refused(&link, "SHA-256");
+    refused(&path.join("../").join(path.file_name().unwrap()), "SHA-256");
+
+    // Nor does an add-on slot skip it: a local folder with a library install
+    // as its VAE.
+    let local = fx.base.join("local");
+    fs::create_dir_all(&local).unwrap();
+    let vae = json!({"task": profile.identity.task, "vae": path});
+    let opened = open_audio(&local, vae);
+    assert!(opened.error.contains("SHA-256"), "{}", opened.error);
+
+    // A row an older writer stripped of its library still owns the folder.
+    let mut rows = fx.recorded();
+    for key in ["library", "relative_path"] {
+        rows[0].as_object_mut().unwrap().remove(key);
+    }
+    fx.write_installed(rows);
+    refused(&path, "SHA-256");
+
+    // Damage the quick check already sees must not make it a local folder.
+    fs::remove_file(path.join("audio-receipt.json")).unwrap();
+    refused(&path, "receipt");
+}
+
+/// A library's audio row with no catalog profile is refused, as a folder of
+/// This Mac's audio store is, and so is a link planted at its place.
+#[cfg(target_os = "macos")]
+#[test]
+fn opening_an_unknown_or_linked_library_audio_install_is_refused() {
+    let fx = Fixture::new("audio-open-unknown");
+    let profile = audio_profile();
+    let alias = profile.identity.alias.clone();
+    let mut unknown = audio_row(&profile);
+    unknown.alias = "not-in-the-catalog".to_string();
+    unknown.relative_path = PathBuf::from("audio/not-in-the-catalog.gturbo");
+    let root = library_on(
+        &fx.volume("T7"),
+        ID,
+        "Studio",
+        vec![audio_row(&profile), unknown],
+    );
+    audio_install(&root, &profile);
+    fs::create_dir_all(root.join("audio/not-in-the-catalog.gturbo")).unwrap();
+    add(&fx.volume("T7"));
+    let options = json!({"task": profile.identity.task});
+
+    let opened = open_audio(
+        &root.join("audio/not-in-the-catalog.gturbo"),
+        options.clone(),
+    );
+    assert!(
+        opened.error.contains("not in the pinned catalog"),
+        "{}",
+        opened.error
+    );
+
+    let path = root.join("audio").join(format!("{alias}.gturbo"));
+    let elsewhere = fx.base.join("elsewhere");
+    fs::rename(&path, &elsewhere).unwrap();
+    symlink(&elsewhere, &path).unwrap();
+    let opened = open_audio(&path, options);
+    assert!(
+        opened.error.contains("must not be a symlink"),
+        "{}",
+        opened.error
+    );
+}
+
+/// A folder no install owns is still a local model: no hashing, and the
+/// loader's own answer, with a library connected or not.
+#[cfg(target_os = "macos")]
+#[test]
+fn opening_a_local_audio_folder_is_not_verified() {
+    let fx = Fixture::new("audio-open-local");
+    let profile = audio_profile();
+    let alias = profile.identity.alias.clone();
+    // The same files as an install, outside any store.
+    audio_install(&fx.base.join("mine"), &profile);
+    let local = fx.base.join(format!("mine/audio/{alias}.gturbo"));
+    let options = json!({"task": profile.identity.task});
+    let alone = open_audio(&local, options.clone());
+    let root = audio_library(&fx.volume("T7"), "Studio", &profile);
+
+    // A folder in the library's audio folder that no row lists is local too.
+    let unlisted = root.join("audio/unlisted.gturbo");
+    fs::create_dir_all(&unlisted).unwrap();
+    for path in [&local, &unlisted] {
+        let opened = open_audio(path, options.clone());
+        assert!(opened.events.is_empty(), "{:?}", opened.events);
+        assert!(!opened.error.contains("SHA-256"), "{}", opened.error);
+        assert!(!opened.error.contains("pinned"), "{}", opened.error);
+    }
+    assert_eq!(open_audio(&local, options).error, alone.error);
+}

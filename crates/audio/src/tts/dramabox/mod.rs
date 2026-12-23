@@ -57,7 +57,9 @@ mod tests;
 
 /// The nonverbal keyword durations, ported as whole-word
 /// case-insensitive literal matches (the reference `\b`-anchored
-/// alternations expanded to their literal variants).
+/// alternations expanded to their literal variants). `steadies?` and
+/// `catches?` there make the final `s` optional, not the `es`, so "steady
+/// himself" and "catch his breath" score nothing.
 const NONVERBAL_PATTERNS: &[(&str, f32)] = &[
     ("sigh", 0.8),
     ("sighs", 0.8),
@@ -105,13 +107,9 @@ const NONVERBAL_PATTERNS: &[(&str, f32)] = &[
     ("gulps", 0.5),
     ("swallow", 0.5),
     ("swallows", 0.5),
-    ("steady himself", 1.0),
     ("steadies himself", 1.0),
-    ("steady herself", 1.0),
     ("steadies herself", 1.0),
-    ("catch his breath", 1.0),
     ("catches his breath", 1.0),
-    ("catch her breath", 1.0),
     ("catches her breath", 1.0),
     ("compose himself", 0.8),
     ("composes himself", 0.8),
@@ -127,16 +125,83 @@ const NONVERBAL_PATTERNS: &[(&str, f32)] = &[
     ("wipes his eyes", 0.5),
     ("wipe her eyes", 0.5),
     ("wipes her eyes", 0.5),
+    ("draw his sword", 0.5),
+    ("draws his sword", 0.5),
+    ("draw her sword", 0.5),
+    ("draws her sword", 0.5),
+    ("draw a sword", 0.5),
+    ("draws a sword", 0.5),
+    ("take a drag", 0.5),
+    ("takes a drag", 0.5),
+    ("take a swig", 0.5),
+    ("takes a swig", 0.5),
+    ("take a sip", 0.5),
+    ("takes a sip", 0.5),
+    ("take a drink", 0.5),
+    ("takes a drink", 0.5),
+    ("clear his throat", 0.5),
+    ("clears his throat", 0.5),
+    ("clear her throat", 0.5),
+    ("clears her throat", 0.5),
+    ("voice break", 0.5),
+    ("voice breaks", 0.5),
+    ("voice crack", 0.5),
+    ("voice cracks", 0.5),
+    ("voice tremble", 0.5),
+    ("voice trembles", 0.5),
+    ("voice drop", 0.5),
+    ("voice drops", 0.5),
+    ("voice rise", 0.5),
+    ("voice rises", 0.5),
 ];
 
+/// `lets? the .{1,20} hang` and `lets? .{1,20} sink in`, one second each:
+/// the opening words (either verb form) and the closing ones, with 1 to 20
+/// characters of anything but a newline between them.
+const GAP_PATTERNS: &[([&str; 2], &str)] = &[
+    (["let the ", "lets the "], " hang"),
+    (["let ", "lets "], " sink in"),
+];
+
+fn count_gap_occurrences(lower: &str, opens: &[&str; 2], close: &str) -> usize {
+    let bounded = |c: Option<char>| !c.is_some_and(|c| c.is_ascii_alphanumeric());
+    let mut count = 0;
+    let mut start = 0;
+    while start < lower.len() {
+        let rest = &lower[start..];
+        let open = opens.iter().find(|open| rest.starts_with(**open));
+        let open = open.filter(|_| bounded(lower[..start].chars().next_back()));
+        let end = open.and_then(|open| {
+            // The longest gap wins, as in the greedy reference match.
+            rest[open.len()..]
+                .char_indices()
+                .take(21)
+                .take_while(|&(_, c)| c != '\n')
+                .skip(1)
+                .filter_map(|(gap, _)| {
+                    let end = open.len() + gap + close.len();
+                    (rest[open.len() + gap..].starts_with(close)
+                        && bounded(rest[end..].chars().next()))
+                    .then_some(start + end)
+                })
+                .last()
+        });
+        count += usize::from(end.is_some());
+        start = end.unwrap_or(start + rest.chars().next().map_or(1, char::len_utf8));
+    }
+    count
+}
+
 /// The laugh verb base durations (the reference alternation groups
-/// expanded to literal stems the matcher treats as prefixes).
-const LAUGH_VERBS: &[(&str, f32)] = &[
-    ("laugh", 1.5),
-    ("cackle", 1.5),
-    ("chuckle", 1.0),
-    ("giggle", 1.0),
-    ("snicker", 0.8),
+/// expanded to their literal variants). "cruel laugh" adds to the plain
+/// "laugh" it contains, and `cru?el` also takes the misspelling.
+const LAUGH_VERBS: &[(&[&str], f32)] = &[
+    (&["laugh", "laughs", "laughed", "laughing"], 1.5),
+    (&["cackle", "cackles", "cackled", "cackling"], 1.5),
+    (&["chuckle", "chuckles", "chuckled", "chuckling"], 1.0),
+    (&["giggle", "giggles", "giggled", "giggling"], 1.0),
+    (&["snicker", "snickers", "snickered", "snickering"], 0.8),
+    (&["cruel laugh", "crel laugh"], 1.5),
 ];
 
 fn count_word_occurrences(lower_text: &str, needle: &str) -> usize {
@@ -184,39 +249,29 @@ const LONG_LAUGH_MODIFIERS: &[&str] = &[
 ];
 
 fn laugh_context_multiplier(context: &str) -> f32 {
-    // `^\s*(?:[a-z]+ly )?(modifier)`: one optional "-ly" word then a
-    // modifier at the start.
+    // `^\s*(?:[a-z]+ly )?(modifier)`: a modifier at the start, directly or
+    // after one "-ly" word. Most modifiers end in "ly" themselves, so the
+    // word is only skipped when it is not the modifier. The pattern has no
+    // word boundary after the modifier.
     let context = context.trim_start();
-    for modifier in SHORT_LAUGH_MODIFIERS {
-        if context_starts_with_word(context, modifier) {
-            return 0.4;
-        }
+    let after_adverb = context.split_once(' ').and_then(|(word, rest)| {
+        let adverb =
+            word.len() > 2 && word.ends_with("ly") && word.chars().all(|c| c.is_ascii_lowercase());
+        adverb.then_some(rest)
+    });
+    let starts = |modifiers: &[&str]| {
+        modifiers.iter().any(|modifier| {
+            context.starts_with(modifier)
+                || after_adverb.is_some_and(|rest| rest.starts_with(modifier))
+        })
+    };
+    if starts(SHORT_LAUGH_MODIFIERS) {
+        0.4
+    } else if starts(LONG_LAUGH_MODIFIERS) || context.starts_with("between phrases") {
+        1.2
+    } else {
+        1.0
     }
-    for modifier in LONG_LAUGH_MODIFIERS {
-        if context_starts_with_word(context, modifier) {
-            return 1.2;
-        }
-    }
-    1.0
-}
-
-/// `context.startswith(modifier + word boundary)` after the optional
-/// "-ly" adverb the regex allows.
-fn context_starts_with_word(context: &str, modifier: &str) -> bool {
-    let mut rest = context;
-    // Optionally skip one "[a-z]+ly " adverb.
-    if let Some(space) = rest.find(' ') {
-        let word = &rest[..space];
-        if word.ends_with("ly") && word.len() > 2 && word.chars().all(|c| c.is_ascii_lowercase()) {
-            rest = rest[space + 1..].trim_start();
-        }
-    }
-    if let Some(stripped) = rest.strip_prefix(modifier) {
-        if stripped.is_empty() || !stripped.chars().next().unwrap().is_ascii_alphanumeric() {
-            return true;
-        }
-    }
-    false
 }
 
 /// `_estimate_nonverbal_duration` plus the contextual laugh terms.
@@ -228,16 +283,12 @@ pub fn estimate_nonverbal_duration(text: &str) -> f32 {
     for (pattern, duration) in NONVERBAL_PATTERNS {
         extra += duration * count_word_occurrences(&lower, pattern) as f32;
     }
+    for (opens, close) in GAP_PATTERNS {
+        extra += count_gap_occurrences(&lower, opens, close) as f32;
+    }
     // Laugh verbs with the contextual multiplier.
-    for (stem, base) in LAUGH_VERBS {
-        let variants: &[&str] = match *stem {
-            "laugh" => &["laugh", "laughs", "laughed", "laughing"],
-            "cackle" => &["cackle", "cackles", "cackled", "cackling"],
-            "chuckle" => &["chuckle", "chuckles", "chuckled", "chuckling"],
-            "giggle" => &["giggle", "giggles", "giggled", "giggling"],
-            _ => &["snicker", "snickers", "snickered", "snickering"],
-        };
-        for variant in variants {
+    for (variants, base) in LAUGH_VERBS {
+        for variant in *variants {
             let mut start = 0;
             while let Some(found) = lower[start..].find(variant) {
                 let begin = start + found;
@@ -255,8 +306,10 @@ pub fn estimate_nonverbal_duration(text: &str) -> f32 {
                         .map(|c| c.is_ascii_alphanumeric())
                         .unwrap_or(false);
                 if before_ok && after_ok {
-                    let context_end = (end + 40).min(lower.len());
-                    extra += base * laugh_context_multiplier(&lower[end..context_end]);
+                    // 40 characters, not bytes: a curly quote or an accent
+                    // can sit across byte 40.
+                    let context: String = lower[end..].chars().take(40).collect();
+                    extra += base * laugh_context_multiplier(&context);
                 }
                 start = begin + 1;
             }

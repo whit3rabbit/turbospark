@@ -1045,3 +1045,63 @@ fn a_moved_root_that_is_the_home_is_this_mac() {
     assert!(imported.view.record.is_internal());
     assert_eq!(snapshot(&fresh.home), BTreeMap::new());
 }
+
+/// Installs from before modality folders sit flat in the models folder, and
+/// an import keeps them there. They delete and move like any other install
+/// of the library, as they did while the store was This Mac.
+#[test]
+fn flat_installs_of_an_imported_store_delete_and_move() {
+    let fx = Fixture::new();
+    let moved = moved_store(&fx.on_t7(), &fx.custom());
+    let flat = |name: &str| moved.models.join(name);
+    for name in ["old.gturbo", "eyes.gturbo-vision", "gone.gturbo"] {
+        install_files(&flat(name));
+    }
+    let tower = Some(EntryKind::VisionTower.as_str());
+    for (alias, name, kind) in [
+        ("old", "old.gturbo", None),
+        ("eyes", "eyes.gturbo-vision", tower),
+        ("gone", "gone.gturbo", None),
+    ] {
+        record_moved(&moved, row(alias, ModelModality::Text, flat(name), kind));
+    }
+    let id = fx.import(&moved.root).unwrap().view.record.id;
+    let store = fx.store();
+    let recorded = |alias: &str| store.read_rows().iter().any(|row| row.alias == alias);
+    let in_marker = |alias: &str| {
+        let marker = LibraryMarker::read(&moved.models).unwrap().unwrap();
+        marker.models.iter().any(|row| row.alias == alias)
+    };
+
+    store
+        .delete_install(&format!("{id}:text/old"), &fx.env)
+        .unwrap();
+    assert!(!flat("old.gturbo").exists());
+    assert!(!recorded("old") && !in_marker("old"));
+    // The neighbours are untouched.
+    assert!(flat("gone.gturbo/config.json").is_file());
+
+    let outcome = crate::library::move_install(
+        &store,
+        &format!("{id}:text/eyes"),
+        crate::library::INTERNAL_LIBRARY_ID,
+        &fx.env,
+        u64::MAX,
+        &|_, _| {},
+        &std::sync::atomic::AtomicBool::new(false),
+    );
+    assert_eq!(outcome, Ok(crate::library::MoveOutcome::Moved));
+    assert!(!flat("eyes.gturbo-vision").exists());
+    assert!(store
+        .vision_install_path("eyes")
+        .join("config.json")
+        .is_file());
+    assert!(recorded("eyes") && !in_marker("eyes"));
+
+    // A flat install whose folder is gone is forgotten.
+    fs::remove_dir_all(flat("gone.gturbo")).unwrap();
+    store
+        .delete_install(&format!("{id}:text/gone"), &fx.env)
+        .unwrap();
+    assert!(!recorded("gone") && !in_marker("gone"));
+}

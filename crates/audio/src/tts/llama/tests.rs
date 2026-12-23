@@ -401,3 +401,18 @@ fn special_token_constants_match_the_reference() {
     assert_eq!(super::END_OF_AUDIO, 128262);
     assert_eq!(super::AUDIO_OFFSET, 128266);
 }
+
+#[test]
+fn an_unlimited_token_budget_does_not_allocate_up_front() {
+    let traces = read_json(&testdata("generate/traces.json"));
+    let scenario = &traces["scenarios"][0];
+    let params = scenario_params(
+        usize::MAX,
+        scenario["repetition_penalty"].as_f64().expect("penalty") as f32,
+    );
+    let (tokens, stopped_by) = generate_model()
+        .generate_tokens_from_prompt(&i32_vec(&traces["prompt"]), &params, 0)
+        .expect("generate");
+    assert_eq!(tokens, i32_vec(&scenario["generated"]));
+    assert_eq!(stopped_by, StopReason::EndOfSpeech);
+}

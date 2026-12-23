@@ -63,7 +63,7 @@ use std::time::{Duration, Instant};
 use turbospark_server::observe::ServerObserver;
 
 use crate::server_idle::{IdlePolicy, IdleSweep};
-use crate::server_registry::{EventRing, LiveRegistry};
+use crate::server_registry::{DetachOutcome, EventRing, LiveRegistry};
 use crate::session::SessionCore;
 
 const SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(1);
@@ -514,10 +514,20 @@ impl Server {
         if let Some(enabled) = self.prefix_reuse {
             core.set_prefix_reuse_for_server(enabled);
         }
+        let aliases = catalog::Store::default_store()
+            .map(|store| {
+                store_aliases(
+                    store.installed(),
+                    std::path::Path::new(&core.info.model_path),
+                    |alias| alias == model_id || self.registry.exact_model(alias).is_some(),
+                )
+            })
+            .unwrap_or_default();
         let model: Arc<dyn turbospark_server::ChatModel> =
-            Arc::new(crate::server_model::FfiChatModel::new(
+            Arc::new(crate::server_model::FfiChatModel::new_with_aliases(
                 Arc::clone(&core),
                 model_id,
+                aliases,
                 self.guardrails,
                 self.default_system.clone(),
                 self.default_reasoning,
@@ -563,7 +573,7 @@ impl Server {
                     ))
                 }
             };
-            let model = turbospark_server::open_embedding_model(&dir, model_arg.to_string())
+            let model = turbospark_server::open_embedding_model(&dir, model_arg.trim().to_string())
                 .map_err(|e| {
                     format!("failed to open embedding model from {}: {e}", dir.display())
                 })?;
@@ -589,11 +599,11 @@ impl Server {
         }
     }
 
-    /// Removes a model by id, releasing this server's reference to it.
-    /// Returns whether one was attached under that id.
-    pub(crate) fn detach(&self, id: &str) -> bool {
-        let removed = self.registry.detach(id);
-        if removed {
+    /// Removes a model by id, releasing this server's reference to it, unless
+    /// a request is still using it.
+    pub(crate) fn detach(&self, id: &str) -> DetachOutcome {
+        let outcome = self.registry.detach(id);
+        if outcome == DetachOutcome::Detached {
             ServerObserver::record(
                 &*self.events,
                 turbospark_server::observe::ServerEvent::ModelDetached {
@@ -602,7 +612,7 @@ impl Server {
                 },
             );
         }
-        removed
+        outcome
     }
 
     pub(crate) fn set_idle_policy(&self, policy: IdlePolicy) -> Result<(), String> {
@@ -778,6 +788,29 @@ pub(crate) unsafe fn borrow<'a>(ptr: *const Server) -> Result<&'a Server, String
         .ok_or_else(|| "server must not be null".to_string())
 }
 
+/// The store aliases of the install at `model_path`, for a host attach that
+/// names it by folder. Suggestions and the request loader use the alias, so
+/// without it a request for the alias opens the attached install again.
+///
+/// `taken` are identities already attached: an alias is a convenience, and a
+/// clash must not refuse the attach.
+fn store_aliases(
+    installed: std::collections::BTreeMap<String, catalog::InstalledModel>,
+    model_path: &std::path::Path,
+    taken: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let real = std::fs::canonicalize(model_path).ok();
+    let same = |path: &std::path::Path| {
+        path == model_path || (real.is_some() && std::fs::canonicalize(path).ok() == real)
+    };
+    installed
+        .into_values()
+        .filter(|row| row.effective_modality() == catalog::ModelModality::Text)
+        .filter(|row| same(&row.path) && !taken(&row.alias))
+        .map(|row| row.alias)
+        .collect()
+}
+
 /// Opens installed models for requests that named one, on a host that opted
 /// in to request-triggered loading.
 ///
@@ -800,6 +833,10 @@ struct HostLoader {
     default_system: Option<String>,
     default_reasoning: tokenizer::ReasoningEffort,
     single_flight: SingleFlight,
+    /// Held from the room check to the attach, so requests for different
+    /// models cannot all pass the check and then open at once.
+    #[cfg(target_os = "macos")]
+    opens: std::sync::Mutex<()>,
 }
 
 impl HostLoader {
@@ -821,6 +858,8 @@ impl HostLoader {
             default_system,
             default_reasoning,
             single_flight: SingleFlight::default(),
+            #[cfg(target_os = "macos")]
+            opens: std::sync::Mutex::new(()),
         }
     }
 
@@ -830,6 +869,29 @@ impl HostLoader {
     ) -> turbospark_server::registry::LoadOutcome {
         #[cfg(target_os = "macos")]
         {
+            let _one_open = self.opens.lock().unwrap_or_else(|p| p.into_inner());
+            // An open can outlast the server. The ones queued behind it have
+            // nobody left to answer.
+            if self.stopping.load(Ordering::Acquire) {
+                return turbospark_server::registry::LoadOutcome::Refused(
+                    turbospark_server::registry::LoadRefusal::OpenFailed {
+                        detail: "the server is stopping".to_string(),
+                    },
+                );
+            }
+            // The wait can be a whole open long, and a host may have attached
+            // this install meanwhile.
+            if let Some(model) = self.registry.exact_model(&row.alias) {
+                return turbospark_server::registry::LoadOutcome::Loaded(model);
+            }
+            if let Err(error) = self
+                .registry
+                .check_room(|| crate::open::committed_floor(&row.path).unwrap_or(0))
+            {
+                return turbospark_server::registry::LoadOutcome::Refused(attach_error_to_refusal(
+                    error,
+                ));
+            }
             let path = row.path.to_string_lossy().into_owned();
             let options = crate::wire::OpenOptions {
                 prefix_reuse: self.prefix_reuse,
@@ -1387,6 +1449,7 @@ mod single_flight_tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_request_loaded_model_takes_the_servers_prefix_reuse() {
+        let _serial = crate::heavy::serial_test_lock();
         let dir = std::env::temp_dir().join(format!(
             "turbospark-ffi-request-load-{}",
             std::process::id()
@@ -1453,6 +1516,126 @@ mod single_flight_tests {
         assert!(reused(Some(true)) > 0);
         assert!(reused(None) > 0, "null keeps the open-time default");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A limit is there to keep a model out of memory, so it has to be read
+    /// before the open. Neither install below can open, so an answer that
+    /// names the limit was given without trying.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_full_server_refuses_a_request_load_before_opening_it() {
+        use crate::server_registry::ResidencyPolicy;
+        let dir =
+            std::env::temp_dir().join(format!("turbospark-ffi-full-server-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tokenizer =
+            include_str!("../../tokenizer/tests/fixtures/ChatMLTokenizer/tokenizer.json");
+        repack::build_synthetic_internvl_install(&dir, tokenizer, 2, "tiny-internvl")
+            .expect("the synthetic install builds");
+        std::fs::remove_file(dir.join("tokenizer.json")).unwrap();
+
+        let refusal = |policy, attached: bool, path: std::path::PathBuf| {
+            let registry = Arc::new(LiveRegistry::with_policy(policy));
+            if attached {
+                let tokenizer_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../tokenizer/tests/fixtures/ChatMLTokenizer");
+                let tokenizer = tokenizer::MfTokenizer::load_from_dir(&tokenizer_dir).unwrap();
+                registry
+                    .attach(
+                        Arc::new(turbospark_server::ScriptedChatModel::new(
+                            tokenizer,
+                            4096,
+                            Vec::new(),
+                        )),
+                        ModelResidency::host(),
+                    )
+                    .unwrap();
+            }
+            let loader = super::HostLoader::new(
+                registry,
+                Arc::new(crate::server_registry::EventRing::default()),
+                Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                turbospark_server::GuardrailConfig::default(),
+                None,
+                None,
+                tokenizer::ReasoningEffort::Off,
+            );
+            let mut row = installed_rows_for_identity_test()
+                .remove("a-model")
+                .unwrap();
+            row.path = path;
+            match loader.open_installed(row) {
+                LoadOutcome::Refused(why) => why,
+                _ => panic!("an install that cannot open was not refused"),
+            }
+        };
+
+        let one_model = ResidencyPolicy {
+            max_models: 1,
+            max_bytes: u64::MAX,
+        };
+        let why = refusal(one_model, true, "/nonexistent/other.gturbo".into());
+        assert!(
+            matches!(&why, LoadRefusal::OpenFailed { detail } if detail.contains("limit of 1")),
+            "{why:?}"
+        );
+        let few_bytes = ResidencyPolicy {
+            max_models: 8,
+            max_bytes: 1,
+        };
+        let why = refusal(few_bytes, false, dir.clone());
+        assert!(
+            matches!(
+                why,
+                LoadRefusal::DoesNotFit {
+                    ceiling_bytes: 1,
+                    ..
+                }
+            ),
+            "{why:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Request opens queue behind each other, so a host can attach the same
+    /// install while one waits. The request then takes that model.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_model_attached_while_a_request_load_queued_is_used() {
+        let tokenizer_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tokenizer/tests/fixtures/ChatMLTokenizer");
+        let tokenizer = tokenizer::MfTokenizer::load_from_dir(&tokenizer_dir).unwrap();
+        let registry = Arc::new(LiveRegistry::default());
+        let id = registry
+            .attach(
+                Arc::new(turbospark_server::ScriptedChatModel::new(
+                    tokenizer,
+                    4096,
+                    Vec::new(),
+                )),
+                ModelResidency::host(),
+            )
+            .unwrap();
+        let loader = super::HostLoader::new(
+            registry,
+            Arc::new(crate::server_registry::EventRing::default()),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            turbospark_server::GuardrailConfig::default(),
+            None,
+            None,
+            tokenizer::ReasoningEffort::Off,
+        );
+        let mut row = installed_rows_for_identity_test()
+            .remove("a-model")
+            .unwrap();
+        row.alias = id.clone();
+        row.path = "/nonexistent/other.gturbo".into();
+        match loader.open_installed(row) {
+            LoadOutcome::Loaded(model) => assert_eq!(model.model_id(), id),
+            LoadOutcome::Refused(why) => panic!("opened it again: {why:?}"),
+            LoadOutcome::Unavailable { .. } => panic!("unavailable"),
+        }
     }
 
     #[test]

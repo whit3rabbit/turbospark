@@ -142,7 +142,7 @@ pub struct ContextOverCap {
     pub cap: u64,
     /// KV bytes alone, at [`Self::requested`].
     pub kv_bytes: u64,
-    /// The routed-expert slot cache alone, unaffected by the requested
+    /// [`CommittedBytes::slot_cache`] alone, unaffected by the requested
     /// context.
     pub slot_cache: u64,
 }
@@ -158,7 +158,17 @@ impl std::fmt::Display for ContextOverCap {
             gib(self.slot_cache),
             gib(self.kv_bytes),
             gib(self.cap),
-        )
+        )?;
+        // No window fits then, and resident experts reach this with a slot
+        // count nobody asked for, so name what does help.
+        if self.slot_cache >= self.cap {
+            write!(
+                f,
+                "; the experts alone fill it, so use --expert-residency streamed \
+                 or fewer --expert-cache-slots"
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -279,7 +289,8 @@ pub struct ContextPlan {
     /// The checkpoint's trained context, or `None` when the install does not
     /// declare one (every install written before that field existed).
     pub trained: Option<u32>,
-    /// KV bytes [`Self::resolved`] will allocate.
+    /// KV bytes [`Self::resolved`] will allocate for the live session
+    /// ([`live_kv_bytes_with`]).
     pub kv_bytes: u64,
     /// True when [`Self::resolved`] is past what the checkpoint was trained
     /// on, which is a quality warning and never an error.
@@ -341,6 +352,53 @@ pub fn kv_bytes_for_context_with(arch: &ArchConfig, context: u32, quant: KvQuant
         bytes = bytes.saturating_add(capacity.saturating_mul(k_stride.saturating_add(v_stride)));
     }
     bytes
+}
+
+/// Extra rows on every Inkling 2 sliding-window ring, mirroring the runtime's
+/// `families/inkling2/verify.rs` `VERIFY_SLACK`, which asserts the two equal
+/// at compile time.
+pub const INKLING2_RING_SLACK_ROWS: u64 = 159;
+
+/// K and V bytes of Inkling 2's own rings at `context` tokens, mirroring
+/// `RealInkling2State::build`: one FP16 ring per LOOP slot, so a core layer
+/// counts once per pass. Zero for every other family.
+fn inkling2_ring_bytes(
+    arch: &ArchConfig,
+    context: u32,
+    cfg: &crate::inkling2_config::Inkling2Config,
+) -> u64 {
+    if arch.family != crate::ModelFamily::Inkling2Loop {
+        return 0;
+    }
+    let context = context as u64;
+    let window = context.min(arch.sliding_window.max(0) as u64 + INKLING2_RING_SLACK_ROWS);
+    let row = arch.num_kv_heads.max(0) as u64 * arch.head_dim.max(0) as u64 * FP16_SIZE * 2;
+    let core = cfg.core_start as usize..cfg.core_end as usize;
+    arch.full_attention_layer_mask
+        .iter()
+        .enumerate()
+        .map(|(layer, &mask)| {
+            let rows = if mask == 1 { context } else { window };
+            let slots = if core.contains(&layer) { cfg.passes } else { 1 };
+            rows.saturating_mul(row).saturating_mul(u64::from(slots))
+        })
+        .fold(0, u64::saturating_add)
+}
+
+/// KV bytes the one LIVE session allocates for `context`: the shared cache
+/// [`kv_bytes_for_context_with`] prices, plus the rings Inkling 2 keeps
+/// beside it (the shared rows are allocated too, though that family never
+/// reads them). Separate from that function because a parked
+/// `--session-slots` slot holds a shared cache alone.
+///
+/// The loop bounds are the Mini's, the only checkpoint there is.
+/// [`resolve_max_context_for_install`] reads them from the install instead.
+pub fn live_kv_bytes_with(arch: &ArchConfig, context: u32, quant: KvQuant) -> u64 {
+    kv_bytes_for_context_with(arch, context, quant).saturating_add(inkling2_ring_bytes(
+        arch,
+        context,
+        &crate::inkling2_config::Inkling2Config::mini(),
+    ))
 }
 
 /// Bytes the `qwen4exp` QSA indexer allocates for a `context`-token window.
@@ -494,10 +552,10 @@ pub fn session_pool_bytes_with(
     )
 }
 
-/// The largest context whose KV fits `budget`, rounded down to a multiple of
-/// [`CONTEXT_GRANULARITY`].
+/// The largest context whose live-session KV ([`live_kv_bytes_with`]) fits
+/// `budget`, rounded down to a multiple of [`CONTEXT_GRANULARITY`].
 ///
-/// `kv_bytes_for_context` is monotone non-decreasing in the context, so this
+/// `live_kv_bytes_with` is monotone non-decreasing in the context, so this
 /// is a bisection rather than a formula -- which keeps it correct without
 /// restating the per-layer case analysis a second time and getting one of
 /// the two copies wrong. Capped at [`MAX_SUPPORTED_CONTEXT`], because a
@@ -512,9 +570,7 @@ pub fn largest_context_within(arch: &ArchConfig, budget: u64) -> u32 {
 /// it is under FP16 (quantizing a row never makes it bigger), so the same
 /// bisection applies unchanged.
 pub fn largest_context_within_with(arch: &ArchConfig, budget: u64, quant: KvQuant) -> u32 {
-    largest_context_within_by(budget, &|context| {
-        kv_bytes_for_context_with(arch, context, quant)
-    })
+    largest_context_within_by(budget, &|context| live_kv_bytes_with(arch, context, quant))
 }
 
 /// [`largest_context_within_with`] over any per-context cost that is
@@ -625,7 +681,40 @@ pub fn resolve_max_context_with(
         physical,
         committed,
         policy,
-        &|context| kv_bytes_for_context_with(arch, context, quant),
+        &|context| live_kv_bytes_with(arch, context, quant),
+    )
+}
+
+/// [`resolve_max_context_with`] for the install at `model_dir`: Inkling 2's
+/// loop bounds come from its sidecar. An unreadable sidecar prices the Mini,
+/// and the open refuses that install by name.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_max_context_for_install(
+    request: MaxContext,
+    model_dir: &Path,
+    arch: &ArchConfig,
+    trained: Option<u32>,
+    default_context: u32,
+    physical: u64,
+    committed: CommittedBytes,
+    policy: &LoadPolicy,
+    quant: KvQuant,
+) -> Result<ContextPlan, ContextRefused> {
+    let cfg = (arch.family == crate::ModelFamily::Inkling2Loop)
+        .then(|| crate::inkling2_config::Inkling2Config::load(model_dir, arch).ok())
+        .flatten()
+        .unwrap_or_else(crate::inkling2_config::Inkling2Config::mini);
+    resolve_max_context_by(
+        request,
+        trained,
+        default_context,
+        physical,
+        committed,
+        policy,
+        &|context| {
+            kv_bytes_for_context_with(arch, context, quant)
+                .saturating_add(inkling2_ring_bytes(arch, context, &cfg))
+        },
     )
 }
 
@@ -658,14 +747,32 @@ pub(crate) fn resolve_max_context_by(
         .unwrap_or(default_context)
         .min(MAX_SUPPORTED_CONTEXT);
     let by_memory = largest_context_within_by(comfortable, kv_at);
-    let suggested = if known_machine {
+    let uncapped = if known_machine {
         by_memory.min(ceiling)
     } else {
         ceiling
     };
+    // A `Custom` ceiling bounds the window `Auto` picks, or `Auto` would be
+    // refused for a number nobody asked for.
+    let cap_room = budget
+        .hard_cap
+        .map(|cap| cap.saturating_sub(committed.slot_cache));
+    let suggested = match cap_room {
+        Some(room) if kv_at(uncapped) > room => largest_context_within_by(room, kv_at),
+        _ => uncapped,
+    };
+    let largest_fitting = || {
+        largest_context_within_by(
+            cap_room.map_or(available, |room| room.min(available)),
+            kv_at,
+        )
+    };
 
     let resolved = match request {
         MaxContext::Fixed(n) => n,
+        // The cap leaves no room for one step: ask for the step, so the
+        // check below refuses naming the cap instead of a zero window.
+        MaxContext::Auto if suggested == 0 => uncapped.min(CONTEXT_GRANULARITY),
         MaxContext::Auto => suggested,
     };
 
@@ -710,7 +817,7 @@ pub(crate) fn resolve_max_context_by(
             reserve: budget.reserve_bytes,
             physical,
             committed: committed_total,
-            largest_fitting: largest_context_within_by(available, kv_at),
+            largest_fitting: largest_fitting(),
         }));
     }
 
@@ -720,7 +827,7 @@ pub(crate) fn resolve_max_context_by(
     // `Fixed` request has already named its number and is not asking to be
     // told it is small.
     if request == MaxContext::Auto && policy.min_auto_context > resolved {
-        let capped_by = if known_machine && by_memory < ceiling {
+        let capped_by = if suggested < uncapped || (known_machine && by_memory < ceiling) {
             ContextCap::Memory
         } else if trained.is_some() {
             ContextCap::Trained
@@ -731,10 +838,10 @@ pub(crate) fn resolve_max_context_by(
             floor: policy.min_auto_context,
             resolved,
             capped_by,
-            largest_fitting: if known_machine {
-                largest_context_within_by(available, kv_at)
-            } else {
-                MAX_SUPPORTED_CONTEXT
+            largest_fitting: match cap_room {
+                _ if known_machine => largest_fitting(),
+                Some(room) => largest_context_within_by(room, kv_at),
+                None => MAX_SUPPORTED_CONTEXT,
             },
         }));
     }
@@ -763,19 +870,27 @@ pub struct CommittedBytes {
     /// The mapped resident weight region: the writer's small core on a
     /// streamed MoE install, the whole checkpoint on a dense one.
     pub resident: u64,
-    /// The routed-expert slot cache. Zero on a dense install, which has no
-    /// layout to resolve one against.
+    /// The routed-expert slot cache, or the table Inkling 2 copies when its
+    /// experts are resident. Zero on a dense install, which has no layout to
+    /// resolve one against.
     pub slot_cache: u64,
+    /// The routed-expert table a resident open wires IN PLACE, out of the
+    /// layer mappings ([`crate::resident_maps_experts`]). Spent memory, so
+    /// [`Self::total`] counts it, but not an allocation, so a
+    /// [`crate::LoadGuard::Custom`] ceiling does not.
+    pub mapped_experts: u64,
 }
 
 impl CommittedBytes {
-    /// `resident + slot_cache`: what [`LoadGuard::available`]'s subtraction
+    /// Every term: what [`LoadGuard::available`]'s subtraction
     /// and [`ContextTooLarge::committed`] both read -- everything the
     /// install has already spent before any KV.
     ///
     /// [`LoadGuard::available`]: crate::LoadGuard::available
     pub fn total(&self) -> u64 {
-        self.resident.saturating_add(self.slot_cache)
+        self.resident
+            .saturating_add(self.slot_cache)
+            .saturating_add(self.mapped_experts)
     }
 
     /// A resident-only breakdown, for a caller with no slot policy to
@@ -785,7 +900,7 @@ impl CommittedBytes {
     pub fn resident_only(resident: u64) -> Self {
         Self {
             resident,
-            slot_cache: 0,
+            ..Self::default()
         }
     }
 }
@@ -829,6 +944,12 @@ pub fn committed_breakdown(
 /// was never going to take -- the same one-sided subtraction
 /// [`committed_breakdown`] exists to prevent, pointed the other way.
 ///
+/// Under resident residency the whole expert table is spent whatever `slots`
+/// says ([`CommittedBytes::mapped_experts`] has the two ways it is held). The
+/// caller's mode can be `Resident` for an open that then streams, because
+/// admission does not know about a DFlash2 drafter; this budget is then
+/// larger than the open's.
+///
 /// The caller passes the ALREADY-RESOLVED mode (from
 /// `runtime::resolve_expert_residency`, the one resolver) rather than the
 /// request, so the budget arithmetic and the open cannot disagree about
@@ -869,25 +990,42 @@ pub fn committed_breakdown_with_wiring(
     let resident = std::fs::metadata(model_dir.join("model_weights.bin"))
         .map(|m| m.len())
         .unwrap_or(0);
-    let slot_cache = if residency == crate::ResolvedExpertResidency::Mapped {
-        // No slot cache exists under mapped residency; see the doc above.
-        0
-    } else {
-        crate::load_packed_experts_layout(model_dir, crate::PACKED_EXPERTS_LAYOUT_DEFAULT_MAX_BYTES)
-            .map(|layout| {
-                let bytes_per_slot: u64 = layout.layers.iter().map(|l| l.expert_stride).sum();
-                let experts_per_layer = layout.experts_per_layer.max(1);
+    // `(slot_cache, mapped_experts)` for a layout.
+    let experts = |layout: crate::PackedExpertsLayout| {
+        let bytes_per_slot: u64 = layout.layers.iter().map(|l| l.expert_stride).sum();
+        let experts_per_layer = layout.experts_per_layer.max(1);
+        let cache_of = |n: usize| bytes_per_slot.saturating_mul(n.min(experts_per_layer) as u64);
+        match residency {
+            // No slot cache exists under mapped residency; see the doc above.
+            crate::ResolvedExpertResidency::Mapped => (0, 0),
+            crate::ResolvedExpertResidency::Streamed => {
                 let resolved = slots
                     .resolve_wired(physical, resident, bytes_per_slot, wired)
-                    .min(slots.cap_for(family))
-                    .min(experts_per_layer);
-                bytes_per_slot.saturating_mul(resolved as u64)
-            })
-            .unwrap_or(0)
+                    .min(slots.cap_for(family));
+                (cache_of(resolved), 0)
+            }
+            crate::ResolvedExpertResidency::Resident => {
+                let table = cache_of(experts_per_layer);
+                if family.is_some_and(crate::resident_maps_experts) {
+                    return (0, table);
+                }
+                // A copied table keeps the open's `top_k`-slot streamer
+                // cache beside it, allocated and never read.
+                let top_k = crate::manifest::peek_top_k_experts(model_dir, MANIFEST_PEEK_MAX_BYTES)
+                    .map_or(0, |k| k.max(1) as usize);
+                (table.saturating_add(cache_of(top_k)), 0)
+            }
+        }
     };
+    let (slot_cache, mapped_experts) = crate::load_packed_experts_layout(
+        model_dir,
+        crate::PACKED_EXPERTS_LAYOUT_DEFAULT_MAX_BYTES,
+    )
+    .map_or((0, 0), experts);
     CommittedBytes {
         resident,
         slot_cache,
+        mapped_experts,
     }
 }
 

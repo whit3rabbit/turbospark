@@ -9,11 +9,15 @@
 //!
 //! The projector is 4-bit affine in the checkpoint, the one quantized tower
 //! tensor, and is dequantized here because the tower runs no quantized GEMV.
+//! A conversion that left it raw is converted like the rest, and any other
+//! layout is refused ([`projector_is_packed`]).
 
 use std::io::Write;
 use std::path::Path;
 
-use crate::gemma4_checkpoint::{convert_raw_to_fp16, ConvertedFp16, Gemma4Error, Gemma4Shards};
+use crate::gemma4_checkpoint::{
+    convert_raw_to_fp16, ConvertedFp16, Gemma4Error, Gemma4Quant, Gemma4Shards,
+};
 use crate::safetensors_header::SafetensorsHeader;
 use crate::unlimited_ocr2_config::UOCR2_TOWER_PREFIX;
 
@@ -24,6 +28,62 @@ fn bf16_bits(bytes: &[u8]) -> impl Iterator<Item = u16> + '_ {
     bytes
         .chunks_exact(2)
         .map(|c| u16::from_le_bytes([c[0], c[1]]))
+}
+
+/// Whether the projector is the packed INT4 group-64 plane
+/// [`dequantize_projector`] unpacks, or a raw float tensor. Anything else is
+/// refused, from the shard headers alone.
+pub(crate) fn projector_is_packed(
+    shards: &Gemma4Shards<'_>,
+    quant: &Gemma4Quant,
+) -> Result<bool, Gemma4Error> {
+    let base = format!("{UOCR2_TOWER_PREFIX}projector");
+    let weight = format!("{base}.weight");
+    let companions = [format!("{base}.scales"), format!("{base}.biases")];
+    let companion = companions.iter().any(|name| shards.contains(name));
+    if !companion && (!shards.contains(&weight) || shards.info(&weight)?.dtype != "U32") {
+        return Ok(false);
+    }
+    let refuse = |detail: String| {
+        Err(Gemma4Error::ShapeMismatch {
+            tensor: weight.clone(),
+            detail,
+        })
+    };
+    // The override is keyed by the source name, which the header no longer has.
+    let bits = quant.bits_for("projector.layers");
+    if bits != 4 {
+        return refuse(format!("the projector is {bits}-bit; only 4-bit is read"));
+    }
+    let info = shards.info(&weight)?;
+    let &[rows, words] = info.shape.as_slice() else {
+        return refuse(format!("shape {:?} is not a matrix", info.shape));
+    };
+    // Eight codes to a word and 64 to a group.
+    let planes = [
+        (&weight, "U32", words, 4),
+        (&companions[0], "BF16", words / 8, 2),
+        (&companions[1], "BF16", words / 8, 2),
+    ];
+    for (name, dtype, cols, element) in planes {
+        let info = shards.info(name)?;
+        let bytes = rows.checked_mul(cols).and_then(|n| n.checked_mul(element));
+        let (start, end) = info.data_offsets;
+        if words % 8 != 0
+            || info.dtype != dtype
+            || info.shape != [rows, cols]
+            || bytes != end.checked_sub(start)
+        {
+            return refuse(format!(
+                "{name} is {} {:?} in {} bytes; a 4-bit group-64 projector of {rows} rows has \
+                 {dtype} [{rows}, {cols}]",
+                info.dtype,
+                info.shape,
+                end.saturating_sub(start)
+            ));
+        }
+    }
+    Ok(true)
 }
 
 /// `y = W x + b`'s weight, as `[rows, cols]` FP16, from the packed INT4 plane.
@@ -61,7 +121,9 @@ pub fn write_unlimited_ocr2_tower(
     dir: &Path,
     headers: &[SafetensorsHeader],
     shards: &Gemma4Shards<'_>,
+    quant: &Gemma4Quant,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let packed_projector = projector_is_packed(shards, quant)?;
     let projector_base = format!("{UOCR2_TOWER_PREFIX}projector");
     let companions = [
         format!("{projector_base}.scales"),
@@ -78,7 +140,8 @@ pub fn write_unlimited_ocr2_tower(
         if companions.contains(name) {
             continue;
         }
-        let (converted, shape) = if *name == format!("{projector_base}.weight") {
+        let (converted, shape) = if packed_projector && *name == format!("{projector_base}.weight")
+        {
             dequantize_projector(shards, &projector_base)?
         } else {
             // Refuses an overflow by name, and counts what underflowed.
@@ -103,3 +166,7 @@ pub fn write_unlimited_ocr2_tower(
     )?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "unlimited_ocr2_tower_tests.rs"]
+mod tests;

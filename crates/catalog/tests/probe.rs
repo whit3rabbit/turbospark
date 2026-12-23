@@ -150,6 +150,66 @@ fn an_moe_fixture_reports_an_expert_stride_and_a_slot_cache_that_scales() {
     assert_eq!(cache[2].1, cache[1].1 * 2);
 }
 
+/// DeepSeek-V2-Lite's first layer is dense, so its experts start at layer 1.
+/// Reading layer 0 found none and priced the whole file as resident.
+#[test]
+fn the_expert_stride_is_read_past_a_dense_lead_layer() {
+    let experts = 4u64;
+    let mut builder = GgufBuilder::new()
+        .metadata_str("general.architecture", "deepseek2")
+        .metadata_u32("deepseek2.block_count", 3)
+        .metadata_u32("deepseek2.embedding_length", 64)
+        .metadata_u32("deepseek2.feed_forward_length", 96)
+        .metadata_u32("deepseek2.leading_dense_block_count", 1)
+        .metadata_u32("deepseek2.attention.head_count", 4)
+        .metadata_u32("deepseek2.attention.head_count_kv", 4)
+        .metadata_u32("deepseek2.attention.key_length", 48)
+        .metadata_u32("deepseek2.attention.value_length", 32)
+        .metadata_u32("deepseek2.attention.kv_lora_rank", 64)
+        .metadata_u32("deepseek2.rope.dimension_count", 16)
+        .metadata_u32("deepseek2.expert_count", experts as u32)
+        .metadata_u32("deepseek2.expert_used_count", 2)
+        .metadata_u32("deepseek2.expert_feed_forward_length", 32)
+        .metadata_u32("deepseek2.expert_shared_count", 2)
+        .q8_0_tensor("token_embd.weight", &[64, 128], 1)
+        .q8_0_tensor("blk.0.ffn_gate.weight", &[64, 96], 2);
+    for layer in 1..3 {
+        for (role, dims) in [
+            ("gate", [64, 32, experts]),
+            ("up", [64, 32, experts]),
+            ("down", [32, 64, experts]),
+        ] {
+            builder = builder.q8_0_tensor(&format!("blk.{layer}.ffn_{role}_exps.weight"), &dims, 3);
+        }
+    }
+    let (bytes, _) = builder.build();
+    let report = evaluate_gguf(&header_of(&bytes), &repo(), "f.gguf", None);
+    let arch = report.arch.clone().expect("the fixture derives an arch");
+    assert_eq!(arch.num_dense_leading_layers, 1);
+
+    // Three 64x32 Q8_0 planes per expert, 34 bytes per 32 elements.
+    let stride = 3 * (64 * 32 / 32 * 34);
+    assert_eq!(report.expert_stride, Some(stride));
+    // Two of the three layers hold slots.
+    assert_eq!(report.slot_cache_bytes()[0], (8, 8 * 2 * stride));
+
+    let install_bytes = 1_000_000;
+    let fitted = turbospark_catalog::fit(
+        &turbospark_catalog::Shape {
+            install_bytes,
+            expert_stride: report.expert_stride,
+            arch: Some(arch),
+            ..Default::default()
+        },
+        16 << 30,
+        4096,
+        model_io::ExpertCacheSlots::Fixed(8),
+        model_io::LoadGuard::Relaxed,
+    );
+    assert!(fitted.slot_cache_bytes > 0);
+    assert_eq!(fitted.resident_bytes, install_bytes - 2 * experts * stride);
+}
+
 /// A GGUF whose architecture this port recognizes and cannot run gets the
 /// registry's own `needs` clause, which is far more useful than "unknown".
 #[test]

@@ -312,17 +312,20 @@ async fn chat(
         Ok(r) => r,
         Err(e) => return error_response(StatusCode::BAD_REQUEST, format!("bad message: {e}")),
     };
-    // Refuses a malformed frame with a 400 before the runner is taken.
-    if let Err(e) = crate::handler::plan(&model, &request) {
-        return error_response(StatusCode::BAD_REQUEST, e);
-    }
-    let effort = crate::handler::reasoning_effort(&request, model.default_reasoning())
-        .unwrap_or_else(|_| model.default_reasoning());
-    let cancel = crate::cancel::new_cancel();
     let ticket = match crate::queue::reserve(model.as_ref()) {
         Ok(t) => t,
         Err(crate::queue::QueueFull) => return queue_full_response(),
     };
+    // Refuses a malformed frame with a 400 before the runner is taken, and a
+    // frame this model cannot see: an action chosen without it plays blind.
+    let (request, planned) = crate::handler::plan_off_worker(&model, request).await;
+    match planned.map(|p| p.dropped_images) {
+        Ok(None) => {}
+        Ok(Some(e)) | Err(e) => return error_response(StatusCode::BAD_REQUEST, e),
+    }
+    let effort = crate::handler::reasoning_effort(&request, model.default_reasoning())
+        .unwrap_or_else(|_| model.default_reasoning());
+    let cancel = crate::cancel::new_cancel();
     let mut guard = crate::cancel::CancelGuard::new(cancel.clone());
     let result = crate::guardrails::run_guarded(model, &request, effort, cancel, ticket).await;
     guard.defuse();

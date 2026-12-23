@@ -250,6 +250,8 @@ impl DsparkConfig {
         };
         if c.h != arch.hidden_size as usize
             || c.block != VERIFY_MAX_ROWS
+            // Before the remainder below, which a zero divisor panics.
+            || [c.heads, c.kvh, c.hd, c.window].contains(&0)
             || c.hd > 128
             || c.hd % 32 != 0
             || c.heads % c.kvh != 0
@@ -258,7 +260,8 @@ impl DsparkConfig {
         {
             return Err(bad(format!(
                 "shape {c:?} is outside what the Metal drafter serves (block {VERIFY_MAX_ROWS}, \
-                 the target's hidden size, head_dim <= 128, rank <= {})",
+                 the target's hidden size, head_dim <= 128, rank <= {}, no zero heads, \
+                 head_dim or window)",
                 gpu::DSPARK_MAX_RANK
             )));
         }
@@ -1462,7 +1465,59 @@ impl RealForwardRunner {
 
 #[cfg(test)]
 mod tests {
-    use super::cut_len;
+    use super::{cut_len, DsparkConfig, VERIFY_MAX_ROWS};
+
+    /// A directory whose `config.json` is a drafter this flow serves, with
+    /// `field` replaced.
+    fn load_with(field: &str, value: u64) -> Result<DsparkConfig, String> {
+        let arch = model_io::inkling2_mini();
+        let mut config = serde_json::json!({
+            "num_hidden_layers": 2,
+            "local_layer_ids": [0],
+            "target_layer_ids": [5, 23, 41, 48],
+            "markov_head_type": "rnn_hidden",
+            "hidden_size": arch.hidden_size,
+            "num_attention_heads": 16,
+            "num_key_value_heads": 8,
+            "head_dim": 128,
+            "intermediate_size": 64,
+            "rms_norm_eps": 1e-6,
+            "rope_theta": 10000.0,
+            "markov_rank": 16,
+            "block_size": VERIFY_MAX_ROWS,
+            "sliding_window_size": 512,
+        });
+        config[field] = value.into();
+        let dir = std::env::temp_dir().join(format!(
+            "turbospark-dspark-config-{field}-{value}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = serde_json::json!({ "mtp_config": config }).to_string();
+        std::fs::write(dir.join("config.json"), text).unwrap();
+        let loaded = DsparkConfig::load(&dir, &arch).map_err(|e| e.to_string());
+        let _ = std::fs::remove_dir_all(&dir);
+        loaded
+    }
+
+    /// Each of these divides something or sizes a buffer, and `0 % n` passes
+    /// every multiple-of check.
+    #[test]
+    fn a_zero_shape_field_is_refused_and_does_not_panic() {
+        load_with("sliding_window_size", 512).expect("the unedited config loads");
+        for field in [
+            "num_key_value_heads",
+            "num_attention_heads",
+            "head_dim",
+            "sliding_window_size",
+        ] {
+            let err = load_with(field, 0).expect_err(field);
+            assert!(
+                err.contains("outside what the Metal drafter serves"),
+                "{field}: {err}"
+            );
+        }
+    }
 
     #[test]
     fn the_cut_follows_the_running_product_and_keeps_one() {

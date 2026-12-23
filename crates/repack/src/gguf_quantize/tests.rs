@@ -304,6 +304,119 @@ fn end_to_end_rewrite_applies_recipe_and_preserves_the_rest() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+fn one_matrix(path: &PathBuf, values: &[f32]) {
+    build(
+        path,
+        &[T {
+            name: "blk.0.ffn_up.weight",
+            dims: vec![256, values.len() as u64 / 256],
+            ty: 0,
+            bytes: f32_bytes(values),
+        }],
+    );
+}
+
+/// Asserts the run is refused by tensor name and leaves only the source.
+fn assert_refused(src: &std::path::Path, dst: &std::path::Path, target: &str, threads: usize) {
+    let recipe = Recipe::from_json(&format!(r#"{{"default":"{target}"}}"#)).unwrap();
+    match quantize_gguf_opts(src, dst, &recipe, None, threads) {
+        Err(QuantizeError::Refused { tensor, .. }) => assert_eq!(tensor, "blk.0.ffn_up.weight"),
+        other => panic!("{target}: {other:?}"),
+    }
+    let left = std::fs::read_dir(src.parent().unwrap()).unwrap().count();
+    assert_eq!(left, 1, "{target}: only the source is left");
+}
+
+#[test]
+fn a_source_weight_the_target_cannot_hold_is_refused_by_name() {
+    let dir = scratch("nonfinite");
+    let (src, dst) = (dir.join("in.gguf"), dir.join("out.gguf"));
+    let with = |bad: f32| {
+        let mut values = data(256 * 8, 5);
+        values[256 * 6 + 3] = bad;
+        one_matrix(&src, &values);
+    };
+    for bad in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+        with(bad);
+        for target in ["q8_0", "q4_k", "iq3_s", "f16"] {
+            for threads in [1, 4] {
+                assert_refused(&src, &dst, target, threads);
+            }
+        }
+    }
+    // Finite, but it rounds to infinity in the stored type.
+    with(1e6);
+    assert_refused(&src, &dst, "f16", 4);
+    with(f32::MAX);
+    assert_refused(&src, &dst, "bf16", 4);
+    // The largest value F16 holds is not refused.
+    with(65504.0);
+    let recipe = Recipe::from_json(r#"{"default":"f16"}"#).unwrap();
+    quantize_gguf(&src, &dst, &recipe).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// An encoder assert unwinds through the writer, as this callback does.
+#[test]
+fn a_panic_during_the_run_removes_the_partial_file() {
+    let dir = scratch("panic");
+    let (src, dst) = (dir.join("in.gguf"), dir.join("out.gguf"));
+    one_matrix(&src, &data(256 * 8, 5));
+    let recipe = Recipe::from_json(r#"{"default":"q8_0"}"#).unwrap();
+    let control = Control {
+        progress: Some(&|_| panic!("stop here")),
+        cancel: None,
+    };
+    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        quantize_gguf_ctl(&src, &dst, &recipe, None, 1, &control)
+    }));
+    assert!(run.is_err());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The output directory does not exist, so a run that got as far as creating
+/// its partial file would report that instead.
+#[test]
+fn a_truncated_source_is_refused_before_anything_is_written() {
+    let dir = scratch("truncated");
+    let src = dir.join("in.gguf");
+    one_matrix(&src, &data(256 * 8, 5));
+    let bytes = std::fs::read(&src).unwrap();
+    std::fs::write(&src, &bytes[..bytes.len() - 64]).unwrap();
+    assert_refused(&src, &dir.join("missing").join("out.gguf"), "q8_0", 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Padding to this alignment used to abort the process on the allocation.
+#[test]
+fn an_alignment_larger_than_the_file_is_refused() {
+    let dir = scratch("alignment");
+    let (src, dst) = (dir.join("in.gguf"), dir.join("out.gguf"));
+    let (mut bytes, _) = crate::GgufBuilder::new()
+        .metadata("general.alignment", GgufValue::U64(1 << 62))
+        .tensor(
+            "blk.0.ffn_up.weight",
+            0,
+            &[256, 1],
+            f32_bytes(&data(256, 5)),
+        )
+        .build();
+    bytes.resize(bytes.len() + 4096, 0);
+    std::fs::write(&src, bytes).unwrap();
+    assert_refused(&src, &dst, "q8_0", 1);
+
+    // With no tensors, nothing but the alignment itself can give it away.
+    let (bytes, _) = crate::GgufBuilder::new()
+        .metadata("general.alignment", GgufValue::U64(1 << 62))
+        .build();
+    std::fs::write(&src, bytes).unwrap();
+    let recipe = Recipe::from_json(r#"{"default":"q8_0"}"#).unwrap();
+    let refused = quantize_gguf(&src, &dst, &recipe).unwrap_err().to_string();
+    assert!(refused.contains("general.alignment"), "{refused}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn quantized_source_is_kept_by_default_and_refused_by_explicit_rule() {
     let dir = scratch("requant");

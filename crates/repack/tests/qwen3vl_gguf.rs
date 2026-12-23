@@ -189,3 +189,18 @@ fn the_walk_installs_the_trunk_under_the_resident_names() {
         );
     }
 }
+
+/// The trunk runs on the llama flow, which applies no rope scaling.
+#[test]
+fn rope_scaling_the_flow_does_not_apply_is_refused() {
+    let scaled = |factor: f32| {
+        arch(with_tensors(
+            builder(vec![24, 20, 20, 0])
+                .metadata_str("qwen3vl.rope.scaling.type", "linear")
+                .metadata_f32("qwen3vl.rope.scaling.factor", factor),
+        ))
+    };
+    scaled(1.0).expect("a factor of 1 is no scaling");
+    let error = scaled(4.0).expect_err("refused").to_string();
+    assert!(error.contains("qwen3vl.rope.scaling.factor"), "{error}");
+}

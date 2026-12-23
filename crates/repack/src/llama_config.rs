@@ -116,6 +116,7 @@ pub fn parse_llama_config(json: &str) -> Result<ArchConfig, Gemma4Error> {
             "hidden size, attention heads, and layer count must be positive".into(),
         ));
     }
+    crate::config_checks::check_layer_count(num_layers)?;
     if num_heads % num_kv_heads != 0 {
         return Err(config_err(format!(
             "num_attention_heads {num_heads} is not divisible by num_key_value_heads {num_kv_heads}"
@@ -387,6 +388,16 @@ mod tests {
         let arch = parse_llama_config(&cfg).unwrap();
         assert_eq!(arch.full_rope_theta, 500000.0);
         assert_eq!(arch.rope_freq_factors.len(), 32);
+    }
+
+    /// 4097 only: without the cap a larger count aborts the test process.
+    #[test]
+    fn an_absurd_layer_count_is_refused() {
+        for base in [LLAMA32_1B, MISTRAL_V02] {
+            let cfg = with(base, |v| v["num_hidden_layers"] = serde_json::json!(4097));
+            let error = parse_llama_config(&cfg).unwrap_err().to_string();
+            assert!(error.contains("4096"), "{error}");
+        }
     }
 
     #[test]

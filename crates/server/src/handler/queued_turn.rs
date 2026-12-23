@@ -1,7 +1,7 @@
 //! What a streaming request holds while it waits for the generation gate.
 //!
-//! A handler plans before it reserves a queue place, so a bad request is a
-//! 400 rather than a broken stream. The plan of an image request carries its
+//! A handler plans before it waits at the gate, so a bad request is a 400
+//! rather than a broken stream. The plan of an image request carries its
 //! preprocessed pixels, up to 128 MiB, and up to `--max-queued` requests wait
 //! at once: held through the wait, they cost gigabytes beside the model.
 

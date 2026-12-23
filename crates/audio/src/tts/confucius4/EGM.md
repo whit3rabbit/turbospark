@@ -17,6 +17,10 @@ Multilingual zero-shot voice-cloning TTS. Ports mlx-audio `confucius4` (single b
 
 ## Invariants
 - Stats tensors must hold at least `cond_dim` values, else open fails (indexing is `index % cond_dim`) [mod.rs:check_stats_len]
+- Table lengths, speaker encoder widths and the S2A feed-forward width come from the tensors, not `config.json`; after open `Model.config` holds the loaded table lengths [prefix.rs:table_rows] [mod.rs:Model::open_with_config]
+- At most `max_positions` text ids; `max_new` 0 and an empty code sequence are refused [prefix.rs:Prefix::text_emb] [t2s.rs:T2S::generate] [mod.rs:Model::generate]
+- `cond_emb` needs more frames than the widest reflect pad [prefix.rs:Prefix::cond_emb]
+- Non-greedy T2S draws each token with a new key [t2s.rs:T2S::generate]
 - Non-greedy T2S requires a finite temperature > 0 [t2s.rs:validate_temperature]
 - Semantic tokens and positions must be non-negative and within vocab/max_positions [t2s.rs:T2S::semantic_row]
 - T2S generation prefills [cond, text, BOS], stops on EOS, returns codes with BOS/EOS stripped and latent rows `1+Tt .. rows-2` [t2s.rs:T2S::generate]

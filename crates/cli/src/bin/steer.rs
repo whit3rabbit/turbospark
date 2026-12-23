@@ -210,8 +210,8 @@ fn pop_value(args: &[String], flag: &str) -> Option<String> {
 }
 
 /// Every arg must be a known flag followed by its value. Bare values and
-/// unknown flags are usage errors; a known flag at the end with no value
-/// reaches `require_value`/`pop_value`, whose message names the flag.
+/// unknown flags are usage errors, and so is a known flag at the end with no
+/// value: `pop_value` cannot tell that from a flag that was not given.
 fn check_flags(args: &[String], verb: &str, allowed: &[&str]) -> Result<(), String> {
     let mut i = 0usize;
     while i < args.len() {
@@ -221,6 +221,9 @@ fn check_flags(args: &[String], verb: &str, allowed: &[&str]) -> Result<(), Stri
         }
         if !allowed.contains(&arg.as_str()) {
             return Err(format!("{verb}: unknown option '{arg}'"));
+        }
+        if i + 1 == args.len() {
+            return Err(format!("{arg} needs a value"));
         }
         i += 2;
     }
@@ -411,6 +414,25 @@ mod tests {
             "p.txt".into(),
         ])
         .is_err());
+        // An optional flag left without its value is refused, not read as
+        // absent and run at the default.
+        let base = ["--model", "m", "--trait", "refusals"].map(String::from);
+        let trailing = |extra: &[&str]| -> Vec<String> {
+            base.iter()
+                .cloned()
+                .chain(extra.iter().map(|s| s.to_string()))
+                .collect()
+        };
+        assert_eq!(
+            parse_extract(&trailing(&["--out"])).err().as_deref(),
+            Some("--out needs a value")
+        );
+        assert_eq!(
+            parse_check(&trailing(&["--vector", "v.gguf", "--scale"]))
+                .err()
+                .as_deref(),
+            Some("--scale needs a value")
+        );
         // A bare value with no flag is a usage error, not a silent model name.
         assert!(parse_extract(&["--model".into(), "m".into(), "stray".into()]).is_err());
         assert!(parse_check(&[

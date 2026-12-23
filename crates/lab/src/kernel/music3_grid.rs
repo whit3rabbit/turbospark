@@ -51,8 +51,9 @@ impl KernelBench for Music3Grid {
         "Music 3 linear and conv corpus: output-bit hashes against the goldens, and per-config timing"
     }
 
-    fn cases(&self, subject: &Subject, _opts: &BenchOpts) -> Result<Vec<Case>, String> {
-        if subject.family != "minimax_music3" {
+    fn cases(&self, subject: &Subject, opts: &BenchOpts) -> Result<Vec<Case>, String> {
+        let named = opts.case.as_deref().is_some_and(|c| MODES.contains(&c));
+        if subject.family != "minimax_music3" && !named {
             return Err(
                 "the Music 3 corpus runs for a Music 3 install (or pick a mode with --case)".into(),
             );
@@ -204,6 +205,24 @@ pub fn result(mode: &str, lines: &[String], device: &str) -> BenchResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_named_mode_runs_on_any_install() {
+        let subject = Subject::open("shape:llama").unwrap();
+        let cases = |case: Option<&str>| {
+            Music3Grid.cases(
+                &subject,
+                &BenchOpts {
+                    case: case.map(str::to_string),
+                    ..BenchOpts::default()
+                },
+            )
+        };
+        let named = cases(Some("hashes")).expect("the corpus needs no weights");
+        assert!(named.iter().any(|c| c.label == "hashes"));
+        assert!(cases(None).unwrap_err().contains("--case"));
+        assert!(cases(Some("256x1024")).is_err(), "another bench's case");
+    }
 
     #[test]
     fn lines_parse_and_the_golden_matches_itself() {

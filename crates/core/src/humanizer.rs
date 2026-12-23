@@ -95,14 +95,24 @@ pub struct RewriteAudit {
     /// `Some` when the rewrite's dominant script differs from the draft's
     /// (an English draft rewritten in Chinese, or the reverse).
     pub language_drift: bool,
-    /// The share of the rewrite's word-level 5-grams that appear verbatim
-    /// in the draft. The model was RL-penalized above 0.22 (median 0.165),
-    /// so the threshold lives in [`REUSE_FLAG_THRESHOLD`], not here.
+    /// The share of the rewrite's 5-grams that appear verbatim in the draft.
+    /// The unit is a word, or one ideograph in Chinese.
     pub reuse_ratio: f64,
+    /// The `reuse_ratio` above which this rewrite is flagged. It depends on
+    /// the rewrite's script, so read [`RewriteAudit::reuse_flagged`] rather
+    /// than comparing against a constant.
+    pub reuse_threshold: f64,
 }
 
-/// The reuse level above which the audit flags verbatim copying.
+/// The reuse level above which the audit flags verbatim copying. The model
+/// was RL-penalized above 0.22 (median 0.165).
 pub const REUSE_FLAG_THRESHOLD: f64 = 0.22;
+
+/// The same level for a rewrite that is mostly Chinese. Five ideographs are
+/// only two or three words, so honest rewrites share more of them. This is
+/// the publisher's own resample level for this 5-gram unit (`--max-copy` in
+/// their `USAGE.md` batch script).
+pub const REUSE_FLAG_THRESHOLD_CJK: f64 = 0.35;
 
 /// Extracts the maximal runs of ASCII digits ("Arabic numerals") from a
 /// document. Runs, not individual digits, because `37` vs `3` `7` is the
@@ -165,15 +175,31 @@ fn dominant_script(text: &str) -> Script {
     }
 }
 
-/// Lowercased word tokens: the units the 5-gram reuse check compares.
-fn words(text: &str) -> Vec<String> {
-    text.split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .map(|w| w.to_lowercase())
-        .collect()
+/// Whether `c` is a Chinese character proper. Narrower than [`is_cjk`],
+/// whose fullwidth forms include letters and digits that belong to a word.
+fn is_ideograph(c: char) -> bool {
+    matches!(c as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0x20000..=0x2A6DF)
 }
 
-/// The share of the rewrite's word-level 5-grams that appear verbatim in
+/// Lowercased word tokens: the units the 5-gram reuse check compares. Each
+/// ideograph is a token of its own, because Chinese has no spaces and a whole
+/// clause would otherwise count as one word.
+fn words(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for run in text.split(|c: char| !c.is_alphanumeric()) {
+        let mut rest = run;
+        while let Some(at) = rest.find(is_ideograph) {
+            let end = at + rest[at..].chars().next().map_or(0, char::len_utf8);
+            out.extend([&rest[..at], &rest[at..end]].map(str::to_lowercase));
+            rest = &rest[end..];
+        }
+        out.push(rest.to_lowercase());
+    }
+    out.retain(|w| !w.is_empty());
+    out
+}
+
+/// The share of the rewrite's 5-grams (see [`words`]) that appear verbatim in
 /// the draft. A rewrite with fewer than 5 words scores 0.0 (nothing to
 /// copy yet).
 fn reuse_ratio(draft: &str, rewrite: &str) -> f64 {
@@ -229,9 +255,9 @@ pub fn audit_rewrite(draft: &str, rewrite: &str) -> RewriteAudit {
     }
     let mut invented_numbers = Vec::new();
     for (run, got) in &rewrite_counts {
-        let want = draft_counts.get(run).copied().unwrap_or(0);
-        for _ in want..*got {
-            invented_numbers.push(run.clone());
+        // Repeating a number the draft has is not inventing one.
+        if !draft_counts.contains_key(run) {
+            invented_numbers.extend(std::iter::repeat_n(run.clone(), *got));
         }
     }
     dropped_numbers.sort();
@@ -241,10 +267,19 @@ pub fn audit_rewrite(draft: &str, rewrite: &str) -> RewriteAudit {
         invented_numbers,
         language_drift: dominant_script(draft) != dominant_script(rewrite),
         reuse_ratio: reuse_ratio(draft, rewrite),
+        reuse_threshold: match dominant_script(rewrite) {
+            Script::Cjk => REUSE_FLAG_THRESHOLD_CJK,
+            Script::Latin | Script::Mixed => REUSE_FLAG_THRESHOLD,
+        },
     }
 }
 
 impl RewriteAudit {
+    /// Whether the rewrite copies enough of the draft to say so.
+    pub fn reuse_flagged(&self) -> bool {
+        self.reuse_ratio > self.reuse_threshold
+    }
+
     /// The stderr report lines. Empty when the rewrite is clean; one line
     /// per finding otherwise, so stdout can stay pipeable rewritten text.
     pub fn warnings(&self) -> Vec<String> {
@@ -268,11 +303,11 @@ impl RewriteAudit {
                     .to_string(),
             );
         }
-        if self.reuse_ratio > REUSE_FLAG_THRESHOLD {
+        if self.reuse_flagged() {
             out.push(format!(
                 "verbatim reuse {:.3} above the {:.2} flag level; the rewrite leans on the \
                  draft's own phrasing",
-                self.reuse_ratio, REUSE_FLAG_THRESHOLD
+                self.reuse_ratio, self.reuse_threshold
             ));
         }
         out
@@ -383,5 +418,71 @@ mod tests {
             audit_rewrite("one two three", "one two three").reuse_ratio,
             0.0
         );
+    }
+
+    /// Chinese has no spaces, so a clause used to count as one "word": a
+    /// four-clause paragraph had four of them and could never reach a 5-gram.
+    #[test]
+    fn reuse_ratio_counts_each_ideograph_as_a_word() {
+        let draft = "\u{516c}\u{53f8}\u{4e0a}\u{5b63}\u{5ea6}\u{6536}\u{5165}\u{589e}\
+                     \u{957f}\u{4e86}\u{4e24}\u{6210}\u{3002}\u{65b0}\u{4ea7}\u{54c1}\
+                     \u{5356}\u{5f97}\u{5f88}\u{597d}\u{ff0c}\u{5ba2}\u{6237}\u{4e5f}\
+                     \u{5f88}\u{6ee1}\u{610f}\u{ff0c}\u{6211}\u{4eec}\u{660e}\u{5e74}\
+                     \u{4f1a}\u{7ee7}\u{7eed}\u{6295}\u{5165}\u{3002}";
+        let same = audit_rewrite(draft, draft);
+        assert_eq!(same.reuse_ratio, 1.0);
+        assert!(same.warnings().iter().any(|w| w.contains("verbatim reuse")));
+
+        let paraphrase = "\u{4e0a}\u{4e2a}\u{5b63}\u{5ea6}\u{8425}\u{6536}\u{6da8}\u{4e86}\
+                          \u{767e}\u{5206}\u{4e4b}\u{4e8c}\u{5341}\u{3002}\u{65b0}\u{54c1}\
+                          \u{9500}\u{8def}\u{4e0d}\u{9519}\u{ff0c}\u{987e}\u{5ba2}\u{53cd}\
+                          \u{9988}\u{79ef}\u{6781}\u{ff0c}\u{660e}\u{5e74}\u{6295}\u{5165}\
+                          \u{53ea}\u{589e}\u{4e0d}\u{51cf}\u{3002}";
+        let fresh = audit_rewrite(draft, paraphrase);
+        assert_eq!(fresh.reuse_ratio, 0.0);
+        assert!(fresh.warnings().is_empty(), "{:?}", fresh.warnings());
+
+        // Latin words and ideographs in one text: both kinds of token count.
+        let mixed = "\u{6211}\u{4eec}\u{7528} Slack \u{548c} Notion \u{540c}\u{6b65}\
+                     \u{8fdb}\u{5ea6}\u{ff0c}\u{6bcf}\u{5468} review \u{4e00}\u{6b21}\
+                     \u{3002}";
+        assert_eq!(words(mixed).len(), 15);
+        assert_eq!(audit_rewrite(mixed, mixed).reuse_ratio, 1.0);
+    }
+
+    /// The flag level follows the script: 0.22 for words, 0.35 for ideographs.
+    #[test]
+    fn the_reuse_flag_level_follows_the_script() {
+        let zh = |ratio| RewriteAudit {
+            reuse_ratio: ratio,
+            ..audit_rewrite("", "\u{4f60}\u{597d}\u{670b}\u{53cb}\u{4eec}")
+        };
+        let en = |ratio| RewriteAudit {
+            reuse_ratio: ratio,
+            ..audit_rewrite("", "plain English words")
+        };
+        assert!(!zh(0.35).reuse_flagged() && zh(0.36).reuse_flagged());
+        assert!(!en(0.22).reuse_flagged() && en(0.23).reuse_flagged());
+        assert!(zh(0.36)
+            .warnings()
+            .iter()
+            .any(|w| w.contains("above the 0.35 flag level")));
+    }
+
+    #[test]
+    fn a_repeated_draft_number_is_not_invented() {
+        let audit = audit_rewrite(
+            "Revenue grew 15 percent in 2026.",
+            "In 2026 revenue rose. Fifteen? Yes, 15 percent, the best of 2026.",
+        );
+        assert!(audit.invented_numbers.is_empty(), "{audit:?}");
+        assert!(audit.dropped_numbers.is_empty(), "{audit:?}");
+        // An absent run is still reported, once per occurrence.
+        let audit = audit_rewrite("15 percent in 2026", "15 percent in 2026, or 7 or 7");
+        assert_eq!(audit.invented_numbers, vec!["7", "7"]);
+        // A repeat does not hide a dropped number.
+        let audit = audit_rewrite("Between 3 and 5 files", "5 files, or 5 of them");
+        assert_eq!(audit.dropped_numbers, vec!["3"]);
+        assert!(audit.invented_numbers.is_empty());
     }
 }

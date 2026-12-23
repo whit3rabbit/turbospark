@@ -338,7 +338,13 @@ pub(crate) fn encode_qwen_layer_moe_batched(
         }
 
         sub_start += sub_len;
-        committed = Some(pass.commit_checked().map_err(RealForwardError::Gpu)?);
+        // Waits on drop: a later read's error must not free the expert slots
+        // under it.
+        committed = Some(
+            pass.commit_checked()
+                .map_err(RealForwardError::Gpu)?
+                .waiting_on_drop(),
+        );
     }
 
     Ok(committed.expect("batch >= 1 guarantees at least one sub-batch"))
@@ -601,7 +607,13 @@ pub(crate) fn encode_qwen_layer_routed_prefill(
         }
         in_flight = slot_of.values().copied().collect();
         alt = overlap && !alt;
-        committed = Some(pass.commit_checked().map_err(RealForwardError::Gpu)?);
+        // Waits on drop: a later read's error must not free the expert slots
+        // under it.
+        committed = Some(
+            pass.commit_checked()
+                .map_err(RealForwardError::Gpu)?
+                .waiting_on_drop(),
+        );
     }
 
     Ok(committed.expect("batch >= 1 guarantees at least one sub-batch"))

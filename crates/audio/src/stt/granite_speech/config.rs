@@ -190,7 +190,7 @@ impl ProjectorConfig {
 }
 
 impl TextConfig {
-    fn from_value(value: &Value) -> Result<Self> {
+    fn from_value(value: &Value, root_tie: bool) -> Result<Self> {
         if value
             .get("hidden_act")
             .and_then(Value::as_str)
@@ -255,7 +255,7 @@ impl TextConfig {
             tie_word_embeddings: value
                 .get("tie_word_embeddings")
                 .and_then(Value::as_bool)
-                .unwrap_or(true),
+                .unwrap_or(root_tie),
         };
         if config.num_attention_heads % config.num_key_value_heads != 0 {
             return Err(bad(
@@ -317,9 +317,16 @@ impl GraniteSpeechConfig {
                 ),
             ));
         }
+        // The pinned 1B config states the flag only at the root. Untied is
+        // the reference default, and a missing head then fails the load.
+        let root_tie = root
+            .get("tie_word_embeddings")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let text = TextConfig::from_value(
             root.get("text_config")
                 .ok_or_else(|| bad("text_config", "missing from config.json"))?,
+            root_tie,
         )?;
         let audio_token_index = root
             .get("audio_token_index")
@@ -474,6 +481,28 @@ mod tests {
         assert!(config.is_plus());
         assert_eq!(config.encoder.cat_hidden_layers, vec![3]);
         assert_eq!(config.encoded_feature_dim(), 2048);
+    }
+
+    /// The pinned 1B config states `false` only at the root and ships an
+    /// `lm_head`; the pinned Plus config states `true` in `text_config`.
+    #[test]
+    fn tie_flag_falls_back_to_the_root_config() {
+        let mut root = pinned_root();
+        root["text_config"]
+            .as_object_mut()
+            .unwrap()
+            .remove("tie_word_embeddings");
+        let tied = |root: &serde_json::Value| {
+            GraniteSpeechConfig::from_json(root)
+                .unwrap()
+                .text
+                .tie_word_embeddings
+        };
+        assert!(!tied(&root));
+        root["tie_word_embeddings"] = json!(true);
+        assert!(tied(&root));
+        root["text_config"]["tie_word_embeddings"] = json!(false);
+        assert!(!tied(&root));
     }
 
     #[test]

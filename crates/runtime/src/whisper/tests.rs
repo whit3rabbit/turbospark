@@ -132,7 +132,43 @@ fn synthetic_runner() -> WhisperRunner {
         dec_ln_weight: vec(&mut rng, d),
         dec_ln_bias: vec(&mut rng, d),
     };
-    WhisperRunner::from_parts(config, en_tokens(), weights)
+    let mut runner = WhisperRunner::from_parts(config, en_tokens(), weights);
+    // Without a tokenizer every text is empty and no segment is ever made.
+    let tokenizer = tokenizer::Tokenizer::from_bytes(tiny_tokenizer_json()).unwrap();
+    runner.tokenizer = Some(tokenizer);
+    runner
+}
+
+/// Makes the decoder emit `token` at every position, whatever it hears.
+fn force_token(runner: &mut WhisperRunner, token: u32) {
+    let d = runner.config.d_model;
+    let weights = &mut runner.weights;
+    weights.dec_ln_weight.fill(0.0);
+    weights.dec_ln_bias.fill(0.0);
+    weights.dec_ln_bias[0] = 1.0;
+    for row in weights.embed_tokens.chunks_exact_mut(d) {
+        row[0] = 0.0;
+    }
+    weights.embed_tokens[token as usize * d] = 1.0;
+}
+
+/// `seconds` of audio whose pitch changes with every 29-second window, so the
+/// synthetic model says something different in each.
+fn varied_pcm(seconds: usize) -> Vec<f32> {
+    (0..seconds * WHISPER_SAMPLE_RATE as usize)
+        .map(|i| {
+            let window = (i / WINDOW_STRIDE_SAMPLES) as f32;
+            (i as f32 * (0.01 + 0.17 * window)).sin() * 0.5
+        })
+        .collect()
+}
+
+/// The runner's Metal twin, holding an engine over the same weights.
+fn on_metal(mut runner: WhisperRunner) -> WhisperRunner {
+    let engine =
+        crate::whisper::metal::WhisperMetalEngine::new(&runner.weights, &runner.config).unwrap();
+    runner.metal = Some(std::sync::Mutex::new(engine));
+    runner
 }
 
 #[test]
@@ -170,6 +206,7 @@ fn transcribe_is_deterministic_across_runs() {
         .collect();
     let a = runner.transcribe(&pcm, None).unwrap();
     let b = runner.transcribe(&pcm, None).unwrap();
+    assert_eq!(a.segments.len(), 1, "an empty transcript compares nothing");
     assert_eq!(a, b);
 }
 
@@ -211,50 +248,96 @@ fn cooperative_controls_report_windows_and_cancel_in_the_token_loop() {
 
 #[test]
 fn long_audio_produces_strided_windows_with_absolute_offsets() {
-    let runner = synthetic_runner();
     // 62 seconds: window 1 covers [0, 30), window 2 [29, 59), window 3
     // [58, 62] with zero padding; the exclusive segment ends follow the
     // 29-second stride.
-    let len = 62 * WHISPER_SAMPLE_RATE as usize;
-    let pcm = vec![0.25f32; len];
-    let out = runner.transcribe(&pcm, None).unwrap();
-    // The synthetic model emits deterministic garbage and may emit an
-    // empty window; what the contract fixes is that every segment sits on
-    // the 29-second stride grid, in order, covering the audio.
-    let starts: Vec<f64> = out.segments.iter().map(|s| s.start_seconds).collect();
-    assert!(
-        starts.iter().all(|s| [0.0, 29.0, 58.0].contains(s)),
-        "starts {starts:?}"
-    );
-    let ends: Vec<f64> = out.segments.iter().map(|s| s.end_seconds).collect();
-    assert!(
-        ends.iter().all(|e| [29.0, 58.0, 62.0].contains(e)),
-        "ends {ends:?}"
-    );
-    assert!(out
-        .segments
-        .windows(2)
-        .all(|w| w[0].start_seconds < w[1].start_seconds));
-    // Segment indices are dense and ordered.
-    for (i, seg) in out.segments.iter().enumerate() {
-        assert_eq!(seg.index, i);
+    let pcm = varied_pcm(62);
+    for runner in [synthetic_runner(), on_metal(synthetic_runner())] {
+        let out = runner.transcribe(&pcm, None).unwrap();
+        let spans: Vec<_> = out
+            .segments
+            .iter()
+            .map(|s| (s.index, s.start_seconds, s.end_seconds))
+            .collect();
+        assert_eq!(
+            spans,
+            [(0, 0.0, 29.0), (1, 29.0, 58.0), (2, 58.0, 62.0)],
+            "metal {}",
+            runner.using_metal()
+        );
+        assert!(out.segments.iter().all(|s| !s.text.is_empty()));
     }
+}
+
+/// Neighbouring windows both hear the second they share, so the transcript
+/// must not hold its words twice. The forced decode says the same eight words
+/// in every window, which leaves the later windows nothing of their own.
+#[test]
+fn words_in_the_window_overlap_are_transcribed_once() {
+    let mut runner = synthetic_runner();
+    force_token(&mut runner, 100);
+    let pcm = varied_pcm(31);
+    let expected = ["token100"; 8].join(" ");
+    let cpu = runner.transcribe(&pcm, None).unwrap();
+    let metal = on_metal(runner).transcribe(&pcm, None).unwrap();
+    for (device, out) in [("cpu", cpu), ("metal", metal)] {
+        let texts: Vec<_> = out.segments.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(texts, [expected.as_str()], "{device}");
+    }
+}
+
+/// Only touching windows share audio. After a silent one, equal words were
+/// said again.
+#[test]
+fn words_said_again_after_a_silent_window_are_kept() {
+    let runner = synthetic_runner();
+    let mut segments = Vec::new();
+    let pcm_len = 3 * WINDOW_STRIDE_SAMPLES;
+    for (window, tokens) in [&[100, 101][..], &[], &[100, 101]].iter().enumerate() {
+        runner
+            .push_segment(
+                &mut segments,
+                tokens,
+                window * WINDOW_STRIDE_SAMPLES,
+                pcm_len,
+            )
+            .unwrap();
+    }
+    let texts: Vec<_> = segments.iter().map(|s| s.text.as_str()).collect();
+    assert_eq!(texts, ["token100 token101"; 2]);
 }
 
 #[test]
 fn repetition_limit_stops_the_decode() {
     // A model whose logits always prefer the same text token: the decode
-    // must stop at the repetition limit instead of looping forever.
-    let runner = synthetic_runner();
-    let pcm: Vec<f32> = (0..WHISPER_SAMPLE_RATE as usize)
-        .map(|i| (i as f32 * 0.05).sin())
-        .collect();
-    let out = runner.transcribe(&pcm, None).unwrap();
-    // One window, one segment (or none if every token is eot); whatever
-    // the text, the run must terminate promptly and deterministically.
-    assert!(out.segments.len() <= 1);
-    let again = runner.transcribe(&pcm, None).unwrap();
-    assert_eq!(out, again);
+    // must stop at the repetition limit instead of running to the budget.
+    let mut runner = synthetic_runner();
+    force_token(&mut runner, 100);
+    let encoded = vec![0.25; runner.config.d_model];
+    let prompt = build_prompt(&runner.tokens, 0);
+    let decoder = crate::whisper::WindowDecoder::new(&runner, &encoded, 1, &prompt).unwrap();
+    let decoded = decoder.decode().unwrap();
+    assert_eq!(decoded.stop, crate::whisper::StopReason::RepetitionLimit);
+    assert_eq!(decoded.text_tokens, [100; 8]);
+
+    let runner = on_metal(runner);
+    let mut engine = runner.metal.as_ref().unwrap().lock().unwrap();
+    let frames = 2 * engine.seq();
+    let mel = vec![0.0; runner.config.n_mels * frames];
+    engine.encode(&mel, frames).unwrap();
+    engine.build_cross_caches().unwrap();
+    let decoded = crate::whisper::metal::MetalWindowDecoder::new(
+        &mut engine,
+        &runner.weights.embed_tokens,
+        &runner.weights.dec_positions,
+        runner.tokens,
+        &prompt,
+    )
+    .unwrap()
+    .decode_with_progress(&|| false, &mut |_, _| true)
+    .unwrap();
+    assert_eq!(decoded.stop, crate::whisper::StopReason::RepetitionLimit);
+    assert_eq!(decoded.text_tokens, [100; 8]);
 }
 
 #[test]
@@ -507,6 +590,12 @@ fn write_speech_install(
     write_test_receipt(dir);
 }
 
+/// Opens an install on the CPU reference path, which keeps every host weight.
+fn open_on_cpu(dir: &std::path::Path) -> WhisperRunner {
+    WhisperRunner::open_on(dir, super::admission::host_budget, false)
+        .unwrap_or_else(|error| panic!("{error}"))
+}
+
 fn write_test_receipt(dir: &std::path::Path) {
     use model_io::speech_receipt::{FileEntry, SpeechInstallReceipt};
     let config =
@@ -576,7 +665,6 @@ fn open_budget_counts_mapped_source_and_metal_before_materialization() {
         .unwrap();
     assert!(error.contains("memory admission refused"), "{error}");
     let runner = WhisperRunner::open_with_budget(&dir, || Ok(estimate)).unwrap();
-    assert_eq!(runner.weights.enc_layers.len(), 2);
     drop(runner);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -646,7 +734,8 @@ fn open_requires_matching_receipt_metadata_and_content() {
 fn open_loads_named_tensors_specials_and_tokenizer_from_disk() {
     let dir = speech_install_dir("full");
     write_speech_install(&dir, |tensors| tensors);
-    let runner = WhisperRunner::open(&dir).unwrap_or_else(|error| panic!("{error}"));
+    // The CPU path keeps every tensor on the host to compare.
+    let runner = open_on_cpu(&dir);
 
     assert_eq!(runner.config.d_model, 16);
     assert_eq!(runner.config.encoder_layers(), 2);
@@ -733,6 +822,54 @@ fn open_loads_named_tensors_specials_and_tokenizer_from_disk() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// The Metal engine holds its own copy of every tensor it computes with, so a
+/// second one on the host is memory nothing reads.
+#[test]
+fn a_metal_runner_keeps_only_the_host_weights_it_reads() {
+    let dir = speech_install_dir("host-weights");
+    write_speech_install(&dir, |tensors| tensors);
+    let runner = WhisperRunner::open(&dir).unwrap_or_else(|error| panic!("{error}"));
+    let cpu = open_on_cpu(&dir);
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(runner.using_metal() && !cpu.using_metal());
+
+    let host_values = |weights: &crate::whisper::weights::WhisperWeights| {
+        (
+            weights.embed_tokens.len(),
+            weights.dec_positions.len(),
+            weights.enc_layers.len() + weights.dec_layers.len(),
+            weights.conv1.len()
+                + weights.conv1_bias.len()
+                + weights.conv2.len()
+                + weights.conv2_bias.len()
+                + weights.enc_positions.len()
+                + weights.enc_ln_weight.len()
+                + weights.enc_ln_bias.len()
+                + weights.dec_ln_weight.len()
+                + weights.dec_ln_bias.len(),
+        )
+    };
+    let d = 16;
+    let kept = (51864 * d, 448 * d);
+    let rest = d * 80 * 3 + d * d * 3 + 1500 * d + 6 * d;
+    assert_eq!(host_values(&cpu.weights), (kept.0, kept.1, 4, rest));
+    assert_eq!(host_values(&runner.weights), (kept.0, kept.1, 0, 0));
+
+    let pcm = varied_pcm(1);
+    let text = runner.transcribe(&pcm, None).expect("the Metal path");
+    assert_eq!(text, runner.transcribe(&pcm, None).unwrap());
+    cpu.transcribe(&pcm, None).expect("the CPU path");
+    // What the released weights did is refused, not computed from nothing.
+    let mel = vec![vec![0.0; 80]; 3000];
+    let error = runner.encode_window(&mel).expect_err("no host encoder");
+    assert!(error.contains("Metal"), "{error}");
+    let encoded = vec![0.0; d];
+    let error = crate::whisper::WindowDecoder::new(&runner, &encoded, 1, &[50257])
+        .err()
+        .expect("no host decoder");
+    assert!(error.contains("Metal"), "{error}");
+}
+
 #[test]
 fn open_falls_back_to_the_model_prefixed_tensor_name() {
     let dir = speech_install_dir("prefixed");
@@ -744,7 +881,7 @@ fn open_falls_back_to_the_model_prefixed_tensor_name() {
         tensors[index].0 = "model.encoder.conv1.weight".to_string();
         tensors
     });
-    let runner = WhisperRunner::open(&dir).unwrap_or_else(|error| panic!("{error}"));
+    let runner = open_on_cpu(&dir);
     assert_eq!(
         runner.weights.conv1,
         values_for("encoder.conv1.weight", 16 * 80 * 3)
@@ -896,14 +1033,12 @@ fn real_model_metal_matches_cpu() {
         "TS_STT_TEST_MODEL must name an existing install"
     );
 
-    // CPU-forced runner: the field is pub(crate), tests flip it directly.
-    let mut cpu_runner = WhisperRunner::open(&model_dir).expect("runner opens");
-    cpu_runner.metal = None;
+    let cpu_runner = open_on_cpu(&model_dir);
 
     // The metal runner and a matching engine.
     let runner = WhisperRunner::open(&model_dir).expect("runner opens");
     let mut engine =
-        crate::whisper::metal::WhisperMetalEngine::new(&runner.weights, &runner.config)
+        crate::whisper::metal::WhisperMetalEngine::new(&cpu_runner.weights, &runner.config)
             .expect("engine builds");
 
     // 30 seconds of deterministic pseudo-random PCM: not speech, but the
@@ -1034,7 +1169,7 @@ fn real_model_metal_encoder_bisect() {
         return;
     };
     let model_dir = std::path::PathBuf::from(model_dir);
-    let cpu_runner = WhisperRunner::open(&model_dir).expect("runner opens");
+    let cpu_runner = open_on_cpu(&model_dir);
     let mut engine =
         crate::whisper::metal::WhisperMetalEngine::new(&cpu_runner.weights, &cpu_runner.config)
             .expect("engine builds");
@@ -1227,11 +1362,10 @@ fn real_model_metal_matches_cpu_transcript() {
     let model_dir = std::path::PathBuf::from(model_dir);
     assert!(model_dir.exists(), "TS_STT_TEST_MODEL must exist");
 
-    let mut cpu_runner = WhisperRunner::open(&model_dir).expect("runner opens");
-    cpu_runner.metal = None;
+    let cpu_runner = open_on_cpu(&model_dir);
     let runner = WhisperRunner::open(&model_dir).expect("runner opens");
     let mut engine =
-        crate::whisper::metal::WhisperMetalEngine::new(&runner.weights, &runner.config)
+        crate::whisper::metal::WhisperMetalEngine::new(&cpu_runner.weights, &runner.config)
             .expect("engine builds");
 
     // 30 seconds of deterministic pseudo-random PCM.

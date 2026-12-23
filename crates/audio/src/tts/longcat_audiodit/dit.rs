@@ -5,15 +5,21 @@
 //! connection with the reference's mid-stack add at the repa layer, and
 //! the final AdaLayerNormZero head.
 
+use crate::lm::Weights;
 use crate::nn::Linear;
 use crate::{ops, Result, SpeechError};
-use turbospark_model_io::safetensors::SafetensorsFile;
 
-fn tensor(file: &SafetensorsFile, name: &str, shape: &[usize]) -> Result<Vec<f32>> {
-    let descriptor = file.descriptor(name).ok_or_else(|| SpeechError::Tensor {
-        name: name.to_owned(),
-        why: "tensor is missing".into(),
-    })?;
+/// Loads `name` from whichever shard holds it. The published checkpoints
+/// split a component across files.
+pub(super) fn tensor(file: &Weights, name: &str, shape: &[usize]) -> Result<Vec<f32>> {
+    let (file, descriptor) = file
+        .shards()
+        .iter()
+        .find_map(|shard| Some((shard, shard.descriptor(name)?)))
+        .ok_or_else(|| SpeechError::Tensor {
+            name: name.to_owned(),
+            why: "tensor is missing".into(),
+        })?;
     if descriptor.shape.iter().product::<usize>() != shape.iter().product::<usize>() {
         return Err(SpeechError::Tensor {
             name: name.to_owned(),
@@ -23,13 +29,7 @@ fn tensor(file: &SafetensorsFile, name: &str, shape: &[usize]) -> Result<Vec<f32
     crate::nn::load_tensor(file, name, &descriptor.shape)
 }
 
-fn linear(
-    file: &SafetensorsFile,
-    name: &str,
-    input: usize,
-    output: usize,
-    bias: bool,
-) -> Result<Linear> {
+fn linear(file: &Weights, name: &str, input: usize, output: usize, bias: bool) -> Result<Linear> {
     let weight = tensor(file, &format!("{name}.weight"), &[input * output])?;
     let bias_value = if bias {
         Some(tensor(file, &format!("{name}.bias"), &[output])?)
@@ -76,7 +76,7 @@ struct Rms {
 }
 
 impl Rms {
-    fn load(file: &SafetensorsFile, name: &str, dim: usize, eps: f32) -> Result<Self> {
+    fn load(file: &Weights, name: &str, dim: usize, eps: f32) -> Result<Self> {
         Ok(Self {
             weight: tensor(file, &format!("{name}.weight"), &[dim])?,
             eps,
@@ -104,7 +104,7 @@ struct Grn {
 }
 
 impl Grn {
-    fn load(file: &SafetensorsFile, prefix: &str, dim: usize) -> Result<Self> {
+    fn load(file: &Weights, prefix: &str, dim: usize) -> Result<Self> {
         Ok(Self {
             gamma: tensor(file, &format!("{prefix}.gamma"), &[dim])?,
             beta: tensor(file, &format!("{prefix}.beta"), &[dim])?,
@@ -152,20 +152,18 @@ struct ConvNextV2Block {
 }
 
 impl ConvNextV2Block {
-    fn load(
-        file: &SafetensorsFile,
-        prefix: &str,
-        dim: usize,
-        inter: usize,
-        eps: f32,
-    ) -> Result<Self> {
+    fn load(file: &Weights, prefix: &str, dim: usize, inter: usize, eps: f32) -> Result<Self> {
         let kernel = 7usize;
         Ok(Self {
             dwconv_weight: tensor(file, &format!("{prefix}.dwconv_weight"), &[dim * kernel])?,
             dwconv_bias: tensor(file, &format!("{prefix}.dwconv_bias"), &[dim])?,
             kernel,
             padding: (kernel - 1) / 2,
-            norm: crate::nn::LayerNorm::load(file, &format!("{prefix}.norm"), dim, eps)?,
+            norm: crate::nn::LayerNorm::new(
+                tensor(file, &format!("{prefix}.norm.weight"), &[dim])?,
+                Some(tensor(file, &format!("{prefix}.norm.bias"), &[dim])?),
+                eps,
+            ),
             pwconv1: linear(file, &format!("{prefix}.pwconv1"), dim, inter, true)?,
             grn: Grn::load(file, &format!("{prefix}.grn"), inter)?,
             pwconv2: linear(file, &format!("{prefix}.pwconv2"), inter, dim, true)?,
@@ -216,7 +214,7 @@ struct Embedder {
 }
 
 impl Embedder {
-    fn load(file: &SafetensorsFile, prefix: &str, input: usize, output: usize) -> Result<Self> {
+    fn load(file: &Weights, prefix: &str, input: usize, output: usize) -> Result<Self> {
         Ok(Self {
             proj0: linear(file, &format!("{prefix}.proj.0"), input, output, true)?,
             proj1: linear(file, &format!("{prefix}.proj.1"), output, output, true)?,
@@ -263,7 +261,7 @@ struct TimestepEmbedding {
 }
 
 impl TimestepEmbedding {
-    fn load(file: &SafetensorsFile, prefix: &str, dim: usize) -> Result<Self> {
+    fn load(file: &Weights, prefix: &str, dim: usize) -> Result<Self> {
         let freq_dim = 256usize;
         Ok(Self {
             mlp0: linear(file, &format!("{prefix}.time_mlp.0"), freq_dim, dim, true)?,
@@ -303,7 +301,7 @@ struct Attention {
 impl Attention {
     #[allow(clippy::too_many_arguments)]
     fn load(
-        file: &SafetensorsFile,
+        file: &Weights,
         prefix: &str,
         input: usize,
         output: usize,
@@ -407,13 +405,7 @@ struct FeedForward {
 }
 
 impl FeedForward {
-    fn load(
-        file: &SafetensorsFile,
-        prefix: &str,
-        dim: usize,
-        inner: usize,
-        bias: bool,
-    ) -> Result<Self> {
+    fn load(file: &Weights, prefix: &str, dim: usize, inner: usize, bias: bool) -> Result<Self> {
         Ok(Self {
             ff0: linear(file, &format!("{prefix}.ff.0"), dim, inner, bias)?,
             ff1: linear(file, &format!("{prefix}.ff.1"), inner, dim, bias)?,
@@ -535,11 +527,7 @@ pub(crate) struct AudioDiTTransformer {
 }
 
 impl AudioDiTTransformer {
-    pub(crate) fn load(
-        file: &SafetensorsFile,
-        prefix: &str,
-        config: &super::ModelConfig,
-    ) -> Result<Self> {
+    pub(crate) fn load(file: &Weights, prefix: &str, config: &super::ModelConfig) -> Result<Self> {
         let dim = config.dit_dim;
         let head_dim = dim / config.dit_heads;
         let inner = (dim as f64 * config.dit_ff_mult) as usize;

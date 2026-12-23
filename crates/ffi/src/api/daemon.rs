@@ -79,7 +79,14 @@ enum PidIdentity {
 /// would signal, that process, so callers also check what it is running.
 fn pid_identity(pid: i32) -> PidIdentity {
     let Some(exe) = pid_executable(pid) else {
-        return PidIdentity::Unknown;
+        // An update that deleted the running binary fails the path lookup but
+        // not the kernel's own copy of the name. Another name proves nothing:
+        // it is cut to a fixed length and this process may not be ours.
+        return if pid_name(pid).as_deref() == Some(SERVER_BINARY_NAME) {
+            PidIdentity::Server
+        } else {
+            PidIdentity::Unknown
+        };
     };
     if exe.file_name().and_then(|n| n.to_str()) == Some(SERVER_BINARY_NAME) {
         PidIdentity::Server
@@ -105,9 +112,34 @@ fn pid_executable(pid: i32) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsStr::from_bytes(&buf)))
 }
 
+/// The name the kernel recorded when the process launched.
+#[cfg(target_os = "macos")]
+fn pid_name(pid: i32) -> Option<String> {
+    extern "C" {
+        // libproc, part of libSystem.
+        fn proc_name(pid: i32, buffer: *mut std::os::raw::c_void, size: u32) -> i32;
+    }
+    // 2 * MAXCOMLEN, the most the kernel keeps, and a terminator.
+    let mut buf = [0u8; 33];
+    let len = unsafe { proc_name(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    let name = buf.get(..usize::try_from(len).ok()?)?;
+    Some(String::from_utf8_lossy(name).into_owned())
+}
+
+/// Elsewhere [`pid_executable`] already answers for a deleted binary.
+#[cfg(not(target_os = "macos"))]
+fn pid_name(_pid: i32) -> Option<String> {
+    None
+}
+
 #[cfg(all(unix, not(target_os = "macos")))]
 fn pid_executable(pid: i32) -> Option<PathBuf> {
-    fs::read_link(format!("/proc/{pid}/exe")).ok()
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let exe = fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    // Linux marks a binary that was deleted or replaced while it runs.
+    let path = exe.as_os_str().as_bytes();
+    let path = path.strip_suffix(b" (deleted)").unwrap_or(path);
+    Some(PathBuf::from(std::ffi::OsString::from_vec(path.to_vec())))
 }
 
 #[cfg(not(unix))]
@@ -508,45 +540,38 @@ pub unsafe extern "C" fn ts_daemon_stop() -> c_int {
     guard_result(|| stop_daemon_internal().map_err(|e| (abi::TS_ERR_OPEN, e)))
 }
 
+/// The arguments of a start: a JSON array of strings, or NULL or empty.
+unsafe fn daemon_args(args_json: *const c_char) -> Result<Vec<String>, (c_int, String)> {
+    let text = strings::optional(args_json, "argsJson")
+        .map_err(|e| (abi::TS_ERR_INVALID_ARGUMENT, e))?
+        .unwrap_or_default();
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_str(text).map_err(|e| (abi::TS_ERR_JSON, e.to_string()))
+}
+
 /// Starts the turbospark background server daemon with optional arguments.
 /// `args_json` is a JSON array of string arguments: `["--port", "8080"]`, or NULL/empty.
 #[no_mangle]
 pub unsafe extern "C" fn ts_daemon_start(args_json: *const c_char) -> c_int {
     guard_result(|| {
-        let args: Vec<String> = if !args_json.is_null() {
-            let s = strings::optional(args_json, "argsJson")
-                .map_err(|e| (abi::TS_ERR_INVALID_ARGUMENT, e))?
-                .unwrap_or_default();
-            if s.trim().is_empty() {
-                Vec::new()
-            } else {
-                serde_json::from_str(s).map_err(|e| (abi::TS_ERR_JSON, e.to_string()))?
-            }
-        } else {
-            Vec::new()
-        };
+        let args = daemon_args(args_json)?;
         start_daemon_internal(&args).map_err(|e| (abi::TS_ERR_OPEN, e))
     })
 }
 
 /// Restarts the background turbospark server daemon with optional arguments.
+/// Fails with the old server left as it was when that one cannot be stopped.
 #[no_mangle]
 pub unsafe extern "C" fn ts_daemon_restart(args_json: *const c_char) -> c_int {
     guard_result(|| {
-        let _ = stop_daemon_internal();
+        // Read before the stop, so bad arguments leave the old server running.
+        let args = daemon_args(args_json)?;
+        // A server that could not be stopped still holds the port, and the
+        // start would find it running and answer success with nothing changed.
+        stop_daemon_internal().map_err(|e| (abi::TS_ERR_OPEN, e))?;
         thread::sleep(Duration::from_millis(200));
-        let args: Vec<String> = if !args_json.is_null() {
-            let s = strings::optional(args_json, "argsJson")
-                .map_err(|e| (abi::TS_ERR_INVALID_ARGUMENT, e))?
-                .unwrap_or_default();
-            if s.trim().is_empty() {
-                Vec::new()
-            } else {
-                serde_json::from_str(s).map_err(|e| (abi::TS_ERR_JSON, e.to_string()))?
-            }
-        } else {
-            Vec::new()
-        };
         start_daemon_internal(&args).map_err(|e| (abi::TS_ERR_OPEN, e))
     })
 }

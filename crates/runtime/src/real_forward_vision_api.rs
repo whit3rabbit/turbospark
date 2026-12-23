@@ -586,8 +586,10 @@ impl RealForwardRunner {
         // filled it, so a state that consumed one is not described by its
         // ids and must never be reused (`crate::kv_prefix`'s TAINT). Without
         // this, turn two of a two-image chat answers from turn one's pixels
-        // -- Gotcha 29's failure mode reached through a different door.
-        self.kv_prefix.taint();
+        // -- Gotcha 29's failure mode reached through a different door. On the
+        // next record rather than now: the live state is still the previous
+        // conversation, which `reset` parks intact.
+        self.kv_prefix.taint_on_record();
         Ok(())
     }
 
@@ -625,7 +627,7 @@ impl RealForwardRunner {
         self.prompt_vision = Some(crate::vision::PromptVision::flat(
             images, spans, prompt_len, hidden,
         )?);
-        self.kv_prefix.taint();
+        self.kv_prefix.taint_on_record();
         Ok(())
     }
 
@@ -654,7 +656,7 @@ impl RealForwardRunner {
         self.prompt_vision = Some(crate::vision::PromptVision::flat(
             images, spans, prompt_len, hidden,
         )?);
-        self.kv_prefix.taint();
+        self.kv_prefix.taint_on_record();
         Ok(())
     }
 
@@ -668,6 +670,7 @@ impl RealForwardRunner {
     /// Reach for it only when that is what you mean.
     pub fn clear_prompt_vision(&mut self) {
         self.prompt_vision = None;
+        self.kv_prefix.cancel_taint_on_record();
         self.clear_unlimited_ocr2_prompt();
     }
 
@@ -1241,7 +1244,7 @@ impl RealForwardRunner {
         self.prompt_vision = Some(crate::vision::PromptVision::flat(
             images, spans, prompt_len, hidden,
         )?);
-        self.kv_prefix.taint();
+        self.kv_prefix.taint_on_record();
         Ok(())
     }
 

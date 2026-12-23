@@ -25,7 +25,7 @@ Distilled voice-clone TTS ported from mlx-audio `chatterbox_turbo` at a pinned c
 - `inference_turbo` rejects an empty text prompt and drops a trailing stop token [t3.rs:T3::inference_turbo].
 - `temperature == 0` is greedy argmax and never draws from the RNG [t3.rs:T3::sample].
 - `T3::load` requires `encoder_type == "voice_encoder"` [t3.rs:T3::load].
-- Flow errors unless encoder frames equal prompt frames plus `tokens * upsample_stride` [flow.rs:S3GenFlow::infer], meanflow defaults to 2 timesteps [flow.rs:FlowConfig].
+- Flow errors when the prompt mel is longer than the encoder output, an odd prompt mel yields one generated frame less [flow.rs:S3GenFlow::infer], meanflow defaults to 2 timesteps [flow.rs:FlowConfig].
 - HiFT with no `SineDraws` uses zero phase and zero noise [hift.rs:Hift::sine_gen], output gets the sibling's 20 ms fade [mod.rs:Model::generate].
 
 ## Side Effects

@@ -137,6 +137,7 @@ impl RealForwardRunner {
             && self.real_qwen4.is_none()
             && self.real_mistral5.is_none()
             && self.real_inkling2.is_none()
+            && self.real_lfm3.is_none()
             && self.real_dflash.is_none()
             && self.real_mtp.is_none()
     }
@@ -151,12 +152,12 @@ impl RealForwardRunner {
     /// hard refusal can never disagree. Gemma 4, BOTH halves of `llama`
     /// (Mistral, Llama 2/3.x, Mixtral, `qwen3moe`), `muse_glimmer` and
     /// `gpt-oss` today, plus the DENSE half of the qwen flow
-    /// (`qwenGdnDense`) as long as no drafter is open --
-    /// `prefill_chunk_real_qwen_dense`'s named refusal
-    /// (`crates/runtime/CLAUDE.md`'s qwen chunked-prefill Gotcha).
+    /// (`qwenGdnDense`). An open drafter does not change the answer: a turn
+    /// that does not speculate has no use for it, and one that does goes
+    /// through `supports_chunked_drafter_prefill` instead.
     /// The MoE half of qwen (`qwenGdnMoe`) answers `true` since 2026-10-14
-    /// unless `qwen_moe_chunked_refusal` names a reason (hadamard, the shared
-    /// read-overlap seam, or an open drafter). `qwen4_exp`
+    /// unless `qwen_moe_chunked_refusal` names a reason (hadamard or the
+    /// shared read-overlap seam). `qwen4_exp`
     /// answers `true` unconditionally: unlike the dense qwen flow it has no
     /// drafter feature to refuse in the first place (`mod.rs`'s own scope
     /// doc), so there is no open-time condition to check.
@@ -187,9 +188,7 @@ impl RealForwardRunner {
             || self.real_gpt_oss.is_some()
             || self.real_flint.is_some()
             || self.real_mistral5.is_some()
-            || (self.real_qwen.as_ref().is_some_and(|s| s.dense)
-                && self.real_mtp.is_none()
-                && self.real_dflash.is_none())
+            || self.real_qwen.as_ref().is_some_and(|s| s.dense)
             // The MoE half (`qwenGdnMoe`), through its own driver
             // (`families/qwen/moe_prefill.rs`), on every install that driver
             // does not refuse by name. One function answers both here and
@@ -209,8 +208,14 @@ impl RealForwardRunner {
     /// `mistral_large5` reads each routed expert once per chunk, so it wants
     /// far longer ones than the families whose chunks only batch arithmetic.
     /// With its driver off the chunk buys nothing and would only coarsen
-    /// cancellation, which is polled between chunks.
+    /// cancellation, which is polled between chunks. The ANE prefill split
+    /// needs long chunks too, so it gets them while it is on and its programs
+    /// are installed.
     pub fn default_prefill_chunk(&self) -> usize {
+        #[cfg(feature = "ane-prefill")]
+        if let Some(width) = self.ane_prefill_default_chunk() {
+            return width;
+        }
         match &self.real_mistral5 {
             Some(state) if state.chunked_prefill() => {
                 crate::families::mistral5::DEFAULT_CHUNK_TOKENS
@@ -478,6 +483,12 @@ impl RealForwardRunner {
         self.mtp_batched_prime = on;
     }
 
+    /// Test hook: [`gpu::MetalContext::passes_dropped_unwaited`].
+    #[doc(hidden)]
+    pub fn passes_dropped_unwaited(&self) -> u64 {
+        self.context.passes_dropped_unwaited()
+    }
+
     /// Runs `policy` instead of this device's, for tests and probes. Takes
     /// effect at the next call.
     #[doc(hidden)]
@@ -499,8 +510,9 @@ impl RealForwardRunner {
     /// (`crates/coreml/tools/gen_ane_prefill_programs.py`). Takes effect at
     /// the next chunk. Programs that are missing or do not match this
     /// install turn the split off with one warning, and prefill runs on
-    /// Steel. It needs micro-batches of at least 512 rows, so a prefill chunk
-    /// of 2048.
+    /// Steel. It needs micro-batches of at least 512 rows, so
+    /// [`Self::default_prefill_chunk`] answers the largest program's size
+    /// (2048 as generated) while it can run.
     #[cfg(feature = "ane-prefill")]
     pub fn set_ane_prefill(
         &mut self,

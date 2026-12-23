@@ -52,7 +52,12 @@ the type.
 
 Float types F32, F16 and BF16 are read and written too. They are not block
 types, so the install gate does not list them (`executable` is false for them
-in the quantizer's type list) and they are transcoded to BF16 at install.
+in the quantizer's type list) and they are transcoded to BF16 at install (an
+F32 or F16 router becomes INT8). A file is refused from its header, by the
+probe and before the first weight is read, when the first `attn_q`, the first
+`ffn_gate`, `token_embd` or a routed expert is one of these types: the manifest
+names those tensors' block type, and the loader accepts no float type there
+(Qwen4Exp's BF16 is the exception, on every one but the experts).
 
 "Required" is ggml's hard rule: its encoder asserts without an importance
 matrix. "Policy" is llama.cpp's stricter rule, which TurboSpark follows: these
@@ -227,7 +232,8 @@ writable types with `executable` and `readableByStockLlamaCpp`). See
   install is a little larger (about 0.8 GB on a 27B). Checked on a real Q4_K_M
   of `Qwen3.8-27B-pi-adapted` (coherent chat decode); Q3_K, Q5_K, Q6_K and IQ
   `ssm_out` take the same path with no real-file run. A Q8_0 `ssm_out` is a
-  pure byte move and is untouched.
+  pure byte move and is untouched. `qwen3next` stores its V heads grouped, so
+  its `ssm_out` needs no permutation and is copied at any type.
 - **The multi-token-prediction head is dropped, and speculation is off for a
   K-quant trunk.** A GGUF that declares `nextn_predict_layers` carries the head
   as one more `blk.N.` block; the walk excludes it from the trunk. Ingesting it
@@ -300,14 +306,17 @@ writable types with `executable` and `readableByStockLlamaCpp`). See
   tensors each layer has (`attn_q` against `attn_qkv`), because Unsloth's
   conversion predates the `full_attention_interval` key. Top-10 routing needed
   ten-slot phase-2 kernels (`MOE_PHASE2_K10`, 21 types, 320 threads); the
-  hand-written phase-2 types (Q8_0, Q4_K, Q6_K, IQ4_NL, MXFP4) still serve at
-  most 8 and are refused at 10 by name. Evidence on
+  hand-written phase-2 types (Q8_0, Q4_K, Q6_K, IQ4_NL, MXFP4) and gate/up
+  types (Q8_0, Q4_K, IQ3_XXS, IQ4_XS, MXFP4) still serve at most 8 and are
+  refused at open, by name, at 10. Evidence on
   `Qwen3-Next-80B-A3B-Instruct-UD-TQ1_0.gguf` (19.1 GiB, IQ1_S dominant), M4 Max
   Metal: a 320-token greedy generation is coherent and correct (about 11.7
   tok/s decode), and `scripts/kld_llamacpp.py` against llama.cpp b12359 on the
   SAME bytes and the SAME 558 ids reads a mean KL of 0.00312 nats at 97.5% top-1,
   between a 0.00135 shape floor (98.0%) and a 0.00665 backend floor (95.7%);
   perplexity 13.856 against llama.cpp's 13.819 cached and 13.855 batched Metal.
+  That install re-encoded the file's seven Q6_K `ssm_out` tensors to Q8_0. New
+  installs copy them, and the comparison has not been repeated on one.
   NOT done: other quants of this model, the BF16 and Q8_0 split files, a
   catalog row (no pins or license review), memory-oracle and performance gates,
   and the Qwen3-Next-Thinking variant. Its tokenizer still comes from

@@ -157,18 +157,8 @@ struct RelPositionalEncoding {
 
 impl RelPositionalEncoding {
     fn new(d_model: usize, max_len: usize, scale_input: bool) -> Self {
-        // calculate_pe: pe[:, 0::2] = sin(pos * div_term), 1::2 = cos.
-        let mut pe = vec![0.0f32; max_len * d_model];
-        for position in 0..max_len {
-            for i in 0..d_model / 2 {
-                let angle =
-                    position as f32 * ((2 * i) as f32 * -(10000.0f32.ln() / d_model as f32)).exp();
-                pe[position * d_model + 2 * i] = angle.sin();
-                pe[position * d_model + 2 * i + 1] = angle.cos();
-            }
-        }
         RelPositionalEncoding {
-            pe,
+            pe: Self::rows(d_model, 0, max_len),
             dim: d_model,
             scale: if scale_input {
                 (d_model as f32).sqrt()
@@ -178,14 +168,33 @@ impl RelPositionalEncoding {
         }
     }
 
+    /// calculate_pe: `pe[:, 0::2] = sin(pos * div_term)`, `1::2` = cos, for
+    /// `len` positions from `start`.
+    fn rows(d_model: usize, start: usize, len: usize) -> Vec<f32> {
+        let mut pe = vec![0.0f32; len * d_model];
+        for row in 0..len {
+            for i in 0..d_model / 2 {
+                let angle = (start + row) as f32
+                    * ((2 * i) as f32 * -(10000.0f32.ln() / d_model as f32)).exp();
+                pe[row * d_model + 2 * i] = angle.sin();
+                pe[row * d_model + 2 * i + 1] = angle.cos();
+            }
+        }
+        pe
+    }
+
     /// Scales `x` in place and returns the position embedding rows
-    /// `[T, dim]` for `offset..offset + T`.
+    /// `[T, dim]` for `offset..offset + T`. Past the stored table the rows
+    /// are computed, as the reference rebuilds its table for a longer input.
     fn apply(&self, x: &mut [f32], len: usize, offset: usize) -> Vec<f32> {
         for value in x.iter_mut() {
             *value *= self.scale;
         }
         let start = offset * self.dim;
-        self.pe[start..start + len * self.dim].to_vec()
+        match self.pe.get(start..start + len * self.dim) {
+            Some(rows) => rows.to_vec(),
+            None => Self::rows(self.dim, offset, len),
+        }
     }
 }
 
@@ -373,7 +382,9 @@ impl Conv2dSubsampling {
         let mut in_channels = 1usize;
         let mut out_freq = args.input_size;
         for (index, &(kernel, stride)) in layers.iter().enumerate() {
-            let name = format!("{prefix}conv.{index}");
+            // The reference list alternates `[Conv2d, ReLU, ...]`, so the
+            // convs sit at the even indices.
+            let name = format!("{prefix}conv.{}", 2 * index);
             let stored = load_f32_shaped(
                 file,
                 &format!("{name}.weight"),
@@ -422,17 +433,25 @@ impl Conv2dSubsampling {
     }
 
     /// `[T, input_size]` mel rows to `[T', output_size]`.
-    fn forward(&self, x: &[f32], frames: usize) -> Vec<f32> {
+    fn forward(&self, x: &[f32], frames: usize) -> Result<Vec<f32>> {
         // Channel-major [1, T, freq] for the conv stack.
         let mut h = x.to_vec();
         let mut height = frames;
         let mut width = self.input_size;
+        let mut channels = 1;
         for conv in &self.convs {
+            if height < conv.kernel {
+                return Err(SpeechError::Input {
+                    why: format!(
+                        "reference mel has {frames} frames, too few for the conditioning stem"
+                    ),
+                });
+            }
             h = ops::conv2d(
                 &h,
                 &conv.weight,
                 conv.bias.as_deref(),
-                1,
+                channels,
                 self.output_size,
                 height,
                 width,
@@ -445,6 +464,7 @@ impl Conv2dSubsampling {
             for value in h.iter_mut() {
                 *value = value.max(0.0);
             }
+            channels = self.output_size;
             height = (height - conv.kernel) / conv.stride + 1;
             width = (width - conv.kernel) / conv.stride + 1;
         }
@@ -460,7 +480,7 @@ impl Conv2dSubsampling {
                 }
             }
         }
-        self.out.forward(&flattened, height)
+        Ok(self.out.forward(&flattened, height))
     }
 }
 
@@ -679,7 +699,7 @@ impl Conformer {
 
     /// `[T, input_size]` mel rows to the `[T', output_size]` context.
     pub fn forward(&self, x: &[f32], frames: usize) -> Result<Vec<f32>> {
-        let mut h = self.embed.forward(x, frames);
+        let mut h = self.embed.forward(x, frames)?;
         let len = h.len() / self.output_size;
         if len == 0 {
             return Err(SpeechError::Input {

@@ -519,6 +519,9 @@ impl Model {
                 ),
             });
         }
+        // The speaker encoder only runs after the whole decode, so refuse a
+        // clip it cannot take before starting.
+        self.speaker.check_frames(frames)?;
         let mel_rows: Vec<f32> = ref_mel.concat();
         let conditioning = self.get_conditioning(&mel_rows, frames)?;
         let (embedding, embedding_len) = self.prepare_input_embedding(&conditioning, text_ids)?;

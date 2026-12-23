@@ -23,8 +23,8 @@ use crate::patchify::{
     LATENT_CHANNELS, SEQ_MULTI_OF,
 };
 use crate::pipeline::{
-    timestep_embedding, Z_IMAGE_CAP_DIM, Z_IMAGE_DIM, Z_IMAGE_FFN_DIM, Z_IMAGE_HEADS,
-    Z_IMAGE_HEAD_DIM, Z_IMAGE_TIME_DIM,
+    padded_image_ids, timestep_embedding, Z_IMAGE_CAP_DIM, Z_IMAGE_DIM, Z_IMAGE_FFN_DIM,
+    Z_IMAGE_HEADS, Z_IMAGE_HEAD_DIM, Z_IMAGE_TIME_DIM,
 };
 use crate::rope::RopeEmbedder;
 use crate::runtime::{
@@ -1746,11 +1746,10 @@ impl MetalImageBackend {
         }
         let caption = metal_ops::upload(&self.context, &caption_values);
 
-        let image_ids = create_coordinate_grid(token_size, (cap_padded_len + 1, 0, 0));
-        let image_freqs = self.cis_freqs(&image_ids)?;
-        let caption_ids = create_coordinate_grid((cap_padded_len, 1, 1), (1, 0, 0));
+        let (mut unified_ids, caption_ids) =
+            position_ids(token_size, cap_padded_len, image_len, image_padded_len);
+        let image_freqs = self.cis_freqs(&unified_ids)?;
         let caption_freqs = self.cis_freqs(&caption_ids)?;
-        let mut unified_ids = image_ids;
         unified_ids.extend_from_slice(&caption_ids);
         let unified_freqs = self.cis_freqs(&unified_ids)?;
 
@@ -2084,6 +2083,21 @@ impl MetalImageBackend {
         progress(1, 1);
         metal_ops::read(&self.context, &output)
     }
+}
+
+/// Position ids of the padded image rows and of the padded caption rows. The
+/// main blocks read the caption's directly after the image's, so each list has
+/// one id for every row its blocks run over.
+fn position_ids(
+    token_size: (usize, usize, usize),
+    cap_padded_len: usize,
+    image_len: usize,
+    image_padded_len: usize,
+) -> (Vec<[i32; 3]>, Vec<[i32; 3]>) {
+    (
+        padded_image_ids(token_size, cap_padded_len, image_len, image_padded_len),
+        create_coordinate_grid((cap_padded_len, 1, 1), (1, 0, 0)),
+    )
 }
 
 fn round_up(value: usize, multiple: usize) -> Result<usize, String> {

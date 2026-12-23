@@ -450,6 +450,19 @@ pub fn arch_from_gguf(header: &GgufHeader) -> Result<ArchConfig, GgufConfigError
         };
     }
 
+    // The families that share the llama decode flow.
+    if matches!(
+        family,
+        ModelFamily::Llama
+            | ModelFamily::Qwen2Dense
+            | ModelFamily::Qwen3Dense
+            | ModelFamily::Qwen3Moe
+            | ModelFamily::Qwen3Vl
+            | ModelFamily::MiniMaxM2
+    ) {
+        refuse_unapplied_rope_scaling(&m, architecture == "phi3")?;
+    }
+
     // BOTH Qwen halves, because both run the gated-DeltaNet block and both
     // publish the same `ssm.*` keys.
     //
@@ -535,6 +548,19 @@ pub fn arch_from_gguf(header: &GgufHeader) -> Result<ArchConfig, GgufConfigError
     // own published scale.
     if family == ModelFamily::Llama {
         arch.attention_scale = (arch.full_head_dim as f64).powf(-0.5);
+    }
+
+    // The flow's epsilon is fixed per family, and published `llama` models
+    // use 1e-6 too (Yi 1.5, DeepSeek-Coder, MiniCPM5). `llama_config.rs`
+    // refuses those on the safetensors path. Granite has its own check below.
+    if matches!(architecture, "llama" | "phi3")
+        && m.opt_f64("attention.layer_norm_rms_epsilon")
+            .is_some_and(|v| v as f32 != 1e-5f32)
+    {
+        return Err(GgufConfigError::BadValue {
+            key: m.key("attention.layer_norm_rms_epsilon"),
+            detail: "this port's Llama flow runs RMS epsilon 1e-5 only".into(),
+        });
     }
 
     // Granite (`ibm-granite/granite-4.x`) rides the Llama flow, which reads
@@ -729,6 +755,43 @@ pub fn arch_from_gguf(header: &GgufHeader) -> Result<ArchConfig, GgufConfigError
     }
 
     Ok(arch)
+}
+
+/// Refuses rope scaling the llama flow would drop, which decodes fluently at
+/// the wrong frequencies. The flow applies only `phi3`'s LongRoPE vectors
+/// (and `rope_freqs.weight`, which has no metadata key).
+///
+/// Reads the keys as llama.cpp does: a missing type means linear, a type of
+/// `none` ignores the factor, `rope.scale_linear` is the factor's older name,
+/// and a factor of 0 or 1 is no scaling.
+fn refuse_unapplied_rope_scaling(m: &Meta<'_>, longrope: bool) -> Result<(), GgufConfigError> {
+    let kind = m
+        .opt("rope.scaling.type")
+        .map(|v| v.as_str().unwrap_or("a non-string type"));
+    match kind {
+        Some("none") => return Ok(()),
+        Some("longrope") if longrope => return Ok(()),
+        None | Some("linear" | "yarn") => {}
+        Some(other) => {
+            return Err(GgufConfigError::BadValue {
+                key: m.key("rope.scaling.type"),
+                detail: format!("{other} is not applied by this port's Llama flow"),
+            })
+        }
+    }
+    let factor = ["rope.scaling.factor", "rope.scale_linear"]
+        .into_iter()
+        .find_map(|key| m.opt_f64(key).map(|v| (key, v)));
+    match factor {
+        Some((key, v)) if v != 0.0 && v != 1.0 => Err(GgufConfigError::BadValue {
+            key: m.key(key),
+            detail: format!(
+                "{} rope scaling by {v} is not applied by this port's Llama flow",
+                kind.unwrap_or("linear")
+            ),
+        }),
+        _ => Ok(()),
+    }
 }
 
 /// Gemma 2 (2B and 9B) on the Gemma flow's dense arm.

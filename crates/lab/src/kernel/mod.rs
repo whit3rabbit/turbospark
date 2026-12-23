@@ -225,6 +225,8 @@ pub struct BenchOpts {
     /// `ane_handoff`: spinner threads for the contended points (0: quiet
     /// points only).
     pub contend: usize,
+    /// The one case label the command runs, `--case`.
+    pub case: Option<String>,
     /// `vision_encode`: a tower-only `.gturbo-vision` sidecar to attach to a
     /// text-only trunk, `--vision-sidecar`.
     pub vision_sidecar: Option<PathBuf>,
@@ -242,6 +244,7 @@ impl Default for BenchOpts {
             ane_programs: None,
             ane_dir: None,
             contend: 0,
+            case: None,
             vision_sidecar: None,
         }
     }
@@ -329,6 +332,24 @@ pub fn coverage(subject: &Subject) -> Vec<(String, Result<usize, String>)> {
         .collect()
 }
 
+/// Run one case, and refuse its numbers if a command buffer on `context`
+/// did not finish: the waits return normally on an aborted one. A bench on
+/// its own context checks for itself (`music3_grid`'s waits are checked,
+/// `vision_encode` goes through the runtime's).
+fn run_case(
+    bench: &dyn KernelBench,
+    context: &mut gpu::MetalContext,
+    subject: &Subject,
+    case: &Case,
+    opts: &BenchOpts,
+) -> Result<BenchResult, String> {
+    let result = bench.run(context, subject, case, opts)?;
+    match context.fault() {
+        Some(fault) => Err(format!("{} {}: {fault}", bench.name(), case.label)),
+        None => Ok(result),
+    }
+}
+
 pub fn kernel_cmd(mut args: Args) -> Result<(), String> {
     if args.flag("--list") {
         args.finish()?;
@@ -405,6 +426,7 @@ pub fn kernel_cmd(mut args: Args) -> Result<(), String> {
         ane_programs,
         ane_dir,
         contend,
+        case: only_case,
         vision_sidecar,
     };
 
@@ -467,7 +489,7 @@ pub fn kernel_cmd(mut args: Args) -> Result<(), String> {
             }
         };
         for mut case in cases {
-            if only_case.as_deref().is_some_and(|c| c != case.label) {
+            if opts.case.as_deref().is_some_and(|c| c != case.label) {
                 continue;
             }
             for (name, value) in &extra {
@@ -477,7 +499,7 @@ pub fn kernel_cmd(mut args: Args) -> Result<(), String> {
             }
             let before = monitor.sample(None);
             let e0 = meter.as_ref().and_then(|m| m.read().ok());
-            let result = b.run(&mut context, &subject, &case, &opts)?;
+            let result = run_case(b, &mut context, &subject, &case, &opts)?;
             let e1 = meter.as_ref().and_then(|m| m.read().ok());
             let after = monitor.sample(None);
             let energy = match (e0, e1) {
@@ -507,4 +529,32 @@ pub fn kernel_cmd(mut args: Args) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_case_with_an_unfinished_command_buffer_is_an_error() {
+        let mut context = gpu::MetalContext::new().expect("Metal device");
+        let subject = Subject::open("shape:llama").unwrap();
+        let case = MatShape {
+            rows: 256,
+            cols: 1024,
+            roles: Vec::new(),
+            count: 0,
+        }
+        .case("test");
+        let opts = BenchOpts {
+            rows: vec![1],
+            reps: 1,
+            ..BenchOpts::default()
+        };
+        let bench = &int4_matmul::Int4Matmul;
+        run_case(bench, &mut context, &subject, &case, &opts).expect("a sound case");
+        context.inject_fault_after(1);
+        let e = run_case(bench, &mut context, &subject, &case, &opts).unwrap_err();
+        assert!(e.contains("int4_matmul") && e.contains("256x1024"), "{e}");
+    }
 }

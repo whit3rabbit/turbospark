@@ -303,7 +303,7 @@ impl Idefics3VisionTower {
                 )
                 .map_err(gpu_err)?;
             }
-            pass.commit_and_wait();
+            pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
 
             let scratch = BlockScratch {
                 x: &x,
@@ -334,7 +334,7 @@ impl Idefics3VisionTower {
                     &scratch,
                     s,
                 )?;
-                pass.commit_and_wait();
+                pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
             }
 
             let pass = context.begin_pass();
@@ -350,7 +350,7 @@ impl Idefics3VisionTower {
                 POST_LAYER_NORM_EPS,
             )
             .map_err(gpu_err)?;
-            pass.commit_and_wait();
+            pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
             let tower_out = read(&x, wide);
 
             // Data movement only, done on the host between two passes. The
@@ -377,7 +377,7 @@ impl Idefics3VisionTower {
                 o as u32,
             )
             .map_err(gpu_err)?;
-            pass.commit_and_wait();
+            pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
             Ok(read(&out, merged_rows * o))
         })
     }

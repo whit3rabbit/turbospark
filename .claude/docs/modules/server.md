@@ -168,7 +168,7 @@ TURBOSPARK_GEMMA4_INSTALL_DIR=~/models/gemma4.gturbo \
 
 ## Crate Gotchas
 
-1. **Two backends, and the real one is serialized behind a FIFO gate.** `RealChatModel` (macOS only) owns ONE `RealForwardRunner` behind a `Mutex`: it costs a multi-gigabyte mapping plus a Metal pipeline compile to open and takes `&mut self`, so concurrent requests queue rather than run. Since ROADMAP P1 item 5 that queueing is EXPLICIT: `ChatModel::generation_queue` (default `None`) hands out a one-permit `GenerationQueue` (`queue.rs`), and every generation path acquires it in ARRIVAL order before touching the runner -- the runner mutex alone gives no fairness guarantee, and every waiter used to park a tokio BLOCKING thread spinning on it. The acquisition points are a CLOSED, NON-NESTED set (`run_guarded` -- around its whole retry loop, so a guardrail retry keeps its queue position; the five live-stream spawn sites via `run_gated`; ollama's `run`; `completions::run_full`; embeddings): acquiring twice on one request would deadlock on the single permit, so `handler::exec::run_full` itself never acquires. A request whose client disconnects while QUEUED releases without generating (the same silent-discard shape a mid-generation cancel takes); one that disconnects mid-generation still holds the permit until the generation actually stops. `tests/generation_queue.rs` pins both contracts with a hold-until-released model. `ScriptedChatModel` (`ScriptedLogitProducer`, canned completions) stays the portable backend the integration tests drive, keeps NO gate (the default `None`), and is the only one on non-macOS. That is why `ChatModel` exposes `with_producer` (lend a producer) rather than a `new_producer` factory. **`ScriptedChatModel` can force an EXACT token sequence**, which is how a dialect's markup is proven end to end with no model at all: one `one_hot(vocab, id)` per step, with the first `prompt_ids.len() - 1` steps consumed by prefill (`produce_prefill`), so the decode steps must start at exactly that offset or the generation begins mid-sequence. `tests/harmony_channels.rs` is the worked example, and it reconstructs the prompt length the same way `plan` does (the checkpoint's own template, `encode(&prompt, false)`).
+1. **Two backends, and the real one is serialized behind a FIFO gate.** `RealChatModel` (macOS only) owns ONE `RealForwardRunner` behind a `Mutex`: it costs a multi-gigabyte mapping plus a Metal pipeline compile to open and takes `&mut self`, so concurrent requests queue rather than run. Since ROADMAP P1 item 5 that queueing is EXPLICIT: `ChatModel::generation_queue` (default `None`) hands out a one-permit `GenerationQueue` (`queue.rs`), and every generation path acquires it in ARRIVAL order before touching the runner -- the runner mutex alone gives no fairness guarantee, and every waiter used to park a tokio BLOCKING thread spinning on it. The acquisition points are a CLOSED, NON-NESTED set (`run_guarded` -- around its whole retry loop, so a guardrail retry keeps its queue position; the five live-stream spawn sites via `run_gated`; ollama's `run`; `completions::run_full`; embeddings): acquiring twice on one request would deadlock on the single permit, so `handler::exec::run_full` itself never acquires. A request whose client disconnects while QUEUED gives up its place within a quarter second (`QueueTicket::acquire` polls the cancel flag) and never generates (the same silent-discard shape a mid-generation cancel takes); one that disconnects mid-generation still holds the permit until the generation actually stops. `tests/generation_queue.rs` pins both contracts with a hold-until-released model. `ScriptedChatModel` (`ScriptedLogitProducer`, canned completions) stays the portable backend the integration tests drive, keeps NO gate (the default `None`), and is the only one on non-macOS. That is why `ChatModel` exposes `with_producer` (lend a producer) rather than a `new_producer` factory. **`ScriptedChatModel` can force an EXACT token sequence**, which is how a dialect's markup is proven end to end with no model at all: one `one_hot(vocab, id)` per step, with the first `prompt_ids.len() - 1` steps consumed by prefill (`produce_prefill`), so the decode steps must start at exactly that offset or the generation begins mid-sequence. `tests/harmony_channels.rs` is the worked example, and it reconstructs the prompt length the same way `plan` does (the checkpoint's own template, `encode(&prompt, false)`).
 2. **`encode(&prompt, false)`.** The chat template already emits the literal `<bos>`, so encoding the rendered prompt with a BOS prefix doubles it. Invisible on the ChatML test fixture (its `bos_token` is null); on a real Gemma install it degrades output.
 3. **`top_k` defaults to 64, not 0.** `ShapingConfig::new` rejects `top_p < 1.0` when `temperature > 0` and `top_k == 0`, so a 0 default would 400 every standard OpenAI request that sets only `top_p`.
 4. **The `anyllm_translate` `middleware` feature is NOT usable here, and the reason is not obvious.** It looks like exactly the right tool (it ships an `anthropic_compat_router` that adds `POST /v1/messages`), but `AnthropicCompatConfig` requires a `backend_url` and forwards over `reqwest` -- this server's backend is in-process, so enabling it would mean HTTP-hopping to ourselves on loopback. It also depends on **axum 0.8** while this crate is on **0.7**, which would put two incompatible `Router` / `Sse` / `Event` types in one binary. Use default features and call `translate_request` / `translate_response` / `new_stream_translator` directly. The consequence: `stream_event_to_sse` lives behind that feature and returns an axum-0.8 `Event`, so `messages.rs` hand-rolls the same ten-line variant-to-name match. **Corollary: READ THE VENDORED SOURCE before implementing a wire shape.** `~/.cargo/registry/src/*/anyllm_translate-0.16.0/src/` answers "does it already do this" in one grep, and for Harmony channel decoding the answer was yes end to end -- `Delta.reasoning_content`, `ChatMessage.reasoning_content`, and both mappings onto `thinking` blocks already existed -- so a planned wire-format implementation became filling one field.
@@ -425,7 +425,10 @@ TURBOSPARK_GEMMA4_INSTALL_DIR=~/models/gemma4.gturbo \
     A liveness probe that
     queued behind the one generation this process can run at a time would
     answer the wrong question -- "is the process alive" needs to stay true
-    while a request is mid-decode, not just between requests.
+    while a request is mid-decode, not just between requests. For the same
+    reason no handler calls `plan` or an encode inline: they go through
+    `handler::off_worker`, after the queue place is reserved, and
+    `tests/planning_off_worker.rs` checks each route.
 
     **THE OpenAI HALF OF `x-anyllm-degradation` HAS NO VENDORED
     COUNTERPART, BECAUSE `anyllm_translate::compute_request_warnings` ONLY
@@ -551,7 +554,14 @@ TURBOSPARK_GEMMA4_INSTALL_DIR=~/models/gemma4.gturbo \
     under the same key twice. Everything else in `extra` (`top_k`,
     `repetition_penalty`, `seed`, `reasoning_effort`, `n`, ...) passes
     through unchanged, because it is already the map shape those readers
-    expect.
+    expect. Two nested fields are translated instead: `reasoning.effort`
+    becomes `reasoning_effort`, and `text.format` becomes `response_format`,
+    so the chat endpoint's refusals and warnings apply to both.
+
+    **THE ENDPOINT HAS TO TAKE BACK WHAT IT EMITS.** `previous_response_id`
+    is refused (below), so replaying `output` is the only way to continue.
+    `reasoning` input items are dropped rather than refused, and an assistant
+    message plus the `function_call` items after it fold into one turn.
 
     **`previous_response_id` IS REFUSED RATHER THAN IGNORED.** This server
     keeps no prior turn on disk to continue; silently starting a fresh
@@ -648,7 +658,8 @@ TURBOSPARK_GEMMA4_INSTALL_DIR=~/models/gemma4.gturbo \
     same one already gone. The lock `RealChatModel`'s one runner serializes
     on is still held until the cancelled generation actually stops, so a
     disconnect shortens a queued waiter's wait rather than skipping it
-    outright.
+    outright. A waiter whose own client left does not wait for that: it
+    leaves the queue at once.
 
 26. **`--api-key` IS A SUB-ROUTER AND A LAYER, NOT A PER-HANDLER CHECK, AND
     THE ORDER `lib.rs::build_router_with_options` DOES THINGS IN IS THE

@@ -379,6 +379,35 @@ fn the_indexer_projection_moves_the_output_only_above_budget() {
     );
 }
 
+/// The n-gram hash asserts the header's list lengths against the config, so an
+/// install whose header disagrees used to open and then panic on every token.
+#[test]
+fn an_ngram_header_that_disagrees_with_the_config_is_refused() {
+    let short = |keys: &[&str]| {
+        let (dir, arch) = qwen4_install();
+        let path = dir.join("ngram_table").join("header.json");
+        let mut header: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("header")).expect("JSON");
+        for key in keys {
+            header[*key]
+                .as_array_mut()
+                .expect(key)
+                .pop()
+                .expect("not empty");
+        }
+        std::fs::write(&path, header.to_string()).expect("rewrite");
+        RealForwardRunner::open_with_max_context(&dir, arch, TEST_MAX_CONTEXT)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
+    short(&[]).expect("the unedited header opens");
+    let err = short(&["multipliers"]).expect_err("one multiplier short");
+    assert!(err.contains("2 multipliers"), "{err}");
+    // Both, because the reader already holds these two to each other.
+    let err = short(&["headVocabSizes", "headOffsets"]).expect_err("one head short");
+    assert!(err.contains("heads"), "{err}");
+}
+
 /// A cache too small to hold one token's top-k routing is refused at open,
 /// with the arithmetic named (Phase 4, AGENTS.md Gotcha 64). This is
 /// independent of that gotcha's `2 * top_k` pipelining margin: this flow has
