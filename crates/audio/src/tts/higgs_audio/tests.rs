@@ -315,6 +315,25 @@ fn greedy_generation_stops_at_max_frames_with_reference_frames() {
 }
 
 #[test]
+fn the_frame_loop_never_runs_the_text_head() {
+    // The loop only samples audio codes. With no text head to multiply by,
+    // running it is a length panic.
+    let traces = read_json(&testdata("generate/traces.json"));
+    let scenario = &traces["scenarios"][1];
+    let mut model = generate_model();
+    model.text_lm_head.weight = Vec::new();
+    let params = GenerateParams {
+        max_new_frames: scenario["max_new_frames"].as_u64().unwrap() as usize,
+        temperature: 0.0,
+        ..Default::default()
+    };
+    let (frames, _) = model
+        .generate_frames(&fixture_prompt(), &params, 0)
+        .expect("frames");
+    assert!(frames.len() > 1);
+}
+
+#[test]
 fn sampling_filters_match_the_reference_on_fixed_logits() {
     let traces = read_json(&testdata("sampling/traces.json"));
     for case in traces["cases"].as_array().expect("cases") {
@@ -502,4 +521,13 @@ fn generate_refuses_an_empty_prompt() {
         .generate(&codec, &prompt, &GenerateParams::default(), 0)
         .unwrap_err();
     assert!(error.to_string().contains("empty forward input"), "{error}");
+}
+
+#[test]
+fn a_delayed_grid_one_frame_short_reverts_to_nothing() {
+    let rows = |len: i32| -> Vec<Vec<i32>> { vec![(0..len).collect(); 8] };
+    assert_eq!(revert_delay_pattern(&rows(6)), vec![Vec::<i32>::new(); 8]);
+    assert_eq!(revert_delay_pattern(&rows(7)), vec![Vec::<i32>::new(); 8]);
+    let one: Vec<Vec<i32>> = (0..8).map(|k| vec![k]).collect();
+    assert_eq!(revert_delay_pattern(&rows(8)), one);
 }

@@ -8,7 +8,7 @@
 use model_io::{ArchConfig, ModelFamily};
 
 use crate::gemma4_checkpoint::{write_unlimited_ocr2_install_streamed, Gemma4Shards};
-use crate::ranged_download::MemoryRangeSource;
+use crate::ranged_download::{MemoryRangeSource, RangeSource};
 use crate::safetensors_header::{parse_header, DEFAULT_MAX_HEADER_BYTES};
 use crate::synthetic_tensors::{
     assemble_safetensors, bf16_vector, deterministic_row, expert_int4_triple, int4_triple, u16_le,
@@ -97,9 +97,18 @@ pub fn build_synthetic_unlimited_ocr2_install(
     dir: &std::path::Path,
     vocab_size: i64,
 ) -> Result<ArchConfig, Box<dyn std::error::Error>> {
-    let arch = tiny_unlimited_ocr2_arch(vocab_size);
-    debug_assert_eq!(arch.family, ModelFamily::UnlimitedOcr2);
-    let vocab = vocab_size as usize;
+    let bytes = assemble_safetensors(&trunk_tensors(vocab_size as usize));
+    install_checkpoint(
+        dir,
+        vocab_size,
+        &bytes,
+        &MemoryRangeSource::new(&bytes),
+        r#"{"quantization": {"bits": 4, "group_size": 64, "mode": "affine"}}"#,
+    )
+}
+
+/// The trunk's tensors, in the checkpoint's own names.
+pub(crate) fn trunk_tensors(vocab: usize) -> Vec<Tensor> {
     let mut ts: Vec<Tensor> = Vec::new();
     ts.extend(int4_triple(
         "language_model.model.embed_tokens.weight",
@@ -230,15 +239,23 @@ pub fn build_synthetic_unlimited_ocr2_install(
             ));
         }
     }
+    ts
+}
 
-    let bytes = assemble_safetensors(&ts);
-    let source = MemoryRangeSource::new(&bytes);
-    let mut header = parse_header(&bytes, DEFAULT_MAX_HEADER_BYTES)?;
+/// Install the checkpoint `bytes`, whose tensor data is read through `source`.
+pub(crate) fn install_checkpoint(
+    dir: &std::path::Path,
+    vocab_size: i64,
+    bytes: &[u8],
+    source: &dyn RangeSource,
+    quant_json: &str,
+) -> Result<ArchConfig, Box<dyn std::error::Error>> {
+    let arch = tiny_unlimited_ocr2_arch(vocab_size);
+    debug_assert_eq!(arch.family, ModelFamily::UnlimitedOcr2);
+    let mut header = parse_header(bytes, DEFAULT_MAX_HEADER_BYTES)?;
     canonicalize_unlimited_ocr2_header(&mut header)?;
-    let shards = Gemma4Shards::single(&header, &source);
-    let quant = crate::gemma4_checkpoint::parse_gemma4_quantization(
-        r#"{"quantization": {"bits": 4, "group_size": 64, "mode": "affine"}}"#,
-    )?;
+    let shards = Gemma4Shards::single(&header, source);
+    let quant = crate::gemma4_checkpoint::parse_gemma4_quantization(quant_json)?;
     write_unlimited_ocr2_install_streamed(
         dir,
         &arch,

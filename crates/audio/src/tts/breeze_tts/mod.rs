@@ -186,13 +186,13 @@ impl ModelConfig {
 }
 
 /// `ModelConfig.backbone_value` without the default: the nested
-/// `backbone_config` entry when present, else the wrapper-level field.
+/// `backbone_config` entry when the key is present, else the wrapper-level
+/// field. A nested null wins too: the wrapper fields keep values inherited
+/// from another architecture (the published `rope_scaling` is one).
 fn backbone_field<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
     if let Some(backbone) = value.get("backbone_config") {
         if let Some(found) = backbone.get(name) {
-            if !found.is_null() {
-                return Some(found);
-            }
+            return Some(found).filter(|found| !found.is_null());
         }
     }
     value.get(name).filter(|found| !found.is_null())
@@ -212,9 +212,7 @@ fn breeze_backbone_config(value: &Value, hidden: usize) -> Result<lm::DenseConfi
             .and_then(Value::as_f64)
             .unwrap_or(default)
     };
-    let rope_scaling = backbone_field(value, "rope_scaling")
-        .filter(|found| !found.is_null())
-        .cloned();
+    let rope_scaling = backbone_field(value, "rope_scaling").cloned();
     let rms_norm_eps = f("rms_norm_eps", 1e-5);
     if rms_norm_eps <= 0.0 {
         return Err(SpeechError::BadConfig {
@@ -458,6 +456,8 @@ pub struct DepthDecoderConfig {
     pub head_dim: usize,
     pub rms_norm_eps: f32,
     pub rope_theta: f32,
+    pub rope_scaling: Option<Value>,
+    pub max_position_embeddings: usize,
 }
 
 impl DepthDecoderConfig {
@@ -490,6 +490,11 @@ impl DepthDecoderConfig {
                 .get("rope_theta")
                 .and_then(Value::as_f64)
                 .unwrap_or(500000.0) as f32,
+            rope_scaling: value
+                .get("rope_scaling")
+                .filter(|found| !found.is_null())
+                .cloned(),
+            max_position_embeddings: uint("max_position_embeddings", 33),
         })
     }
 }
@@ -1006,8 +1011,13 @@ impl DepthDecoder {
         let hidden = config.hidden_size;
         let kv_width = config.num_key_value_heads * config.head_dim;
         let q_width = config.num_attention_heads * config.head_dim;
-        let rope =
-            lm::rope::Rope::initialize(config.head_dim, config.rope_theta, false, None, None)?;
+        let rope = lm::rope::Rope::initialize(
+            config.head_dim,
+            config.rope_theta,
+            false,
+            config.rope_scaling.as_ref(),
+            Some(config.max_position_embeddings),
+        )?;
         let mut layers = Vec::with_capacity(config.num_hidden_layers);
         for index in 0..config.num_hidden_layers {
             let layer = format!("{prefix}layers.{index}.");

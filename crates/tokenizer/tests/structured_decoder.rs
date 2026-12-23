@@ -715,3 +715,42 @@ fn a_muse_commentary_message_is_reasoning_and_the_reply_still_follows() {
         ]
     );
 }
+
+/// A reply that hits its token budget inside a call has a start marker and no
+/// end marker. The text is still model output, so `finish` hands it back
+/// beside the error instead of leaving an empty reply.
+#[test]
+fn a_span_open_at_finish_keeps_its_body_reachable() {
+    for (tok, body) in [
+        (gemma(), "call:f{x:"),
+        (load(), "<function=f>\n<parameter=x>\n1"),
+    ] {
+        let allowed: HashSet<String> = ["f".to_string()].into_iter().collect();
+        let mut decoder =
+            StructuredAssistantDecoder::new(&tok, allowed, || "call_1".to_string(), &[]);
+        decoder.consume(tok.tool_call_start_id, "").unwrap();
+        for id in tok.encode(body, false) {
+            assert!(decoder.consume(id, "").unwrap().is_empty());
+        }
+        decoder.finish().expect_err("an open span is not a call");
+        assert_eq!(decoder.take_failed_span_text().as_deref(), Some(body));
+        assert!(decoder.finish().is_err(), "a failed decoder stays failed");
+    }
+}
+
+/// A tool-response marker inside an open Gemma span abandons the span too.
+#[test]
+fn a_response_marker_inside_a_span_keeps_its_body_reachable() {
+    let tok = gemma();
+    let mut decoder =
+        StructuredAssistantDecoder::new(&tok, HashSet::new(), || "call_1".to_string(), &[]);
+    decoder.consume(tok.tool_call_start_id, "").unwrap();
+    for id in tok.encode("call:f{x:", false) {
+        decoder.consume(id, "").unwrap();
+    }
+    decoder.consume(tok.tool_response_id, "").unwrap_err();
+    assert_eq!(
+        decoder.take_failed_span_text().as_deref(),
+        Some("call:f{x:")
+    );
+}

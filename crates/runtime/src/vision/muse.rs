@@ -201,6 +201,57 @@ pub(crate) fn pixel_shuffle<T: Copy + Default>(
     out
 }
 
+/// The adapter's inner width on every published tower (`adapter.fc2`). The
+/// open tower reads its own from the weights; the pixel budget runs before a
+/// tower is open and has only the config, which does not carry it.
+pub(crate) const PUBLISHED_PROJECTOR_HIDDEN: usize = 4096;
+
+/// Device bytes a page of `seq` patches holds at its peak: every
+/// [`MuseScratch`] buffer plus the adapter's input and [`AdapterScratch`],
+/// which live beside it. `vision::budget` solves the pixel ceiling against
+/// this; a unit test sums the real lengths against it. The last block's
+/// [`TailScale`] is one row and is left out.
+pub(crate) fn scratch_bytes(
+    shape: &VisionShape,
+    projector_hidden: usize,
+    seq: usize,
+    tile: usize,
+) -> u64 {
+    let merged = seq / shape.patches_per_token();
+    let tile = tile.min(seq).max(1);
+    let fp16 = seq * shape.patch_dim // rows
+        + seq * shape.hidden * 9 // pos, x, normed, q, k, v, attn, proj, adapter input
+        + tile * shape.intermediate // mlp
+        + merged * projector_hidden * 2 // h1, h2
+        + merged * shape.out_hidden; // out
+    let f32s = seq * (shape.head_dim / 2); // freqs
+    (fp16 * 2 + f32s * 4) as u64
+}
+
+/// The adapter's own buffers, `[merged, projector_hidden]` twice and
+/// `[merged, out_hidden]`.
+struct AdapterScratch {
+    h1: gpu::MetalBuffer,
+    h2: gpu::MetalBuffer,
+    out: gpu::MetalBuffer,
+}
+
+impl AdapterScratch {
+    fn allocate(
+        context: &gpu::MetalContext,
+        shape: &VisionShape,
+        projector_hidden: usize,
+        merged: usize,
+    ) -> Self {
+        let inner = (merged * projector_hidden * 2) as u64;
+        Self {
+            h1: context.new_output_buffer(inner),
+            h2: context.new_output_buffer(inner),
+            out: context.new_output_buffer((merged * shape.out_hidden * 2) as u64),
+        }
+    }
+}
+
 /// Per-image GPU scratch. Shared with the Inkling 2 tower (`inkling2.rs`),
 /// whose block is this one with a single whole-image attention segment.
 pub(super) struct MuseScratch {
@@ -218,6 +269,38 @@ pub(super) struct MuseScratch {
     pub(super) mlp: gpu::MetalBuffer,
     pub(super) freqs: gpu::MetalBuffer,
     pub(super) segments: Vec<usize>,
+}
+
+impl MuseScratch {
+    fn allocate(
+        context: &gpu::MetalContext,
+        shape: &VisionShape,
+        tile_rows: usize,
+        rows: &[half::f16],
+        pos: &[half::f16],
+        freqs: &[f32],
+        segments: Vec<usize>,
+    ) -> Self {
+        let seq = rows.len() / shape.patch_dim;
+        let wide = (seq * shape.hidden * 2) as u64;
+        let tile = tile_rows.min(seq).max(1);
+        Self {
+            seq,
+            tile,
+            rows: context.new_buffer_with_data(rows),
+            pos: context.new_buffer_with_data(pos),
+            x: context.new_output_buffer(wide),
+            normed: context.new_output_buffer(wide),
+            q: context.new_output_buffer(wide),
+            k: context.new_output_buffer(wide),
+            v: context.new_output_buffer(wide),
+            attn: context.new_output_buffer(wide),
+            proj: context.new_output_buffer(wide),
+            mlp: context.new_output_buffer((tile * shape.intermediate * 2) as u64),
+            freqs: context.new_buffer_with_data(freqs),
+            segments,
+        }
+    }
 }
 
 /// What [`encode_block`] needs to leave `s.x` multiplied by [`TAIL_SCALE`].
@@ -739,25 +822,16 @@ impl MuseVisionTower {
 
         gpu::autorelease_pool(|| {
             let e = RealForwardError::Gpu;
-            let wide = (seq * shape.hidden * 2) as u64;
-            let tile = MUSE_MLP_TILE_ROWS.min(seq).max(1);
-            let s = MuseScratch {
-                seq,
-                tile,
-                rows: context.new_buffer_with_data(&rows16),
-                pos: context.new_buffer_with_data(&pos16),
-                x: context.new_output_buffer(wide),
-                normed: context.new_output_buffer(wide),
-                q: context.new_output_buffer(wide),
-                k: context.new_output_buffer(wide),
-                v: context.new_output_buffer(wide),
-                attn: context.new_output_buffer(wide),
-                proj: context.new_output_buffer(wide),
-                mlp: context.new_output_buffer((tile * shape.intermediate * 2) as u64),
-                freqs: context.new_buffer_with_data(&freqs),
-                segments: layout.segments.clone(),
-            };
-            *last_scratch = wide * 8 + (tile * shape.intermediate * 2) as u64;
+            let s = MuseScratch::allocate(
+                context,
+                &shape,
+                MUSE_MLP_TILE_ROWS,
+                &rows16,
+                &pos16,
+                &freqs,
+                layout.segments.clone(),
+            );
+            *last_scratch = scratch_bytes(&shape, ph, seq, MUSE_MLP_TILE_ROWS);
             let n_wide = seq * shape.hidden;
 
             // Patch embedding (no bias), the position add, then ln_pre.
@@ -857,9 +931,8 @@ impl MuseVisionTower {
             let adapter_in = context.new_buffer_with_data(&shuffled);
 
             // Adapter: gelu(fc2(gelu(fc1(x)))), projection, no-scale RMSNorm.
-            let h1 = context.new_output_buffer((merged * ph * 2) as u64);
-            let h2 = context.new_output_buffer((merged * ph * 2) as u64);
-            let out = context.new_output_buffer((merged * shape.out_hidden * 2) as u64);
+            let AdapterScratch { h1, h2, out } =
+                AdapterScratch::allocate(context, &shape, ph, merged);
             let pass = context.begin_pass();
             gpu::encode_vision_matmul(
                 context,
@@ -1390,5 +1463,64 @@ mod tests {
         let out = pixel_shuffle(&src, 1, GridThw::new(1, 2, 4), 2);
         // Block 0 = patches (0,0) (0,1) (1,0) (1,1) = 0 1 4 5.
         assert_eq!(out, vec![0, 1, 4, 5, 2, 3, 6, 7]);
+    }
+
+    /// The budget formula against the buffers really allocated, with a tile
+    /// smaller than the page so the MLP cap is exercised.
+    #[test]
+    fn scratch_bytes_is_the_sum_of_the_allocated_buffers() {
+        let shape = VisionShape {
+            depth: 1,
+            hidden: 16,
+            intermediate: 40,
+            heads: 2,
+            head_dim: 8,
+            merge: 2,
+            out_hidden: 24,
+            patch_dim: 12,
+            pos_rows: 4,
+            pos_side: 2,
+            patch_size: 14,
+            deepstack: Vec::new(),
+        };
+        let (seq, tile, ph) = (32usize, 5usize, 20usize);
+        let half = |n: usize| vec![half::f16::ZERO; n];
+        let context = gpu::MetalContext::new().expect("a Metal device");
+        // Exhaustive on purpose: a new buffer stops this compiling until it is
+        // counted here and in `scratch_bytes`.
+        let MuseScratch {
+            seq: _,
+            tile: _,
+            segments: _,
+            rows,
+            pos,
+            x,
+            normed,
+            q,
+            k,
+            v,
+            attn,
+            proj,
+            mlp,
+            freqs,
+        } = MuseScratch::allocate(
+            &context,
+            &shape,
+            tile,
+            &half(seq * shape.patch_dim),
+            &half(seq * shape.hidden),
+            &vec![0f32; seq * shape.head_dim / 2],
+            vec![seq],
+        );
+        let AdapterScratch { h1, h2, out } =
+            AdapterScratch::allocate(&context, &shape, ph, seq / 4);
+        let adapter_in = context.new_buffer_with_data(&half(seq * shape.hidden));
+        let total: u64 = [
+            rows, pos, x, normed, q, k, v, attn, proj, mlp, freqs, h1, h2, out, adapter_in,
+        ]
+        .iter()
+        .map(|b| b.length())
+        .sum();
+        assert_eq!(scratch_bytes(&shape, ph, seq, tile), total);
     }
 }

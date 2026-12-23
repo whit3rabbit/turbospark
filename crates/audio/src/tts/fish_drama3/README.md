@@ -86,8 +86,9 @@ times real time).
   Sampled codes differ from the reference's for the same seed, while the
   distributions match.
 - The nine residual heads score 4096 codes each. The Fish S1 DAC's acoustic
-  books hold 1024 (`FishS1DacConfig::build_ae()`), and the codec refuses a
-  code past them, which fails the whole request. The loop draws from the
+  books hold 1024 (`FishS1DacConfig::build_ae()`), and the codec clips a
+  code past them to the last row, which is not the sound the head chose
+  (it once refused the code and failed the request). The loop draws from the
   first 1024 entries of each head. The cut comes before top-k and top-p, so
   the nucleus mass runs over codes the codec can decode
   (`Drama3Config::acoustic_codebook_size`). Book 0, the main token's

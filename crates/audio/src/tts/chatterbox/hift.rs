@@ -535,7 +535,7 @@ impl Hift {
 
     /// `SineGen` with the reference's non-interpolated phase path.
     /// `f0` is per-waveform-sample; returns `[harmonics + 1, T_wav]`.
-    fn sine_gen(&self, f0: &[f32], draws: Option<&SineDraws>) -> Result<Vec<f32>> {
+    pub(super) fn sine_gen(&self, f0: &[f32], draws: Option<&SineDraws>) -> Result<Vec<f32>> {
         let t_wav = f0.len();
         let harmonics = NB_HARMONICS + 1;
         let default_phase = vec![0.0f32; harmonics];
@@ -565,10 +565,12 @@ impl Hift {
             .map(|&f| (f > VOICED_THRESHOLD) as i32 as f32)
             .collect();
         for (h, row) in sine.chunks_mut(t_wav).enumerate() {
-            let mut theta = 0.0f32;
+            // f64 and wrapped every sample: a growing f32 sum rounds away
+            // part of each increment and detunes long clips.
+            let mut theta = 0.0f64;
             for (t, slot) in row.iter_mut().enumerate() {
-                theta += f0[t] * (h + 1) as f32 / 24_000.0;
-                let frac = theta % 1.0;
+                theta = (theta + f0[t] as f64 * (h + 1) as f64 / 24_000.0) % 1.0;
+                let frac = theta as f32;
                 *slot = SINE_AMP * (2.0 * std::f32::consts::PI * frac + phase[h]).sin();
             }
         }

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use foundation::LogitValue as F16;
 
@@ -371,8 +371,25 @@ fn imatrix_for<'a>(
     })
 }
 
+/// Whether `encoded` holds an infinity or NaN. Only for F16 and BF16, where a
+/// finite F32 can round to infinity.
+fn overflowed(target: Target, encoded: &[u8]) -> bool {
+    let exponent = match target {
+        Target::F16 => 0x7c00u16,
+        Target::Bf16 => 0x7f80,
+        _ => return false,
+    };
+    encoded
+        .chunks_exact(2)
+        .any(|b| u16::from_le_bytes([b[0], b[1]]) & exponent == exponent)
+}
+
 /// Convert and encode `nr` whole rows of `raw` on up to `threads` threads.
 /// Rows are independent, so the bytes do not depend on the thread count.
+///
+/// A weight the output cannot hold is an error with the reason. One infinity
+/// gives its block an infinite scale, which turns the healthy weights beside
+/// it into NaN, and the grid encoders assert on it.
 fn encode_parallel(
     raw: &[u8],
     src_type: u32,
@@ -381,19 +398,28 @@ fn encode_parallel(
     nr: usize,
     im: Option<&[f32]>,
     threads: usize,
-) -> Vec<u8> {
+) -> Result<Vec<u8>, String> {
     let (_, elem_bytes) = ggml_type_block(src_type).expect("float source");
     let row_bytes = ne0 * elem_bytes as usize;
-    let encode = |rows: &[u8]| -> Vec<u8> {
+    let encode = |rows: &[u8]| -> Result<Vec<u8>, String> {
         let mut f = Vec::new();
         to_f32(src_type, rows, &mut f);
-        target.encode_rows(&f, ne0, im)
+        if let Some(bad) = f.iter().find(|v| !v.is_finite()) {
+            return Err(format!(
+                "the source holds a {bad} weight; the file is damaged"
+            ));
+        }
+        let encoded = target.encode_rows(&f, ne0, im);
+        if overflowed(target, &encoded) {
+            return Err(format!("a source weight is too large for {target:?}"));
+        }
+        Ok(encoded)
     };
     let per = nr.div_ceil(threads.max(1)).max(1);
     if threads <= 1 || nr <= per {
         return encode(&raw[..nr * row_bytes]);
     }
-    let parts: Vec<Vec<u8>> = std::thread::scope(|s| {
+    let parts: Result<Vec<Vec<u8>>, String> = std::thread::scope(|s| {
         let handles: Vec<_> = raw[..nr * row_bytes]
             .chunks(per * row_bytes)
             .map(|c| s.spawn(|| encode(c)))
@@ -403,7 +429,7 @@ fn encode_parallel(
             .map(|h| h.join().expect("encoder thread panicked"))
             .collect()
     });
-    parts.concat()
+    parts.map(|parts| parts.concat())
 }
 
 fn write_tensor(
@@ -452,13 +478,59 @@ fn write_tensor(
                         nr as usize,
                         im_e,
                         threads,
-                    );
+                    )
+                    .map_err(|reason| QuantizeError::Refused {
+                        tensor: p.name.clone(),
+                        reason,
+                    })?;
                     dst.write_all(&out).map_err(io)?;
                     batch(out.len() as u64)?;
                     r += nr;
                 }
             }
         }
+    }
+    Ok(())
+}
+
+/// Removes the partial output on every exit but a successful rename, an
+/// encoder panic included.
+struct PartialOutput(Option<PathBuf>);
+
+impl Drop for PartialOutput {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Refuse a header that places tensor data past the end of the file. That is
+/// a truncated download, and it also bounds the alignment and the tensor
+/// sizes the run allocates for: an allocation that fails aborts the process.
+fn refuse_data_past_end(h: &GgufHeader, len: u64) -> Result<(), QuantizeError> {
+    for name in h.tensors.keys() {
+        let range = h.absolute_range(name).expect("the name is a table key");
+        let (_, end) = range.map_err(QuantizeError::Header)?;
+        if end > len {
+            return Err(QuantizeError::Refused {
+                tensor: name.clone(),
+                reason: format!(
+                    "its data ends at byte {end} but the file is {len} bytes; the download \
+                     is incomplete or the header is damaged"
+                ),
+            });
+        }
+    }
+    // With no tensors to check, the header is still padded to the alignment.
+    if h.alignment > len {
+        return Err(QuantizeError::Refused {
+            tensor: "(whole file)".into(),
+            reason: format!(
+                "general.alignment {} is larger than the {len}-byte file",
+                h.alignment
+            ),
+        });
     }
     Ok(())
 }
@@ -516,6 +588,7 @@ pub fn quantize_gguf_ctl(
     let len = src.metadata().map_err(io)?.len();
     let header = read_header(&mut src, len)?;
     refuse_split(&header)?;
+    refuse_data_past_end(&header, len)?;
     let mut report = QuantizeReport::default();
 
     // Stream in source order so reads are sequential.
@@ -582,7 +655,8 @@ pub fn quantize_gguf_ctl(
     let head = serialize_header(&metadata, &plan);
 
     let tmp = dst_path.with_extension("gguf.partial");
-    let result = (|| -> Result<(), QuantizeError> {
+    let mut partial = PartialOutput(Some(tmp.clone()));
+    (|| -> Result<(), QuantizeError> {
         let mut dst = BufWriter::with_capacity(1 << 22, File::create(&tmp).map_err(io)?);
         dst.write_all(&head).map_err(io)?;
         let data_start = round(head.len() as u64);
@@ -636,14 +710,9 @@ pub fn quantize_gguf_ctl(
             pos = data_start + p.out_offset + p.out_bytes;
         }
         dst.flush().map_err(io)
-    })();
-    match result {
-        Ok(()) => std::fs::rename(&tmp, dst_path).map_err(io)?,
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e);
-        }
-    }
+    })()?;
+    std::fs::rename(&tmp, dst_path).map_err(io)?;
+    partial.0 = None;
     Ok(report)
 }
 

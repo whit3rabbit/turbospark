@@ -107,8 +107,8 @@ installed snapshot at the pinned revision.
 4. **Decode rendering.** `sp.decode` is reproduced for the sequences the
    greedy loop produces: control pieces dropped, normal and user-defined
    pieces concatenated with U+2581 mapped to space, then the final strip
-   matching the reference's `text.strip()`. Unknown-type ids refuse
-   (sentencepiece raises); byte-fallback pieces do not exist in this
+   matching the reference's `text.strip()`. Unknown-type ids render as
+   sentencepiece's default surface, U+2047 between spaces; byte-fallback pieces do not exist in this
    vocabulary and refuse as unsupported.
 5. **WAV input.** `mlx_audio.audio_io` decodes WAV through miniaudio,
    which quantizes float32 WAV input to 16 bits; the crate reader

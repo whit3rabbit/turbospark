@@ -231,7 +231,7 @@ impl BlockBinding<'_> {
 /// `a` is the normed input and, for a conv block, the conv core's output; for
 /// an attention block it doubles as the attention output (last read by the v
 /// projection, which is encoded before attention writes it). `q` is also the
-/// projector's `[seq / 4, 4096]` hidden buffer, which has the same byte size.
+/// projector's `[seq / 4, 4096]` hidden buffer, and is sized for the larger.
 pub(crate) struct Lfm3VlScratch {
     seq: usize,
     tile: usize,
@@ -257,6 +257,8 @@ impl Lfm3VlScratch {
         freqs: &[f32],
     ) -> Self {
         let wide = (seq * d.hidden * 2) as u64;
+        // Equal on the published tower, larger on one narrower than 1024.
+        let projector = (seq / (d.merge * d.merge) * d.proj_hidden * 2) as u64;
         let tile = tile.min(seq).max(1);
         let mlp = (tile * d.intermediate * 2) as u64;
         Self {
@@ -264,7 +266,7 @@ impl Lfm3VlScratch {
             tile,
             h: context.new_output_buffer(wide),
             a: context.new_output_buffer(wide),
-            q: context.new_output_buffer(wide),
+            q: context.new_output_buffer(wide.max(projector)),
             k: context.new_output_buffer(wide),
             v: context.new_output_buffer(wide),
             o: context.new_output_buffer(wide),
@@ -869,5 +871,42 @@ pub(crate) fn into_vision_stages(s: Lfm3VlStages) -> VisionStages {
         block_first: s.blocks.first().cloned().unwrap_or_default(),
         block_last: s.blocks.last().cloned().unwrap_or_default(),
         ..VisionStages::default()
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    /// The projector writes `[soft, proj_hidden]` rows into `q`, and Metal
+    /// does not bounds-check the write. The published tower (hidden 1024)
+    /// fills the buffer exactly; a narrower one needs more than its own rows.
+    #[test]
+    fn the_projector_rows_fit_the_scratch_they_are_written_to() {
+        let context = gpu::MetalContext::new().expect("a Metal device");
+        let seq = 16usize;
+        for hidden in [768usize, 1024] {
+            let d = Lfm3VlDims {
+                depth: 14,
+                hidden,
+                intermediate: 64,
+                heads: hidden / 64,
+                head_dim: 64,
+                patch_dim: 1536,
+                merge: 2,
+                text_hidden: 32,
+                proj_hidden: PROJECTOR_HIDDEN,
+            };
+            let s = Lfm3VlScratch::allocate(&context, &d, seq, 4, &vec![0.0; seq * 32]);
+            let soft = seq / (d.merge * d.merge);
+            let need = (soft * d.proj_hidden * 2) as u64;
+            assert!(
+                s.q.length() >= need,
+                "hidden {hidden}: {} bytes for {need}",
+                s.q.length()
+            );
+            // The attention rows it holds first still fit too.
+            assert!(s.q.length() >= (seq * hidden * 2) as u64);
+        }
     }
 }

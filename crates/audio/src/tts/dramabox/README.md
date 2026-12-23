@@ -38,7 +38,8 @@ Latent flow matching over patchified audio-mel latents
   extraction, length-tiered characters-per-second, punctuation pauses,
   the nonverbal keyword table, the contextual laugh modifiers, and the
   25 fps / 8-token frame alignment) is ported with whole-word literal
-  matchers.
+  matchers, plus a small gap matcher for the two patterns with a
+  wildcard ("let the ... hang", "let ... sink in").
 
 ## Scope and refusal
 
@@ -73,6 +74,11 @@ traces.json, digests in manifest.json):
   the sigma schedule, the conditioner intermediates, the AdaLN and rope
   tables, and the final silence-patched latents.
 - `plain/`: the cfg-1.0/stg-0.0 single-pass twin.
+
+`tools/gen_dramabox_text_fixtures.py` adds `text/`: the conditioner
+context for a left-padded mask (what the reference tokenizer produces,
+where `generate/` has no padding), and the nonverbal seconds of the
+reference estimator for one sentence per pattern.
 
 The conditioner rides the fixture through the engineered Gemma hidden
 states (the text encoder being a separate download), and the Rust test

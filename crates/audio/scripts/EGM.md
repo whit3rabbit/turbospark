@@ -5,6 +5,7 @@ Python dev tooling for the audio crate: parity-fixture generators for ASR/STT mo
 
 ## Interface
 - Fixture generators `generate_*_fixture(s).py` for Canary, FireRedASR2, Fun-ASR-Nano, GLM-ASR, Granite Speech (and NAR, features), Higgs Audio 3, LASR CTC, Mega-ASR, MMS, MOSS Music/Transcribe, Multitalker, Parakeet, Phonon, Qwen2-Audio, Qwen3-ASR (encoder, features, forced aligner), SenseVoice, VibeVoice-ASR, Voxtral (and Realtime), Wav2Vec, and coupled diarizer goldens.
+- `generate_stt_tiny_parity.py`: prints goldens from the reference Granite Speech, Granite NAR, Granite 5, and MOSS-Music modules on tiny synthetic weights, no checkpoint needed.
 - Benchmarks: `benchmark_megatts3.py`, `benchmark_moonshine.py`, `benchmark_music3.py`, `benchmark_qwen3_asr.py`, `ab_music3_flow.py`, `spectral_distance.py`.
 - NeMo tooling: `convert_multitalker_nemo.py`, `nemo_frozen_e_baseline.py`, `nemo_multitalker_trace.py`, `diff_multitalker_trace.py`; environment under `./nemo_218d0b4/` (pinned by its `pyproject.toml` and `uv.lock`, has its own README.md).
 

@@ -20,20 +20,22 @@ pub trait GaussianNoise {
 
 /// Crate-local threefry seeded draws for standalone runs.
 pub struct SeededGaussian {
-    key: crate::music::minimax_music3::rng::Key,
+    keys: crate::music::minimax_music3::rng::KeySequence,
 }
 
 impl SeededGaussian {
     pub fn new(seed: u64) -> Self {
         SeededGaussian {
-            key: crate::music::minimax_music3::rng::Key::new(seed),
+            keys: crate::music::minimax_music3::rng::KeySequence::new(seed),
         }
     }
 }
 
 impl GaussianNoise for SeededGaussian {
     fn normal(&mut self, n: usize) -> Vec<f32> {
-        crate::music::minimax_music3::rng::normal(self.key, n)
+        // The blockwise sampler draws once per block, so the key advances
+        // as the reference's global state does.
+        crate::music::minimax_music3::rng::normal(self.keys.next(), n)
     }
 }
 

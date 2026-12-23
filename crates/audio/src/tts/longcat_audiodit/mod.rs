@@ -564,17 +564,10 @@ impl Model {
     /// tensor names sit under `text_encoder.`, `transformer.`, and
     /// `vae.` (the reference sanitize output).
     pub fn load(weights: &Weights, config: ModelConfig) -> Result<Self> {
-        let file = weights
-            .shards()
-            .first()
-            .ok_or_else(|| SpeechError::Tensor {
-                name: "model.safetensors".into(),
-                why: "checkpoint has no shards".into(),
-            })?;
         Ok(Self {
-            text_encoder: Umt5Encoder::load(file, "text_encoder", &config.text_encoder_config)?,
-            transformer: AudioDiTTransformer::load(file, "transformer", &config)?,
-            vae: AudioDiTVae::load(file, "vae", &config.vae_config)?,
+            text_encoder: Umt5Encoder::load(weights, "text_encoder", &config.text_encoder_config)?,
+            transformer: AudioDiTTransformer::load(weights, "transformer", &config)?,
+            vae: AudioDiTVae::load(weights, "vae", &config.vae_config)?,
             config,
         })
     }
@@ -675,7 +668,8 @@ impl Model {
         }
         let duration = (dur_sec * sr / hop) as usize;
         let total_duration = (duration + prompt_dur).min(max_frames);
-        if total_duration == 0 {
+        // The prompt frames are dropped from the result, so they do not count.
+        if total_duration <= prompt_dur {
             return Err(SpeechError::Input {
                 why: "estimated duration rounds to zero frames".into(),
             });

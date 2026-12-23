@@ -163,6 +163,7 @@ fn committed() -> CommittedBytes {
     CommittedBytes {
         resident: 3 * GIB,
         slot_cache: 8 * GIB,
+        mapped_experts: 0,
     }
 }
 

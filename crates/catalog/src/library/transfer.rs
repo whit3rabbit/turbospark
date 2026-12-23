@@ -15,6 +15,7 @@
 //! so a live local process that swaps a folder for a link between a check
 //! and its use is an accepted residual race.
 
+use super::delete::{is_own_folder, kept_source, read_manifest};
 use super::{
     new_library_id, LibraryMarker, LibraryRecord, LibraryRegistry, LocationEnv, PortableRow,
     SharedMountTable, INTERNAL_LIBRARY_ID,
@@ -158,7 +159,8 @@ pub enum MoveOutcome {
 /// for This Mac (7.1). Text models, vision towers and audio models, music
 /// included, move with their registry row. Image installs are not
 /// recorded, so `<library>:image/<alias>` names the folder
-/// `<root>/image/<alias>.gturbo`.
+/// `<root>/image/<alias>.gturbo`. The MLX source folder an image's installer
+/// keeps beside it, which the MLX runtime reads, moves with it.
 ///
 /// Refused before anything is copied: an embedding or OCR id
 /// ([`MoveError::HomeOnly`]), the same library, a source or destination
@@ -168,8 +170,8 @@ pub enum MoveOutcome {
 /// larger than `free_bytes`, the destination's free space as the caller
 /// measured it (7.4). A row is moved only from its alias's own install
 /// folder (`<modality>/<alias>.gturbo`, a vision tower's
-/// `text/<alias>.gturbo-vision`, or on This Mac the flat names from before
-/// modality folders), since the source is deleted afterward: a This Mac row
+/// `text/<alias>.gturbo-vision`, or the flat names from before modality
+/// folders), since the source is deleted afterward: a This Mac row
 /// outside `<home>/models` (`pull --out`), or a row naming a modality
 /// folder, is refused. A catalog audio install without its receipt moves
 /// only to This Mac (2.9).
@@ -245,6 +247,13 @@ struct Tally {
     files: u64,
 }
 
+impl std::ops::AddAssign for Tally {
+    fn add_assign(&mut self, other: Self) {
+        self.bytes += other.bytes;
+        self.files += other.files;
+    }
+}
+
 /// A move that passed every check, worked out before anything is copied.
 struct Plan {
     alias: String,
@@ -255,7 +264,10 @@ struct Plan {
     destination: Side,
     /// Where the install goes in `destination.root`.
     dest_relative: PathBuf,
-    /// What the source holds.
+    /// The MLX source folder kept beside an image install, which has the same
+    /// relative path at both ends.
+    kept: Option<PathBuf>,
+    /// What the source holds, the kept source included.
     expected: Tally,
     /// The registry row at the destination, `None` for an image, which is
     /// not recorded.
@@ -326,14 +338,9 @@ fn plan_move(
             // The source is deleted after the move, so a row may name only
             // its alias's own install folder: an untrusted marker row or a
             // hand edit naming `audio` would otherwise take every install in
-            // it. This Mac also keeps the flat `<alias>.gturbo` and
-            // `<alias>.gturbo-vision` of installs from before modality
-            // folders.
-            let legacy = source.record.is_none()
-                && modality == ModelModality::Text
-                && own
-                    .file_name()
-                    .is_some_and(|name| recorded.as_path() == Path::new(name));
+            // it. Text installs from before modality folders keep their flat
+            // names, on This Mac and in an imported store.
+            let legacy = modality == ModelModality::Text && is_own_folder(&recorded, &own);
             if recorded != own && !legacy {
                 return Err(MoveError::Io(format!(
                     "{} is not the install folder of {alias:?}, so it is not moved",
@@ -400,7 +407,26 @@ fn plan_move(
         Err(e) => return Err(io_error("reading", &dest_dir, e)),
     }
 
-    let expected = tally(&source_dir)?;
+    let kept = match modality {
+        ModelModality::Image => read_manifest(&source_dir)
+            .and_then(|manifest| kept_source(&source.root, alias, &manifest)),
+        _ => None,
+    };
+    let mut expected = tally(&source_dir)?;
+    if let Some(kept) = &kept {
+        let taken = destination.root.join(kept);
+        match fs::symlink_metadata(&taken) {
+            Ok(_) => {
+                return Err(MoveError::Io(format!(
+                    "{} is left from an earlier install; remove it and move the model again",
+                    taken.display()
+                )))
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io_error("reading", &taken, e)),
+        }
+        expected += tally(&source.root.join(kept))?;
+    }
     if expected.bytes > free_bytes {
         return Err(MoveError::InsufficientSpace {
             needed: expected.bytes,
@@ -428,6 +454,7 @@ fn plan_move(
         source_relative,
         destination,
         dest_relative,
+        kept,
         expected,
         moved,
         portable,
@@ -510,6 +537,7 @@ fn run_move(
     if let Err(error) = stage(store, plan, &staging, progress, cancel, after_copy) {
         let error = lost_drive(store, plan, &staging, error);
         let _ = fs::remove_dir_all(&staging);
+        let _ = fs::remove_dir_all(kept_staging(&staging));
         return Err(error);
     }
 
@@ -564,7 +592,14 @@ fn run_move(
     Ok(finish(plan, env, stale))
 }
 
-/// Copies the source into `staging`, checks the copy, and publishes it.
+/// Where the kept source of an image staged in `staging` is staged.
+fn kept_staging(staging: &Path) -> PathBuf {
+    staging.with_extension("image-source")
+}
+
+/// Copies the source into `staging`, checks the copy, and publishes it. An
+/// image's kept source is copied beside it and published first, as its
+/// installer does, so a listed image never lacks it.
 fn stage(
     store: &Store,
     plan: &Plan,
@@ -582,8 +617,16 @@ fn stage(
         cancel,
     };
     copier.copy_dir(&plan.source_dir(), staging)?;
+    let kept_staging = kept_staging(staging);
+    if let Some(kept) = &plan.kept {
+        create_private_dir(&kept_staging).map_err(|e| io_error("creating", &kept_staging, e))?;
+        copier.copy_dir(&plan.source.root.join(kept), &kept_staging)?;
+    }
     after_copy(staging);
-    let found = tally(staging)?;
+    let mut found = tally(staging)?;
+    if plan.kept.is_some() {
+        found += tally(&kept_staging)?;
+    }
     if found != plan.expected {
         return Err(MoveError::VerifyFailed {
             expected: plan.expected.bytes,
@@ -594,9 +637,16 @@ fn stage(
     }
     // Nothing is published yet, so a cancel after the last chunk still stops.
     check_cancel(cancel)?;
-    store
-        .publish_staged(staging, &plan.dest_dir(), &plan.destination.name)
-        .map_err(MoveError::from)
+    let publish = |from: &Path, to: &Path| {
+        store
+            .publish_staged(from, to, &plan.destination.name)
+            .map_err(MoveError::from)
+    };
+    let Some(kept) = &plan.kept else {
+        return publish(staging, &plan.dest_dir());
+    };
+    publish(&kept_staging, &plan.destination.root.join(kept))?;
+    publish(staging, &plan.dest_dir()).map_err(|error| remove_copies(plan, &[kept], error))
 }
 
 /// Deletes the source, the last step, and says how the move ended.
@@ -626,10 +676,12 @@ fn lost_drive(store: &Store, plan: &Plan, at: &Path, error: MoveError) -> MoveEr
         .into()
 }
 
-/// Deletes the source folder. Its library is located again and the path
-/// walked again, unfollowed, right before: a drive anyone could have
-/// written may have had a folder on the way swapped for a link since the
-/// copy, and nothing is ever deleted through one (2.2 SECURITY). On failure,
+/// Deletes the source folder, then an image's kept source, so a source that
+/// could not be deleted and is still listed still has it. Its library is
+/// located again and the path walked again, unfollowed, right before: a
+/// drive anyone could have written may have had a folder on the way swapped
+/// for a link since the copy, and nothing is ever deleted through one (2.2
+/// SECURITY). On failure,
 /// returns the folder left over.
 fn delete_source(plan: &Plan, env: &LocationEnv) -> Result<(), PathBuf> {
     let root = match &plan.source.record {
@@ -638,11 +690,14 @@ fn delete_source(plan: &Plan, env: &LocationEnv) -> Result<(), PathBuf> {
             .map(|(root, _)| root)
             .map_err(|_| plan.source_dir())?,
     };
-    match install_in(&root, &plan.source_relative) {
-        Some((path, true)) => fs::remove_dir_all(&path).map_err(|_| path),
-        Some((path, false)) => Err(path),
-        None => Err(plan.source_dir()),
+    for relative in std::iter::once(&plan.source_relative).chain(&plan.kept) {
+        match install_in(&root, relative) {
+            Some((path, true)) => fs::remove_dir_all(&path).map_err(|_| path)?,
+            Some((path, false)) => return Err(path),
+            None => return Err(plan.source.root.join(relative)),
+        }
     }
+    Ok(())
 }
 
 /// Removes the published copy after recording it failed, and returns
@@ -650,17 +705,29 @@ fn delete_source(plan: &Plan, env: &LocationEnv) -> Result<(), PathBuf> {
 /// move's own, but the path to it is walked again unfollowed first, so
 /// nothing is deleted through a link swapped in meanwhile.
 fn remove_published(plan: &Plan, error: MoveError) -> MoveError {
-    let removed = match install_in(&plan.destination.root, &plan.dest_relative) {
-        Some((path, true)) => fs::remove_dir_all(path).map_err(|e| e.to_string()),
-        _ => Err("it is no longer a plain folder in its library".to_string()),
-    };
-    match removed {
-        Ok(()) => error,
-        Err(reason) => MoveError::Io(format!(
-            "{error}; the copy at {} is left over: {reason}",
-            plan.dest_dir().display()
-        )),
-    }
+    let copies: Vec<&PathBuf> = std::iter::once(&plan.dest_relative)
+        .chain(&plan.kept)
+        .collect();
+    remove_copies(plan, &copies, error)
+}
+
+/// [`remove_published`] for the published folders `copies`, relative to the
+/// destination's root.
+fn remove_copies(plan: &Plan, copies: &[&PathBuf], error: MoveError) -> MoveError {
+    let root = &plan.destination.root;
+    copies.iter().fold(error, |error, relative| {
+        let removed = match install_in(root, relative) {
+            Some((path, true)) => fs::remove_dir_all(path).map_err(|e| e.to_string()),
+            _ => Err("it is no longer a plain folder in its library".to_string()),
+        };
+        match removed {
+            Ok(()) => error,
+            Err(reason) => MoveError::Io(format!(
+                "{error}; the copy at {} is left over: {reason}",
+                root.join(relative).display()
+            )),
+        }
+    })
 }
 
 /// Sets the row for `alias` and `modality` in the marker of the library

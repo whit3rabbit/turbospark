@@ -39,14 +39,17 @@ Measured parity, Rust vs the Python reference (2026-10-07,
 |---|---|
 | Frontend features [38, 160] | 1.5e-4 |
 | Encoder, linear1/2, conditioning | 4.5e-8 |
-| Diffusion prediction (t=500) | 1.4e-3 |
-| Sampled latents (8 DPM steps) | 1.8e-3 |
+| Diffusion prediction (t=500) | 1.8e-7 |
+| Sampled latents (8 DPM steps) | 1.2e-6 |
 | Decoded speakers | 4.0e-2 on 0.057 peak |
 
-The prediction-to-speakers growth is summation-order noise amplified by
-the solver and the six-stage transposed-convolution decode; every probed
-sub-stage (projections, adaLN, RoPE, attention inputs) matches to 1e-7
-and the attention output to 6e-5. Not yet verified: real-checkpoint gate
+The decoded-speakers figure is a fixture fault, not decoder noise:
+`tiny_dac.safetensors` stores the separation decoder under
+`decoder.decoder.model.*` while the loader reads the dummy weights at
+`decoder.model.*`, so the test compares two different decoders. With the
+keys renamed in a scratch copy the difference is 3.4e-8 (2026-12-23). The
+generator's extra `decoder.` prefix and the test's 5e-2 bound still need
+correcting. Not yet verified: real-checkpoint gate
 (1.78 GB fp32 / 889 MB bf16), restoration quality, chunked stitching
 against the reference, Metal offload, runtime, catalog, FFI, Swift gates.
 
@@ -95,7 +98,7 @@ against the reference, Metal offload, runtime, catalog, FFI, Swift gates.
 ## Documented divergences
 
 - f32 radix-2 FFT and plain-loop softmax/attention summation order;
-  stage diffs above quantify the residue through the solver and decode.
+  stage diffs above quantify the residue.
 - Batch is fixed at 1.
 
 ## Fixture files

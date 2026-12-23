@@ -127,10 +127,15 @@ impl BigvganConditioningConfig {
                 .and_then(|v| v.as_str())
                 .unwrap_or("snakebeta")
                 .to_string(),
+            // No default, like the reference dataclass: a wrong guess
+            // loads and produces noise.
             snake_logscale: value
                 .get("snake_logscale")
                 .and_then(|v| v.as_bool())
-                .unwrap_or(false),
+                .ok_or_else(|| SpeechError::BadConfig {
+                    field: "snake_logscale".to_string(),
+                    why: "required".to_string(),
+                })?,
             use_bias_at_final: value
                 .get("use_bias_at_final")
                 .and_then(|v| v.as_bool())
@@ -164,12 +169,23 @@ struct Activation1d {
 }
 
 impl Activation1d {
-    fn load(file: &SafetensorsFile, prefix: &str, channels: usize) -> Result<Self> {
-        let alpha_raw = load_f32_shaped(file, &format!("{prefix}act.alpha"), &[channels])?;
-        let beta_raw = load_f32_shaped(file, &format!("{prefix}act.beta"), &[channels])?;
+    /// The slopes are stored as logs only under `snake_logscale`.
+    fn load(
+        file: &SafetensorsFile,
+        prefix: &str,
+        channels: usize,
+        snake_logscale: bool,
+    ) -> Result<Self> {
+        let slopes = |name: &str| -> Result<Vec<f32>> {
+            let mut raw = load_f32_shaped(file, &format!("{prefix}act.{name}"), &[channels])?;
+            if snake_logscale {
+                raw.iter_mut().for_each(|v| *v = v.exp());
+            }
+            Ok(raw)
+        };
         Ok(Activation1d {
-            alpha: alpha_raw.iter().map(|v| v.exp()).collect(),
-            beta: beta_raw.iter().map(|v| v.exp()).collect(),
+            alpha: slopes("alpha")?,
+            beta: slopes("beta")?,
             channels,
             up_filter: load_f32_shaped(file, &format!("{prefix}upsample.filter"), &[1, 12, 1])?,
             down_filter: load_f32_shaped(
@@ -278,6 +294,7 @@ impl AmpBlock {
         channels: usize,
         kernel: usize,
         dilations: &[usize],
+        snake_logscale: bool,
     ) -> Result<Self> {
         let mut convs1 = Vec::with_capacity(dilations.len());
         let mut convs2 = Vec::with_capacity(dilations.len());
@@ -311,6 +328,7 @@ impl AmpBlock {
                 file,
                 &format!("{prefix}activations.{a}."),
                 channels,
+                snake_logscale,
             )?);
         }
         Ok(AmpBlock {
@@ -423,13 +441,18 @@ impl BigvganConditioning {
                     out_ch,
                     k,
                     d,
+                    config.snake_logscale,
                 )?);
             }
             resblocks.push(stage_blocks);
         }
         let last_ch = config.upsample_initial_channel >> config.upsample_rates.len();
-        let activation_post =
-            Activation1d::load(file, &format!("{prefix}activation_post."), last_ch)?;
+        let activation_post = Activation1d::load(
+            file,
+            &format!("{prefix}activation_post."),
+            last_ch,
+            config.snake_logscale,
+        )?;
         let conv_post = WnConv1d::load(
             file,
             &format!("{prefix}conv_post"),

@@ -763,7 +763,7 @@ impl Qwen2VisionTower {
                 )
                 .map_err(e)?;
             }
-            pass.commit_and_wait();
+            pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
             if let Some(c) = capture.as_mut() {
                 c.patch_embed = read_bits(&s.x, wide);
             }
@@ -780,7 +780,7 @@ impl Qwen2VisionTower {
                 };
                 let pass = context.begin_pass();
                 encode_block(context, &pass, &binding, &s, &d)?;
-                pass.commit_and_wait();
+                pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
                 if let Some(c) = capture.as_mut() {
                     if n == 0 {
                         c.block_first = read_bits(&s.x, wide);
@@ -844,7 +844,7 @@ impl Qwen2VisionTower {
                 d.out_hidden as u32,
             )
             .map_err(e)?;
-            pass.commit_and_wait();
+            pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
 
             // The rows are already in the page's own order.
             let rows = read_bits(&s.out, merged * d.out_hidden);

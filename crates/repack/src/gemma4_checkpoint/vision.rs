@@ -299,6 +299,25 @@ pub(super) fn resident_shape(
     Ok((rows, cols, 0, 0))
 }
 
+/// The declared depth, refused when the artifact cannot carry it: every block
+/// of every tower has at least one tensor. The readers allocate per declared
+/// block, and a failed allocation aborts the process.
+pub(super) fn checked_depth(
+    vision: &VisionConfig,
+    vision_bases: &[&str],
+) -> Result<usize, Gemma4Error> {
+    usize::try_from(vision.depth)
+        .ok()
+        .filter(|depth| *depth <= vision_bases.len())
+        .ok_or_else(|| {
+            Gemma4Error::Config(format!(
+                "vision depth {} but the checkpoint carries {} tower tensor(s)",
+                vision.depth,
+                vision_bases.len()
+            ))
+        })
+}
+
 /// Reads the tower, converting every tensor to FP16.
 ///
 /// `vision_bases` comes from `ClassifiedNames::vision_bases` and is in plain
@@ -1179,6 +1198,46 @@ mod tests {
                 i64::MAX
             )
         );
+    }
+
+    /// The readers that take the depth from the config rather than from a list
+    /// of supported ones. 1000 fits in memory, so without the bound it answers
+    /// with some other refusal; `i64::MAX` overflows the allocation itself.
+    #[test]
+    fn a_depth_the_artifact_does_not_carry_is_refused_before_it_sizes_anything() {
+        use model_io::VisionTowerKind as K;
+        let header = SafetensorsHeader {
+            tensors: BTreeMap::new(),
+            metadata: None,
+            header_len: 0,
+        };
+        let source = MemoryRangeSource::new(&[]);
+        let shards = Gemma4Shards::single(&header, &source);
+        for depth in [1000, i64::MAX] {
+            let unbounded: Vec<String> = [
+                K::Clip,
+                K::ClipNext,
+                K::Pixtral,
+                K::SigLip,
+                K::SigLipOv,
+                K::InternViT,
+                K::SigLipNaViT,
+                K::MageVit,
+            ]
+            .into_iter()
+            .filter_map(|tower| {
+                let mut vision = VisionConfig::NONE;
+                vision.tower = tower;
+                vision.depth = depth;
+                let error = read_vision_entries(&shards, &["vision_tower.x"], &vision)
+                    .err()
+                    .expect("one tensor is no tower");
+                let bounded = error.to_string().contains("carries 1 tower tensor");
+                (!bounded).then(|| format!("{tower:?}: {error}"))
+            })
+            .collect();
+            assert!(unbounded.is_empty(), "depth {depth}: {unbounded:#?}");
+        }
     }
 
     /// A tiny patch geometry (out 2, T 2, P 2, C 3) whose element at

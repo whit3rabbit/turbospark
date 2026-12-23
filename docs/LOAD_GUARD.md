@@ -67,6 +67,18 @@ built around and costs throughput rather than correctness. A cap read
 against the install size would refuse a 13 GB model on a 16 GB machine,
 which runs, and which the slot policy's floor exists for.
 
+**`--max-context auto` shrinks to fit the ceiling.** It takes the largest
+window whose KV plus slot cache stays under it. A slot cache that leaves less
+than one 1,024-token step is refused naming the ceiling. A named window past
+the ceiling is refused as before.
+
+**Resident experts count only where they are copied.** Inkling 2 copies its
+whole expert table into GPU buffers, so the table counts, and `auto`
+residency (which does not read the ceiling) can pick resident under a ceiling
+smaller than the table. That open is refused; `--expert-residency streamed`
+opens under a small ceiling. Qwen 3.6 reads its table in place, so it is
+taken off the machine's memory but not off the ceiling.
+
 ## The AutoFit floor
 
 `--min-auto-context N` refuses to open when an AUTOMATIC window resolves

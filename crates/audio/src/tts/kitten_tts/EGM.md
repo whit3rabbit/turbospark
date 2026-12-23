@@ -15,6 +15,8 @@ StyleTTS2-family TTS with an ALBERT text encoder, duration and F0/noise predicto
 - Speed must be finite and > 0 and style finite, checked on every generate path [mod.rs:Model::generate_with_rng]
 - `ref_s` length must equal `2 * style_dim` [mod.rs:Model::generate_with_rng]
 - Voice tables must be `rows x 2*style_dim` with checked multiplication [mod.rs:Model::install_voice]
+- Every tensor of the voices file is a voice under its own name; a single `voices` or `voice` tensor registers as `test-voice` [mod.rs:Model::open]
+- Returned durations are the ones the audio was built from [mod.rs:Model::generate_with_rng]
 - Millisecond args are validated before any work [mod.rs:Model::synthesize_with]
 - Empty text yields no segments [mod.rs:Model::synthesize_with]
 - Resolved speed of each chunk feeds the next chunk, so speed priors compound [mod.rs:Model::synthesize_with]

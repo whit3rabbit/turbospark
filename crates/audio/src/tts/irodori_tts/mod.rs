@@ -324,7 +324,12 @@ impl SamplerConfig {
             rescale_sigma: optional_f32(value, "rescale_sigma"),
             context_kv_cache: bool_field(value, "context_kv_cache", true),
             speaker_kv_scale: optional_f32(value, "speaker_kv_scale"),
-            speaker_kv_min_t: optional_f32(value, "speaker_kv_min_t"),
+            // Only a missing key takes the default. An explicit null turns
+            // the rollback off.
+            speaker_kv_min_t: match value.get("speaker_kv_min_t") {
+                None => Some(0.9),
+                Some(_) => optional_f32(value, "speaker_kv_min_t"),
+            },
             speaker_kv_max_layers: value
                 .get("speaker_kv_max_layers")
                 .and_then(Value::as_u64)
@@ -2085,11 +2090,12 @@ impl DurationSwiGluBlock {
                              shift: &mut [f32],
                              scale: &mut [f32],
                              gate: &mut [f32]| {
-                let mut activated = linear.forward(values, 1);
+                // `modulation(silu(cond))`: the activation is on the input.
+                let mut activated = values.to_vec();
                 for value in &mut activated {
                     *value *= 1.0 / (1.0 + (-*value).exp());
                 }
-                let (ds, dsc, dg) = Self::split3(&activated);
+                let (ds, dsc, dg) = Self::split3(&linear.forward(&activated, 1));
                 for row in 0..rows {
                     for d in 0..self.dim {
                         shift[row * self.dim + d] += ds[d];
@@ -2940,6 +2946,8 @@ pub struct GenerateParams {
     pub context_kv_cache: bool,
     pub speaker_kv_scale: Option<f32>,
     pub speaker_kv_min_t: Option<f32>,
+    /// Scale only the first this many layers of the speaker cache.
+    pub speaker_kv_max_layers: Option<usize>,
 }
 
 impl Default for GenerateParams {
@@ -2965,6 +2973,7 @@ impl Default for GenerateParams {
             context_kv_cache: true,
             speaker_kv_scale: None,
             speaker_kv_min_t: None,
+            speaker_kv_max_layers: None,
         }
     }
 }
@@ -2998,6 +3007,7 @@ struct ResolvedSampler {
     context_kv_cache: bool,
     speaker_kv_scale: Option<f32>,
     speaker_kv_min_t: Option<f32>,
+    speaker_kv_max_layers: Option<usize>,
     t_schedule_mode: String,
     sway_coeff: f32,
 }
@@ -3025,6 +3035,9 @@ fn resolve_sampler(config: &SamplerConfig, params: &GenerateParams) -> ResolvedS
         context_kv_cache: params.context_kv_cache && config.context_kv_cache,
         speaker_kv_scale: params.speaker_kv_scale.or(config.speaker_kv_scale),
         speaker_kv_min_t: params.speaker_kv_min_t.or(config.speaker_kv_min_t),
+        speaker_kv_max_layers: params
+            .speaker_kv_max_layers
+            .or(config.speaker_kv_max_layers),
         t_schedule_mode: params
             .t_schedule_mode
             .clone()
@@ -3150,7 +3163,7 @@ fn sample_euler_cfg(
         (Some(kv), Some(scale)) => kv
             .speaker
             .as_ref()
-            .map(|cache| scale_kv_cache(cache, scale, None)),
+            .map(|cache| scale_kv_cache(cache, scale, sampler.speaker_kv_max_layers)),
         (Some(kv), None) => kv.speaker.as_ref().map(|cache| cache.to_vec()),
         _ => None,
     };
@@ -3303,7 +3316,7 @@ fn sample_euler_cfg(
             if let Some(scale) = sampler.speaker_kv_scale {
                 let inv = 1.0 / scale;
                 if let Some(cache) = &mut speaker_kv_scaled {
-                    *cache = scale_kv_cache(cache, inv, None);
+                    *cache = scale_kv_cache(cache, inv, sampler.speaker_kv_max_layers);
                 }
                 speaker_kv_active = false;
             }
@@ -3591,6 +3604,22 @@ impl Model {
             0
         };
 
+        // `clamp` panics on unordered or NaN bounds, and both are caller
+        // values.
+        let (min_seconds, max_seconds) = (params.min_seconds, params.max_seconds);
+        if !min_seconds.is_finite()
+            || !max_seconds.is_finite()
+            || min_seconds < 0.0
+            || max_seconds < min_seconds
+        {
+            return Err(SpeechError::Input {
+                why: format!(
+                    "min_seconds and max_seconds must be finite, non-negative and ordered, \
+                     got {min_seconds} and {max_seconds}"
+                ),
+            });
+        }
+
         // Sequence length.
         let latent_steps = if let Some(seconds) = params.seconds {
             let clamped = seconds.clamp(params.min_seconds, params.max_seconds);
@@ -3644,7 +3673,9 @@ impl Model {
                 / config.audio_downsample_factor as f32)
                 .floor()
                 .max(1.0) as usize;
-            (scaled.round() as usize).clamp(min_frames, max_frames)
+            // Not `clamp`: bounds inside one frame round to a floor above
+            // the ceiling, and the reference then takes the floor.
+            (scaled.round() as usize).min(max_frames).max(min_frames)
         } else {
             config.sampler.sequence_length
         };

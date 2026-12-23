@@ -343,10 +343,14 @@ pub fn route_sigmoid(
 ) -> (Vec<usize>, Vec<f32>) {
     let scores: Vec<f32> = logits.iter().map(|l| 1.0 / (1.0 + (-l).exp())).collect();
     let mut order: Vec<usize> = (0..scores.len()).collect();
+    // NaN (an overflowed residual, or a bad bias) ranks below every number
+    // instead of panicking. Numbers keep `partial_cmp`, not `total_cmp`, so
+    // -0.0 and +0.0 tie by index as in the Metal router.
     order.sort_by(|&a, &b| {
-        (scores[b] + bias[b])
-            .partial_cmp(&(scores[a] + bias[a]))
-            .unwrap()
+        let (sa, sb) = (scores[a] + bias[a], scores[b] + bias[b]);
+        sa.is_nan()
+            .cmp(&sb.is_nan())
+            .then(sb.partial_cmp(&sa).unwrap_or(core::cmp::Ordering::Equal))
             .then(a.cmp(&b))
     });
     order.truncate(k);
@@ -651,6 +655,23 @@ mod tests {
         assert!((w.iter().sum::<f32>() - 8.0).abs() < 1e-3);
     }
 
+    /// An overflowed residual gives NaN logits (and a checkpoint can carry a
+    /// NaN bias). Routing must not abort: a NaN score loses to every number,
+    /// and one that is still selected keeps its NaN weight, so the sampler's
+    /// non-finite check reports the failure.
+    #[test]
+    fn a_nan_router_score_ranks_last_instead_of_panicking() {
+        let nan = f32::NAN;
+        let (idx, w) = route_sigmoid(&[nan, 1.0, 0.0], &[0.0; 3], 2, 8.0);
+        assert_eq!(idx, vec![1, 2]);
+        assert!(w.iter().all(|v| v.is_finite()));
+        let (idx, _) = route_sigmoid(&[5.0, 1.0, 0.0], &[nan, 0.0, 0.0], 2, 8.0);
+        assert_eq!(idx, vec![1, 2]);
+        let (idx, w) = route_sigmoid(&[nan; 4], &[0.0; 4], 3, 8.0);
+        assert_eq!(idx, vec![0, 1, 2]);
+        assert!(w.iter().all(|v| v.is_nan()));
+    }
+
     #[test]
     fn mix_single_state_returns_its_norm() {
         let s = vec![vec![3.0, 4.0]];
@@ -665,6 +686,18 @@ mod tests {
         let out = block_attn_res_mix(&states, &[vec![1.0, -1.0], vec![0.5, 0.5]]);
         assert_eq!(out.len(), 2);
         assert!(out.iter().flatten().all(|v| v.is_finite()));
+
+        // Identical states: any weights that sum to one return the shared
+        // normed vector, whatever the query, so a missing normalization shows
+        // as a factor.
+        let s = vec![1.0, 3.0];
+        let want = rms_norm_unweighted(&s, 1e-6);
+        let states = vec![s.clone(), s.clone(), s];
+        for row in block_attn_res_mix(&states, &[vec![1.0, -1.0], vec![0.5, 0.5]]) {
+            for (got, want) in row.iter().zip(&want) {
+                assert!((got - want).abs() < 1e-6, "{got} vs {want}");
+            }
+        }
     }
 
     #[test]

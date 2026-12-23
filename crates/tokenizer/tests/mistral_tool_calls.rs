@@ -134,7 +134,28 @@ fn a_second_marker_is_malformed_rather_than_a_second_array() {
         .consume(tok.tool_call_start_id, "")
         .expect_err("a second marker abandons the first span");
     let _ = err;
+    assert_eq!(
+        d.take_failed_span_text().as_deref(),
+        Some(BODY),
+        "the abandoned array is still model output"
+    );
     assert!(d.finish().is_err(), "a failed decoder stays failed");
+}
+
+/// The size limit releases what was buffered BEFORE the token that hit it:
+/// the caller prints that token itself.
+#[test]
+fn an_oversized_span_releases_what_it_buffered() {
+    let tok = fixture("ZephyrTokenizer");
+    let mut d = decoder(&tok);
+    let h = tok.token_to_id("h").expect("a plain vocabulary token");
+    d.consume(tok.tool_call_start_id, "").unwrap();
+    let mut buffered = 0;
+    while d.consume(h, "h").is_ok() {
+        buffered += 1;
+    }
+    let text = d.take_failed_span_text().expect("the buffered body");
+    assert_eq!(text, tok.decode(&vec![h; buffered], false));
 }
 
 #[test]

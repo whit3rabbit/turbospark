@@ -157,8 +157,10 @@ pub fn pixtral_rope_freq_rows(
 /// of the marker per row, an `image_break` between rows (not after the last),
 /// and one `image_end`. One span is returned per ROW, in order, because the
 /// break and end tokens between rows are real tokens that keep their own
-/// embeddings. The marker count must equal the image count and no two markers
-/// may be adjacent (an already-expanded prompt), as for CLIP.
+/// embeddings. The marker count must equal the image count, and a marker
+/// already followed by a break or an end token is refused (an already-expanded
+/// prompt). Two markers in a row are two images: the template puts nothing
+/// between the image parts of one turn.
 pub fn pixtral_expand_image_placeholders(
     rendered: &[i32],
     marker: i32,
@@ -178,9 +180,14 @@ pub fn pixtral_expand_image_placeholders(
             grids: grids.len(),
         });
     }
-    if markers.windows(2).any(|w| w[1] == w[0] + 1) {
+    let expanded =
+        |&i: &usize| matches!(rendered.get(i + 1), Some(&t) if t == image_break || t == image_end);
+    if let Some(i) = markers.iter().find(|i| expanded(i)) {
         return Err(VisionIoError::InvalidDimensions {
-            detail: "two image markers are adjacent; this prompt looks expanded already".into(),
+            detail: format!(
+                "the image marker at {i} is already followed by a row break or an image end; \
+                 this prompt looks expanded already"
+            ),
         });
     }
     let extra: usize = grids.iter().map(|&(h, w)| h * w + h).sum();
@@ -303,13 +310,32 @@ mod tests {
         assert_eq!(ids, vec![10, 10, 13]);
     }
 
+    /// Two image parts in one turn render as `[IMG][IMG]`: the template puts
+    /// no separator between them.
+    #[test]
+    fn adjacent_markers_are_two_images() {
+        let (ids, spans) =
+            pixtral_expand_image_placeholders(&[1, 10, 10, 4], 10, 12, 13, &[(2, 1), (1, 2)])
+                .unwrap();
+        assert_eq!(ids, vec![1, 10, 12, 10, 13, 10, 10, 13, 4]);
+        assert_eq!(
+            spans,
+            vec![
+                crate::ImageSpan { start: 1, len: 1 },
+                crate::ImageSpan { start: 3, len: 1 },
+                crate::ImageSpan { start: 5, len: 2 }
+            ]
+        );
+        // An expanded prompt is still refused when the counts happen to
+        // match: its markers sit before a break or an end token.
+        assert!(pixtral_expand_image_placeholders(&ids, 10, 12, 13, &[(1, 1); 4]).is_err());
+        assert!(pixtral_expand_image_placeholders(&[10, 13], 10, 12, 13, &[(1, 1)]).is_err());
+    }
+
     #[test]
     fn a_marker_count_that_disagrees_with_the_images_is_refused() {
         assert!(pixtral_expand_image_placeholders(&[10, 4, 10], 10, 12, 13, &[(1, 1)]).is_err());
         assert!(pixtral_expand_image_placeholders(&[4], 10, 12, 13, &[(1, 1)]).is_err());
-        assert!(
-            pixtral_expand_image_placeholders(&[10, 10], 10, 12, 13, &[(1, 1), (1, 1)]).is_err()
-        );
         assert!(pixtral_expand_image_placeholders(&[10], 10, 12, 13, &[(0, 4)]).is_err());
     }
 }

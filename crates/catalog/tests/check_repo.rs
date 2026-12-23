@@ -159,14 +159,40 @@ fn a_repository_with_no_weights_is_refused_with_a_reason() {
 }
 
 #[test]
-fn a_sharded_only_gguf_repository_is_refused_not_an_empty_picker() {
+fn an_incomplete_shard_set_is_refused_not_an_empty_picker() {
     let body = listing(&[
-        ("m-Q4_K_M-00001-of-00002.gguf", 5),
-        ("m-Q4_K_M-00002-of-00002.gguf", 5),
+        ("m-Q4_K_M-00001-of-00003.gguf", 5),
+        ("m-Q4_K_M-00002-of-00003.gguf", 5),
     ]);
     let check = run(move |_, _| ok(body.clone()));
     assert_eq!(check.state, CheckState::Refused);
-    assert!(check.reason.as_deref().unwrap().contains("sharded"));
+    assert!(check.reason.as_deref().unwrap().contains("incomplete"));
+}
+
+/// The probe picks its own artifact when no file is named, so it has to skip a
+/// projector for the same reason the listing does.
+#[test]
+fn a_projector_beside_safetensors_does_not_hide_the_checkpoint() {
+    let siblings = listing(&[
+        ("mmproj-m-Q8_0.gguf", 5),
+        ("model.safetensors", 4_000_000),
+        ("config.json", 10),
+        ("tokenizer.json", 10),
+        ("chat_template.jinja", 10),
+    ]);
+    let config = qwen2_config();
+    let check = run(move |method, path| {
+        if path.contains("/resolve/main/config.json") {
+            ok(config.clone())
+        } else if method == "HEAD" {
+            ok("x".repeat(4))
+        } else if path.contains("/api/models/") {
+            ok(siblings.clone())
+        } else {
+            status(404)
+        }
+    });
+    assert_eq!(check.state, CheckState::Runnable, "{:?}", check.reason);
 }
 
 #[test]

@@ -27,6 +27,7 @@ mod lamq;
 mod loopcd;
 mod prefill;
 mod state;
+mod trunk_readers;
 mod verify;
 
 pub(crate) use dspark::inkling2_drafter_offered;
@@ -39,6 +40,7 @@ use crate::real_forward_utils::entry;
 use foundation::LogitValue;
 pub(crate) use state::RealInkling2State;
 use state::{name, MAX_STATES};
+pub(crate) use trunk_readers::TrunkReaders;
 
 type Buf<'a> = (&'a gpu::MetalBuffer, u64);
 
@@ -345,6 +347,10 @@ impl RealForwardRunner {
             };
         }
         self.real_inkling2 = Some(st);
+        if result.is_ok() {
+            // This pass ran behind the prewarm on the same queue.
+            self.trunk_readers.prewarm = None;
+        }
         self.phases.calls += 1;
         self.phases.total_nanos += started.elapsed().as_nanos() as u64;
         result
@@ -691,8 +697,11 @@ impl RealForwardRunner {
             tr.report(position, t_token.elapsed().as_secs_f64() * 1e3);
         }
         self.kv.advance();
+        // The last token of a chunk that does not end the prompt lands here
+        // too, through the sequential prefill fallback.
+        let skip_capture = self.skip_head || !self.prefill_chunk_is_final;
         if let Some(capture) = self.resid_capture.as_mut() {
-            capture.record_pass(position, self.skip_head);
+            capture.record_pass(position, skip_capture);
         }
         if self.skip_head {
             return Ok(());

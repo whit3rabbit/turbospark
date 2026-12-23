@@ -96,18 +96,15 @@ cargo test -p turbospark-image --test metal_parity -- --ignored --nocapture
    of them, breaks the cross-target check above rather than the macOS build,
    so the failure shows up in a command nobody runs by default.
 
-2. **THE ENCODE PATH OPENS NO AUTORELEASE POOL.** Every
-   `MetalContext::begin_pass_labeled` creates an autoreleased command buffer
-   (root AGENTS.md Gotcha 17: ~6 KiB held per buffer until a pool drains),
-   and one generation encodes hundreds of passes -- every text-encoder
-   block, every transformer block across all nine forwards, and the whole
-   VAE -- with no `gpu::autorelease_pool` anywhere in this crate. Nothing
-   fails and no output changes; the pool-retained buffers just accumulate
-   for the length of `generate()`. If the IG2 footprint gates drift, the
-   first suspect is a new encode loop without its own pool boundary: wrap
-   each scheduler step or stage in `gpu::autorelease_pool` here, and note
-   that the resource ceilings this crate is gated against were measured WITH
-   this accumulation present, so adding pools moves those numbers.
+2. **BEGIN EVERY PASS THROUGH `ImageGpu`, NOT THROUGH ITS `MetalContext`.**
+   `MetalContext::begin_pass_labeled` creates an autoreleased command buffer,
+   one generation encodes thousands of passes, and the caller's thread may
+   have no pool that drains. `ImageGpu::begin_pass_labeled` opens a pool
+   around the creation and `commit_deferred` opens one around the commit;
+   `passes_do_not_accumulate_command_buffers` measures the footprint. The
+   resource ceilings this crate is gated against were measured BEFORE the
+   first pool existed, with the buffers accumulating, so they are upper
+   bounds that have not been measured again.
 
 3. **ONE HEAVYWEIGHT COMPONENT AT A TIME.** Each stage opens its packed
    payload inside the stage and DROPS it before the next stage starts

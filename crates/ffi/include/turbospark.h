@@ -829,6 +829,11 @@ int32_t ts_session_count_text_tokens(const TsSession *s, const char *text,
  * still be refused by ts_generate with a context-overflow error naming both
  * numbers. Loud rather than silent, but worth knowing before trusting the
  * fit. ts_session_count_tokens has the same property for the same reason.
+ *
+ * When the turns left after trimming cannot be rendered (a template that needs
+ * a user turn, for example), hasRoomForGeneration is false and measuredTokens
+ * is the count of the last conversation that did render. A conversation no
+ * trimming can render fails with TS_ERR_GENERATE and the template's reason.
  */
 int32_t ts_session_fit_window_json(const TsSession *s, const char *messages_json,
                                    const char *reasoning, uint32_t max_tokens,
@@ -1168,6 +1173,8 @@ int32_t ts_server_attach_embedding_model(const TsServer *server,
  * TS_OK when one was attached under `model_id`, TS_ERR_INVALID_ARGUMENT when
  * none was -- reported rather than silently succeeding, because at that
  * point the caller's own model list and the server's have gone out of step.
+ * TS_ERR_BUSY when a request is still using the model: it stays attached and in
+ * memory, so keep it listed and detach it again once the request has ended.
  */
 int32_t ts_server_detach_model(const TsServer *server, const char *model_id);
 
@@ -2269,6 +2276,8 @@ int32_t ts_daemon_start(const char *args_json);
 
 /*
  * Stops and restarts the background turbospark server daemon with optional arguments.
+ * Fails with TS_ERR_OPEN, starting nothing, when the running one cannot be
+ * stopped.
  */
 int32_t ts_daemon_restart(const char *args_json);
 
@@ -2682,14 +2691,17 @@ int ts_audio_enhance_stream_close(TsAudioEnhanceStream *stream);
  *
  * On success writes the report JSON to *result_json (free with
  * ts_string_free): {"tensors","bytesIn","bytesOut","byType","keptQuantized",
- * "imatrixUsed","imatrixMissing","notInExecutableList","provenancePath"}.
+ * "imatrixUsed","imatrixMissing","notInExecutableList","provenancePath",
+ * "provenanceError"}. provenanceError is null, or why the provenance file could
+ * not be written; the quantized file is complete either way.
  * ts_quantize_cancel ends a run with TS_ERR_CANCELLED and leaves no file.
  */
 int ts_quantize_gguf(const char *options_json, TsInstallCallback cb,
                      void *userdata, char **result_json);
 
-/* Asks the quantization in flight to stop at its next batch. Returns 1 when
- * one was running and was signalled, 0 when none was (not an error). */
+/* Asks the quantization in flight to stop at its next batch, or during the
+ * provenance hashes that follow the last one. Returns 1 when one was running
+ * and was signalled, 0 when none was (not an error). */
 int ts_quantize_cancel(void);
 
 /* Reads the per-tensor types of the GGUF at `path` and writes the recipe JSON

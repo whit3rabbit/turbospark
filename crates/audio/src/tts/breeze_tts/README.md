@@ -113,7 +113,8 @@ the upcast values):
   at hidden 16): the plain, instruct (cond + uncond), and voice-clone
   prompt-embedding builds, three greedy scenarios (EOS stop after 14
   frames, max-tokens stop at 6, classifier-free guidance at scale 2.0
-  over 24 frames), the depth-head mapping logits for head indices 0..2,
+  over 24 frames), the depth-head mapping logits for head indices 0..2
+  (also with a llama3 `rope_scaling` on the depth decoder),
   and a second `generate_eos/` model whose wrapper head is EOS-biased so
   the first draw stops with zero frames.
 - `math/` (traces only): the reserved-logit mask (negative infinities as

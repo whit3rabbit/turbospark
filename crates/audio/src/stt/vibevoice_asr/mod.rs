@@ -253,6 +253,18 @@ impl VibeVoiceAsrConfig {
                         .map_err(|_| bad_config("encoder_depths", "must contain positive integers"))
                 })
                 .collect::<Result<Vec<_>>>()?;
+            // One stage follows the stem and one each downsample.
+            if depths.len() != ratios.len() + 1 {
+                return Err(bad_config(
+                    "encoder_depths",
+                    format!(
+                        "expected {} stages for {} encoder_ratios, found {}",
+                        ratios.len() + 1,
+                        ratios.len(),
+                        depths.len()
+                    ),
+                ));
+            }
             let config_vae_dim = positive(side, "vae_dim")?;
             if config_vae_dim != vae_dim {
                 return Err(bad_config(
@@ -992,6 +1004,22 @@ mod tests {
             VibeVoiceAsrConfig::from_json(&broken).is_err(),
             "architectures"
         );
+
+        // A stage list that does not pair one stage with the stem and one
+        // with each downsample would index past the stages in forward.
+        for side in ["acoustic_tokenizer_config", "semantic_tokenizer_config"] {
+            for depths in ["3-3-3-3-3-3", "3-3-3-3-3-3-8-8"] {
+                let mut broken = root.clone();
+                broken[side]["encoder_depths"] = Value::String(depths.into());
+                assert!(
+                    matches!(
+                        VibeVoiceAsrConfig::from_json(&broken),
+                        Err(crate::SpeechError::BadConfig { .. })
+                    ),
+                    "{side} {depths}"
+                );
+            }
+        }
 
         // Encoder knob refusals.
         for field in [

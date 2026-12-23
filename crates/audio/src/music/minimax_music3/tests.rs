@@ -2150,3 +2150,41 @@ fn lm_decode_falls_back_to_per_operation_values_when_the_device_is_inexact() {
         assert_eq!(bits(a), bits(b));
     }
 }
+
+/// The reference splits with `splitlines()`: Windows line endings and a
+/// final newline must not reach the tokenizer.
+#[test]
+fn prompt_line_endings_do_not_change_the_prompt() {
+    let plain = assemble_prompt("warm\npiano", "[verse]\na\nb");
+    assert_eq!(
+        assemble_prompt("warm\r\npiano\r\n", "[verse]\r\na\r\nb\r\n"),
+        plain
+    );
+    assert_eq!(assemble_prompt("warm\npiano\n", "[verse]\na\nb\n"), plain);
+}
+
+#[test]
+fn vocoder_refuses_a_short_final_snake() {
+    let path = testdata("tiny_weights.safetensors");
+    let file = turbospark_model_io::safetensors::SafetensorsFile::open(&path).unwrap();
+    let mut tensors: HashMap<String, weights::Tensor> = file
+        .tensor_names()
+        .map(|name| {
+            let tensor = weights::Tensor {
+                dtype: super::precision::DType::F32,
+                data: file.load_as_f32(name).unwrap(),
+                shape: file.descriptor(name).unwrap().shape.clone(),
+            };
+            (name.to_string(), tensor)
+        })
+        .collect();
+    let alpha = tensors.get_mut("vocoder.snake_out.alpha").unwrap();
+    alpha.data.pop();
+    *alpha.shape.last_mut().unwrap() -= 1;
+    let config = load_plain_model().config;
+    let mut store = weights::WeightStore::from_map(tensors);
+    let err = Model::from_store(&mut store, &config)
+        .err()
+        .expect("a short alpha must not load");
+    assert!(err.to_string().contains("vocoder.snake_out.alpha"), "{err}");
+}

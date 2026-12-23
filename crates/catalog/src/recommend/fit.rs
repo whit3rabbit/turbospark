@@ -60,7 +60,8 @@ use model_io::ArchConfig;
 pub struct Shape {
     /// Bytes the `.gturbo` install occupies on disk.
     pub install_bytes: u64,
-    /// Bytes of ONE routed expert in ONE layer, or `None` for a dense model.
+    /// Bytes of ONE routed expert in ONE routed layer, or `None` for a dense
+    /// model.
     /// This is the number AGENTS.md Gotcha 36 is about: what decides whether
     /// a model can stream is expert GRANULARITY, never model size.
     pub expert_stride: Option<u64>,
@@ -229,6 +230,13 @@ const TIGHT_FRACTION: f64 = 0.9;
 /// to see the disagreement. `model_io::LoadGuard::default()` is the pre-guard
 /// arithmetic and is what every caller that has not been told otherwise
 /// passes.
+///
+/// **The expert table is always priced as a STREAMED slot cache.** Where the
+/// open picks resident experts (`QwenGdnMoe` and Inkling 2, decided from
+/// Metal's working set, which this portable crate cannot read) it charges the
+/// whole table instead (`model_io::CommittedBytes`), so its `auto` window can
+/// be smaller than [`Fit::largest_context`], and a [`model_io::LoadGuard`]
+/// cap below Inkling 2's table refuses the open but not the fit.
 pub fn fit(
     shape: &Shape,
     physical_bytes: u64,
@@ -240,8 +248,9 @@ pub fn fit(
     let budget = physical_bytes.saturating_sub(guard_budget.reserve_bytes);
 
     let (layers, experts) = match &shape.arch {
+        // The routed layers only: a dense lead layer has no experts to hold.
         Some(arch) => (
-            arch.num_layers.max(0) as u64,
+            arch.routed_layers().len() as u64,
             arch.num_experts.max(0) as u64,
         ),
         None => (0, 0),
@@ -268,7 +277,7 @@ pub fn fit(
     let kv_bytes = shape
         .arch
         .as_ref()
-        .map(|a| model_io::kv_bytes_for_context(a, context))
+        .map(|a| model_io::live_kv_bytes_with(a, context, model_io::KvQuant::Off))
         .unwrap_or(0);
 
     // The head takes the trunk's resolved slot count, as the open's request
@@ -332,6 +341,11 @@ pub fn fit(
         .as_ref()
         .map(|a| {
             let room = budget.saturating_sub(resident_bytes.saturating_add(slot_cache_bytes));
+            // A `Custom` ceiling bounds what `counted` sums, as the open's
+            // `auto` window does (`model_io::resolve_max_context`).
+            let room = guard_budget
+                .hard_cap
+                .map_or(room, |cap| room.min(cap.saturating_sub(slot_cache_bytes)));
             // An optional head never shrinks the window: it is dropped
             // instead, so the largest window is the trunk's.
             match mtp_request.filter(|_| !optional) {

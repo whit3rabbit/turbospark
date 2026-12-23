@@ -74,24 +74,26 @@ upsample convtr) exactly as `load_pytorch_weights` does.
 - The batch `encode` / `decode` paths are the reference's streaming
   paths with fully reset state, so batch parity pins the reset-state
   streaming contract.
-- `cargo test -p turbospark-audio --lib codec::mimi` (4 tests).
+- `cargo test -p turbospark-audio --lib codec::mimi`.
 
 ## Real-checkpoint gate
 
 Point `TURBOSPARK_MIMI_MODEL` at the kyutai tokenizer safetensors to
 exercise the loader wiring on the full 512-dim model (finite, bounded
 decode); it skips when unset. A full fixture golden from the real
-checkpoint (with the PyTorch name mapping exercised) is still owed
-before any quality claim.
+checkpoint is still owed before any quality claim.
 
 ## Scope and Reference Deviations
 
 1. **Batch paths only.** `encode_step` / `decode_step` (conv ring
    buffers, KV caches, the StreamingAdd rebalancing) are not ported;
    the batch paths run the identical layer stacks over full sequences.
-2. **Name mapping.** The Rust loader accepts both the post-mapping MLX
-   names (fixture layout) and applies the reference's PyTorch rename
-   rules for real checkpoints.
+2. **Name mapping.** The Rust loader accepts the post-mapping MLX names
+   (fixture layout) and the file as published. It tells them apart by
+   `encoder.model.0.conv.conv.weight`, reads the published one through the
+   inverse of the reference's PyTorch rename rules (`published_name`), and
+   keeps its torch axes. A test rewrites the tiny fixture into published
+   names and layouts and requires identical codes and samples.
 3. **MLX nn.RoPE(traditional=True)** is reproduced with interleaved
    pairs and per-pair frequencies `base^(-2i/d)`; MLX's rope applies to
    the full head dim.

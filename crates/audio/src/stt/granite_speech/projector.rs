@@ -112,7 +112,6 @@ struct QFormerAttention {
     key: Linear,
     value: Linear,
     output: DenseResidualNorm,
-    kv_dim: usize,
     heads: usize,
     head_dim: usize,
 }
@@ -148,7 +147,6 @@ impl QFormerAttention {
                 hidden_size,
                 epsilon,
             )?,
-            kv_dim,
             heads,
             head_dim: hidden_size / heads,
         })
@@ -161,27 +159,26 @@ impl QFormerAttention {
         let k = self.key.forward(kv, kv_rows);
         let v = self.value.forward(kv, kv_rows);
         let scale = (self.head_dim as f32).recip().sqrt();
-        let mut attended = vec![0.0f32; q_rows * (self.heads * self.head_dim)];
+        // Projected q, k, and v rows all have this width, whatever `kv_dim` is.
+        let width = self.heads * self.head_dim;
+        let mut attended = vec![0.0f32; q_rows * width];
         for head in 0..self.heads {
             let offset = head * self.head_dim;
             for row in 0..q_rows {
-                let query = &q[row * self.heads * self.head_dim + offset
-                    ..row * self.heads * self.head_dim + offset + self.head_dim];
+                let query = &q[row * width + offset..row * width + offset + self.head_dim];
                 let mut scores = vec![0.0f32; kv_rows];
                 for j in 0..kv_rows {
-                    let key =
-                        &k[j * self.kv_dim + offset..j * self.kv_dim + offset + self.head_dim];
+                    let key = &k[j * width + offset..j * width + offset + self.head_dim];
                     scores[j] = query.iter().zip(key).map(|(a, b)| a * b).sum::<f32>() * scale;
                 }
                 ops::softmax_row(&mut scores);
-                let target = row * self.heads * self.head_dim + offset;
+                let target = row * width + offset;
                 for j in 0..kv_rows {
                     let weight = scores[j];
                     if weight == 0.0 {
                         continue;
                     }
-                    let value =
-                        &v[j * self.kv_dim + offset..j * self.kv_dim + offset + self.head_dim];
+                    let value = &v[j * width + offset..j * width + offset + self.head_dim];
                     for (o, val) in attended[target..target + self.head_dim]
                         .iter_mut()
                         .zip(value)
@@ -262,7 +259,7 @@ pub struct EncoderProjector {
     query_norm: LayerNorm,
     layers: Vec<QFormerLayer>,
     linear: Linear,
-    hidden_size: usize,
+    encoder_hidden_size: usize,
     window_size: usize,
     num_queries: usize,
     text_hidden: usize,
@@ -294,7 +291,7 @@ impl EncoderProjector {
                 })
                 .collect::<Result<Vec<_>>>()?,
             linear: load_linear(files, "projector.linear", config.hidden_size, text_hidden)?,
-            hidden_size: config.hidden_size,
+            encoder_hidden_size: config.encoder_hidden_size,
             window_size,
             num_queries,
             text_hidden,
@@ -312,9 +309,10 @@ impl EncoderProjector {
         for block in 0..nblocks {
             let start = block * width;
             let stop = (start + width).min(rows);
-            let mut window = vec![0.0f32; width * self.hidden_size];
-            window[..(stop - start) * self.hidden_size]
-                .copy_from_slice(&encoded[start * self.hidden_size..stop * self.hidden_size]);
+            let mut window = vec![0.0f32; width * self.encoder_hidden_size];
+            window[..(stop - start) * self.encoder_hidden_size].copy_from_slice(
+                &encoded[start * self.encoder_hidden_size..stop * self.encoder_hidden_size],
+            );
             let mut hidden = query.clone();
             for layer in &self.layers {
                 hidden = layer.forward(&hidden, &window, self.num_queries, width);
@@ -329,6 +327,60 @@ impl EncoderProjector {
 mod tests {
     use super::{DenseResidualNorm, QFormerAttention};
     use crate::nn::{LayerNorm, Linear};
+
+    /// Goldens from `scripts/generate_stt_tiny_parity.py`: an encoder wider
+    /// than the QFormer (the Plus layout), two heads, and a padded tail window.
+    #[test]
+    fn wide_encoder_projection_matches_the_pinned_reference() {
+        use crate::stt::granite_speech::config::ProjectorConfig;
+        use crate::stt::ramp_checkpoint::{assert_close, ramp, ramp_checkpoint};
+        let config = ProjectorConfig {
+            hidden_size: 4,
+            num_hidden_layers: 2,
+            num_attention_heads: 2,
+            intermediate_size: 6,
+            layer_norm_eps: 1e-12,
+            encoder_hidden_size: 8,
+        };
+        let mut tensors = vec![("projector.query".to_owned(), vec![1, 2, 4])];
+        let mut affine = |name: String, input: usize, output: usize| {
+            tensors.push((format!("{name}.weight"), vec![output, input]));
+            tensors.push((format!("{name}.bias"), vec![output]));
+        };
+        affine("projector.linear".into(), 4, 3);
+        for layer in 0..2 {
+            let prefix = format!("projector.qformer.encoder.layer.{layer}");
+            for (block, kv) in [("attention", 4), ("crossattention", 8)] {
+                affine(format!("{prefix}.{block}.attention.query"), 4, 4);
+                affine(format!("{prefix}.{block}.attention.key"), kv, 4);
+                affine(format!("{prefix}.{block}.attention.value"), kv, 4);
+                affine(format!("{prefix}.{block}.output.dense"), 4, 4);
+            }
+            affine(format!("{prefix}.intermediate_query.dense"), 4, 6);
+            affine(format!("{prefix}.output_query.dense"), 6, 4);
+        }
+        let mut norm = |name: String| {
+            tensors.push((format!("{name}.weight"), vec![4]));
+            tensors.push((format!("{name}.bias"), vec![4]));
+        };
+        norm("projector.qformer.layernorm".into());
+        for layer in 0..2 {
+            let prefix = format!("projector.qformer.encoder.layer.{layer}");
+            for block in ["attention.output", "crossattention.output", "output_query"] {
+                norm(format!("{prefix}.{block}.LayerNorm"));
+            }
+        }
+        let files = [ramp_checkpoint(&tensors)];
+        let projector = super::EncoderProjector::load(&files, &config, 4, 2, 3).unwrap();
+        let actual = projector.forward(&ramp("input", 6 * 8), 6).unwrap();
+        let expected = [
+            [-0.127_580_8, -0.767_203_9, -0.677_678_8],
+            [-0.134_417_6, -0.765_023_7, -0.670_446_7],
+            [-0.130_978_5, -0.767_083_6, -0.674_259_4],
+            [-0.137_701_7, -0.764_791_5, -0.667_120_5],
+        ];
+        assert_close(&actual, expected.as_flattened(), 1e-5, "audio_embeddings");
+    }
 
     /// A one-head 2-dim attention with identity q/k/v projections and an
     /// identity output dense: hidden rows [1, 0] and [0, 1] attend
@@ -358,7 +410,6 @@ mod tests {
             key: linear(2, 2),
             value: linear(2, 2),
             output: norm,
-            kv_dim: 2,
             heads: 1,
             head_dim: 2,
         };

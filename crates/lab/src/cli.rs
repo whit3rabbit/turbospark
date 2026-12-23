@@ -38,12 +38,13 @@ tslab: the evaluator for kernel and method experiments (macOS).
                 [--ane-dir DIR] [--contend N]      (ane_handoff, built with ane-prefill)
                 [--vision-sidecar DIR]             (vision_encode on a text-only trunk)
   tslab kernel  --list                             (the registered benches)
-  tslab hash-diff --experiment A --against B      (exit 3 when any hashed output changed)
+  tslab hash-diff --experiment A --against B      (exit 3 when any hashed output changed,
+                 4 when points of A have no counterpart in B)
   tslab project --knob NAME|--bench B --default ARM --mode ARM
                 --curves EXP | --default-from A --mode-from B      (kernel_curve experiments)
                 [--x 1] [--shapes LABEL,...] [--min-rows N] [--counts LABEL=N,...] [--scale S] [--dispatches N --us-per-dispatch X | --probe-from EXP]
                 --base-ms X | --base-from EXP[:ARM] [--base-metric decode_tok_s|prefill_tok_s]
-                | --round-from EXP --width W [--flags L] [--kv N] [--phase verify]
+                | --round-from EXP --width W [--round-source DRAFTER] [--flags L] [--kv N] [--phase verify]
                 [--floor-from EXP] [--share-from EXP --block gdn|mlp|attn] [--experiment NAME]
                 (price a kernel mode from curves before any model run; no GPU work)
   tslab calibrate --projection EXP[:ID] (--verdict EXP[:ID] | --measured X --source TEXT)
@@ -64,8 +65,8 @@ tslab: the evaluator for kernel and method experiments (macOS).
                 [--prefill-tokens 512] [--decode-tokens 128] [--layer-skew 0.0] [--expert-bytes N]
                 [--experiment NAME]  (offline CPU replay: per-layer vs global SLRU, verify sharing)
   tslab chain-capture --model M [--prompt ...]... [--tokens 512] [--depth 8] [--experiment NAME]
-  tslab depth-replay [--experiment NAME] [--costs flag_off,flag_on,ledger:EXP[@FLAGS][#KV]] [--tokens 512] [--top 10]
-  tslab hybrid-replay [--experiment NAME] [--costs flag_on,ledger:EXP[@FLAGS][#KV]] [--tokens 512]
+  tslab depth-replay [--experiment NAME] [--costs flag_off,flag_on,ledger:EXP[@FLAGS][~SOURCE][#KV]] [--tokens 512] [--top 10]
+  tslab hybrid-replay [--experiment NAME] [--costs flag_on,ledger:EXP[@FLAGS][~SOURCE][#KV]] [--tokens 512]
                 [--ngram 4] [--lookup-draft 8] [--tuned 3,1,1,2] [--cap 7]
                 (prompt lookup over the MTP chain, replayed on a chain capture that kept its ids)
   tslab ledger  --experiment NAME [--kind run|verdict|...]
@@ -332,13 +333,19 @@ pub fn workload_from(args: &mut Args) -> Result<Workload, String> {
 
 pub fn host_rules_from(args: &mut Args) -> Result<HostRules, String> {
     let d = HostRules::default();
+    let quiet_wait_min: f64 = args.parsed("--quiet-wait-min", d.quiet_wait_s / 60.0)?;
+    if !quiet_wait_min.is_finite() || quiet_wait_min < 0.0 {
+        return Err(format!(
+            "--quiet-wait-min {quiet_wait_min}: a number of minutes, 0 or more"
+        ));
+    }
     Ok(HostRules {
         max_total_cpu_percent: args.parsed("--max-foreign-cpu", d.max_total_cpu_percent)?,
         max_single_cpu_percent: args.parsed("--max-single-cpu", d.max_single_cpu_percent)?,
         sustained_s: d.sustained_s,
         require_ac: !args.flag("--allow-battery"),
         // Minutes on the command line, seconds in the rule.
-        quiet_wait_s: 60.0 * args.parsed("--quiet-wait-min", d.quiet_wait_s / 60.0)?,
+        quiet_wait_s: 60.0 * quiet_wait_min,
         min_free_gb: args.parsed("--min-free-gb", d.min_free_gb)?,
         max_compressions_delta: opt_parsed(args, "--max-compressions")?,
         max_swap_growth_mib: opt_parsed(args, "--max-swap-growth-mib")?,
@@ -604,8 +611,31 @@ pub fn dispatch_probe_fit(
               "us_per_chained_dispatch": fit.b * 1e3}))
 }
 
-/// The latest null calibration for the same workload and metric in this
-/// experiment: (effect floor, peak-footprint noise in bytes).
+/// An install's directory in one spelling, for comparing `--model` values:
+/// an alias, a relative path and an absolute one can name the same install.
+fn install_dir(model: &str) -> std::path::PathBuf {
+    let dir = catalog::resolve_model_arg(model);
+    dir.canonicalize().unwrap_or(dir)
+}
+
+/// The install a calibration measured: its `model`, or for a record from
+/// before that field, the worker records of its pairs.
+fn calibrated_install(session: &Session, r: &Value) -> Option<std::path::PathBuf> {
+    if let Some(m) = r["model"].as_str() {
+        return Some(install_dir(m));
+    }
+    let ids = r["pairs"].as_array()?.iter().filter_map(Value::as_array);
+    ids.flatten().filter_map(Value::as_str).find_map(|id| {
+        let path = session.exp_dir.join("runs").join(format!("{id}.json"));
+        let record: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+        Some(install_dir(record["model_dir"].as_str()?))
+    })
+}
+
+/// The latest null calibration for the same install, workload and metric in
+/// this experiment: (effect floor, peak-footprint noise in bytes). A record
+/// whose install cannot be told is used only when there is nothing better,
+/// and says so: ignoring it would lower an old ledger's floor to the default.
 pub fn null_floor(
     session: &Session,
     workload: &Workload,
@@ -613,19 +643,35 @@ pub fn null_floor(
 ) -> Result<(f64, u64), String> {
     let w = serde_json::to_value(workload).map_err(|e| e.to_string())?;
     let m = serde_json::to_value(metric).map_err(|e| e.to_string())?;
-    Ok(session
-        .ledger
-        .of_kind("null_calibration")?
-        .iter()
-        .rev()
-        .find(|r| r["workload"] == w && r["metric"] == m && usable_null(r))
-        .map(|r| {
-            (
-                r["floor"].as_f64().unwrap_or(0.0),
-                r["memory_noise"].as_f64().unwrap_or(0.0) as u64,
-            )
-        })
-        .unwrap_or((0.0, 0)))
+    let want = install_dir(&session.model);
+    let read = |r: &Value| {
+        (
+            r["floor"].as_f64().unwrap_or(0.0),
+            r["memory_noise"].as_f64().unwrap_or(0.0) as u64,
+        )
+    };
+    let mut unnamed = None;
+    for r in session.ledger.of_kind("null_calibration")?.iter().rev() {
+        if r["workload"] != w || r["metric"] != m || !usable_null(r) {
+            continue;
+        }
+        match calibrated_install(session, r) {
+            Some(dir) if dir == want => return Ok(read(r)),
+            Some(_) => {}
+            None if unnamed.is_none() => unnamed = Some(r.clone()),
+            None => {}
+        }
+    }
+    let Some(r) = unnamed else {
+        return Ok((0.0, 0));
+    };
+    eprintln!(
+        "warning: null calibration {} does not say which install it measured; its floor is used. \
+         Run `tslab ab --null` again for {}",
+        r["id"].as_str().unwrap_or("?"),
+        session.model
+    );
+    Ok(read(&r))
 }
 
 /// A calibration with fewer pairs than a verdict needs measures no spread:
@@ -815,12 +861,12 @@ fn ab(mut args: Args) -> Result<(), String> {
         // reading cannot resolve.
         let memory_noise = 2.0 * memory["growth"].as_f64().unwrap_or(0.0).abs();
         crate::say!(
-            "  null floor for this workload and metric: {:.2}% (2 x MAD); later ab runs in this experiment use it",
+            "  null floor for this workload and metric: {:.2}% (2 x MAD); later ab runs of this install in this experiment use it",
             floor * 100.0
         );
         session.ledger.append(
             "null_calibration",
-            json!({"workload": workload, "metric": metric, "arm": baseline,
+            json!({"model": model, "workload": workload, "metric": metric, "arm": baseline,
                    "improvements": verdict.improvements, "floor": floor,
                    "memory_noise": memory_noise, "pairs": run_ids}),
         )?;
@@ -974,7 +1020,7 @@ fn hash_diff_cmd(mut args: Args) -> Result<CmdOutput, String> {
         m.into_values().collect::<Vec<_>>()
     };
     let (a, b) = (latest(a), latest(b));
-    let (changes, compared, unmatched) = crate::bench::hash_diff(&a, &b);
+    let (changes, compared, unmatched, missing) = crate::bench::hash_diff(&a, &b);
     if compared == 0 {
         return Err(format!(
             "no hashed points in common between {before} and {after}; run both with tslab kernel --hash"
@@ -995,18 +1041,27 @@ fn hash_diff_cmd(mut args: Args) -> Result<CmdOutput, String> {
         "{} of {compared} hashed points changed ({unmatched} only in {after})",
         changes.len()
     );
+    if missing > 0 {
+        crate::say!(
+            "NOT COMPARED: {missing} hashed points of {before} have no counterpart in {after} \
+             (an arm it no longer serves, or fewer cases or --rows)"
+        );
+    }
     let rec = json!({"experiment": before, "against": after, "compared": compared,
-                     "unmatched": unmatched, "changes": changes,
-                     "identical": changes.is_empty()});
+                     "unmatched": unmatched, "missing": missing, "changes": changes,
+                     "identical": changes.is_empty() && missing == 0});
     let lab = lab_dir();
     crate::ledger::Ledger::open(&crate::paths::experiment_dir(&lab, &after)?)?
         .append("hash_diff", rec.clone())?;
     // Exit 3, like a discard: a script gating a bit-exact change branches
-    // on it without parsing.
-    let code = if changes.is_empty() {
-        0
-    } else {
+    // on it without parsing. Exit 4 when nothing changed but points of the
+    // baseline were not there to compare: that is no evidence either way.
+    let code = if !changes.is_empty() {
         crate::experiment::EXIT_DISCARD
+    } else if missing > 0 {
+        crate::experiment::EXIT_INCONCLUSIVE
+    } else {
+        0
     };
     Ok(CmdOutput::with_code(code, rec))
 }
@@ -1142,6 +1197,82 @@ mod tests {
         );
         assert_eq!(r["points"][2]["added_dispatches"], 512);
         assert!(dispatch_probe_fit(&[0, 4], 64, |_| None).is_err());
+    }
+}
+
+#[cfg(test)]
+mod null_floor_tests {
+    use super::*;
+
+    #[test]
+    fn a_calibration_sets_the_floor_of_its_own_install_only() {
+        let lab = std::env::temp_dir().join(format!("tslab-null-{}", crate::ledger::new_id()));
+        let session = |model: &str| {
+            let rules = HostRules {
+                min_free_gb: 0.0,
+                ..HostRules::default()
+            };
+            Session::new(&lab, "ab", model, rules, Duration::from_secs(1)).unwrap()
+        };
+        let workload = Workload {
+            prompts: vec![PromptSource::Corpus(8)],
+            decode_tokens: 0,
+            prefill_chunk: None,
+            max_context: 512,
+            speculation: None,
+            audio: None,
+        };
+        let metric = Metric::PrefillTokS;
+        let floor = |model: &str| null_floor(&session(model), &workload, metric).unwrap();
+        let s = session("/nonexistent/a");
+        let add = |model: Option<&str>, floor: f64, noise: f64, pairs: Value| {
+            let mut r = json!({"workload": workload, "metric": metric, "floor": floor,
+                               "memory_noise": noise, "improvements": [0.0, 0.01, -0.01],
+                               "pairs": pairs});
+            if let Some(m) = model {
+                r["model"] = json!(m);
+            }
+            s.ledger.append("null_calibration", r).unwrap();
+        };
+        add(Some("/nonexistent/a"), 0.03, 64.0, json!([]));
+        add(Some("/nonexistent/b"), 0.09, 354.0, json!([]));
+        assert_eq!(floor("/nonexistent/a"), (0.03, 64));
+        assert_eq!(floor("/nonexistent/b"), (0.09, 354));
+        assert_eq!(floor("/nonexistent/c"), (0.0, 0));
+
+        // A record from before `model` was written names its install through
+        // the worker records of its pairs.
+        std::fs::write(
+            s.exp_dir.join("runs/r1.json"),
+            r#"{"model_dir": "/nonexistent/d"}"#,
+        )
+        .unwrap();
+        add(None, 0.05, 10.0, json!([["r1", "r2"]]));
+        assert_eq!(floor("/nonexistent/d"), (0.05, 10));
+        assert_eq!(floor("/nonexistent/c"), (0.0, 0));
+
+        // With those gone too, the record still holds a floor up: dropping it
+        // would loosen every old ledger to the 2% default.
+        add(None, 0.07, 20.0, json!([["gone", "gone"]]));
+        assert_eq!(floor("/nonexistent/c"), (0.07, 20));
+        assert_eq!(floor("/nonexistent/a"), (0.03, 64));
+        std::fs::remove_dir_all(&lab).unwrap();
+    }
+
+    #[test]
+    fn a_quiet_wait_that_is_no_duration_is_refused() {
+        let rules = |v: &str| {
+            host_rules_from(&mut Args::new(vec![
+                "--quiet-wait-min".to_string(),
+                v.to_string(),
+            ]))
+        };
+        for bad in ["inf", "-inf", "NaN", "-1"] {
+            let e = rules(bad).expect_err(bad);
+            assert!(e.contains("--quiet-wait-min"), "{e}");
+        }
+        assert_eq!(rules("0").unwrap().quiet_wait_s, 0.0);
+        assert_eq!(rules("5").unwrap().quiet_wait_s, 300.0);
     }
 }
 

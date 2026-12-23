@@ -330,6 +330,10 @@ fn tokenize_alignment_text(text: &str, language: &str) -> Result<Vec<String>> {
             ),
         });
     }
+    // The reference ends a word at punctuation only for Chinese
+    // (tokenize_chinese_mixed). Every other language deletes the punctuation
+    // first (tokenize_space_lang), so "well-known" stays one word.
+    let punctuation_splits = language.eq_ignore_ascii_case("chinese");
     let mut words = Vec::new();
     for segment in text.split_whitespace() {
         let mut latin = String::new();
@@ -341,7 +345,7 @@ fn tokenize_alignment_text(text: &str, language: &str) -> Result<Vec<String>> {
                 words.push(ch.to_string());
             } else if ch == '\'' || ch.is_alphanumeric() {
                 latin.push(ch);
-            } else if !latin.is_empty() {
+            } else if punctuation_splits && !latin.is_empty() {
                 words.push(std::mem::take(&mut latin));
             }
         }
@@ -537,6 +541,35 @@ mod tests {
         assert_eq!(
             tokenize_alignment_text("你好 world!", "Chinese").unwrap(),
             ["你", "好", "world"]
+        );
+        // Expected lists come from the pinned reference's tokenize_space_lang
+        // and tokenize_chinese_mixed on this same text.
+        let mixed =
+            "a well-known fact, 3.14 U.S. don\u{2019}t \u{4f60}-\u{597d}ab x\u{4f60}-y -- can't";
+        assert_eq!(
+            tokenize_alignment_text(mixed, "English").unwrap(),
+            [
+                "a",
+                "wellknown",
+                "fact",
+                "314",
+                "US",
+                "dont",
+                "\u{4f60}",
+                "\u{597d}",
+                "ab",
+                "x",
+                "\u{4f60}",
+                "y",
+                "can't"
+            ]
+        );
+        assert_eq!(
+            tokenize_alignment_text(mixed, "Chinese").unwrap(),
+            [
+                "a", "well", "known", "fact", "3", "14", "U", "S", "don", "t", "\u{4f60}",
+                "\u{597d}", "ab", "x", "\u{4f60}", "y", "can't"
+            ]
         );
         assert!(is_cjk_char('你'));
         assert!(!is_cjk_char('a'));

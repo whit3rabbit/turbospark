@@ -24,7 +24,7 @@ Rust port of mlx-audio `zonos2` (Zyphra ZONOS2) at a pinned mlx-audio commit. A 
 - `sample_frame` asserts `logits.len() == codebooks * vocab` [mod.rs:sample_frame].
 - Generation ends only after the EOS countdown (`n_codebooks + 1` frames after the first EOA) unless `ignore_eos` [mod.rs:GenerationState::append] [mod.rs:GenerationState::finished].
 - `generate` takes `&self`: KV caches are created per call, so it is re-entrant [mod.rs:Model::generate].
-- Speaker conditioning prepends a slot at row 0 only when an embedding is supplied; the speaker is injected on the prefill only [mod.rs:Model::build_prompt_rows] [mod.rs:Model::generate].
+- Speaker conditioning prepends a slot at row 0 only when an embedding is supplied; the speaker is injected on the prefill only, and only when the checkpoint has a speaker projection; its length must equal `speaker_embedding_dim` [mod.rs:Model::build_prompt_rows] [mod.rs:Model::generate].
 - Decode clamps codes to `[0, codebook_size - 1]`, truncates to the EOS frame, and trims audio to `frames * hop_length` [mod.rs:Model::decode_audio].
 
 ## Side Effects

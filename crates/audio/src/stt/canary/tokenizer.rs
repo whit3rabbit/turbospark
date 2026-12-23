@@ -23,6 +23,8 @@ const TYPE_NORMAL: u64 = 1;
 const TYPE_UNKNOWN: u64 = 2;
 const TYPE_CONTROL: u64 = 3;
 const TYPE_USER_DEFINED: u64 = 4;
+/// What sentencepiece decodes an unknown piece to (`unk_surface` default).
+const UNKNOWN_SURFACE: &str = " \u{2047} ";
 
 /// The token id table of one Canary checkpoint.
 #[derive(Debug, Clone)]
@@ -292,8 +294,8 @@ impl CanaryTokenizer {
     /// produces: control pieces are dropped, normal and user-defined pieces
     /// concatenate with the U+2581 marker becoming a space, and the caller's
     /// visible transcript is stripped exactly like the reference's final
-    /// `text.strip()`. Unknown-type ids refuse: the reference raises when a
-    /// decoded id has no piece. Byte-fallback pieces never occur in the
+    /// `text.strip()`. Unknown-type pieces render as sentencepiece's
+    /// [`UNKNOWN_SURFACE`]. Byte-fallback pieces never occur in the
     /// pinned vocabulary and refuse as unsupported.
     pub fn decode(&self, ids: &[u32]) -> Result<String> {
         let mut text = String::new();
@@ -309,11 +311,7 @@ impl CanaryTokenizer {
             match self.types[id] {
                 TYPE_CONTROL => {}
                 TYPE_NORMAL | TYPE_USER_DEFINED => text.push_str(piece),
-                TYPE_UNKNOWN => {
-                    return Err(SpeechError::Input {
-                        why: "cannot decode an unknown-type token id".into(),
-                    })
-                }
+                TYPE_UNKNOWN => text.push_str(UNKNOWN_SURFACE),
                 other => {
                     return Err(SpeechError::Unsupported {
                         why: format!("cannot decode piece type {other}"),

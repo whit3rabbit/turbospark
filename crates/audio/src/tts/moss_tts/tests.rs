@@ -752,3 +752,20 @@ fn normalize_audio_codes_transposes_and_truncates() {
     let short = vec![vec![1, 2, 3]];
     assert!(normalize_audio_codes(&short, 4).is_err());
 }
+
+/// The trim drops whole frames: an odd count would start the segment on
+/// a right-channel sample and swap the channels.
+#[test]
+fn prompt_trim_never_splits_a_frame() {
+    for codes in 1..=600usize {
+        for start in 0..=codes {
+            assert_eq!(
+                super::prompt_trim(codes * 3840, 2, start, codes),
+                start * 3840,
+                "start {start} of {codes}"
+            );
+        }
+    }
+    // A prompt tail longer than the segment drops the whole segment.
+    assert_eq!(super::prompt_trim(7680, 2, 9, 2), 7680);
+}

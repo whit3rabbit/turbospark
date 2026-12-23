@@ -282,35 +282,136 @@ fn causal_pad_amounts(len: usize, k_eff: usize, stride: usize) -> (usize, usize)
     (padding_total, extra)
 }
 
-/// Plain conv1d over channel-major `[ch, seq]`: loads the stored MLX
-/// weight `[out, K, in]` and converts it at load. Every Mimi conv is
-/// ungrouped; stride and dilation are set by the caller afterwards.
-fn load_conv_named(file: &SafetensorsFile, name: &str) -> Result<Conv1d> {
-    let desc = file.descriptor(name).ok_or_else(|| SpeechError::Tensor {
-        name: name.to_string(),
-        why: "missing conv weight".to_string(),
-    })?;
-    if desc.shape.len() != 3 {
-        return Err(SpeechError::Tensor {
-            name: name.to_string(),
-            why: format!("expected 3-D conv weight, got {:?}", desc.shape),
-        });
+/// The checkpoint under either naming. The loaders ask for tensors by
+/// their converted (MLX tree) names; a file as kyutai publishes it is read
+/// through the reference `load_pytorch_weights` rename rules and keeps the
+/// torch axes.
+struct Checkpoint<'a> {
+    file: &'a SafetensorsFile,
+    seanet: &'a MimiSeanetConfig,
+    published: bool,
+}
+
+impl<'a> Checkpoint<'a> {
+    fn new(file: &'a SafetensorsFile, seanet: &'a MimiSeanetConfig) -> Self {
+        Checkpoint {
+            file,
+            seanet,
+            published: file.contains_tensor("encoder.model.0.conv.conv.weight"),
+        }
     }
-    let (out_ch, kernel, in_ch) = (desc.shape[0], desc.shape[1], desc.shape[2]);
-    let weight = load_mlx_conv_weight(file, name, out_ch, kernel, in_ch)?;
-    let bias_name = format!("{}.bias", name.strip_suffix(".weight").unwrap_or(name));
-    let bias = load_bias(file, &bias_name, out_ch, BiasMode::Optional)?;
-    Ok(Conv1d {
-        in_ch,
-        out_ch,
-        kernel,
-        stride: 1,
-        padding: 0,
-        dilation: 1,
-        groups: 1,
-        weight,
-        bias,
-    })
+
+    fn name(&self, name: &str) -> String {
+        if self.published {
+            published_name(name, self.seanet)
+        } else {
+            name.to_string()
+        }
+    }
+
+    fn tensor(&self, name: &str, shape: &[usize]) -> Result<Vec<f32>> {
+        load_f32_shaped(self.file, &self.name(name), shape)
+    }
+
+    fn shape3(&self, name: &str) -> Result<[usize; 3]> {
+        let desc = self
+            .file
+            .descriptor(name)
+            .ok_or_else(|| SpeechError::Tensor {
+                name: name.to_string(),
+                why: "missing conv weight".to_string(),
+            })?;
+        desc.shape
+            .as_slice()
+            .try_into()
+            .map_err(|_| SpeechError::Tensor {
+                name: name.to_string(),
+                why: format!("expected 3-D conv weight, got {:?}", desc.shape),
+            })
+    }
+
+    fn bias(&self, weight: &str, out_ch: usize) -> Result<Option<Vec<f32>>> {
+        let name = format!("{}.bias", weight.strip_suffix(".weight").unwrap_or(weight));
+        load_bias(self.file, &name, out_ch, BiasMode::Optional)
+    }
+
+    /// A conv stored `[out, K, in]`, or `[out, in, K]` when published.
+    /// Every Mimi conv is ungrouped; stride and dilation are set by the
+    /// caller afterwards.
+    fn conv(&self, name: &str) -> Result<Conv1d> {
+        let name = self.name(name);
+        let shape = self.shape3(&name)?;
+        let (out_ch, kernel, in_ch, weight) = if self.published {
+            let [out_ch, in_ch, kernel] = shape;
+            (
+                out_ch,
+                kernel,
+                in_ch,
+                load_f32_shaped(self.file, &name, &shape)?,
+            )
+        } else {
+            let [out_ch, kernel, in_ch] = shape;
+            (
+                out_ch,
+                kernel,
+                in_ch,
+                load_mlx_conv_weight(self.file, &name, out_ch, kernel, in_ch)?,
+            )
+        };
+        let bias = self.bias(&name, out_ch)?;
+        Ok(Conv1d {
+            in_ch,
+            out_ch,
+            kernel,
+            stride: 1,
+            padding: 0,
+            dilation: 1,
+            groups: 1,
+            weight,
+            bias,
+        })
+    }
+}
+
+/// Converted name to the published one: the inverse of the reference
+/// `load_pytorch_weights` rules. SEANet stages sit in one flat `model`
+/// list where the parameter-free ELUs take indices too, so a stage spans
+/// its residual blocks, one ELU and one resampling conv.
+fn published_name(name: &str, seanet: &MimiSeanetConfig) -> String {
+    let residuals = seanet.nresidual_layers;
+    let span = residuals + 2;
+    let parts: Vec<&str> = name.split('.').collect();
+    let index = |part: &str| part.parse::<usize>().unwrap_or(0);
+    let flat = |model: usize, rest: &[&str]| {
+        let mut out = format!("{}.model.{model}", parts[0]);
+        for part in rest {
+            out.push('.');
+            out.push_str(part);
+        }
+        out
+    };
+    match parts.as_slice() {
+        ["encoder" | "decoder", "init_conv1d", rest @ ..] => flat(0, rest),
+        ["encoder" | "decoder", "final_conv1d", rest @ ..] => {
+            flat(seanet.ratios.len() * span + 2, rest)
+        }
+        ["encoder", "layers", i, "downsample", rest @ ..] => {
+            flat(index(i) * span + residuals + 2, rest)
+        }
+        ["decoder", "layers", i, "upsample", rest @ ..] => flat(index(i) * span + 2, rest),
+        [side @ ("encoder" | "decoder"), "layers", i, "residuals", j, "block", b, rest @ ..] => {
+            let first = if *side == "encoder" { 1 } else { 3 };
+            // Block convs follow their ELUs: 0 -> 1, 1 -> 3.
+            let conv = (2 * index(b) + 1).to_string();
+            let mut tail = vec!["block", conv.as_str()];
+            tail.extend_from_slice(rest);
+            flat(index(i) * span + first + index(j), &tail)
+        }
+        _ => name
+            .replace(".gating.linear", ".linear")
+            .replace(".in_proj.weight", ".in_proj_weight")
+            .replace(".codebook.", "._codebook."),
+    }
 }
 
 /// Causal conv with the reference extra-padding formula and pad mode.
@@ -374,38 +475,36 @@ struct StreamableConvTranspose1d {
 }
 
 impl StreamableConvTranspose1d {
-    fn load(file: &SafetensorsFile, name: &str, groups: usize) -> Result<Self> {
-        let desc = file.descriptor(name).ok_or_else(|| SpeechError::Tensor {
-            name: name.to_string(),
-            why: "missing convtr weight".to_string(),
-        })?;
-        if desc.shape.len() != 3 {
-            return Err(SpeechError::Tensor {
-                name: name.to_string(),
-                why: format!("expected 3-D convtr weight, got {:?}", desc.shape),
-            });
-        }
-        // MLX post-mapping layout for convtr: (out, K, in/groups) where
-        // the out axis enumerates (group, out-in-group) pairs.
-        let (out_ch, kernel, in_g) = (desc.shape[0], desc.shape[1], desc.shape[2]);
-        let in_ch = in_g * groups;
-        let v = load_f32_shaped(file, name, &[out_ch, kernel, in_g])?;
-        let out_g = out_ch / groups;
-        let mut weight = vec![0.0f32; in_ch * out_g * kernel];
-        for g in 0..groups {
-            for i in 0..in_g {
-                for og in 0..out_g {
-                    for k in 0..kernel {
-                        // PyTorch [in, out/groups, K] from stored
-                        // [out = g * out_g + og, K, i].
-                        weight[(g * in_g + i) * out_g * kernel + og * kernel + k] =
-                            v[(g * out_g + og) * kernel * in_g + k * in_g + i];
+    fn load(ckpt: &Checkpoint, name: &str, groups: usize) -> Result<Self> {
+        let name = ckpt.name(name);
+        let shape = ckpt.shape3(&name)?;
+        let v = load_f32_shaped(ckpt.file, &name, &shape)?;
+        let (in_ch, out_ch, kernel, weight) = if ckpt.published {
+            // Torch `[in, out/groups, K]` is the layout the kernel takes.
+            let [in_ch, out_g, kernel] = shape;
+            (in_ch, out_g * groups, kernel, v)
+        } else {
+            // MLX post-mapping layout for convtr: (out, K, in/groups) where
+            // the out axis enumerates (group, out-in-group) pairs.
+            let [out_ch, kernel, in_g] = shape;
+            let in_ch = in_g * groups;
+            let out_g = out_ch / groups;
+            let mut weight = vec![0.0f32; in_ch * out_g * kernel];
+            for g in 0..groups {
+                for i in 0..in_g {
+                    for og in 0..out_g {
+                        for k in 0..kernel {
+                            // PyTorch [in, out/groups, K] from stored
+                            // [out = g * out_g + og, K, i].
+                            weight[(g * in_g + i) * out_g * kernel + og * kernel + k] =
+                                v[(g * out_g + og) * kernel * in_g + k * in_g + i];
+                        }
                     }
                 }
             }
-        }
-        let bias_name = format!("{}.bias", name.strip_suffix(".weight").unwrap_or(name));
-        let bias = load_bias(file, &bias_name, out_ch, BiasMode::Optional)?;
+            (in_ch, out_ch, kernel, weight)
+        };
+        let bias = ckpt.bias(&name, out_ch)?;
         Ok(StreamableConvTranspose1d {
             in_ch,
             out_ch,
@@ -538,9 +637,10 @@ struct EuclideanCodebook {
 }
 
 impl EuclideanCodebook {
-    fn load(file: &SafetensorsFile, prefix: &str, dim: usize) -> Result<Self> {
-        let desc = file
-            .descriptor(&format!("{prefix}.embedding_sum"))
+    fn load(ckpt: &Checkpoint, prefix: &str, dim: usize) -> Result<Self> {
+        let desc = ckpt
+            .file
+            .descriptor(&ckpt.name(&format!("{prefix}.embedding_sum")))
             .ok_or_else(|| SpeechError::Tensor {
                 name: format!("{prefix}.embedding_sum"),
                 why: "missing".to_string(),
@@ -552,8 +652,8 @@ impl EuclideanCodebook {
             });
         }
         let bins = desc.shape[0];
-        let sum = load_f32_shaped(file, &format!("{prefix}.embedding_sum"), &[bins, dim])?;
-        let usage = load_f32_shaped(file, &format!("{prefix}.cluster_usage"), &[bins])?;
+        let sum = ckpt.tensor(&format!("{prefix}.embedding_sum"), &[bins, dim])?;
+        let usage = ckpt.tensor(&format!("{prefix}.cluster_usage"), &[bins])?;
         if sum.len() != bins * dim || usage.len() != bins {
             return Err(SpeechError::Tensor {
                 name: format!("{prefix}.embedding_sum"),
@@ -1020,10 +1120,9 @@ pub struct Mimi {
 }
 
 impl Mimi {
-    /// Loads from a parsed config and a safetensors file whose keys
-    /// use the post-mapping MLX names (what the fixture generator
-    /// saves) or the raw PyTorch checkpoint names (the rename rules
-    /// of `load_pytorch_weights` are applied first).
+    /// Loads from a parsed config and a safetensors file with either the
+    /// converted MLX names and axes (what the fixture generator saves) or
+    /// the names and torch axes kyutai publishes ([`published_name`]).
     pub fn load(config: MimiConfig, file: &SafetensorsFile) -> Result<Mimi> {
         if config.seanet.channels != 1 || config.channels != 1 {
             return Err(SpeechError::Unsupported {
@@ -1045,16 +1144,17 @@ impl Mimi {
             });
         }
         let dim = config.seanet.dimension;
-        let encoder = Self::load_encoder(&config, file)?;
-        let decoder = Self::load_decoder(&config, file)?;
-        let quantizer = Self::load_quantizer(&config, file)?;
-        let encoder_transformer = Self::load_transformer(&config, file, "encoder_transformer")?;
-        let decoder_transformer = Self::load_transformer(&config, file, "decoder_transformer")?;
+        let ckpt = &Checkpoint::new(file, &config.seanet);
+        let encoder = Self::load_encoder(&config, ckpt)?;
+        let decoder = Self::load_decoder(&config, ckpt)?;
+        let quantizer = Self::load_quantizer(&config, ckpt)?;
+        let encoder_transformer = Self::load_transformer(&config, ckpt, "encoder_transformer")?;
+        let decoder_transformer = Self::load_transformer(&config, ckpt, "decoder_transformer")?;
         // downsample.conv.conv.conv.weight (Streamable -> Norm -> Conv1d).
         let ds_stride = (config.sample_rate
             / (config.seanet.ratios.iter().product::<usize>() as f32)
             / config.frame_rate) as usize;
-        let mut ds_conv = load_conv_named(file, "downsample.conv.conv.conv.weight")?;
+        let mut ds_conv = ckpt.conv("downsample.conv.conv.conv.weight")?;
         ds_conv.stride = ds_stride;
         let downsample = StreamableConv1d {
             conv: ds_conv,
@@ -1062,7 +1162,7 @@ impl Mimi {
             reflect_edge: true,
         };
         let upsample =
-            StreamableConvTranspose1d::load(file, "upsample.convtr.convtr.convtr.weight", dim)?;
+            StreamableConvTranspose1d::load(ckpt, "upsample.convtr.convtr.convtr.weight", dim)?;
         Ok(Mimi {
             config,
             encoder,
@@ -1078,12 +1178,12 @@ impl Mimi {
         })
     }
 
-    fn load_encoder(config: &MimiConfig, file: &SafetensorsFile) -> Result<SeanetEncoder> {
+    fn load_encoder(config: &MimiConfig, ckpt: &Checkpoint) -> Result<SeanetEncoder> {
         let sn = &config.seanet;
         let pad_edge = sn.pad_mode == "edge";
         let stream_conv =
             |name: String, stride: usize, dilation: usize| -> Result<StreamableConv1d> {
-                let mut conv = load_conv_named(file, &name)?;
+                let mut conv = ckpt.conv(&name)?;
                 conv.stride = stride;
                 conv.dilation = dilation;
                 Ok(StreamableConv1d {
@@ -1100,10 +1200,9 @@ impl Mimi {
             for ri in 0..sn.nresidual_layers {
                 let block = vec![
                     {
-                        let mut c = load_conv_named(
-                            file,
-                            &format!("encoder.layers.{li}.residuals.{ri}.block.0.conv.conv.weight"),
-                        )?;
+                        let mut c = ckpt.conv(&format!(
+                            "encoder.layers.{li}.residuals.{ri}.block.0.conv.conv.weight"
+                        ))?;
                         c.dilation = dilation;
                         StreamableConv1d {
                             conv: c,
@@ -1112,10 +1211,9 @@ impl Mimi {
                         }
                     },
                     StreamableConv1d {
-                        conv: load_conv_named(
-                            file,
-                            &format!("encoder.layers.{li}.residuals.{ri}.block.1.conv.conv.weight"),
-                        )?,
+                        conv: ckpt.conv(&format!(
+                            "encoder.layers.{li}.residuals.{ri}.block.1.conv.conv.weight"
+                        ))?,
                         causal: sn.causal,
                         reflect_edge: pad_edge,
                     },
@@ -1141,12 +1239,12 @@ impl Mimi {
         })
     }
 
-    fn load_decoder(config: &MimiConfig, file: &SafetensorsFile) -> Result<SeanetDecoder> {
+    fn load_decoder(config: &MimiConfig, ckpt: &Checkpoint) -> Result<SeanetDecoder> {
         let sn = &config.seanet;
         let pad_edge = sn.pad_mode == "edge";
         let stream_conv =
             |name: String, stride: usize, dilation: usize| -> Result<StreamableConv1d> {
-                let mut conv = load_conv_named(file, &name)?;
+                let mut conv = ckpt.conv(&name)?;
                 conv.stride = stride;
                 conv.dilation = dilation;
                 Ok(StreamableConv1d {
@@ -1161,7 +1259,7 @@ impl Mimi {
             let upsample = StreamableConvTranspose1d {
                 stride: ratio,
                 ..StreamableConvTranspose1d::load(
-                    file,
+                    ckpt,
                     &format!("decoder.layers.{li}.upsample.convtr.convtr.weight"),
                     1,
                 )?
@@ -1171,10 +1269,9 @@ impl Mimi {
             for ri in 0..sn.nresidual_layers {
                 let block = vec![
                     {
-                        let mut c = load_conv_named(
-                            file,
-                            &format!("decoder.layers.{li}.residuals.{ri}.block.0.conv.conv.weight"),
-                        )?;
+                        let mut c = ckpt.conv(&format!(
+                            "decoder.layers.{li}.residuals.{ri}.block.0.conv.conv.weight"
+                        ))?;
                         c.dilation = dilation;
                         StreamableConv1d {
                             conv: c,
@@ -1183,10 +1280,9 @@ impl Mimi {
                         }
                     },
                     StreamableConv1d {
-                        conv: load_conv_named(
-                            file,
-                            &format!("decoder.layers.{li}.residuals.{ri}.block.1.conv.conv.weight"),
-                        )?,
+                        conv: ckpt.conv(&format!(
+                            "decoder.layers.{li}.residuals.{ri}.block.1.conv.conv.weight"
+                        ))?,
                         causal: sn.causal,
                         reflect_edge: pad_edge,
                     },
@@ -1207,27 +1303,29 @@ impl Mimi {
         })
     }
 
-    fn load_quantizer(config: &MimiConfig, file: &SafetensorsFile) -> Result<SplitRvq> {
+    fn load_quantizer(config: &MimiConfig, ckpt: &Checkpoint) -> Result<SplitRvq> {
         let dim = config.quantizer_dim;
         let input_dim = config.seanet.dimension;
-        // The projections are kernel-1 convs stored [out, 1, in].
-        let load_proj = |name: &str| -> Result<Vec<f32>> {
-            let v = load_f32_shaped(file, name, &[dim.max(input_dim), 1, dim.min(input_dim)])
-                .or_else(|_| load_f32_shaped(file, name, &[dim, 1, input_dim]))
-                .or_else(|_| load_f32_shaped(file, name, &[input_dim, 1, dim]))?;
-            Ok(v)
+        // Kernel-1 convs, `[out, 1, in]` or `[out, in, 1]`: the same bytes.
+        let load_proj = |name: &str, out: usize, inp: usize| -> Result<Vec<f32>> {
+            let shape = if ckpt.published {
+                [out, inp, 1]
+            } else {
+                [out, 1, inp]
+            };
+            ckpt.tensor(name, &shape)
         };
-        let first_proj_in = load_proj("quantizer.rvq_first.input_proj.weight")?;
-        let first_proj_out = load_proj("quantizer.rvq_first.output_proj.weight")?;
-        let rest_proj_in = load_proj("quantizer.rvq_rest.input_proj.weight")?;
-        let rest_proj_out = load_proj("quantizer.rvq_rest.output_proj.weight")?;
+        let first_proj_in = load_proj("quantizer.rvq_first.input_proj.weight", dim, input_dim)?;
+        let first_proj_out = load_proj("quantizer.rvq_first.output_proj.weight", input_dim, dim)?;
+        let rest_proj_in = load_proj("quantizer.rvq_rest.input_proj.weight", dim, input_dim)?;
+        let rest_proj_out = load_proj("quantizer.rvq_rest.output_proj.weight", input_dim, dim)?;
         let first = MimiVq {
             project_in: None,
             project_out: None,
             dim,
             codebook_dim: dim,
             codebook: EuclideanCodebook::load(
-                file,
+                ckpt,
                 "quantizer.rvq_first.vq.layers.0.codebook",
                 dim,
             )?,
@@ -1240,7 +1338,7 @@ impl Mimi {
                 dim,
                 codebook_dim: dim,
                 codebook: EuclideanCodebook::load(
-                    file,
+                    ckpt,
                     &format!("quantizer.rvq_rest.vq.layers.{i}.codebook"),
                     dim,
                 )?,
@@ -1264,7 +1362,7 @@ impl Mimi {
 
     fn load_transformer(
         config: &MimiConfig,
-        file: &SafetensorsFile,
+        ckpt: &Checkpoint,
         prefix: &str,
     ) -> Result<ProjectedTransformer> {
         let tf = &config.transformer;
@@ -1273,32 +1371,22 @@ impl Mimi {
         for li in 0..tf.num_layers {
             let base = format!("{prefix}.transformer.layers.{li}");
             let layer = TransformerLayer {
-                in_proj_w: load_f32_shaped(
-                    file,
-                    &format!("{base}.self_attn.in_proj.weight"),
-                    &[3 * d, d],
-                )?,
-                out_proj_w: load_f32_shaped(
-                    file,
-                    &format!("{base}.self_attn.out_proj.weight"),
-                    &[d, d],
-                )?,
-                norm1_w: load_f32_shaped(file, &format!("{base}.norm1.weight"), &[d])?,
-                norm1_b: load_f32_shaped(file, &format!("{base}.norm1.bias"), &[d])?,
-                norm2_w: load_f32_shaped(file, &format!("{base}.norm2.weight"), &[d])?,
-                norm2_b: load_f32_shaped(file, &format!("{base}.norm2.bias"), &[d])?,
-                linear1_w: load_f32_shaped(
-                    file,
+                in_proj_w: ckpt.tensor(&format!("{base}.self_attn.in_proj.weight"), &[3 * d, d])?,
+                out_proj_w: ckpt.tensor(&format!("{base}.self_attn.out_proj.weight"), &[d, d])?,
+                norm1_w: ckpt.tensor(&format!("{base}.norm1.weight"), &[d])?,
+                norm1_b: ckpt.tensor(&format!("{base}.norm1.bias"), &[d])?,
+                norm2_w: ckpt.tensor(&format!("{base}.norm2.weight"), &[d])?,
+                norm2_b: ckpt.tensor(&format!("{base}.norm2.bias"), &[d])?,
+                linear1_w: ckpt.tensor(
                     &format!("{base}.gating.linear1.weight"),
                     &[tf.dim_feedforward, d],
                 )?,
-                linear2_w: load_f32_shaped(
-                    file,
+                linear2_w: ckpt.tensor(
                     &format!("{base}.gating.linear2.weight"),
                     &[d, tf.dim_feedforward],
                 )?,
-                layer_scale_1: load_f32_shaped(file, &format!("{base}.layer_scale_1.scale"), &[d])?,
-                layer_scale_2: load_f32_shaped(file, &format!("{base}.layer_scale_2.scale"), &[d])?,
+                layer_scale_1: ckpt.tensor(&format!("{base}.layer_scale_1.scale"), &[d])?,
+                layer_scale_2: ckpt.tensor(&format!("{base}.layer_scale_2.scale"), &[d])?,
                 d_model: d,
                 heads: tf.num_heads,
                 head_dim: d / tf.num_heads,

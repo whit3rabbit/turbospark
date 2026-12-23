@@ -112,6 +112,10 @@ TURBOSPARK_GRANITE_SPEECH_NAR_MODEL_DIR=~/models/granite-speech-4.1-2b-nar-mlx \
   logits), audio embeddings `1.9e-1` (gate `1.0`), editor tail logits `2.5`
   (gate `1.0e1` on ~40-magnitude logits over a 100352-wide vocabulary).
   The argmax decisions that feed the two CTC collapses are exact.
+  The audio-embedding and editor-logit drift predates two projector fixes
+  (SiLU in the QFormer MLP, one learned query per slot) and must be
+  re-measured before those two gates are tightened. The projector itself is
+  covered by a tiny-weights reference test that needs no checkpoint.
 
 ## Verification status
 

@@ -82,6 +82,16 @@ when this file gets updated relative to the version bump and the tag.
   both together reproduce the per-token loop bit for bit. Image prompts and a
   quantized KV cache keep the per-token loop, and
   `TURBOSPARK_BATCHED_GEMV=0` restores it everywhere.
+- Ollama requests without `num_predict` run to the end of the context, as Ollama
+  does. They used to stop at 256 tokens.
+- Some models that installed and then ran wrongly are refused by name: GGUF and
+  Qwen2 models with linear or YaRN RoPE scaling that is not supported (Yi 1.5
+  and DeepSeek-Coder GGUFs among them), and LoRA adapters trained against a
+  modified base (PiSSA, OLoRA, CorDA, LoftQ, LoRA-GA).
+- An embedding model given to `turbospark-server` as a path is listed under its
+  folder name, not the full path.
+- `--image-batch` without `--image`, and `--humanize-file` with `--image`, are
+  refused.
 
 ### Fixed
 - Text generation stops with an error when macOS aborts a GPU command buffer.
@@ -207,6 +217,81 @@ when this file gets updated relative to the version bump and the tag.
 - ACP: reading a file over 1 MiB through the editor fails at once with the
   reason, instead of a 30 second wait and a false timeout. A line range asked
   for is now passed to the editor.
+- `turbospark image generate --output image.png`, with no folder in the name, no
+  longer throws the finished image away. `clone`, `speak`, `music` and `enhance`
+  also check where they will write before they start.
+- LFM3 no longer reuses part of an earlier prompt when a chat is edited or
+  regenerated. The reply could follow text that had been removed.
+- Tool calls: Gemma arguments with backslashes (code, Windows paths, regexes)
+  arrive unchanged, Gemma tool names can contain "-", gpt-oss calls that name
+  the tool in the role header are recognized, and a call cut off by the token
+  limit is shown as text instead of vanishing.
+- Chat templates render as in `transformers`, which changes stray line breaks in
+  prompts for Zephyr, TinyLlama, MiniMax-M2, GLM and Flint with tools. Long
+  Gemma 4 and gpt-oss tool chats no longer fail to render, and a truncation
+  setting left in `tokenizer.json` no longer cuts prompts.
+- Photos with an EXIF rotation reach vision models the right way up. Two images
+  in one turn work on Gemma 4 and Pixtral, and the server accepts Muse Glimmer
+  image sizes it used to refuse.
+- Image generation accepts every size it lists. Many failed only after the whole
+  run, and 80 others placed the caption at the wrong position.
+- Whisper transcripts of audio over 30 seconds drop the words repeated where two
+  windows overlap. A repeat can remain when the cut falls inside a word. Long
+  Qwen3-ASR transcripts are no longer cut at 512 tokens without a sign.
+- Speech and music models follow their reference code in many places where they
+  did not, among them MOSS-Music, Granite Speech, ECAPA, CAMPPlus, Confucius4,
+  Echo, DramaBox, Irodori, SAM-Audio, DialogueSidon, DeepFilterNet and
+  VoxCPM2. Kokoro, KittenTTS, MegaTTS3 and Soprano read amounts, commas,
+  abbreviations and possessives correctly. A saved seed gives different audio on
+  Confucius4 and Echo. These were checked on small fixtures, not on real models.
+- GGUF models with ten routed experts no longer crash on the first token, F16
+  GGUFs open after they install, and merged GGUFs and more quantization types
+  are accepted.
+- Memory checks count the whole expert table of a resident expert model and all
+  of Inkling 2's cache, so an open that would not fit is refused or gets a
+  smaller context.
+- A dense Qwen model with a drafter open no longer reads a prompt one token at a
+  time when the turn does not use the drafter. A quantized KV cache with an MTP
+  head no longer fails on the first reply.
+- `turbospark-server`: `/v1/responses` accepts its own reasoning items, messages
+  without `type` and array tool outputs, and follows `reasoning.effort`. A
+  strict `json_schema` or `n` above 1 there is refused, as in chat completions.
+  Ollama requests accept null options and follow `stop`, `min_p` and the
+  penalties. An image in a tool result keeps the tool call it answers.
+- `turbospark-server`: a guardrail retry that does not fit keeps the first
+  answer, a crash in one request no longer turns prefix reuse off, and requests
+  whose client left give up their place in the queue.
+- The API servers stop waiting for a busy GPU when the client leaves or the
+  server stops. Detaching a model that is in use reports it as busy.
+- `turbospark restart` keeps the running server's options (it asks for the API
+  key again if there was one), `stop` no longer ends
+  another program that has taken over an old process id, and a background server
+  can still be stopped after an update replaced its program file.
+- `turbospark launch codex` works with current Codex, and `launch` reports a
+  server that quits while it opens instead of waiting ten minutes.
+- Installs: a cancelled or failed Unlimited-OCR-2 or MTP head install keeps the
+  finished part, a file replaced on the Hub during a download is noticed, a
+  stalled download can be cancelled, and `rm`, `path` and `list-audio` see
+  models in a library. `recommend --discover` finds models again.
+- ACP: an overwrite shows as one in the permission prompt, long edits are marked
+  as clipped, files are replaced in one step, and trimming a long tool chat
+  keeps your request.
+- `tslab`: `confirm` no longer discards a kernel for a busy Mac, `release-gate`
+  fails when the new build crashes, `workflow --step` runs steps with `needs`,
+  and `xengine-kl` no longer reports another model's result.
+
+### Security
+- The Hugging Face token is only sent when the address the download client will
+  contact is Hugging Face. A crafted address with a backslash could send it to
+  another host.
+- Audio models in a model library on another drive are checked against their
+  SHA-256 each time they are opened, as models on this Mac are. Large ones take
+  longer to open.
+- ACP: a folder that contains the home folder, such as `/Users`, is refused as a
+  workspace. The agent could read private files in it without asking.
+- The SVG safety check finds external links written with spaces, namespace
+  prefixes, animation or CSS escapes. It may flag some harmless drawings, which
+  are then not previewed.
 
 ## [0.18.0] - 2026-12-20
 

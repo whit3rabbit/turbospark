@@ -275,3 +275,40 @@ fn decoder_primitives_match_tiny_dimensions() {
     assert!(gate_max < 1e-6, "SwiGLU max absolute error {gate_max}");
     assert!(rope_max < 1e-5, "RoPE max absolute error {rope_max}");
 }
+
+/// Metal's fast-math `tanh` returns 0 at 44 and NaN above it, where the CPU
+/// reference saturates. One such conv output would poison the whole GroupNorm.
+#[test]
+fn tanh_saturates_on_large_inputs() {
+    let input = [
+        -32767.0f32,
+        -1000.0,
+        -45.0,
+        -1.0,
+        0.0,
+        1.0,
+        19.0,
+        21.0,
+        43.0,
+        44.0,
+        45.0,
+        100.0,
+        32767.0,
+    ];
+    let mut context = MetalContext::new().expect("Metal device");
+    let input_buf = context.new_buffer_with_data(&input);
+    let output_buf = context.new_output_buffer((input.len() * 4) as u64);
+    let pass = context.begin_pass();
+    encode_moonshine_tanh(
+        &mut context,
+        &pass,
+        F32View::new(&input_buf),
+        F32View::new(&output_buf),
+        input.len() as u32,
+    )
+    .expect("tanh dispatch");
+    pass.commit_and_wait();
+    for (x, got) in input.iter().zip(read_f32_buffer(&output_buf, input.len())) {
+        assert!((got - x.tanh()).abs() < 2e-4, "tanh({x}) = {got}");
+    }
+}

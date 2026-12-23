@@ -19,7 +19,8 @@ load.
 
 ```text
 Mono in -> repeat to `number_channels` (2), pad to a
-`downsample_rate` (3840) multiple, channel-interleave to (1, T*C)
+`downsample_rate` (3840) multiple, channel-interleave to (1, T*C);
+the padding is masked and its frames are cut from the codes
    |
    v
 Encoder modules (per config; downsample ratios shrink the frame rate):

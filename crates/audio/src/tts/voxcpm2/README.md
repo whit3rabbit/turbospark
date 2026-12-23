@@ -96,8 +96,9 @@ integration.
 - `scipy.signal.resample` (the installed version) truncates the rfft
   to `min(num, n)/2 + 1` bins, DOUBLES the new-length Nyquist bin when
   downsampling to an even length, and divides by `n/num`. numpy's
-  irfft ignores the Nyquist bin's imaginary part, but the shared
-  crate real-IFFT plan reads it, so the port zeroes it explicitly.
+  irfft ignores the Nyquist bin's imaginary part; the port runs complex
+  transforms, which take clips of any length, and drops it with the
+  imaginary output.
 - MLX conv-transpose weights store `[out_ch, K, in_ch]` (block 0 maps
   `in 32 -> out 16` at `K 8` as `[16, 8, 32]`), while the encoder's
   plain conv stores `[out, K, in]`; the loaders accept both that and

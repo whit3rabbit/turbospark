@@ -87,7 +87,7 @@ pub fn status(json: bool) -> ExitCode {
     };
     println!("  {}  {state}", paint.bold("turbospark server"));
     println!();
-    let field = |label: &str, value: String| println!("  {:<10} {value}", paint.dim(label));
+    let field = |label: &str, value: String| println!("  {} {value}", ui::label(paint, label));
     field("model", s.model.clone().unwrap_or_else(|| "-".to_string()));
     for (name, url) in endpoints(s.port) {
         field(name, paint.link(&url));

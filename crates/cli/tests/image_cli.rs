@@ -113,6 +113,50 @@ fn reference_backend_rejects_alternate_dimensions_before_model_io() {
 }
 
 #[test]
+fn a_missing_output_directory_is_refused_before_model_io() {
+    let missing = std::env::temp_dir().join(format!("image-no-dir-{}", std::process::id()));
+    let output = missing.join("image.png");
+    let generate = |output: &str| {
+        run(&[
+            "generate",
+            "--model",
+            "/does/not/exist",
+            "--prompt",
+            "a lighthouse",
+            "--output",
+            output,
+        ])
+    };
+    let (code, _, stderr) = generate(output.to_str().unwrap());
+    assert_eq!(code, 1);
+    assert!(
+        stderr.contains("output parent is not a directory")
+            && stderr.contains(missing.to_str().unwrap()),
+        "{stderr}"
+    );
+    // A bare name passes, and the model is what is missing.
+    let (_, _, stderr) = generate("image-cli-bare-name.png");
+    assert!(stderr.contains("failed to read image manifest"), "{stderr}");
+}
+
+#[test]
+fn pack_takes_a_bare_output_name() {
+    let dir = std::env::temp_dir().join(format!("image-pack-bare-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("source")).unwrap();
+    let output = bin()
+        .current_dir(&dir)
+        .args(["pack", "--source", "source", "--output", "my.gturbo"])
+        .args(["--model-id", "a/b", "--model-revision", "r"])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // The empty source is refused, which is past the output checks.
+    assert!(!stderr.contains("output parent"), "{stderr}");
+    assert!(stderr.contains("source"), "{stderr}");
+}
+
+#[test]
 fn overwrite_is_refused_before_model_io() {
     let path = std::env::temp_dir().join(format!(
         "turbospark-image-existing-{}.png",

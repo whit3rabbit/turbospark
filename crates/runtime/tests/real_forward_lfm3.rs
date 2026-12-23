@@ -11,7 +11,10 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use turbospark_repack::{build_synthetic_lfm3_install, build_synthetic_lfm3_mlx_install};
-use turbospark_runtime::{ChunkedPrefillRunner, LogitProducer, RealForwardRunner};
+use turbospark_runtime::{
+    ChunkedPrefillRunner, DraftPolicies, ExpertCacheSlots, LogitProducer, RealForwardRunner,
+    SteeringPolicy,
+};
 
 const VOCAB: i64 = 64;
 /// `[conv, conv, full, conv, sliding, conv, full, conv]`: every kind, and
@@ -251,6 +254,69 @@ fn a_replayed_generation_is_bit_identical() {
         runner.produce((step % 7) as i32, step, &mut b).expect("b");
     }
     assert_eq!(a, b);
+}
+
+/// A prompt that shares only part of the live context has to be prefilled
+/// from scratch: the KV cursor can move back, the conv tails cannot, and
+/// they would convolve the dropped rows into the new prompt.
+#[test]
+fn a_diverging_prompt_never_reuses_the_conv_tails() {
+    let (dir, arch) = install();
+    let mut runner = RealForwardRunner::open(&dir, arch.clone()).expect("open");
+    runner.set_prefix_reuse(true);
+    let mut logits = vec![half::f16::ZERO; VOCAB as usize];
+    for (i, &t) in [1, 2, 3, 4, 5, 6, 40, 41].iter().enumerate() {
+        runner.produce(t, i, &mut logits).expect("produce");
+    }
+    let prompt = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    let keep = runner.try_reuse_prefix(&prompt);
+    if keep == 0 {
+        runner.reset();
+    }
+    for (i, &t) in prompt.iter().enumerate().skip(keep) {
+        runner.produce(t, i, &mut logits).expect("produce");
+    }
+
+    let mut fresh = RealForwardRunner::open(&dir, arch).expect("open");
+    let mut want = vec![half::f16::ZERO; VOCAB as usize];
+    for (i, &t) in prompt.iter().enumerate() {
+        fresh.produce(t, i, &mut want).expect("produce");
+    }
+    assert!(logits == want, "reused {keep} tokens and the logits moved");
+    assert!(!runner.supports_prefix_rewind());
+
+    // A pure continuation drops nothing, so it still reuses the whole state.
+    assert_eq!(
+        runner.try_reuse_prefix(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+        prompt.len()
+    );
+}
+
+/// Parked sessions carry the KV and not the conv tails, so a second slot
+/// would continue one conversation over another's rows.
+#[test]
+fn a_second_session_slot_is_refused() {
+    let (dir, arch) = install();
+    let open = |slots| {
+        RealForwardRunner::open_with_slot_policy_speculation_steering_and_sessions(
+            &dir,
+            arch.clone(),
+            4096,
+            ExpertCacheSlots::Fixed(16),
+            DraftPolicies::off(),
+            SteeringPolicy::off(),
+            slots,
+        )
+    };
+    let error = match open(2) {
+        Ok(_) => panic!("two session slots opened"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        error.contains("--session-slots") && error.contains("conv"),
+        "{error}"
+    );
+    assert!(open(1).is_ok());
 }
 
 /// Prefill skips the head and must advance every other side effect, the

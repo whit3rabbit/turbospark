@@ -172,7 +172,7 @@ impl Qwen3Asr {
         // clock reads are negligible next to the phases they bracket.
         let profile = std::env::var("TURBOSPARK_QWEN3_ASR_PROFILE").as_deref() == Ok("1");
         let started = Instant::now();
-        let features = frontend::compute_features(samples)?;
+        let features = frontend::compute_transcription_features(samples)?;
         let features_ms = started.elapsed().as_secs_f64() * 1_000.0;
         let started = Instant::now();
         let audio_embeddings = self.encoder.forward(&features)?;

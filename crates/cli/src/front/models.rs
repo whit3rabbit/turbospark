@@ -9,7 +9,7 @@
 use std::io::{IsTerminal, Read, Write};
 use std::process::{Command, ExitCode, Stdio};
 
-use catalog::{Catalog, EntryKind, Store};
+use catalog::{Catalog, EntryKind, ModelModality, Store};
 
 use super::{exit_code_of, find_peer_binary, run_peer};
 
@@ -119,6 +119,16 @@ fn confirm(question: &str) -> bool {
     !matches!(answer.trim().to_lowercase().as_str(), "n" | "no")
 }
 
+/// Says which drive to connect when `alias` is on one that is not connected.
+/// Returns whether it did.
+fn refuse_unplugged(alias: &str) -> bool {
+    let message = catalog::not_connected_message(alias, ModelModality::Text);
+    if let Some(message) = &message {
+        ui::error(message);
+    }
+    message.is_some()
+}
+
 /// Makes sure `name` can be opened, pulling a curated model first the way
 /// `ollama run` does. Returns the `--model` value to hand
 /// `turbospark-check`, or the exit code to stop with.
@@ -129,6 +139,9 @@ pub fn ensure_installed(name: &str, yes: bool) -> Result<String, ExitCode> {
     match resolve(name, &store, &catalog) {
         Resolved::Verbatim(name) => {
             if !looks_like_path(&name) && store.resolve(&name).is_none() {
+                if refuse_unplugged(&name) {
+                    return Err(ExitCode::FAILURE);
+                }
                 ui::error(&unknown_model(&catalog, &name));
                 return Err(ExitCode::FAILURE);
             }
@@ -148,6 +161,10 @@ pub fn ensure_installed(name: &str, yes: bool) -> Result<String, ExitCode> {
                     "{alias} is a {} and cannot run on its own",
                     entry.kind.as_str()
                 ));
+                return Err(ExitCode::FAILURE);
+            }
+            // Before the offer to download: the pull would be refused.
+            if refuse_unplugged(&alias) {
                 return Err(ExitCode::FAILURE);
             }
             let size = catalog::human_bytes(entry.download_bytes);
@@ -378,6 +395,10 @@ pub fn pull_args(name: &str, catalog: &Catalog, extra: &[String]) -> Option<Vec<
     Some(args)
 }
 
+/// Flags that name an `owner/repo` pull or pick its files. A catalog row pins
+/// all of that itself.
+const REPO_ONLY_FLAGS: [&str; 3] = ["--alias", "--file", "--sidecar-repo"];
+
 pub fn pull(names: &[String], extra: &[String]) -> ExitCode {
     let Some((_, catalog)) = open_catalog() else {
         ui::error("cannot read the model store; set TURBOSPARK_HOME or check ~/.turbospark");
@@ -394,6 +415,21 @@ pub fn pull(names: &[String], extra: &[String]) -> ExitCode {
                 return ExitCode::from(2);
             }
         }
+    }
+    // Only an owner/repo pull takes these. The commands refuse them too, but
+    // for a later name that is after the earlier ones downloaded.
+    let flag = REPO_ONLY_FLAGS
+        .iter()
+        .find(|flag| extra.iter().any(|arg| arg == *flag));
+    let row = plans
+        .iter()
+        .zip(names)
+        .find(|(args, _)| args[1] != "--repo");
+    if let (Some(flag), Some((_, name))) = (flag, row) {
+        ui::error(&format!(
+            "{flag} applies to an OWNER/REPO pull; {name} is a catalog model"
+        ));
+        return ExitCode::from(2);
     }
     for args in &plans {
         let code = run_peer("turbospark-model", args);

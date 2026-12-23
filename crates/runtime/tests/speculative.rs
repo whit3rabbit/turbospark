@@ -1056,6 +1056,84 @@ fn a_sampled_step_drafter_matches_the_sequential_distribution() {
     }
 }
 
+/// Token 2 must be INDEPENDENT of token 1 on this fixture, whose graded
+/// distribution depends on the position alone. The marginal test above cannot
+/// see a uniform shared by the two draws: reusing token 1's leaves token 2's
+/// marginal right and makes the pair move together. Held to the analytic mass,
+/// because a perfect drafter's first proposal draws the uniform the
+/// sequential loop draws token 2 from.
+#[test]
+fn the_second_sampled_token_does_not_reuse_the_first_ones_uniform() {
+    let tokenizer = load_tokenizer();
+    let vocab = 1024usize;
+    let truth = plain_truth(&tokenizer);
+    let prompt = tokenizer.encode("hi", false);
+    const SEEDS: u64 = 1500;
+    const BAR: f64 = 0.05;
+    let temperature = 0.7f64;
+    let w: Vec<f64> = [4.0f64, 3.0, 2.0]
+        .iter()
+        .map(|l| (l / temperature).exp())
+        .collect();
+    let top_mass = w[0] / w.iter().sum::<f64>();
+
+    // Depth 0 is a plain round: token 2 is then drawn from the target alone.
+    for (drafter, depth) in [
+        (Drafter::Perfect, 2usize),
+        (Drafter::Useless, 2),
+        (Drafter::Perfect, 0),
+    ] {
+        let (mut first_top, mut both_top) = (0usize, 0usize);
+        for seed in 0..SEEDS {
+            let config = GenerationConfig {
+                shaping: ShapingConfig::new(temperature, 64, Some(0.95), 1.0, Some(seed)).unwrap(),
+                max_new_tokens: 2,
+                stop_strings: Vec::new(),
+                extra_stop_tokens: Vec::new(),
+                rate: Default::default(),
+            };
+            let mut ids: Vec<i32> = Vec::new();
+            let mut producer =
+                ScriptedTarget::new(vocab, truth.clone(), drafter).with_graded_logits();
+            let tops = [
+                producer.truth_at(prompt.len() - 1),
+                producer.truth_at(prompt.len()),
+            ];
+            run_raw_completion_speculative_with_depth(
+                &mut producer,
+                &tokenizer,
+                &prompt,
+                &config,
+                4096,
+                vocab,
+                2,
+                &mut Schedule::new(&[depth]),
+                |e| {
+                    if let RawDecodeProgress::Token { id, .. } = e {
+                        ids.push(id);
+                    }
+                },
+            )
+            .expect("speculative run completes");
+            assert_eq!(ids.len(), 2);
+            if ids[0] == tops[0] {
+                first_top += 1;
+                both_top += usize::from(ids[1] == tops[1]);
+            }
+        }
+        assert!(
+            first_top > 1000,
+            "{first_top} runs drew the top token first"
+        );
+        let given = both_top as f64 / first_top as f64;
+        assert!(
+            (given - top_mass).abs() < BAR,
+            "{drafter:?} at depth {depth}: P(token 2 top | token 1 top) is {given:.4}, and token \
+             2 alone is top with mass {top_mass:.4}"
+        );
+    }
+}
+
 #[test]
 fn a_zero_block_is_refused_rather_than_silently_decoding_sequentially() {
     let tokenizer = load_tokenizer();

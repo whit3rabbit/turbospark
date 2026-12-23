@@ -34,7 +34,7 @@ impl Default for T2SConfig {
             n_heads: 20,
             n_layers: 24,
             semantic_vocab: 8194,
-            max_positions: 4096,
+            max_positions: 1520,
         }
     }
 }
@@ -66,7 +66,10 @@ impl T2S {
         Self::load(&file, config)
     }
 
-    pub fn load(file: &SafetensorsFile, config: T2SConfig) -> Result<Self> {
+    pub fn load(file: &SafetensorsFile, mut config: T2SConfig) -> Result<Self> {
+        // The released config.json states no geometry; the table does.
+        let positions = "semantic_position_embedding.embedding.weight";
+        config.max_positions = super::prefix::table_rows(file, positions)?;
         let d = config.d_model;
         let eps = 1e-5f32;
         let ln = |name: &str| crate::nn::LayerNorm::load(file, name, d, eps);
@@ -83,11 +86,7 @@ impl T2S {
             "semantic_embedding.weight",
             &[config.semantic_vocab, d],
         )?;
-        let semantic_position = load_tensor(
-            file,
-            "semantic_position_embedding.embedding.weight",
-            &[config.max_positions, d],
-        )?;
+        let semantic_position = load_tensor(file, positions, &[config.max_positions, d])?;
         let mut blocks = Vec::with_capacity(config.n_layers);
         for index in 0..config.n_layers {
             let p = format!("transformer.h.{index}");
@@ -330,8 +329,13 @@ impl T2S {
         top_p: f32,
         rep_pen: f32,
         greedy: bool,
-        key: rng::Key,
+        seed: u64,
     ) -> Result<(Vec<i32>, Vec<f32>)> {
+        if max_new == 0 {
+            return Err(SpeechError::Input {
+                why: "max_new must be positive".into(),
+            });
+        }
         if !greedy {
             validate_temperature(temperature)?;
         }
@@ -348,12 +352,23 @@ impl T2S {
         let h = self.transformer(&prefill, prefill_rows, &mut caches);
         let mut logits = self.head(&h[(prefill_rows - 1) * d..prefill_rows * d], 1);
         let mut cur: Vec<i32> = vec![BOS];
+        // One key per draw. A reused key gives the same uniform at every
+        // step, where the reference generator advances.
+        let mut keys = rng::KeySequence::new(seed);
         // Row 0 is BOS, so the first sampled token sits at position 1.
         for (position, _) in (1usize..).zip(0..max_new) {
             let token = if greedy {
                 crate::tts::sampling::argmax(&logits)
             } else {
-                sample_token(&logits, &cur[1..], temperature, top_k, top_p, rep_pen, key)
+                sample_token(
+                    &logits,
+                    &cur[1..],
+                    temperature,
+                    top_k,
+                    top_p,
+                    rep_pen,
+                    keys.next(),
+                )
             } as i32;
             cur.push(token);
             if token == EOS {

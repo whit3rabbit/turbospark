@@ -11,7 +11,9 @@ mod builder_manifest;
 
 use crate::install::{image_family_for_model_id, ImageFamily};
 use crate::packed::PackedTensorReport;
-use builder_files::{collect_paths, copy_tree, future_canonical_path, staging_path, write_receipt};
+use builder_files::{
+    collect_paths, copy_tree, future_canonical_path, output_parent, staging_path, write_receipt,
+};
 use builder_manifest::make_manifest;
 
 const COMPONENTS_DIR: &str = "components";
@@ -106,13 +108,12 @@ fn validate_spec(spec: &ImageInstallSpec) -> Result<(), String> {
     if spec.model_id.trim().is_empty() || spec.model_revision.trim().is_empty() {
         return Err("image install requires model_id and model_revision".to_string());
     }
-    if let Some(parent) = spec.output_root.parent() {
-        if !parent.is_dir() {
-            return Err(format!(
-                "image install output parent is not a directory: {}",
-                parent.display()
-            ));
-        }
+    let parent = output_parent(&spec.output_root);
+    if !parent.is_dir() {
+        return Err(format!(
+            "image install output parent is not a directory: {}",
+            parent.display()
+        ));
     }
     Ok(())
 }

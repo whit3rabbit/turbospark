@@ -8,8 +8,8 @@
 //! cannot notice the Hub renaming `expand[]=gguf`'s `architecture` key or
 //! dropping a field. This reads the real response, in the same spirit as
 //! `catalog_network.rs`: a table of facts about someone else's service rots
-//! silently. Costs one list request per format plus one repository check, and
-//! downloads no weights.
+//! silently. Costs a few list requests, repository checks and header reads,
+//! and downloads no weights.
 
 use std::time::Duration;
 
@@ -153,4 +153,73 @@ fn the_live_hub_returns_the_metadata_the_badges_read() {
     } else {
         println!("no ungated recognized-architecture GGUF row in this page; check skipped");
     }
+}
+
+/// Every row of the popular listing was rejected while the request did not ask
+/// for `sha`, so `recommend --discover` found nothing and still succeeded.
+#[test]
+#[ignore = "network: one Hub list request"]
+fn the_live_popular_listing_has_valid_rows() {
+    let client = Client::with_timeout(Duration::from_secs(30));
+    let report = client.popular_gguf_repos_report(20).expect("popular");
+    assert!(
+        report.valid.len() >= 15,
+        "{} valid, rejected {:?}",
+        report.valid.len(),
+        report.rejected
+    );
+    assert!(report.valid.iter().any(|row| row.base_model.is_some()));
+}
+
+/// What a check reads from repositories that carry more than one plain text
+/// model: a projector, a renamed base, shard sets, and dense leading layers.
+#[test]
+#[ignore = "network: five repository checks, header reads only"]
+fn live_repositories_are_judged_by_their_model() {
+    let client = Client::with_timeout(Duration::from_secs(60));
+    let check = |repo: &str, base: Option<&str>| {
+        let base = base.map(|name| RepoRef::new(name, "main"));
+        check_repo(&client, &RepoRef::new(repo, "main"), base.as_ref(), None)
+    };
+    let file = |check: &turbospark_catalog::RepoCheck| {
+        check.report.as_ref().and_then(|report| report.file.clone())
+    };
+
+    let pixtral = check("ggml-org/pixtral-12b-GGUF", None);
+    assert_eq!(file(&pixtral).as_deref(), Some("pixtral-12b-Q8_0.gguf"));
+
+    let qwen4 = check("unsloth/Qwen4-35B-A3B-GGUF", None);
+    assert_eq!(
+        file(&qwen4).as_deref(),
+        Some("Q8_0/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf"),
+        "{:?}",
+        qwen4.reason
+    );
+    assert_eq!(qwen4.sharded_skipped, 0);
+
+    for repo in [
+        "mradermacher/DeepSeek-V2-Lite-Chat-GGUF",
+        "RecursiveSI/flint-int4",
+    ] {
+        let found = check(repo, None);
+        let report = found
+            .report
+            .unwrap_or_else(|| panic!("{repo}: {:?}", found.reason));
+        let arch = report.arch.expect("arch");
+        assert!(arch.num_dense_leading_layers > 0, "{repo}");
+        println!("{repo}: expert stride {:?}", report.expert_stride);
+        assert!(
+            report.expert_stride.is_some_and(|bytes| bytes > 0),
+            "{repo}"
+        );
+    }
+
+    // Renamed to meta-llama/Llama-3.1-8B-Instruct; cards still name this one.
+    let files = client
+        .file_list(&RepoRef::new(
+            "meta-llama/Meta-Llama-3.1-8B-Instruct",
+            "main",
+        ))
+        .expect("the renamed repository still lists");
+    assert!(files.iter().any(|name| name == "tokenizer.json"));
 }

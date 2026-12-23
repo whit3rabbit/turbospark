@@ -24,9 +24,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use half::f16;
 use model_io::{ExpertCacheSlots, KvQuant};
-use turbospark_repack::build_synthetic_qwen_gdn_dense_install_at_bits;
+use turbospark_repack::{
+    build_synthetic_qwen_gdn_dense_install_at_bits,
+    build_synthetic_qwen_gdn_dense_install_with_dflash,
+    build_synthetic_qwen_gdn_dense_install_with_mtp,
+    build_synthetic_qwen_gdn_moe_install_with_dflash,
+};
 use turbospark_runtime::{
-    ChunkedPrefillRunner, DraftPolicies, LogitProducer, RealForwardRunner, SteeringPolicy,
+    ChunkedPrefillRunner, DflashDraftPolicy, DraftPolicies, LogitProducer, MtpDraftPolicy,
+    RealForwardRunner, SteeringPolicy,
 };
 
 const VOCAB: i64 = 128;
@@ -235,4 +241,82 @@ fn batched_gemv_refuses_a_quantized_layer_by_name() {
         message.contains("BATCHED_GEMV"),
         "expected the batched-GEMV kv-bits refusal, got: {message}"
     );
+}
+
+/// A speculative verify projects every row's K/V straight into the cache, and
+/// a quantized cache stores codes instead, so the drafters and `--kv-bits` do
+/// not combine. That has to be known at open: found at the first verify, the
+/// generation is already under way and dies there.
+#[test]
+fn a_drafter_under_kv_bits_is_blocked_by_name_at_open() {
+    let on = KvQuant::TurboQuant {
+        k_bits: 4,
+        v_bits: 4,
+    };
+    let open = |dir: &std::path::Path, policies: DraftPolicies, kv: KvQuant| {
+        let arch = turbospark_repack::peek_manifest_arch(dir).expect("peeks");
+        RealForwardRunner::open_with_kv_quant(
+            dir,
+            arch,
+            4096,
+            ExpertCacheSlots::Fixed(16),
+            policies,
+            SteeringPolicy::off(),
+            1,
+            kv,
+        )
+        .expect("opens")
+    };
+    let mtp = |mtp| DraftPolicies {
+        mtp,
+        dflash: DflashDraftPolicy::Off,
+    };
+    let dflash = |dflash| DraftPolicies {
+        mtp: MtpDraftPolicy::Off,
+        dflash,
+    };
+
+    let dir = temp_dir("mtp");
+    build_synthetic_qwen_gdn_dense_install_with_mtp(&dir, VOCAB, LAYERS, "mtp-toy", INT4)
+        .expect("install with a head");
+    for policy in [MtpDraftPolicy::Auto, MtpDraftPolicy::Fixed(2)] {
+        let runner = open(&dir, mtp(policy), on);
+        let asked = matches!(policy, MtpDraftPolicy::Fixed(_));
+        assert_eq!(runner.mtp_draft_depth() > 0, asked, "{policy:?} head built");
+        let why = runner.speculation_blocker();
+        assert!(
+            why.as_deref().is_some_and(|w| w.contains("--kv-bits")),
+            "{policy:?}: {why:?}"
+        );
+        let why = open(&dir, mtp(policy), KvQuant::Off).speculation_blocker();
+        assert_eq!(why, None, "{policy:?} without --kv-bits");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let dir = temp_dir("dflash");
+    build_synthetic_qwen_gdn_dense_install_with_dflash(&dir, 248_100, 64, "dflash-toy", INT4)
+        .expect("install with a drafter");
+    let moe = temp_dir("dflash-moe");
+    build_synthetic_qwen_gdn_moe_install_with_dflash(&moe, 256, 12, 8, "moe-toy")
+        .expect("MoE install with a drafter");
+    for dir in [&dir, &moe] {
+        for policy in [DflashDraftPolicy::Auto, DflashDraftPolicy::Fixed(2)] {
+            let runner = open(dir, dflash(policy), on);
+            let asked = matches!(policy, DflashDraftPolicy::Fixed(_));
+            assert_eq!(
+                runner.dflash_handoff_state().is_some(),
+                asked,
+                "{policy:?} drafter built"
+            );
+            let why = runner.dflash_speculation_blocker();
+            assert!(
+                why.as_deref().is_some_and(|w| w.contains("--kv-bits")),
+                "{policy:?}: {why:?}"
+            );
+        }
+    }
+    // Tens of MB: the drafter's mask token sets the vocabulary.
+    for dir in [&dir, &moe] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

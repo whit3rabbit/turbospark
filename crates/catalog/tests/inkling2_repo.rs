@@ -601,6 +601,36 @@ fn a_rows_mtp_drafter_is_fetched_into_dspark_at_its_pinned_commit() {
         !dl.join("dspark/model.safetensors").exists(),
         "only the drafter pair"
     );
+    // The download folder is what the intake sizes its free-space need from,
+    // so a second copy of a file in a range cache would be counted in it.
+    fn caches(dir: &std::path::Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            if entry.file_name() == ".download-cache" {
+                found.push(entry.path());
+            } else if entry.file_type().unwrap().is_dir() {
+                caches(&entry.path(), found);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    caches(&dl, &mut found);
+    assert!(found.is_empty(), "{found:?}");
+    // One left by an earlier build is cleared by a retry that has nothing
+    // to download.
+    std::fs::create_dir_all(dl.join("dspark/.download-cache/old")).unwrap();
+    turbospark_catalog::install_inkling2_row(
+        &row,
+        &target,
+        &client,
+        |_| {},
+        &mut |_| {},
+        None,
+        &store,
+        &env,
+    )
+    .unwrap_err();
+    caches(&dl, &mut found);
+    assert!(found.is_empty(), "{found:?}");
 
     // A drafter pinned to a commit the Hub does not answer with is refused.
     let target2 = install_destination(&store, None, InstallKind::Text, "ink-row2", &env).unwrap();

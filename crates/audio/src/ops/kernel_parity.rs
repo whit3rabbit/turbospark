@@ -291,6 +291,25 @@ fn linear_keeps_negative_zero_when_there_is_no_bias() {
     );
 }
 
+/// The length formula reaches zero, not below it, when the kernel is wider
+/// than the padded signal.
+#[test]
+fn conv1d_of_a_too_short_signal_is_empty() {
+    // (kernel, stride, padding, seq): empty same-padded inputs, then one
+    // sample short of a single output.
+    for (kernel, stride, padding, seq) in [(3, 1, 1, 0), (3, 2, 1, 0), (7, 2, 3, 0), (5, 2, 0, 4)] {
+        let x = vec![1.0; 2 * seq];
+        let w = vec![1.0; 2 * kernel];
+        let out = conv1d(&x, &w, None, 2, 2, kernel, stride, padding, 1, 2);
+        assert!(out.is_empty(), "k={kernel} s={stride} seq={seq}");
+    }
+    // The next longer signal gives one output.
+    assert_eq!(
+        conv1d(&[1.0; 5], &[1.0; 5], None, 1, 1, 5, 2, 0, 1, 1),
+        [5.0]
+    );
+}
+
 #[test]
 fn conv1d_is_bitwise_identical_to_reference() {
     let mut rng = Rng(0xA076_1D64_78BD_642F);

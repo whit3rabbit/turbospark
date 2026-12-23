@@ -20,7 +20,7 @@
 //! downscaled with its aspect ratio kept, PIL bicubic, each side floored to a
 //! multiple of 40 px. llama.cpp caps at the same 4,096 tokens.
 
-use crate::decode::{image_dimensions, Rgb8Image};
+use crate::decode::{decode_upright, Rgb8Image};
 use crate::error::VisionIoError;
 use crate::patchify::GridThw;
 use crate::resize::resize_bicubic_pil;
@@ -89,11 +89,8 @@ pub fn inkling2_composite_rgba(
 /// to RGB. The shared [`crate::decode_image_bytes`] drops alpha instead,
 /// which matches the other towers' `convert("RGB")` but not this one.
 pub fn inkling2_decode_image_bytes(bytes: &[u8]) -> Result<Rgb8Image, VisionIoError> {
-    // Same dimension guard as the shared decoder, before any allocation.
-    image_dimensions(bytes)?;
-    let decoded = image::load_from_memory(bytes).map_err(|e| VisionIoError::Decode {
-        detail: e.to_string(),
-    })?;
+    // The shared decoder's limits and orientation; only the alpha rule differs.
+    let decoded = decode_upright(bytes)?;
     if decoded.color().has_alpha() {
         let rgba = decoded.to_rgba8();
         let (w, h) = rgba.dimensions();

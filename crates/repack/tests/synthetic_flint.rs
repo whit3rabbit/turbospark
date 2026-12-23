@@ -37,6 +37,33 @@ fn the_manifest_loads_and_validates() {
     assert_eq!(manifest.arch.family.as_deref(), Some("flint"));
     assert_eq!(manifest.arch.num_layers, 4);
     assert_eq!(arch.family, ModelFamily::Flint);
+    // Without the marker the shifted weights read as unshifted.
+    assert_eq!(
+        turbospark_repack::recorded_shift(&dir),
+        Ok(turbospark_repack::FLINT_SWIGLU_SHIFT)
+    );
+}
+
+/// The rebalance marker is written before the install is published: without
+/// it the shifted weights would load as unshifted.
+#[cfg(unix)]
+#[test]
+fn a_marker_that_cannot_be_written_leaves_nothing_published() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = temp_dir();
+    // Carried into the staged install as a sidecar, mode included.
+    let marker = dir.join("flint_rebalance.json");
+    std::fs::write(&marker, "{}").expect("seed the marker");
+    std::fs::set_permissions(&marker, std::fs::Permissions::from_mode(0o444)).expect("chmod");
+    if std::fs::OpenOptions::new()
+        .write(true)
+        .open(&marker)
+        .is_ok()
+    {
+        return; // Root ignores modes, so there is nothing to test.
+    }
+    build_synthetic_flint_install(&dir, 64, "flint-toy").expect_err("the marker write fails");
+    assert!(!dir.join("manifest.json").exists());
 }
 
 /// The dense lead writes NO expert blobs: layers 0 and 1 are dense, so the

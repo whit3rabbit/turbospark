@@ -15,10 +15,12 @@
 //! (script, foreign HTML, event handlers, external or `javascript:`
 //! references) that an SVG renderer could act on.
 
+use std::sync::atomic::Ordering;
+
 use serde::{Deserialize, Serialize};
 use tokenizer::ReasoningEffort;
 
-use super::{run_turn, ToolOffer};
+use super::{cancelled_while_queued, run_turn, ToolOffer};
 #[cfg(target_os = "macos")]
 use crate::session::Engine;
 use crate::session::Session;
@@ -86,6 +88,8 @@ fn find_svg_open(lower: &str) -> Option<usize> {
 /// whole span, attribute values included.
 pub(crate) fn unsafe_svg_reasons(svg: &str) -> Vec<String> {
     let lower = svg.to_ascii_lowercase();
+    // CSS escapes can spell `url(`, `data:` or `@import` without its letters.
+    let unescaped = css_unescaped(&lower);
     // Entity-encoded payloads (`&#106;avascript:`) hide from the substring
     // checks below, so any character reference outside the XML five counts.
     let mut reasons = Vec::new();
@@ -94,15 +98,18 @@ pub(crate) fn unsafe_svg_reasons(svg: &str) -> Vec<String> {
             reasons.push(why.to_string());
         }
     };
-    flag(lower.contains("<script"), "contains a <script> element");
     flag(
-        lower.contains("<foreignobject"),
+        has_element(&lower, &["script"]),
+        "contains a <script> element",
+    );
+    flag(
+        has_element(&lower, &["foreignobject"]),
         "contains a <foreignObject> element (embedded HTML)",
     );
     flag(
-        ["<iframe", "<embed", "<object", "<html", "<body"]
-            .iter()
-            .any(|t| lower.contains(t)),
+        // Every other HTML element needs its namespace declared.
+        has_element(&lower, &["iframe", "embed", "object", "html", "body"])
+            || lower.contains("1999/xhtml"),
         "contains embedded HTML elements",
     );
     flag(
@@ -114,12 +121,20 @@ pub(crate) fn unsafe_svg_reasons(svg: &str) -> Vec<String> {
         "contains a javascript: reference",
     );
     flag(
-        lower.contains("data:") && !only_image_data_urls(&lower),
+        !only_image_data_urls(&lower) || !only_image_data_urls(&unescaped),
         "contains a non-image data: reference",
     );
     flag(
-        has_external_reference(&lower),
+        has_external_reference(&lower) || has_external_reference(&unescaped),
         "references an external resource",
+    );
+    flag(
+        has_split_style_sheet(&lower),
+        "contains a style sheet split by other markup",
+    );
+    flag(
+        animates_reference_or_handler(&lower),
+        "animates a reference or an event handler",
     );
     flag(
         lower.contains("<!doctype") || lower.contains("<!entity"),
@@ -130,6 +145,119 @@ pub(crate) fn unsafe_svg_reasons(svg: &str) -> Vec<String> {
         "contains numeric character references",
     );
     reasons
+}
+
+/// An element whose name, or its part after a namespace prefix, starts with
+/// one of `names`.
+fn has_element(lower: &str, names: &[&str]) -> bool {
+    lower.match_indices('<').any(|(at, _)| {
+        let rest = &lower[at + 1..];
+        let end = rest
+            .find(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '>'))
+            .unwrap_or(rest.len());
+        rest[..end]
+            .split(':')
+            .any(|part| names.iter().any(|name| part.starts_with(name)))
+    })
+}
+
+/// A `<style>` whose text is not one unbroken run, plain or in one CDATA
+/// section. A browser joins the text around a comment, a CDATA mark or a child
+/// element, which can spell `url(` or `@import` past the checks above.
+fn has_split_style_sheet(lower: &str) -> bool {
+    lower.match_indices('<').any(|(at, _)| {
+        let rest = &lower[at + 1..];
+        let end = rest
+            .find(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '>'))
+            .unwrap_or(rest.len());
+        if rest[..end].rsplit(':').next() != Some("style") {
+            return false;
+        }
+        // A quoted attribute value may hold a '>'.
+        let mut quote = None;
+        let close = rest.find(|c: char| {
+            match quote {
+                Some(q) if c == q => quote = None,
+                None if matches!(c, '"' | '\'') => quote = Some(c),
+                _ => {}
+            }
+            quote.is_none() && c == '>'
+        });
+        let Some(close) = close else {
+            return true;
+        };
+        if rest[..close].ends_with('/') {
+            return false;
+        }
+        let text = rest[close + 1..].trim_start();
+        let after = match text.strip_prefix("<![cdata[") {
+            Some(data) => data.split_once("]]>").map(|(_, after)| after.trim_start()),
+            None => text.find('<').map(|end| &text[end..]),
+        };
+        !after.is_some_and(|after| after.starts_with("</"))
+    })
+}
+
+/// What follows the opening quote of each attribute whose name ends in `name`,
+/// with any space XML allows around the `=`.
+fn attribute_values<'a>(lower: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
+    lower.match_indices(name).filter_map(move |(at, _)| {
+        let value = lower[at + name.len()..].trim_start().strip_prefix('=')?;
+        Some(
+            value
+                .trim_start()
+                .trim_start_matches(['"', '\''])
+                .trim_start(),
+        )
+    })
+}
+
+/// A `<set>` or `<animate>` that writes an `href` or an `on...` handler, whose
+/// value the attribute checks cannot see.
+fn animates_reference_or_handler(lower: &str) -> bool {
+    attribute_values(lower, "attributename").any(|value| {
+        let end = value
+            .find(|c: char| c.is_ascii_whitespace() || matches!(c, '"' | '\''))
+            .unwrap_or(value.len());
+        let local = value[..end].rsplit(':').next().unwrap_or_default();
+        local == "href" || local.starts_with("on")
+    })
+}
+
+/// `lower` with its CSS escapes resolved: a backslash and up to six hex digits
+/// with one optional space after them, or a backslash and the character itself.
+fn css_unescaped(lower: &str) -> String {
+    let mut out = String::with_capacity(lower.len());
+    let mut rest = lower;
+    while let Some(at) = rest.find('\\') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        let digits = rest
+            .bytes()
+            .take(6)
+            .take_while(u8::is_ascii_hexdigit)
+            .count();
+        if digits == 0 {
+            // The next character stands for itself, a second backslash too.
+            let next = rest.chars().next();
+            out.extend(next);
+            rest = &rest[next.map_or(0, char::len_utf8)..];
+            continue;
+        }
+        let code = u32::from_str_radix(&rest[..digits], 16).unwrap_or(0);
+        out.push(
+            char::from_u32(code)
+                .unwrap_or(char::REPLACEMENT_CHARACTER)
+                .to_ascii_lowercase(),
+        );
+        rest = &rest[digits..];
+        rest = rest
+            .strip_prefix("\r\n")
+            .or_else(|| rest.strip_prefix([' ', '\t', '\n', '\r', '\x0c']))
+            .unwrap_or(rest);
+    }
+    out.push_str(rest);
+    out
 }
 
 /// An attribute named `on<letters>` with a value: ` onload=`, `\tonclick =`.
@@ -183,22 +311,25 @@ fn only_image_data_urls(lower: &str) -> bool {
 }
 
 /// An `href`, `xlink:href`, `src` or `url(` whose target is not a fragment
-/// (`#id`) or an image data URL, or any `@import`.
+/// (`#id`) or an image data URL, or any `@import`, `image-set(` (whose targets
+/// can be bare strings) or `xml:base` (which moves what a fragment names).
 fn has_external_reference(lower: &str) -> bool {
-    if lower.contains("@import") {
+    if lower.contains("@import") || lower.contains("image-set(") {
         return true;
     }
-    let targets = ["href=", "src=", "url("];
-    for t in targets {
-        for (at, _) in lower.match_indices(t) {
-            let rest = lower[at + t.len()..].trim_start();
-            let rest = rest.trim_start_matches(['"', '\'']).trim_start();
-            if !(rest.starts_with('#') || rest.starts_with("data:image/")) {
-                return true;
-            }
-        }
+    if attribute_values(lower, "xml:base").next().is_some() {
+        return true;
     }
-    false
+    let urls = lower.match_indices("url(").map(|(at, t)| {
+        lower[at + t.len()..]
+            .trim_start()
+            .trim_start_matches(['"', '\''])
+            .trim_start()
+    });
+    attribute_values(lower, "href")
+        .chain(attribute_values(lower, "src"))
+        .chain(urls)
+        .any(|target| !(target.starts_with('#') || target.starts_with("data:image/")))
 }
 
 /// Vectorizes one image, calling `emit(kind, text, a, b)` per event exactly
@@ -212,8 +343,22 @@ pub(crate) fn vectorize(
     if !matches!(image, WirePart::Image { .. }) {
         return Err("the image part is not an image".to_string());
     }
-    check_tower(session)?;
     let prompt_ids = session.tokenizer.encode(VECTORIZE_PROMPT, true);
+    // The check locks the engine, which another turn on this session holds
+    // for its whole run. Such a turn holds the gate too, so wait on the gate,
+    // where a Stop ends the wait. `run_turn` takes it again for the decode.
+    let cancel = session.cancel_flag();
+    let Some(gate) =
+        crate::heavy::HeavyWorkGuard::acquire_cancellable(|| cancel.load(Ordering::Acquire))
+    else {
+        return Ok(VectorizeResult {
+            generate: cancelled_while_queued(prompt_ids.len(), emit),
+            svg: None,
+            unsafe_reasons: Vec::new(),
+        });
+    };
+    check_tower(session)?;
+    drop(gate);
     let context = session.max_context as usize;
     let run = turbospark_vision_io::ocr_image_tokens(VECTORIZE_VIEW);
     // The one `<image>` id becomes the whole run at the splice.
@@ -334,10 +479,37 @@ mod tests {
             "<svg><a href=\"&#106;avascript:x\"/></svg>",
             "<!DOCTYPE svg [<!ENTITY x \"y\">]><svg></svg>",
             "<svg><iframe/></svg>",
+            // XML allows space around '='.
+            "<svg><image href = \"https://example.com/a.png\"/></svg>",
+            "<svg><image xlink:href ='//example.com/a.png'/></svg>",
+            "<svg><image href\n=\"file:///etc/hosts\"/></svg>",
+            "<svg xml:base = \"https://example.com/\"><use href=\"#a\"/></svg>",
+            // An animation can write the reference or the handler.
+            "<svg><image href=\"#a\"><set attributeName=\"href\" to=\"https://example.com/\"/></image></svg>",
+            "<svg><animate attributeName = ' xlink:href' values='#a;//example.com/'/></svg>",
+            "<svg><s:set attributeName=\"onclick\" to=\"x()\"/></svg>",
+            // CSS escapes, in a style, a sheet, and a presentation attribute.
+            "<svg><rect style=\"fill:u\\72l(https://example.com/#p)\"/></svg>",
+            "<svg><rect fill=\"\\000055 R\\l(https://example.com/#p)\"/></svg>",
+            "<svg><style>@\\69mport 'x.css';</style></svg>",
+            "<svg><rect style=\"mask:image-set('https://example.com/a.png' 1x)\"/></svg>",
+            // Both escaped, so neither name is in the raw text.
+            "<svg><rect fill=\"u\\72l(d\\61ta:image/svg+xml,x)\"/></svg>",
+            // A browser joins the text around markup in a style sheet.
+            "<svg><style>.a{fill:u<!---->rl(https://example.com/#p)}</style></svg>",
+            "<svg><style>@<![CDATA[import 'x.css';]]></style></svg>",
+            "<svg><style><![CDATA[@im]]>port 'x.css';</style></svg>",
+            "<svg><s:style title='/>'>@im<b/>port 'x.css';</s:style></svg>",
+            // A namespace prefix does not change what an element is.
+            "<svg><s:script>alert(1)</s:script></svg>",
+            "<svg><s:foreignObject/></svg>",
+            "<svg xmlns:h=\"http://www.w3.org/1999/xhtml\"><h:meta http-equiv=\"refresh\" content=\"0;x\"/></svg>",
         ];
-        for case in cases {
-            assert!(!unsafe_svg_reasons(case).is_empty(), "missed: {case}");
-        }
+        let missed: Vec<&str> = cases
+            .into_iter()
+            .filter(|case| unsafe_svg_reasons(case).is_empty())
+            .collect();
+        assert!(missed.is_empty(), "missed: {missed:#?}");
         // An embedded raster is fine; an attribute that merely contains
         // "on" (fill="none", font) is not a handler.
         let ok = "<svg><image href=\"data:image/png;base64,AAAA\"/><path fill=\"none\" font-family=\"x\"/></svg>";
@@ -346,6 +518,68 @@ mod tests {
             "{:?}",
             unsafe_svg_reasons(ok)
         );
+    }
+
+    /// What the stricter checks must not catch: a drawing that uses the same
+    /// syntax for something harmless.
+    #[test]
+    fn harmless_uses_of_the_same_syntax_have_no_reasons() {
+        for ok in [
+            "<svg><use href = \"#g\"/><use xlink:href\n=\n'#g'/></svg>",
+            "<svg><image href = \"data:image/png;base64,AAAA\"/></svg>",
+            "<svg><rect><animate attributeName=\"opacity\" values=\"0;1\"/></rect></svg>",
+            "<svg><text>C:\\urls\\72 and \\alpha</text></svg>",
+            "<svg><style>.a::after{content:'\\201c'}</style></svg>",
+            "<svg><style/><style type=\"text/css\">\n<![CDATA[ .a>.b{fill:red} ]]>\n</style><style>.a{fill:red}</style></svg>",
+            "<svg:svg xmlns:svg=\"http://www.w3.org/2000/svg\"><svg:rect fill=\"url( #g )\"/></svg:svg>",
+        ] {
+            let reasons = unsafe_svg_reasons(ok);
+            assert!(reasons.is_empty(), "{ok}: {reasons:?}");
+        }
+    }
+
+    /// Another turn on this session, a server request for example, holds the
+    /// gate and the engine lock together. A Stop has to end the wait for both.
+    #[test]
+    fn a_cancel_while_another_turn_holds_the_session_returns() {
+        let _serial = crate::heavy::serial_test_lock();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tokenizer/tests/fixtures/ChatMLTokenizer");
+        let tokenizer = tokenizer::MfTokenizer::load_from_dir(&dir).unwrap();
+        let vocab = tokenizer.vocab_size;
+        let session = crate::testing::session_for_testing(tokenizer, Vec::new(), vocab, 8192);
+        let session = std::sync::Arc::new(session);
+
+        let gate = crate::heavy::HeavyWorkGuard::acquire();
+        let engine = session.engine.lock().unwrap();
+        session
+            .cancel_flag()
+            .store(true, std::sync::atomic::Ordering::Release);
+        let (done, returned) = std::sync::mpsc::channel();
+        let queued = std::thread::spawn({
+            let session = std::sync::Arc::clone(&session);
+            move || {
+                let image = WirePart::Image {
+                    path: Some("/nonexistent.png".to_string()),
+                    base64: None,
+                };
+                let mut kinds = Vec::new();
+                let result = vectorize(
+                    &session,
+                    &image,
+                    &VectorizeOptions::default(),
+                    |kind, _, _, _| kinds.push(kind),
+                );
+                let _ = done.send((result.map(|r| r.generate.stop_reason), kinds));
+            }
+        });
+        let answer = returned.recv_timeout(std::time::Duration::from_secs(5));
+        drop(engine);
+        drop(gate);
+        queued.join().unwrap();
+        let (result, kinds) = answer.expect("the cancel waited for the other turn");
+        assert_eq!(result.as_deref(), Ok("cancelled"));
+        assert_eq!(kinds, [super::super::TS_EVENT_FINISH]);
     }
 
     #[test]

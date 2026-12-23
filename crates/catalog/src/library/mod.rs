@@ -32,6 +32,7 @@ pub(crate) use locate::SharedMountTable;
 pub(crate) use mount_table::system_mount_reads;
 // The store writes `installed.json` the same way the library files are written.
 pub(crate) use marker::replace_file;
+pub(crate) use registry::quarantine;
 // Install paths in a library root are built from aliases, as marker rows are.
 pub(crate) use marker::validate_alias;
 

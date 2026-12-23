@@ -156,6 +156,7 @@ pub unsafe extern "C" fn ts_ocr_install(
             strings::required(alias, "alias").map_err(|e| (abi::TS_ERR_INVALID_ARGUMENT, e))?;
         let revision = strings::required(revision, "revision")
             .map_err(|e| (abi::TS_ERR_INVALID_ARGUMENT, e))?;
+        super::libraries::refuse_while_moving()?;
         let cat = catalog::OcrCatalog::embedded().map_err(|e| (abi::TS_ERR_JSON, e))?;
         let profile = cat.get(alias).ok_or_else(|| {
             (

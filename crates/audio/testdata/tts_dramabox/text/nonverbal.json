@@ -1,0 +1,290 @@
+[
+ {
+  "text": "He sighs.",
+  "seconds": 0.8
+ },
+ {
+  "text": "She takes a shaky breath.",
+  "seconds": 1.0
+ },
+ {
+  "text": "He is breathing deeply.",
+  "seconds": 1.0
+ },
+ {
+  "text": "They gasp.",
+  "seconds": 0.5
+ },
+ {
+  "text": "He burps.",
+  "seconds": 0.5
+ },
+ {
+  "text": "She yawns.",
+  "seconds": 1.0
+ },
+ {
+  "text": "The dog pants.",
+  "seconds": 0.8
+ },
+ {
+  "text": "He wheezes.",
+  "seconds": 0.8
+ },
+ {
+  "text": "She coughs.",
+  "seconds": 0.8
+ },
+ {
+  "text": "He sniffles.",
+  "seconds": 0.5
+ },
+ {
+  "text": "She snorts.",
+  "seconds": 0.3
+ },
+ {
+  "text": "He groans.",
+  "seconds": 0.8
+ },
+ {
+  "text": "A long pause.",
+  "seconds": 1.5
+ },
+ {
+  "text": "He pauses briefly.",
+  "seconds": 0.8
+ },
+ {
+  "text": "She pauses.",
+  "seconds": 0.5
+ },
+ {
+  "text": "Then silence.",
+  "seconds": 1.0
+ },
+ {
+  "text": "He lets the silence hang.",
+  "seconds": 2.0
+ },
+ {
+  "text": "Let the last word hang in the air.",
+  "seconds": 1.0
+ },
+ {
+  "text": "She lets that sink in.",
+  "seconds": 1.0
+ },
+ {
+  "text": "Let it all sink in, then let the rest sink in.",
+  "seconds": 2.0
+ },
+ {
+  "text": "The door slams.",
+  "seconds": 0.5
+ },
+ {
+  "text": "She claps.",
+  "seconds": 0.3
+ },
+ {
+  "text": "He draws his sword.",
+  "seconds": 0.5
+ },
+ {
+  "text": "They draw a sword and draw her sword.",
+  "seconds": 1.0
+ },
+ {
+  "text": "She takes a sip.",
+  "seconds": 0.5
+ },
+ {
+  "text": "Take a drag, then take a drink.",
+  "seconds": 1.0
+ },
+ {
+  "text": "He takes a swig.",
+  "seconds": 0.5
+ },
+ {
+  "text": "He whistles.",
+  "seconds": 1.0
+ },
+ {
+  "text": "She hums.",
+  "seconds": 0.8
+ },
+ {
+  "text": "He mutters.",
+  "seconds": 1.5
+ },
+ {
+  "text": "She mumbles.",
+  "seconds": 1.0
+ },
+ {
+  "text": "He whispers.",
+  "seconds": 0.0
+ },
+ {
+  "text": "He clears his throat.",
+  "seconds": 0.5
+ },
+ {
+  "text": "I clear her throat.",
+  "seconds": 0.5
+ },
+ {
+  "text": "She gulps.",
+  "seconds": 0.5
+ },
+ {
+  "text": "He swallows.",
+  "seconds": 0.5
+ },
+ {
+  "text": "Her voice cracks.",
+  "seconds": 0.5
+ },
+ {
+  "text": "His voice breaks, then his voice drops.",
+  "seconds": 1.0
+ },
+ {
+  "text": "Her voice trembles and her voice rises.",
+  "seconds": 1.0
+ },
+ {
+  "text": "He steadies himself.",
+  "seconds": 1.0
+ },
+ {
+  "text": "She steadies herself.",
+  "seconds": 1.0
+ },
+ {
+  "text": "She catches her breath.",
+  "seconds": 1.0
+ },
+ {
+  "text": "He composes himself.",
+  "seconds": 0.8
+ },
+ {
+  "text": "Her demeanor shifts.",
+  "seconds": 0.5
+ },
+ {
+  "text": "He settles in.",
+  "seconds": 0.5
+ },
+ {
+  "text": "She leans in.",
+  "seconds": 0.3
+ },
+ {
+  "text": "He wipes his eyes.",
+  "seconds": 0.5
+ },
+ {
+  "text": "Steady himself.",
+  "seconds": 0.0
+ },
+ {
+  "text": "Catch his breath.",
+  "seconds": 0.0
+ },
+ {
+  "text": "Let sink in.",
+  "seconds": 0.0
+ },
+ {
+  "text": "He lets the far too long uninterrupted silence hang.",
+  "seconds": 1.0
+ },
+ {
+  "text": "He lets the silence hangover pass.",
+  "seconds": 1.0
+ },
+ {
+  "text": "Take a sipping break.",
+  "seconds": 0.0
+ },
+ {
+  "text": "She laughs.",
+  "seconds": 1.5
+ },
+ {
+  "text": "She laughs briefly",
+  "seconds": 0.6
+ },
+ {
+  "text": "She laughs briefly and walks off.",
+  "seconds": 0.6
+ },
+ {
+  "text": "She laughs once and walks off.",
+  "seconds": 0.6
+ },
+ {
+  "text": "She giggles quickly at him.",
+  "seconds": 0.4
+ },
+ {
+  "text": "He chuckles shortly before leaving.",
+  "seconds": 0.4
+ },
+ {
+  "text": "She laughs maniacally at him.",
+  "seconds": 1.8
+ },
+ {
+  "text": "He cackles hysterically for a while.",
+  "seconds": 1.8
+ },
+ {
+  "text": "She laughs loudly at him.",
+  "seconds": 1.8
+ },
+ {
+  "text": "She laughs softly briefly then stops.",
+  "seconds": 0.6
+ },
+ {
+  "text": "She laughs softly at him.",
+  "seconds": 1.5
+ },
+ {
+  "text": "He laughs coldly darkly now.",
+  "seconds": 1.8
+ },
+ {
+  "text": "She laughs longingly.",
+  "seconds": 1.8
+ },
+ {
+  "text": "He is laughing between phrases.",
+  "seconds": 1.8
+ },
+ {
+  "text": "He snickered.",
+  "seconds": 0.8
+ },
+ {
+  "text": "A cruel laugh escapes.",
+  "seconds": 3.0
+ },
+ {
+  "text": "A cruel laugh, long and loud.",
+  "seconds": 3.0
+ },
+ {
+  "text": "She laughs aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \u201cno\u201d and leaves.",
+  "seconds": 1.5
+ },
+ {
+  "text": "Elle laughs \u00e9l\u00e9gamment, d\u00e9j\u00e0 vu, na\u00efvet\u00e9 et caf\u00e9 cr\u00e8me br\u00fbl\u00e9e.",
+  "seconds": 1.5
+ }
+]

@@ -19,7 +19,8 @@
 use std::path::{Path, PathBuf};
 
 use turbospark_tokenizer::{
-    ChatDialect, Message, MfTokenizer, ReasoningEffort, ReasoningSupport, Role,
+    render_generic_chat_template, ChatDialect, Message, MfTokenizer, ReasoningEffort,
+    ReasoningSupport, Role,
 };
 
 /// THE EXACT BYTES the frozen digests are taken over, included from
@@ -65,6 +66,40 @@ fn a_zephyr_checkpoint_renders_its_own_framing_not_the_dialects() {
     assert!(rendered.contains("<|user|>"), "rendered = {rendered:?}");
     assert!(rendered.trim_end().ends_with("<|assistant|>"));
     assert!(!rendered.contains("[INST]"), "rendered = {rendered:?}");
+}
+
+/// The whole prompt, byte for byte. The template puts every block tag on its
+/// own line, so without transformers' `trim_blocks` each tag leaves a blank
+/// line in the prompt. `contains` above cannot see that.
+///
+/// The expected strings are transformers 5.18.0's own rendering (jinja2
+/// 3.1.6) of this fixture's template, captured 2026-12-23.
+#[test]
+fn a_zephyr_prompt_is_transformers_bytes() {
+    let tok = fixture("ZephyrTokenizer");
+    let user = [Message::new(Role::User, "hi")];
+    let chat = [
+        Message::new(Role::System, "be nice"),
+        Message::new(Role::User, "hi"),
+        Message::new(Role::Assistant, "hello"),
+        Message::new(Role::User, "more"),
+    ];
+    let turns = "<|system|>\nbe nice</s>\n<|user|>\nhi</s>\n<|assistant|>\nhello</s>\n\
+                 <|user|>\nmore</s>\n";
+    for (messages, prompt, want) in [
+        (&user[..], true, "<|user|>\nhi</s>\n<|assistant|>\n".into()),
+        (&user[..], false, "<|user|>\nhi</s>\n".into()),
+        (&chat[..], true, format!("{turns}<|assistant|>\n")),
+        (&chat[..], false, turns.to_string()),
+    ] {
+        let got = render_generic_chat_template(&tok, messages, &[], prompt, ReasoningEffort::Off)
+            .expect("template renders");
+        assert_eq!(got, want);
+    }
+    assert_eq!(
+        tok.apply_chat_template(&user).unwrap(),
+        "<|user|>\nhi</s>\n<|assistant|>\n"
+    );
 }
 
 /// The counterweight to the test above: the dialect renderer has NOT

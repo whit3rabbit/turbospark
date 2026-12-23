@@ -96,21 +96,23 @@ fn lanczos_kernel(x: f64) -> f64 {
 /// quantization.
 struct AxisFilter {
     start: usize,
-    fixed: Vec<i64>,
+    fixed: Vec<i32>,
 }
 
 /// `w * 2^PRECISION_BITS`, rounded half away from zero -- PIL's
 /// `(int)(0.5 + w * (1 << p))` with the sign handled explicitly, since Rust's
-/// `as i64` truncates toward zero the way the C cast does.
-fn round_away(w: f64) -> i64 {
+/// `as i32` truncates toward zero the way the C cast does.
+fn round_away(w: f64) -> i32 {
     let v = w * (1u64 << PRECISION_BITS) as f64;
-    (if v < 0.0 { v - 0.5 } else { v + 0.5 }) as i64
+    (if v < 0.0 { v - 0.5 } else { v + 0.5 }) as i32
 }
 
 /// Arithmetic-shift the accumulator down, then clamp. The shift happens BEFORE
 /// the clamp, which is why the accumulator is seeded with `1 << (bits - 1)`
-/// rather than rounded afterwards.
-fn clip8(acc: i64) -> u8 {
+/// rather than rounded afterwards. The accumulator is `i32`, as in PIL; the
+/// weights sum to one, which leaves room for either kernel's overshoot
+/// (`a_filter_never_leaves_the_int32_accumulator`).
+fn clip8(acc: i32) -> u8 {
     (acc >> PRECISION_BITS).clamp(0, 255) as u8
 }
 
@@ -220,34 +222,140 @@ pub fn resample_pil_with(
     const CHANNELS: usize = 3;
     let col = precompute_filters(filter, src_w, new_w);
     let row = precompute_filters(filter, src_h, new_h);
-    let seed = 1i64 << (PRECISION_BITS - 1);
+    let seed = 1i32 << (PRECISION_BITS - 1);
+    let (src_stride, stride) = (src_w * CHANNELS, new_w * CHANNELS);
 
     // Horizontal pass: src_h rows of new_w pixels.
-    let mut horiz = vec![0u8; src_h * new_w * CHANNELS];
+    let mut horiz = vec![0u8; src_h * stride];
     for y in 0..src_h {
-        for (ox, filt) in col.iter().enumerate() {
-            for c in 0..CHANNELS {
-                let mut acc = seed;
-                for (k, &wgt) in filt.fixed.iter().enumerate() {
-                    acc += src[(y * src_w + filt.start + k) * CHANNELS + c] as i64 * wgt;
+        let src_row = &src[y * src_stride..][..src_stride];
+        let out_row = &mut horiz[y * stride..][..stride];
+        for (pixel, filt) in out_row.chunks_exact_mut(CHANNELS).zip(&col) {
+            let taps = src_row[filt.start * CHANNELS..].chunks_exact(CHANNELS);
+            let mut acc = [seed; CHANNELS];
+            for (tap, &wgt) in taps.zip(&filt.fixed) {
+                for (a, &s) in acc.iter_mut().zip(tap) {
+                    *a += i32::from(s) * wgt;
                 }
-                horiz[(y * new_w + ox) * CHANNELS + c] = clip8(acc);
+            }
+            for (o, &a) in pixel.iter_mut().zip(&acc) {
+                *o = clip8(a);
             }
         }
     }
 
-    // Vertical pass: new_h rows of new_w pixels.
-    let mut out = vec![0u8; new_h * new_w * CHANNELS];
+    // Vertical pass: new_h rows of new_w pixels. One accumulator ROW, a whole
+    // source row per tap: walking a column would stride a full row on every
+    // tap, which costs about twice the time on a photo.
+    let mut out = vec![0u8; new_h * stride];
+    let mut acc = vec![seed; stride];
     for (oy, filt) in row.iter().enumerate() {
-        for ox in 0..new_w {
-            for c in 0..CHANNELS {
-                let mut acc = seed;
-                for (k, &wgt) in filt.fixed.iter().enumerate() {
-                    acc += horiz[((filt.start + k) * new_w + ox) * CHANNELS + c] as i64 * wgt;
-                }
-                out[(oy * new_w + ox) * CHANNELS + c] = clip8(acc);
+        acc.fill(seed);
+        for (k, &wgt) in filt.fixed.iter().enumerate() {
+            let src_row = &horiz[(filt.start + k) * stride..][..stride];
+            for (a, &s) in acc.iter_mut().zip(src_row) {
+                *a += i32::from(s) * wgt;
             }
+        }
+        for (o, &a) in out[oy * stride..][..stride].iter_mut().zip(&acc) {
+            *o = clip8(a);
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The sample-at-a-time spelling of `Resample.c`, with a wide accumulator.
+    /// Slow, and the reference the row-wise passes are held to byte for byte.
+    fn reference(
+        filter: PilFilter,
+        src: &[u8],
+        (src_w, src_h): (usize, usize),
+        (new_w, new_h): (usize, usize),
+    ) -> Vec<u8> {
+        let col = precompute_filters(filter, src_w, new_w);
+        let row = precompute_filters(filter, src_h, new_h);
+        let blend = |filt: &AxisFilter, at: &dyn Fn(usize) -> u8| {
+            let mut acc = 1i64 << (PRECISION_BITS - 1);
+            for (k, &w) in filt.fixed.iter().enumerate() {
+                acc += i64::from(at(filt.start + k)) * i64::from(w);
+            }
+            (acc >> PRECISION_BITS).clamp(0, 255) as u8
+        };
+        let mut horiz = Vec::with_capacity(src_h * new_w * 3);
+        for y in 0..src_h {
+            for filt in &col {
+                for c in 0..3 {
+                    horiz.push(blend(filt, &|x| src[(y * src_w + x) * 3 + c]));
+                }
+            }
+        }
+        let mut out = Vec::with_capacity(new_h * new_w * 3);
+        for filt in &row {
+            for i in 0..new_w * 3 {
+                out.push(blend(filt, &|y| horiz[y * new_w * 3 + i]));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_row_wise_passes_match_the_reference_byte_for_byte() {
+        let mut s = 7u32;
+        let mut next = |n: usize| {
+            s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (s >> 8) as usize % n
+        };
+        let mut sizes = vec![
+            ((1, 1), (5, 3)),
+            ((1, 40), (9, 1)),
+            ((40, 1), (1, 9)),
+            ((64, 48), (17, 90)),
+            ((3, 200), (3, 7)),
+        ];
+        for _ in 0..60 {
+            sizes.push(((1 + next(48), 1 + next(48)), (1 + next(48), 1 + next(48))));
+        }
+        for (from, to) in sizes {
+            // Mostly extremes, so the negative lobes overshoot and clamp.
+            let src: Vec<u8> = (0..from.0 * from.1 * 3)
+                .map(|_| [0, 255, 0, 255, next(256) as u8][next(5)])
+                .collect();
+            for filter in [PilFilter::Bicubic, PilFilter::Lanczos] {
+                assert_eq!(
+                    resample_pil_with(filter, &src, from.0, from.1, to.0, to.1),
+                    reference(filter, &src, from, to),
+                    "{filter:?} {from:?} -> {to:?}"
+                );
+            }
+        }
+    }
+
+    /// PIL accumulates in int32. No partial sum may leave it: a 255 under every
+    /// positive weight, or under every negative one, is the worst case.
+    #[test]
+    fn a_filter_never_leaves_the_int32_accumulator() {
+        let sizes = [1, 2, 3, 5, 7, 16, 28, 31, 100, 336, 1023, 4096];
+        for filter in [PilFilter::Bicubic, PilFilter::Lanczos] {
+            for from in sizes {
+                for to in sizes {
+                    for filt in precompute_filters(filter, from, to) {
+                        let sum = |keep: fn(i64) -> bool| -> i64 {
+                            let w = filt.fixed.iter().map(|&w| i64::from(w));
+                            w.filter(|&w| keep(w)).sum::<i64>() * 255
+                        };
+                        let seed = 1i64 << (PRECISION_BITS - 1);
+                        assert!(
+                            seed + sum(|w| w > 0) <= i64::from(i32::MAX)
+                                && sum(|w| w < 0) >= i64::from(i32::MIN),
+                            "{filter:?} {from} -> {to}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

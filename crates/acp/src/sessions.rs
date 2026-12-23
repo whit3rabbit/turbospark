@@ -18,6 +18,9 @@ use std::sync::Mutex;
 /// In-memory and persisted history are both capped; the engine is
 /// responsible for fitting what it is given into its context window.
 pub const MAX_HISTORY_MESSAGES: usize = 400;
+/// The most text kept, unless the newest message alone is longer. As much as
+/// the chat template renderer accepts, so nothing past it could be used.
+pub const MAX_HISTORY_BYTES: usize = 1024 * 1024;
 
 pub struct SessionState {
     pub history: Vec<Message>,
@@ -34,6 +37,8 @@ pub struct Session {
     pub busy: AtomicBool,
     /// Registry clock value of the last use, for least-recently-used eviction.
     pub last_used: AtomicU64,
+    /// Tool calls announced so far, for ids that do not repeat in the session.
+    pub tool_calls: AtomicU64,
     pub state: Mutex<SessionState>,
 }
 
@@ -46,6 +51,7 @@ impl Session {
             cancel: AtomicBool::new(false),
             busy: AtomicBool::new(false),
             last_used: AtomicU64::new(0),
+            tool_calls: AtomicU64::new(0),
             state: Mutex::new(SessionState {
                 history: Vec::new(),
                 grants: HashMap::new(),
@@ -56,10 +62,17 @@ impl Session {
 
 pub fn push_message(state: &mut SessionState, m: Message) {
     state.history.push(m);
-    if state.history.len() > MAX_HISTORY_MESSAGES {
-        let excess = state.history.len() - MAX_HISTORY_MESSAGES;
-        state.history.drain(..excess);
+    let mut kept = 0;
+    let mut bytes = 0;
+    for m in state.history.iter().rev() {
+        bytes += m.text.len();
+        if kept == MAX_HISTORY_MESSAGES || (kept > 0 && bytes > MAX_HISTORY_BYTES) {
+            break;
+        }
+        kept += 1;
     }
+    let excess = state.history.len() - kept;
+    state.history.drain(..excess);
 }
 
 pub fn now_unix() -> u64 {
@@ -209,6 +222,30 @@ mod tests {
         }
         assert_eq!(st.history.len(), MAX_HISTORY_MESSAGES);
         assert_eq!(st.history[0].text, "10");
+    }
+
+    #[test]
+    fn history_is_capped_by_size_and_keeps_the_newest_message() {
+        let mut st = SessionState {
+            history: vec![],
+            grants: HashMap::new(),
+        };
+        let mut push = |text: String| {
+            push_message(
+                &mut st,
+                Message {
+                    role: Role::User,
+                    text,
+                },
+            );
+            st.history.iter().map(|m| m.text.len()).collect::<Vec<_>>()
+        };
+        let part = 1024 * 1024 / 4;
+        for _ in 0..4 {
+            push("x".repeat(part));
+        }
+        assert_eq!(push("y".into()), [part, part, part, 1], "over by one byte");
+        assert_eq!(push("z".repeat(8 * part)), [8 * part]);
     }
 
     #[test]

@@ -15,7 +15,7 @@ Self-contained CPU implementation of the LASR CTC conformer ASR family. It compu
 - Config must be `model_type == "lasr_ctc"`, SiLU activation, bias-free attention and convolution, MHA only (kv heads equal heads), default RoPE only, `hidden_size` divisible by heads, `pad_token_id < vocab_size`, subsampling stride in 1..=8 [mod.rs:LasrCtcConfig]
 - Tensors must be dtype F32 with the exact expected shape or load fails, conv weights are `(out, kernel, in/groups)` [mod.rs:load_tensor_f32] [mod.rs:Conv1dLast]
 - The CTC head must be stored as `(vocab, hidden, 1)`, the kernel axis is dropped without transposing [mod.rs:LasrCtc]
-- Frontend geometry is fixed: n_fft 512, window 400, hop 160, mel 125 to 7500 Hz, no centering, `ln(max(x, 1e-5))`, audio shorter than 400 samples or non-finite returns `Input` error [mod.rs:LasrFrontend] [mod.rs:N_FFT] [mod.rs:MEL_CLAMP]
+- Frontend geometry is fixed: n_fft 512, window 400, hop 160, mel 125 to 7500 Hz, no centering, `ln(max(x, 1e-5))`, audio shorter than 400 samples or non-finite returns `Input` error, as does a clip with too few frames for the two subsampling convolutions (under 2320 samples at the pinned geometry) [mod.rs:Subsampler::forward] [mod.rs:LasrFrontend] [mod.rs:N_FFT] [mod.rs:MEL_CLAMP]
 - `FftF64::new` asserts a power-of-two size [mod.rs:FftF64]
 - Conv `forward` asserts `steps >= kernel`, the depthwise conv uses manual asymmetric same padding left `(k-1)/2` [mod.rs:Conv1dLast] [mod.rs:ConvModule]
 - Block residuals use the configured pairs (defaults `[1.5, 0.5]` feed-forward, `[2.0, 1.0]` conv), attention uses a plain residual [mod.rs:EncoderBlock] [mod.rs:residual_weights]

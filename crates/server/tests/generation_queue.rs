@@ -44,6 +44,8 @@ fn load_tokenizer() -> MfTokenizer {
 struct Held {
     queue: Arc<GenerationQueue>,
     started: Arc<AtomicUsize>,
+    /// Requests planned: `plan` reads the default system prompt once.
+    plans: Arc<AtomicUsize>,
     hold: Arc<(Mutex<bool>, Condvar)>,
 }
 
@@ -52,6 +54,7 @@ impl Held {
         Held {
             queue: GenerationQueue::shared(),
             started: Arc::new(AtomicUsize::new(0)),
+            plans: Arc::new(AtomicUsize::new(0)),
             hold: Arc::new((Mutex::new(false), Condvar::new())),
         }
     }
@@ -109,6 +112,10 @@ impl ChatModel for HeldModel {
     }
     fn generation_queue(&self) -> Option<Arc<GenerationQueue>> {
         Some(self.held.queue.clone())
+    }
+    fn default_system(&self) -> Option<&str> {
+        self.held.plans.fetch_add(1, Ordering::SeqCst);
+        None
     }
 
     /// Records the start (inside the permit-held region, which is the
@@ -324,6 +331,97 @@ async fn a_request_disconnected_while_queued_never_generates() {
         "expected exactly two generations (the holder and the post-disconnect \
          sanity request): the disconnected request must not have started"
     );
+}
+
+/// A client that gives up while queued gives its place back at once, not when
+/// the generation ahead of it ends: until then its retries would fill
+/// `--max-queued` and turn live clients away. Both streaming shapes: live, and
+/// buffered for the tool guardrails.
+#[tokio::test]
+async fn a_disconnect_while_queued_gives_the_place_back_at_once() {
+    let held = Held::new();
+    let base = serve_held(held.clone()).await;
+    let _holder = tokio::spawn(fire_streaming(base.clone()));
+    wait_until("request 0's generation starts", || {
+        held.started.load(Ordering::SeqCst) == 1
+    })
+    .await;
+
+    let tool = serde_json::json!({"type": "function",
+        "function": {"name": "f", "parameters": {"type": "object"}}});
+    for tools in [serde_json::json!([]), serde_json::json!([tool])] {
+        let response = reqwest::Client::new()
+            .post(format!("{base}/v1/chat/completions"))
+            .json(&serde_json::json!({
+                "model": "held",
+                "messages": [{"role": "user", "content": "hi"}],
+                "max_tokens": 4,
+                "stream": true,
+                "tools": tools,
+            }))
+            .send()
+            .await
+            .expect("connects");
+        assert_eq!(held.queue.queued(), 1, "the request waits");
+        drop(response);
+        wait_until("the abandoned request leaves the queue", || {
+            held.queue.queued() == 0
+        })
+        .await;
+    }
+    assert_eq!(
+        held.started.load(Ordering::SeqCst),
+        1,
+        "the holder still runs"
+    );
+    held.release();
+}
+
+/// A refused request costs nothing: the queue is checked before the prompt is
+/// rendered, tokenized or its images decoded.
+#[tokio::test]
+async fn a_full_queue_refuses_before_planning() {
+    let held = Held::new();
+    held.queue.set_max_queued(1);
+    let base = serve_held(held.clone()).await;
+    let _running = tokio::spawn(fire_streaming(base.clone()));
+    wait_until("request 0's generation starts", || {
+        held.started.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    let _waiting = held.queue.try_reserve().expect("one place");
+    let before = held.plans.load(Ordering::SeqCst);
+
+    let user = serde_json::json!([{"role": "user", "content": "hi"}]);
+    for (path, body) in [
+        (
+            "/v1/chat/completions",
+            serde_json::json!({"model": "held", "messages": user}),
+        ),
+        (
+            "/v1/messages",
+            serde_json::json!({"model": "held", "max_tokens": 4, "messages": user}),
+        ),
+        (
+            "/v1/responses",
+            serde_json::json!({"model": "held", "input": "hi"}),
+        ),
+        (
+            "/api/chat",
+            serde_json::json!({"model": "held", "messages": user}),
+        ),
+    ] {
+        let response = reqwest::Client::new()
+            .post(format!("{base}{path}"))
+            .json(&body)
+            .send()
+            .await
+            .expect("connects");
+        assert_eq!(response.status(), 429, "{path}");
+        let planned = held.plans.load(Ordering::SeqCst) - before;
+        assert_eq!(planned, 0, "{path} planned a request it refused");
+    }
+    held.release();
 }
 
 /// The queue-depth contract: once `--max-queued` requests are

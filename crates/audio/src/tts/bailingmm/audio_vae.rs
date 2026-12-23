@@ -460,8 +460,8 @@ impl Encoder {
         let hidden = backbone_config.hidden_size;
         // The patch aggregator is a second backbone with 4 layers over
         // the same geometry, present only when patch_size != -1. The
-        // CLS embedding is a plain array in the reference (it only
-        // reaches a checkpoint when the saver freezes it); the loader
+        // published checkpoints store the CLS row as [1, 1, hidden]; a
+        // flattened [1, hidden] save holds the same data. The loader
         // accepts its absence and refuses the patch path without it.
         let (aggregator, cls_embed) = if patch_size != 0 {
             let mut agg_config = backbone_config.clone();
@@ -473,7 +473,15 @@ impl Encoder {
                 &SlidingConfig::default(),
             )?;
             let cls = if weights.contains_absolute(cls_name) {
-                Some(weights.tensor_absolute(cls_name, &[1, hidden])?)
+                Some(
+                    weights
+                        .tensor_absolute(cls_name, &[1, 1, hidden])
+                        .or_else(|error| {
+                            weights
+                                .tensor_absolute(cls_name, &[1, hidden])
+                                .map_err(|_| error)
+                        })?,
+                )
             } else {
                 None
             };

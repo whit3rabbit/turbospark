@@ -351,14 +351,28 @@ impl Model {
 
     /// Loads every submodule from one checkpoint file with the
     /// reference prefixes (`t3.`, `flow.`, `mel2wav.`,
-    /// `speaker_encoder.`, `ve.`). The T3 backbone reopens the file
-    /// through the shared LM `Weights` loader.
+    /// `speaker_encoder.`, `ve.`). The published checkpoints nest the
+    /// flow, vocoder, and speaker encoder under `s3gen.`; both layouts
+    /// load. The T3 backbone reopens the file through the shared LM
+    /// `Weights` loader.
     pub fn load(path: &Path, config: &ModelConfig) -> Result<Self> {
         let file = SafetensorsFile::open(path).map_err(SpeechError::from)?;
         let t3 = T3Generator::load(path, &file, &config.t3)?;
-        let flow = ChatterboxFlow::load(&config.flow, &file, "flow")?;
-        let hift = Hift::load(&config.hift, &file, "mel2wav")?;
-        let campplus = CampPlus::load(&file, "speaker_encoder.", config.campplus.clone())?;
+        let root = if file
+            .descriptor("s3gen.flow.input_embedding.weight")
+            .is_some()
+        {
+            "s3gen."
+        } else {
+            ""
+        };
+        let flow = ChatterboxFlow::load(&config.flow, &file, &format!("{root}flow"))?;
+        let hift = Hift::load(&config.hift, &file, &format!("{root}mel2wav"))?;
+        let campplus = CampPlus::load(
+            &file,
+            &format!("{root}speaker_encoder."),
+            config.campplus.clone(),
+        )?;
         let ve = VoiceEncoder::load(&file, "ve.", config.ve.clone())?;
         Ok(Model {
             config: config.clone(),
@@ -419,10 +433,12 @@ impl Model {
         let wav_24k = &wav_24k[..wav_24k.len().min(self.config.dec_cond_len)];
         let mut mel = s3gen::prompt_mel(wav_24k, n_mels, self.config.s3gen_sr)?;
         let mel_len = mel.len();
-        let mut log_mel = s3::log_mel_spectrogram(wav_16k_from_24k, 128)?;
-        // The reference tokenizer front end drops the final centered
-        // frame (`spec[:, :-1]`); the codec helper keeps it.
-        log_mel.truncate(log_mel.len().saturating_sub(1));
+        // The reference cuts the 24 kHz audio before it resamples, so the
+        // tokens and the speaker embedding see the same window.
+        let keep_16k =
+            self.config.dec_cond_len * self.config.s3_sr as usize / self.config.s3gen_sr as usize;
+        let wav_16k_from_24k = &wav_16k_from_24k[..wav_16k_from_24k.len().min(keep_16k)];
+        let log_mel = s3::tokenizer_log_mel_spectrogram(wav_16k_from_24k, 128)?;
         // The codec tokenizer consumes channel-major `[n_mels, frames]`.
         let n_frames = log_mel.len();
         let mut mel_flat = vec![0.0f32; n_frames * 128];
@@ -471,8 +487,7 @@ impl Model {
 
         // --- T3 band: prompt tokens from the 16 kHz full band ---
         let wav_16k = &wav_16k_full[..wav_16k_full.len().min(self.config.enc_cond_len)];
-        let mut t3_log_mel = s3::log_mel_spectrogram(wav_16k, 128)?;
-        t3_log_mel.truncate(t3_log_mel.len().saturating_sub(1));
+        let t3_log_mel = s3::tokenizer_log_mel_spectrogram(wav_16k, 128)?;
         let t3_frames = t3_log_mel.len();
         let mut t3_flat = vec![0.0f32; t3_frames * 128];
         for (t, frame) in t3_log_mel.iter().enumerate() {
@@ -589,21 +604,8 @@ pub fn punc_norm(text: &str, capitalize: bool) -> String {
             }
         }
     }
-    // Collapse whitespace runs to single spaces.
-    let mut collapsed = String::with_capacity(out.len());
-    let mut in_space = false;
-    for c in out.chars() {
-        if c.is_whitespace() {
-            if !in_space {
-                collapsed.push(' ');
-                in_space = true;
-            }
-        } else {
-            collapsed.push(c);
-            in_space = false;
-        }
-    }
-    let mut text = collapsed;
+    // `" ".join(text.split())`: collapse runs and strip both ends.
+    let mut text = out.split_whitespace().collect::<Vec<_>>().join(" ");
     // Replace uncommon/LLM punctuation.
     for (old, new) in [
         ("...", ", "),

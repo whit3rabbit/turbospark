@@ -1,7 +1,8 @@
 //! Workspace-root validation and path containment.
 //!
 //! The root is declared by the CLIENT at `session/new`, so it is untrusted:
-//! `/` or the home directory would make "confined to the workspace" empty.
+//! `/`, the home directory or a folder that contains it would make "confined to
+//! the workspace" empty.
 //! Every tool path then resolves against the canonical root and must land
 //! inside it after symlinks are resolved.
 //!
@@ -50,10 +51,10 @@ pub fn validate_root(cwd: &str, allowed_roots: &[PathBuf]) -> Result<PathBuf, Pa
     }
     if let Some(home) = std::env::var_os("HOME") {
         if let Ok(h) = std::fs::canonicalize(home) {
-            if h == canon {
+            if holds_home(&canon, &h) {
                 return Err(PathError::Invalid(
-                    "the home directory itself is not an acceptable workspace root; \
-                     open a project folder"
+                    "the home directory, or a folder that contains it, is not an \
+                     acceptable workspace root; open a project folder"
                         .into(),
                 ));
             }
@@ -72,6 +73,31 @@ pub fn validate_root(cwd: &str, allowed_roots: &[PathBuf]) -> Result<PathBuf, Pa
         }
     }
     Ok(canon)
+}
+
+/// Whether the home directory is inside `root`, or is it. Both are canonical.
+fn holds_home(root: &Path, home: &Path) -> bool {
+    if home.starts_with(root) {
+        return true;
+    }
+    // macOS also shows the home directory under the data volume's mount point,
+    // and any folder under `/.nofollow`. Canonicalizing keeps both spellings,
+    // so folders are compared by identity.
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let id = |p: &Path| std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
+        // With a trailing slash, or `/.nofollow` alone is its own empty folder
+        // rather than the root its children come from.
+        let root_id = id(&root.join(""));
+        let holds = |home: &Path| root_id.is_some() && home.ancestors().any(|p| id(p) == root_id);
+        if let Ok(rest) = home.strip_prefix("/") {
+            let alias = Path::new("/System/Volumes/Data").join(rest);
+            return holds(home)
+                || (id(&alias).is_some() && id(&alias) == id(home) && holds(&alias));
+        }
+    }
+    false
 }
 
 /// Resolves a tool path (absolute, or relative to `root`) to a real path that
@@ -225,6 +251,67 @@ mod tests {
         let allow = vec![a.0.clone()];
         assert!(validate_root(a.0.to_str().unwrap(), &allow).is_ok());
         assert!(validate_root(b.0.to_str().unwrap(), &allow).is_err());
+    }
+
+    /// A folder that contains the home directory leaves confinement as empty
+    /// as the home directory does, however its path reaches it.
+    #[test]
+    fn a_folder_containing_home_is_refused() {
+        let Some(home) = std::env::var_os("HOME").and_then(|h| std::fs::canonicalize(h).ok())
+        else {
+            return;
+        };
+        for holder in home.ancestors() {
+            assert!(
+                validate_root(holder.to_str().unwrap(), &[]).is_err(),
+                "{}",
+                holder.display()
+            );
+            // An allowed root does not make it acceptable either.
+            let allow = vec![holder.to_path_buf()];
+            assert!(validate_root(holder.to_str().unwrap(), &allow).is_err());
+        }
+        // A folder that only shares a parent with it stays fine.
+        let t = TempDir::new("home-sibling");
+        assert!(validate_root(t.0.to_str().unwrap(), &[]).is_ok());
+    }
+
+    /// macOS also shows the home directory under the data volume's mount
+    /// point, and canonicalizing keeps that spelling.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn home_through_the_data_volume_is_refused() {
+        let Some(home) = std::env::var_os("HOME").and_then(|h| std::fs::canonicalize(h).ok())
+        else {
+            return;
+        };
+        let alias = Path::new("/System/Volumes/Data").join(home.strip_prefix("/").unwrap());
+        if !alias.is_dir() {
+            return;
+        }
+        for holder in alias.ancestors() {
+            assert!(
+                validate_root(holder.to_str().unwrap(), &[]).is_err(),
+                "{}",
+                holder.display()
+            );
+        }
+        // The root and the data volume have a third spelling that
+        // canonicalizing keeps too.
+        for holder in home.ancestors().chain(alias.ancestors()) {
+            let other = Path::new("/.nofollow").join(holder.strip_prefix("/").unwrap());
+            if other.is_dir() {
+                assert!(
+                    validate_root(other.to_str().unwrap(), &[]).is_err(),
+                    "{}",
+                    other.display()
+                );
+            }
+        }
+        // A project reached the same way is not refused.
+        let t = TempDir::new("data-volume");
+        let project = Path::new("/System/Volumes/Data").join(t.0.strip_prefix("/").unwrap());
+        assert!(validate_root(project.to_str().unwrap(), &[]).is_ok());
     }
 
     #[test]

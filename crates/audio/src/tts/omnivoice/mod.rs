@@ -68,18 +68,22 @@ pub fn combine_text(text: &str, ref_text: Option<&str>) -> String {
     if pending_space {
         collapsed.push(' ');
     }
-    // Pass 2: drop any space adjacent to a CJK character.
-    let chars: Vec<char> = collapsed.chars().collect();
+    // Pass 2: drop each whitespace run that touches a CJK character.
+    // Python's `\s` is `char::is_whitespace` plus four ASCII separators.
+    let is_space = |c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c);
     let is_cjk = |c: char| ('\u{4e00}'..='\u{9fff}').contains(&c);
     let mut out = String::with_capacity(collapsed.len());
-    for (i, &c) in chars.iter().enumerate() {
-        if c == ' '
-            && ((i > 0 && is_cjk(chars[i - 1])) || (i + 1 < chars.len() && is_cjk(chars[i + 1])))
-        {
-            continue;
+    let mut rest = collapsed.as_str();
+    while let Some(start) = rest.find(is_space) {
+        let (head, tail) = rest.split_at(start);
+        let after = tail.trim_start_matches(is_space);
+        out.push_str(head);
+        if !head.ends_with(is_cjk) && !after.starts_with(is_cjk) {
+            out.push_str(&tail[..tail.len() - after.len()]);
         }
-        out.push(c);
+        rest = after;
     }
+    out.push_str(rest);
     out
 }
 
@@ -289,7 +293,7 @@ impl Model {
 
     /// Tokens per frame: the codec runs 960 samples per frame.
     pub fn tokens_per_sec(&self) -> f32 {
-        self.config.sample_rate as f32 / 960.0
+        self.config.sample_rate as f32 / pipeline::SAMPLES_PER_FRAME as f32
     }
 
     /// The target frame count for a duration (`ceil(duration * tps)`).

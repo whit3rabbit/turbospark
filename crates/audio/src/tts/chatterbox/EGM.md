@@ -17,7 +17,7 @@ Voice-clone TTS over the S3 speech-token space, ported from mlx-audio `chatterbo
 
 ## Invariants
 - A checkpoint dir needs `model.safetensors`, otherwise BadConfig [mod.rs:checkpoint_file].
-- Submodule weight prefixes are `t3.`, `flow`, `mel2wav`, `speaker_encoder.`, `ve.` [mod.rs:Model::load].
+- Submodule weight prefixes are `t3.`, `flow`, `mel2wav`, `speaker_encoder.`, `ve.`; `flow`, `mel2wav`, and `speaker_encoder.` may sit under `s3gen.`, as in the published checkpoints [mod.rs:Model::load].
 - Text prompt is `[start_text_token] ids [stop_text_token]` [mod.rs:Model::prepare_text_tokens].
 - `prepare_conditionals` requires the S3 tokenizer, else Input error [mod.rs:Model::prepare_conditionals].
 - Prompt mel frames are kept at twice the prompt token count, the longer side is truncated [mod.rs:Model::prepare_conditionals].

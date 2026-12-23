@@ -414,13 +414,25 @@ impl FunAsrNano {
             "Qwen3",
             |_, _| {},
         )?;
-        self.tokenizer
-            .decode(&generated, false)
-            .map(|text| text.trim().to_owned())
-            .map_err(|error| SpeechError::Input {
-                why: format!("Fun-ASR-Nano output detokenization failed: {error}"),
-            })
+        decode_transcript(&self.tokenizer, &generated)
     }
+}
+
+/// Detokenizes like the reference's `_generate_single_chunk`: special tokens
+/// skipped, then `_normalise_text_for_join` (the `/sil` silence marker is not
+/// a special token, so it has to be removed from the text).
+fn decode_transcript(tokenizer: &AudioTokenizer, generated: &[u32]) -> Result<String> {
+    tokenizer
+        .decode(generated, true)
+        .map(|text| {
+            text.replace("/sil", " ")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .map_err(|error| SpeechError::Input {
+            why: format!("Fun-ASR-Nano output detokenization failed: {error}"),
+        })
 }
 
 fn prompt_prefix() -> String {
@@ -780,6 +792,31 @@ mod tests {
         assert_eq!(
             stacked,
             vec![1.0, 10.0, 1.0, 10.0, 2.0, 20.0, 2.0, 20.0, 3.0, 30.0, 3.0, 30.0,]
+        );
+    }
+
+    #[test]
+    fn transcript_drops_silence_markers_special_tokens_and_extra_whitespace() {
+        let tokenizer: super::AudioTokenizer = serde_json::json!({
+            "version": "1.0", "truncation": null, "padding": null,
+            "added_tokens": [{
+                "id": 4, "content": "<|object_ref_start|>", "single_word": false,
+                "lstrip": false, "rstrip": false, "normalized": false, "special": true
+            }],
+            "normalizer": null, "pre_tokenizer": null, "post_processor": null,
+            "decoder": null,
+            "model": {
+                "type": "WordLevel", "unk_token": "/sil",
+                "vocab": {"/sil": 0, "hello": 1, " world\n": 2, "again/sil": 3,
+                          "<|object_ref_start|>": 4}
+            }
+        })
+        .to_string()
+        .parse()
+        .expect("tiny tokenizer parses");
+        assert_eq!(
+            super::decode_transcript(&tokenizer, &[0, 1, 4, 2, 3, 0]).unwrap(),
+            "hello world again"
         );
     }
 

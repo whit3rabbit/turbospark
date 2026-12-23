@@ -113,7 +113,7 @@ pub fn materialize_image_source(
             let size = match listed.size {
                 Some(size) => size,
                 None => client
-                    .content_length(&repo.file_url(&name))?
+                    .content_length_with_cancel(&repo.file_url(&name), cancel)?
                     .ok_or_else(|| format!("{name}: missing content length"))?,
             };
             Ok((name, size))
@@ -159,8 +159,10 @@ pub fn materialize_image_source(
             .iter()
             .map(|(source, path, size)| (source, path.as_path(), *size))
             .collect::<Vec<_>>();
-        HttpRangeSource::download_batch(&downloads)
-            .map_err(|(index, error)| format!("downloading {}: {error}", batch[index].0))?;
+        HttpRangeSource::download_batch(&downloads).map_err(|(index, error)| match error {
+            repack::DownloadError::Cancelled => INSTALL_CANCELLED.to_string(),
+            error => format!("downloading {}: {error}", batch[index].0),
+        })?;
         for (remote, _) in batch {
             progress(&format!("downloading {remote}"));
         }

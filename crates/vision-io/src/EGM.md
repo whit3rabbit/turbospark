@@ -15,7 +15,9 @@ Portable vision preprocessing for `turbospark-vision-io`: image decode with hard
 ## Invariants
 - `#![forbid(unsafe_code)]`, pure-Rust codecs only (jpeg, png) so the crate cross-checks off macOS [lib.rs:forbid] [Cargo.toml:image]
 - Decoded images are capped at 4096 per side and the decoder allocation is bounded [decode.rs:MAX_IMAGE_DIM]
-- Aspect ratio is checked before any rounding [smart_resize.rs:resized_dims] (limit is [params.rs:MAX_ASPECT_RATIO])
+- EXIF orientation is applied at decode, and `image_dimensions` returns the displayed size, so a header-only budget matches the decoded image [decode.rs:decode_upright]
+- Aspect ratio is checked before any rounding on the Qwen path [smart_resize.rs:resized_dims], and before the resize on the CLIP crop path [clip.rs:clip_preprocess] (limit is [params.rs:MAX_ASPECT_RATIO]). The Muse rule has no limit
+- `resized_dims` follows `params.resize`, so it always equals `preprocess().resized` [smart_resize.rs:resized_dims]
 - Normalization runs on the resized uint8 samples, after resize [preprocess.rs:preprocess]
 - `preprocess` routes `ResizeRule::MuseTokens` to `muse_preprocess`, not the Qwen chain [preprocess.rs:preprocess]
 - Config edges are capped at `MAX_IMAGE_DIM`, `min_pixels` above `MAX_CONFIG_PIXELS` is refused while `max_pixels` above it is silently clamped, and the pixel budget has no default [params.rs:MAX_CONFIG_PIXELS] [params.rs:read_pixel_budget]

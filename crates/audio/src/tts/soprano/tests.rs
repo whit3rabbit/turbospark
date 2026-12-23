@@ -288,3 +288,52 @@ fn oversized_dollar_amounts_are_not_spoken_as_zero() {
         clean_text("$5")
     );
 }
+
+/// Expected values come from running the pinned `soprano/text.py`.
+#[test]
+fn numbers_before_punctuation_match_the_reference() {
+    for (input, want) in [
+        (
+            "In total 10,000, which is",
+            "in total ten thousand, which is",
+        ),
+        ("1,234, then", "twelve thirty four, then"),
+        ("12,345,,x", "twelve thousand three hundred forty five,x"),
+        ("a 1, b", "a one, b"),
+        ("10, 20", "ten, twenty"),
+        ("1,000,", "one thousand,"),
+        ("It costs 1000 euros", "it costs one thousand euros"),
+        ("1001", "ten oh one"),
+        ("2000", "two thousand"),
+        ("2999", "twenty nine ninety nine"),
+    ] {
+        assert_eq!(clean_text(input), want, "input {input:?}");
+    }
+}
+
+#[test]
+fn a_zero_token_budget_generates_nothing() {
+    let traces = read_json(&testdata("generate/traces.json"));
+    // The stop id fires on the fourth draw, so a loop that ignores the
+    // budget still ends and shows its three tokens.
+    let scenario = traces["scenarios"]
+        .as_array()
+        .expect("scenarios")
+        .iter()
+        .find(|s| s["name"] == "late_stop")
+        .expect("late_stop scenario");
+    let mut model = generate_model();
+    let params = GenerateParams {
+        temperature: 0.0,
+        top_p: 0.95,
+        max_tokens: 0,
+        stop_token_ids: i32_vec(&scenario["stop_token_ids"]),
+    };
+    let (tokens, hidden, stopped_by) = model
+        .generate_hidden(&i32_vec(&scenario["prompt"]), &params, 0)
+        .expect("generate");
+    assert!(tokens.is_empty(), "{tokens:?}");
+    assert_eq!(stopped_by, StopReason::MaxTokens);
+    // The prefill row only.
+    assert_eq!(hidden.len(), model.language_model.config.hidden_size);
+}

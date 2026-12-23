@@ -27,7 +27,8 @@ Rebuilds a model_io `ArchConfig` from a parsed GGUF header. It starts from the f
 - `ssm.inner_size` must be an exact multiple of `ssm.time_step_rank` so `value_head_dim` is not floored [attention.rs:linear_attention]
 - `Meta::i64` and `opt_i64` refuse values above i64::MAX and distinguish absent from unreadable [meta.rs:Meta]
 - Unported families (DeepseekV4Flash, MuseGlimmer, Qwen3Vl, Flint, UnlimitedOcr2) return `UnsupportedArchitecture` rather than an invented mask [mod.rs:arch_from_gguf]
-- Family-pinned epsilons and dims are enforced: MiniMax-M2 (1e-6), Qwen2 (1e-6), LFM3 (1e-5) [mod.rs:arch_from_gguf, derive_lfm3_extensions]
+- Family-pinned epsilons and dims are enforced: MiniMax-M2 (1e-6), Qwen2 (1e-6), LFM3 (1e-5), and `llama` and `phi3` (1e-5 when the key is present) [mod.rs:arch_from_gguf, derive_lfm3_extensions]
+- The llama-flow families refuse a rope scaling factor other than 1, whatever its type, and every type but `phi3`'s LongRoPE, because the flow applies nothing else [mod.rs:refuse_unapplied_rope_scaling]
 - DeepSeek2 with `q_lora_rank > 0` is refused (full V2/V3 branch not executed) [mod.rs:arch_from_gguf]
 - `partial_rotary_factor` is never read from `rope.dimension_count` except for Qwen4Exp and consistency checks on Spark25 and LFM3 [mod.rs:arch_from_gguf]
 

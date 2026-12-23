@@ -22,6 +22,10 @@ Offline buffered transcription path:
    to EOS.
 5. Tekken (byte-level BPE) decode skips special tokens and joins bytes.
 
+The model emits one token per 80 ms, so the upstream default budget of 4096
+tokens ends at about 327 s of audio. `transcribe` keeps that default and sets
+`truncated` when it cuts the transcript; `transcribe_with_max_tokens` raises it.
+
 The real-time chunked streaming session (delay/commit semantics in
 streaming.py) is not ported: no streaming session type or entry point
 exists in this crate, so there is nothing to call and no runtime refusal;

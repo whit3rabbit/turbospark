@@ -637,6 +637,10 @@ fn token_crop_and_text_normalization_match_reference() {
     assert_eq!(punc_norm("lower start", false), "lower start.");
     // Sentence enders suppress the appended stop.
     assert_eq!(punc_norm("already ends?", true), "Already ends?");
+    // `" ".join(text.split())` strips the leading whitespace, after the
+    // capitalization already looked at it.
+    assert_eq!(punc_norm("\n hello", true), "hello.");
+    assert_eq!(punc_norm("  Hi  there ", false), "Hi there.");
 }
 
 #[test]
@@ -883,4 +887,161 @@ fn debug_flow_stages() {
             max_diff(x_after, &x_ref)
         );
     }
+}
+
+/// The reference cuts the 24 kHz audio to `dec_cond_len` before it
+/// resamples, so audio past the cut must not reach the prompt tokens or
+/// the speaker embedding.
+#[test]
+fn conditioning_ignores_audio_past_the_decoder_window() {
+    let mut model = open_model();
+    let (_, wav_16k_full) = read_npy(&testdata("conditioning/wav_16k_full.npy"));
+    let (_, wav_24k) = read_npy(&testdata("conditioning/wav_24k.npy"));
+    let (_, wav_16k_from_24k) = read_npy(&testdata("conditioning/wav_16k_from_24k.npy"));
+    model.config.dec_cond_len = 9600; // 0.4 s of the 0.6 s fixture
+    let keep_16k = 6400;
+    assert!(wav_16k_from_24k.len() > keep_16k);
+    let long = model
+        .prepare_conditionals(&wav_16k_full, &wav_24k, &wav_16k_from_24k, 0.4)
+        .unwrap();
+    let cut = model
+        .prepare_conditionals(
+            &wav_16k_full,
+            &wav_24k[..9600],
+            &wav_16k_from_24k[..keep_16k],
+            0.4,
+        )
+        .unwrap();
+    assert_eq!(long.gen.prompt_token, cut.gen.prompt_token);
+    assert_eq!(long.gen.prompt_feat, cut.gen.prompt_feat);
+    assert_eq!(long.gen.embedding, cut.gen.embedding);
+}
+
+/// The harmonic phase must not drift: at 40 s an f32 running sum is off by
+/// several percent in pitch. The expected phase is the closed form in f64.
+#[test]
+fn sine_generator_holds_its_pitch_on_a_long_clip() {
+    let model = open_model();
+    let f0 = vec![220.0f32; 40 * 24_000];
+    let sine = model.hift.sine_gen(&f0, None).unwrap();
+    let harmonics = sine.len() / f0.len();
+    let mut worst = 0.0f64;
+    for h in 0..harmonics {
+        for t in 39 * 24_000..40 * 24_000 {
+            let cycles = 220.0 * (h + 1) as f64 * (t + 1) as f64 / 24_000.0;
+            let expected = 0.1 * (2.0 * std::f64::consts::PI * cycles.fract()).sin();
+            worst = worst.max((sine[h * f0.len() + t] as f64 - expected).abs());
+        }
+    }
+    assert!(worst < 1e-5, "sine drift {worst}");
+}
+
+/// Rebuilds the generator's long CAMPPlus input: gain-scaled copies of the
+/// recorded features, over 100 frames after the stride-2 TDNN, so the CAM
+/// gate differs between two segments.
+#[test]
+fn campplus_gates_each_segment_on_a_long_clip() {
+    let model = open_model();
+    let (shape, fbank) = read_npy(&testdata("campplus/fbank.npy"));
+    let (_, expected) = read_npy(&testdata("campplus/long_embedding.npy"));
+    let mut long = Vec::with_capacity(fbank.len() * 5);
+    for gain in [0.25f32, 0.5, 1.0, 2.0, 4.0] {
+        long.extend(fbank.iter().map(|v| v * gain));
+    }
+    let embedding = model.campplus.inference(&long, shape[0] * 5);
+    let diff = max_diff(&embedding, &expected);
+    assert!(diff < 2e-4, "long campplus embedding difference {diff}");
+}
+
+/// The published checkpoints nest the flow, vocoder, and speaker encoder
+/// under `s3gen.`; the layout must not change the output.
+#[test]
+fn published_s3gen_prefix_loads_and_matches_the_bare_layout() {
+    let bytes = std::fs::read(testdata("model.safetensors")).unwrap();
+    let header_len = u64::from_le_bytes(bytes[..8].try_into().unwrap()) as usize;
+    let header: Value = serde_json::from_slice(&bytes[8..8 + header_len]).unwrap();
+    let mut nested = serde_json::Map::new();
+    let mut moved = 0;
+    for (name, entry) in header.as_object().unwrap() {
+        let s3gen = ["flow.", "mel2wav.", "speaker_encoder."]
+            .iter()
+            .any(|prefix| name.starts_with(prefix));
+        moved += usize::from(s3gen);
+        let name = if s3gen {
+            format!("s3gen.{name}")
+        } else {
+            name.clone()
+        };
+        nested.insert(name, entry.clone());
+    }
+    assert!(moved > 0);
+    let nested = serde_json::to_vec(&nested).unwrap();
+    let mut out = (nested.len() as u64).to_le_bytes().to_vec();
+    out.extend_from_slice(&nested);
+    out.extend_from_slice(&bytes[8 + header_len..]);
+    let path = std::env::temp_dir().join(format!(
+        "turbospark_chatterbox_s3gen_{}.safetensors",
+        std::process::id()
+    ));
+    std::fs::write(&path, &out).unwrap();
+    let mut bare = open_model();
+    let loaded = Model::load(&path, &bare.config);
+    std::fs::remove_file(&path).unwrap();
+    let mut model = loaded.expect("the published layout loads");
+    let traces = read_json(&testdata("t3/traces.json"));
+    let inputs = flow_inputs();
+    let conds = Conditionals {
+        t3: t3_cond_from_traces(&traces),
+        gen: flow_gen_cond(&inputs),
+    };
+    let params = GenerateParams {
+        t3: fixture_t3_params(),
+        seed: 0,
+        ..GenerateParams::default()
+    };
+    let text_ids = i32_vec(&traces["text_ids"]);
+    let got = model.generate(&text_ids, &conds, &params, None).unwrap();
+    let want = bare.generate(&text_ids, &conds, &params, None).unwrap();
+    assert!(!got.samples.is_empty());
+    assert_eq!(got.samples, want.samples);
+}
+
+/// The reference concatenates zero-length pieces for absent inputs, so the
+/// conditioning shrinks instead of carrying zero rows.
+#[test]
+fn absent_conditioning_parts_add_no_rows() {
+    let traces = read_json(&testdata("t3/traces.json"));
+    let expected = f32_vec(&traces["cond_rows"]);
+    let dim = expected.len() / 34;
+    let mut cond = t3_cond_from_traces(&traces);
+
+    // No emotion scalar: speaker row, then the 32 resampled prompt rows.
+    let mut config = open_model().config;
+    config.t3.emotion_adv = false;
+    let mut model = Model::load(&testdata("model.safetensors"), &config).unwrap();
+    let rows = model.t3.prepare_conditioning(&cond).unwrap();
+    assert_eq!(rows.len(), 33 * dim);
+    assert!(max_diff(&rows, &expected[..33 * dim]) < 2e-4);
+
+    // No speech prompt: speaker row, then the emotion row.
+    cond.cond_prompt_speech_tokens = None;
+    let rows = open_model().t3.prepare_conditioning(&cond).unwrap();
+    assert_eq!(rows.len(), 2 * dim);
+    assert!(max_diff(&rows[..dim], &expected[..dim]) < 2e-4);
+    assert!(max_diff(&rows[dim..], &expected[33 * dim..]) < 2e-4);
+}
+
+/// The dropped final frame must not set the peak. The wave is the
+/// generator's: near-silence with a burst in the last 20 samples.
+#[test]
+fn tokenizer_log_mel_drops_the_last_frame_before_the_peak() {
+    let ramp = |i: usize| ((i * 37 % 101) as f32 - 50.0) / 50.0;
+    let wave: Vec<f32> = (0..1600)
+        .map(|i| if i < 1580 { ramp(i) * 1e-6 } else { ramp(i) })
+        .collect();
+    let (_, expected) = read_npy(&testdata("conditioning/tail_burst_log_mel.npy"));
+    let frames = crate::codec::s3::tokenizer_log_mel_spectrogram(&wave, 128).unwrap();
+    let got: Vec<f32> = frames.into_iter().flatten().collect();
+    let diff = max_diff(&got, &expected);
+    assert!(diff < 1e-4, "tail burst log-mel difference {diff}");
 }

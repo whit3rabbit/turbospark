@@ -6,6 +6,7 @@
   "cfg_scale": 2.0,
   "files": {
     "generate/config.json": "8cb3a297cd6f494490e13140516476ed7ddb05b429f88b4889f326c871612cc0",
+    "generate/depth_rope_scaled.json": "b5ce5ae919b2390e5253220a075c9e85130553419f64cda664e6f8a499db1ff9",
     "generate/model.safetensors": "ea767def029f6dca44502f91447bba5b1aca1bff0cd7c0c4bacb8c442553d1b8",
     "generate/traces.json": "63e5be0ead3ed3260c89adfb17c2142ed6d25f7017cacee14cb8655406df6bcc",
     "generate_eos/config.json": "8cb3a297cd6f494490e13140516476ed7ddb05b429f88b4889f326c871612cc0",

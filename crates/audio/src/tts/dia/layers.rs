@@ -412,6 +412,15 @@ impl Attention {
         out_embed_dim: usize,
         rotary: Rotary,
     ) -> Result<Self> {
+        // Before the remainder below, which panics on zero kv heads.
+        if num_query_heads == 0 || num_kv_heads == 0 || head_dim == 0 {
+            return Err(SpeechError::BadConfig {
+                field: "heads".into(),
+                why: format!(
+                    "{prefix}: query heads {num_query_heads}, kv heads {num_kv_heads} and head_dim {head_dim} must be positive"
+                ),
+            });
+        }
         if num_query_heads % num_kv_heads != 0 {
             return Err(SpeechError::BadConfig {
                 field: "heads".into(),
@@ -584,7 +593,7 @@ impl Attention {
         x: &[f32],
         position: i32,
         cross_mask: Option<&[Vec<f32>]>,
-        mut self_cache: Option<&mut KvStore>,
+        self_cache: Option<&mut KvStore>,
         cross_cache: Option<&KvStore>,
     ) -> Vec<f32> {
         let mut q = split_heads(
@@ -602,31 +611,18 @@ impl Attention {
             &[position],
         );
 
-        let (k_all, v_all, kv_len);
-        if self.is_cross {
-            let cache = cross_cache.expect("cross attention needs its precomputed cache");
-            kv_len = cache.len;
-            k_all = repeat_kv(
-                &cache.k,
-                self.num_kv_heads,
-                self.num_query_heads,
-                kv_len,
-                self.head_dim,
-            );
-            v_all = repeat_kv(
-                &cache.v,
-                self.num_kv_heads,
-                self.num_query_heads,
-                kv_len,
-                self.head_dim,
-            );
+        // Both caches are read in place. A copy per layer and step is
+        // gigabytes at the published sizes.
+        let cache: &KvStore = if self.is_cross {
+            // Cross attention has one kv head per query head
+            // (`DecoderLayer::load`), so there is nothing to repeat.
+            debug_assert_eq!(self.num_kv_heads, self.num_query_heads);
+            cross_cache.expect("cross attention needs its precomputed cache")
         } else {
             // The cache stores the GQA-repeated planes (the reference
             // caches the repeated k/v), so the read-back needs no
             // further expansion.
-            let cache: &mut KvStore = self_cache
-                .as_deref_mut()
-                .expect("self attention needs its cache");
+            let cache = self_cache.expect("self attention needs its cache");
             let (k, v) = self.project_kv(x, 1, &[position]);
             let k = repeat_kv(
                 &k,
@@ -643,10 +639,8 @@ impl Attention {
                 self.head_dim,
             );
             cache.update(&k, &v);
-            kv_len = cache.len;
-            k_all = cache.k.clone();
-            v_all = cache.v.clone();
-        }
+            cache
+        };
 
         let mut out = vec![0.0f32; 2 * self.num_query_heads * self.head_dim];
         for b in 0..2 {
@@ -654,22 +648,18 @@ impl Attention {
             for h in 0..self.num_query_heads {
                 let q_row = &q[(b * self.num_query_heads + h) * self.head_dim
                     ..(b * self.num_query_heads + h + 1) * self.head_dim];
-                let k_base = if self.is_cross {
-                    (b * self.num_query_heads + h) * kv_len * self.head_dim
-                } else {
-                    self_cache.as_ref().expect("self cache").base(b, h)
-                };
+                let base = cache.base(b, h);
                 let attended = ops::sdpa_strided(
                     q_row,
-                    &k_all,
-                    k_base,
+                    &cache.k,
+                    base,
                     self.head_dim,
-                    &v_all,
-                    k_base,
+                    &cache.v,
+                    base,
                     self.head_dim,
                     mask_row,
                     1,
-                    kv_len,
+                    cache.len,
                     self.head_dim,
                     self.head_dim,
                     1.0,

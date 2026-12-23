@@ -265,7 +265,7 @@ pub async fn embeddings(
     };
     // The backend's own contract (`ChatModel::encode`'s doc) is one vector
     // per input text, in order. A backend that returned a different count
-    // would otherwise panic on `texts[index]` below -- a bug in a backend
+    // would otherwise answer with the wrong rows -- a bug in a backend
     // this crate does not control (any FFI host implementing the trait),
     // reported as a 500 rather than crashing the request.
     if raw_embeddings.len() != texts.len() {
@@ -289,13 +289,20 @@ pub async fn embeddings(
         }
     }
 
-    let mut data = Vec::with_capacity(raw_embeddings.len());
-    let mut total_tokens = 0;
-    for (index, mut emb) in raw_embeddings.into_iter().enumerate() {
-        // The real tokenizer this server already holds, not a character-count
-        // estimate: `usage.prompt_tokens` is what a caller bills against.
-        total_tokens += model.tokenizer().encode(&texts[index], false).len();
+    // The real tokenizer this server already holds, not a character-count
+    // estimate: `usage.prompt_tokens` is what a caller bills against. Off the
+    // async workers, because the texts can add up to a megabyte.
+    let counter = model.clone();
+    let total_tokens = crate::handler::off_worker(move || {
+        texts
+            .iter()
+            .map(|text| counter.tokenizer().encode(text, false).len())
+            .sum::<usize>()
+    })
+    .await;
 
+    let mut data = Vec::with_capacity(raw_embeddings.len());
+    for (index, mut emb) in raw_embeddings.into_iter().enumerate() {
         if let Some(dim) = req.dimensions {
             if dim < emb.len() {
                 emb.truncate(dim);

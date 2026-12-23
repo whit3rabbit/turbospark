@@ -60,16 +60,14 @@ pub const EXTRA_STEPS_AFTER_EOS: usize = 30;
 /// denied (`mx.where(mask, scores, -1e9)`).
 pub(crate) const MASK_DENIED: f32 = -1.0e9;
 
-/// `generate` parameters; the `_generate` signature defaults.
+/// `generate` parameters; the `_generate` signature defaults. The filter
+/// settings belong to the [`SampleSource`]: see [`Sampled::new`].
 #[derive(Debug, Clone)]
 pub struct GenerateParams {
     /// `None` uses `data.audio_length`.
     pub max_tokens: Option<usize>,
     pub cfg_scale: f32,
     pub temperature: f32,
-    pub top_p: f32,
-    pub use_cfg_filter: bool,
-    pub cfg_filter_top_k: usize,
     /// The reference default `"\n"`.
     pub split_pattern: String,
 }
@@ -80,9 +78,6 @@ impl Default for GenerateParams {
             max_tokens: None,
             cfg_scale: 3.0,
             temperature: 1.3,
-            top_p: 0.95,
-            use_cfg_filter: true,
-            cfg_filter_top_k: 35,
             split_pattern: "\n".to_owned(),
         }
     }
@@ -138,6 +133,9 @@ pub struct Sampled {
 }
 
 impl Sampled {
+    /// The reference defaults are `top_p` 0.95 and `top_k` 35
+    /// (`cfg_filter_top_k`). A `top_k` of 0 turns that filter off, as
+    /// `use_cfg_filter=False` does.
     pub fn new(seed: u64, top_p: f32, top_k: usize) -> Self {
         Self {
             top_p,
@@ -155,6 +153,16 @@ impl SampleSource for Sampled {
         vocab: usize,
         temperature: f32,
     ) -> Result<Vec<i32>> {
+        // `_sample_next_token` returns the argmax here, before the sampler
+        // divides by the temperature.
+        if temperature == 0.0 {
+            return Greedy.sample(logits, channels, vocab, temperature);
+        }
+        if !(temperature.is_finite() && temperature > 0.0) {
+            return Err(SpeechError::Input {
+                why: format!("temperature must be finite and >= 0, got {temperature}"),
+            });
+        }
         let mut out = Vec::with_capacity(channels);
         for c in 0..channels {
             let mut row = logits[c * vocab..(c + 1) * vocab].to_vec();

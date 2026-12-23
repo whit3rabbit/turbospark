@@ -40,6 +40,21 @@ fn a_turn_speculates_when_its_drafter_serves_its_shaping_and_no_cap_is_active() 
     }
 }
 
+/// An image turn on a block drafter that cannot verify over image rows decodes
+/// sequentially. Nothing after this asks the blocker again, so drafting anyway
+/// would run a combination no gate has covered.
+#[test]
+fn an_image_turn_drops_a_block_its_drafter_refuses() {
+    let refuses = || Some("DSpark does not draft over image rows".to_string());
+    let serves = || None;
+    assert_eq!(image_turn_block(Some(4), true, refuses), None);
+    assert_eq!(image_turn_block(Some(4), true, serves), Some(4));
+    assert_eq!(image_turn_block(None, true, serves), None);
+    // Without an image the drafter was settled at open, so it is not asked.
+    let asked = || -> Option<String> { panic!("asked on a text turn") };
+    assert_eq!(image_turn_block(Some(4), false, asked), Some(4));
+}
+
 fn parse(json: &str) -> Vec<WireMessage> {
     serde_json::from_str(json).expect("wire messages parse")
 }

@@ -64,7 +64,9 @@ Everything is portable single-run f32: no Metal, no macOS APIs.
   results; the port returns them all.
 - The reference `generate` never forwards `temperature`/`top_p` to
   `_generate` (they stay at the `_generate` defaults 1.3/0.95); the
-  port exposes them through `GenerateParams` and honors them.
+  port takes the temperature in `GenerateParams` and the filter settings
+  in `Sampled::new`, and honors them. `Sampled` at temperature 0 is the
+  argmax, as in `_sample_next_token`.
 - Text tokenization is the reference byte scheme (no external
   tokenizer); `ref_text` is trimmed and prepended with a space exactly
   like the reference.

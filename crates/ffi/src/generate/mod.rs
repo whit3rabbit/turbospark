@@ -156,6 +156,18 @@ pub(crate) fn turn_block(
     session_block.filter(|_| !rate_controlled && (deterministic || step_drafter))
 }
 
+/// `block` for a turn that may carry images. The open settled whether the
+/// drafter can serve text, but some families refuse a drafted turn over image
+/// rows (Inkling 2), and only once the image is attached. That turn decodes
+/// sequentially, as a sampled one does; `blocker` is asked only then.
+pub(crate) fn image_turn_block(
+    block: Option<usize>,
+    has_images: bool,
+    blocker: impl FnOnce() -> Option<String>,
+) -> Option<usize> {
+    block.filter(|_| !has_images || blocker().is_none())
+}
+
 /// Runs one turn, calling `emit(kind, text, a, b)` per event.
 pub(crate) fn generate(
     session: &Session,
@@ -188,6 +200,29 @@ pub(crate) fn generate(
     )
 }
 
+/// The result of a turn stopped before it reached the engine, with its one
+/// finish event.
+fn cancelled_while_queued(
+    prompt_tokens: usize,
+    mut emit: impl FnMut(i32, &str, u32, u32),
+) -> GenerateResult {
+    let stop_reason = stop_reason_name(StopReason::Cancelled);
+    emit(TS_EVENT_FINISH, stop_reason, 0, prompt_tokens as u32);
+    GenerateResult {
+        prompt_tokens,
+        new_tokens: 0,
+        reused_prefix_tokens: 0,
+        prefill_seconds: 0.0,
+        decode_seconds: 0.0,
+        stop_reason: stop_reason.to_string(),
+        tokens_per_second: None,
+        content: String::new(),
+        reasoning: String::new(),
+        tool_calls: Vec::new(),
+        peak_memory_pressure: "normal".to_string(),
+    }
+}
+
 /// Decodes one already-rendered prompt. Shared by the template-driven
 /// [`generate`] and the raw-completion `humanize` flow, which differ only in
 /// how the prompt ids were produced and where the sampling config came from.
@@ -208,6 +243,13 @@ pub(crate) fn run_turn(
     // heavy-work gate. Clearing it again here would drop a Stop pressed
     // while this turn waited.
     let cancel = session.cancel_flag();
+    // Held to the end of the turn. Waiting for it answers a Stop, because the
+    // job in front can be a long audio or image run.
+    let Some(_heavy_work) =
+        crate::heavy::HeavyWorkGuard::acquire_cancellable(|| cancel.load(Ordering::Acquire))
+    else {
+        return Ok(cancelled_while_queued(rendered_ids.len(), emit));
+    };
     let mut engine = session
         .engine
         .lock()
@@ -317,6 +359,16 @@ pub(crate) fn run_turn(
         config.rate.is_active(),
         session.speculation_step_drafter,
     );
+    let block = image_turn_block(block, !image_parts.is_empty(), || {
+        match vision_scope.engine_mut() {
+            // The step drafter primes on image rows like any other.
+            #[cfg(target_os = "macos")]
+            Engine::Real(runner) if !session.speculation_step_drafter => {
+                runner.dflash_speculation_blocker()
+            }
+            _ => None,
+        }
+    });
     let decoded: Result<RawDecodeResult, _> = match (vision_scope.engine_mut(), block) {
         // The CONCRETE runner, which is why this sits inside the match:
         // `SpeculativeProducer` has an associated type and cannot be

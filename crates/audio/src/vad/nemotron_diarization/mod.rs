@@ -230,6 +230,90 @@ impl NemotronConfig {
             },
         })
     }
+
+    /// The reference `ModelConfig.__post_init__` checks, plus the size fields
+    /// that would otherwise divide by zero or never advance a stream.
+    fn validate(&self) -> Result<()> {
+        let (enc, m, proc) = (&self.encoder, &self.modules, &self.processor);
+        let check = |ok: bool, field: &str, why: &str| {
+            if ok {
+                return Ok(());
+            }
+            Err(SpeechError::BadConfig {
+                field: field.into(),
+                why: why.into(),
+            })
+        };
+        for (field, value) in [
+            ("num_speakers", self.num_speakers),
+            ("output_subsampling_factor", self.output_subsampling_factor),
+            ("n_heads", enc.n_heads),
+            ("subsampling_factor", enc.subsampling_factor),
+            ("chunk_len", m.chunk_len),
+            ("spkcache_update_period", m.spkcache_update_period),
+            ("spkcache_len", m.spkcache_len),
+            ("sampling_rate", proc.sampling_rate as usize),
+            ("hop_length", proc.hop_length),
+            ("n_fft", proc.n_fft),
+        ] {
+            check(value >= 1, field, "must be a positive integer")?;
+        }
+        check(
+            enc.d_model % enc.n_heads == 0,
+            "d_model",
+            "must be divisible by n_heads",
+        )?;
+        let rotary = ((enc.d_model / enc.n_heads) as f32 * enc.rotary_fraction) as usize;
+        check(
+            enc.rotary_fraction > 0.0
+                && enc.rotary_fraction <= 1.0
+                && rotary >= 2
+                && rotary % 2 == 0,
+            "rotary_fraction",
+            "must select an even, positive head dimension",
+        )?;
+        check(
+            enc.feat_in == proc.feature_size,
+            "feat_in",
+            "encoder and preprocessor feature dimensions must match",
+        )?;
+        check(
+            enc.d_model == m.fc_d_model && self.num_speakers == m.num_speakers,
+            "num_speakers",
+            "encoder and speaker head dimensions must match",
+        )?;
+        check(
+            enc.subsampling_factor == m.subsampling_factor,
+            "subsampling_factor",
+            "encoder and speaker head subsampling factors must match",
+        )?;
+        check(
+            m.chunk_left_context == 0,
+            "chunk_left_context",
+            "feature stacking requires 0",
+        )?;
+        // The AOSC compression reserves the silence frames of every speaker.
+        let reserved = m
+            .spkcache_sil_frames_per_spk
+            .saturating_add(1)
+            .saturating_mul(self.num_speakers);
+        check(
+            m.spkcache_len >= reserved,
+            "spkcache_len",
+            "speaker cache is too small for the number of speakers",
+        )?;
+        check(
+            (m.chunk_len * enc.subsampling_factor) % self.output_subsampling_factor == 0,
+            "output_subsampling_factor",
+            "must divide the chunk's feature frame count",
+        )?;
+        if enc.qk_norm {
+            return Err(SpeechError::Unsupported {
+                why: "encoder_config.qk_norm is not implemented".into(),
+            });
+        }
+        Ok(())
+    }
 }
 
 /// NVIDIA input-buffer latency presets (`Model.set_streaming_config`).
@@ -358,28 +442,10 @@ impl NemotronDiarization {
             why: format!("invalid JSON: {e}"),
         })?;
         let config = NemotronConfig::from_json(&config)?;
+        config.validate()?;
         let file = SafetensorsFile::open(&model_dir.join("model.safetensors"))?;
 
         let enc = &config.encoder;
-        let d = enc.d_model;
-        if d % enc.n_heads != 0 {
-            return Err(SpeechError::BadConfig {
-                field: "d_model".into(),
-                why: "must be divisible by n_heads".into(),
-            });
-        }
-        if enc.feat_in != config.processor.feature_size {
-            return Err(SpeechError::BadConfig {
-                field: "feat_in".into(),
-                why: "encoder and preprocessor feature dimensions must match".into(),
-            });
-        }
-        if d != config.modules.fc_d_model || config.num_speakers != config.modules.num_speakers {
-            return Err(SpeechError::BadConfig {
-                field: "num_speakers".into(),
-                why: "encoder and speaker head dimensions must match".into(),
-            });
-        }
         let pre_encode_proj_w = load_vec(&file, "encoder.pre_encode.proj.weight")?;
         let embed_norm = if enc.pre_block_norm {
             Some((
@@ -1093,6 +1159,8 @@ impl NemotronDiarization {
             });
         }
         let cfg = self.config.clone();
+        // A preset or profile can change the geometry after `load`.
+        cfg.validate()?;
         let proc = &cfg.processor;
         let factor = cfg.encoder.subsampling_factor;
         let m = &cfg.modules;
@@ -1149,8 +1217,8 @@ impl NemotronDiarization {
             state.audio_buffer.clear();
         }
         let probs: Vec<f32> = outputs.concat();
-        let segments = self.output_segments(
-            &probs,
+        let (segments, probs) = self.output(
+            probs,
             offset,
             opts,
             Some(state.frames_processed as f64 * stride),
@@ -1171,19 +1239,19 @@ impl NemotronDiarization {
     }
 
     /// Reference `_output`: optional output downsampling, segment
-    /// conversion, offset shift and end clamping.
-    fn output_segments(
+    /// conversion, offset shift and end clamping. Returns the segments and
+    /// the probabilities on the output grid they were read from.
+    fn output(
         &self,
-        probs: &[f32],
+        mut probs: Vec<f32>,
         offset: f64,
         opts: &GenerateOptions,
         clamp_end: Option<f64>,
-    ) -> Vec<DiarizationSegment> {
+    ) -> (Vec<DiarizationSegment>, Vec<f32>) {
         let cfg = &self.config;
         let proc = &cfg.processor;
         let factor = cfg.output_subsampling_factor;
         let n_spk = cfg.num_speakers;
-        let mut probs = probs.to_vec();
         if factor > 1 && !probs.is_empty() {
             let length = probs.len() / n_spk;
             let padded = length.div_ceil(factor) * factor;
@@ -1211,7 +1279,7 @@ impl NemotronDiarization {
                 seg.end = seg.end.min(end);
             }
         }
-        segments
+        (segments, probs)
     }
 
     /// File-mode streaming (the reference `generate_stream` over a full
@@ -1295,6 +1363,7 @@ impl NemotronDiarization {
     /// Sets the streaming latency profile (offline, low_latency, ultra_low_latency).
     pub fn set_streaming_profile(&mut self, profile: StreamingProfile) {
         self.config.modules.apply_streaming_profile(profile);
+        self.aosc_cfg = aosc_config(&self.config.modules);
     }
 }
 
@@ -1939,6 +2008,163 @@ mod tests {
             window: vec![],
             fb: vec![],
         }
+    }
+
+    /// A two-speaker geometry small enough to run without a checkpoint.
+    fn tiny_config_json() -> Value {
+        serde_json::json!({
+            "num_speakers": 2,
+            "encoder_config": { "feat_in": 2, "d_model": 2, "n_heads": 1, "n_layers": 0 },
+            "modules_config": {
+                "fc_d_model": 2, "tf_d_model": 2, "chunk_len": 5, "chunk_right_context": 0,
+            },
+            "processor_config": { "feature_size": 2 },
+        })
+    }
+
+    /// Speaker 0 is active while the energy is below 2 kHz, speaker 1 while
+    /// it is above.
+    fn two_band_model(output_subsampling_factor: usize) -> NemotronDiarization {
+        let mut json = tiny_config_json();
+        json["output_subsampling_factor"] = output_subsampling_factor.into();
+        let mut model = shell_model(NemotronConfig::from_json(&json).unwrap());
+        // Each output averages one mel band over the eight stacked frames.
+        model.pre_encode_proj_w = (0..2 * 16)
+            .map(|i| if i % 2 == i / 16 { 0.125 } else { 0.0 })
+            .collect();
+        // Layer norm over two values leaves +-1: which band is louder.
+        model.final_norm_w = vec![1.0; 2];
+        model.final_norm_b = vec![0.0; 2];
+        let m = &mut model.modules;
+        m.encoder_proj_w = vec![4.0, 0.0, 0.0, 4.0];
+        m.encoder_proj_b = vec![0.0; 2];
+        m.subpixel_w = vec![0.0; 16 * 2 * 3];
+        for o in 0..16 {
+            m.subpixel_w[o * 6 + (o % 2) * 3 + 1] = 1.0;
+        }
+        m.subpixel_b = vec![0.0; 16];
+        m.hidden_to_hidden_w = vec![1.0, 0.0, 0.0, 1.0];
+        m.hidden_to_hidden_b = vec![0.0; 2];
+        m.single_to_spks_w = vec![2.0, 0.0, 0.0, 2.0];
+        m.single_to_spks_b = vec![-4.0; 2];
+        model.window = pad_window(&symmetric_hann(400), 512);
+        model.fb = (0..2 * 257)
+            .map(|i| f32::from(u8::from((i % 257 >= 64) == (i >= 257))))
+            .collect();
+        model
+    }
+
+    /// `output_subsampling_factor` changes the output grid, not the times.
+    #[test]
+    fn output_subsampling_keeps_segment_times() {
+        let samples: Vec<f32> = (0..3 * 16_000)
+            .map(|i| {
+                let hz = if (16_000..32_000).contains(&i) {
+                    4000.0
+                } else {
+                    300.0
+                };
+                (i as f32 * hz * std::f32::consts::TAU / 16_000.0).sin() * 0.3
+            })
+            .collect();
+        let opts = GenerateOptions::default();
+        let native = two_band_model(1).generate(&samples, &opts).unwrap();
+        assert_eq!(native.speaker_probs.len(), 300 * 2);
+        assert_eq!(native.segments.len(), 3, "{:?}", native.segments);
+
+        let model = two_band_model(8);
+        let coarse = model.generate(&samples, &opts).unwrap();
+        assert!((model.frame_duration() - 0.08).abs() < 1e-9);
+        assert_eq!(coarse.segments.len(), native.segments.len());
+        for (a, b) in coarse.segments.iter().zip(&native.segments) {
+            assert_eq!(a.speaker, b.speaker);
+            assert!(
+                (a.start - b.start).abs() <= 0.08 && (a.end - b.end).abs() <= 0.08,
+                "{a:?} vs {b:?}"
+            );
+        }
+        assert_eq!(coarse.speaker_probs.len(), 300usize.div_ceil(8) * 2);
+    }
+
+    /// The reference `ModelConfig.__post_init__` checks, applied before the
+    /// weights are read, plus the size fields that would divide by zero.
+    #[test]
+    fn load_refuses_configs_the_reference_refuses() {
+        let dir = std::env::temp_dir().join(format!("turbospark-nemotron-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let load = |section: &str, key: &str, value: Value| {
+            let mut json = tiny_config_json();
+            match section {
+                "" => json[key] = value,
+                _ => json[section][key] = value,
+            }
+            std::fs::write(dir.join("config.json"), json.to_string()).unwrap();
+            NemotronDiarization::load(&dir).err().expect("no weights")
+        };
+        // The unchanged config gets as far as the missing weights file.
+        let base = load("", "num_speakers", 2.into());
+        assert!(!matches!(base, SpeechError::BadConfig { .. }), "{base:?}");
+
+        for (section, key, value) in [
+            ("modules_config", "chunk_len", serde_json::json!(0)),
+            ("modules_config", "spkcache_update_period", 0.into()),
+            ("modules_config", "spkcache_len", 0.into()),
+            // Two speakers with one silence frame each need four frames.
+            ("modules_config", "spkcache_len", 3.into()),
+            ("modules_config", "chunk_left_context", 1.into()),
+            ("modules_config", "subsampling_factor", 4.into()),
+            ("encoder_config", "n_heads", 0.into()),
+            ("encoder_config", "rotary_fraction", 0.0.into()),
+            ("encoder_config", "rotary_fraction", 0.5.into()),
+            ("encoder_config", "rotary_fraction", 1.5.into()),
+            ("processor_config", "hop_length", 0.into()),
+            ("", "output_subsampling_factor", 0.into()),
+            // 5 chunk frames x 8 mel frames is not a multiple of 3.
+            ("", "output_subsampling_factor", 3.into()),
+        ] {
+            let err = load(section, key, value.clone());
+            assert!(
+                matches!(&err, SpeechError::BadConfig { field, .. } if field == key),
+                "{key} = {value}: {err:?}"
+            );
+        }
+        let err = load("encoder_config", "qk_norm", true.into());
+        assert!(matches!(err, SpeechError::Unsupported { .. }), "{err:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The reference re-checks the config when a preset replaces the
+    /// streaming geometry; here the next `feed` does.
+    #[test]
+    fn feed_refuses_a_geometry_the_reference_refuses() {
+        let samples = vec![0.0f32; 16_000];
+        let opts = GenerateOptions::default();
+        // 340 x 8 mel frames divide by 16, the Low preset's 9 x 8 do not.
+        let mut model = two_band_model(16);
+        model.set_latency_preset(LatencyPreset::Low);
+        let err = model.generate(&samples, &opts).unwrap_err();
+        assert!(
+            matches!(&err, SpeechError::BadConfig { field, .. }
+                if field == "output_subsampling_factor"),
+            "{err:?}"
+        );
+
+        let mut model = two_band_model(1);
+        model.set_streaming_profile(StreamingProfile {
+            spkcache_len: 32,
+            ..StreamingProfile::offline()
+        });
+        assert_eq!(model.aosc_cfg.spkcache_len, 32);
+        // A zero chunk would never advance the stream.
+        model.set_streaming_profile(StreamingProfile {
+            chunk_len: 0,
+            ..StreamingProfile::offline()
+        });
+        let err = model.generate(&samples, &opts).unwrap_err();
+        assert!(
+            matches!(&err, SpeechError::BadConfig { field, .. } if field == "chunk_len"),
+            "{err:?}"
+        );
     }
 
     /// Frozen E's coupled geometry from NeMo's `configure_diar_streaming`:

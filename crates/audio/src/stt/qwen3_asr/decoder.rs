@@ -615,13 +615,9 @@ impl Decoder {
         {
             hidden = layer.forward_with_cache(&hidden, rows, Some(layer_cache));
             if let Some(injection) = injections.get(layer_index) {
-                for row in 0..rows {
-                    for (value, add) in hidden[row * self.hidden_size..(row + 1) * self.hidden_size]
-                        .iter_mut()
-                        .zip(&injection[row * self.hidden_size..(row + 1) * self.hidden_size])
-                    {
-                        *value += add;
-                    }
+                assert_eq!(injection.len(), hidden.len(), "injection rows");
+                for (value, add) in hidden.iter_mut().zip(injection) {
+                    *value += add;
                 }
             }
         }

@@ -9,7 +9,8 @@
 //!    advisory `flock` on `<root>/run/acp-<fnv64(model dir)>.lock`. The lock
 //!    is tied to the open file description, so a crash or kill releases it.
 //! 2. A running `turbospark serve` daemon whose recorded `--model` resolves to
-//!    the same directory (read from `<root>/run/server.meta`, pid checked live).
+//!    the same directory (read from `<root>/run/server.meta`, pid checked live
+//!    and not known to be another program).
 //!
 //! NOT covered, stated so nobody assumes it: the macOS app takes no lock and
 //! writes no record a CLI can read, so an ACP process and the app can both
@@ -22,6 +23,8 @@
 
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
+
+use crate::pid_identity::{pid_identity, PidIdentity};
 
 /// Held for the life of the loaded model. Dropping it closes the descriptor,
 /// which releases the lock.
@@ -56,7 +59,9 @@ pub fn acquire(run_dir: &Path, model_dir: &Path) -> Result<ModelLock, String> {
         .mode(0o700)
         .create(run_dir)
         .map_err(|e| format!("creating {}: {e}", run_dir.display()))?;
-    let path = lock_path(run_dir, model_dir);
+    // `--model` arrives as typed, and one install has many spellings.
+    let real = model_dir.canonicalize();
+    let path = lock_path(run_dir, real.as_deref().unwrap_or(model_dir));
     let file = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -86,8 +91,14 @@ pub fn acquire(_run_dir: &Path, _model_dir: &Path) -> Result<ModelLock, String> 
     Err("model locking needs a unix host".to_string())
 }
 
+/// Whether `pid` from the daemon's record may still be the daemon. A record
+/// outlives a crash, and its pid is then reused.
+pub fn daemon_alive(pid: i32) -> bool {
+    pid_alive(pid) && pid_identity(pid) != PidIdentity::Other
+}
+
 #[cfg(unix)]
-pub fn pid_alive(pid: i32) -> bool {
+fn pid_alive(pid: i32) -> bool {
     if pid <= 0 {
         return false;
     }
@@ -97,7 +108,7 @@ pub fn pid_alive(pid: i32) -> bool {
 }
 
 #[cfg(not(unix))]
-pub fn pid_alive(_pid: i32) -> bool {
+fn pid_alive(_pid: i32) -> bool {
     false
 }
 
@@ -178,6 +189,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&run);
     }
 
+    /// `--model` reaches the lock as typed, so every spelling of one install
+    /// has to meet the same lock.
+    #[cfg(unix)]
+    #[test]
+    fn another_spelling_of_a_held_model_is_refused() {
+        let run = tmp("spelling");
+        let model = run.join("m.gturbo");
+        std::fs::create_dir_all(&model).unwrap();
+        let link = run.join("alias");
+        std::os::unix::fs::symlink(&model, &link).unwrap();
+        let held = acquire(&run, &model).expect("first holder");
+        let slash = PathBuf::from(format!("{}/", model.display()));
+        for other in [link, slash, run.join(".").join("x/../m.gturbo")] {
+            std::fs::create_dir_all(run.join("x")).unwrap();
+            let err = acquire(&run, &other).expect_err(&other.display().to_string());
+            assert!(err.contains("already loaded"), "{err}");
+        }
+        drop(held);
+        let _ = std::fs::remove_dir_all(&run);
+    }
+
     #[test]
     fn lock_name_is_stable() {
         let p = lock_path(Path::new("/r"), Path::new("/m"));
@@ -196,6 +228,19 @@ mod tests {
         let eq = r#"{"pid": 1, "args": ["--model=/x/y"]}"#;
         assert_eq!(daemon_model(eq, |_| true), Some("/x/y".into()));
         assert_eq!(daemon_model("not json", |_| true), None);
+    }
+
+    /// The record of a crashed daemon outlives it, and its pid is reused.
+    #[cfg(unix)]
+    #[test]
+    fn a_recycled_pid_does_not_hold_the_model() {
+        let run = tmp("recycled");
+        let model = run.join("m.gturbo");
+        let meta = serde_json::json!({"pid": std::process::id(), "args": ["--model", "alias"]});
+        std::fs::write(run.join("server.meta"), meta.to_string()).unwrap();
+        let held = refuse_if_daemon_holds(&run, &model, |_| model.clone(), daemon_alive);
+        let _ = std::fs::remove_dir_all(&run);
+        assert_eq!(held, Ok(()), "this test process is not the server");
     }
 
     #[test]

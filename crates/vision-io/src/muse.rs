@@ -124,19 +124,30 @@ pub fn muse_patch_rows(
     Ok((rows, GridThw::new(1, gh, gw)))
 }
 
-/// The whole Muse pipeline: resize (cap and filter), normalize, patchify.
+/// [`muse_resized_dims`] under a config's geometry and budget. The one place
+/// the cap is computed, so a caller that only needs the size
+/// ([`crate::resized_dims`]) cannot disagree with [`muse_preprocess`].
 ///
 /// The cap is the LOWER of `max_tokens` and what `params.max_pixels` allows,
 /// so the session's memory-budget clamp (which lowers `max_pixels`) bites.
+pub(crate) fn muse_dims_for(
+    height: usize,
+    width: usize,
+    params: &PreprocessParams,
+    max_tokens: usize,
+) -> Result<(usize, usize), VisionIoError> {
+    let unit = params.patch_size * params.merge_size;
+    let by_pixels = (params.max_pixels / (unit * unit)).max(1);
+    muse_resized_dims(height, width, unit, max_tokens.min(by_pixels))
+}
+
+/// The whole Muse pipeline: resize (cap and filter), normalize, patchify.
 pub fn muse_preprocess(
     image: &Rgb8Image,
     params: &PreprocessParams,
     max_tokens: usize,
 ) -> Result<PreprocessedImage, VisionIoError> {
-    let unit = params.patch_size * params.merge_size;
-    let by_pixels = (params.max_pixels / (unit * unit)).max(1);
-    let cap = max_tokens.min(by_pixels);
-    let (resized_h, resized_w) = muse_resized_dims(image.height, image.width, unit, cap)?;
+    let (resized_h, resized_w) = muse_dims_for(image.height, image.width, params, max_tokens)?;
     let resized = resize_lanczos_pil(&image.data, image.width, image.height, resized_w, resized_h);
     let normalized = rescale_and_normalize(&resized, params);
     let (patch_rows, grid) = muse_patch_rows(&normalized, resized_h, resized_w, params)?;

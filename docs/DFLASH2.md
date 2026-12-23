@@ -1160,8 +1160,10 @@ Limits:
   kept 96 slots and failed at the first verify. The guards are `dflash_batched_verify_opens` in
   `real_forward_open.rs`, tested and mutation-checked in
   `tests/real_forward_qwen36_dflash.rs`.
-- MoE prefill falls back to the per-token path while a drafter is open
-  (`moe_prefill` refuses), so long prompts prefill slower with the drafter on.
+- A speculative MoE turn still prefills one token at a time (the MoE driver
+  does not capture the drafter's aux states), so long prompts prefill slower
+  with the drafter on. A turn that does not speculate takes the chunked driver
+  even with the drafter open.
 
 Real-install gate, 2026-12-11, M4 Max 36 GB: `turbospark-check
 --messages-file`, temperature 0, 128 new tokens, `--expert-residency

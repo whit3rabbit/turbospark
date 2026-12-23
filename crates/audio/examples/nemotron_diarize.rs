@@ -77,7 +77,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 state.fifo.len() / model.config().encoder.d_model,
                 state.spkcache_compressed
             );
-            print_segments(&all, n_spk, 0.01);
+            print_segments(&all, n_spk, model.frame_duration());
         }
         "offline" => {
             let out = model.generate(&samples, &opts)?;
@@ -85,7 +85,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 dump(&format!("{dir}/rust_offline_preds.bin"), &out.speaker_probs);
             }
             println!("num_speakers {}", out.num_speakers);
-            print_segments(&out.speaker_probs, n_spk, 0.01);
+            print_segments(&out.speaker_probs, n_spk, model.frame_duration());
         }
         other => return Err(format!("unknown mode {other}").into()),
     }

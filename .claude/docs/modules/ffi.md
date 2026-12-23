@@ -113,7 +113,10 @@ make swift-test-real MODEL=~/models/qwen38-27b-mtp.gturbo \
    `run_turn` takes the flag with `Session::cancel_flag`, which does not
    clear it: arming after the gate wait would discard a Stop pressed while
    the call was queued behind another heavyweight job.
-   `a_cancel_while_queued_behind_the_heavy_gate_still_cancels` pins that.
+   `a_cancel_while_queued_behind_the_heavy_gate_still_cancels` pins that. The
+   wait itself answers the flag, so the call returns without waiting for the
+   other job (`a_cancel_while_queued_returns_before_the_other_job_ends`);
+   server requests and image jobs wait on the gate the same way.
 
 2. **THE HEADER IS HAND-WRITTEN AND ONLY THE SWIFT TEST TARGET CAN CHECK
    IT.** `tests/c_surface.rs` reaches the same function bodies through the
@@ -412,7 +415,8 @@ make swift-test-real MODEL=~/models/qwen38-27b-mtp.gturbo \
     the address can be shown before the user has chosen what to load), and a
     non-null session is exactly an immediate `ts_server_attach_session`
     rather than a second code path. `ts_server_detach_model` removes one by
-    id; `ts_server_stop` still releases the whole set.
+    id, or answers `TS_ERR_BUSY` and keeps it while a request is using it;
+    `ts_server_stop` still releases the whole set.
 
     **`server_registry.rs`'s `LiveRegistry` IS THE STORAGE AND NOT THE
     POLICY.** The routing rule -- exact id, else the single attached model
@@ -423,7 +427,8 @@ make swift-test-real MODEL=~/models/qwen38-27b-mtp.gturbo \
 
     **A DUPLICATE MODEL ID IS REFUSED BY NAME RATHER THAN SUFFIXED.** The id
     is the install directory's own file name, which is what a request's
-    `model` field carries and what `detach` keys on. A silently-renamed
+    `model` field carries and what `detach` keys on. An install in the store
+    also answers to its alias, which is what the server's suggestions name. A silently-renamed
     second copy would be addressable under a name the caller never learned,
     and a detach under the name they DO know would then remove the wrong
     one. Two sessions on one install directory is a caller mistake and this

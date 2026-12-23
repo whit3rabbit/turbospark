@@ -1028,23 +1028,25 @@ impl TokAttention {
             for i in 0..tokens {
                 let q_row = &q[i * width + h * self.head_dim..i * width + (h + 1) * self.head_dim];
                 let mut max = f32::NEG_INFINITY;
-                let mut scores = vec![0.0f32; tokens];
-                for j in 0..tokens {
+                // Only the tokens at and before `i` inside the window. The
+                // reference masks the rest with -1e9, which the softmax turns
+                // into exactly zero, so visiting them costs time quadratic in
+                // the clip and changes no bit.
+                let first = if window > 0 {
+                    i.saturating_sub(window)
+                } else {
+                    0
+                };
+                let mut scores = vec![0.0f32; i + 1 - first];
+                for (slot, j) in scores.iter_mut().zip(first..) {
                     let mut dot = 0.0f32;
                     for d in 0..self.head_dim {
                         dot += q_row[d]
                             * k[j * self.n_kv_heads * self.head_dim + kv * self.head_dim + d];
                     }
                     let dist = j as f32 - i as f32;
-                    let mut score = dot * self.scale + slope * dist;
-                    // Causal mask, then the sliding window.
-                    if j > i {
-                        score += -1e9;
-                    }
-                    if window > 0 && (j as i64) < i as i64 - window as i64 {
-                        score += -1e9;
-                    }
-                    scores[j] = score;
+                    let score = dot * self.scale + slope * dist;
+                    *slot = score;
                     max = max.max(score);
                 }
                 let mut sum = 0.0f32;
@@ -1053,8 +1055,8 @@ impl TokAttention {
                     sum += *score;
                 }
                 let inv = 1.0 / sum;
-                for j in 0..tokens {
-                    let weight = scores[j] * inv;
+                for (score, j) in scores.iter().zip(first..) {
+                    let weight = score * inv;
                     let out_row = &mut out
                         [i * width + h * self.head_dim..i * width + (h + 1) * self.head_dim];
                     for d in 0..self.head_dim {

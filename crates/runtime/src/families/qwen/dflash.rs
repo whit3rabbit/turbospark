@@ -372,6 +372,11 @@ impl RealForwardRunner {
                 return Some(reason);
             }
         }
-        dflash_speculation_blocker(&self.index, &self.arch, self.real_dflash.is_some())
+        // As in `speculation_blocker`: `--kv-bits` leaves an `Auto` drafter
+        // closed.
+        let kv_bits = self.qwen_kv_bits_speculation_blocker();
+        let has_drafter = self.real_dflash.is_some()
+            || (kv_bits.is_some() && super::install_has_dflash(&self.index));
+        dflash_speculation_blocker(&self.index, &self.arch, has_drafter).or(kv_bits)
     }
 }

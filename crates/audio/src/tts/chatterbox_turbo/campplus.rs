@@ -763,57 +763,12 @@ fn cam_forward(layer: &CamLayer, x: &[f32], frames: usize) -> Vec<f32> {
             y[oc * out_frames + t] = acc;
         }
     }
-    // Context: mean over time + segment pooling, then 1x1 relu sigmoid.
-    let mut context = vec![0.0f32; layer.bn_channels];
-    for c in 0..layer.bn_channels {
-        context[c] =
-            h[c * out_frames..(c + 1) * out_frames].iter().sum::<f32>() / out_frames as f32;
-    }
-    // Segment pooling: the reference zero-pads the tail to a whole
-    // number of segments, so every segment mean divides by seg_len.
-    let seg_len = 100;
-    for c in 0..layer.bn_channels {
-        let row = &h[c * out_frames..(c + 1) * out_frames];
-        let mut seg_pool = vec![0.0f32; out_frames];
-        for (s, seg) in row.chunks(seg_len).enumerate() {
-            let mut acc = 0.0f32;
-            for v in seg {
-                acc += v;
-            }
-            // The reference zero-pads the tail segment to seg_len, so
-            // every segment mean divides by the full segment length.
-            let mean = acc / seg_len as f32;
-            seg_pool[s * seg_len..s * seg_len + seg.len()].fill(mean);
-        }
-        context[c] += seg_pool.iter().sum::<f32>() / out_frames as f32;
-    }
-    // context [bn_channels] -> linear1 (bn/2) -> relu -> linear2 (out)
-    // -> sigmoid, broadcast over time.
-    let mid = layer.bn_channels / 2;
-    let mut ctx = vec![0.0f32; mid];
-    for (oc, w_row) in layer
-        .cam_linear1
-        .chunks_exact(layer.bn_channels)
-        .enumerate()
-    {
-        let mut acc = layer.cam_linear1_bias[oc];
-        for (ic, w) in w_row.iter().enumerate() {
-            acc += w * context[ic];
-        }
-        ctx[oc] = acc.max(0.0);
-    }
-    let mut m = vec![0.0f32; layer.out_channels];
-    for (oc, w_row) in layer.cam_linear2.chunks_exact(mid).enumerate() {
-        let mut acc = layer.cam_linear2_bias[oc];
-        for (ic, w) in w_row.iter().enumerate() {
-            acc += w * ctx[ic];
-        }
-        m[oc] = 1.0 / (1.0 + (-acc).exp());
-    }
-    for (oc, m_value) in m.iter().enumerate() {
-        for t in 0..out_frames {
-            y[oc * out_frames + t] *= m_value;
-        }
-    }
+    crate::tts::chatterbox::campplus::apply_cam_gate(
+        &mut y,
+        &h,
+        out_frames,
+        (&layer.cam_linear1, &layer.cam_linear1_bias),
+        (&layer.cam_linear2, &layer.cam_linear2_bias),
+    );
     y
 }

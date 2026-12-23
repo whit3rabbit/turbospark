@@ -639,13 +639,26 @@ impl Encoder {
                 why: "FireRedASR2 FBANK shape does not match the configured 80-bin input".into(),
             });
         }
+        // The reference's relative position table has no entry past this
+        // limit. Checked before the convolutions and the quadratic attention
+        // so an over-long clip is refused at once.
+        let rows = subsampled_rows(frames);
+        if rows > config.encoder_position_limit {
+            return Err(SpeechError::Input {
+                why: format!(
+                    "audio needs {rows} FireRedASR2 encoder rows of 40 ms, the limit is {}; \
+                     split the audio",
+                    config.encoder_position_limit
+                ),
+            });
+        }
         let mut padded = vec![0.0; (frames + 6) * config.input_dim];
         padded[..features.len()].copy_from_slice(features);
         let (first, first_rows, first_width) =
             self.conv1.forward(&padded, frames + 6, config.input_dim);
         let (second, second_rows, second_width) =
             self.conv2.forward(&first, first_rows, first_width);
-        let rows = second_rows;
+        debug_assert_eq!(rows, second_rows);
         let mut flattened = vec![0.0; rows * SUBSAMPLE_CHANNELS * second_width];
         for row in 0..rows {
             for channel in 0..SUBSAMPLE_CHANNELS {
@@ -688,6 +701,13 @@ impl Encoder {
     }
 }
 
+/// Encoder rows the two unpadded stride-2 convolutions leave for `frames`
+/// FBANK frames, six of padding included.
+fn subsampled_rows(frames: usize) -> usize {
+    let halve = |rows: usize| (rows - SUBSAMPLE_KERNEL) / 2 + 1;
+    halve(halve(frames + 6))
+}
+
 fn relative_positions(rows: usize, width: usize) -> Vec<f32> {
     let count = rows * 2 - 1;
     let mut output = vec![0.0; count * width];
@@ -716,8 +736,9 @@ fn relative_index(rows: usize, query: usize, key: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::{
-        dot, ops, raw_tensor_name, relative_index, relative_positions, to_head_major, LayerNorm,
-        Linear, RelativeAttention, LAYER_NORM_EPS,
+        dot, ops, raw_tensor_name, relative_index, relative_positions, subsampled_rows,
+        to_head_major, Conv2d, Encoder, FireRedAsr2Config, LayerNorm, Linear, RelativeAttention,
+        SpeechError, LAYER_NORM_EPS, SUBSAMPLE_CHANNELS, SUBSAMPLE_KERNEL,
     };
 
     #[test]
@@ -736,6 +757,53 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![Some(1), Some(2), Some(3), Some(4)]
         );
+    }
+
+    #[test]
+    fn audio_past_the_position_limit_is_refused_before_the_encoder_runs() {
+        const WIDTH: usize = 2;
+        const BINS: usize = 7;
+        let conv = |input: usize| Conv2d {
+            weight: vec![0.0; SUBSAMPLE_CHANNELS * input * SUBSAMPLE_KERNEL * SUBSAMPLE_KERNEL],
+            bias: vec![0.0; SUBSAMPLE_CHANNELS],
+            input,
+            output: SUBSAMPLE_CHANNELS,
+            kernel_h: SUBSAMPLE_KERNEL,
+            kernel_w: SUBSAMPLE_KERNEL,
+            stride: 2,
+        };
+        let encoder = Encoder {
+            config: FireRedAsr2Config {
+                input_dim: BINS,
+                vocab_size: 8,
+                model_dim: WIDTH,
+                start_token: 3,
+                end_token: 4,
+                pad_token: 2,
+                encoder_layers: 0,
+                encoder_heads: 1,
+                encoder_kernel: 33,
+                encoder_position_limit: 2,
+                decoder_layers: 0,
+                decoder_heads: 1,
+                decoder_position_limit: 5000,
+            },
+            conv1: conv(1),
+            conv2: conv(SUBSAMPLE_CHANNELS),
+            subsample_projection: Linear::new(
+                vec![0.0; WIDTH * SUBSAMPLE_CHANNELS],
+                None,
+                SUBSAMPLE_CHANNELS,
+                WIDTH,
+            ),
+            layers: Vec::new(),
+        };
+        let run = |frames: usize| encoder.forward(&vec![0.0; frames * BINS], frames, false);
+        assert_eq!(run(8).map(|output| output.rows).ok(), Some(2));
+        assert!(matches!(run(9), Err(SpeechError::Input { .. })));
+        // The pinned limit of 5000 rows is exactly 200 s of 10 ms frames.
+        assert_eq!(subsampled_rows(20_000), 5000);
+        assert_eq!(subsampled_rows(20_001), 5001);
     }
 
     struct Rng(u64);

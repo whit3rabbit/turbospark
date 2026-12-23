@@ -128,8 +128,15 @@ pub fn extract_caption(caption: &str) -> String {
         let start = after + nl + 1;
         // `(.*?)(?:\n\s*#\s*Metas|$)`: the earliest terminator wins.
         let mut end = caption.len();
+        let mut next = start;
         for (p, _) in caption[start..].match_indices('\n') {
+            // Every newline of one blank run reaches the same `q`, so only
+            // the first is worth scanning.
+            if start + p < next {
+                continue;
+            }
             let q = skip_ws(caption, start + p + 1);
+            next = q;
             if caption[q..].starts_with('#') {
                 let r = skip_ws(caption, q + 1);
                 if caption[r..].starts_with("Metas") {

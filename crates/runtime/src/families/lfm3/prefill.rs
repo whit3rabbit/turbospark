@@ -527,8 +527,11 @@ impl RealForwardRunner {
         self.phases.final_cb_gpu_nanos += (split.finish(pass)? * 1e9) as u64;
         self.phases.final_wait_nanos += t_wait.elapsed().as_nanos() as u64;
         self.kv.advance_by(m);
+        // A chunk that does not end the prompt still runs the head on its last
+        // token, and the capture wants the prompt's.
+        let skip_head = !want_head || !self.prefill_chunk_is_final;
         if let Some(capture) = self.resid_capture.as_mut() {
-            capture.record_pass(start_position + m - 1, !want_head);
+            capture.record_pass(start_position + m - 1, skip_head);
         }
 
         if !want_head {

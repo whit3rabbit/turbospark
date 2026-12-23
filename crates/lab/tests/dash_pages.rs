@@ -466,3 +466,84 @@ async fn the_loopback_router_refuses_a_foreign_host() {
     assert_eq!(r.status(), StatusCode::OK);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn params(pairs: &[(&str, &str)]) -> Params {
+    Params::from_query(
+        &pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    )
+}
+
+#[test]
+fn the_sweeps_page_applies_its_chip_filter() {
+    let dir = lab_dir();
+    // The chip comes from a run's own record file inside the lab dir.
+    for (exp, chip) in [("exp-a", "M4"), ("exp-b", "M2")] {
+        let record = dir.join(exp).join("runs").join("chip.json");
+        std::fs::write(&record, json!({"provenance": {"chip": chip}}).to_string()).unwrap();
+        append_line(
+            &dir,
+            exp,
+            json!({"id": "1793000003000-1-0", "kind": "run", "ts_ms": 1793000003000u64,
+                "schema": "tslab/1", "arm": "plain", "round": 1, "warmup": false, "status": "ok",
+                "eligible": true, "reasons": [], "family": "qwen35",
+                "run_id": "1793000003000-1-0", "record": record.display().to_string()})
+            .to_string(),
+        );
+    }
+    append_line(
+        &dir,
+        "exp-b",
+        json!({"id": "1793000003001-1-1", "kind": "sweep", "ts_ms": 1793000003001u64,
+            "schema": "tslab/1", "sweep_id": "slots", "family": "qwen35", "model": "/x/q.gturbo",
+            "baseline": {"name": "plain"}, "metric": "decode_tok_s", "floor": 0.02,
+            "candidates": [], "best": null, "stopped": null})
+        .to_string(),
+    );
+    let ix = LabIndex::build(&dir);
+    let shown = |p: &Params| {
+        let html = pages::sweeps_page(&ix, p);
+        (
+            html.contains("href=\"/record/exp-a/"),
+            html.contains("href=\"/record/exp-b/"),
+        )
+    };
+    assert_eq!(shown(&Params::default()), (true, true));
+    assert_eq!(shown(&params(&[("chip", "M4")])), (true, false));
+    assert_eq!(shown(&params(&[("chip", "M2")])), (false, true));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_compare_board_sorts_by_its_headers() {
+    let dir = lab_dir();
+    // Newer than exp-a's +60% verdict, and smaller.
+    append_line(
+        &dir,
+        "exp-b",
+        json!({"id": "1793000004000-1-0", "kind": "verdict", "ts_ms": 1793000004000u64,
+            "schema": "tslab/1", "model": "/x/q.gturbo", "family": "qwen35",
+            "metric": "decode_tok_s", "baseline": {"name": "plain"},
+            "candidate": {"name": "small"},
+            "verdict": {"verdict": "win", "median": 0.1, "ci_low": 0.05, "ci_high": 0.2,
+                        "pairs": 3, "improvements": [0.05, 0.1, 0.2], "min_effect": 0.02},
+            "null_floor": 0.01})
+        .to_string(),
+    );
+    let ix = LabIndex::build(&dir);
+    let small_first = |extra: &[(&str, &str)]| {
+        let mut q = vec![("exp", "exp-a,exp-b")];
+        q.extend(extra);
+        let html = pages::compare_page(&ix, &params(&q));
+        let at = |s: &str| html.find(s).unwrap_or_else(|| panic!("no {s}"));
+        at("plain vs small") < at("plain vs mtp2")
+    };
+    assert!(small_first(&[]), "unsorted is newest first");
+    assert!(small_first(&[("sort", "median"), ("dir", "asc")]));
+    assert!(!small_first(&[("sort", "median"), ("dir", "desc")]));
+    assert!(small_first(&[("sort", "ts"), ("dir", "desc")]));
+    assert!(!small_first(&[("sort", "ts"), ("dir", "asc")]));
+    let _ = std::fs::remove_dir_all(&dir);
+}

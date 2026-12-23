@@ -17,7 +17,7 @@
 use serde_json::Value;
 use turbospark_model_io::safetensors::SafetensorsFile;
 
-use crate::fft::{ComplexF32, RealFftPlan};
+use crate::fft::{ComplexF32, ComplexFftPlan};
 use crate::{Result, SpeechError};
 
 use super::super::voxcpm::audio_vae::{
@@ -135,38 +135,52 @@ impl AudioVaeConfig {
     }
 }
 
+/// Longest clip [`fourier_resample`] takes: 87 s at 48 kHz. Bluestein's
+/// tables reach four points per sample there, about 450 MB in all.
+const MAX_RESAMPLE_LEN: usize = 1 << 22;
+
 /// The `scipy.signal.resample` Fourier resample the reference applies
 /// to array inputs before encoding. With `s_fac = len / num` and
-/// `m = min(num, len)`: truncate the rfft to `m/2 + 1` bins, double
-/// the new-length Nyquist bin when `m` is even and `num != len` (the
-/// unpaired-bin correction), inverse-transform at the new length, and
-/// divide by `s_fac`.
+/// `m = min(num, len)`: keep `m/2 + 1` bins of the spectrum, correct the
+/// unpaired bin when `m` is even and `num != len` (doubled going down,
+/// halved going up), inverse-transform at the new length, and divide by
+/// `s_fac`. A clip has any length, so both transforms are complex ones:
+/// the real plan takes only even sizes and stops at a frontend's scale.
 pub(crate) fn fourier_resample(x: &[f32], num: usize) -> Result<Vec<f32>> {
-    let plan = RealFftPlan::new(x.len()).map_err(|e| SpeechError::Audio(e.to_string()))?;
-    let spectrum = plan
-        .forward(x)
-        .map_err(|e| SpeechError::Audio(e.to_string()))?;
-    let m = num.min(x.len());
-    let kept_bins = m / 2 + 1;
-    let mut kept = spectrum[..kept_bins.min(spectrum.len())].to_vec();
-    if m % 2 == 0 && num != x.len() {
-        let nyquist = m / 2;
-        if let Some(bin) = kept.get_mut(nyquist) {
-            // The unpaired-bin correction doubles the REAL part; the
-            // imaginary part is unobservable to numpy's irfft but the
-            // shared real-IFFT plan reads it, so it is zeroed.
-            *bin = ComplexF32::new(bin.re * 2.0, 0.0);
-        }
+    let len = x.len();
+    if len == 0 || num == 0 {
+        return Err(SpeechError::Input {
+            why: format!("cannot resample {len} samples to {num}"),
+        });
     }
-    let out_plan = RealFftPlan::new(num).map_err(|e| SpeechError::Audio(e.to_string()))?;
-    let mut out = out_plan
-        .inverse(&kept)
-        .map_err(|e| SpeechError::Audio(e.to_string()))?;
-    let s_fac = x.len() as f32 / num as f32;
-    for value in &mut out {
-        *value /= s_fac;
+    if len.max(num) > MAX_RESAMPLE_LEN {
+        return Err(SpeechError::Input {
+            why: format!("audio of {len} samples is over the {MAX_RESAMPLE_LEN}-sample limit"),
+        });
     }
-    Ok(out)
+    let audio_error = |e: crate::error::AudioError| SpeechError::Audio(e.to_string());
+    let input: Vec<ComplexF32> = x.iter().map(|&v| ComplexF32::new(v, 0.0)).collect();
+    let spectrum = ComplexFftPlan::new(len)
+        .and_then(|plan| plan.forward(&input))
+        .map_err(audio_error)?;
+    let m = num.min(len);
+    let mut kept = vec![ComplexF32::default(); num];
+    kept[..m / 2 + 1].copy_from_slice(&spectrum[..m / 2 + 1]);
+    if m % 2 == 0 && num != len {
+        let bin = &mut kept[m / 2];
+        let factor = if num < len { 2.0 } else { 0.5 };
+        *bin = ComplexF32::new(bin.re * factor, bin.im * factor);
+    }
+    // The other half mirrors the first. An unpaired Nyquist bin keeps its
+    // imaginary part, which only reaches the imaginary output dropped below.
+    for k in 1..num.div_ceil(2) {
+        kept[num - k] = kept[k].conj();
+    }
+    let out = ComplexFftPlan::new(num)
+        .and_then(|plan| plan.inverse(&kept))
+        .map_err(audio_error)?;
+    let s_fac = len as f32 / num as f32;
+    Ok(out.iter().map(|v| v.re / s_fac).collect())
 }
 
 /// `SampleRateConditionLayer` (`scale_bias` only; the `add`, `concat`,

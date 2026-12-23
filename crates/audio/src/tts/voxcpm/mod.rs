@@ -401,6 +401,13 @@ impl Model {
     /// row-major; the input is left-padded to the
     /// `patch_size * hop_length` grid like the reference.
     pub fn encode_prompt_audio(&mut self, audio: &[f32]) -> Result<(usize, Vec<f32>)> {
+        // No samples need no padding, so they would encode to zero rows and
+        // leave the prompt without the last row it conditions on.
+        if audio.is_empty() {
+            return Err(SpeechError::Input {
+                why: "reference audio cannot be empty".into(),
+            });
+        }
         let patch = self.config.patch_size;
         let feat = self.config.feat_dim;
         let patch_len = patch * self.audio_vae.hop_length();

@@ -33,6 +33,7 @@ NVIDIA Sortformer speaker diarization with offline and streaming profiles, mel f
 
 ## Invariants
 - Bad config or tensor shapes surface as `SpeechError` (Audio, BadConfig, Input, Tensor, Unsupported) at load or call time, not as panics [mod.rs:load].
+- A sequence past the positional table is `SpeechError::Input`, checked before the encoder runs [mod.rs:check_positions]. `forward` and `streaming_step` return `Result` for this.
 - Inference is CPU f32 over host `Vec<f32>` buffers; no GPU state is held here.
 
 ## Side Effects

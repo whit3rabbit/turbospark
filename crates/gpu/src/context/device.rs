@@ -454,6 +454,13 @@ impl MetalContext {
         self.faults.inject_after(checks);
     }
 
+    /// Test hook: how many committed passes this context has dropped without
+    /// a wait. Each one leaves the GPU running on memory its owner may free.
+    #[doc(hidden)]
+    pub fn passes_dropped_unwaited(&self) -> u64 {
+        self.faults.parked()
+    }
+
     /// Records the outcome of a raw command buffer that was waited on.
     pub(crate) fn check_completed(&self, command_buffer: &metal::CommandBufferRef) {
         // The record carries it; these callers have no `Result` to return.

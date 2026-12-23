@@ -890,8 +890,12 @@ impl MossFormer2Se {
                         why: "weight descriptor missing".to_string(),
                     })?;
             // Plain weights are [out, 1, in] (MLX 1-D conv layout) or
-            // [out, in]; quantized weights dequantize to [out, in].
+            // [out, in]; quantized weights dequantize to [out, in], but their
+            // descriptor counts packed U32 words per row, not inputs.
             let (out_dim, in_dim) = match desc.shape.len() {
+                2 if quant::is_quantized(file, &resolve_base(name)) => {
+                    (desc.shape[0], weight.len() / desc.shape[0])
+                }
                 2 => (desc.shape[0], desc.shape[1]),
                 3 if desc.shape[1] == 1 => (desc.shape[0], desc.shape[2]),
                 _ => {
@@ -1406,7 +1410,9 @@ impl MossFormer2Se {
     }
 
     /// Reference segmented path: 4 s windows at 75 % stride, discarding
-    /// `(window - stride) / 2` samples at each segment edge.
+    /// `(window - stride) / 2` samples at each segment edge. Unlike the
+    /// reference, every input is padded past its last window, because that
+    /// window's discarded tail would stay silent.
     fn decode_segmented(
         &self,
         scaled: &[f32],
@@ -1416,9 +1422,9 @@ impl MossFormer2Se {
         let stride = window_size * 3 / 4;
         let mut audio = scaled.to_vec();
         let t = audio.len();
-        if t < window_size + stride {
+        if t < window_size {
             audio.resize(window_size + stride, 0.0);
-        } else if (t - window_size) % stride != 0 {
+        } else {
             let padding = t - (t - window_size) / stride * stride;
             audio.resize(t + padding, 0.0);
         }
@@ -1467,7 +1473,9 @@ impl MossFormer2Se {
         let mut output = vec![0.0f32; original_len];
         let mut current = 0usize;
         let mut is_first = true;
-        let passes = original_len.div_ceil(stride);
+        // The full chunks, then one partial for whatever they leave.
+        let full = (original_len - chunk_samples) / stride + 1;
+        let passes = full + usize::from(full * stride < original_len);
         let mut done = 0usize;
         while current < original_len {
             step(progress, done, passes)?;
@@ -1489,6 +1497,9 @@ impl MossFormer2Se {
                 );
             }
             is_first = false;
+            if end - current < chunk_samples {
+                break;
+            }
             current += stride;
         }
         step(progress, done, passes)?;

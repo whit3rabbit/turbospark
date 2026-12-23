@@ -105,6 +105,9 @@ impl Attention {
         let mut scores = vec![0.0f32; self.context];
 
         for block in 0..blocks {
+            // The zero-padded keys still have a positional score, so the
+            // reference masks them.
+            let valid_keys = (rows - block * self.context).min(self.context);
             for head in 0..self.heads {
                 for query_pos in 0..self.context {
                     let query_row = block * self.context + query_pos;
@@ -127,6 +130,7 @@ impl Attention {
                         }
                         scores[key_pos] = content * scale + position * scale;
                     }
+                    scores[valid_keys..].fill(f32::MIN);
                     ops::softmax_row(&mut scores);
                     let out_start = query_row * self.hidden + head * self.head_dim;
                     for dim in 0..self.head_dim {
@@ -384,12 +388,17 @@ impl Encoder {
         features: &[f32],
         rows: usize,
         config: &GraniteSpeech5Config,
-    ) -> Vec<usize> {
+    ) -> Result<Vec<usize>> {
         let mut hidden = self.input.forward(features, rows);
         let mut sequence_len = rows;
         let midpoint = self.layers.len() / 2;
         for (index, layer) in self.layers.iter().enumerate() {
             (hidden, sequence_len) = layer.forward(&hidden, sequence_len);
+            if sequence_len == 0 {
+                return Err(SpeechError::Input {
+                    why: format!("audio is too short: {rows} feature rows subsample to none"),
+                });
+            }
             if index + 1 == midpoint {
                 apply_midpoint_conditioning(
                     &self.output,
@@ -400,7 +409,12 @@ impl Encoder {
                 );
             }
         }
-        collapse_final_logits(&self.output, &hidden, sequence_len, config.pad_token_id)
+        Ok(collapse_final_logits(
+            &self.output,
+            &hidden,
+            sequence_len,
+            config.pad_token_id,
+        ))
     }
 }
 
@@ -479,10 +493,118 @@ fn load_tensor(file: &SafetensorsFile, name: &str, expected_shape: &[usize]) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_midpoint_conditioning, collapse_final_logits};
-    use crate::models::stt::granite_speech5_ctc::ctc_collapse;
+    use super::{apply_midpoint_conditioning, collapse_final_logits, Attention, Encoder};
+    use crate::models::stt::granite_speech5_ctc::{
+        ctc_collapse, frontend::compute_features, GraniteSpeech5Config,
+    };
     use crate::nn::Linear;
     use crate::ops;
+    use crate::stt::ramp_checkpoint::{assert_close, ramp, ramp_checkpoint};
+
+    fn tiny_config() -> GraniteSpeech5Config {
+        GraniteSpeech5Config {
+            vocab_size: 5,
+            pad_token_id: 0,
+            hidden_size: 4,
+            intermediate_size: 6,
+            num_hidden_layers: 3,
+            num_attention_heads: 2,
+            num_mel_bins: 80,
+            head_dim: 2,
+            context_size: 4,
+            conv_expansion_factor: 2,
+            conv_kernel_size: 7,
+            max_position_embeddings: 6,
+            subsample_layers: vec![0, 1],
+        }
+    }
+
+    fn attention_tensors(prefix: &str) -> Vec<(String, Vec<usize>)> {
+        vec![
+            (format!("{prefix}.q_proj.weight"), vec![4, 4]),
+            (format!("{prefix}.k_proj.weight"), vec![4, 4]),
+            (format!("{prefix}.v_proj.weight"), vec![4, 4]),
+            (format!("{prefix}.o_proj.weight"), vec![4, 4]),
+            (format!("{prefix}.o_proj.bias"), vec![4]),
+            (format!("{prefix}.rel_pos_emb.weight"), vec![13, 2]),
+        ]
+    }
+
+    /// Goldens from `scripts/generate_stt_tiny_parity.py`. Seven rows at
+    /// context 4 leave one padded key in the second block.
+    #[test]
+    fn attention_masks_the_padded_keys_like_the_pinned_reference() {
+        let file = ramp_checkpoint(&attention_tensors("attn"));
+        let attention = Attention::load(&file, "attn", &tiny_config()).unwrap();
+        let actual = attention.forward(&ramp("input", 7 * 4), 7);
+        let expected = [
+            [-0.435_279_5, -0.482_130_8, -0.465_651_8, -0.282_696_6],
+            [-0.554_675_2, -0.463_336_5, -0.342_847_9, -0.279_221_3],
+            [-0.547_963_7, -0.429_166_9, -0.343_362_8, -0.313_484_3],
+            [-0.511_545_4, -0.502_882_3, -0.393_149, -0.248_797_3],
+            [-0.383_106, -0.508_696_3, -0.522_642_7, -0.266_466_1],
+            [-0.537_016_5, -0.505_613_3, -0.368_173_1, -0.241_537_1],
+            [-0.569_630_7, -0.442_517_7, -0.324_116_9, -0.296_643_4],
+        ];
+        assert_close(&actual, expected.as_flattened(), 1e-5, "attention");
+    }
+
+    /// Two subsampling layers need four stacked rows. 300 samples give one
+    /// and 1119 give three; 1120 give the first clip with an output row.
+    #[test]
+    fn clips_that_subsample_to_nothing_are_refused() {
+        let config = tiny_config();
+        let mut tensors = vec![];
+        let mut affine = |name: String, input: usize, output: usize| {
+            tensors.push((format!("{name}.weight"), vec![output, input]));
+            tensors.push((format!("{name}.bias"), vec![output]));
+        };
+        affine("encoder.input_linear".into(), 320, 4);
+        affine("encoder.out".into(), 4, 5);
+        affine("encoder.out_mid".into(), 5, 4);
+        for layer in 0..3 {
+            let prefix = format!("encoder.layers.{layer}");
+            for name in ["feed_forward1", "feed_forward2"] {
+                affine(format!("{prefix}.{name}.linear1"), 4, 6);
+                affine(format!("{prefix}.{name}.linear2"), 6, 4);
+            }
+            affine(format!("{prefix}.conv.pointwise_lin1"), 4, 16);
+            affine(format!("{prefix}.conv.pointwise_lin2"), 8, 4);
+        }
+        for layer in 0..3 {
+            let prefix = format!("encoder.layers.{layer}");
+            tensors.extend(attention_tensors(&format!("{prefix}.self_attn")));
+            tensors.push((
+                format!("{prefix}.conv.depthwise_conv.weight"),
+                vec![8, 1, 7],
+            ));
+            for name in ["weight", "bias", "running_mean", "running_var"] {
+                tensors.push((format!("{prefix}.conv.norm.{name}"), vec![8]));
+            }
+            for name in [
+                "norm_feed_forward1",
+                "norm_self_att",
+                "norm_conv",
+                "norm_feed_forward2",
+                "norm_out",
+            ] {
+                tensors.push((format!("{prefix}.{name}.weight"), vec![4]));
+                tensors.push((format!("{prefix}.{name}.bias"), vec![4]));
+            }
+        }
+        let encoder = Encoder::load(&ramp_checkpoint(&tensors), &config).unwrap();
+        let run = |samples: usize| {
+            let (features, rows) = compute_features(&ramp("input", samples), 80).unwrap();
+            encoder.forward(&features, rows, &config)
+        };
+        for samples in [300, 1119] {
+            assert!(
+                matches!(run(samples), Err(crate::SpeechError::Input { .. })),
+                "{samples} samples"
+            );
+        }
+        assert!(run(1120).is_ok());
+    }
 
     #[test]
     fn midpoint_conditioning_matches_full_probabilities_across_batches() {

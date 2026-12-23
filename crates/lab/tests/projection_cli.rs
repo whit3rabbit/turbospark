@@ -113,7 +113,8 @@ fn a_projection_is_calibrated_against_the_verdict_that_followed() {
             == 1
     );
 
-    // A verdict that agrees (a run-experiment `confirm` shape), then one that
+    // A verdict that agrees (an old `confirm` shape, which names no metric, so
+    // `--metric` must), then one that
     // does not (a `tslab ab` verdict, a loss).
     put(
         &lab,
@@ -133,6 +134,8 @@ fn a_projection_is_calibrated_against_the_verdict_that_followed() {
         "proj",
         "--verdict",
         "agrees",
+        "--metric",
+        "decode_tok_s",
         "--experiment",
         "cal",
     ]))
@@ -212,4 +215,119 @@ fn a_projection_is_calibrated_against_the_verdict_that_followed() {
     ]))
     .is_err());
     let _ = std::fs::remove_dir_all(&lab);
+}
+
+/// `tslab` against its own lab directory: the lib calls above share one
+/// process-wide variable, so these run the binary instead.
+#[cfg(target_os = "macos")]
+fn tslab(lab: &std::path::Path, args: &[&str]) -> (bool, String) {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_tslab"))
+        .args(args)
+        .env("TURBOSPARK_LAB_DIR", lab)
+        .output()
+        .expect("run tslab");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.success(), text)
+}
+
+#[cfg(target_os = "macos")]
+fn scratch_lab(tag: &str) -> std::path::PathBuf {
+    let lab = std::env::temp_dir().join(format!("tslab-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&lab);
+    lab
+}
+
+/// One experiment holding MTP and DFlash2 rounds at the same width (what
+/// `new-family` writes) must not price a round from the median of both.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_round_base_from_two_drafters_is_refused_until_one_is_named() {
+    let lab = scratch_lab("round-sources");
+    for (exp, ms) in [("runtime", 0.10), ("baked", 0.04)] {
+        put(
+            &lab,
+            exp,
+            "kernel_curve",
+            json!({"bench": "gdn_delta", "case": "gdn", "eligible": true, "result": gdn_curve(ms)}),
+        );
+    }
+    for (drafter, ms) in [("mtp", 60.0), ("dflash", 120.0)] {
+        put(
+            &lab,
+            "rounds",
+            "round_cost",
+            json!({"width": 8, "block": 7, "flags": "default", "eligible": true,
+                   "ms_per_round": ms, "drafter": drafter, "model": "m",
+                   "manifest_sha256": "0123456789abcdef", "phases": {"verify": ms}}),
+        );
+    }
+    let project = [
+        "project",
+        "--knob",
+        "gdn_dk128",
+        "--default-from",
+        "runtime",
+        "--mode-from",
+        "baked",
+        "--x",
+        "8",
+        "--round-from",
+        "rounds",
+        "--width",
+        "8",
+    ];
+    let (ok, text) = tslab(&lab, &project);
+    assert!(!ok, "{text}");
+    assert!(text.contains("mtp") && text.contains("dflash"), "{text}");
+    let mut one = project.to_vec();
+    one.extend(["--round-source", "dflash"]);
+    let (ok, text) = tslab(&lab, &one);
+    assert!(ok, "{text}");
+    let recs = Ledger::open(&lab.join("projection"))
+        .unwrap()
+        .of_kind("projection")
+        .unwrap();
+    assert_eq!(recs.last().unwrap()["projection"]["base"]["ms"], 120.0);
+    std::fs::remove_dir_all(&lab).unwrap();
+}
+
+/// A verdict record that names no metric must not be read as a throughput:
+/// a 2x speedup is +50% as time and +100% as throughput.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_verdict_without_a_metric_asks_for_one() {
+    let lab = scratch_lab("calibrate-metric");
+    put(
+        &lab,
+        "proj",
+        "projection",
+        json!({"bench": "b", "projection": {"floor": 0.02, "improvement_throughput": 1.0,
+               "improvement_time": 0.5}}),
+    );
+    put(
+        &lab,
+        "exp",
+        "experiment",
+        json!({"decision": "keep_pending_confirm", "verdict": {"median": 0.5}}),
+    );
+    let calibrate = ["calibrate", "--projection", "proj", "--verdict", "exp"];
+    let (ok, text) = tslab(&lab, &calibrate);
+    assert!(!ok, "{text}");
+    assert!(text.contains("--metric"), "{text}");
+    let mut named = calibrate.to_vec();
+    named.extend(["--metric", "prefill_s"]);
+    let (ok, text) = tslab(&lab, &named);
+    assert!(ok, "{text}");
+    let recs = Ledger::open(&lab.join("calibration"))
+        .unwrap()
+        .of_kind("calibration")
+        .unwrap();
+    assert_eq!(recs.len(), 1);
+    assert_eq!(recs[0]["metric"], "prefill_s");
+    assert_eq!(recs[0]["calibration"]["miss"], false);
+    std::fs::remove_dir_all(&lab).unwrap();
 }

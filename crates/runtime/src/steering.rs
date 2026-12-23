@@ -161,21 +161,16 @@ pub(crate) struct LayerSteer {
 /// the end of the buffer entirely.
 ///
 /// So the buffer is `num_layers * vector_count * MAX_STEER_ROWS` and each
-/// (layer, vector) pair owns a block. The batched driver REFUSES a wider
+/// (layer, vector) pair owns a block. `encode_steering` REFUSES a wider
 /// block by name rather than truncating it: a row left unsteered inside a
 /// steered block is a token drawn from a different model than its
 /// neighbours, which is fluent, wrong, and invisible in every downstream
-/// number.
+/// number. A caller with more rows (a Steel prefill micro-batch has 64)
+/// steers them in slices of this size.
 ///
-/// **It is the batched INT4 GEMM's own cap rather than an independent number,
-/// and that is what makes the refusal a BACKSTOP that cannot currently
-/// fire.** `gpu::MAX_BATCH_ROWS` bounds the block for an unrelated reason (its
-/// accumulators are a per-thread register array), so a wider block is already
-/// refused one level down, by name, before any layer is steered. Writing 16
-/// here instead would be two independent constants that happen to agree --
-/// and if the kernel's ever rose, the coefficient buffer would silently stop
-/// being wide enough for the blocks the engine now accepts. Sized from the
-/// thing that decides, so they cannot drift apart.
+/// It is the batched INT4 GEMM's own cap (`gpu::MAX_BATCH_ROWS`), so a
+/// speculative verify, whose block that kernel bounds, always fits in one
+/// dispatch and the two limits cannot drift apart.
 pub const MAX_STEER_ROWS: usize = gpu::MAX_BATCH_ROWS;
 
 /// The GPU-side steering state, built at open.

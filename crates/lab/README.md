@@ -46,7 +46,7 @@ target/release/tslab serve --open
 | `run-experiment` | The autoresearch loop entry: diff check, worker build, required tests, gates, paired A/B, `DECISION:`. |
 | `confirm` | The held-out `confirm_workload` pass after a `keep_pending_confirm` verdict. |
 | `kernel` | Kernel benches derived from the install's own shapes; `--list` shows the registered benches. |
-| `hash-diff` | Exit 3 when any hashed bench output changed between two experiments. |
+| `hash-diff` | Exit 3 when any hashed bench output changed between two experiments, 4 when baseline points were not there to compare. |
 | `project` | Price a kernel mode from bench curves before any model run (no GPU work). |
 | `calibrate` | Join a projection to the verdict that followed; `--all` lists every miss and the bias. |
 | `tree-replay` | Tree-verify acceptance replay for the MTP and DFlash drafters. |

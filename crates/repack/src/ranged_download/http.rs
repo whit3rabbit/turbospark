@@ -159,6 +159,16 @@ struct CachedRedirect {
     expires_at: Instant,
 }
 
+/// The content hash an origin or a store gave for a file.
+#[derive(Clone, PartialEq)]
+enum SourceTag {
+    /// `X-Linked-ETag` from the Hub's redirect: the file's own hash, the same
+    /// whichever store the redirect names.
+    Linked(String),
+    /// The `ETag` of the response that carried the bytes.
+    Stored(String),
+}
+
 pub struct HttpRangeSource {
     url: String,
     client: reqwest::blocking::Client,
@@ -179,6 +189,12 @@ pub struct HttpRangeSource {
     /// nothing else compares them to the file, so this is what `read_range`
     /// holds a declared range against before allocating for it.
     source_len: OnceLock<u64>,
+    /// What identified the file on the first response. A floating revision
+    /// can be re-uploaded during a walk, and mixing two uploads gives a
+    /// complete install of garbage. See [`Self::check_same_source`].
+    source_tag: OnceLock<SourceTag>,
+    /// [`CHUNK_DEADLINE`], which tests shorten.
+    chunk_deadline: Duration,
     /// Cached unauthenticated CDN redirect target (e.g. Xet CloudFront
     /// presigned URL). Skips repeated 302 round trips through `huggingface.co`
     /// on subsequent ranges and refreshes automatically if expired or rejected.
@@ -192,15 +208,19 @@ pub struct HttpRangeSource {
 /// where the allocator fails, which is the abort this exists to stop.
 const UNKNOWN_LENGTH_MAX_RANGE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 
-/// `connect_timeout` bounds the TCP/TLS handshake; `timeout` bounds the
-/// ENTIRE request (reqwest's blocking client has no separate read timeout in
-/// 0.12.28 -- checked in the vendored source -- so this is the only knob
-/// that bounds a stalled read). Sized for one [`MAX_RANGE_BYTES`] chunk: a
-/// slower-than-~110 KB/s edge still fails within the window rather than
-/// hanging indefinitely, and the retry ladder (`RANGE_ATTEMPTS`) is what
-/// recovers from a single slow or dropped chunk.
+/// `connect_timeout` bounds the TCP/TLS handshake. The blocking client's
+/// `timeout` bounds each wait, not the whole request: once for the response
+/// headers, then again for every body read (checked in the vendored reqwest
+/// 0.13.5, `blocking/client.rs` and `blocking/response.rs`). A cancel is only
+/// seen between waits, so this is also how long a cancel can take on a
+/// connection that went silent.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// Bounds one whole chunk, which `READ_TIMEOUT` does not: a peer that sends a
+/// few bytes at a time would never trip it. Sized for one [`MAX_RANGE_BYTES`]
+/// chunk at about 28 KB/s. The retry ladder (`RANGE_ATTEMPTS`) is what
+/// recovers from a single slow or dropped chunk.
+const CHUNK_DEADLINE: Duration = Duration::from_secs(600);
 const MAX_REDIRECTS: usize = 10;
 const DEFAULT_REDIRECT_TTL: Duration = Duration::from_secs(600);
 const MIN_REDIRECT_TTL: Duration = Duration::from_secs(30);
@@ -209,32 +229,32 @@ const REDIRECT_EXPIRY_MARGIN: Duration = Duration::from_secs(60);
 
 fn build_client() -> reqwest::blocking::Client {
     static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            reqwest::blocking::Client::builder()
-                // `http1_only` IS the optimization; [`RANGE_CONCURRENCY`] on its
-                // own is not. Every one of these URLs redirects to the Xet LFS
-                // bridge, which speaks HTTP/2, and reqwest would then multiplex
-                // all the concurrent chunk GETs onto ONE connection -- so one
-                // CloudFront edge, so the one per-edge rate cap, so the
-                // concurrency buys exactly nothing. There is no error and no
-                // warning in that case, only the old wall clock (AGENTS.md
-                // Gotcha 46). HTTP/1.1 forces a connection per in-flight
-                // request, which is what the measurement in
-                // [`RANGE_CONCURRENCY`]'s table was taken over.
-                .http1_only()
-                .pool_max_idle_per_host(RANGE_CONCURRENCY * 2)
-                .connect_timeout(CONNECT_TIMEOUT)
-                .timeout(REQUEST_TIMEOUT)
-                // Redirects are followed manually in `send_range_from_origin`
-                // so the presigned CDN URL can be cached across chunks while
-                // keeping `Authorization` strictly scoped to the origin host.
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                // Matches `Client::new`, which panics on the same failure.
-                .expect("blocking HTTP client")
-        })
-        .clone()
+    CLIENT.get_or_init(|| new_client(READ_TIMEOUT)).clone()
+}
+
+fn new_client(read_timeout: Duration) -> reqwest::blocking::Client {
+    reqwest::blocking::Client::builder()
+        // `http1_only` IS the optimization; [`RANGE_CONCURRENCY`] on its
+        // own is not. Every one of these URLs redirects to the Xet LFS
+        // bridge, which speaks HTTP/2, and reqwest would then multiplex
+        // all the concurrent chunk GETs onto ONE connection -- so one
+        // CloudFront edge, so the one per-edge rate cap, so the
+        // concurrency buys exactly nothing. There is no error and no
+        // warning in that case, only the old wall clock (AGENTS.md
+        // Gotcha 46). HTTP/1.1 forces a connection per in-flight
+        // request, which is what the measurement in
+        // [`RANGE_CONCURRENCY`]'s table was taken over.
+        .http1_only()
+        .pool_max_idle_per_host(RANGE_CONCURRENCY * 2)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(read_timeout)
+        // Redirects are followed manually in `send_range_from_origin`
+        // so the presigned CDN URL can be cached across chunks while
+        // keeping `Authorization` strictly scoped to the origin host.
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        // Matches `Client::new`, which panics on the same failure.
+        .expect("blocking HTTP client")
 }
 
 impl HttpRangeSource {
@@ -248,6 +268,8 @@ impl HttpRangeSource {
             cache_dir: None,
             pinned_identity: None,
             source_len: OnceLock::new(),
+            source_tag: OnceLock::new(),
+            chunk_deadline: CHUNK_DEADLINE,
             resolved_url: RwLock::new(None),
         }
     }
@@ -262,6 +284,8 @@ impl HttpRangeSource {
             cache_dir: None,
             pinned_identity: None,
             source_len: OnceLock::new(),
+            source_tag: OnceLock::new(),
+            chunk_deadline: CHUNK_DEADLINE,
             resolved_url: RwLock::new(None),
         }
     }
@@ -475,7 +499,10 @@ impl HttpRangeSource {
         let range_header = format!("bytes={start}-{end_inclusive}");
         if let Some(cached) = self.cached_redirect_url() {
             match self.send_single_range_request(&cached, &range_header, false) {
-                Ok(response) if response.status().as_u16() == 206 => return Ok(response),
+                Ok(response) if response.status().as_u16() == 206 => {
+                    self.check_same_source(&response, None)?;
+                    return Ok(response);
+                }
                 Ok(response) if throttled_status(response.status().as_u16()) => {
                     return Err(unexpected_status(&response));
                 }
@@ -484,6 +511,10 @@ impl HttpRangeSource {
                     // re-resolve cleanly from the origin URL.
                     self.clear_cached_redirect();
                 }
+            }
+            // The failed request may have used up a whole timeout.
+            if let Some(cancel) = &self.cancel {
+                cancel.checkpoint()?;
             }
         }
         self.send_range_from_origin(&range_header)
@@ -495,6 +526,7 @@ impl HttpRangeSource {
     ) -> Result<reqwest::blocking::Response, DownloadError> {
         let origin_parsed = reqwest::Url::parse(&self.url).ok();
         let mut current_url = self.url.clone();
+        let mut linked = None;
         for hop in 0..=MAX_REDIRECTS {
             let current_parsed = reqwest::Url::parse(&current_url).ok();
             let same_as_origin = match (&origin_parsed, &current_parsed) {
@@ -504,6 +536,7 @@ impl HttpRangeSource {
             let send_auth = same_as_origin && hf_token_allowed_for_url(&current_url);
             let response = self.send_single_range_request(&current_url, range_header, send_auth)?;
             let status = response.status().as_u16();
+            linked = linked.or_else(|| strong_tag(&response, "x-linked-etag"));
             if matches!(status, 301 | 302 | 303 | 307 | 308) {
                 if hop == MAX_REDIRECTS {
                     return Err(DownloadError::Request("too many redirects".into()));
@@ -528,6 +561,7 @@ impl HttpRangeSource {
             if status != 206 {
                 return Err(unexpected_status(&response));
             }
+            self.check_same_source(&response, linked)?;
             // Cache unauthenticated redirect targets (e.g. Xet/CloudFront
             // presigned URLs) so subsequent ranges bypass `huggingface.co`.
             if hop > 0 && !send_auth {
@@ -538,10 +572,25 @@ impl HttpRangeSource {
         Err(DownloadError::Request("too many redirects".into()))
     }
 
-    /// Keeps the file length from a 206's `Content-Range: bytes a-b/total`. A
-    /// missing header or a `*` total leaves it unknown rather than failing:
-    /// the body length check still protects the read itself.
-    fn note_source_len(&self, response: &reqwest::blocking::Response) {
+    /// Keeps the file length from the first 206's `Content-Range: bytes
+    /// a-b/total` and the file's content hash, and refuses a later response
+    /// that disagrees with either. `linked` is the `X-Linked-ETag` met on the
+    /// way to this response.
+    ///
+    /// A missing header or a `*` total leaves that part unknown rather than
+    /// failing: the body length check still protects the read itself. Hashes
+    /// of different kinds are not compared, since the Hub's store names a file
+    /// by its Xet hash and the Hub names it by sha256. A pinned source has its
+    /// own, stricter checks in [`Self::read_chunk`].
+    fn check_same_source(
+        &self,
+        response: &reqwest::blocking::Response,
+        linked: Option<String>,
+    ) -> Result<(), DownloadError> {
+        if self.pinned_identity.is_some() {
+            return Ok(());
+        }
+        let changed = || DownloadError::SourceIdentity("source_unchanged_during_download");
         let total = response
             .headers()
             .get(reqwest::header::CONTENT_RANGE)
@@ -549,8 +598,20 @@ impl HttpRangeSource {
             .and_then(|value| value.rsplit_once('/'))
             .and_then(|(_, total)| total.trim().parse::<u64>().ok());
         if let Some(total) = total {
-            let _ = self.source_len.set(total);
+            if *self.source_len.get_or_init(|| total) != total {
+                return Err(changed());
+            }
         }
+        let tag = linked
+            .map(SourceTag::Linked)
+            .or_else(|| strong_tag(response, "etag").map(SourceTag::Stored));
+        if let Some(tag) = tag {
+            let first = self.source_tag.get_or_init(|| tag.clone());
+            if std::mem::discriminant(first) == std::mem::discriminant(&tag) && *first != tag {
+                return Err(changed());
+            }
+        }
+        Ok(())
     }
 
     fn known_source_len(&self) -> Option<u64> {
@@ -568,8 +629,7 @@ impl HttpRangeSource {
             if let Some(cancel) = &self.cancel {
                 cancel.checkpoint()?;
             }
-            self.note_source_len(&self.send_range(0, 0)?);
-            Ok(())
+            self.send_range(0, 0).map(drop)
         })?;
         Ok(self.known_source_len())
     }
@@ -622,8 +682,8 @@ impl HttpRangeSource {
             return Ok(());
         }
         let end_inclusive = end_exclusive.saturating_sub(1);
+        let started = Instant::now();
         let mut response = self.send_range(start, end_inclusive)?;
-        self.note_source_len(&response);
         if let Some((_, total_bytes, validator)) = &self.pinned_identity {
             if response
                 .content_length()
@@ -668,6 +728,12 @@ impl HttpRangeSource {
         while read < dst.len() {
             if self.cancel.as_ref().is_some_and(CancelFlag::is_cancelled) {
                 return Err(DownloadError::Cancelled);
+            }
+            if started.elapsed() >= self.chunk_deadline {
+                return Err(DownloadError::Request(format!(
+                    "bytes {start}-{end_inclusive} took longer than {} s",
+                    self.chunk_deadline.as_secs_f32()
+                )));
             }
             match response.read(&mut dst[read..]) {
                 Ok(0) => break,
@@ -1084,6 +1150,13 @@ fn unexpected_status(response: &reqwest::blocking::Response) -> DownloadError {
     }
 }
 
+/// A header holding a strong validator. A weak one (`W/"..."`) does not
+/// promise equal bytes.
+fn strong_tag(response: &reqwest::blocking::Response, name: &str) -> Option<String> {
+    let value = response.headers().get(name)?.to_str().ok()?;
+    (!value.starts_with("W/")).then(|| value.to_string())
+}
+
 fn same_origin(a: &reqwest::Url, b: &reqwest::Url) -> bool {
     a.scheme() == b.scheme()
         && a.host_str()
@@ -1301,6 +1374,17 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    /// Partial download files left in `dir`, whatever their process and id.
+    fn partials(dir: &std::path::Path) -> usize {
+        fs::read_dir(dir)
+            .expect("download directory")
+            .filter(|entry| {
+                let name = entry.as_ref().expect("directory entry").file_name();
+                name.to_string_lossy().ends_with(".partial")
+            })
+            .count()
+    }
+
     #[test]
     fn a_cached_complete_file_is_published_from_a_partial_file() {
         let root = temp_dir("file");
@@ -1318,7 +1402,7 @@ mod tests {
             fs::read(&destination).expect("published file"),
             b"complete file"
         );
-        assert!(!root.join(".model.safetensors.partial").exists());
+        assert_eq!(partials(&root), 0, "the partial file was renamed");
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1505,7 +1589,207 @@ mod tests {
         });
         assert_eq!(result, Err(DownloadError::Cancelled));
         assert!(started.elapsed() < Duration::from_secs(8));
+        assert_eq!(partials(&root), 0, "a cancelled download leaves nothing");
         let _ = fs::remove_dir_all(root);
+    }
+
+    fn response(status: &str, headers: &[(&str, String)], body: &[u8]) -> Vec<u8> {
+        let mut out = format!("HTTP/1.1 {status}\r\nConnection: close\r\n");
+        for (name, value) in headers {
+            out.push_str(&format!("{name}: {value}\r\n"));
+        }
+        out.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
+        let mut out = out.into_bytes();
+        out.extend(body);
+        out
+    }
+
+    /// Eight bytes at `range` of a `total`-byte file with this `ETag`.
+    fn eight_bytes(range: &str, total: u64, etag: &str) -> Vec<u8> {
+        let headers = [
+            ("Content-Range", format!("bytes {range}/{total}")),
+            ("ETag", etag.to_string()),
+        ];
+        response("206 Partial Content", &headers, b"weights!")
+    }
+
+    /// Reads the same file twice, the second time after `second` replaced it.
+    fn read_before_and_after(
+        first: (u64, &'static str),
+        second: (u64, &'static str),
+    ) -> Result<Vec<u8>, DownloadError> {
+        let (base, _) = serve(move |_, range| {
+            let (total, etag) = if range.starts_with("0-") {
+                first
+            } else {
+                second
+            };
+            eight_bytes(range, total, etag)
+        });
+        let source = HttpRangeSource::new(format!("{base}/model.gguf"));
+        source.read_range(0, 8).expect("the first range");
+        source.read_range(8, 16)
+    }
+
+    #[test]
+    fn a_file_replaced_during_a_walk_is_refused() {
+        assert!(matches!(
+            read_before_and_after((100, "\"a\""), (101, "\"a\"")),
+            Err(DownloadError::SourceIdentity(_))
+        ));
+        assert!(matches!(
+            read_before_and_after((100, "\"a\""), (100, "\"b\"")),
+            Err(DownloadError::SourceIdentity(_))
+        ));
+        assert!(read_before_and_after((100, "\"a\""), (100, "\"a\"")).is_ok());
+        // A weak validator does not promise equal bytes, so it proves nothing.
+        assert!(read_before_and_after((100, "W/\"a\""), (100, "W/\"b\"")).is_ok());
+    }
+
+    /// The Hub names the file's own hash on its redirect, which is what tells
+    /// a re-upload from the same file served by another store.
+    fn read_through_two_redirects(
+        linked: [&'static str; 2],
+        stored: [&'static str; 2],
+    ) -> Result<Vec<u8>, DownloadError> {
+        let resolved = AtomicU64::new(0);
+        let (base, _) = serve(move |path, range| match (path, range) {
+            ("/cdn/0", "0-7") => eight_bytes(range, 100, stored[0]),
+            ("/cdn/0", _) => status("403 Forbidden"),
+            ("/cdn/1", _) => eight_bytes(range, 100, stored[1]),
+            _ => {
+                let n = resolved.fetch_add(1, Ordering::SeqCst).min(1);
+                let headers = [
+                    ("Location", format!("/cdn/{n}")),
+                    ("X-Linked-ETag", linked[n as usize].to_string()),
+                ];
+                response("302 Found", &headers, b"")
+            }
+        });
+        let source = HttpRangeSource::new(format!("{base}/resolve/main/model.gguf"));
+        source.read_range(0, 8).expect("the first range");
+        source.read_range(8, 16)
+    }
+
+    #[test]
+    fn a_re_resolved_redirect_must_name_the_same_file() {
+        assert!(matches!(
+            read_through_two_redirects(["\"a\"", "\"b\""], ["\"x\"", "\"x\""]),
+            Err(DownloadError::SourceIdentity(_))
+        ));
+        assert!(read_through_two_redirects(["\"a\"", "\"a\""], ["\"x\"", "\"y\""]).is_ok());
+    }
+
+    /// Most ranges of a walk go straight to the redirect target kept from an
+    /// earlier one, and those are held to the same file too.
+    #[test]
+    fn a_file_replaced_behind_a_cached_redirect_is_refused() {
+        let (base, log) = serve(move |path, range| match (path, range) {
+            ("/cdn", "0-7") => eight_bytes(range, 100, "\"a\""),
+            ("/cdn", _) => eight_bytes(range, 101, "\"a\""),
+            _ => response("302 Found", &[("Location", "/cdn".to_string())], b""),
+        });
+        let source = HttpRangeSource::new(format!("{base}/model.gguf"));
+        source.read_range(0, 8).expect("the first range");
+        assert!(matches!(
+            source.read_range(8, 16),
+            Err(DownloadError::SourceIdentity(_))
+        ));
+        assert_eq!(*log.lock().unwrap(), ["/model.gguf", "/cdn", "/cdn"]);
+    }
+
+    #[test]
+    fn a_cancel_during_a_cached_redirect_request_does_not_ask_the_origin_again() {
+        let flag = CancelFlag::new();
+        let fired = flag.clone();
+        let (base, log) = serve(move |path, range| match (path, range) {
+            ("/cdn", "0-7") => eight_bytes(range, 100, "\"a\""),
+            ("/cdn", _) => {
+                fired.cancel();
+                status("403 Forbidden")
+            }
+            _ => response("302 Found", &[("Location", "/cdn".to_string())], b""),
+        });
+        let source = HttpRangeSource::new(format!("{base}/model.gguf")).with_cancel(flag);
+        source.read_range(0, 8).expect("the first range");
+        assert_eq!(source.read_range(8, 16), Err(DownloadError::Cancelled));
+        assert_eq!(*log.lock().unwrap(), ["/model.gguf", "/cdn", "/cdn"]);
+    }
+
+    /// A server that answers with headers for eight bytes, then sends one
+    /// byte per `pause` for `bytes` of them, then nothing. The connection
+    /// stays open, so only this side's timeout can end the read.
+    fn stalling_server(bytes: usize, pause: Duration) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for socket in listener.incoming() {
+                std::thread::spawn(move || {
+                    let mut socket = socket.unwrap();
+                    let _ = socket.read(&mut [0u8; 4096]);
+                    // Closed after one answer, since this thread takes no second.
+                    let _ = socket.write_all(
+                        b"HTTP/1.1 206 Partial Content\r\nConnection: close\r\n\
+                          Content-Length: 8\r\n\r\n",
+                    );
+                    for _ in 0..bytes {
+                        std::thread::sleep(pause);
+                        let _ = socket.write_all(b"x");
+                    }
+                    std::thread::sleep(Duration::from_secs(120));
+                });
+            }
+        });
+        base
+    }
+
+    /// How long a cancel takes to end `source`'s read once it has stalled.
+    fn cancel_a_stalled_read(source: HttpRangeSource, limit: Duration) -> Duration {
+        let flag = CancelFlag::new();
+        let source = source.with_cancel(flag.clone());
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(source.read_range(0, 8)));
+        std::thread::sleep(Duration::from_millis(100));
+        let cancelled = Instant::now();
+        flag.cancel();
+        assert_eq!(
+            finished.recv_timeout(limit).expect("the read ended"),
+            Err(DownloadError::Cancelled)
+        );
+        cancelled.elapsed()
+    }
+
+    #[test]
+    fn a_cancel_ends_a_stalled_read_within_the_read_timeout() {
+        let mut source = HttpRangeSource::new(stalling_server(0, Duration::ZERO));
+        source.client = super::new_client(Duration::from_millis(300));
+        cancel_a_stalled_read(source, Duration::from_secs(5));
+        assert!(super::READ_TIMEOUT <= Duration::from_secs(30));
+    }
+
+    /// The read timeout is per read: a slow transfer that keeps moving is only
+    /// ended by the chunk deadline.
+    #[test]
+    fn a_slow_chunk_is_ended_by_the_deadline_and_not_by_the_read_timeout() {
+        let mut source = HttpRangeSource::new(stalling_server(8, Duration::from_millis(100)));
+        source.client = super::new_client(Duration::from_millis(500));
+        let mut out = [0u8; 8];
+        source.read_chunk(0, 8, &mut out).expect("a slow chunk");
+        assert_eq!(&out, b"xxxxxxxx");
+
+        source.chunk_deadline = Duration::from_millis(300);
+        match source.read_chunk(0, 8, &mut out) {
+            Err(DownloadError::Request(text)) => assert!(text.contains("took longer"), "{text}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The shipped timeouts, so it takes half a minute.
+    #[test]
+    #[ignore = "waits out the real read timeout (about 30 s)"]
+    fn a_cancel_ends_a_stalled_read_within_the_shipped_timeout() {
+        let source = HttpRangeSource::new(stalling_server(0, Duration::ZERO));
+        cancel_a_stalled_read(source, Duration::from_secs(45));
     }
 
     #[test]
@@ -1817,6 +2101,11 @@ mod tests {
 /// Hugging Face, not for whoever runs the mirror. The match is anchored on a
 /// dot so `huggingface.co.evil.test` and `evilhuggingface.co` do not pass, and
 /// a URL with userinfo (`https://huggingface.co@evil.test/`) is refused.
+///
+/// The host is read twice, from the text and with the parser the HTTP client
+/// uses, and both must be official. They can disagree: the client ends an
+/// https host at a backslash, so `https://evil.test\.huggingface.co` goes to
+/// `evil.test`.
 pub fn hf_token_allowed_for_url(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else {
         return false;
@@ -1832,6 +2121,11 @@ pub fn hf_token_allowed_for_url(url: &str) -> bool {
     } else {
         authority.split(':').next().unwrap_or("")
     };
+    is_official_hf_host(host)
+        && reqwest::Url::parse(url).is_ok_and(|url| url.host_str().is_some_and(is_official_hf_host))
+}
+
+fn is_official_hf_host(host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     ["huggingface.co", "hf.co"]
         .iter()
@@ -1861,5 +2155,21 @@ mod hf_token_host_tests {
         assert!(!allowed("https://[::1]/x"));
         assert!(!allowed("https:///x"));
         assert!(!allowed("huggingface.co/x"));
+    }
+
+    /// The HTTP client ends an https host at a backslash, so the text before
+    /// it is where the request would go.
+    #[test]
+    fn a_url_the_client_reads_as_another_host_is_refused() {
+        assert!(!allowed(r"https://evil.test\.huggingface.co/x"));
+        assert!(!allowed(r"https://evil.test\@huggingface.co/x"));
+        assert!(!allowed(r"https://evil.test\huggingface.co/x"));
+        assert!(!allowed("https://evil.test\\.hf.co"));
+        assert!(!allowed("https://evil.test%2f.huggingface.co/x"));
+        assert!(!allowed("https://evil.test%5c.huggingface.co/x"));
+        // Forms this check already refused stay refused.
+        assert!(!allowed("https:///huggingface.co/x"));
+        assert!(!allowed("https://@huggingface.co/x"));
+        assert!(!allowed("https://hugging\tface.co/x"));
     }
 }

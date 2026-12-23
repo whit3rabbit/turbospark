@@ -111,7 +111,7 @@ use crate::real_forward_utils::{norm_view, resident_matrix};
 use gpu::ane_split as ane;
 
 /// The micro-batch width the split runs at. The batched scratch takes it
-/// while the split is on, about 674 MiB at Qwen3.8-27B's shape.
+/// from the first chunk that splits, about 674 MiB at Qwen3.8-27B's shape.
 pub(crate) const ANE_PREFILL_WIDTH: usize = 2048;
 
 /// Manifest format 1: one program per class and token count, weights as F16
@@ -764,41 +764,39 @@ fn find_program(
     shared
 }
 
-/// Makes `state` ready for a micro-batch of `m` rows in `mode` from `dir`,
-/// reading the manifest when the directory changed and loading the programs
-/// the first time a split micro-batch has a program slot. False when this
-/// micro-batch does not split, or the split is off for this runner.
-fn ensure(
-    state: &mut Option<AneSplitState>,
+/// Where the programs are: `dir` when the caller named one, else
+/// `TURBOSPARK_ANE_PREFILL_DIR`, else the first default place that holds a
+/// manifest. The one lookup, so that sizing the scratch and running the split
+/// cannot disagree.
+fn programs_dir(dir: Option<&Path>) -> Option<PathBuf> {
+    if let Some(dir) = dir {
+        return Some(dir.to_path_buf());
+    }
+    let named = std::env::var_os("TURBOSPARK_ANE_PREFILL_DIR").map(PathBuf::from);
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let defaults = home.iter().flat_map(|home| {
+        [
+            ".turbospark/models/ane-prefill/qwen38",
+            ".turbospark/ane-prefill/qwen38",
+            "models/ane-prefill/qwen38",
+        ]
+        .map(|p| home.join(p))
+    });
+    named
+        .into_iter()
+        .chain(defaults)
+        .find(|d| d.join("manifest.json").exists())
+}
+
+/// Reads the manifest when the directory changed. The state, when it holds
+/// programs this install can run; loads none of them.
+fn open_manifest<'a>(
+    state: &'a mut Option<AneSplitState>,
     context: &gpu::MetalContext,
     dims: Dims,
     dir: Option<&Path>,
-    mode: SplitMode,
-    m: usize,
-) -> bool {
-    let candidate = dir.map(Path::to_path_buf).or_else(|| {
-        if let Some(env_dir) = std::env::var_os("TURBOSPARK_ANE_PREFILL_DIR").map(PathBuf::from) {
-            if env_dir.join("manifest.json").exists() {
-                return Some(env_dir);
-            }
-        }
-        if let Ok(home) = std::env::var("HOME") {
-            let p1 = PathBuf::from(&home).join(".turbospark/models/ane-prefill/qwen38");
-            if p1.join("manifest.json").exists() {
-                return Some(p1);
-            }
-            let p2 = PathBuf::from(&home).join(".turbospark/ane-prefill/qwen38");
-            if p2.join("manifest.json").exists() {
-                return Some(p2);
-            }
-            let p3 = PathBuf::from(&home).join("models/ane-prefill/qwen38");
-            if p3.join("manifest.json").exists() {
-                return Some(p3);
-            }
-        }
-        None
-    });
-    let Some(dir) = candidate.as_deref().or(dir) else {
+) -> Option<&'a mut AneSplitState> {
+    let Some(dir) = programs_dir(dir) else {
         if state.is_none() {
             let reason = "TURBOSPARK_ANE_PREFILL_DIR is not set and no ane-prefill programs found"
                 .to_string();
@@ -810,17 +808,34 @@ fn ensure(
                 Some(reason),
             ));
         }
-        return false;
+        return None;
     };
     if state.as_ref().is_none_or(|s| s.dir != dir) {
-        let st = AneSplitState::open(context, dir, dims);
+        let st = AneSplitState::open(context, &dir, dims);
         if let Some(reason) = &st.off {
             eprintln!("[ane-prefill] off: {reason}. Prefill runs on Steel.");
         }
         *state = Some(st);
     }
-    let st = state.as_mut().expect("set above");
-    if st.off.is_some() || slot_for(&st.slots, m).is_none() {
+    state.as_mut().filter(|st| st.off.is_none())
+}
+
+/// Makes `state` ready for a micro-batch of `m` rows in `mode` from `dir`,
+/// loading the programs the first time a split micro-batch has a program
+/// slot. False when this micro-batch does not split, or the split is off for
+/// this runner.
+fn ensure(
+    state: &mut Option<AneSplitState>,
+    context: &gpu::MetalContext,
+    dims: Dims,
+    dir: Option<&Path>,
+    mode: SplitMode,
+    m: usize,
+) -> bool {
+    let Some(st) = open_manifest(state, context, dims, dir) else {
+        return false;
+    };
+    if slot_for(&st.slots, m).is_none() {
         return false;
     }
     if mode == SplitMode::Ane && st.programs.is_empty() {
@@ -867,14 +882,83 @@ impl RealForwardRunner {
         self.real_mtp.is_some() || (self.real_dflash.is_some() && !split_takes_dflash())
     }
 
+    /// Whether the split could run on this runner's next text chunk, given
+    /// programs that fit.
+    fn ane_split_applies(&self) -> bool {
+        self.ane_prefill.on()
+            && self.prefill_steel
+            && self.prompt_vision.is_none()
+            && !self.ane_split_steps_aside()
+            && self
+                .real_qwen
+                .as_ref()
+                .is_some_and(|q| q.dense && q.looped.is_none())
+    }
+
+    /// The prompt span a caller with no size of its own should use while the
+    /// split can run, or `None` to keep the default, which is too short for
+    /// any program. The largest installed program decides: a longer span has
+    /// no program to run it. A runner without programs keeps the shorter
+    /// span's cancellation, which is polled between chunks.
+    pub(crate) fn ane_prefill_default_chunk(&self) -> Option<usize> {
+        if !self.ane_split_applies()
+            || !(self.batched_gemv_prefill || self.batched_gemv_prefill_auto)
+            || !matches!(self.qwen_dense_batched_prefill_refusal(), Ok(None))
+        {
+            return None;
+        }
+        let qwen = self.real_qwen.as_ref()?;
+        let dir = programs_dir(self.ane_prefill.programs.as_deref())?;
+        let failed = qwen
+            .ane_split
+            .as_ref()
+            .is_some_and(|s| s.dir == dir && s.off.is_some());
+        if failed {
+            return None;
+        }
+        let text = std::fs::read_to_string(dir.join("manifest.json")).ok()?;
+        let programs = parse_manifest(&text, Dims::new(&self.arch, qwen.shape)).ok()?;
+        programs.iter().map(|p| p.tokens).max()
+    }
+
     /// The qwen dense driver's Steel micro-batch for the next chunk:
-    /// [`ANE_PREFILL_WIDTH`] while the split is on and no open drafter keeps
-    /// it off ([`Self::ane_split_steps_aside`]), [`QWEN_STEEL_PREFILL_BATCH`]
-    /// otherwise. Widens `scratch.x` and an open
-    /// DFlash2 drafter's capture to match, and warns once when the caller's
-    /// chunk is too small for the split to engage.
+    /// [`ANE_PREFILL_WIDTH`] when the split can take a chunk of
+    /// `chunk_tokens`, [`QWEN_STEEL_PREFILL_BATCH`] otherwise. The width costs
+    /// hundreds of MiB on a 27B, so nothing is widened before the programs
+    /// are known to exist and fit. A scratch that is already wide stays wide
+    /// for a chunk too short to split (the tail of a long prompt), which
+    /// would otherwise reallocate it every turn.
+    ///
+    /// Widens `scratch.x` and an open DFlash2 drafter's capture to match, and
+    /// warns once when the caller's chunk is too small for the split.
     pub(crate) fn ane_prefill_steel_rows(&mut self, chunk_tokens: usize) -> usize {
-        if !self.ane_prefill.on() || self.ane_split_steps_aside() {
+        if !self.ane_split_applies() {
+            return QWEN_STEEL_PREFILL_BATCH;
+        }
+        let dir = self.ane_prefill.programs.as_deref();
+        let qwen = self.real_qwen.as_mut().expect("the split applies to qwen");
+        let dims = Dims::new(&self.arch, qwen.shape);
+        let Some(state) = open_manifest(&mut qwen.ane_split, &self.context, dims, dir) else {
+            return QWEN_STEEL_PREFILL_BATCH;
+        };
+        // The driver cuts a longer chunk into micro-batches of this width.
+        let widest = chunk_tokens.min(ANE_PREFILL_WIDTH);
+        let splits = slot_for(&state.slots, widest).is_some();
+        let floor = state.slots.first().map_or(0, |s| s.div_ceil(2));
+        let short = widest < floor;
+        if short && !self.prefill_chunk_is_final && !self.ane_prefill.warned_chunk {
+            eprintln!(
+                "[ane-prefill] a {chunk_tokens}-token prefill chunk is too small for the split, \
+                 which needs micro-batches of at least {floor} rows. Use a prefill chunk of \
+                 {ANE_PREFILL_WIDTH}."
+            );
+            self.ane_prefill.warned_chunk = true;
+        }
+        let wide = qwen
+            .batched_prefill
+            .as_ref()
+            .is_some_and(|b| b.batch == ANE_PREFILL_WIDTH);
+        if !splits && !wide {
             return QWEN_STEEL_PREFILL_BATCH;
         }
         let hidden = self.arch.hidden_size as usize;
@@ -887,13 +971,6 @@ impl RealForwardRunner {
         // drafter, the split's and a declined one's on Steel alike.
         if let Some(d) = self.real_dflash.as_mut() {
             d.ensure_capture_rows(&self.context, ANE_PREFILL_WIDTH);
-        }
-        if !self.prefill_chunk_is_final && chunk_tokens < 512 && !self.ane_prefill.warned_chunk {
-            eprintln!(
-                "[ane-prefill] a {chunk_tokens}-token prefill chunk is too small for the split, \
-                 which needs micro-batches of at least 512 rows. Use a prefill chunk of 2048."
-            );
-            self.ane_prefill.warned_chunk = true;
         }
         ANE_PREFILL_WIDTH
     }
@@ -2185,5 +2262,155 @@ mod tests {
             );
         }
         assert!(worst_all < 5e-3, "ANE rows off by {worst_all}");
+    }
+}
+
+#[cfg(test)]
+mod width_tests {
+    //! When the split may widen the batched scratch and the caller's chunk.
+    //! No Core ML program is loaded, so these need no Neural Engine.
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use half::f16;
+    use turbospark_repack::{build_synthetic_qwen_gdn_dense_install_at_bits, peek_manifest_arch};
+
+    use super::*;
+    use crate::producer::{ChunkedPrefillRunner, LogitProducer};
+
+    const VOCAB: usize = 128;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "turbospark-ane-width-{tag}-{}-{n}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn open() -> RealForwardRunner {
+        let dir = temp_dir("install");
+        build_synthetic_qwen_gdn_dense_install_at_bits(&dir, VOCAB as i64, 4, "ane-width", 4)
+            .expect("install");
+        let arch = peek_manifest_arch(&dir).expect("peeks");
+        let runner = RealForwardRunner::open(&dir, arch).expect("opens");
+        let _ = std::fs::remove_dir_all(&dir);
+        runner
+    }
+
+    /// A directory whose manifest fits `runner` at 1024 and 2048 tokens, as
+    /// the generator writes. The packages it names are not there.
+    fn programs(runner: &RealForwardRunner) -> PathBuf {
+        let dims = Dims::new(&runner.arch, runner.real_qwen.as_ref().unwrap().shape);
+        let matrix = serde_json::json!({ "rows": dims.inter, "ane_rows": 32, "plane_rows": 32 });
+        let program = |tokens: usize| {
+            serde_json::json!({
+                "class": "gateup", "k": dims.hidden, "tokens": tokens,
+                "matrices": [matrix, matrix], "package": format!("gateup_{tokens}.mlpackage"),
+            })
+        };
+        let manifest = serde_json::json!({
+            "format": 1, "programs": [program(1024), program(2048)],
+        });
+        let dir = temp_dir("programs");
+        std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+        dir
+    }
+
+    /// The batched scratch's width and `scratch.x`'s bytes after one chunk of
+    /// `rows` tokens, and its logits.
+    fn chunk(runner: &mut RealForwardRunner, rows: usize) -> (usize, u64, Vec<u16>) {
+        runner.reset();
+        let tokens: Vec<i32> = (0..rows).map(|i| ((i * 7 + 3) % VOCAB) as i32).collect();
+        let mut logits = vec![f16::ZERO; VOCAB];
+        runner
+            .prefill_chunk(&tokens, 0, &mut logits)
+            .expect("chunk");
+        (
+            runner.real_qwen.as_ref().unwrap().batched_prefill().batch,
+            runner.scratch.x.length(),
+            logits.iter().map(|v| v.to_bits()).collect(),
+        )
+    }
+
+    #[test]
+    fn a_split_with_no_programs_costs_and_changes_nothing() {
+        let mut off = open();
+        off.set_ane_prefill(AnePrefillMode::Off, None);
+        let want = chunk(&mut off, 128);
+        assert_eq!(want.0, QWEN_STEEL_PREFILL_BATCH);
+
+        let mut on = open();
+        on.set_ane_prefill(AnePrefillMode::Split, Some(temp_dir("empty")));
+        assert_eq!(on.default_prefill_chunk(), 128);
+        assert_eq!(chunk(&mut on, 128), want);
+    }
+
+    /// `Break` splits without loading a program, which is what lets the
+    /// engaged width be reached here.
+    #[test]
+    fn the_scratch_widens_for_a_chunk_that_splits_and_not_before() {
+        let mut runner = open();
+        let dir = programs(&runner);
+        runner.set_ane_prefill(AnePrefillMode::Break, Some(dir));
+        let narrow = chunk(&mut runner, 128);
+        assert_eq!(narrow.0, QWEN_STEEL_PREFILL_BATCH, "too few rows to split");
+        assert_eq!(chunk(&mut runner, 600).0, ANE_PREFILL_WIDTH);
+        // The short tail of a long prompt must not reallocate it.
+        assert_eq!(chunk(&mut runner, 128).0, ANE_PREFILL_WIDTH);
+        runner.set_ane_prefill(AnePrefillMode::Off, None);
+        assert_eq!(chunk(&mut runner, 128).0, QWEN_STEEL_PREFILL_BATCH);
+    }
+
+    /// `--prefill-chunk 4096` is cut into micro-batches the split can take.
+    #[test]
+    fn a_chunk_longer_than_every_program_still_splits() {
+        let mut runner = open();
+        let dir = programs(&runner);
+        runner.set_ane_prefill(AnePrefillMode::Break, Some(dir));
+        assert_eq!(chunk(&mut runner, 2100).0, ANE_PREFILL_WIDTH);
+    }
+
+    #[test]
+    fn a_program_that_fails_to_load_gives_the_width_back() {
+        let mut runner = open();
+        let dir = programs(&runner);
+        runner.set_ane_prefill(AnePrefillMode::Split, Some(dir));
+        assert_eq!(runner.default_prefill_chunk(), ANE_PREFILL_WIDTH);
+        chunk(&mut runner, 600);
+        assert_eq!(
+            runner.default_prefill_chunk(),
+            128,
+            "the packages are missing"
+        );
+        assert_eq!(chunk(&mut runner, 600).0, QWEN_STEEL_PREFILL_BATCH);
+    }
+
+    /// The split needs 512 rows, and every front end cuts the prompt at this
+    /// size, so the default has to reach them or the split never runs.
+    #[test]
+    fn the_default_chunk_reaches_the_split_only_with_programs_that_fit() {
+        let mut runner = open();
+        let dir = programs(&runner);
+        assert_eq!(runner.default_prefill_chunk(), 128, "off by default");
+        runner.set_ane_prefill(AnePrefillMode::Split, Some(dir.clone()));
+        assert_eq!(runner.default_prefill_chunk(), ANE_PREFILL_WIDTH);
+        // The Steel kernel is what the split shares its rows with.
+        runner.set_prefill_steel(false);
+        assert_eq!(runner.default_prefill_chunk(), 128, "no Steel");
+        runner.set_prefill_steel(true);
+
+        // A 2048-row chunk would have no program to run it.
+        let path = dir.join("manifest.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        manifest["programs"].as_array_mut().unwrap().pop();
+        std::fs::write(&path, manifest.to_string()).unwrap();
+        assert_eq!(runner.default_prefill_chunk(), 1024, "only a 1024 program");
+
+        std::fs::write(&path, "{\"format\":9,\"programs\":[]}").unwrap();
+        assert_eq!(runner.default_prefill_chunk(), 128, "another format");
     }
 }

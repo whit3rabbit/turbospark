@@ -105,10 +105,13 @@ pub(crate) fn build_manifest_json(
         "versionMajor": MANIFEST_VERSION_MAJOR,
         // Minor 2 only when the install carries a field an older reader
         // would skip and then decode wrong (`MANIFEST_VERSION_MINOR`'s doc).
-        "versionMinor": if arch.rope_freq_factors.is_empty() {
-            MANIFEST_VERSION_MINOR_BASE
-        } else {
+        "versionMinor": if !arch.rope_freq_factors.is_empty()
+            || arch.rope_scaling.is_linear()
+            || arch.rope_scaling.is_longrope()
+        {
             MANIFEST_VERSION_MINOR
+        } else {
+            MANIFEST_VERSION_MINOR_BASE
         },
         "flags": {},
         "modelID": model_id,

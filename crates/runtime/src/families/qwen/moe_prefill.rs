@@ -66,11 +66,12 @@
 //!
 //! REFUSED BY NAME, never silently served by the per-token loop:
 //! a hadamard-folded install (its single-row `moe_x_h` would need a row per
-//! token), an open drafter (the aux capture is not encoded here), and
-//! `TURBOSPARK_QWEN_SHARED_READ_OVERLAP` (its separate shared pass has not
-//! been checked against the pipelined routed loop). `supports_chunked_prefill`
-//! excludes the install-level ones, so the default `--prefill-chunk` routing
-//! never reaches these errors.
+//! token) and `TURBOSPARK_QWEN_SHARED_READ_OVERLAP` (its separate shared pass
+//! has not been checked against the pipelined routed loop).
+//! `supports_chunked_prefill` excludes the install-level ones, so the default
+//! `--prefill-chunk` routing never reaches these errors. An open drafter is
+//! served but left unprimed (the aux capture is not encoded here), so a
+//! speculative turn still walks its prompt one token at a time.
 
 use std::collections::HashSet;
 use std::time::Instant;
@@ -112,9 +113,6 @@ impl RealForwardRunner {
             return Some(
                 "TURBOSPARK_QWEN_SHARED_READ_OVERLAP is not wired for the MoE chunked driver",
             );
-        }
-        if self.real_mtp.is_some() || self.real_dflash.is_some() {
-            return Some("a drafter is open, and this driver does not encode its aux capture");
         }
         None
     }
@@ -775,10 +773,13 @@ impl RealForwardRunner {
                     self.retire_routed(&mut pending_routed);
                 }
                 debug_assert!(pending_routed.is_none(), "routed pipeline depth is 1");
+                // Waits on drop, so that an error cannot free the expert
+                // slots while this pass still reads them.
                 pending_routed = Some(
                     routed_pass
                         .commit_checked()
-                        .map_err(RealForwardError::Gpu)?,
+                        .map_err(RealForwardError::Gpu)?
+                        .waiting_on_drop(),
                 );
                 previous_slots = used.into_iter().collect();
             }
@@ -844,9 +845,12 @@ impl RealForwardRunner {
         drop(shared_submissions);
         self.kv.advance_by(m);
 
+        // A chunk that does not end the prompt still runs the head on its last
+        // token, and the capture wants the prompt's.
+        let skip_head = !want_head || !self.prefill_chunk_is_final;
         let last_position = start_position + m - 1;
         if let Some(capture) = self.resid_capture.as_mut() {
-            capture.record_pass(last_position, !want_head);
+            capture.record_pass(last_position, skip_head);
         }
 
         if let Some(rows) = hidden_rows {

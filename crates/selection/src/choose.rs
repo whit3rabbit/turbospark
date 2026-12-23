@@ -8,7 +8,7 @@ use foundation::{LogitsView, TokenId};
 use crate::derive::{derive_step_value, to_unit_interval};
 use crate::penalty::{apply_presence_and_frequency_penalty, apply_repetition_penalty};
 use crate::shaping::{SelectionError, ShapingConfig};
-use crate::truncation::{rank_indices_u32_into, rank_top_k_u32_into};
+use crate::truncation::{rank_at_least_u32_into, rank_indices_u32_into, rank_top_k_u32_into};
 
 thread_local! {
     // Reused across calls on purpose: at the real Gemma 4 vocabulary
@@ -174,6 +174,16 @@ fn shape_candidates(
     // ranked order, so ranking beyond `top_k` cannot change the
     // result. Ranking the whole domain when it is disabled is the
     // fallback, not the path.
+    //
+    // Min-p bounds that fallback: it drops everything under its share of the
+    // top score, so with top-k off only what clears it needs ranking.
+    let rank_all = |exps: &[f64], ranked: &mut Vec<u32>| match config.min_p() {
+        Some(min_p) => {
+            let top = exps.iter().cloned().fold(0.0f64, f64::max);
+            rank_at_least_u32_into(exps, min_p * top, ranked);
+        }
+        None => rank_indices_u32_into(exps, ranked),
+    };
     let mut surviving: Vec<u32> = Vec::new();
     match (config.top_k(), config.top_p()) {
         (0, Some(threshold)) => {
@@ -186,13 +196,13 @@ fn shape_candidates(
             if !mass_prefix(ranked, exps, sum, threshold, &mut surviving)
                 && ranked.len() < exps.len()
             {
-                rank_indices_u32_into(exps, ranked);
+                rank_all(exps, ranked);
                 mass_prefix(ranked, exps, sum, threshold, &mut surviving);
             }
         }
         (k, threshold) => {
             match k {
-                0 => rank_indices_u32_into(exps, ranked),
+                0 => rank_all(exps, ranked),
                 k => rank_top_k_u32_into(exps, k as usize, ranked),
             }
             // Probability-mass truncation over the ranked prefix, against the
@@ -213,7 +223,7 @@ fn shape_candidates(
     // Min-p composes AFTER the top-k cut, against the ranked prefix's
     // own top score -- `ranked[0]`, since `ranked` is sorted descending
     // and always starts from the full domain, so it is the true global
-    // max whether or not top-k pre-limited the ranking. Pinned by
+    // max whether or not top-k or min-p pre-limited the ranking. Pinned by
     // `tests/min_p.rs`'s composition-order test.
     if let Some(min_p) = config.min_p() {
         if let Some(&top) = ranked.first() {
@@ -369,4 +379,29 @@ fn draw(surviving: &[u32], weights: &[f64], seed: Option<u64>, position: u64) ->
     *surviving
         .last()
         .expect("surviving set is checked non-empty by the caller")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Ranking the tail that min-p is about to drop cost a full vocabulary
+    /// sort per token. The count of ranked entries is the cost.
+    #[test]
+    fn min_p_with_top_k_off_does_not_rank_the_whole_domain() {
+        let raw: Vec<foundation::LogitValue> = (0..5000)
+            .map(|i| foundation::LogitValue::from_f32(if i % 100 == 3 { 12.0 } else { 0.0 }))
+            .collect();
+        for top_p in [None, Some(1.0)] {
+            let config = ShapingConfig::new(1.0, 0, top_p, 1.0, Some(1))
+                .and_then(|c| c.with_min_p(0.05))
+                .unwrap();
+            let (mut working, mut exps, mut ranked) = (Vec::new(), Vec::new(), Vec::new());
+            let (surviving, _) =
+                shape_candidates(&raw, &mut working, &mut exps, &mut ranked, &config, &[], 0)
+                    .unwrap();
+            assert_eq!(surviving.len(), 50, "top_p {top_p:?}");
+            assert_eq!(ranked.len(), 50, "top_p {top_p:?}");
+        }
+    }
 }

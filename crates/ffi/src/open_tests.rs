@@ -51,6 +51,14 @@ fn a_block_is_accepted_as_a_number_and_as_a_string() {
     );
 }
 
+/// Byte 9 of this string is inside the two-byte letter. A host's typo has to
+/// come back as an error, not as a panic.
+#[test]
+fn a_letter_across_the_adaptive_prefix_is_refused_not_a_panic() {
+    let error = speculation(&json("\"adaptive\u{e9}4\"")).unwrap_err();
+    assert!(error.contains("speculation must be"), "{error}");
+}
+
 #[test]
 fn off_and_auto_are_case_insensitive_and_distinct() {
     assert_eq!(
@@ -341,4 +349,38 @@ fn ane_prefill_info_reports_active_only_where_the_split_can_run() {
             "reason is null when active: {label}"
         );
     }
+}
+
+/// The wiring and strips requests are process-wide, so two opens at once must
+/// not read each other's.
+#[cfg(target_os = "macos")]
+#[test]
+fn concurrent_opens_keep_their_own_settings() {
+    let dir = std::env::temp_dir().join(format!("turbospark-ffi-open-race-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let tokenizer = include_str!("../../tokenizer/tests/fixtures/ChatMLTokenizer/tokenizer.json");
+    repack::build_synthetic_internvl_install(&dir, tokenizer, 2, "tiny-internvl").unwrap();
+    let path = dir.to_str().unwrap();
+    let start = std::sync::Barrier::new(2);
+    let wrong = |asked: &str| {
+        let options = serde_json::from_value(serde_json::json!({
+            "maxContext": 64, "int4Strips": asked,
+        }))
+        .unwrap();
+        start.wait();
+        (0..40)
+            .filter(|_| {
+                let session = open(path, &options).unwrap();
+                session.info.int4_strips.requested != asked
+            })
+            .count()
+    };
+    let wrong = std::thread::scope(|scope| {
+        let on = scope.spawn(|| wrong("on"));
+        let off = scope.spawn(|| wrong("off"));
+        (on.join().unwrap(), off.join().unwrap())
+    });
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(wrong, (0, 0), "opens that took the other's setting");
 }

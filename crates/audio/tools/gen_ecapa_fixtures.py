@@ -18,6 +18,10 @@ Outputs into crates/audio/testdata/ecapa_tdnn/:
 - tiny_gc1_config.json + tiny_gc1_weights.safetensors
     Seeded tiny ECAPA-TDNN backbones without and with the attentive
     pooling global-context branch.
+- tiny_sat_config.json + tiny_sat_weights.safetensors
+    The gc0 backbone with a 10x attention BatchNorm gain. The default
+    init keeps the attention activations under 0.2, where tanh is close
+    to the identity and dropping it passes the gate.
 - traces.json
     Two feature cases per model (one aligned to the conv footprint,
     one arbitrary length) with the 256-style embedding golden vectors
@@ -86,6 +90,22 @@ def main() -> None:
             traces[f"{tag}_{case}_embed"] = np.asarray(out).ravel().tolist()
             np.save(OUT / f"{tag}_{case}_feats.npy", np.ascontiguousarray(feats, dtype=np.float32))
 
+    # Drawn after the earlier cases so their bytes do not move.
+    mx.random.seed(44)
+    model = EcapaTdnnBackbone(EcapaTdnnConfig(**TINY))
+    model.eval()
+    model.asp.tdnn.norm.weight = model.asp.tdnn.norm.weight * 10.0
+    mx.save_safetensors(
+        str(OUT / "tiny_sat_weights.safetensors"),
+        dict(tree_flatten(model.parameters())),
+    )
+    (OUT / "tiny_sat_config.json").write_text(json.dumps(TINY, indent=2))
+    for case, frames in (("a", 50), ("b", 37)):
+        feats = rng.standard_normal((1, frames, TINY["input_size"])).astype(np.float32)
+        out = model(mx.array(feats))
+        traces[f"sat_{case}_embed"] = np.asarray(out).ravel().tolist()
+        np.save(OUT / f"sat_{case}_feats.npy", np.ascontiguousarray(feats, dtype=np.float32))
+
     (OUT / "traces.json").write_text(json.dumps(traces))
 
     files = [
@@ -96,6 +116,9 @@ def main() -> None:
         "traces.json",
         "gc0_a_feats.npy", "gc0_b_feats.npy",
         "gc1_a_feats.npy", "gc1_b_feats.npy",
+        "tiny_sat_config.json",
+        "tiny_sat_weights.safetensors",
+        "sat_a_feats.npy", "sat_b_feats.npy",
     ]
     manifest = {
         "generator": "tools/gen_ecapa_fixtures.py",

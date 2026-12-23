@@ -17,6 +17,9 @@ IndexTTS is a GPT-style text-to-speech family. It ports `mlx_audio/tts/models/in
 ## Invariants
 - Temperature must be finite and >= 0; 0 selects greedy and never draws [mod.rs:Model::generate]
 - Reference mel must be non-empty with every row `REF_MEL_BINS` wide [mod.rs:Model::generate] [mod.rs:Model::get_conditioning]
+- Reference mel must cover the widest reflect pad of the speaker encoder (5 frames with the default geometry) and the conv stem (3 frames for `conv2d2`) [speaker.rs:SpeakerEncoder::check_frames] [conformer.rs:Conv2dSubsampling::forward]
+- `pos_emb_max_len` is not a limit: positions past the table are computed [conformer.rs:RelPositionalEncoding::apply]
+- Subsampling convs load from the even names `conv.0`, `conv.2`, ... [conformer.rs:Conv2dSubsampling::load]
 - Text prompt length may not exceed `max_text_tokens + 2` [mod.rs:Model::prepare_input_embedding]
 - Position past `max_mel_tokens + 2 + max_conditioning_inputs` is an error [mod.rs:Model::generate]
 - top_k >= vocab is refused [mod.rs:Model::generate]

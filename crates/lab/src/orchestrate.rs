@@ -120,18 +120,35 @@ impl Session {
 pub const METHODOLOGY_VERSION: u32 = 3;
 
 /// The id of a measurement protocol: kind, version and the workload with the
-/// BYTES of every prompt file it names, so an edited prompt is a new id
-/// (LAB-09).
+/// BYTES of every input file it names (prompts, a chat's document, an audio
+/// job's WAV), so an edited input is a new id (LAB-09).
 pub fn methodology(workload: &Workload, mode: Mode) -> Value {
-    use crate::workload::PromptSource as P;
+    use crate::workload::{AudioJob, PromptSource as P};
     let mut text = serde_json::to_string(workload).unwrap_or_default();
     for p in &workload.prompts {
         if let P::MessagesFile(path) | P::TextFile(path) | P::Chat(path) = p {
-            match std::fs::read_to_string(path) {
-                Ok(t) => text.push_str(&t),
-                Err(_) => text.push_str("<unreadable>"),
+            let read = |path: &Path| {
+                std::fs::read_to_string(path).unwrap_or_else(|_| "<unreadable>".into())
+            };
+            let body = read(path);
+            if matches!(p, P::Chat(_)) {
+                let chat: Value = serde_json::from_str(&body).unwrap_or_default();
+                if let Some(doc) = crate::worker::chat_document(path, &chat) {
+                    text.push_str(&read(&doc));
+                }
             }
+            text.push_str(&body);
         }
+    }
+    if let Some(
+        AudioJob::Transcribe { wav, .. }
+        | AudioJob::Speak {
+            reference_wav: Some(wav),
+            ..
+        },
+    ) = &workload.audio
+    {
+        text.push_str(&model_io::hash_file(wav, 1 << 20).unwrap_or_else(|_| "<unreadable>".into()));
     }
     let kind = match mode {
         Mode::Timing => "timing",
@@ -750,12 +767,7 @@ impl Session {
         let mut out = Vec::new();
         let mut refused: std::collections::HashSet<String> = Default::default();
         for round in 0..=rounds {
-            let n = arms.len();
-            let mut order: Vec<usize> = (0..n).map(|i| (i + round) % n).collect();
-            if round % 2 == 1 {
-                order.reverse();
-            }
-            for i in order {
+            for i in round_order(arms.len(), round) {
                 let arm = &arms[i];
                 if refused.contains(&arm.name) {
                     continue;
@@ -776,6 +788,12 @@ impl Session {
         }
         Ok(out)
     }
+}
+
+/// The order `n` arms run in on `round`: a plain rotation, so over any `n`
+/// rounds each arm takes each position once.
+fn round_order(n: usize, round: usize) -> Vec<usize> {
+    (0..n).map(|i| (i + round) % n).collect()
 }
 
 /// What a paired A/B produced.
@@ -1066,6 +1084,23 @@ mod tests {
     }
 
     #[test]
+    fn every_arm_takes_every_position_once_per_n_rounds() {
+        for n in 1..=5 {
+            for position in 0..n {
+                let mut seen: Vec<usize> = (1..=n)
+                    .map(|round| round_order(n, round)[position])
+                    .collect();
+                seen.sort_unstable();
+                assert_eq!(
+                    seen,
+                    (0..n).collect::<Vec<_>>(),
+                    "{n} arms, position {position}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn dirty_causes_count_runs_by_reason_most_common_first() {
         let pairs = vec![
             (
@@ -1158,7 +1193,7 @@ mod tests {
 #[cfg(test)]
 mod methodology_tests {
     use super::*;
-    use crate::workload::PromptSource;
+    use crate::workload::{AudioJob, PromptSource};
 
     #[test]
     fn an_edited_prompt_or_another_mode_is_another_id() {
@@ -1178,6 +1213,65 @@ mod methodology_tests {
         std::fs::write(&path, "two").unwrap();
         assert_ne!(a["id"], methodology(&w, Mode::Timing)["id"]);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    fn workload(prompts: Vec<PromptSource>, audio: Option<AudioJob>) -> Workload {
+        Workload {
+            prompts,
+            decode_tokens: 4,
+            prefill_chunk: Some(128),
+            max_context: 512,
+            speculation: None,
+            audio,
+        }
+    }
+
+    /// Both shipped chats read a living doc from a second path, relative to
+    /// the chat file.
+    #[test]
+    fn an_edited_chat_document_is_another_id() {
+        let dir = std::env::temp_dir().join(format!("tslab-method-chat-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("chats")).unwrap();
+        let chat = dir.join("chats/c.chat.json");
+        std::fs::write(
+            &chat,
+            r#"{"opening": [], "follow_ups": [], "document": "../doc.md"}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("doc.md"), "one").unwrap();
+        let w = workload(vec![PromptSource::Chat(chat)], None);
+        let a = methodology(&w, Mode::Timing);
+        assert_eq!(a, methodology(&w, Mode::Timing));
+        std::fs::write(dir.join("doc.md"), "two").unwrap();
+        assert_ne!(a["id"], methodology(&w, Mode::Timing)["id"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_replaced_audio_input_is_another_id() {
+        let wav = std::env::temp_dir().join(format!("tslab-method-{}.wav", std::process::id()));
+        for job in [
+            AudioJob::Transcribe {
+                wav: wav.clone(),
+                language: None,
+            },
+            AudioJob::Speak {
+                text: "hi".into(),
+                voice: None,
+                steps: None,
+                reference_wav: Some(wav.clone()),
+                consent: true,
+                seed: 0,
+            },
+        ] {
+            let w = workload(Vec::new(), Some(job));
+            std::fs::write(&wav, [0u8, 1, 2]).unwrap();
+            let a = methodology(&w, Mode::Timing);
+            assert_eq!(a, methodology(&w, Mode::Timing));
+            std::fs::write(&wav, [0u8, 1, 3]).unwrap();
+            assert_ne!(a["id"], methodology(&w, Mode::Timing)["id"]);
+        }
+        std::fs::remove_file(&wav).unwrap();
     }
 }
 

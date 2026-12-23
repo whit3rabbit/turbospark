@@ -765,6 +765,36 @@ fn an_alias_recorded_in_another_library_is_refused() {
     ));
 }
 
+/// A model and a vision tower are both text rows keyed by alias, so an install
+/// under the other kind's name would replace that row and orphan its folder.
+#[test]
+fn an_alias_the_other_text_kind_holds_is_refused() {
+    let fx = LibraryFixture::new("alias-other-kind");
+    let place = |kind, alias| install_destination(&fx.store, None, kind, alias, &fx.env);
+    for (alias, tower) in [("trunk", false), ("tower", true)] {
+        let dir = fx.base.join(alias);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut row = audio_row(alias, &dir, None);
+        row.modality = ModelModality::Text;
+        row.kind = tower.then(|| "vision-tower".to_string());
+        fx.store.record(&row).unwrap();
+    }
+    for (kind, alias) in [
+        (InstallKind::VisionTower, "trunk"),
+        (InstallKind::Text, "tower"),
+    ] {
+        let refused = place(kind, alias);
+        assert!(
+            matches!(&refused, Err(StoreError::Io(why)) if why.contains("choose another alias")),
+            "{kind:?}: {refused:?}"
+        );
+    }
+    // Its own kind, and a kind that is not a text row, are fine.
+    place(InstallKind::VisionTower, "tower").unwrap();
+    place(InstallKind::Audio, "tower").unwrap();
+    place(InstallKind::Text, "trunk").unwrap();
+}
+
 /// Image installs are not recorded, so their folders are what says an alias
 /// is taken: This Mac's, and every connected library's.
 #[test]
@@ -1384,4 +1414,99 @@ fn install_text_into_clears_a_hard_link_in_the_install_folder() {
 
     assert_eq!(std::fs::read(&shared).unwrap(), b"shared");
     assert!(target.dir.join("model_weights.bin").is_file());
+}
+
+/// A walk cancelled while weights stream ends as cancelled, not as a failed
+/// download: the native interface tells the two apart by this text. A drive
+/// that went away with the cancel is still a disconnect.
+#[test]
+fn a_text_install_cancelled_mid_transfer_says_it_was_cancelled() {
+    let _lock = ENDPOINT_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let set_mode = |dir: &Path, mode: u32| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    for unplug in [false, true] {
+        let fx = LibraryFixture::new("cancel-text");
+        let (repo, plan) = text_repo();
+        let server = FixtureServer::start(vec![repo]);
+        let (_reset, client) = client_for(&server);
+        let target =
+            install_destination(&fx.store, Some(&fx.id), InstallKind::Text, "qwen", &fx.env)
+                .unwrap();
+        let cancel = CancelFlag::new();
+        let (flag, requests) = (cancel.clone(), Arc::clone(&server.requests));
+        let volume = fx.volume.clone();
+        let on_bytes: turbospark_catalog::ByteProgressCallback = Arc::new(move |_| {
+            let streaming = requests
+                .lock()
+                .unwrap()
+                .iter()
+                // Asked for after the header, so what streams next is weights.
+                .any(|r| r.starts_with("HEAD") && r.contains("model-Q8_0.gguf"));
+            if streaming && !flag.is_cancelled() {
+                flag.cancel();
+                if unplug {
+                    std::fs::remove_dir_all(&volume).unwrap();
+                    // Like the real /Volumes, where a write cannot bring the
+                    // drive's folder back.
+                    set_mode(volume.parent().unwrap(), 0o555);
+                }
+            }
+        });
+        let error = install_text_into(
+            &plan,
+            &target,
+            &client,
+            |_| {},
+            Some(on_bytes),
+            Some(&cancel),
+            &fx.store,
+            &fx.env,
+        )
+        .unwrap_err();
+        set_mode(fx.volume.parent().unwrap(), 0o755);
+        let expected = if unplug {
+            StoreError::LibraryDisconnected {
+                library: "T7".to_string(),
+            }
+        } else {
+            StoreError::Io(turbospark_catalog::INSTALL_CANCELLED.to_string())
+        };
+        assert_eq!(error, expected);
+        assert!(fx.rows_on_disk().is_empty());
+    }
+}
+
+/// The same for an image source: the cancel lands inside the batch download.
+#[test]
+fn an_image_source_cancelled_mid_transfer_says_it_was_cancelled() {
+    let _lock = ENDPOINT_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let files = ["text_encoder", "transformer", "vae"]
+        .map(|part| (format!("{part}/model.safetensors"), vec![7u8; 64]));
+    let server = FixtureServer::start(vec![FixtureRepo {
+        id: "owner/image".to_string(),
+        revision: REVISION.to_string(),
+        files: files.into(),
+    }]);
+    let (_reset, client) = client_for(&server);
+    let root = std::env::temp_dir().join(format!("catalog-image-cancel-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let cancel = CancelFlag::new();
+    let error = turbospark_catalog::materialize_image_source(
+        &client,
+        &RepoRef::new("owner/image", REVISION),
+        &root,
+        Some(&cancel),
+        // Announced after the batch's own check and before its transfer.
+        |_| cancel.cancel(),
+        Arc::new(|_, _| {}),
+    )
+    .unwrap_err();
+    assert_eq!(error, turbospark_catalog::INSTALL_CANCELLED);
+    let _ = std::fs::remove_dir_all(&root);
 }

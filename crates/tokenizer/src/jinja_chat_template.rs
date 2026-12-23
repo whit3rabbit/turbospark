@@ -33,7 +33,21 @@ use crate::reasoning::ReasoningEffort;
 // comfortably above real checkpoint templates and prompts while preventing a
 // small template from consuming unbounded CPU or memory before tokenization.
 const TEMPLATE_FUEL: u64 = 1_000_000;
+/// Gemma 4's and gpt-oss's templates rescan the messages for every tool call,
+/// about 4 fuel per message squared. A flat budget refused such a conversation
+/// at some 250 calls, long before it filled the context.
+const FUEL_PER_MESSAGE_SQUARED: u64 = 8;
+/// Keeps a hostile template bounded however long the conversation is.
+const MAX_TEMPLATE_FUEL: u64 = 20_000_000;
 const MAX_RENDERED_BYTES: usize = 1 << 20;
+
+fn template_fuel(message_count: usize) -> u64 {
+    let n = message_count as u64;
+    n.saturating_mul(n)
+        .saturating_mul(FUEL_PER_MESSAGE_SQUARED)
+        .saturating_add(TEMPLATE_FUEL)
+        .min(MAX_TEMPLATE_FUEL)
+}
 
 struct BoundedOutput {
     bytes: Vec<u8>,
@@ -388,7 +402,18 @@ fn render_shimmed_source(source: &str, context: JsonValue) -> Result<String, Tok
     let mut env = Environment::new();
     // Model repositories control this source. Bound both VM work and output
     // so loading a tokenizer cannot turn a small sidecar into unbounded work.
-    env.set_fuel(Some(TEMPLATE_FUEL));
+    let message_count = context["messages"].as_array().map_or(0, Vec::len);
+    env.set_fuel(Some(template_fuel(message_count)));
+    // transformers' environment. A template that puts its tags on their own
+    // lines (Zephyr, MiniMax-M2, GLM) otherwise leaks a blank line per tag.
+    let syntax = env
+        .syntax()
+        .to_builder()
+        .trim_blocks(true)
+        .lstrip_blocks(true)
+        .build()
+        .map_err(|e| TokenizerError::InvalidChatTemplate(e.to_string()))?;
+    env.set_syntax(syntax);
     env.add_function("raise_exception", raise_exception);
     // transformers' own chat-template global. gpt-oss's Harmony template is
     // the first here to call it (`Current date: ` in its system preamble);
@@ -439,6 +464,21 @@ impl MfTokenizer {
         reasoning: ReasoningEffort,
     ) -> Result<String, TokenizerError> {
         render_generic_chat_template(self, messages, tools, true, reasoning)
+    }
+}
+
+#[cfg(test)]
+mod fuel_tests {
+    use super::*;
+
+    #[test]
+    fn the_budget_grows_with_the_conversation_up_to_a_ceiling() {
+        // A short conversation keeps the old bound to within a percent.
+        assert!(template_fuel(10) < TEMPLATE_FUEL + TEMPLATE_FUEL / 100);
+        assert!(template_fuel(801) > 4 * 801 * 801);
+        for n in [5_000, usize::MAX] {
+            assert_eq!(template_fuel(n), MAX_TEMPLATE_FUEL);
+        }
     }
 }
 

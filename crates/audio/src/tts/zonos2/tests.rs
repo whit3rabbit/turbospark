@@ -416,3 +416,52 @@ fn neighbouring_seeds_do_not_share_step_streams() {
     all.dedup();
     assert_eq!(all.len(), steps);
 }
+
+#[test]
+fn top_p_keeps_the_reference_nucleus() {
+    // A token stays while the mass BEFORE it is at most top_p.
+    for (top_p, want) in [
+        (0.4f32, [1.0f32, 0.0, 0.0, 0.0]),
+        (0.75, [0.625, 0.375, 0.0, 0.0]),
+    ] {
+        let mut probs = vec![0.5f32, 0.3, 0.15, 0.05];
+        super::apply_top_p_probs(&mut probs, 1, 4, top_p);
+        for (got, want) in probs.iter().zip(want) {
+            assert!((got - want).abs() < 1e-6, "top_p {top_p}: {probs:?}");
+        }
+    }
+}
+
+#[test]
+fn speaker_embedding_length_is_checked_and_injection_needs_a_projection() {
+    let params = TtsSamplingParams {
+        temperature: 0.0,
+        max_tokens: 1,
+        ..TtsSamplingParams::default()
+    };
+    let run = |model: &Model, speaker: &[f32]| {
+        model.generate("hi", &params, Some(speaker), false, false, None, &[], 0)
+    };
+    let enabled = open_case("generate");
+    assert_eq!(enabled.config.speaker_embedding_dim, 8);
+    let error = run(&enabled, &[0.1; 7]).unwrap_err();
+    assert!(matches!(error, SpeechError::Input { .. }), "{error}");
+
+    // The reference still checks the length with speakers off, then leaves
+    // the hidden states alone, so the vector's values cannot matter.
+    let mut config = enabled.config.clone();
+    config.speaker_enabled = false;
+    config.speaker_embedding_dim = config.dim;
+    let weights = crate::lm::Weights::open(&testdata("generate")).expect("weights");
+    let disabled = Model::load_config(&weights, config).expect("model loads");
+    let error = run(&disabled, &[0.1; 7]).unwrap_err();
+    assert!(matches!(error, SpeechError::Input { .. }), "{error}");
+    let width = disabled.config.frame_width();
+    let frames = vec![0i32; 2 * width];
+    let hidden = |speaker: Option<&[f32]>| {
+        disabled
+            .forward_hidden(&frames, None, speaker, Some(0))
+            .expect("forward")
+    };
+    assert_eq!(hidden(Some(&[5.0; 16])), hidden(None));
+}

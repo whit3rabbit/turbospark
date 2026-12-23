@@ -46,10 +46,11 @@ z_q + d_vector:
 - Empty semantic tokens are rejected: the reference zero-frame
   placeholder shape never survives its own prenet transpose, so the
   observable upstream behavior is an error, not audio.
-- Checkpoint layouts: the published module tree stores MLX conv
-  layouts (`[out, K, in]`, `block.layers.` names); raw torch-layout
-  exports (`[out, in, K]`, `block.` names) load through the reference
-  sanitize transposes. Every conv loader accepts both.
+- Checkpoint layouts: `SparkAudio/Spark-TTS-0.5B` publishes torch axes
+  (`[out, in, K]`, 3-D `weight_g`, `block.` names); a converted module
+  tree, which is what the fixture stores, has MLX axes (`[out, K, in]`,
+  `block.layers.` names). Every conv loader accepts both, and a test
+  rewrites the fixture into the published form.
 
 ## Verification
 

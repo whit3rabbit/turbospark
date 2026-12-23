@@ -886,3 +886,42 @@ fn a_cap_does_not_replace_the_reason_speculation_was_already_off() {
         assert_eq!(pace_speculation(plan.clone(), &rate), plan);
     }
 }
+
+/// The open's window check has the install at hand, so it prices Inkling 2's
+/// loop from the install's own sidecar rather than the Mini's constants.
+#[test]
+fn an_inkling2_open_prices_the_loop_its_sidecar_declares() {
+    use model_io::inkling2_config::{Inkling2Config, INKLING2_CONFIG_FILE};
+    let dir = std::env::temp_dir().join(format!("ts-ink-open-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let arch = model_io::known_architecture(model_io::ModelFamily::Inkling2Loop);
+    let kv = || {
+        super::resolve_open_context(
+            model_io::MaxContext::Fixed(1 << 16),
+            &dir,
+            &arch,
+            None,
+            4096,
+            0,
+            model_io::CommittedBytes::default(),
+            &model_io::LoadPolicy::default(),
+            model_io::KvQuant::Off,
+            model_io::ResolvedExpertResidency::Streamed,
+            &super::DraftPolicies::off(),
+        )
+        .unwrap()
+        .plan
+        .kv_bytes
+    };
+    let mini = kv();
+    let four = Inkling2Config {
+        passes: 4,
+        ..Inkling2Config::mini()
+    };
+    let text = serde_json::to_string(&four).unwrap();
+    std::fs::write(dir.join(INKLING2_CONFIG_FILE), text).unwrap();
+    // One more pass over 12 core layers: 2 full rings and 10 window rings.
+    let window = 1024 + model_io::INKLING2_RING_SLACK_ROWS;
+    assert_eq!(kv() - mini, 4096 * (2 * (1 << 16) + 10 * window));
+    std::fs::remove_dir_all(&dir).ok();
+}

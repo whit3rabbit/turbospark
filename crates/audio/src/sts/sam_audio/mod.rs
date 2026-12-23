@@ -1626,13 +1626,26 @@ impl SamAudio {
                 *nv += ode.step_size * v;
             }
         }
-        // Split target/residual and decode.
-        let target: Vec<f32> = noisy[..frames * channels].to_vec();
-        let residual: Vec<f32> = noisy[frames * channels..].to_vec();
+        let (target, residual) = split_sources(&noisy, channels);
         let target_wav = self.codec.decode(&target)?;
         let residual_wav = self.codec.decode(&residual)?;
         Ok((target_wav, residual_wav))
     }
+}
+
+/// Splits `[frames, 2 * channels]` features into the target and residual
+/// latents, each `[channels, frames]` as the codec decoder reads them.
+fn split_sources(noisy: &[f32], channels: usize) -> (Vec<f32>, Vec<f32>) {
+    let frames = noisy.len() / (2 * channels);
+    let mut target = vec![0.0f32; channels * frames];
+    let mut residual = vec![0.0f32; channels * frames];
+    for (f, row) in noisy.chunks_exact(2 * channels).enumerate() {
+        for c in 0..channels {
+            target[c * frames + f] = row[c];
+            residual[c * frames + f] = row[channels + c];
+        }
+    }
+    (target, residual)
 }
 
 mod shapes;

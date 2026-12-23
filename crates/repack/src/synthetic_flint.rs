@@ -19,7 +19,9 @@ use model_io::{
     ModelFamily, PleConfig, RopeScalingConfig, VisionConfig,
 };
 
-use crate::gemma4_checkpoint::{canonicalize_flint_header, write_gemma4_install, Gemma4Quant};
+use crate::gemma4_checkpoint::{
+    canonicalize_flint_header, write_flint_install_streamed, Gemma4Quant, Gemma4Shards,
+};
 use crate::ranged_download::MemoryRangeSource;
 use crate::safetensors_header::parse_header;
 use crate::synthetic_tensors::{
@@ -285,8 +287,7 @@ pub fn build_synthetic_flint_install_with(
             }
         }
     }
-    write_gemma4_install(dir, &arch, model_id, &header, &source, &quant)?;
-    // The walk applied the up/down rebalance; the real writer records it too.
-    crate::flint_rebalance::record_shift(dir, crate::flint_rebalance::FLINT_SWIGLU_SHIFT)?;
+    let shards = Gemma4Shards::single(&header, &source);
+    write_flint_install_streamed(dir, &arch, model_id, &shards, &quant, |_| {})?;
     Ok(arch)
 }

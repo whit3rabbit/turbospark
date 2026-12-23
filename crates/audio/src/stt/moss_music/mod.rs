@@ -50,6 +50,8 @@ const N_MELS: usize = 128;
 const AUDIO_TOKENS_PER_SECOND: f64 = 12.5;
 const TIME_MARKER_EVERY_SECONDS: usize = 2;
 const MAX_GENERATED_TOKENS: usize = 256;
+/// Rows of the sinusoid table (`max_source_positions`).
+const MAX_ENCODER_STEPS: usize = 1500;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MossMusicConfig {
@@ -59,6 +61,8 @@ pub struct MossMusicConfig {
     pub encoder_ffn_dim: usize,
     pub downsample_hidden: usize,
     pub deepstack_layers: Vec<usize>,
+    /// Mel frames per independently encoded chunk (`n_window * 2`).
+    pub chunk_frames: usize,
     pub adapter_hidden: usize,
     pub text: TextConfig,
     pub scheme: QuantScheme,
@@ -127,7 +131,16 @@ impl MossMusicConfig {
             })
             .transpose()?
             .unwrap_or_default();
+        // The pinned config omits `n_window`; the reference defaults it to 200.
+        let chunk_frames = match audio.get("n_window") {
+            Some(_) => positive(audio, "n_window")?,
+            None => 200,
+        }
+        .checked_mul(2)
+        .filter(|&frames| downsampled_steps(frames) <= MAX_ENCODER_STEPS)
+        .ok_or_else(|| bad_config("n_window", "exceeds the encoder position table"))?;
         Ok(Self {
+            chunk_frames,
             encoder_layers: positive(audio, "encoder_layers")?,
             d_model: positive(audio, "d_model")?,
             encoder_heads: positive(audio, "encoder_attention_heads")?,
@@ -243,6 +256,11 @@ fn conv2d_3x3_stride2(
     (output, out_rows, out_width)
 }
 
+/// Encoder steps after the three stride-2 convs.
+fn downsampled_steps(frames: usize) -> usize {
+    frames.div_ceil(2).div_ceil(2).div_ceil(2)
+}
+
 fn gelu_in_place(x: &mut [f32]) {
     ops::gelu_erf(x);
 }
@@ -262,7 +280,7 @@ impl AudioAttention {
         let mut query = ops::split_heads(&self.q.forward(x, rows), rows, self.heads, self.head_dim);
         let keys = ops::split_heads(&self.k.forward(x, rows), rows, self.heads, self.head_dim);
         let values = ops::split_heads(&self.v.forward(x, rows), rows, self.heads, self.head_dim);
-        let scale = (self.head_dim as f32).recip();
+        let scale = (self.head_dim as f32).sqrt().recip();
         for value in query.iter_mut() {
             *value *= scale;
         }
@@ -312,6 +330,7 @@ struct MossMusicEncoder {
     layers: Vec<AudioLayer>,
     layer_norm: LayerNorm,
     positional: Vec<f32>,
+    chunk_frames: usize,
     d_model: usize,
     downsample_hidden: usize,
 }
@@ -429,17 +448,46 @@ impl MossMusicEncoder {
             )?,
             layers,
             layer_norm: LayerNorm::load(file, "audio_encoder.layer_norm", hidden, 1e-5)?,
-            positional: sinusoids(1500, hidden),
+            positional: sinusoids(MAX_ENCODER_STEPS, hidden),
+            chunk_frames: config.chunk_frames,
             d_model: hidden,
             downsample_hidden: config.downsample_hidden,
         })
     }
 
-    /// `features` is `[steps, n_mels]` rows-major; returns
+    /// `features` is `[frames, n_mels]` rows-major; returns
     /// `[down_steps, d_model]` plus deepstack captures in pinned order.
+    ///
+    /// Clips are encoded in independent chunks, each from position 0, as in
+    /// the reference `_encode_audio_chunks`.
     fn forward(
         &self,
         features: &[f32],
+        frames: usize,
+        deepstack_layers: &[usize],
+    ) -> Result<(Vec<f32>, Vec<Vec<f32>>)> {
+        // The reference batches chunks, so a short last one is zero-padded to
+        // the longest before the convs, which changes its final step.
+        let padded_frames = frames.min(self.chunk_frames);
+        let mut encoded = Vec::new();
+        let mut captures = vec![Vec::new(); deepstack_layers.len()];
+        for chunk in features.chunks(self.chunk_frames * N_MELS) {
+            let (rows, chunk_captures) =
+                self.encode_chunk(chunk, chunk.len() / N_MELS, padded_frames, deepstack_layers)?;
+            encoded.extend(rows);
+            for (capture, rows) in captures.iter_mut().zip(chunk_captures) {
+                capture.extend(rows);
+            }
+        }
+        Ok((encoded, captures))
+    }
+
+    /// Encodes `frames` rows zero-padded to `steps`, keeping only the
+    /// `downsampled_steps(frames)` valid outputs.
+    fn encode_chunk(
+        &self,
+        features: &[f32],
+        frames: usize,
         steps: usize,
         deepstack_layers: &[usize],
     ) -> Result<(Vec<f32>, Vec<Vec<f32>>)> {
@@ -448,7 +496,7 @@ impl MossMusicEncoder {
         let (w3, b3) = (&self.conv3.0, &self.conv3.1);
         // Input plane: [1 channel][n_mels rows][steps width].
         let mut plane = vec![0.0f32; steps * N_MELS];
-        for step in 0..steps {
+        for step in 0..frames {
             for mel in 0..N_MELS {
                 plane[mel * steps + step] = features[step * N_MELS + mel];
             }
@@ -491,17 +539,17 @@ impl MossMusicEncoder {
         rows = rows3;
         width = width3;
         gelu_in_place(&mut hidden);
-        // [channels][width_rows][width_cols] -> [steps, channels * freq]
+        // [channels][freq][width] -> [time, channels * freq]
         // The conv output rows are the frequency axis (n_mels downsampled to
         // 16) and the columns are time steps.
         let freq = rows;
-        let time = width;
+        let time = downsampled_steps(frames);
         let mut fused = vec![0.0f32; time * (self.downsample_hidden * freq)];
         for t in 0..time {
             for channel in 0..self.downsample_hidden {
                 for f in 0..freq {
                     fused[t * (self.downsample_hidden * freq) + channel * freq + f] =
-                        hidden[(channel * time + t) * freq + f];
+                        hidden[(channel * freq + f) * width + t];
                 }
             }
         }
@@ -512,21 +560,21 @@ impl MossMusicEncoder {
                 projected[t * self.d_model + dim] += self.positional[t * self.d_model + dim];
             }
         }
-        // No padding mask: one chunk covers the whole clip and every step is
-        // valid for the pinned single-clip path.
+        // No padding mask: the padded steps the reference masks were dropped
+        // above.
         let mut captures: Vec<Option<Vec<f32>>> = deepstack_layers.iter().map(|_| None).collect();
         for (index, layer) in self.layers.iter().enumerate() {
             let mut normalized = projected.clone();
             layer.attention_norm.apply(&mut normalized, time);
             let mask: Option<&[f32]> = None;
             let attended = layer.attention.forward(&normalized, time, mask);
-            let mut hidden = add(&projected, &attended);
-            let mut ff = layer.fc1.forward(&hidden, time);
+            let hidden = add(&projected, &attended);
+            let mut normalized = hidden.clone();
+            layer.final_norm.apply(&mut normalized, time);
+            let mut ff = layer.fc1.forward(&normalized, time);
             gelu_in_place(&mut ff);
             let ff = layer.fc2.forward(&ff, time);
-            hidden = add(&hidden, &ff);
-            layer.final_norm.apply(&mut hidden, time);
-            projected = hidden;
+            projected = add(&hidden, &ff);
             if let Some(slot) = deepstack_layers
                 .iter()
                 .position(|&capture| capture == index)
@@ -851,6 +899,16 @@ fn encode_ids(tokenizer: &turbospark_tokenizer::Tokenizer, text: &str) -> Result
         .collect()
 }
 
+/// Spreads `[positions.len(), hidden]` audio rows over a zeroed
+/// `[prompt_rows, hidden]` plane at their prompt positions.
+fn scatter_rows(rows: &[f32], positions: &[usize], prompt_rows: usize, hidden: usize) -> Vec<f32> {
+    let mut plane = vec![0.0f32; prompt_rows * hidden];
+    for (row, &position) in rows.chunks_exact(hidden).zip(positions) {
+        plane[position * hidden..(position + 1) * hidden].copy_from_slice(row);
+    }
+    plane
+}
+
 /// Loaded MOSS-Music model.
 pub struct MossMusic {
     config: MossMusicConfig,
@@ -920,17 +978,32 @@ impl MossMusic {
 
     /// Transcribe one mono 16 kHz waveform with the pinned lyrics prompt.
     pub fn transcribe(&self, samples: &[f32]) -> Result<String> {
+        let ids: Vec<u32> = self
+            .generate_ids(samples)?
+            .iter()
+            .map(|&id| {
+                u32::try_from(id).map_err(|_| SpeechError::Input {
+                    why: "generated id does not fit the tokenizer interface".into(),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let raw = self
+            .tokenizer
+            .decode(&ids, true)
+            .map_err(|error| SpeechError::Input {
+                why: format!("tokenizer decode failed: {error}"),
+            })?;
+        Ok(strip_thinking(&raw))
+    }
+
+    /// Greedy token ids for one clip, without the closing EOS.
+    fn generate_ids(&self, samples: &[f32]) -> Result<Vec<i32>> {
         let (features, frames) = compute_features(samples)?;
         let (encoded, captures) =
             self.encoder
                 .forward(&features, frames, &self.config.deepstack_layers)?;
         let audio_steps = encoded.len() / self.config.d_model;
         let audio_embeds = self.adapter.forward(&encoded, audio_steps);
-        let mergers: Vec<Vec<f32>> = captures
-            .iter()
-            .zip(&self.mergers)
-            .map(|(capture, merger)| merger.forward(capture, audio_steps))
-            .collect();
 
         // Prompt: system + user (<|audio_bos|> markers audio <|audio_eos|> +
         // lyrics prompt) + assistant, exactly like the reference wrapper.
@@ -969,9 +1042,21 @@ impl MossMusic {
                         ..(row + 1) * self.config.text.hidden_size],
                 );
         }
+        let injections: Vec<Vec<f32>> = captures
+            .iter()
+            .zip(&self.mergers)
+            .map(|(capture, merger)| {
+                scatter_rows(
+                    &merger.forward(capture, audio_steps),
+                    &audio_positions,
+                    prompt.len(),
+                    self.config.text.hidden_size,
+                )
+            })
+            .collect();
         let (mut hidden, mut cache) =
             self.decoder
-                .prefill_with_injections(&inputs, prompt.len(), &mergers);
+                .prefill_with_injections(&inputs, prompt.len(), &injections);
         let mut token = self
             .decoder
             .logits(&hidden)
@@ -997,23 +1082,7 @@ impl MossMusic {
                 .map(|(index, _)| index as i32)
                 .unwrap_or(EOS_TOKEN_ID);
         }
-        let _ = &mut hidden;
-
-        let ids: Vec<u32> = generated
-            .iter()
-            .map(|&id| {
-                u32::try_from(id).map_err(|_| SpeechError::Input {
-                    why: "generated id does not fit the tokenizer interface".into(),
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let raw = self
-            .tokenizer
-            .decode(&ids, true)
-            .map_err(|error| SpeechError::Input {
-                why: format!("tokenizer decode failed: {error}"),
-            })?;
-        Ok(strip_thinking(&raw))
+        Ok(generated)
     }
 }
 
@@ -1035,8 +1104,14 @@ fn strip_thinking(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{audio_placeholder_ids, strip_thinking, MossMusic, MOSS_MUSIC_8B_THINKING_4BIT};
-    use serde_json::Value;
+    use super::{
+        audio_placeholder_ids, strip_thinking, GatedMlp, Linear, MossMusic, MossMusicConfig,
+        MossMusicEncoder, EOS_TOKEN_ID, MOSS_MUSIC_8B_THINKING_4BIT,
+    };
+    use crate::nn;
+    use crate::stt::qwen3_asr::decoder::{Decoder, DecoderLayer, Mlp, TextAttention};
+    use crate::stt::ramp_checkpoint::{assert_close, ramp, ramp_checkpoint};
+    use serde_json::{json, Value};
     use std::path::Path;
 
     const FIXTURE: &str = include_str!("../../../testdata/moss_music_reference.json");
@@ -1051,6 +1126,348 @@ mod tests {
 
     fn load_fixture() -> Value {
         serde_json::from_str(FIXTURE).expect("valid moss_music reference fixture")
+    }
+
+    /// The always-on frontend test and the checkpoint gate share this, so the
+    /// gate's indexing is exercised without a checkpoint.
+    fn assert_feature_spots(features: &[f32], fixture: &Value) {
+        let spots: Spots = serde_json::from_value(fixture["input_features"].clone()).unwrap();
+        // The fixture records the processor's mel-major [n_mels, T] layout;
+        // the Rust frontend produces rows-major [T, n_mels].
+        assert_eq!(spots.shape, [128, 279]);
+        assert_eq!(features.len(), 128 * 279);
+        let mut worst = 0.0f32;
+        for (row_index, &mel_band) in spots.rows.iter().enumerate() {
+            for (column_index, &frame) in spots.columns.iter().enumerate() {
+                let expected = spots.values[row_index][column_index];
+                let diff = (features[frame * 128 + mel_band] - expected).abs();
+                worst = worst.max(diff);
+                assert!(
+                    diff < 2.0e-3,
+                    "input_features [{mel_band},{frame}] differs by {diff}"
+                );
+            }
+        }
+        eprintln!("moss_music frontend fixture parity: worst {worst:.3e} (gate 2.0e-3)");
+    }
+
+    const TINY_DEEPSTACK: [usize; 2] = [0, 2];
+
+    fn tiny_config() -> MossMusicConfig {
+        MossMusicConfig::from_json(&json!({
+            "tie_word_embeddings": false,
+            "adapter_hidden_size": 6,
+            "quantization": {"bits": 4, "group_size": 64},
+            "audio_config": {
+                "d_model": 8,
+                "encoder_layers": 3,
+                "encoder_attention_heads": 2,
+                "encoder_ffn_dim": 12,
+                "downsample_hidden_size": 2,
+                "deepstack_encoder_layer_indexes": TINY_DEEPSTACK
+            },
+            "language_config": {
+                "vocab_size": 151_936,
+                "hidden_size": 4,
+                "intermediate_size": 6,
+                "num_hidden_layers": 2,
+                "num_attention_heads": 1,
+                "num_key_value_heads": 1,
+                "rms_norm_eps": 1e-6,
+                "rope_theta": 1_000_000
+            }
+        }))
+        .unwrap()
+    }
+
+    /// The encoder `scripts/generate_stt_tiny_parity.py` builds.
+    fn tiny_encoder() -> MossMusicEncoder {
+        let mut tensors = vec![];
+        let mut add = |name: String, shape: Vec<usize>, bias: Option<usize>| {
+            if let Some(width) = bias {
+                tensors.push((format!("{name}.bias"), vec![width]));
+            }
+            tensors.push((format!("{name}.weight"), shape));
+        };
+        for (index, input) in [(1, 1), (2, 2), (3, 2)] {
+            add(
+                format!("audio_encoder.conv{index}"),
+                vec![2, 3, 3, input],
+                Some(2),
+            );
+        }
+        add("audio_encoder.stem_proj".into(), vec![8, 32], Some(8));
+        add("audio_encoder.layer_norm".into(), vec![8], Some(8));
+        for layer in 0..3 {
+            let prefix = format!("audio_encoder.layers.{layer}");
+            for (name, bias) in [
+                ("q_proj", Some(8)),
+                ("k_proj", None),
+                ("v_proj", Some(8)),
+                ("out_proj", Some(8)),
+            ] {
+                add(format!("{prefix}.{name}"), vec![8, 8], bias);
+            }
+            add(format!("{prefix}.self_attn_layer_norm"), vec![8], Some(8));
+            add(format!("{prefix}.final_layer_norm"), vec![8], Some(8));
+            add(format!("{prefix}.fc1"), vec![12, 8], Some(12));
+            add(format!("{prefix}.fc2"), vec![8, 12], Some(8));
+        }
+        MossMusicEncoder::load(&ramp_checkpoint(&tensors), &tiny_config()).unwrap()
+    }
+
+    fn assert_rows(plane: &[f32], golden: &[(usize, [f32; 8])], label: &str) {
+        for (row, expected) in golden {
+            assert_close(
+                &plane[row * 8..(row + 1) * 8],
+                expected,
+                1e-4,
+                &format!("{label} row {row}"),
+            );
+        }
+    }
+
+    /// Goldens from `scripts/generate_stt_tiny_parity.py`: the conv flatten
+    /// order, the attention scale, and the pre-norm feed-forward.
+    #[test]
+    fn tiny_encoder_matches_the_pinned_reference() {
+        let (encoded, captures) = tiny_encoder()
+            .forward(&ramp("input", 21 * 128), 21, &TINY_DEEPSTACK)
+            .unwrap();
+        assert_eq!(encoded.len(), 3 * 8);
+        assert_rows(
+            &captures[0],
+            &[
+                (
+                    0,
+                    [
+                        -0.217_107_1,
+                        -1.831_833,
+                        -1.309_156,
+                        2.052_438,
+                        0.045_786_86,
+                        2.199_802,
+                        2.781_94,
+                        4.144_013,
+                    ],
+                ),
+                (
+                    2,
+                    [
+                        1.056_833, -2.224_024, -1.995_782, 1.842_341, -1.560_14, 2.072_679,
+                        3.398_503, 4.891_206,
+                    ],
+                ),
+            ],
+            "capture 0",
+        );
+        assert_rows(
+            &captures[1],
+            &[(
+                2,
+                [
+                    3.960_191,
+                    -0.716_743_8,
+                    -4.001_055,
+                    5.640_356,
+                    1.148_736,
+                    2.226_583,
+                    2.492_709,
+                    9.546_595,
+                ],
+            )],
+            "capture 1",
+        );
+        assert_rows(
+            &encoded,
+            &[(
+                2,
+                [
+                    0.025_944_98,
+                    0.204_086_5,
+                    -0.003_333_867,
+                    0.780_560_9,
+                    0.328_359_1,
+                    0.413_804_1,
+                    0.343_069_6,
+                    0.865_900_5,
+                ],
+            )],
+            "encoded",
+        );
+    }
+
+    /// The reference encodes 400-frame chunks on their own, each from
+    /// position 0, with a short last chunk zero-padded before the convs.
+    #[test]
+    fn long_clips_are_encoded_in_reference_chunks() {
+        let encoder = tiny_encoder();
+        let (encoded, captures) = encoder
+            .forward(&ramp("input", 430 * 128), 430, &TINY_DEEPSTACK)
+            .unwrap();
+        assert_eq!(encoded.len(), 54 * 8);
+        assert_eq!(captures[1].len(), 54 * 8);
+        assert_rows(
+            &encoded,
+            &[
+                (
+                    49,
+                    [
+                        0.059_794_52,
+                        0.230_731_6,
+                        0.026_441_16,
+                        0.853_219_7,
+                        0.439_030_7,
+                        0.091_256_53,
+                        0.223_599_7,
+                        0.898_416_6,
+                    ],
+                ),
+                (
+                    50,
+                    [
+                        0.063_578_14,
+                        0.207_138,
+                        -0.008_487_225,
+                        0.841_146_3,
+                        0.521_172_5,
+                        0.376_234_2,
+                        0.238_838_2,
+                        0.857_642,
+                    ],
+                ),
+                (
+                    53,
+                    [
+                        0.099_473_71,
+                        0.201_828_1,
+                        0.004_400_104,
+                        0.927_732_3,
+                        0.437_035_4,
+                        0.542_035,
+                        0.275_664_6,
+                        0.805_095_9,
+                    ],
+                ),
+            ],
+            "encoded",
+        );
+        assert_rows(
+            &captures[0],
+            &[(
+                53,
+                [
+                    -1.296_734,
+                    -2.071_535,
+                    -1.265_746,
+                    2.714_376,
+                    -0.762_999_1,
+                    3.148_569,
+                    2.746_519,
+                    3.497_566,
+                ],
+            )],
+            "capture 0",
+        );
+
+        // One encoder step past the 1500-row position table (120 s).
+        let (encoded, _) = encoder
+            .forward(&ramp("input", 12_008 * 128), 12_008, &TINY_DEEPSTACK)
+            .unwrap();
+        assert_eq!(encoded.len(), 1501 * 8);
+    }
+
+    #[test]
+    fn deepstack_rows_land_on_the_audio_positions() {
+        assert_eq!(
+            super::scatter_rows(&[1.0, 2.0, 3.0, 4.0], &[1, 3], 5, 2),
+            [0.0, 0.0, 1.0, 2.0, 0.0, 0.0, 3.0, 4.0, 0.0, 0.0]
+        );
+    }
+
+    /// Runs the public entry point on a tiny model. The prompt is always
+    /// longer than the audio span, so unscattered deepstack rows go out of
+    /// range here.
+    #[test]
+    fn transcribe_injects_deepstack_rows_inside_the_prompt() {
+        let config = tiny_config();
+        let vocab = config.text.vocab_size;
+        let mlp = |name: &str| {
+            let linear = |part: &str, input: usize, output: usize| Linear {
+                weight: ramp(&format!("{name}.{part}"), input * output),
+                bias: None,
+                input,
+                output,
+            };
+            GatedMlp {
+                gate: linear("gate", 8, 6),
+                up: linear("up", 8, 6),
+                down: linear("down", 6, 4),
+            }
+        };
+        let linear = |name: &str, input: usize, output: usize| {
+            nn::Linear::new(ramp(name, input * output), None, input, output)
+        };
+        let norm = || nn::RmsNorm::new(vec![1.0; 4], 1e-6);
+        let layers = (0..2)
+            .map(|_| DecoderLayer {
+                attention: TextAttention {
+                    q_proj: linear("q", 4, 4),
+                    k_proj: linear("k", 4, 4),
+                    v_proj: linear("v", 4, 4),
+                    o_proj: linear("o", 4, 4),
+                    q_norm: None,
+                    k_norm: None,
+                    query_heads: 1,
+                    key_value_heads: 1,
+                    head_dim: 4,
+                    rotary_dim: 4,
+                    theta: 10_000.0,
+                    scale: 0.5,
+                },
+                mlp: Mlp {
+                    gate: linear("gate", 4, 6),
+                    up: linear("up", 4, 6),
+                    down: linear("down", 6, 4),
+                    intermediate: 6,
+                },
+                input_norm: norm(),
+                post_attention_norm: norm(),
+                residual_multiplier: 1.0,
+                hidden: 4,
+            })
+            .collect();
+        // A constant head that always picks EOS ends the decode at once.
+        let mut head_bias = vec![0.0; vocab];
+        head_bias[EOS_TOKEN_ID as usize] = 1.0;
+        let tokenizer: turbospark_tokenizer::Tokenizer = serde_json::from_value(json!({
+            "version": "1.0",
+            "added_tokens": [],
+            "model": {"type": "WordLevel", "vocab": {"[UNK]": 7}, "unk_token": "[UNK]"}
+        }))
+        .unwrap();
+        let model = MossMusic {
+            encoder: tiny_encoder(),
+            adapter: mlp("adapter"),
+            mergers: vec![mlp("merger0"), mlp("merger1")],
+            decoder: Decoder {
+                embeddings: ramp("embeddings", vocab * 4),
+                lm_head: Some(nn::Linear::new(
+                    vec![0.0; vocab * 4],
+                    Some(head_bias),
+                    4,
+                    vocab,
+                )),
+                layers,
+                final_norm: norm(),
+                vocab_size: vocab,
+                hidden_size: 4,
+            },
+            tokenizer,
+            digits: std::array::from_fn(|digit| 15 + digit as i32),
+            config,
+        };
+        assert_eq!(model.transcribe(&ramp("input", 3200)).unwrap(), "");
     }
 
     #[test]
@@ -1112,24 +1529,7 @@ mod tests {
         let waveform = crate::wav::read_wav_f32(&audio_path).expect("reference WAV loads");
         let (features, frames) = super::compute_features(&waveform.samples).expect("features");
 
-        let feature_spots: Spots =
-            serde_json::from_value(fixture["input_features"].clone()).unwrap();
-        // The fixture records the processor's mel-major [n_mels, T] layout;
-        // the Rust frontend produces rows-major [T, n_mels].
-        assert_eq!(feature_spots.shape, [128, 279]);
-        let mut worst = 0.0f32;
-        for (row_index, &mel_band) in feature_spots.rows.iter().enumerate() {
-            for (column_index, &frame) in feature_spots.columns.iter().enumerate() {
-                let expected = feature_spots.values[row_index][column_index];
-                let diff = (features[frame * 128 + mel_band] - expected).abs();
-                worst = worst.max(diff);
-                assert!(
-                    diff < 2.0e-3,
-                    "input_features [{mel_band},{frame}] differs by {diff}"
-                );
-            }
-        }
-        eprintln!("moss_music frontend fixture parity: worst {worst:.3e} (gate 2.0e-3)");
+        assert_feature_spots(&features, &fixture);
 
         // The conv-downsampled token count drives the placeholder length.
         // Three 2x conv downsamples: ceil((ceil((ceil((F)/2))/2))/2).
@@ -1180,35 +1580,18 @@ mod tests {
         let waveform = crate::wav::read_wav_f32(&audio_path).expect("reference WAV loads");
         assert_eq!(waveform.sample_rate, 16_000);
 
-        let (features, frames) = super::compute_features(&waveform.samples).expect("features");
-        let feature_spots: Spots =
-            serde_json::from_value(fixture["input_features"].clone()).unwrap();
-        {
-            let total_columns =
-                feature_spots.shape.iter().product::<usize>() / feature_spots.shape[0];
-            for (row_index, &row) in feature_spots.rows.iter().enumerate() {
-                for (column_index, &column) in feature_spots.columns.iter().enumerate() {
-                    let expected = feature_spots.values[row_index][column_index];
-                    let diff = (features[row * total_columns + column] - expected).abs();
-                    assert!(diff < 2.0e-3, "input_features [{row},{column}] diff {diff}");
-                }
-            }
-        }
-        // The prompt id sequence (including time markers) must match exactly.
-
-        let digits = model.digits;
-        let audio_steps = frames.div_ceil(8);
-        let placeholder = audio_placeholder_ids(audio_steps, &digits);
-        let _ = placeholder;
+        let (features, _) = super::compute_features(&waveform.samples).expect("features");
+        assert_feature_spots(&features, &fixture);
         let transcript = model.transcribe(&waveform.samples).expect("transcribes");
         let expected = fixture["transcript"].as_str().unwrap();
         assert_eq!(transcript, expected, "transcript must match the reference");
-        let expected_generated: Vec<i64> = fixture["generated_token_ids"]
+        let expected_generated: Vec<i32> = fixture["generated_token_ids"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|v| v.as_i64().unwrap())
+            .map(|v| v.as_i64().unwrap() as i32)
             .collect();
-        let _ = expected_generated;
+        let generated = model.generate_ids(&waveform.samples).expect("generates");
+        assert_eq!(generated, expected_generated, "greedy token ids");
     }
 }

@@ -1148,7 +1148,8 @@ impl QFormerLayer {
         let mut normed = hidden.clone();
         self.mlp_norm.apply(&mut normed, q_steps);
         let mut mlp = self.fc1.forward(&normed, q_steps);
-        gelu_in_place(&mut mlp);
+        // SiLU here; only the fuse projection before the windows uses GELU.
+        ops::silu(&mut mlp);
         let mlp = self.fc2.forward(&mlp, q_steps);
         add(&hidden, &mlp)
     }
@@ -1166,8 +1167,7 @@ struct Projector {
 }
 
 impl Projector {
-    fn load(file: &SafetensorsFile, config: &GraniteSpeechNarConfig) -> Result<Self> {
-        let projector = &config.projector;
+    fn load(file: &SafetensorsFile, projector: &ProjectorConfig) -> Result<Self> {
         let layer_norms = (0..projector.num_encoder_layers)
             .map(|index| {
                 LayerNorm::load(
@@ -1271,8 +1271,8 @@ impl Projector {
                     }
                 }
                 for dim in 0..projector.hidden_size {
-                    query[slot * projector.hidden_size + dim] += self.query[dim];
-                    // broadcast learned query, batch dim dropped
+                    let index = slot * projector.hidden_size + dim;
+                    query[index] += self.query[index];
                 }
             }
             let window_start = window * block;
@@ -1618,7 +1618,7 @@ impl GraniteSpeechNar {
         let config = GraniteSpeechNarConfig::from_json(&root)?;
         let file = SafetensorsFile::open(&model_dir.join("model.safetensors"))?;
         let encoder = ConformerEncoder::load(&file, &config)?;
-        let projector = Projector::load(&file, &config)?;
+        let projector = Projector::load(&file, &config.projector)?;
         let editor = Editor::load(&file, &config)?;
         let tokenizer = load_tokenizer(model_dir)?;
         Ok(Self {
@@ -1883,6 +1883,61 @@ mod tests {
             GRANITE_SPEECH_4_1_2B_NAR.revision,
             "6acb7892068dd30227f20aba6eb7c4b0ae5c7e7c"
         );
+    }
+
+    /// Goldens from `scripts/generate_stt_tiny_parity.py`. They cover the
+    /// SiLU Q-Former MLP and the per-slot learned query (two slots here).
+    #[test]
+    fn tiny_projector_matches_the_pinned_reference() {
+        use crate::stt::ramp_checkpoint::{assert_close, ramp, ramp_checkpoint};
+        let projector = super::ProjectorConfig {
+            num_layers: 2,
+            num_encoder_layers: 2,
+            hidden_size: 8,
+            num_heads: 2,
+            block_size: 4,
+            downsample_rate: 2,
+            encoder_dim: 4,
+            llm_dim: 3,
+            mlp_ratio: 2,
+        };
+        let mut tensors = vec![
+            ("projector.query".to_owned(), vec![1, 2, 8]),
+            ("projector.window_positions".to_owned(), vec![1, 4, 8]),
+        ];
+        let mut affine = |name: String, input: usize, output: usize| {
+            tensors.push((format!("{name}.weight"), vec![output, input]));
+            tensors.push((format!("{name}.bias"), vec![output]));
+        };
+        affine("projector.layer_projector".into(), 8, 8);
+        affine("projector.out_linear".into(), 8, 3);
+        for layer in 0..2 {
+            let prefix = format!("projector.qformer.layers.{layer}");
+            for name in ["q_proj", "k_proj", "v_proj", "o_proj"] {
+                affine(format!("{prefix}.cross_attention.{name}"), 8, 8);
+            }
+            affine(format!("{prefix}.mlp.fc1"), 8, 16);
+            affine(format!("{prefix}.mlp.fc2"), 16, 8);
+        }
+        let mut norm = |name: String, width: usize| {
+            tensors.push((format!("{name}.weight"), vec![width]));
+            tensors.push((format!("{name}.bias"), vec![width]));
+        };
+        norm("projector.out_norm".into(), 8);
+        for layer in 0..2 {
+            norm(format!("projector.layer_norms.{layer}"), 4);
+            norm(format!("projector.qformer.layers.{layer}.attn_norm"), 8);
+            norm(format!("projector.qformer.layers.{layer}.mlp_norm"), 8);
+        }
+        let model = super::Projector::load(&ramp_checkpoint(&tensors), &projector).unwrap();
+        let actual = model.forward(&ramp("input", 5 * 8), 5);
+        let expected = [
+            [0.993_170_9, -0.594_687_7, 1.045_529],
+            [1.219_547, -0.811_209_6, 1.245_076],
+            [1.057_25, -0.654_675_5, 1.099_453],
+            [1.238_994, -0.824_235_7, 1.251_254],
+        ];
+        assert_close(&actual, expected.as_flattened(), 1e-5, "audio_embeddings");
     }
 
     #[test]

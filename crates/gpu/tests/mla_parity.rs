@@ -193,25 +193,36 @@ fn rope_pairs_consecutive_elements_not_split_halves() {
 
 #[test]
 fn absorb_q_matches_the_cpu_matmul_and_gathers_the_pe_tail() {
+    check_absorb_q(HEADS);
+}
+
+/// One threadgroup is one head. A grid sized by output rows instead,
+/// `(kv_lora + rope) / 8 = 66` wide here, never reaches heads 66..80.
+#[test]
+fn absorb_q_covers_every_head() {
+    check_absorb_q(80);
+}
+
+fn check_absorb_q(heads: usize) {
     let mut context = MetalContext::new().expect("Metal device");
     // PRODUCTION GEOMETRY: the kernel contracts its accumulator at
     // kv_lora == 2 * threads (each thread owns two outputs), so the fixture
     // runs the real 512-wide latent and not a toy rank. Rows are latent
     // width, exactly the resident kv_b's.
     let kv_lora = 512usize;
-    let all_rows: Vec<Vec<u8>> = (0..HEADS * (NOPE + V_DIM))
+    let all_rows: Vec<Vec<u8>> = (0..heads * (NOPE + V_DIM))
         .map(|r| quantize_q8_0(&weights(kv_lora, 100 + r as u32)))
         .collect();
     let refs: Vec<&[u8]> = all_rows.iter().map(|r| r.as_slice()).collect();
 
-    let q_f32 = weights(HEADS * (NOPE + ROPE), 77);
+    let q_f32 = weights(heads * (NOPE + ROPE), 77);
     let q_f16: Vec<f16> = q_f32.iter().map(|&v| f16::from_f32(v)).collect();
 
     let gpu = gpu_absorb(
         &mut context,
         &refs,
         &q_f16,
-        HEADS,
+        heads,
         NOPE,
         kv_lora,
         V_DIM,
@@ -224,7 +235,7 @@ fn absorb_q_matches_the_cpu_matmul_and_gathers_the_pe_tail() {
     // Row-major [nope][kv_lora]: row i is kv_b's row h*(NOPE+V_DIM)+i, a
     // KV_LORA-wide slice of the latent -- the TRANSPOSED view the absorbed
     // product reduces over.
-    let w_uk: Vec<Vec<f32>> = (0..HEADS)
+    let w_uk: Vec<Vec<f32>> = (0..heads)
         .map(|h| {
             let mut flat = vec![0.0f32; NOPE * kv_lora];
             for (i, row) in (0..NOPE)
@@ -237,12 +248,12 @@ fn absorb_q_matches_the_cpu_matmul_and_gathers_the_pe_tail() {
         })
         .collect();
     let w_refs: Vec<&[f32]> = w_uk.iter().map(|w| w.as_slice()).collect();
-    let q_nope: Vec<f32> = (0..HEADS)
+    let q_nope: Vec<f32> = (0..heads)
         .flat_map(|h| q_f32[h * (NOPE + ROPE)..][..NOPE].to_vec())
         .collect();
-    let absorbed = mla_absorb_q(&q_nope, &w_refs, HEADS, kv_lora, NOPE);
-    let mut cpu = vec![0.0f32; HEADS * (kv_lora + ROPE)];
-    for h in 0..HEADS {
+    let absorbed = mla_absorb_q(&q_nope, &w_refs, heads, kv_lora, NOPE);
+    let mut cpu = vec![0.0f32; heads * (kv_lora + ROPE)];
+    for h in 0..heads {
         cpu[h * (kv_lora + ROPE)..][..kv_lora].copy_from_slice(&absorbed[h * kv_lora..][..kv_lora]);
         cpu[h * (kv_lora + ROPE) + kv_lora..][..ROPE]
             .copy_from_slice(&q_f32[h * (NOPE + ROPE) + NOPE..][..ROPE]);

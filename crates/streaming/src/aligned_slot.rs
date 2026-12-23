@@ -187,11 +187,39 @@ mod tests {
     #[test]
     fn wire_locks_once_and_drop_unwires() {
         let mut slot = AlignedSlot::allocate(3 * 1024 * 1024).unwrap();
+        #[cfg(target_os = "macos")]
+        let (before, len) = (wired_bytes(), slot.len() as u64);
         slot.wire().unwrap();
         assert!(slot.wired);
         // A second call is a no-op, not a second lock to undo.
         slot.wire().unwrap();
         assert!(slot.wired);
+        #[cfg(target_os = "macos")]
+        assert_eq!(wired_bytes() - before, len);
         drop(slot);
+        // Freed pages stay wired unless every lock on them was undone.
+        #[cfg(target_os = "macos")]
+        assert_eq!(wired_bytes(), before);
+    }
+
+    /// This process's wired bytes. Process-wide, so only one test may assert
+    /// on it.
+    #[cfg(target_os = "macos")]
+    fn wired_bytes() -> u64 {
+        // SAFETY: `rusage_info_v2` is plain old data, so all-zero is valid.
+        #[allow(unsafe_code)]
+        let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
+        // SAFETY: the kernel writes one `rusage_info_v2` for this flavor into
+        // `info` and does not keep the pointer.
+        #[allow(unsafe_code)]
+        let rc = unsafe {
+            libc::proc_pid_rusage(
+                libc::getpid(),
+                libc::RUSAGE_INFO_V2,
+                (&mut info as *mut libc::rusage_info_v2).cast::<libc::rusage_info_t>(),
+            )
+        };
+        assert_eq!(rc, 0);
+        info.ri_wired_size
     }
 }

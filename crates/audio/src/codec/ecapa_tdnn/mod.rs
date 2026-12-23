@@ -354,7 +354,10 @@ impl AttentiveStatsPool {
         } else {
             attn_in.copy_from_slice(x);
         }
-        let attn = self.tdnn.forward(&attn_in);
+        let mut attn = self.tdnn.forward(&attn_in);
+        for v in &mut attn {
+            *v = v.tanh();
+        }
         // Softmax over time per channel.
         let mut weights = vec![0.0f32; ch * frames];
         for c in 0..ch {

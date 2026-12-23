@@ -80,18 +80,17 @@ impl KvCache {
             debug_assert_eq!(self.head_dim, head_dim);
         }
         let span = new_positions * head_dim;
-        for head in 0..n_kv_heads {
-            // New rows go after this head's old rows; every earlier head
-            // already grew by `span`, which shifts the insert point.
-            let insert_at = (head + 1) * self.offset * head_dim + head * span;
-            self.keys.splice(
-                insert_at..insert_at,
-                keys[head * span..(head + 1) * span].iter().copied(),
-            );
-            self.values.splice(
-                insert_at..insert_at,
-                values[head * span..(head + 1) * span].iter().copied(),
-            );
+        let held = self.offset * head_dim;
+        for (buffer, new) in [(&mut self.keys, keys), (&mut self.values, values)] {
+            buffer.resize(n_kv_heads * (held + span), 0.0);
+            // Last head first: its new range is past every row still to be
+            // moved, so each old row is copied once and none is overwritten.
+            for head in (0..n_kv_heads).rev() {
+                let to = head * (held + span);
+                buffer.copy_within(head * held..(head + 1) * held, to);
+                buffer[to + held..to + held + span]
+                    .copy_from_slice(&new[head * span..(head + 1) * span]);
+            }
         }
         self.offset += new_positions;
         (&self.keys, &self.values)
@@ -619,5 +618,52 @@ mod tests {
         assert_eq!(LayerKv::offset(&dense), 0);
         rotating.reset();
         assert_eq!(LayerKv::offset(&rotating), 0);
+    }
+
+    /// The in-place append must equal rebuilding each head's rows from
+    /// scratch, whatever the head count and chunk sizes.
+    #[test]
+    fn appends_match_a_per_head_rebuild() {
+        let dim = 3;
+        for heads in [1usize, 2, 3, 8] {
+            let mut cache = KvCache::new();
+            let mut rows: Vec<Vec<f32>> = vec![Vec::new(); heads];
+            let mut next = 0.0f32;
+            for round in 0..2 {
+                for new in [5usize, 1, 3, 1, 1, 7] {
+                    let mut block = Vec::new();
+                    for row in &mut rows {
+                        for _ in 0..new * dim {
+                            next += 1.0;
+                            block.push(next);
+                            row.push(next);
+                        }
+                    }
+                    let negated: Vec<f32> = block.iter().map(|v| -v).collect();
+                    let (keys, values) = cache.update_and_fetch(&block, &negated, heads, new, dim);
+                    assert_eq!(keys, rows.concat(), "{heads} heads round {round}");
+                    let want: Vec<f32> = keys.iter().map(|v| -v).collect();
+                    assert_eq!(values, want, "{heads} heads round {round}");
+                }
+                cache.reset();
+                rows.iter_mut().for_each(Vec::clear);
+            }
+        }
+    }
+
+    /// Timing probe, not a gate.
+    #[test]
+    #[ignore = "timing probe"]
+    fn append_timing() {
+        let (heads, dim, held) = (8, 128, 2000);
+        let mut cache = KvCache::new();
+        let block = vec![1.0f32; heads * held * dim];
+        cache.update_and_fetch(&block, &block, heads, held, dim);
+        let row = vec![2.0f32; heads * dim];
+        let start = std::time::Instant::now();
+        for _ in 0..200 {
+            cache.update_and_fetch(&row, &row, heads, 1, dim);
+        }
+        println!("MEASURE append: {:?}", start.elapsed() / 200);
     }
 }

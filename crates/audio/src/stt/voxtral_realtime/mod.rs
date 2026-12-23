@@ -85,11 +85,44 @@ const STREAMING_PAD_TOKEN_ID: i32 = 32;
 /// Max generated tokens (upstream `max_tokens` default).
 const MAX_NEW_TOKENS: usize = 4096;
 
-/// True once `generated_len` recorded entries (the push already done) reach
-/// the cap. `>=` so exactly `MAX_NEW_TOKENS` entries are kept; the old `>`
-/// let a 4097th entry through.
-fn cap_reached(generated_len: usize) -> bool {
-    generated_len >= MAX_NEW_TOKENS
+/// One Voxtral transcript, offline or realtime.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoxtralTranscription {
+    pub text: String,
+    /// Generated ids without the end token.
+    pub token_ids: Vec<i32>,
+    /// True when the token budget ended decoding before the model or the
+    /// audio did, so `text` stops short of the end of the clip.
+    pub truncated: bool,
+}
+
+/// Greedy loop over the audio positions after the prompt (upstream's
+/// for/else): one token per position until the end token, the positions, or
+/// `max_tokens` run out. `step(token, position)` returns the next token.
+/// Returns the ids without the end token, and whether the budget cut them.
+fn greedy_over_positions(
+    first: i32,
+    positions: std::ops::Range<usize>,
+    max_tokens: usize,
+    mut step: impl FnMut(i32, usize) -> Result<i32>,
+) -> Result<(Vec<i32>, bool)> {
+    let mut next = first;
+    let mut generated = Vec::new();
+    for position in positions {
+        if next == EOS_TOKEN_ID || generated.len() >= max_tokens {
+            break;
+        }
+        generated.push(next);
+        next = step(next, position)?;
+    }
+    // `next` is decided but not recorded: the end token, the id after the
+    // last audio position, or one the budget has no room for.
+    let ended = next == EOS_TOKEN_ID;
+    let truncated = !ended && generated.len() >= max_tokens;
+    if !ended && !truncated {
+        generated.push(next);
+    }
+    Ok((generated, truncated))
 }
 
 /// Parsed and pinned checkpoint configuration.
@@ -659,8 +692,26 @@ impl VoxtralRealtime {
     }
 
     /// Transcribes one mono 16 kHz waveform through the offline buffered
-    /// path and returns the stripped transcript text.
-    pub fn transcribe(&self, samples: &[f32]) -> Result<String> {
+    /// path with the upstream default budget of 4096 tokens. The model emits
+    /// one token per 80 ms, so audio over about 327 s comes back with
+    /// `truncated` set; [`Self::transcribe_with_max_tokens`] raises the
+    /// budget.
+    pub fn transcribe(&self, samples: &[f32]) -> Result<VoxtralTranscription> {
+        self.transcribe_with_max_tokens(samples, MAX_NEW_TOKENS)
+    }
+
+    /// [`Self::transcribe`] with an explicit token budget. The audio length
+    /// bounds the loop as well, so `usize::MAX` decodes the whole clip.
+    pub fn transcribe_with_max_tokens(
+        &self,
+        samples: &[f32],
+        max_tokens: usize,
+    ) -> Result<VoxtralTranscription> {
+        if max_tokens == 0 {
+            return Err(SpeechError::Input {
+                why: "Voxtral Realtime max_tokens must be positive".into(),
+            });
+        }
         let prepared = self.prepare(samples)?;
         let prompt = prompt_ids(N_LEFT_PAD_TOKENS, self.n_delay);
         let prompt_len = prompt.len();
@@ -685,38 +736,29 @@ impl VoxtralRealtime {
             }
         }
         let (last, mut cache) = self.decoder.prefill(&embeds, prompt_len);
-        let mut logits = self.decoder.tied_logits(&last);
-        let mut next = crate::nn::argmax(&logits) as i32;
-        let mut generated: Vec<i32> = Vec::new();
-        let mut broke = false;
-        for pos in prompt_len..prepared.n_audio_total {
-            generated.push(next);
-            if next == EOS_TOKEN_ID || cap_reached(generated.len()) {
-                broke = true;
-                break;
-            }
-            let mut embed = self.decoder.embed(&[next])?;
-            if pos < prepared.adapter_len {
-                // The index also feeds offsets or math beyond this buffer, so an iterator is not simpler.
-                #[allow(clippy::needless_range_loop)]
-                for column in 0..hidden {
-                    embed[column] += prepared.adapter[pos * hidden + column];
+        let first = crate::nn::argmax(&self.decoder.tied_logits(&last)) as i32;
+        let (token_ids, truncated) = greedy_over_positions(
+            first,
+            prompt_len..prepared.n_audio_total,
+            max_tokens,
+            |token, pos| {
+                let mut embed = self.decoder.embed(&[token])?;
+                if pos < prepared.adapter_len {
+                    // The index also feeds offsets or math beyond this buffer, so an iterator is not simpler.
+                    #[allow(clippy::needless_range_loop)]
+                    for column in 0..hidden {
+                        embed[column] += prepared.adapter[pos * hidden + column];
+                    }
                 }
-            }
-            let step_hidden = self.decoder.step(&embed, pos, &mut cache);
-            logits = self.decoder.tied_logits(&step_hidden);
-            next = crate::nn::argmax(&logits) as i32;
-        }
-        if !broke {
-            // The loop ran out of audio positions; read the pending token
-            // (the upstream for/else tail).
-            generated.push(next);
-        }
-        if generated.last() == Some(&EOS_TOKEN_ID) {
-            generated.pop();
-        }
-        let text = self.tokenizer.decode(&generated);
-        Ok(text.trim().to_owned())
+                let step_hidden = self.decoder.step(&embed, pos, &mut cache);
+                Ok(crate::nn::argmax(&self.decoder.tied_logits(&step_hidden)) as i32)
+            },
+        )?;
+        Ok(VoxtralTranscription {
+            text: self.tokenizer.decode(&token_ids).trim().to_owned(),
+            token_ids,
+            truncated,
+        })
     }
 }
 
@@ -823,13 +865,55 @@ mod tests {
 
     const FIXTURE: &str = include_str!("../../../testdata/voxtral_realtime_reference.json");
 
-    // The check runs after the push, so the cap must trip at exactly
-    // MAX_NEW_TOKENS recorded entries, not one more.
+    // Ten minutes of audio is 7,500 positions of one token each: the default
+    // budget must keep exactly MAX_NEW_TOKENS ids and say that it cut them.
     #[test]
-    fn generation_cap_keeps_exactly_max_new_tokens() {
-        assert!(!super::cap_reached(super::MAX_NEW_TOKENS - 1));
-        assert!(super::cap_reached(super::MAX_NEW_TOKENS));
-        assert!(super::cap_reached(super::MAX_NEW_TOKENS + 1));
+    fn generation_cap_keeps_exactly_max_new_tokens_and_reports_the_cut() {
+        let run = |max_tokens: usize| {
+            super::greedy_over_positions(7, 39..7_539, max_tokens, |token, _| Ok(token)).unwrap()
+        };
+        let (ids, truncated) = run(super::MAX_NEW_TOKENS);
+        assert_eq!(ids.len(), super::MAX_NEW_TOKENS);
+        assert!(truncated, "the budget ended before the audio did");
+        let (ids, truncated) = run(usize::MAX);
+        assert_eq!(ids.len(), 7_501);
+        assert!(!truncated);
+    }
+
+    #[test]
+    fn greedy_loop_ends_on_the_end_token_or_the_last_audio_position() {
+        let eos = super::EOS_TOKEN_ID;
+        let mut positions = Vec::new();
+        let mut step = |token: i32, position: usize| {
+            positions.push(position);
+            Ok(if token == 11 { eos } else { token + 1 })
+        };
+        // The end token arrives as the third decision, exactly at the budget.
+        assert_eq!(
+            super::greedy_over_positions(10, 5..9, 3, &mut step).unwrap(),
+            (vec![10, 11], false)
+        );
+        // The end token follows the last id the budget allows: complete.
+        assert_eq!(
+            super::greedy_over_positions(10, 5..9, 2, &mut step).unwrap(),
+            (vec![10, 11], false)
+        );
+        // The audio ends with one id pending that the budget has no room for.
+        assert_eq!(
+            super::greedy_over_positions(20, 5..7, 2, &mut step).unwrap(),
+            (vec![20, 21], true)
+        );
+        // Two positions: the pending third token is still read.
+        assert_eq!(
+            super::greedy_over_positions(20, 5..7, 9, &mut step).unwrap(),
+            (vec![20, 21, 22], false)
+        );
+        // A pending end token is dropped.
+        assert_eq!(
+            super::greedy_over_positions(10, 5..7, 9, &mut step).unwrap(),
+            (vec![10, 11], false)
+        );
+        assert_eq!(positions, [5, 6, 5, 6, 5, 6, 5, 6, 5, 6]);
     }
 
     fn load_fixture() -> Value {
@@ -1391,7 +1475,7 @@ mod tests {
             let computed = log_softmax_top(&logits, next as usize);
             measurements.push(("step_logprob", (computed - reference_top).abs(), 5.0e-2));
             generated.push(next);
-            if next == super::EOS_TOKEN_ID as i64 || super::cap_reached(generated.len()) {
+            if next == super::EOS_TOKEN_ID as i64 || generated.len() >= super::MAX_NEW_TOKENS {
                 broke = true;
                 break;
             }
@@ -1442,9 +1526,10 @@ mod tests {
         assert_eq!(model.profile(), VOXTRAL_MINI_4B_REALTIME_4BIT);
         let transcript = model.transcribe(&waveform.samples).expect("transcribes");
         assert_eq!(
-            transcript, fixture["transcript"],
+            transcript.text, fixture["transcript"],
             "transcript must match the reference exactly"
         );
+        assert!(!transcript.truncated);
 
         // Tolerances: each gate must absorb the measured f32-vs-reference
         // divergence with headroom while staying far below error

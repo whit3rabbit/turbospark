@@ -19,7 +19,8 @@ Encoder-only CTC speech-to-text for the pinned IBM Granite Speech 5.0 TurboCTC 4
 - The mel filterbank is built in f64 HTK "precise" mode with 512-point FFT, hop 160, Hann window 400 [frontend.rs:precise_htk_filterbank] [frontend.rs:N_FFT].
 - Every tensor is shape-checked against its expected shape before f32 decode, mismatch or absence gives `SpeechError::Tensor` [encoder.rs:load_tensor].
 - Subsample layers halve rows with `rows / 2` and average adjacent pairs for the residual, so odd row counts drop the last row [encoder.rs:EncoderBlock::forward].
-- Attention runs in blocks of `context_size` with zero-padded rows and a relative table of `2 * max_position_embeddings + 1` rows, clamped distance [encoder.rs:Attention::forward] [encoder.rs:Attention::load].
+- Attention runs in blocks of `context_size` with zero-padded rows and a relative table of `2 * max_position_embeddings + 1` rows, clamped distance. Keys past the last valid row are masked before softmax [encoder.rs:Attention::forward] [encoder.rs:Attention::load].
+- A clip whose rows subsample to zero (under 1120 samples at the pinned geometry) returns `SpeechError::Input` [encoder.rs:Encoder::forward].
 - Self-conditioning is applied after layer `len / 2` (index + 1 == midpoint) using softmax over `output` logits then `output_mid` [encoder.rs:Encoder::forward] [encoder.rs:apply_midpoint_conditioning].
 - Logits are computed in batches of 8 rows and collapsed with `CtcCollapse` using `pad_token_id` as blank, never materializing full logits [encoder.rs:collapse_final_logits] [encoder.rs:LOGIT_ROW_BATCH].
 - Token ids must fit `u32` for the tokenizer, decode output is trimmed [mod.rs:transcribe].

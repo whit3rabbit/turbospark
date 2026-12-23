@@ -459,6 +459,21 @@ fn sampled_source_propagates_top_k_errors() {
 }
 
 #[test]
+fn a_zero_temperature_takes_the_argmax() {
+    // The reference returns the argmax before it reaches the sampler. The
+    // division by zero made every weight NaN and drew the last index.
+    let logits: Vec<f32> = (0..2 * 64)
+        .map(|i| ((i * 37 % 61) as f32 * 0.31).sin())
+        .collect();
+    let want = Greedy.sample(&logits, 2, 64, 0.0).unwrap();
+    let mut sampled = super::Sampled::new(0, 0.95, 35);
+    assert_eq!(sampled.sample(&logits, 2, 64, 0.0).unwrap(), want);
+    for bad in [-1.0f32, f32::NAN, f32::INFINITY] {
+        assert!(sampled.sample(&logits, 2, 64, bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn self_cache_holds_a_voice_prompt_longer_than_the_budget() {
     // Prefill writes 1 + prompt_frames positions, then each of max_tokens
     // decode steps appends one. A prompt longer than the budget used to
@@ -501,6 +516,39 @@ fn zero_kv_heads_is_refused_at_load() {
     let mut config = super::DiaConfig::from_json(&json).expect("config parses");
     config.model.decoder.kv_heads = 0;
     assert!(Model::validate(&config).is_err());
+}
+
+#[test]
+fn zero_attention_geometry_is_refused_at_load() {
+    // `Model::load` takes a caller-built config, which skips the positive
+    // integer check of `from_json`. Zero kv heads panicked in the
+    // remainder. Cross attention passes its query heads as kv heads.
+    let dir = testdata("generate");
+    type Clear = fn(&mut super::DiaConfig);
+    let zero: [(&str, Clear); 7] = [
+        ("n_head", |c| c.model.encoder.n_head = 0),
+        ("head_dim", |c| c.model.encoder.head_dim = 0),
+        ("gqa_query_heads", |c| c.model.decoder.gqa_query_heads = 0),
+        ("kv_heads", |c| c.model.decoder.kv_heads = 0),
+        ("gqa_head_dim", |c| c.model.decoder.gqa_head_dim = 0),
+        ("cross_query_heads", |c| {
+            c.model.decoder.cross_query_heads = 0
+        }),
+        ("cross_head_dim", |c| c.model.decoder.cross_head_dim = 0),
+    ];
+    for (field, clear) in zero {
+        let mut config = super::DiaConfig::from_json(&read_json(&dir.join("config.json")))
+            .expect("config parses");
+        clear(&mut config);
+        let weights = crate::lm::Weights::open(&dir).expect("weights");
+        let err = Model::load(&weights, config)
+            .err()
+            .unwrap_or_else(|| panic!("{field} = 0 loaded"));
+        assert!(
+            matches!(err, crate::SpeechError::BadConfig { .. }),
+            "{field}: {err}"
+        );
+    }
 }
 
 #[test]

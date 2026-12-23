@@ -5,7 +5,7 @@ reference voice: the T3 GPT-2 generator produces S3 speech tokens from
 text tokens with NO classifier-free guidance, and the S3Gen half (a
 conformer encoder plus a meanflow U-Net token decoder and an NSF-iSTFT
 vocoder) turns the tokens into audio conditioned on the reference
-prompt (prompt tokens, a length-matched prompt mel, and a CAMPPlus
+prompt (prompt tokens, a prompt mel, and a CAMPPlus
 speaker embedding) in two Euler steps. An LSTM voice encoder produces
 the 256-dim speaker embedding the T3 conditioning consumes. This is
 the distilled turbo sibling of the chatterbox family
@@ -131,11 +131,11 @@ different checkpoint key tree.
   the prompt layout is the caller ids verbatim and the sentence
   chunking (`max_tokens // 8 * 4` chars) stays caller-side.
 - Caller-owned resampling and loudness: `Model::prepare_conditionals`
-  takes the three reference wavebands directly (16 kHz full for the
-  voice encoder and T3 prompt tokens up to `enc_cond_len` = 15 s, 24 kHz
-  truncated to `dec_cond_len` = 10 s for the S3Gen mel, and the 16 kHz
-  resample of that band, itself trimmed to the decoder length at the 16
-  kHz rate, for its tokens). The `integrated_loudness` normalization is
+  takes the three reference wavebands directly (16 kHz truncated to
+  `enc_cond_len` = 15 s for the voice encoder and T3 prompt tokens, 24
+  kHz truncated to `dec_cond_len` = 10 s for the S3Gen mel, and the 16
+  kHz resample of that band, itself trimmed to the decoder length at the
+  16 kHz rate, for its tokens and the CAMPPlus embedding). The `integrated_loudness` normalization is
   not portable and stays out.
 - Deterministic filter math; recorded-randomness replay for the sampled
   paths. The T3 categorical draws use the crate-local MLX-compatible
@@ -181,14 +181,16 @@ Case coverage:
   re-running the reference forward pass over the frozen stream).
 - `flow/`: token + prompt -> mel through the meanflow solve (the
   2-step Euler, per-channel noise splice, prompt-span crop) with the
-  recorded start windows.
+  recorded start windows, and the same solve with one extra prompt mel
+  frame, which `embed_ref` leaves on clips with an odd mel length.
 - `hift/`: mel -> waveform through the vocoder with the recorded sine
   draws (f0 exact, waveform within 2e-4) plus the deterministic 20 ms
   fade applied on both sides.
 - `end_to_end/`: greedy ids -> token crop -> silence tail -> flow ->
   vocoder -> fade on one realization.
 - `campplus/`: the float64 Kaldi fbank (mean-removed) and the embedding
-  through the full CAMPPlus structure.
+  through the full CAMPPlus structure, plus the embedding of a 290-frame
+  input whose CAM pooling spans two segments.
 - `sampling/traces.json`: the filter math on fixed logits - the
   unique-token repetition penalty, the temperature divide, the top-k
   threshold, the descending top-p shift mask, the categorical draw with

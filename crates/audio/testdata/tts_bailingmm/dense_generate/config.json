@@ -2,7 +2,7 @@
   "model_type": "dense",
   "llm_config": {
     "model_type": "qwen2",
-    "hidden_size": 32,
+    "hidden_size": 48,
     "num_hidden_layers": 2,
     "intermediate_size": 64,
     "num_attention_heads": 4,

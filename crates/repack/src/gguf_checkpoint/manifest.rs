@@ -107,7 +107,9 @@ pub fn gguf_manifest_quant(header: &GgufHeader, plan: &Plan<'_>) -> serde_json::
     let router_source = or_attention(type_of(&["ffn_gate_inp.weight"]));
     let router = if header.architecture() == Some("minimax-m2") {
         serde_json::json!({"weightBits": 32, "scheme": "raw", "scaleType": "none", "biasType": "none", "groupSize": 0})
-    } else if router_source == "F32" {
+    } else if router_source == "F32" || (router_source == "F16" && !qwen4exp) {
+        // What the walk writes for a float router. Qwen4Exp's own F16 arm
+        // makes BF16 instead, which no router kernel reads.
         serde_json::json!({
             "weightBits": 8,
             "scheme": "affine",
@@ -229,5 +231,22 @@ mod tests {
         let q = quant(&header("qwen35moe"));
         assert_eq!(q["attention"]["scheme"], "gguf");
         assert_eq!(q["attention"]["ggmlType"], "BF16");
+    }
+
+    /// The walk narrows an F16 router to INT8 exactly as it does an F32 one,
+    /// except on Qwen4Exp, whose F16 tensors all become BF16.
+    #[test]
+    fn an_f16_router_is_declared_as_the_int8_the_walk_writes() {
+        let router = |arch: &str| {
+            let mut h = header(arch);
+            h.tensors
+                .get_mut("blk.0.ffn_gate_inp.weight")
+                .unwrap()
+                .ggml_type = 1;
+            quant(&h)["router"].clone()
+        };
+        assert_eq!(router("llama"), quant(&header("llama"))["router"]);
+        assert_eq!(router("llama")["weightBits"], 8);
+        assert_eq!(router("qwen4exp")["ggmlType"], "F16");
     }
 }

@@ -68,7 +68,10 @@ fn recipe_of(o: &Options) -> Result<q::Recipe, (c_int, String)> {
     }
 }
 
-fn report_json(r: &q::QuantizeReport, provenance: Option<&Path>) -> String {
+/// `provenance` is the file written, `None` when none was asked for, or why it
+/// could not be written.
+fn report_json(r: &q::QuantizeReport, provenance: &Result<Option<PathBuf>, String>) -> String {
+    let path = provenance.as_ref().ok().and_then(Option::as_ref);
     serde_json::json!({
         "tensors": r.tensors,
         "bytesIn": r.bytes_in,
@@ -78,7 +81,8 @@ fn report_json(r: &q::QuantizeReport, provenance: Option<&Path>) -> String {
         "imatrixUsed": r.imatrix_used,
         "imatrixMissing": r.imatrix_missing,
         "notInExecutableList": r.not_in_executable_list,
-        "provenancePath": provenance.map(|p| p.display().to_string()),
+        "provenancePath": path.map(|p| p.display().to_string()),
+        "provenanceError": provenance.as_ref().err(),
     })
     .to_string()
 }
@@ -127,15 +131,15 @@ pub unsafe extern "C" fn ts_quantize_gguf(
             loc(locs.and_then(|l| l.reference.as_ref()))?,
             loc(locs.and_then(|l| l.imatrix.as_ref()))?,
         );
-        match o.iq1_tie_order.as_deref() {
-            None | Some("stable") => q::set_tie_order(q::TieOrder::Stable),
-            Some("apple") => q::set_tie_order(q::TieOrder::Apple),
+        let tie_order = match o.iq1_tie_order.as_deref() {
+            None | Some("stable") => q::TieOrder::Stable,
+            Some("apple") => q::TieOrder::Apple,
             Some(other) => {
                 return Err(invalid(format!(
                     "iq1TieOrder must be stable or apple, got {other:?}"
                 )))
             }
-        }
+        };
 
         let cancel = Arc::new(AtomicBool::new(false));
         {
@@ -152,6 +156,8 @@ pub unsafe extern "C" fn ts_quantize_gguf(
             }
         }
         let _release = Release;
+        // Process-wide, so only the run that holds the slot may set it.
+        q::set_tie_order(tie_order);
 
         let emit = |kind: c_int, text: &str, done: u64, total: u64| {
             if let Some(f) = cb {
@@ -192,7 +198,10 @@ pub unsafe extern "C" fn ts_quantize_gguf(
                 q::QuantizeError::Io(_) => (abi::TS_ERR_GENERATE, e.to_string()),
             })?;
 
-        let mut prov_path = None;
+        let cancelled = || cancel.load(Ordering::Relaxed);
+        // The output is finished from here on, so a provenance file that cannot
+        // be made is reported beside it rather than as a failed run.
+        let mut provenance = Ok(None);
         if o.provenance.unwrap_or(true) {
             let mut inputs: Vec<(&str, &Path, Option<q::HfFile>)> =
                 vec![("source", src.as_path(), hf_src)];
@@ -202,16 +211,32 @@ pub unsafe extern "C" fn ts_quantize_gguf(
             if let Some(i) = &o.imatrix {
                 inputs.push(("imatrix", Path::new(i), hf_im));
             }
-            let p = q::Provenance::record(&inputs, &dst).map_err(|e| (abi::TS_ERR_GENERATE, e))?;
             let path = PathBuf::from(format!("{}.provenance.json", dst.display()));
-            q::write_provenance(&path, &p).map_err(|e| (abi::TS_ERR_GENERATE, e))?;
-            prov_path = Some(path);
+            provenance = match q::Provenance::record_cancellable(&inputs, &dst, &cancelled) {
+                Ok(Some(p)) => q::write_provenance(&path, &p).map(|()| Some(path)),
+                Ok(None) => Ok(None),
+                Err(why) => Err(why),
+            };
         }
-        strings::emit(&report_json(&report, prov_path.as_deref()), result_json).map_err(invalid)
+        // A cancel may land after the last batch, where the writer no longer
+        // looks, and it was answered as a run that will stop.
+        if cancelled() {
+            if let Ok(Some(path)) = &provenance {
+                let _ = std::fs::remove_file(path);
+            }
+            std::fs::remove_file(&dst)
+                .map_err(|e| (abi::TS_ERR_GENERATE, format!("{}: {e}", dst.display())))?;
+            return Err((
+                abi::TS_ERR_CANCELLED,
+                q::QuantizeError::Cancelled.to_string(),
+            ));
+        }
+        strings::emit(&report_json(&report, &provenance), result_json).map_err(invalid)
     })
 }
 
-/// Asks the quantization in flight to stop at its next batch. Returns 1 when
+/// Asks the quantization in flight to stop at its next batch, or at the next
+/// 4 MiB of the provenance hashes that follow the last one. Returns 1 when
 /// one was running and has been signalled, 0 when none was (not an error).
 #[no_mangle]
 pub unsafe extern "C" fn ts_quantize_cancel() -> c_int {

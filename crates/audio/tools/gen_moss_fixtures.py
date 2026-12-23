@@ -177,6 +177,24 @@ def main() -> None:
     traces["codes_shape"] = list(codes_np.shape)
     trace_files.append("codes.npy")
 
+    # 43 samples: not a multiple of downsample_rate, so the encoder pads
+    # and the padded tail must not come back as codes.
+    ragged = (np.random.default_rng(509).standard_normal(43) * 0.2).astype(np.float32)
+    save_npy("ragged_wave.npy", ragged)
+    trace_files.append("ragged_wave.npy")
+    ragged_codes = np.asarray(
+        model.encode_audio(mx.array(ragged), sample_rate=8000), dtype=np.int32
+    )
+    np.save(OUT / "ragged_codes.npy", np.ascontiguousarray(ragged_codes))
+    traces["ragged_codes_shape"] = list(ragged_codes.shape)
+    trace_files.append("ragged_codes.npy")
+    _, ragged_len, ragged_hidden = model._encode_frame(
+        mx.array(np.stack([ragged, ragged]))[None], None, None
+    )
+    traces["ragged_lfq_min_margin"] = lfq_margins(
+        model, np.asarray(ragged_hidden)[0], int(np.asarray(ragged_len)[0])
+    )
+
     # Quantized latents + margins through the internal paths.
     input_values = mx.array(np.stack([wave, wave]))[None]  # (1, 2, 40)
     audio_codes, code_lengths, hidden = model._encode_frame(input_values, None, None)

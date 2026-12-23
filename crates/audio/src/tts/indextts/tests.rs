@@ -316,3 +316,233 @@ fn generate_refuses_bad_temperature_and_ragged_mel() {
     let error = model.get_conditioning(&[0.0; 150], 2).unwrap_err();
     assert!(error.to_string().contains("expected 2 rows"), "{error}");
 }
+
+/// `snake_logscale: false` means the checkpoint already stores the slopes:
+/// the same vocoder written both ways must produce the same audio. The
+/// reference dataclass has no default for it, so leaving it out is refused.
+#[test]
+fn vocoder_exponentiates_the_slopes_only_under_logscale() {
+    use super::vocoder::BigvganConditioning;
+    use turbospark_model_io::safetensors::SafetensorsFile;
+
+    let stored = SafetensorsFile::open(&testdata("generate/model.safetensors")).unwrap();
+    let mut header = serde_json::Map::new();
+    let mut data: Vec<u8> = Vec::new();
+    for name in stored.tensor_names().filter(|n| n.starts_with("bigvgan.")) {
+        let slope = name.ends_with(".act.alpha") || name.ends_with(".act.beta");
+        let start = data.len();
+        for v in stored.load_as_f32(name).unwrap() {
+            data.extend_from_slice(&(if slope { v.exp() } else { v }).to_le_bytes());
+        }
+        let shape = &stored.descriptor(name).unwrap().shape;
+        header.insert(
+            name.to_string(),
+            serde_json::json!({"dtype": "F32", "shape": shape, "data_offsets": [start, data.len()]}),
+        );
+    }
+    let header = serde_json::to_vec(&Value::Object(header)).unwrap();
+    let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+    bytes.extend(header);
+    bytes.extend(data);
+    let dir = std::env::temp_dir().join(format!("turbospark_indextts_lin_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("model.safetensors");
+    std::fs::write(&path, bytes).unwrap();
+    let linear = SafetensorsFile::open(&path).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let mut section = read_json(&testdata("generate/config.json"))["bigvgan"].clone();
+    let run = |file: &SafetensorsFile, section: &Value| {
+        let config = super::BigvganConditioningConfig::from_json(section).unwrap();
+        let latents: Vec<f32> = (0..3 * config.gpt_dim)
+            .map(|i| (i as f32 * 0.7).sin())
+            .collect();
+        let speaker = vec![0.3f32; config.speaker_embedding_dim];
+        BigvganConditioning::load(file, config, "bigvgan.")
+            .unwrap()
+            .forward(&latents, 3, &speaker)
+            .unwrap()
+    };
+    let want = run(&stored, &section);
+    section["snake_logscale"] = serde_json::json!(false);
+    let diff = max_abs_diff(&run(&linear, &section), &want);
+    assert!(diff < 1e-6, "linear-scale audio diff {diff}");
+
+    section.as_object_mut().unwrap().remove("snake_logscale");
+    let refused = super::BigvganConditioningConfig::from_json(&section).unwrap_err();
+    assert!(refused.to_string().contains("snake_logscale"), "{refused}");
+}
+
+/// Writes `tensors` to a temporary safetensors file and opens it.
+fn open_tensors(
+    label: &str,
+    tensors: &[(String, Vec<usize>, Vec<f32>)],
+) -> turbospark_model_io::safetensors::SafetensorsFile {
+    let mut header = serde_json::Map::new();
+    let mut data: Vec<u8> = Vec::new();
+    for (name, shape, values) in tensors {
+        let start = data.len();
+        data.extend(values.iter().flat_map(|v| v.to_le_bytes()));
+        header.insert(
+            name.clone(),
+            serde_json::json!({"dtype": "F32", "shape": shape, "data_offsets": [start, data.len()]}),
+        );
+    }
+    let header = serde_json::to_vec(&Value::Object(header)).unwrap();
+    let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+    bytes.extend(header);
+    bytes.extend(data);
+    let dir = std::env::temp_dir().join(format!(
+        "turbospark_indextts_{label}_{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("model.safetensors");
+    std::fs::write(&path, bytes).unwrap();
+    let file = turbospark_model_io::safetensors::SafetensorsFile::open(&path).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    file
+}
+
+/// The fixture tensors under `prefix`, for tests that edit a few of them.
+fn stored_tensors(prefix: &str) -> Vec<(String, Vec<usize>, Vec<f32>)> {
+    let stored = turbospark_model_io::safetensors::SafetensorsFile::open(&testdata(
+        "generate/model.safetensors",
+    ))
+    .unwrap();
+    stored
+        .tensor_names()
+        .filter(|n| n.starts_with(prefix))
+        .map(|n| {
+            (
+                n.to_string(),
+                stored.descriptor(n).unwrap().shape.clone(),
+                stored.load_as_f32(n).unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// Speaker embeddings recorded from the reference `ECPATDNN` over the
+/// fixture mel. The fixture's attention conv is nearly flat over time, so
+/// the second case scales it by 100 to make the pooling weights matter.
+#[test]
+fn speaker_embedding_matches_the_reference() {
+    let prefix = "bigvgan.speaker_encoder.";
+    let traces = read_json(&testdata("generate/traces.json"));
+    let mel = f32_vec(&traces["ref_mel"]);
+    let frames = traces["ref_mel_rows"].as_u64().unwrap() as usize;
+    for (scale, want) in [
+        (
+            1.0f32,
+            [0.35340977f32, 0.07052872, -0.769_601_76, 0.0035962127],
+        ),
+        (100.0, [0.3534382, 0.07053752, -0.769_625_9, 0.0035941862]),
+    ] {
+        let mut tensors = stored_tensors(prefix);
+        for (name, _, values) in &mut tensors {
+            if name.ends_with("asp.conv.weight") {
+                values.iter_mut().for_each(|v| *v *= scale);
+            }
+        }
+        let file = open_tensors(&format!("asp{scale}"), &tensors);
+        let encoder =
+            super::SpeakerEncoder::load(&file, prefix, &super::EcapaTdnnArgs::new(100, 4)).unwrap();
+        let got = encoder.forward(&mel, frames).unwrap();
+        let diff = max_abs_diff(&got, &want);
+        assert!(
+            diff <= CONDITIONING_TOLERANCE,
+            "scale {scale}: diff {diff}, got {got:?}"
+        );
+    }
+}
+
+/// The reference rebuilds its position table when the reference clip
+/// outgrows `pos_emb_max_len`, so the table length must not change results.
+#[test]
+fn a_reference_longer_than_the_position_table_still_encodes() {
+    let traces = read_json(&testdata("generate/traces.json"));
+    let mel = f32_vec(&traces["ref_mel"]);
+    let frames = traces["ref_mel_rows"].as_u64().unwrap() as usize;
+    let path = testdata("generate/model.safetensors");
+    let file = turbospark_model_io::safetensors::SafetensorsFile::open(&path).unwrap();
+    let weights = crate::lm::Weights::open_single(&path).unwrap();
+    let mut config = read_json(&testdata("generate/config.json"));
+    config["gpt"]["condition_module"]["pos_emb_max_len"] = serde_json::json!(4);
+    let config = ModelConfig::from_json(&config).unwrap();
+    let model = Model::load(&file, &weights, &config).unwrap();
+    let conditioning = model.get_conditioning(&mel, frames).unwrap();
+    let diff = max_abs_diff(&conditioning, &f32_vec(&traces["conditioning"]));
+    assert!(diff <= CONDITIONING_TOLERANCE, "conditioning diff {diff}");
+}
+
+/// The stem needs 3 frames and the speaker encoder's widest reflect pad
+/// (kernel 3, dilation 4) needs 5. Shorter references are refused, not
+/// indexed out of range.
+#[test]
+fn a_reference_shorter_than_the_receptive_field_is_refused() {
+    let mut model = fixture_model();
+    let row: Vec<f32> = (0..super::REF_MEL_BINS)
+        .map(|i| (i as f32 * 0.3).sin())
+        .collect();
+    let params = GenerateParams {
+        temperature: 0.0,
+        top_p: None,
+        top_k: None,
+        max_tokens: 2,
+    };
+    for frames in 1..=8usize {
+        let mel = vec![row.clone(); frames];
+        let conditioning = model.get_conditioning(&mel.concat(), frames);
+        assert_eq!(conditioning.is_ok(), frames >= 3, "{frames} frames");
+        match model.generate(&mel, &[5, 6, 7], &params, 0) {
+            Ok(_) => assert!(frames >= 5, "{frames} frames accepted"),
+            Err(error) => {
+                assert!(frames < 5, "{frames} frames refused: {error}");
+                assert!(matches!(error, crate::SpeechError::Input { .. }), "{error}");
+            }
+        }
+    }
+}
+
+/// The reference builds the stem as `[Conv2d, ReLU, Conv2d, ReLU]`, so the
+/// second conv is stored as `conv.2`. The rows are recorded from the
+/// reference `Conformer` with the same weights.
+#[test]
+fn deeper_subsampling_stems_load_the_reference_names() {
+    let prefix = "conditioning_encoder.";
+    let wave = |count: usize, phase: f32| -> Vec<f32> {
+        (0..count)
+            .map(|i| (i as f32 * 0.7 + phase).sin() * 0.05)
+            .collect()
+    };
+    let mut tensors = stored_tensors(prefix);
+    tensors.retain(|(name, _, _)| !name.contains("embed.out."));
+    for (name, shape, phase) in [
+        ("conv.2.weight", vec![32, 3, 3, 32], 0.0),
+        ("conv.2.bias", vec![32], 1.0),
+        ("out.0.weight", vec![32, 768], 2.0),
+        ("out.0.bias", vec![32], 3.0),
+    ] {
+        let count = shape.iter().product();
+        tensors.push((format!("{prefix}embed.{name}"), shape, wave(count, phase)));
+    }
+    let file = open_tensors("conv2d4", &tensors);
+    let mut section =
+        read_json(&testdata("generate/config.json"))["gpt"]["condition_module"].clone();
+    section["input_layer"] = serde_json::json!("conv2d4");
+    let args = super::ConformerArgs::from_json(&section).unwrap();
+    let conformer = super::Conformer::load(&file, &args, prefix).expect("reference names load");
+    let mel: Vec<f32> = (0..15 * 100).map(|i| (i as f32 * 0.7).sin()).collect();
+    let got = conformer.forward(&mel, 15).unwrap();
+    assert_eq!(got.len(), 3 * 32);
+    let want = [
+        [0.024084987f32, 0.049372382, -0.019672299, 0.181_200_03],
+        [0.017982977, 0.048397284, -0.021626722, 0.180_558],
+        [-0.0021215673, 0.045260318, -0.027937608, 0.178_148_8],
+    ];
+    for (row, want) in got.chunks(32).zip(&want) {
+        let diff = max_abs_diff(&row[..4], want);
+        assert!(diff <= CONDITIONING_TOLERANCE, "row diff {diff}");
+    }
+}

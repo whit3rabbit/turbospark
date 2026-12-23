@@ -266,12 +266,164 @@ fn segmented_reassembly_invariants() {
     let out = model.enhance(&audio).unwrap();
     assert_eq!(out.len(), audio.len());
     assert!(out.iter().all(|v| v.is_finite()));
+    // 22 s is the 4 s window plus a whole number of 3 s strides, so the last
+    // reference window ends at the input's end and drops its final 0.5 s.
+    let peak = |x: &[f32]| x.iter().fold(0.0f32, |a, &v| a.max(v.abs()));
+    let interior = peak(&out[10 * sample_rate..11 * sample_rate]);
+    let tail = peak(&out[out.len() - sample_rate / 2..]);
+    assert!(
+        tail > 0.5 * interior,
+        "tail peak {tail}, interior {interior}"
+    );
+}
+
+/// An input just under one window plus one stride used to be padded to
+/// exactly that length, which leaves the same silent tail.
+#[test]
+fn segmented_tail_is_audible_just_under_two_windows() {
+    let mut model = load_model();
+    model.config.one_time_decode_length = 5;
+    let rate = model.config.sample_rate;
+    let audio: Vec<f32> = (0..rate * 34 / 5)
+        .map(|i| ((i as f32) * 220.0 * std::f32::consts::TAU / rate as f32).sin() * 0.2)
+        .collect();
+    let out = model.enhance(&audio).unwrap();
+    assert_eq!(out.len(), audio.len());
+    // 6.5 s is where the second window's kept part ends.
+    let tail = &out[rate * 13 / 2..];
+    assert!(tail.iter().any(|v| *v != 0.0), "silent tail");
+}
+
+/// The reference runs the full chunks and then exactly one partial. An extra
+/// chunk is either too short for one analysis window (remainder 100) or
+/// overwrites the end from less context (remainder 40000).
+#[test]
+fn chunked_path_ends_with_one_partial() {
+    let model = load_model();
+    let rate = model.config.sample_rate;
+    let stride = 3 * rate;
+    for extra in [100, 40_000] {
+        let audio: Vec<f32> = (0..3 * stride + extra)
+            .map(|i| ((i as f32) * 220.0 * std::f32::consts::TAU / rate as f32).sin() * 0.2)
+            .collect();
+        let mut seen = Vec::new();
+        let out = model
+            .enhance_controlled(&audio, Some(true), &mut |done, total| {
+                seen.push((done, total));
+                true
+            })
+            .unwrap();
+        assert_eq!(out.len(), audio.len());
+        // Full chunks start at 0 and one stride, the partial at two strides.
+        assert_eq!(seen, [(0, 3), (1, 3), (2, 3), (3, 3)]);
+        let scaled: Vec<f32> = audio[2 * stride..].iter().map(|v| v * 32768.0).collect();
+        let partial = model.process_chunk(&scaled).unwrap();
+        let give_up = rate / 2;
+        for (i, want) in partial.iter().enumerate().skip(give_up) {
+            assert_eq!(out[2 * stride + i], want / 32768.0, "sample {i}");
+        }
+    }
+}
+
+/// The published int8 file packs its linears as U32 words, four values per
+/// word, so the descriptor's second dimension is not the input width.
+#[test]
+fn int8_linears_load_and_match_their_dequantized_twin() {
+    let source = SafetensorsFile::open(&testdata("tiny_weights.safetensors")).expect("weights");
+    let base = "mossformer.mdl.intra_mdl.mossformerM.fsmn.0.gated_fsmn.fsmn.linear";
+    let weight_name = format!("{base}.weight");
+    let weight = source.load_as_f32(&weight_name).unwrap();
+    let shape = source.descriptor(&weight_name).unwrap().shape.clone();
+    let (rows, cols) = (shape[0], shape[1]);
+    let (mut packed, mut scales, mut biases) = (Vec::new(), Vec::new(), Vec::new());
+    let mut plain = Vec::with_capacity(rows * cols);
+    for group in weight.chunks_exact(64) {
+        let lo = group.iter().copied().fold(f32::INFINITY, f32::min);
+        let hi = group.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let scale = (hi - lo) / 255.0;
+        for v in group {
+            let q = ((v - lo) / scale).round().clamp(0.0, 255.0) as u8;
+            packed.push(q);
+            plain.push(q as f32 * scale + lo);
+        }
+        scales.push(scale);
+        biases.push(lo);
+    }
+
+    let f32_bytes = |v: &[f32]| -> Vec<u8> { v.iter().flat_map(|f| f.to_le_bytes()).collect() };
+    let load_with = |tag: &str, extra: Vec<(String, &str, Vec<usize>, Vec<u8>)>| {
+        let mut header = serde_json::Map::new();
+        let mut data = Vec::new();
+        let kept = source
+            .tensor_names()
+            .filter(|name| *name != weight_name)
+            .map(|name| {
+                let desc = source.descriptor(name).unwrap();
+                (
+                    name.to_string(),
+                    desc.dtype.as_str(),
+                    desc.shape.clone(),
+                    source.raw_bytes(name).unwrap().to_vec(),
+                )
+            })
+            .collect::<Vec<_>>();
+        for (name, dtype, shape, bytes) in kept.into_iter().chain(extra) {
+            let start = data.len();
+            data.extend_from_slice(&bytes);
+            header.insert(
+                name,
+                serde_json::json!({
+                    "dtype": dtype, "shape": shape, "data_offsets": [start, data.len()],
+                }),
+            );
+        }
+        let header = serde_json::Value::Object(header).to_string();
+        let mut out = (header.len() as u64).to_le_bytes().to_vec();
+        out.extend_from_slice(header.as_bytes());
+        out.extend_from_slice(&data);
+        let path = std::env::temp_dir().join(format!(
+            "turbospark-mossformer2-{tag}-{}.safetensors",
+            std::process::id()
+        ));
+        std::fs::write(&path, out).unwrap();
+        let config = MossFormer2SeConfig::from_json(&read_json("config.json")).unwrap();
+        let model = MossFormer2Se::load(config, &SafetensorsFile::open(&path).unwrap());
+        let _ = std::fs::remove_file(&path);
+        model.unwrap()
+    };
+    let quantized = load_with(
+        "int8",
+        vec![
+            (weight_name.clone(), "U32", vec![rows, cols / 4], packed),
+            (
+                format!("{base}.scales"),
+                "F32",
+                vec![rows, cols / 64],
+                f32_bytes(&scales),
+            ),
+            (
+                format!("{base}.biases"),
+                "F32",
+                vec![rows, cols / 64],
+                f32_bytes(&biases),
+            ),
+        ],
+    );
+    let twin = load_with(
+        "plain",
+        vec![(weight_name.clone(), "F32", shape.clone(), f32_bytes(&plain))],
+    );
+    let (_, wave) = read_npy("wave.npy");
+    assert_eq!(
+        quantized.enhance(&wave).unwrap(),
+        twin.enhance(&wave).unwrap()
+    );
 }
 
 #[test]
 fn chunked_reassembly_invariants() {
     let model = load_model();
-    // Force the chunked path on 3 s of audio (single chunk + partial).
+    // Force the chunked path on 3 s of audio (shorter than one chunk).
     let sample_rate = model.config.sample_rate;
     let audio: Vec<f32> = (0..3 * sample_rate)
         .map(|i| ((i as f32) * 220.0 * std::f32::consts::TAU / sample_rate as f32).sin() * 0.2)

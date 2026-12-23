@@ -94,6 +94,56 @@ fn load(file: &SafetensorsFile, name: &str) -> Result<Vec<f32>, ModelError> {
 }
 
 impl WhisperWeights {
+    /// Frees what the Metal path never reads from the host once its engine has
+    /// its own copy: everything but the token embedding and decoder positions.
+    pub(super) fn release_uploaded(&mut self) {
+        let Self {
+            conv1,
+            conv1_bias,
+            conv2,
+            conv2_bias,
+            enc_positions,
+            enc_layers,
+            enc_ln_weight,
+            enc_ln_bias,
+            embed_tokens: _,
+            dec_positions: _,
+            dec_layers,
+            dec_ln_weight,
+            dec_ln_bias,
+        } = self;
+        enc_layers.clear();
+        enc_layers.shrink_to_fit();
+        dec_layers.clear();
+        dec_layers.shrink_to_fit();
+        for tensor in [
+            conv1,
+            conv1_bias,
+            conv2,
+            conv2_bias,
+            enc_positions,
+            enc_ln_weight,
+            enc_ln_bias,
+            dec_ln_weight,
+            dec_ln_bias,
+        ] {
+            *tensor = Vec::new();
+        }
+    }
+
+    /// An error once [`Self::release_uploaded`] ran: with no layers left the
+    /// CPU stack would return its input as if it had been decoded.
+    pub(super) fn require_complete(&self) -> Result<(), String> {
+        if self.conv1.is_empty() {
+            return Err(
+                "this whisper runner opened on Metal and holds no CPU weights; open it with \
+                 TURBOSPARK_WHISPER_DEVICE=cpu for the CPU path"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+
     /// Loads every tensor the kernels consume, validating shapes against
     /// the config as it goes. Dispatches on the config: HF layouts
     /// (`d_model`, `*_proj.weight` names) through the HF path, MLX

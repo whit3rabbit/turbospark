@@ -523,6 +523,13 @@ struct ConvSpec {
     groups: usize,
 }
 
+impl ConvSpec {
+    /// Output steps, or `None` when the input is shorter than the kernel.
+    fn output_steps(&self, steps: usize) -> Option<usize> {
+        Some(steps.checked_sub(self.kernel)? / self.stride + 1)
+    }
+}
+
 struct Conv1dLast {
     weight: Vec<f32>,
     bias: Option<Vec<f32>>,
@@ -677,16 +684,23 @@ impl Subsampler {
         })
     }
 
-    fn forward(&self, features: &[f32], steps: usize) -> Vec<f32> {
+    fn forward(&self, features: &[f32], steps: usize) -> Result<Vec<f32>> {
+        let too_short = || SpeechError::Input {
+            why: format!("audio is too short for the subsampling convolutions: {steps} mel frames"),
+        };
+        let steps_0 = self.conv_0.spec.output_steps(steps).ok_or_else(too_short)?;
+        let steps_1 = self
+            .conv_1
+            .spec
+            .output_steps(steps_0)
+            .ok_or_else(too_short)?;
         let mut hidden = self.dense_0.forward(features, steps);
         relu(&mut hidden);
-        let steps_0 = (steps - self.conv_0.spec.kernel) / self.conv_0.spec.stride + 1;
         let mut convolved = self.conv_0.forward(&hidden, steps);
         relu(&mut convolved);
-        let steps_1 = (steps_0 - self.conv_1.spec.kernel) / self.conv_1.spec.stride + 1;
         let mut downsampled = self.conv_1.forward(&convolved, steps_0);
         relu(&mut downsampled);
-        self.dense_1.forward(&downsampled, steps_1)
+        Ok(self.dense_1.forward(&downsampled, steps_1))
     }
 }
 
@@ -1189,8 +1203,11 @@ impl LasrCtc {
     /// CTC logits over one mono 16 kHz waveform: `[steps, vocab_size]`
     /// row-major.
     pub fn logits(&self, samples: &[f32]) -> Result<Vec<f32>> {
-        let (features, steps) = self.features(samples)?;
-        Ok(self.ctc_head.forward(&self.encode(&features, steps), steps))
+        let (features, mel_steps) = self.features(samples)?;
+        let encoded = self.encode(&features, mel_steps)?;
+        // The head runs over the subsampled steps, not the mel frames.
+        let steps = encoded.len() / self.config.hidden_size;
+        Ok(self.ctc_head.forward(&encoded, steps))
     }
 
     /// Collapsed greedy token ids for one mono 16 kHz waveform.
@@ -1213,8 +1230,8 @@ impl LasrCtc {
         Ok((features, steps))
     }
 
-    fn encode(&self, features: &[f32], mel_steps: usize) -> Vec<f32> {
-        let hidden = self.subsampler.forward(features, mel_steps);
+    fn encode(&self, features: &[f32], mel_steps: usize) -> Result<Vec<f32>> {
+        let hidden = self.subsampler.forward(features, mel_steps)?;
         let steps = hidden.len() / self.config.hidden_size;
         let (cos, sin) = rope_tables(steps, self.config.head_dim(), self.config.rope_theta);
         let mut encoded = hidden;
@@ -1222,7 +1239,7 @@ impl LasrCtc {
             encoded = block.forward(&encoded, steps, &cos, &sin);
         }
         self.out_norm.apply(&mut encoded, steps);
-        encoded
+        Ok(encoded)
     }
 }
 
@@ -1250,6 +1267,7 @@ mod tests {
         collapse_ctc_ids, ctc_decode, lasr_mel_matrix, rope_tables, LasrCtc, LasrCtcConfig,
         LasrVocab, MEDASR_MLX_FP32,
     };
+    use crate::stt::ramp_checkpoint::ramp;
     use crate::wav::read_wav_f32;
     use serde_json::{json, Value};
     use std::path::Path;
@@ -1587,6 +1605,71 @@ mod tests {
         assert!(frontend.extract(&[0.0; 128]).is_err());
     }
 
+    /// The pinned kernel-5 stride-2 pair needs 13 mel frames, 2320 samples.
+    /// Encoder blocks do not change the row count, so the model has none.
+    #[test]
+    fn clips_shorter_than_the_subsampling_convs_are_refused() {
+        let mut config = LasrCtcConfig::from_json(&fixture_config()).unwrap();
+        config.hidden_size = 8;
+        config.vocab_size = 3;
+        config.subsampling_conv_channels = 4;
+        let linear = |name: &str, input: usize, output: usize| super::Linear {
+            weight: ramp(name, input * output),
+            bias: Some(ramp(name, output)),
+            input,
+            output,
+        };
+        let conv = |name: &str, input: usize, output: usize| super::Conv1dLast {
+            weight: ramp(name, output * 5 * input),
+            bias: Some(ramp(name, output)),
+            spec: super::ConvSpec {
+                input,
+                output,
+                kernel: config.subsampling_conv_kernel_size,
+                stride: config.subsampling_conv_stride,
+                groups: 1,
+            },
+        };
+        let model = LasrCtc {
+            frontend: super::LasrFrontend::new(config.num_mel_bins),
+            subsampler: super::Subsampler {
+                dense_0: linear("dense_0", config.num_mel_bins, 8),
+                conv_0: conv("conv_0", 8, 8),
+                conv_1: conv("conv_1", 8, 4),
+                dense_1: linear("dense_1", 4, 8),
+            },
+            blocks: Vec::new(),
+            out_norm: super::LayerNorm {
+                weight: vec![1.0; 8],
+                bias: None,
+                width: 8,
+                epsilon: 1e-5,
+            },
+            ctc_head: linear("ctc_head", 8, 3),
+            vocab: LasrVocab {
+                pieces: ["<epsilon>", "a", "b"].map(str::to_owned).to_vec(),
+                special: vec![true, false, false],
+            },
+            config,
+        };
+        let rows = |samples: usize| {
+            model
+                .logits(&ramp("input", samples))
+                .map(|logits| logits.len() / 3)
+        };
+        assert_eq!(rows(2320).unwrap(), 1);
+        // The head must run over the subsampled rows, not the mel frames.
+        assert_eq!(rows(16_000).unwrap(), 22);
+        assert!(model.transcribe(&ramp("input", 16_000)).is_ok());
+        // 1, 5, and 12 mel frames.
+        for samples in [400, 1040, 2319] {
+            assert!(
+                matches!(rows(samples), Err(crate::SpeechError::Input { .. })),
+                "{samples} samples"
+            );
+        }
+    }
+
     #[test]
     #[ignore = "requires the pinned MedASR MLX fp32 checkpoint in TURBOSPARK_LASR_CTC_MODEL_DIR"]
     fn pinned_checkpoint_matches_the_fixture_stages_and_transcript() {
@@ -1607,7 +1690,7 @@ mod tests {
             2.0e-4,
         );
 
-        let hidden = model.subsampler.forward(&features, mel_steps);
+        let hidden = model.subsampler.forward(&features, mel_steps).unwrap();
         let subsampled_steps = hidden.len() / model.config.hidden_size;
         let subsampler_worst = compare_spots_scaled(
             &hidden,

@@ -225,6 +225,9 @@ pub struct RepoFile {
 /// hostile mirror can no longer make a "small" JSON fetch buffer gigabytes.
 const MAX_SMALL_FILE_BYTES: usize = 256 * 1024 * 1024;
 
+/// Tries a throttled request gets before its status is the answer.
+const RETRY_ATTEMPTS: usize = 8;
+
 pub struct Client {
     inner: reqwest::blocking::Client,
     exact_source_head: std::sync::OnceLock<reqwest::blocking::Client>,
@@ -332,14 +335,45 @@ impl Client {
         url: &str,
         cancel: Option<&repack::CancelFlag>,
     ) -> Result<Option<reqwest::blocking::Response>, reqwest::Error> {
-        const ATTEMPTS: usize = 8;
-        for attempt in 0..ATTEMPTS {
+        Self::send_with_retries(RETRY_ATTEMPTS, cancel, || self.send_response(url))
+    }
+
+    /// A HEAD through `http`, under the GETs' retry ladder. `Ok(None)` means
+    /// cancelled.
+    fn send_head(
+        &self,
+        http: &reqwest::blocking::Client,
+        url: &str,
+        attempts: usize,
+        cancel: Option<&repack::CancelFlag>,
+    ) -> Result<Option<reqwest::blocking::Response>, reqwest::Error> {
+        Self::send_with_retries(attempts, cancel, || {
+            let mut request = http.head(url);
+            if let Some(token) = self
+                .token
+                .as_ref()
+                .filter(|_| repack::hf_token_allowed_for_url(url))
+            {
+                request = request.bearer_auth(token);
+            }
+            request.send()
+        })
+    }
+
+    /// Issues `send` until it is not throttled, `attempts` run out, or `cancel`
+    /// fires (`Ok(None)`).
+    fn send_with_retries(
+        attempts: usize,
+        cancel: Option<&repack::CancelFlag>,
+        send: impl Fn() -> Result<reqwest::blocking::Response, reqwest::Error>,
+    ) -> Result<Option<reqwest::blocking::Response>, reqwest::Error> {
+        for attempt in 0..attempts {
             if cancel.is_some_and(|cancel| cancel.checkpoint().is_err()) {
                 return Ok(None);
             }
-            let response = self.send_response(url)?;
+            let response = send()?;
             let status = response.status().as_u16();
-            if !throttled_status(status) || attempt + 1 == ATTEMPTS {
+            if !throttled_status(status) || attempt + 1 == attempts {
                 return Ok(Some(response));
             }
             let retry_after = response
@@ -357,7 +391,7 @@ impl Client {
                 None => std::thread::sleep(delay),
             }
         }
-        unreachable!("ATTEMPTS is nonzero, so the loop always returns by its last iteration")
+        unreachable!("attempts is nonzero, so the loop always returns by its last iteration")
     }
 
     /// One small file. Fails with a message that names the likely cause for
@@ -396,11 +430,6 @@ impl Client {
         expected_sha256: &str,
         cancel: Option<&repack::CancelFlag>,
     ) -> Result<String, HubRequestError> {
-        if let Some(cancel) = cancel {
-            cancel
-                .checkpoint()
-                .map_err(|_| HubRequestError::Cancelled)?;
-        }
         let head_client = self.exact_source_head.get_or_init(|| {
             reqwest::blocking::Client::builder()
                 .timeout(self.request_timeout)
@@ -408,21 +437,16 @@ impl Client {
                 .build()
                 .expect("blocking HTTP source metadata client")
         });
-        let mut request = head_client.head(url);
-        if let Some(token) = self
-            .token
-            .as_ref()
-            .filter(|_| repack::hf_token_allowed_for_url(url))
-        {
-            request = request.bearer_auth(token);
-        }
-        let response = request.send().map_err(|error| {
-            if error.is_connect() {
-                HubRequestError::Offline
-            } else {
-                HubRequestError::Transport(format!("HEAD {url}: {error}"))
-            }
-        })?;
+        let response = self
+            .send_head(head_client, url, RETRY_ATTEMPTS, cancel)
+            .map_err(|error| {
+                if error.is_connect() {
+                    HubRequestError::Offline
+                } else {
+                    HubRequestError::Transport(format!("HEAD {url}: {error}"))
+                }
+            })?
+            .ok_or(HubRequestError::Cancelled)?;
         if let Some(cancel) = cancel {
             cancel
                 .checkpoint()
@@ -519,9 +543,20 @@ impl Client {
     }
 
     fn get_with_limit(&self, url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
+        self.get_with_final_path(url, max_bytes)
+            .map(|(body, _)| body)
+    }
+
+    /// The body, and the URL path that answered once redirects were followed.
+    fn get_with_final_path(
+        &self,
+        url: &str,
+        max_bytes: usize,
+    ) -> Result<(Vec<u8>, String), String> {
         let response = self.send_retrying(url)?;
+        let path = response.url().path().to_string();
         let status = response.status().as_u16();
-        match status {
+        let body = match status {
             200 => read_response_bounded(response, url, max_bytes),
             401 | 403 if !self.has_token() => Err(format!(
                 "GET {url}: HTTP {status}. This repository is gated and no HF_TOKEN \
@@ -536,7 +571,8 @@ impl Client {
                  revision -- file lists differ per repository, not per model family."
             )),
             _ => Err(format!("GET {url}: HTTP {status}")),
-        }
+        }?;
+        Ok((body, path))
     }
 
     /// `get` returning `None` on 404 rather than an error, for the files a
@@ -644,8 +680,8 @@ impl Client {
         repo: &RepoRef,
     ) -> Result<ValidationReport<Vec<String>>, String> {
         let validator = HubMetadataValidator::default();
-        let body = self.get_bounded(&repo.api_url(), validator.limits().max_response_bytes)?;
-        validate_file_list_payload(&body, &validator, &repo.repo, &repo.revision)
+        let (body, id) = self.get_listing(repo, &repo.api_url(), &validator)?;
+        validate_file_list_payload(&body, &validator, &id, &repo.revision)
     }
 
     /// Every filename in the repository, with its length.
@@ -669,11 +705,54 @@ impl Client {
         repo: &RepoRef,
     ) -> Result<ValidationReport<Vec<RepoFile>>, String> {
         let validator = HubMetadataValidator::default();
-        let body = self.get_bounded(
-            &repo.api_url_with_sizes(),
-            validator.limits().max_response_bytes,
-        )?;
-        validate_file_list_with_sizes_payload(&body, &validator, &repo.repo, &repo.revision)
+        let (body, id) = self.get_listing(repo, &repo.api_url_with_sizes(), &validator)?;
+        validate_file_list_with_sizes_payload(&body, &validator, &id, &repo.revision)
+    }
+
+    /// `repo` at the commit its revision names now, for a download that reads
+    /// one repository through many requests. A branch can move between them.
+    /// A commit is returned as it is, with no request.
+    pub(crate) fn pin_revision(
+        &self,
+        repo: &RepoRef,
+        cancel: Option<&repack::CancelFlag>,
+    ) -> Result<RepoRef, String> {
+        if is_commit_sha(&repo.revision) {
+            return Ok(repo.clone());
+        }
+        let url = repo.api_url();
+        let validator = HubMetadataValidator::default();
+        let body = self
+            .get_bounded_for_hub_with_control(&url, validator.limits().max_response_bytes, cancel)
+            .map_err(|e| {
+                crate::hub::map_hub_request_error(e, &url, self.has_token()).to_string()
+            })?;
+        let answer = validator
+            .validate_repository_payload(&body)
+            .map_err(|e| format!("{repo}: {e}"))?;
+        // Keeps the id as asked for: a renamed repository redirects file
+        // requests too, and a commit of another repository is not found.
+        Ok(RepoRef::new(&repo.repo, answer.valid.revision))
+    }
+
+    /// One listing, and the repository id its payload must name.
+    ///
+    /// The Hub redirects a renamed repository's old id, and a card's
+    /// `base_model` keeps the old one, so a floating request follows the
+    /// redirect to the id it names. A commit-pinned one does not: whoever
+    /// pinned it named the repository too, and should hear that it moved.
+    fn get_listing(
+        &self,
+        repo: &RepoRef,
+        url: &str,
+        validator: &HubMetadataValidator,
+    ) -> Result<(Vec<u8>, String), String> {
+        let (body, answered_by) =
+            self.get_with_final_path(url, validator.limits().max_response_bytes)?;
+        let id = redirected_repo(&answered_by)
+            .filter(|_| !is_commit_sha(&repo.revision))
+            .unwrap_or(&repo.repo);
+        Ok((body, id.to_string()))
     }
 
     /// The most-downloaded GGUF text-generation repositories.
@@ -683,7 +762,8 @@ impl Client {
     /// named. Adapted from shoehorn's `popular_gguf_repos` (see `NOTICE`); the
     /// changes are that it goes through this module's client rather than
     /// shelling out to `curl`, and that it asks for `cardData` so the
-    /// sidecar repository comes back in the same request.
+    /// sidecar repository comes back in the same request. The endpoint returns
+    /// `sha` only when asked, and the validator rejects a row without one.
     pub fn popular_gguf_repos(&self, limit: usize) -> Result<Vec<PopularRepo>, String> {
         self.popular_gguf_repos_report(limit).map(|report| {
             report_rejections(&report);
@@ -700,7 +780,8 @@ impl Client {
     ) -> Result<ValidationReport<Vec<PopularRepo>>, String> {
         let url = format!(
             "{}/api/models?filter=gguf&pipeline_tag=text-generation\
-             &sort=downloads&direction=-1&cardData=true&limit={limit}",
+             &sort=downloads&direction=-1&limit={limit}\
+             &expand[]=sha&expand[]=downloads&expand[]=cardData",
             hf_endpoint()
         );
         let validator = HubMetadataValidator::default();
@@ -714,15 +795,40 @@ impl Client {
     /// is the only rot detector a `main`-pinned row has: a re-upload changes
     /// the size long before anybody notices the numbers moved.
     pub fn content_length(&self, url: &str) -> Result<Option<u64>, String> {
-        let mut request = self.inner.head(url);
-        if let Some(token) = self
-            .token
-            .as_ref()
-            .filter(|_| repack::hf_token_allowed_for_url(url))
-        {
-            request = request.bearer_auth(token);
-        }
-        let response = request.send().map_err(|e| format!("HEAD {url}: {e}"))?;
+        self.head_length(url, RETRY_ATTEMPTS, None)
+            .map(Option::flatten)
+    }
+
+    /// [`Self::content_length`] for an install, whose cancel must also end the
+    /// wait of a throttled request.
+    pub(crate) fn content_length_with_cancel(
+        &self,
+        url: &str,
+        cancel: Option<&repack::CancelFlag>,
+    ) -> Result<Option<u64>, String> {
+        self.head_length(url, RETRY_ATTEMPTS, cancel)?
+            .ok_or_else(|| crate::install::INSTALL_CANCELLED.to_string())
+    }
+
+    /// [`Self::content_length`] in exactly one request, for a caller that
+    /// spends a request budget and can go without the answer.
+    pub(crate) fn content_length_once(&self, url: &str) -> Result<Option<u64>, String> {
+        self.head_length(url, 1, None).map(Option::flatten)
+    }
+
+    /// The outer `None` means cancelled, the inner one an unreported length.
+    fn head_length(
+        &self,
+        url: &str,
+        attempts: usize,
+        cancel: Option<&repack::CancelFlag>,
+    ) -> Result<Option<Option<u64>>, String> {
+        let Some(response) = self
+            .send_head(&self.inner, url, attempts, cancel)
+            .map_err(|e| format!("HEAD {url}: {e}"))?
+        else {
+            return Ok(None);
+        };
         if !response.status().is_success() {
             return Err(format!("HEAD {url}: HTTP {}", response.status().as_u16()));
         }
@@ -735,28 +841,28 @@ impl Client {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.parse::<u64>().ok())
         };
-        Ok(read("x-linked-size").or_else(|| read("content-length")))
+        Ok(Some(
+            read("x-linked-size").or_else(|| read("content-length")),
+        ))
     }
 
     /// Size fallback keeps the legacy HEAD contract, while controlled source
-    /// walks stop before the request and before advancing to the next file.
+    /// walks stop before the request, during a retry wait, and before
+    /// advancing to the next file.
     pub(crate) fn content_length_for_hub_with_control(
         &self,
         url: &str,
         cancel: Option<&repack::CancelFlag>,
     ) -> Result<Option<u64>, HubRequestError> {
+        let result = self.head_length(url, RETRY_ATTEMPTS, cancel);
         if let Some(cancel) = cancel {
             cancel
                 .checkpoint()
                 .map_err(|_| HubRequestError::Cancelled)?;
         }
-        let result = self.content_length(url);
-        if let Some(cancel) = cancel {
-            cancel
-                .checkpoint()
-                .map_err(|_| HubRequestError::Cancelled)?;
-        }
-        result.map_err(HubRequestError::Transport)
+        result
+            .map_err(HubRequestError::Transport)?
+            .ok_or(HubRequestError::Cancelled)
     }
 }
 
@@ -889,7 +995,8 @@ fn validate_repository_for_request(
     let report = validator
         .validate_repository_payload(bytes)
         .map_err(|error| error.to_string())?;
-    if report.valid.repo_id != expected_repo {
+    // Hub ids ignore letter case, and the payload carries the canonical one.
+    if !report.valid.repo_id.eq_ignore_ascii_case(expected_repo) {
         return Err(HubValidationError::InvalidResponse {
             entry: report.valid.repo_id,
             rule: "repository_id_matches_request",
@@ -911,6 +1018,14 @@ fn validate_repository_for_request(
         .to_string());
     }
     Ok(report)
+}
+
+/// The repository id in a listing's `/api/models/<owner>/<name>/revision/<ref>`
+/// path, under whatever prefix a mirror adds.
+fn redirected_repo(path: &str) -> Option<&str> {
+    let (_, rest) = path.split_once("/api/models/")?;
+    let (id, _) = rest.split_once("/revision/")?;
+    crate::hub_validation::valid_repo_id(id).then_some(id)
 }
 
 fn is_commit_sha(revision: &str) -> bool {
@@ -1129,6 +1244,26 @@ mod tests {
         );
     }
 
+    /// Hub ids ignore letter case, so the canonical spelling of the requested
+    /// id is that repository. Any other id is still refused.
+    #[test]
+    fn a_repository_id_matches_whatever_case_it_was_typed_in() {
+        let validator = HubMetadataValidator::default();
+        let body = r#"{"id":"Qwen/Qwen3-0.6B",
+            "sha":"0123456789abcdef0123456789abcdef01234567",
+            "siblings":[{"rfilename":"config.json","size":4}]}"#;
+        let list = |expected: &str| {
+            validate_file_list_with_sizes_payload(body.as_bytes(), &validator, expected, "main")
+        };
+        assert_eq!(list("qwen/qwen3-0.6b").unwrap().valid.len(), 1);
+        let refused = list("other/model").unwrap_err();
+        assert!(
+            refused.contains("repository_id_matches_request"),
+            "{refused}"
+        );
+        assert!(refused.contains("Qwen/Qwen3-0.6B"), "{refused}");
+    }
+
     #[test]
     fn popular_list_validation_filters_only_invalid_repositories() {
         let validator = HubMetadataValidator::default();
@@ -1320,5 +1455,232 @@ mod token_host_tests {
             .get_optional(&serve_oversized_declared_body())
             .expect_err("oversized optional sidecar must be refused");
         assert!(error.contains("limit"), "unexpected error: {error}");
+    }
+}
+
+/// The endpoints as the Hub answers them, against a scripted local server.
+#[cfg(test)]
+mod scripted_hub_tests {
+    use super::*;
+    use crate::gguf_source::tests::{EndpointReset, ENDPOINT_LOCK};
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+
+    const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// Answers one request per entry with `answer(index, request_line)`, and
+    /// returns the request lines it saw. It gives up two seconds after the
+    /// last request, so a client that sends too few fails instead of hanging.
+    fn scripted(
+        requests: usize,
+        answer: impl Fn(usize, &str) -> String + Send + 'static,
+    ) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        listener.set_nonblocking(true).expect("nonblocking accept");
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            let mut last = Instant::now();
+            while seen.len() < requests && last.elapsed() < Duration::from_secs(2) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(2));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).expect("request line");
+                let mut header = String::new();
+                while reader.read_line(&mut header).unwrap_or(0) > 2 {
+                    header.clear();
+                }
+                let line = line.trim_end().to_string();
+                stream
+                    .write_all(answer(seen.len(), &line).as_bytes())
+                    .expect("response");
+                seen.push(line);
+                last = Instant::now();
+            }
+            seen
+        });
+        (base, handle)
+    }
+
+    fn wire(status: &str, headers: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    /// The list endpoint returns `sha` only when asked for it, and a row
+    /// without one is rejected, so not asking discovers nothing.
+    #[test]
+    fn the_popular_listing_asks_for_every_field_its_rows_need() {
+        let _lock = ENDPOINT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let (base, server) = scripted(1, |_, line| {
+            let line = line.replace("%5B%5D", "[]");
+            let full = line.contains("full=true");
+            let mut row = serde_json::json!({"id": "owner/model-GGUF"});
+            for (field, value) in [
+                ("sha", serde_json::json!(SHA)),
+                ("downloads", serde_json::json!(12)),
+                ("cardData", serde_json::json!({"base_model": "owner/model"})),
+            ] {
+                let legacy = field != "sha" && !line.contains("expand[]=");
+                if full || legacy || line.contains(&format!("expand[]={field}")) {
+                    row[field] = value;
+                }
+            }
+            wire("200 OK", "", &serde_json::json!([row]).to_string())
+        });
+        let _reset = EndpointReset;
+        set_hf_endpoint_override(Some(base));
+        let rows = Client::with_timeout(Duration::from_secs(5)).popular_gguf_repos(20);
+        server.join().unwrap();
+        assert_eq!(
+            rows.unwrap(),
+            vec![PopularRepo {
+                id: "owner/model-GGUF".into(),
+                downloads: 12,
+                base_model: Some("owner/model".into()),
+            }]
+        );
+    }
+
+    fn renamed_listing(revision: &str, answered: &'static str) -> Result<Vec<RepoFile>, String> {
+        let _lock = ENDPOINT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let target = format!("/api/models/new-owner/model/revision/{revision}?blobs=true");
+        let (base, server) = scripted(2, move |index, _| match index {
+            0 => wire(
+                "307 Temporary Redirect",
+                &format!("Location: {target}\r\n"),
+                "",
+            ),
+            _ => wire(
+                "200 OK",
+                "",
+                &serde_json::json!({
+                    "id": answered, "sha": SHA,
+                    "siblings": [{"rfilename": "tokenizer.json", "size": 4}]
+                })
+                .to_string(),
+            ),
+        });
+        let _reset = EndpointReset;
+        set_hf_endpoint_override(Some(base));
+        let listed = Client::with_timeout(Duration::from_secs(5))
+            .file_list_with_sizes(&RepoRef::new("old-owner/model", revision));
+        assert_eq!(server.join().unwrap().len(), 2);
+        listed
+    }
+
+    /// A card's `base_model` keeps the id a repository had when the card was
+    /// written, and the Hub redirects that id after a rename.
+    #[test]
+    fn a_floating_listing_follows_the_hubs_rename_redirect() {
+        let listed = renamed_listing("main", "new-owner/model").unwrap();
+        assert_eq!(listed[0].name, "tokenizer.json");
+    }
+
+    #[test]
+    fn a_rename_is_refused_when_pinned_or_when_the_answer_is_a_third_repository() {
+        for (revision, answered) in [(SHA, "new-owner/model"), ("main", "third/model")] {
+            let refused = renamed_listing(revision, answered).unwrap_err();
+            assert!(
+                refused.contains("repository_id_matches_request") && refused.contains(answered),
+                "{refused}"
+            );
+        }
+    }
+
+    const THROTTLED: &str = "Retry-After: 0\r\n";
+
+    #[test]
+    fn a_size_head_rides_out_a_throttle() {
+        for status in ["429 Too Many Requests", "503 Service Unavailable"] {
+            let (base, server) = scripted(2, move |index, _| match index {
+                0 => wire(status, THROTTLED, ""),
+                _ => wire("200 OK", "x-linked-size: 77\r\n", ""),
+            });
+            let client = Client::with_timeout(Duration::from_secs(5));
+            let size = client.content_length(&format!("{base}/weights"));
+            let seen = server.join().unwrap();
+            assert_eq!(size, Ok(Some(77)), "{status}");
+            assert_eq!(seen.len(), 2);
+            assert!(seen.iter().all(|line| line.starts_with("HEAD ")));
+        }
+    }
+
+    #[test]
+    fn a_size_head_still_fails_at_once_on_a_verdict() {
+        let (base, server) = scripted(2, |_, _| wire("404 Not Found", "", ""));
+        let client = Client::with_timeout(Duration::from_secs(5));
+        let error = client
+            .content_length(&format!("{base}/weights"))
+            .unwrap_err();
+        assert!(error.contains("HTTP 404"), "{error}");
+        assert_eq!(server.join().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_pinned_file_head_rides_out_a_throttle_and_reads_the_redirect() {
+        let digest = "a".repeat(64);
+        let linked = digest.clone();
+        let (base, server) = scripted(2, move |index, _| match index {
+            0 => wire("429 Too Many Requests", THROTTLED, ""),
+            // The linked headers are on the redirect itself. Following it
+            // would need a third request, which is not answered.
+            _ => wire(
+                "302 Found",
+                &format!(
+                    "Location: /elsewhere\r\nx-linked-size: 4\r\nx-linked-etag: \"{linked}\"\r\n"
+                ),
+                "",
+            ),
+        });
+        let client = Client::with_timeout(Duration::from_secs(5));
+        let validator = client.pinned_lfs_validator(&format!("{base}/f"), 4, &digest, None);
+        assert_eq!(server.join().unwrap().len(), 2);
+        assert_eq!(validator.unwrap(), digest);
+    }
+
+    #[test]
+    fn cancelling_a_throttled_head_ends_its_wait() {
+        for pinned in [true, false] {
+            let (answered, waiting) = std::sync::mpsc::channel();
+            let (base, server) = scripted(1, move |_, _| {
+                answered.send(()).unwrap();
+                wire("429 Too Many Requests", "Retry-After: 30\r\n", "")
+            });
+            let flag = repack::CancelFlag::new();
+            let worker_flag = flag.clone();
+            let worker = std::thread::spawn(move || {
+                let client = Client::with_timeout(Duration::from_secs(5));
+                let url = format!("{base}/f");
+                if pinned {
+                    client
+                        .pinned_lfs_validator(&url, 4, &"a".repeat(64), Some(&worker_flag))
+                        .map(|_| ())
+                } else {
+                    client
+                        .content_length_for_hub_with_control(&url, Some(&worker_flag))
+                        .map(|_| ())
+                }
+            });
+            waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+            // Let the response reach its retry wait before cancelling.
+            std::thread::sleep(Duration::from_millis(100));
+            let started = Instant::now();
+            flag.cancel();
+            let result = worker.join().unwrap();
+            assert!(
+                matches!(result, Err(HubRequestError::Cancelled)),
+                "pinned {pinned}: {result:?}"
+            );
+            assert!(started.elapsed() < Duration::from_secs(5));
+            server.join().unwrap();
+        }
     }
 }

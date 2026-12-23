@@ -19,6 +19,7 @@
 
 mod ace_flash_lm;
 mod arch_registry;
+mod config_checks;
 pub mod control_vector;
 mod deepseek_vl2_config;
 mod fish_drama3;

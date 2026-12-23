@@ -400,6 +400,12 @@ pub struct ChatFile {
     pub reasoning: bool,
 }
 
+/// The document the chat file at `path` puts in its first user message.
+pub fn chat_document(path: &Path, chat: &serde_json::Value) -> Option<PathBuf> {
+    let doc = chat["document"].as_str()?;
+    Some(path.parent().unwrap_or(Path::new(".")).join(doc))
+}
+
 impl ChatFile {
     pub fn load(path: &Path, tokenizer: &MfTokenizer) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -419,8 +425,7 @@ impl ChatFile {
                     .ok_or_else(|| format!("{}: a follow-up must be a string", path.display()))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        if let Some(doc) = v["document"].as_str() {
-            let doc_path = path.parent().unwrap_or(Path::new(".")).join(doc);
+        if let Some(doc_path) = chat_document(path, &v) {
             let cap = v["document_tokens"].as_u64().unwrap_or(6000) as usize;
             let doc_text = std::fs::read_to_string(&doc_path)
                 .map_err(|e| format!("{}: {e}", doc_path.display()))?;

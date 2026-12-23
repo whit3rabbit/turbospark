@@ -372,3 +372,37 @@ fn a_projective_vector_is_refused_rather_than_treated_as_ablation() {
         })
     );
 }
+
+/// A mode this build does not know must not load as "no mode declared": every
+/// caller answers that with its default, `ablate`.
+#[test]
+fn an_unknown_declared_mode_is_refused_by_name() {
+    let data: Vec<u8> = (0..8).flat_map(|i| (i as f32).to_le_bytes()).collect();
+    let parse = |b: crate::GgufBuilder| {
+        parse_control_vector(
+            &b.tensor("direction.1", GGML_TYPE_F32, &[8], data.clone())
+                .build()
+                .0,
+        )
+    };
+    let error =
+        parse(crate::GgufBuilder::new().metadata_str(MODE_KEY, "added")).expect_err("unknown mode");
+    assert_eq!(
+        error,
+        ControlVectorError::UnsupportedMode {
+            key: MODE_KEY.to_string(),
+            value: "added".to_string(),
+        }
+    );
+    for name in foundation::STEERING_MODE_NAMES {
+        assert!(error.to_string().contains(name), "{error}");
+    }
+    assert!(matches!(
+        parse(crate::GgufBuilder::new().metadata_u32(MODE_KEY, 1)),
+        Err(ControlVectorError::UnsupportedMode { key, .. }) if key == MODE_KEY
+    ));
+    for name in foundation::STEERING_MODE_NAMES {
+        let set = parse(crate::GgufBuilder::new().metadata_str(MODE_KEY, name)).expect(name);
+        assert_eq!(set.declared_mode, SteeringMode::parse(name));
+    }
+}

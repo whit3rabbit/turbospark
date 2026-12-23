@@ -433,3 +433,165 @@ fn unsupported_paths_are_refused() {
     let result = super::IrodoriDiT::load(&crate::lm::Weights::open(&dir).unwrap(), &parsed.dit);
     assert!(result.is_err(), "pooled duration architecture refused");
 }
+
+/// The predictor output itself. The frame count in the cases above sits on
+/// the clamp floor, so it cannot see a wrong prediction.
+#[test]
+fn duration_predictor_matches_the_reference_log_frames() {
+    for (case, want) in [("duration", None), ("generate_rf", Some("pred_frames"))] {
+        let traces = read_json(&testdata(&format!("{case}/traces.json")));
+        let model = Model::open(&testdata(case)).expect("family model loads");
+        let prompt = case_prompt(&traces);
+        let conditions = model
+            .dit
+            .encode_conditions_full(
+                &prompt.ids,
+                &prompt.mask,
+                Some((&prompt.ref_latent, prompt.ref_rows)),
+                Some(&prompt.ref_mask),
+                prompt.caption_ids.as_deref(),
+                prompt.caption_mask.as_deref(),
+            )
+            .expect("conditions");
+        let got = model
+            .dit
+            .duration_predictor
+            .as_ref()
+            .expect("duration predictor")
+            .forward(
+                &conditions.text_state,
+                &conditions.text_mask,
+                conditions.speaker_state.as_deref(),
+                true,
+                conditions.caption_state.as_deref(),
+                conditions.caption_mask.as_deref(),
+                prompt.caption_mask.is_some(),
+            )
+            .expect("prediction");
+        let want = match want {
+            // generate_rf records `expm1` of the prediction.
+            Some(key) => traces[key].as_f64().unwrap().ln_1p() as f32,
+            None => traces["pred_log_frames"].as_f64().unwrap() as f32,
+        };
+        let diff = (got - want).abs();
+        assert!(diff <= STAGE_TOLERANCE, "{case}: got {got}, want {want}");
+    }
+}
+
+/// The latent of the reference `sample_euler_cfg` over the `generate_joint`
+/// weights and prompt: seed 23, 4 frames, 3 linear steps, joint CFG 2/2 with
+/// `cfg_min_t` 0.3, speaker-KV scale 3.0 on the first layer only, rolled back
+/// at 0.5.
+const SPEAKER_KV_ONE_LAYER_LATENT: [f32; 32] = [
+    -2.973992, 0.835145, 1.340534, 1.609481, -0.944741, 3.897713, -1.996691, -0.412174, -0.299955,
+    -0.119065, -2.559376, 2.492469, 1.036131, 1.511893, -0.295574, -3.051101, -2.421023, 0.416102,
+    0.985815, 0.135669, 2.127478, 2.885406, 2.777292, -0.223771, 3.313808, -1.676721, -1.760703,
+    1.441635, -0.868869, 1.544667, 0.372786, 0.434746,
+];
+
+#[test]
+fn speaker_kv_scaling_stops_at_the_configured_layer_count() {
+    let traces = read_json(&testdata("generate_joint/traces.json"));
+    let mut model = Model::open(&testdata("generate_joint")).expect("family model loads");
+    let prompt = case_prompt(&traces);
+    // The request value wins over the config value.
+    for (config, request) in [(Some(1), None), (None, Some(1)), (Some(2), Some(1))] {
+        model.config.sampler.speaker_kv_max_layers = config;
+        let generated = model
+            .generate_latents(
+                &prompt.ids,
+                &prompt.mask,
+                None,
+                None,
+                Some((&prompt.ref_latent, prompt.ref_rows, Some(&prompt.ref_mask))),
+                &GenerateParams {
+                    rng_seed: 23,
+                    // 4 frames of 8 samples at 24 kHz.
+                    seconds: Some(0.0013),
+                    min_seconds: 0.0,
+                    max_seconds: 0.2,
+                    speaker_kv_scale: Some(3.0),
+                    speaker_kv_min_t: Some(0.5),
+                    speaker_kv_max_layers: request,
+                    ..GenerateParams::default()
+                },
+                None,
+                &mut SeededFlowNoise::new(23),
+            )
+            .expect("latents");
+        let diff = max_abs_diff(&generated.latent, &SPEAKER_KV_ONE_LAYER_LATENT);
+        assert!(
+            diff <= STEP_TOLERANCE,
+            "config {config:?}, request {request:?}: latent diff {diff}"
+        );
+    }
+}
+
+/// The reference dataclass default is 0.9, and an explicit null turns the
+/// rollback off.
+#[test]
+fn speaker_kv_min_t_defaults_like_the_reference() {
+    let parse = |value: Value| super::SamplerConfig::from_json(&value).unwrap();
+    assert_eq!(parse(serde_json::json!({})).speaker_kv_min_t, Some(0.9));
+    let off = parse(serde_json::json!({"speaker_kv_min_t": null}));
+    assert_eq!(off.speaker_kv_min_t, None);
+    let set = parse(serde_json::json!({"speaker_kv_min_t": 0.4}));
+    assert_eq!(set.speaker_kv_min_t, Some(0.4));
+}
+
+fn run_duration_bounds(
+    seconds: Option<f32>,
+    min_seconds: f32,
+    max_seconds: f32,
+) -> crate::Result<usize> {
+    let traces = read_json(&testdata("duration/traces.json"));
+    let model = Model::open(&testdata("duration")).expect("family model loads");
+    let prompt = case_prompt(&traces);
+    let features = duration_features(&traces);
+    model
+        .generate_latents(
+            &prompt.ids,
+            &prompt.mask,
+            None,
+            None,
+            Some((&prompt.ref_latent, prompt.ref_rows, Some(&prompt.ref_mask))),
+            &GenerateParams {
+                seconds,
+                min_seconds,
+                max_seconds,
+                num_steps: Some(1),
+                ..GenerateParams::default()
+            },
+            Some(&features),
+            &mut SeededFlowNoise::new(0),
+        )
+        .map(|generated| generated.latent_steps)
+}
+
+#[test]
+fn unusable_duration_bounds_are_refused() {
+    for seconds in [Some(1.0f32), None] {
+        for (min, max) in [
+            (0.5f32, 0.3f32),
+            (f32::NAN, 0.3),
+            (0.1, f32::NAN),
+            (-1.0, 0.1),
+            (0.1, f32::INFINITY),
+        ] {
+            let error = run_duration_bounds(seconds, min, max).expect_err("bounds refused");
+            assert!(
+                matches!(error, SpeechError::Input { .. }),
+                "seconds {seconds:?}, bounds {min}..{max}: {error}"
+            );
+        }
+    }
+}
+
+/// Ordered bounds inside one frame round to a floor above the ceiling
+/// (1.5 frames: ceil 2, floor 1). The reference `max(min, min(max, x))`
+/// takes the floor.
+#[test]
+fn duration_bounds_inside_one_frame_take_the_minimum() {
+    let bound = 1.5 * 8.0 / 24000.0;
+    assert_eq!(run_duration_bounds(None, bound, bound).unwrap(), 2);
+}

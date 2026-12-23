@@ -24,7 +24,7 @@ Echo-TTS is a flow-matching DiT over Fish S1 DAC continuous latents with PCA com
 
 ## Side Effects
 - Reads `config.json`, `model.safetensors` (prefix `model.`) and the PCA file named by `pca_filename` when it exists [mod.rs:Model::open_with_config] [audio.rs:PcaState::open]
-- RNG: `SeededGaussian` uses the crate threefry key from `music::minimax_music3::rng` [sampler.rs:SeededGaussian]
+- RNG: `SeededGaussian` uses the crate threefry key sequence from `music::minimax_music3::rng`, a new key per draw [sampler.rs:SeededGaussian]
 - No env vars, threads or logging found in non-test code.
 
 ## Verification

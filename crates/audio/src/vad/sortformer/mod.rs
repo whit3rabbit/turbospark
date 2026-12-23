@@ -1947,6 +1947,21 @@ impl SortformerModules {
 }
 
 impl Sortformer {
+    /// Refuses a sequence longer than the learned positional table before
+    /// the encoder runs. `hint` tells the caller how to stay inside it.
+    fn check_positions(&self, frames: usize, hint: &str) -> Result<()> {
+        let limit = self.tf.embed_positions.len() / self.config.tf_encoder.d_model;
+        if frames <= limit {
+            return Ok(());
+        }
+        Err(SpeechError::Input {
+            why: format!(
+                "{frames} encoder frames exceed the model's {limit} positions ({:.2} s); {hint}",
+                limit as f64 * self.frame_duration()
+            ),
+        })
+    }
+
     /// Offline forward over log-mel features: `[n_mels, frames]`
     /// channel-major with `mel_length` valid frames, returning
     /// `[out_frames, num_speakers]` probabilities.
@@ -1954,16 +1969,16 @@ impl Sortformer {
     /// The reference multiplies the predictions by the length mask; here
     /// the output length always equals the subsampled valid length (the
     /// conv subsampling length formula matches the conv output exactly),
-    /// so the mask is all-valid and the multiply is an identity.
-    pub fn forward(&self, features: &[f32], mel_frames: usize, mel_length: usize) -> Vec<f32> {
+    /// so the mask is all-valid and the multiply is an identity. Audio past
+    /// the positional table (120 s for the published checkpoints) is an error.
+    pub fn forward(
+        &self,
+        features: &[f32],
+        mel_frames: usize,
+        mel_length: usize,
+    ) -> Result<Vec<f32>> {
         let fc_cfg = self.config.fc_encoder.clone();
         let mc = self.config.modules.clone();
-        let mut embs = self.fc.subsampling.forward(
-            features,
-            fc_cfg.num_mel_bins,
-            mel_frames,
-            fc_cfg.hidden_size,
-        );
         let emb_len = {
             let mut l = mel_length;
             for _ in 0..3 {
@@ -1971,6 +1986,13 @@ impl Sortformer {
             }
             l
         };
+        self.check_positions(emb_len, "use generate_stream for longer audio")?;
+        let mut embs = self.fc.subsampling.forward(
+            features,
+            fc_cfg.num_mel_bins,
+            mel_frames,
+            fc_cfg.hidden_size,
+        );
         debug_assert_eq!(embs.len() / fc_cfg.hidden_size, emb_len);
         self.fc.encode(&mut embs, emb_len, &fc_cfg);
 
@@ -1985,7 +2007,7 @@ impl Sortformer {
         let tf_out = self
             .tf
             .forward(&proj, emb_len, emb_len, &self.config.tf_encoder);
-        self.modules.forward_speaker_sigmoids(&tf_out, emb_len, &mc)
+        Ok(self.modules.forward_speaker_sigmoids(&tf_out, emb_len, &mc))
     }
 }
 
@@ -2304,7 +2326,7 @@ impl Sortformer {
         let waveform: Vec<f32> = waveform.iter().map(|v| v * gain).collect();
 
         let (features, frames) = extract_mel_features(&waveform, &proc, true, 16, &self.mel_fb)?;
-        let preds = self.forward(&features, frames, frames);
+        let preds = self.forward(&features, frames, frames)?;
 
         let subsampling_factor = self.config.modules.subsampling_factor;
         let frame_duration =
@@ -2492,7 +2514,8 @@ impl Sortformer {
     /// `[spkcache | fifo | left_ctx | chunk | right_ctx]`: runs the full
     /// encoder stack on the assembled sequence but returns predictions
     /// for the new chunk only, plus the state with the chunk folded into
-    /// the FIFO and the context predictions refreshed.
+    /// the FIFO and the context predictions refreshed. The assembled
+    /// sequence must fit the positional table.
     pub fn streaming_step(
         &self,
         chunk_features: &[f32],
@@ -2500,7 +2523,7 @@ impl Sortformer {
         chunk_mel_length: usize,
         state: &StreamingState,
         right_context_embs: Option<&[f32]>,
-    ) -> (Vec<f32>, StreamingState) {
+    ) -> Result<(Vec<f32>, StreamingState)> {
         let mc = self.config.modules.clone();
         let emb_dim = self.config.fc_encoder.hidden_size;
         let use_context = mc.use_aosc;
@@ -2537,6 +2560,10 @@ impl Sortformer {
         };
 
         let total_len = spkcache_len + fifo_len + left_ctx_len + chunk_diar_len + right_len;
+        self.check_positions(
+            total_len,
+            "use a shorter chunk or a smaller speaker cache and FIFO",
+        )?;
         let mut all_embs = Vec::with_capacity(total_len * emb_dim);
         all_embs.extend_from_slice(&state.spkcache);
         all_embs.extend_from_slice(&state.fifo);
@@ -2594,7 +2621,7 @@ impl Sortformer {
         new_state.fifo.extend_from_slice(&chunk_embs);
         new_state.fifo_preds.extend_from_slice(&chunk_preds);
         new_state.frames_processed = state.frames_processed + chunk_diar_len;
-        (chunk_preds, new_state)
+        Ok((chunk_preds, new_state))
     }
 
     /// Feeds one chunk of raw mono audio (the real-time `feed` API): the
@@ -2631,7 +2658,8 @@ impl Sortformer {
         };
         let (features, frames) =
             extract_mel_features(&chunk_mx, &proc, !use_aosc, 0, &self.mel_fb)?;
-        let (chunk_preds, advanced) = self.streaming_step(&features, frames, frames, state, None);
+        let (chunk_preds, advanced) =
+            self.streaming_step(&features, frames, frames, state, None)?;
         let state = self.maybe_compress_state(advanced, opts.spkcache_max, opts.fifo_max);
 
         let segments = preds_to_segments_with_options(
@@ -2723,8 +2751,9 @@ impl Sortformer {
                 / proc.hop_length as f64
                 / subsampling_factor as f64;
             let rounded = raw.round_ties_even();
-            (rounded as usize).max(subsampling_factor) * subsampling_factor
+            (rounded as usize) * subsampling_factor
         };
+        // At least one encoder frame.
         let chunk_mel = chunk_mel.max(subsampling_factor);
 
         // v2.1 file mode: pre-encode everything once for right context.
@@ -2784,7 +2813,7 @@ impl Sortformer {
                 chunk_frames,
                 &state,
                 right_ctx.as_deref(),
-            );
+            )?;
             state = new_state;
 
             let chunk_time_offset = offset_mel as f64 * proc.hop_length as f64
@@ -3399,6 +3428,122 @@ mod tests {
         assert_eq!(seg.speaker, 1);
         assert!(close(seg.start as f32, 0.56, 1e-6));
         assert!(close(seg.end as f32, 0.64, 1e-6));
+    }
+
+    /// A model with no encoder layers, zero weights, and a positional table
+    /// of `positions` encoder frames.
+    fn tiny_model(positions: usize) -> Sortformer {
+        let config = SortformerConfig::from_json(&serde_json::json!({
+            "fc_encoder_config": {
+                "hidden_size": 2, "num_hidden_layers": 0, "subsampling_conv_channels": 1,
+            },
+            "tf_encoder_config": {
+                "d_model": 2, "encoder_layers": 0, "max_source_positions": positions,
+            },
+            "modules_config": { "num_speakers": 4, "fc_d_model": 2, "tf_d_model": 2 },
+        }))
+        .unwrap();
+        let conv = |kernel: usize| Conv2d {
+            w: vec![0.0; kernel],
+            b: vec![0.0],
+        };
+        let proc = &config.processor;
+        let mel_fb = mel_filterbank(
+            proc.feature_size,
+            proc.n_fft,
+            proc.sampling_rate,
+            0.0,
+            None,
+            MelScale::Slaney,
+        )
+        .unwrap();
+        Sortformer {
+            config,
+            fc: FastConformer {
+                subsampling: Subsampling {
+                    conv0: conv(9),
+                    dw2: conv(9),
+                    pw3: conv(1),
+                    dw5: conv(9),
+                    pw6: conv(1),
+                    // Three stride-2 convs take 80 mel bins to 10.
+                    linear_w: vec![0.0; 2 * 10],
+                    linear_b: vec![0.0; 2],
+                    conv_channels: 1,
+                    kernel_size: 3,
+                    stride: 2,
+                },
+                layers: Vec::new(),
+            },
+            tf: TfEncoder {
+                embed_positions: vec![0.0; positions * 2],
+                layers: Vec::new(),
+            },
+            modules: SortformerModules {
+                encoder_proj_w: vec![0.0; 4],
+                encoder_proj_b: vec![0.0; 2],
+                hidden_to_hidden_w: vec![0.0; 4],
+                hidden_to_hidden_b: vec![0.0; 2],
+                hidden_to_spks_w: vec![0.0; 8],
+                hidden_to_spks_b: vec![0.0; 4],
+                cache_to_spks_w: vec![],
+                cache_to_spks_b: vec![],
+            },
+            mel_fb,
+        }
+    }
+
+    /// One second of tone: 112 mel frames after padding, 14 encoder frames.
+    fn one_second_tone() -> Vec<f32> {
+        (0..16_000)
+            .map(|i| (i as f32 * 440.0 * std::f32::consts::TAU / 16_000.0).sin() * 0.3)
+            .collect()
+    }
+
+    /// Audio past the learned positional table (120 s on the published
+    /// checkpoint) is an input error on both paths, not a panic.
+    #[test]
+    fn audio_past_the_positional_table_is_an_error() {
+        let samples = one_second_tone();
+        let fits = tiny_model(14);
+        let out = fits
+            .generate(&samples, 16_000, &GenerateOptions::default())
+            .unwrap();
+        assert_eq!(out.speaker_probs.len(), 14 * 4);
+
+        let short = tiny_model(13);
+        let offline = short
+            .generate(&samples, 16_000, &GenerateOptions::default())
+            .unwrap_err();
+        assert!(
+            matches!(&offline, SpeechError::Input { why }
+                if why.contains("1.04 s") && why.contains("generate_stream")),
+            "{offline:?}"
+        );
+        let streamed = short.generate_stream(&samples, 16_000, 10.0, &StreamingOptions::default());
+        assert!(matches!(streamed, Err(SpeechError::Input { .. })));
+    }
+
+    /// The reference floors a streaming chunk at one encoder frame (8 mel
+    /// frames), so a 0.32 s request runs 32-frame chunks.
+    #[test]
+    fn short_stream_chunks_keep_the_requested_length() {
+        let model = tiny_model(64);
+        for (seconds, encoder_frames) in [(0.32, 4), (0.64, 8), (0.01, 1)] {
+            let chunks = model
+                .generate_stream(
+                    &one_second_tone(),
+                    16_000,
+                    seconds,
+                    &StreamingOptions::default(),
+                )
+                .unwrap();
+            assert_eq!(
+                chunks[0].speaker_probs.len() / 4,
+                encoder_frames,
+                "chunk of {seconds} s"
+            );
+        }
     }
 
     #[test]

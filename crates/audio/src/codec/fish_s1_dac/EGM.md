@@ -24,6 +24,7 @@ Fish Audio S1 DAC codec with transformer quantizer; supports host or injected-de
 
 ## Invariants
 - [mod.rs:REFERENCE_COMMIT] pins the mlx-audio commit the port and its parity fixtures are normative against; re-pin only with regenerated fixtures.
+- Decode clips each code into its book, as the reference does, so a stray sampled code changes one frame instead of failing the clip [mod.rs:quantized_from_codes].
 - [exec.rs:DacExec] selects between host and a caller-supplied `ComputeBackend` per call; the default entry points run the host path.
 - [stream.rs:FishS1DacStream::push] consumes code frames incrementally and returns only the newly decodable samples.
 - Bad config or tensor shapes surface as `SpeechError` (BadConfig, Input, Unsupported) at load or call time, not as panics [mod.rs:FishS1Dac::load].

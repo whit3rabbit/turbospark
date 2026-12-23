@@ -9,18 +9,13 @@
 //! sinc-Hann and linear designs, which are different filters, so this
 //! family carries the exact scipy design.
 //!
-//! The port reproduces the scipy 1.17 algorithm: left-pad the freshly
-//! designed filter by `down - half_len % down` zeros, extend the signal by
-//! edge values, zero-stuff by `up`, correlate with the filter, subsample by
-//! `down`, and drop the first `n_pre_remove` outputs. One deviation keeps
-//! the correlation aligned: the extension half-width `pad` is grown from
-//! `(full_len - 1) / 2` to the smallest value with `pad * up` divisible by
-//! `down`, so the head padding ends exactly on an output-sample boundary
-//! and the trimmed output shifts by a whole `offset = pad * up / down`
-//! samples. Reads outside the padded region contribute zero, exactly like
-//! scipy's finite edge padding. Filter design and accumulation run in f64;
-//! the output is rounded through f32 exactly like the reference
-//! `.astype(np.float32)`. The result is bitwise equal to
+//! scipy extends the signal by its edge values, zero-stuffs it by `up`,
+//! correlates with the filter, and keeps every `down`-th sample. This is the
+//! polyphase form of that: output `m` sums only the filter taps that land on
+//! an input sample, in ascending tap order. Filter design and accumulation
+//! run in f64; the output is rounded through f32 exactly like the reference
+//! `.astype(np.float32)`. A test pins it bitwise to the direct form, which was
+//! bitwise equal to
 //! `scipy.signal.resample_poly(..., window=fir, padtype="edge")` on every
 //! rate pair and signal length cross-checked during development (16k/24k,
 //! 24k/16k, 8k/16k, 44.1k/24k; lengths 1 to 44715).
@@ -104,69 +99,31 @@ pub fn mlx_audio_polyphase_fir(up: usize, down: usize) -> Vec<f64> {
 /// pass reduced pairs.
 pub fn resample_poly_edge(input: &[f32], up: usize, down: usize, fir: &[f64]) -> Vec<f32> {
     assert!(up >= 1 && down >= 1, "resample_poly rates must be positive");
-    if up == down {
+    if up == down || input.is_empty() {
         return input.to_vec();
     }
-    let n_in = input.len();
     // The filter is applied after zero-stuffing, so it gains a factor of up.
     let h: Vec<f64> = fir.iter().map(|value| value * up as f64).collect();
     let half_len = (h.len() - 1) / 2;
-    let n_pre_pad = down - half_len % down;
-    let mut n_post_pad = 0;
-    let n_pre_remove = (half_len + n_pre_pad) / down;
-    let n_out = (n_in * up).div_ceil(down);
-    // Grow the filter tail until the padded correlation covers the whole
-    // requested output (scipy's `while _output_len(...) < n_out + ...`).
-    let output_len = |filter_len: usize, input_len: usize| {
-        ((input_len - 1).saturating_mul(up) + filter_len - 1) / down + 1
-    };
-    while output_len(h.len() + n_pre_pad + n_post_pad, n_in) < n_out + n_pre_remove {
-        n_post_pad += 1;
-    }
-    let mut h_full = vec![0.0f64; n_pre_pad];
-    h_full.extend_from_slice(&h);
-    h_full.extend(std::iter::repeat_n(0.0, n_post_pad));
-    let full_len = h_full.len();
-
-    let mut pad = (full_len - 1).div_ceil(up);
-    while (pad * up) % down != 0 {
-        pad += 1;
-    }
-    let xpad_len = n_in + 2 * pad;
-    let stuffed_len = xpad_len * up;
-    let mut stuffed = vec![0.0f64; stuffed_len];
-    let first = f64::from(input[0]);
-    for index in 0..pad {
-        stuffed[index * up] = first;
-    }
-    for (index, value) in input.iter().enumerate() {
-        stuffed[(index + pad) * up] = f64::from(*value);
-    }
-    let last = f64::from(*input.last().unwrap());
-    for index in 0..pad {
-        stuffed[(n_in + pad + index) * up] = last;
-    }
-
-    let offset = (pad * up) / down;
-    let total = ((xpad_len - 1) * up + full_len - 1) / down + 1;
-    let mut out = Vec::with_capacity(n_out);
-    for m in 0..total {
-        let base = m * down;
-        let mut acc = 0.0f64;
-        for (k, &tap) in h_full.iter().enumerate() {
-            let Some(q) = base.checked_sub(k) else { break };
-            if q % up == 0 && q < stuffed_len {
-                acc += tap * stuffed[q];
+    let last = input.len() - 1;
+    (0..(input.len() * up).div_ceil(down))
+        .map(|m| {
+            // Position under the first tap at the upsampled rate. Only taps
+            // that land on an input sample meet a nonzero value, so step
+            // over the `up - 1` stuffed zeros between them.
+            let center = half_len + m * down;
+            let mut acc = 0.0f64;
+            for k in (center % up..h.len()).step_by(up) {
+                let sample = if k > center {
+                    0
+                } else {
+                    ((center - k) / up).min(last)
+                };
+                acc += h[k] * f64::from(input[sample]);
             }
-        }
-        if m >= offset + n_pre_remove {
-            out.push(acc as f32);
-            if out.len() == n_out {
-                break;
-            }
-        }
-    }
-    out
+            acc as f32
+        })
+        .collect()
 }
 
 /// Resamples mono audio from `source_rate` to `target_rate` with the
@@ -305,5 +262,93 @@ mod tests {
         assert!(super::resample_mono_polyphase(&[], 16_000, 24_000)
             .unwrap()
             .is_empty());
+    }
+
+    /// The direct scipy form this module used first, kept as the reference:
+    /// zero-stuff the edge-extended signal and walk every filter tap.
+    fn resample_poly_stuffed(input: &[f32], up: usize, down: usize, fir: &[f64]) -> Vec<f32> {
+        assert!(up >= 1 && down >= 1, "resample_poly rates must be positive");
+        if up == down {
+            return input.to_vec();
+        }
+        let n_in = input.len();
+        // The filter is applied after zero-stuffing, so it gains a factor of up.
+        let h: Vec<f64> = fir.iter().map(|value| value * up as f64).collect();
+        let half_len = (h.len() - 1) / 2;
+        let n_pre_pad = down - half_len % down;
+        let mut n_post_pad = 0;
+        let n_pre_remove = (half_len + n_pre_pad) / down;
+        let n_out = (n_in * up).div_ceil(down);
+        // Grow the filter tail until the padded correlation covers the whole
+        // requested output (scipy's `while _output_len(...) < n_out + ...`).
+        let output_len = |filter_len: usize, input_len: usize| {
+            ((input_len - 1).saturating_mul(up) + filter_len - 1) / down + 1
+        };
+        while output_len(h.len() + n_pre_pad + n_post_pad, n_in) < n_out + n_pre_remove {
+            n_post_pad += 1;
+        }
+        let mut h_full = vec![0.0f64; n_pre_pad];
+        h_full.extend_from_slice(&h);
+        h_full.extend(std::iter::repeat_n(0.0, n_post_pad));
+        let full_len = h_full.len();
+
+        let mut pad = (full_len - 1).div_ceil(up);
+        while (pad * up) % down != 0 {
+            pad += 1;
+        }
+        let xpad_len = n_in + 2 * pad;
+        let stuffed_len = xpad_len * up;
+        let mut stuffed = vec![0.0f64; stuffed_len];
+        let first = f64::from(input[0]);
+        for index in 0..pad {
+            stuffed[index * up] = first;
+        }
+        for (index, value) in input.iter().enumerate() {
+            stuffed[(index + pad) * up] = f64::from(*value);
+        }
+        let last = f64::from(*input.last().unwrap());
+        for index in 0..pad {
+            stuffed[(n_in + pad + index) * up] = last;
+        }
+
+        let offset = (pad * up) / down;
+        let total = ((xpad_len - 1) * up + full_len - 1) / down + 1;
+        let mut out = Vec::with_capacity(n_out);
+        for m in 0..total {
+            let base = m * down;
+            let mut acc = 0.0f64;
+            for (k, &tap) in h_full.iter().enumerate() {
+                let Some(q) = base.checked_sub(k) else { break };
+                if q % up == 0 && q < stuffed_len {
+                    acc += tap * stuffed[q];
+                }
+            }
+            if m >= offset + n_pre_remove {
+                out.push(acc as f32);
+                if out.len() == n_out {
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn polyphase_matches_the_zero_stuffed_form_bitwise() {
+        let signal: Vec<f32> = (0..1600)
+            .map(|i| 0.3 + 0.5 * (i as f32 * 0.37).sin() - 0.2 * (i as f32 * 1.9).cos())
+            .collect();
+        for (up, down) in [(3, 2), (2, 3), (1, 2), (441, 320), (80, 147)] {
+            let fir = mlx_audio_polyphase_fir(up, down);
+            for length in [1usize, 2, 97, 1600] {
+                let input = &signal[..length];
+                let expected = resample_poly_stuffed(input, up, down, &fir);
+                let actual = resample_poly_edge(input, up, down, &fir);
+                assert_eq!(actual.len(), expected.len(), "{up}/{down} x{length}");
+                for (index, (a, e)) in actual.iter().zip(&expected).enumerate() {
+                    assert_eq!(a.to_bits(), e.to_bits(), "{up}/{down} x{length} [{index}]");
+                }
+            }
+        }
     }
 }

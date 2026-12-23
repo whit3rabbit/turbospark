@@ -26,8 +26,9 @@ pub const CHAT_DATE_ENV: &str = "TURBOSPARK_CHAT_DATE";
 /// TWO DEVIATIONS FROM transformers, both deliberate and both stated rather
 /// than silent. It is UTC where `datetime.now()` is LOCAL, which can differ by
 /// a day at the boundary and reaches the model as one field of a system
-/// preamble. And it supports the specifiers real chat templates actually use
-/// (`%Y %m %d %H %M %S %y %e` and `%%`); an unrecognized one is emitted
+/// preamble. And it supports the date and clock specifiers a chat template
+/// plausibly prints (`%Y %y %m %d %e %j %H %I %M %S %p %%` and the English
+/// names `%b %B %a %A`; Llama 3.2 asks for `%d %b %Y`); any other is emitted
 /// VERBATIM, including its `%`, so an unsupported format is visible in the
 /// prompt rather than silently dropped or guessed at.
 pub(crate) fn strftime_now(format: String) -> Result<String, minijinja::Error> {
@@ -119,8 +120,40 @@ fn civil_from_secs(secs: i64) -> (i64, i64, i64, i64, i64, i64) {
     (y, m, d, rem / 3600, (rem % 3600) / 60, rem % 60)
 }
 
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// From Thursday, because 1970-01-01 was one.
+const WEEKDAYS: [&str; 7] = [
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+];
+
 fn format_utc(secs: i64, format: &str) -> String {
     let (y, m, d, hh, mm, ss) = civil_from_secs(secs);
+    let days = secs.div_euclid(86_400);
+    // The short names are the first three letters of the long ones.
+    let (month, weekday) = (
+        MONTHS[m as usize - 1],
+        WEEKDAYS[days.rem_euclid(7) as usize],
+    );
     let mut out = String::with_capacity(format.len() + 8);
     let mut chars = format.chars().peekable();
     while let Some(c) = chars.next() {
@@ -134,7 +167,14 @@ fn format_utc(secs: i64, format: &str) -> String {
             Some('m') => out.push_str(&format!("{m:02}")),
             Some('d') => out.push_str(&format!("{d:02}")),
             Some('e') => out.push_str(&format!("{d:2}")),
+            Some('j') => out.push_str(&format!("{:03}", days - days_from_civil(y, 1, 1) + 1)),
+            Some('B') => out.push_str(month),
+            Some('b') => out.push_str(&month[..3]),
+            Some('A') => out.push_str(weekday),
+            Some('a') => out.push_str(&weekday[..3]),
             Some('H') => out.push_str(&format!("{hh:02}")),
+            Some('I') => out.push_str(&format!("{:02}", (hh + 11) % 12 + 1)),
+            Some('p') => out.push_str(if hh < 12 { "AM" } else { "PM" }),
             Some('M') => out.push_str(&format!("{mm:02}")),
             Some('S') => out.push_str(&format!("{ss:02}")),
             Some('%') => out.push('%'),
@@ -215,5 +255,32 @@ mod tests {
         ] {
             assert!(parse_pinned(ok).is_some(), "{ok}");
         }
+    }
+
+    // Llama 3.2's template asks for "%d %b %Y", which used to reach the
+    // prompt as a literal "%b". Values are what Python's strftime prints in
+    // the C locale.
+    #[test]
+    fn month_day_and_clock_names_match_python() {
+        let at = |pinned: &str, format: &str| format_utc(parse_pinned(pinned).unwrap(), format);
+        assert_eq!(at("2026-12-22", "%d %b %Y"), "22 Dec 2026");
+        assert_eq!(at("2026-01-01", "%d %b %Y"), "01 Jan 2026");
+        assert_eq!(
+            at("2026-12-22", "%A, %B %d (%a)"),
+            "Tuesday, December 22 (Tue)"
+        );
+        assert_eq!(at("1970-01-01", "%A %j"), "Thursday 001");
+        assert_eq!(at("1969-12-28", "%A"), "Sunday");
+        assert_eq!(at("2024-12-31", "%a %j"), "Tue 366");
+        for (time, want) in [
+            ("00:05:00", "12 AM"),
+            ("11:59:00", "11 AM"),
+            ("12:00:00", "12 PM"),
+            ("23:00:00", "11 PM"),
+        ] {
+            assert_eq!(at(&format!("2026-01-01T{time}"), "%I %p"), want);
+        }
+        // Still visible rather than guessed at.
+        assert_eq!(at("2026-01-01", "%Q"), "%Q");
     }
 }

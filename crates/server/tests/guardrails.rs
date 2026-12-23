@@ -143,6 +143,7 @@ struct TwoTurnModel {
     first_ids: Option<Vec<i32>>,
     calls: AtomicUsize,
     guardrails: GuardrailConfig,
+    max_context: u32,
 }
 
 impl TwoTurnModel {
@@ -154,7 +155,13 @@ impl TwoTurnModel {
             first_ids: None,
             calls: AtomicUsize::new(0),
             guardrails,
+            max_context: 4096,
         }
+    }
+
+    fn with_max_context(mut self, max_context: u32) -> Self {
+        self.max_context = max_context;
+        self
     }
 
     fn with_first_ids(
@@ -170,6 +177,7 @@ impl TwoTurnModel {
             second: second.to_string(),
             calls: AtomicUsize::new(0),
             guardrails,
+            max_context: 4096,
         }
     }
 }
@@ -182,7 +190,7 @@ impl ChatModel for TwoTurnModel {
         self.tokenizer.vocab_size
     }
     fn max_context(&self) -> u32 {
-        4096
+        self.max_context
     }
     fn model_id(&self) -> &str {
         "test-model"
@@ -392,6 +400,50 @@ async fn the_retry_budget_is_spent_rather_than_looped() {
         2,
         "one generation plus one retry, and no more"
     );
+}
+
+/// A retry's prompt is longer than the request's, so it can overflow a context
+/// the request itself fits. The answer already generated is what comes back,
+/// not an error about a prompt the client never sent.
+#[tokio::test]
+async fn a_retry_that_does_not_fit_returns_the_turn_already_generated() {
+    let invalid = r#"{"name": "get_weather", "arguments": {}}"#;
+    let post = |base: String, stream: bool| async move {
+        let response = reqwest::Client::new()
+            .post(format!("{base}/v1/chat/completions"))
+            .json(&weather_body(stream))
+            .send()
+            .await
+            .unwrap();
+        (response.status().as_u16(), response.text().await.unwrap())
+    };
+    // An accepted first turn reports the size of the request's own prompt.
+    let measured = serve(Arc::new(TwoTurnModel::new(
+        load_tokenizer(),
+        BARE_JSON_CALL,
+        BARE_JSON_CALL,
+        GuardrailConfig::default(),
+    )))
+    .await;
+    let (_, body) = post(measured, false).await;
+    let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let prompt_tokens = body["usage"]["prompt_tokens"].as_u64().unwrap() as u32;
+
+    for stream in [false, true] {
+        let model = TwoTurnModel::new(
+            load_tokenizer(),
+            invalid,
+            BARE_JSON_CALL,
+            GuardrailConfig::default(),
+        )
+        // Exactly the request: its prompt plus `weather_body`'s max_tokens.
+        .with_max_context(prompt_tokens + 200);
+        let (status, body) = post(serve(Arc::new(model)).await, stream).await;
+        assert_eq!(status, 200, "stream={stream}: {body}");
+        assert!(!body.contains("\"error\""), "stream={stream}: {body}");
+        assert!(body.contains("get_weather"), "stream={stream}: {body}");
+        assert_eq!(body.contains("[DONE]"), stream, "{body}");
+    }
 }
 
 /// **THE INVARIANT: a request with no tools is untouched, and still STREAMS.**

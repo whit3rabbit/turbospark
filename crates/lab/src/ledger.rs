@@ -5,8 +5,9 @@
 //! them would make a noisy host look quiet. Lines are never rewritten. A
 //! correction is a new line that names the one it supersedes.
 
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::FileExt;
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -57,6 +58,34 @@ pub fn new_id() -> String {
     )
 }
 
+/// Write one line and sync it, or leave the file as it was. The caller holds
+/// the lock; `write` is a parameter so a test can cut it short.
+///
+/// A process killed mid-append leaves a fragment with no newline. The line
+/// then starts on its own, so the damage stays on the torn line.
+fn append_line(
+    f: &mut File,
+    line: &str,
+    write: impl FnOnce(&mut File, &[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let len = f.metadata()?.len();
+    let mut text = String::new();
+    if len > 0 {
+        let mut last = [0u8];
+        f.read_exact_at(&mut last, len - 1)?;
+        if last != *b"\n" {
+            text.push('\n');
+        }
+    }
+    text.push_str(line);
+    let result = write(f, text.as_bytes()).and_then(|_| f.sync_all());
+    if result.is_err() {
+        // The write's own error is the one to report.
+        let _ = f.set_len(len);
+    }
+    result
+}
+
 impl Ledger {
     /// The ledger at `<dir>/ledger.jsonl`; the directory is created.
     pub fn open(dir: &Path) -> Result<Self, String> {
@@ -91,6 +120,7 @@ impl Ledger {
         line.push('\n');
         let mut f = OpenOptions::new()
             .create(true)
+            .read(true)
             .append(true)
             .open(&self.path)
             .map_err(|e| format!("{}: {e}", self.path.display()))?;
@@ -103,9 +133,7 @@ impl Ledger {
                 std::io::Error::last_os_error()
             ));
         }
-        let result = f
-            .write_all(line.as_bytes())
-            .and_then(|_| f.sync_all())
+        let result = append_line(&mut f, &line, |f, bytes| f.write_all(bytes))
             .map_err(|e| format!("{}: {e}", self.path.display()));
         // SAFETY: as above; unlocking a lock this descriptor holds.
         unsafe { libc::flock(fd, libc::LOCK_UN) };
@@ -124,7 +152,7 @@ impl Ledger {
     /// Every record, in append order. A line that does not parse is an error
     /// rather than skipped: a ledger that silently loses lines is not one.
     pub fn read_all(&self) -> Result<Vec<Value>, String> {
-        let f = match std::fs::File::open(&self.path) {
+        let f = match File::open(&self.path) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(format!("{}: {e}", self.path.display())),
@@ -190,6 +218,49 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), 400, "ids not unique");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A process killed during an append leaves a fragment with no newline.
+    #[test]
+    fn a_torn_line_does_not_swallow_the_next_record() {
+        let dir = scratch("torn");
+        let ledger = Ledger::open(&dir).unwrap();
+        ledger.append("run", json!({"n": 1})).unwrap();
+        let mut f = OpenOptions::new().append(true).open(ledger.path()).unwrap();
+        f.write_all(br#"{"kind":"run","n":"#).unwrap();
+        drop(f);
+        let id = ledger.append("run", json!({"n": 3})).unwrap();
+        let text = std::fs::read_to_string(ledger.path()).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3, "{text}");
+        let last: Value = serde_json::from_str(lines[2]).unwrap();
+        assert_eq!(last["id"], id.as_str());
+        // The strict read still refuses the ledger, naming the line to fix.
+        let e = ledger.read_all().unwrap_err();
+        assert!(e.contains("line 2"), "{e}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_write_leaves_the_ledger_as_it_was() {
+        let dir = scratch("short");
+        let ledger = Ledger::open(&dir).unwrap();
+        ledger.append("run", json!({"n": 1})).unwrap();
+        let before = std::fs::read(ledger.path()).unwrap();
+        let mut f = OpenOptions::new()
+            .read(true)
+            .append(true)
+            .open(ledger.path())
+            .unwrap();
+        let failed = append_line(&mut f, "{\"n\":2}\n", |f, bytes| {
+            f.write_all(&bytes[..4])?;
+            Err(std::io::Error::other("no space left"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(std::fs::read(ledger.path()).unwrap(), before);
+        ledger.append("run", json!({"n": 3})).unwrap();
+        assert_eq!(ledger.read_all().unwrap().len(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

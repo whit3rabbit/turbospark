@@ -131,12 +131,6 @@ impl Canary {
             config.vocab_size,
             config.quant,
         )?;
-        if decoder.vocab_size() != config.vocab_size {
-            return Err(SpeechError::BadConfig {
-                field: "head.classifier".into(),
-                why: "output projection width disagrees with the vocabulary".into(),
-            });
-        }
         let positional = decoder::fixed_positional_encoding(
             config.decoder.hidden_size,
             config.decoder.max_sequence_length,
@@ -483,6 +477,22 @@ mod tests {
         }
     }
 
+    /// Same class: no tensor carries the positional length, so only the
+    /// config can stop the table from being sized out of `config.json`.
+    #[test]
+    fn config_refuses_unbounded_positional_lengths() {
+        let base = fixture()["config"].clone();
+        for length in [1u64 << 40, 1 << 60] {
+            let mut config = base.clone();
+            config["transf_decoder"]["max_sequence_length"] = serde_json::json!(length);
+            let result = CanaryConfig::from_json(&config);
+            assert!(
+                matches!(result, Err(SpeechError::BadConfig { .. })),
+                "max_sequence_length={length} must be refused, got {result:?}"
+            );
+        }
+    }
+
     #[test]
     fn config_refuses_unverified_graphs() {
         let base = fixture()["config"].clone();
@@ -582,6 +592,16 @@ mod tests {
             fixture["decoder"]["transcript"].as_str().unwrap()
         );
         assert_eq!(tokenizer.eos_id(), 3);
+        // sentencepiece 0.2.1 decodes these ids of the same proto to
+        // 'The \u2047  qu' and 'The \u2047  \u2047  qu'.
+        assert_eq!(
+            tokenizer.decode(&[1839, 0, 1259]).unwrap(),
+            "The \u{2047}  qu"
+        );
+        assert_eq!(
+            tokenizer.decode(&[1839, 0, 0, 1259]).unwrap(),
+            "The \u{2047}  \u{2047}  qu"
+        );
     }
 
     #[test]

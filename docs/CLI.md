@@ -70,7 +70,7 @@ and `turbospark` translates a tag before calling them.
 | | `turbospark model <args>` | `turbospark-model` itself: `probe`, `path`, `auth`, `library`, `move`, `pull-image`, `pull-drama3`, `recommend`, `info`, `list` |
 | **Server** | `turbospark serve [options]` | `turbospark-server` in the foreground |
 | | `turbospark start [options]` | The server as a background daemon (`~/.turbospark/run/server.pid`, log in `~/.turbospark/logs/server.log`), then the status card |
-| | `turbospark stop`, `restart [options]` | Stop or restart the daemon |
+| | `turbospark stop`, `restart [options]` | Stop or restart the daemon. Without options `restart` reuses the old ones, except the API key, which is not recorded: give it again with `--api-key` or `TURBOSPARK_API_KEY` |
 | | `turbospark status`, `ps` | The daemon's model, endpoints (OpenAI `/v1`, Anthropic, Ollama `/api`), pid and log. A foreground `serve` is not tracked |
 | **Agents** | `turbospark launch <agent> --model <m>` | Start `claude`, `codex`, `opencode`, `grok`, `gemini`, `hermes`, `openclaw` or `dsh` against the local server, starting or restarting the daemon on that model first. `turbospark <model> <agent>` and `turbospark start <agent>` are the same launch |
 | **Media** | `turbospark image [generate\|pack] ...` | `turbospark-image`; `generate` is the default |
@@ -259,10 +259,15 @@ there is no speed flag.
   Either of `--reference` and `--reference-text` alone is refused.
 - `--max-frames N` bounds one chunk's generation (default and most 1024; a
   frame is 46.4 ms).
-- `--seed N` repeats a run; without it each run draws a seed and prints it.
+- `--seed N` repeats a run; without it each run draws a seed. The seed prints
+  on stderr before synthesis starts.
   `--temperature` (default 1.0), `--top-p` (0.9) and `--top-k` (30) override
   Fish Audio's sampler recipe.
 - `--wav-format pcm16|float32` picks the output encoding.
+
+This command, `turbospark-clone`, `turbospark-music` and `turbospark-enhance`
+refuse an output whose folder does not exist, and an output that is the
+recording they read, before the model opens.
 
 ### Enhancement and separation (`turbospark-enhance`)
 
@@ -319,7 +324,8 @@ Launch an external agent CLI pointed at the local TurboSpark server, the way
 opencodex points Codex and Claude Code at its proxy: the daemon is started or
 restarted for the named model, the launcher waits for `GET /health` to
 answer, then the agent is exec'd with stdio inherited and its exit status
-propagated.
+propagated. An agent that is not on `PATH` is an error (exit 1), reported
+before any server is started.
 
 ```sh
 # Model-first form: binary, then model, then the agent CLI.
@@ -343,15 +349,16 @@ launcher; everything after `--` reaches the agent untouched, so an
 agent-side `--model` stays reachable that way. `--model` takes an install
 path or catalog alias and is required when no server is running; when a
 daemon IS running and serves a DIFFERENT model, it is restarted on the same
-port for the named one (announced, never silent). A nonexistent install is
-refused before anything is spawned.
+port for the named one (announced, never silent), or on `--port` when that is
+given. The old daemon's other options, such as `--max-context`, are not carried
+over. A nonexistent install is refused before anything is spawned.
 
 Per-agent wiring:
 
 | Agent | Mechanism |
 |---|---|
 | `claude` | `--settings` overlay carries `ANTHROPIC_BASE_URL`, gateway model discovery (`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY`), and the model slots (`ANTHROPIC_MODEL`, the OPUS/SONNET/HAIKU tier defaults, `ANTHROPIC_SMALL_FAST_MODEL`) set to `claude-turbospark-<model-id>`. The credential travels in the child env as `ANTHROPIC_API_KEY`, never in a process argument, and is skipped entirely when your own `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` is exported (setting both triggers Claude Code's auth-conflict warning) |
-| `codex` | `-c` config overrides spell a `[model_providers.turbospark]` table on the command line (`model_provider`, `base_url`, `env_key`, `wire_api="chat"`) plus `-m <model-id>`, so `~/.codex/config.toml` is never written and there is nothing to restore. `TURBOSPARK_API_KEY` rides in the child env |
+| `codex` | `-c` config overrides spell a `[model_providers.turbospark]` table on the command line (`model_provider`, `base_url`, `env_key`, `wire_api="responses"`) plus `-m <model-id>`, so `~/.codex/config.toml` is never written and there is nothing to restore. `TURBOSPARK_API_KEY` rides in the child env. `web_search="disabled"` and `features.multi_agent=false` keep Codex to function tools, the only kind the server accepts. Codex sends its own instructions in the `developer` role, so a model whose chat template refuses that role (the Qwen ChatML one does) answers with an error |
 | everything else | `OPENAI_BASE_URL`/`OPENAI_API_KEY` env (the generic OpenAI-compatible pair) |
 
 The codex overrides are read-only with respect to disk: codex parses
@@ -425,7 +432,7 @@ starts at the answer.
 | --- | --- | --- | --- |
 | `--image` | path, repeatable | none | image to include; all of them land in ONE turn unless `--image-batch` |
 | `--image-batch` | flag | off | run the prompt once per `--image` instead of once with all of them |
-| `--vision-sidecar` | path, or `auto` | none | attach a standalone vision-tower sidecar install to a text-only trunk. `auto` resolves one from the installed store by the trunk's own family and hidden size after the trunk opens: the trunk's own tower wins, zero installed towers runs text-only with the reason on stderr, and two candidate towers REFUSE the open because the revision pin is load-bearing; see [`docs/VISION.md`](VISION.md) |
+| `--vision-sidecar` | path, or `auto` | none | attach a standalone vision-tower sidecar install to a text-only trunk. A run with images, from `--image` or from a `--messages-file`, takes `auto` when the flag is absent. `auto` resolves one from the installed store by the trunk's own family and hidden size after the trunk opens: the trunk's own tower wins, zero installed towers runs text-only with the reason on stderr, and two candidate towers REFUSE the open because the revision pin is load-bearing; see [`docs/VISION.md`](VISION.md) |
 | `--rdadvise` | `off\|normal\|aggressive` | `off` | read-ahead hint mode for streamed expert reads (macOS) |
 | `--expert-cache-slots` | `8\|16\|24\|32\|48\|64\|96\|128\|192\|256`, or `auto` | `auto` | routed-expert slot cache size; `auto` takes the largest value a quarter of free memory covers and never resolves below `16`; on `mistral_large5` it stops at `32` |
 | `--expert-residency` | `auto\|streamed\|mapped\|resident` | `auto` | routed-expert storage; `auto` selects mapped only when the minimum streamed cache cannot fit the measured headroom, and resident (every expert in GPU memory, routed on the GPU; Inkling 2 and Qwen 3.6) when the resident weights, the expert table and a 9 GiB reserve fit Metal's working set; on Qwen 3.6 also only when memory held by other processes at open leaves 5 GiB beyond what resident wires, and never with a DFlash2 drafter attached |
@@ -548,13 +555,17 @@ nothing else in this JSON could name a file:
 ]}]
 ```
 
-Five things this refuses rather than guessing at:
+Seven things this refuses rather than guessing at:
 
 - **`--prompt` with `--image`.** That mode encodes verbatim with no template,
   so there is no marker run for the image to land in. Use `--messages-file`.
 - **`--chat` with `--image`.** The REPL builds text-only turns, so the path
   would never reach the model. Refused before any model is opened. Use
   `--messages-file`.
+- **`--humanize-file` with `--image`.** The rewrite is text only. Refused at
+  parse time.
+- **`--image-batch` without `--image`**, in any mode: there is nothing to run
+  once per. Refused at parse time.
 - **`--image` alongside a file that already carries image parts.** The file
   says where each image goes and the flag does not, so the pairing between a
   path and a marker run would be ambiguous.
@@ -590,11 +601,11 @@ turbospark-model <command> [flags...]
 | `pull` | `<alias>`, or `--repo REPO[@rev] --alias NAME` | `--out DIR`, `--library NAME`, `--file NAME.gguf`, `--sidecar-repo REPO[@rev]`, `--quantize 2\|4\|8`, `--reuse-trunk-from ALIAS`, `--force` | installs a curated model, or any repository the probe accepts; `--quantize` quantizes an unquantized (BF16/FP16) `--repo` checkpoint on install to that MLX affine width (default 4, refused on an already-quantized checkpoint); `--reuse-trunk-from` reads an installed alias's trunk off disk for a row that names an mtp source (refused unless repo and revision match); `--out` overrides install destination and is refused when `DIR` holds files TurboSpark did not write (an install can replace the folder whole); `--library` installs into a [model library](#model-libraries) instead (not with `--out`); `--force` installs past a probe refusal |
 | `pull-local` | `<PATH> --alias NAME` | `--tokenizer-from DIR`, `--out DIR`, `--library NAME` | installs Inkling 2 Mini from files on disk: a LookAtMyQuant release folder or an Inkling 2 GGUF. A GGUF carries no tokenizer, so it needs `--tokenizer-from`, a folder holding `tokenizer.json` (an HF install, or a download of `thinkingmachines/Inkling-2-Mini`). `pull --repo` of such a repository downloads the files whole and runs the same intake, taking the tokenizer from `thinkingmachines/Inkling-2-Mini` unless `--sidecar-repo` names another. See [`docs/LAMQ.md`](LAMQ.md) |
 | `pull-audio` | `<alias>` | `--accept ID` (repeatable), `--library NAME` | installs one pinned audio model into `<root>/models/audio/<alias>.gturbo`, the place the app reads, or into a [model library](#model-libraries) with `--library`. A model with terms prints them and refuses until each id is passed with `--accept`. Rows marked `app only` (FluidAudio Core ML) install here but run only in the TurboSpark app. `fish-drama3-4bit` converts on install: use `pull-drama3` |
-| `pull-image` | `--alias NAME`, or `--repo REPO[@rev]` | `--source DIR`, `--model-id ID`, `--model-revision REV`, `--library NAME` | downloads and installs a pinned image model export |
+| `pull-image` | `--alias NAME`, or `--repo REPO[@rev]` | `--source DIR`, `--model-id ID`, `--model-revision REV`, `--library NAME` | downloads and installs a pinned image model export; an interrupted download into This Mac or `--out` resumes when the same command runs again |
 | `pull-drama3` | none | `--out DIR`, `--accept-fish-license` | converts Fish Audio Drama 3 into `DIR` from its pinned MLX checkpoint. Needs about 25 GiB free and tens of minutes. See [`docs/FISH_DRAMA3.md`](FISH_DRAMA3.md) |
 | `pull-vision` | `<alias>`, or `--repo REPO[@rev] --alias NAME` | `--file NAME.gguf`, `--library NAME` | installs a curated or custom vision-tower sidecar |
 | `path` | `<alias>` | none | prints the install directory, text or audio alias (fails loudly if not installed) |
-| `rm` | `<alias>` | `--yes` / `-y` | deletes a text or audio install; without `--yes`, prompts for the alias name to confirm. Audio rows go through the catalog's ownership-checked delete |
+| `rm` | `<alias>` | `--yes` / `-y` | deletes a text or audio install, on This Mac or in a connected [model library](#model-libraries); without `--yes`, prompts for the alias name to confirm. An install whose folder is already gone loses only its record. Audio rows go through the catalog's ownership-checked delete |
 | `auth` | none | `--clear`, `--status`, `--set` | inspects, saves, or clears Hugging Face credentials in `~/.turbospark/hf_token`; `--set` reads from a non-echoing prompt when interactive, or from stdin when piped |
 | `library list` | none | none | lists This Mac and every model library, with its location, status, and model count |
 | `library add` | `<PATH>` | `--name NAME` | adds a folder on a directly connected drive as a library, or adopts the library already there with its models |
@@ -713,7 +724,7 @@ Serves OpenAI `/v1/chat/completions`, OpenAI's legacy raw-prompt
 time (one runner per process). `/health` takes no lock and answers even
 while a generation is in flight. `/v1/responses` is stateless: it refuses
 `previous_response_id` rather than faking continuity across requests.
-A chat request with `n` above 1, or with a strict `json_schema` response format, is refused with a 400 rather than answered with one choice or unconstrained text.
+A chat or `/v1/responses` request with `n` above 1, or with a strict `json_schema` response format, is refused with a 400 rather than answered with one choice or unconstrained text.
 
 For Claude Code gateway discovery, each generative backend appears twice in
 `GET /v1/models`: its canonical install id and the deterministic

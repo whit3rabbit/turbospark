@@ -12,8 +12,8 @@ use half::{bf16, f16};
 use turbospark_compute::inkling2::{block_attn_res_mix, l2_clip, route_sigmoid, short_conv};
 use turbospark_gpu::{
     encode_inkling2_bf16_gemv_multi, encode_inkling2_depth_mix, encode_inkling2_l2_clip,
-    encode_inkling2_router_select, encode_inkling2_short_conv_decode, Inkling2GemvSegment,
-    MetalContext,
+    encode_inkling2_router_select, encode_inkling2_router_select_rows,
+    encode_inkling2_short_conv_decode, Inkling2GemvSegment, MetalContext,
 };
 
 fn lcg(state: &mut u32) -> u32 {
@@ -113,6 +113,62 @@ fn router_matches_reference_and_the_bias_changes_selection() {
         (total - 8.0).abs() < 1e-2,
         "weights sum to route_scale: {total}"
     );
+}
+
+/// A NaN score never wins a selection step, so with fewer than eight numbers
+/// some slots have no winner. They must still name a real expert: the kernel
+/// reads that expert's logit and the expert blocks are addressed by the id.
+#[test]
+fn router_without_eight_winners_stays_in_range() {
+    let ne = 128usize;
+    let all_nan = vec![f32::NAN; ne];
+    let mut three = all_nan.clone();
+    three[5] = 1.0;
+    three[64] = 2.0;
+    three[127] = 0.5;
+    let rows = [all_nan, three].concat();
+
+    let mut context = MetalContext::new().expect("Metal device");
+    let l_buf = context.new_buffer_with_data(&le32(&rows));
+    let b_buf = context.new_buffer_with_data(&le32(&vec![0.0; ne]));
+    let one_idx = context.new_output_buffer(2 * 8 * 4);
+    let one_w = context.new_output_buffer(2 * 8 * 2);
+    let rows_idx = context.new_output_buffer(2 * 8 * 4);
+    let rows_w = context.new_output_buffer(2 * 8 * 2);
+    let pass = context.begin_pass();
+    for r in 0..2u64 {
+        encode_inkling2_router_select(
+            &mut context,
+            &pass,
+            (&l_buf, r * ne as u64 * 4),
+            (&b_buf, 0),
+            (&one_idx, r * 8 * 4),
+            (&one_w, r * 8 * 2),
+            ne as u32,
+            8.0,
+        )
+        .expect("router");
+    }
+    encode_inkling2_router_select_rows(
+        &mut context,
+        &pass,
+        (&l_buf, 0),
+        (&b_buf, 0),
+        (&rows_idx, 0),
+        (&rows_w, 0),
+        ne as u32,
+        8.0,
+        2,
+    )
+    .expect("router rows");
+    pass.commit_and_wait();
+
+    for (what, buffer) in [("one row", &one_idx), ("rows", &rows_idx)] {
+        let idx = read_u32(buffer, 16);
+        assert!(idx.iter().all(|&i| (i as usize) < ne), "{what}: {idx:?}");
+        // The numbers that exist still win, best first.
+        assert_eq!(idx[8..11], [64, 5, 127], "{what}");
+    }
 }
 
 #[test]

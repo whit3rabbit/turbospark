@@ -31,7 +31,8 @@ Checkpoint intake and `.gturbo` writing.
   Never decide from the pid, never sweep from a listing path, and never drop
   the lock before the directory is gone or published. Directories without the
   marker (0.18.0 and earlier) are left alone: nothing in them shows whether
-  their writer is alive.
+  their writer is alive. A family that adds files of its own writes them in the
+  `finish` step of `write_gemma4_install_streamed_then`, never after publish.
 - MLX mxfp4 and GGUF MXFP4 hold the same values in a different nibble order.
   MLX packs adjacent elements per byte; GGUF pairs element `j` with `j + 16`
   and folds the exponent into a 17-byte block. `gemma4_checkpoint/mlx_mxfp4.rs` re-blocks.
@@ -78,8 +79,8 @@ Checkpoint intake and `.gturbo` writing.
 - LoRA merge (`lora_merge.rs`) is a source layer like quantize-on-install and
   must be stacked BEFORE `quantize_on_install_shards`, so the quantizer sees
   merged weights. Anything it cannot merge exactly (DoRA, rank or alpha
-  patterns, trained bias, extra saved modules) is refused by name, never
-  partially merged.
+  patterns, trained bias, extra saved modules, an init that changed the base
+  such as PiSSA) is refused by name, never partially merged.
 - Gemma 3 GGUF (`gemma3`, 1B only) is installed by VALUE conventions, read off
   real bytes (`tests/gemma3_gguf_network.rs`): llama.cpp adds 1 to EVERY
   `*norm.weight` (per-layer, q/k and the final norm), so the walk subtracts it

@@ -17,6 +17,7 @@ Non-autoregressive speech-to-text for the pinned MLX conversion of Granite Speec
 - The encoder hardcodes a 348-wide character vocabulary (`CHAR_VOCAB`) for the self-conditioning softmax and blank probability (index 0). `from_json` rejects any `encoder_config.output_dim` other than 348 with `BadConfig` [mod.rs:char_vocab] [mod.rs:ConformerEncoder::forward].
 - `self_conditioning_layer` must be reached by a block, else `BadConfig` [mod.rs:ConformerEncoder::forward].
 - Frontend: non-empty finite input, 512 FFT, hop 160, 80 mels, frames truncated to `2 * (n / 320)`, floor is peak minus 8 dB [mod.rs:compute_features] [mod.rs:N_MELS] [mod.rs:LOG_FLOOR_DB].
+- The projector fuses encoder layers through GELU, but its QFormer MLP is SiLU, and each of the pooled slots adds its own learned query row [mod.rs:QFormerLayer::forward].
 - Pooling weights are `(1 - p_blank)` normalized per window with denominator floor 1e-6 [mod.rs:ConformerEncoder::forward].
 - CTC collapse dedups adjacent repeats then drops blanks, insertion slots put blanks at even indices with length `max(2n + 1, min_edit_sequence_length)` [mod.rs:ctc_collapse_decode] [mod.rs:add_insertion_slots].
 - Audio embeddings are divided by `embedding_multiplier` before concatenation with token embeddings, and the editor multiplies it back, logits are produced only for rows after the audio prefix, tied to the embedding matrix and divided by `logits_scaling` [mod.rs:GraniteSpeechNar::transcribe] [mod.rs:Editor::forward].

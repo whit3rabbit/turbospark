@@ -4,7 +4,7 @@
 //! `handler::plan` shapes and renders, and computes the `x-anyllm-degradation`
 //! warning header values (see `crates/server/CLAUDE.md` Gotcha 24).
 
-use anyllm_translate::openai::chat_completions::{NamedFunction, NamedToolChoice};
+use anyllm_translate::openai::chat_completions::{NamedFunction, NamedToolChoice, ResponseFormat};
 use anyllm_translate::openai::responses::{ResponsesInput, ResponsesRequest};
 use anyllm_translate::openai::{
     ChatCompletionRequest, ChatContent, ChatMessage, ChatRole, ChatTool, ChatToolChoice,
@@ -33,15 +33,16 @@ pub(crate) fn chat_message(
     }
 }
 
-/// `content` on a Responses input item is a plain string OR an array of
-/// typed parts (`input_text` / `output_text` / `input_image` / ...). Only
-/// the text-bearing parts are read; an image part has no `text` field and is
-/// skipped by construction rather than by name -- this endpoint has no
-/// vision path in v1, the same scope `/v1/completions` has none of tools.
-pub(crate) fn item_text(item: &Value) -> Option<String> {
-    match item.get("content") {
-        Some(Value::String(s)) => Some(s.clone()),
-        Some(Value::Array(parts)) => {
+/// `content` on a Responses input item, and `output` on a tool result, is a
+/// plain string OR an array of typed parts (`input_text` / `output_text` /
+/// `input_image` / ...). Only the text-bearing parts are read; an image part
+/// has no `text` field and is skipped by construction rather than by name --
+/// this endpoint has no vision path in v1, the same scope `/v1/completions`
+/// has none of tools.
+pub(crate) fn item_text(content: &Value) -> Option<String> {
+    match content {
+        Value::String(s) => Some(s.clone()),
+        Value::Array(parts) => {
             let texts: Vec<&str> = parts
                 .iter()
                 .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
@@ -59,7 +60,11 @@ pub(crate) fn item_text(item: &Value) -> Option<String> {
 /// uses (`responses_message_map::convert_blocks_to_items`), read here rather
 /// than re-derived (see `crates/server/CLAUDE.md` Gotcha 24).
 pub(crate) fn item_to_message(item: &Value) -> Result<ChatMessage, String> {
-    let item_type = item.get("type").and_then(|v| v.as_str()).unwrap_or("");
+    let item_type = match item.get("type") {
+        // `type` is optional on a message, and `role` is what marks one.
+        None | Some(Value::Null) if item.get("role").is_some() => "message",
+        other => other.and_then(|v| v.as_str()).unwrap_or(""),
+    };
     match item_type {
         "message" => {
             let role = match item.get("role").and_then(|v| v.as_str()) {
@@ -73,7 +78,8 @@ pub(crate) fn item_to_message(item: &Value) -> Result<ChatMessage, String> {
                     ))
                 }
             };
-            Ok(chat_message(role, item_text(item), Vec::new(), None))
+            let text = item.get("content").and_then(item_text);
+            Ok(chat_message(role, text, Vec::new(), None))
         }
         "function_call" => {
             let call_id = item
@@ -104,11 +110,18 @@ pub(crate) fn item_to_message(item: &Value) -> Result<ChatMessage, String> {
                 .and_then(|v| v.as_str())
                 .unwrap_or_default()
                 .to_string();
-            let output = item
-                .get("output")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string();
+            // Refused rather than rendered as an empty result: the model would
+            // answer without the data, and nothing would say so. An empty
+            // array is a tool that returned nothing.
+            let output = match item.get("output") {
+                Some(Value::Array(parts)) if parts.is_empty() => String::new(),
+                output => output.and_then(item_text).ok_or_else(|| {
+                    format!(
+                        "function_call_output {call_id:?} needs an output that is a string or \
+                         an array with at least one text part"
+                    )
+                })?,
+            };
             Ok(chat_message(
                 ChatRole::Tool,
                 Some(output),
@@ -187,6 +200,40 @@ fn tool_choice_from_responses(value: Value) -> Result<ChatToolChoice, String> {
     serde_json::from_value(value.clone()).map_err(|e| format!("invalid tool_choice ({e}): {value}"))
 }
 
+/// `reasoning.effort`, the Responses spelling, as the `reasoning_effort` value
+/// `handler::plan` reads. OpenAI's names outside `low`..`xhigh` have no level of
+/// their own here and take the nearest one, since a valid OpenAI request should
+/// not fail. Anything else passes through for `plan` to accept or refuse.
+fn reasoning_effort_from_responses(extra: &serde_json::Map<String, Value>) -> Option<Value> {
+    let effort = extra.get("reasoning")?.get("effort")?;
+    match effort.as_str() {
+        Some("none") => Some("off".into()),
+        Some("minimal") => Some("low".into()),
+        Some("max") => Some("xhigh".into()),
+        _ => (!effort.is_null()).then(|| effort.clone()),
+    }
+}
+
+/// `text.format` as the `response_format` Chat Completions carries, which
+/// nests the schema's own fields under `json_schema`.
+fn response_format_from_responses(
+    extra: &serde_json::Map<String, Value>,
+) -> Option<ResponseFormat> {
+    let format = extra.get("text")?.get("format")?;
+    let format_type = format.get("type")?.as_str()?.to_string();
+    let json_schema = (format_type == "json_schema").then(|| {
+        let mut schema = format.clone();
+        if let Some(fields) = schema.as_object_mut() {
+            fields.remove("type");
+        }
+        schema
+    });
+    Some(ResponseFormat {
+        format_type,
+        json_schema,
+    })
+}
+
 /// Folds a Responses request down onto the `ChatCompletionRequest`
 /// `handler::plan` already renders and shapes -- one template path, one
 /// shaping path, for all three generation endpoints this crate serves.
@@ -196,7 +243,11 @@ pub(crate) fn responses_to_chat_request(
     // Stateless server, honest refusal: there is no PRIOR turn on disk to
     // continue, and silently starting a fresh conversation under the same
     // id would answer a different question than the one asked.
-    if request.extra.contains_key("previous_response_id") {
+    //
+    // Here and below, null is an unset option: clients that serialize every
+    // field send it for each one.
+    let set = |v: &Value| !v.is_null();
+    if request.extra.get("previous_response_id").is_some_and(set) {
         return Err(
             "previous_response_id is not supported: this server is stateless and keeps no prior \
              turn to continue"
@@ -204,7 +255,7 @@ pub(crate) fn responses_to_chat_request(
         );
     }
 
-    let mut messages = Vec::new();
+    let mut messages: Vec<ChatMessage> = Vec::new();
     if let Some(instructions) = &request.instructions {
         messages.push(chat_message(
             ChatRole::System,
@@ -224,7 +275,24 @@ pub(crate) fn responses_to_chat_request(
         }
         ResponsesInput::Items(items) => {
             for item in items {
-                messages.push(item_to_message(item)?);
+                // `build_response` emits these, and replaying `output` is the
+                // only way to continue a turn here. Dropped, because prior
+                // reasoning is never rendered on any endpoint.
+                if item.get("type").and_then(|v| v.as_str()) == Some("reasoning") {
+                    continue;
+                }
+                let message = item_to_message(item)?;
+                // An assistant message and the calls after it are one turn,
+                // split into items. Only a tool or user turn ends it.
+                match (messages.last_mut(), message.tool_calls) {
+                    (Some(last), Some(calls)) if last.role == ChatRole::Assistant => {
+                        last.tool_calls.get_or_insert_default().extend(calls);
+                    }
+                    (_, tool_calls) => messages.push(ChatMessage {
+                        tool_calls,
+                        ..message
+                    }),
+                }
             }
         }
     }
@@ -253,7 +321,7 @@ pub(crate) fn responses_to_chat_request(
     // with no error anywhere, and the model answered in prose instead of
     // calling the tool it was told to.
     let mut extra = request.extra.clone();
-    let top_p = match extra.remove("top_p") {
+    let top_p = match extra.remove("top_p").filter(set) {
         Some(v) => Some(
             v.as_f64()
                 .map(|f| f as f32)
@@ -261,17 +329,23 @@ pub(crate) fn responses_to_chat_request(
         ),
         None => None,
     };
-    let stop = match extra.remove("stop") {
+    let stop = match extra.remove("stop").filter(set) {
         Some(v) => Some(
             serde_json::from_value::<Stop>(v.clone())
                 .map_err(|e| format!("invalid stop ({e}): {v}"))?,
         ),
         None => None,
     };
-    let tool_choice = match extra.remove("tool_choice") {
+    let tool_choice = match extra.remove("tool_choice").filter(set) {
         Some(v) => Some(tool_choice_from_responses(v)?),
         None => None,
     };
+    let response_format = response_format_from_responses(&extra);
+    if !extra.get("reasoning_effort").is_some_and(set) {
+        if let Some(effort) = reasoning_effort_from_responses(&extra) {
+            extra.insert("reasoning_effort".to_string(), effort);
+        }
+    }
 
     Ok(ChatCompletionRequest {
         model: request.model.clone(),
@@ -287,7 +361,7 @@ pub(crate) fn responses_to_chat_request(
         stream_options: None,
         presence_penalty: None,
         frequency_penalty: None,
-        response_format: None,
+        response_format,
         user: None,
         parallel_tool_calls: None,
         // `top_k`, `repetition_penalty`, `seed`, `reasoning_effort`, `n`,

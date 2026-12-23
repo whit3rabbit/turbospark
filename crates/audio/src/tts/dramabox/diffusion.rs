@@ -184,28 +184,27 @@ pub(crate) fn patch_grid_bounds(
 
 /// `patch_long_clip_silence_prior`: frames 512 and 513 of a clip
 /// longer than 513 frames are replaced by the linear interpolation of
-/// frames 511 and 514. `latent [1, channels, frames, mel_bins]`.
+/// frames 511 and 514. `latent [channels, frames, mel_bins]`. A clip of
+/// exactly 514 frames has no frame 514 and takes its last one instead.
 pub(crate) fn patch_long_clip_silence_prior(
     latent: &mut [f32],
     channels: usize,
-    mut frames: usize,
+    frames: usize,
     mel_bins: usize,
 ) {
     if frames <= 513 {
         return;
     }
     let (f0, f1) = (511usize, 514usize);
-    let denom = (f1 - f0) as f32;
-    let frame_stride = channels * mel_bins;
-    let total = latent.len();
-    frames = frames.max(total / frame_stride);
-    let _ = frames;
-    for frame in [512usize, 513usize] {
-        let t = (frame - f0) as f32 / denom;
-        for index in 0..frame_stride {
-            let a = latent[f0 * frame_stride + index];
-            let b = latent[f1 * frame_stride + index];
-            latent[frame * frame_stride + index] = (1.0 - t) * a + t * b;
+    let last = f1.min(frames - 1);
+    for channel in 0..channels {
+        for mel in 0..mel_bins {
+            let at = |frame: usize| (channel * frames + frame) * mel_bins + mel;
+            let (a, b) = (latent[at(f0)], latent[at(last)]);
+            for frame in [512usize, 513usize] {
+                let t = (frame - f0) as f32 / (f1 - f0) as f32;
+                latent[at(frame)] = (1.0 - t) * a + t * b;
+            }
         }
     }
 }

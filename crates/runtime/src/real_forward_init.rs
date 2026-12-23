@@ -683,13 +683,8 @@ pub fn resident_auto_needs_headroom(family: model_io::ModelFamily) -> bool {
     matches!(family, model_io::ModelFamily::QwenGdnMoe)
 }
 
-/// Whether `family`'s resident flow reads the experts in place from the
-/// mapped layer buffers (the mapped open, then GPU routing) instead of
-/// copying them. No copy means no 16.9 GiB of anonymous footprint on Qwen
-/// 3.6 35B-A3B; the wiring cost is the same either way.
-pub(crate) fn resident_maps_experts(family: model_io::ModelFamily) -> bool {
-    matches!(family, model_io::ModelFamily::QwenGdnMoe)
-}
+// The memory budget charges the two kinds differently, so the rule is shared.
+pub(crate) use model_io::resident_maps_experts;
 
 /// Whether a measuring arm or a script asked for resident experts through
 /// the environment: `TURBOSPARK_EXPERT_RESIDENCY=resident`, or the

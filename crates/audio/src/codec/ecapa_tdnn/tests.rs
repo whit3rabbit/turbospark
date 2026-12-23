@@ -86,7 +86,9 @@ fn config_defaults_match_reference() {
 
 #[test]
 fn tiny_end_to_end_matches_reference() {
-    for tag in ["gc0", "gc1"] {
+    // `sat` drives the attention activations far enough that the tanh
+    // before the 1x1 conv is visible; the other two sit in its linear part.
+    for tag in ["gc0", "gc1", "sat"] {
         let model = load_tiny(tag);
         let traces = read_json("traces.json");
         for case in ["a", "b"] {

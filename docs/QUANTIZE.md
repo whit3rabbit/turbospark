@@ -118,7 +118,7 @@ and the Swift `GGUFQuantizer` over them (see
 
 | Entry point | Does |
 | --- | --- |
-| `ts_quantize_gguf` | the run; options JSON takes `recipe` or `recipeFromGguf` (exactly one), `imatrix`, `threads`, `iq1TieOrder`, `provenance`, `hf` |
+| `ts_quantize_gguf` | the run; options JSON takes `recipe` or `recipeFromGguf` (exactly one), `imatrix`, `threads`, `iq1TieOrder`, `provenance`, `hf`. A provenance file that cannot be written is named in the report's `provenanceError` and the output is kept |
 | `ts_quantize_cancel` | stops the run in flight; 0 when none |
 | `ts_quantize_recipe_from_gguf_json` | `--dump-recipe` as a call |
 | `ts_quantize_types_json` | the producible types and whether each is executable here |
@@ -140,7 +140,10 @@ cargo run -p turbospark-repack --release --example gguf_quantize -- \
 ```
 
 The output is written to `out.gguf.partial` and renamed on success. Existing
-outputs are not overwritten.
+outputs are not overwritten. A source whose header places tensor data past the
+end of the file (a truncated download) is refused before anything is written.
+An infinite or NaN weight in a converted tensor, or a weight too large for an
+F16 or BF16 target, is refused by tensor name.
 
 ## What is verified
 

@@ -143,6 +143,9 @@ kernel path, and what `tslab project` and `tslab calibrate` check about it.
    - `keep_pending_confirm`: run `$TSLAB confirm --spec <name>.spec.json`
      once. It measures the same arms on the held-out `confirm_workload`.
      `keep` leaves the commit in place, and `discard` reverts it as above.
+     `inconclusive` (exit 4: under 3 clean pairs, or under 10 for a
+     non-inferiority spec) judged nothing and does not use up the one pass:
+     do NOT revert, fix the condition as above and run `confirm` again.
 9. **Calibrate.** If step 2 produced a projection, join it to the verdict:
    `$TSLAB calibrate --projection <exp> --verdict <exp>`. A miss (wrong sign,
    or off by more than the floor) goes in the note below with its reason, and

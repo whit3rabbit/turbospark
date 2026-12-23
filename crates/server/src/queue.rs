@@ -22,8 +22,8 @@
 //! # Cancellation, and why `acquire` takes the cancel flag
 //!
 //! A request that disconnects while queued must not wake up into a
-//! generation nobody will read. `acquire` checks the flag AFTER the permit
-//! arrives and returns `None` when it is already set: the permit drops
+//! generation nobody will read. `acquire` checks the flag during the wait and
+//! AFTER the permit arrives, and returns `None` when it is set: the permit drops
 //! immediately and the caller folds into the same silent-discard path a
 //! mid-generation cancel already uses. This is the queued half of
 //! `cancel.rs`'s contract; the in-flight half (the lock is held until the
@@ -50,11 +50,11 @@
 //! # Depth limit
 //!
 //! Each request handler reserves a [`QueueTicket`] with [`reserve`] before
-//! it branches into streaming or not, and the acquisition points above wait
-//! on that ticket. Reserving is synchronous and bounded by `--max-queued`
-//! ([`DEFAULT_MAX_QUEUED`]), so a flood gets 429 with `Retry-After` while a
-//! status line can still say so; checking inside the spawned stream task
-//! would come after a 200 was already sent.
+//! it plans the request, so a refusal costs no rendering or tokenizing, and
+//! the acquisition points above wait on that ticket. Reserving is synchronous
+//! and bounded by `--max-queued` ([`DEFAULT_MAX_QUEUED`]), so a flood gets
+//! 429 with `Retry-After` while a status line can still say so; checking
+//! inside the spawned stream task would come after a 200 was already sent.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -80,6 +80,9 @@ pub struct GenerationPermit {
 /// past any interactive use of a one-at-a-time runner, so only a flood is
 /// refused.
 pub const DEFAULT_MAX_QUEUED: usize = 64;
+
+/// How soon a waiting request notices that its client is gone.
+const CANCEL_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// A FIFO admission gate, one at a time unless built with
 /// [`GenerationQueue::with_permits`]. See the module docs.
@@ -127,9 +130,25 @@ impl QueueTicket {
     ///
     /// The cancel check is AFTER the wait, deliberately: checking before
     /// would race a disconnect that lands during the wait, which is exactly
-    /// the window the check exists for.
+    /// the window the check exists for. The flag is also read DURING the
+    /// wait, so an abandoned request gives back its place, prompt and images
+    /// without waiting for the generation ahead of it.
     pub async fn acquire(self, cancel: &Cancel) -> Option<GenerationPermit> {
-        let permit = self.queue.permits.clone().acquire_owned().await;
+        // One future for the whole wait: a second one would rejoin at the tail.
+        let mut admitted = std::pin::pin!(self.queue.permits.clone().acquire_owned());
+        let permit = loop {
+            tokio::select! {
+                biased;
+                permit = &mut admitted => break permit,
+                // Polled because the flag is a plain bool the decode loop
+                // reads; this is a few loads a second per waiter.
+                _ = tokio::time::sleep(CANCEL_POLL) => {
+                    if cancel.load(Ordering::Acquire) {
+                        return None;
+                    }
+                }
+            }
+        };
         // The waiter count drops as the permit arrives (or the wait is
         // aborted), so `load()` never counts the active request twice.
         drop(self);

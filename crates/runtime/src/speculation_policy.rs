@@ -590,8 +590,9 @@ pub fn resolve_open_context(
     policies: &DraftPolicies,
 ) -> Result<OpenContextPlan, model_io::ContextRefused> {
     let trunk = |request| {
-        model_io::resolve_max_context_with(
+        model_io::resolve_max_context_for_install(
             request,
+            model_dir,
             arch,
             trained,
             default_context,

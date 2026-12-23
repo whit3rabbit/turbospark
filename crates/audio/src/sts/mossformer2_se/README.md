@@ -101,7 +101,7 @@ parity do not establish quality.
   windows at 75 % stride discarding (window-stride)/2 edge samples
   strictly above 20 s (`len > rate * one_time_decode_length`), chunked 4 s
   chunks at 25 % overlap from 60 s inclusive (`duration >=
-  auto_chunk_threshold`).
+  auto_chunk_threshold`), ending with at most one partial chunk.
 
 ## Parameters and checkpoint notes
 
@@ -116,7 +116,11 @@ parity do not establish quality.
 - MLX conv layouts arrive as [out, kernel, in]; converted at load.
 - Quantization: plain F32/F16 linears and 8-bit group-64 affine
   (U32-packed) are accepted. Other bit widths are refused, not silently
-  mis-decoded. The upstream repo ships no config.json, so
+  mis-decoded. A quantized descriptor's second dimension counts packed
+  U32 words, so the input width comes from the decoded weight. The
+  published `model_int8.safetensors` loads and enhances the real clip
+  within 3.9e-3 of the fp16 reference on a 0.207 peak (`real_checkpoint_gate`,
+  2026-12-23). The upstream repo ships no config.json, so
   `MossFormer2Se::open` falls back to the reference defaults when the
   file is absent (the Python loader requires the file; we do not).
 
@@ -126,9 +130,12 @@ parity do not establish quality.
   reference default draws fresh `mx.random.normal` noise on every call,
   which makes the reference itself nondeterministic and un-parity-able.
   At the 32768-scaled input magnitudes the dither is ~-90 dBFS.
-- Segmented and chunked reassembly follow the reference index math but
-  are pinned by invariant tests (finite output, exact length) only; the
-  full path carries fixture and real-checkpoint parity.
+- Segmented reassembly pads every input past its last window. The
+  reference lets an input end exactly on a window edge (22 s, 25 s, ...),
+  and the discarded edge then leaves the last 0.5 s silent.
+- Segmented and chunked reassembly are pinned by invariant tests (exact
+  length, audible tail, pass count) only; the full path carries fixture
+  and real-checkpoint parity.
 - f32 throughout; the reference computes on GPU f32 with fused MLX
   kernels. Stage diffs above quantify the residue.
 

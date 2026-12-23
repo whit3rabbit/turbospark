@@ -551,7 +551,7 @@ impl InternVlVisionTower {
                 hidden as u32,
             )
             .map_err(gpu_err)?;
-            pass.commit_and_wait();
+            pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
 
             let cls: Vec<u16> = f16_bits(&self.cls_row);
             let pos: Vec<u16> = f16_bits(&self.pos_table);
@@ -571,7 +571,7 @@ impl InternVlVisionTower {
                 (patches * hidden) as u32,
             )
             .map_err(gpu_err)?;
-            pass.commit_and_wait();
+            pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
 
             // The blocks. q, k, v read the fused weight's rows at 0, hidden,
             // 2*hidden (the chat flavor's `attn.qkv` layout; the plain
@@ -711,7 +711,7 @@ impl InternVlVisionTower {
                     wide as u32,
                 )
                 .map_err(gpu_err)?;
-                pass.commit_and_wait();
+                pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
             }
 
             // Drop the class row and pixel shuffle on the host: the tower's
@@ -826,7 +826,7 @@ fn run_projector(
         out_hidden as u32,
     )
     .map_err(gpu_err)?;
-    pass.commit_and_wait();
+    pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
     Ok(gpu::read_buffer_f16(&out, 0, merged_rows * out_hidden)
         .into_iter()
         .map(|v| v.to_bits())

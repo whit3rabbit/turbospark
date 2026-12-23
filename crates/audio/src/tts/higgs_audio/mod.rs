@@ -743,12 +743,11 @@ impl Model {
         let mut keys = rng::KeySequence::new(seed);
         for step in 0..params.max_new_frames {
             let embed = self.lookup_frame_embedding(&prev_frame)?;
-            let (_, audio_logits) =
-                self.forward(Input::Embeddings(&embed), Some(&[true]), &mut caches)?;
-            let audio_logits = audio_logits.ok_or_else(|| SpeechError::Tensor {
-                name: "audio_logits".into(),
-                why: "the audio head did not run".into(),
-            })?;
+            // Not `forward`: its text head scores the whole text vocabulary,
+            // and this loop has no use for the result.
+            let projected =
+                self.forward_hidden(Input::Embeddings(&embed), Some(&[true]), &mut caches)?;
+            let audio_logits = self.audio_lm_head.forward(&projected, 1);
             // The step input is one position: `[K, C+2]` rows.
             let mut tokens: Vec<i32> = if step < params.sampling_warmup_frames {
                 greedy_sample_audio(&audio_logits, k, width)
@@ -1010,7 +1009,8 @@ pub fn revert_delay_pattern(data: &[Vec<i32>]) -> Vec<Vec<i32>> {
         return out;
     }
     for (codebook, book) in data.iter().enumerate() {
-        let end = total - codebooks + 1;
+        // Added first: `total` may be `codebooks - 1`.
+        let end = total + 1 - codebooks;
         out[codebook] = book[codebook..codebook + end].to_vec();
     }
     out

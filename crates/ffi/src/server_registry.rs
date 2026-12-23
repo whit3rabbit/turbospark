@@ -56,6 +56,28 @@ impl Default for ResidencyPolicy {
     }
 }
 
+impl ResidencyPolicy {
+    fn admits(&self, models: &[Arc<LiveModelEntry>], needs: u64) -> Result<(), AttachError> {
+        if models.len() >= self.max_models {
+            return Err(AttachError::ModelCountExceeded {
+                attached: models.len(),
+                max: self.max_models,
+            });
+        }
+        let held = models.iter().fold(0u64, |held, entry| {
+            held.saturating_add(entry.residency.bytes)
+        });
+        if needs > 0 && held.saturating_add(needs) > self.max_bytes {
+            return Err(AttachError::ByteBudgetExceeded {
+                held,
+                needs,
+                ceiling: self.max_bytes,
+            });
+        }
+        Ok(())
+    }
+}
+
 /// A machine that can hold this many resident text models at once does not
 /// exist; every model is also individually load-guarded at open.
 pub(crate) const DEFAULT_MAX_ATTACHED_MODELS: usize = 8;
@@ -92,6 +114,15 @@ impl std::fmt::Display for AttachError {
             ),
         }
     }
+}
+
+/// What a detach found. Busy is its own answer: the model stays attached and
+/// resident, so a host told "not attached" would drop a row that still exists.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DetachOutcome {
+    Detached,
+    NotAttached,
+    Busy,
 }
 
 /// How much resident state an admitted model holds, and who asked for it.
@@ -225,32 +256,15 @@ impl LiveRegistry {
         let last_used = (clock)();
         let mut models = self.models.lock().unwrap_or_else(|p| p.into_inner());
         let mut identities = HashSet::new();
-        let mut held_bytes = 0u64;
         for existing in models.iter() {
             identities.extend(model_row(&*existing.model).ids().map(str::to_string));
-            held_bytes = held_bytes.saturating_add(existing.residency.bytes);
         }
         for identity in row.ids() {
             if !identities.insert(identity.to_string()) {
                 return Err(AttachError::DuplicateIdentity(identity.to_string()));
             }
         }
-        if models.len() >= self.policy.max_models {
-            return Err(AttachError::ModelCountExceeded {
-                attached: models.len(),
-                max: self.policy.max_models,
-            });
-        }
-        if residency.bytes > 0 {
-            let total = held_bytes.saturating_add(residency.bytes);
-            if total > self.policy.max_bytes {
-                return Err(AttachError::ByteBudgetExceeded {
-                    held: held_bytes,
-                    needs: residency.bytes,
-                    ceiling: self.policy.max_bytes,
-                });
-            }
-        }
+        self.policy.admits(&models, residency.bytes)?;
         models.push(Arc::new(LiveModelEntry {
             model,
             generation_queue,
@@ -264,11 +278,26 @@ impl LiveRegistry {
         Ok(id)
     }
 
-    /// Removes a model by id. Returns whether one was there.
-    pub(crate) fn detach(&self, id: &str) -> bool {
+    /// Whether a model of at least `bytes()` could be attached now. Asked
+    /// before an open, so a full server refuses it without mapping the
+    /// weights. [`Self::attach`] still decides, with the real figure.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn check_room(&self, bytes: impl FnOnce() -> u64) -> Result<(), AttachError> {
+        // Reading an install is wasted on a server with no byte ceiling.
+        let bytes = if self.policy.max_bytes == u64::MAX {
+            0
+        } else {
+            bytes()
+        };
+        let models = self.models.lock().unwrap_or_else(|p| p.into_inner());
+        self.policy.admits(&models, bytes)
+    }
+
+    /// Removes a model by id, unless a request is still using it.
+    pub(crate) fn detach(&self, id: &str) -> DetachOutcome {
         let mut models = self.models.lock().unwrap_or_else(|p| p.into_inner());
         let Some(index) = models.iter().position(|entry| entry.model.model_id() == id) else {
-            return false;
+            return DetachOutcome::NotAttached;
         };
         if models[index]
             .use_state
@@ -277,7 +306,7 @@ impl LiveRegistry {
             .active_requests
             != 0
         {
-            return false;
+            return DetachOutcome::Busy;
         }
         // Cancelled response waiters may leave blocking model work alive.
         // Its permit protects residency until that work actually exits.
@@ -286,10 +315,10 @@ impl LiveRegistry {
             .as_ref()
             .is_some_and(|queue| queue.load() != 0)
         {
-            return false;
+            return DetachOutcome::Busy;
         }
         models.remove(index);
-        true
+        DetachOutcome::Detached
     }
 
     /// Atomically detaches entries whose last request use is older than `ttl`.
@@ -660,16 +689,19 @@ mod tests {
             .request_lease
             .expect("live resolution should acquire a request-use lease");
 
-        assert!(
-            !registry.detach(&id),
+        assert_eq!(
+            registry.detach(&id),
+            DetachOutcome::Busy,
             "an active request must keep its model attached"
         );
 
         drop(request_lease);
-        assert!(
+        assert_eq!(
             registry.detach(&id),
+            DetachOutcome::Detached,
             "dropping the final request lease should allow detach"
         );
+        assert_eq!(registry.detach(&id), DetachOutcome::NotAttached);
     }
 
     #[test]
@@ -727,10 +759,10 @@ mod tests {
         assert_eq!(registry.ids().len(), 2);
         assert_eq!(registry.embedding_ids(), vec![embedding_id.clone()]);
         assert!(resolved.request_lease.is_some());
-        assert!(!registry.detach(&embedding_id));
-        assert!(registry.detach("live-chat"));
+        assert_eq!(registry.detach(&embedding_id), DetachOutcome::Busy);
+        assert_eq!(registry.detach("live-chat"), DetachOutcome::Detached);
         drop(resolved);
-        assert!(registry.detach(&embedding_id));
+        assert_eq!(registry.detach(&embedding_id), DetachOutcome::Detached);
     }
 
     fn fixture_for_policy_tests(id: &str) -> Arc<dyn ChatModel> {
@@ -811,7 +843,7 @@ mod tests {
 
         // Detaching frees a slot: the cap is a residency bound, not a
         // lifetime tally.
-        assert!(registry.detach("cap-a.gturbo"));
+        assert_eq!(registry.detach("cap-a.gturbo"), DetachOutcome::Detached);
         registry
             .attach(
                 fixture_for_policy_tests("cap-c.gturbo"),
@@ -862,7 +894,7 @@ mod tests {
             )
             .expect("exactly filling the ceiling is admitted");
 
-        assert!(registry.detach("bytes-a.gturbo"));
+        assert_eq!(registry.detach("bytes-a.gturbo"), DetachOutcome::Detached);
         registry
             .attach(
                 fixture_for_policy_tests("bytes-b.gturbo"),

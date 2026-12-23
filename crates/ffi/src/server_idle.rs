@@ -452,14 +452,16 @@ mod tests {
         drop(lease);
         drop(permit);
 
-        assert!(
-            !registry.detach("held-model"),
+        assert_eq!(
+            registry.detach("held-model"),
+            crate::server_registry::DetachOutcome::Busy,
             "blocking work still owns its permit"
         );
         assert_eq!(registry.ids(), vec!["held-model"]);
         drop(blocking_permit);
-        assert!(
+        assert_eq!(
             registry.detach("held-model"),
+            crate::server_registry::DetachOutcome::Detached,
             "work completion allows detach"
         );
     }

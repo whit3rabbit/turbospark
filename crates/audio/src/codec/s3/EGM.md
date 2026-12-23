@@ -15,7 +15,7 @@ S3 speech tokenizers (V1 25 Hz and V2) mapping log-mel features to discrete spee
 - `S3TokenizerV2::open`
 - `S3TokenizerV2::load`
 - `S3TokenizerV2::quantize`
-- `log_mel_spectrogram`
+- `log_mel_spectrogram`, `tokenizer_log_mel_spectrogram` (drops the final frame before the peak)
 - `V1_25HZ`
 
 ## Invariants

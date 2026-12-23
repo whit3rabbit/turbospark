@@ -209,11 +209,12 @@ impl ClipPreprocessParams {
     }
 
     /// The most source pixels the pipeline can use from one image: the crop
-    /// or cap squared, or for LLaVA 1.6 its largest grid canvas (a client that
-    /// downscaled to one tile first would throw away what the grid reads).
+    /// or cap squared, or for LLaVA 1.6 and LLaVA-OneVision the largest grid
+    /// canvas (a client that downscaled to one tile first would throw away what
+    /// the grid reads).
     pub fn max_source_pixels(&self) -> usize {
         match self.layout {
-            ClipLayout::LlavaNext => self
+            ClipLayout::LlavaNext | ClipLayout::OneVision => self
                 .pinpoints
                 .iter()
                 .map(|&(h, w)| h * w)
@@ -621,6 +622,15 @@ pub fn clip_preprocess(
             detail: "image has a zero dimension".into(),
         });
     }
+    // The Hugging Face processor has no such limit. This one resizes the whole
+    // image before the crop, so a 4096x1 file would ask for a 1.4 GB buffer.
+    let ratio = image.width.max(image.height) as f64 / image.width.min(image.height) as f64;
+    if ratio > crate::params::MAX_ASPECT_RATIO {
+        return Err(VisionIoError::AspectRatioTooExtreme {
+            ratio,
+            limit: crate::params::MAX_ASPECT_RATIO,
+        });
+    }
     let size = params.size;
     let (nw, nh) = clip_resize_dims(image.width, image.height, size);
     let resized;
@@ -696,8 +706,8 @@ pub fn clip_prepend_bos(rendered: &[i32], bos: Option<i32>) -> Vec<i32> {
 /// template renders ONE `<image>` per image part; the processor replaces it
 /// with `image_token * num_image_tokens`, and the tower's rows replace those
 /// positions. Refused rather than guessed: a marker count that differs from
-/// the image count, two markers already adjacent (an expanded prompt would
-/// otherwise grow a run), and an empty image.
+/// the image count, which is also what catches a prompt expanded already, and
+/// an empty image. Two markers in a row are two images.
 pub fn clip_expand_image_placeholders(
     rendered: &[i32],
     marker: i32,
@@ -714,11 +724,6 @@ pub fn clip_expand_image_placeholders(
         return Err(VisionIoError::PlaceholderMismatch {
             placeholders: markers.len(),
             grids: counts.len(),
-        });
-    }
-    if markers.windows(2).any(|w| w[1] == w[0] + 1) {
-        return Err(VisionIoError::InvalidDimensions {
-            detail: "two image markers are adjacent; this prompt looks expanded already".into(),
         });
     }
     let extra: usize = counts.iter().sum();
@@ -884,6 +889,38 @@ mod tests {
         );
     }
 
+    /// Two image parts in one turn can render with no separator.
+    #[test]
+    fn adjacent_markers_are_two_images() {
+        let (out, spans) = clip_expand_image_placeholders(&[1, 9, 9, 4], 9, 9, &[3, 2]).unwrap();
+        assert_eq!(out, vec![1, 9, 9, 9, 9, 9, 4]);
+        assert_eq!(
+            spans,
+            vec![
+                crate::ImageSpan { start: 1, len: 3 },
+                crate::ImageSpan { start: 4, len: 2 }
+            ]
+        );
+        // An expanded prompt fails the count check.
+        assert!(clip_expand_image_placeholders(&out, 9, 9, &[3, 2]).is_err());
+    }
+
+    /// The short edge is scaled to the crop, so an extreme aspect ratio turns
+    /// a one-kilobyte file into a gigabyte resize of which one square is used.
+    #[test]
+    fn an_extreme_aspect_ratio_is_refused_before_the_resize() {
+        let p = params();
+        for (w, h) in [(4096, 1), (1, 4096)] {
+            let img = Rgb8Image::new(w, h, vec![0; w * h * 3]).unwrap();
+            assert!(matches!(
+                clip_preprocess(&img, &p),
+                Err(VisionIoError::AspectRatioTooExtreme { .. })
+            ));
+        }
+        let img = Rgb8Image::new(1000, 10, vec![0; 1000 * 10 * 3]).unwrap();
+        assert_eq!(clip_preprocess(&img, &p).unwrap().num_patches(), 576);
+    }
+
     #[test]
     fn the_bos_is_added_once_and_only_when_missing() {
         assert_eq!(clip_prepend_bos(&[5, 6], Some(1)), vec![1, 5, 6]);
@@ -900,9 +937,8 @@ mod tests {
     }
 
     #[test]
-    fn a_count_mismatch_an_expanded_prompt_or_an_empty_image_is_refused() {
+    fn a_count_mismatch_or_an_empty_image_is_refused() {
         assert!(clip_expand_image_placeholders(&[1, 9, 2], 9, 9, &[3, 2]).is_err());
-        assert!(clip_expand_image_placeholders(&[1, 9, 9], 9, 9, &[1, 1]).is_err());
         assert!(clip_expand_image_placeholders(&[1, 9, 2], 9, 9, &[0]).is_err());
     }
 

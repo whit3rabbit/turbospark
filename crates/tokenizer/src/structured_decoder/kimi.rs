@@ -76,20 +76,22 @@ impl<'a> StructuredAssistantDecoder<'a> {
         self.held_text.push_str(delta);
         let mut events = Vec::new();
         'scanning: while !self.held_text.is_empty() {
-            if let Some(call) = &mut self.dsml_text {
+            if let Some(mut call) = self.dsml_text.take() {
+                // What came before this delta, which is all a failure may
+                // hand back: the caller still has the delta itself.
+                let earlier = call.len();
                 call.push_str(&self.held_text);
                 self.held_text.clear();
                 let Some(close_pos) = call.find(KIMI_CALL_END_MARK) else {
                     if call.len() > crate::tool_call::MAXIMUM_BYTES {
-                        self.failed = true;
-                        return Err(ToolCallParserError::Oversized);
+                        call.truncate(earlier);
+                        return Err(self.fail_text_span(call, ToolCallParserError::Oversized));
                     }
+                    self.dsml_text = Some(call);
                     break 'scanning;
                 };
-                let body = call[..close_pos].to_string();
                 self.held_text = call[close_pos + KIMI_CALL_END_MARK.len()..].to_string();
-                self.dsml_text = None;
-                match KimiToolCallParser::new().parse(&body, &self.allowed_tools) {
+                match KimiToolCallParser::new().parse(&call[..close_pos], &self.allowed_tools) {
                     Ok(parsed) => {
                         self.emitted_calls += 1;
                         debug_assert_eq!(
@@ -100,14 +102,9 @@ impl<'a> StructuredAssistantDecoder<'a> {
                         );
                         events.push(StructuredAssistantEvent::ToolCall(parsed));
                     }
-                    // The shipped text-marker arm (DeepSeek's DSML) drops a
-                    // refused body: the markup was consumed into the call
-                    // buffer, so unlike the id-bracket arms there are no
-                    // span TOKENS to release through
-                    // `take_failed_span_text`.
                     Err(e) => {
-                        self.failed = true;
-                        return Err(e);
+                        call.truncate(earlier);
+                        return Err(self.fail_text_span(call, e));
                     }
                 }
                 continue 'scanning;

@@ -161,6 +161,7 @@ fn the_open_context_counts_a_named_depth_and_refuses_it_by_name() {
         CommittedBytes {
             resident: committed.resident,
             slot_cache: committed.slot_cache + mtp.fixed(),
+            ..committed
         }
     );
     assert_eq!(

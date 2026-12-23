@@ -148,6 +148,8 @@ kernel void whisper_softmax_rows_f32(
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     float m_max = shared[0];
+    // Every lane must have read the total before lane 0 reuses shared[0].
+    threadgroup_barrier(mem_flags::mem_threadgroup);
 
     float thread_sum = 0.0;
     for (uint i = lane; i < n; i += lanes) {
@@ -270,6 +272,8 @@ kernel void whisper_layer_norm_f32(
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     float mean = shared[0] / (float)d;
+    // Every lane must have read the total before lane 0 reuses shared[0].
+    threadgroup_barrier(mem_flags::mem_threadgroup);
 
     float var_partial = 0.0;
     for (uint i = lane; i < d; i += lanes) {
@@ -385,6 +389,8 @@ kernel void whisper_attn_step_f32(
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     float inv = 1.0 / shared[0];
+    // Every lane must have read the total before lane 0 reuses shared[0].
+    threadgroup_barrier(mem_flags::mem_threadgroup);
 
     // Weighted value sum. With v_transposed the value lives at [dim, key]
     // so each lane's inner loop is contiguous; the natural [key, dim]

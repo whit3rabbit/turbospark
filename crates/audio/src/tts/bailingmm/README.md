@@ -71,7 +71,9 @@ Cases in `testdata/tts_bailingmm/`:
 - `moe_length/`: stop head silenced; 12 steps (max) with the one-behind
   chunk pipeline and the dropped final tail.
 - `dense_generate/`: the dense variant (`model_type "dense"`, tied head)
-  with a sliding window on the decoder's second layer.
+  with a sliding window on the decoder's second layer. As in the
+  published checkpoints, the LLM is wider than the DiT and `cls_embed`
+  has its reference shape `[1, 1, hidden]`.
 - `voice_clone/`: MoE with a reference-audio prompt latent (one
   alignment unit of audio, 30 latent rows, 15 patch tokens), covering
   `_pad_prompt_waveform`, `encode_latent` with the recorded noise, the
@@ -121,11 +123,15 @@ Generated ids, chunk lengths, stop reasons, and step counts are exact.
   not loaded: the TTS path reads hidden states only. The bailing MoE
   path keeps the shared loader's head handling (its `lm_head` loads
   through the `model.` prefix or the nested `model.lm_head.` spelling).
-- `audio.encoder.cls_embed` is a plain random array in the reference
-  (never a saved parameter, so a checkpoint save drops it and a fresh
-  load would use unseeded noise). The loader accepts its absence and
-  refuses the patch path without it; the fixture pins it as a zero
-  parameter so the traces carry exactly the value the Python run used.
+- `audio.encoder.cls_embed` starts as a random array in the reference.
+  The published checkpoints store it as `[1, 1, hidden]`; the loader also
+  takes a flattened `[1, hidden]` row. It accepts the tensor's absence
+  and refuses the patch path without it; the fixture pins it to zeros so
+  the traces carry exactly the value the Python run used.
+- `cfg < 1e-5` runs the DiT unguided. The reference returns the whole
+  condition + history + patch sequence there and its solver cannot
+  broadcast it; the port keeps the patch rows, which is the limit of the
+  guided formula as the scale goes to zero.
 - The reference's `RotaryEmbedding.inv_freq` (flow DiT and aggregator)
   IS a saved module attribute, so it loads from the checkpoint; when a
   save dropped it, the loader falls back to the classic

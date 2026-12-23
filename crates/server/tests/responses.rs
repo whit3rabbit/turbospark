@@ -189,7 +189,7 @@ async fn an_unknown_input_item_type_is_refused() {
     let response = reqwest::Client::new()
         .post(format!("{base}/v1/responses"))
         .json(&serde_json::json!({
-            "model": "m", "input": [{"type": "reasoning", "summary": []}]
+            "model": "m", "input": [{"type": "web_search_call", "id": "ws_1"}]
         }))
         .send()
         .await
@@ -509,4 +509,70 @@ async fn malformed_request_body_is_rejected() {
         .await
         .unwrap();
     assert!(response.status().is_client_error());
+}
+
+async fn post_with(extra: serde_json::Value) -> reqwest::Response {
+    let tok = load_tokenizer();
+    let base = spawn_server(h_steps(&tok, 50)).await;
+    let mut body = serde_json::json!({
+        "model": "m", "input": "hi", "max_output_tokens": 2, "temperature": 0.0
+    });
+    body.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    reqwest::Client::new()
+        .post(format!("{base}/v1/responses"))
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+}
+
+/// The same refusals `/v1/chat/completions` gives, streaming or not.
+#[tokio::test]
+async fn a_strict_schema_and_extra_choices_are_refused() {
+    let format = |strict: bool| {
+        serde_json::json!({"format": {
+            "type": "json_schema", "name": "a", "strict": strict, "schema": {}
+        }})
+    };
+    for stream in [false, true] {
+        for (extra, needle) in [
+            (serde_json::json!({"text": format(true)}), "strict=true"),
+            (serde_json::json!({"n": 2}), "n greater than 1"),
+        ] {
+            let mut extra = extra;
+            extra["stream"] = stream.into();
+            let response = post_with(extra.clone()).await;
+            assert_eq!(response.status(), 400, "{extra}");
+            let text = response.text().await.unwrap();
+            assert!(text.contains(needle), "{extra}: {text}");
+        }
+    }
+    let response = post_with(serde_json::json!({"n": 1})).await;
+    assert_eq!(response.status(), 200);
+    assert!(response.headers().get("x-anyllm-degradation").is_none());
+
+    let response =
+        post_with(serde_json::json!({"text": format(false), "store": true, "logit_bias": {}}))
+            .await;
+    assert_eq!(response.status(), 200);
+    let header = response.headers()["x-anyllm-degradation"].to_str().unwrap();
+    for field in ["store", "response_format", "logit_bias"] {
+        assert!(header.contains(field), "{header}");
+    }
+}
+
+/// A client that serializes every unset option as null gets the answer it
+/// would have had without them.
+#[tokio::test]
+async fn null_options_are_absent_options() {
+    let response = post_with(serde_json::json!({
+        "previous_response_id": null, "top_p": null, "stop": null, "tool_choice": null,
+        "top_k": null, "reasoning_effort": null, "reasoning": null, "text": null,
+        "top_logprobs": null
+    }))
+    .await;
+    assert_eq!(response.status(), 200);
+    assert!(response.headers().get("x-anyllm-degradation").is_none());
 }

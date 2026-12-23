@@ -8,7 +8,7 @@ The GGUF repack walk: takes a parsed `GgufHeader` plus a `RangeSource` and produ
 - `write_gguf_install_streamed` [mod.rs:write_gguf_install_streamed]: streamed install write with no resume (no provenance)
 - `write_gguf_install_streamed_resumable` [mod.rs:write_gguf_install_streamed_resumable]: streamed write that adopts leftover expert layers when provenance matches
 - `ResumeProvenance` [resume.rs:ResumeProvenance]: repo + 40-hex commit + file identity; `new` returns `None` for non-hex commits
-- `GgufRepackError` [types.rs:GgufRepackError]: Config/Header/Name/Download/Writer wrappers plus UnsupportedFamily, UnsupportedType, ShapeMismatch, MissingTensor, Io
+- `GgufRepackError` [types.rs:GgufRepackError]: Config/Header/Name/Download/Writer wrappers plus UnsupportedFamily, UnsupportedType, ShapeMismatch, MissingTensor, Manifest, Io
 - `GgufRepackOutput` [types.rs:GgufRepackOutput]: arch, resident specs, layers, expert stride, ignored notes, lossy BF16 narrowing counts
 - `dtype_tag_for_ggml_type` [types.rs:dtype_tag_for_ggml_type]: ggml type id to `.gturbo` resident dtype tag, `None` if unsupported
 - `FUSED_GATE_FIRST` [types.rs:FUSED_GATE_FIRST]: fused `ffn_gate_up_exps` halves are gate then up
@@ -32,9 +32,10 @@ The GGUF repack walk: takes a parsed `GgufHeader` plus a `RangeSource` and produ
 - `logical_shape` panics when a dim exceeds `u32::MAX` rather than truncate [types.rs:logical_shape]
 - LFM3 `rope_freqs.weight` is required, F32, and must be exactly 1.0 over the rotated pairs and >= 1e29 over the rest, checked before any byte is written [rope_freqs.rs:verify_plan]
 - Gemma 4 `rope_freqs.weight` gets the same by-value check when present but is not required: its partial factor comes from the family baseline [rope_freqs.rs:verify_plan]
-- MiniMax router and correction bias must be F32 and are kept FP32 raw; other families' F32 router tensors become INT8 affine, other F32 becomes BF16 [plan.rs:classify] [transcode.rs:transcode_f32]
+- MiniMax router and correction bias must be F32 and are kept FP32 raw; other families' F32 and F16 router tensors become INT8 affine, other F32 and F16 becomes BF16 (Qwen4Exp's F16 is always BF16) [plan.rs:classify] [transcode.rs:widen_f16] [transcode.rs:transcode_f32]
 - V-head de-tiling (Qwen GDN families) and Llama q/k rotary row unpermute are applied to resident tensors; V/K head counts must divide evenly [conventions.rs:apply_source_convention] [conventions.rs:needs_rotary_unpermute]
 - Qwen4Exp QSA indexer parts must be BF16 with exact shapes and are concatenated into one `index_qk_proj` entry [transcode.rs:resident_entries]
+- The manifest quant block is checked by the loader's own rule from the header, before any weight is read, by the walk and the catalog probe [mod.rs:gguf_plan_refusal]
 - Manifest slots for absent components fall back to the attention type; MiniMax router is raw FP32 [manifest.rs:gguf_manifest_quant]
 - Qwen4Exp PLE table must be an inline row type `model_io::ngram_inline_row_type` lists (IQ4_NL, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, F16, BF16, F32), copied unchanged, with row/shard/hash-array lengths consistent, and the written header is re-read through the model-io loader [ngram.rs:write_gguf_ngram_table]
 

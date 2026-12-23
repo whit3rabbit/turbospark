@@ -126,9 +126,7 @@ impl StructuredAssistantDecoder<'_> {
     pub(super) fn finish_inkling2(
         &mut self,
     ) -> Result<Vec<StructuredAssistantEvent>, ToolCallParserError> {
-        if self.tool_tokens.is_some() {
-            return Err(ToolCallParserError::Malformed);
-        }
+        self.refuse_open_span()?;
         let held = std::mem::take(&mut self.label);
         Ok(if self.inkling2_header && !held.is_empty() {
             vec![StructuredAssistantEvent::Content(held)]

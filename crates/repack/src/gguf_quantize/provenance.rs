@@ -74,23 +74,30 @@ pub struct Provenance {
     pub output_sha256: String,
 }
 
-fn hash(path: &Path) -> Result<String, String> {
-    model_io::hash_file(path, 4 << 20).map_err(|e| format!("{}: {e}", path.display()))
-}
-
-fn record_input(role: &str, path: &Path, hf: Option<HfFile>) -> Result<InputRecord, String> {
+/// `Ok(None)` when `cancelled` answered true partway through the hash.
+fn record_input(
+    role: &str,
+    path: &Path,
+    hf: Option<HfFile>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<InputRecord>, String> {
+    let hash = model_io::hash_file_observed(path, 4 << 20, |_| !cancelled())
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let Some(sha256) = hash else {
+        return Ok(None);
+    };
     let size = std::fs::metadata(path)
         .map_err(|e| format!("{}: {e}", path.display()))?
         .len();
-    Ok(InputRecord {
+    Ok(Some(InputRecord {
         role: role.to_string(),
         file_name: path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
         size,
-        sha256: hash(path)?,
+        sha256,
         hf,
-    })
+    }))
 }
 
 impl Provenance {
@@ -99,12 +106,28 @@ impl Provenance {
         inputs: &[(&str, &Path, Option<HfFile>)],
         output: &Path,
     ) -> Result<Provenance, String> {
+        Ok(Self::record_cancellable(inputs, output, &|| false)?
+            .expect("a record nobody cancels finishes"))
+    }
+
+    /// [`Self::record`], asking `cancelled` as it hashes: the files can be tens
+    /// of gigabytes. `Ok(None)` when it answered true.
+    pub fn record_cancellable(
+        inputs: &[(&str, &Path, Option<HfFile>)],
+        output: &Path,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Provenance>, String> {
         let mut recs = Vec::new();
         for (role, path, hf) in inputs {
-            recs.push(record_input(role, path, hf.clone())?);
+            match record_input(role, path, hf.clone(), cancelled)? {
+                Some(record) => recs.push(record),
+                None => return Ok(None),
+            }
         }
-        let out = record_input("output", output, None)?;
-        Ok(Provenance {
+        let Some(out) = record_input("output", output, None, cancelled)? else {
+            return Ok(None);
+        };
+        Ok(Some(Provenance {
             schema: SCHEMA,
             tool: format!(
                 "turbospark-repack {} gguf_quantize",
@@ -118,7 +141,7 @@ impl Provenance {
             output_file_name: out.file_name,
             output_size: out.size,
             output_sha256: out.sha256,
-        })
+        }))
     }
 
     pub fn to_json(&self) -> String {
@@ -278,8 +301,16 @@ pub fn check_freshness(p: &Provenance, hub: &dyn Hub) -> Vec<Finding> {
         .collect()
 }
 
+/// Written beside `path` and renamed, so a full disk cannot leave half a record.
 pub fn write_provenance(path: &Path, p: &Provenance) -> Result<(), String> {
-    std::fs::write(path, p.to_json()).map_err(|e| format!("{}: {e}", path.display()))
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".partial");
+    std::fs::write(&partial, p.to_json())
+        .and_then(|()| std::fs::rename(&partial, path))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&partial);
+            format!("{}: {e}", path.display())
+        })
 }
 
 pub fn read_provenance(path: &Path) -> Result<Provenance, String> {

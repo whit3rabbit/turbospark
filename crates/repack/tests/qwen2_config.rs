@@ -73,3 +73,70 @@ fn refuses_non_qwen2_model_types() {
         .to_string();
     assert!(error.contains("qwen36"), "{error}");
 }
+
+/// 4097 only: without the cap a larger count aborts the test process.
+#[test]
+fn an_absurd_layer_count_is_refused() {
+    let mut config: serde_json::Value = serde_json::from_str(&config_json()).unwrap();
+    config["num_hidden_layers"] = serde_json::json!(4097);
+    let error = parse_qwen2_config(&config.to_string())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("4096"), "{error}");
+}
+
+/// Scaled frequencies rotate every token differently, and the shared flow
+/// binds none, so such a config would decode fluently and wrong.
+#[test]
+fn refuses_rope_scaling_the_flow_does_not_apply() {
+    for (key, value) in [
+        (
+            "rope_scaling",
+            serde_json::json!({"type": "yarn", "factor": 4.0,
+                               "original_max_position_embeddings": 32768}),
+        ),
+        (
+            "rope_scaling",
+            serde_json::json!({"rope_type": "yarn", "factor": 4.0}),
+        ),
+        (
+            "rope_scaling",
+            serde_json::json!({"type": "linear", "factor": 2.0}),
+        ),
+        ("rope_scaling", serde_json::json!({"rope_type": "longrope"})),
+        ("rope_scaling", serde_json::json!({"rope_type": 7})),
+        ("rope_scaling", serde_json::json!("yarn")),
+        (
+            "rope_parameters",
+            serde_json::json!({"rope_type": "yarn", "rope_theta": 1.0e6}),
+        ),
+    ] {
+        let mut config: serde_json::Value = serde_json::from_str(&config_json()).unwrap();
+        config[key] = value.clone();
+        let error = parse_qwen2_config(&config.to_string())
+            .map(|_| ())
+            .expect_err(&format!("{key} {value} was accepted"))
+            .to_string();
+        assert!(error.contains(key), "{key} {value}: {error}");
+    }
+}
+
+/// The plain spellings, and `dynamic`: `mlx-community/InternVL3-1B-4bit` is a
+/// gated install whose published text config declares exactly the last value.
+#[test]
+fn accepts_rope_scaling_that_is_plain_inside_the_trained_window() {
+    for value in [
+        serde_json::Value::Null,
+        serde_json::json!({"rope_type": "default"}),
+        serde_json::json!({"type": "mrope", "mrope_section": [16, 24, 24]}),
+        serde_json::json!({"factor": 2.0, "rope_type": "dynamic", "type": "dynamic"}),
+    ] {
+        let mut config: serde_json::Value = serde_json::from_str(&config_json()).unwrap();
+        config["rope_scaling"] = value.clone();
+        assert_eq!(
+            parse_qwen2_config(&config.to_string()).expect("parses"),
+            model_io::qwen2_5_7b(),
+            "{value}"
+        );
+    }
+}

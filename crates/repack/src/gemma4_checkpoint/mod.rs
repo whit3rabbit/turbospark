@@ -158,7 +158,22 @@ pub fn write_gemma4_install_streamed(
     model_id: &str,
     shards: &Gemma4Shards<'_>,
     quant: &Gemma4Quant,
+    progress: impl FnMut(&str),
+) -> Result<(), Box<dyn std::error::Error>> {
+    write_gemma4_install_streamed_then(dir, arch, model_id, shards, quant, progress, |_| Ok(()))
+}
+
+/// [`write_gemma4_install_streamed`] with a last step for the files the walk
+/// does not write. `finish` gets the staged install, before it is published:
+/// if it fails, `dir` keeps its old install and its download cache.
+fn write_gemma4_install_streamed_then(
+    dir: &Path,
+    arch: &ArchConfig,
+    model_id: &str,
+    shards: &Gemma4Shards<'_>,
+    quant: &Gemma4Quant,
     mut progress: impl FnMut(&str),
+    finish: impl FnOnce(&Path) -> Result<(), Box<dyn std::error::Error>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Before the new staging directory: what an interrupted attempt left can
     // be as large as the model, and this one needs the space.
@@ -174,6 +189,7 @@ pub fn write_gemma4_install_streamed(
         None,
         &mut progress,
     )?;
+    finish(&staged.path())?;
     staged.publish(dir)?;
     Ok(())
 }
@@ -769,10 +785,11 @@ pub fn write_flint_install_streamed(
             arch.family.as_str()
         ))));
     }
-    write_gemma4_install_streamed(dir, arch, model_id, shards, quant, progress)?;
-    // The walk applied `crate::flint_rebalance`'s shift to this install; say so.
-    crate::flint_rebalance::record_shift(dir, crate::flint_rebalance::FLINT_SWIGLU_SHIFT)?;
-    Ok(())
+    write_gemma4_install_streamed_then(dir, arch, model_id, shards, quant, progress, |staged| {
+        // The walk applied `crate::flint_rebalance`'s shift to this install; say so.
+        crate::flint_rebalance::record_shift(staged, crate::flint_rebalance::FLINT_SWIGLU_SHIFT)?;
+        Ok(())
+    })
 }
 
 /// Unlimited-OCR-2 install write through the shared MLX checkpoint walk.
@@ -798,10 +815,13 @@ pub fn write_unlimited_ocr2_install_streamed(
             arch.family.as_str()
         ))));
     }
-    write_gemma4_install_streamed(dir, arch, model_id, shards, quant, progress)?;
-    crate::unlimited_ocr2_tower::write_unlimited_ocr2_tower(dir, headers, shards)?;
-    model_io::DashConfig::write_sidecar(dir, sparse).map_err(Gemma4Error::Config)?;
-    Ok(())
+    // Here as well as in the tower writer, which runs after the whole trunk.
+    crate::unlimited_ocr2_tower::projector_is_packed(shards, quant)?;
+    write_gemma4_install_streamed_then(dir, arch, model_id, shards, quant, progress, |staged| {
+        crate::unlimited_ocr2_tower::write_unlimited_ocr2_tower(staged, headers, shards, quant)?;
+        model_io::DashConfig::write_sidecar(staged, sparse).map_err(Gemma4Error::Config)?;
+        Ok(())
+    })
 }
 
 /// Plain dense `qwen3` install write through the shared MLX checkpoint walk.

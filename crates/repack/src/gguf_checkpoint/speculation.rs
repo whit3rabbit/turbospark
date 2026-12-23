@@ -61,12 +61,13 @@ impl GgufSpeculation {
 }
 
 /// The resident dtype the walk stores a dense `qwen35` tensor at. Mirrors
-/// `transcode::resident_entries` for this family: F32 narrows to raw BF16
+/// `transcode::resident_entries` for this family: F32 and F16 become raw BF16
 /// (the family has no INT8 transcode targets), a K-quant `ssm_out` is
 /// re-encoded to Q8_0, and every other type keeps its block type.
 /// `predicted_dtypes_match_the_walk` holds the two together.
 fn stored_dtype(canonical: &str, ggml_type: u32, arch: &ArchConfig) -> Option<u8> {
-    if ggml_type == 0 {
+    // F32 and F16.
+    if matches!(ggml_type, 0 | 1) {
         return Some(crate::resident_writer::DTYPE_BF16);
     }
     if gdn_out_proj_needs_q8_0_requant(canonical, ggml_type, arch) {
@@ -255,5 +256,29 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
         assert!(checked > 40, "compared only {checked} tensors");
+    }
+
+    /// The fixture has no F16 tensor, so the F16 arm gets its own comparison.
+    #[test]
+    fn an_f16_verify_matrix_is_predicted_as_the_walk_writes_it() {
+        let (_, mut header, arch) = fixture(true);
+        let name = "blk.2.ffn_up.weight";
+        header.tensors.get_mut(name).unwrap().ggml_type = 1;
+        assert_eq!(
+            gguf_speculation(&header, &arch),
+            Some(GgufSpeculation::Available)
+        );
+
+        let (file, _) = crate::GgufBuilder::new()
+            .tensor(name, 1, &[32, 2], vec![0; 128])
+            .build();
+        let one = parse_gguf_header(&file, GGUF_DEFAULT_MAX_HEADER_BYTES).expect("parse");
+        let source = MemoryRangeSource::new(&file);
+        let (entries, _) =
+            super::super::transcode::resident_entries(&one, &source, &arch, &[name]).expect("walk");
+        let [crate::ResidentEntrySpec::Raw(spec)] = &entries[..] else {
+            panic!("expected one raw entry, got {entries:?}");
+        };
+        assert_eq!(stored_dtype(&spec.name, 1, &arch), Some(spec.dtype));
     }
 }

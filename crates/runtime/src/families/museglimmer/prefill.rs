@@ -71,7 +71,11 @@ impl RealForwardRunner {
         prompt_ends: bool,
     ) -> Result<(), RealForwardError> {
         foundation::engaged!("dflash_chunked_prefill");
-        self.prefill_chunk_real_muse_inner(tokens, start_position, logits, Some(prompt_ends))
+        self.prefill_chunk_is_final = prompt_ends;
+        let result =
+            self.prefill_chunk_real_muse_inner(tokens, start_position, logits, Some(prompt_ends));
+        self.prefill_chunk_is_final = true;
+        result
     }
 
     /// `prime` is `None` for a plain chunk, else whether it ends the prompt.
@@ -381,7 +385,9 @@ impl RealForwardRunner {
         self.phases.final_wait_nanos += t_wait.elapsed().as_nanos() as u64;
         self.kv.advance_by(m);
 
-        let skip_head = !want_head;
+        // A chunk that does not end the prompt still runs the head on its last
+        // token, and the capture wants the prompt's.
+        let skip_head = !want_head || !self.prefill_chunk_is_final;
         let last_position = start_position + m - 1;
         if let Some(capture) = self.resid_capture.as_mut() {
             capture.record_pass(last_position, skip_head);

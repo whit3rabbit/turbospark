@@ -37,10 +37,12 @@ tables loaded from the checkpoint, and the shared BigVGAN vocoder.
 - `prefix.rs`: the T2S prefix (`prefix.py`) - the text projector
   (`silu(fc1(embed))` -> fc2 -> learned positions) and the ECAPA speaker
   encoder over the w2v condition vector: block TDNN, three SE-Res2Net
-  blocks (chunk 0 passes through, chunk 1 runs its conv WITHOUT the
+  blocks at dilations 2, 3 and 4 (chunk 0 passes through, chunk 1 runs its conv WITHOUT the
   running add, chunks 2+ add the previous output; the block TDNNs end in
   relu), frame-wise MFA concat (`axis=2`, not whole-tensor blocks),
-  attentive statistics pooling (relu before the tanh), and the fc head.
+  attentive statistics pooling (relu before the tanh, one softmax over
+  time per channel), and the fc head. Kernel sizes and inner widths come
+  from the tensor shapes and are checked against each other at load.
 - `t2s.rs`: the GPT-2 decoder (`t2s.py`): semantic embedding + learned
   positions over GPT-2 blocks with fused Conv1D `[in, out]` weights,
   causal prefill + KV-cache steps (row t of a multi-row pass attends
@@ -49,7 +51,7 @@ tables loaded from the checkpoint, and the shared BigVGAN vocoder.
   `_sample` filter chain (sign-aware repetition penalty over the
   generated set, temperature, kth-value top-k, descending-cumulative
   top-p returning vocabulary-order probabilities). The categorical draw
-  uses the crate-local threefry RNG; greedy argmax is the
+  uses the crate-local threefry RNG with a new key per token; greedy argmax is the
   fixture-verified path. `generate` re-passes `[prefix, scodes]` for the
   LM latent (`hful[:, 1 + Tt:-2]`).
 - `s2a.rs`: the S2A flow-matching estimator (`s2a.py`): code embedding +
@@ -72,7 +74,14 @@ tables. The reference reads `w2v_stats.npz` and `fbank_filters.npz`
 with `np.load`; the port opens the same-key safetensors copies the
 conversion writes (`w2v_stats.safetensors`, `fbank_filters.safetensors`).
 The vocoder is the shared
-[`codec::bigvgan`](../../codec/bigvgan) port.
+[`codec::bigvgan`](../../codec/bigvgan) port, which also loads this
+checkpoint's folded torch-layout weights.
+
+The released `config.json` states no geometry. The table lengths (text
+vocabulary, both position tables, the S2A codebook and rope table), the
+speaker encoder widths and the S2A feed-forward width are read from the
+tensors, as the reference does. The remaining widths are the config
+defaults, checked against the tensors.
 
 ## Reference quirks kept
 
@@ -121,6 +130,12 @@ end to end, the port f32); prefix embeddings 7.2e-7, text embeddings
 solved mel 1.7e-5 against 1e-4; waveform 6.1e-7 relative against a
 1e-5 relative gate; the sampled distribution mass 7.5e-9 against 2e-6.
 
+`published/`, from `tools/gen_confucius4_published_fixtures.py`, has the
+tensor layout of the released files at small widths, every width
+different: the speaker encoder with kernels 5 and 3, a 3x S2A feed
+forward with a 2-D `conv1`, and folded BigVGAN weights. The pipeline case
+cannot see those, because it was drawn at one width with kernel 1.
+
 Mutation notes from bring-up (each was a real bug the gates caught):
 dropping the causal prefill mask, the `zip`-based bias add (row 0
 only), the `sqrt(2/pi)` gelu coefficient, the silu-before-fc1 text
@@ -129,13 +144,19 @@ the SE gate relu, the CAMPPlus strided-shortcut padding, the CAM
 dilated-conv tap order, the segment-pool divisor, and the fixture
 `weight_g = 1` fold all move their gates far past the frozen values.
 
-Rust gates: `cargo test -p turbospark-audio --lib confucius4` (6 tests).
+Rust gates: `cargo test -p turbospark-audio --lib confucius4`. The ignored
+`the_released_checkpoint_opens` test loads a converted checkpoint from
+`TURBOSPARK_CONFUCIUS4_DIR`.
 
 ## Open items
 
 - Real-checkpoint gate not run (fixtures are seeded tiny instances);
   the multilingual Confucius4 checkpoint path is the recorded open
   item.
+  Zero-filled files with the released float tensor names and shapes do
+  open, which checks the geometry only.
+- The int8 tensors of `mlx-community/Confucius4-TTS-mlx` (`quant_bits` 8,
+  in the T2S and w2v-bert files) are not read; use the float weights.
 - Sampling is exercised only through the greedy argmax trajectory and
   the pinned single-call `_sample` distribution; a seeded non-greedy
   end-to-end run is not pinned.

@@ -123,8 +123,8 @@ impl Idefics3Params {
                 ),
             ));
         }
-        if params.std.contains(&0.0) {
-            return Err(bad("image_std", "zero".into()));
+        if params.std.iter().any(|&s| s <= 0.0) {
+            return Err(bad("image_std", "every entry must be positive".into()));
         }
         Ok(params)
     }
@@ -371,6 +371,11 @@ mod tests {
             ("\"max_image_size\"", "\"other\""),
             ("\"size\"", "\"other\""),
             ("\"resample\": 1", "\"resample\": 3"),
+            // The normalization divides by it.
+            (
+                "\"image_std\": [0.5, 0.5, 0.5]",
+                "\"image_std\": [0.5, -0.5, 0.5]",
+            ),
         ] {
             let broken = SMOL.replace(from, to);
             assert!(

@@ -52,6 +52,202 @@ fn quantize(options: &str) -> (c_int, String) {
 #[cfg(target_os = "macos")]
 mod macos {
     use super::*;
+    use std::os::raw::c_void;
+    use std::path::Path;
+    use std::sync::{Mutex, MutexGuard};
+    use turbospark_ffi::TS_INSTALL_BYTES;
+
+    /// The run slot is process-wide, so every test that starts a run, or asks
+    /// whether one is active, holds this.
+    fn serial() -> MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    const TENSORS: [&str; 2] = ["blk.0.ffn_up.weight", "blk.1.ffn_up.weight"];
+    const ROWS: u64 = 8;
+
+    /// A two-tensor F32 GGUF of `[256, 8]` rows. Every value is one of seven,
+    /// so blocks are full of equal values and the IQ1 tie order matters.
+    fn write_source(path: &Path) {
+        let string = |out: &mut Vec<u8>, s: &str| {
+            out.extend((s.len() as u64).to_le_bytes());
+            out.extend(s.as_bytes());
+        };
+        let bytes = 256 * ROWS * 4;
+        let mut out = b"GGUF".to_vec();
+        out.extend(3u32.to_le_bytes());
+        out.extend((TENSORS.len() as u64).to_le_bytes());
+        out.extend(1u64.to_le_bytes());
+        string(&mut out, "general.architecture");
+        out.extend(8u32.to_le_bytes());
+        string(&mut out, "llama");
+        for (index, name) in TENSORS.iter().enumerate() {
+            string(&mut out, name);
+            out.extend(2u32.to_le_bytes());
+            out.extend(256u64.to_le_bytes());
+            out.extend(ROWS.to_le_bytes());
+            out.extend(0u32.to_le_bytes());
+            out.extend((index as u64 * bytes).to_le_bytes());
+        }
+        out.resize(out.len().div_ceil(32) * 32, 0);
+        let mut state = 7u32;
+        for _ in 0..256 * ROWS * TENSORS.len() as u64 {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let step = (state >> 16) % 7;
+            out.extend((step as f32 - 3.0).to_le_bytes());
+        }
+        std::fs::write(path, out).unwrap();
+    }
+
+    /// A legacy `.dat` importance matrix for [`write_source`]'s tensors. A
+    /// third of the columns count for nothing, so where an equal value with
+    /// no weight lands is decided by the tie order alone.
+    fn write_imatrix(path: &Path) {
+        let mut out = (TENSORS.len() as i32).to_le_bytes().to_vec();
+        for name in TENSORS {
+            out.extend((name.len() as i32).to_le_bytes());
+            out.extend(name.as_bytes());
+            out.extend(1i32.to_le_bytes());
+            out.extend(256i32.to_le_bytes());
+            for column in 0..256 {
+                out.extend(((column % 3 * 2) as f32).to_le_bytes());
+            }
+        }
+        std::fs::write(path, out).unwrap();
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = absent(tag);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Runs the entry point, calling `on_bytes(done, total)` from its progress
+    /// callback.
+    fn run(options: &serde_json::Value, mut on_bytes: impl FnMut(u64, u64)) -> (c_int, String) {
+        unsafe extern "C" fn relay(
+            userdata: *mut c_void,
+            kind: c_int,
+            _text: *const c_char,
+            _len: usize,
+            done: u64,
+            total: u64,
+        ) {
+            if kind == TS_INSTALL_BYTES {
+                let on_bytes = &mut *(userdata as *mut &mut dyn FnMut(u64, u64));
+                on_bytes(done, total);
+            }
+        }
+        let mut on_bytes: &mut dyn FnMut(u64, u64) = &mut on_bytes;
+        let options = c(&options.to_string());
+        let mut out: *mut c_char = ptr::null_mut();
+        let status = unsafe {
+            ts_quantize_gguf(
+                options.as_ptr(),
+                Some(relay),
+                &mut on_bytes as *mut &mut dyn FnMut(u64, u64) as *mut c_void,
+                &mut out,
+            )
+        };
+        if status != abi::TS_OK {
+            assert!(out.is_null());
+            return (status, last_error());
+        }
+        let text = unsafe { CStr::from_ptr(out) }.to_str().unwrap().to_string();
+        unsafe { ts_string_free(out) };
+        (status, text)
+    }
+
+    /// After the last batch comes the SHA-256 of every input and the output,
+    /// which is most of a big run's tail. A cancel there used to be ignored.
+    #[test]
+    fn a_cancel_during_the_provenance_hashes_leaves_no_file() {
+        let _serial = serial();
+        let dir = scratch("late_cancel");
+        let (src, dst) = (dir.join("in.gguf"), dir.join("out.gguf"));
+        write_source(&src);
+        let options =
+            serde_json::json!({"source": src, "destination": dst, "recipe": "q8_0", "threads": 1});
+        let mut cancelled = 0;
+        let (status, message) = run(&options, |done, total| {
+            if done == total {
+                cancelled = unsafe { ts_quantize_cancel() };
+            }
+        });
+        assert_eq!(cancelled, 1, "the run was over before the cancel");
+        assert_eq!(status, abi::TS_ERR_CANCELLED, "{message}");
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["in.gguf"], "a cancelled run left files");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The provenance file is a note beside the result. Failing to write it
+    /// must not report a finished multi-gigabyte quantization as failed.
+    #[test]
+    fn a_provenance_file_that_cannot_be_written_keeps_the_output() {
+        let _serial = serial();
+        let dir = scratch("no_provenance");
+        let (src, dst) = (dir.join("in.gguf"), dir.join("out.gguf"));
+        write_source(&src);
+        // A folder where the file would go.
+        std::fs::create_dir(dir.join("out.gguf.provenance.json")).unwrap();
+        let options = serde_json::json!({"source": src, "destination": dst, "recipe": "q8_0"});
+        let (status, text) = run(&options, |_, _| {});
+        assert_eq!(status, abi::TS_OK, "{text}");
+        assert!(dst.is_file());
+        let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert!(report["provenancePath"].is_null(), "{report}");
+        let why = report["provenanceError"]
+            .as_str()
+            .expect("names the reason");
+        assert!(why.contains("out.gguf.provenance.json"), "{why}");
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            3,
+            "a partial file"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The tie order is process-wide. A second call that is refused as busy
+    /// must not switch it for the rest of the run in progress.
+    #[test]
+    fn a_refused_second_run_does_not_change_the_tie_order_of_the_first() {
+        let _serial = serial();
+        let dir = scratch("tie_order");
+        let (src, imatrix) = (dir.join("in.gguf"), dir.join("im.dat"));
+        write_source(&src);
+        write_imatrix(&imatrix);
+        let options = |name: &str, order: &str| {
+            serde_json::json!({
+                "source": src, "destination": dir.join(name), "recipe": "iq1_s",
+                "imatrix": imatrix, "iq1TieOrder": order, "provenance": false, "threads": 1,
+            })
+        };
+        for order in ["stable", "apple"] {
+            let (status, message) = run(&options(order, order), |_, _| {});
+            assert_eq!(status, abi::TS_OK, "{message}");
+        }
+        let read = |name: &str| std::fs::read(dir.join(name)).unwrap();
+        assert!(read("stable") != read("apple"), "the fixture has no ties");
+
+        let mut second = None;
+        let (status, message) = run(&options("interrupted", "apple"), |_, _| {
+            second.get_or_insert_with(|| run(&options("refused", "stable"), |_, _| {}).0);
+        });
+        assert_eq!(status, abi::TS_OK, "{message}");
+        assert_eq!(second, Some(abi::TS_ERR_BUSY));
+        assert!(
+            read("interrupted") == read("apple"),
+            "the order was switched"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn null_arguments_are_refused() {
@@ -140,6 +336,7 @@ mod macos {
     /// parallel `cancel` could see 1.
     #[test]
     fn a_missing_source_fails_cleanly_and_cancel_then_has_nothing_to_stop() {
+        let _serial = serial();
         let dst = absent("missing_src_dst");
         let _ = std::fs::remove_file(&dst);
         let opts = serde_json::json!({

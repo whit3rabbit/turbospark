@@ -707,6 +707,17 @@ fn resolve_ple_layer(arch: &ArchConfig) -> Result<Option<usize>, RealForwardErro
     if !arch.ple.is_active() {
         return Ok(None);
     }
+    // The conv's four taps sit `ngram_size` rows apart, so its kernel shifts
+    // and writes `3 * ngram_size` rows of a fixed tail. Divided rather than
+    // multiplied, because the manifest's value could overflow the product.
+    if arch.ple.ngram_size > (PLE_CONV_HISTORY / 3) as i64 {
+        return unsupported(format!(
+            "arch.ple declares ngram_size {}, but this flow keeps {PLE_CONV_HISTORY} rows of \
+             conv history, enough for {}",
+            arch.ple.ngram_size,
+            PLE_CONV_HISTORY / 3
+        ));
+    }
     let ple_layers = arch.ple.layer_indices();
     let [ple_layer_signed] = ple_layers[..] else {
         return unsupported(format!(
@@ -1363,6 +1374,21 @@ impl RealQwen4State {
                         arch.ple.ngram_heads()
                     ));
                 }
+                // `ple_ngram_rows` asserts these lengths against the config's n-gram
+                // and head counts, so a mismatch would panic on every token.
+                let heads = arch.ple.ngram_heads() as usize;
+                let declared = (
+                    ngram_layout.multipliers.len(),
+                    ngram_layout.head_vocab_sizes.len(),
+                    ngram_layout.head_offsets.len(),
+                );
+                if declared != (arch.ple.ngram_size as usize, heads, heads) {
+                    return unsupported(format!(
+                        "ngram_table/header.json declares {} multipliers, {} head sizes and {} \
+                         head offsets, but arch.ple has ngram_size {} and {heads} heads",
+                        declared.0, declared.1, declared.2, arch.ple.ngram_size
+                    ));
+                }
                 // Decode refuses token ids at or past `vocab_size`, but the context
                 // also holds `eos_token_id` from config, so the hash must fit for the
                 // larger of the two. Refusing here beats `ple_ngram_rows`'s per-token
@@ -1742,6 +1768,25 @@ mod ple_layer_tests {
                 assert!(detail.contains("exactly one"), "{detail}")
             }
             other => panic!("expected Unsupported, got {other:?}"),
+        }
+    }
+
+    /// The conv tail holds three dilations of the checkpoint's 3-gram, and
+    /// the kernel writes past it for a longer one. The last size wraps to 2
+    /// when tripled.
+    #[test]
+    fn an_ngram_the_history_cannot_hold_is_refused() {
+        let wraps = 6_148_914_691_236_517_206;
+        for (ngram_size, fits) in [(2, true), (3, true), (4, false), (5, false), (wraps, false)] {
+            let mut arch = qwen4_arch();
+            arch.ple.ngram_size = ngram_size;
+            match resolve_ple_layer(&arch) {
+                Ok(Some(_)) if fits => {}
+                Err(RealForwardError::Unsupported(detail)) if !fits => {
+                    assert!(detail.contains("ngram_size"), "{detail}")
+                }
+                other => panic!("ngram_size {ngram_size}: {other:?}"),
+            }
         }
     }
 

@@ -565,7 +565,12 @@ fn hidden_special_ids(tokenizer: &Tokenizer) -> BTreeSet<i32> {
         .collect()
 }
 
-/// Reads a `tokenizer.json` with the BPE word cache off.
+/// Reads a `tokenizer.json` with the BPE word cache off and the file's own
+/// truncation and padding cleared.
+///
+/// Both are training leftovers that change what `encode` returns: a
+/// `max_length` (simplescaling/s1.1-32B ships 20000) silently drops the end of
+/// a long prompt, generation prompt included, and caps its token count.
 ///
 /// `tokenizers` keeps that cache in a thread local keyed by model instance and
 /// never removes a dropped instance's entries, so every model reload left up to
@@ -574,6 +579,8 @@ fn hidden_special_ids(tokenizer: &Tokenizer) -> BTreeSet<i32> {
 /// the cache only skips repeating the merge of a word.
 fn read_tokenizer(path: &Path) -> Result<Tokenizer, tokenizers::Error> {
     let mut tokenizer = Tokenizer::from_file(path)?;
+    tokenizer.with_padding(None);
+    tokenizer.with_truncation(None)?;
     // The model is reachable only by shared reference, hence the copy.
     let uncached = match tokenizer.get_model() {
         ModelWrapper::BPE(bpe) => {
@@ -635,13 +642,10 @@ impl MfTokenizer {
     /// Load the `tokenizer.json` of a text encoder (BERT, XLM-RoBERTa) for
     /// counting tokens. Such a table frames no chat, so no dialect is
     /// probed: the Gemma fallback would demand turn tokens it does not
-    /// have. Every chat token id is [`NO_SUCH_TOKEN_ID`]. The file's own
-    /// truncation and padding are cleared, since both would miscount.
+    /// have. Every chat token id is [`NO_SUCH_TOKEN_ID`].
     pub fn load_for_embeddings(dir: &Path) -> Result<Self, TokenizerError> {
         let invalid = |e: tokenizers::Error| TokenizerError::InvalidChatTemplate(e.to_string());
-        let mut tokenizer = read_tokenizer(&dir.join("tokenizer.json")).map_err(invalid)?;
-        tokenizer.with_padding(None);
-        tokenizer.with_truncation(None).map_err(invalid)?;
+        let tokenizer = read_tokenizer(&dir.join("tokenizer.json")).map_err(invalid)?;
         let none = NO_SUCH_TOKEN_ID;
         let resolved = resolve::Resolved {
             bos_id: none,

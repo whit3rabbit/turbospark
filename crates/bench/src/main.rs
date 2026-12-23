@@ -249,6 +249,17 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(2);
         }
         let rate = rate_control_for(power_profile, max_tokens_per_sec);
+        // Refused here for the reason above. Turning speculation off instead,
+        // as the CLI does, would mislabel the arm the other way.
+        if speculative.is_some() && rate.is_active() {
+            eprintln!(
+                "--speculative does not compose with --max-tokens-per-sec or a \
+                 --power-profile other than performance: the speculative loop has no \
+                 pacer and polls no thermal or memory pressure, so the run would be \
+                 uncapped under a header that reports a cap"
+            );
+            return std::process::ExitCode::from(2);
+        }
         return run_model_mode(
             &install_dir,
             case_filter.as_deref(),

@@ -158,10 +158,35 @@ fn decode_validates_books() {
     let model = load_tiny();
     let too_few = vec![vec![0i32; 2]];
     assert!(model.decode(&too_few).is_err());
-    // Out-of-range semantic code (16-entry book).
-    let mut bad = read_codes("rand_codes.npy");
-    bad[0][0] = 99;
-    assert!(model.decode(&bad).is_err());
+}
+
+/// The reference `DownsampleResidualVectorQuantize.decode` clips every code
+/// into its book before the lookup, so one stray code cannot fail a clip.
+#[test]
+fn decode_clips_stray_codes_into_their_books() {
+    let model = load_tiny();
+    let books = model.config.total_books();
+    let semantic_last = model.quantizer.semantic.quantizers[0].codebook_size as i32 - 1;
+    let residual_last = model.quantizer.residual.quantizers[0].codebook_size as i32 - 1;
+    assert_ne!(semantic_last, residual_last);
+    let base = read_codes("rand_codes.npy");
+    for (book, last) in [
+        (0, semantic_last),
+        (1, residual_last),
+        (books - 1, residual_last),
+    ] {
+        for (stray, clipped) in [(last + 1, last), (4095, last), (-1, 0)] {
+            let mut codes = base.clone();
+            codes[book][0] = stray;
+            let got = model.decode(&codes).unwrap();
+            codes[book][0] = clipped;
+            assert_eq!(
+                got,
+                model.decode(&codes).unwrap(),
+                "book {book} code {stray}"
+            );
+        }
+    }
 }
 
 /// Real-checkpoint gate; opt-in via TURBOSPARK_FISH_S1_DAC_MODEL

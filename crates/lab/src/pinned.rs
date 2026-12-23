@@ -691,6 +691,7 @@ mod tests {
             .with_overlay(tweaked)
             .expect("overlay merges");
         assert_eq!(merged.entries().len(), EMBEDDED.len());
+        assert_eq!(merged.entries()[0].settings[0].value, 999);
     }
 
     #[test]

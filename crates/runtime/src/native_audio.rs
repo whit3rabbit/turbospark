@@ -1048,6 +1048,17 @@ fn omnivoice_request<'a>(
     if !r.speed.is_finite() || !(0.5..=2.0).contains(&r.speed) {
         return Err("speed must be 0.5 through 2.0".into());
     }
+    // The audio exists only after every step and the decode, so a text that
+    // cannot fit the output limit is refused here.
+    let frames = audio::tts::omnivoice::pipeline::target_frames(&r.text, r.speed);
+    if frames.saturating_mul(audio::tts::omnivoice::pipeline::SAMPLES_PER_FRAME)
+        > MAX_OUTPUT_SAMPLES
+    {
+        return Err(format!(
+            "text is too long at speed {}: its speech would pass the {MAX_OUTPUT_SAMPLES}-sample output limit; shorten the text or raise the speed",
+            r.speed
+        ));
+    }
     if r.p_w.is_some() || r.t_w.is_some() {
         return Err(
             "p_w and t_w are MegaTTS3 guidance weights; OmniVoice does not take them".into(),
@@ -1254,6 +1265,9 @@ fn ace_step15_request<'a>(
     samples: &'a [f32],
     guided: bool,
 ) -> Result<crate::ace_step15::Request<'a>, String> {
+    if r.caption.len() > 32_768 {
+        return Err("ACE-Step caption must be at most 32768 bytes".into());
+    }
     let source = ace_step15_source(r, samples)?;
     let repaint = ace_step15_repaint(r, source.as_ref())?;
     // A restyle takes its length from the source, so the duration (which a
@@ -1758,7 +1772,10 @@ impl Engine {
                 });
                 Ok(crate::ace_step15::restyle_run_bytes(frames.max(extended)))
             }
+            Self::OmniVoice(_) => Ok(crate::omnivoice::run_bytes(&omnivoice_request(r, samples)?)),
             Self::AceFlash(_) => Ok(crate::ace_flash_song::run_bytes(r.duration_seconds)),
+            Self::QwenMetal(model) => Ok(estimate_run_bytes(r)
+                .saturating_add(model.borrow().clip_cache_bytes(samples.len()))),
             _ => Ok(estimate_run_bytes(r)),
         }
     }
@@ -1859,12 +1876,10 @@ impl Engine {
                     .as_deref()
                     .filter(|s| !s.is_empty() && *s != "auto")
                     .map(qwen_language_name);
-                let t = model.borrow_mut().transcribe_with_details(
-                    samples,
-                    language.as_deref(),
-                    512,
-                    &|| cancel.is_cancelled(),
-                )?;
+                let t =
+                    model
+                        .borrow_mut()
+                        .transcribe_clip(samples, language.as_deref(), &|| cancel.is_cancelled())?;
                 if t.token_logprobs.iter().any(|value| !value.is_finite()) {
                     return Err("Qwen3-ASR returned non-finite token confidence; retry the request or use another model".into());
                 }
@@ -2705,9 +2720,13 @@ fn estimate_run_bytes(request: &AudioRequest) -> u64 {
             .saturating_mul(8)
             .saturating_add(1 << 30),
         AudioTask::Music => {
+            // The engine's own precedence: max_frames wins over the duration,
+            // which the container default always fills.
             let seconds = request
-                .duration_seconds
-                .unwrap_or_else(|| request.max_frames.map(|f| f as f64 / 25.0).unwrap_or(60.0));
+                .max_frames
+                .map(|f| f as f64 / 25.0)
+                .or(request.duration_seconds)
+                .unwrap_or(60.0);
             (2u64 << 30).saturating_add((seconds.ceil() as u64).saturating_mul(64 << 20))
         }
     }
@@ -2728,6 +2747,29 @@ fn admit_memory(additional: u64) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Music 3 generates `max_frames` when it is set and ignores the duration,
+    /// so admission has to size the same job.
+    #[test]
+    fn music_admission_sizes_the_frames_the_engine_generates() {
+        let job = |duration_seconds, max_frames| {
+            estimate_run_bytes(&AudioRequest {
+                task: AudioTask::Music,
+                duration_seconds,
+                max_frames,
+                ..AudioRequest::default()
+            })
+        };
+        let six_minutes = job(Some(360.0), None);
+        assert_eq!(job(Some(10.0), Some(9000)), six_minutes);
+        assert_eq!(job(None, Some(9000)), six_minutes);
+        // The container default fills the duration a JSON job leaves out.
+        let request: AudioRequest =
+            serde_json::from_str(r#"{"task":"music","max_frames":9000}"#).unwrap();
+        assert_eq!(request.duration_seconds, Some(10.0));
+        assert_eq!(estimate_run_bytes(&request), six_minutes);
+        assert!(job(Some(10.0), None) < six_minutes);
+    }
 
     fn omnivoice_base() -> AudioRequest {
         AudioRequest {
@@ -2781,6 +2823,66 @@ mod tests {
         auto.language = Some("auto".into());
         let mapped = omnivoice_request(&auto, &[]).unwrap();
         assert!(mapped.language.is_none());
+    }
+
+    /// The whole utterance is held in memory until it is emitted, so text
+    /// whose audio cannot fit the output limit is refused before any step.
+    #[test]
+    fn omnivoice_refuses_text_past_the_output_limit() {
+        let mut request = omnivoice_base();
+        // 4096 characters is the HTTP limit; at half speed they estimate to
+        // 50,110 frames of 960 samples.
+        request.text = "\u{8bed}".repeat(4096);
+        assert!(omnivoice_request(&request, &[]).is_ok());
+        request.speed = 0.5;
+        let error = omnivoice_request(&request, &[]).err().expect("refused");
+        assert!(error.contains("too long"), "{error}");
+        // Plain English within the byte limit reaches it too.
+        request.speed = 1.0;
+        request.text = "word ".repeat(6_500);
+        let error = omnivoice_request(&request, &[]).err().expect("refused");
+        assert!(error.contains("too long"), "{error}");
+    }
+
+    /// Admission sizes the job from its text, not from a flat reserve.
+    #[test]
+    fn omnivoice_run_reserve_follows_the_text() {
+        let audio = Path::new(env!("CARGO_MANIFEST_DIR")).join("../audio/testdata/tts_omnivoice");
+        let dir = std::env::temp_dir().join(format!("omnivoice-reserve-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("audio_tokenizer")).unwrap();
+        for (from, to) in [
+            ("generate/config.json", "config.json"),
+            ("generate/model.safetensors", "model.safetensors"),
+            ("tiny_tokenizer.json", "tokenizer.json"),
+            ("codec/config.json", "audio_tokenizer/config.json"),
+            (
+                "codec/model.safetensors",
+                "audio_tokenizer/model.safetensors",
+            ),
+        ] {
+            std::fs::copy(audio.join(from), dir.join(to)).unwrap();
+        }
+        let runner =
+            crate::omnivoice::OmniVoiceRunner::open(&dir, crate::omnivoice::Device::Cpu).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let engine = Engine::OmniVoice(std::cell::RefCell::new(Box::new(runner)));
+        let mut request = omnivoice_base();
+        request.text = "hi".into();
+        let short = engine.estimate_run_bytes(&request, &[]).unwrap();
+        request.text = "\u{8bed}".repeat(4096);
+        let long = engine.estimate_run_bytes(&request, &[]).unwrap();
+        // 25,055 frames: the three logit grids alone are 2.4 GB.
+        assert!(short < 1 << 30, "{short}");
+        assert!(long > short + (2 << 30), "{long} against {short}");
+        // A clone also encodes its whole reference: 750 frames of five
+        // 64-channel buffers at the full rate.
+        request.text = "hi".into();
+        request.consent = true;
+        request.reference_sample_rate = Some(24_000);
+        let clone = engine
+            .estimate_run_bytes(&request, &vec![0.1; 30 * 24_000])
+            .unwrap();
+        assert!(clone > short + (800 << 20), "{clone} against {short}");
     }
 
     /// Reads a little-endian f32 `.npy` (the fixture layout the reference
@@ -4229,6 +4331,18 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    /// The model reads 256 caption tokens; the byte limit only bounds the
+    /// work done before that cut.
+    #[test]
+    fn ace_step_caption_size_is_limited() {
+        let mut r = ace_base();
+        r.caption = "a".repeat(32_768);
+        assert!(ace_step15_request(&r, &[], false).is_ok());
+        r.caption.push('a');
+        let err = ace_step15_request(&r, &[], false).unwrap_err();
+        assert!(err.contains("caption must be at most 32768 bytes"), "{err}");
     }
 
     /// `lora_strength` is upstream's 0 through 1, reaches the runner

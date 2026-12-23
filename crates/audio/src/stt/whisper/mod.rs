@@ -30,6 +30,8 @@ pub struct WhisperSpecialTokens {
     pub no_speech: u32,
 }
 
+/// The 51865-token multilingual vocabulary; see
+/// [`WhisperSpecialTokens::for_vocab_size`] for the others.
 impl Default for WhisperSpecialTokens {
     fn default() -> Self {
         Self {
@@ -40,6 +42,38 @@ impl Default for WhisperSpecialTokens {
             no_timestamps: 50363,
             no_speech: 50362,
         }
+    }
+}
+
+impl WhisperSpecialTokens {
+    /// Control-token ids of a published Whisper vocabulary: 51864
+    /// (English-only), 51865 (multilingual), or 51866 (large-v3 and
+    /// distil-large-v3, one extra language token). The ids shift by one
+    /// between them, so the wrong table swaps transcribe and translate.
+    pub fn for_vocab_size(vocab_size: usize) -> Result<Self> {
+        let (eot, languages) = match vocab_size {
+            51864 => (50256, 99),
+            51865 => (50257, 99),
+            51866 => (50257, 100),
+            _ => {
+                return Err(SpeechError::BadConfig {
+                    field: "vocab_size".into(),
+                    why: format!("no published Whisper vocabulary has {vocab_size} tokens"),
+                })
+            }
+        };
+        let sot = eot + 1;
+        // The language tokens sit between sot and the task tokens;
+        // startoflm and startofprev sit between transcribe and no_speech.
+        let translate = sot + 1 + languages;
+        Ok(Self {
+            eot,
+            sot,
+            translate,
+            transcribe: translate + 1,
+            no_speech: translate + 4,
+            no_timestamps: translate + 5,
+        })
     }
 }
 
@@ -63,7 +97,7 @@ impl WhisperConfig {
     /// Whisper-tiny configuration (39M parameters).
     pub fn tiny() -> Self {
         Self {
-            vocab_size: 51864,
+            vocab_size: 51865,
             num_mel_bins: 80,
             max_source_positions: 1500,
             max_target_positions: 448,
@@ -80,7 +114,7 @@ impl WhisperConfig {
     /// Whisper-base configuration (74M parameters).
     pub fn base() -> Self {
         Self {
-            vocab_size: 51864,
+            vocab_size: 51865,
             num_mel_bins: 80,
             max_source_positions: 1500,
             max_target_positions: 448,
@@ -131,7 +165,7 @@ impl WhisperConfig {
     /// Distil-large-v3 configuration (756M parameters, 2 decoder layers).
     pub fn distil_large_v3() -> Self {
         Self {
-            vocab_size: 51865,
+            vocab_size: 51866,
             num_mel_bins: 128,
             max_source_positions: 1500,
             max_target_positions: 448,
@@ -155,7 +189,7 @@ impl WhisperConfig {
 
         let d_model = as_usize("d_model").unwrap_or(384);
         let config = Self {
-            vocab_size: as_usize("vocab_size").unwrap_or(51864),
+            vocab_size: as_usize("vocab_size").unwrap_or(51865),
             num_mel_bins: as_usize("num_mel_bins").unwrap_or(80),
             max_source_positions: as_usize("max_source_positions").unwrap_or(1500),
             max_target_positions: as_usize("max_target_positions").unwrap_or(448),
@@ -343,6 +377,8 @@ pub struct WhisperModel {
 }
 
 impl WhisperModel {
+    /// `specials` must be the table of `config.vocab_size`; see
+    /// [`WhisperSpecialTokens::for_vocab_size`].
     pub fn new(
         config: WhisperConfig,
         weights: WhisperWeights,
@@ -685,10 +721,12 @@ impl WhisperModel {
         let logits = if let Some(proj) = &self.weights.proj_out {
             ops::linear(&normed_last, proj, None, 1, d_model, self.config.vocab_size)
         } else {
-            // Tied with decoder token embeddings
-            ops::matmul(
+            // Tied with decoder token embeddings, which are `[vocab, d_model]`:
+            // the `[out, in]` layout `linear` takes, not matmul's `[in, out]`.
+            ops::linear(
                 &normed_last,
                 &self.weights.decoder_embed_tokens,
+                None,
                 1,
                 d_model,
                 self.config.vocab_size,
@@ -698,7 +736,9 @@ impl WhisperModel {
         Ok(logits)
     }
 
-    /// Autoregressive greedy transcribe of 16 kHz audio samples.
+    /// Autoregressive greedy transcribe of 16 kHz audio samples. Decoding
+    /// ends at the end token, after `max_tokens`, or when the prompt and
+    /// output fill the text context, whichever comes first.
     pub fn transcribe(&self, pcm_16k: &[f32], max_tokens: usize) -> Result<Vec<u32>> {
         let mut window = pcm_16k.to_vec();
         window.resize(turbospark_audio::whisper::WHISPER_WINDOW_SAMPLES, 0.0);
@@ -708,15 +748,23 @@ impl WhisperModel {
 
         let audio_features = self.encode(&mel)?;
 
-        let mut tokens = vec![
-            self.specials.sot,
-            50259, // default language: English <|en|>
-            self.specials.transcribe,
-            self.specials.no_timestamps,
-        ];
+        // English-only vocabularies take no language or task token.
+        let mut tokens = if self.config.vocab_size < 51865 {
+            vec![self.specials.sot, self.specials.no_timestamps]
+        } else {
+            vec![
+                self.specials.sot,
+                self.specials.sot + 1, // default language: English <|en|>
+                self.specials.transcribe,
+                self.specials.no_timestamps,
+            ]
+        };
 
         let start_len = tokens.len();
-        for _ in 0..max_tokens {
+        // decode_step refuses a sequence past the context, which would
+        // discard everything decoded so far.
+        let room = (self.config.max_target_positions + 1).saturating_sub(start_len);
+        for _ in 0..max_tokens.min(room) {
             let logits = self.decode_step(&tokens, &audio_features)?;
             let mut best_tok = 0u32;
             let mut best_val = f32::NEG_INFINITY;
@@ -764,6 +812,116 @@ mod tests {
         assert_eq!(distil.num_mel_bins, 128);
         assert_eq!(distil.decoder_layers, 2);
         assert!(distil.validate().is_ok());
+    }
+
+    /// Values from `config.json` and `added_tokens.json` of the published
+    /// openai/whisper-{tiny,base,small,large-v3,tiny.en} and
+    /// distil-whisper/distil-large-v3 repositories.
+    #[test]
+    fn presets_and_special_tokens_match_the_published_vocabularies() {
+        for (config, vocab_size) in [
+            (WhisperConfig::tiny(), 51865),
+            (WhisperConfig::base(), 51865),
+            (WhisperConfig::small(), 51865),
+            (WhisperConfig::large_v3(), 51866),
+            (WhisperConfig::distil_large_v3(), 51866),
+        ] {
+            assert_eq!(config.vocab_size, vocab_size);
+        }
+        let specials =
+            |eot, sot, translate, transcribe, no_speech, no_timestamps| WhisperSpecialTokens {
+                eot,
+                sot,
+                transcribe,
+                translate,
+                no_timestamps,
+                no_speech,
+            };
+        for (vocab_size, expected) in [
+            (51864, specials(50256, 50257, 50357, 50358, 50361, 50362)),
+            (51865, specials(50257, 50258, 50358, 50359, 50362, 50363)),
+            (51866, specials(50257, 50258, 50359, 50360, 50363, 50364)),
+        ] {
+            assert_eq!(
+                WhisperSpecialTokens::for_vocab_size(vocab_size).unwrap(),
+                expected,
+                "vocabulary of {vocab_size}"
+            );
+        }
+        assert_eq!(
+            WhisperSpecialTokens::default(),
+            WhisperSpecialTokens::for_vocab_size(51865).unwrap()
+        );
+        assert!(WhisperSpecialTokens::for_vocab_size(32_000).is_err());
+    }
+
+    /// A model with no transformer layers: decoding is embedding, final
+    /// LayerNorm, and the output head.
+    fn layerless_model(
+        vocab_size: usize,
+        max_target_positions: usize,
+        embed: Vec<f32>,
+        proj_out: Option<Vec<f32>>,
+    ) -> WhisperModel {
+        const D: usize = 2;
+        let config = WhisperConfig {
+            vocab_size,
+            num_mel_bins: 80,
+            max_source_positions: 1500,
+            max_target_positions,
+            d_model: D,
+            encoder_layers: 0,
+            decoder_layers: 0,
+            encoder_attention_heads: 1,
+            decoder_attention_heads: 1,
+            encoder_ffn_dim: D,
+            decoder_ffn_dim: D,
+        };
+        let weights = WhisperWeights {
+            conv1_w: vec![0.0; D * 80 * 3],
+            conv1_b: vec![0.0; D],
+            conv2_w: vec![0.0; D * D * 3],
+            conv2_b: vec![0.0; D],
+            encoder_positions: vec![0.0; 1500 * D],
+            encoder_layers: Vec::new(),
+            encoder_ln_w: vec![1.0; D],
+            encoder_ln_b: vec![0.0; D],
+            decoder_embed_tokens: embed,
+            decoder_positions: vec![0.0; max_target_positions * D],
+            decoder_layers: Vec::new(),
+            decoder_ln_w: vec![1.0; D],
+            decoder_ln_b: vec![0.0; D],
+            proj_out,
+        };
+        WhisperModel::new(config, weights, WhisperSpecialTokens::default())
+    }
+
+    #[test]
+    fn tied_logits_are_dot_products_with_the_embedding_rows() {
+        let embed = vec![1.0, 5.0, 2.0, -3.0, 4.0, 7.0];
+        let tied = layerless_model(3, 4, embed.clone(), None);
+        let logits = tied.decode_step(&[1], &[]).unwrap();
+        // LayerNorm maps token 1's row [2, -3] to [1, -1].
+        for (got, want) in logits.iter().zip([-4.0f32, 5.0, -3.0]) {
+            assert!((got - want).abs() < 1.0e-4, "{logits:?}");
+        }
+        let untied = layerless_model(3, 4, embed.clone(), Some(embed));
+        assert_eq!(untied.decode_step(&[1], &[]).unwrap(), logits);
+    }
+
+    #[test]
+    fn transcribe_stops_at_the_context_end_and_keeps_the_decoded_tokens() {
+        let vocab_size = 51865;
+        let zeros = vec![0.0; vocab_size * 2];
+        // All-equal logits select token 0, never the end token.
+        let model = layerless_model(vocab_size, 6, zeros.clone(), Some(zeros));
+        // Four prompt tokens plus a decode at lengths 4, 5 and 6.
+        assert_eq!(model.transcribe(&[0.0; 16], 100).unwrap(), vec![0, 0, 0]);
+        assert_eq!(model.transcribe(&[0.0; 16], 2).unwrap(), vec![0, 0]);
+        // An English-only prompt is two tokens, so two more fit.
+        let zeros = vec![0.0; 51864 * 2];
+        let english = layerless_model(51864, 6, zeros.clone(), Some(zeros));
+        assert_eq!(english.transcribe(&[0.0; 16], 100).unwrap().len(), 5);
     }
 
     #[test]

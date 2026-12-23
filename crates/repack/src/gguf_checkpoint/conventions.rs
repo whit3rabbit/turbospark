@@ -168,7 +168,7 @@ fn rotary_row_source(i: usize, head_dim: usize) -> usize {
 /// and Muse Glimmer, whose converter applies the same permutation
 /// (`conversion/muse_glimmer.py::_unpermute_for_rope`, the inverse of
 /// transformers' `_permute_for_rope`, so ggml gets interleaved pairs).
-fn needs_rotary_unpermute(canonical: &str, arch: &ArchConfig) -> bool {
+pub(super) fn needs_rotary_unpermute(canonical: &str, arch: &ArchConfig) -> bool {
     matches!(arch.family, ModelFamily::Llama | ModelFamily::MuseGlimmer)
         && (canonical.ends_with("self_attn.q_proj.weight")
             || canonical.ends_with("self_attn.k_proj.weight"))
@@ -232,7 +232,7 @@ fn is_qwen_gdn_mtp_head_norm(canonical: &str, arch: &ArchConfig) -> bool {
     arch.family == ModelFamily::QwenGdnDense && HEAD_NORMS.contains(&canonical)
 }
 
-fn unpermute_rotary_rows(
+pub(super) fn unpermute_rotary_rows(
     name: &str,
     rows: usize,
     head_dim: usize,

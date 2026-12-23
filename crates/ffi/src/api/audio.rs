@@ -600,7 +600,8 @@ mod native {
     /// Verifies a managed install against the pinned catalog before it is
     /// opened, reporting kind 1 progress through `callback`. Shared by audio
     /// sessions and streams so neither can load an unverified managed model.
-    /// A path outside the managed store (a local model) is not hashed.
+    /// A folder no install on This Mac or in a library owns (a local model) is
+    /// not hashed.
     pub(crate) unsafe fn verify_open(
         path: &str,
         token: Option<&TsAudioOpenToken>,
@@ -626,44 +627,43 @@ mod native {
                     .unwrap_or(false)
             };
             let cancelled_error = || (abi::TS_ERR_CANCELLED, catalog::VERIFY_CANCELLED.to_string());
-            let store = catalog::Store::default_store().map_err(invalid)?;
-            let model_path = std::path::Path::new(path);
             if cancelled() {
                 return Err(cancelled_error());
             }
-            let mut family = None;
-            if model_path.starts_with(store.audio_models_dir()) {
-                let catalog = AudioCatalog::embedded().map_err(invalid)?;
-                let profile = catalog
-                    .entries()
-                    .find(|profile| store.audio_install_path(&profile.identity.alias) == model_path)
-                    .ok_or_else(|| invalid("managed audio model is not in the pinned catalog"))?;
-                let mut report = |_asset: &str, completed: u64, total: u64| {
-                    if let Some(cb) = callback {
-                        let json = format!(
-                            r#"{{"stage":"verifying","completed":{completed},"total":{total}}}"#
-                        );
-                        cb(
-                            userdata,
-                            1,
-                            json.as_ptr().cast(),
-                            json.len(),
-                            std::ptr::null(),
-                            0,
-                        );
+            let (store, env) = located()?;
+            let catalog = AudioCatalog::embedded().map_err(invalid)?;
+            let mut report = |_asset: &str, completed: u64, total: u64| {
+                if let Some(cb) = callback {
+                    let json = format!(
+                        r#"{{"stage":"verifying","completed":{completed},"total":{total}}}"#
+                    );
+                    cb(
+                        userdata,
+                        1,
+                        json.as_ptr().cast(),
+                        json.len(),
+                        std::ptr::null(),
+                        0,
+                    );
+                }
+            };
+            let family = catalog
+                .verify_opened(
+                    &store,
+                    std::path::Path::new(path),
+                    &env,
+                    &cancelled,
+                    &mut report,
+                )
+                .map_err(|e| {
+                    if e == catalog::VERIFY_CANCELLED {
+                        cancelled_error()
+                    } else {
+                        // As for `ts_audio_resolve`: a drive's own text can be in it.
+                        invalid(clean(&e, MESSAGE_LIMIT))
                     }
-                };
-                catalog
-                    .verify_observed(&store, &profile.identity, &cancelled, &mut report)
-                    .map_err(|e| {
-                        if e == catalog::VERIFY_CANCELLED {
-                            cancelled_error()
-                        } else {
-                            invalid(e)
-                        }
-                    })?;
-                family = Some(profile.family.clone());
-            }
+                })?
+                .map(|profile| profile.family.clone());
             // The last point a stop is honoured: past here the engine load is
             // not interruptible, so a request that arrived during the final
             // chunk should not still cost a full load.
@@ -1141,6 +1141,7 @@ mod vae_option_tests {
     /// it instead of opening without it.
     #[test]
     fn the_vae_and_dit_options_are_refused_off_ace_step() {
+        let _serial = crate::heavy::serial_test_lock();
         let dir = std::env::temp_dir().join(format!("ts-ffi-vae-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

@@ -532,3 +532,107 @@ fn alibi_slopes_follow_the_reference_formula() {
     assert_eq!(slopes[4], eight[0]);
     assert_eq!(slopes[5], eight[2]);
 }
+
+fn tok_attention(heads: usize, head_dim: usize) -> super::TokAttention {
+    let width = heads * head_dim;
+    let linear = |seed: usize| {
+        crate::nn::Linear::new(
+            (0..width * width)
+                .map(|i| ((i * 31 + seed * 17) % 97) as f32 / 97.0 - 0.5)
+                .collect(),
+            None,
+            width,
+            width,
+        )
+    };
+    super::TokAttention {
+        q: linear(1),
+        k: linear(2),
+        v: linear(3),
+        o: linear(4),
+        q_norm: None,
+        k_norm: None,
+        n_heads: heads,
+        n_kv_heads: heads,
+        head_dim,
+        scale: (head_dim as f32).powf(-0.5),
+    }
+}
+
+/// The loop over every token pair with the reference's -1e9 mask, kept to
+/// hold the windowed loop to the same bits.
+fn full_pair_attention(
+    a: &super::TokAttention,
+    x: &[f32],
+    tokens: usize,
+    slopes: &[f32],
+    window: usize,
+) -> Vec<f32> {
+    let (heads, dim) = (a.n_heads, a.head_dim);
+    let width = heads * dim;
+    let q = a.q.forward(x, tokens);
+    let k = a.k.forward(x, tokens);
+    let v = a.v.forward(x, tokens);
+    let mut out = vec![0.0f32; tokens * width];
+    for h in 0..heads {
+        for i in 0..tokens {
+            let mut scores = vec![0.0f32; tokens];
+            for (j, slot) in scores.iter_mut().enumerate() {
+                let mut dot = 0.0f32;
+                for d in 0..dim {
+                    dot += q[i * width + h * dim + d] * k[j * width + h * dim + d];
+                }
+                *slot = dot * a.scale + slopes[h] * (j as f32 - i as f32);
+                if j > i {
+                    *slot += -1e9;
+                }
+                if window > 0 && j + window < i {
+                    *slot += -1e9;
+                }
+            }
+            let max = scores.iter().fold(f32::NEG_INFINITY, |m, &s| m.max(s));
+            let mut sum = 0.0f32;
+            for score in &mut scores {
+                *score = (*score - max).exp();
+                sum += *score;
+            }
+            let inv = 1.0 / sum;
+            for (j, score) in scores.iter().enumerate() {
+                for d in 0..dim {
+                    out[i * width + h * dim + d] += score * inv * v[j * width + h * dim + d];
+                }
+            }
+        }
+    }
+    a.o.forward(&out, tokens)
+}
+
+#[test]
+fn codec_attention_reads_only_its_window() {
+    let (heads, dim, tokens) = (2usize, 4usize, 40usize);
+    let width = heads * dim;
+    let attention = tok_attention(heads, dim);
+    let slopes = super::alibi_slopes(heads);
+    let mut x: Vec<f32> = (0..tokens * width)
+        .map(|i| ((i * 53) % 101) as f32 / 101.0 - 0.5)
+        .collect();
+    for window in [0usize, 2, 16, 64] {
+        let got = attention.forward(&x, tokens, &slopes, window).unwrap();
+        let want = full_pair_attention(&attention, &x, tokens, &slopes, window);
+        for (index, (a, b)) in got.iter().zip(&want).enumerate() {
+            assert_eq!(a.to_bits(), b.to_bits(), "window {window} [{index}]");
+        }
+    }
+    // A pass over every pair would score token 0 against every later query
+    // and carry its NaN everywhere; its cost is what grows with the square
+    // of the clip length.
+    x[..width].fill(f32::NAN);
+    let window = 2usize;
+    let got = attention.forward(&x, tokens, &slopes, window).unwrap();
+    for i in 0..tokens {
+        let finite = got[i * width..(i + 1) * width]
+            .iter()
+            .all(|v| v.is_finite());
+        assert_eq!(finite, i > window, "token {i}");
+    }
+}

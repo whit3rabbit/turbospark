@@ -37,6 +37,7 @@ Sortformer Output Projection Modules -> Per-speaker Sigmoid Probabilities `[fram
 | Acoustic Subsampling | 4x or 8x temporal downsampling via depthwise strided 2D/1D convolutions |
 | Core Encoder | FastConformer blocks with relative positional multi-head self-attention |
 | Temporal Modeling | Multi-layer Transformer encoder with learned positional encodings |
+| Offline Length Limit | The learned positional table (1,500 encoder frames, 120 s, in the published checkpoints). Longer audio is an error; use `generate_stream` |
 | Streaming Support | Offline batch inference and chunk-based streaming with AOSC/FIFO state cache |
 
 ## Performance and Benchmarks

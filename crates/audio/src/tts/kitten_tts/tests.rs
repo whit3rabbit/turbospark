@@ -1229,3 +1229,171 @@ fn interpolate_linear_matches_the_reference_semantics() {
         out[15]
     );
 }
+
+/// Outputs recorded from the reference `TextPreprocessor` at the pinned
+/// commit. `replace_numbers` also matches a lone comma, whose `int(float())`
+/// raises there, so the comma stays for the punctuation pass to drop.
+#[test]
+fn preprocessor_leaves_a_lone_comma_unspoken() {
+    let preprocessor = TextPreprocessor::new();
+    for (input, want) in [
+        ("He said \"hello\"", "he said hello"),
+        ("(as noted)", "as noted"),
+        ("\"Yes\", she said, and left.", "yes she said and left"),
+        (
+            "It costs 3.14, right?",
+            "it costs three point one four right",
+        ),
+        ("word , word", "word word"),
+        ("caf\u{e9}, then", "caf\u{e9} then"),
+    ] {
+        let got = preprocessor
+            .process(&ensure_punctuation(input))
+            .expect("preprocess");
+        assert_eq!(got, want, "input {input:?}");
+    }
+}
+
+/// The reference contraction patterns end in `\b`, so a suffix that only
+/// starts the next name (`O'Reilly` holds `'re`) is not a contraction.
+#[test]
+fn contractions_need_a_word_boundary_after_the_suffix() {
+    let preprocessor = TextPreprocessor::new();
+    for (input, want) in [
+        ("Tim O'Reilly spoke.", "tim o reilly spoke"),
+        (
+            "Mr. O'Malley and Miss O'Donnell",
+            "mr o malley and miss o donnell",
+        ),
+        ("D'Llano arrived.", "d llano arrived"),
+        ("It isn't O'dd", "it is not o dd"),
+        (
+            "They're here, I'd say, and I'm sure we've time and she'll go.",
+            "they are here i would say and i am sure we have time and she will go",
+        ),
+    ] {
+        let got = preprocessor
+            .process(&ensure_punctuation(input))
+            .expect("preprocess");
+        assert_eq!(got, want, "input {input:?}");
+    }
+}
+
+/// The reference unit map spells the micro sign U+00B5.
+#[test]
+fn preprocessor_expands_microseconds() {
+    let preprocessor = TextPreprocessor::new();
+    for (input, want) in [
+        (
+            "It took 5\u{b5}s to run.",
+            "it took five microseconds to run",
+        ),
+        ("5 \u{b5}s", "five microseconds"),
+        ("It took 1.5\u{b5}s.", "it took one point five microseconds"),
+    ] {
+        let got = preprocessor
+            .process(&ensure_punctuation(input))
+            .expect("preprocess");
+        assert_eq!(got, want, "input {input:?}");
+    }
+}
+
+fn write_safetensors(path: &Path, tensors: &[(&str, Vec<usize>, Vec<f32>)]) {
+    let mut header = serde_json::Map::new();
+    let mut data: Vec<u8> = Vec::new();
+    for (name, shape, values) in tensors {
+        let start = data.len();
+        data.extend(values.iter().flat_map(|v| v.to_le_bytes()));
+        header.insert(
+            name.to_string(),
+            serde_json::json!({
+                "dtype": "F32", "shape": shape, "data_offsets": [start, data.len()]
+            }),
+        );
+    }
+    let header = serde_json::to_vec(&header).expect("header");
+    let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+    bytes.extend(header);
+    bytes.extend(data);
+    std::fs::write(path, bytes).expect("write safetensors");
+}
+
+/// The published packs hold one array per voice name (the reference
+/// `_load_voices` keeps every key), not one array called `voices`.
+#[test]
+fn open_registers_every_named_voice() {
+    let dir = std::env::temp_dir().join(format!("kitten-voices-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    std::fs::copy(
+        testdata("stages/model.safetensors"),
+        dir.join("model.safetensors"),
+    )
+    .expect("weights");
+    let mut config = read_json(&testdata("stages/config.json"));
+    config["voices_path"] = "voices.npz".into();
+    config["speed_priors"] = serde_json::json!({});
+    config["voice_aliases"] = serde_json::json!({"Bella": "expr-voice-2-f"});
+    std::fs::write(dir.join("config.json"), config.to_string()).expect("config");
+    write_safetensors(
+        &dir.join("voices.safetensors"),
+        &[
+            ("expr-voice-2-f", vec![2, 256], vec![0.25; 512]),
+            ("expr-voice-2-m", vec![1, 256], vec![0.5; 256]),
+        ],
+    );
+    let opened = Model::open(&dir);
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+    let model = opened.expect("a pack of named voices opens");
+    for (voice, want) in [
+        ("expr-voice-2-f", 0.25f32),
+        ("expr-voice-2-m", 0.5),
+        ("Bella", 0.25),
+    ] {
+        let segment = model.prepare_segment("ab", 1, voice, 1.0).expect(voice);
+        assert_eq!(segment.ref_s, vec![want; 256], "voice {voice}");
+    }
+}
+
+/// The returned durations are the ones the audio was built from, on a
+/// checkpoint that fake-quantizes the encoder input too.
+#[test]
+fn returned_durations_are_the_ones_the_audio_used() {
+    let traces = read_json(&testdata("stages/traces.json"));
+    let case = &traces["cases"][0];
+    let ids = u32_vec(&case["input_ids"]);
+    let ref_s = f32_vec(&case["ref_s"]);
+    let mut model = stage_model();
+    // The 8-bit step moves the seeded durations by a few ULP. Larger
+    // weights make it clear of rounding noise.
+    for weight in &mut model.bert_encoder_w {
+        *weight *= 1000.0;
+    }
+    for weight in &mut model.predictor.duration_proj_w {
+        *weight *= 20.0;
+    }
+    let plain = run_stages(&model, &ids, &ref_s, 1.0).durations_raw;
+    model.quant = super::ActivationQuant::new(&["bert_encoder".to_string()]);
+    let quantized = run_stages(&model, &ids, &ref_s, 1.0).durations_raw;
+    let (index, gap) = plain
+        .iter()
+        .zip(&quantized)
+        .map(|(a, b)| (a - b).abs())
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .expect("tokens");
+    assert!(gap > 1e-5, "the two paths agree to {gap}");
+    // A speed that puts the rounding boundary between the two values.
+    let speed = (plain[index] + quantized[index]) / 2.0 / 3.5;
+    let want = run_stages(&model, &ids, &ref_s, speed).pred_dur;
+    let (audio, durations) = model
+        .generate_segment_with_durations(&ids, &ref_s, speed)
+        .expect("generate");
+    assert_eq!(durations, want);
+    // Every token takes one frame at an extreme speed.
+    let one_each = model
+        .generate_segment(&ids, &ref_s, 1000.0)
+        .expect("generate");
+    let samples_per_frame = one_each.len() / ids.len();
+    let frames: i32 = durations.iter().sum();
+    assert_eq!(audio.len(), frames as usize * samples_per_frame);
+}

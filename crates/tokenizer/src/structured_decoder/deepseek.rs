@@ -32,21 +32,27 @@ impl<'a> StructuredAssistantDecoder<'a> {
         let open_mark = format!("<{DSML_MARK}tool_calls>");
         let close_mark = format!("</{DSML_MARK}tool_calls>");
         'scanning: while !self.held_text.is_empty() {
-            if let Some(dsml) = &mut self.dsml_text {
+            if let Some(mut dsml) = self.dsml_text.take() {
+                // What came before this delta, which is all a failure may
+                // hand back: the caller still has the delta itself.
+                let earlier = dsml.len();
                 dsml.push_str(&self.held_text);
                 self.held_text.clear();
                 let Some(close_pos) = dsml.find(&close_mark) else {
                     if dsml.len() > crate::tool_call::MAXIMUM_BYTES {
-                        self.failed = true;
-                        return Err(ToolCallParserError::Oversized);
+                        dsml.truncate(earlier);
+                        return Err(self.fail_text_span(dsml, ToolCallParserError::Oversized));
                     }
+                    self.dsml_text = Some(dsml);
                     break 'scanning;
                 };
-                let body = dsml[..close_pos].to_string();
                 self.held_text = dsml[close_pos + close_mark.len()..].to_string();
-                self.dsml_text = None;
                 let generator = &mut self.id_generator;
-                match DeepseekToolCallParser::new().parse(&body, &self.allowed_tools, generator) {
+                match DeepseekToolCallParser::new().parse(
+                    &dsml[..close_pos],
+                    &self.allowed_tools,
+                    generator,
+                ) {
                     Ok(calls) => {
                         self.emitted_calls += calls.len();
                         debug_assert_eq!(
@@ -58,8 +64,8 @@ impl<'a> StructuredAssistantDecoder<'a> {
                         events.extend(calls.into_iter().map(StructuredAssistantEvent::ToolCall));
                     }
                     Err(e) => {
-                        self.failed = true;
-                        return Err(e);
+                        dsml.truncate(earlier);
+                        return Err(self.fail_text_span(dsml, e));
                     }
                 }
                 continue 'scanning;

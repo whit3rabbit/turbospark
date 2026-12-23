@@ -360,6 +360,10 @@ impl Model {
             .get("mlp_ratio")
             .and_then(Value::as_f64)
             .unwrap_or(4.0) as f32;
+        let llm_hidden = match &llm {
+            Llm::Moe(model) => model.config.hidden_size,
+            Llm::Dense(model) => model.config.hidden_size,
+        };
         let flowloss = dit::load_flow_loss(
             flat_weights,
             "flowloss.",
@@ -367,7 +371,7 @@ impl Model {
             ditar_heads,
             mlp_ratio,
             latent_dim,
-            ditar_hidden,
+            llm_hidden,
             ditar_hidden,
         )?;
         let agg = &config.aggregator_config;
@@ -375,10 +379,6 @@ impl Model {
         let agg_depth = usize_field(agg, "depth")?;
         let agg_heads = usize_field(agg, "num_heads")?;
         let agg_ratio = agg.get("mlp_ratio").and_then(Value::as_f64).unwrap_or(4.0) as f32;
-        let llm_hidden = match &llm {
-            Llm::Moe(model) => model.config.hidden_size,
-            Llm::Dense(model) => model.config.hidden_size,
-        };
         let linear_proj_audio = Aggregator::load_absolute(
             flat_weights,
             "linear_proj_audio.",

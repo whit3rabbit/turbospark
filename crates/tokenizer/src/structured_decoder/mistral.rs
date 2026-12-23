@@ -50,6 +50,7 @@ impl<'a> StructuredAssistantDecoder<'a> {
                 if args_id.is_none_or(|id| !tokens.contains(&id)) {
                     // A second marker after an array body abandons the first
                     // span, the way the Gemma arm's second-start arm does.
+                    self.failed_span_tokens = self.tool_tokens.take();
                     self.failed = true;
                     return Err(ToolCallParserError::Malformed);
                 }
@@ -66,6 +67,7 @@ impl<'a> StructuredAssistantDecoder<'a> {
             // the push for the same reason: the released body must not
             // double-emit the token that tripped it.
             if (tokens.len() + 1) * 4 > crate::tool_call::MAXIMUM_BYTES {
+                self.failed_span_tokens = self.tool_tokens.take();
                 self.failed = true;
                 return Err(ToolCallParserError::Oversized);
             }

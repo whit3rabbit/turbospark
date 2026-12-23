@@ -587,6 +587,69 @@ fn pending_tape_on_error_can_be_discarded_cleanly() {
         .expect("produce succeeds cleanly after discard");
 }
 
+/// After a discarded round the state has to be described honestly. The lazy
+/// verify never moved it, so the turn is still a reusable prefix; the eager
+/// one advanced it over the dropped rows, so nothing may continue from it.
+#[test]
+fn a_discarded_round_is_reusable_only_when_the_state_did_not_advance() {
+    let dir = build();
+    let vocab = VOCAB as usize;
+    let mut runner = open(&dir, 2);
+    runner.set_prefix_reuse(true);
+    let mut logits = vec![LogitValue::from_f32(0.0); vocab];
+    for (i, &token) in PROMPT.iter().enumerate() {
+        runner.produce(token, i, &mut logits).expect("produce");
+        // The last row too: a round writes it before it verifies, and the
+        // verify overwrites the capture it is made from.
+        let next = PROMPT.get(i + 1).copied().unwrap_or(13);
+        runner.prime_drafter(next, i).expect("prime");
+    }
+    let mut batch = vec![LogitValue::from_f32(0.0); 2 * vocab];
+    runner
+        .verify(&[13, 17], PROMPT.len(), &mut batch)
+        .expect("verify");
+    runner.discard_pending();
+
+    let mut next_turn = PROMPT.to_vec();
+    next_turn.push(42);
+    let keep = runner.try_reuse_prefix(&next_turn);
+    let lazy = std::env::var("TURBOSPARK_GDN_LAZY_TAPE").as_deref() != Ok("0");
+    assert_eq!(keep, if lazy { PROMPT.len() } else { 0 });
+    if keep == 0 {
+        runner.reset();
+    }
+    for (i, &token) in next_turn.iter().enumerate().skip(keep) {
+        runner.produce(token, i, &mut logits).expect("produce");
+    }
+    let mut fresh = open(&dir, 2);
+    let mut want = vec![LogitValue::from_f32(0.0); vocab];
+    for (i, &token) in next_turn.iter().enumerate() {
+        fresh.produce(token, i, &mut want).expect("produce");
+    }
+    assert_eq!(digest(&logits), digest(&want));
+}
+
+/// The eager tape's half of the test above. The switch is read once per
+/// process, so an ordinary run would only ever cover the lazy one.
+#[test]
+fn a_discarded_round_is_not_reused_under_the_eager_tape() {
+    let out = std::process::Command::new(std::env::current_exe().expect("this binary"))
+        .args([
+            "--exact",
+            "a_discarded_round_is_reusable_only_when_the_state_did_not_advance",
+            "--nocapture",
+        ])
+        .env("TURBOSPARK_GDN_LAZY_TAPE", "0")
+        .output()
+        .expect("runs itself");
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{text}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+        "the child ran the test"
+    );
+}
+
 /// A round checkpoint that skipped its snapshot remains reusable for
 /// multiple rollbacks before a commit occurs, replaying bit-identically each
 /// time. Once committed past, `is_valid_rollback_point` reports false and

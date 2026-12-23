@@ -46,7 +46,7 @@ process, which must sit beside `tslab`.
 | `profile ... --arm A --arm B:KNOB=V` | Several arms in rotated rounds, no verdict | same |
 | `profile ... --dispatch-probe 0,4,8,16` | Price of one chained dispatch (dense qwen and llama trunks); the arms price decode, so give `--decode 8` or more | adds `dispatch_probe` |
 | `profile ... --standin attn,mlp,gdn` | Each block's in-place cost (dense qwen and llama trunks); also needs `--decode 8` or more | adds `standin` |
-| `ab --model M --null` | This host's noise floor for a workload and metric. Run once per workload before any `ab` | `null_calibration` |
+| `ab --model M --null` | This host's noise floor for an install, workload and metric. Run once per install and workload before any `ab`: another install's floor is not used | `null_calibration` |
 | `ab --model M --baseline off --candidate on:KNOB=V` | Does a switch win? Paired, interleaved, with a fixed verdict rule | `run`, `verdict` |
 | `sweep --model M --sweep ID\|all` | Every candidate of a profile sweep against its baseline, each by the same pair rule as `ab`, interleaved in one session; `--sweep-file F` or `--baseline A --candidate B --candidate C` for an ad hoc one. Workload flags override the sweep's workload. Exit 4 if any candidate is inconclusive, 3 only with `--fail-on-loss`. `--gate` runs the quality gate on each WIN at the sweep's declared exactness and `--enforce-memory` holds each WIN to the memory allowance; a WIN that fails either keeps its verdict but gets `rejected` and is never `best` | `run`, one `verdict` per candidate, `sweep` |
 | `trace --model M --prompt ... --decode 64 [--window-tokens N]` | Metal System Trace of the measured work: GPU busy, idle gaps, per-kernel shares. `--window-tokens N` (the tokens decoded inside the window) divides idle ms, busy ms and command buffers per token; it is never guessed | `trace` |
@@ -64,7 +64,7 @@ process, which must sit beside `tslab`.
 | Command | Use | Writes (`kind`) |
 |---|---|---|
 | `sanity --model M [--file F] [--tools] [--needle all\|N,..] [--candidate SPEC]` | Eight exact golden answers through the chat template (`workloads/golden.json`), optional tool calls and a needle grid; exit 1 on a miss, or with `--candidate` on any case it loses against `--arm`. The `garbage_flag` and `think_leak` fields are advisory. A miss on a new family is a finding to read, not proof of a bug | `run`, `sanity` |
-| `noise --model M [--runs 5] [--arm SPEC]` | The same arm in fresh processes: distinct outputs per prompt and the first diverging token | `run`, `noise` |
+| `noise --model M [--runs 5] [--arm SPEC]` | The same arm in fresh processes: distinct outputs per prompt and the first diverging token. The `token_divergence` class reads the record of its own baseline arm | `run`, `noise` |
 | `floor --model M` | The arm quality-gated against itself, kept under the family; `gate` then prints limit, floor and margin. A floor never widens a bound | `run`, `floor` |
 | `quant-ab --ref M --base M --cand M` | Each install replays the reference's ids: a candidate passes only with no more bytes than the base and a KL from the reference no worse (2% slack) | `run`, `quant_ab` |
 | `launch-count --model M [--arm SPEC]...` | Dispatches and command buffers per decoded token, and the pipelines each arm used. Counts only: `TURBOSPARK_LAUNCH_COUNT=1` perturbs timing | `run`, `launch_count` |
@@ -72,10 +72,10 @@ process, which must sit beside `tslab`.
 | `image-stage --model INSTALL --fixtures DIR [--against EXP]` | Each Z-Image denoise step from the reference latent (the repository's `scripts/z_image_capture.py`): update error and output hash; exit 3 when a step's bits changed. No quality bound | `image_stage` |
 | `idle-gap --model M [--arm SPEC]` | First decode step after 0.5, 1, 2, 4 and 8 s gaps, and how long its first command buffer waited for the GPU; under 20% worse than the 0.5 s gap, drop the idle-GPU idea. Cause arms (KERN-05): `--arm "wake:TURBOSPARK_LAB_IDLE_PRESTEP=wake"` runs one empty dispatch after the gap, `touch:...=touch` reads one word per page of the resident weights (trunk only), `prewarm:...=prewarm` runs the Inkling 2 open-time prewarm and waits (names every resident expert buffer and the trunk, reads one element of each; refused by name on other installs), `touch-all:...=touch-all` reads one word per page of the trunk and every resident expert buffer. Keep-warm arms (KERN-05 Step 2) set `TURBOSPARK_LAB_IDLE_KEEPWARM_MS=<50..5000>` and `TURBOSPARK_LAB_IDLE_KEEPWARM=<wake\|touch\|prewarm\|touch-all>` together, e.g. `--arm "kw250:TURBOSPARK_LAB_IDLE_KEEPWARM_MS=250,TURBOSPARK_LAB_IDLE_KEEPWARM=prewarm"`: the action runs every period strictly inside each gap, on the probe thread, so the gap still ends in up to one period of idle. The runtime's own keep-warm (KERN-05 Step 3, `--arm "kw:TURBOSPARK_INKLING2_KEEPWARM_MS=750"`, optionally `TURBOSPARK_INKLING2_KEEPWARM_WINDOW_S`) runs on its own thread instead, and each row counts it over the gap in `runner_keep_warm` (`fired`, `paused`, `failed`). All actions only read model buffers, and each row's `decode_digest` must match the `none` run. Every row also carries IOReport GPU P-state shares (`GPUPH`, machine-wide) for the gap, prestep, first step and busy steps, the sum and count of the first step's submit waits (`first_submit_total_ms`, `first_submit_buffers`), the first five busy steps (`busy_head_ms`), modeled gap energy (`gap_energy`, machine-wide), `footprint_bytes`, and swap and compressor movement over the row | `run`, `idle_gap` |
 | `anchor --model M --file F [--update]` | Greedy digests on three prompts keyed by family and toolchain; exit 3 lists changes for a person | `run`, `anchor` |
-| `release-gate --base-worker PATH --model M... [--declared F]` | A released `tslab-worker` against this one, interleaved: PASS, FAIL (undeclared loss), NEEDS-KL-GATE (output moved, undeclared), PASS-with-note, SKIP. Its workload is fixed (three protocol prompts, chunk 128), so it does not measure a family at another default chunk | `run`, `release_gate` |
+| `release-gate --base-worker PATH --model M... [--declared F]` | A released `tslab-worker` against this one, interleaved: PASS, FAIL (undeclared loss, or an install the released build runs and this one refuses, crashes or times out on), NEEDS-KL-GATE (output moved, undeclared), PASS-with-note, SKIP (the released build cannot run the install either). Its workload is fixed (three protocol prompts, chunk 128), so it does not measure a family at another default chunk | `run`, `release_gate` |
 | `type1` | False WIN and LOSS rates of the pair rule, replayed on every stored null calibration | nothing |
 | `serve-bench`, `soak` | The server path over HTTP/SSE on loopback (see below) | `serve_bench`, `soak` |
-| `xengine-kl --model M --gguf FILE.gguf [--llama-cpp SRC] [--install-env KEY]` | This port against llama.cpp on the same GGUF bytes: runs `logit_dump` (`cargo test -p turbospark-bench`), then the repository's `scripts/kld_llamacpp.py` through `uv`, which also prints llama.cpp's own shape and backend floors. Takes the lock. Checkout and `uv` only. The install env var is picked for inkling2_loop, gemma4, deepseek2, gpt_oss and flint; another family needs `--install-env`. Procedure: `.claude/docs/cross-engine-kl.md` | no ledger record: `<lab>/<exp>/xengine/report.json` |
+| `xengine-kl --model M --gguf FILE.gguf [--llama-cpp SRC] [--install-env KEY]` | This port against llama.cpp on the same GGUF bytes: runs `logit_dump` (`cargo test -p turbospark-bench`), then the repository's `scripts/kld_llamacpp.py` through `uv`, which also prints llama.cpp's own shape and backend floors. Clears the last dump and every other exported `TURBOSPARK_*_INSTALL_DIR` first, and stops if the dump names another install. Takes the lock. Checkout and `uv` only. The install env var is picked for inkling2_loop, gemma4, deepseek2, gpt_oss and flint; another family needs `--install-env`. Procedure: `.claude/docs/cross-engine-kl.md` | no ledger record: `<lab>/<exp>/xengine/report.json` |
 
 Workload flags: `--prompt protocol:ID|messages:PATH|text:PATH|corpus:N|chat:PATH`
 (repeatable), `--decode N`, `--chunk N|off`, `--context N`. An audio install
@@ -88,7 +88,9 @@ knob short name. `~hog:N` runs N busy threads beside the worker for the
 whole run (controlled contention, never quotable); its run records keep
 `controlled_contention` and, with `ane_prefill_stats=1`, `ane_stats` with
 the handoff share. `~cold` drops the install's resident pages
-(`msync(MS_INVALIDATE)`, no sudo) before each of the arm's runs.
+(`msync(MS_INVALIDATE)`, no sudo) before each of the arm's runs; variables
+follow it directly (`c~cold:prefill_steel=0`). `trace`
+applies none of these three and refuses an arm that names one.
 `~ballast:GIB` (1 to 12) holds touched memory beside the worker to emulate a
 smaller Mac: refused when over 2048 MiB of swap is already in use, dirty on
 swap growth over 256 MiB unless you set `--max-swap-growth-mib`, and never
@@ -212,13 +214,13 @@ case's `sidecar`. A trunk that already has a tower refuses the flag.
 | `rows_attn` | Multi-row prefill attention against the per-row loop, with layout arms, one case per context |
 | `moe_routed` | Routed-expert pair: M decode pairs (`sequential_decode_pairs`) against one route-list pair, in `(token, rank)` order (`route_list_pair`) and sorted by expert (`route_list_pair_sorted`). `--routes uniform\|zipf:S\|trace:CAPTURE.json` picks where the unions come from: `uniform` (default) models them, so the batched arm is an upper end; a trace capture comes from a run with `TURBOSPARK_ROUTER_TRACE=1` and `TURBOSPARK_ROUTER_HIST=PATH`. A non-uniform source gets its own case label (`@zipf<s>`, `@trace_<fnv>`). An M whose union passes the binding cap is skipped |
 | `moe_kquant` | qwen4_exp's matrix-unit K-quant expert pair (`mma`) against the byte-at-a-time read it replaced (`mma_bytes`) and two layouts no install has (`mma_blocks8`, `mma_strips`), plus `exact` and `mma_one_blob` (weights kept in cache: the most a memory-order change could win). Use `--rows 3,16`: 16 is the prefill micro-batch, 3 a depth-2 MTP verify. `--routes` as for `moe_routed`. The notes and `subject.ratios` hold each arm's time over `mma`, paired within a round and per phase; below 1 is faster. A candidate whose bits differ from `mma` fails the run |
-| `verify_ladder` | Whole-model GEMM cost per verify width, under the arm the engine routes each width to. Default widths 1 to 64 plus 96; a width whose logits pass 256 MiB is refused. Widths above 16 price the sliced route, which no speculative verify in this build takes: a cost, not a width that runs. `subject.step_edges` marks where the route changes. `--verify-from EXP` adds the measured non-GEMM marginal |
+| `verify_ladder` | Whole-model GEMM cost per verify width, under the arm the engine routes each width to. Default widths 1 to 64 plus 96; a width whose logits pass 256 MiB is refused. Widths above 16 price the sliced route, which no speculative verify in this build takes: a cost, not a width that runs. `subject.step_edges` marks where the route changes. Routed experts are priced per (token, expert) route, one one-row GEMV each. `--verify-from EXP` adds the measured non-GEMM marginal, on the route each run's `engaged` list names (null without one, or with `int4_strips`) |
 | `gdn_trajectory` | Gated-DeltaNet state run for many steps through two routes (`decode_vs_prefill`, `decode_vs_lazy_fold`), with state, conv tail and output hashed after every step, A before B and B before A. Nothing is timed. A one-ULP injected fault must be found first, or the bench errors. `subject` holds `bit_exact`, `order_stable`, `first_mismatch{layer,step,what}`. Flags `--steps 256`, `--prefill 128`, `--chunk 1` (max 64), `--layers`. Synthetic inputs, layers not chained: it tests each route's arithmetic on the state, not a forward. Refused without a GDN layer |
 | `ane_matmul` | Steel against ANE programs and row splits per shape and token count (see above; `--features ane-prefill` build, `--programs DIR`) |
 | `qkv_concurrent` | The attention q/k/v triple in a serial pass against a concurrent compute encoder (shared input, no barrier); `c(M)` is each arm's time over the serial arm's |
 | `qsa_indexer` | QSA block top-k selection (KERN-25) on `qwen4_exp` shapes (`select_q1`, `select_q8`): current `O(N^2)` `rank` vs single-TG `radix` vs 2048-bin `histogram` over `--blocks` (default `600,4096,32768`) |
 | `gdn_delta` | Gated-DeltaNet delta kernels (decode, eager and lazy prefill, state fold) at the install's geometry. One build per process: put `TURBOSPARK_GDN_DK128=0` on the `tslab` process for the runtime-Dk build. `--oracle on` also checks decode and eager prefill against an FP64 reference (`turbospark_compute::oracle`) over four seeds and records `subject.oracle`: the kernel's error, the tolerance `max(floor x |ref|, 3 x incumbent)` and a run with `dt_bias` shifted by 0.01, which must exceed it or the bench errors |
-| `music3_grid` | Music 3 corpus: output hashes against goldens, per-config timing |
+| `music3_grid` | Music 3 corpus: output hashes against goldens, per-config timing. On another install, name one mode with `--case` (`hashes`, `dit_hashes`, `conv_hashes`, `timing`, `conv_timing`) |
 | `whisper_linear` | Whisper encoder GEMM, decoder GEMV, GEMM at one row |
 | `ane_handoff` | Host handoff of one ANE prefill split point, `wait` against `poll`, quiet and under `--contend N` self-made CPU load. Needs a build with `--features ane-prefill`, a dense qwen install and its program set (`--ane-dir`, else the runtime's search list) |
 | `vision_encode` | The vision tower per stage over x = patches: `total` (less the diagnostic readbacks), `block_read` (host `pread` of each block from `packed_vision/`, serialized with compute), `block_gpu` (blocks' GPU intervals, with TFLOP/s), `block_host`, `patch_embed_gpu`, `deepstack_gpu`, `merger_gpu`, `host_prep`, `scratch`, `readback`. Needs an install streamed with its tower, or `--vision-sidecar DIR` on a text-only trunk |
@@ -240,7 +242,10 @@ arithmetic (check `winner_bit_equal`).
 
 `hash-diff
 --experiment A --against B` compares two hashed runs (two builds) and exits 3
-if any output changed.
+if any output changed. It exits 4, with `missing` in the record, when nothing
+changed but points of A have no counterpart in B (an arm B no longer serves,
+fewer cases or `--rows`): those were not compared, so the runs are not
+`identical`.
 
 ## Pricing a kernel mode (no GPU work)
 
@@ -248,12 +253,12 @@ if any output changed.
 |---|---|---|
 | `project --knob K --curves EXP --x N --base-from EXP:ARM` | What a mode should do to a decode token, prefill token or round, from kernel curves, per-forward counts and a measured base. Prints the per-shape table, `coverage` (the share of the base the benched kernels explain) and whether the effect clears the noise floor | `projection` |
 | `project --knob K --default-from A --mode-from B ...` | The same for a switch the gpu crate reads once per process (`gdn_dk128`): one arm timed by two `tslab kernel` processes | `projection` |
-| `calibrate --projection EXP --verdict EXP` | Predicted against measured, and whether it is a miss (wrong sign, or off by more than the floor) | `calibration` |
+| `calibrate --projection EXP --verdict EXP` | Predicted against measured, and whether it is a miss (wrong sign, or off by more than the floor). A verdict record that names no metric (older `experiment` and `confirm` ones) needs `--metric` | `calibration` |
 | `calibrate --measured X --source TEXT ...` | The same for a number read off a doc row, with where it came from | `calibration` |
 | `calibrate --all` | Every calibration in the lab dir and the mean signed error per bench and arm pair | nothing |
 
 Base: `--base-ms X`, `--base-from EXP[:ARM]` (a `profile_summary`, decode or
-`--base-metric prefill_tok_s`), or `--round-from EXP --width W [--flags L]
+`--base-metric prefill_tok_s`), or `--round-from EXP --width W [--round-source DRAFTER] [--flags L]
 [--kv N] [--phase verify]` (`round_cost` records). Add `--dispatches N
 --probe-from EXP` for a mode that changes the dispatch count, `--floor-from
 EXP` for the host's null floor, `--share-from EXP --block gdn|mlp|attn` to
@@ -268,13 +273,20 @@ and the 8-row tile's lever 9 was exactly that.
 
 A weight layout is priced by its arms, not by `--knob`:
 `project --bench int4_matmul --default mma8 --mode strips_mma8 --curves E --x 8
---min-rows 4096 --round-from R --width 8`. Two traps:
+--min-rows 4096 --round-from R --width 8`. Three traps:
 
 - Counts come from the resident index, which holds a drafter's layers too. On
   a DFlash2 or MTP install, price plain decode with `--counts` at the trunk's
   counts, and `LABEL=0` for shapes only the drafter has.
 - `round_cost` records need `spec_stats=1` on the profiled arm, but that switch
-  is not part of their flags label. `--flags` stays at its default.
+  is not part of their flags label, so `--flags` stays at its default. The label
+  holds the switches that change the verify round (`TURBOSPARK_INT4_MMA8`,
+  `TURBOSPARK_GDN_LAZY_TAPE`, `TURBOSPARK_INT4_STRIPS`,
+  `TURBOSPARK_QWEN4_VERIFY_MMA`), joined with `+`: a strips arm is
+  `--flags TURBOSPARK_INT4_STRIPS=1`.
+- Records of two drafters or two installs are refused, not pooled. Pick one with
+  `--round-source dflash`, or `ledger:EXP~dflash` in `--costs`. A term is a
+  drafter name or 8 or more characters of a manifest hash; join two with `~`.
 
 To pair the strips layout on a model:
 `ab --model M --baseline row~dflash:7 --candidate strips~dflash:7:int4_strips=1`.
@@ -288,7 +300,7 @@ model at a time.
 |---|---|
 | `export --experiment E[,F]\|--all [--format jsonl\|json\|csv] [--redact-paths] [--out P]` | `tslab/1` series, one per plottable line or bar group |
 | `report --experiment E --html OUT.html` | One self-contained HTML page with charts and tables |
-| `report --experiment E --md OUT.md` | A text record: environment, the spec to reproduce, verdicts, gates and "claims not made" derived from the records; a missing field reads `unrecorded` |
+| `report --experiment E --md OUT.md` | A text record: environment, the spec to reproduce, verdicts, gates and "claims not made" derived from the records; a missing field reads `unrecorded`. It prints the spec's own paths, so it refuses `--redact-paths` (and `--kind`) |
 
 ## Running several commands at once
 
@@ -305,7 +317,7 @@ replayed by the candidate for up to 256 steps on three document and two chat pro
 on mean KL over every position, with any top-1 flip the reference led by 2
 logits or more failing. `gate --decode-trace` forces the trace; `gate
 --noise-arms` also compares each arm with itself. A spec may add
-`exactness: token_divergence` for a change of verify width (the arms' speculation must differ): outputs may part only on a near tie and no more often than the model's `noise` record.
+`exactness: token_divergence` for a change of verify width (the arms' speculation must differ): outputs may part only on a near tie and no more often than the baseline arm's own `noise` record. Without one the floor is zero, so run `tslab noise --model M --arm <that baseline>` first (same variables, slots, residency and speculation).
 A prefill quality gate also compares the logits at every chunk end. A spec may add
 `also_changes` (extra arm differences, each with a reason; otherwise the arms
 may differ only in `knob_env`), `secondary_guard` and

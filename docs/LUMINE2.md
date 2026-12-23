@@ -86,7 +86,9 @@ MODEL_API_URL=http://127.0.0.1:8080/lumine/v1/chat/completions
   `/lumine` and the server's own `/health` is untouched.
 - The server owns the history. Each request carries the system prompt and one
   user turn (the current frame). A step's prompt is the system prompt, up to
-  `window` stored frame/action pairs, and the new frame.
+  `window` stored frame/action pairs, and the new frame. A frame sent to an
+  install without its vision tower is refused with 400: the action would be
+  chosen without seeing it.
 - One step at a time: a concurrent request gets 409. A changed system prompt,
   `POST /lumine/reset`, 10 s idle, or an invalid action reply starts a new
   session.

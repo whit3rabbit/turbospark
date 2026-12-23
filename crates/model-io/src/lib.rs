@@ -65,11 +65,12 @@ pub use cgroup::{
 pub use context_policy::{
     committed_breakdown, committed_breakdown_with_residency, committed_breakdown_with_wiring,
     committed_bytes, gdn_state_bytes, kv_bytes_for_context, kv_bytes_for_context_with,
-    largest_context_within, largest_context_within_with, qsa_indexer_bytes, resolve_max_context,
-    resolve_max_context_with, session_pool_bytes, session_pool_bytes_with, short_conv_state_bytes,
-    CommittedBytes, ContextCap, ContextFloorUnmet, ContextOverCap, ContextPlan, ContextRefused,
-    ContextTooLarge, MaxContext, CONTEXT_BUDGET_FRACTION, CONTEXT_GRANULARITY,
-    CONTEXT_RESERVE_BYTES, MAX_SUPPORTED_CONTEXT,
+    largest_context_within, largest_context_within_with, live_kv_bytes_with, qsa_indexer_bytes,
+    resolve_max_context, resolve_max_context_for_install, resolve_max_context_with,
+    session_pool_bytes, session_pool_bytes_with, short_conv_state_bytes, CommittedBytes,
+    ContextCap, ContextFloorUnmet, ContextOverCap, ContextPlan, ContextRefused, ContextTooLarge,
+    MaxContext, CONTEXT_BUDGET_FRACTION, CONTEXT_GRANULARITY, CONTEXT_RESERVE_BYTES,
+    INKLING2_RING_SLACK_ROWS, MAX_SUPPORTED_CONTEXT,
 };
 pub use dash_config::{DashConfig, DASH_INFER_TOPM, DASH_SIDECAR};
 pub use disk_space::available_bytes;
@@ -77,7 +78,7 @@ pub use encoder_config::{EncoderConfig, EncoderQuantization};
 pub use error::ModelError;
 pub use expert_cache_policy::{
     auto_residency_prefers_mapped, mapped_residency_fits, resident_auto_headroom_fits,
-    wiring_default_for, ExpertCacheSlots, ExpertResidency, ExpertSlotWiring,
+    resident_maps_experts, wiring_default_for, ExpertCacheSlots, ExpertResidency, ExpertSlotWiring,
     ResolvedExpertResidency, HEADROOM_FRACTION, HEADROOM_RESERVE_BYTES, MAPPED_WIRED_RESERVE_BYTES,
     RESIDENT_AUTO_HEADROOM_BYTES, WIRED_HEADROOM_FRACTION,
 };
@@ -94,12 +95,12 @@ pub use kv_quant::{
 };
 pub use load_guard::{GuardBudget, LoadGuard, LoadPolicy};
 pub use manifest::{
-    known_flags, load as load_manifest, peek_family, validate as validate_manifest, Manifest,
-    ManifestArch, ManifestFileEntry, ManifestHadamard, ManifestHadamardSigns, ManifestProducer,
-    ManifestQuant, ManifestQuantSlot, DEFAULT_MAX_BYTES, EXECUTABLE_GGUF_TYPES,
-    INKLING2_GGUF_ROUTED_SCHEME, INKLING2_LAMQ_ROUTED_SCHEME, INKLING2_ROUTED_SCHEME, LAMQ_SCHEME,
-    MANIFEST_VERSION_MAJOR, MANIFEST_VERSION_MINOR, MANIFEST_VERSION_MINOR_BASE, REQUIRED_FILES,
-    RESIDENT_ONLY_GGUF_TYPES,
+    check_manifest_quant, known_flags, load as load_manifest, peek_family,
+    validate as validate_manifest, Manifest, ManifestArch, ManifestFileEntry, ManifestHadamard,
+    ManifestHadamardSigns, ManifestProducer, ManifestQuant, ManifestQuantSlot, DEFAULT_MAX_BYTES,
+    EXECUTABLE_GGUF_TYPES, INKLING2_GGUF_ROUTED_SCHEME, INKLING2_LAMQ_ROUTED_SCHEME,
+    INKLING2_ROUTED_SCHEME, LAMQ_SCHEME, MANIFEST_VERSION_MAJOR, MANIFEST_VERSION_MINOR,
+    MANIFEST_VERSION_MINOR_BASE, REQUIRED_FILES, RESIDENT_ONLY_GGUF_TYPES,
 };
 pub use mtp_verify::{MTP_BATCHED_GEMM_DTYPES, MTP_GGUF_BATCHED_DTYPES, MTP_VERIFY_PROJECTIONS};
 pub use ngram_hash::{

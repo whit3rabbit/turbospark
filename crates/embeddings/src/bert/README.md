@@ -76,6 +76,11 @@ l-v2.0 ships none of these files, and its `tokenizer_config.json` has
 `model_max_length: 8192`, so the limit is `min(8194, 8192) = 8192`
 (confirmed: `SentenceTransformer(...).max_seq_length == 8192`).
 
+On XLM-R this port then cuts that value to `max_position_embeddings -
+(pad + 1)`, the tokens the position table really holds. A 514-row table with
+no tokenizer limit gives 512 where sentence-transformers reports 514 and
+fails its own position lookup on a 513-token text.
+
 The `max_length: 512` key in that file is an unused init kwarg: a 14004-token
 text is cut to exactly 8192 ids by sentence-transformers and by this port.
 An absent `model_max_length` means transformers' effectively infinite

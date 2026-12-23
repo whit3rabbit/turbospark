@@ -17,7 +17,7 @@ Port of mlx-audio `tts/models/voxcpm`: a tokenizer-free MiniCPM latent-flow TTS.
 - `max_tokens >= 1` and `inference_timesteps >= 1`; `n_timesteps >= 1` in the solver [mod.rs:Model::generate] [dit.rs:UnifiedCfm::sample]
 - Both LM caches are reset at the start of every generate [mod.rs:Model::generate]
 - Stop head acts only after step 5 (`i > 5`) [mod.rs:Model::generate]
-- Prompt audio is left-padded with zeros to a multiple of `patch_size * hop_length` [mod.rs:Model::encode_prompt_audio]
+- Empty prompt audio is refused; the rest is left-padded with zeros to a multiple of `patch_size * hop_length` [mod.rs:Model::encode_prompt_audio]
 - Solver warmup: `max(1, floor(len(t_span)*0.04))` zero-derivative steps [dit.rs:UnifiedCfm::sample]
 - Encoder input length must equal `rows * patch_size * dim` [encoder.rs:VoxCpmLocEnc::forward]
 - Token ids must be non-negative and within vocab [minicpm.rs:MiniCpmModel::embed]

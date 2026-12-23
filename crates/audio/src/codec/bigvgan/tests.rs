@@ -265,3 +265,51 @@ fn multi_kernel_blocks_load_from_flat_reference_indices() {
         }
     }
 }
+
+/// `snake_logscale: false` means the checkpoint already stores the slopes.
+/// The same model written both ways must produce the same audio.
+#[test]
+fn linear_scale_slopes_are_not_exponentiated() {
+    let tiny = SafetensorsFile::open(&testdata("tiny_weights.safetensors")).unwrap();
+    let tensors: Vec<(String, Vec<usize>, Vec<u8>)> = tiny
+        .tensor_names()
+        .map(|name| {
+            let slope = name.ends_with(".act.alpha") || name.ends_with(".act.beta");
+            let bytes = tiny
+                .load_as_f32(name)
+                .unwrap()
+                .into_iter()
+                .map(|v| if slope { v.exp() } else { v })
+                .flat_map(f32::to_le_bytes)
+                .collect();
+            let shape = tiny.descriptor(name).unwrap().shape.clone();
+            (name.to_string(), shape, bytes)
+        })
+        .collect();
+    let mut config = read_json("tiny_config.json");
+    config["snake_logscale"] = serde_json::json!(false);
+    let config = BigvganConfig::from_json(&config).unwrap();
+
+    let dir = std::env::temp_dir().join(format!("turbospark_bigvgan_lin_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("model.safetensors");
+    write_f32_safetensors(&path, &tensors);
+    let model = Bigvgan::load(config, &SafetensorsFile::open(&path).unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let (shape, mel) = read_npy("a_mel.npy");
+    let got = model.unwrap().forward(&mel, shape[2]).unwrap();
+    let want = load_tiny().forward(&mel, shape[2]).unwrap();
+    let diff = max_diff(&got, &want);
+    assert!(diff < 1e-6, "linear-scale audio diff {diff}");
+}
+
+/// The reference dataclass has no default for it, and guessing wrong
+/// yields plausible noise.
+#[test]
+fn missing_snake_logscale_is_refused() {
+    let mut config = read_json("tiny_config.json");
+    config.as_object_mut().unwrap().remove("snake_logscale");
+    let err = BigvganConfig::from_json(&config).unwrap_err();
+    assert!(err.to_string().contains("snake_logscale"), "{err}");
+}

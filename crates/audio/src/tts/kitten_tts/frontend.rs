@@ -467,8 +467,9 @@ fn space_run(chars: &[char], index: usize) -> usize {
     n
 }
 
-/// `(\w+)(suffix)` with backtracking: the largest tail of the word run
-/// ending at or before `run_end` that is followed by `suffix`.
+/// `(\w+)(suffix)\b` with backtracking: the largest tail of the word run
+/// ending at or before `run_end` that is followed by `suffix`. The closing
+/// boundary keeps names such as O'Reilly from matching `'re`.
 fn word_then_suffix(chars: &[char], index: usize, suffix: &str) -> Option<(usize, usize)> {
     let run_end = index + word_run(chars, index);
     if run_end == index {
@@ -476,8 +477,9 @@ fn word_then_suffix(chars: &[char], index: usize, suffix: &str) -> Option<(usize
     }
     let mut j = run_end;
     while j > index {
-        if slice_eq_ignore_ascii_case(chars, j, suffix) {
-            let total = (j - index) + suffix.chars().count();
+        let end = j + suffix.chars().count();
+        if slice_eq_ignore_ascii_case(chars, j, suffix) && word_boundary(chars, end) {
+            let total = end - index;
             return Some((total, j - index));
         }
         j -= 1;
@@ -1005,7 +1007,7 @@ fn expand_ordinals(text: &str) -> String {
     })
 }
 
-const UNIT_MAP: [(&str, &str); 20] = [
+const UNIT_MAP: [(&str, &str); 21] = [
     ("km", "kilometers"),
     ("kg", "kilograms"),
     ("mg", "milligrams"),
@@ -1026,6 +1028,7 @@ const UNIT_MAP: [(&str, &str); 20] = [
     ("f\u{b0}", "degrees Fahrenheit"),
     ("ms", "milliseconds"),
     ("ns", "nanoseconds"),
+    ("\u{b5}s", "microseconds"),
 ];
 
 fn expand_units(text: &str) -> String {
@@ -1462,7 +1465,11 @@ fn replace_numbers(text: &str) -> String {
         let words = if raw_clean.contains('.') {
             float_to_words(&raw_clean, "point")
         } else {
-            let parsed = raw_clean.parse::<f64>().unwrap_or(0.0);
+            // The run also matches a lone comma. The reference keeps any
+            // match that does not parse, and so does this.
+            let Ok(parsed) = raw_clean.parse::<f64>() else {
+                return Some((raw, j - i));
+            };
             if parsed.is_finite() && parsed.abs() < 9.0e15 {
                 number_to_words(parsed as i64)
             } else {

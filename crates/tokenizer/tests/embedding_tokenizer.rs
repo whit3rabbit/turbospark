@@ -1,6 +1,6 @@
 //! `load_for_embeddings` opens BERT tables and EmbeddingGemma's bare
 //! `tokenizer.json`, which the chat loader refuses, and XLM-RoBERTa tables,
-//! which it takes for Mistral. It counts whole texts.
+//! which it takes for Mistral. Both loaders encode whole texts.
 
 use turbospark_tokenizer::MfTokenizer;
 
@@ -38,5 +38,38 @@ fn encoder_tables_open_and_count_the_whole_text() {
         assert_eq!(t.encode("fox", true), [3], "{tag}: no BOS to add");
         assert!(t.stop_token_ids.is_empty(), "{tag}");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+}
+
+/// simplescaling/s1.1-32B ships `truncation: {max_length: 20000}` in its
+/// `tokenizer.json`. Honouring it drops the end of a long prompt, the last
+/// user turn and the generation prompt included, with no error.
+#[test]
+fn a_chat_table_encodes_the_whole_text_too() {
+    let src =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ChatMLTokenizer");
+    let d = std::env::temp_dir().join(format!("ts-chat-truncation-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let mut table: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(src.join("tokenizer.json")).unwrap()).unwrap();
+    table["truncation"] = serde_json::json!({
+        "direction": "Right", "max_length": 4, "strategy": "LongestFirst", "stride": 0});
+    table["padding"] = serde_json::json!({
+        "strategy": {"Fixed": 64}, "direction": "Right", "pad_to_multiple_of": null,
+        "pad_id": 0, "pad_type_id": 0, "pad_token": "!"});
+    std::fs::write(d.join("tokenizer.json"), table.to_string()).unwrap();
+    std::fs::copy(
+        src.join("tokenizer_config.json"),
+        d.join("tokenizer_config.json"),
+    )
+    .unwrap();
+
+    let limited = MfTokenizer::load_from_dir(&d).unwrap();
+    let plain = MfTokenizer::load_from_dir(&src).unwrap();
+    std::fs::remove_dir_all(&d).unwrap();
+    let text = "hello there this is a long string";
+    assert!(plain.encode(text, false).len() > 4);
+    for text in [text, "hi"] {
+        assert_eq!(limited.encode(text, false), plain.encode(text, false));
     }
 }

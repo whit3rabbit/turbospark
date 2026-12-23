@@ -27,6 +27,8 @@ The runtime path for the Whisper speech-to-text family. `WhisperRunner` opens a 
 - Safetensors header is capped at 1 MiB and the file is SHA-256 verified before loading [mod.rs:open_with_budget]
 - Missing tensors are errors naming the tensor, so partial checkpoints refuse at open [weights.rs:load_from_safetensors]
 - Empty or non-finite PCM is rejected; English-only models accept only en, auto, or empty language [mod.rs:transcribe_controlled]
+- Neighbouring windows share one second, and the words both decode are kept in the earlier segment only: the longest text run of 2 to 8 words, or 3 to 12 characters of Chinese or Japanese, that ends one and begins the next [overlap.rs:without_repeat]
+- With a Metal engine the runner keeps only the token embedding and decoder positions on the host; the CPU entry points then return an error [weights.rs:release_uploaded, weights.rs:require_complete]
 - Windows are zero-padded to 480000 samples, so encoder length is constant [mod.rs:transcribe_metal]
 - Decode is greedy: ids above eot are masked, repeated 8 identical tokens stop, budget is max_target_positions minus prompt, capped at 440 [decode.rs:decode_with_progress]
 - Metal engine requires d_model divisible by both head counts and exactly 2*seq mel frames; decoder position must equal the filled cache length [metal.rs:new]
@@ -38,7 +40,7 @@ The runtime path for the Whisper speech-to-text family. `WhisperRunner` opens a 
 ## Side Effects
 - Reads config.json, tokenizer.json, model.safetensors, and the speech receipt from the install dir [mod.rs:open_with_budget]
 - Reads host memory and process footprint via gpu [admission.rs:host_budget]
-- Env `TURBOSPARK_WHISPER_DEVICE=cpu` forces the CPU path [mod.rs:try_metal]
+- Env `TURBOSPARK_WHISPER_DEVICE=cpu` forces the CPU path [mod.rs:open_with_budget]
 - Env `TURBOSPARK_WHISPER_PROFILE=1` prints per-window phase timing to stderr [mod.rs:whisper_profile]
 - Allocates Metal buffers, scratch, and command passes; scratch lives for the runner's lifetime [metal.rs:WhisperMetalEngine]
 - Process-global static open lock [mod.rs:open_with_budget]

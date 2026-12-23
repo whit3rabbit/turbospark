@@ -228,8 +228,9 @@ pub fn gemma4_soft_tokens_for(
 ///
 /// Refused rather than guessed: a marker count that differs from the image
 /// count (the nth image must pair with the nth marker), a marker already
-/// next to `boi`/`eoi` or another marker (a prompt expanded twice would
-/// otherwise grow nested spans), and an empty image.
+/// next to `boi`/`eoi` (a prompt expanded twice would otherwise grow nested
+/// spans), and an empty image. Two markers in a row are two images: the
+/// template puts nothing between the image parts of one turn.
 pub fn gemma4_expand_image_placeholders(
     rendered: &[i32],
     ids: Gemma4ImageIds,
@@ -253,7 +254,7 @@ pub fn gemma4_expand_image_placeholders(
             .into_iter()
             .flatten()
         {
-            if t == ids.boi || t == ids.eoi || t == ids.image {
+            if t == ids.boi || t == ids.eoi {
                 return Err(VisionIoError::InvalidDimensions {
                     detail: format!(
                         "the image marker at {i} is already next to an image token ({t}); \
@@ -379,11 +380,29 @@ mod tests {
         );
     }
 
+    /// Two image parts in one turn render as `<|image|><|image|>`: the
+    /// template puts no separator between them.
+    #[test]
+    fn adjacent_markers_are_two_images() {
+        let (out, spans) = gemma4_expand_image_placeholders(&[1, 9, 9, 4], IDS, &[3, 2]).unwrap();
+        assert_eq!(out, vec![1, 7, 9, 9, 9, 8, 7, 9, 9, 8, 4]);
+        assert_eq!(
+            spans,
+            vec![
+                crate::ImageSpan { start: 2, len: 3 },
+                crate::ImageSpan { start: 7, len: 2 }
+            ]
+        );
+        // Expanding that output again is refused, by the count or, when the
+        // counts happen to match, by the boi/eoi neighbours.
+        assert!(gemma4_expand_image_placeholders(&out, IDS, &[3, 2]).is_err());
+        assert!(gemma4_expand_image_placeholders(&out, IDS, &[1; 5]).is_err());
+    }
+
     #[test]
     fn a_marker_count_mismatch_or_an_expanded_prompt_is_refused() {
         assert!(gemma4_expand_image_placeholders(&[1, 9, 2], IDS, &[3, 2]).is_err());
         assert!(gemma4_expand_image_placeholders(&[1, 7, 9, 8], IDS, &[3]).is_err());
-        assert!(gemma4_expand_image_placeholders(&[1, 9, 9], IDS, &[1, 1]).is_err());
         assert!(gemma4_expand_image_placeholders(&[1, 9, 2], IDS, &[0]).is_err());
     }
 

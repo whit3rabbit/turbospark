@@ -298,7 +298,13 @@ impl RealForwardRunner {
             }
 
             sub_start += sub_len;
-            committed = Some(pass.commit_checked().map_err(RealForwardError::Gpu)?);
+            // Waits on drop: a later read's error must not free the expert
+            // slots under it.
+            committed = Some(
+                pass.commit_checked()
+                    .map_err(RealForwardError::Gpu)?
+                    .waiting_on_drop(),
+            );
         }
 
         Ok(committed.expect("m >= 1 guarantees at least one sub-batch"))

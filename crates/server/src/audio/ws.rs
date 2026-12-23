@@ -11,6 +11,7 @@
 //! request. Browsers cannot set them on a WebSocket, and a key in the query
 //! string would end up in logs, so this route is for non-browser clients.
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -44,6 +45,15 @@ pub(crate) struct RealtimeQuery {
 enum Encoding {
     S16le,
     F32le,
+}
+
+impl Encoding {
+    fn sample_bytes(self) -> usize {
+        match self {
+            Encoding::S16le => 2,
+            Encoding::F32le => 4,
+        }
+    }
 }
 
 /// A browser WebSocket is not bound by CORS, and on a keyless loopback
@@ -150,6 +160,42 @@ async fn send_json(socket: &mut WebSocket, value: serde_json::Value) -> bool {
         .is_ok()
 }
 
+/// `work`'s result, or `None` when the client left first, which drops `work`
+/// and so cancels it. What the client sends meanwhile waits in `pending`. Past
+/// one full buffer of it the socket is left unread, so the client blocks, and
+/// its leaving is seen when `work` ends.
+async fn unless_closed<T>(
+    socket: &mut WebSocket,
+    pending: &mut VecDeque<Message>,
+    max_pending_bytes: usize,
+    work: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    // Counted with the message itself, so empty frames are not free.
+    let size = |m: &Message| {
+        let payload = match m {
+            Message::Binary(b) => b.len(),
+            Message::Text(t) => t.len(),
+            _ => 0,
+        };
+        payload + std::mem::size_of::<Message>()
+    };
+    let mut held: usize = pending.iter().map(size).sum();
+    let mut work = std::pin::pin!(work);
+    loop {
+        tokio::select! {
+            done = &mut work => return Some(done),
+            message = socket.recv(), if held < max_pending_bytes => match message {
+                None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return None,
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                Some(Ok(message)) => {
+                    held += size(&message);
+                    pending.push_back(message);
+                }
+            },
+        }
+    }
+}
+
 async fn session(
     mut socket: WebSocket,
     audio: AudioState,
@@ -160,9 +206,17 @@ async fn session(
     let max_samples = MAX_BUFFER_SECONDS * STT_SAMPLE_RATE as usize;
     let mut buffer: Vec<f32> = Vec::new();
     let mut segment_id: u64 = 0;
+    // Received while a commit was being transcribed, oldest first.
+    let mut pending = VecDeque::new();
 
     loop {
-        let message = match tokio::time::timeout(IDLE_TIMEOUT, socket.recv()).await {
+        let next = async {
+            match pending.pop_front() {
+                Some(message) => Some(Ok(message)),
+                None => socket.recv().await,
+            }
+        };
+        let message = match tokio::time::timeout(IDLE_TIMEOUT, next).await {
             Err(_) => {
                 let _ = send_json(
                     &mut socket,
@@ -223,7 +277,17 @@ async fn session(
                             samples,
                             language: language.clone(),
                         };
-                        let reply = match audio.provider.transcribe(request).await {
+                        let Some(result) = unless_closed(
+                            &mut socket,
+                            &mut pending,
+                            max_samples * encoding.sample_bytes(),
+                            audio.provider.transcribe(request),
+                        )
+                        .await
+                        else {
+                            break;
+                        };
+                        let reply = match result {
                             Ok(t) => {
                                 let segments: Vec<_> = t
                                     .segments

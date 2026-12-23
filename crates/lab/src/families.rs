@@ -62,9 +62,8 @@ pub struct FamilyFacts {
 
 pub fn facts(f: ModelFamily) -> FamilyFacts {
     use ModelFamily::*;
-    // The GQA-shared decode kernel is the scratch default for the dense llama
-    // flow families that won it in the lab (2026-10-29; the runtime's match in
-    // `crates/runtime/src/real_forward_types.rs` is the authority). Mixtral
+    // The runtime's match in `crates/runtime/src/real_forward_types.rs` is the
+    // authority on which families default to the GQA-shared decode kernel. Mixtral
     // shares the `Llama` string but keeps barrier, which `text_coverage`
     // corrects per install. The encoder still falls back to barrier for
     // shapes `attention_decode_gqa_supported` rejects, so the fact names the
@@ -83,7 +82,7 @@ pub fn facts(f: ModelFamily) -> FamilyFacts {
         QwenGdnDense => FamilyFacts {
             flow: "qwen",
             chunked_prefill: Support::Conditional(
-                "refused while an MTP head or DFlash2 drafter is open; the speculative loop owns its prefill".into(),
+                "a speculative run prefills through the drafter-priming entry point instead".into(),
             ),
             drafters: &["mtp", "dflash"],
             steel_prefill: true,
@@ -95,7 +94,7 @@ pub fn facts(f: ModelFamily) -> FamilyFacts {
         QwenGdnMoe => FamilyFacts {
             flow: "qwen",
             chunked_prefill: Support::Conditional(
-                "unless qwen_moe_chunked_refusal names a reason (hadamard, read-overlap seam, open drafter)".into(),
+                "unless qwen_moe_chunked_refusal names a reason (hadamard, read-overlap seam)".into(),
             ),
             drafters: &["mtp"],
             steel_prefill: true,
@@ -138,7 +137,14 @@ pub fn facts(f: ModelFamily) -> FamilyFacts {
             probe_and_standin: false,
             notes: &["dense Gemma arm: no q/k norm, attention-score soft cap 50, final cap 30"],
         },
-        Llama | Qwen3Dense | Qwen2Dense | Qwen3Vl => llama_flow,
+        Llama | Qwen3Dense | Qwen3Vl => llama_flow,
+        // The only llama-flow family whose matrix prefill arm is on by
+        // default (`matrix_by_default`); `text_coverage` drops the fact for
+        // an install with a projection that is not INT4.
+        Qwen2Dense => FamilyFacts {
+            steel_prefill: true,
+            ..llama_flow
+        },
         // Held at barrier: its gqa arm decoded different tokens with no
         // moe_kl gate run (`crates/lab/families/qwen3moe.json`).
         Qwen3Moe => FamilyFacts {
@@ -271,7 +277,7 @@ pub fn facts(f: ModelFamily) -> FamilyFacts {
             chunked_prefill: Support::Yes,
             drafters: &[],
             steel_prefill: false,
-            decode_attention: "barrier",
+            decode_attention: "gqa",
             phase_buckets: "moe without router or bind buckets",
             probe_and_standin: false,
             notes: &["learned sinks and sliding windows; attention stays per token in prefill"],
@@ -281,7 +287,7 @@ pub fn facts(f: ModelFamily) -> FamilyFacts {
             chunked_prefill: Support::Conditional("INT4-affine installs only; the GGUF Q8_0 install has no batched GEMM, use --chunk off there".into()),
             drafters: &[],
             steel_prefill: true,
-            decode_attention: "barrier",
+            decode_attention: "gqa",
             phase_buckets: "final_only",
             probe_and_standin: false,
             notes: &["13 short-conv layers carry a fixed tail and no KV"],
@@ -393,6 +399,18 @@ pub fn text_coverage(subject: &Subject, arch: &ArchConfig) -> Coverage {
     // Mixtral install (same family string) keeps barrier.
     if arch.family == ModelFamily::Llama && arch.num_experts > 0 {
         f.decode_attention = "barrier";
+    }
+    // The dense llama flow takes Steel only when every projection is INT4
+    // (`llama_dense_takes_matrix`), so a GGUF or BF16 Qwen2 has no such arm.
+    if let (ModelFamily::Qwen2Dense, Ok(shapes)) = (arch.family, &subject.inventory) {
+        f.steel_prefill = shapes
+            .iter()
+            .filter(|s| {
+                s.roles
+                    .iter()
+                    .any(|r| r.starts_with("self_attn.") || r.starts_with("mlp."))
+            })
+            .all(|s| s.dtype == crate::inventory::DTYPE_INT4_AFFINE);
     }
     let traits = traits(arch);
     let mut notes: Vec<String> = f.notes.iter().map(|s| s.to_string()).collect();

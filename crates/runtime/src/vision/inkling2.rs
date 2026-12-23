@@ -418,7 +418,7 @@ impl Inkling2VisionTower {
                 LN_EPS,
             )
             .map_err(e)?;
-            pass.commit_and_wait();
+            pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
             if let Some(c) = capture.as_mut() {
                 c.patch_embed = read_bits(&s.x, n_wide);
             }
@@ -439,7 +439,7 @@ impl Inkling2VisionTower {
                     n,
                     None,
                 )?;
-                pass.commit_and_wait();
+                pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
                 if let Some(c) = capture.as_mut() {
                     if n == 0 {
                         c.block_first = read_bits(&s.x, n_wide);
@@ -488,7 +488,7 @@ impl Inkling2VisionTower {
                 shape.out_hidden as u32,
             )
             .map_err(e)?;
-            pass.commit_and_wait();
+            pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
 
             let rows = read_bits(&out, tiles * shape.out_hidden);
             if let Some(i) = rows

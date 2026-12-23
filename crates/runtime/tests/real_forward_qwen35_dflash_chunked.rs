@@ -217,8 +217,33 @@ fn chunked_drafter_prefill_is_offered_with_dflash_open_and_the_switch_on() {
     let runner = open_dflash("supports");
     let on = std::env::var("TURBOSPARK_DFLASH_CHUNKED_PREFILL").as_deref() != Ok("0");
     assert_eq!(runner.supports_chunked_drafter_prefill(), on);
-    // The plain entry point keeps refusing an open drafter.
-    assert!(!runner.supports_chunked_prefill());
+    // A turn that does not speculate takes the plain entry point.
+    assert!(runner.supports_chunked_prefill());
+}
+
+/// A plain chunked turn on the drafter's runner reads what a drafterless
+/// runner reads, and leaves nothing behind that moves the next speculative
+/// turn: its rows were never written into the drafter's own cache.
+#[test]
+fn a_plain_chunked_turn_leaves_the_next_speculative_turn_unmoved() {
+    let (mut runner, plain) = open_dflash_and_plain("plain-turn", true);
+    let mut plain = plain.expect("asked for");
+    for r in [&mut runner, &mut plain] {
+        r.set_prefill_steel(false);
+    }
+    let ids = prompt(150);
+    let want = chunked(&mut runner, &ids);
+
+    let other: Vec<i32> = prompt(200).into_iter().rev().collect();
+    let got = plain_chunked(&mut runner, &other);
+    assert!(
+        got == plain_chunked(&mut plain, &other),
+        "the open drafter moved a plain chunk's logits"
+    );
+    let after = chunked(&mut runner, &ids);
+    assert_eq!(after.state, want.state);
+    assert!(after.trunk == want.trunk, "trunk logits moved");
+    assert!(after.draft == want.draft, "first draft moved");
 }
 
 /// An install carrying BOTH drafters opens with exactly one: two explicit

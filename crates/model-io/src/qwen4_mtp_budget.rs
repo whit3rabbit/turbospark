@@ -362,8 +362,8 @@ pub fn resolve_max_context_with_qwen4_mtp(
         )
     };
     let with = CommittedBytes {
-        resident: committed.resident,
         slot_cache: committed.slot_cache.saturating_add(bytes_at(0).fixed()),
+        ..committed
     };
     let kv_at = |context: u32| {
         let (kv, qsa) = qwen4_mtp_head_context_bytes(arch, context);

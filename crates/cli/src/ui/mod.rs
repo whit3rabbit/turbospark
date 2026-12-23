@@ -106,6 +106,12 @@ impl Paint {
     }
 }
 
+/// The dim label of a `label  value` line, padded before it is styled: the
+/// escape bytes would otherwise count as part of its width.
+pub fn label(paint: Paint, text: &str) -> String {
+    paint.dim(&format!("{text:<10}"))
+}
+
 /// `  + text`, on stderr: something finished.
 pub fn ok(text: &str) {
     let p = Paint::err();

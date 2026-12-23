@@ -490,6 +490,21 @@ pub async fn model_detail(
             "capabilities": ["image_generation"],
         }))
         .into_response()
+    } else if let Some(audio) = state.audio.as_ref().and_then(|audio| {
+        audio
+            .provider
+            .models()
+            .into_iter()
+            .find(|m| m.id == model_id)
+    }) {
+        Json(serde_json::json!({
+            "id": audio.id,
+            "object": "model",
+            "created": now_unix(),
+            "owned_by": "turbospark",
+            "capabilities": [audio.task.as_str()],
+        }))
+        .into_response()
     } else {
         (
             axum::http::StatusCode::NOT_FOUND,
@@ -529,10 +544,17 @@ pub async fn chat_completions(
     if let Some(message) = unsupported_request_field(&request) {
         return error_response(axum::http::StatusCode::BAD_REQUEST, message);
     }
+    // Reserved before the plan, so a refused request costs no tokenizing, and
+    // before either branch: a streaming 200 cannot turn into a 429.
+    let ticket = match crate::queue::reserve(model.as_ref()) {
+        Ok(ticket) => ticket,
+        Err(crate::queue::QueueFull) => return queue_full_response(),
+    };
     // Planned here as well as inside `run_guarded` so an unparseable request
     // is still refused with a 400 before any generation starts. The guarded
     // path re-plans because a retry turn changes the messages.
-    let mut planned = match plan(&model, &request) {
+    let (request, planned) = plan_off_worker(&model, request).await;
+    let mut planned = match planned {
         Ok(p) => p,
         Err(e) => return error_response(axum::http::StatusCode::BAD_REQUEST, e),
     };
@@ -563,11 +585,6 @@ pub async fn chat_completions(
         planned.dropped_images.take(),
     );
     let cancel = crate::cancel::new_cancel();
-    // Reserved before either branch: a streaming 200 cannot turn into a 429.
-    let ticket = match crate::queue::reserve(model.as_ref()) {
-        Ok(ticket) => ticket,
-        Err(crate::queue::QueueFull) => return queue_full_response(),
-    };
 
     let mut response = if request.stream.unwrap_or(false) {
         stream_response(

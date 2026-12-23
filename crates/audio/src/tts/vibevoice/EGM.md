@@ -15,6 +15,7 @@ Port of mlx-audio `tts/models/vibevoice` (streaming). A split Qwen2 decoder (`la
 - Checkpoint must carry `language_model.embed_tokens.weight`, bare or under `model.` [mod.rs:open_backbone_weights]
 - `ddpm_steps == Some(0)` rejected [mod.rs:Model::generate]
 - Loaded voice layer counts must match the model [mod.rs:Model::generate]
+- Each voice branch (lm, tts_lm, neg_tts_lm) has its own row count; the layers of one branch must agree [mod.rs:load_voice_kv]
 - Type ids must be 0 or 1 [mod.rs:Model::type_embed]
 - Scheduler accepts only `cosine` and `squaredcos_cap_v2` (both build the cosine betas) and epsilon/v_prediction/sample; `scaled_linear` and other names are refused as Unsupported [scheduler.rs:DpmSolver::new]
 ## Side Effects

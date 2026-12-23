@@ -5,8 +5,8 @@
 use std::path::PathBuf;
 
 use turbospark_tokenizer::{
-    render_generic_chat_template, ContentPart, Message, MfTokenizer, ReasoningEffort, Role,
-    TokenizerError,
+    render_generic_chat_template, ContentPart, HistoricalToolCall, JsonValue, Message, MfTokenizer,
+    ReasoningEffort, Role, TokenizerError,
 };
 
 fn load() -> MfTokenizer {
@@ -91,6 +91,54 @@ fn template_execution_is_stopped_when_it_exhausts_fuel() {
     .unwrap_err()
     .to_string();
     assert!(err.contains("fuel"), "{err}");
+}
+
+/// Gemma 4's and gpt-oss's templates look through the other messages for every
+/// tool call, so a long tool conversation costs its length squared. A budget
+/// that ignores the length refuses prompts that still fit the context.
+#[test]
+fn a_long_tool_conversation_renders_through_a_template_that_rescans_it() {
+    let template = "{%- for m in messages -%}{%- if m.tool_calls -%}{%- for r in messages -%}\
+        {%- if r.tool_call_id == m.tool_calls[0].id -%}[{{ r.content }}]{%- endif -%}\
+        {%- endfor -%}{%- endif -%}{%- endfor -%}";
+    let tok = tokenizer_with_template("rescan", template);
+    let mut messages = vec![Message::new(Role::User, "go")];
+    let mut want = String::new();
+    for i in 0..400 {
+        let mut call = Message::new(Role::Assistant, "");
+        call.tool_calls = vec![HistoricalToolCall {
+            id: format!("c{i}"),
+            name: "read".to_string(),
+            arguments: JsonValue::Object(Default::default()),
+        }];
+        let mut result = Message::new(Role::Tool, format!("r{i}"));
+        result.tool_call_id = Some(format!("c{i}"));
+        messages.extend([call, result]);
+        want += &format!("[r{i}]");
+    }
+    let out = render_generic_chat_template(&tok, &messages, &[], true, ReasoningEffort::Off)
+        .expect("a conversation this short of the context must render");
+    assert_eq!(out, want);
+}
+
+/// Every whitespace rule transformers' environment applies to a template:
+/// `trim_blocks` and `lstrip_blocks` on block tags and comments but not on
+/// `{{ }}`, the `+` that switches each off, and the dropped final newline.
+/// `want` is transformers 5.18.0's rendering (jinja2 3.1.6) of this source.
+#[test]
+fn block_tags_leave_no_whitespace_like_transformers() {
+    let template = "{# note #}\n<a>\n  {% for m in messages %}\n    {{ m.content }}\n\
+        \t{% if loop.last %}\n  end\n    {% endif %}\n  {% endfor %}\n\
+        \u{20} {%+ if true %}\n keep\n  {% endif +%}\n  {# c #}\n\
+        </a> {% if true %} x {% endif %}\n  tail\n";
+    let tok = tokenizer_with_template("whitespace", template);
+    let messages = [
+        Message::new(Role::User, "hi"),
+        Message::new(Role::User, "yo"),
+    ];
+    let out =
+        render_generic_chat_template(&tok, &messages, &[], true, ReasoningEffort::Off).unwrap();
+    assert_eq!(out, "<a>\n    hi\n    yo\n  end\n   keep\n\n</a>  x   tail");
 }
 
 #[test]

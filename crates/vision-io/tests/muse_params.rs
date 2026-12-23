@@ -1,7 +1,7 @@
 //! The flat spelling of Muse-Glimmer's image-processor config selects the
 //! token-cap rule, and `preprocess` follows it end to end.
 
-use turbospark_vision_io::{preprocess, PreprocessParams, ResizeRule, Rgb8Image};
+use turbospark_vision_io::{preprocess, resized_dims, PreprocessParams, ResizeRule, Rgb8Image};
 
 const MUSE: &str = r#"{
   "image_mean": [0.5, 0.5, 0.5],
@@ -58,4 +58,32 @@ fn preprocess_follows_the_rule_and_the_memory_clamp_lowers_the_cap() {
     p.max_pixels = 100 * 28 * 28;
     let small = preprocess(&image, &p).unwrap();
     assert!(small.merged_tokens <= 100, "{}", small.merged_tokens);
+}
+
+/// The server reserves placeholder tokens from `resized_dims` before it
+/// decodes a pixel, so it must land on the size `preprocess` picks.
+#[test]
+fn resized_dims_agrees_with_preprocess_under_the_muse_rule() {
+    let mut p = PreprocessParams::from_preprocessor_config_json(MUSE).unwrap();
+    for max_pixels in [p.max_pixels, 500 * 28 * 28] {
+        p.max_pixels = max_pixels;
+        // The last one is past the Qwen rule's 200:1 limit, which the Muse
+        // processor does not have.
+        for (h, w) in [
+            (600, 800),
+            (768, 1024),
+            (1280, 1024),
+            (480, 640),
+            (2100, 10),
+        ] {
+            let image = Rgb8Image::new(w, h, vec![128u8; h * w * 3]).unwrap();
+            let out = preprocess(&image, &p).unwrap();
+            assert_eq!(
+                resized_dims(h, w, &p).unwrap(),
+                out.resized,
+                "{h}x{w} at max_pixels {max_pixels}"
+            );
+        }
+    }
+    assert!(resized_dims(0, 10, &p).is_err());
 }

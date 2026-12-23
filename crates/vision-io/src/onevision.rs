@@ -654,6 +654,8 @@ mod tests {
         // Worst case: base + a 2x2 grid.
         assert_eq!(p.tokens(), 5 * 729);
         assert_eq!(p.grid_for(300, 300), (1485, 1));
+        // The biggest canvas, not one 384 px tile.
+        assert_eq!(p.max_source_pixels(), 768 * 768);
         p.check_against_tower(14, 729).unwrap();
         assert!(p.check_against_tower(14, 730).is_err());
         let no_pad = PUBLISHED.replace("\"do_pad\":true", "\"do_pad\":false");

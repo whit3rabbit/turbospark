@@ -400,6 +400,15 @@ impl Vocoder {
             in_dim = out_dim;
         }
         let snake_out = store.tensor(&format!("{base}.snake_out.alpha"))?;
+        if snake_out.data.len() != in_dim {
+            return Err(crate::SpeechError::Tensor {
+                name: format!("{base}.snake_out.alpha"),
+                why: format!(
+                    "expected {in_dim} snake alpha values, got {}",
+                    snake_out.data.len()
+                ),
+            });
+        }
         let conv_out = MlxConv1d::load(
             store,
             &format!("{base}.conv_out"),

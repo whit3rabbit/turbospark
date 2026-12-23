@@ -364,6 +364,14 @@ impl ExpertResidency {
     }
 }
 
+/// Whether `family`'s resident flow reads the experts in place from the
+/// mapped layer buffers (the mapped open, then GPU routing) instead of
+/// copying them. No copy means no 16.9 GiB of anonymous footprint on Qwen
+/// 3.6 35B-A3B; the wiring cost is the same either way.
+pub fn resident_maps_experts(family: crate::ModelFamily) -> bool {
+    matches!(family, crate::ModelFamily::QwenGdnMoe)
+}
+
 /// What [`ExpertResidency`] resolved to for one open. Carried separately
 /// because the ANSWER (not the request) is what the startup line prints and
 /// what `committed_breakdown` sizes against.
@@ -371,8 +379,9 @@ impl ExpertResidency {
 pub enum ResolvedExpertResidency {
     Streamed,
     Mapped,
-    /// Every expert copied into a family-owned GPU buffer; the streamer is
-    /// kept at the smallest cache the open allows and is not read.
+    /// The whole table wired: copied into family-owned GPU buffers (the
+    /// streamer is kept at the smallest cache the open allows and is not
+    /// read), or read in place where [`resident_maps_experts`] says so.
     Resident,
 }
 

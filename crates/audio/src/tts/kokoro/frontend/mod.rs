@@ -290,11 +290,7 @@ impl EnglishFrontend {
                         }
                     })
                     .or_else(|| {
-                        if token.word.chars().all(|c| c.is_ascii_alphabetic()) {
-                            engine.lexicon.get_nnp(&token.word).map(|p| p.0)
-                        } else {
-                            None
-                        }
+                        pronounce_name(&token.word, &token.tag, &engine.lexicon, &future)
                     })
                     .ok_or_else(|| SpeechError::Unsupported {
                         why: format!(
@@ -364,6 +360,47 @@ fn word_stress(word: &str, lexicon: &Lexicon) -> Option<f64> {
     }
 }
 
+/// Spells a word that no dictionary entry or stem covers. The possessive
+/// and an elided prefix (O'Rourke) are taken off first: they are not
+/// letters to spell, and any other apostrophe is refused.
+fn pronounce_name(
+    word: &str,
+    tag: &str,
+    lexicon: &Lexicon,
+    future: &TokenContext,
+) -> Option<String> {
+    let (stem, possessive) = match word.strip_suffix("'s").or_else(|| word.strip_suffix("'S")) {
+        Some(stem) => (stem, true),
+        None => (word.strip_suffix('\'').unwrap_or(word), false),
+    };
+    let (prefix, name) = match stem.split_once('\'') {
+        Some((prefix, name)) if prefix.len() == 1 => (prefix, name),
+        Some(_) => return None,
+        None => ("", stem),
+    };
+    if name.is_empty()
+        || !prefix
+            .chars()
+            .chain(name.chars())
+            .all(|c| c.is_ascii_alphabetic())
+    {
+        return None;
+    }
+    let mut phones = String::new();
+    if !prefix.is_empty() {
+        phones = lexicon.get_nnp(prefix)?.0;
+    }
+    let spoken = lexicon
+        .get_word(name, tag, word_stress(name, lexicon), Some(future))
+        .or_else(|| lexicon.get_nnp(name))?;
+    phones.push_str(&spoken.0);
+    Some(if possessive {
+        lexicon.append_s(&phones)
+    } else {
+        phones
+    })
+}
+
 fn pronounce_compound(
     word: &str,
     tag: &str,
@@ -374,7 +411,7 @@ fn pronounce_compound(
     if parts.len() > MAX_PHONEME_CHARS
         || parts
             .iter()
-            .any(|p| p.is_empty() || !p.chars().all(|c| c.is_ascii_alphabetic()))
+            .any(|p| p.is_empty() || !p.chars().all(|c| c.is_ascii_alphabetic() || c == '\''))
     {
         return None;
     }
@@ -396,9 +433,7 @@ fn pronounce_compound(
         }
         let (left, span, ps) = matched.or_else(|| {
             let part = parts[right - 1];
-            lexicon
-                .get_nnp(part)
-                .map(|(ps, _)| (right - 1, part.into(), ps))
+            pronounce_name(part, tag, lexicon, &context).map(|ps| (right - 1, part.into(), ps))
         })?;
         context.future_vowel = next_vowel(&ps, context.future_vowel);
         context.future_to = span.eq_ignore_ascii_case("to");

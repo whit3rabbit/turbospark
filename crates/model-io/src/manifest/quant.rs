@@ -335,6 +335,15 @@ pub(crate) fn validate_quant(quant: &ManifestQuant) -> Result<(), ModelError> {
     Ok(())
 }
 
+/// [`validate_quant`] on a `manifest.json` `quant` object that is not written
+/// yet, so an importer can refuse before it downloads the weights.
+pub fn check_manifest_quant(quant: serde_json::Value) -> Result<(), ModelError> {
+    let quant = serde_json::from_value(quant).map_err(|e| ModelError::IndexCorrupt {
+        detail: format!("manifest quant: {e}"),
+    })?;
+    validate_quant(&quant)
+}
+
 #[cfg(test)]
 mod lamq_scheme_tests {
     use super::*;

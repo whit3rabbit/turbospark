@@ -91,6 +91,10 @@ environment:
   digit, the lyrics prompt, and the assistant opening) matches the recorded
   reference prompt token-for-token. The timestamp-marker construction and
   `<think>` stripping are pinned by unit tests.
+- **Tiny encoder parity:** `scripts/generate_stt_tiny_parity.py` runs the
+  reference audio tower on a small synthetic checkpoint. The Rust encoder
+  matches its output and deepstack rows within 1.0e-4 for a one-chunk and a
+  two-chunk clip. A synthetic model also runs `transcribe` end to end.
 
 ## Checkpoint gate status
 
@@ -98,7 +102,7 @@ The checkpoint-gated release test is checked in behind
 `TURBOSPARK_MOSS_MUSIC_MODEL_DIR` but has NOT been run to completion on this
 machine: the 8B model dequantizes to roughly 40 GiB of resident f32 weights,
 which exceeds this host's 36 GiB (the run is killed by the OS). The Rust
-port is fixture-verified end to end up to the decoder weights; a host with
+frontend, prompt, and encoder math are fixture-verified; a host with
 at least 48 GiB must run the gated test before any real-checkpoint claim
 is made. Port traps found while wiring (each fixed and covered by the
 fixture tests): the checkpoint stores audio attention projections without
@@ -109,6 +113,5 @@ even though they sit outside the audio encoder.
 ## Remaining gates
 
 Real-checkpoint Rust transcription (memory-sized host), quality on actual
-music/lyrics audio, long-clip chunking beyond one 400-frame window, the
-streaming surface, performance and memory, runtime, catalog, FFI, and Swift
-integration remain separate work.
+music/lyrics audio, the streaming surface, performance and memory, runtime,
+catalog, FFI, and Swift integration remain separate work.

@@ -223,6 +223,58 @@ pub fn worst(codes: &[i32]) -> i32 {
     codes.iter().copied().find(|c| *c != 0).unwrap_or(0)
 }
 
+/// The steps `--step` and `--from` pick (all of them with neither), checked
+/// before anything runs: an id the plan lacks, or a picked step whose need is
+/// neither picked nor finished, would otherwise skip everything and exit 0.
+/// A need this install rules out (`when`) is left to the run, which skips the
+/// step with its reason: no other run could supply it.
+fn select_steps(
+    plan: &Plan,
+    only: Option<&str>,
+    from: Option<&str>,
+    finished: &BTreeSet<String>,
+    tags: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, String> {
+    for id in [only, from].into_iter().flatten() {
+        if !plan.steps.iter().any(|s| s.id == id) {
+            let ids: Vec<&str> = plan.steps.iter().map(|s| s.id.as_str()).collect();
+            return Err(format!(
+                "workflow {} has no step {id:?} (has {})",
+                plan.name,
+                ids.join(", ")
+            ));
+        }
+    }
+    let mut started = from.is_none();
+    let mut selected = BTreeSet::new();
+    let mut ruled_out: BTreeSet<&str> = BTreeSet::new();
+    for s in &plan.steps {
+        started |= from == Some(s.id.as_str());
+        let picked = started && only.is_none_or(|o| o == s.id);
+        if !finished.contains(&s.id) {
+            if when_holds(&s.when, tags).is_err()
+                || s.needs.iter().any(|n| ruled_out.contains(n.as_str()))
+            {
+                ruled_out.insert(&s.id);
+            } else if let Some(n) = s
+                .needs
+                .iter()
+                .find(|n| picked && !selected.contains(*n) && !finished.contains(*n))
+            {
+                return Err(format!(
+                    "step {} needs {n}, which is not selected and has not finished: \
+                     --resume a run that finished it, or start --from {n}",
+                    s.id
+                ));
+            }
+        }
+        if picked {
+            selected.insert(s.id.clone());
+        }
+    }
+    Ok(selected)
+}
+
 pub fn workflow_cmd(mut args: Args) -> Result<CmdOutput, String> {
     let positional = args.positional();
     if args.flag("--list") {
@@ -315,6 +367,7 @@ pub fn workflow_cmd(mut args: Args) -> Result<CmdOutput, String> {
             .collect(),
         None => BTreeSet::new(),
     };
+    let selected = select_steps(&plan, only.as_deref(), from.as_deref(), &finished, &tags)?;
     let _lock = if dry {
         None
     } else {
@@ -330,19 +383,19 @@ pub fn workflow_cmd(mut args: Args) -> Result<CmdOutput, String> {
         if dry { " (dry run)" } else { "" }
     );
 
-    let mut started = from.is_none();
     let mut status: BTreeMap<String, String> = BTreeMap::new();
     let mut codes = Vec::new();
     let mut steps_out = Vec::new();
     let mut stop = false;
     for step in &plan.steps {
-        started |= from.as_deref() == Some(step.id.as_str());
-        let decision = if only.as_deref().is_some_and(|o| o != step.id) || !started {
+        // First, so a step this run finished also counts for the steps that
+        // need it when `--step` or `--from` leaves it out.
+        let decision = if finished.contains(&step.id) {
+            Some((format!("finished in run {run}"), "done"))
+        } else if !selected.contains(&step.id) {
             Some(("not selected".to_string(), "skipped"))
         } else if stop {
             Some(("an earlier step failed".to_string(), "skipped"))
-        } else if finished.contains(&step.id) {
-            Some((format!("finished in run {run}"), "done"))
         } else if let Some(n) = step
             .needs
             .iter()

@@ -22,11 +22,11 @@ Rust port of mlx-audio `voxcpm2` (VoxCPM2, tokenizer-free 2B TTS, 48 kHz output)
 - Only the `euler` CFM solver is accepted; others return `Unsupported` [mod.rs:Model::open].
 - `audio_vae_config.use_noise_block` is rejected because the reference noise is non-deterministic [mod.rs:Model::open].
 - Only `cond_type == "scale_bias"` without `cond_out_layer` is supported [audio_vae.rs:SampleRateConditionLayer::load].
-- `max_tokens` and `inference_timesteps` must be at least 1; `warmup_patches > 0` requires a voice or continuation prompt [mod.rs:Model::generate].
+- `max_tokens` and `inference_timesteps` must be at least 1; `warmup_patches` apply in zero-shot and reference modes and are ignored for a continuation [mod.rs:Model::generate].
 - The stop head only fires when `real_steps > min_tokens`, not a fixed step [mod.rs:Model::generate].
 - The DiT `mu` must be exactly 2 x hidden wide, and `n_timesteps >= 1` [dit.rs:VoxCpmLocDiTv2::forward] [dit.rs:UnifiedCfm::sample].
 - Continuation output trims `patch * decode_chunk_size * (streaming_prefix_len - 1)` samples from the front [mod.rs:Model::generate].
-- Reference audio arrives at the output rate and is Fourier-resampled to the encode rate before right/left padding to a patch multiple [mod.rs:Model::encode_wav] [audio_vae.rs:fourier_resample].
+- Reference audio arrives at the output rate and is Fourier-resampled to the encode rate (any length up to 2^22 samples; empty audio is refused) before right/left padding to a patch multiple [mod.rs:Model::encode_wav] [audio_vae.rs:fourier_resample].
 - KV caches for both LMs are reset at the start of each `generate` [mod.rs:Model::generate].
 - Noise is supplied by the caller via `FlowNoise`, one draw per patch [dit.rs:UnifiedCfm::sample].
 

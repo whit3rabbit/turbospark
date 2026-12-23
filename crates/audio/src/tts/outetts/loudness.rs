@@ -50,6 +50,11 @@ pub fn process_audio_array(
     padded.resize(min_samples.max(original_length), 0.0);
 
     let measured = integrated_loudness(&padded, sample_rate, block_size);
+    // Nothing passed the loudness gate, so there is no level to normalize
+    // to: the gain would be infinite and the samples NaN.
+    if !measured.is_finite() {
+        return samples.to_vec();
+    }
     let gain = 10.0f64.powf((f64::from(target_loudness) - measured) / 20.0);
     let mut normalized: Vec<f64> = padded.iter().map(|&x| gain * x).collect();
 
@@ -71,8 +76,9 @@ pub fn process_audio_array(
 
 /// The gated integrated loudness (LUFS) of mono samples, the BS.1770
 /// K-weighted block-gating measurement. Returns negative infinity for
-/// digital silence (the reference `log10(0)` path), which
-/// [`process_audio_array`] folds into the peak limiter.
+/// digital silence and for audio wholly under the -70 LUFS gate (the
+/// reference `log10(0)` path), which [`process_audio_array`] returns
+/// unchanged.
 pub fn integrated_loudness(samples: &[f64], sample_rate: u32, block_size: f32) -> f64 {
     let rate = f64::from(sample_rate);
     let weighted = k_weight_audio(samples, sample_rate);

@@ -411,6 +411,20 @@ fn kokoro(
     ))
 }
 
+/// A voice reference as the runner takes it, with its rate. The runner
+/// resamples a bare mono slice, so channels are averaged here, as the CLI's
+/// `clone` does.
+fn reference_mono(path: &Path) -> Result<(Vec<f32>, u32), String> {
+    let wave = audio::read_wav_f32(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let channels = usize::from(wave.channels).max(1);
+    let mono = wave
+        .samples
+        .chunks_exact(channels)
+        .map(|frame| frame.iter().sum::<f32>() / channels as f32)
+        .collect();
+    Ok((mono, wave.sample_rate))
+}
+
 fn megatts3(
     dir: &Path,
     job: &AudioJob,
@@ -436,8 +450,7 @@ fn megatts3(
     let Some(reference) = reference_wav else {
         return Err("a MegaTTS3 speak job needs reference_wav".into());
     };
-    let wave =
-        audio::read_wav_f32(reference).map_err(|e| format!("{}: {e}", reference.display()))?;
+    let (reference, reference_rate) = reference_mono(reference)?;
     let mut params = audio::tts::megatts3::SynthParams::default();
     if let Some(s) = steps {
         params.steps = *s;
@@ -450,8 +463,8 @@ fn megatts3(
     let mut synth = |t: &str| -> Result<Vec<f32>, String> {
         let request = runtime::megatts3::CloneRequest {
             text: t,
-            reference: &wave.samples,
-            reference_rate: wave.sample_rate,
+            reference: &reference,
+            reference_rate,
             seed: *seed,
             params: params.clone(),
         };
@@ -478,4 +491,32 @@ fn megatts3(
         warm_s,
         waveform_record(run_s, &samples, 24_000, json!({"steps": params.steps})),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stereo_voice_reference_is_averaged_to_mono() {
+        let path = std::env::temp_dir().join(format!(
+            "tslab-reference-{}-{}.wav",
+            std::process::id(),
+            crate::ledger::unix_ms()
+        ));
+        let write = |channels: u16, samples: Vec<f32>| {
+            let wave = audio::Waveform {
+                samples,
+                sample_rate: 24_000,
+                channels,
+            };
+            std::fs::write(&path, audio::write_wav_f32(&wave)).unwrap();
+            reference_mono(&path).unwrap()
+        };
+        let stereo = write(2, [0.5, -0.25].repeat(100));
+        let mono = write(1, vec![0.5; 100]);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(stereo, (vec![0.125; 100], 24_000));
+        assert_eq!(mono, (vec![0.5; 100], 24_000));
+    }
 }

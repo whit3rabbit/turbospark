@@ -208,6 +208,13 @@ pub fn run_protocol_case_speculating(
                 .to_string(),
         );
     }
+    if speculative_block.is_some() && rate.is_active() {
+        return Err(
+            "speculative decoding ignores rate control: its loop has no pacer and \
+             polls no thermal or memory pressure"
+                .to_string(),
+        );
+    }
     // Chat-format exactly as the CLI does: the dialect template renders
     // the turn markup (and its own <bos>, hence add_bos false).
     let messages = [Message::new(Role::User, case.content)];

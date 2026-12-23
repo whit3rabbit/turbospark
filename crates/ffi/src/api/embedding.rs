@@ -33,17 +33,28 @@ impl EmbeddingBackend {
 
     /// The files whose size and mtime decide whether the cached model is
     /// stale, per layout.
-    fn stamp_files(dir: &Path) -> [PathBuf; 3] {
+    fn stamp_files(dir: &Path) -> Vec<PathBuf> {
         if runtime::coreml::detect_layout(dir)
             == Some(runtime::coreml::CoreMlLayout::EmbeddingGemma2)
         {
+            // An export ships the bf16 table or the int8 one with its scales.
+            // The absent ones stamp as absent, which is part of the answer.
+            use runtime::coreml::embedding_gemma2::{
+                TOKEN_TABLE, TOKEN_TABLE_I8, TOKEN_TABLE_I8_SCALE,
+            };
             [
-                dir.join("config.json"),
-                dir.join("embeddings.bf16"),
-                dir.join("EmbeddingGemma2Text.mlpackage/Manifest.json"),
+                "config.json",
+                TOKEN_TABLE,
+                TOKEN_TABLE_I8,
+                TOKEN_TABLE_I8_SCALE,
+                "EmbeddingGemma2Text.mlpackage/Manifest.json",
             ]
+            .map(|n| dir.join(n))
+            .to_vec()
         } else {
-            ["config.json", "model.safetensors", "tokenizer.json"].map(|n| dir.join(n))
+            ["config.json", "model.safetensors", "tokenizer.json"]
+                .map(|n| dir.join(n))
+                .to_vec()
         }
     }
 
@@ -79,7 +90,7 @@ impl EmbeddingBackend {
 #[cfg(target_os = "macos")]
 struct CachedEncoder {
     dir: PathBuf,
-    file_stamps: [(u64, Option<std::time::SystemTime>); 3],
+    file_stamps: Vec<(u64, Option<std::time::SystemTime>)>,
     backend: EmbeddingBackend,
 }
 
@@ -88,6 +99,12 @@ fn file_stamp(path: &Path) -> (u64, Option<std::time::SystemTime>) {
     std::fs::metadata(path)
         .map(|metadata| (metadata.len(), metadata.modified().ok()))
         .unwrap_or((0, None))
+}
+
+#[cfg(target_os = "macos")]
+fn stamps_of(dir: &Path) -> Vec<(u64, Option<std::time::SystemTime>)> {
+    let files = EmbeddingBackend::stamp_files(dir);
+    files.iter().map(|path| file_stamp(path)).collect()
 }
 
 #[cfg(target_os = "macos")]
@@ -164,7 +181,7 @@ fn with_backend<T>(
             ));
         }
     };
-    let file_stamps = EmbeddingBackend::stamp_files(&dir).map(|p| file_stamp(&p));
+    let file_stamps = stamps_of(&dir);
     let mutex = ENCODER_CACHE.get_or_init(|| Mutex::new(None));
     let mut cache = match mutex.lock() {
         Ok(guard) => guard,
@@ -506,6 +523,31 @@ pub unsafe extern "C" fn ts_cosine_similarity(a: *const f32, b: *const f32, len:
 #[cfg(test)]
 mod tests {
     use super::ts_cosine_similarity;
+
+    /// An int8 EmbeddingGemma 2 export has no bf16 table. Replacing its own
+    /// table or row scales has to reopen the cached model.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_int8_gemma2_layout_stamps_its_own_token_table() {
+        let dir = std::env::temp_dir().join(format!("ts-ffi-eg2-stamp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("EmbeddingGemma2Text.mlpackage")).unwrap();
+        for file in [
+            "config.json",
+            "tokenizer.json",
+            "embeddings.i8",
+            "embeddings_scale.f16",
+        ] {
+            std::fs::write(dir.join(file), b"{}").unwrap();
+        }
+        let stamps = || super::stamps_of(&dir);
+        for table in ["embeddings.i8", "embeddings_scale.f16"] {
+            let before = stamps();
+            std::fs::write(dir.join(table), b"a longer table").unwrap();
+            assert_ne!(stamps(), before, "{table} changed unseen");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     // A C caller can pass a float pointer that is not 4-byte aligned (for
     // example one carved out of a packed byte buffer). Building a slice from

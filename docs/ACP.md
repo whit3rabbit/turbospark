@@ -70,8 +70,10 @@ workspaces must lie inside), `--state-dir DIR`, `--no-persist`.
 * Sampling is the CLI defaults (`turbospark run` without sampling flags). The
   runtime's sampler owns normalization. Speculative decoding is forced off.
 * Answer text streams as `agent_message_chunk` per decoded piece. Reasoning
-  text is dropped, not shown. History that overflows the context window is
-  trimmed oldest first (the same window fit as `--chat`).
+  text is dropped, not shown. A conversation that overflows the context window
+  loses its oldest turns first, then the oldest tool rounds of the current turn.
+  The current prompt and the newest round always stay; when they alone are too
+  long the prompt fails with an error that says so.
 * Cancel and editor disconnect set a flag the runtime's decode loop polls
   between tokens and between prefill chunks, so a cancel lands within one token
   or one prefill chunk. A prompt that is cancelled while it is queued behind
@@ -87,14 +89,16 @@ workspaces must lie inside), `--state-dir DIR`, `--no-persist`.
   append the assistant turn with its calls and the tool results, generate
   again. Caps: 8 rounds and 64 calls per turn; hitting either ends the turn as
   `max_turn_requests`. Call ids are assigned by the engine (`call_N`), not the
-  model; a result is clipped to 16 KiB characters for the model (the editor
-  gets the full output). Trimming for the context window drops a leading tool
-  result whose call was trimmed. A checkpoint whose template cannot render
+  model, and the adapter adds a suffix that makes the `toolCallId` the editor
+  sees unique in the session; a result is clipped to 16 KiB characters for the model (the editor
+  gets the full output). Trimming for the context window drops a call and its
+  results together. A checkpoint whose template cannot render
   tools falls back to text-only, with a note on stderr. That is decided once,
   when the model opens, on a small fixed conversation: a history that is too
   long to render is trimmed and keeps its tools. Tool rounds live only
-  inside one turn: the stored session history is text, so a later turn does not
-  replay earlier calls. Verified with a fake backend (rounds, caps, cancel,
+  inside one turn: the stored session history holds prompts and answers only (at
+  most 400 messages and 1 MiB), so a later turn does not replay earlier calls. A
+  prompt that failed or was cancelled before any answer is not kept. Verified with a fake backend (rounds, caps, cancel,
   clipping), through the real `serve` loop (silent, rejecting and allowing
   clients), and once with the installed 9B (see the OC-12 record); how often
   any other model emits a parseable call is not measured.
@@ -109,7 +113,8 @@ The policy is to refuse, never to wait or share:
   `~/.turbospark`). The second one's first prompt fails naming the model and
   the lock. A crash releases it.
 * A running `turbospark serve` daemon whose `--model` resolves to the same
-  directory (read from `run/server.meta`, pid checked live) also refuses.
+  directory (read from `run/server.meta`, pid checked live and not reused by
+  another program) also refuses.
 * **Not covered:** the macOS app takes no lock and leaves no record the CLI
   can read, so the app and an ACP process can both load the same model. That
   needs the app to take the same lock.
@@ -137,14 +142,24 @@ There is no shell.
   cancelled turn or a closed connection all refuse the call. The model is told
   `permission denied: 'edit' ... Nothing was executed.` There is no flag that
   approves automatically.
+* The question shows the change as a diff when each side is at most 64 KiB. A
+  `write_file` that replaces a file is titled "Overwrite", with the text that is
+  on disk (an unsaved editor buffer can differ); no diff is sent when that text
+  cannot be shown. A longer edit carries a clipped preview, both sizes and
+  `truncated`, and its title says so.
 * The workspace root comes from `session/new`. It must be an existing absolute
-  directory, not `/` and not the home directory itself, and inside
-  `--allow-root` when given. Every tool path resolves against it after
-  symlinks; a path that leaves it is refused before any prompt is shown.
+  directory, not `/`, the home directory or a folder that contains it (such as
+  `/Users`), and inside `--allow-root` when given. Every tool path resolves
+  against it after symlinks; a path that leaves it is refused before any prompt
+  is shown.
 * When the editor advertises `fs.readTextFile` / `fs.writeTextFile`, file
   reads and writes go through the editor so unsaved buffers are respected
   (a failure fails the tool; it does not fall back to disk). Otherwise they use
-  the disk.
+  the disk. A disk write goes to a new file that then replaces the old one, so
+  one that fails part way leaves the file as it was. It is written in place when
+  it has other hard links or another owner, or its directory takes no new files.
+* `read_file` returns at most 256 KiB, counted from `line`, so a longer file can
+  be read in parts. On disk a range may start at most 256 MiB into the file.
 * `read_file`'s `line` and `limit` are passed on to the editor. An editor reply
   over the 1 MiB message limit, counted after JSON escaping, fails the tool at
   once with an error that names the limit. The model can still read such a file

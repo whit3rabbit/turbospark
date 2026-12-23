@@ -175,9 +175,42 @@ fn gguf_file_stem(file_name: &str) -> Option<&str> {
         .then(|| &file_name[..extension_start])
 }
 
-fn find_label_span(stem: &str) -> Option<(QuantLabel, usize, usize)> {
+/// Every quantization token a file name carries, longest reading only: a
+/// `Q4_0_4_4` name yields that token and not the `Q4_0` inside it.
+pub(crate) fn quant_tokens(file_name: &str) -> Vec<&'static str> {
+    let matches = token_matches(strip_gguf_extension(file_name));
+    matches
+        .iter()
+        .filter(|(start, end, _)| {
+            !matches.iter().any(|(other_start, other_end, _)| {
+                other_start <= start && end <= other_end && other_end - other_start > end - start
+            })
+        })
+        .map(|(_, _, token)| *token)
+        .collect()
+}
+
+/// A GGUF published beside a model that is not one: a vision projector, or a
+/// draft head. Only the name says so in a listing, and both usually share a
+/// quantization label with the model, so nothing else tells them apart.
+pub(crate) fn is_companion_gguf(file_name: &str) -> bool {
+    let base = file_name
+        .rsplit('/')
+        .next()
+        .unwrap_or(file_name)
+        .to_ascii_lowercase();
+    ["mmproj", "mtp-", "dflash-", "eagle3-", "dspark"]
+        .iter()
+        .any(|prefix| base.starts_with(prefix))
+        || ["-mmproj", "_mmproj", ".mmproj"]
+            .iter()
+            .any(|marker| base.contains(marker))
+}
+
+/// Every token standing between filename boundaries, longest first.
+fn token_matches(stem: &str) -> Vec<(usize, usize, &'static str)> {
     let uppercase = stem.to_ascii_uppercase();
-    let mut matches = Vec::<(usize, usize, &str)>::new();
+    let mut matches = Vec::<(usize, usize, &'static str)>::new();
     for token in QUANT_TOKENS {
         for (start, _) in uppercase.match_indices(token) {
             let end = start + token.len();
@@ -192,6 +225,11 @@ fn find_label_span(stem: &str) -> Option<(QuantLabel, usize, usize)> {
             .then_with(|| left.0.cmp(&right.0))
             .then_with(|| left.2.cmp(right.2))
     });
+    matches
+}
+
+fn find_label_span(stem: &str) -> Option<(QuantLabel, usize, usize)> {
+    let matches = token_matches(stem);
     let &(start, end, token) = matches.first()?;
     if matches
         .iter()

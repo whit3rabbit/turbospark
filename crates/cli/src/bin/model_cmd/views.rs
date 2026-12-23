@@ -13,10 +13,11 @@
 
 use catalog::{
     library::Availability, Catalog, CatalogEntry, CountedSource, EntryKind, FitVerdict,
-    InstalledEntry, Recommendation, Status, Store,
+    InstalledEntry, ModelModality, Recommendation, Status, Store,
 };
 use serde_json::{json, Value};
 
+use super::library::{clean, clean_path, NAME_LIMIT};
 use super::{human_bytes, installs_matching, machine, DEFAULT_RECOMMEND_CONTEXT};
 use crate::ui::{self, Cell, CellStyle, Paint, Table};
 use crate::{Error, Options};
@@ -103,6 +104,10 @@ pub fn ls(catalog: &Catalog, store: &Store, options: &Options) -> Result<(), Err
     }
 
     let paint = Paint::out();
+    if let (true, Some(text)) = (installs.is_empty(), &options.filter) {
+        println!("  No installed model matches {text:?}.");
+        return Ok(());
+    }
     if installs.is_empty() {
         println!("  No models installed yet.");
         println!();
@@ -121,24 +126,23 @@ pub fn ls(catalog: &Catalog, store: &Store, options: &Options) -> Result<(), Err
     let mut table = Table::new(&["NAME", "TAG", "KIND", "SIZE", "WHERE", "ADDED"]).right(3);
     let total = total_install_bytes(installs.iter().map(|e| e.row.install_bytes));
     for entry in &installs {
+        // All of these can come from a drive's marker, so they are escaped,
+        // as `list` does. The JSON form escapes them itself.
+        let library = clean(&entry.library_name, NAME_LIMIT);
         let place = match entry.availability {
-            Availability::Available => Cell::new(entry.library_name.clone()),
+            Availability::Available => Cell::new(library),
             _ => Cell::styled(
-                format!(
-                    "{} ({})",
-                    entry.library_name,
-                    availability_word(&entry.availability)
-                ),
+                format!("{library} ({})", availability_word(&entry.availability)),
                 CellStyle::Warn,
             ),
         };
         table.row(vec![
-            Cell::styled(entry.row.alias.clone(), CellStyle::Bold),
+            Cell::styled(clean(&entry.row.alias, NAME_LIMIT), CellStyle::Bold),
             Cell::styled(display_tag(catalog, &entry.row.alias), CellStyle::Dim),
-            Cell::new(kind_of(entry)),
+            Cell::new(clean(&kind_of(entry), NAME_LIMIT)),
             Cell::new(human_bytes(entry.row.install_bytes)),
             place,
-            Cell::styled(entry.row.installed_on.clone(), CellStyle::Dim),
+            Cell::styled(clean(&entry.row.installed_on, NAME_LIMIT), CellStyle::Dim),
         ]);
     }
     print!("{}", table.render(paint, ui::columns()));
@@ -278,7 +282,7 @@ pub fn show(catalog: &Catalog, store: &Store, name: &str, options: &Options) -> 
 
     let paint = Paint::out();
     let field = |label: &str, value: String| {
-        println!("  {:<10}  {value}", paint.dim(label));
+        println!("  {}  {value}", ui::label(paint, label));
     };
     println!();
     println!("  {}  {}", paint.bold(&entry.alias), paint.dim(&entry.name));
@@ -325,7 +329,7 @@ pub fn show(catalog: &Catalog, store: &Store, name: &str, options: &Options) -> 
                 paint.accent("yes"),
                 paint.dim(&format!(
                     "{}, {}",
-                    row.installed_on,
+                    clean(&row.installed_on, NAME_LIMIT),
                     human_bytes(row.install_bytes)
                 ))
             ),
@@ -366,7 +370,7 @@ pub fn show(catalog: &Catalog, store: &Store, name: &str, options: &Options) -> 
             field("gates", entry.gates.join(", "));
         }
         if let Some(row) = install {
-            field("path", row.path.display().to_string());
+            field("path", clean_path(&row.path));
         }
     }
     if let Some(notes) = &entry.notes {
@@ -639,10 +643,10 @@ pub fn home(catalog: &Catalog, store: &Store, options: &Options) -> Result<(), E
             let about = catalog
                 .get(alias)
                 .map(|e| e.name.clone())
-                .unwrap_or_else(|| kind_of(entry));
+                .unwrap_or_else(|| clean(&kind_of(entry), NAME_LIMIT));
             table.row(vec![
                 mark,
-                Cell::styled(alias.clone(), CellStyle::Bold),
+                Cell::styled(clean(alias, NAME_LIMIT), CellStyle::Bold),
                 Cell::new(human_bytes(entry.row.install_bytes)),
                 Cell::styled(about, CellStyle::Dim),
             ]);
@@ -668,10 +672,16 @@ pub fn home(catalog: &Catalog, store: &Store, options: &Options) -> Result<(), E
         }
     }
 
+    // A model `run` can open: not audio, and not a vision tower. Escaped but
+    // not cut, since a cut name would not resolve.
     let first = installs
         .iter()
-        .find(|e| e.availability == Availability::Available)
-        .map(|e| e.row.alias.clone())
+        .find(|e| {
+            e.availability == Availability::Available
+                && e.row.effective_modality() == ModelModality::Text
+                && e.row.kind.as_deref() != Some(EntryKind::VisionTower.as_str())
+        })
+        .map(|e| clean(&e.row.alias, usize::MAX))
         .or(best_alias)
         .unwrap_or_else(|| "qwen3.6".to_string());
     println!();

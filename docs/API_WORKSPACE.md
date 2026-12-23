@@ -57,7 +57,8 @@ shows an error and leaves the server running. Advanced settings no longer has
 an embedding field.
 
 The picker lists the pinned catalog profiles (`crates/catalog/src/embedding_models.json`)
-with their tested status, and accepts any other model directory or alias:
+with their tested status, and accepts any other model directory or alias. A
+directory is served under its own name, never its full path:
 
 - **Verified**: a pinned profile whose named real-model gates ran on that exact
   revision. Today that is EmbeddingGemma 2 on Core ML (macOS 15+).

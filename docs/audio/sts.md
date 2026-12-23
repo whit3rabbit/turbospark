@@ -21,8 +21,8 @@ Runnable today (runtime tasks `enhancement` and `separation`, the app's Clean Up
   - Backbone: Multi-layer Convolutional + Gated Recurrent Unit (GRU) encoder.
 - **Benchmarks**:
   - Latency: 10 ms algorithmic frame delay with lookahead compensation.
-  - Verification: Waveform correlation 0.964 on noisy benchmark audio.
-- **Status**: no runtime session, catalog row, or app control, and no unit tests in the module ([MODELS.md](../../crates/audio/MODELS.md)).
+  - Verification: v3 matches mlx-audio within 3.4e-7 on a 2 s synthetic clip; no quality benchmark.
+- **Status**: no runtime session, catalog row, or app control, and only layer unit tests in the module ([MODELS.md](../../crates/audio/MODELS.md)).
 
 ### Inworld Voice Isolator v1
 

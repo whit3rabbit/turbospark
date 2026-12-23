@@ -148,6 +148,7 @@ impl<'a> WindowDecoder<'a> {
         seq: usize,
         prompt: &[u32],
     ) -> Result<Self, String> {
+        runner.weights.require_complete()?;
         let d = runner.config.d_model;
         if prompt.is_empty() || prompt.len() > runner.config.max_target_positions {
             return Err("decoder prompt must be nonempty and fit max_target_positions".to_string());
@@ -282,6 +283,7 @@ pub fn detect_language(
     encoder_out: &[f32],
     seq: usize,
 ) -> Result<u32, String> {
+    runner.weights.require_complete()?;
     let tokens_cfg = runner.tokens;
     let mut cross = Vec::with_capacity(runner.weights.dec_layers.len());
     for layer in &runner.weights.dec_layers {

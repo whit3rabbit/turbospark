@@ -40,7 +40,7 @@ use crate::real_forward_utils::entry;
 impl RealForwardRunner {
     /// Why the MoE driver's batched arm cannot serve this install and
     /// prompt, or `None` when it can. Install-level refusals (hadamard,
-    /// shared-read overlap, an open drafter) are `qwen_moe_chunked_refusal`'s
+    /// shared-read overlap) are `qwen_moe_chunked_refusal`'s
     /// and are checked before this. The forced arm turns a reason into an
     /// error; auto takes the per-token arm instead.
     pub(crate) fn qwen_moe_batched_prefill_refusal(

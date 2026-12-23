@@ -5,22 +5,9 @@
 //! shuffle/unshuffle shortcuts, and the reparameterization draw in the
 //! encoder.
 
-use crate::{Result, SpeechError};
-use turbospark_model_io::safetensors::SafetensorsFile;
-
-fn tensor(file: &SafetensorsFile, name: &str, shape: &[usize]) -> Result<Vec<f32>> {
-    let descriptor = file.descriptor(name).ok_or_else(|| SpeechError::Tensor {
-        name: name.to_owned(),
-        why: "tensor is missing".into(),
-    })?;
-    if descriptor.shape.iter().product::<usize>() != shape.iter().product::<usize>() {
-        return Err(SpeechError::Tensor {
-            name: name.to_owned(),
-            why: format!("expected {shape:?} elements, got {:?}", descriptor.shape),
-        });
-    }
-    crate::nn::load_tensor(file, name, &descriptor.shape)
-}
+use super::dit::tensor;
+use crate::lm::Weights;
+use crate::Result;
 
 /// Channels-last conv1d with the MLX weight layout `[out, kernel,
 /// in]` (groups = 1).
@@ -194,7 +181,7 @@ struct SnakeBeta {
 }
 
 impl SnakeBeta {
-    fn load(file: &SafetensorsFile, prefix: &str, ch: usize) -> Result<Self> {
+    fn load(file: &Weights, prefix: &str, ch: usize) -> Result<Self> {
         Ok(Self {
             alpha: tensor(file, &format!("{prefix}.alpha"), &[ch])?,
             beta: tensor(file, &format!("{prefix}.beta"), &[ch])?,
@@ -230,7 +217,7 @@ struct ResidualUnit {
 
 impl ResidualUnit {
     fn load(
-        file: &SafetensorsFile,
+        file: &Weights,
         prefix: &str,
         ch: usize,
         dilation: usize,
@@ -424,11 +411,7 @@ enum DecoderLayerKind {
 }
 
 impl AudioDiTVae {
-    pub(crate) fn load(
-        file: &SafetensorsFile,
-        prefix: &str,
-        config: &super::VaeConfig,
-    ) -> Result<Self> {
+    pub(crate) fn load(file: &Weights, prefix: &str, config: &super::VaeConfig) -> Result<Self> {
         config.validate()?;
         let ch = config.channels;
         let mut c_mults = vec![1usize];

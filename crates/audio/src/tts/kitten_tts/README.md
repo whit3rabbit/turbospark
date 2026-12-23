@@ -67,10 +67,12 @@ f64; see the determinism note). No Metal, no macOS APIs.
   `TextPreprocessor` and are not ported; `normalize_unicode` (NFC) is
   skipped (a no-op on ASCII input, matching the soprano family documented
   deviation).
-- Voice tables: checkpoints ship `voices.npz` (a zip of numpy arrays). This
-  crate reads `voices.safetensors` (a `[rows, 256]` tensor named `voices` or
-  `voice`) or accepts a table through `install_voice`; converting
-  `voices.npz` is a packaging step, like the kokoro voice packs.
+- Voice tables: checkpoints ship `voices.npz` (a zip of numpy arrays, one per
+  voice). This crate reads `voices.safetensors` with the same layout, one
+  `[rows, 256]` tensor per voice under its own name, or accepts a table
+  through `install_voice`; converting `voices.npz` is a packaging step, like
+  the kokoro voice packs. A lone tensor named `voices` or `voice` (the parity
+  fixture) registers as `test-voice`.
 - MLX silently returns zero vectors for out-of-range embedding ids; the Rust
   loader refuses them (the fixture sets `n_token` to the symbol table
   maximum id plus one so every cleaner id fits).

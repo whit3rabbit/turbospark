@@ -18,7 +18,7 @@ use std::cell::RefCell;
 use std::path::Path;
 
 use audio::stt::qwen3_asr::encoder::AudioEncoder;
-use audio::stt::qwen3_asr::frontend::compute_features;
+use audio::stt::qwen3_asr::frontend::compute_transcription_features;
 use audio::stt::qwen3_asr::Qwen3Config;
 use audio::stt::qwen3_asr::{
     compute_selected_logprob, extract_language, load_tokenizer, logprob_summary, prompt_token_ids,
@@ -34,6 +34,8 @@ use gpu::{
 use half::{bf16, f16};
 use model_io::safetensors::SafetensorsFile;
 use tokenizer::Tokenizer;
+
+use crate::qwen3_asr::{check_complete, token_cap};
 
 const GROUP_SIZE: usize = 64;
 
@@ -706,6 +708,45 @@ impl Qwen3AsrMetalEngine {
         self.transcribe_with_details(samples, language, max_tokens, &|| false)
             .map(|result| result.text)
     }
+    /// Bytes of K/V a clip of `samples` makes [`Self::ensure_work`] allocate,
+    /// for memory admission. Zero when the resident scratch already holds it.
+    pub(crate) fn clip_cache_bytes(&self, samples: usize) -> u64 {
+        // More than the chat template's own rows.
+        const TEMPLATE_ROWS: usize = 64;
+        // The encoder's row formula (audio's `subsampled_length`) over whole
+        // chunks of `2 * n_window` mel frames, 160 samples a frame.
+        let chunk = 2 * self.config.audio.n_window;
+        let chunk_rows = chunk / 100 * 13 + (chunk % 100).div_ceil(8);
+        let audio_rows = samples.div_ceil(160).div_ceil(chunk) * chunk_rows;
+        let rows = audio_rows + token_cap(samples) + TEMPLATE_ROWS;
+        // The template rows are an over-estimate, so a scratch short by no
+        // more than them already served a clip of this length.
+        if self
+            .scratch
+            .borrow()
+            .as_ref()
+            .is_some_and(|work| work.capacity + TEMPLATE_ROWS >= rows)
+        {
+            return 0;
+        }
+        let text = &self.config.text;
+        (rows * text.num_hidden_layers * text.num_key_value_heads * text.head_dim * 2 * 2) as u64
+    }
+
+    /// Transcribes one whole clip on the budget [`token_cap`] gives it. A long
+    /// clip whose transcript was cut off is an error.
+    pub(crate) fn transcribe_clip(
+        &mut self,
+        samples: &[f32],
+        language: Option<&str>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Qwen3AsrTranscription, String> {
+        let cap = token_cap(samples.len());
+        let details = self.transcribe_with_details(samples, language, cap, cancelled)?;
+        check_complete(details.generation_tokens, cap)?;
+        Ok(details)
+    }
+
     /// Preserves detected language and confidence; cancellation is checked per prefill/decode row.
     pub fn transcribe_with_details(
         &mut self,
@@ -735,7 +776,8 @@ impl Qwen3AsrMetalEngine {
         // they bracket.
         let profile = std::env::var("TURBOSPARK_QWEN3_ASR_PROFILE").as_deref() == Ok("1");
         let started = std::time::Instant::now();
-        let features = compute_features(samples).map_err(|error| error.to_string())?;
+        let features =
+            compute_transcription_features(samples).map_err(|error| error.to_string())?;
         let features_ms = started.elapsed().as_secs_f64() * 1_000.0;
         let started = std::time::Instant::now();
         let audio_embeddings = self
@@ -1536,6 +1578,122 @@ mod tests {
             metal, cpu,
             "Metal decode diverged from the CPU reference on synthetic weights"
         );
+    }
+
+    /// A windowed recording can end in a window of a few samples. The
+    /// reference zero-pads a clip under one second, so both backends must
+    /// give the padded clip's transcript instead of a frontend error.
+    #[test]
+    fn a_clip_under_one_second_is_padded_like_the_reference() {
+        let dir = std::env::temp_dir().join(format!(
+            "turbospark-qwen3-asr-short-clip-{}",
+            std::process::id()
+        ));
+        std::fs::remove_dir_all(&dir).ok();
+        write_synthetic_checkpoint(&dir);
+        let samples: Vec<f32> = (0..80).map(|i| 0.1 * (i as f32 * 0.2).sin()).collect();
+        let mut padded = samples.clone();
+        padded.resize(16_000, 0.0);
+        let cpu = audio::stt::Qwen3Asr::load(&dir).unwrap();
+        let mut metal = Qwen3AsrMetalEngine::open(&dir).unwrap();
+        let mut run = |clip: &[f32]| {
+            (
+                cpu.transcribe_with_details(clip, None, 4)
+                    .map_err(|error| error.to_string()),
+                metal.transcribe_with_details(clip, None, 4, &|| false),
+            )
+        };
+        let (short, whole) = (run(&samples), run(&padded));
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(whole.0.is_ok() && whole.1.is_ok(), "{whole:?}");
+        assert_eq!(short, whole);
+    }
+
+    /// Hosts send language codes, and the checkpoint lists full names.
+    #[test]
+    fn the_runner_takes_a_language_code_or_a_name() {
+        let dir = std::env::temp_dir().join(format!(
+            "turbospark-qwen3-asr-language-{}",
+            std::process::id()
+        ));
+        std::fs::remove_dir_all(&dir).ok();
+        write_synthetic_checkpoint(&dir);
+        let config = synthetic_config_json().replace(
+            "\"support_languages\":[]",
+            "\"support_languages\":[\"English\"]",
+        );
+        assert!(config.contains("English"));
+        std::fs::write(dir.join("config.json"), config).unwrap();
+        let runner = crate::Qwen3AsrRunner::open(&dir).unwrap();
+        let language = |asked| {
+            runner
+                .transcribe(&[0.0; 1_600], Some(asked))
+                .map(|t| t.language)
+        };
+        let answers = ["en", "EN", "English", "xx"].map(language);
+        std::fs::remove_dir_all(&dir).ok();
+        for answer in &answers[..3] {
+            assert_eq!(answer.as_deref(), Ok("English"));
+        }
+        let error = answers[3].as_ref().unwrap_err();
+        assert!(
+            error.contains("unsupported Qwen3-ASR language: xx"),
+            "{error}"
+        );
+    }
+
+    /// The synthetic decoder never emits a stop token, so a clip long enough
+    /// to have a budget of its own always runs into it. Every whole-clip
+    /// entry point has to refuse that transcript; each used to return it with
+    /// a segment covering the whole clip.
+    #[test]
+    fn a_long_clip_cut_at_its_token_budget_is_an_error() {
+        let dir = std::env::temp_dir().join(format!(
+            "turbospark-qwen3-asr-budget-{}",
+            std::process::id()
+        ));
+        std::fs::remove_dir_all(&dir).ok();
+        write_synthetic_checkpoint(&dir);
+        let samples: Vec<f32> = (0..40 * 16_000)
+            .map(|i| 0.1 * (core::f32::consts::TAU * 440.0 * i as f32 / 16_000.0).sin())
+            .collect();
+        let cpu = crate::Qwen3AsrRunner::open(&dir).unwrap();
+        let mut metal = Qwen3AsrMetalEngine::open(&dir).unwrap();
+        let estimate = metal.clip_cache_bytes(samples.len());
+        let results = [
+            cpu.transcribe(&samples, None)
+                .map(|t| t.segments[0].text.len()),
+            cpu.transcribe_with_details(&samples, None)
+                .map(|t| t.generation_tokens),
+            metal
+                .transcribe_clip(&samples, None, &|| false)
+                .map(|t| t.generation_tokens),
+        ];
+        // Admission sized the K/V the run allocated, and charges it once.
+        let allocated: u64 = metal
+            .scratch
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .caches
+            .iter()
+            .map(|c| c.k.length() + c.v.length())
+            .sum();
+        assert!(
+            estimate >= allocated && estimate < allocated + allocated / 10,
+            "estimated {estimate} for {allocated}"
+        );
+        assert_eq!(metal.clip_cache_bytes(samples.len()), 0);
+        assert!(metal.clip_cache_bytes(samples.len() * 10) > estimate);
+        // A looped 30 second window still returns, so the app keeps the rest of
+        // its recording.
+        let window = metal.transcribe_clip(&samples[..30 * 16_000], None, &|| false);
+        std::fs::remove_dir_all(&dir).ok();
+        for result in results {
+            let error = result.expect_err("a cut transcript was returned as complete");
+            assert!(error.contains("1280 tokens"), "{error}");
+        }
+        assert_eq!(window.unwrap().generation_tokens, 1_024);
     }
 
     /// A norm whose descriptor or byte range disagrees with the config width

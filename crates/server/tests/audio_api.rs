@@ -319,6 +319,30 @@ async fn audio_routes_do_not_exist_without_a_provider() {
 }
 
 #[tokio::test]
+async fn every_listed_model_id_has_a_detail() {
+    let base = spawn(&Fake::new()).await;
+    let get = |path: String| {
+        let request = reqwest::Client::new()
+            .get(format!("{base}{path}"))
+            .bearer_auth(KEY);
+        async move { request.send().await.unwrap() }
+    };
+    let list: serde_json::Value = get("/v1/models".into()).await.json().await.unwrap();
+    let rows = list["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 9, "{list}");
+    for row in rows {
+        let id = row["id"].as_str().unwrap();
+        let response = get(format!("/v1/models/{id}")).await;
+        assert_eq!(response.status(), 200, "{id}");
+        let detail: serde_json::Value = response.json().await.unwrap();
+        for field in ["id", "object", "owned_by", "capabilities"] {
+            assert_eq!(detail[field], row[field], "{id} {field}");
+        }
+    }
+    assert_eq!(get("/v1/models/no-such".into()).await.status(), 404);
+}
+
+#[tokio::test]
 async fn audio_routes_require_the_api_key_but_health_does_not() {
     let fake = Fake::new();
     let base = spawn(&fake).await;
@@ -1687,6 +1711,69 @@ mod realtime {
 
         socket.send(Message::Text("not json".into())).await.unwrap();
         assert_eq!(json_reply(&mut socket).await["type"], "error");
+    }
+
+    async fn commit(socket: &mut Socket, samples: usize) {
+        socket
+            .send(Message::Binary(pcm16(samples).into()))
+            .await
+            .unwrap();
+        socket
+            .send(Message::Text(r#"{"type":"commit"}"#.into()))
+            .await
+            .unwrap();
+    }
+
+    /// Whether the client closes the socket or just goes away.
+    #[tokio::test]
+    async fn a_client_that_leaves_during_a_commit_cancels_its_transcription() {
+        for polite in [true, false] {
+            let fake = Fake::new();
+            let base = spawn(&fake).await;
+            let mut socket = connect(&base, "model=stt-slow", Some(KEY)).await.unwrap();
+            commit(&mut socket, 8_000).await;
+            until(|| fake.started.load(Ordering::SeqCst) == 1).await;
+            assert!(!fake.dropped.load(Ordering::SeqCst));
+            if polite {
+                socket.close(None).await.unwrap();
+            }
+            drop(socket);
+            until(|| fake.dropped.load(Ordering::SeqCst)).await;
+        }
+    }
+
+    /// Reading the socket during a transcription must not lose or reorder what
+    /// the client sends meanwhile.
+    #[tokio::test]
+    async fn audio_sent_during_a_commit_waits_its_turn() {
+        let fake = Fake::new();
+        let base = spawn(&fake).await;
+        let mut socket = connect(&base, "model=stt-slow", Some(KEY)).await.unwrap();
+        commit(&mut socket, 8_000).await;
+        until(|| fake.started.load(Ordering::SeqCst) == 1).await;
+        commit(&mut socket, 100).await;
+        socket
+            .send(Message::Binary(pcm16(300).into()))
+            .await
+            .unwrap();
+        commit(&mut socket, 200).await;
+        // Time for the server to read them while the first commit still runs.
+        // Too short only weakens the test, it cannot fail it.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        fake.gate.add_permits(3);
+        for segment in 0..3 {
+            let reply = json_reply(&mut socket).await;
+            assert_eq!(reply["type"], "complete", "{reply}");
+            assert_eq!(reply["segment_id"], segment);
+        }
+        let sizes: Vec<usize> = fake
+            .transcribed
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| r.samples.len())
+            .collect();
+        assert_eq!(sizes, [8_000, 100, 500]);
     }
 
     #[tokio::test]

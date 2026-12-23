@@ -105,6 +105,9 @@ impl SessionPool {
     pub(crate) fn park(&mut self, mut slot: SessionSlot) {
         self.clock += 1;
         slot.last_used = self.clock;
+        // The image map a host just set is for the request that follows, not
+        // for the conversation being parked.
+        slot.kv_prefix.cancel_taint_on_record();
         self.slots.push(slot);
     }
 }

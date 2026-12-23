@@ -72,16 +72,27 @@ impl Default for DiscoverOptions {
     }
 }
 
-/// Quantization suffixes worth probing, best quality first.
+/// The block types with kernels here, best quality first.
 ///
-/// Every entry names a block type with kernels here (`model_io::
-/// EXECUTABLE_GGUF_TYPES`). The list is ORDERED, and the order is what makes
-/// "the largest that fits" a quality ladder rather than a byte count.
-/// `Q4_K` before `IQ4` is deliberate: they are close in size and the K-quant
-/// is the better-understood path here.
-const QUANT_LADDER: [&str; 7] = [
-    "Q8_0", "Q6_K", "Q5_K", "Q4_K", "IQ4_XS", "IQ4_NL", "IQ3_XXS",
+/// Exactly `model_io::EXECUTABLE_GGUF_TYPES`, which a test holds it to: a
+/// type missing here is one the app refuses to install. The list is ORDERED,
+/// and the order is what makes "the largest that fits" a quality ladder rather
+/// than a byte count. `Q4_K` before `IQ4` is deliberate: they are close in
+/// size and the K-quant is the better-understood path here.
+#[rustfmt::skip]
+const QUANT_LADDER: [&str; 28] = [
+    "Q8_0", "Q6_K", "Q5_K", "Q5_1", "Q5_0",
+    "Q4_K", "IQ4_XS", "IQ4_NL", "MXFP4", "NVFP4", "Q4_1", "Q4_0",
+    "Q3_K", "IQ3_S", "IQ3_XXS",
+    "Q2_K", "IQ2_S", "IQ2_XS", "IQ2_XXS", "Q2_0", "TQ2_0",
+    "IQ1_M", "IQ1_S", "TQ1_0", "Q1_0", "IQ1_XS", "IQ1_XXS", "IQ1_XXXS",
 ];
+
+/// The lowest rung a scan picks while anything at or above it is published.
+/// Below 3 bits quality falls off sharply, and a small machine would otherwise
+/// be handed the 1-bit file of a model that streams at 4. Not a statement
+/// about what runs: the picker offers every rung.
+const SCAN_FLOOR: &str = "IQ3_XXS";
 
 /// Rank popular Hugging Face repositories for this machine.
 ///
@@ -207,17 +218,12 @@ fn choose_quantization(
     files: &[crate::hf::RepoFile],
     physical: u64,
 ) -> Option<crate::hf::RepoFile> {
-    let mut runnable: Vec<&crate::hf::RepoFile> = files
-        .iter()
-        .filter(|f| f.name.ends_with(".gguf"))
-        // A sharded GGUF (`-00001-of-00005.gguf`) needs a walk this port's
-        // installer does not have, and picking one shard installs a fifth of
-        // a model that then fails to open.
-        .filter(|f| !f.name.contains("-of-0"))
-        .filter(|f| ladder_rank(&f.name).is_some())
-        .collect();
-    if runnable.is_empty() {
-        return None;
+    let (mut runnable, _) = gguf_candidates(files);
+    runnable.retain(|f| ladder_rank(&f.name).is_some());
+    let floor = QUANT_LADDER.iter().position(|label| *label == SCAN_FLOOR);
+    let above_floor = |f: &crate::hf::RepoFile| ladder_rank(&f.name) <= floor;
+    if runnable.iter().any(above_floor) {
+        runnable.retain(above_floor);
     }
     // Ties on size are broken by the ladder, so a repository publishing two
     // files of near-identical length picks the better-understood type.
@@ -230,7 +236,63 @@ fn choose_quantization(
         .iter()
         .rfind(|f| f.size.is_some_and(|s| s <= physical))
         .or_else(|| runnable.first())
-        .map(|f| (*f).clone())
+        .cloned()
+}
+
+/// The GGUFs a listing offers as models, and how many shard parts belong to no
+/// complete set.
+///
+/// A complete split set is ONE candidate under its first part's name, which is
+/// what the installer is pointed at (`repack::gguf_shard_names` finds the
+/// rest), and it is as large as all its parts. An incomplete one is no
+/// candidate, because it installs a fraction of a model that then fails to
+/// open. A projector or a draft head is no candidate either.
+fn gguf_candidates(files: &[crate::hf::RepoFile]) -> (Vec<crate::hf::RepoFile>, usize) {
+    let mut candidates = Vec::new();
+    let mut skipped = 0;
+    let mut sets = std::collections::BTreeMap::<(&str, usize), Vec<(usize, Option<u64>)>>::new();
+    for file in files {
+        if !file.name.ends_with(".gguf") || crate::quant::is_companion_gguf(&file.name) {
+            continue;
+        }
+        match shard_part(&file.name) {
+            Some((stem, index, count)) => sets
+                .entry((stem, count))
+                .or_default()
+                .push((index, file.size)),
+            // Named like a part, but not in the spelling the installer expands.
+            None if file.name.contains("-of-0") => skipped += 1,
+            None => candidates.push(file.clone()),
+        }
+    }
+    for ((stem, count), mut parts) in sets {
+        parts.sort_unstable();
+        if !parts.iter().map(|(index, _)| *index).eq(1..=count) {
+            skipped += parts.len();
+            continue;
+        }
+        candidates.push(crate::hf::RepoFile {
+            name: format!("{stem}-00001-of-{count:05}.gguf"),
+            // One unsized part makes the total unknown, never smaller.
+            size: parts
+                .iter()
+                .try_fold(0u64, |total, (_, size)| total.checked_add(*size.as_ref()?)),
+        });
+    }
+    (candidates, skipped)
+}
+
+/// `(stem, index, count)` of a `<stem>-00001-of-00003.gguf` part. Five digits
+/// exactly, the one spelling `repack::gguf_shard_names` expands.
+fn shard_part(name: &str) -> Option<(&str, usize, usize)> {
+    let number = |text: &str| {
+        (text.len() == 5 && text.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| text.parse::<usize>().ok())
+            .flatten()
+    };
+    let (part, count) = name.strip_suffix(".gguf")?.rsplit_once("-of-")?;
+    let (stem, index) = part.rsplit_once('-')?;
+    Some((stem, number(index)?, number(count)?))
 }
 
 /// Every `.gguf` a repository publishes, with the quantization its name
@@ -248,11 +310,11 @@ fn choose_quantization(
 /// on open. A fit needs an `ArchConfig`, which needs a header read per file,
 /// so a caller probes the file the user actually picks.
 ///
-/// Sharded files are the one exclusion, for `choose_quantization`'s reason:
-/// installing one shard installs a fraction of a model that then fails to
-/// open. They are COUNTED rather than merely dropped, because a repository
+/// A complete split set is one entry (`gguf_candidates`). Parts of an
+/// incomplete one are COUNTED rather than merely dropped, because a repository
 /// that publishes nothing else would otherwise present an empty picker, which
-/// reads as "no GGUF here" instead of "this port cannot walk a shard set".
+/// reads as "no GGUF here" instead of "this set is missing parts". Vision
+/// projectors and draft heads are not models, so they are not listed at all.
 pub fn gguf_variants(client: &Client, repo: &RepoRef) -> Result<GgufVariants, String> {
     let files = client.file_list_with_sizes(repo)?;
     Ok(gguf_variants_from_files(&files))
@@ -261,17 +323,13 @@ pub fn gguf_variants(client: &Client, repo: &RepoRef) -> Result<GgufVariants, St
 /// [`gguf_variants`] over a listing the caller already holds, so a flow that
 /// needs the file list for something else does not pay for a second API call.
 pub fn gguf_variants_from_files(files: &[crate::hf::RepoFile]) -> GgufVariants {
-    let ggufs: Vec<&crate::hf::RepoFile> =
-        files.iter().filter(|f| f.name.ends_with(".gguf")).collect();
-    let sharded_skipped = ggufs.iter().filter(|f| f.name.contains("-of-0")).count();
-
-    let mut variants: Vec<GgufVariant> = ggufs
-        .iter()
-        .filter(|f| !f.name.contains("-of-0"))
+    let (candidates, sharded_skipped) = gguf_candidates(files);
+    let mut variants: Vec<GgufVariant> = candidates
+        .into_iter()
         .map(|f| {
             let rank = ladder_rank(&f.name);
             GgufVariant {
-                file: f.name.clone(),
+                file: f.name,
                 bytes: f.size,
                 quant_label: rank.map(|i| QUANT_LADDER[i].to_string()),
                 ladder_rank: rank,
@@ -293,8 +351,10 @@ pub fn gguf_variants_from_files(files: &[crate::hf::RepoFile]) -> GgufVariants {
 /// One publishable `.gguf` in a repository. See [`gguf_variants`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GgufVariant {
+    /// The file to install. For a split set, its first part.
     pub file: String,
-    /// `None` when Hugging Face reported no length for it, never 0.
+    /// The whole variant, every part of a split set included. `None` when
+    /// Hugging Face reported no length for some of it, never 0.
     pub bytes: Option<u64>,
     /// The `QUANT_LADDER` entry the filename names, or `None` when it names
     /// none. `Q4_K_M` is a FILE-NAME label rather than a ggml type, so this is
@@ -309,17 +369,38 @@ pub struct GgufVariant {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GgufVariants {
     pub variants: Vec<GgufVariant>,
-    /// How many `.gguf` files were shard parts, and so unpickable.
+    /// How many `.gguf` files were parts of an incomplete shard set, and so
+    /// unpickable.
     pub sharded_skipped: usize,
 }
 
 /// Where a filename sits on [`QUANT_LADDER`], or `None` when it names no
-/// executable type.
+/// executable type. The nearest path component that names one decides.
 fn ladder_rank(name: &str) -> Option<usize> {
-    let upper = name.to_ascii_uppercase();
-    QUANT_LADDER
-        .iter()
-        .position(|q| upper.contains(&format!("-{q}")) || upper.contains(&format!(".{q}")))
+    name.rsplit('/').find_map(|part| {
+        crate::quant::quant_tokens(part)
+            .into_iter()
+            .filter_map(token_rank)
+            .min()
+    })
+}
+
+/// The rung of the type a file-name token stands for. Many tokens are
+/// llama.cpp file types, which are mixes: they take the rung of the type most
+/// of the file is stored in.
+fn token_rank(token: &str) -> Option<usize> {
+    let block_type = match token {
+        // Q8_0 with its most sensitive tensors in 16 bits. There is no Q8_K
+        // file type, and the ggml type has no kernel.
+        "Q8_K_XL" => "Q8_0",
+        "IQ3_M" | "IQ3_XS" => "IQ3_S",
+        "IQ2_M" => "IQ2_S",
+        _ => ["_XL", "_L", "_M", "_S"]
+            .iter()
+            .find_map(|size| token.strip_suffix(size).filter(|k| k.ends_with("_K")))
+            .unwrap_or(token),
+    };
+    QUANT_LADDER.iter().position(|label| *label == block_type)
 }
 
 /// The quantization a filename names, for display.
@@ -353,63 +434,237 @@ mod tests {
         ]
     }
 
-    /// **Q5_0 has no kernels here and must never be chosen**, however well it
-    /// fits. The whole point of the pre-filter is that a size ranking over
-    /// every published file would pick it on a large machine.
+    /// The ladder names exactly the types with kernels, so a type that gains
+    /// or loses one cannot leave the picker saying the opposite.
     #[test]
-    fn a_block_type_with_no_kernels_is_not_a_candidate() {
-        assert!(ladder_rank("Qwen3-30B-A3B-Q5_0.gguf").is_none());
-        assert!(ladder_rank("model-Q4_0.gguf").is_none());
-        assert!(ladder_rank("model-Q2_K.gguf").is_none());
-        // Q5_K, Q6_K and the IQ set do.
-        for name in [
-            "m-Q5_K_M.gguf",
-            "m-Q6_K.gguf",
-            "m-IQ3_XXS.gguf",
-            "m.Q8_0.gguf",
+    fn the_ladder_is_the_executable_types() {
+        let mut ladder: Vec<String> = QUANT_LADDER
+            .iter()
+            .map(|label| label.to_ascii_lowercase())
+            .collect();
+        ladder.sort();
+        let mut executable: Vec<String> = model_io::EXECUTABLE_GGUF_TYPES
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+        executable.sort();
+        assert_eq!(ladder, executable);
+        // And a file named after any of them lands on its own rung.
+        for (rung, label) in QUANT_LADDER.iter().enumerate() {
+            assert_eq!(ladder_rank(&format!("m-{label}.gguf")), Some(rung));
+        }
+    }
+
+    /// Every GGUF the curated table installs is one the picker lists and calls
+    /// executable, whatever separator or file type its name uses.
+    #[test]
+    fn every_curated_gguf_file_has_a_ladder_rank() {
+        let catalog = crate::Catalog::embedded().expect("embedded catalog");
+        let unranked: Vec<&str> = catalog
+            .entries()
+            .filter_map(|entry| entry.source.file.as_deref())
+            .filter(|file| file.ends_with(".gguf"))
+            .filter(|file| ladder_rank(file).is_none() || crate::quant::is_companion_gguf(file))
+            .collect();
+        assert!(unranked.is_empty(), "{unranked:?}");
+    }
+
+    #[test]
+    fn a_name_is_ranked_by_its_whole_quantization_token() {
+        for (name, label) in [
+            ("m-Q5_0.gguf", "Q5_0"),
+            ("m-Q2_K.gguf", "Q2_K"),
+            ("m-Q3_K_L.gguf", "Q3_K"),
+            ("m.Q8_0.gguf", "Q8_0"),
+            ("m_Q4_K_M.gguf", "Q4_K"),
+            ("m-IQ3_XXS.gguf", "IQ3_XXS"),
+            // llama.cpp file types that are mixes of the types beside them.
+            ("m-IQ3_M.gguf", "IQ3_S"),
+            ("m-IQ2_M.gguf", "IQ2_S"),
+            ("m-UD-Q8_K_XL.gguf", "Q8_0"),
+            // A second token that names no type here does not hide the first.
+            ("m-f16-Q4_K_M.gguf", "Q4_K"),
         ] {
-            assert!(ladder_rank(name).is_some(), "{name}");
+            assert_eq!(quant_label(name), label, "{name}");
+        }
+        // The ARM-packed layouts share a prefix with Q4_0 and have no kernel.
+        for name in [
+            "m-Q4_0_4_4.gguf",
+            "m-Q4_0_4_8.gguf",
+            "m-Q4_0_8_8.gguf",
+            "m-BF16.gguf",
+            "weights.gguf",
+        ] {
+            assert!(ladder_rank(name).is_none(), "{name}");
         }
     }
 
     /// The largest that fits, and the fallback when none does. A 64 GB
-    /// machine takes the Q6_K; a 20 GB machine cannot hold it and takes the
+    /// machine takes the Q6_K; a 19 GB machine cannot hold it and takes the
     /// Q4_K_M; an 8 GB machine holds none of them and still gets the
     /// smallest rather than nothing, because a streamed MoE larger than
     /// memory is the case this engine exists for.
     #[test]
     fn the_largest_fitting_quantization_wins_and_the_smallest_is_the_fallback() {
         let files = qwen3_30b();
-        assert_eq!(
-            choose_quantization(&files, 64 * GIB).unwrap().name,
-            "Qwen3-30B-A3B-Q6_K.gguf"
-        );
-        assert_eq!(
-            choose_quantization(&files, 20 * GIB).unwrap().name,
-            "Qwen3-30B-A3B-Q4_K_M.gguf"
-        );
-        assert_eq!(
-            choose_quantization(&files, 8 * GIB).unwrap().name,
-            "Qwen3-30B-A3B-Q4_K_M.gguf"
-        );
+        for (memory, chosen) in [
+            (64, "Qwen3-30B-A3B-Q6_K.gguf"),
+            (20, "Qwen3-30B-A3B-Q5_0.gguf"),
+            (19, "Qwen3-30B-A3B-Q4_K_M.gguf"),
+            (8, "Qwen3-30B-A3B-Q4_K_M.gguf"),
+        ] {
+            assert_eq!(
+                choose_quantization(&files, memory * GIB).unwrap().name,
+                chosen,
+                "{memory} GiB"
+            );
+        }
         // A repository with nothing executable in it is not a candidate.
-        assert!(choose_quantization(&[file("m-Q2_K.gguf", 1)], 64 * GIB).is_none());
+        assert!(choose_quantization(&[file("m-BF16.gguf", 1)], 64 * GIB).is_none());
         assert!(choose_quantization(&[file("README.md", 1)], 64 * GIB).is_none());
     }
 
-    /// **A SHARDED GGUF IS NOT A CANDIDATE.** Picking one shard installs a
-    /// fifth of a model, and the failure lands at open with a tensor name
-    /// rather than here with a reason. The suffix is what the converter
-    /// writes and is the only signal in a file list.
+    /// The scan does not hand a small machine a 1- or 2-bit file while a
+    /// better one is published, but takes it when nothing better is.
     #[test]
-    fn a_sharded_gguf_is_skipped_rather_than_partially_installed() {
+    fn a_very_low_bit_file_is_chosen_only_when_it_is_all_there_is() {
+        let both = vec![
+            file("m-IQ1_S.gguf", 4 * GIB),
+            file("m-Q2_K.gguf", 6 * GIB),
+            file("m-Q4_K_M.gguf", 20 * GIB),
+        ];
+        assert_eq!(
+            choose_quantization(&both, 8 * GIB).unwrap().name,
+            "m-Q4_K_M.gguf"
+        );
+        assert_eq!(
+            choose_quantization(&both[..2], 8 * GIB).unwrap().name,
+            "m-Q2_K.gguf"
+        );
+        // The floor is the scan's and not the picker's.
+        assert!(gguf_variants_from_files(&both)
+            .variants
+            .iter()
+            .all(|variant| variant.executable));
+    }
+
+    /// `ggml-org/pixtral-12b-GGUF`, read live 2026-12-23. The projector ties
+    /// with the text model on quantization and sorts first by name.
+    fn pixtral_12b() -> Vec<RepoFile> {
+        vec![
+            file("mmproj-pixtral-12b-Q8_0.gguf", 463_091_616),
+            file("mmproj-pixtral-12b-f16.gguf", 870_070_176),
+            file("pixtral-12b-Q2_K.gguf", 4_791_047_808),
+            file("pixtral-12b-Q4_K_M.gguf", 7_477_204_608),
+            file("pixtral-12b-Q8_0.gguf", 13_022_369_408),
+            file("pixtral-12b-f16.gguf", 24_504_276_608),
+        ]
+    }
+
+    #[test]
+    fn a_vision_projector_is_never_a_variant() {
+        let found = gguf_variants_from_files(&pixtral_12b());
+        assert_eq!(found.variants[0].file, "pixtral-12b-Q8_0.gguf");
+        assert_eq!(found.variants.len(), 4);
+        for name in [
+            "mmproj-BF16.gguf",
+            "llava-v1.5-7b-mmproj-Q8_0.gguf",
+            "sub/model.mmproj-Q8_0.gguf",
+            "MMPROJ_model-Q8_0.gguf",
+        ] {
+            assert!(
+                gguf_variants_from_files(&[file(name, 1)])
+                    .variants
+                    .is_empty(),
+                "{name}"
+            );
+        }
+    }
+
+    /// Draft heads published beside a model are not models either:
+    /// `ggml-org/gpt-oss-20b-GGUF` and `unsloth/Qwen4-35B-A3B-GGUF`, 2026-12-23.
+    #[test]
+    fn a_draft_head_is_never_a_variant() {
+        let found = gguf_variants_from_files(&[
+            file("eagle3-gpt-oss-20b-Q8_0.gguf", 921_488_000),
+            file("gpt-oss-20b-MXFP4.gguf", 12_109_566_624),
+            file("MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf", 431_124_544),
+            file("MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf", 2_006_805_984),
+        ]);
+        assert_eq!(found.variants.len(), 1);
+        assert_eq!(found.variants[0].file, "gpt-oss-20b-MXFP4.gguf");
+    }
+
+    /// `Qwen/Qwen3-VL-30B-A3B-Instruct-GGUF`, read live 2026-12-23. Both text
+    /// files exceed 16 GiB, so the only file that "fits" is the projector.
+    #[test]
+    fn the_smallest_text_file_is_the_fallback_beside_a_small_projector() {
+        let files = [
+            file("Qwen3VL-30B-A3B-Instruct-Q4_K_M.gguf", 18_556_687_168),
+            file("Qwen3VL-30B-A3B-Instruct-Q8_0.gguf", 32_483_932_992),
+            file("mmproj-Qwen3VL-30B-A3B-Instruct-F16.gguf", 1_083_499_584),
+            file("mmproj-Qwen3VL-30B-A3B-Instruct-Q8_0.gguf", 712_148_928),
+        ];
+        assert_eq!(
+            choose_quantization(&files, 16 * GIB).unwrap().name,
+            "Qwen3VL-30B-A3B-Instruct-Q4_K_M.gguf"
+        );
+    }
+
+    /// A complete split set is one candidate, named by the part the installer
+    /// is pointed at and sized by all of them.
+    #[test]
+    fn a_complete_shard_set_is_one_variant_with_the_summed_size() {
         let sharded = vec![
+            file("Q4/big-Q4_K_M-00001-of-00002.gguf", 9_000_000_000),
+            file("Q4/big-Q4_K_M-00002-of-00002.gguf", 5_000_000_000),
+        ];
+        let found = gguf_variants_from_files(&sharded);
+        assert_eq!(found.sharded_skipped, 0);
+        assert_eq!(found.variants.len(), 1);
+        let variant = &found.variants[0];
+        assert_eq!(variant.file, "Q4/big-Q4_K_M-00001-of-00002.gguf");
+        assert_eq!(variant.bytes, Some(14_000_000_000));
+        assert!(variant.executable);
+
+        let chosen = choose_quantization(&sharded, 64 * GIB).unwrap();
+        assert_eq!(chosen.name, "Q4/big-Q4_K_M-00001-of-00002.gguf");
+        assert_eq!(chosen.size, Some(14_000_000_000));
+
+        // The set is judged on its total, not on its first part.
+        let mut mixed = sharded.clone();
+        mixed.push(file("small-Q3_K_M.gguf", 8_000_000_000));
+        assert_eq!(
+            choose_quantization(&mixed, 10 * GIB).unwrap().name,
+            "small-Q3_K_M.gguf"
+        );
+
+        // One unsized part leaves the total unknown, never understated.
+        let mut unsized_part = sharded;
+        unsized_part[1].size = None;
+        assert_eq!(
+            gguf_variants_from_files(&unsized_part).variants[0].bytes,
+            None
+        );
+    }
+
+    /// **AN INCOMPLETE SHARD SET IS NOT A CANDIDATE.** Installing part of one
+    /// installs a fraction of a model that then fails to open.
+    #[test]
+    fn an_incomplete_shard_set_is_counted_and_not_offered() {
+        let incomplete = vec![
             file("big-Q4_K_M-00001-of-00005.gguf", 9_000_000_000),
             file("big-Q4_K_M-00002-of-00005.gguf", 9_000_000_000),
         ];
-        assert!(choose_quantization(&sharded, 64 * GIB).is_none());
+        assert!(choose_quantization(&incomplete, 64 * GIB).is_none());
+        let found = gguf_variants_from_files(&incomplete);
+        assert!(found.variants.is_empty());
+        assert_eq!(found.sharded_skipped, 2);
+        // A count no listing could hold is refused without walking it.
+        let hostile = [file("m-Q4_K_M-00001-of-99999.gguf", 1)];
+        assert_eq!(gguf_variants_from_files(&hostile).sharded_skipped, 1);
         // And a single file of the same quantization beside them is chosen.
-        let mut mixed = sharded.clone();
+        let mut mixed = incomplete;
         mixed.push(file("small-Q4_K_M.gguf", 4_000_000_000));
         assert_eq!(
             choose_quantization(&mixed, 64 * GIB).unwrap().name,

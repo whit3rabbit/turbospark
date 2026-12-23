@@ -498,7 +498,8 @@ impl T3 {
     }
 
     /// `prepare_conditioning`: rows `[len_cond, dim]` (speaker 1,
-    /// perceiver 32, emotion 1).
+    /// perceiver 32 when a speech prompt is given, emotion 1 when the
+    /// checkpoint has the emotion projection). Absent parts add no rows.
     pub fn prepare_conditioning(&mut self, cond: &T3Cond) -> Result<Vec<f32>> {
         if cond.speaker_emb.len() != self.config.speaker_embed_size {
             return Err(SpeechError::Input {
@@ -510,10 +511,8 @@ impl T3 {
             });
         }
         let n_channels = self.dim;
-        let mut rows = vec![0.0f32; n_channels * (1 + 32 + 1)];
         // Speaker projection (1 row).
-        let cond_spkr = self.cond_enc.spkr_enc.forward(&cond.speaker_emb, 1);
-        rows[..n_channels].copy_from_slice(&cond_spkr);
+        let mut rows = self.cond_enc.spkr_enc.forward(&cond.speaker_emb, 1);
         // Perceiver resampled speech prompt (32 rows).
         if let Some(tokens) = &cond.cond_prompt_speech_tokens {
             let perceiver = self
@@ -553,12 +552,12 @@ impl T3 {
                 }
             }
             let resampled = perceiver.forward(&emb, tokens.len());
-            rows[n_channels..33 * n_channels].copy_from_slice(&resampled);
+            rows.extend_from_slice(&resampled);
         }
         // Emotion scalar (1 row).
         if let Some(fc) = &self.cond_enc.emotion_adv_fc {
             let projected = fc.forward(&[cond.emotion_adv], 1);
-            rows[33 * n_channels..34 * n_channels].copy_from_slice(&projected);
+            rows.extend_from_slice(&projected);
         }
         Ok(rows)
     }

@@ -373,8 +373,12 @@ impl<'a> Shared<'a> {
     }
 
     fn run_prompt(&self, id: Value, sess: Arc<Session>, text: String) {
+        let prompt = Message {
+            role: Role::User,
+            text,
+        };
         let history = {
-            let mut st = match sess.state.lock() {
+            let st = match sess.state.lock() {
                 Ok(s) => s,
                 Err(_) => {
                     sess.busy.store(false, Ordering::SeqCst);
@@ -385,14 +389,9 @@ impl<'a> Shared<'a> {
                     return;
                 }
             };
-            sessions::push_message(
-                &mut st,
-                Message {
-                    role: Role::User,
-                    text,
-                },
-            );
-            st.history.clone()
+            let mut history = st.history.clone();
+            history.push(prompt.clone());
+            history
         };
         let req = TurnRequest {
             session_id: sess.id.clone(),
@@ -407,21 +406,27 @@ impl<'a> Shared<'a> {
         };
         let result = catch_unwind(AssertUnwindSafe(|| self.engine.run_turn(&req, &mut host)));
         let assistant = std::mem::take(&mut host.assistant);
-        if !assistant.is_empty() {
+        let cancelled = sess.cancel.load(Ordering::SeqCst);
+        // A prompt that failed or was cancelled before any answer is not kept:
+        // the next turn would be asked it again, beside its own.
+        let answered = !assistant.is_empty() || (!cancelled && matches!(result, Ok(Ok(_))));
+        if answered {
             if let Ok(mut st) = sess.state.lock() {
-                sessions::push_message(
-                    &mut st,
-                    Message {
-                        role: Role::Assistant,
-                        text: assistant,
-                    },
-                );
+                sessions::push_message(&mut st, prompt);
+                if !assistant.is_empty() {
+                    sessions::push_message(
+                        &mut st,
+                        Message {
+                            role: Role::Assistant,
+                            text: assistant,
+                        },
+                    );
+                }
             }
         }
         if let Err(e) = self.store.save(&sess, &self.engine.model_id()) {
             log(&format!("session record not written: {}", e.kind()));
         }
-        let cancelled = sess.cancel.load(Ordering::SeqCst);
         let reply = match result {
             // The editor asked to stop: always a clean `cancelled`, never an
             // error, whatever the engine returned.
@@ -625,6 +630,39 @@ fn clip(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
+/// The most text of each side of a change sent as a diff, so that the message
+/// stays a reasonable frame.
+const MAX_DIFF_BYTES: usize = 64 * 1024;
+/// The most characters of each side of an edit repeated in `rawInput`.
+const MAX_PREVIEW_CHARS: usize = 4096;
+
+/// What a planned write would replace.
+enum Existing {
+    /// Nothing: the write creates the file.
+    Absent,
+    /// A file, with its text when it is small enough to show and is text.
+    File(Option<String>),
+    /// Something that cannot be written or looked at. The write will fail, or
+    /// says itself what happened.
+    Unknown,
+}
+
+/// Reads the disk even when the editor owns reads: asking it would add a round
+/// trip before the question, so an unsaved buffer can differ from this.
+fn existing(path: &Path) -> Existing {
+    match std::fs::metadata(path) {
+        Ok(m) if m.is_file() => Existing::File(match DiskBackend.read_text(path, MAX_DIFF_BYTES) {
+            Ok((text, false)) => Some(text),
+            _ => None,
+        }),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Existing::Absent,
+        _ => Existing::Unknown,
+    }
+}
+
+/// The announcement of a call, which is also all the user sees when asked to
+/// approve it. It must not make a change look smaller than it is: a null
+/// `oldText` means a new file, and anything cut is marked as cut.
 fn tool_call_json(call: &ToolCall, plan: &Plan) -> Value {
     let mut v = json!({
         "toolCallId": call.id,
@@ -636,20 +674,47 @@ fn tool_call_json(call: &ToolCall, plan: &Plan) -> Value {
     match &plan.action {
         Action::WriteFile { content } => {
             v["rawInput"] = json!({"path": plan.path.to_string_lossy(), "bytes": content.len()});
-            // Show the proposed file in the editor's diff view when it is small
-            // enough to be a reasonable frame.
-            if content.len() <= 64 * 1024 {
+            let existing = existing(&plan.path);
+            if matches!(existing, Existing::File(_)) {
+                v["title"] = json!(plan.title.replacen("Write", "Overwrite", 1));
+                v["rawInput"]["overwrites"] = json!(true);
+            }
+            let old = match existing {
+                Existing::Absent => Some(Value::Null),
+                Existing::File(text) => text.map(Value::String),
+                Existing::Unknown => None,
+            };
+            if let Some(old) = old.filter(|_| content.len() <= MAX_DIFF_BYTES) {
                 v["content"] = json!([{
                     "type": "diff", "path": plan.path.to_string_lossy(),
-                    "oldText": Value::Null, "newText": content
+                    "oldText": old, "newText": content
                 }]);
             }
         }
         Action::EditFile { old, new } => {
+            let (old_preview, new_preview) =
+                (clip(old, MAX_PREVIEW_CHARS), clip(new, MAX_PREVIEW_CHARS));
             v["rawInput"] = json!({
                 "path": plan.path.to_string_lossy(),
-                "old_text": clip(old, 4096), "new_text": clip(new, 4096)
+                "old_text": old_preview, "new_text": new_preview,
+                "old_text_bytes": old.len(), "new_text_bytes": new.len()
             });
+            if old_preview.len() < old.len() || new_preview.len() < new.len() {
+                v["rawInput"]["truncated"] = json!(true);
+            }
+            if old.len() <= MAX_DIFF_BYTES && new.len() <= MAX_DIFF_BYTES {
+                v["content"] = json!([{
+                    "type": "diff", "path": plan.path.to_string_lossy(),
+                    "oldText": old, "newText": new
+                }]);
+            } else {
+                v["title"] = json!(format!(
+                    "{} (replaces {} bytes with {} bytes, too long to show in full)",
+                    plan.title,
+                    old.len(),
+                    new.len()
+                ));
+            }
         }
         _ => {
             v["rawInput"] = json!({"path": plan.path.to_string_lossy()});
@@ -675,9 +740,13 @@ impl TurnHost for Host<'_, '_> {
             .send(&p::text_chunk_update(&self.session.id, text));
     }
 
-    fn call_tool(&mut self, call: ToolCall) -> ToolOutput {
+    fn call_tool(&mut self, mut call: ToolCall) -> ToolOutput {
         self.tool_calls += 1;
-        let out = if self.tool_calls > self.shared.cfg.max_tool_calls_per_turn {
+        // An engine numbers its calls per turn, but the editor keys them by
+        // session: a repeated id would rewrite an earlier turn's card.
+        let n = self.session.tool_calls.fetch_add(1, Ordering::Relaxed) + 1;
+        call.id = format!("{}_{n}", call.id);
+        if self.tool_calls > self.shared.cfg.max_tool_calls_per_turn {
             ToolOutput {
                 text: "refused: tool call limit for this turn reached".to_string(),
                 is_error: true,
@@ -689,17 +758,7 @@ impl TurnHost for Host<'_, '_> {
             }
         } else {
             self.shared.run_tool(self.session, call)
-        };
-        if let Ok(mut st) = self.session.state.lock() {
-            sessions::push_message(
-                &mut st,
-                Message {
-                    role: Role::Tool,
-                    text: out.text.clone(),
-                },
-            );
         }
-        out
     }
 
     fn cancelled(&self) -> bool {

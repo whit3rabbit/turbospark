@@ -376,3 +376,104 @@ fn vae_strides_must_match_c_mults() {
 
     assert!(VaeConfig::default().validate().is_ok());
 }
+
+/// The published checkpoints are split (the 1B index puts half of `vae.*`
+/// in the second shard), so every loader has to look past the first file.
+#[test]
+fn a_sharded_checkpoint_loads_like_the_single_file() {
+    let source = testdata("generate");
+    let stored =
+        turbospark_model_io::safetensors::SafetensorsFile::open(&source.join("model.safetensors"))
+            .expect("fixture weights");
+    let dir = std::env::temp_dir().join(format!("longcat-shards-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    std::fs::copy(source.join("config.json"), dir.join("config.json")).expect("config");
+    let mut names: Vec<&str> = stored.tensor_names().collect();
+    names.sort_unstable();
+    let mut weight_map = serde_json::Map::new();
+    // Deal the tensors out in turn, so each component spans both files.
+    for shard in 0..2usize {
+        let file = format!("model-0000{}-of-00002.safetensors", shard + 1);
+        let mut header = serde_json::Map::new();
+        let mut data: Vec<u8> = Vec::new();
+        for name in names.iter().skip(shard).step_by(2) {
+            let start = data.len();
+            data.extend(
+                stored
+                    .load_as_f32(name)
+                    .expect("tensor")
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes()),
+            );
+            let shape = &stored.descriptor(name).expect("descriptor").shape;
+            header.insert(
+                name.to_string(),
+                serde_json::json!({
+                    "dtype": "F32", "shape": shape, "data_offsets": [start, data.len()]
+                }),
+            );
+            weight_map.insert(name.to_string(), file.as_str().into());
+        }
+        let header = serde_json::to_vec(&header).expect("header");
+        let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+        bytes.extend(header);
+        bytes.extend(data);
+        std::fs::write(dir.join(&file), bytes).expect("shard");
+    }
+    std::fs::write(
+        dir.join("model.safetensors.index.json"),
+        serde_json::json!({"weight_map": weight_map}).to_string(),
+    )
+    .expect("index");
+    let opened = Model::open(&dir);
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+    let mut sharded = opened.expect("sharded checkpoint opens");
+    let mut single = load_model("generate");
+
+    let traces = read_json(&testdata("generate/traces.json"));
+    let ids = i32_vec(&traces["input_ids"]);
+    let mask = f32_vec(&traces["attention_mask"]);
+    let params = super::GenerateParams {
+        steps: 2,
+        ..Default::default()
+    };
+    let run = |model: &mut Model| {
+        let mut noise = RecordedNoise::new(&traces);
+        let prompt = traces["prompt"].as_str().expect("prompt");
+        model
+            .generate(prompt, &ids, &mask, &params, &mut noise, None, None)
+            .expect("generate runs")
+            .waveform
+    };
+    assert_eq!(run(&mut sharded), run(&mut single));
+}
+
+/// A voice prompt fills `total_duration` on its own, so the zero-frame
+/// refusal has to look at the frames left to generate.
+#[test]
+fn text_too_short_for_one_frame_is_refused_with_a_voice_prompt() {
+    let traces = read_json(&testdata("voice/traces.json"));
+    let mut model = load_model("voice");
+    // 0.1 s per frame, so the 0.082 s of "a" truncates to zero frames.
+    model.config.sampling_rate = 80;
+    model.config.max_wav_duration = 30.0;
+    let ids = i32_vec(&traces["input_ids"]);
+    let mask = f32_vec(&traces["attention_mask"]);
+    for ref_audio in [None, Some([0.1f32; 8])] {
+        let result = model.generate(
+            "a",
+            &ids,
+            &mask,
+            &super::GenerateParams::default(),
+            &mut super::SeededNoise::new(0),
+            ref_audio.as_ref().map(|audio| audio.as_slice()),
+            None,
+        );
+        assert!(
+            matches!(&result, Err(SpeechError::Input { why }) if why.contains("zero frames")),
+            "prompt {}: {:?}",
+            ref_audio.is_some(),
+            result.map(|g| g.latent_frames)
+        );
+    }
+}

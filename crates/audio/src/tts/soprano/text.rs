@@ -331,12 +331,16 @@ fn normalize_numbers(text: &str) -> String {
         if !chars[pos].is_ascii_digit() {
             return None;
         }
-        // A digit, at least one (digit or comma), ending on a digit.
+        // A digit, at least one (digit or comma), then a digit: the run
+        // backs off its trailing commas, as the regex does.
         let mut end = pos + 1;
         while end < chars.len() && (chars[end].is_ascii_digit() || chars[end] == ',') {
             end += 1;
         }
-        if end == pos + 1 || !chars[end - 1].is_ascii_digit() {
+        while chars[end - 1] == ',' {
+            end -= 1;
+        }
+        if end - pos < 3 {
             return None;
         }
         let cleaned: String = chars[pos..end].iter().filter(|&&c| c != ',').collect();
@@ -423,7 +427,7 @@ fn normalize_numbers(text: &str) -> String {
         let Some(value) = value else {
             return Some((pos, end, chars[pos..end].iter().collect()));
         };
-        if (1000..3000).contains(&value) {
+        if (1001..3000).contains(&value) {
             if value == 2000 {
                 return Some((pos, end, "two thousand".to_owned()));
             }

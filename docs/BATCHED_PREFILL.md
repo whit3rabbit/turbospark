@@ -1048,8 +1048,10 @@ re-run is what this row needs; the numbers above are published as a record
 of a refused measurement, never as a result.
 
 An open drafter
-(`self.real_mtp.is_some() || self.real_dflash.is_some()`) is refused too:
-the sequential dense branch fires the DFlash2 aux-capture hook on every
+(`self.real_mtp.is_some() || self.real_dflash.is_some()`) was refused too
+when this landed (it no longer is: a turn that does not speculate chunks with
+the drafter open and unprimed, on both halves of the family, and a speculative
+turn uses the priming entry point): the sequential dense branch fires the DFlash2 aux-capture hook on every
 forward pass, which this driver does not encode, so silently prefilling
 through it would leave the drafter reading a stale or empty capture on its
 first draft. `supports_chunked_prefill()` folds the DRAFTER condition into its

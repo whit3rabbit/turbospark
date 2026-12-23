@@ -980,7 +980,8 @@ impl<'a> HubClient<'a> {
                 if file.size.is_some() || !budget.try_take() {
                     continue;
                 }
-                match self.client.content_length(&repo.file_url(&file.name)) {
+                // Unretried, so the budget counts requests.
+                match self.client.content_length_once(&repo.file_url(&file.name)) {
                     Ok(size) => file.size = size,
                     Err(_) => budget.failures += 1,
                 }

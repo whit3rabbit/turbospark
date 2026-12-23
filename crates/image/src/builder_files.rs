@@ -58,8 +58,17 @@ pub(super) fn write_receipt(
         .map_err(|e| format!("failed to write image install receipt: {e}"))
 }
 
+/// The directory `output` is created in. `Path::parent` answers "" for a bare
+/// name, and no filesystem call takes "" as a directory.
+pub(super) fn output_parent(output: &Path) -> &Path {
+    output
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
 pub(super) fn future_canonical_path(output: &Path) -> Result<String, String> {
-    let parent = output.parent().unwrap_or_else(|| Path::new("."));
+    let parent = output_parent(output);
     let name = output
         .file_name()
         .ok_or_else(|| "image install output has no file name".to_string())?;
@@ -304,7 +313,7 @@ fn collect_paths_inner(root: &Path, files: &mut Vec<PathBuf>) -> Result<(), Stri
 }
 
 pub(super) fn staging_path(output: &Path) -> Result<PathBuf, String> {
-    let parent = output.parent().unwrap_or_else(|| Path::new("."));
+    let parent = output_parent(output);
     let name = output
         .file_name()
         .ok_or_else(|| "image install output has no file name".to_string())?

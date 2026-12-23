@@ -11,8 +11,9 @@
 //! The delta of a module is `scaling * (B @ A)` with `A [r, in]`, `B [out, r]`,
 //! added to the base `[out, in]` weight in f32 and rounded back to the base
 //! dtype. Anything this module cannot merge exactly (DoRA, rank or alpha
-//! patterns, trained bias, transposed weights, extra saved modules) is
-//! REFUSED by name: a silent partial merge reads as a fluent, wrong model.
+//! patterns, trained bias, transposed weights, extra saved modules, an init
+//! that changed the base) is REFUSED by name: a silent partial merge reads as
+//! a fluent, wrong model.
 
 use std::collections::BTreeMap;
 
@@ -76,6 +77,24 @@ pub fn parse_adapter_config(text: &str) -> Result<AdapterConfig, String> {
                 "adapter_config.json sets {key}, which this merge does not implement"
             ));
         }
+    }
+    // PiSSA, OLoRA and the like train against a base they changed first, and
+    // PEFT changes it again when it loads the adapter. Merging into the
+    // published base would add that part twice, so only the inits that touch
+    // the adapter alone pass. PEFT writes `true` for an adapter it converted.
+    let base_kept = match v.get("init_lora_weights") {
+        None | Some(Value::Null | Value::Bool(_)) => true,
+        Some(Value::String(init)) => ["gaussian", "eva", "orthogonal", "mica", "nora"]
+            .contains(&init.to_lowercase().as_str()),
+        Some(_) => false,
+    };
+    if !base_kept {
+        return Err(format!(
+            "adapter_config.json sets init_lora_weights {}, which is not known to leave the base \
+             weights unchanged; PEFT's path_initial_model_for_weight_conversion saves a PiSSA, \
+             CorDA or OLoRA adapter as a plain LoRA",
+            v["init_lora_weights"]
+        ));
     }
     let rank = v
         .get("r")
@@ -503,10 +522,39 @@ mod tests {
             ("rank_pattern", r#"{"q_proj":4}"#),
             ("alpha_pattern", r#"{"q_proj":4}"#),
             ("modules_to_save", r#"["lm_head"]"#),
+            ("init_lora_weights", r#""pissa""#),
+            ("init_lora_weights", r#""pissa_niter_16""#),
+            ("init_lora_weights", r#""olora""#),
+            ("init_lora_weights", r#""OLoRA""#),
+            ("init_lora_weights", r#""corda""#),
+            ("init_lora_weights", r#""astra""#),
+            ("init_lora_weights", r#""loftq""#),
+            ("init_lora_weights", r#""lora_ga""#),
+            ("init_lora_weights", r#""an_init_added_later""#),
         ] {
             let t = format!(r#"{{"r":2,"lora_alpha":4,"{k}":{v}}}"#);
             let e = parse_adapter_config(&t).unwrap_err();
             assert!(e.contains(k), "{e}");
+        }
+    }
+
+    /// Every init PEFT applies to the adapter alone. `true` is also what PEFT
+    /// writes when it converts a PiSSA or OLoRA adapter on save.
+    #[test]
+    fn inits_that_leave_the_base_alone_are_accepted() {
+        for v in [
+            "true",
+            "false",
+            "null",
+            r#""gaussian""#,
+            r#""Gaussian""#,
+            r#""eva""#,
+            r#""orthogonal""#,
+            r#""mica""#,
+            r#""nora""#,
+        ] {
+            let t = format!(r#"{{"r":2,"lora_alpha":4,"init_lora_weights":{v}}}"#);
+            assert!(parse_adapter_config(&t).is_ok(), "{v}");
         }
     }
 

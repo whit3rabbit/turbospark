@@ -38,6 +38,7 @@
 
 use model_io::{LoadGuard, VisionConfig, VisionTowerKind};
 
+use crate::vision::muse::{self, MUSE_MLP_TILE_ROWS, PUBLISHED_PROJECTOR_HIDDEN};
 use crate::vision::qwen2::{self, Qwen2Dims, QWEN2_MLP_TILE_ROWS};
 use crate::vision::qwen25::{self, Qwen25Dims, QWEN25_MLP_TILE_ROWS};
 use crate::vision::shape::VisionShape;
@@ -298,6 +299,13 @@ fn max_pixels_for_tower(
             Ok(d) => solve(&|pixels| {
                 let seq = patches_for_pixel_ceiling(d.patch_size, d.merge, pixels);
                 qwen25::scratch_bytes(&d, seq, QWEN25_MLP_TILE_ROWS)
+            }),
+            Err(_) => unclamped,
+        },
+        VisionTowerKind::MuseGlimmer => match VisionShape::resolve(vision) {
+            Ok(shape) => solve(&|pixels| {
+                let seq = patches_for_pixel_ceiling(shape.patch_size, shape.merge, pixels);
+                muse::scratch_bytes(&shape, PUBLISHED_PROJECTOR_HIDDEN, seq, MUSE_MLP_TILE_ROWS)
             }),
             Err(_) => unclamped,
         },
@@ -732,5 +740,39 @@ mod tests {
         };
         assert!(solve(4 * GIB).is_err());
         assert!(!solve(36 * GIB).expect("fits").clamped);
+    }
+
+    /// The published Muse-Glimmer tower at 65,536 patches, summed by hand from
+    /// the buffers `muse.rs` holds at once: rows, nine `[seq, hidden]` buffers
+    /// (position rows, seven block buffers, the adapter's input), one MLP
+    /// tile, rope rows, the adapter's two `[merged, 4096]` buffers, output.
+    const MUSE_CEILING_BYTES: u64 =
+        154_140_672 + 9 * 201_326_592 + 18_350_080 + 12_582_912 + 2 * 134_217_728 + 218_103_808;
+
+    #[test]
+    fn the_muse_tower_clamps_one_byte_past_the_fit() {
+        let mut vision = qwen2_config(VisionTowerKind::MuseGlimmer);
+        vision.depth = 50;
+        vision.hidden_size = 1536;
+        vision.intermediate_size = 8960;
+        vision.num_position_embeddings = 1024;
+        vision.out_hidden_size = 6656;
+        let solve = |physical| {
+            max_pixels_for_tower(
+                &vision,
+                VISION_MLP_TILE_ROWS,
+                QWEN2_MAX_PIXELS,
+                QWEN2_MIN_PIXELS,
+                LoadGuard::Relaxed,
+                physical,
+                0,
+                0,
+            )
+        };
+        let fits = LoadGuard::Relaxed.budget().reserve_bytes + MUSE_CEILING_BYTES;
+        assert!(!solve(fits).expect("fits").clamped);
+        let under = solve(fits - 1).expect("clamps");
+        assert!(under.clamped);
+        assert_eq!(under.resolved_max_pixels, QWEN2_MAX_PIXELS - 1);
     }
 }

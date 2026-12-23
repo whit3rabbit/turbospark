@@ -272,8 +272,11 @@ impl RealForwardRunner {
             * 1e9) as u64;
         phases.final_wait_nanos += t_wait.elapsed().as_nanos() as u64;
         self.kv.advance();
+        // The last token of a chunk that does not end the prompt lands here
+        // too, through the sequential prefill fallback.
+        let skip_capture = self.skip_head || !self.prefill_chunk_is_final;
         if let Some(capture) = self.resid_capture.as_mut() {
-            capture.record_pass(position, self.skip_head);
+            capture.record_pass(position, skip_capture);
         }
         if let Some(hist) = self.ffn_hist.as_mut() {
             if self.skip_head {

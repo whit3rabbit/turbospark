@@ -213,6 +213,27 @@ fn an_install_with_q2_0_down_opens_at_a_small_top_k() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// Ten routed experts on Q8_0 blobs, which only the eight-slot kernels read:
+/// open has to say so, because the encoders assert on the first token.
+#[test]
+fn a_top_10_q8_0_install_is_refused_at_open() {
+    let (dir, arch) = gguf_install(SyntheticGgufShape {
+        num_experts: 12,
+        top_k: 10,
+        ..executable_shape()
+    });
+    assert_eq!(arch.top_k_experts, 10);
+    let error = match RealForwardRunner::open(&dir, arch) {
+        Ok(_) => panic!("a top-10 Q8_0 install opened"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        error.contains("GgufQ8_0") && error.contains("top_k=10"),
+        "{error}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// Opening is not running. This drives real decode steps through the whole
 /// Q8_0 path on real Metal hardware: the embedding lookup, the attention and
 /// shared-expert GEMVs, the routed-expert decode pair reading streamed

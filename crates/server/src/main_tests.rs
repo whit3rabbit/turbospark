@@ -1021,6 +1021,8 @@ fn an_embedding_model_gets_a_queue_bounded_by_max_queued() {
         .unwrap()
         .unwrap();
     let model = super::open_real_encoder_model(&args, path).unwrap();
+    // Every client reads the id, so it must not be the path.
+    assert_eq!(model.model_id(), dir.file_name().unwrap().to_str().unwrap());
     let queue = model.generation_queue().expect("a gate");
     let waiting = [queue.try_reserve().unwrap(), queue.try_reserve().unwrap()];
     assert!(queue.try_reserve().is_err(), "the third waiter is refused");

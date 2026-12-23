@@ -334,3 +334,24 @@ fn load_rejects_inconsistent_head_and_codebook_counts() {
     let error = Model::load(&weights, &config).err().expect("zero heads");
     assert!(error.to_string().contains("n_head"), "{error}");
 }
+
+/// `semantic_history[-256:]`: a long voice prompt conditions on its most
+/// recent tokens.
+#[test]
+fn long_semantic_history_keeps_the_last_256_tokens() {
+    let mut model = load_model();
+    let history: Vec<i32> = (0..300).map(|i| (i * 31) % 9973).collect();
+    let mut first_logits = |history: &[i32]| -> Vec<f32> {
+        let mut row = Vec::new();
+        model
+            .generate_text_semantic(&[5, 9], Some(history), 1.0, &mut |slice| {
+                row = slice.to_vec();
+                SEMANTIC_VOCAB_SIZE
+            })
+            .unwrap();
+        row
+    };
+    let long = first_logits(&history);
+    assert_eq!(long, first_logits(&history[44..]));
+    assert_ne!(long, first_logits(&history[..256]));
+}

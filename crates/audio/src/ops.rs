@@ -359,7 +359,7 @@ pub fn in_pool<R: Send>(op: impl FnOnce() -> R + Send) -> R {
 /// multiply-adds justify it. Rows are independent, so how they are
 /// grouped never changes any value. Ranges outnumber threads so idle
 /// workers steal from slower ones (efficiency cores, preempted threads).
-fn par_rows(
+pub(crate) fn par_rows(
     m: usize,
     out: &mut [f32],
     row_len: usize,
@@ -532,7 +532,12 @@ pub fn conv1d(
     let in_per_g = in_ch / groups;
     let out_per_g = out_ch / groups;
     let k_eff = (kernel - 1) * dilation + 1;
-    let out_seq = (seq + 2 * padding - k_eff) / stride + 1;
+    // `floor((seq + 2p - k_eff) / stride) + 1`, reaching zero instead of
+    // wrapping when the kernel is wider than the padded signal.
+    let out_seq = (seq + 2 * padding + stride).saturating_sub(k_eff) / stride;
+    if out_seq == 0 {
+        return Vec::new();
+    }
     let mut out = vec![0.0f32; out_ch * out_seq];
     if kernel == 1 && stride == 1 && padding == 0 && groups == 1 {
         // Pointwise: no tap falls in padding, so each output is its bias

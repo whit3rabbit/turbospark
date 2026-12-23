@@ -291,7 +291,13 @@ pub fn parse_internvl_vision_config(json: &str) -> Result<VisionConfig, Gemma4Er
     }
     let merge = (1.0 / downsample) as i64;
     let side = image / patch;
-    if (side * side) % (merge * merge) != 0 {
+    // The bound keeps `merge * merge` within `side * side`: a tiny ratio's
+    // square wraps to a zero divisor.
+    if !(1..=side).contains(&merge)
+        || side
+            .checked_mul(side)
+            .is_none_or(|patches| patches % (merge * merge) != 0)
+    {
         return Err(bad(format!(
             "a {side}x{side} patch grid does not shuffle whole {merge}x{merge} blocks"
         )));
@@ -444,7 +450,7 @@ pub fn read_internvl_vision_entries(
             ),
         };
 
-    let depth = vision.depth as usize;
+    let depth = super::vision::checked_depth(vision, vision_bases)?;
     let hidden = vision.hidden_size as usize;
     let inter = vision.intermediate_size as usize;
     let out_hidden = vision.out_hidden_size as usize;
@@ -1349,5 +1355,22 @@ mod tests {
             .err()
             .expect("unknown tensor refused");
         assert!(e.to_string().contains("something_new"), "{e}");
+    }
+
+    /// `1 / 2^-32` is whole, and its square wraps to 0 in 64 bits, which was
+    /// then a divisor.
+    #[test]
+    fn a_shuffle_factor_wider_than_the_patch_grid_is_refused() {
+        for ratio in [2f64.powi(-32), 2f64.powi(-62), 1.0 / 64.0] {
+            let mut config = chat_config();
+            config["downsample_ratio"] = ratio.into();
+            let e = parse(&config).unwrap_err();
+            assert!(e.to_string().contains("shuffle"), "{ratio}: {e}");
+        }
+        // A grid whose own square does not fit.
+        let mut config = chat_config();
+        config["vision_config"]["image_size"] = i64::MAX.into();
+        config["vision_config"]["patch_size"] = 1.into();
+        assert!(parse(&config).is_err());
     }
 }

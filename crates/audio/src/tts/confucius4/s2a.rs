@@ -7,6 +7,7 @@ use std::path::Path;
 
 use turbospark_model_io::safetensors::SafetensorsFile;
 
+use super::prefix::{shape_of, table_rows};
 use crate::nn::load_tensor;
 use crate::{ops, Result};
 
@@ -36,7 +37,7 @@ impl Default for S2AConfig {
             depth: 13,
             wavenet_layers: 8,
             freqs_positions: 4096,
-            codebook_size: 8194,
+            codebook_size: 8192,
             codebook_dim: 8,
             speaker_dim: 192,
             encoder_dim: 1024,
@@ -56,6 +57,8 @@ struct DiTBlock {
     w1: Vec<f32>,
     w2: Vec<f32>,
     w3: Vec<f32>,
+    /// The feed-forward width.
+    ff: usize,
     skip_in: Option<(Vec<f32>, Vec<f32>)>,
 }
 
@@ -134,14 +137,15 @@ impl S2A {
         Self::load(&file, config)
     }
 
-    pub fn load(file: &SafetensorsFile, config: S2AConfig) -> Result<Self> {
+    pub fn load(file: &SafetensorsFile, mut config: S2AConfig) -> Result<Self> {
         let hid = config.hidden;
         let freqs_half = config.head_dim / 2;
-        let freqs = load_tensor(
-            file,
-            "decoder.estimator.freqs_cis",
-            &[config.freqs_positions, freqs_half, 2],
-        )?;
+        // The released config.json states no geometry; the tables do.
+        let codes = "input_embedding.embedding.weight";
+        let freqs_name = "decoder.estimator.freqs_cis";
+        config.codebook_size = table_rows(file, codes)?;
+        config.freqs_positions = table_rows(file, freqs_name)?;
+        let freqs = load_tensor(file, freqs_name, &[config.freqs_positions, freqs_half, 2])?;
         let mut length_convs = Vec::new();
         let mut length_norms = Vec::new();
         for (ci, gi) in [(0usize, 1usize), (3, 4), (6, 7), (9, 10)] {
@@ -166,6 +170,8 @@ impl S2A {
             } else {
                 None
             };
+            // 3x hidden in the released checkpoint.
+            let ff = table_rows(file, &format!("{p}.feed_forward.w1.weight"))?;
             blocks.push(DiTBlock {
                 attn_modulation: lin2(
                     file,
@@ -178,21 +184,10 @@ impl S2A {
                 ffn_norm: load_tensor(file, &format!("{p}.ffn_norm.norm.weight"), &[hid])?,
                 wqkv: load_tensor(file, &format!("{p}.attention.wqkv.weight"), &[3 * hid, hid])?,
                 wo: load_tensor(file, &format!("{p}.attention.wo.weight"), &[hid, hid])?,
-                w1: load_tensor(
-                    file,
-                    &format!("{p}.feed_forward.w1.weight"),
-                    &[4 * hid, hid],
-                )?,
-                w2: load_tensor(
-                    file,
-                    &format!("{p}.feed_forward.w2.weight"),
-                    &[hid, 4 * hid],
-                )?,
-                w3: load_tensor(
-                    file,
-                    &format!("{p}.feed_forward.w3.weight"),
-                    &[4 * hid, hid],
-                )?,
+                w1: load_tensor(file, &format!("{p}.feed_forward.w1.weight"), &[ff, hid])?,
+                w2: load_tensor(file, &format!("{p}.feed_forward.w2.weight"), &[hid, ff])?,
+                w3: load_tensor(file, &format!("{p}.feed_forward.w3.weight"), &[ff, hid])?,
+                ff,
                 skip_in,
             });
         }
@@ -209,7 +204,7 @@ impl S2A {
             hidden: hid,
             input_embedding: load_tensor(
                 file,
-                "input_embedding.embedding.weight",
+                codes,
                 &[config.codebook_size, config.codebook_dim],
             )?,
             out_project: (
@@ -291,8 +286,15 @@ impl S2A {
                 hid + config.mels,
                 hid,
             )?,
+            // A linear stored `[out, in]`, or with a trailing kernel axis
+            // of one. Both flatten to the same matrix.
             conv1: (
-                load_tensor(file, "decoder.estimator.conv1.weight", &[hid, hid, 1])?,
+                {
+                    let name = "decoder.estimator.conv1.weight";
+                    let kernel_axis = shape_of(file, name)?.len() == 3;
+                    let shape = [hid, hid, 1];
+                    load_tensor(file, name, &shape[..if kernel_axis { 3 } else { 2 }])?
+                },
                 load_tensor(file, "decoder.estimator.conv1.bias", &[hid])?,
             ),
             wavenet_cond: (
@@ -791,12 +793,12 @@ impl S2A {
             *value += add;
         }
         let conditioned_ff = self.adaln_rms(&h, t1, &block.ffn_modulation, &block.ffn_norm, rows);
-        let mut gated = ops::linear(&conditioned_ff, &block.w1, None, rows, hid, hid * 4);
-        let up = ops::linear(&conditioned_ff, &block.w3, None, rows, hid, hid * 4);
+        let mut gated = ops::linear(&conditioned_ff, &block.w1, None, rows, hid, block.ff);
+        let up = ops::linear(&conditioned_ff, &block.w3, None, rows, hid, block.ff);
         for (g, u) in gated.iter_mut().zip(&up) {
             *g *= sigmoid(*g) * u;
         }
-        let ff = ops::linear(&gated, &block.w2, None, rows, hid * 4, hid);
+        let ff = ops::linear(&gated, &block.w2, None, rows, block.ff, hid);
         for (value, add) in h.iter_mut().zip(&ff) {
             *value += add;
         }

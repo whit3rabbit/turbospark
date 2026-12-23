@@ -544,22 +544,42 @@ pub(crate) fn routed_layouts_from_layout(
 /// Validates that the resolved routed layouts are compatible with the model's architecture
 /// (specifically top-k routed experts).
 ///
-/// Q2_0 routed phase 2 down-reduction currently specializes to `top_k=10` (e.g. Qwen4Exp);
-/// any model configuring another top-k value (such as Mixtral with top_k=2 or Gemma with top_k=8)
-/// cannot execute this layout in this port and must be refused at open time.
+/// The hand-written GGUF encoders assert `top_k <= gpu::PHASE2_FIXED_SLOTS`,
+/// so an install past that has to be refused here or it panics on its first
+/// token. The remaining GGUF types reduce up to eight slots or exactly ten.
+/// The affine pair is sized by `top_k` and takes any width the family does.
 pub(crate) fn validate_routed_layouts_for_top_k(
     layouts: &[RoutedLayerLayout],
     top_k: i64,
 ) -> Result<(), RealForwardError> {
+    use RoutedBlobLayout as L;
+    let fits_fixed = (1..=gpu::PHASE2_FIXED_SLOTS as i64).contains(&top_k);
     for (layer, l) in layouts.iter().enumerate() {
-        // The hand-written Q2_0 phase 2 reduces exactly ten slots and the
-        // generated one reduces eight, so a top_k of 9 or above 10 has no
-        // Q2_0 kernel.
-        if l.phase2 == RoutedBlobLayout::GgufQ2_0 && top_k != 10 && !(1..=8).contains(&top_k) {
-            return Err(RealForwardError::Unsupported(format!(
-                "layer {layer} down-projection carries Q2_0 routed layout, which needs \
-                 top_k of 10 or at most 8 in this port (got top_k={top_k})"
-            )));
+        let refuse = |plane: &str, layout: RoutedBlobLayout, needs: &str| {
+            Err(RealForwardError::Unsupported(format!(
+                "layer {layer} {plane} carries {layout:?} routed layout, which needs \
+                 {needs} in this port (got top_k={top_k})"
+            )))
+        };
+        if fits_fixed {
+            continue;
+        }
+        if matches!(
+            l.phase1,
+            L::GgufQ8_0 | L::GgufQ4K | L::GgufIq3Xxs | L::GgufIq4Xs | L::GgufMxfp4
+        ) {
+            return refuse("gate/up", l.phase1, "top_k of at most 8");
+        }
+        match l.phase2 {
+            L::Affine | L::AffineInt3 | L::AffineWide(_) => {}
+            L::GgufQ8_0 | L::GgufQ4K | L::GgufQ6K | L::GgufIq4Nl | L::GgufMxfp4 => {
+                return refuse("down", l.phase2, "top_k of at most 8");
+            }
+            // 9 would reduce a slot nothing wrote.
+            _ if top_k != 10 => {
+                return refuse("down", l.phase2, "top_k of 10 or at most 8");
+            }
+            _ => {}
         }
     }
     Ok(())
@@ -1062,5 +1082,70 @@ mod tests {
             mxfp4_activation: Mxfp4Swiglu::Plain,
         }];
         assert!(validate_routed_layouts_for_top_k(&q8_0_layout, 2).is_ok());
+    }
+
+    /// Every GGUF type as phase 1 and as phase 2, at the widths the decode
+    /// encoders serve: eight slots for all, exactly ten where a ten-slot
+    /// kernel exists. The hand-written encoders assert past that, so an
+    /// install that opens here would panic on its first token.
+    #[test]
+    fn a_width_no_routed_kernel_serves_is_refused_by_type() {
+        use RoutedBlobLayout as L;
+        let check = |phase1, phase2, top_k| {
+            validate_routed_layouts_for_top_k(
+                &[RoutedLayerLayout {
+                    phase1,
+                    phase2,
+                    mxfp4_activation: Mxfp4Swiglu::Plain,
+                }],
+                top_k,
+            )
+        };
+        let ten_slot = L::GgufExt(gpu::MoeExtType::Q5K);
+        for (dtype, phase1_at_10, phase2_at_10) in [
+            ("q8_0", false, false),
+            ("q4_k", false, false),
+            ("mxfp4", false, false),
+            ("iq3_xxs", false, true),
+            ("iq4_xs", false, true),
+            ("q6_k", true, false),
+            ("iq4_nl", true, false),
+            ("q2_0", true, true),
+            ("iq2_s", true, true),
+            ("iq2_xxs", true, true),
+            ("iq1_m", true, true),
+            ("q5_k", true, true),
+            ("tq1_0", true, true),
+        ] {
+            let layout = L::from_gguf_dtype(dtype).unwrap();
+            assert!(check(layout, layout, 8).is_ok(), "{dtype} at 8");
+            for (got, want, phase) in [
+                (check(layout, ten_slot, 10), phase1_at_10, "gate/up"),
+                (check(ten_slot, layout, 10), phase2_at_10, "down"),
+            ] {
+                assert_eq!(got.is_ok(), want, "{dtype} {phase} at 10: {got:?}");
+                if let Err(e) = got {
+                    let e = e.to_string();
+                    assert!(e.contains(&format!("{layout:?}")), "{e}");
+                    assert!(e.contains(phase) && e.contains("top_k=10"), "{e}");
+                }
+            }
+            // No phase 2 reduces nine or eleven slots.
+            for top_k in [9, 11, 16] {
+                assert!(
+                    check(ten_slot, layout, top_k).is_err(),
+                    "{dtype} at {top_k}"
+                );
+            }
+        }
+        // The affine pair reduces as many slots as it is given.
+        for affine in [L::Affine, L::AffineInt3, L::AffineWide(6)] {
+            for top_k in [8, 9, 10, 16] {
+                assert!(
+                    check(affine, affine, top_k).is_ok(),
+                    "{affine:?} at {top_k}"
+                );
+            }
+        }
     }
 }

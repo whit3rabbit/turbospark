@@ -96,3 +96,76 @@ fn token_ids_match_upstream_tokenizer() {
         );
     }
 }
+
+/// `extract_caption` as the regex reads, one restart per newline.
+fn extract_caption_restarting(caption: &str) -> String {
+    if !(caption.contains("# Instruction") && caption.contains("# Caption")) {
+        return caption.to_string();
+    }
+    for (hash, _) in caption.match_indices('#') {
+        let Some(after) = caption[hash + 1..].trim_start().strip_prefix("Caption") else {
+            continue;
+        };
+        let run = &after[..after.len() - after.trim_start().len()];
+        let Some(nl) = run.rfind('\n') else { continue };
+        let body = &after[nl + 1..];
+        let end = body
+            .match_indices('\n')
+            .find(|(p, _)| {
+                body[p + 1..]
+                    .trim_start()
+                    .strip_prefix('#')
+                    .is_some_and(|rest| rest.trim_start().starts_with("Metas"))
+            })
+            .map_or(body.len(), |(p, _)| p);
+        return body[..end].trim().to_string();
+    }
+    caption.to_string()
+}
+
+#[test]
+fn extract_caption_matches_the_restarting_scan() {
+    use super::prompt::extract_caption;
+    let pieces = [
+        "\n",
+        "\n\n",
+        " ",
+        "\u{a0}",
+        "#",
+        "# Metas",
+        "#\nMetas",
+        "# Caption",
+        "Caption\n",
+        "x",
+        "\u{e9}",
+    ];
+    let mut state = 7u64;
+    for _ in 0..20_000 {
+        let mut text = String::from("# Instruction\n# Caption\n");
+        for _ in 0..12 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            text.push_str(pieces[(state >> 33) as usize % pieces.len()]);
+        }
+        assert_eq!(
+            extract_caption(&text),
+            extract_caption_restarting(&text),
+            "{text:?}"
+        );
+    }
+}
+
+/// A blank run used to be rescanned from each of its newlines: 200,000 of
+/// them took about a minute. Linear work needs milliseconds, so the
+/// bound has a wide margin on a loaded host.
+#[test]
+fn extract_caption_is_linear_in_a_blank_run() {
+    use super::prompt::extract_caption;
+    let text = format!("# Instruction\n# Caption\npiano{}end", "\n".repeat(200_000));
+    let start = std::time::Instant::now();
+    let caption = extract_caption(&text);
+    let took = start.elapsed();
+    assert!(caption.starts_with("piano") && caption.ends_with("end"));
+    assert!(took.as_secs_f64() < 1.0, "took {took:?}");
+}

@@ -42,7 +42,9 @@ kernel void moonshine_tanh_f32(
     uint index [[thread_position_in_grid]])
 {
     if (index < count) {
-        output[index] = tanh(input[index]);
+        // Fast-math tanh returns 0 or NaN from about 44 up. At FP32 it is
+        // already exactly 1 at 20, so the clamp changes no other result.
+        output[index] = tanh(clamp(input[index], -20.0f, 20.0f));
     }
 }
 
@@ -75,6 +77,8 @@ kernel void moonshine_groupnorm_f32(
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     float mean = scratch[0] / float(count);
+    // Every lane must have read the total before lane 0 reuses scratch[0].
+    threadgroup_barrier(mem_flags::mem_threadgroup);
     float squared = 0.0f;
     for (uint index = lane; index < count; index += lanes) {
         float delta = input[index] - mean;

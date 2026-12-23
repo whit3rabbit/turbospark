@@ -61,7 +61,7 @@ pub const GRANITE_4_0_1B_SPEECH: GraniteSpeechProfile = GraniteSpeechProfile {
 pub const GRANITE_SPEECH_4_1_2B_PLUS: GraniteSpeechProfile = GraniteSpeechProfile {
     name: "Granite Speech 4.1 2B Plus",
     repository: "ibm-granite/granite-speech-4.1-2b-plus",
-    revision: "a7593c7d6cf6eb792fffa7b9f33fe640307f59d5",
+    revision: "1454e6e1e33845ca9280ff65f52cf1141ba6e6e2",
 };
 
 /// Default system prompt verbatim from the granite-speech-4.1-2b-plus model card.
@@ -861,7 +861,7 @@ fn witness(name: &str, shape: &[usize], values: &[f32]) -> StageWitness {
 mod tests {
     use super::{
         expand_chat_template, translation_prompt, witness, GraniteSpeech, StepLogits,
-        DEFAULT_ASR_PROMPT, GRANITE_4_0_1B_SPEECH, LANGUAGE_CODES,
+        DEFAULT_ASR_PROMPT, GRANITE_4_0_1B_SPEECH, GRANITE_SPEECH_4_1_2B_PLUS, LANGUAGE_CODES,
     };
     use crate::nn::argmax;
     use serde_json::Value;
@@ -922,6 +922,11 @@ mod tests {
         assert_eq!(
             GRANITE_4_0_1B_SPEECH.revision,
             "bd87ab862416353633ea431fe49b1614003623c5"
+        );
+        // The Hub resolves this commit; the first pin did not exist there.
+        assert_eq!(
+            GRANITE_SPEECH_4_1_2B_PLUS.revision,
+            "1454e6e1e33845ca9280ff65f52cf1141ba6e6e2"
         );
         assert_eq!(
             DEFAULT_ASR_PROMPT,

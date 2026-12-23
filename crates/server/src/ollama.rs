@@ -25,7 +25,7 @@
 //! a single object instead reads as the server hanging until the whole turn
 //! finishes.
 
-use anyllm_translate::openai::{ChatCompletionRequest, ChatMessage, ChatRole};
+use anyllm_translate::openai::{ChatCompletionRequest, ChatMessage, ChatRole, Stop};
 use axum::extract::State;
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -33,7 +33,7 @@ use axum::Json;
 use serde::Deserialize;
 
 use crate::handler::{
-    error_response, plan, run_full, status_for, AppState, GenError, Piece, RunControl,
+    error_response, plan_off_worker, run_full, status_for, AppState, GenError, Piece, RunControl,
 };
 use crate::observe::RequestTag;
 use crate::ServerState;
@@ -105,13 +105,20 @@ pub async fn version() -> Response {
 
 #[derive(Deserialize)]
 pub(crate) struct ShowRequest {
-    #[serde(alias = "name")]
     model: Option<String>,
+    /// The deprecated spelling. A field rather than a serde alias, because
+    /// Ollama's Go client always sends both keys and an alias makes the second
+    /// one a duplicate-field error.
+    name: Option<String>,
 }
 
 /// `POST /api/show`. Details for one model.
 pub async fn show(State(state): State<ServerState>, Json(request): Json<ShowRequest>) -> Response {
-    let wanted = request.model.unwrap_or_default();
+    let wanted = request
+        .model
+        .filter(|m| !m.is_empty())
+        .or(request.name)
+        .unwrap_or_default();
     // Matched against the rows rather than through `registry.resolve`, for
     // `handler::model_detail`'s reason: a lookup asks whether this exact id
     // exists, where the single-model fallback answers a different question.
@@ -141,8 +148,9 @@ pub(crate) struct ChatRequest {
     #[serde(default)]
     messages: Vec<OllamaMessage>,
     stream: Option<bool>,
+    /// Ollama's Go client sends null, not nothing, when these are unset.
     #[serde(default)]
-    options: serde_json::Map<String, serde_json::Value>,
+    options: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 #[derive(Deserialize)]
@@ -155,7 +163,7 @@ pub(crate) struct GenerateRequest {
     system: Option<String>,
     stream: Option<bool>,
     #[serde(default)]
-    options: serde_json::Map<String, serde_json::Value>,
+    options: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 /// Ollama's `options` bag onto the fields `handler::plan` and
@@ -166,33 +174,47 @@ pub(crate) struct GenerateRequest {
 /// is fixed when the model is opened and the KV cache is already allocated
 /// at it (`crates/ffi/CLAUDE.md`'s note on `open.rs`), so a request cannot
 /// change it and pretending otherwise would be worse than ignoring it.
+///
+/// A null value means the option was not set, as upstream reads it. An error
+/// is a mistyped `stop` or `num_predict`: ignoring either lets a generation
+/// run past the end the client asked for.
 fn apply_options(
     options: &serde_json::Map<String, serde_json::Value>,
     request: &mut ChatCompletionRequest,
-) {
-    if let Some(v) = options.get("temperature").and_then(|v| v.as_f64()) {
-        request.temperature = Some(v as f32);
-    }
-    if let Some(v) = options.get("top_p").and_then(|v| v.as_f64()) {
-        request.top_p = Some(v as f32);
-    }
-    if let Some(v) = options.get("num_predict").and_then(|v| v.as_i64()) {
-        // Ollama's -1 means "until the context is full", which is this
-        // server's own behaviour when `max_tokens` is absent.
-        if v >= 0 {
+) -> Result<(), String> {
+    let float = |key: &str| options.get(key).and_then(|v| v.as_f64()).map(|v| v as f32);
+    request.temperature = float("temperature");
+    request.top_p = float("top_p");
+    request.presence_penalty = float("presence_penalty");
+    request.frequency_penalty = float("frequency_penalty");
+    if let Some(v) = options.get("num_predict").filter(|v| !v.is_null()) {
+        // Upstream takes a float here too, and truncates it.
+        let n = v
+            .as_i64()
+            .or_else(|| v.as_f64().map(|f| f as i64))
+            .ok_or_else(|| format!("option num_predict must be an integer, got {v}"))?;
+        // Ollama's -1 means "until the context is full", which is also its
+        // default. `run` resolves it, once the prompt's length is known.
+        if n >= 0 {
             // SATURATING, not a raw `as u32`: a value past `u32::MAX` would
             // otherwise wrap to an ARBITRARY smaller (or, past a second
             // wrap, effectively unbounded-looking) budget via silent
             // truncation of the high bits, rather than clamping to the
             // largest budget this server can actually express.
-            request.max_tokens = Some(u32::try_from(v).unwrap_or(u32::MAX));
+            request.max_tokens = Some(u32::try_from(n).unwrap_or(u32::MAX));
         }
     }
-    // `top_k`, `seed` and `repeat_penalty` have no explicit field on
-    // `ChatCompletionRequest` and are read out of its `extra` flatten map by
-    // `build_shaping`, under the OpenAI spellings (crate Gotcha 5).
+    if let Some(v) = options.get("stop").filter(|v| !v.is_null()) {
+        let stop = serde_json::from_value::<Stop>(v.clone())
+            .map_err(|_| format!("option stop must be a string or an array of strings, got {v}"))?;
+        request.stop = Some(stop);
+    }
+    // These have no explicit field on `ChatCompletionRequest` and are read
+    // out of its `extra` flatten map by `build_shaping`, under the OpenAI
+    // spellings (crate Gotcha 5).
     for (theirs, ours) in [
         ("top_k", "top_k"),
+        ("min_p", "min_p"),
         ("seed", "seed"),
         ("repeat_penalty", "repetition_penalty"),
     ] {
@@ -200,6 +222,7 @@ fn apply_options(
             request.extra.insert(ours.to_string(), v.clone());
         }
     }
+    Ok(())
 }
 
 fn role_of(role: &str) -> ChatRole {
@@ -384,7 +407,9 @@ pub async fn chat(
             .map(|m| chat_message(role_of(&m.role), m.content.clone()))
             .collect(),
     );
-    apply_options(&request.options, &mut chat_request);
+    if let Err(e) = apply_options(&request.options.unwrap_or_default(), &mut chat_request) {
+        return error_response(StatusCode::BAD_REQUEST, e);
+    }
 
     run(state, model, chat_request, request.model, streaming, false).await
 }
@@ -423,7 +448,9 @@ pub async fn generate(
     }
     messages.push(chat_message(ChatRole::User, request.prompt.clone()));
     let mut chat_request = base_request(request.model.clone(), messages);
-    apply_options(&request.options, &mut chat_request);
+    if let Err(e) = apply_options(&request.options.unwrap_or_default(), &mut chat_request) {
+        return error_response(StatusCode::BAD_REQUEST, e);
+    }
 
     run(state, model, chat_request, request.model, streaming, true).await
 }
@@ -442,14 +469,8 @@ async fn run(
     streaming: bool,
     raw: bool,
 ) -> Response {
-    let planned = match plan(&model, &chat_request) {
-        Ok(p) => p,
-        Err(e) => return error_response(StatusCode::BAD_REQUEST, e),
-    };
-    let effort = model.default_reasoning();
-    let cancel = crate::cancel::new_cancel();
-    let _ = &state;
-    // Reserved before either arm: a streaming 200 cannot turn into a 429.
+    // Reserved before the plan, so a refused request costs no tokenizing, and
+    // before either arm: a streaming 200 cannot turn into a 429.
     let ticket = match crate::queue::reserve(model.as_ref()) {
         Ok(ticket) => ticket,
         Err(crate::queue::QueueFull) => {
@@ -459,6 +480,23 @@ async fn run(
             ))
         }
     };
+    let (chat_request, planned) = plan_off_worker(&model, chat_request).await;
+    let mut planned = match planned {
+        Ok(p) => p,
+        Err(e) => return error_response(StatusCode::BAD_REQUEST, e),
+    };
+    if chat_request.max_tokens.is_none() {
+        // Ollama's default budget is the rest of the context, not the 256
+        // tokens the OpenAI routes document. At least one, so a prompt that
+        // fills the window is still refused as a context overflow.
+        planned.config.max_new_tokens = model
+            .max_context()
+            .saturating_sub(planned.prompt_ids.len() as u32)
+            .max(1);
+    }
+    let effort = model.default_reasoning();
+    let cancel = crate::cancel::new_cancel();
+    let _ = &state;
 
     if !streaming {
         // The FIFO gate's acquisition point for the non-streaming arm
@@ -622,7 +660,7 @@ mod tests {
             .as_object()
             .unwrap()
             .clone();
-        apply_options(&options, &mut request);
+        apply_options(&options, &mut request).unwrap();
         assert_eq!(request.max_tokens, Some(u32::MAX));
     }
 
@@ -633,8 +671,28 @@ mod tests {
             .as_object()
             .unwrap()
             .clone();
-        apply_options(&options, &mut request);
+        apply_options(&options, &mut request).unwrap();
         assert_eq!(request.max_tokens, Some(128));
+    }
+
+    #[test]
+    fn every_option_with_a_shared_field_is_carried() {
+        let mut request = base();
+        let options = serde_json::json!({
+            "stop": ["Observation:"], "min_p": 0.05, "presence_penalty": 0.25,
+            "frequency_penalty": -0.5, "repeat_penalty": 1.1, "top_k": 7, "seed": 3
+        });
+        apply_options(options.as_object().unwrap(), &mut request).unwrap();
+        assert_eq!(
+            crate::handler::stop_strings(request.stop.as_ref()),
+            ["Observation:"]
+        );
+        assert_eq!(request.presence_penalty, Some(0.25));
+        assert_eq!(request.frequency_penalty, Some(-0.5));
+        assert_eq!(request.extra["min_p"], 0.05);
+        assert_eq!(request.extra["repetition_penalty"], 1.1);
+        assert_eq!(request.extra["top_k"], 7);
+        assert_eq!(request.extra["seed"], 3);
     }
 
     /// Ollama's own "until the context is full" sentinel must still be
@@ -646,7 +704,7 @@ mod tests {
             .as_object()
             .unwrap()
             .clone();
-        apply_options(&options, &mut request);
+        apply_options(&options, &mut request).unwrap();
         assert_eq!(request.max_tokens, None);
     }
 }

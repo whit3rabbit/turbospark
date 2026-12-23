@@ -103,9 +103,11 @@ MOE_LLM = {
     "tie_word_embeddings": False,
 }
 
+# The LLM is wider than the DiT, as in the published checkpoints, so a
+# loader that swaps the two widths cannot open this case.
 DENSE_LLM = {
     "model_type": "qwen2",
-    "hidden_size": 32,
+    "hidden_size": 48,
     "num_hidden_layers": 2,
     "intermediate_size": 64,
     "num_attention_heads": 4,
@@ -259,11 +261,13 @@ def seeded_model(model_cls, config: dict, seed: int):
     for name, weight in list(flat.items()):
         if name.endswith(("norm.weight", "layernorm.weight", "0.weight", "norm_final.weight")):
             flat[name] = mx.random.uniform(low=0.5, high=1.5, shape=weight.shape)
-    # The reference cls_embed is a plain random array that never reaches
-    # parameters() (so a checkpoint save drops it); pin it as a fixed
-    # parameter so the fixture carries exactly the value the traces used.
+    # The reference cls_embed is a random array; pin it so the fixture
+    # carries exactly the value the traces used. The dense case stores the
+    # reference shape (1, 1, hidden), which the published checkpoints use;
+    # the MoE cases keep the flattened (1, hidden) row the loader also takes.
+    cls_hidden = config["audio_tokenizer_config"]["enc_kwargs"]["backbone"]["hidden_size"]
     flat["audio.encoder.cls_embed"] = mx.zeros(
-        (1, config["audio_tokenizer_config"]["enc_kwargs"]["backbone"]["hidden_size"])
+        (1, 1, cls_hidden) if config["model_type"] == "dense" else (1, cls_hidden)
     )
     model.update(tree_unflatten(flat))
     model.tokenizer = MockTokenizer()

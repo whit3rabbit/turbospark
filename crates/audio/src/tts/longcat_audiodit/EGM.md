@@ -14,13 +14,13 @@ Port of meituan-longcat LongCat-AudioDiT from mlx-audio: conditional flow matchi
 ## Invariants
 - `steps` must be at least 2, otherwise raw noise would be returned as audio [mod.rs:check_steps]
 - A voice prompt must be shorter than the max-frame cap (`max_wav_duration * sr / hop`) [mod.rs:check_prompt_fits]
-- Total duration is clamped to the frame cap; zero frames is an error [mod.rs:Model::generate]
+- Total duration is clamped to the frame cap; leaving no frames beyond the voice prompt is an error [mod.rs:Model::generate]
 - `vae_config.c_mults` must be nonempty and `strides` the same length [mod.rs:VaeConfig::validate]
 - Prompt audio is padded to a hop multiple plus 3 hops, and 3 tail frames are dropped [mod.rs:Model::encode_prompt_audio]
 - Noise draw order: VAE draw for a voice prompt first, then initial latent noise; prompt frames are re-interpolated from the original noise each step [mod.rs:Noise] [mod.rs:Model::generate]
 - Guidance is skipped when `cfg_strength < 1e-5`; APG guides only the non-prompt slice with momentum -0.3 [mod.rs:Model::generate]
 - Mask length must match input ids; token ids must be nonnegative and inside the table [text_encoder.rs:check_mask_len] [text_encoder.rs:Umt5Encoder::forward]
-- Tensors must exist with expected shapes at load [dit.rs] [vae.rs] [text_encoder.rs] (each file's tensor loader returns `SpeechError::Tensor`)
+- Tensors must exist with expected shapes at load [dit.rs] [vae.rs] [text_encoder.rs] (missing or misshaped tensors return `SpeechError::Tensor`); each is looked up across all shards [dit.rs:tensor]
 
 ## Side Effects
 - Reads `config.json` and safetensors from the checkpoint directory; tensors under `text_encoder.`, `transformer.`, `vae.` [mod.rs:Model::open] [mod.rs:Model::load]

@@ -27,6 +27,8 @@ pub mod phonon;
 pub mod qwen2_audio;
 pub mod qwen3_asr;
 pub mod qwen3_forced_aligner;
+#[cfg(test)]
+pub(crate) mod ramp_checkpoint;
 pub mod sensevoice;
 pub mod vibevoice_asr;
 pub mod voxtral;
@@ -72,7 +74,7 @@ pub use sensevoice::{SenseVoiceOutput, SenseVoiceProfile, SenseVoiceSmall, SENSE
 pub use vibevoice_asr::{VibeVoiceAsr, VibeVoiceAsrProfile, VIBEVOICE_ASR_STREAMING_1_5B};
 pub use voxtral::{Voxtral, VoxtralProfile, VOXTRAL_MINI_3B_BF16};
 pub use voxtral_realtime::{
-    VoxtralRealtime, VoxtralRealtimeProfile, VOXTRAL_MINI_4B_REALTIME_4BIT,
+    VoxtralRealtime, VoxtralRealtimeProfile, VoxtralTranscription, VOXTRAL_MINI_4B_REALTIME_4BIT,
 };
 pub use wav2vec::{Wav2Vec, Wav2VecConfig, Wav2VecProfile, WAV2VEC2_BASE_960H};
 pub use whisper::{WhisperConfig, WhisperModel, WhisperSpecialTokens, WhisperWeights};

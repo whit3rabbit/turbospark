@@ -569,7 +569,9 @@ pub fn wait_until_quiet_with(
 /// BEFORE the run so a pair is not spent on a host that is already busy.
 pub fn wait_until_quiet(rules: &HostRules, deadline: Option<Instant>) -> QuietReport {
     let started = Instant::now();
-    let mut max_wait = std::time::Duration::from_secs_f64(rules.quiet_wait_s.max(0.0));
+    // `from_secs_f64` panics on a value past the type's range.
+    let mut max_wait = std::time::Duration::try_from_secs_f64(rules.quiet_wait_s.max(0.0))
+        .unwrap_or(std::time::Duration::MAX);
     if let Some(d) = deadline {
         max_wait = max_wait.min(d.saturating_duration_since(started));
     }
@@ -673,6 +675,20 @@ mod tests {
             || clock.get(),
         );
         (report, calls.get())
+    }
+
+    #[test]
+    fn a_wait_longer_than_a_duration_holds_does_not_panic() {
+        for quiet_wait_s in [1e300, f64::INFINITY] {
+            let rules = HostRules {
+                quiet_wait_s,
+                sustained_s: 0.0,
+                ..HostRules::default()
+            };
+            // The deadline has passed, so one check is the whole wait.
+            let r = wait_until_quiet(&rules, Some(Instant::now()));
+            assert_eq!(r.checks, 1);
+        }
     }
 
     #[test]

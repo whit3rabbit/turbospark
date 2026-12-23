@@ -9,7 +9,7 @@
 use model_io::ModelFamily;
 use turbospark_repack::{
     arch_from_gguf, build_synthetic_gemma4_gguf, build_synthetic_gpt_oss_gguf, parse_gguf_header,
-    GgufBuilder, GgufConfigError, SyntheticGgufShape, SyntheticGptOssShape,
+    GgufBuilder, GgufConfigError, GgufValue, SyntheticGgufShape, SyntheticGptOssShape,
     GGUF_DEFAULT_MAX_HEADER_BYTES,
 };
 
@@ -477,4 +477,144 @@ fn rejects_quantized_embedding_blocks_that_straddle_rows() {
         error.contains("row width 384 is not divisible by the type-12 block size 256"),
         "{error}"
     );
+}
+
+/// A dense header on the shared llama flow with extra metadata, `(suffix,
+/// value)` pairs under the architecture's own prefix.
+fn llama_flow_arch(
+    architecture: &str,
+    extra: &[(&str, GgufValue)],
+) -> Result<model_io::ArchConfig, GgufConfigError> {
+    let mut b = GgufBuilder::new().metadata_str("general.architecture", architecture);
+    for (key, value) in [
+        ("block_count", 1),
+        ("context_length", 4096),
+        ("embedding_length", 128),
+        ("feed_forward_length", 256),
+        ("attention.head_count", 2),
+        ("attention.head_count_kv", 1),
+    ] {
+        b = b.metadata_u32(&format!("{architecture}.{key}"), value);
+    }
+    for (key, value) in extra {
+        b = b.metadata(&format!("{architecture}.{key}"), value.clone());
+    }
+    b = b.q8_0_tensor("token_embd.weight", &[128, 256], 1);
+    if architecture == "phi3" {
+        b = b
+            .f32_tensor("rope_factors_short.weight", &[32], 2)
+            .f32_tensor("rope_factors_long.weight", &[32], 3)
+            .metadata_f32("phi3.rope.scaling.attn_factor", 1.25)
+            .metadata_u32("phi3.rope.scaling.original_context_length", 4096);
+    }
+    let (bytes, _) = b.build();
+    arch_from_gguf(&parse_gguf_header(&bytes, GGUF_DEFAULT_MAX_HEADER_BYTES).expect("parse"))
+}
+
+fn refused_key(result: Result<model_io::ArchConfig, GgufConfigError>) -> String {
+    match result {
+        Err(GgufConfigError::BadValue { key, .. }) => key,
+        other => panic!("expected a refused value, got {other:?}"),
+    }
+}
+
+const RMS_KEY: &str = "attention.layer_norm_rms_epsilon";
+
+/// The llama flow runs these architectures at RMS epsilon 1e-5. MiniCPM5,
+/// Yi 1.5 and DeepSeek-Coder publish 1e-6 under the same architecture name,
+/// and `llama_config.rs` refuses them on the safetensors path.
+#[test]
+fn llama_and_phi3_refuse_an_rms_epsilon_the_flow_does_not_run() {
+    for architecture in ["llama", "phi3"] {
+        let with = |eps: f32| llama_flow_arch(architecture, &[(RMS_KEY, GgufValue::F32(eps))]);
+        assert_eq!(refused_key(with(1e-6)), format!("{architecture}.{RMS_KEY}"));
+        assert!(with(1e-5).is_ok());
+        assert!(llama_flow_arch(architecture, &[]).is_ok());
+    }
+}
+
+/// The llama flow applies LongRoPE (phi3) and nothing else, so any other
+/// scaling that is not the identity must be refused, not dropped.
+#[test]
+fn the_llama_flow_refuses_rope_scaling_it_does_not_apply() {
+    let scaled = |architecture: &str, kind: Option<&str>, factor: Option<f32>| {
+        let mut extra = Vec::new();
+        if architecture.starts_with("qwen") {
+            extra.push((RMS_KEY, GgufValue::F32(1e-6)));
+        }
+        if let Some(kind) = kind {
+            extra.push(("rope.scaling.type", GgufValue::String(kind.into())));
+        }
+        if let Some(factor) = factor {
+            extra.push(("rope.scaling.factor", GgufValue::F32(factor)));
+        }
+        if architecture != "phi3" {
+            extra.push(("rope.scaling.original_context_length", GgufValue::U32(4096)));
+        }
+        llama_flow_arch(architecture, &extra)
+    };
+    for architecture in ["llama", "qwen2", "qwen3", "phi3"] {
+        let key = |suffix: &str| format!("{architecture}.rope.scaling.{suffix}");
+        for kind in ["linear", "yarn"] {
+            assert_eq!(
+                refused_key(scaled(architecture, Some(kind), Some(4.0))),
+                key("factor"),
+                "{architecture} {kind}"
+            );
+            assert!(scaled(architecture, Some(kind), Some(1.0)).is_ok());
+        }
+        // llama.cpp reads a factor with no type as linear scaling, and
+        // ignores the factor when the type is `none`.
+        assert_eq!(
+            refused_key(scaled(architecture, None, Some(4.0))),
+            key("factor")
+        );
+        assert!(scaled(architecture, None, None).is_ok());
+        assert!(scaled(architecture, Some("none"), Some(4.0)).is_ok());
+        assert_eq!(
+            refused_key(scaled(architecture, Some("dynamic"), None)),
+            key("type")
+        );
+        // Only phi3 carries the factor vectors LongRoPE needs.
+        let longrope = scaled(architecture, Some("longrope"), None);
+        if architecture == "phi3" {
+            assert!(longrope.expect("phi3 LongRoPE").rope_scaling.is_longrope());
+        } else {
+            assert_eq!(refused_key(longrope), key("type"));
+        }
+    }
+    // The key llama.cpp used before `rope.scaling.factor`.
+    assert_eq!(
+        refused_key(llama_flow_arch(
+            "llama",
+            &[("rope.scale_linear", GgufValue::F32(4.0))]
+        )),
+        "llama.rope.scale_linear"
+    );
+}
+
+/// The two MoE families on the same flow.
+#[test]
+fn llama_flow_moe_families_refuse_rope_scaling_too() {
+    for (architecture, bytes) in [
+        ("qwen3moe", qwen3moe_header()),
+        (
+            "minimax-m2",
+            turbospark_repack::build_synthetic_minimax_gguf().0,
+        ),
+    ] {
+        let mut h = parse_gguf_header(&bytes, GGUF_DEFAULT_MAX_HEADER_BYTES).unwrap();
+        arch_from_gguf(&h).expect("the unscaled header derives");
+        for (key, value) in [
+            ("type", GgufValue::String("linear".into())),
+            ("factor", GgufValue::F32(4.0)),
+        ] {
+            h.metadata
+                .insert(format!("{architecture}.rope.scaling.{key}"), value);
+        }
+        assert_eq!(
+            refused_key(arch_from_gguf(&h)),
+            format!("{architecture}.rope.scaling.factor")
+        );
+    }
 }

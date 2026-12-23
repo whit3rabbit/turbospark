@@ -616,9 +616,10 @@ impl Drama3 {
                 }
                 let mut sample = |_: usize, head: &[f32]| {
                     // Each head scores the semantic book's 4096 codes, but the
-                    // codec's acoustic books hold fewer, and it refuses a code
-                    // past them. The cut comes before top-k and top-p, so the
-                    // mass they take is over the codes that can be decoded.
+                    // codec's acoustic books hold fewer, and it clips a code
+                    // past them to the wrong row. The cut comes before top-k and
+                    // top-p, so the mass they take is over the codes that can be
+                    // decoded.
                     let codes = &head[..acoustic.min(head.len())];
                     sampling::sample(codes, options.sampling, keys.next()) as i32
                 };

@@ -43,7 +43,12 @@ Measured parity, Rust vs the Python reference (2026-10-07,
 | Memory (text proj + timestep) | 1.2e-7 |
 | Timestep block t0 | 1.5e-8 |
 | DiT velocity (one call, t=0.25) | 1.6e-3 |
-| Full midpoint ODE (16 steps) target/residual | 2.0e-6 |
+| Full midpoint ODE (16 steps) target/residual | 4.5e-8 |
+
+The tiny codec barely reacts to its latents: splitting the ODE output by
+time instead of by channel moved the waveforms by only 2.0e-6. The test
+bound (2e-7) sits below that on purpose, and
+`sources_split_by_channel_not_by_time` pins the layout directly.
 
 Not yet verified: real-checkpoint gate (sam-audio-large is a multi-GB
 download plus t5-base; the fixture carries the architecture), task

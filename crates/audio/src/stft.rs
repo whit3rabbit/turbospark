@@ -128,6 +128,19 @@ pub fn stft_into(
     })
 }
 
+/// Longest single STFT buffer: about 35 minutes at 16 kHz, above the
+/// longest clip a caller accepts (30 minutes).
+const MAX_BUFFER_SAMPLES: usize = 1 << 25;
+
+/// `len` when it fits the cap; `None` is a length past `usize`.
+fn check_buffer(what: &'static str, len: Option<usize>) -> Result<usize, AudioError> {
+    let samples = len.unwrap_or(usize::MAX);
+    if samples > MAX_BUFFER_SAMPLES {
+        return Err(AudioError::BufferTooLarge { what, samples });
+    }
+    Ok(samples)
+}
+
 /// Inverse STFT: overlap-add the spectra back to a real signal.
 ///
 /// With `center` set, the `fft_size / 2` padding is trimmed from both ends,
@@ -150,14 +163,12 @@ pub fn istft(
     if spectra.is_empty() {
         return Ok(Vec::new());
     }
-    let padded_len = (spectra.len() - 1)
-        .checked_mul(options.hop)
-        .and_then(|n| n.checked_add(options.fft_size))
-        .filter(|&n| n <= 1 << 24)
-        .ok_or(AudioError::BufferTooLarge {
-            what: "inverse STFT output",
-            samples: usize::MAX,
-        })?;
+    let padded_len = check_buffer(
+        "inverse STFT output",
+        (spectra.len() - 1)
+            .checked_mul(options.hop)
+            .and_then(|n| n.checked_add(options.fft_size)),
+    )?;
     let mut acc = vec![0.0f64; padded_len];
     // The inverse FFT returns the windowed frame w(t) * s(...), so the
     // overlap-add numerator needs one more window factor: w^2 * s summed
@@ -295,14 +306,10 @@ fn framed_samples<'a>(
             ),
         });
     }
-    let padded_len = samples
-        .len()
-        .checked_add(options.fft_size)
-        .filter(|&n| n <= 1 << 24)
-        .ok_or(AudioError::BufferTooLarge {
-            what: "centered STFT input",
-            samples: usize::MAX,
-        })?;
+    let padded_len = check_buffer(
+        "centered STFT input",
+        samples.len().checked_add(options.fft_size),
+    )?;
     let mut padded = vec![0.0f32; padded_len];
     padded[pad..pad + samples.len()].copy_from_slice(samples);
     if padding_mode == StftPaddingMode::Reflect {
@@ -894,6 +901,40 @@ mod parity_tests {
                     }
                 }
             }
+        }
+    }
+
+    /// The cap must clear the longest clip any frontend accepts (30 minutes
+    /// at 16 kHz), and a refusal names the real size.
+    #[test]
+    fn long_buffers_are_capped_with_their_real_size() {
+        let options = StftOptions {
+            fft_size: 400,
+            hop: 160,
+            window: hann_window(400),
+            center: true,
+        };
+        let samples = vec![0.0f32; 16_000 * 1800];
+        let framed = framed_samples(&samples, &options, StftPaddingMode::Reflect).unwrap();
+        assert_eq!(framed.len(), samples.len() + 400);
+        drop(framed);
+
+        let samples = vec![0.0f32; 1 << 25];
+        match framed_samples(&samples, &options, StftPaddingMode::Reflect) {
+            Err(AudioError::BufferTooLarge { samples: n, .. }) => {
+                assert_eq!(n, samples.len() + 400)
+            }
+            other => panic!("expected a size refusal, got {:?}", other.map(|b| b.len())),
+        }
+
+        // Empty spectra: the size check runs before any frame is read.
+        let mut wide = options;
+        wide.hop = 1 << 24;
+        match istft(&vec![Vec::new(); 4], &wide, 0) {
+            Err(AudioError::BufferTooLarge { samples: n, .. }) => {
+                assert_eq!(n, 3 * (1 << 24) + 400)
+            }
+            other => panic!("expected a size refusal, got {:?}", other.map(|b| b.len())),
         }
     }
 }

@@ -310,6 +310,7 @@ fn bench_run_shape_against_the_probe_arms_in_one_process() {
         ane_programs: None,
         ane_dir: None,
         contend: 0,
+        case: None,
         vision_sidecar: None,
     };
     println!("\nbench run_shape against probe arms, 48x5120, three alternations");

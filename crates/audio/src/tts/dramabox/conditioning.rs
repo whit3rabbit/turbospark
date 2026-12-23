@@ -188,6 +188,7 @@ impl Embeddings1DConnector {
                 reordered[out_row * self.inner_dim..(out_row + 1) * self.inner_dim]
                     .copy_from_slice(&x[in_row * self.inner_dim..(in_row + 1) * self.inner_dim]);
             }
+            x = reordered;
             let valid = mask.iter().filter(|&&m| m > 0).count();
             for row in valid..tokens {
                 let register_row = row % self.num_registers;

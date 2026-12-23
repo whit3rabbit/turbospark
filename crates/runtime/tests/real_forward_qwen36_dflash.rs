@@ -19,8 +19,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use foundation::LogitValue;
 use turbospark_repack::build_synthetic_qwen_gdn_moe_install_with_dflash;
 use turbospark_runtime::{
-    DflashDraftPolicy, DraftPolicies, ExpertCacheSlots, ExpertResidency, KvQuant, LogitProducer,
-    MtpDraftPolicy, RealForwardRunner, SpeculativeProducer, SteeringPolicy,
+    ChunkedPrefillRunner, DflashDraftPolicy, DraftPolicies, ExpertCacheSlots, ExpertResidency,
+    KvQuant, LogitProducer, MtpDraftPolicy, RealForwardRunner, SpeculativeProducer, SteeringPolicy,
 };
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -400,4 +400,22 @@ fn the_auto_drafter_policy_is_held_to_the_verify_bound() {
     .err()
     .expect("mapped residency with the auto drafter must not open");
     assert!(err.to_string().contains("DFlash2"), "{err}");
+}
+
+/// A turn that does not speculate takes the chunked driver with the drafter
+/// open, and the drafter does not move its logits.
+#[test]
+fn a_plain_chunk_is_served_with_the_drafter_open() {
+    let (dir, _) = build();
+    let read = |policies: DraftPolicies| {
+        let mut runner = open_with(&dir.0, policies).expect("opens");
+        assert!(runner.supports_chunked_prefill());
+        runner.reset();
+        let mut logits = vec![LogitValue::from_f32(0.0); VOCAB as usize];
+        runner
+            .prefill_chunk(&PROMPT, 0, &mut logits)
+            .expect("a plain chunk");
+        logits.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+    };
+    assert_eq!(read(DFLASH_ON), read(DraftPolicies::off()));
 }

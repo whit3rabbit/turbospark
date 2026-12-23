@@ -21,8 +21,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use turbospark_ffi::{
-    abi, ts_daemon_start, ts_daemon_status_json, ts_daemon_stop, ts_last_error, ts_store_root_set,
-    ts_string_free,
+    abi, ts_daemon_restart, ts_daemon_start, ts_daemon_status_json, ts_daemon_stop, ts_last_error,
+    ts_store_root_set, ts_string_free,
 };
 
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -144,10 +144,14 @@ fn start(args: &str) -> Result<(), String> {
     if unsafe { ts_daemon_start(args.as_ptr()) } == abi::TS_OK {
         return Ok(());
     }
+    Err(last_error())
+}
+
+fn last_error() -> String {
     let mut error = vec![0u8; 4096];
     let len = unsafe { ts_last_error(error.as_mut_ptr().cast(), error.len()) };
     error.truncate(len.min(4095));
-    Err(String::from_utf8_lossy(&error).into_owned())
+    String::from_utf8_lossy(&error).into_owned()
 }
 
 fn status_running() -> bool {
@@ -204,6 +208,52 @@ fn a_process_running_the_server_binary_is_stopped() {
         "the server process was not stopped"
     );
     assert!(!fixture.pid_file().exists());
+}
+
+/// An app update replaces or removes the binary under a running server. The
+/// path lookup then fails, but it is still the server and must still stop.
+#[test]
+fn a_server_whose_binary_was_deleted_is_still_stopped() {
+    let fixture = Fixture::new("deleted");
+    let fake = fixture.base.join("turbospark-server");
+    server_binary(&fake);
+    let mut server = spawn_sleep(&fake);
+    fixture.write_pid(&server.0);
+    fs::remove_file(&fake).unwrap();
+
+    assert!(status_running());
+    assert_eq!(unsafe { ts_daemon_stop() }, abi::TS_OK, "{}", last_error());
+    assert!(
+        exited_within(&mut server.0, Duration::from_secs(5)),
+        "the server process was not stopped"
+    );
+    assert!(!fixture.pid_file().exists());
+}
+
+/// The same lookup failure for another program: still unverified, so it is
+/// not signalled, and a restart reports that instead of answering success
+/// with nothing restarted.
+#[test]
+fn a_restart_that_cannot_stop_the_old_process_fails() {
+    let fixture = Fixture::new("restart-refused");
+    let other = fixture.base.join("some-other-tool");
+    server_binary(&other);
+    let mut other_process = spawn_sleep(&other);
+    fixture.write_pid(&other_process.0);
+    fs::remove_file(&other).unwrap();
+
+    let code = unsafe { ts_daemon_restart(ptr::null()) };
+    assert_eq!(code, abi::TS_ERR_OPEN, "the restart answered success");
+    assert!(
+        last_error().contains("could not be verified"),
+        "{}",
+        last_error()
+    );
+    assert!(
+        !exited_within(&mut other_process.0, Duration::from_millis(500)),
+        "a process that is not the server was signalled"
+    );
+    assert!(fixture.pid_file().exists());
 }
 
 /// A server that exits at startup (a taken port, a bad flag) is a child of

@@ -43,7 +43,8 @@ pub struct RepoCheck {
     pub report: Option<ProbeReport>,
     /// Every pickable `.gguf`, best quality first. Empty for safetensors.
     pub variants: Vec<GgufVariant>,
-    /// `.gguf` files that are shard parts and so cannot be picked.
+    /// `.gguf` files that are parts of an incomplete shard set and so cannot
+    /// be picked.
     pub sharded_skipped: usize,
     /// The repository the tokenizer sidecars came from, set only when the
     /// weights repository had none and the caller's hint supplied them. An
@@ -114,7 +115,7 @@ pub fn arch_hint(meta: &crate::LiveMeta) -> ArchHint {
 pub(crate) enum Plan {
     /// Neither format is present.
     Nothing,
-    /// GGUF files exist but every one is a shard part.
+    /// GGUF files exist but every one is a part of an incomplete shard set.
     OnlyShards { count: usize },
     /// GGUF: probe this representative file.
     Gguf {
@@ -125,6 +126,8 @@ pub(crate) enum Plan {
     Safetensors,
     /// The caller named a `.gguf` the repository does not list.
     NoSuchFile { name: String },
+    /// The caller named a listed `.gguf` that is not a whole model.
+    NotAModel { name: String },
 }
 
 /// Pure: decide what to probe from a listing. GGUF wins when both formats are
@@ -140,16 +143,18 @@ pub(crate) enum Plan {
 /// one does not.
 pub(crate) fn plan(files: &[RepoFile], want_file: Option<&str>) -> Plan {
     let variants = gguf_variants_from_files(files);
-    if let Some(name) = want_file.filter(|_| !variants.variants.is_empty()) {
+    // A file name means nothing for a repository with no GGUF at all.
+    if let Some(name) = want_file.filter(|_| files.iter().any(|f| f.name.ends_with(".gguf"))) {
+        let name = name.to_string();
         return if variants.variants.iter().any(|v| v.file == name) {
             Plan::Gguf {
-                file: name.to_string(),
+                file: name,
                 variants,
             }
+        } else if files.iter().any(|f| f.name == name) {
+            Plan::NotAModel { name }
         } else {
-            Plan::NoSuchFile {
-                name: name.to_string(),
-            }
+            Plan::NoSuchFile { name }
         };
     }
     if let Some(chosen) = variants
@@ -227,16 +232,25 @@ pub fn check_repo(
             repo,
             CheckState::Refused,
             format!(
-                "{repo} has neither a .gguf nor a .safetensors file, so there is nothing \
-                 here this port could install."
+                "{repo} has neither a .gguf nor a .safetensors file that holds a model, so \
+                 there is nothing here this port could install."
             ),
         ),
         Plan::OnlyShards { count } => RepoCheck::bare(
             repo,
             CheckState::Refused,
             format!(
-                "{repo} publishes only sharded GGUF files ({count} parts). This port installs \
-                 a single-file GGUF, so a shard set cannot be installed."
+                "{repo} publishes only incomplete sharded GGUF files ({count} parts). A shard \
+                 set installs only when every part is in the repository."
+            ),
+        ),
+        Plan::NotAModel { name } => RepoCheck::bare(
+            repo,
+            CheckState::Refused,
+            format!(
+                "{name:?} is not a model on its own: it is a vision projector, a draft head or \
+                 one part of a sharded GGUF. Name the model file, or the first part of a \
+                 complete shard set."
             ),
         ),
         Plan::NoSuchFile { name } => RepoCheck::bare(
@@ -309,6 +323,26 @@ mod tests {
     }
 
     #[test]
+    fn a_projector_never_represents_the_repository() {
+        let listing = files(&[
+            "mmproj-pixtral-12b-Q8_0.gguf",
+            "pixtral-12b-Q4_K_M.gguf",
+            "pixtral-12b-Q8_0.gguf",
+        ]);
+        assert!(matches!(
+            plan(&listing, None),
+            Plan::Gguf { ref file, .. } if file == "pixtral-12b-Q8_0.gguf"
+        ));
+        // Alone it is nothing to install, and beside a checkpoint the
+        // checkpoint is the artifact.
+        assert_eq!(plan(&files(&["mmproj-m-Q8_0.gguf"]), None), Plan::Nothing);
+        assert_eq!(
+            plan(&files(&["mmproj-m-Q8_0.gguf", "model.safetensors"]), None),
+            Plan::Safetensors
+        );
+    }
+
+    #[test]
     fn an_unrecognized_quant_name_is_still_checked_not_dropped() {
         let Plan::Gguf { file, variants } = plan(&files(&["weights.gguf"]), None) else {
             panic!("a lone GGUF is probed even when its name declares no type");
@@ -330,12 +364,45 @@ mod tests {
     }
 
     #[test]
+    fn a_complete_shard_set_is_checked_through_its_first_part() {
+        let listing = files(&[
+            "m-Q4_K_M-00001-of-00002.gguf",
+            "m-Q4_K_M-00002-of-00002.gguf",
+        ]);
+        for want in [None, Some("m-Q4_K_M-00001-of-00002.gguf")] {
+            let Plan::Gguf { file, variants } = plan(&listing, want) else {
+                panic!("a complete set installs from its first part");
+            };
+            assert_eq!(file, "m-Q4_K_M-00001-of-00002.gguf");
+            assert_eq!(variants.sharded_skipped, 0);
+        }
+        assert_eq!(
+            plan(&listing, Some("nope.gguf")),
+            Plan::NoSuchFile {
+                name: "nope.gguf".into()
+            }
+        );
+        // Listed, so not "no such file", and still nothing to install.
+        for names in [
+            &["m-Q4_K_M-00001-of-00002.gguf"][..],
+            &["mmproj-m-Q8_0.gguf", "m-Q8_0.gguf"],
+        ] {
+            assert_eq!(
+                plan(&files(names), Some(names[0])),
+                Plan::NotAModel {
+                    name: names[0].into()
+                }
+            );
+        }
+    }
+
+    #[test]
     fn only_shard_parts_and_empty_listings_are_named_outcomes() {
         assert_eq!(
             plan(
                 &files(&[
-                    "m-Q4_K_M-00001-of-00002.gguf",
-                    "m-Q4_K_M-00002-of-00002.gguf"
+                    "m-Q4_K_M-00001-of-00003.gguf",
+                    "m-Q4_K_M-00002-of-00003.gguf"
                 ]),
                 None
             ),

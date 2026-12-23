@@ -10,7 +10,7 @@ Portable CPU implementation of Qwen3-ASR: a Whisper-style 128-band log-mel front
 - `pub use` of `Qwen3Config` and `compute_selected_logprob` [mod.rs:Qwen3Config] [decoder.rs:compute_selected_logprob]
 - `Qwen3Config`, `AudioEncoderConfig`, `TextConfig`, `from_json`, `from_root`, `estimated_resident_bytes` [config.rs:Qwen3Config]
 - `AudioEncoder::load`, `AudioEncoder::forward` [encoder.rs:AudioEncoder]
-- `compute_features`, `AudioFeatures`, `SAMPLE_RATE`, `MEL_BINS` [frontend.rs:compute_features]
+- `compute_features`, `compute_transcription_features`, `AudioFeatures`, `SAMPLE_RATE`, `MEL_BINS` [frontend.rs:compute_features]
 - `validate_checkpoint` [checkpoint.rs:validate_checkpoint]
 - Crate-internal (`pub(super)`/`pub(crate)`): `Decoder`, `TextAttention`, `Mlp`, `DecoderLayer`, `DecodeCache`, `TokenDecoder`, `greedy_generate`, `greedy_generate_with_logprobs`, `chat_stop_ids`, `is_chat_stop`, `load_linear_sharded` [decoder.rs:Decoder]
 
@@ -20,6 +20,7 @@ Portable CPU implementation of Qwen3-ASR: a Whisper-style 128-band log-mel front
 - `load` refuses untied embeddings and requires `<|audio_pad|>`, `<|audio_start|>`, `<|audio_end|>` ids in the tokenizer to equal config ids [mod.rs:Qwen3Asr::load]
 - Input must be non-empty, finite, `max_tokens > 0`, a requested language must case-insensitively match `supported_languages` [mod.rs:Qwen3Asr::transcribe_with_details]
 - Frontend input is capped at 1200 s of 16 kHz samples, output is band-major `[128, frames]` [frontend.rs:compute_features]
+- Transcription zero-pads clips under 1 s to 16,000 samples like the reference; the forced aligner must not pad, so it calls `compute_features` [frontend.rs:compute_transcription_features]
 - Prompt audio-placeholder count must equal the encoder row count, else `SpeechError::Input` [mod.rs:prompt_token_ids]
 - Encoder chunk is `2 * n_window` frames, rows per full 100-frame chunk are 13 (reference `_get_feat_extract_output_lengths`), chunks run in parallel but are consumed in chunk order [encoder.rs:AudioEncoder::forward] [encoder.rs:subsampled_length]
 - Encoder attention is block-local with window `max_valid * (n_window_infer / chunk_size)` [encoder.rs:AudioEncoder::forward]

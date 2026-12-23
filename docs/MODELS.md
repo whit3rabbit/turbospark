@@ -318,8 +318,11 @@ first for the second is not an approximation.
 and puts each through the **same probe** the command above uses, so a
 discovered row is refused in the same words and for the same reasons. Where a
 repository publishes ten quantizations it picks the largest whose block types
-have kernels here; the name is only a pre-filter, and the header decides. A
-sharded GGUF is skipped rather than partially installed.
+have kernels here; the name is only a pre-filter, and the header decides. It
+goes below 3 bits only when the repository publishes nothing better. A
+complete sharded GGUF counts as one file, an incomplete one is skipped rather
+than partially installed, and vision projectors and draft heads are not
+candidates.
 
 The usual reason a plausible repository still cannot be installed is the
 tokenizer: a GGUF carries llama.cpp's representation and this port loads an HF
@@ -406,6 +409,10 @@ install verifies, so an interrupted walk can reuse the source bytes. The
 cache and final install coexist during the write. On a disk-constrained host,
 set `TURBOSPARK_DISABLE_DOWNLOAD_CACHE=1` to stream without retaining that
 second copy; an interrupted install then fetches the ranges again.
+
+A row whose head is a separate GGUF keeps the trunk's ranges until the head
+is grafted, so a failed head download does not cost the trunk. They wait in
+`<install>.trunk-ranges` during the graft, and are dropped if the drive fills.
 
 Step 2 comes before step 3 because `Qwen3.8-27B`'s bring-up failed on a 404
 for `merges.txt` **after** a 20-minute stream had written a perfectly good

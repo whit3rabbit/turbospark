@@ -43,6 +43,8 @@ pub(crate) const PANEL_MAX_ROWS: usize = gpu::INKLING2_BATCH_MAX_ROWS;
 /// tiled prefill attention, which stages key tiles from 32-aligned positions
 /// up to 31 before a block's window (`gpu::encode_inkling2_attention_prefill`).
 pub(crate) const VERIFY_SLACK: usize = PANEL_MAX_ROWS - 1 + 32;
+// The context budget prices these rings from its own copy.
+const _: () = assert!(VERIFY_SLACK as u64 == model_io::INKLING2_RING_SLACK_ROWS);
 
 const M: usize = PANEL_MAX_ROWS;
 
@@ -815,8 +817,13 @@ impl RealForwardRunner {
         let result = self.verify_encode(st, &b, tokens, base, logits, head);
         st.batch = Some(b);
         result?;
+        // This pass ran behind the prewarm on the same queue.
+        self.trunk_readers.prewarm = None;
+        // A chunk that does not end the prompt still runs the head on its last
+        // token, and the capture wants the prompt's.
+        let skip_head = head == HeadRows::None || !self.prefill_chunk_is_final;
         if let Some(capture) = self.resid_capture.as_mut() {
-            capture.record_pass(base + n - 1, head == HeadRows::None);
+            capture.record_pass(base + n - 1, skip_head);
         }
         st.verify = Some(InklingVerifyRecord { base, rows: n });
         if let Some(d) = st.dspark.as_mut() {

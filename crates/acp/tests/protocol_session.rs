@@ -432,3 +432,103 @@ fn session_close_cancels_the_prompt_and_frees_the_session() {
     assert_eq!(c.response(id)["error"]["code"], -32602);
     c.close().unwrap();
 }
+
+/// What a turn's engine was given, as `role:text` per message.
+fn seen(req: &turbospark_acp::TurnRequest) -> String {
+    req.history
+        .iter()
+        .map(|m| format!("{:?}:{}", m.role, m.text))
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+fn last_chunk(c: &mut Client) -> String {
+    let updates = c.updates();
+    let chunk = updates
+        .iter()
+        .rfind(|u| u["sessionUpdate"] == "agent_message_chunk")
+        .expect("no assistant text");
+    chunk["content"]["text"].as_str().unwrap().to_string()
+}
+
+/// A prompt nobody answered is not part of the conversation: the next turn
+/// would otherwise be asked both.
+#[test]
+fn a_failed_or_cancelled_prompt_does_not_stay_in_the_history() {
+    let t = Tmp::new("unanswered");
+    let state = t.0.join("state");
+    let mut c = start(cfg_in(&t.0), |req, h| {
+        match req.history.last().unwrap().text.as_str() {
+            "fail" => return Err("does not fit".to_string()),
+            "panic" => panic!("boom"),
+            "wait" => {
+                while !h.cancelled() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            "partial" => {
+                h.text_delta("half");
+                return Err("model failed".to_string());
+            }
+            _ => h.text_delta(&seen(req)),
+        }
+        Ok(StopReason::EndTurn)
+    });
+    c.initialize(false, false);
+    let sid = c.new_session(t.ws().to_str().unwrap());
+    for prompt in ["fail", "panic", "wait"] {
+        let id = c.prompt(&sid, prompt);
+        if prompt == "wait" {
+            c.notify("session/cancel", json!({"sessionId": sid}));
+        }
+        c.response(id);
+    }
+    let id = c.prompt(&sid, "now");
+    c.response(id);
+    assert_eq!(last_chunk(&mut c), "User:now");
+    let rec: Value =
+        serde_json::from_slice(&std::fs::read(state.join(format!("{sid}.json"))).unwrap()).unwrap();
+    assert_eq!(rec["history"].as_array().unwrap().len(), 2, "{rec}");
+
+    // Text the user already read keeps its question.
+    let id = c.prompt(&sid, "partial");
+    c.response(id);
+    let id = c.prompt(&sid, "after");
+    c.response(id);
+    let text = last_chunk(&mut c);
+    assert!(
+        text.ends_with("|User:partial|Assistant:half|User:after"),
+        "{text}"
+    );
+    c.close().unwrap();
+}
+
+/// No engine replays a past turn's tool output, so keeping it only costs
+/// memory and disk, and pushes real messages out of the capped history.
+#[test]
+fn tool_output_is_not_kept_in_the_history() {
+    let t = Tmp::new("toolhist");
+    let ws = t.ws();
+    std::fs::write(ws.join("f"), "file body").unwrap();
+    let state = t.0.join("state");
+    let mut c = start(cfg_in(&t.0), |req, h| {
+        let o = h.call_tool(ToolCall {
+            id: "t".into(),
+            name: "read_file".into(),
+            args: json!({"path": "f"}),
+        });
+        assert_eq!(o.text, "file body", "the engine still gets the output");
+        h.text_delta(&seen(req));
+        Ok(StopReason::EndTurn)
+    });
+    c.initialize(false, false);
+    let sid = c.new_session(ws.to_str().unwrap());
+    for prompt in ["one", "two"] {
+        let id = c.prompt(&sid, prompt);
+        c.response(id);
+    }
+    assert_eq!(last_chunk(&mut c), "User:one|Assistant:User:one|User:two");
+    let rec = std::fs::read_to_string(state.join(format!("{sid}.json"))).unwrap();
+    assert!(!rec.contains("file body"), "{rec}");
+    c.close().unwrap();
+}

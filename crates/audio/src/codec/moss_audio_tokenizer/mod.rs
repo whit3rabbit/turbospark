@@ -1033,7 +1033,9 @@ impl MossAudioTokenizer {
 
     /// The reference `_encode_frame`: pad to a `downsample_rate`
     /// multiple, interleave channels, run the encoder stack, quantize.
-    /// Input is channel-major `[channels, samples]`.
+    /// Input is channel-major `[channels, samples]`. The padding is masked
+    /// and its frames are cut from the codes (`codes[:, :code_length]` in
+    /// the reference `encode_audio`).
     pub fn encode_frame(
         &self,
         input: &[f32],
@@ -1043,17 +1045,18 @@ impl MossAudioTokenizer {
         let c = &self.config;
         let channels = c.number_channels;
         let mut hidden = input.to_vec();
-        let mut len = input_len;
         let total = input.len() / channels;
-        let pad = (c.downsample_rate - total % c.downsample_rate) % c.downsample_rate;
-        if pad > 0 {
-            let mut padded = vec![0.0f32; (total + pad) * channels];
+        // `len` is the padded sequence length, `valid` the part of it that
+        // carries audio.
+        let mut len = total.next_multiple_of(c.downsample_rate);
+        let mut valid = input_len;
+        if len > total {
+            let mut padded = vec![0.0f32; len * channels];
             for ch in 0..channels {
-                padded[ch * (total + pad)..ch * (total + pad) + total]
+                padded[ch * len..ch * len + total]
                     .copy_from_slice(&hidden[ch * total..ch * total + total]);
             }
             hidden = padded;
-            len += pad;
         }
         if channels > 1 && c.enable_channel_interleave {
             // (C, T) -> interleaved (1, T*C): position p carries
@@ -1067,14 +1070,21 @@ impl MossAudioTokenizer {
             }
             hidden = flat;
             len = interleaved_len;
+            valid *= channels;
         }
         for module in &self.encoder {
-            (hidden, len) = self.run_module(module, &hidden, len)?;
+            (hidden, len) = self.run_module(module, &hidden, len, valid)?;
+            if let MossModule::Patched { patch, .. } = module {
+                valid /= patch;
+            }
         }
         let frames = hidden.len() / self.rvq.input_dim();
-        let (quantized, indices) = self.rvq.encode(&hidden, frames, len, n_quantizers)?;
+        let (quantized, mut indices) = self.rvq.encode(&hidden, frames, valid, n_quantizers)?;
         let _ = quantized;
-        Ok((indices, len))
+        for book in &mut indices {
+            book.truncate(valid);
+        }
+        Ok((indices, valid))
     }
 
     /// Codes per book -> time-major interleaved samples
@@ -1106,7 +1116,7 @@ impl MossAudioTokenizer {
         let mut hidden = self.rvq.decode_codes(codes, frames)?;
         let mut len = frames;
         for module in &self.decoder {
-            (hidden, len) = self.run_module(module, &hidden, len)?;
+            (hidden, len) = self.run_module(module, &hidden, len, len)?;
         }
         // Restore channels from the interleaved stream.
         if c.number_channels > 1 && c.enable_channel_interleave {
@@ -1126,7 +1136,14 @@ impl MossAudioTokenizer {
         Ok((hidden, len))
     }
 
-    fn run_module(&self, module: &MossModule, x: &[f32], len: usize) -> Result<(Vec<f32>, usize)> {
+    /// `x` holds `len` positions, of which the first `valid` carry signal.
+    fn run_module(
+        &self,
+        module: &MossModule,
+        x: &[f32],
+        len: usize,
+        valid: usize,
+    ) -> Result<(Vec<f32>, usize)> {
         match module {
             MossModule::Patched {
                 patch,
@@ -1140,7 +1157,7 @@ impl MossAudioTokenizer {
                         rows[time * channels + d] = x[d * len + time];
                     }
                 }
-                let out = t.forward(&rows, len, len);
+                let out = t.forward(&rows, len, valid);
                 let out_dim = out.len() / len;
                 let mut cm = vec![0.0f32; out.len()];
                 for time in 0..len {

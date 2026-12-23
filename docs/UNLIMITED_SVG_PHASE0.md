@@ -58,10 +58,11 @@ engine; the app does that when it flattens the input.
 
 The result carries `svg` (first `<svg` through last `</svg>`) and
 `unsafeReasons`: script, foreignObject, embedded HTML, event handlers,
-`javascript:`, non-image `data:` URLs, external references, DOCTYPE or ENTITY,
-and character references. The app renders an SVG only when the list is empty,
-and only through `NSImage` (CoreSVG: no script engine, no network). Anything
-else is shown as code.
+`javascript:`, non-image `data:` URLs, external references, animations that
+write a reference or a handler, style sheets split by other markup, DOCTYPE or
+ENTITY, and character references. The app renders an SVG only when the list is
+empty, and only through `NSImage` (CoreSVG: no script engine, no network).
+Anything else is shown as code.
 
 ## The canvas is always square
 

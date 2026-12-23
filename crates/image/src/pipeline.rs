@@ -336,7 +336,7 @@ fn round_up(value: usize, multiple: usize) -> Result<usize, String> {
         .ok_or_else(|| "sequence length overflow".to_string())
 }
 
-fn padded_image_ids(
+pub(crate) fn padded_image_ids(
     token_size: (usize, usize, usize),
     cap_padded_len: usize,
     image_len: usize,

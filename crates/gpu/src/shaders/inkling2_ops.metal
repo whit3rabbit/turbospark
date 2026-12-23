@@ -44,6 +44,11 @@ kernel void inkling2_router_select_k8(
         top_idx[k] = router_select_next_one_simd(ch, taken, per, base);
     }
     if (lane != 0u) return;
+    // NaN scores never win, so a slot can end with no winner. The sentinel must
+    // not index `logits` or leave here as an expert id.
+    for (uint i = 0; i < 8; ++i) {
+        if (top_idx[i] == kRouterNoWinner) top_idx[i] = 0u;
+    }
     float scores[8];
     float sum = 0.0f;
     for (uint i = 0; i < 8; ++i) {

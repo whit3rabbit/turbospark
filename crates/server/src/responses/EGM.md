@@ -11,6 +11,9 @@ The OpenAI `POST /v1/responses` endpoint. Hand-written mapping folds a Responses
 ## Invariants
 - `previous_response_id` is refused with 400; the server is stateless ([responses/mod.rs] module comment).
 - `store` is accepted but reported on the `x-anyllm-degradation` header, not honoured ([responses/map.rs:responses_warnings]).
+- `reasoning` input items are dropped, so a client can replay this endpoint's own `output` ([responses/map.rs:responses_to_chat_request]).
+- An assistant message and the calls that follow it fold into one turn ([responses/map.rs:responses_to_chat_request]).
+- `n` above 1 and a strict `text.format` schema are refused with 400, as on chat completions ([responses/mod.rs:responses]).
 - Reasoning is emitted as an output item only on the non-streaming path ([responses/sse.rs:build_response]); dropped and reported when streaming.
 
 ## Side Effects

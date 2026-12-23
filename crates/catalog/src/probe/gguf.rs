@@ -261,7 +261,8 @@ fn type_shares(header: &repack::GgufHeader, family: model_io::ModelFamily) -> Ve
     shares
 }
 
-/// Bytes of ONE routed expert, from layer 0's `ffn_*_exps` tensors.
+/// Bytes of ONE routed expert, from the first routed layer's `ffn_*_exps`
+/// tensors (layer 0 has none when the model leads with dense layers).
 ///
 /// This is the number Gotcha 36 is about, and it is one multiplication off
 /// the header rather than something a download has to reveal.
@@ -269,9 +270,10 @@ fn gguf_expert_stride(header: &repack::GgufHeader, arch: &ArchConfig) -> Option<
     if arch.num_experts <= 0 {
         return None;
     }
+    let layer = format!("blk.{}.", arch.routed_layers().first()?);
     let mut total = 0u64;
     for (name, info) in &header.tensors {
-        if name.starts_with("blk.0.") && name.contains("_exps") {
+        if name.starts_with(&layer) && name.contains("_exps") {
             total = total.checked_add(info.byte_size(name).ok()?)?;
         }
     }
@@ -564,5 +566,55 @@ mod tests {
             refusals[0].starts_with("blk.0.ssm_out.weight (Q4_K)"),
             "{refusals:?}"
         );
+    }
+
+    /// The install writes a manifest slot from these tensors, and the loader
+    /// refuses an F16 slot, so the probe has to say so before the download.
+    #[test]
+    fn a_file_whose_installed_manifest_cannot_load_is_not_runnable() {
+        let probe = |f16: Option<&str>| {
+            let mut b = repack::GgufBuilder::new()
+                .metadata_str("general.architecture", "qwen3")
+                .metadata_u32("qwen3.block_count", 1)
+                .metadata_u32("qwen3.embedding_length", 64)
+                .metadata_u32("qwen3.feed_forward_length", 64)
+                .metadata_u32("qwen3.attention.head_count", 2)
+                .metadata_u32("qwen3.attention.head_count_kv", 2)
+                .f32_tensor("output_norm.weight", &[64], 1)
+                .f32_tensor("blk.0.attn_norm.weight", &[64], 2);
+            for name in [
+                "token_embd.weight",
+                "blk.0.attn_q.weight",
+                "blk.0.ffn_gate.weight",
+                "blk.0.ffn_down.weight",
+            ] {
+                b = if f16 == Some(name) {
+                    b.tensor(name, 1, &[64, 64], vec![0; 64 * 64 * 2])
+                } else {
+                    b.q8_0_tensor(name, &[64, 64], 3)
+                };
+            }
+            let (bytes, _) = b.build();
+            let header =
+                repack::parse_gguf_header(&bytes, repack::GGUF_DEFAULT_MAX_HEADER_BYTES).unwrap();
+            let repo = crate::hf::RepoRef::new("owner/name", "main");
+            super::evaluate_gguf(&header, &repo, "m.gguf", None).verdict
+        };
+        assert_eq!(probe(None), crate::Verdict::Runnable);
+        // Not a slot: the walk narrows it to BF16.
+        assert_eq!(
+            probe(Some("blk.0.ffn_down.weight")),
+            crate::Verdict::Runnable
+        );
+        for name in [
+            "token_embd.weight",
+            "blk.0.attn_q.weight",
+            "blk.0.ffn_gate.weight",
+        ] {
+            let crate::Verdict::Refused(reason) = probe(Some(name)) else {
+                panic!("{name} at F16 must not be runnable");
+            };
+            assert!(reason.contains("F16"), "{reason}");
+        }
     }
 }

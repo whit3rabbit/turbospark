@@ -31,7 +31,10 @@ use crate::orchestrate::{run_ab, AbRun, Outcome, Session};
 use crate::paths::lab_dir;
 use crate::schema::CmdOutput;
 use crate::spec::{ExperimentSpec, SecondaryGuard};
-use crate::stats::{decide_noninferior, NonInferiority, NonInferiorityReport, Verdict};
+use crate::stats::{
+    decide_noninferior, NonInferiority, NonInferiorityReport, Verdict, VerdictReport, MIN_PAIRS,
+    NONINFERIORITY_PAIRS,
+};
 use crate::worker::Mode;
 use crate::workload::{Arm, PromptSource, Workload};
 
@@ -435,7 +438,14 @@ fn divergence_gate(
             }
         })
         .collect();
-    let floor = crate::checks::noise_floor(&lab_dir(), &session.model);
+    // `tslab noise` puts speculation in the arm; a spec may put it in the
+    // workload.
+    let mut baseline = spec.baseline.clone();
+    if baseline.speculation.is_none() {
+        baseline.speculation = workload.speculation.clone();
+    }
+    let measured = crate::checks::noise_floor(&lab_dir(), &session.model, &baseline);
+    let floor = measured.unwrap_or(0.0);
     let (passed, reasons) = judge_divergence(&divergences, floor);
     let mut result = judge_quality(
         GateClass::BitExact,
@@ -450,6 +460,13 @@ fn divergence_gate(
     result
         .reasons
         .push(format!("floor {floor:.2}; divergences {divergences:?}"));
+    if measured.is_none() {
+        result.reasons.push(format!(
+            "no noise record for the baseline arm, so the floor is zero: run `tslab noise \
+             --model {} --arm` with {}'s variables, slots, residency and speculation",
+            session.model, baseline.name
+        ));
+    }
     Ok(result)
 }
 
@@ -877,6 +894,60 @@ pub fn decide_noninferiority(
     }
 }
 
+/// What `confirm` records once the held-out A/B is done.
+///
+/// The held-out look must not contradict the main one: a LOSS or a negative
+/// median there means the gain was specific to the main prompts. A
+/// non-inferiority spec (`limit`) was never claiming a gain: its held-out
+/// median only has to stay inside the limit it declared. Too few clean pairs
+/// judge neither way, for the reason given on [`decide`].
+pub fn decide_confirm(
+    trusted: bool,
+    report: &VerdictReport,
+    limit: Option<f64>,
+    guard_ok: bool,
+    stopped: Option<&str>,
+) -> (&'static str, String) {
+    if !trusted {
+        return (
+            DISCARD,
+            "evaluator was not the trusted install (--dev-untrusted)".to_string(),
+        );
+    }
+    let need = limit.map_or(MIN_PAIRS, |_| NONINFERIORITY_PAIRS);
+    if report.verdict == Verdict::Inconclusive || report.pairs < need {
+        let mut reason = format!(
+            "only {} clean held-out pair(s), need {need}; nothing was confirmed or refuted. \
+             Do NOT revert. Fix the condition and re-run confirm",
+            report.pairs
+        );
+        if let Some(why) = stopped {
+            reason.push_str(&format!(" ({why})"));
+        }
+        return (INCONCLUSIVE, reason);
+    }
+    let held = match limit {
+        Some(limit) => report.median >= -limit,
+        None => report.median > 0.0,
+    };
+    let median = format!("held-out median {:+.2}%", report.median * 100.0);
+    if report.verdict == Verdict::Loss || !held {
+        return (DISCARD, format!("{median} contradicts the main result"));
+    }
+    if !guard_ok {
+        return (DISCARD, format!("secondary guard failed; {median}"));
+    }
+    ("keep", median)
+}
+
+/// Whether a spec has spent its one held-out pass. An inconclusive confirm
+/// judged nothing, so it spends nothing.
+pub fn confirm_used(confirms: &[Value], sha: &str) -> bool {
+    confirms
+        .iter()
+        .any(|r| r["spec_sha256"] == sha && r["decision"] != INCONCLUSIVE)
+}
+
 /// The second metric's median improvement over the clean pairs, and whether
 /// it stayed within the allowed regression (LAB-33). No reading fails.
 pub fn secondary_guard(pairs: &[(Outcome, Outcome)], guard: SecondaryGuard) -> Value {
@@ -918,6 +989,24 @@ pub fn apply_guard(
     }
 }
 
+/// An `experiment` or `confirm` record. `metric` is what its verdict's
+/// improvements are in, which `tslab calibrate` cannot guess.
+fn decision_record(
+    sha: &str,
+    metric: crate::workload::Metric,
+    decision: &str,
+    fields: Value,
+    extra: Value,
+) -> Value {
+    let mut rec = json!({"spec_sha256": sha, "metric": metric, "decision": decision});
+    for more in [fields, extra] {
+        if let (Value::Object(m), Value::Object(e)) = (&mut rec, more) {
+            m.extend(e);
+        }
+    }
+    rec
+}
+
 pub fn run_experiment_cmd(mut args: Args) -> Result<CmdOutput, String> {
     let started = Instant::now();
     let (p, _lock) = prepare(&mut args, "run-experiment")?;
@@ -927,12 +1016,14 @@ pub fn run_experiment_cmd(mut args: Args) -> Result<CmdOutput, String> {
     let ledger = &p.session.ledger;
 
     let finish = |decision: &str, reason: String, extra: Value| -> Result<CmdOutput, String> {
-        let mut rec = json!({"spec_sha256": p.sha, "knob_env": knob, "decision": decision,
-                             "reason": reason, "trusted": p.trusted,
-                             "elapsed_s": started.elapsed().as_secs_f64()});
-        if let (Value::Object(m), Value::Object(e)) = (&mut rec, extra) {
-            m.extend(e);
-        }
+        let rec = decision_record(
+            &p.sha,
+            p.spec.primary_metric,
+            decision,
+            json!({"knob_env": knob, "reason": reason, "trusted": p.trusted,
+                   "elapsed_s": started.elapsed().as_secs_f64()}),
+            extra,
+        );
         let id = ledger.append("experiment", rec.clone())?;
         crate::say!("DECISION: {decision} ({reason}); ledger id {id}");
         Ok(CmdOutput::with_code(exit_code_for(decision), rec))
@@ -1027,11 +1118,7 @@ pub fn confirm_cmd(mut args: Args) -> Result<CmdOutput, String> {
     if !pending {
         return Err("no keep_pending_confirm run-experiment record for this exact spec".into());
     }
-    if ledger
-        .of_kind("confirm")?
-        .iter()
-        .any(|r| r["spec_sha256"] == p.sha.as_str())
-    {
+    if confirm_used(&ledger.of_kind("confirm")?, &p.sha) {
         return Err(
             "this spec already used its one confirm pass; a new hypothesis needs a new spec".into(),
         );
@@ -1041,7 +1128,11 @@ pub fn confirm_cmd(mut args: Args) -> Result<CmdOutput, String> {
         .confirm_workload
         .clone()
         .ok_or("the spec has no confirm_workload")?;
-    let AbRun { verdict, pairs, .. } = run_ab(
+    let AbRun {
+        verdict,
+        pairs,
+        stopped,
+    } = run_ab(
         &p.session,
         &p.spec.baseline,
         &p.spec.candidate,
@@ -1053,24 +1144,24 @@ pub fn confirm_cmd(mut args: Args) -> Result<CmdOutput, String> {
         None,
     )?;
     crate::report::print_verdict("confirm (held-out prompts)", &verdict);
-    // The held-out look must not contradict the main one: a LOSS or a
-    // negative median there means the gain was specific to the main prompts.
-    // A non-inferiority spec was never claiming a gain: its held-out median
-    // only has to stay inside the limit it declared.
-    let held = match p.spec.noninferiority_limit {
-        Some(limit) => verdict.median >= -limit,
-        None => verdict.median > 0.0,
-    };
     let guard = p.spec.secondary_guard.map(|g| secondary_guard(&pairs, g));
-    let confirmed = p.trusted
-        && verdict.verdict != Verdict::Loss
-        && held
-        && guard.as_ref().is_none_or(|g| g["passed"] == true);
-    let decision = if confirmed { "keep" } else { DISCARD };
-    let rec = json!({"spec_sha256": p.sha, "verdict": verdict, "decision": decision,
-                     "secondary_guard": guard});
+    let (decision, reason) = decide_confirm(
+        p.trusted,
+        &verdict,
+        p.spec.noninferiority_limit,
+        guard.as_ref().is_none_or(|g| g["passed"] == true),
+        stopped.as_deref(),
+    );
+    let rec = decision_record(
+        &p.sha,
+        p.spec.primary_metric,
+        decision,
+        json!({"verdict": verdict, "reason": reason, "stopped": stopped,
+               "secondary_guard": guard}),
+        Value::Null,
+    );
     let id = ledger.append("confirm", rec.clone())?;
-    crate::say!("CONFIRM: {decision}; ledger id {id}");
+    crate::say!("CONFIRM: {decision} ({reason}); ledger id {id}");
     Ok(CmdOutput::with_code(exit_code_for(decision), rec))
 }
 
@@ -1080,6 +1171,20 @@ mod tests {
 
     fn d(verdict: Verdict, memory: bool, stopped: Option<&str>) -> (&'static str, String) {
         decide(true, verdict, memory, 0, 3, stopped)
+    }
+
+    #[test]
+    fn a_decision_record_names_the_metric_its_verdict_is_in() {
+        let rec = decision_record(
+            "sha",
+            crate::workload::Metric::PrefillS,
+            DISCARD,
+            json!({"verdict": {"median": 0.5}}),
+            Value::Null,
+        );
+        assert_eq!(rec["metric"], "prefill_s");
+        assert_eq!(rec["spec_sha256"], "sha");
+        assert_eq!(rec["verdict"]["median"], 0.5);
     }
 
     /// The bug this exists for: `program.md` reverts on a discard, and a busy
@@ -1175,6 +1280,48 @@ mod tests {
         assert_eq!(apply_guard(keep, None).0, KEEP_PENDING_CONFIRM);
         let inconclusive = (INCONCLUSIVE, "few pairs".to_string());
         assert_eq!(apply_guard(inconclusive, Some(&slower)).0, INCONCLUSIVE);
+    }
+
+    #[test]
+    fn a_confirm_without_enough_clean_pairs_is_inconclusive() {
+        let c = |v: &[f64], limit| {
+            decide_confirm(
+                true,
+                &crate::stats::decide(v, 0.02),
+                limit,
+                true,
+                Some("busy"),
+            )
+        };
+        // No clean pair is not a discard, and one or two are not a keep.
+        for v in [&[][..], &[0.1], &[0.1, 0.2]] {
+            let (decision, reason) = c(v, None);
+            assert_eq!(decision, INCONCLUSIVE, "{v:?}");
+            assert_eq!(exit_code_for(decision), EXIT_INCONCLUSIVE);
+            assert!(reason.contains("Do NOT revert"), "{reason}");
+            assert!(reason.contains("busy"), "{reason}");
+        }
+        assert_eq!(c(&[0.1, 0.1, 0.1], None).0, "keep");
+        assert_eq!(c(&[-0.1, -0.1, -0.1], None).0, DISCARD);
+        // The non-inferiority question needs its own pair count.
+        assert_eq!(c(&[0.0; 9], Some(0.02)).0, INCONCLUSIVE);
+        assert_eq!(c(&[0.0; 10], Some(0.02)).0, "keep");
+        assert_eq!(c(&[-0.025; 10], Some(0.02)).0, DISCARD);
+        // A failed guard discards a held result; an untrusted evaluator
+        // decides nothing.
+        let held = crate::stats::decide(&[0.1; 3], 0.02);
+        assert_eq!(decide_confirm(true, &held, None, false, None).0, DISCARD);
+        let none = crate::stats::decide(&[], 0.02);
+        assert_eq!(decide_confirm(false, &none, None, true, None).0, DISCARD);
+    }
+
+    #[test]
+    fn only_a_confirm_that_judged_uses_up_the_pass() {
+        let r = |sha: &str, decision: &str| json!({"spec_sha256": sha, "decision": decision});
+        assert!(!confirm_used(&[r("a", INCONCLUSIVE)], "a"));
+        assert!(confirm_used(&[r("a", INCONCLUSIVE), r("a", "keep")], "a"));
+        assert!(confirm_used(&[r("a", DISCARD)], "a"));
+        assert!(!confirm_used(&[r("b", "keep")], "a"));
     }
 
     #[test]

@@ -11,6 +11,7 @@
 //! tree tslab was built from), `uv`, and for a family the Homebrew bottle
 //! predates (Inkling 2) a llama.cpp source build named by `--llama-cpp`.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -60,27 +61,20 @@ pub fn xengine_kl_cmd(mut args: Args) -> Result<(), String> {
     let _lock = crate::lock::MachineLock::acquire(&lab, &format!("tslab xengine-kl {experiment}"))?;
     let out = crate::paths::experiment_dir(&lab, &experiment)?.join("xengine");
     let port = out.join("port");
-    std::fs::create_dir_all(&port).map_err(|e| format!("{}: {e}", port.display()))?;
+    clear_dump(&port)?;
 
     crate::say!("tslab xengine-kl: dumping this port's logits ({install_env})");
     run(
-        Command::new("cargo")
-            .current_dir(root)
-            .args([
-                "test",
-                "-p",
-                "turbospark-bench",
-                "--test",
-                "logit_dump",
-                "--release",
-                "--",
-                "--ignored",
-                "--nocapture",
-            ])
-            .env(&install_env, &dir)
-            .env("TURBOSPARK_LOGIT_DUMP_DIR", &port),
+        &mut dump_command(
+            root,
+            &install_env,
+            &dir,
+            &port,
+            std::env::vars_os().map(|v| v.0),
+        ),
         "logit_dump",
     )?;
+    check_dump(&port, &dir, &install_env)?;
 
     crate::say!("tslab xengine-kl: replaying the ids through llama.cpp");
     let mut kl = Command::new("uv");
@@ -135,8 +129,84 @@ pub fn xengine_kl_cmd(mut args: Args) -> Result<(), String> {
     Ok(())
 }
 
+/// Make `port` ready for a new dump. `logit_dump` exits 0 without writing
+/// when it finds no install, and the last run's files would then be replayed.
+fn clear_dump(port: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(port).map_err(|e| format!("{}: {e}", port.display()))?;
+    for name in ["meta.json", "logits.f16"] {
+        let path = port.join(name);
+        match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("{}: {e}", path.display()))
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// The `logit_dump` run for `dir`. `inherited` is this process's variable
+/// names: `logit_dump` walks the first install variable it finds, in its own
+/// order, so one exported for a model gate would replace `dir`, and its other
+/// dump switches would change what is dumped.
+fn dump_command(
+    root: &Path,
+    install_env: &str,
+    dir: &Path,
+    port: &Path,
+    inherited: impl Iterator<Item = OsString>,
+) -> Command {
+    let mut cmd = Command::new("cargo");
+    cmd.current_dir(root).args([
+        "test",
+        "-p",
+        "turbospark-bench",
+        "--test",
+        "logit_dump",
+        "--release",
+        "--",
+        "--ignored",
+        "--nocapture",
+    ]);
+    for key in inherited {
+        let name = key.to_string_lossy();
+        let other_install = name.starts_with("TURBOSPARK_") && name.ends_with("_INSTALL_DIR");
+        if other_install || name.starts_with("TURBOSPARK_LOGIT_DUMP_") {
+            cmd.env_remove(&key);
+        }
+    }
+    cmd.env(install_env, dir)
+        .env("TURBOSPARK_LOGIT_DUMP_DIR", port);
+    cmd
+}
+
+/// The dump in `port` must be of `dir`.
+fn check_dump(port: &Path, dir: &Path, install_env: &str) -> Result<(), String> {
+    let path = port.join("meta.json");
+    let text = std::fs::read_to_string(&path).map_err(|e| {
+        format!(
+            "logit_dump wrote no {} ({e}); it may not read {install_env}",
+            path.display()
+        )
+    })?;
+    let meta: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let want = dir.display().to_string();
+    if meta["install"] != want.as_str() {
+        return Err(format!(
+            "logit_dump walked {}, not {want}: the KL would be another install's",
+            meta["install"]
+        ));
+    }
+    Ok(())
+}
+
 fn run(cmd: &mut Command, what: &str) -> Result<(), String> {
-    let status = cmd.status().map_err(|e| format!("{what}: {e}"))?;
+    // `--json` owns stdout: progress goes to stderr.
+    let status = cmd
+        .stdout(std::io::stderr())
+        .status()
+        .map_err(|e| format!("{what}: {e}"))?;
     status
         .success()
         .then_some(())
@@ -152,6 +222,89 @@ pub fn script_path(root: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `logit_dump` walks the first install variable it finds set, so one a
+    /// model gate exported would win over the one tslab sets.
+    #[test]
+    fn the_dump_sees_only_the_install_variable_tslab_sets() {
+        let inkling = "TURBOSPARK_INKLING2_INSTALL_DIR";
+        let inherited = [
+            "PATH",
+            "TURBOSPARK_GEMMA4_INSTALL_DIR",
+            inkling,
+            "TURBOSPARK_LOGIT_DUMP_IDS",
+            "TURBOSPARK_LOGIT_DUMP_COLD",
+        ];
+        let cmd = dump_command(
+            Path::new("/src"),
+            inkling,
+            Path::new("/m/ink"),
+            Path::new("/out"),
+            inherited.iter().map(OsString::from),
+        );
+        let envs: std::collections::BTreeMap<_, _> = cmd
+            .get_envs()
+            .map(|(k, v)| (k.to_str().unwrap(), v.map(|v| v.to_str().unwrap())))
+            .collect();
+        assert_eq!(envs.get(inkling), Some(&Some("/m/ink")));
+        assert_eq!(envs.get("TURBOSPARK_LOGIT_DUMP_DIR"), Some(&Some("/out")));
+        for gone in [
+            "TURBOSPARK_GEMMA4_INSTALL_DIR",
+            "TURBOSPARK_LOGIT_DUMP_IDS",
+            "TURBOSPARK_LOGIT_DUMP_COLD",
+        ] {
+            assert_eq!(envs.get(gone), Some(&None), "{gone} must be removed");
+        }
+        assert!(!envs.contains_key("PATH"), "the rest is inherited");
+    }
+
+    #[test]
+    fn a_dump_that_is_stale_or_of_another_install_is_refused() {
+        let port = std::env::temp_dir().join(format!("tslab-xengine-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&port);
+        clear_dump(&port).unwrap();
+        let (dir, env) = (Path::new("/m/a"), "TURBOSPARK_FLINT_INSTALL_DIR");
+        std::fs::write(port.join("meta.json"), r#"{"install": "/m/a"}"#).unwrap();
+        std::fs::write(port.join("logits.f16"), [0u8; 4]).unwrap();
+        check_dump(&port, dir, env).unwrap();
+        let e = check_dump(&port, Path::new("/m/b"), env).unwrap_err();
+        assert!(e.contains("/m/a") && e.contains("/m/b"), "{e}");
+        // The next run starts without it, so a dump test that skipped (an
+        // unknown --install-env) leaves nothing to replay.
+        clear_dump(&port).unwrap();
+        assert!(!port.join("logits.f16").exists());
+        let e = check_dump(&port, dir, env).unwrap_err();
+        assert!(e.contains(env), "{e}");
+        std::fs::remove_dir_all(&port).unwrap();
+    }
+
+    /// The child half of `a_childs_stdout_goes_to_stderr`: does nothing in an
+    /// ordinary run.
+    #[test]
+    fn stdout_helper() {
+        if std::env::var_os("TSLAB_XENGINE_STDOUT_HELPER").is_some() {
+            run(Command::new("/bin/echo").arg("child-output-marker"), "echo").unwrap();
+        }
+    }
+
+    /// Under `--json`, stdout is exactly one envelope, so a child must not
+    /// write to it. Only a separate process can show what reaches stdout.
+    #[test]
+    fn a_childs_stdout_goes_to_stderr() {
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args(["xengine::tests::stdout_helper", "--exact", "--nocapture"])
+            .env("TSLAB_XENGINE_STDOUT_HELPER", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let (o, e) = (
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+        assert!(o.contains("1 passed"), "the helper did not run: {o}");
+        assert!(!o.contains("child-output-marker"), "{o}");
+        assert!(e.contains("child-output-marker"), "{e}");
+    }
 
     #[test]
     fn every_dump_arm_tslab_names_exists_in_logit_dump() {

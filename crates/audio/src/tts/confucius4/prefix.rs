@@ -11,6 +11,9 @@ use turbospark_model_io::safetensors::SafetensorsFile;
 use crate::nn::load_tensor;
 use crate::{Result, SpeechError};
 
+/// `hidden`, `text_embed_dim` and `cond_dim` are checked against the
+/// checkpoint. The two table lengths come from its tensors, as in the
+/// reference, because the released `config.json` states no geometry.
 #[derive(Debug, Clone)]
 pub struct PrefixConfig {
     pub text_vocab: usize,
@@ -24,11 +27,11 @@ pub struct PrefixConfig {
 impl Default for PrefixConfig {
     fn default() -> Self {
         PrefixConfig {
-            text_vocab: 130,
+            text_vocab: 32000,
             text_embed_dim: 4096,
             hidden: 1280,
             cond_dim: 1024,
-            max_positions: 4096,
+            max_positions: 520,
         }
     }
 }
@@ -93,27 +96,61 @@ pub struct Prefix {
     speaker: SpeakerEncoder,
 }
 
+/// One speaker conv, with its geometry read from the tensor.
+struct Conv {
+    weight: Vec<f32>,
+    bias: Vec<f32>,
+    input: usize,
+    output: usize,
+    kernel: usize,
+}
+
+impl Conv {
+    /// `[frames, input]` -> `[frames, output]`.
+    fn forward(&self, x: &[f32], frames: usize, dilation: usize) -> Vec<f32> {
+        conv_same(
+            x,
+            &self.weight,
+            Some(&self.bias),
+            frames,
+            self.input,
+            self.output,
+            self.kernel,
+            dilation,
+        )
+    }
+
+    /// `_tdnn`: the conv and a relu.
+    fn tdnn(&self, x: &[f32], frames: usize, dilation: usize) -> Vec<f32> {
+        let mut out = self.forward(x, frames, dilation);
+        relu(&mut out);
+        out
+    }
+}
+
 /// The ECAPA-TDNN speaker branch (`speaker_encoder.*`).
 struct SpeakerEncoder {
-    blocks0: (Vec<f32>, Vec<f32>),
+    blocks0: Conv,
     blocks: Vec<SeRes2NetBlock>,
-    mfa: (Vec<f32>, Vec<f32>),
-    asp_tdnn: (Vec<f32>, Vec<f32>),
-    asp_conv: (Vec<f32>, Vec<f32>),
-    fc: (Vec<f32>, Vec<f32>),
-    channels: usize,
-    feat: usize,
+    mfa: Conv,
+    asp_tdnn: Conv,
+    asp_conv: Conv,
+    fc: Conv,
+    /// The shortest input every reflect pad fits in.
+    min_frames: usize,
 }
 
 struct SeRes2NetBlock {
-    tdnn1: (Vec<f32>, Vec<f32>),
-    res2net: Vec<(Vec<f32>, Vec<f32>)>,
-    tdnn2: (Vec<f32>, Vec<f32>),
-    se_conv1: (Vec<f32>, Vec<f32>),
-    se_conv2: (Vec<f32>, Vec<f32>),
-    channels: usize,
-    scale: usize,
+    tdnn1: Conv,
+    res2net: Vec<Conv>,
+    tdnn2: Conv,
+    se_conv1: Conv,
+    se_conv2: Conv,
+    dilation: usize,
 }
+
+/// Res2Net chunks per block (`_res2net` `scale`).
+const RES2NET_SCALE: usize = 8;
 
 impl Prefix {
     pub fn open(path: &Path, config: PrefixConfig) -> Result<Self> {
@@ -121,35 +158,14 @@ impl Prefix {
         Self::load(&file, config)
     }
 
-    pub fn load(file: &SafetensorsFile, config: PrefixConfig) -> Result<Self> {
-        let channels = config.cond_dim;
-        let speaker = SpeakerEncoder {
-            blocks0: lin_pair(file, "speaker_encoder.blocks.0", channels, channels)?,
-            blocks: (1..4)
-                .map(|i| {
-                    load_se_res2net(
-                        file,
-                        &format!("speaker_encoder.blocks.{i}"),
-                        channels,
-                        i + 1,
-                    )
-                })
-                .collect::<Result<Vec<_>>>()?,
-            mfa: lin_pair(file, "speaker_encoder.mfa", channels * 3, channels)?,
-            asp_tdnn: lin_pair(file, "speaker_encoder.asp.tdnn", channels * 3, channels)?,
-            // The reference reads `asp.conv.*` and `fc.*` without the
-            // inner `.conv.` segment.
-            asp_conv: lin_direct(file, "speaker_encoder.asp.conv", channels, 1)?,
-            fc: lin_direct(file, "speaker_encoder.fc", channels * 2, config.hidden)?,
-            channels,
-            feat: channels,
-        };
+    pub fn load(file: &SafetensorsFile, mut config: PrefixConfig) -> Result<Self> {
+        let embed = "text_projector.embed.weight";
+        let positions = "text_position_embedding.embedding.weight";
+        config.text_vocab = table_rows(file, embed)?;
+        config.max_positions = table_rows(file, positions)?;
+        let speaker = SpeakerEncoder::load(file, config.cond_dim, config.hidden)?;
         Ok(Prefix {
-            text_embed: load_tensor(
-                file,
-                "text_projector.embed.weight",
-                &[config.text_vocab, config.text_embed_dim],
-            )?,
+            text_embed: load_tensor(file, embed, &[config.text_vocab, config.text_embed_dim])?,
             // The projector linears are plain [out, in] matrices.
             text_fc1: (
                 load_tensor(
@@ -175,11 +191,7 @@ impl Prefix {
                     &[config.hidden],
                 )?,
             ),
-            text_position: load_tensor(
-                file,
-                "text_position_embedding.embedding.weight",
-                &[config.max_positions, config.hidden],
-            )?,
+            text_position: load_tensor(file, positions, &[config.max_positions, config.hidden])?,
             config,
             speaker,
         })
@@ -190,6 +202,15 @@ impl Prefix {
     pub fn text_emb(&self, ids: &[i32]) -> Result<Vec<f32>> {
         let hidden = self.config.hidden;
         let width = self.config.text_embed_dim;
+        if ids.len() > self.config.max_positions {
+            return Err(SpeechError::Input {
+                why: format!(
+                    "{} text tokens exceed the {} text positions",
+                    ids.len(),
+                    self.config.max_positions
+                ),
+            });
+        }
         let mut out = Vec::with_capacity(ids.len() * hidden);
         for (position, &id) in ids.iter().enumerate() {
             let row = usize::try_from(id).map_err(|_| SpeechError::Input {
@@ -231,71 +252,116 @@ impl Prefix {
 
     /// `cond_emb`: the w2v condition vector `[frames, cond_dim]` ->
     /// `[1, hidden]`.
-    pub fn cond_emb(&self, cond: &[f32], frames: usize) -> Vec<f32> {
-        self.speaker.forward(cond, frames)
+    pub fn cond_emb(&self, cond: &[f32], frames: usize) -> Result<Vec<f32>> {
+        let least = self.speaker.min_frames;
+        if frames < least || cond.len() != frames * self.config.cond_dim {
+            return Err(SpeechError::Input {
+                why: format!(
+                    "the speaker encoder needs at least {least} frames of {} values, got {frames} frames and {} values",
+                    self.config.cond_dim,
+                    cond.len()
+                ),
+            });
+        }
+        Ok(self.speaker.forward(cond, frames))
     }
 }
 
-fn lin_direct(
-    file: &SafetensorsFile,
-    name: &str,
-    input: usize,
-    output: usize,
-) -> Result<(Vec<f32>, Vec<f32>)> {
-    Ok((
-        load_tensor(file, &format!("{name}.weight"), &[output, input, 1])?,
-        load_tensor(file, &format!("{name}.bias"), &[output])?,
-    ))
+/// Row count of a `[rows, width]` table. [`load_tensor`] still checks the
+/// full shape.
+pub(super) fn table_rows(file: &SafetensorsFile, name: &str) -> Result<usize> {
+    let shape = shape_of(file, name)?;
+    shape.first().copied().ok_or_else(|| SpeechError::Tensor {
+        name: name.to_owned(),
+        why: "expected a table, got a scalar".into(),
+    })
 }
 
-fn lin_pair(
+pub(super) fn shape_of<'a>(file: &'a SafetensorsFile, name: &str) -> Result<&'a [usize]> {
+    let descriptor = file.descriptor(name).ok_or_else(|| SpeechError::Tensor {
+        name: name.to_owned(),
+        why: "tensor is missing".into(),
+    })?;
+    Ok(&descriptor.shape)
+}
+
+/// Loads `{name}.weight [output, input, kernel]` and its bias. `input` and
+/// `output` are what the surrounding layers require; `None` takes the
+/// output width from the file.
+fn conv(file: &SafetensorsFile, name: &str, input: usize, output: Option<usize>) -> Result<Conv> {
+    let weight = format!("{name}.weight");
+    let (rows, kernel) = match *shape_of(file, &weight)? {
+        [rows, _, kernel] => (rows, kernel),
+        ref shape => {
+            return Err(SpeechError::Tensor {
+                name: weight,
+                why: format!("expected [out, in, kernel], got {shape:?}"),
+            })
+        }
+    };
+    // An even kernel has no symmetric 'same' padding.
+    if rows == 0 || kernel % 2 == 0 {
+        return Err(SpeechError::Tensor {
+            name: weight,
+            why: format!("unsupported conv geometry: {rows} outputs, kernel {kernel}"),
+        });
+    }
+    let output = output.unwrap_or(rows);
+    Ok(Conv {
+        weight: load_tensor(file, &weight, &[output, input, kernel])?,
+        bias: load_tensor(file, &format!("{name}.bias"), &[output])?,
+        input,
+        output,
+        kernel,
+    })
+}
+
+/// [`conv`] for a layer that sees one time step, where only kernel 1 is
+/// defined.
+fn conv_k1(
     file: &SafetensorsFile,
     name: &str,
     input: usize,
-    output: usize,
-) -> Result<(Vec<f32>, Vec<f32>)> {
-    Ok((
-        load_tensor(file, &format!("{name}.conv.weight"), &[output, input, 1])?,
-        load_tensor(file, &format!("{name}.conv.bias"), &[output])?,
-    ))
+    output: Option<usize>,
+) -> Result<Conv> {
+    let conv = conv(file, name, input, output)?;
+    if conv.kernel != 1 {
+        return Err(SpeechError::Tensor {
+            name: format!("{name}.weight"),
+            why: format!("expected kernel 1, got {}", conv.kernel),
+        });
+    }
+    Ok(conv)
 }
 
 fn load_se_res2net(
     file: &SafetensorsFile,
     prefix: &str,
     channels: usize,
-    _dilation: usize,
+    dilation: usize,
 ) -> Result<SeRes2NetBlock> {
-    let scale = 8;
+    let chunk = channels / RES2NET_SCALE;
+    let wide = Some(channels);
+    // The SE convs keep their weights without the inner `.conv.` segment
+    // (reference `g(p + ".conv1.weight")`).
+    let se_conv1 = conv_k1(file, &format!("{prefix}.se_block.conv1"), channels, None)?;
     Ok(SeRes2NetBlock {
-        tdnn1: lin_pair(file, &format!("{prefix}.tdnn1"), channels, channels)?,
-        res2net: (0..scale - 1)
+        tdnn1: conv(file, &format!("{prefix}.tdnn1.conv"), channels, wide)?,
+        res2net: (0..RES2NET_SCALE - 1)
             .map(|i| {
-                lin_pair(
-                    file,
-                    &format!("{prefix}.res2net_block.blocks.{i}"),
-                    channels / scale,
-                    channels / scale,
-                )
+                let name = format!("{prefix}.res2net_block.blocks.{i}.conv");
+                conv(file, &name, chunk, Some(chunk))
             })
             .collect::<Result<Vec<_>>>()?,
-        tdnn2: lin_pair(file, &format!("{prefix}.tdnn2"), channels, channels)?,
-        // The SE convs read their weights without the inner .conv.
-        // segment (reference `g(p + ".conv1.weight")`).
-        se_conv1: lin_direct(
-            file,
-            &format!("{prefix}.se_block.conv1"),
-            channels,
-            channels,
-        )?,
-        se_conv2: lin_direct(
+        tdnn2: conv(file, &format!("{prefix}.tdnn2.conv"), channels, wide)?,
+        se_conv2: conv_k1(
             file,
             &format!("{prefix}.se_block.conv2"),
-            channels,
-            channels,
+            se_conv1.output,
+            wide,
         )?,
-        channels,
-        scale,
+        se_conv1,
+        dilation,
     })
 }
 
@@ -304,36 +370,71 @@ fn sigmoid(x: f32) -> f32 {
 }
 
 impl SpeakerEncoder {
+    fn load(file: &SafetensorsFile, cond_dim: usize, hidden: usize) -> Result<Self> {
+        let blocks0 = conv(file, "speaker_encoder.blocks.0.conv", cond_dim, None)?;
+        let channels = blocks0.output;
+        if channels % RES2NET_SCALE != 0 {
+            return Err(SpeechError::Tensor {
+                name: "speaker_encoder.blocks.0.conv.weight".into(),
+                why: format!("{channels} channels do not split into {RES2NET_SCALE} chunks"),
+            });
+        }
+        let blocks = (1..4)
+            .map(|i| {
+                let prefix = format!("speaker_encoder.blocks.{i}");
+                load_se_res2net(file, &prefix, channels, i + 1)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let mfa = conv(file, "speaker_encoder.mfa.conv", channels * 3, None)?;
+        let pooled = mfa.output;
+        let asp_tdnn = conv(file, "speaker_encoder.asp.tdnn.conv", pooled * 3, None)?;
+        // `asp.conv` and `fc` also have no inner `.conv.` segment. One
+        // attention row per channel, or a single row shared by all, which
+        // the reference broadcasts.
+        let asp_conv = conv(file, "speaker_encoder.asp.conv", asp_tdnn.output, None)?;
+        if asp_conv.output != pooled && asp_conv.output != 1 {
+            return Err(SpeechError::Tensor {
+                name: "speaker_encoder.asp.conv.weight".into(),
+                why: format!("{} attention rows for {pooled} channels", asp_conv.output),
+            });
+        }
+        let fc = conv_k1(file, "speaker_encoder.fc", pooled * 2, Some(hidden))?;
+
+        // A reflect pad needs more frames than its own width.
+        let mut pad = 0;
+        for (conv, dilation) in [(&blocks0, 1), (&mfa, 1), (&asp_tdnn, 1), (&asp_conv, 1)]
+            .into_iter()
+            .chain(blocks.iter().flat_map(|block| {
+                let chain = block.res2net.iter().map(|conv| (conv, block.dilation));
+                chain.chain([(&block.tdnn1, 1), (&block.tdnn2, 1)])
+            }))
+        {
+            pad = pad.max(dilation * (conv.kernel - 1) / 2);
+        }
+        Ok(SpeakerEncoder {
+            blocks0,
+            blocks,
+            mfa,
+            asp_tdnn,
+            asp_conv,
+            fc,
+            min_frames: pad + 1,
+        })
+    }
+
     /// `[frames, cond]` -> `[1, hidden]`: block-0 TDNN, three
     /// SE-Res2Net blocks, MFA, attentive statistics pooling, fc.
     fn forward(&self, cond: &[f32], frames: usize) -> Vec<f32> {
         let pooled = self.attentive_pool(&self.mfa_stage(cond, frames), frames);
-        crate::ops::linear(
-            &pooled,
-            &self.fc.0,
-            Some(&self.fc.1),
-            1,
-            self.channels * 2,
-            self.feat,
-        )
+        self.fc.forward(&pooled, 1, 1)
     }
 
     fn mfa_stage(&self, cond: &[f32], frames: usize) -> Vec<f32> {
-        let c = self.channels;
-        let mut x = conv_same(
-            cond,
-            &self.blocks0.0,
-            Some(&self.blocks0.1),
-            frames,
-            c,
-            c,
-            1,
-            1,
-        );
-        relu(&mut x);
+        let c = self.blocks0.output;
+        let mut x = self.blocks0.tdnn(cond, frames, 1);
         let mut feats: Vec<Vec<f32>> = Vec::new();
-        for (index, block) in self.blocks.iter().enumerate() {
-            x = se_res2net_forward(block, &x, frames, index + 2);
+        for block in &self.blocks {
+            x = se_res2net_forward(block, &x, frames);
             feats.push(x.clone());
         }
         // mx.concatenate(feats, axis=2): per-frame channel concat
@@ -345,23 +446,12 @@ impl SpeakerEncoder {
                     .copy_from_slice(&feat[t * c..(t + 1) * c]);
             }
         }
-        let mut x = conv_same(
-            &concat,
-            &self.mfa.0,
-            Some(&self.mfa.1),
-            frames,
-            c * 3,
-            c,
-            1,
-            1,
-        );
-        relu(&mut x);
-        x
+        self.mfa.tdnn(&concat, frames, 1)
     }
 
     /// `_asp` + the fc input: attentive statistics pooling over time.
     fn attentive_pool(&self, x: &[f32], frames: usize) -> Vec<f32> {
-        let c = self.channels;
+        let c = self.mfa.output;
         // First-pass mean/std with uniform weights.
         let mut means = vec![0.0f32; c];
         for t in 0..frames {
@@ -388,57 +478,41 @@ impl SpeakerEncoder {
                 att_in[t * c * 3 + 2 * c + d] = stds[d];
             }
         }
-        let mut att = conv_same(
-            &att_in,
-            &self.asp_tdnn.0,
-            Some(&self.asp_tdnn.1),
-            frames,
-            c * 3,
-            c,
-            1,
-            1,
-        );
         // `_tdnn` ends in relu; the reference then takes the tanh.
-        relu(&mut att);
+        let mut att = self.asp_tdnn.tdnn(&att_in, frames, 1);
         for value in &mut att {
             *value = value.tanh();
         }
-        let mut att = conv_same(
-            &att,
-            &self.asp_conv.0,
-            Some(&self.asp_conv.1),
-            frames,
-            c,
-            1,
-            1,
-            1,
-        );
-        // Softmax over time.
-        let mut max = f32::NEG_INFINITY;
-        for &value in &att[..frames] {
-            max = max.max(value);
+        let mut att = self.asp_conv.forward(&att, frames, 1);
+        // Softmax over time, one row of `width` attention channels at a
+        // time.
+        let width = self.asp_conv.output;
+        for a in 0..width {
+            let column = || (0..frames).map(move |t| t * width + a);
+            let max = column().fold(f32::NEG_INFINITY, |max, i| max.max(att[i]));
+            let mut sum = 0.0f32;
+            for i in column() {
+                att[i] = (att[i] - max).exp();
+                sum += att[i];
+            }
+            for i in column() {
+                att[i] /= sum;
+            }
         }
-        let mut sum = 0.0f32;
-        for value in &mut att[..frames] {
-            let w = (*value - max).exp();
-            *value = w;
-            sum += w;
-        }
-        for value in &mut att[..frames] {
-            *value /= sum;
-        }
+        // A single attention row serves every channel.
+        let weight = |t: usize, d: usize| att[t * width + d % width];
         let mut mean = vec![0.0f32; c];
         let mut std = vec![0.0f32; c];
         for t in 0..frames {
             for d in 0..c {
-                mean[d] += att[t] * x[t * c + d];
+                mean[d] += weight(t, d) * x[t * c + d];
             }
         }
         for d in 0..c {
             let mut var = 0.0f32;
             for t in 0..frames {
                 let diff = x[t * c + d] - mean[d];
-                var += att[t] * diff * diff;
+                var += weight(t, d) * diff * diff;
             }
             std[d] = var.max(1e-12).sqrt();
         }
@@ -453,9 +527,9 @@ impl SpeakerEncoder {
 /// (`_res2net`): chunk 0 passes through, chunk 1 runs the first conv
 /// without the running add, chunks 2+ add the previous output before
 /// their conv.
-fn res2net_chain(block: &SeRes2NetBlock, h: &[f32], frames: usize, dilation: usize) -> Vec<f32> {
-    let c = block.channels;
-    let scale = block.scale;
+fn res2net_chain(block: &SeRes2NetBlock, h: &[f32], frames: usize) -> Vec<f32> {
+    let c = block.tdnn1.output;
+    let scale = RES2NET_SCALE;
     let sc = c / scale;
     let chunks: Vec<Vec<f32>> = (0..scale)
         .map(|i| {
@@ -472,7 +546,6 @@ fn res2net_chain(block: &SeRes2NetBlock, h: &[f32], frames: usize, dilation: usi
         let out = if i == 0 {
             chunks[0].clone()
         } else {
-            let (w, b) = &block.res2net[i - 1];
             let mut input = chunks[i].clone();
             if i > 1 {
                 if let Some(prev) = &prev {
@@ -481,9 +554,7 @@ fn res2net_chain(block: &SeRes2NetBlock, h: &[f32], frames: usize, dilation: usi
                     }
                 }
             }
-            let mut out = conv_same(&input, w, Some(b), frames, sc, sc, 1, dilation);
-            relu(&mut out);
-            out
+            block.res2net[i - 1].tdnn(&input, frames, block.dilation)
         };
         prev = Some(out.clone());
         outs.push(out);
@@ -497,19 +568,11 @@ fn res2net_chain(block: &SeRes2NetBlock, h: &[f32], frames: usize, dilation: usi
     out
 }
 
-fn se_res2net_forward(
-    block: &SeRes2NetBlock,
-    x: &[f32],
-    frames: usize,
-    dilation: usize,
-) -> Vec<f32> {
-    let c = block.channels;
-    let mut h = conv_same(x, &block.tdnn1.0, Some(&block.tdnn1.1), frames, c, c, 1, 1);
-    relu(&mut h);
-    let h = res2net_chain(block, &h, frames, dilation);
-    let mut h = conv_same(&h, &block.tdnn2.0, Some(&block.tdnn2.1), frames, c, c, 1, 1);
-    // `_tdnn` ends in relu.
-    relu(&mut h);
+fn se_res2net_forward(block: &SeRes2NetBlock, x: &[f32], frames: usize) -> Vec<f32> {
+    let c = block.tdnn2.output;
+    let h = block.tdnn1.tdnn(x, frames, 1);
+    let h = res2net_chain(block, &h, frames);
+    let mut h = block.tdnn2.tdnn(&h, frames, 1);
     // SE block over time-mean context.
     let mut context = vec![0.0f32; c];
     for t in 0..frames {
@@ -517,27 +580,8 @@ fn se_res2net_forward(
             context[d] += h[t * c + d] / frames as f32;
         }
     }
-    let mut s = conv_same(
-        &context,
-        &block.se_conv1.0,
-        Some(&block.se_conv1.1),
-        1,
-        c,
-        c,
-        1,
-        1,
-    );
-    relu(&mut s);
-    let s = conv_same(
-        &s,
-        &block.se_conv2.0,
-        Some(&block.se_conv2.1),
-        1,
-        c,
-        c,
-        1,
-        1,
-    );
+    let s = block.se_conv1.tdnn(&context, 1, 1);
+    let s = block.se_conv2.forward(&s, 1, 1);
     for (d, value) in s.iter().enumerate() {
         let gate = sigmoid(*value);
         for t in 0..frames {

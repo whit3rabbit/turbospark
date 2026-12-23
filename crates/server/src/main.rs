@@ -235,7 +235,7 @@ fn open_real_encoder_model(
     }
     let model = turbospark_server::open_embedding_model(&dir, model_arg.to_string())?;
     apply_max_queued(args, model.as_ref());
-    eprintln!("embedding model open ({model_arg})");
+    eprintln!("embedding model open ({})", model.model_id());
     Ok(model)
 }
 

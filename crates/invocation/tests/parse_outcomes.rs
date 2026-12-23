@@ -5,8 +5,9 @@
 
 use foundation::runtime_config::{ALLOWED_CACHE_SLOTS, ALLOWED_CHUNK_SIZES, DEFAULT_CHUNK_SIZE};
 use turbospark_invocation::{
-    parse, ExpertCacheSlots, ExpertResidency, InvocationRequest, KvBits, MaxContext, Mode,
-    ParseOutcome, PowerProfile, PrefillChunk, ReasoningEffort, Speculation,
+    parse, ExpertCacheSlots, ExpertResidency, InvocationRequest, KvBits, LoadGuard, MaxContext,
+    Mode, ParseOutcome, PowerProfile, PrefillChunk, ReasoningEffort, Speculation,
+    SpeculativeDrafter,
 };
 
 fn tok(items: &[&str]) -> Vec<String> {
@@ -163,6 +164,7 @@ fn expert_residency_round_trips_and_defaults_to_auto() {
         ("auto", ExpertResidency::Auto),
         ("streamed", ExpertResidency::Streamed),
         ("mapped", ExpertResidency::Mapped),
+        ("resident", ExpertResidency::Resident),
     ] {
         let req = expect_success(parse(&tok(&[
             "--model",
@@ -576,12 +578,14 @@ fn image_batch_is_a_valueless_flag() {
     let request = expect_success(parse(&tok(&[
         "--model",
         "m",
-        "--prompt",
-        "p",
+        "--messages-file",
+        "f.json",
         "--image-batch",
+        "--image",
+        "a.png",
     ])));
     assert!(request.image_batch);
-    assert!(request.images.is_empty());
+    assert_eq!(request.images, vec!["a.png"]);
 }
 
 #[test]
@@ -716,4 +720,70 @@ fn steering_knob_pairs_by_index_and_extends_by_last() {
     // Index past the end extends by the LAST value, never wraps.
     assert_eq!(steering_knob(&knobs, 5), Some(30.0));
     assert_eq!(steering_knob::<f32>(&[], 0), None);
+}
+
+#[test]
+fn every_speculative_drafter_spelling_selects_its_own_drafter() {
+    for (spelling, expected) in [
+        ("auto", SpeculativeDrafter::Auto),
+        ("mtp", SpeculativeDrafter::Mtp),
+        ("dflash", SpeculativeDrafter::Dflash),
+        ("dflash2", SpeculativeDrafter::Dflash2),
+    ] {
+        let req = expect_success(parse(&tok(&[
+            "--model",
+            "m",
+            "--prompt",
+            "hi",
+            "--speculative-drafter",
+            spelling,
+        ])));
+        assert_eq!(req.speculative_drafter, expected, "{spelling}");
+    }
+}
+
+/// The tier words and a bare byte count share one flag.
+#[test]
+fn every_load_guard_spelling_selects_its_own_tier() {
+    for (spelling, expected) in [
+        ("off", LoadGuard::Off),
+        ("relaxed", LoadGuard::Relaxed),
+        ("balanced", LoadGuard::Balanced),
+        ("strict", LoadGuard::Strict),
+        ("8589934592", LoadGuard::Custom(8_589_934_592)),
+    ] {
+        let req = expect_success(parse(&tok(&[
+            "--model",
+            "m",
+            "--prompt",
+            "hi",
+            "--load-guard",
+            spelling,
+        ])));
+        assert_eq!(req.load_guard, expected, "{spelling}");
+    }
+}
+
+#[test]
+fn min_auto_context_takes_zero_and_any_count() {
+    for (spelling, expected) in [("0", 0), ("16384", 16_384)] {
+        let req = expect_success(parse(&tok(&[
+            "--model",
+            "m",
+            "--prompt",
+            "hi",
+            "--min-auto-context",
+            spelling,
+        ])));
+        assert_eq!(req.min_auto_context, expected);
+    }
+}
+
+/// `-` is stdin, and it is a value here rather than an option.
+#[test]
+fn humanize_file_selects_its_own_mode() {
+    for path in ["draft.txt", "-"] {
+        let req = expect_success(parse(&tok(&["--model", "m", "--humanize-file", path])));
+        assert_eq!(req.mode, Mode::HumanizeFile(path.to_string()));
+    }
 }

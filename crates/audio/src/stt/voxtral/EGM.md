@@ -4,7 +4,7 @@
 Port of mlx-audio Voxtral Mini 3B speech understanding: a Whisper-large-v3 style audio tower (two k3 convs, learned positions, GELU transformer), a 4-frame merge plus two-layer projector, and a Mistral text decoder reused from the Qwen3-ASR module. The caller supplies the fixed prompt token ids; audio embeddings overwrite the audio-token positions, then greedy decoding runs on CPU in f32.
 
 ## Interface
-- `Voxtral` with `load`, `profile`, `config`, `transcribe(samples, prompt_ids)` [mod.rs:Voxtral]
+- `Voxtral` with `load`, `profile`, `config`, `transcribe(samples, prompt_ids)`, `transcribe_with_max_tokens(samples, prompt_ids, max_tokens)`, both returning `VoxtralTranscription` (`text`, `token_ids`, `truncated`; defined in `stt::voxtral_realtime`) [mod.rs:Voxtral]
 - `VoxtralProfile` and pinned `VOXTRAL_MINI_3B_BF16` [mod.rs:VOXTRAL_MINI_3B_BF16]
 - `VoxtralConfig` with `from_json` [mod.rs:VoxtralConfig]
 - `compute_features(samples)` returning `(mel, frames)` [mod.rs:compute_features]
@@ -18,9 +18,10 @@ Port of mlx-audio Voxtral Mini 3B speech understanding: a Whisper-large-v3 style
 - Frontend: 400-point FFT, hop 160, Hann, Slaney 128 mels, trailing STFT frame dropped, peak-8 floor, `(x+4)/4` [mod.rs:compute_features]
 - `audio_tower.embed_positions.weight` must be `[1500, d_model]` (TOWER_POSITION_ROWS); forward errors if it is shorter than the conv output length [mod.rs:AudioTower::validate_positions] [mod.rs:AudioTower::forward]
 - Conv weights accept `[out, 3, in]` (MLX, transposed at load) or `[out, in, 3]`; other shapes error [mod.rs:AudioTower::load_conv]
-- Linear loads check `[output, input]` shape; projectors must carry no bias [mod.rs:Linear::load] [mod.rs:Voxtral::load]
+- Audio `num_attention_heads` must divide `hidden_size` and `intermediate_size` must be 4 times it (the merged projector input) [mod.rs:VoxtralConfig::from_json]
+- Linear loads, projectors included, check `[output, input]` shape; projectors must carry no bias [mod.rs:Linear::load] [mod.rs:Voxtral::load]
 - Tower output steps must divide by 4 (FRAMES_PER_MERGE) and the prompt must contain exactly `groups` audio-token ids, else `SpeechError::Input` [mod.rs:Voxtral::transcribe]
-- Decoding is greedy, capped at 128 tokens, stops on token id <= 2; no max_tokens parameter [mod.rs:Voxtral::transcribe]
+- Decoding is greedy and stops on token id 2, 4 or 11 (the reference's set) or at `max_tokens` (`transcribe` uses upstream's 128, which dense speech in one 30 s window can exceed); `truncated` reports a budget stop [mod.rs:greedy_ids]
 - `Voxtral::transcribe` refuses empty and non-finite audio with `SpeechError::Input` [mod.rs:validate_samples]; the public `compute_features` itself does not check (callers using it directly must)
 - Audio tower attention applies no mask and no RoPE; query is pre-scaled [mod.rs:AudioAttention::forward]
 

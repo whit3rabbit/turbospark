@@ -20,11 +20,18 @@ pub(super) enum HarmonyChannel {
 /// on cannot express it, and reusing the Gemma arm would open a channel label
 /// on the first `<|channel|>` and never close it, swallowing the whole reply.
 pub(super) enum HarmonyState {
-    /// Before the first `<|channel|>`. Text passes through as content, so a
-    /// model that never emits the frame is reported rather than silenced.
+    /// The very start of the turn. The prompt ended in `<|start|>assistant`,
+    /// so the first text can be the rest of that role section, a call's
+    /// ` to=functions.NAME`. It waits in `held_text` until it is known to be
+    /// one or not.
+    Opening,
+    /// Before the first `<|channel|>`, once the text is known to be a reply.
+    /// It passes through as content, so a model that never emits the frame is
+    /// reported rather than silenced.
     Unframed,
-    /// Inside a header, accumulating its text.
-    Header,
+    /// Inside a header, accumulating its text. Carries the tool the role
+    /// section before it named, if any.
+    Header { role_recipient: Option<String> },
     /// Inside a message body.
     Body(HarmonyChannel),
     /// Inside the body of a message whose header named a tool. The body is raw
@@ -37,19 +44,25 @@ pub(super) enum HarmonyState {
     /// set, and `run_raw_completion` breaks before the progress callback, so the
     /// decoder never sees the token that terminates the thing it is parsing.
     Tool { name: String, body: String },
-    /// After `<|end|>` and before the next `<|channel|>`. Everything here is
-    /// dropped: what falls in this gap is the `<|start|>assistant` that opens
-    /// the next message, and passing it through would emit the bare word
-    /// "assistant" into the reply.
-    Between,
+    /// After `<|end|>` and before the next `<|channel|>`. Nothing here is
+    /// emitted: what falls in this gap is the `<|start|>assistant` that opens
+    /// the next message, and passing it through would put the bare word
+    /// "assistant" into the reply. It is kept because a call can name its
+    /// recipient there.
+    Between(String),
 }
+
+/// Longest role section worth reading. A function name is at most 64 bytes, so
+/// a real ` to=functions.NAME` is far shorter, and opening text longer than
+/// this is a reply.
+const MAXIMUM_ROLE_BYTES: usize = 256;
 
 impl HarmonyState {
     /// Removes an open tool span and returns its `(name, body)`, leaving the
     /// machine between messages. `None` for every other state, which is left
     /// untouched.
     pub(super) fn take_tool(&mut self) -> Option<(String, String)> {
-        match std::mem::replace(self, HarmonyState::Between) {
+        match std::mem::replace(self, HarmonyState::Between(String::new())) {
             HarmonyState::Tool { name, body } => Some((name, body)),
             other => {
                 *self = other;
@@ -90,22 +103,44 @@ const FUNCTIONS_NAMESPACE: &str = "functions.";
 /// reasoning is visible in the wrong place, while one misreported as the
 /// answer corrupts the reply.
 ///
-/// THE RECIPIENT IS ONLY EVER READ OFF THIS HEADER. Harmony also allows a
-/// `to=` after the role in a `<|start|>` header, but that form addresses a
-/// message TO the assistant (a tool's response), not a call FROM it, so a
-/// generation never contains one.
+/// The recipient can also sit in the role section before `<|channel|>`, and
+/// `gpt-oss`'s own template renders every prior call that way
+/// (`<|start|>assistant to=functions.NAME<|channel|>commentary json`), so the
+/// model does write it. [`role_recipient`] reads that form; one named here
+/// wins.
 pub(super) fn parse_header(header: &str) -> HarmonyHeader {
     let mut words = header.split_whitespace();
     let channel = match words.next() {
         Some("final") => HarmonyChannel::Final,
         _ => HarmonyChannel::Reasoning,
     };
-    let recipient = header
-        .split_whitespace()
+    HarmonyHeader {
+        channel,
+        recipient: role_recipient(header),
+    }
+}
+
+/// The function name a `to=functions.NAME` word in `text` names, if any.
+fn role_recipient(text: &str) -> Option<String> {
+    text.split_whitespace()
         .find_map(|w| w.strip_prefix("to="))
         .and_then(|to| to.strip_prefix(FUNCTIONS_NAMESPACE))
-        .map(str::to_string);
-    HarmonyHeader { channel, recipient }
+        .map(str::to_string)
+}
+
+/// Whether the turn's opening text is, or could still grow into, one
+/// ` to=RECIPIENT` word and nothing else.
+fn may_be_recipient(text: &str) -> bool {
+    let word = text.trim();
+    text.len() <= MAXIMUM_ROLE_BYTES
+        && ("to=".starts_with(word)
+            || (word.starts_with("to=") && !word.contains(char::is_whitespace)))
+}
+
+/// A failed call as text. The name sits in the frame's header, so the body on
+/// its own would not say which tool it was for.
+fn span_text(name: &str, body: &str) -> String {
+    format!("to={FUNCTIONS_NAMESPACE}{name} {body}")
 }
 
 use super::StructuredAssistantDecoder;
@@ -162,44 +197,68 @@ impl<'a> StructuredAssistantDecoder<'a> {
     ) -> Result<Vec<StructuredAssistantEvent>, ToolCallParserError> {
         if token_id == self.tokenizer.channel_start_id {
             self.label.clear();
-            self.harmony = HarmonyState::Header;
-            return Ok(Vec::new());
+            let (role_recipient, released) = self.close_role_section();
+            self.harmony = HarmonyState::Header { role_recipient };
+            return Ok(released);
         }
         if token_id == self.tokenizer.message_start_id {
+            let (role_recipient, released) = self.close_role_section();
             let header = parse_header(&self.label);
             self.label.clear();
-            self.harmony = match header.recipient.filter(|n| self.accepts_tool(n)) {
+            let recipient = header
+                .recipient
+                .filter(|n| self.accepts_tool(n))
+                .or_else(|| role_recipient.filter(|n| self.accepts_tool(n)));
+            self.harmony = match recipient {
                 Some(name) => HarmonyState::Tool {
                     name,
                     body: String::new(),
                 },
                 None => HarmonyState::Body(header.channel),
             };
-            return Ok(Vec::new());
+            return Ok(released);
         }
         if token_id == self.tokenizer.message_end_id {
             // A tool body closed by `<|end|>` rather than by `<|call|>` is
             // still a complete call. Reachable only from a model that framed
             // one that way; the emit path is shared with `finish` so the two
             // cannot drift.
-            let events = self.close_harmony_tool()?;
-            self.harmony = HarmonyState::Between;
+            let mut events = self.close_harmony_tool()?;
+            // Opening text a message ended without ever framing is a reply.
+            // Left held, it would come out after the messages that follow.
+            events.extend(self.drain());
+            self.harmony = HarmonyState::Between(String::new());
             return Ok(events);
         }
         Ok(match &mut self.harmony {
-            HarmonyState::Header => {
+            HarmonyState::Opening => {
+                self.held_text.push_str(delta);
+                if may_be_recipient(&self.held_text) {
+                    return Ok(Vec::new());
+                }
+                self.harmony = HarmonyState::Unframed;
+                self.drain()
+            }
+            HarmonyState::Header { .. } => {
                 self.label.push_str(delta);
                 Vec::new()
             }
-            HarmonyState::Tool { body, .. } => {
+            HarmonyState::Tool { name, body } => {
+                // Checked before the push: the caller prints the delta that
+                // tripped the limit, so the released span must not hold it.
+                if body.len() + delta.len() > crate::tool_call::MAXIMUM_BYTES {
+                    let span = span_text(name, body);
+                    return Err(self.fail_text_span(span, ToolCallParserError::Oversized));
+                }
                 body.push_str(delta);
-                if body.len() > crate::tool_call::MAXIMUM_BYTES {
-                    self.failed = true;
-                    return Err(ToolCallParserError::Oversized);
+                Vec::new()
+            }
+            HarmonyState::Between(role) => {
+                if role.len() <= MAXIMUM_ROLE_BYTES {
+                    role.push_str(delta);
                 }
                 Vec::new()
             }
-            HarmonyState::Between => Vec::new(),
             HarmonyState::Body(_) | HarmonyState::Unframed if delta.is_empty() => Vec::new(),
             HarmonyState::Body(HarmonyChannel::Reasoning) => {
                 vec![StructuredAssistantEvent::Reasoning(delta.to_string())]
@@ -208,6 +267,21 @@ impl<'a> StructuredAssistantDecoder<'a> {
                 vec![StructuredAssistantEvent::Content(delta.to_string())]
             }
         })
+    }
+
+    /// Ends the role section in front of a frame token: the tool it named, and
+    /// any held opening text that turned out not to be a recipient.
+    fn close_role_section(&mut self) -> (Option<String>, Vec<StructuredAssistantEvent>) {
+        match &mut self.harmony {
+            HarmonyState::Header { role_recipient } => (role_recipient.take(), Vec::new()),
+            HarmonyState::Between(role) => (role_recipient(role), Vec::new()),
+            HarmonyState::Opening if self.held_text.trim().starts_with("to=") => {
+                let role = std::mem::take(&mut self.held_text);
+                (role_recipient(&role), Vec::new())
+            }
+            HarmonyState::Opening => (None, self.drain()),
+            _ => (None, Vec::new()),
+        }
     }
 
     /// Whether a header's recipient names a tool this decoder may emit. The
@@ -237,8 +311,8 @@ impl<'a> StructuredAssistantDecoder<'a> {
             // malformed call rather than a call with odd arguments.
             Ok(value @ JsonValue::Object(_)) => value,
             _ => {
-                self.failed = true;
-                return Err(ToolCallParserError::Malformed);
+                let span = span_text(&name, &body);
+                return Err(self.fail_text_span(span, ToolCallParserError::Malformed));
             }
         };
         let call = ParsedToolCall {

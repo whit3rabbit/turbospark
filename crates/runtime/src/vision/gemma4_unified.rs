@@ -309,7 +309,7 @@ impl Gemma4UnifiedEmbedder {
                 out,
             )
             .map_err(e)?;
-            pass.commit_and_wait();
+            pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
             Ok::<_, RealForwardError>(gpu::read_buffer_f16(&t, 0, n * d.text_hidden))
         })?;
         if let Some(i) = rows_out.iter().position(|v| !v.is_finite()) {

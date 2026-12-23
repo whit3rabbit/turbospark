@@ -38,6 +38,8 @@ pub enum GgufRepackError {
     MissingTensor {
         name: String,
     },
+    /// The loader would refuse the manifest this file installs with.
+    Manifest(model_io::ModelError),
     Io {
         path: String,
         detail: String,
@@ -64,6 +66,7 @@ impl std::fmt::Display for GgufRepackError {
                 write!(f, "tensor {tensor}: {detail}")
             }
             GgufRepackError::MissingTensor { name } => write!(f, "missing tensor {name}"),
+            GgufRepackError::Manifest(e) => write!(f, "{e}"),
             GgufRepackError::Io { path, detail } => write!(f, "{path}: {detail}"),
         }
     }

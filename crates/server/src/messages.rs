@@ -43,9 +43,9 @@ use tokenizer::ReasoningEffort;
 
 use crate::guardrails::run_guarded;
 use crate::handler::{
-    merge_degradation, now_unix, plan, plan_for_count, reasoning_effort, request_id, status_for,
-    stream_turn, tool_names, AppState, GenError, Piece, Planned, QueuedTurn, ToolSet,
-    SSE_KEEP_ALIVE,
+    merge_degradation, now_unix, off_worker, plan_for_count, plan_off_worker, reasoning_effort,
+    request_id, status_for, stream_turn, tool_names, AppState, GenError, Piece, Planned,
+    QueuedTurn, ToolSet, SSE_KEEP_ALIVE,
 };
 use crate::response::{
     completion_chunk, completion_response, finish_reason_for, reasoning_delta, role_delta,
@@ -178,7 +178,20 @@ pub async fn messages(
         }
     };
 
-    let mut planned = match plan(&model, &openai) {
+    // Reserved before the plan, so a refused request costs no tokenizing, and
+    // before either branch: a streaming 200 cannot turn into a 429.
+    let ticket = match crate::queue::reserve(model.as_ref()) {
+        Ok(ticket) => ticket,
+        Err(crate::queue::QueueFull) => {
+            return crate::queue::with_retry_after(error_body(
+                StatusCode::TOO_MANY_REQUESTS,
+                ErrorType::RateLimitError,
+                crate::queue::QUEUE_FULL_MESSAGE.to_string(),
+            ))
+        }
+    };
+    let (openai, planned) = plan_off_worker(&model, openai).await;
+    let mut planned = match planned {
         Ok(p) => p,
         Err(e) => return error_body(StatusCode::BAD_REQUEST, ErrorType::InvalidRequestError, e),
     };
@@ -196,17 +209,6 @@ pub async fn messages(
         .unwrap_or_else(|_| model.default_reasoning());
     let streaming = request.stream.unwrap_or(false);
     let cancel = crate::cancel::new_cancel();
-    // Reserved before either branch: a streaming 200 cannot turn into a 429.
-    let ticket = match crate::queue::reserve(model.as_ref()) {
-        Ok(ticket) => ticket,
-        Err(crate::queue::QueueFull) => {
-            return crate::queue::with_retry_after(error_body(
-                StatusCode::TOO_MANY_REQUESTS,
-                ErrorType::RateLimitError,
-                crate::queue::QUEUE_FULL_MESSAGE.to_string(),
-            ))
-        }
-    };
     let mut response = if streaming {
         stream_response(
             model,
@@ -292,7 +294,8 @@ pub async fn count_tokens(
             )
         }
     };
-    let planned = match plan_for_count(&model, &openai) {
+    let planned = off_worker(move || plan_for_count(&model, &openai)).await;
+    let planned = match planned {
         Ok(p) => p,
         Err(e) => return error_body(StatusCode::BAD_REQUEST, ErrorType::InvalidRequestError, e),
     };

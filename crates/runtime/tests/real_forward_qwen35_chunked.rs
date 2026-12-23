@@ -418,13 +418,13 @@ fn an_image_free_map_reproduces_the_sequential_logits() {
     }
 }
 
-/// An open drafter is refused by name on the PLAIN entry point
-/// (`families/qwen/prefill.rs`'s header): only the priming entry point
-/// primes a drafter over the prompt, so silently prefilling through the
-/// plain one would leave the drafter's cache empty.
+/// A turn that does not speculate still prefills in chunks when the runner
+/// happens to have a drafter open (a server opens one for the turns that do).
+/// The chunk leaves the drafter unprimed, which only a speculative round
+/// would read, and that loop fills it through its own entry point.
 #[test]
-fn an_open_drafter_is_refused_by_name() {
-    let dir = temp_dir("drafter-refused");
+fn a_plain_chunk_is_served_with_a_drafter_open() {
+    let dir = temp_dir("drafter-open");
     turbospark_repack::build_synthetic_qwen_gdn_dense_install_with_mtp(
         &dir, VOCAB, LAYERS, "mtp-toy", 1,
     )
@@ -439,20 +439,17 @@ fn an_open_drafter_is_refused_by_name() {
     )
     .expect("install with a head opens with the head asked for");
     let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(runner.mtp_draft_depth(), 2, "the head is open");
 
-    assert!(
-        !runner.supports_chunked_prefill(),
-        "an install with an open drafter must not report chunked-prefill support"
-    );
-
-    let mut logits = vec![f16::from_f32(0.0); VOCAB as usize];
-    let err = runner
-        .prefill_chunk(&PROMPT, 0, &mut logits)
-        .expect_err("an open drafter must be refused by the chunked driver");
-    assert!(
-        err.to_string().contains("prefill_chunk_priming_drafter"),
-        "the refusal must name the reason; got {err}"
-    );
+    assert!(runner.supports_chunked_prefill());
+    let want = sequential_prefill(&mut runner, &PROMPT);
+    for chunk in [4usize, PROMPT.len()] {
+        assert_eq!(
+            chunked_prefill(&mut runner, &PROMPT, chunk),
+            want,
+            "chunks of {chunk}"
+        );
+    }
 }
 
 /// The MoE half (`qwenGdnMoe`) has its own driver since 2026-10-14

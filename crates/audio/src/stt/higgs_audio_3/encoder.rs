@@ -386,10 +386,11 @@ impl HiggsAudioEncoder {
         );
         ops::gelu_erf(&mut x);
         let t2 = x.len() / d;
-        if t2 == 0 || t2 > self.max_positions {
+        // One step would pool to zero rows.
+        if t2 < 2 || t2 > self.max_positions {
             return Err(SpeechError::Input {
                 why: format!(
-                    "conv frontend produced {t2} frames for {} learned positions",
+                    "conv frontend produced {t2} frames, need 2 to {}",
                     self.max_positions
                 ),
             });
@@ -587,6 +588,43 @@ pub(crate) fn log_mel_128(samples: &[f32]) -> Result<(Vec<f32>, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 201 to 479 samples give one or two mel frames, which pool to zero
+    /// rows; 480 is the first clip the projector can use.
+    #[test]
+    fn clips_that_pool_to_no_rows_are_refused() {
+        use crate::stt::ramp_checkpoint::{ramp, ramp_checkpoint};
+        let mut tensors = vec![
+            ("audio_tower.embed_positions.weight".to_owned(), vec![10, 4]),
+            ("audio_tower.layer_norm.weight".to_owned(), vec![4]),
+            ("audio_tower.layer_norm.bias".to_owned(), vec![4]),
+        ];
+        let mut affine = |name: &str, shape: Vec<usize>| {
+            tensors.push((format!("{name}.bias"), vec![shape[0]]));
+            tensors.push((format!("{name}.weight"), shape));
+        };
+        affine("audio_tower.conv1", vec![4, 128, 3]);
+        affine("audio_tower.conv2", vec![4, 4, 3]);
+        affine("audio_encoder_proj.temporal", vec![4, 1, 3]);
+        affine("audio_encoder_proj.linear1", vec![6, 4]);
+        affine("audio_encoder_proj.linear2", vec![5, 6]);
+        let files = [ramp_checkpoint(&tensors)];
+        let encoder = HiggsAudioEncoder::load(&files, 0, 1, 4, 4, 128, 10).unwrap();
+        let projector = FeatureProjector::load(&files, 4, 6, 5).unwrap();
+        let rows = |samples: usize| {
+            let (features, frames) = log_mel_128(&ramp("input", samples)).unwrap();
+            encoder
+                .forward(&features, frames)
+                .map(|pooled| projector.forward(&pooled, pooled.len() / 4).len() / 5)
+        };
+        for samples in [201, 479] {
+            assert!(
+                matches!(rows(samples), Err(SpeechError::Input { .. })),
+                "{samples} samples"
+            );
+        }
+        assert_eq!(rows(480).unwrap(), 1);
+    }
 
     #[test]
     fn symmetric_hann_matches_the_reference_endpoints() {

@@ -448,17 +448,14 @@ fn base_from_rounds(
     width: u64,
     flags: &str,
     kv: Option<u64>,
+    source: &str,
     phase: Option<&str>,
 ) -> Result<Base, String> {
     let recs = open(experiment)?.of_kind("round_cost")?;
     let mut vals = Vec::new();
-    for r in &recs {
-        if r["eligible"] != true || r["flags"] != flags || r["width"].as_u64() != Some(width) {
-            continue;
-        }
-        if kv.is_some_and(|k| r["kv_bucket"].as_u64() != Some(k)) {
-            continue;
-        }
+    for r in crate::round_cost::select(&recs, flags, kv, Some(width), source)
+        .map_err(|e| format!("{experiment}: {e}"))?
+    {
         let v = match phase {
             Some(p) => r["phases"][p].as_f64(),
             None => r["ms_per_round"].as_f64(),
@@ -596,6 +593,7 @@ pub fn project_cmd(mut args: Args) -> Result<CmdOutput, String> {
         .map(|v| v.parse())
         .transpose()
         .map_err(|_| "--kv N".to_string())?;
+    let round_source = args.take("--round-source")?.unwrap_or_default();
     let phase = args.take("--phase")?;
     let dispatches: i64 = args.parsed("--dispatches", 0)?;
     let us_flag: Option<f64> = args
@@ -648,7 +646,7 @@ pub fn project_cmd(mut args: Args) -> Result<CmdOutput, String> {
             if width == 0 {
                 return Err("--round-from needs --width W (the verify width, block + 1)".into());
             }
-            base_from_rounds(e, width, &flags, kv, phase.as_deref())?
+            base_from_rounds(e, width, &flags, kv, &round_source, phase.as_deref())?
         }
         _ => return Err(
             "give exactly one of --base-ms X, --base-from EXP[:ARM], --round-from EXP --width W"
@@ -767,8 +765,9 @@ pub fn project_cmd(mut args: Args) -> Result<CmdOutput, String> {
     Ok(out)
 }
 
-/// A verdict's signed median improvement, its metric, and where it was read.
-fn measured_from(spec: &str) -> Result<(f64, String, String), String> {
+/// A verdict's signed median improvement, its metric when the record names
+/// one, and where it was read.
+fn measured_from(spec: &str) -> Result<(f64, Option<String>, String), String> {
     let (experiment, id) = split_ref(spec);
     let recs = open(experiment)?.read_all()?;
     let usable = |r: &&Value| {
@@ -784,7 +783,7 @@ fn measured_from(spec: &str) -> Result<(f64, String, String), String> {
     .ok_or_else(|| {
         format!("{experiment}: no verdict, confirm or experiment record with a median")
     })?;
-    let metric = rec["metric"].as_str().unwrap_or("decode_tok_s").to_string();
+    let metric = rec["metric"].as_str().map(str::to_string);
     Ok((
         rec["verdict"]["median"].as_f64().unwrap_or(0.0),
         metric,
@@ -848,15 +847,18 @@ pub fn calibrate_cmd(mut args: Args) -> Result<CmdOutput, String> {
         (Some(v), None) => measured_from(v)?,
         (None, Some(m)) => (
             m.parse::<f64>().map_err(|_| format!("--measured {m:?}"))?,
-            metric_flag.clone().unwrap_or_else(|| "decode_tok_s".into()),
+            Some("decode_tok_s".into()),
             source
                 .clone()
                 .ok_or("--measured needs --source TEXT saying where the number came from (a doc row, a run id)")?,
         ),
         _ => return Err("give --verdict EXP[:ID] or --measured X --source TEXT".into()),
     };
-    // A `confirm` record carries no metric, so `--metric` names it.
-    let metric = metric_flag.clone().unwrap_or(metric);
+    // Older `experiment` and `confirm` records name no metric. Guessing one
+    // would compare a time gain with a throughput projection.
+    let metric = metric_flag.clone().or(metric).ok_or_else(|| {
+        format!("{verdict_src} names no metric: give --metric with the one its spec judged")
+    })?;
     let measured = if invert { -measured } else { measured };
     let hib = higher_is_better(&metric)?;
     let (pe, rec) = match (&proj_ref, &predicted_flag) {

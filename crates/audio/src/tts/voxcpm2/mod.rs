@@ -419,6 +419,11 @@ impl Model {
     /// encode. Returns `(rows, [rows * patch * latent_dim])`
     /// row-major.
     pub fn encode_wav(&mut self, audio: &[f32], padding_mode: &str) -> Result<(usize, Vec<f32>)> {
+        if audio.is_empty() {
+            return Err(SpeechError::Input {
+                why: "reference audio cannot be empty".into(),
+            });
+        }
         let patch = self.config.patch_size;
         let latent = self.config.audio_vae_config.latent_dim;
         let encode_rate = self.config.audio_vae_config.sample_rate as f64;
@@ -477,11 +482,6 @@ impl Model {
         if params.inference_timesteps < 1 {
             return Err(SpeechError::Input {
                 why: "inference_timesteps must be at least 1".into(),
-            });
-        }
-        if voice.is_none() && continuation.is_none() && params.warmup_patches > 0 {
-            return Err(SpeechError::Input {
-                why: "warmup_patches apply only to reference/continuation prompts".into(),
             });
         }
         let hidden = self.config.lm_config.hidden_size;

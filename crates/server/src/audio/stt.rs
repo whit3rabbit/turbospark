@@ -411,7 +411,7 @@ pub(crate) fn render(t: &Transcription, format: Format, duration: f64) -> JobOut
     match format {
         Format::Json => JobOutput {
             content_type: "application/json",
-            body: serde_json::json!({"text": t.text}).to_string().into_bytes(),
+            body: serde_json::json!({"text": t.text}).to_string().into(),
         },
         Format::VerboseJson => {
             let segments: Vec<_> = t
@@ -437,12 +437,12 @@ pub(crate) fn render(t: &Transcription, format: Format, duration: f64) -> JobOut
                     "segments": segments,
                 })
                 .to_string()
-                .into_bytes(),
+                .into(),
             }
         }
         Format::Text => JobOutput {
             content_type: TEXT,
-            body: format!("{}\n", t.text).into_bytes(),
+            body: format!("{}\n", t.text).into(),
         },
         Format::Srt => {
             let mut out = String::new();
@@ -457,7 +457,7 @@ pub(crate) fn render(t: &Transcription, format: Format, duration: f64) -> JobOut
             }
             JobOutput {
                 content_type: TEXT,
-                body: out.into_bytes(),
+                body: out.into(),
             }
         }
         Format::Vtt => {
@@ -472,7 +472,7 @@ pub(crate) fn render(t: &Transcription, format: Format, duration: f64) -> JobOut
             }
             JobOutput {
                 content_type: "text/vtt; charset=utf-8",
-                body: out.into_bytes(),
+                body: out.into(),
             }
         }
     }

@@ -93,7 +93,8 @@ pub(crate) fn build_shaping(
     // or fractional", and treating a caller's malformed value as though
     // they had sent nothing hides a client-side bug rather than reporting
     // it.
-    let top_k = match extra.get("top_k") {
+    // An explicit null is how some clients spell "absent".
+    let top_k = match extra.get("top_k").filter(|v| !v.is_null()) {
         None => 64,
         Some(v) => v
             .as_u64()
@@ -202,7 +203,13 @@ fn historical_call(call: &ToolCall) -> HistoricalToolCall {
 /// matching that id against the preceding assistant message's `tool_calls`,
 /// and renders `unknown` when it cannot.
 fn to_message(message: &ChatMessage) -> Option<Message> {
-    let content = visible_text(message);
+    let role = role_from(&message.role);
+    let mut content = visible_text(message);
+    // A tool that returned nothing still answered its call. Without this turn
+    // the history would show the call unanswered.
+    if role == Role::Tool {
+        content.get_or_insert_default();
+    }
     let tool_calls: Vec<HistoricalToolCall> = message
         .tool_calls
         .iter()
@@ -216,7 +223,7 @@ fn to_message(message: &ChatMessage) -> Option<Message> {
         return None;
     }
     Some(Message {
-        role: role_from(&message.role),
+        role,
         content,
         // Filled by `plan` when the backend HAS a tower and the request
         // carries images; empty otherwise, which keeps every text request on
@@ -237,14 +244,17 @@ fn to_message(message: &ChatMessage) -> Option<Message> {
 /// is what the CLI does and what `vision_logit_dump.rs` asserts against
 /// mlx-vlm. Appending moves every mRoPE position past the image and produces
 /// a different prompt for the same request.
-fn with_images(message: Message, count: usize) -> Message {
+///
+/// In place, so a tool turn keeps the call id its template names it by.
+fn with_images(mut message: Message, count: usize) -> Message {
     let mut parts: Vec<ContentPart> = (0..count).map(|_| ContentPart::Image).collect();
     if let Some(text) = message.content.clone() {
         if !text.is_empty() {
             parts.push(ContentPart::Text(text));
         }
     }
-    Message::with_parts(message.role, parts)
+    message.content_parts = parts;
+    message
 }
 
 fn tool_definition(tool: &ChatTool) -> FunctionDefinition {
@@ -355,7 +365,12 @@ pub(crate) fn reasoning_effort(
     request: &ChatCompletionRequest,
     default: ReasoningEffort,
 ) -> Result<ReasoningEffort, String> {
-    let Some(value) = request.extra.get("reasoning_effort") else {
+    // Null is an unset option, not a misspelled one.
+    let Some(value) = request
+        .extra
+        .get("reasoning_effort")
+        .filter(|v| !v.is_null())
+    else {
         return Ok(default);
     };
     let Some(text) = value.as_str() else {
@@ -411,14 +426,10 @@ pub(crate) fn openai_request_warnings(request: &ChatCompletionRequest) -> Option
     {
         warnings.add("response_format");
     }
-    if request.extra.contains_key("logprobs") {
-        warnings.add("logprobs");
-    }
-    if request.extra.contains_key("top_logprobs") {
-        warnings.add("top_logprobs");
-    }
-    if request.extra.contains_key("logit_bias") {
-        warnings.add("logit_bias");
+    for field in ["logprobs", "top_logprobs", "logit_bias"] {
+        if request.extra.get(field).is_some_and(|v| !v.is_null()) {
+            warnings.add(field);
+        }
     }
     warnings.as_header_value()
 }
@@ -451,6 +462,46 @@ pub(crate) struct Planned {
 
 pub(crate) fn plan(model: &AppState, request: &ChatCompletionRequest) -> Result<Planned, String> {
     plan_within(model, request, 1)
+}
+
+/// Runs planning work off the async workers, which also serve `/health`, new
+/// connections and the active stream. No more run at once than there are
+/// cores: rendering and encoding hold many times the prompt's size, and the
+/// blocking pool alone would allow hundreds.
+pub(crate) async fn off_worker<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    static SLOTS: std::sync::LazyLock<tokio::sync::Semaphore> = std::sync::LazyLock::new(|| {
+        tokio::sync::Semaphore::new(std::thread::available_parallelism().map_or(4, |n| n.get()))
+    });
+    let slot = SLOTS.acquire().await.expect("never closed");
+    let done = tokio::task::spawn_blocking(move || {
+        // Held by the work itself: a client that leaves does not stop it.
+        let _slot = slot;
+        work()
+    });
+    match done.await {
+        Ok(value) => value,
+        Err(e) => match e.try_into_panic() {
+            // As if the work had run inline.
+            Ok(panic) => std::panic::resume_unwind(panic),
+            // Only a runtime that is shutting down cancels it, and that drops
+            // this request too.
+            Err(_) => std::future::pending().await,
+        },
+    }
+}
+
+/// [`plan`] through [`off_worker`]. The request goes along and comes back,
+/// because a prompt can be megabytes and is not worth a copy.
+pub(crate) async fn plan_off_worker(
+    model: &AppState,
+    request: ChatCompletionRequest,
+) -> (ChatCompletionRequest, Result<Planned, String>) {
+    let model = model.clone();
+    off_worker(move || {
+        let planned = plan(&model, &request);
+        (request, planned)
+    })
+    .await
 }
 
 /// How many context windows `count_tokens` will tokenize. A client asks for a

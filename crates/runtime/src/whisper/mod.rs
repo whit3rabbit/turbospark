@@ -11,14 +11,17 @@
 //! so each window carries one second of overlap into the next and a word
 //! cut at a window edge is whole inside the following window. Each window
 //! decodes independently and emits one segment covering its exclusive
-//! region; the final window covers its full length. A window whose decode
-//! comes back empty contributes no segment. The same PCM always yields the
-//! same segments.
+//! region; the final window covers its full length. The words both windows
+//! heard in that second are kept in the earlier segment only
+//! (`overlap::without_repeat`). A window whose decode comes back empty, or
+//! holds nothing but that repeat, contributes no segment. The same PCM always
+//! yields the same segments.
 
 mod admission;
 pub mod decode;
 #[cfg(target_os = "macos")]
 pub mod metal;
+mod overlap;
 #[cfg(test)]
 mod tests;
 pub mod weights;
@@ -81,6 +84,9 @@ pub enum WhisperProgress {
 pub struct WhisperRunner {
     pub config: WhisperConfig,
     pub tokens: WhisperSpecialTokens,
+    /// Complete on the CPU path. With a Metal engine only the token embedding
+    /// and the decoder positions remain: the engine holds its own copy of the
+    /// rest, and a second one is as large as the model.
     pub weights: WhisperWeights,
     pub tokenizer: Option<Tokenizer>,
     /// The Metal engine behind a mutex: `transcribe(&self)` takes the FFI
@@ -121,6 +127,15 @@ impl WhisperRunner {
     fn open_with_budget(
         model_dir: &Path,
         available: impl Fn() -> Result<u64, String>,
+    ) -> Result<Self, String> {
+        let on_metal = std::env::var("TURBOSPARK_WHISPER_DEVICE").as_deref() != Ok("cpu");
+        Self::open_on(model_dir, available, on_metal)
+    }
+
+    fn open_on(
+        model_dir: &Path,
+        available: impl Fn() -> Result<u64, String>,
+        on_metal: bool,
     ) -> Result<Self, String> {
         // Serialize Whisper admission and allocation so simultaneous opens do
         // not both spend the same process headroom snapshot.
@@ -169,10 +184,18 @@ impl WhisperRunner {
         file.verify_sha256(&receipt.files["model.safetensors"].sha256)
             .map_err(|e| format!("speech receipt model.safetensors: {e}"))?;
         admission::admit(&config, checkpoint_bytes, available()?)?;
-        let weights = WhisperWeights::load_from_safetensors(&file, &config)
+        let mut weights = WhisperWeights::load_from_safetensors(&file, &config)
             .map_err(|e| format!("failed to load whisper weights: {e}"))?;
 
-        let metal = Self::try_metal(&weights, &config);
+        let metal = if on_metal {
+            Self::try_metal(&weights, &config)
+        } else {
+            foundation::engaged!("whisper_cpu");
+            None
+        };
+        if metal.is_some() {
+            weights.release_uploaded();
+        }
         Ok(Self {
             config,
             tokens,
@@ -182,18 +205,13 @@ impl WhisperRunner {
         })
     }
 
-    /// Builds the Metal engine unless the device is unavailable or the
-    /// environment forces the CPU path. Any failure falls back silently to
-    /// the CPU reference: the transcription contract does not change, only
-    /// the device.
+    /// Builds the Metal engine unless the device is unavailable. Any failure
+    /// falls back silently to the CPU reference: the transcription contract
+    /// does not change, only the device.
     fn try_metal(
         weights: &WhisperWeights,
         config: &WhisperConfig,
     ) -> Option<Mutex<metal::WhisperMetalEngine>> {
-        if std::env::var("TURBOSPARK_WHISPER_DEVICE").as_deref() == Ok("cpu") {
-            foundation::engaged!("whisper_cpu");
-            return None;
-        }
         match metal::WhisperMetalEngine::new(weights, config) {
             Ok(engine) => Some(Mutex::new(engine)),
             Err(_) => None,
@@ -227,7 +245,9 @@ impl WhisperRunner {
     /// `[n_mels * frames]`, exactly what
     /// [`audio::whisper::whisper_log_mel_window`] emits frame-major, so
     /// the runner transposes on the way in. Returns `[frames/2, d_model]`.
+    /// CPU path only: an error on a runner that opened on Metal.
     pub fn encode_window(&self, mel_frame_major: &[Vec<f32>]) -> Result<Vec<f32>, String> {
+        self.weights.require_complete()?;
         let n_mels = self.config.n_mels;
         let frames = mel_frame_major.len();
         if frames == 0 || mel_frame_major.iter().any(|frame| frame.len() != n_mels) {
@@ -470,31 +490,7 @@ impl WhisperRunner {
                 })
             })?;
 
-            // The segment covers the window's exclusive region: from this
-            // window's start to the next window's start, or the full real
-            // (unpadded) length for the final window.
-            let start_seconds = window_start as f64 / f64::from(WHISPER_SAMPLE_RATE);
-            let exclusive_end = if window_start + WHISPER_WINDOW_SAMPLES < pcm.len() {
-                window_start + WINDOW_STRIDE_SAMPLES
-            } else {
-                window_start + window_len
-            };
-            let end_seconds = exclusive_end as f64 / f64::from(WHISPER_SAMPLE_RATE);
-
-            let text = match &self.tokenizer {
-                Some(tokenizer) => tokenizer
-                    .decode(&decoded.text_tokens, true)
-                    .map_err(|error| format!("transcript token decoding failed: {error}"))?,
-                None => String::new(),
-            };
-            if !text.trim().is_empty() {
-                segments.push(WhisperSegment {
-                    index: segments.len(),
-                    start_seconds,
-                    end_seconds,
-                    text: text.trim().to_string(),
-                });
-            }
+            self.push_segment(&mut segments, &decoded.text_tokens, window_start, pcm.len())?;
 
             if window_start + WHISPER_WINDOW_SAMPLES >= pcm.len() {
                 break;
@@ -609,28 +605,7 @@ impl WhisperRunner {
                 );
             }
 
-            let start_seconds = window_start as f64 / f64::from(WHISPER_SAMPLE_RATE);
-            let exclusive_end = if window_start + WHISPER_WINDOW_SAMPLES < pcm.len() {
-                window_start + WINDOW_STRIDE_SAMPLES
-            } else {
-                window_start + window_len
-            };
-            let end_seconds = exclusive_end as f64 / f64::from(WHISPER_SAMPLE_RATE);
-
-            let text = match &self.tokenizer {
-                Some(tokenizer) => tokenizer
-                    .decode(&decoded.text_tokens, true)
-                    .map_err(|error| format!("transcript token decoding failed: {error}"))?,
-                None => String::new(),
-            };
-            if !text.trim().is_empty() {
-                segments.push(WhisperSegment {
-                    index: segments.len(),
-                    start_seconds,
-                    end_seconds,
-                    text: text.trim().to_string(),
-                });
-            }
+            self.push_segment(&mut segments, &decoded.text_tokens, window_start, pcm.len())?;
 
             if window_start + WHISPER_WINDOW_SAMPLES >= pcm.len() {
                 break;
@@ -650,6 +625,51 @@ impl WhisperRunner {
             }
         }
         Ok(WhisperTranscription { segments, language })
+    }
+
+    /// Appends one window's text to the transcript, on either device path.
+    ///
+    /// The segment covers the window's exclusive region: from this window's
+    /// start to the next window's start, or the full real (unpadded) length
+    /// for the final window. The words the previous window already gave are
+    /// dropped, and a text with nothing left adds no segment.
+    fn push_segment(
+        &self,
+        segments: &mut Vec<WhisperSegment>,
+        text_tokens: &[u32],
+        window_start: usize,
+        pcm_len: usize,
+    ) -> Result<(), String> {
+        let Some(tokenizer) = &self.tokenizer else {
+            return Ok(());
+        };
+        let text = tokenizer
+            .decode(text_tokens, true)
+            .map_err(|error| format!("transcript token decoding failed: {error}"))?;
+        let mut text = text.trim();
+        let start_seconds = window_start as f64 / f64::from(WHISPER_SAMPLE_RATE);
+        // A window that gave no text leaves a gap, and nothing to repeat.
+        if let Some(previous) = segments
+            .last()
+            .filter(|previous| previous.end_seconds == start_seconds)
+        {
+            text = overlap::without_repeat(&previous.text, text);
+        }
+        if text.is_empty() {
+            return Ok(());
+        }
+        let exclusive_end = if window_start + WHISPER_WINDOW_SAMPLES < pcm_len {
+            window_start + WINDOW_STRIDE_SAMPLES
+        } else {
+            pcm_len
+        };
+        segments.push(WhisperSegment {
+            index: segments.len(),
+            start_seconds,
+            end_seconds: exclusive_end as f64 / f64::from(WHISPER_SAMPLE_RATE),
+            text: text.to_string(),
+        });
+        Ok(())
     }
 
     /// The language code for a token id, read back from the tokenizer's

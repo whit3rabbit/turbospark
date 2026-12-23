@@ -18,7 +18,9 @@ strong the evidence behind it is. The default arm touches no network.
 - A discovered row is refused for the same reason as the probe, since every candidate passes through the unchanged probe [src/recommend/discover.rs: module docs].
 - The `Tight` threshold is a fraction of the budget [src/recommend/fit.rs:TIGHT_FRACTION].
 - Context ladder windows are fixed [src/recommend/fit.rs:LADDER_WINDOWS].
-- Quantization choice picks the largest `.gguf` at or under the physical budget. `QUANT_LADDER` only filters (a file needs a ladder rank) and breaks size ties. Sharded files (`-of-0`) are excluded. When nothing fits it falls back to the smallest runnable file [src/recommend/discover.rs:choose_quantization].
+- Quantization choice picks the largest `.gguf` at or under the physical budget. `QUANT_LADDER` (exactly `model_io::EXECUTABLE_GGUF_TYPES`) only filters (a file needs a ladder rank) and breaks size ties. Files below `SCAN_FLOOR` are used only when nothing better is published. When nothing fits it falls back to the smallest runnable file [src/recommend/discover.rs:choose_quantization].
+- Projectors and draft heads are never candidates. A complete shard set is one candidate under its first part, sized by all parts; parts of an incomplete set are only counted [src/recommend/discover.rs:gguf_candidates].
+- Expert slots are priced on the routed layers only, and a `Custom` load guard caps `largest_context` as well as the verdict [src/recommend/fit.rs:fit].
 
 ## Side Effects
 - `recommend_catalog` performs none. The `_probed` variants and `discover` use `Client` network requests [src/recommend/mod.rs:probe_entry, src/recommend/discover.rs:discover].

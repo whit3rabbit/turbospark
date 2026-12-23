@@ -2296,9 +2296,9 @@ pub struct PreparedSegment {
 
 impl Model {
     /// Opens a model directory: `config.json`, the weights
-    /// (`model.safetensors`), and the voice table (`voices.safetensors`
-    /// with a `[rows, 256]` `voices` tensor, or the reference
-    /// `voices.npz` name pointing at one).
+    /// (`model.safetensors`), and the voice table (`voices.safetensors`,
+    /// or the reference `voices.npz` name pointing at one) with one
+    /// `[rows, 256]` tensor per voice, registered under its own name.
     pub fn open(dir: &Path) -> Result<Self> {
         let config: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("config.json")).map_err(
@@ -2338,42 +2338,45 @@ impl Model {
         )?;
         let decoder = KittenDecoder::load(&file, "decoder", &config)?;
         // Voice table: a safetensors file named after `voices_path` (with
-        // the .npz spelling mapped to .safetensors) carrying a 2-D
-        // `voices` tensor of `[rows, 2 * style_dim]`.
+        // the .npz spelling mapped to .safetensors) carrying one
+        // `[rows, 2 * style_dim]` tensor per voice name.
         let voice_file_name = config.voices_path.replace(".npz", ".safetensors");
         let voice_path = dir.join(&voice_file_name);
         let mut voices = HashMap::new();
         let mut voice_rows = HashMap::new();
         if voice_path.exists() {
             let voice_file = SafetensorsFile::open(&voice_path)?;
-            let names: Vec<&str> = ["voices", "voice"]
-                .iter()
-                .copied()
-                .filter(|n| voice_file.contains_tensor(n))
-                .collect();
-            let name = names.first().copied().ok_or_else(|| SpeechError::Tensor {
-                name: voice_file_name.clone(),
-                why: "no voices tensor".to_string(),
-            })?;
-            let shape = voice_file
-                .descriptor(name)
-                .map(|d| d.shape.clone())
-                .unwrap_or_default();
+            let mut names: Vec<&str> = voice_file.tensor_names().collect();
+            names.sort_unstable();
+            if names.is_empty() {
+                return Err(SpeechError::Tensor {
+                    name: voice_file_name.clone(),
+                    why: "no voices tensor".to_string(),
+                });
+            }
             // The row width must be the style vector length (ref and
             // prosody halves). prepare_segment slices rows by this width,
             // so a narrower table would index past the end.
             let cols = config.style_dim * 2;
-            if shape.len() != 2 || shape[1] != cols {
-                return Err(SpeechError::Tensor {
-                    name: voice_file_name.clone(),
-                    why: format!("voices tensor must be [rows, {cols}], got {shape:?}"),
-                });
+            for name in names {
+                let shape = voice_file
+                    .descriptor(name)
+                    .map(|d| d.shape.clone())
+                    .unwrap_or_default();
+                if shape.len() != 2 || shape[1] != cols {
+                    return Err(SpeechError::Tensor {
+                        name: voice_file_name.clone(),
+                        why: format!("voices tensor {name} must be [rows, {cols}], got {shape:?}"),
+                    });
+                }
+                // A single unnamed table, as the parity fixture stores it.
+                let voice = match name {
+                    "voices" | "voice" => "test-voice",
+                    name => name,
+                };
+                voices.insert(voice.to_string(), voice_file.load_as_f32(name)?);
+                voice_rows.insert(voice.to_string(), shape[0]);
             }
-            let rows = shape[0];
-            let values = voice_file.load_as_f32(name)?;
-            let voice = "test-voice".to_string();
-            voices.insert(voice.clone(), values);
-            voice_rows.insert(voice, rows);
         }
         Ok(Model {
             bert_encoder_w: file.load_as_f32("bert_encoder.weight")?,
@@ -2490,7 +2493,8 @@ impl Model {
             });
         }
         let mut rng = Rng::new(self.seed);
-        self.generate_with_rng(input_ids, ref_s, speed, &mut rng)
+        let (audio, _) = self.generate_with_rng(input_ids, ref_s, speed, &mut rng)?;
+        Ok(audio)
     }
 
     /// The durations and audio for one segment (the reference
@@ -2502,42 +2506,17 @@ impl Model {
         speed: f32,
     ) -> Result<(Vec<f32>, Vec<i32>)> {
         let mut rng = Rng::new(self.seed);
-        let audio = self.generate_with_rng(input_ids, ref_s, speed, &mut rng)?;
-        let durations = self.durations_for(input_ids, ref_s, speed)?;
-        Ok((audio, durations))
+        self.generate_with_rng(input_ids, ref_s, speed, &mut rng)
     }
 
-    fn durations_for(&self, input_ids: &[u32], ref_s: &[f32], speed: f32) -> Result<Vec<i32>> {
-        let seq = input_ids.len();
-        let bert_out = self.albert.forward(input_ids)?;
-        let d_en = ops::linear(
-            &bert_out,
-            &self.bert_encoder_w,
-            Some(&self.bert_encoder_b),
-            seq,
-            self.albert.hidden,
-            self.config.hidden_dim,
-        );
-        // [seq, hidden] -> channel-major [hidden, seq]
-        let mut d_en_c = vec![0.0f32; d_en.len()];
-        for t in 0..seq {
-            for c in 0..self.config.hidden_dim {
-                d_en_c[c * seq + t] = d_en[t * self.config.hidden_dim + c];
-            }
-        }
-        let s = &ref_s[STYLE_SPLIT..];
-        Ok(self
-            .predictor
-            .durations(&d_en_c, seq, s, speed, &self.quant))
-    }
-
+    /// The samples and the frame count of every input id.
     fn generate_with_rng(
         &self,
         input_ids: &[u32],
         ref_s: &[f32],
         speed: f32,
         rng: &mut Rng,
-    ) -> Result<Vec<f32>> {
+    ) -> Result<(Vec<f32>, Vec<i32>)> {
         ids_checked(input_ids)?;
         // Checked here, not only in generate_segment, so every caller
         // (chunked synthesis included) is covered. A zero, negative, or NaN
@@ -2614,7 +2593,7 @@ impl Model {
             }
         }
         // Decoder with the first half of the style.
-        Ok(self.decoder.forward(
+        let audio = self.decoder.forward(
             &asr,
             frames,
             &f0_pred,
@@ -2622,7 +2601,8 @@ impl Model {
             &ref_s[..STYLE_SPLIT],
             rng,
             &self.quant,
-        ))
+        );
+        Ok((audio, durations))
     }
 
     /// The config this model loaded.
@@ -2690,7 +2670,7 @@ impl Model {
             let phonemes = phonemize(&cleaned);
             let segment = self.prepare_segment(&phonemes, cleaned.chars().count(), voice, speed)?;
             speed = segment.speed;
-            let audio = self.generate_with_rng(
+            let (audio, _) = self.generate_with_rng(
                 &segment.input_ids,
                 &segment.ref_s,
                 segment.speed,
