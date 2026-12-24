@@ -13,6 +13,8 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-24
+
 ### Added
 - Muse-Glimmer 1.5 30B with image input, in the catalog as `museglimmer-1.5`
   (tag `muse-glimmer1.5`), with frozen memory and quality gates.
