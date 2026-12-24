@@ -4,11 +4,13 @@
 //! `handler::plan` shapes and renders, and computes the `x-anyllm-degradation`
 //! warning header values (see `crates/server/CLAUDE.md` Gotcha 24).
 
-use anyllm_translate::openai::chat_completions::{NamedFunction, NamedToolChoice, ResponseFormat};
+use anyllm_translate::openai::chat_completions::{
+    ImageUrl, NamedFunction, NamedToolChoice, ResponseFormat,
+};
 use anyllm_translate::openai::responses::{ResponsesInput, ResponsesRequest};
 use anyllm_translate::openai::{
-    ChatCompletionRequest, ChatContent, ChatMessage, ChatRole, ChatTool, ChatToolChoice,
-    FunctionCall, FunctionDef, Stop, ToolCall,
+    ChatCompletionRequest, ChatContent, ChatContentPart, ChatMessage, ChatRole, ChatTool,
+    ChatToolChoice, FunctionCall, FunctionDef, Stop, ToolCall,
 };
 use serde_json::Value;
 use tokenizer::{ChatDialect, ReasoningEffort};
@@ -35,22 +37,45 @@ pub(crate) fn chat_message(
 
 /// `content` on a Responses input item, and `output` on a tool result, is a
 /// plain string OR an array of typed parts (`input_text` / `output_text` /
-/// `input_image` / ...). Only the text-bearing parts are read; an image part
-/// has no `text` field and is skipped by construction rather than by name --
-/// this endpoint has no vision path in v1, the same scope `/v1/completions`
-/// has none of tools.
-pub(crate) fn item_text(content: &Value) -> Option<String> {
-    match content {
-        Value::String(s) => Some(s.clone()),
-        Value::Array(parts) => {
-            let texts: Vec<&str> = parts
-                .iter()
-                .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
-                .collect();
-            (!texts.is_empty()).then(|| texts.join("\n"))
+/// `input_image` / ...). `None` when it holds neither text nor an image.
+///
+/// Images go on as the parts `/v1/chat/completions` carries, so `handler::plan`
+/// serves them or reports the drop. Text alone stays a plain string.
+fn item_content(content: &Value) -> Result<Option<ChatContent>, String> {
+    let items = match content {
+        Value::String(s) => return Ok(Some(ChatContent::Text(s.clone()))),
+        Value::Array(items) => items,
+        _ => return Ok(None),
+    };
+    let mut parts = Vec::new();
+    let mut texts = Vec::new();
+    let mut has_image = false;
+    for item in items {
+        if item.get("type").and_then(|t| t.as_str()) == Some("input_image") {
+            // The other spelling is `file_id`, and there is no file store.
+            let url = item
+                .get("image_url")
+                .and_then(|u| u.as_str())
+                .ok_or("an input_image part needs an image_url")?;
+            has_image = true;
+            parts.push(ChatContentPart::ImageUrl {
+                image_url: ImageUrl {
+                    url: url.to_string(),
+                    detail: None,
+                },
+            });
+        } else if let Some(text) = item.get("text").and_then(|t| t.as_str()) {
+            texts.push(text);
+            parts.push(ChatContentPart::Text {
+                text: text.to_string(),
+            });
         }
-        _ => None,
     }
+    Ok(if has_image {
+        Some(ChatContent::Parts(parts))
+    } else {
+        (!texts.is_empty()).then(|| ChatContent::Text(texts.join("\n")))
+    })
 }
 
 /// One Responses input item to one `ChatMessage`. Unlike Chat Completions, a
@@ -78,8 +103,11 @@ pub(crate) fn item_to_message(item: &Value) -> Result<ChatMessage, String> {
                     ))
                 }
             };
-            let text = item.get("content").and_then(item_text);
-            Ok(chat_message(role, text, Vec::new(), None))
+            let content = item.get("content").map(item_content).transpose()?;
+            Ok(ChatMessage {
+                content: content.flatten(),
+                ..chat_message(role, None, Vec::new(), None)
+            })
         }
         "function_call" => {
             let call_id = item
@@ -114,20 +142,22 @@ pub(crate) fn item_to_message(item: &Value) -> Result<ChatMessage, String> {
             // answer without the data, and nothing would say so. An empty
             // array is a tool that returned nothing.
             let output = match item.get("output") {
-                Some(Value::Array(parts)) if parts.is_empty() => String::new(),
-                output => output.and_then(item_text).ok_or_else(|| {
-                    format!(
-                        "function_call_output {call_id:?} needs an output that is a string or \
-                         an array with at least one text part"
-                    )
-                })?,
+                Some(Value::Array(parts)) if parts.is_empty() => ChatContent::Text(String::new()),
+                output => output
+                    .map(item_content)
+                    .transpose()?
+                    .flatten()
+                    .ok_or_else(|| {
+                        format!(
+                            "function_call_output {call_id:?} needs an output that is a string or \
+                             an array with at least one text or image part"
+                        )
+                    })?,
             };
-            Ok(chat_message(
-                ChatRole::Tool,
-                Some(output),
-                Vec::new(),
-                Some(call_id),
-            ))
+            Ok(ChatMessage {
+                content: Some(output),
+                ..chat_message(ChatRole::Tool, None, Vec::new(), Some(call_id))
+            })
         }
         other => Err(format!(
             "unsupported Responses input item type {other:?}: expected message, function_call, \

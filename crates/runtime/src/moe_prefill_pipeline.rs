@@ -50,6 +50,19 @@ impl RoutedSlot {
     }
 }
 
+/// Why the batched routed pair cannot run an install, or `None` when it can.
+/// An open allows up to `gpu::MAX_STREAMED_EXPERTS` routed experts, which the
+/// per-token pair reduces; the batched kernels take `gpu::PHASE2_FIXED_SLOTS`
+/// and assert past it, so every path onto them asks here first.
+pub(crate) fn batched_rank_refusal(top_k: usize) -> Option<String> {
+    (top_k > gpu::PHASE2_FIXED_SLOTS).then(|| {
+        format!(
+            "this install routes each token to {top_k} experts, past the batched pair's {} ranks",
+            gpu::PHASE2_FIXED_SLOTS
+        )
+    })
+}
+
 /// How many tokens' routed command buffers may be in flight at once.
 /// Pipelining costs a plan that must AVOID the previous token's slots, so
 /// the cache needs room for those plus this token's misses; below

@@ -727,6 +727,26 @@ fn frontend_scaled_dollar_amounts_name_the_currency_last() {
     ] {
         assert_eq!(phonemes(text).unwrap(), phonemes(spoken).unwrap(), "{text}");
     }
+    // The writer already named the currency: it is not said twice.
+    for (text, spoken) in [
+        ("a $5 million-dollar house", "a 5 million dollar house"),
+        ("a $1.5 Million Dollar deal", "a 1.5 million dollar deal"),
+        ("$5 million dollars.", "5 million dollars."),
+        (
+            "$5 million dollarization",
+            "5 million dollars dollarization",
+        ),
+    ] {
+        assert_eq!(phonemes(text).unwrap(), phonemes(spoken).unwrap(), "{text}");
+    }
+    let dollar = phonemes("dollar").unwrap();
+    for text in ["$5 million dollar's worth", "$5 million dollars' worth"] {
+        assert_eq!(
+            phonemes(text).unwrap().matches(&dollar).count(),
+            1,
+            "{text}"
+        );
+    }
     // A longer word is not a scale, and a bare amount still has cents.
     let dollars = phonemes("dollars").unwrap();
     assert!(phonemes("$5 millionaires").unwrap().contains(&dollars));
@@ -751,6 +771,15 @@ fn frontend_abbreviations_are_read_as_words() {
     assert!(phonemes("St. Louis").unwrap().starts_with(&saint));
     let main = phonemes("Main St. is closed").unwrap();
     assert!(main.contains(&street), "{main}");
+    // A new sentence after a street, against a saint's name.
+    assert_eq!(
+        phonemes("He lives on Main St. Then he left.").unwrap(),
+        phonemes("He lives on Main street. Then he left.").unwrap()
+    );
+    for text in ["Port St. Lucie", "Mount St. Helens", "St. Andrew"] {
+        let got = phonemes(text).unwrap();
+        assert!(got.contains(&saint), "{text}: {got}");
+    }
     for text in [
         "Prof. Smith spoke.",
         "Lakers vs. Celtics",
@@ -759,4 +788,44 @@ fn frontend_abbreviations_are_read_as_words() {
     ] {
         phonemes(text).unwrap_or_else(|error| panic!("{text}: {error}"));
     }
+}
+
+/// The period of an abbreviation can sit before the possessive. One such word
+/// used to refuse the whole request.
+#[test]
+fn frontend_possessive_of_dotted_abbreviations_is_pronounced() {
+    let lexicon = Lexicon::new();
+    for (text, bare) in [
+        ("Jr.'s", "junior"),
+        ("Sr.\u{2019}s", "senior"),
+        ("St.'s", "street"),
+        ("Dr.'s", "Dr."),
+        ("U.S.'s", "U.S."),
+        ("U.S.'S", "U.S."),
+        ("J.'s", "J"),
+        ("Inc.'s", "Inc"),
+    ] {
+        assert_eq!(
+            phonemes(text).unwrap_or_else(|error| panic!("{text}: {error}")),
+            lexicon.append_s(&phonemes(bare).unwrap()),
+            "{text}"
+        );
+    }
+    // The silent form after a plural or an s sound.
+    assert_eq!(phonemes("U.S.'").unwrap(), phonemes("U.S.").unwrap());
+    for text in [
+        "King Jr.'s speech moved them.",
+        "the U.S.'s largest city",
+        "Apple Inc.'s phone",
+    ] {
+        let vocab = vocab();
+        let segments = EnglishFrontend::new()
+            .prepare(&SynthesisRequest::new(text), &vocab)
+            .unwrap_or_else(|error| panic!("{text}: {error}"));
+        // The period belongs to the word, not to a sentence.
+        assert_eq!(segments.len(), 1, "{text}");
+        assert_eq!(segments[0].text(), text);
+    }
+    // Still refused: not a possessive.
+    assert!(phonemes("Jr.'sake").is_err());
 }

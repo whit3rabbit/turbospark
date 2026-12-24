@@ -1701,9 +1701,14 @@ pub(crate) fn fetch_prefixed_shards(
 /// merger writes straight into the trunk's residual stream), so a mismatch
 /// is a checkpoint this walk has never seen rather than a value to silently
 /// prefer one side of.
+///
+/// `weights` is read at the commit the caller pinned. `row` is the same
+/// repository as the plan names it, which decides whether ranges are kept,
+/// as in [`walk_mlx`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn stream_vision_sidecar(
     weights: &RepoRef,
+    row: &RepoRef,
     out_dir: &Path,
     explicit_file: Option<&str>,
     base_size: Option<u32>,
@@ -1714,6 +1719,7 @@ pub(crate) fn stream_vision_sidecar(
 ) -> Result<VisionConfig, String> {
     let walked = walk_vision_sidecar(
         weights,
+        row,
         out_dir,
         explicit_file,
         base_size,
@@ -1728,6 +1734,7 @@ pub(crate) fn stream_vision_sidecar(
 #[allow(clippy::too_many_arguments)]
 fn walk_vision_sidecar(
     weights: &RepoRef,
+    row: &RepoRef,
     out_dir: &Path,
     explicit_file: Option<&str>,
     base_size: Option<u32>,
@@ -1736,7 +1743,7 @@ fn walk_vision_sidecar(
     byte_progress: Option<&ByteProgressCallback>,
     cancel: Option<&CancelFlag>,
 ) -> Result<VisionConfig, String> {
-    let cache = download_cache_for_install(out_dir, weights, download_cache_disabled());
+    let cache = download_cache_for_install(out_dir, row, download_cache_disabled());
     check_cancelled(cancel)?;
     let config_text = String::from_utf8(client.get(&weights.file_url("config.json"))?)
         .map_err(|e| format!("config.json is not UTF-8: {e}"))?;

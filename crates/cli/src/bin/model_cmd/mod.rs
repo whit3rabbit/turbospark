@@ -241,10 +241,20 @@ pub fn path(store: &Store, alias: &str) -> Result<(), Error> {
             println!("{}", path.display());
             Ok(())
         }
-        None => Err(Error::Failed(format!(
-            "{alias} is not installed. `turbospark-model pull {alias}` (or \
-             `pull-audio {alias}` for an audio model) first."
-        ))),
+        None => {
+            // An unplugged drive is not a missing install: pulling the model
+            // again would download a second copy.
+            let env = LocationEnv::system(store.root()).map_err(Error::Failed)?;
+            let offline = [ModelModality::Text, ModelModality::Audio]
+                .into_iter()
+                .find_map(|modality| store.not_connected_message(alias, modality, &env));
+            Err(Error::Failed(offline.unwrap_or_else(|| {
+                format!(
+                    "{alias} is not installed. `turbospark-model pull {alias}` (or \
+                     `pull-audio {alias}` for an audio model) first."
+                )
+            })))
+        }
     }
 }
 
@@ -297,10 +307,33 @@ pub fn remove(store: &Store, alias: &str, yes: bool) -> Result<(), Error> {
         // which has its own ownership-checked delete.
         None => match store.resolve(alias) {
             Some(path) => path,
-            None => return audio::remove_audio(store, alias, yes),
+            None => {
+                // A `pull-image` that was stopped and never repeated.
+                let image = store.image_install_path(alias);
+                let kept = image
+                    .parent()
+                    .map(|parent| image_source::kept_downloads(parent, alias))
+                    .unwrap_or_default();
+                // An audio model of that name, unplugged or not, comes first.
+                let named = audio::path_audio(store, alias).is_some()
+                    || store
+                        .installed_with_availability(&env)
+                        .iter()
+                        .any(|entry| entry.row.alias == alias);
+                if !named && !kept.is_empty() {
+                    return remove_kept_downloads(&kept, alias, yes);
+                }
+                return audio::remove_audio(store, alias, yes);
+            }
         },
     };
-    let bytes = catalog::directory_bytes(&path);
+    // `Store::delete_install` removes these with the folder.
+    let leftovers = catalog::interrupted_graft_leftovers(&path);
+    let bytes = catalog::directory_bytes(&path)
+        + leftovers
+            .iter()
+            .map(|leftover| catalog::directory_bytes(leftover))
+            .sum::<u64>();
     let shown = library::clean_path(&path);
     if !yes {
         // The re-download cost is the thing a user actually wants to weigh,
@@ -319,13 +352,34 @@ pub fn remove(store: &Store, alias: &str, yes: bool) -> Result<(), Error> {
         Some(entry) if entry.availability == Availability::Available => store
             .delete_install(&entry.install_id, &env)
             .map_err(destination::failure),
-        _ => std::fs::remove_dir_all(&path)
+        // Also the state a killed graft leaves: a trunk folder with no row.
+        _ => std::iter::once(&path)
+            .chain(&leftovers)
+            .try_for_each(std::fs::remove_dir_all)
             .map_err(|e| Error::Failed(format!("removing {shown}: {e}")))
             .and_then(|()| store.forget(alias).map_err(Error::Failed)),
     };
     pb.finish_and_clear();
     removed?;
     println!("removed {shown} ({})", human_bytes(bytes));
+    Ok(())
+}
+
+/// Deletes what stopped `pull-image` runs of `alias` downloaded, for `rm` of
+/// an alias that was never installed.
+fn remove_kept_downloads(kept: &[std::path::PathBuf], alias: &str, yes: bool) -> Result<(), Error> {
+    for path in kept {
+        let shown = library::clean_path(path);
+        let size = human_bytes(catalog::directory_bytes(path));
+        if !yes {
+            confirm_removal(
+                &format!("delete the unfinished image download {shown} ({size})?"),
+                alias,
+            )?;
+        }
+        image_source::remove_kept(path).map_err(Error::Failed)?;
+        println!("removed {shown} ({size})");
+    }
     Ok(())
 }
 
@@ -773,12 +827,21 @@ pub fn pull_image(
         let source = output_parent.join(format!(".{alias}.{}.image-source-cli", repo.revision));
         // Held until the folder is removed below.
         let claimed = image_source::claim(&source, library.is_none()).map_err(&failed)?;
+        // Said first, because Ctrl-C ends the process with no last word.
+        if library.is_none() {
+            eprintln!(
+                "note: downloading into {}; if this stops, the same command resumes it, and \
+                 deleting that folder frees the space",
+                source.display()
+            );
+        }
         let downloaded = image_source::materialize(client, &repo, &source).map_err(|error| {
             if library.is_some() {
                 let _ = std::fs::remove_dir_all(&source);
             } else if std::fs::remove_dir(&source).is_err() {
                 eprintln!(
-                    "note: the partial download is kept in {}; the same command resumes it",
+                    "note: the partial download ({}) is kept in {}; the same command resumes it",
+                    human_bytes(catalog::directory_bytes(&source)),
                     source.display()
                 );
             }
@@ -848,6 +911,13 @@ pub fn pull_image(
         let _ = std::fs::remove_dir_all(source);
     }
     let report = report.map_err(failed)?;
+    // Another revision's stopped download is superseded now that the alias is
+    // installed. One that a pull still holds stays.
+    if let (None, Some(parent)) = (&library, report.output_root.parent()) {
+        for kept in image_source::kept_downloads(parent, alias) {
+            let _ = image_source::remove_kept(&kept);
+        }
+    }
     let path = match &library {
         Some((target, _)) => {
             if let Err(error) =

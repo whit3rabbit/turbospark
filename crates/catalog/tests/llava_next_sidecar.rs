@@ -12,6 +12,17 @@ use turbospark_catalog::{
     AutoVisionSidecar, Client, InstallPlan, RepoRef, Store,
 };
 
+/// The Hub's answer to `/revision/main`: a tower pull asks for the commit
+/// before it reads a file.
+fn revision_listing(repo: &str) -> (&'static str, Vec<u8>) {
+    let listing = serde_json::json!({
+        "id": repo,
+        "sha": "0123456789abcdef0123456789abcdef01234567",
+        "siblings": [{"rfilename": "model.safetensors"}],
+    });
+    ("main", listing.to_string().into_bytes())
+}
+
 /// Serve `files` by their basename, honoring one `Range: bytes=a-b` header.
 fn serve(files: Vec<(&'static str, Vec<u8>)>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
@@ -89,6 +100,7 @@ fn a_llava_next_repository_installs_as_a_clip_next_sidecar_that_auto_skips() {
 
     let ck = synthetic_llava_next_checkpoint(64);
     set_hf_endpoint_override(Some(serve(vec![
+        revision_listing("test/llava-next"),
         ("config.json", ck.config_json.clone().into_bytes()),
         (
             "preprocessor_config.json",
@@ -143,6 +155,7 @@ fn a_llava_next_repository_installs_as_a_clip_next_sidecar_that_auto_skips() {
     let mut config: serde_json::Value = serde_json::from_str(&ck.config_json).expect("config json");
     config["model_type"] = serde_json::json!("llava");
     set_hf_endpoint_override(Some(serve(vec![
+        revision_listing("test/llava"),
         ("config.json", config.to_string().into_bytes()),
         ("preprocessor_config.json", b"{}".to_vec()),
         ("model.safetensors", ck.safetensors.clone()),

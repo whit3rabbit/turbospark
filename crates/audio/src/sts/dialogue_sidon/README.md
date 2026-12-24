@@ -41,15 +41,12 @@ Measured parity, Rust vs the Python reference (2026-10-07,
 | Encoder, linear1/2, conditioning | 4.5e-8 |
 | Diffusion prediction (t=500) | 1.8e-7 |
 | Sampled latents (8 DPM steps) | 1.2e-6 |
-| Decoded speakers | 4.0e-2 on 0.057 peak |
+| Decoded speakers (2026-12-23) | 3.4e-8 on 0.057 peak |
 
-The decoded-speakers figure is a fixture fault, not decoder noise:
-`tiny_dac.safetensors` stores the separation decoder under
-`decoder.decoder.model.*` while the loader reads the dummy weights at
-`decoder.model.*`, so the test compares two different decoders. With the
-keys renamed in a scratch copy the difference is 3.4e-8 (2026-12-23). The
-generator's extra `decoder.` prefix and the test's 5e-2 bound still need
-correcting. Not yet verified: real-checkpoint gate
+Before 2026-12-23 the decoded-speakers row read 4.0e-2: the generator stored
+the separation decoder under `decoder.decoder.model.*`, so the loader read
+unrelated weights at `decoder.model.*`. The generator now refuses a decoder
+that does not match the DAC tree. Not yet verified: real-checkpoint gate
 (1.78 GB fp32 / 889 MB bf16), restoration quality, chunked stitching
 against the reference, Metal offload, runtime, catalog, FFI, Swift gates.
 

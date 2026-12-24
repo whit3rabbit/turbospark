@@ -356,6 +356,51 @@ fn a_source_weight_the_target_cannot_hold_is_refused_by_name() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A finite weight can still be too large for a block's F16 scale, which would
+/// be stored as infinity and lose the healthy weights beside it.
+#[test]
+fn a_weight_past_a_blocks_f16_scale_is_refused_by_name() {
+    let dir = scratch("scale-overflow");
+    let (src, dst) = (dir.join("in.gguf"), dir.join("out.gguf"));
+    // On its own row, so the other rows stay ordinary.
+    let imatrix = Imatrix::from_entries(std::collections::HashMap::from([(
+        "blk.0.ffn_up.weight".to_string(),
+        vec![1.0f32; 256],
+    )]));
+    for t in Target::ALL {
+        if matches!(
+            t,
+            Target::F32 | Target::Bf16 | Target::Mxfp4 | Target::Nvfp4
+        ) {
+            continue; // no F16 in the block
+        }
+        for im in [None, Some(&imatrix)] {
+            if im.is_none() && t.policy_requires_imatrix() {
+                continue;
+            }
+            let recipe = Recipe::from_json(&format!(r#"{{"default":"{}"}}"#, t.name())).unwrap();
+            for bad in [1e10, -1e10, 1e20, f32::MAX, -f32::MAX] {
+                let mut values = data(256 * 8, 5);
+                values[256 * 6 + 3] = bad;
+                one_matrix(&src, &values);
+                match quantize_gguf_opts(&src, &dst, &recipe, im, 1) {
+                    Err(QuantizeError::Refused { tensor, reason }) => {
+                        assert_eq!(tensor, "blk.0.ffn_up.weight");
+                        assert!(reason.contains("too large"), "{t:?}: {reason}");
+                    }
+                    other => panic!("{t:?} at {bad}: {other:?}"),
+                }
+            }
+            // Ordinary weights never read as an overflow, whatever bits the
+            // packed levels hold.
+            one_matrix(&src, &data(256 * 64, 9));
+            quantize_gguf_opts(&src, &dst, &recipe, im, 1).unwrap();
+            std::fs::remove_file(&dst).unwrap();
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// An encoder assert unwinds through the writer, as this callback does.
 #[test]
 fn a_panic_during_the_run_removes_the_partial_file() {

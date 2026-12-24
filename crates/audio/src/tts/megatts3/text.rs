@@ -290,6 +290,26 @@ fn scale_words(chars: &[char], mut end: usize) -> Option<(String, usize)> {
     (!words.is_empty()).then(|| (words.join(" "), end))
 }
 
+/// The currency word already written after a scaled amount ("$5 million-dollar
+/// house"), as written, and where it ends.
+fn currency_word(chars: &[char], end: usize) -> Option<(String, usize)> {
+    let mut start = end;
+    if chars.get(start) == Some(&'-') {
+        start += 1;
+    } else {
+        while chars.get(start).is_some_and(|c| py_space(*c)) {
+            start += 1;
+        }
+    }
+    let mut stop = start;
+    while chars.get(stop).is_some_and(|c| c.is_alphanumeric()) {
+        stop += 1;
+    }
+    let word: String = chars[start..stop].iter().collect();
+    let is_currency = word.eq_ignore_ascii_case("dollar") || word.eq_ignore_ascii_case("dollars");
+    (start > end && is_currency).then_some((word, stop))
+}
+
 fn money_words(p: &Plain) -> Option<String> {
     let cents = match &p.frac {
         None => 0,
@@ -388,7 +408,9 @@ pub fn normalize_english(text: &str) -> String {
                 match scale_words(&chars, run_end) {
                     // "$1.5 million" names the currency after the scale.
                     Some((scale, end)) => {
-                        Some((format!("{} {scale} dollars", plain_words(p)), end))
+                        let (unit, end) =
+                            currency_word(&chars, end).unwrap_or(("dollars".to_string(), end));
+                        Some((format!("{} {scale} {unit}", plain_words(p)), end))
                     }
                     None => money_words(p).map(|w| (w, run_end)),
                 }

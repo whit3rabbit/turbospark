@@ -11,8 +11,11 @@
 //! slices; under `TURBOSPARK_INT4_MMA8=1` every shape of at least 4096 rows
 //! runs the 8-row tile, in 8-row slices, at any M. Routed experts bypass
 //! those dispatchers: a verify runs one row-times-matrix product per (token,
-//! expert) route, so they are priced as M one-row GEMVs. Steel serves prefill
-//! micro-batches of 32+ rows and never a verify, so it is not on the ladder.
+//! expert) route, so they are priced as M one-row GEMVs. So are the matrices a
+//! family's verify loops over row by row ([`per_row_roles`]): on Qwen MoE the
+//! shared expert, its gate and the router, on `qwen4_exp` the router. Steel
+//! serves prefill micro-batches of 32+ rows and never a verify, so it is not
+//! on the ladder.
 //!
 //! Widths above 16 price that sliced route; no speculative verify takes
 //! them today (`ALLOWED_SPECULATION_BLOCKS` is 1..=15 and the Qwen batched
@@ -28,6 +31,7 @@
 use std::collections::BTreeMap;
 
 use gpu::{MetalContext, INT4_MMA8_MAX_ROWS, MAX_BATCH_ROWS};
+use model_io::ModelFamily;
 use serde_json::{json, Value};
 
 use super::{int4_matmul, int8_matmul, BenchOpts, Case, KernelBench, Subject};
@@ -128,6 +132,37 @@ pub fn routed_arm(dtype: u8, rows: usize, m: usize, mma8: bool) -> &'static str 
     }
 }
 
+/// How a verify of M rows runs a term.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Rows {
+    /// One dispatch over the M rows.
+    Batched,
+    /// One dispatch per row, through `encode_gemv_any`.
+    PerRow,
+    /// One product per (token, expert) route, outside the shared dispatchers.
+    PerRoute,
+}
+
+/// Roles `family`'s verify runs one row at a time. Each is one tensor per
+/// routed layer.
+fn per_row_roles(family: ModelFamily) -> &'static [&'static str] {
+    match family {
+        // `encode_qwen_layer_moe_batched` loops the shared expert and its gate,
+        // `encode_qwen_moe_layer_batched_step` the router.
+        ModelFamily::QwenGdnMoe => &[
+            "mlp.shared_expert.gate_proj",
+            "mlp.shared_expert.up_proj",
+            "mlp.shared_expert.down_proj",
+            "mlp.shared_expert_gate",
+            "mlp.gate",
+        ],
+        // `encode_layer_cb1_batched` loops the router; the shared expert is
+        // batched.
+        ModelFamily::Qwen4Exp => &["mlp.gate"],
+        _ => &[],
+    }
+}
+
 /// One shape's role in the ladder.
 #[derive(Debug, Clone)]
 struct Term {
@@ -137,8 +172,40 @@ struct Term {
     /// Times one forward runs it.
     count: usize,
     label: String,
-    /// Runs in the routed-expert half, outside the shared dispatchers.
-    routed: bool,
+    runs: Rows,
+}
+
+/// One shape of the resident index as ladder terms. A shape can be shared by a
+/// batched matrix and a per-row one (a K projection and the shared expert's
+/// up), and the index counts them together, so the per-row tensors are split
+/// off: one per routed layer and role.
+fn shape_terms(dtype: u8, s: &super::MatShape, family: ModelFamily, routed: usize) -> Vec<Term> {
+    let looped = per_row_roles(family);
+    let (per_row, batched): (Vec<String>, Vec<String>) = s
+        .roles
+        .iter()
+        .cloned()
+        .partition(|r| looped.contains(&r.as_str()));
+    let per_row_count = if batched.is_empty() {
+        s.count
+    } else {
+        (per_row.len() * routed).min(s.count)
+    };
+    [
+        (batched, s.count - per_row_count, Rows::Batched),
+        (per_row, per_row_count, Rows::PerRow),
+    ]
+    .into_iter()
+    .filter(|(_, count, _)| *count > 0)
+    .map(|(roles, count, runs)| Term {
+        dtype,
+        rows: s.rows,
+        cols: s.cols,
+        count,
+        label: roles.join("+"),
+        runs,
+    })
+    .collect()
 }
 
 /// ms one forward spends on `t` at verify width `m`, from the timed
@@ -152,10 +219,10 @@ fn term_ms(
     // The verify's route-list kernels (`gpu::encode_moe_prefill_phase1`)
     // compute every (token, expert) route on its own, even when two tokens
     // share an expert, so no batch forms and the tile never serves them.
-    let (arm, width, times) = if t.routed {
-        ("gemv_per_row", 1, m)
-    } else {
-        (routed_arm(t.dtype, t.rows, m, mma8), m, 1)
+    let (arm, width, times) = match t.runs {
+        Rows::PerRoute => ("gemv_per_row", 1, m),
+        Rows::PerRow => (routed_arm(t.dtype, t.rows, 1, mma8), 1, m),
+        Rows::Batched => (routed_arm(t.dtype, t.rows, m, mma8), m, 1),
     };
     let ms =
         ms_at(arm, width).ok_or_else(|| format!("{} has no {arm} point at M={width}", t.label))?;
@@ -171,23 +238,16 @@ fn terms(subject: &Subject) -> Result<Vec<Term>, String> {
             "the ladder needs per-shape counts from the resident index: {e}"
         ));
     }
+    let moe_layers = (arch.num_layers - arch.num_dense_leading_layers).max(0) as usize;
     let mut out = Vec::new();
     for dtype in [DTYPE_INT4_AFFINE, DTYPE_INT8_AFFINE] {
         let (shapes, _) = super::matmul_shapes(subject, dtype, Vec::new);
-        for s in shapes {
-            out.push(Term {
-                dtype,
-                rows: s.rows,
-                cols: s.cols,
-                count: s.count,
-                label: s.roles.join("+"),
-                routed: false,
-            });
+        for s in &shapes {
+            out.extend(shape_terms(dtype, s, arch.family, moe_layers));
         }
     }
     // Routed experts: top-k experts per MoE layer per row, priced per
     // route ([`term_ms`]).
-    let moe_layers = (arch.num_layers - arch.num_dense_leading_layers).max(0) as usize;
     if arch.num_experts > 0 && moe_layers > 0 {
         for (rows, cols) in int4_matmul::routed_shapes(arch) {
             out.push(Term {
@@ -196,7 +256,7 @@ fn terms(subject: &Subject) -> Result<Vec<Term>, String> {
                 cols,
                 count: moe_layers * arch.top_k_experts.max(1) as usize,
                 label: "routed_expert".into(),
-                routed: true,
+                runs: Rows::PerRoute,
             });
         }
     }
@@ -392,6 +452,17 @@ impl KernelBench for VerifyLadder {
                 "widths above {MAX_BATCH_ROWS} price the sliced GEMM route; no speculative verify accepts them today"
             ),
         ];
+        let looped: Vec<&str> = terms
+            .iter()
+            .filter(|t| t.runs == Rows::PerRow)
+            .map(|t| t.label.as_str())
+            .collect();
+        if !looped.is_empty() {
+            notes.push(format!(
+                "priced as M one-row GEMVs, as this family's verify runs them: {}",
+                looped.join(", ")
+            ));
+        }
         notes.extend(edge_notes);
         if !refused.is_empty() {
             notes.push(format!(
@@ -542,16 +613,83 @@ mod tests {
             cols: 4096,
             count: 3,
             label: "t".into(),
-            routed: false,
+            runs: Rows::Batched,
         };
         let ms = |t: &Term, m, mma8| term_ms(t, m, mma8, &ms_at).unwrap();
         assert_eq!((ms(&t, 1, false), ms(&t, 8, false)), (3.0, 6.0));
         assert_eq!((ms(&t, 1, true), ms(&t, 8, true)), (4.5, 5.25));
         // The routed kernels never take the tile, whatever the flag.
-        t.routed = true;
+        t.runs = Rows::PerRoute;
         for mma8 in [false, true] {
             assert_eq!((ms(&t, 1, mma8), ms(&t, 8, mma8)), (3.0, 24.0));
         }
+        // A looped matrix goes through the one-row dispatcher, which does.
+        t.runs = Rows::PerRow;
+        assert_eq!((ms(&t, 1, false), ms(&t, 8, false)), (3.0, 24.0));
+        assert_eq!((ms(&t, 1, true), ms(&t, 8, true)), (4.5, 36.0));
+    }
+
+    /// The Qwen MoE verify loops its shared expert, that expert's gate and the
+    /// router over the rows (`families/qwen/moe_batch.rs`, `verify_layers.rs`).
+    #[test]
+    fn the_qwen_moe_shared_expert_and_router_are_priced_per_row() {
+        let mut arch = model_io::known_architecture(ModelFamily::QwenGdnMoe);
+        arch.num_layers = 4;
+        let layers = |role: &str, dtype: u8, rows: usize, cols: usize, n: usize| {
+            (0..n)
+                .map(|l| (format!("model.layers.{l}.{role}.weight"), dtype, rows, cols))
+                .collect::<Vec<_>>()
+        };
+        let inventory = crate::inventory::group(
+            [
+                // One full-attention layer's K and V share the shared
+                // expert's shape.
+                layers("self_attn.k_proj", 4, 512, 2048, 1),
+                layers("self_attn.v_proj", 4, 512, 2048, 1),
+                layers("mlp.shared_expert.gate_proj", 4, 512, 2048, 4),
+                layers("mlp.shared_expert.up_proj", 4, 512, 2048, 4),
+                layers("mlp.shared_expert.down_proj", 4, 2048, 512, 4),
+                layers("mlp.shared_expert_gate", 5, 1, 2048, 4),
+                layers("mlp.gate", 5, 256, 2048, 4),
+                layers("self_attn.q_proj", 4, 4096, 2048, 1),
+            ]
+            .concat(),
+        );
+        let subject = |arch: &model_io::ArchConfig| Subject {
+            dir: std::path::PathBuf::new(),
+            family: arch.family.as_str().into(),
+            arch: Some(arch.clone()),
+            audio_config: None,
+            inventory: Ok(inventory.clone()),
+        };
+        let priced = |arch: &model_io::ArchConfig| {
+            let mut v: Vec<_> = terms(&subject(arch))
+                .unwrap()
+                .into_iter()
+                .filter(|t| t.runs != Rows::PerRoute)
+                .map(|t| (t.dtype, t.rows, t.cols, t.runs == Rows::PerRow, t.count))
+                .collect();
+            v.sort_unstable();
+            v
+        };
+        assert_eq!(
+            priced(&arch),
+            [
+                (4, 512, 2048, false, 2),
+                (4, 512, 2048, true, 8),
+                (4, 2048, 512, true, 4),
+                (4, 4096, 2048, false, 1),
+                (5, 1, 2048, true, 4),
+                (5, 256, 2048, true, 4),
+            ]
+        );
+        // `qwen4_exp` loops only its router.
+        arch.family = ModelFamily::Qwen4Exp;
+        let looped: Vec<_> = priced(&arch).into_iter().filter(|t| t.3).collect();
+        assert_eq!(looped, [(5, 256, 2048, true, 4)]);
+        // Another family's tensors of the same names keep the batched route.
+        arch.family = ModelFamily::QwenGdnDense;
+        assert!(priced(&arch).iter().all(|t| !t.3));
     }
 
     #[test]

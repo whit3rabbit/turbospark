@@ -418,6 +418,61 @@ fn the_routed_batch_seam_is_refused_by_name_without_the_batched_arm() {
     }
 }
 
+/// Rewrites a built install to route `top_k` experts per token. Nothing else in
+/// it depends on the count.
+fn set_top_k(dir: &std::path::Path, top_k: i64) -> model_io::ArchConfig {
+    let path = dir.join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let field = &mut manifest["arch"]["topKExperts"];
+    assert!(
+        field.is_i64(),
+        "the manifest's routed-expert count: {field}"
+    );
+    *field = top_k.into();
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    turbospark_repack::peek_manifest_arch(dir).expect("manifest peeks")
+}
+
+/// An install that routes 10 experts decodes on the per-token pair, which
+/// reduces up to 16 ranks. The batched pair reduces 8, so the seam refuses it by
+/// name instead of tripping the kernel's assert, before the chunk moves any
+/// state. Unset, the same install prefills as the walk does.
+#[test]
+fn the_routed_batch_seam_refuses_more_than_eight_routed_experts() {
+    let dir = temp_dir("routed-top10");
+    turbospark_repack::build_synthetic_qwen_gdn_moe_install(
+        &dir,
+        VOCAB,
+        LAYERS,
+        EXPERTS,
+        "tiny-qwen36-top10",
+    )
+    .expect("MoE qwen install builds");
+    let arch = set_top_k(&dir, 10);
+    let mut runner = RealForwardRunner::open_with_options(&dir, arch, MAX_CONTEXT, SLOTS)
+        .expect("a top-10 install opens");
+    let _ = std::fs::remove_dir_all(&dir);
+    runner.set_prefill_steel(false);
+    runner.set_batched_gemv_prefill(true);
+    let prompt = make_prompt(12);
+    let want = sequential_prefill(&mut runner, &prompt);
+
+    runner.reset();
+    runner.set_routed_batch_prefill(true);
+    let mut logits = vec![f16::from_f32(0.0); VOCAB as usize];
+    let err = runner
+        .prefill_chunk(&prompt, 0, &mut logits)
+        .expect_err("ten ranks through the eight-rank pair");
+    assert!(
+        err.contains("TURBOSPARK_ROUTED_BATCH") && err.contains("10 experts"),
+        "got {err}"
+    );
+
+    runner.set_routed_batch_prefill(false);
+    assert_eq!(want, chunked_prefill(&mut runner, &prompt, 12));
+}
+
 /// Steering edits each row after the routed residual add, which the batched
 /// routed half does not encode, so the combination is refused by name rather
 /// than run unsteered.

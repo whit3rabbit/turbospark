@@ -423,7 +423,7 @@ fn a_tool_result_may_be_an_array_of_parts() {
     // A tool that returned nothing lost nothing.
     assert_eq!(convert(json!([])), convert(json!("")));
     for lost in [
-        json!([{"type": "input_image", "image_url": "data:image/png;base64,AA=="}]),
+        json!([{"type": "input_file", "file_id": "f"}]),
         json!(12),
         json!(null),
     ] {
@@ -434,6 +434,36 @@ fn a_tool_result_may_be_an_array_of_parts() {
         {"type": "function_call_output", "call_id": "c1"}
     ])))
     .is_err());
+}
+
+/// The images used to vanish here, with nothing telling the client.
+#[test]
+fn images_travel_as_the_parts_chat_completions_carries() {
+    let url = "data:image/png;base64,AA==";
+    let parts = json!([
+        {"type": "input_text", "text": "a screenshot"},
+        {"type": "input_image", "image_url": url, "detail": "high"},
+    ]);
+    let chat = responses_to_chat_request(&with_input(json!([
+        {"role": "user", "content": parts},
+        {"type": "function_call_output", "call_id": "c1", "output": parts},
+    ])))
+    .unwrap();
+    for message in &chat.messages {
+        assert_eq!(message.effective_text().as_deref(), Some("a screenshot"));
+        assert_eq!(crate::vision::image_count(message), 1);
+    }
+    assert_eq!(chat.messages[1].tool_call_id.as_deref(), Some("c1"));
+
+    // There is no file store to read the picture from.
+    let by_id = json!([{"type": "input_image", "file_id": "f"}]);
+    for item in [
+        json!({"role": "user", "content": by_id}),
+        json!({"type": "function_call_output", "call_id": "c1", "output": by_id}),
+    ] {
+        let err = responses_to_chat_request(&with_input(json!([item]))).unwrap_err();
+        assert!(err.contains("image_url"), "{err}");
+    }
 }
 
 #[test]

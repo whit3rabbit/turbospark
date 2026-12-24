@@ -21,7 +21,7 @@ use minijinja::value::{Kwargs, Serde};
 use minijinja::{Environment, ErrorKind, Value};
 use serde_json::{json, Value as JsonValue};
 
-use crate::chat_template::{FunctionDefinition, HistoricalToolCall, Message};
+use crate::chat_template::{FunctionDefinition, HistoricalToolCall, Message, Role};
 use crate::dialect::MfTokenizer;
 use crate::error::TokenizerError;
 use crate::jinja_compat::{parenthesize_conditional_kwargs, rewrite_generation_tags};
@@ -208,6 +208,54 @@ fn template_requires_content_parts(source: &str) -> bool {
     source.contains("message['content'][0]['type']") && !source.contains("is string")
 }
 
+/// `messages` with developer turns in a shape this template renders, or `None`
+/// when nothing has to change.
+///
+/// OpenAI clients (Codex above all) open with a system message, one or more
+/// developer messages, then the user. A template that never names the role
+/// refuses it (Qwen 3.6) or skips the turn without a word (Qwen 2.5 and 3),
+/// and one that knows it only as the FIRST message (gpt-oss) skips the second
+/// instruction. So the leading instructions become one message, which is all
+/// such a template has room for.
+///
+/// A later developer turn becomes a user turn where the role is unknown: a
+/// system turn past the first is refused too. `/v1/messages` does the same.
+fn fold_developer_turns(messages: &[Message], source: &str) -> Option<Vec<Message>> {
+    if !messages.iter().any(|m| m.role == Role::Developer) {
+        return None;
+    }
+    let knows_role = source.contains("developer");
+    // An image ends the run: joining text would lose it.
+    let leading = messages
+        .iter()
+        .take_while(|m| {
+            matches!(m.role, Role::System | Role::Developer) && m.content_parts.is_empty()
+        })
+        .count();
+    let (head, rest) = messages.split_at(leading);
+    let mut folded = Vec::with_capacity(messages.len());
+    if let Some(first) = head.first() {
+        let mut instruction = first.clone();
+        if head.iter().any(|m| m.role == Role::Developer) {
+            if !knows_role {
+                instruction.role = Role::System;
+            }
+            let texts: Vec<&str> = head.iter().filter_map(|m| m.content.as_deref()).collect();
+            instruction.content = Some(texts.join("\n\n"));
+            folded.push(instruction);
+        } else {
+            folded.extend_from_slice(head);
+        }
+    }
+    folded.extend(rest.iter().cloned().map(|mut m| {
+        if m.role == Role::Developer && !knows_role {
+            m.role = Role::User;
+        }
+        m
+    }));
+    Some(folded)
+}
+
 fn message_to_json(
     message: &Message,
     flatten_image_parts: Option<&str>,
@@ -348,6 +396,8 @@ pub fn render_generic_chat_template(
     });
     let wrap_text_content =
         tokenizer.string_content_as_parts || template_requires_content_parts(source);
+    let folded = fold_developer_turns(messages, source);
+    let messages = folded.as_deref().unwrap_or(messages);
     let mut context = serde_json::Map::new();
     context.insert(
         "messages".to_string(),

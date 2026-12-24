@@ -170,7 +170,7 @@ impl RealForwardRunner {
 
     /// The pre-driver behaviour: one `produce` per token, the head only on
     /// the last. The OFF arm of the switch.
-    fn prefill_chunk_lfm3_sequential(
+    pub(crate) fn prefill_chunk_lfm3_sequential(
         &mut self,
         tokens: &[i32],
         start_position: usize,

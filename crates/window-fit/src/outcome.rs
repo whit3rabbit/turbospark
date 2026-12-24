@@ -36,9 +36,7 @@ impl<T> WindowFitOutcome<T> {
         &self.retained_turns
     }
 
-    /// The length measured over the retained conversation, from the last
-    /// measurement taken (either the initial measurement, if nothing was
-    /// removed, or the measurement taken after the last removal).
+    /// The length measured over the retained conversation.
     pub fn measured_length(&self) -> u64 {
         self.measured_length
     }

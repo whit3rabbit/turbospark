@@ -276,6 +276,47 @@ when this file gets updated relative to the version bump and the tag.
 - ACP: an overwrite shows as one in the permission prompt, long edits are marked
   as clipped, files are replaced in one step, and trimming a long tool chat
   keeps your request.
+- Codex and other clients that send developer messages work with Qwen models. A
+  developer message made Qwen 3.6 fail, Qwen 2.5 and 3 ignore it, and gpt-oss
+  drop it after a system message. A developer message in the middle of a gpt-oss
+  chat is still ignored by the model's own template.
+- `/v1/responses` passes images to vision models, including images in tool
+  results. On a text-only model the `x-anyllm-degradation` header reports them.
+- `turbospark restart` without options works for a server the app started: it
+  asks for the API key when there was one and keeps the working folder.
+- Trimming a very long chat to the context window measures it a handful of times
+  instead of once per dropped message.
+- SAM-Audio separation matches the reference model. Attention heads were written
+  back in the wrong order and the anchor strength was not limited. Checked
+  against the reference on small test weights, not on the real checkpoint.
+- Fun-ASR-Nano pads clips under one second as the reference does, and accepts
+  very short clips that it refused.
+- Parakeet, Canary and Nemotron say how long a recording may be, and to split
+  it, when one is too long.
+- Kokoro reads possessives of abbreviations such as "King Jr.'s" and "the
+  U.S.'s". Kokoro and MegaTTS3 no longer say "dollars" twice in "a $5
+  million-dollar house". Irodori reports a zero or invalid duration instead of
+  returning empty audio.
+- Models that route more than 8 experts per token no longer crash with batched
+  routed prefill or DFlash2 speculation. The unsupported path is refused by name
+  and automatic speculation stays off.
+- GGUF files that declare a RoPE scaling this engine does not apply are refused
+  for every model family, not only the Llama-like ones. They decoded at the
+  wrong frequencies.
+- `turbospark-model rm` also deletes what an interrupted download left beside
+  the model, and removes a stopped `pull-image` download. `pull-image` names its
+  download folder at the start.
+- An interrupted GGUF `pull --out` resumes when the same command is run again,
+  and `turbospark-model path` names the drive to connect when the model's
+  library is unplugged.
+- A vision tower install reads every file at one commit, even if the repository
+  changes during the download.
+- The GGUF quantizer refuses a weight too large for the target format instead of
+  writing a damaged block.
+- An Inkling 2 drafter whose setup fails on the GPU fails to open instead of
+  drafting from wrong data.
+- `tslab`'s verify ladder prices the matrices that Qwen MoE and `qwen4_exp` run
+  one row at a time. It understated wide verifies on those models.
 - `tslab`: `confirm` no longer discards a kernel for a busy Mac, `release-gate`
   fails when the new build crashes, `workflow --step` runs steps with `needs`,
   and `xengine-kl` no longer reports another model's result.

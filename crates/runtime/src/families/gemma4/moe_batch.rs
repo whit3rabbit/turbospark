@@ -15,7 +15,7 @@
 use std::collections::HashSet;
 use std::time::Instant;
 
-use crate::moe_prefill_pipeline::{encode_routes, next_routed_sub_batch};
+use crate::moe_prefill_pipeline::{batched_rank_refusal, encode_routes, next_routed_sub_batch};
 use crate::real_forward::RealForwardRunner;
 use crate::real_forward_dispatch::router_topk_gemma4;
 use crate::real_forward_layout::RoutedBlobLayout;
@@ -49,6 +49,11 @@ impl RealForwardRunner {
         m: usize,
     ) -> Result<gpu::CommittedPass, RealForwardError> {
         let gpu_err = RealForwardError::Gpu;
+        if let Some(why) = batched_rank_refusal(top_k) {
+            return Err(RealForwardError::Unsupported(format!(
+                "TURBOSPARK_ROUTED_BATCH: {why}; unset the seam"
+            )));
+        }
         let layout = self.routed_layouts[layer];
         if layout.phase1 != RoutedBlobLayout::Affine || layout.phase2 != RoutedBlobLayout::Affine {
             // Refused rather than looped: a caller that asked for the

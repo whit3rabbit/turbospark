@@ -310,7 +310,10 @@ impl DsparkState {
             vocab,
             target_eps,
         )?;
-        pass.commit_and_wait();
+        // Checked here: the `reset` before the first generation clears a fault
+        // nobody asked about, and this row is kept for the runner's life.
+        pass.commit_and_wait_checked()
+            .map_err(RealForwardError::Gpu)?;
         let bf16: Vec<u8> = read_f16_rows(&emb_n, 1, h)
             .into_iter()
             .flat_map(|v| half::bf16::from_f32(v).to_le_bytes())
@@ -672,7 +675,7 @@ impl RealForwardRunner {
             (b - 1) as u32,
         )
         .map_err(g)?;
-        pass.commit_and_wait();
+        pass.commit_and_wait_checked().map_err(g)?;
 
         // The selector walks on the host, over real token ids only: the
         // head and codebooks carry padding rows past `unpadded_vocab`.
@@ -715,12 +718,35 @@ impl RealForwardRunner {
     }
 }
 
+/// A tensor's name and shape.
+#[cfg(test)]
+pub(super) type NamedShape = (String, Vec<usize>);
+
+/// A drafter directory this port opens: the published config at a small width,
+/// with all-zero weights.
+#[cfg(test)]
+pub(super) fn write_test_drafter(
+    dir: &Path,
+    hidden: usize,
+    vocab: usize,
+    write_zeros: fn(&Path, &[NamedShape]),
+) {
+    let mut v = tests::published();
+    v["hidden_size"] = hidden.into();
+    v["vocab_size"] = vocab.into();
+    v["intermediate_size"] = 64.into();
+    v["dflash_config"]["mask_token_id"] = 1.into();
+    std::fs::write(dir.join("config.json"), v.to_string()).unwrap();
+    let cfg = parse_config(&v, hidden, vocab, vocab as u32).unwrap();
+    write_zeros(&dir.join("model.safetensors"), &inventory(&cfg.base, vocab));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// The published `config.json`, trimmed to the keys the parser reads.
-    fn published() -> serde_json::Value {
+    pub(super) fn published() -> serde_json::Value {
         serde_json::json!({
             "architectures": ["DFlash2DraftModel"],
             "head_dim": 128, "hidden_act": "silu", "hidden_size": 2304,

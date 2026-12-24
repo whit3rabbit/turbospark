@@ -57,16 +57,20 @@ pub(super) fn destination(
 }
 
 /// Top-level names a pull writes into its folder besides the sidecars:
-/// the weights, the per-family blob dirs, the install receipt, and the range
-/// cache an interrupted download leaves. `.DS_Store` is Finder's, not the
+/// the weights, the per-family blob dirs, the install receipt, and what an
+/// interrupted download leaves: the range cache, and the record a GGUF pull
+/// resumes from (`repack`'s `gguf_checkpoint/resume.rs`), which is there from
+/// before the first weight to the manifest. `.DS_Store` is Finder's, not the
 /// user's data.
-const OWNED_INSTALL_NAMES: [&str; 7] = [
+const OWNED_INSTALL_NAMES: [&str; 9] = [
     "model_weights.bin",
     model_io::PACKED_EXPERTS_DIR,
     model_io::PACKED_VISION_DIR,
     model_io::NGRAM_TABLE_DIR,
     "verified-install.json",
     ".download-cache",
+    ".resume-provenance.json",
+    ".resume-provenance.json.tmp",
     ".DS_Store",
 ];
 

@@ -656,7 +656,9 @@ impl DsparkState {
             h as u32,
         )
         .map_err(g)?;
-        pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
+        // Checked here, as in `build_dflash2`: the fold is kept for the runner's
+        // life, and the first `reset` clears a fault nobody asked about.
+        pass.commit_and_wait_checked().map_err(g)?;
         let head = DRAFT_HEAD;
         let pass = context.begin_pass_labeled("dspark fold head");
         let mut j = 0;
@@ -690,7 +692,7 @@ impl DsparkState {
             (&m.fold_b, 0, vocab as u32),
             1,
         )?;
-        pass.commit_checked().map_err(RealForwardError::Gpu)?.wait();
+        pass.commit_and_wait_checked().map_err(g)?;
         Ok(())
     }
 
@@ -1465,7 +1467,7 @@ impl RealForwardRunner {
 
 #[cfg(test)]
 mod tests {
-    use super::{cut_len, DsparkConfig, VERIFY_MAX_ROWS};
+    use super::{cut_len, DsparkConfig, DsparkState, DRAFT_HEAD, VERIFY_MAX_ROWS};
 
     /// A directory whose `config.json` is a drafter this flow serves, with
     /// `field` replaced.
@@ -1517,6 +1519,156 @@ mod tests {
                 "{field}: {err}"
             );
         }
+    }
+
+    /// Writes a safetensors file of all-zero BF16 tensors.
+    fn write_zeros(path: &std::path::Path, tensors: &[(String, Vec<usize>)]) {
+        let mut header = serde_json::Map::new();
+        let mut end = 0usize;
+        for (name, shape) in tensors {
+            let start = end;
+            end += shape.iter().product::<usize>() * 2;
+            header.insert(
+                name.clone(),
+                serde_json::json!({
+                    "dtype": "BF16", "shape": shape, "data_offsets": [start, end],
+                }),
+            );
+        }
+        let header = serde_json::to_vec(&header).unwrap();
+        let mut file = (header.len() as u64).to_le_bytes().to_vec();
+        file.extend_from_slice(&header);
+        file.resize(file.len() + end, 0);
+        std::fs::write(path, file).unwrap();
+    }
+
+    /// Both drafters compute something once at open and keep it. A pass the
+    /// GPU did not finish must fail that open: a fault only recorded on the
+    /// context is cleared by the reset before the first generation, and the
+    /// drafter would propose from a wrong fold or mask row from then on.
+    #[test]
+    fn a_failed_gpu_pass_at_open_fails_the_drafter() {
+        const H: usize = 32;
+        const VOCAB: usize = 64;
+        const RANK: usize = 16;
+        let dir = std::env::temp_dir().join(format!(
+            "turbospark-inkling2-open-fault-{}",
+            std::process::id()
+        ));
+        let (dspark, dflash2) = (dir.join("dspark"), dir.join("dflash2"));
+        std::fs::create_dir_all(&dspark).unwrap();
+        std::fs::create_dir_all(&dflash2).unwrap();
+
+        // A DSpark drafter with no layers: the fold reads only its head.
+        let config = serde_json::json!({"mtp_config": {
+            "num_hidden_layers": 0, "local_layer_ids": [],
+            "target_layer_ids": [5, 23, 41, 48], "markov_head_type": "rnn_hidden",
+            "hidden_size": H, "num_attention_heads": 1, "num_key_value_heads": 1,
+            "head_dim": 32, "intermediate_size": 64, "rms_norm_eps": 1e-6,
+            "rope_theta": 10000.0, "markov_rank": RANK, "block_size": VERIFY_MAX_ROWS,
+            "sliding_window_size": 8,
+        }});
+        std::fs::write(dspark.join("config.json"), config.to_string()).unwrap();
+        let named = |t: &[(&str, &[usize])]| -> Vec<(String, Vec<usize>)> {
+            t.iter().map(|(n, s)| (n.to_string(), s.to_vec())).collect()
+        };
+        write_zeros(
+            &dspark.join("mtp.safetensors"),
+            &named(&[
+                ("fuse_weight", &[1, 4]),
+                ("mask_embed", &[H]),
+                ("norm.weight", &[H]),
+                ("markov_head.dflare_norm.weight", &[H]),
+                ("markov_head.hidden_out.weight", &[H, RANK]),
+                ("markov_head.hidden_out.bias", &[H]),
+                ("markov_head.markov_w1.weight", &[VOCAB, RANK]),
+                ("markov_head.rnn_proj.weight", &[3 * RANK, 2 * RANK + 2 * H]),
+                ("markov_head.rnn_proj.bias", &[3 * RANK]),
+            ]),
+        );
+        super::super::dflash2::write_test_drafter(&dflash2, H, VOCAB, write_zeros);
+
+        // The target's tensors: a GGUF Q8_0 embedding table, a BF16 norm and
+        // a BF16 head, all zero.
+        let page = 16 * 1024u64;
+        let entry =
+            |at: u64, size: u64, dtype: u8, shape: (u32, u32)| model_io::ResidentIndexEntry {
+                name: String::new(),
+                dtype,
+                file_offset: page + at,
+                size_bytes: size,
+                shape: (shape.0, shape.1, 0, 0),
+                scale_offset: 0,
+                scale_size: 0,
+                bias_offset: 0,
+                bias_size: 0,
+            };
+        let (h, vocab) = (H as u32, VOCAB as u32);
+        let index = model_io::ResidentIndex {
+            header: model_io::ResidentIndexHeader {
+                index_size: page,
+                resident_size: page,
+                entry_count: 3,
+            },
+            entries: std::collections::HashMap::from([
+                (
+                    "model.llm.embed.weight".to_string(),
+                    entry(0, 34 * u64::from(vocab), 6, (vocab, h)),
+                ),
+                (
+                    "model.llm.embed_norm.weight".to_string(),
+                    entry(4096, u64::from(h) * 2, super::TAG_BF16, (h, 0)),
+                ),
+                (
+                    DRAFT_HEAD.to_string(),
+                    entry(8192, u64::from(vocab * h) * 2, super::TAG_BF16, (vocab, h)),
+                ),
+            ]),
+        };
+        let bin = dir.join("model_weights.bin");
+        std::fs::write(&bin, vec![0u8; 2 * page as usize]).unwrap();
+        let mut context = gpu::MetalContext::new().expect("Metal device");
+        let buffer = model_io::ResidentBuffer::map(&bin, page, page).unwrap();
+        let weights = gpu::ResidentGpuWeights::wrap(context.device(), buffer).unwrap();
+        let mut arch = model_io::inkling2_mini();
+        arch.hidden_size = H as i64;
+        arch.vocab_size = VOCAB as i64;
+
+        for (name, passes) in [("dspark", 2), ("dflash2", 1)] {
+            let mut open = |fault: u32| {
+                context.clear_fault();
+                context.inject_fault_after(fault);
+                let built = match name {
+                    "dspark" => {
+                        DsparkState::build(&mut context, &weights, &index, &arch, &dspark, 8, None)
+                    }
+                    _ => DsparkState::build_dflash2(
+                        &mut context,
+                        &weights,
+                        &index,
+                        &arch,
+                        &dflash2,
+                        8,
+                        None,
+                        VOCAB as u32,
+                        1e-6,
+                    ),
+                };
+                context.inject_fault_after(0);
+                built.map(|_| ()).map_err(|e| e.to_string())
+            };
+            open(0).unwrap_or_else(|e| panic!("{name}: a sound open: {e}"));
+            for n in 1..=passes {
+                let why = open(n).expect_err(name);
+                assert!(
+                    why.contains("did not finish command buffer"),
+                    "{name}: {why}"
+                );
+            }
+            // Nothing past the last pass is left to fail.
+            open(passes + 1).unwrap_or_else(|e| panic!("{name}: {passes} passes: {e}"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -12,18 +12,25 @@ use crate::outcome::WindowFitOutcome;
 /// as a single value; it is never asked to measure a single turn in
 /// isolation.
 ///
-/// The whole conversation is measured once before any removal, and
-/// re-measured after each removal. Removal takes the oldest eligible turn
-/// first and stops as soon as the measured length is under the bound or as
-/// soon as nothing eligible remains. An optional leading instruction turn
-/// and the newest turn are never removed, so an outcome that is still at or
-/// over the bound is a normal result, not an error.
+/// The outcome drops the fewest turns, oldest first, that bring the measured
+/// length under the bound, or every eligible turn when none does. An optional
+/// leading instruction turn and the newest turn are never removed, so an
+/// outcome that is still at or over the bound is a normal result, not an
+/// error.
+///
+/// `measure` usually renders and tokenizes the whole slice, so it is not
+/// called for every possible drop: the drop doubles until a slice fits, then
+/// the gap is halved. That relies on a longer slice never measuring shorter.
+/// Where a caller breaks it the outcome still fits, but may drop more turns
+/// than it had to.
 ///
 /// A measurement of `u64::MAX` is always at or over any bound, so a caller
 /// that cannot measure a slice (for example a render failure) may return
 /// `u64::MAX` to fail closed: the slice is treated as too long, trimming
 /// continues, and the outcome reports no room for generation unless a
-/// later slice measures under the bound.
+/// later slice measures under the bound. Such a slice says nothing about its
+/// neighbours (a slice that opens on a tool result may fail between two that
+/// render), so each one that could be the answer is measured, once.
 ///
 /// This operation performs no input or output, holds no state between
 /// calls, and depends on nothing but its arguments: the same arguments
@@ -38,41 +45,65 @@ where
     T: Clone,
     M: FnMut(&[T]) -> u64,
 {
-    let mut retained: Vec<T> = turns.to_vec();
-    let mut removed_turn_count = 0usize;
-    let mut measured_length = measure(&retained);
+    let first_removable = usize::from(has_leading_instruction).min(turns.len());
+    let most = turns.len().saturating_sub(first_removable + 1);
+    let without = |drop: usize| -> Vec<T> {
+        [
+            &turns[..first_removable],
+            &turns[(first_removable + drop).min(turns.len())..],
+        ]
+        .concat()
+    };
+    let outcome = |drop: usize, length: u64| {
+        WindowFitOutcome::new(without(drop), length, drop, length < bound)
+    };
 
-    while measured_length >= bound {
-        match next_removable_index(retained.len(), has_leading_instruction) {
-            Some(index) => {
-                retained.remove(index);
-                removed_turn_count += 1;
-                measured_length = measure(&retained);
-            }
-            None => break,
+    let full_length = measure(turns);
+    if full_length < bound || most == 0 {
+        return outcome(0, full_length);
+    }
+
+    // Every drop below `low` is ruled out, and `high` fits once it is set.
+    let mut low = 1;
+    let mut high = None;
+    let mut unmeasurable = vec![false; most + 1];
+    let mut drop = 1;
+    let shortest_length = loop {
+        let length = measure(&without(drop));
+        if length < bound {
+            high = Some((drop, length));
+            break length;
+        }
+        if length == u64::MAX {
+            unmeasurable[drop] = true;
+        } else {
+            low = drop + 1;
+        }
+        if drop == most {
+            break length;
+        }
+        drop = (drop * 2).min(most);
+    };
+
+    loop {
+        let end = high.map_or(most + 1, |(drop, _)| drop);
+        let middle = low + end.saturating_sub(low) / 2;
+        let Some(drop) = (low..end)
+            .filter(|&drop| !unmeasurable[drop])
+            .min_by_key(|&drop| drop.abs_diff(middle))
+        else {
+            break;
+        };
+        let length = measure(&without(drop));
+        if length < bound {
+            high = Some((drop, length));
+        } else if length == u64::MAX {
+            unmeasurable[drop] = true;
+        } else {
+            low = drop + 1;
         }
     }
 
-    let room_for_generation = measured_length < bound;
-    WindowFitOutcome::new(
-        retained,
-        measured_length,
-        removed_turn_count,
-        room_for_generation,
-    )
-}
-
-/// The index of the oldest turn eligible for removal, or `None` when
-/// nothing eligible remains.
-///
-/// The leading instruction turn (index 0, when present) and the newest
-/// turn (the last index) are never eligible.
-fn next_removable_index(len: usize, has_leading_instruction: bool) -> Option<usize> {
-    let first_removable = if has_leading_instruction { 1 } else { 0 };
-    let newest_index_exclusive = len.saturating_sub(1);
-    if first_removable < newest_index_exclusive {
-        Some(first_removable)
-    } else {
-        None
-    }
+    let (drop, length) = high.unwrap_or((most, shortest_length));
+    outcome(drop, length)
 }

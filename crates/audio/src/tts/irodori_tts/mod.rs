@@ -3624,6 +3624,16 @@ impl Model {
         let latent_steps = if let Some(seconds) = params.seconds {
             let clamped = seconds.clamp(params.min_seconds, params.max_seconds);
             let target_samples = (clamped * config.sample_rate as f32) as usize;
+            // NaN passes through `clamp` and casts to 0. Without a frame the
+            // whole pipeline runs and returns success with no audio.
+            if target_samples == 0 {
+                return Err(SpeechError::Input {
+                    why: format!(
+                        "seconds must be a positive number long enough to hold audio, got \
+                         {seconds} with min_seconds {min_seconds}"
+                    ),
+                });
+            }
             target_samples.div_ceil(config.audio_downsample_factor)
         } else if dit_config.use_duration_predictor {
             let features = duration_features.ok_or_else(|| SpeechError::Input {

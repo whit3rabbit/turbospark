@@ -143,7 +143,8 @@ The output is written to `out.gguf.partial` and renamed on success. Existing
 outputs are not overwritten. A source whose header places tensor data past the
 end of the file (a truncated download) is refused before anything is written.
 An infinite or NaN weight in a converted tensor, or a weight too large for an
-F16 or BF16 target, is refused by tensor name.
+F16 or BF16 target or for the F16 scale of a quantized block (about 5e5 for
+Q4_0), is refused by tensor name.
 
 ## What is verified
 

@@ -23,8 +23,9 @@ Self-contained US English text frontend for the Kokoro TTS model. It normalizes 
 - A word plus attached punctuation larger than the context is an error; segments flush at sentence-ending punctuation or on overflow [mod.rs:prepare]
 - Unsupported notations (time, slash, oversized numbers, bad decimals) return errors instead of being dropped [normalize.rs:tokens]
 - A hyphen is a minus sign only at the start of the text or after whitespace, an opening parenthesis, a quote or a pause mark; after a word or number it is a separator [normalize.rs:starts_number]
-- Scale words after a dollar amount join it ("$1.5 million" is "one point five million dollars") [normalize.rs:scale_words_end]
-- "Prof.", "Sr.", "Jr.", "vs." and "St." are spoken as words; "St." is "saint" before a capitalized word and "street" otherwise [normalize.rs:tokens]
+- Scale words after a dollar amount join it ("$1.5 million" is "one point five million dollars"); a "dollar" or "dollars" already written after them is not repeated [normalize.rs:scale_words_end] [normalize.rs:currency_word]
+- "Prof.", "Sr.", "Jr.", "vs." and "St." are spoken as words; "St." is "saint" before a capitalized word and "street" otherwise, also before a listed sentence opener ("Main St. Then") [normalize.rs:tokens] [normalize.rs:opens_sentence]
+- An abbreviation keeps its period before a possessive ("Jr.'s", "U.S.'s", "Inc.'s"); the sound is added to the word's phones [normalize.rs:possessive_end] [mod.rs:EnglishFrontend::prepare]
 - A name outside the dictionaries is spelled out, also with a possessive or an O' prefix; other inner apostrophes are refused [mod.rs:pronounce_name]
 - Segment fields are private so callers only see checked segments [mod.rs:SynthesisSegment]
 

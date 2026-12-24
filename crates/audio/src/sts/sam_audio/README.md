@@ -32,7 +32,7 @@ cd ../mlx-audio
     ../turbospark/crates/audio/tools/gen_sam_audio_fixtures.py
 ```
 
-Measured parity, Rust vs the Python reference (2026-10-07,
+Measured parity, Rust vs the Python reference (2026-12-23,
 `cargo test -p turbospark-audio --lib sam_audio`):
 
 | Stage | Max abs diff |
@@ -42,8 +42,15 @@ Measured parity, Rust vs the Python reference (2026-10-07,
 | Aligned/proj inputs | 1.8e-7 |
 | Memory (text proj + timestep) | 1.2e-7 |
 | Timestep block t0 | 1.5e-8 |
-| DiT velocity (one call, t=0.25) | 1.6e-3 |
+| DiT velocity (one call, t=0.25) | 4.5e-8 |
+| DiT velocity with anchors | 3.0e-8 |
+| ODE state after one midpoint step | 1.2e-7 |
 | Full midpoint ODE (16 steps) target/residual | 4.5e-8 |
+
+Until 2026-12-23 the DiT velocity was 1.6e-3 off, under a 5e-3 bound. That
+was a port bug, not rounding: attention output was merged head-dim-major like
+its inputs, while the reference writes the heads one after the other. The
+anchor gate also lacked its `tanh`. The waveform rows could not show either.
 
 The tiny codec barely reacts to its latents: splitting the ODE output by
 time instead of by channel moved the waveforms by only 2.0e-6. The test
@@ -73,7 +80,8 @@ Swift gates.
   blocks of [adaLN-modulated self-attention with RoPE, cross-attention
   to text memory, adaLN-modulated SwiGLU FFN], final table modulation.
 - Attention: the projection output is read head-dim-major
-  ((T, head_dim, heads), so head h takes strided features), QK RMSNorm
+  ((T, head_dim, heads), so head h takes strided features) but the output is
+  merged head-major ((T, heads, head_dim)), QK RMSNorm
   (eps 1e-5), adjacent-pair RoPE (theta = max(10000, 2 * max_positions)
   with `max_positions` read from the transformer config, default 10000
   so theta 20000, as in the reference; the 1024 fixture gives 10000 and
@@ -98,7 +106,7 @@ Swift gates.
 - PyTorch-converted checkpoints must pass the reference `sanitize`
   (LSTM bias merge, key renames) first; the loader expects the MLX
   post-sanitize key tree.
-- Temporal anchors are implemented (`EmbedAnchors`: embed, gate,
+- Temporal anchors are implemented (`EmbedAnchors`: embed, tanh gate,
   projection, alignment-indexed) and pinned by the velocity fixture.
 
 ## Documented divergences

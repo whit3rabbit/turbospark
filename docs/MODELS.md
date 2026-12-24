@@ -155,7 +155,8 @@ turbospark image generate --model z-image-turbo \
 
 `pull-image` streams a pinned remote source into temporary staging, or packs
 the local source atomically, and records the image install separately from text
-rows. Already-quantized MLX exports such as
+rows. A stopped download stays on this Mac so the same command resumes it, and
+`turbospark-model rm <alias>` deletes it. Already-quantized MLX exports such as
 [`andrevp/Z-Image-Turbo-MLX-4bit`](https://huggingface.co/andrevp/Z-Image-Turbo-MLX-4bit)
 and [`uqer1244/MLX-z-image`](https://huggingface.co/uqer1244/MLX-z-image) are
 accepted through the image-only source adapter. The pinned andrevp 2-bit,

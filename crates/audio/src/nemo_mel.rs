@@ -12,6 +12,16 @@ use crate::mel::{mel_projector_cached, MelScale};
 use crate::nn::symmetric_hann;
 use crate::stft::{stft_each, StftOptions, StftPaddingMode, StftWindowPlacement};
 
+/// Longest waveform one call accepts: about 17 minutes at 16 kHz.
+///
+/// The features themselves are small. The callers are not: Parakeet, Canary
+/// and Nemotron feed the whole recording to one encoder pass. Its convolution
+/// subsampling alone peaked at 6.2 GB at this length (256 channels, 128 mels,
+/// measured on the shared Parakeet and Canary code) and grows linearly, and
+/// attention time grows with the square of the length. Raise this only
+/// together with a chunked encoder.
+const MAX_WAVEFORM_SAMPLES: usize = 1 << 24;
+
 /// Statistics used by the NeMo frontend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NemoMelNormalization {
@@ -147,10 +157,16 @@ pub fn nemo_log_mel_spectrogram_with_padding(
     }
 
     let padded_len = samples.len().max(options.pad_to);
-    if padded_len > 1 << 24 {
-        return Err(AudioError::BufferTooLarge {
-            what: "NeMo frontend waveform",
-            samples: padded_len,
+    if padded_len > MAX_WAVEFORM_SAMPLES {
+        return Err(AudioError::InvalidParameter {
+            name: "recording length in samples".to_string(),
+            value: padded_len.to_string(),
+            why: format!(
+                "one pass takes at most {MAX_WAVEFORM_SAMPLES} samples (about {} minutes at {} Hz); \
+                 split the recording into shorter parts",
+                MAX_WAVEFORM_SAMPLES / options.sample_rate as usize / 60,
+                options.sample_rate
+            ),
         });
     }
     let mut waveform = vec![options.pad_value; padded_len];
@@ -361,6 +377,17 @@ mod tests {
         options.normalize_valid_frames = true;
         let error = nemo_log_mel_spectrogram(&[0.0; 159], &options).unwrap_err();
         assert!(error.to_string().contains("at least two frames"), "{error}");
+    }
+
+    #[test]
+    fn overlong_recording_refusal_says_what_to_do() {
+        let samples = vec![0.0; (1 << 24) + 1];
+        let error = nemo_log_mel_spectrogram(&samples, &NemoMelOptions::default())
+            .unwrap_err()
+            .to_string();
+        for part in ["16777217", "17 minutes", "split the recording"] {
+            assert!(error.contains(part), "{part:?} missing from: {error}");
+        }
     }
 
     #[test]

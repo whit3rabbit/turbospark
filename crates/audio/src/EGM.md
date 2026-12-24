@@ -26,6 +26,7 @@ Library root of `turbospark-audio`: portable DSP primitives (waveform, WAV I/O, 
 - `#![forbid(unsafe_code)]` [lib.rs].
 - `extern crate self as turbospark_audio` keeps absolute crate paths valid inside the crate [lib.rs].
 - WAV reads reject data chunks over `MAX_WAV_DATA_BYTES` (1 GiB) [wav.rs:MAX_WAV_DATA_BYTES].
+- The NeMo log-mel frontend refuses a waveform over `MAX_WAVEFORM_SAMPLES` (2^24, about 17 minutes at 16 kHz), because its whole-recording encoders need memory in proportion and time in the square [nemo_mel.rs:MAX_WAVEFORM_SAMPLES].
 - `AudioModelError` is the same type as `SpeechError` [error.rs:AudioModelError].
 
 ## Side Effects

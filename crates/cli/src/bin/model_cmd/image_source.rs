@@ -1,7 +1,7 @@
 //! Materialize the small Diffusers source tree needed by the image packer.
 
 use std::fs::{File, TryLockError};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use catalog::{Client, RepoRef};
@@ -68,6 +68,36 @@ fn lock(source: &Path) -> Result<File, String> {
         // A drive's file system may have no locks. That must not stop a pull.
         Ok(()) | Err(TryLockError::Error(_)) => Ok(file),
     }
+}
+
+/// The folders `parent` holds of stopped downloads of `alias`, one per
+/// revision: `.<alias>.<commit>.image-source-cli`, the name `pull_image`
+/// gives them. Only that exact shape, and only plain folders.
+pub(super) fn kept_downloads(parent: &Path, alias: &str) -> Vec<PathBuf> {
+    let prefix = format!(".{alias}.");
+    std::fs::read_dir(parent)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|name| name.strip_prefix(&prefix))
+                    .and_then(|rest| rest.strip_suffix(".image-source-cli"))
+                    .is_some_and(|commit| {
+                        commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit())
+                    })
+        })
+        .map(|entry| entry.path())
+        .collect()
+}
+
+/// Removes one of [`kept_downloads`]. Refused while a pull is using it.
+pub(super) fn remove_kept(source: &Path) -> Result<(), String> {
+    let _held = lock(source)?;
+    std::fs::remove_dir_all(source).map_err(|e| format!("removing {}: {e}", source.display()))
 }
 
 /// Removes the source folders older builds left in `parent` for `alias` when

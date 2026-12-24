@@ -4,8 +4,9 @@
 //! liveness probe alone then reports that process as the daemon, and stop
 //! sends it SIGTERM and SIGKILL. These tests point the pid file at real
 //! child processes and check that only one whose executable is the server
-//! binary is signalled. The last two start a stand-in server through
-//! `ts_daemon_start` and check that its exit is noticed.
+//! binary is signalled. The last three start a stand-in server
+//! through `ts_daemon_start`, and check that its exit is noticed and what is
+//! recorded about it.
 //!
 //! The store root is process-wide (`ts_store_root_set`), so every test holds
 //! one lock for its whole run.
@@ -303,4 +304,45 @@ fn a_server_that_crashes_later_reads_as_stopped_and_can_be_started_again() {
     // Leaves nothing running, and proves stop still works on a child of ours.
     assert_eq!(unsafe { ts_daemon_stop() }, abi::TS_OK);
     assert!(!status_running());
+}
+
+/// `turbospark restart` with no options reuses this record. Without
+/// `hadApiKey` it cannot tell whether it would drop a key and refuses, and
+/// without `cwd` a relative path in the arguments changes meaning. The key
+/// itself is never written down.
+#[test]
+fn a_started_server_records_what_a_bare_restart_needs() {
+    let fixture = Fixture::new("record");
+    let _server = FakeServer::install(&fixture);
+    let saved = std::env::var_os("TURBOSPARK_API_KEY");
+
+    for (environment, args, had_key) in [
+        (None, r#"["30"]"#, false),
+        (None, r#"["30", "--api-key", "sk-secret"]"#, true),
+        (Some("sk-secret"), r#"["30"]"#, true),
+        // An empty key is no key to the server, and hides the inherited one.
+        (Some("sk-secret"), r#"["30", "--api-key", ""]"#, false),
+    ] {
+        match environment {
+            Some(key) => std::env::set_var("TURBOSPARK_API_KEY", key),
+            None => std::env::remove_var("TURBOSPARK_API_KEY"),
+        }
+        start(args).unwrap();
+        let text = fs::read_to_string(fixture.base.join("home/run/server.meta")).unwrap();
+        assert_eq!(unsafe { ts_daemon_stop() }, abi::TS_OK);
+
+        let meta: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(meta["hadApiKey"], had_key, "{environment:?} {args}");
+        assert_eq!(
+            meta["cwd"].as_str().map(PathBuf::from),
+            std::env::current_dir().ok()
+        );
+        assert_eq!(meta["args"], serde_json::json!(["30"]));
+        assert!(!text.contains("sk-secret"), "{text}");
+    }
+
+    match saved {
+        Some(key) => std::env::set_var("TURBOSPARK_API_KEY", key),
+        None => std::env::remove_var("TURBOSPARK_API_KEY"),
+    }
 }
