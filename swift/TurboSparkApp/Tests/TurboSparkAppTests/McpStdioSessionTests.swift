@@ -18,8 +18,13 @@ private final class ManualClock: McpSessionClock, @unchecked Sendable {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
                 lock.lock()
-                waiters[id] = Waiter(deadline: now + seconds, continuation: cont)
+                // `onCancel` has already run, and found nothing to remove, when the
+                // task was cancelled before it got here. Registering then would
+                // leave a dead timer that `waiterCount` counts as armed.
+                let cancelled = Task.isCancelled
+                if !cancelled { waiters[id] = Waiter(deadline: now + seconds, continuation: cont) }
                 lock.unlock()
+                if cancelled { cont.resume(throwing: CancellationError()) }
             }
         } onCancel: {
             lock.lock()
@@ -291,6 +296,18 @@ final class McpStdioSessionTests: XCTestCase {
         let replacementPID = pid_t(output.split(separator: ":").first.flatMap { Int($0) } ?? 0)
         XCTAssertNotEqual(replacementPID, originalPID)
         XCTAssertEqual(spawnCount, 2)
+    }
+
+    func testTheManualClockKeepsNoTimerCancelledBeforeItSlept() async {
+        let clock = ManualClock()
+        let ended = expectation(description: "the cancelled sleep ends")
+        let timer = Task {
+            while !Task.isCancelled { await Task.yield() }
+            do { try await clock.sleep(seconds: 300) } catch { ended.fulfill() }
+        }
+        timer.cancel()
+        await fulfillment(of: [ended], timeout: 2)
+        XCTAssertEqual(clock.waiterCount, 0)
     }
 
     func testIdleSessionIsTornDownAndRespawnedOnDemand() async throws {
