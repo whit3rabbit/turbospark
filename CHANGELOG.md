@@ -94,6 +94,10 @@ when this file gets updated relative to the version bump and the tag.
   refused.
 
 ### Fixed
+- `unsloth/Muse-Glimmer-30B-GGUF` (Q8_0) is no longer refused with "GGUF
+  metadata has no muse-glimmer.attention.sliding_window_pattern". It writes
+  the window pattern as one number instead of a list, and both are now read.
+  Checked on its header and sampled tensors, not on a full install.
 - Text generation stops with an error when macOS aborts a GPU command buffer.
   It used to print a warning and continue on incomplete data.
 - `turbospark-check` and `turbospark-server` keep to `--max-tokens-per-sec` and
@@ -332,6 +336,10 @@ when this file gets updated relative to the version bump and the tag.
 - Audio models in a model library on another drive are checked against their
   SHA-256 each time they are opened, as models on this Mac are. Large ones take
   longer to open.
+- An audio model in a model library whose `library.json` is missing is refused
+  as not connected, also when the drive is mounted under another name or an
+  older TurboSpark dropped the library from the model's record. It opened
+  without the SHA-256 check. Models you keep elsewhere open as before.
 - ACP: a folder that contains the home folder, such as `/Users`, is refused as a
   workspace. The agent could read private files in it without asking.
 - The SVG safety check finds external links written with spaces, namespace

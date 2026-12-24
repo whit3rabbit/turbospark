@@ -1,6 +1,8 @@
 //! Task-aware pinned audio profiles and verified managed installs.
 
-use crate::library::{LibraryRegistry, LocationEnv, SharedMountTable};
+use crate::library::{
+    volume_root_of, LibraryRecord, LibraryRegistry, LocationEnv, SharedMountTable,
+};
 use crate::store::{connected_library, external_library};
 use crate::{
     ace_flash_install, drama3_install, install_destination, record_into, CancelFlag, Catalog,
@@ -1535,7 +1537,14 @@ impl AudioCatalog {
     /// and has no pin to check.
     ///
     /// Who owns the folder is asked before its contents are read, so a
-    /// damaged install is refused and never taken for a local model.
+    /// damaged install is refused and never taken for a local model. This
+    /// Mac's records answer it, not the drive, whose marker may be gone.
+    ///
+    /// So these are taken for the user's own model: a library's folder moved
+    /// or renamed on its drive, one no row names or whose library is no longer
+    /// listed, a copy on another volume while the library is connected, and a
+    /// stripped row's folder on a volume the library was seen on before its
+    /// last one.
     pub fn verify_opened(
         &self,
         store: &Store,
@@ -1589,32 +1598,87 @@ impl AudioCatalog {
             return Ok(Some(profile));
         }
         // An older writer drops `library` from the rows it rewrites. The
-        // listing restores them, so it runs first.
+        // listing restores those a connected library's marker lists, so it
+        // runs first.
         let _ = store.installed_with_availability(env);
-        let rows: Vec<_> = store
+        let listed = LibraryRegistry::load(store.root()).libraries();
+        let (mut rows, loose): (Vec<_>, Vec<_>) = store
             .audio_records()
             .into_iter()
-            .filter(|row| external_library(row).is_some())
-            .collect();
+            .partition(|row| external_library(row).is_some());
+        // The rest may still be stripped library rows. The marker that would
+        // say so is on the drive, so it cannot be what the check relies on.
+        let recorded = rows.len();
+        let models = store.models_root();
+        for row in loose
+            .into_iter()
+            .filter(|row| !row.path.starts_with(&models))
+        {
+            rows.extend(
+                listed
+                    .iter()
+                    .filter(|record| may_be_stripped_from(record, &row, path, opened.as_deref()))
+                    .map(|record| InstalledModel {
+                        library: Some(record.id.clone()),
+                        ..row.clone()
+                    }),
+            );
+        }
         let places = library_places(store, &rows, &Locator::Given(env));
-        for row in &rows {
+        for (index, row) in rows.iter().enumerate() {
             let Some(id) = external_library(row) else {
                 continue;
             };
-            let folder = match place_of(&places, id) {
+            let place = place_of(&places, id);
+            let folders = match &place {
                 Ok(LibraryPlace::Connected { root, .. }) => {
-                    match Store::audio_install_path_in(root, &row.alias) {
-                        Ok(folder) => folder,
-                        Err(_) => continue,
-                    }
+                    Store::audio_install_path_in(root, &row.alias)
+                        .into_iter()
+                        .collect()
                 }
                 // The library cannot be used now, so the check refuses this
-                // folder when it is where the row was last seen.
-                Ok(LibraryPlace::NotConnected(_)) | Err(_) => row.path.clone(),
+                // folder when it is where the row was last seen, or at the
+                // library's place on whichever volume it is opened from: a
+                // drive with no marker cannot be found by it.
+                Ok(LibraryPlace::NotConnected(_)) | Err(_) => {
+                    let mut folders = vec![row.path.clone()];
+                    if let Some(at) = listed
+                        .iter()
+                        .find(|record| record.id == id)
+                        .and_then(|record| library_audio_place(record, &row.alias))
+                    {
+                        folders.extend(
+                            [Some(path), opened.as_deref()]
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|p| volume_root_of(p, env).ok())
+                                .map(|volume| volume.join(&at)),
+                        );
+                    }
+                    folders
+                }
             };
-            if is_or_holds(&folder, path, opened.as_deref()) {
-                return self.get(&row.alias).map(Some).ok_or_else(unpinned);
+            if !folders
+                .iter()
+                .any(|folder| is_or_holds(folder, path, opened.as_deref()))
+            {
+                continue;
             }
+            // The check by alias cannot find a row's library when the row
+            // does not name it, so a stripped row is refused here.
+            if index >= recorded {
+                return Err(match place? {
+                    LibraryPlace::NotConnected(library) => StoreError::NotConnected {
+                        library: library.clone(),
+                    }
+                    .to_string(),
+                    LibraryPlace::Connected { name, .. } => format!(
+                        "{} is in the library {name:?}, but its record does not say so, so its files cannot be checked",
+                        row.alias
+                    ),
+                });
+            }
+            return self.get(&row.alias).map(Some).ok_or_else(unpinned);
         }
         Ok(None)
     }
@@ -2251,6 +2315,35 @@ fn require_library_audio_dirs(root: &Path, path: &Path) -> Result<(), String> {
     require_directory(root)?;
     require_directory(path.parent().unwrap_or(root))?;
     require_directory(path)
+}
+
+/// Where the library `record` keeps the audio install `alias`, relative to its
+/// volume. `None` for This Mac, whose folder is known, and for an unsafe alias.
+fn library_audio_place(record: &LibraryRecord, alias: &str) -> Option<PathBuf> {
+    if record.is_internal() {
+        return None;
+    }
+    Store::audio_install_path_in(&record.volume_relative_path, alias).ok()
+}
+
+/// Whether `row`, which names no library, may be a row of the library `record`
+/// that an older writer stripped, for opening `path` (canonically `opened`).
+///
+/// It may when its path has the shape of an install there. The volume is not
+/// compared, since a row keeps the mount point of its install time. But a row
+/// naming the folder being opened, on a volume the library was not last seen
+/// on, is a custom location of that shape and stays the user's own.
+fn may_be_stripped_from(
+    record: &LibraryRecord,
+    row: &InstalledModel,
+    path: &Path,
+    opened: Option<&Path>,
+) -> bool {
+    library_audio_place(record, &row.alias).is_some_and(|at| {
+        row.path.ends_with(&at)
+            && (row.path == record.last_mount_path.join(&at)
+                || !is_or_holds(&row.path, path, opened))
+    })
 }
 
 /// What names a folder however its path is spelled: macOS shows the data volume

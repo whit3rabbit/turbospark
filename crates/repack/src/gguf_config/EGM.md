@@ -12,6 +12,7 @@ Rebuilds a model_io `ArchConfig` from a parsed GGUF header. It starts from the f
 - `gemma4_layer_mask` [masks.rs:gemma4_layer_mask]: bool array (true = slides) to mask 0/1
 - `gpt_oss_layer_mask` [masks.rs:gpt_oss_layer_mask]: derived alternating window mask from `sliding_window` and optional period
 - `lfm3_layer_mask` [masks.rs:lfm3_layer_mask]: kind 6 (short conv) where per-layer KV heads are 0 and the Gemma kind is full; zero KV heads on any other kind is refused (BadValue); else the Gemma mask
+- `muse_glimmer_layer_mask` [masks.rs:muse_glimmer_layer_mask]: the Gemma bool array, or a scalar period whose last layer is full
 - `qwen_gdn_moe_layer_mask` [masks.rs:qwen_gdn_moe_layer_mask]: every `full_attention_interval`-th layer full (1), others linear (2)
 - `qwen4_exp_layer_mask`, `derive_qwen4_exp_extensions`, `derive_lfm3_extensions`, `integer_array` [mod.rs]: private per-family derivations
 - Subdirectories: None

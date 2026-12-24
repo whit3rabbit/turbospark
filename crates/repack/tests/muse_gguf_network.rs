@@ -22,10 +22,12 @@
 use model_io::ModelFamily;
 use turbospark_repack::{
     arch_from_gguf, fetch_gguf_header, fetch_safetensors_header, map_gguf_name,
-    muse_qk_norm_is_constant, parse_muse_glimmer_config, GgufMapping, HttpRangeSource, RangeSource,
+    muse_qk_norm_is_constant, parse_muse_glimmer_config, GgufMapping, GgufValue, HttpRangeSource,
+    RangeSource,
 };
 
 const GGUF_REV: &str = "f7904564af4d624372d459825c1eaf23af73677c";
+const UNSLOTH_REV: &str = "faa5b025c584459c13febfa5c59883516710ae39";
 const MLX_REV: &str = "3e7677d7a40d348a3daba263a2b1c0aa41910710";
 const HF_REV: &str = "cec94fcfd6512f2cfe708138c32533b346ea4f69";
 const Q4_K_M: &str = "Muse-Glimmer-30B-Q4_K_M.gguf";
@@ -106,6 +108,23 @@ fn the_gguf_derives_the_mlx_arch_and_every_name_maps() {
             qk.len()
         );
     }
+}
+
+/// The same model from a converter that writes the window pattern as one
+/// number. The layout is the ggml-org file's, so only the header is read.
+#[test]
+#[ignore = "network: reads one GGUF header and the MLX config"]
+fn the_unsloth_gguf_with_a_scalar_period_derives_the_mlx_arch() {
+    let url = format!(
+        "https://huggingface.co/unsloth/Muse-Glimmer-30B-GGUF/resolve/{UNSLOTH_REV}/{Q8_0}"
+    );
+    let header = fetch_gguf_header(&HttpRangeSource::new(url)).expect("fetch GGUF header");
+    let pattern = header
+        .metadata
+        .get("muse-glimmer.attention.sliding_window_pattern");
+    assert_eq!(pattern, Some(&GgufValue::U32(4)));
+    let mlx = parse_muse_glimmer_config(&get_text(&mlx_url("config.json"))).expect("parses");
+    assert_eq!(arch_from_gguf(&header).expect("derives"), mlx);
 }
 
 #[test]
