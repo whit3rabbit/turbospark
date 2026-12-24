@@ -77,8 +77,10 @@ pub use disk_space::available_bytes;
 pub use encoder_config::{EncoderConfig, EncoderQuantization};
 pub use error::ModelError;
 pub use expert_cache_policy::{
-    auto_residency_prefers_mapped, mapped_residency_fits, resident_auto_headroom_fits,
-    resident_maps_experts, wiring_default_for, ExpertCacheSlots, ExpertResidency, ExpertSlotWiring,
+    auto_keeps_experts_resident, auto_residency_prefers_mapped, mapped_residency_fits,
+    resident_auto_allowed, resident_auto_eligible, resident_auto_headroom_fits,
+    resident_auto_needs_headroom, resident_maps_experts, resident_residency_supported,
+    wiring_default_for, ExpertCacheSlots, ExpertResidency, ExpertSlotWiring,
     ResolvedExpertResidency, HEADROOM_FRACTION, HEADROOM_RESERVE_BYTES, MAPPED_WIRED_RESERVE_BYTES,
     RESIDENT_AUTO_HEADROOM_BYTES, WIRED_HEADROOM_FRACTION,
 };

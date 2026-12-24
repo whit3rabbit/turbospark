@@ -8,6 +8,7 @@ fn m4_max() -> Machine {
         physical_bytes: 36 * GIB,
         working_set_bytes: Some(27 * GIB),
         load_guard: model_io::LoadGuard::default(),
+        residency_room: None,
         chip: "Apple M4 Max".to_string(),
     }
 }
@@ -150,6 +151,7 @@ fn an_unrecognized_chip_borrows_nobody_elses_measurements() {
         physical_bytes: 16 * GIB,
         working_set_bytes: None,
         load_guard: model_io::LoadGuard::default(),
+        residency_room: None,
         chip: "Some Other Silicon".to_string(),
     };
     for r in ranked(&machine, 4096) {
@@ -345,4 +347,115 @@ fn a_chip_peak_is_reported_even_when_the_fit_cannot_apply_it() {
         .expect("the chip's peak is reported");
     assert_eq!(peak.peak_footprint_mib, 2705);
     assert_eq!(peak.context, 8192);
+}
+
+/// [`m4_max`] read at a quiet moment: room for either family's experts.
+fn roomy_m4_max() -> Machine {
+    Machine {
+        residency_room: Some(ResidencyRoom {
+            working_set_bytes: 30_150_672_384,
+            committed_bytes: Some(8 * GIB),
+        }),
+        ..m4_max()
+    }
+}
+
+/// What a probe of `entry` reports, for the fields a fit reads.
+fn probed(entry: &CatalogEntry, arch: model_io::ArchConfig, stride: Option<u64>) -> ProbeReport {
+    ProbeReport {
+        repo: crate::RepoRef::new(&entry.source.repo, &entry.source.revision),
+        kind: entry.source.kind,
+        file: entry.source.file.clone(),
+        download_bytes: Some(entry.download_bytes),
+        architecture: Some(entry.family.clone()),
+        family: Some(arch.family),
+        arch: Some(arch),
+        types: Vec::new(),
+        affine: Some((4, 64)),
+        mxfp4: false,
+        expert_stride: stride,
+        trained_context: None,
+        sidecars_present: Vec::new(),
+        sidecars_missing: Vec::new(),
+        chat_template: None,
+        verdict: crate::probe::Verdict::Runnable,
+        adapter: None,
+        speculation: None,
+        warnings: Vec::new(),
+    }
+}
+
+/// Both families' frozen peaks were taken streamed. Where `auto` keeps the
+/// experts resident they describe another open, about 16 GiB smaller, so they
+/// are reported and not applied, even at the same slots and context.
+#[test]
+fn a_streamed_peak_is_not_applied_to_a_resident_open() {
+    let catalog = Catalog::embedded().unwrap();
+    let cases = [
+        (
+            "ornith35b",
+            model_io::ModelFamily::QwenGdnMoe,
+            Some(1_770_000),
+        ),
+        // The whole-file probe reads no stride.
+        ("inkling2-mini", model_io::ModelFamily::Inkling2Loop, None),
+    ];
+    for (alias, family, stride) in cases {
+        let entry = catalog.get(alias).unwrap();
+        let peak = entry.measured_for("Apple M4 Max").unwrap().clone();
+        let mut report = probed(entry, model_io::known_architecture(family), stride);
+        let at = |machine: &Machine, report: &ProbeReport| {
+            let slots = model_io::ExpertCacheSlots::Fixed(peak.expert_cache_slots as usize);
+            from_entry(entry, machine, peak.context, slots, Some(report))
+        };
+        let streamed = at(&m4_max(), &report);
+        assert_eq!(streamed.fit.counted_source, CountedSource::Measured);
+
+        let resident = at(&roomy_m4_max(), &report);
+        assert!(resident.fit.resident_experts, "{alias}");
+        assert_eq!(resident.fit.counted_source, CountedSource::Estimated);
+        assert!(resident.fit.counted > 15 * GIB, "{alias}");
+        assert!(resident.fit.verdict.runs(), "{alias}");
+        for text in ["with streamed experts", "keeps every expert in memory"] {
+            assert!(
+                resident.notes.iter().any(|n| n.contains(text)),
+                "{alias}: {:?}",
+                resident.notes
+            );
+        }
+
+        // Qwen 3.6 routes on the GPU over 4-bit affine experts only.
+        report.affine = None;
+        let other_blobs = at(&roomy_m4_max(), &report);
+        assert_eq!(
+            other_blobs.fit.resident_experts,
+            family == model_io::ModelFamily::Inkling2Loop,
+            "{alias}"
+        );
+    }
+}
+
+/// Offline, nothing knows the expert format, so the frozen peak stands. The
+/// row says when it may be the smaller of two answers, and only then.
+#[test]
+fn an_unprobed_row_says_when_its_experts_may_stay_resident() {
+    let catalog = Catalog::embedded().unwrap();
+    let notes = |alias: &str, machine: &Machine| {
+        let entry = catalog.get(alias).unwrap();
+        let context = entry.measured_for("Apple M4 Max").unwrap().context;
+        let r = from_entry(
+            entry,
+            machine,
+            context,
+            model_io::ExpertCacheSlots::Auto,
+            None,
+        );
+        assert_eq!(r.fit.counted_source, CountedSource::Measured, "{alias}");
+        r.notes.join("\n")
+    };
+    let says = "that peak streams its experts";
+    assert!(notes("ornith35b", &roomy_m4_max()).contains(says));
+    assert!(notes("inkling2-mini", &roomy_m4_max()).contains(says));
+    assert!(!notes("ornith35b", &m4_max()).contains(says));
+    assert!(!notes("gemma4", &roomy_m4_max()).contains(says));
 }

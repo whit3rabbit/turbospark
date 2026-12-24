@@ -254,6 +254,10 @@ when this file gets updated relative to the version bump and the tag.
 - Memory checks count the whole expert table of a resident expert model and all
   of Inkling 2's cache, so an open that would not fit is refused or gets a
   smaller context.
+- Memory estimates for Qwen 3.6 MoE and Inkling 2 count the whole expert table
+  on a Mac where an automatic open keeps it in memory. They showed the streamed
+  size, more than 10 GB too low. Where the experts stream, the estimate is
+  unchanged. `turbospark-model recommend --budget` always prices them streamed.
 - A dense Qwen model with a drafter open no longer reads a prompt one token at a
   time when the turn does not use the drafter. A quantized KV cache with an MTP
   head no longer fails on the first reply.

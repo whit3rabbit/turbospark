@@ -1349,8 +1349,25 @@ fn machine(options: &Options) -> catalog::Machine {
         physical_bytes: options.budget.unwrap_or_else(runtime::physical_memory),
         working_set_bytes: working_set,
         load_guard: options.load_guard,
+        residency_room: residency_room(options, working_set),
         chip,
     }
+}
+
+/// What decides whether an automatic open keeps experts resident here.
+///
+/// `None` under `--budget`: that names a machine other than this one, and this
+/// Mac's Metal working set would then keep a table resident that the budget
+/// has no room for, and refuse a model that streams there.
+#[cfg(target_os = "macos")]
+fn residency_room(options: &Options, working_set: Option<u64>) -> Option<catalog::ResidencyRoom> {
+    if options.budget.is_some() {
+        return None;
+    }
+    working_set.map(|working_set_bytes| catalog::ResidencyRoom {
+        working_set_bytes,
+        committed_bytes: runtime::committed_memory_bytes(),
+    })
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1359,6 +1376,7 @@ fn machine(options: &Options) -> catalog::Machine {
         physical_bytes: options.budget.unwrap_or(0),
         working_set_bytes: None,
         load_guard: options.load_guard,
+        residency_room: None,
         chip: std::env::var("TURBOSPARK_TEST_CHIP").unwrap_or_default(),
     }
 }
@@ -1446,5 +1464,22 @@ mod alias_tests {
             };
             assert!(why.contains(flag), "{why}");
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod residency_room_tests {
+    use super::*;
+
+    /// `--budget` describes another machine, so this Mac's working set must
+    /// not decide what stays resident there.
+    #[test]
+    fn a_budget_prices_experts_streamed() {
+        let mut options = Options::default();
+        let room = residency_room(&options, Some(1 << 34)).expect("this machine is read");
+        assert_eq!(room.working_set_bytes, 1 << 34);
+        assert!(residency_room(&options, None).is_none());
+        options.budget = Some(16 << 30);
+        assert!(residency_room(&options, Some(1 << 34)).is_none());
     }
 }

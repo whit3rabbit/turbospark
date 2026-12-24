@@ -156,7 +156,7 @@ pub fn mapped_residency_fits(
 
 /// Free memory `auto` leaves beyond what other processes hold and what
 /// resident experts wire, before it picks resident on a family that asks for
-/// the check (`runtime::resident_auto_needs_headroom`).
+/// the check ([`resident_auto_needs_headroom`]).
 ///
 /// From the 2026-12-12 memory-pressure test on a 36 GB M4 Max
 /// (`docs/EXPERT_RESIDENCY.md`): with about 11.4 GiB held by other processes
@@ -343,7 +343,7 @@ pub enum ExpertResidency {
     /// a token needs no host round trip per layer. Inkling 2 copies the
     /// experts at open; `QwenGdnMoe` reads the mapped layer buffers in place.
     /// Only families with a resident flow take it
-    /// (`runtime::resident_residency_supported`); the rest are refused by
+    /// ([`resident_residency_supported`]); the rest are refused by
     /// name. Costs the whole expert table in wired memory.
     Resident,
 }
@@ -362,6 +362,81 @@ impl ExpertResidency {
             _ => None,
         }
     }
+}
+
+/// Whether `family` has a resident-expert flow: every routed expert in GPU
+/// memory, routing and the MoE on the GPU, one command buffer per token.
+/// `families/inkling2` copies the experts into its own buffers;
+/// `QwenGdnMoe` reads them in place from the mapped layer buffers
+/// ([`resident_maps_experts`]). Widening it is that family's own arm in
+/// `crates/runtime` plus this list.
+pub fn resident_residency_supported(family: crate::ModelFamily) -> bool {
+    matches!(
+        family,
+        crate::ModelFamily::Inkling2Loop | crate::ModelFamily::QwenGdnMoe
+    )
+}
+
+/// Whether `Auto` may pick resident experts for `family`. A measured default
+/// needs the family's own verdict (root `AGENTS.md`). Inkling 2 has one.
+/// `QwenGdnMoe` takes it by user decision (2026-12-12) on its KL gate, memory
+/// oracle, paired runs and pressure test, and only where
+/// [`resident_auto_needs_headroom`] passes (`docs/EXPERT_RESIDENCY.md`).
+pub fn resident_auto_eligible(family: crate::ModelFamily) -> bool {
+    matches!(
+        family,
+        crate::ModelFamily::Inkling2Loop | crate::ModelFamily::QwenGdnMoe
+    )
+}
+
+/// Whether `Auto` also checks memory measured at open before picking
+/// resident for `family` ([`resident_auto_headroom_fits`]). Qwen 3.6
+/// resident lost to streamed once other processes held about 4 GiB more than
+/// an ordinary desktop load, so `auto` takes it only with headroom. An
+/// explicit request is not checked.
+pub fn resident_auto_needs_headroom(family: crate::ModelFamily) -> bool {
+    matches!(family, crate::ModelFamily::QwenGdnMoe)
+}
+
+/// The `Auto` gates beyond fit: the family's verdict, no DFlash2 verify, and
+/// headroom where the family asks for it. `headroom_fits` reads live memory,
+/// so it runs only when its answer matters.
+pub fn resident_auto_allowed(
+    family: crate::ModelFamily,
+    will_verify: bool,
+    headroom_fits: impl FnOnce() -> bool,
+) -> bool {
+    resident_auto_eligible(family)
+        && !will_verify
+        && (!resident_auto_needs_headroom(family) || headroom_fits())
+}
+
+/// Whether an `Auto` open keeps every expert of an install resident: the
+/// whole rule, for an install whose expert blobs have resident kernels.
+///
+/// The open and `catalog::fit` both call this, so an estimate cannot price a
+/// mode the open would not take. It leaves out what only the runtime knows:
+/// the blob format (`runtime::install_resident_experts_supported`) and the
+/// `TURBOSPARK_EXPERT_RESIDENCY` seam. `committed_bytes` is what other
+/// processes hold, read only when every other gate has passed.
+pub fn auto_keeps_experts_resident(
+    family: crate::ModelFamily,
+    will_verify: bool,
+    working_set_bytes: u64,
+    physical_bytes: u64,
+    committed_bytes: impl FnOnce() -> Option<u64>,
+    resident_bytes: u64,
+    table_bytes: u64,
+) -> bool {
+    resident_residency_supported(family)
+        && mapped_residency_fits(working_set_bytes, resident_bytes, table_bytes)
+        && resident_auto_allowed(family, will_verify, || {
+            resident_auto_headroom_fits(
+                physical_bytes,
+                committed_bytes(),
+                resident_bytes.saturating_add(table_bytes),
+            )
+        })
 }
 
 /// Whether `family`'s resident flow reads the experts in place from the

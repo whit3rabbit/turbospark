@@ -37,6 +37,7 @@ pub(super) fn probe_fit(
         // question and a different call.
         measured_counted: None,
         mtp_draft: None,
+        resident_experts: report.resident_experts(residency_room()),
     };
     let fit = catalog::fit(&shape, physical, context, slots, guard);
     let ladder = catalog::context_ladder(&shape, physical, slots, guard, trained);
@@ -150,12 +151,14 @@ pub(crate) fn context_ladder_json(
         return Err("no physical memory probe available on this platform".to_string());
     }
     let mtp_draft = install_mtp_draft(dir, &arch, draft);
+    let resident_experts = install_resident_experts(dir, &arch, physical);
     let shape = catalog::Shape {
         install_bytes: catalog::directory_bytes(dir),
         expert_stride: expert_stride_of(dir, &arch),
         arch: Some(arch),
         measured_counted: None,
         mtp_draft,
+        resident_experts,
     };
     let rungs = catalog::context_ladder(&shape, physical, slots, guard, trained);
     Ok(json!({
@@ -254,6 +257,38 @@ fn install_mtp_draft(
     })
 }
 
+/// Whether an `auto` open of the install at `dir` keeps its experts resident:
+/// the open's own resolver, so the ladder is priced in the mode that opens.
+///
+/// A request the resolver refuses (only the `TURBOSPARK_EXPERT_RESIDENCY` seam
+/// can make one here) is priced streamed; the open reports the refusal.
+#[cfg(target_os = "macos")]
+fn install_resident_experts(
+    dir: &std::path::Path,
+    arch: &model_io::ArchConfig,
+    physical: u64,
+) -> catalog::ResidentExperts {
+    match runtime::resolve_expert_residency_for_install(
+        dir,
+        arch.family,
+        model_io::ExpertResidency::Auto,
+        physical,
+    ) {
+        Ok(model_io::ResolvedExpertResidency::Resident) => catalog::ResidentExperts::Yes,
+        _ => catalog::ResidentExperts::No,
+    }
+}
+
+/// The engine, and so its resolver, exists only on macOS.
+#[cfg(not(target_os = "macos"))]
+fn install_resident_experts(
+    _dir: &std::path::Path,
+    _arch: &model_io::ArchConfig,
+    _physical: u64,
+) -> catalog::ResidentExperts {
+    catalog::ResidentExperts::No
+}
+
 /// One routed expert's bytes for an install on disk, or `None` when it is
 /// dense.
 ///
@@ -300,6 +335,15 @@ fn evidence_name(evidence: catalog::Evidence) -> &'static str {
     }
 }
 
+/// What decides whether `auto` keeps experts resident here, read now, as the
+/// open reads it. `None` without a Metal device.
+fn residency_room() -> Option<catalog::ResidencyRoom> {
+    runtime::recommended_max_working_set().map(|(working_set_bytes, _)| catalog::ResidencyRoom {
+        working_set_bytes,
+        committed_bytes: runtime::committed_memory_bytes(),
+    })
+}
+
 /// This machine as the fit arithmetic sees it. Shared by every caller that
 /// builds a `catalog::Machine`, so a ranking and a hub search compare against
 /// the same memory figure.
@@ -316,6 +360,7 @@ pub(super) fn local_machine(guard: model_io::LoadGuard) -> Result<catalog::Machi
         physical_bytes: physical,
         working_set_bytes: working_set,
         load_guard: guard,
+        residency_room: residency_room(),
         chip,
     })
 }

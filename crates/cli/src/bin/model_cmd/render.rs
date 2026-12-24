@@ -325,7 +325,8 @@ pub fn recommendations(rows: &[catalog::Recommendation], machine: &catalog::Mach
 
     println!(
         "\nallocs: what the engine allocates and phys_footprint charges for \
-         (expert-cache slots + KV). on disk: the whole install, weights included -- \
+         (expert-cache slots + KV), plus the whole expert table where an automatic open \
+         keeps it in memory. on disk: the whole install, weights included -- \
          those STREAM, so they need not fit."
     );
     println!(

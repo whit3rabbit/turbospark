@@ -172,6 +172,7 @@ fn consider(
         arch: report.arch.clone(),
         measured_counted: None,
         mtp_draft: None,
+        resident_experts: report.resident_experts(machine.residency_room),
     };
     let mut fitted = fit(
         &shape,

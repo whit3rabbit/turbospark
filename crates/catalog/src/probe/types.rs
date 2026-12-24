@@ -112,6 +112,29 @@ impl ProbeReport {
         }
     }
 
+    /// Whether an `auto` open of the install this source would become may keep
+    /// its experts resident on a machine with `room`, for
+    /// [`crate::Shape::resident_experts`].
+    ///
+    /// The blob format is the one gate `model_io::auto_keeps_experts_resident`
+    /// leaves out. An install answers it from its own layout
+    /// (`runtime::install_resident_experts_supported`); a probe has only the
+    /// source's declared format. Qwen 3.6 routes on the GPU over 4-bit affine
+    /// experts alone, so its GGUFs stream, and a checkpoint that overrides the
+    /// default width on its experts is taken at the default. Every published
+    /// Inkling 2 format has resident kernels.
+    pub fn resident_experts(&self, room: Option<crate::ResidencyRoom>) -> crate::ResidentExperts {
+        let blobs = match self.family {
+            Some(ModelFamily::QwenGdnMoe) => self.affine == Some((4, 64)),
+            Some(ModelFamily::Inkling2Loop) => true,
+            _ => false,
+        };
+        match room {
+            Some(room) if blobs => crate::ResidentExperts::IfFits(room),
+            _ => crate::ResidentExperts::No,
+        }
+    }
+
     /// The pinned-slot working set implied by [`Self::expert_stride`], as
     /// `(slots, bytes)` pairs. Empty for a dense model.
     pub fn slot_cache_bytes(&self) -> Vec<(u64, u64)> {
