@@ -30,7 +30,8 @@ use model_io::{ArchConfig, ModelFamily};
 
 use self::attention::{kv_heads, linear_attention};
 use self::masks::{
-    gemma4_layer_mask, gpt_oss_layer_mask, lfm3_layer_mask, qwen_gdn_moe_layer_mask,
+    gemma4_layer_mask, gpt_oss_layer_mask, lfm3_layer_mask, muse_glimmer_layer_mask,
+    qwen_gdn_moe_layer_mask,
 };
 use self::meta::Meta;
 use crate::gguf_header::{GgufHeader, GgufValue};
@@ -298,8 +299,8 @@ pub fn arch_from_gguf(header: &GgufHeader) -> Result<ArchConfig, GgufConfigError
         // Muse Glimmer writes the same bool array, `true` = slides
         // (`add_sliding_window_pattern([t == "sliding_attention" ...])`),
         // which is the `layer_types` array an earlier note here said no GGUF
-        // key could express.
-        ModelFamily::MuseGlimmer => gemma4_layer_mask(&m, num_layers_usize)?,
+        // key could express. Some conversions write the period instead.
+        ModelFamily::MuseGlimmer => muse_glimmer_layer_mask(&m, num_layers_usize)?,
         // `lfm3` publishes the same bool array for the attention kinds and
         // marks its short-conv layers by a ZERO in the per-layer
         // `head_count_kv` array (llama.cpp's own `is_recurrent` test).

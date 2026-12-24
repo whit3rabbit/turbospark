@@ -71,6 +71,41 @@ pub fn gemma4_layer_mask(m: &Meta<'_>, num_layers: usize) -> Result<Vec<u8>, Ggu
         .collect()
 }
 
+/// Muse Glimmer's mask, from either spelling of `sliding_window_pattern`.
+///
+/// `ggml-org`'s file writes the per-layer bool list. `unsloth`'s writes one
+/// number, the period, with the full layer LAST in each period: llama.cpp's
+/// `muse-glimmer` loader reads it through `set_swa_pattern(n, dense_first =
+/// false)`, so layer `i` slides when `i % n < n - 1`. At 4 that is the
+/// `layer_types` of `meta-models/Muse-Glimmer-30B` on all 52 layers.
+///
+/// Only this family reads the number here. Which end of the period is full is
+/// a per-architecture argument in llama.cpp, so the other callers of
+/// [`gemma4_layer_mask`] need their own evidence first.
+pub fn muse_glimmer_layer_mask(
+    m: &Meta<'_>,
+    num_layers: usize,
+) -> Result<Vec<u8>, GgufConfigError> {
+    const PATTERN: &str = "attention.sliding_window_pattern";
+    match m.opt(PATTERN) {
+        None | Some(GgufValue::Array(_)) => gemma4_layer_mask(m, num_layers),
+        Some(_) => {
+            let period = m.u64(PATTERN)?;
+            // llama.cpp reads 0 as "every layer slides", which no Muse
+            // Glimmer does, so it is refused as a broken header.
+            if period == 0 {
+                return Err(GgufConfigError::BadValue {
+                    key: m.key(PATTERN),
+                    detail: "period 0 is not usable".to_string(),
+                });
+            }
+            Ok((0..num_layers as u64)
+                .map(|i| u8::from(i % period == period - 1))
+                .collect())
+        }
+    }
+}
+
 /// `lfm3`'s three layer kinds: 6 = short convolution, where the per-layer
 /// `head_count_kv` is 0; otherwise `sliding_window_pattern` decides between
 /// 0 (slides) and 1 (full), with [`gemma4_layer_mask`]'s inversion. A conv

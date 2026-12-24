@@ -134,7 +134,8 @@ Checkpoint intake and `.gturbo` writing.
   synthesized, so they are verified by value and dropped, never carried. The
   file's `rope.freq_base` is the SLIDING base: the full layers have NO RoPE
   (`full_rope_theta` 0), and `sliding_window_pattern` is a bool array (true =
-  slides). A missed `-1` or a missed un-permute gives fluent wrong output.
+  slides) or, in `unsloth`'s file, the period with the full layer last.
+  A missed `-1` or a missed un-permute gives fluent wrong output.
 - Quantize-on-install for the Qwen MoE (`qwen3_5_moe`) reads the FUSED HF
   experts (`experts.gate_up_proj [E, 2I, H]`, gate = first half, and
   `experts.down_proj`, no `.weight` suffix) and serves them as rank-3

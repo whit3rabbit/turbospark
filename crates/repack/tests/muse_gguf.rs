@@ -16,9 +16,19 @@ const LAYERS: usize = 8;
 /// A header carrying the keys the real file publishes, at a size that keeps
 /// the tensor data tiny. `pattern` is the bool `sliding_window_pattern`.
 fn builder(eps: f32, logit_scale: f32, pattern: Vec<bool>) -> GgufBuilder {
+    let list = GgufValue::Array(pattern.into_iter().map(GgufValue::Bool).collect());
+    builder_with_pattern(eps, logit_scale, LAYERS as u32, list)
+}
+
+fn builder_with_pattern(
+    eps: f32,
+    logit_scale: f32,
+    layers: u32,
+    pattern: GgufValue,
+) -> GgufBuilder {
     GgufBuilder::new()
         .metadata_str("general.architecture", "muse-glimmer")
-        .metadata_u32("muse-glimmer.block_count", LAYERS as u32)
+        .metadata_u32("muse-glimmer.block_count", layers)
         .metadata_u32("muse-glimmer.embedding_length", 128)
         .metadata_u32("muse-glimmer.feed_forward_length", 256)
         .metadata_u32("muse-glimmer.attention.head_count", 4)
@@ -30,10 +40,7 @@ fn builder(eps: f32, logit_scale: f32, pattern: Vec<bool>) -> GgufBuilder {
         .metadata_f32("muse-glimmer.attention.layer_norm_rms_epsilon", eps)
         .metadata_f32("muse-glimmer.final_logit_softcapping", 20.0)
         .metadata_f32("muse-glimmer.logit_scale", logit_scale)
-        .metadata(
-            "muse-glimmer.attention.sliding_window_pattern",
-            GgufValue::Array(pattern.into_iter().map(GgufValue::Bool).collect()),
-        )
+        .metadata("muse-glimmer.attention.sliding_window_pattern", pattern)
         .q8_0_tensor("token_embd.weight", &[128, 256], 1)
         .q8_0_tensor("output.weight", &[128, 256], 2)
 }
@@ -104,6 +111,61 @@ fn a_pattern_that_does_not_cover_every_layer_is_refused() {
         arch(builder(1e-5, 0.196_116_13, short)),
         Err(GgufConfigError::BadValue { .. })
     ));
+}
+
+/// `unsloth/Muse-Glimmer-30B-GGUF` writes the period as one u32 where
+/// `ggml-org`'s file writes the list. Both must give the mask of the model's
+/// own `layer_types`, which is what the baseline holds.
+#[test]
+fn a_scalar_period_gives_the_same_mask_as_the_per_layer_list() {
+    let mask = |pattern| {
+        arch(builder_with_pattern(1e-5, 0.196_116_13, 52, pattern))
+            .expect("derives")
+            .full_attention_layer_mask
+    };
+    let list = (0..52).map(|l| GgufValue::Bool(l % 4 != 3)).collect();
+    let scalar = mask(GgufValue::U32(4));
+    assert_eq!(scalar, mask(GgufValue::Array(list)));
+    assert_eq!(
+        scalar,
+        model_io::known_architecture(ModelFamily::MuseGlimmer).full_attention_layer_mask
+    );
+}
+
+/// The number is read, not assumed to be 4: the last layer of EACH period is
+/// full, as in llama.cpp's `set_swa_pattern(n, dense_first = false)`.
+#[test]
+fn a_scalar_period_other_than_four_is_followed() {
+    let a = arch(builder_with_pattern(
+        1e-5,
+        0.196_116_13,
+        LAYERS as u32,
+        GgufValue::U32(3),
+    ))
+    .expect("derives");
+    assert_eq!(a.full_attention_layer_mask, vec![0, 0, 1, 0, 0, 1, 0, 0]);
+}
+
+#[test]
+fn an_unusable_pattern_value_is_refused_by_name_and_not_as_missing() {
+    for value in [
+        GgufValue::U32(0),
+        GgufValue::I32(-4),
+        GgufValue::F32(4.0),
+        GgufValue::Bool(true),
+    ] {
+        match arch(builder_with_pattern(
+            1e-5,
+            0.196_116_13,
+            LAYERS as u32,
+            value.clone(),
+        )) {
+            Err(GgufConfigError::BadValue { key, .. }) => {
+                assert_eq!(key, "muse-glimmer.attention.sliding_window_pattern")
+            }
+            other => panic!("expected BadValue for {value:?}, got {other:?}"),
+        }
+    }
 }
 
 #[test]
