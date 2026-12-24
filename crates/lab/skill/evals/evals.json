@@ -162,7 +162,7 @@
     "files": [],
     "expected_behavior": [
       "Runs `tslab pinned --repo inferrax` to report the pinned SLRU and sparse-table MoE settings with their source revision and upstream_reported provenance",
-      "Runs `tslab moe-cache-replay` (with `--capture`, `--from-experiment`, or `--model shape:mistral_large5`) comparing per_layer_lru, per_layer_lfu, per_layer_lfu_decay32, global_lru, global_slru, and global_slru_scan",
+      "Runs `tslab moe-cache-replay` (with `--capture`, `--from-experiment`, or `--model shape:mistral_large5`) comparing per_layer_lru, per_layer_lfu, per_layer_lfu_decay32, global_lru, global_slru, global_slru_scan, and the ClassLRU and oracle rows",
       "Reports optimistic_layer_hit_rate, optimistic_token_hit_rate, layer_residency min/max, and coalesced_4way_ratio from verify_sharing",
       "States clearly that offline replay does not measure macOS memory-compressor pressure, wired-memory cliffs, or GPU wall-clock speedup, and does not skip ~ballast or real-install A/B gates"
     ]

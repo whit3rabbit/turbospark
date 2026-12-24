@@ -139,8 +139,19 @@ For a dense install, price blocks with `--standin` and dispatches with
 
 `tslab moe-cache-replay` is a deterministic CPU replay of eviction policies
 (`per_layer_lru`, `per_layer_lfu`, `per_layer_lfu_decay32`, `global_lru`,
-`global_slru`, `global_slru_scan`) and verify-block expert sharing. Read:
+`global_slru`, `global_slru_scan`, `per_layer_class_lru`, `global_class_lru`)
+and verify-block expert sharing. Records written before `missed_layers_mean`
+existed came from a build whose `global_slru_scan` rows varied slightly
+between runs. Read:
 
+- `per_layer_oracle` / `global_oracle` first: the fewest misses any policy can
+  reach in that placement. A policy close to its oracle leaves only more slots
+  to gain.
+- `missed_layers_mean` / `missed_layers_p90`: layers per decode token with an
+  absent expert. This prices optimistic GPU routing, since each one is a host
+  fallback. It is often far from zero while the hit rate reads high.
+- `warning`: the SLRU probationary quarter is smaller than one token's routes,
+  so the row shows a collapse and not the policy's merit.
 - `optimistic_layer_hit_rate`: fraction of decode `(token, layer)` calls where
   all `top_k` experts were already resident before admitting any misses.
 - `optimistic_token_hit_rate`: fraction of decode tokens where every active

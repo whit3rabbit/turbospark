@@ -59,10 +59,11 @@ tslab: the evaluator for kernel and method experiments (macOS).
   tslab expert-census --model M [workload] [host] [--experiment NAME]
                 (one router capture run, then how experts repeat within batches, the union per
                  batch against slot counts, and the routed sub-batch replay; a MoE install)
-  tslab moe-cache-replay (--capture PATH | --from-experiment EXP | --model M [--routes uniform|zipf:<s>])
+  tslab moe-cache-replay (--capture PATH [--capture PATH]... | --from-experiment EXP | --model M [--routes uniform|zipf:<s>])
                 [--slots 16,32,64,96] [--budget-gib G,...] [--policies P,...] [--verify-widths 2,4,8]
+                [--skip N[,N...]]  (prompt tokens that fill the cache uncounted, one per capture)
                 [--prefill-tokens 512] [--decode-tokens 128] [--layer-skew 0.0] [--expert-bytes N]
-                [--experiment NAME]  (offline CPU replay: per-layer vs global SLRU, verify sharing)
+                [--experiment NAME]  (offline CPU replay: per-layer and global policies, the optimum, verify sharing)
   tslab chain-capture --model M [--prompt ...]... [--tokens 512] [--depth 8] [--experiment NAME]
   tslab depth-replay [--experiment NAME] [--costs flag_off,flag_on,ledger:EXP[@FLAGS][#KV]] [--tokens 512] [--top 10]
   tslab hybrid-replay [--experiment NAME] [--costs flag_on,ledger:EXP[@FLAGS][#KV]] [--tokens 512]

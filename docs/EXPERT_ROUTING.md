@@ -821,6 +821,41 @@ each slot count on each install.
   A slot miss can be a page-cache copy or a device read. Price the next
   policy change with physical bytes on the target storage, not hit rate.
 
+### The same question on the internal SSD (2026-12-23)
+
+The pair above ran over USB, so it left open whether a faster disk changes the
+answer. It does not. `qwen36` (18 GB) on the internal SSD, four prompts in one
+process, 128 decode tokens each, streamed, on AC; `tslab sweep`, experiment
+`decay-internal-ssd-qwen36`:
+
+| slots | arm | verdict | decode, median of clean pairs | slot hits |
+|---:|---|---|---:|---:|
+| 96 | decay 32 | LOSS, 3 clean pairs | -11.5% (95% CI -21.1% to -6.9%) | 88.7% |
+| 96 | decay 16 | inconclusive, 1 clean pair | -20.7% | 88.4% |
+| 16 | decay 16 | NOISE, 3 clean pairs | +0.3% (-3.5% to +1.1%) | 53.0% |
+| 16 | decay 32 | inconclusive, 2 clean pairs | +1.1% (-1.5% to +3.7%) | 52.5% |
+
+Cumulative LFU hits 83.2% at 96 slots and 48.6% at 16. The null floor, measured
+after the sweeps, is 3.12%. At 96 slots both decay arms were slower than the
+baselines of their round, dirty runs included, except for one dirty baseline
+run in round 4. Prefill fell from about 62 tok/s to about 45 (decay 32) and 38
+(decay 16). Output was identical across all arms.
+
+Separate runs with `TURBOSPARK_EXPERT_DISK_IO=1` (not quotable as timings):
+
+| slots | policy | requested MiB/token | physical MiB/token | expert io ms/token |
+|---:|---|---:|---:|---:|
+| 96 | cumulative LFU | 91 | 17 | 7.8 |
+| 96 | decay 16 | 62 | 38 | 14.2 |
+| 16 | cumulative LFU | 278 | 16-24 | 10-12 |
+| 16 | decay 16 | 254 | 20-25 | 11-12 |
+
+Decay asks for a third less and reads more than twice as much from the device,
+on both kinds of storage. That fits the page-cache reading above and still does
+not isolate it. The host had 12 GB of swap in use and other sessions building,
+which leaves less page cache than an idle machine would. The default stays
+cumulative LFU.
+
 ### The oracle and pool rows for qwen4exp
 
 `scripts/expert_policy_replay.py` over the four qwen4exp traces from the
