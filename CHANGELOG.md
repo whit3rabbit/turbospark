@@ -329,6 +329,8 @@ when this file gets updated relative to the version bump and the tag.
 - App: an embedding model chosen by folder shows as attached once it is served,
   instead of offering Attach again.
 - App: an audio model that needs attention can be deleted from Installed.
+- App: Read aloud on the Text-to-Speech page works before a speech model is
+  installed. The button was always disabled there.
 - App: the note under a GGUF list says that the files left out belong to
   multi-part sets with missing parts. It still said multi-part files were not
   supported.

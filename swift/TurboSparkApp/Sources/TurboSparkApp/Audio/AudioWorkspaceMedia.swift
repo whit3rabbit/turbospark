@@ -67,6 +67,7 @@ extension AudioWorkspaceController {
         return true
     }
     func stopPlayback() {
+        stopSystemVoice()
         playbackLifetime?.end(); playbackLifetime = nil
         playbackTask?.cancel(); playbackTask = nil
         player?.stop(); player = nil; isPlaying = false; playbackTime = 0; playbackItemID = nil

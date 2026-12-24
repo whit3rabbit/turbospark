@@ -39,16 +39,11 @@ extension AudioWorkspaceController {
         return synthesizer.isSpeaking && synthesizer.speakingMessageID == Self.systemVoiceUtteranceID
     }
 
-    /// Reads `text` aloud, or stops when the workspace is already reading
-    /// and `toggle` is set (the Read aloud button). Nothing is saved: the
-    /// synthesizer plays live and writes no take.
-    func speakWithSystemVoice(_ text: String, toggle: Bool) {
-        let synthesizer = AppSpeechSynthesizer.shared
-        if toggle {
-            synthesizer.toggleSpeech(text: text, messageID: Self.systemVoiceUtteranceID)
-        } else {
-            synthesizer.speak(text: text, messageID: Self.systemVoiceUtteranceID)
-        }
+    /// Reads `text` aloud, replacing whatever the workspace is playing.
+    /// Nothing is saved: the synthesizer plays live and writes no take.
+    func speakWithSystemVoice(_ text: String) {
+        stopPlayback(); stopReferencePreview()
+        AppSpeechSynthesizer.shared.speak(text: text, messageID: Self.systemVoiceUtteranceID)
     }
 
     /// Stops the workspace's reading, leaving a chat message's alone.

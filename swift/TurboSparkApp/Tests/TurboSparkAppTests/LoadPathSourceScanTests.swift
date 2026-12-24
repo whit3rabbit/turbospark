@@ -38,8 +38,8 @@ final class LoadPathSourceScanTests: XCTestCase {
             "Names the rows a favorite saves (the ones the server serves now) and merges the scanned rows "
                 + "into favorite resolution, which attaches only rows that resolve as available"),
         "App/FirstRun/FirstRunHost.swift": (
-            3,
-            "Whether any model is installed decides the first-run first-model step and the existing-user skip. "
+            2,
+            "Whether any model is installed decides the welcome tour's first-model step. "
                 + "loadableModels would drop a model on a drive that is away, and that user is not new: it must "
                 + "not be nagged to download one. It loads nothing and offers nothing to load"),
         "Installation/CatalogSheet.swift": (
@@ -55,6 +55,11 @@ final class LoadPathSourceScanTests: XCTestCase {
         "Installation/ModelHubView.swift": (4, "Installed badges, the installed count and the Installed filter"),
         "Installation/ModelManagerHeaderView.swift": (2, "The count and size in the manager's header"),
         "Installation/ModelManagerView.swift": (1, "Which row the manager list selects first"),
+        "State/AppModel.swift": (
+            1,
+            "The SVG mode's vision tower: an add-on, never in loadableModels, so the read applies the same "
+                + "live-availability rule itself"),
+        "Vectorize/VectorizeView.swift": (1, "Finds the two rows Delete removes; it loads nothing"),
         "State/AppModel+Downloads.swift": (1, "Whether a failed download's alias is installed already: dedupe"),
         "State/AppModel+EjectCoordination.swift": (1, "The name a toast gives the loaded model"),
         "State/AppModel+ModelDiscovery.swift": (
