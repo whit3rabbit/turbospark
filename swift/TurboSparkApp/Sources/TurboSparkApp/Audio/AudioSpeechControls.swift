@@ -97,7 +97,8 @@ struct AudioScriptSections: View {
                         Text(verbatim: String(index + 1)).monospacedDigit().foregroundStyle(.appSecondary)
                         Text(text).lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
                         Button { controller.runSection(text) } label: {
-                            Text("Generate section", bundle: .module)
+                            controller.usesSystemVoice
+                                ? Text("Read aloud", bundle: .module) : Text("Generate section", bundle: .module)
                         }
                         .appAction(.secondary)
                         .disabled(!controller.canRun)

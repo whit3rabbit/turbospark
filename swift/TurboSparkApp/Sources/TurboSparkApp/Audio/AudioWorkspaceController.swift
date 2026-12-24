@@ -355,6 +355,7 @@ final class AudioWorkspaceController: ObservableObject {
             || (page == .advanced && allowExperimentalMetal && selectedProfile?.family == "qwen3_asr")
     }
     var canRun: Bool {
+        if usesSystemVoice { return canSpeakWithSystemVoice }
         guard !isBusy, !isInstalling, !isShutDown, !hasRecordingActivity, importTask == nil, modelInstalled else { return false }
         guard selectedProfileIsRunnable else { return false }
         switch task {
@@ -505,7 +506,7 @@ final class AudioWorkspaceController: ObservableObject {
     func selectPage(_ page: AudioWorkspacePage) {
         guard self.page != page else { return }
         flushPreferences()
-        stopReferencePreview()
+        stopReferencePreview(); stopSystemVoice()
         let leaving = self.page
         self.page = page
         // Another page may change the shared duration; Music reapplies its own.

@@ -14,7 +14,11 @@ final class AudioInstallManagementTests: XCTestCase {
         let vault = ProfileVaultStore(rootProvider: { root }, profileIDProvider: { "installs" }, migrateLegacyData: false)
         _ = try vault.prepareForLaunch()
         let library = AudioLibraryStore(repository: ProfileRepository(store: vault))
-        return (AudioWorkspaceController(library: library, assets: ManagedAssetStore(vault: vault)), root)
+        let controller = AudioWorkspaceController(library: library, assets: ManagedAssetStore(vault: vault))
+        // The Library page takes its task from the recipe. A new profile opens on
+        // Speech-to-Text, which lists none of the models used here.
+        controller.page = .library
+        return (controller, root)
     }
 
     private func legacy(alias: String) throws -> AudioLegacyInstall {

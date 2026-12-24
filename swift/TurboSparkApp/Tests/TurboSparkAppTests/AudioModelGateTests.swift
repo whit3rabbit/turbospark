@@ -90,16 +90,19 @@ final class AudioModelGateTests: XCTestCase {
         }
     }
 
-    func testVoiceDesignGateHasTheVoiceDesignModelAndLiftsWhenInstalled() async throws {
+    func testVoiceDesignGateHasBothModelsAndLiftsWhenOneIsInstalled() async throws {
         let voiceDesign = "qwen3-tts-12hz-17b-voicedesign-8bit"
+        let breeze = "breeze-tts-2-mxfp4"
         try await withController { controller in
             controller.selectPage(.voiceDesign)
-            XCTAssertEqual(controller.modelGate?.entries.map(\.identity.alias), [voiceDesign])
+            XCTAssertEqual(controller.modelGate?.entries.map(\.identity.alias), [voiceDesign, breeze])
         }
-        try await withController(installed: "[\(record(voiceDesign, family: "qwen3_tts"))]") { controller in
-            controller.selectPage(.voiceDesign)
-            XCTAssertNil(controller.modelGate)
-            XCTAssertEqual(controller.selectedProfile?.identity.alias, voiceDesign)
+        for (alias, family) in [(voiceDesign, "qwen3_tts"), (breeze, "breeze_tts")] {
+            try await withController(installed: "[\(record(alias, family: family))]") { controller in
+                controller.selectPage(.voiceDesign)
+                XCTAssertNil(controller.modelGate, alias)
+                XCTAssertEqual(controller.selectedProfile?.identity.alias, alias)
+            }
         }
     }
 

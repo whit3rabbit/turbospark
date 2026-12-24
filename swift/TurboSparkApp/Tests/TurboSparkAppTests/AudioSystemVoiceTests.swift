@@ -44,6 +44,42 @@ final class AudioSystemVoiceTests: XCTestCase {
         }
     }
 
+    func testRunReadsTheScriptAloudAndRunAgainStops() async throws {
+        try await withController { controller in
+            defer { controller.stopSystemVoice() }
+            controller.selectPage(.voiceover)
+            controller.run()
+            XCTAssertFalse(controller.isSpeakingWithSystemVoice, "an empty script reads nothing")
+
+            controller.recipe.text = "Hello."
+            controller.run()
+            XCTAssertTrue(controller.isSpeakingWithSystemVoice)
+            XCTAssertTrue(controller.items.isEmpty, "nothing is saved")
+            controller.recipe.text = ""
+            controller.run()
+            XCTAssertFalse(controller.isSpeakingWithSystemVoice, "Stop works after the script is cleared")
+
+            controller.recipe.text = "One.\n\nTwo."
+            controller.runSection("Two.")
+            XCTAssertTrue(controller.isSpeakingWithSystemVoice)
+            XCTAssertEqual(AppSpeechSynthesizer.shared.currentUtterance?.speechString, "Two.")
+            controller.selectPage(.voiceClone)
+            XCTAssertFalse(controller.isSpeakingWithSystemVoice, "only Text-to-Speech has the Stop button")
+        }
+    }
+
+    func testStoppingTheWorkspaceLeavesAChatMessageReading() async throws {
+        try await withController { controller in
+            let speech = AppSpeechSynthesizer.shared
+            let message = UUID()
+            defer { speech.stop() }
+            speech.speak(text: "Hello.", messageID: message)
+            controller.selectPage(.voiceover)
+            controller.stopPlayback()
+            XCTAssertEqual(speech.speakingMessageID, message)
+        }
+    }
+
     func testAnInstalledModelTakesOverFromTheSystemVoice() async throws {
         let record = """
         [{"alias":"\(speechModel)","path":"/models/\(speechModel)","family":"qwen3_tts","status":"runs","install_bytes":100}]

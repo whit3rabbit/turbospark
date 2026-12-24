@@ -95,7 +95,9 @@ struct AudioRunControls<Actions: View>: View {
                     icon: { Image(systemName: controller.page.symbol) }
             }
         }
-        .appAction(.primary).disabled(!controller.canRun)
+        .appAction(.primary)
+        // Stop works even when the script was cleared while it was being read.
+        .disabled(!controller.canRun && !controller.isSpeakingWithSystemVoice)
         .help(runBlockedReason ?? Text(LocalizedStringKey(controller.runTitle), bundle: .module))
         .keyboardShortcut(.return, modifiers: .command)
     }

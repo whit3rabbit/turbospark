@@ -256,11 +256,22 @@ extension AudioWorkspaceController {
     }
     func runSection(_ text: String) {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if usesSystemVoice {
+            if canRun { speakWithSystemVoice(text) }
+            return
+        }
         var section = recipe; section.text = text
         beginRun(section)
     }
     func run() {
         musicRunNotice = nil
+        // First, because a model can finish installing while the voice reads:
+        // the button still says Stop then.
+        if isSpeakingWithSystemVoice { stopSystemVoice(); return }
+        if usesSystemVoice {
+            if canRun { speakWithSystemVoice(recipe.text) }
+            return
+        }
         if startMusicBatch() { return }
         beginRun(recipe)
     }
