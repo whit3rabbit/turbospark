@@ -604,6 +604,40 @@
       },
       "conditions": "the verdict field is the routed_batch@96 WIN; prefill_arm verdicts 1793278899487-99475-63 (scalar LOSS) and 1793278899491-99475-64 (per_token LOSS); slots verdicts -99475-110/111/112 (s16/s32 LOSS, s64 NOISE); sweep records -99475-32, -65, -113; prefill null floor 0.45% (-67131-16), decode 0.90% (-7472802-89542-16); moe_kl; memory passed everywhere except the by-design slot-cache growth",
       "note": "re-confirms every standing verdict on the current build: routed_batch pays at auto/96 slots (1.54x here against the recorded 1.65x - same direction, ~12 points smaller) and does NOT pay at 16 (now inside the floor, against the recorded +2.5%); Steel stays the prefill default; auto/96 stays the decode winner with s64 tied at 2.3 GiB less peak; the read_overlap arm still refuses under chunked prefill (the seam condition, record 1793279138753-99475-118)"
+    },
+    {
+      "id": "qwen36.expert-cache-decay-internal-ssd-2026-12-23",
+      "date": "2026-12-23",
+      "install": "qwen36",
+      "machine": "Apple M4 Max 36 GB",
+      "power": "ac",
+      "rev": "e7ac2895 (checkout git_dirty: crates/lab and docs only)",
+      "workload": "four prompts in one process (chat, reasoning, code, 1k-token document; 1174 prompt tokens), 128 decode each, context 4096, streamed, install on the internal SSD",
+      "arms": {
+        "lfu96": {
+          "slots": 96
+        },
+        "decay32_96": {
+          "slots": 96,
+          "env": {
+            "TURBOSPARK_EXPERT_CACHE_DECAY": "32"
+          }
+        }
+      },
+      "metric": "decode_tok_s",
+      "values": {
+        "decay32_96_median_improvement": -0.1148,
+        "decay32_96_ci_low": -0.2113,
+        "decay32_96_ci_high": -0.0689
+      },
+      "verdict": "loss",
+      "provenance": {
+        "kind": "ledger",
+        "experiment": "decay-internal-ssd-qwen36",
+        "record": "1798086422078-46714-51"
+      },
+      "conditions": "3 clean pairs of 6 rounds on a busy host with 12 GB of swap in use; null floor measured afterwards at 3.12%; output identical in every arm",
+      "note": "decay raises slot hits from 83% to 88% and still loses: physical reads rise from 17 to 38 MiB/token. At 16 slots decay 16 is NOISE. See docs/EXPERT_ROUTING.md"
     }
   ],
   "open_questions": [

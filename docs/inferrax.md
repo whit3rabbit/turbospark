@@ -301,7 +301,11 @@ changes to runtime, GPU, or streaming code:
      `optimistic_layer_hit_rate` (fraction of `(token, layer)` calls where ALL
      `top_k` experts hit before any miss), `optimistic_token_hit_rate`
      (fraction of decode tokens where EVERY active layer hits with zero host
-     fallback), and per-layer residency spread (`min`/`max`).
+     fallback), `missed_layers_mean` / `missed_layers_p90` (layers per decode
+     token that still fall back), and per-layer residency spread (`min`/`max`).
+   - Carries upstream llama.cpp's ClassLRU and the offline optimum in both
+     placements, and warns when the SLRU probationary quarter cannot hold one
+     token's routes.
    - Computes multi-token verify-block expert sharing at widths `2, 4, 8`:
      `unique_experts_mean`, `unique_weight_ratio`, and
      `coalesced_4way_groups_mean` / `coalesced_4way_ratio` (matching
@@ -312,6 +316,7 @@ changes to runtime, GPU, or streaming code:
      tslab moe-cache-replay --model shape:qwen4exp --routes zipf:1.1 --slots 16,32,64,96
      tslab moe-cache-replay --from-experiment <census-exp> --slots 16,32,64,96
      tslab moe-cache-replay --capture <routes.json> --budget-gib 4,8,12,16,19
+     tslab moe-cache-replay --capture a.json --capture b.json --skip 32,36   # two requests, one cache
      ```
 
 3. **Reusable multi-family workflow**:
@@ -331,6 +336,61 @@ changes to runtime, GPU, or streaming code:
      SSD bandwidth / queue-depth latency, command-buffer encode overhead, or
      numerical parity. Those require real-install `tslab ab`, `~ballast`, the
      memory oracle, and KL/digest gates.
+
+5. **First replay on real captures** (Qwen 3.6, 40 layers, 256 experts, top-8;
+   a code and a general prompt as one session, prompt tokens skipped). Hit
+   rates only, so nothing here is a speed claim:
+
+   | Policy, 96 slots per layer | Decode hits | Missed layers per token |
+   |---|---:|---:|
+   | `per_layer_lfu` | 82.1% | 27.6 |
+   | `per_layer_lru` | 87.1% | 20.6 |
+   | `per_layer_lfu_decay32` | 87.6% | 20.5 |
+   | `global_lru` | 88.6% | 20.7 |
+   | `global_slru` | 89.0% | 20.4 |
+   | `per_layer_oracle` | 93.7% | 13.0 |
+   | `global_oracle` | 94.9% | 11.7 |
+
+   - Pooling adds one to two points of hits over a per-layer cache that
+     forgets, and no fewer missed layers. Phase 1 needs a stronger reason than
+     hit rate on this shape.
+   - Even the fewest-misses oracle leaves about 12 of 40 layers falling back
+     per token (it minimizes misses, not missed layers, so this is a guide and
+     not a floor). Price phase 2 as fewer waits, not as a host-free token.
+   - At 16 slots per layer `global_slru` collapses to 5.9% hits: a token routes
+     to 320 experts and the probationary quarter holds 160.
+   - These captures carry no phase tags, so they cannot test scan resistance.
+
+6. **Phase-tagged captures** (2026-12-23, the same model; chat 50, code 3400,
+   reasoning 111 and document 3187 prompt tokens, 511 decode passes each,
+   replayed as one session at 96 slots per layer; the reverse order moves
+   only the LFU row, down 2.8 points):
+
+   | Policy | Decode hits | Missed layers per token |
+   |---|---:|---:|
+   | `per_layer_lfu` (engine default) | 81.1% | 26.1 |
+   | `per_layer_lru` | 89.0% | 17.8 |
+   | `per_layer_lfu_decay32` | 89.6% | 17.5 |
+   | `global_lru` | 90.7% | 18.0 |
+   | `global_slru` | 91.0% | 17.7 |
+   | `global_slru_scan` | 90.9% | 17.7 |
+   | `per_layer_oracle` | 95.1% | 10.3 |
+   | `global_oracle` | 96.3% | 9.0 |
+
+   - The replay reproduces the engine. Against the runtime's own counters at
+     64 slots, `per_layer_lfu` decode hits match to 0.1 point on the short
+     prompts and to 0.4 on the long ones.
+   - Scan resistance buys nothing here: `global_slru_scan` is within 0.3 points
+     of `global_slru` on every prompt and session at 32 slots and up. The
+     likely reason is that an answer reuses its prompt's experts (not isolated).
+   - Do not read this table as a ranking by speed. Decay, the cheap way to get
+     most of the gain, was then timed on the internal SSD and LOST 11.5% of
+     decode at 96 slots: it more than doubled physical reads
+     (`EXPERT_ROUTING.md`, "The same question on the internal SSD"). A streamed
+     slab pool that evicts by recency is exposed to the same cost, so phase 1
+     needs a physical-read measurement before it needs a policy.
+   - Eight consecutive decode tokens touch 34 experts per layer on average (p90
+     45), past `MAX_PREFILL_EXPERT_BINDINGS = 32`.
 
 ## Phased implementation roadmap and gates
 

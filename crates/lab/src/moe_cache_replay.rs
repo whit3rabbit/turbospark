@@ -5,14 +5,19 @@
 //! Compares TurboSpark's existing per-layer policies (LRU, cumulative LFU,
 //! LFU with 32-plan decay) against Inferrax-style global cross-layer pools
 //! (global LRU, 75/25 global SLRU, and scan-resistant global SLRU with
-//! prefill `promote_hot`) on equal total expert capacity.
+//! prefill `promote_hot`) on equal total expert capacity, beside upstream
+//! llama.cpp's ClassLRU and the offline optimum in both placements. Several
+//! captures replay back to back through one cache, the shape of a server.
+//!
+//! `scripts/expert_policy_replay.py` prices the lossy arms and agrees with
+//! this module on the arms both carry.
 //!
 //! The simulation core is pure and portable so its tests run on any host.
 //! It does NOT model macOS memory-compressor pressure, wired-memory cliffs,
 //! SSD bandwidth, or command-buffer overhead; those require real-install
 //! `tslab ab`, `~ballast`, the memory oracle, and KL/digest gates.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -23,6 +28,10 @@ use serde_json::{json, Value};
 pub enum Phase {
     Prefill,
     Decode,
+    /// A decode-shaped pass that fills the cache and is counted nowhere
+    /// ([`mark_warmup`]). A flat trace does not say which passes were the
+    /// prompt, so its first tokens would otherwise read as decode misses.
+    Warmup,
 }
 
 /// One layer pass: `tokens[t]` holds the distinct top-k expert IDs for token `t`.
@@ -64,16 +73,26 @@ pub enum CachePolicy {
     GlobalLru,
     GlobalSlru,
     GlobalSlruScan,
+    PerLayerClassLru,
+    GlobalClassLru,
+    /// Belady's rule: evict the expert whose next use is farthest away. No
+    /// online policy in the same placement misses less, so read it first.
+    PerLayerOracle,
+    GlobalOracle,
 }
 
 impl CachePolicy {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 10] = [
         Self::PerLayerLru,
         Self::PerLayerLfu,
         Self::PerLayerLfuDecay32,
         Self::GlobalLru,
         Self::GlobalSlru,
         Self::GlobalSlruScan,
+        Self::PerLayerClassLru,
+        Self::GlobalClassLru,
+        Self::PerLayerOracle,
+        Self::GlobalOracle,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -84,25 +103,37 @@ impl CachePolicy {
             Self::GlobalLru => "global_lru",
             Self::GlobalSlru => "global_slru",
             Self::GlobalSlruScan => "global_slru_scan",
+            Self::PerLayerClassLru => "per_layer_class_lru",
+            Self::GlobalClassLru => "global_class_lru",
+            Self::PerLayerOracle => "per_layer_oracle",
+            Self::GlobalOracle => "global_oracle",
         }
     }
 
     pub fn parse(s: &str) -> Result<Self, String> {
-        match s.trim() {
-            "per_layer_lru" => Ok(Self::PerLayerLru),
-            "per_layer_lfu" => Ok(Self::PerLayerLfu),
-            "per_layer_lfu_decay32" => Ok(Self::PerLayerLfuDecay32),
-            "global_lru" => Ok(Self::GlobalLru),
-            "global_slru" => Ok(Self::GlobalSlru),
-            "global_slru_scan" => Ok(Self::GlobalSlruScan),
-            other => {
+        let name = s.trim();
+        Self::ALL
+            .into_iter()
+            .find(|p| p.as_str() == name)
+            .ok_or_else(|| {
                 let valid: Vec<&str> = Self::ALL.iter().map(|p| p.as_str()).collect();
-                Err(format!(
-                    "unknown cache policy {other:?}: expected one of {}",
+                format!(
+                    "unknown cache policy {name:?}: expected one of {}",
                     valid.join(", ")
-                ))
-            }
-        }
+                )
+            })
+    }
+
+    /// Whether every layer draws on one budget.
+    const fn is_global(self) -> bool {
+        matches!(
+            self,
+            Self::GlobalLru
+                | Self::GlobalSlru
+                | Self::GlobalSlruScan
+                | Self::GlobalClassLru
+                | Self::GlobalOracle
+        )
     }
 }
 
@@ -116,13 +147,10 @@ pub struct PhaseCounters {
 }
 
 impl PhaseCounters {
-    fn record(&mut self, hit: bool) {
-        self.requests += 1;
-        if hit {
-            self.hits += 1;
-        } else {
-            self.misses += 1;
-        }
+    fn record(&mut self, hits: usize, requests: usize) {
+        self.requests += requests as u64;
+        self.hits += hits as u64;
+        self.misses += (requests - hits) as u64;
     }
 
     fn finish(&mut self) {
@@ -162,8 +190,15 @@ pub struct ReplayResult {
     pub optimistic_token_hit_rate: f64,
     pub decode_tokens: u64,
     pub decode_tokens_all_hits: u64,
+    /// Layers per decode token with at least one absent expert: the host
+    /// fallbacks a GPU-routed token would still pay. Whole tokens only.
+    pub missed_layers_mean: f64,
+    pub missed_layers_p90: usize,
     pub evictions: u64,
     pub layer_residency: LayerResidency,
+    /// Set when the budget puts the policy in a regime it was not built for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skipped: Option<String>,
 }
@@ -502,10 +537,6 @@ impl GlobalCache {
         self.queues[0].len + self.queues[1].len
     }
 
-    fn contains(&self, layer: usize, expert: usize) -> bool {
-        self.index.contains_key(&(layer, expert))
-    }
-
     fn unlink(&mut self, slot: u32) {
         let node = self.nodes[slot as usize].unwrap();
         let q = &mut self.queues[node.segment as usize];
@@ -689,10 +720,6 @@ impl PerLayerCache {
         self.slot_expert.iter().filter(|e| e.is_some()).count()
     }
 
-    fn contains(&self, expert: usize) -> bool {
-        self.slot_expert.contains(&Some(expert))
-    }
-
     fn access_token(&mut self, experts: &[usize]) -> usize {
         let clock = self.use_clock + 1;
         let mut reserved = vec![false; self.slots];
@@ -765,6 +792,319 @@ impl PerLayerCache {
     }
 }
 
+/// Upstream llama.cpp's ClassLRU (PR #31233), ported from the Python port in
+/// `scripts/expert_policy_replay.py`, whose miss counts are pinned against
+/// upstream's own simulator. A continuously decaying use score buckets each
+/// expert into a frequency class with its own LRU list; the victim is the
+/// class head with the largest age / 2^class. A score outlives eviction.
+struct ClassLru {
+    num_experts: usize,
+    /// Slot of each `(layer, expert)`, [`NONE`] when absent.
+    slot_of: Vec<u32>,
+    key_of: Vec<Option<usize>>,
+    list_of: Vec<usize>,
+    prev: Vec<u32>,
+    next: Vec<u32>,
+    head: [u32; Self::CLASSES],
+    tail: [u32; Self::CLASSES],
+    score: Vec<f32>,
+    last_use: Vec<u64>,
+    /// Tokens served per layer.
+    clock: Vec<u64>,
+    evictions: u64,
+}
+
+impl ClassLru {
+    const CLASSES: usize = 8;
+    const HALF_LIFE_TOKENS: f32 = 128.0;
+
+    fn new(num_layers: usize, num_experts: usize, slots: usize) -> Self {
+        let mut head = [NONE; Self::CLASSES];
+        let mut tail = [NONE; Self::CLASSES];
+        head[0] = 0;
+        tail[0] = slots as u32 - 1;
+        let keys = num_layers * num_experts;
+        Self {
+            num_experts,
+            slot_of: vec![NONE; keys],
+            key_of: vec![None; slots],
+            list_of: vec![0; slots],
+            prev: (0..slots as u32)
+                .map(|s| s.checked_sub(1).unwrap_or(NONE))
+                .collect(),
+            next: (1..=slots as u32)
+                .map(|s| if s < slots as u32 { s } else { NONE })
+                .collect(),
+            head,
+            tail,
+            score: vec![0.0; keys],
+            last_use: vec![0; keys],
+            clock: vec![0; num_layers],
+            evictions: 0,
+        }
+    }
+
+    fn class_of(&self, key: usize) -> usize {
+        (f64::from(self.score[key]).log2() as f32 as usize).min(Self::CLASSES - 1)
+    }
+
+    fn touch(&mut self, layer: usize, key: usize) {
+        let now = self.clock[layer];
+        let decayed = if self.score[key] == 0.0 {
+            0.0
+        } else {
+            let age = -((now - self.last_use[key]) as f32) / Self::HALF_LIFE_TOKENS;
+            self.score[key] * f64::from(age).exp2() as f32
+        };
+        self.score[key] = decayed + 1.0;
+        self.last_use[key] = now;
+    }
+
+    /// Move `slot` to the recent end of class `class`.
+    fn relist(&mut self, slot: u32, class: usize) {
+        let i = slot as usize;
+        let from = self.list_of[i];
+        let (p, n) = (self.prev[i], self.next[i]);
+        match p {
+            NONE => self.head[from] = n,
+            p => self.next[p as usize] = n,
+        }
+        match n {
+            NONE => self.tail[from] = p,
+            n => self.prev[n as usize] = p,
+        }
+        let last = self.tail[class];
+        self.prev[i] = last;
+        self.next[i] = NONE;
+        match last {
+            NONE => self.head[class] = slot,
+            last => self.next[last as usize] = slot,
+        }
+        self.tail[class] = slot;
+        self.list_of[i] = class;
+    }
+
+    fn victim(&self, pinned: &[usize]) -> u32 {
+        let mut best: Option<(u32, f64)> = None;
+        for class in 0..Self::CLASSES {
+            let mut s = self.head[class];
+            while s != NONE && self.key_of[s as usize].is_some_and(|k| pinned.contains(&k)) {
+                s = self.next[s as usize];
+            }
+            if s == NONE {
+                continue;
+            }
+            let Some(key) = self.key_of[s as usize] else {
+                return s; // Never used.
+            };
+            let age = (self.clock[key / self.num_experts] - self.last_use[key]) as f64;
+            let score = age / f64::from(1u32 << class);
+            if best.is_none_or(|(_, b)| score > b) {
+                best = Some((s, score));
+            }
+        }
+        best.expect("a budget of at least top-k leaves an unpinned slot")
+            .0
+    }
+
+    fn access_token(&mut self, layer: usize, experts: &[usize]) -> usize {
+        let keys: Vec<usize> = experts
+            .iter()
+            .map(|e| layer * self.num_experts + e)
+            .collect();
+        let mut misses = Vec::new();
+        for &key in &keys {
+            self.touch(layer, key);
+            match self.slot_of[key] {
+                NONE => misses.push(key),
+                slot => self.relist(slot, self.class_of(key)),
+            }
+        }
+        misses.sort_unstable();
+        for &key in &misses {
+            let slot = self.victim(&keys);
+            if let Some(old) = self.key_of[slot as usize].replace(key) {
+                self.slot_of[old] = NONE;
+                self.evictions += 1;
+            }
+            self.slot_of[key] = slot;
+            self.relist(slot, self.class_of(key));
+        }
+        self.clock[layer] += 1;
+        keys.len() - misses.len()
+    }
+
+    fn layer_count(&self, layer: usize) -> usize {
+        self.slot_of[layer * self.num_experts..][..self.num_experts]
+            .iter()
+            .filter(|&&s| s != NONE)
+            .count()
+    }
+}
+
+/// Belady's offline optimum, one cache per layer or one for all.
+struct Oracle {
+    num_experts: usize,
+    capacity: usize,
+    /// Times each `(layer, expert)` is requested, ascending, and how many of
+    /// them have passed.
+    uses: Vec<Vec<u64>>,
+    passed: Vec<usize>,
+    /// Residents by `(next use, key)`; one set per layer, or one in all.
+    caches: Vec<BTreeSet<(u64, usize)>>,
+    evictions: u64,
+}
+
+impl Oracle {
+    fn new(trace: &ReplayTrace, capacity: usize, global: bool) -> Self {
+        let mut uses = vec![Vec::new(); trace.num_layers * trace.num_experts];
+        let mut now = 0u64;
+        for pass in &trace.passes {
+            for tok in &pass.tokens {
+                for e in tok {
+                    uses[pass.layer * trace.num_experts + e].push(now);
+                }
+                now += 1;
+            }
+        }
+        Self {
+            num_experts: trace.num_experts,
+            capacity,
+            passed: vec![0; uses.len()],
+            uses,
+            caches: vec![BTreeSet::new(); if global { 1 } else { trace.num_layers }],
+            evictions: 0,
+        }
+    }
+
+    fn next_use(&self, key: usize) -> u64 {
+        self.uses[key]
+            .get(self.passed[key])
+            .copied()
+            .unwrap_or(u64::MAX)
+    }
+
+    fn access_token(&mut self, layer: usize, experts: &[usize]) -> usize {
+        let which = if self.caches.len() == 1 { 0 } else { layer };
+        let mut hits = 0;
+        // Take the requested experts out first, so none can be a victim.
+        for e in experts {
+            let key = layer * self.num_experts + e;
+            let entry = (self.next_use(key), key);
+            hits += usize::from(self.caches[which].remove(&entry));
+        }
+        while self.caches[which].len() + experts.len() > self.capacity {
+            self.caches[which].pop_last();
+            self.evictions += 1;
+        }
+        for e in experts {
+            let key = layer * self.num_experts + e;
+            self.passed[key] += 1;
+            let entry = (self.next_use(key), key);
+            self.caches[which].insert(entry);
+        }
+        hits
+    }
+
+    fn layer_count(&self, layer: usize) -> usize {
+        self.caches
+            .iter()
+            .flatten()
+            .filter(|(_, key)| key / self.num_experts == layer)
+            .count()
+    }
+}
+
+/// Hits and misses as they are served, for every policy alike.
+struct Tally {
+    prefill: PhaseCounters,
+    decode: PhaseCounters,
+    layer_calls: u64,
+    layer_all_hits: u64,
+    /// Decode tokens seen per layer, so token rows line up on both
+    /// interleaved token-major traces and grouped layer-major captures.
+    layer_tokens: Vec<usize>,
+    /// Per decode token: layers served, and layers with a miss.
+    tokens: Vec<(usize, usize)>,
+}
+
+impl Tally {
+    fn new(num_layers: usize) -> Self {
+        Self {
+            prefill: PhaseCounters::default(),
+            decode: PhaseCounters::default(),
+            layer_calls: 0,
+            layer_all_hits: 0,
+            layer_tokens: vec![0; num_layers],
+            tokens: Vec::new(),
+        }
+    }
+
+    /// One token at one layer. A served token's own experts are never
+    /// evicted for each other, so `hits == requests` is exactly "every
+    /// expert was resident before any miss was admitted".
+    fn record(&mut self, phase: Phase, layer: usize, hits: usize, requests: usize) {
+        match phase {
+            Phase::Warmup => return,
+            Phase::Prefill => return self.prefill.record(hits, requests),
+            Phase::Decode => self.decode.record(hits, requests),
+        }
+        let all_hit = hits == requests;
+        self.layer_calls += 1;
+        self.layer_all_hits += u64::from(all_hit);
+        let token = self.layer_tokens[layer];
+        self.layer_tokens[layer] += 1;
+        if token >= self.tokens.len() {
+            self.tokens.resize(token + 1, (0, 0));
+        }
+        self.tokens[token].0 += 1;
+        self.tokens[token].1 += usize::from(!all_hit);
+    }
+
+    /// Layers with a miss, one entry per token every active layer served.
+    fn missed_layers(&self, active_layers: usize) -> Vec<usize> {
+        let mut missed: Vec<usize> = self
+            .tokens
+            .iter()
+            .filter(|(served, _)| *served == active_layers)
+            .map(|&(_, missed)| missed)
+            .collect();
+        missed.sort_unstable();
+        missed
+    }
+}
+
+fn ratio(part: u64, whole: u64) -> f64 {
+    if whole == 0 {
+        0.0
+    } else {
+        part as f64 / whole as f64
+    }
+}
+
+/// Value at the 90th percentile of ascending, non-empty `sorted`.
+fn p90(sorted: &[usize]) -> usize {
+    let rank = (sorted.len() as f64 * 0.9).ceil() as usize;
+    sorted[rank.saturating_sub(1).min(sorted.len() - 1)]
+}
+
+/// Once the protected segment fills, a new expert has only the probationary
+/// quarter to live in. When that is smaller than one token's routes, it is
+/// evicted before the next token can reuse it and nothing new ever promotes.
+fn slru_warning(policy: CachePolicy, budget: usize, routes: usize) -> Option<String> {
+    let slru = matches!(
+        policy,
+        CachePolicy::GlobalSlru | CachePolicy::GlobalSlruScan
+    );
+    let probationary = budget / 4;
+    (slru && probationary < routes).then(|| {
+        format!(
+            "the probationary quarter holds {probationary} experts and one token routes to \
+             {routes}: once the protected segment fills, new experts are evicted before reuse"
+        )
+    })
+}
+
 /// Replay a single cache policy at `budget_entries` total capacity across all
 /// active layers in `trace`.
 pub fn replay_policy(
@@ -793,12 +1133,15 @@ pub fn replay_policy(
         optimistic_token_hit_rate: 0.0,
         decode_tokens: 0,
         decode_tokens_all_hits: 0,
+        missed_layers_mean: 0.0,
+        missed_layers_p90: 0,
         evictions: 0,
         layer_residency: LayerResidency {
             min: 0,
             max: 0,
             mean: 0.0,
         },
+        warning: None,
         skipped: Some(why),
     };
 
@@ -811,97 +1154,87 @@ pub fn replay_policy(
             trace.top_k
         ));
     }
+    let per_layer_slots = budget_entries / active_count;
+    if !policy.is_global() && per_layer_slots < trace.top_k {
+        return make_skipped(format!(
+            "per-layer slots {per_layer_slots} ({budget_entries} / {active_count} layers) < top_k {}",
+            trace.top_k
+        ));
+    }
 
-    let mut prefill = PhaseCounters::default();
-    let mut decode = PhaseCounters::default();
-    let mut decode_layer_calls = 0u64;
-    let mut decode_layer_all_hits = 0u64;
-
-    // Track per-layer decode token index so optimistic_token_hit_rate works on
-    // both interleaved token-major traces and grouped layer-major captures.
-    let mut layer_decode_idx: Vec<usize> = vec![0; trace.num_layers];
-    let mut decode_tok_seen: Vec<usize> = Vec::new();
-    let mut decode_tok_all_hit: Vec<bool> = Vec::new();
-
-    let mut record_decode_layer = |layer: usize, all_hit: bool| {
-        decode_layer_calls += 1;
-        if all_hit {
-            decode_layer_all_hits += 1;
+    let mut tally = Tally::new(trace.num_layers);
+    let mut serve_all = |serve: &mut dyn FnMut(usize, &[usize]) -> usize| {
+        for pass in &trace.passes {
+            for tok in &pass.tokens {
+                let hits = serve(pass.layer, tok);
+                tally.record(pass.phase, pass.layer, hits, tok.len());
+            }
         }
-        let idx = layer_decode_idx[layer];
-        layer_decode_idx[layer] += 1;
-        if idx >= decode_tok_seen.len() {
-            decode_tok_seen.resize(idx + 1, 0);
-            decode_tok_all_hit.resize(idx + 1, true);
-        }
-        decode_tok_seen[idx] += 1;
-        decode_tok_all_hit[idx] &= all_hit;
     };
 
     let (evictions, counts): (u64, Vec<usize>) = match policy {
         CachePolicy::PerLayerLru | CachePolicy::PerLayerLfu | CachePolicy::PerLayerLfuDecay32 => {
-            let per_layer_slots = budget_entries / active_count;
-            if per_layer_slots < trace.top_k {
-                return make_skipped(format!(
-                    "per-layer slots {per_layer_slots} ({budget_entries} / {active_count} layers) < top_k {}",
-                    trace.top_k
-                ));
-            }
-            let (use_lfu, decay) = match policy {
-                CachePolicy::PerLayerLru => (false, None),
-                CachePolicy::PerLayerLfu => (true, None),
-                CachePolicy::PerLayerLfuDecay32 => (true, Some(32)),
-                _ => unreachable!(),
-            };
+            let use_lfu = policy != CachePolicy::PerLayerLru;
+            let decay = (policy == CachePolicy::PerLayerLfuDecay32).then_some(32);
             let mut caches: Vec<PerLayerCache> = (0..trace.num_layers)
                 .map(|_| PerLayerCache::new(per_layer_slots, trace.num_experts, use_lfu, decay))
                 .collect();
-            for pass in &trace.passes {
-                let cache = &mut caches[pass.layer];
-                for tok in &pass.tokens {
-                    let all_hit = tok.iter().all(|&e| cache.contains(e));
-                    let hits = cache.access_token(tok);
-                    let target = match pass.phase {
-                        Phase::Prefill => &mut prefill,
-                        Phase::Decode => &mut decode,
-                    };
-                    target.requests += tok.len() as u64;
-                    target.hits += hits as u64;
-                    target.misses += (tok.len() - hits) as u64;
-                    if pass.phase == Phase::Decode {
-                        record_decode_layer(pass.layer, all_hit);
-                    }
-                }
-            }
-            let ev: u64 = active.iter().map(|&l| caches[l].evictions).sum();
-            let cts: Vec<usize> = active.iter().map(|&l| caches[l].resident_count()).collect();
-            (ev, cts)
+            serve_all(&mut |layer, tok| caches[layer].access_token(tok));
+            (
+                active.iter().map(|&l| caches[l].evictions).sum(),
+                active.iter().map(|&l| caches[l].resident_count()).collect(),
+            )
+        }
+        CachePolicy::PerLayerClassLru => {
+            let mut caches: Vec<ClassLru> = (0..trace.num_layers)
+                .map(|_| ClassLru::new(trace.num_layers, trace.num_experts, per_layer_slots))
+                .collect();
+            serve_all(&mut |layer, tok| caches[layer].access_token(layer, tok));
+            (
+                active.iter().map(|&l| caches[l].evictions).sum(),
+                active.iter().map(|&l| caches[l].layer_count(l)).collect(),
+            )
+        }
+        CachePolicy::GlobalClassLru => {
+            let mut cache = ClassLru::new(trace.num_layers, trace.num_experts, budget_entries);
+            serve_all(&mut |layer, tok| cache.access_token(layer, tok));
+            (
+                cache.evictions,
+                active.iter().map(|&l| cache.layer_count(l)).collect(),
+            )
+        }
+        CachePolicy::PerLayerOracle | CachePolicy::GlobalOracle => {
+            let global = policy.is_global();
+            let capacity = if global {
+                budget_entries
+            } else {
+                per_layer_slots
+            };
+            let mut cache = Oracle::new(trace, capacity, global);
+            serve_all(&mut |layer, tok| cache.access_token(layer, tok));
+            (
+                cache.evictions,
+                active.iter().map(|&l| cache.layer_count(l)).collect(),
+            )
         }
         CachePolicy::GlobalLru | CachePolicy::GlobalSlru | CachePolicy::GlobalSlruScan => {
             let slru = !matches!(policy, CachePolicy::GlobalLru);
             let scan_mode = matches!(policy, CachePolicy::GlobalSlruScan);
             let mut cache = GlobalCache::new(trace.num_layers, budget_entries, slru);
             for pass in &trace.passes {
-                let is_prefill = pass.phase == Phase::Prefill;
-                let scan = scan_mode && is_prefill;
-                let mut counts_in_pass: HashMap<usize, usize> = HashMap::new();
+                let scan = scan_mode && pass.phase == Phase::Prefill;
+                // Ordered by expert id, as upstream promotes: the order decides
+                // later victims, so an unordered map would not repeat.
+                let mut counts_in_pass: BTreeMap<usize, usize> = BTreeMap::new();
                 for tok in &pass.tokens {
-                    let all_hit = tok.iter().all(|&e| cache.contains(pass.layer, e));
+                    let mut hits = 0;
                     for &e in tok {
-                        let hit = cache.access(pass.layer, e, scan, tok);
-                        let target = if is_prefill {
-                            &mut prefill
-                        } else {
-                            &mut decode
-                        };
-                        target.record(hit);
+                        hits += usize::from(cache.access(pass.layer, e, scan, tok));
                         if scan && pass.tokens.len() >= 16 {
                             *counts_in_pass.entry(e).or_default() += 1;
                         }
                     }
-                    if !is_prefill {
-                        record_decode_layer(pass.layer, all_hit);
-                    }
+                    tally.record(pass.phase, pass.layer, hits, tok.len());
                 }
                 if scan && pass.tokens.len() >= 16 && counts_in_pass.len() > 16 {
                     let mut freqs: Vec<usize> = counts_in_pass.values().copied().collect();
@@ -914,11 +1247,12 @@ pub fn replay_policy(
                     }
                 }
             }
-            let cts: Vec<usize> = active.iter().map(|&l| cache.per_layer_count[l]).collect();
-            (cache.evictions, cts)
+            let counts = active.iter().map(|&l| cache.per_layer_count[l]).collect();
+            (cache.evictions, counts)
         }
     };
 
+    let (mut prefill, mut decode) = (tally.prefill.clone(), tally.decode.clone());
     prefill.finish();
     decode.finish();
     let mut total = PhaseCounters {
@@ -929,26 +1263,9 @@ pub fn replay_policy(
     };
     total.finish();
 
-    let optimistic_layer_hit_rate = if decode_layer_calls == 0 {
-        0.0
-    } else {
-        decode_layer_all_hits as f64 / decode_layer_calls as f64
-    };
-    let mut decode_tokens = 0u64;
-    let mut decode_tokens_all_hits = 0u64;
-    for (seen, all_hit) in decode_tok_seen.into_iter().zip(decode_tok_all_hit) {
-        if seen == active_count {
-            decode_tokens += 1;
-            if all_hit {
-                decode_tokens_all_hits += 1;
-            }
-        }
-    }
-    let optimistic_token_hit_rate = if decode_tokens == 0 {
-        0.0
-    } else {
-        decode_tokens_all_hits as f64 / decode_tokens as f64
-    };
+    let missed = tally.missed_layers(active_count);
+    let decode_tokens = missed.len() as u64;
+    let decode_tokens_all_hits = missed.iter().filter(|&&m| m == 0).count() as u64;
     let min = counts.iter().copied().min().unwrap_or(0);
     let max = counts.iter().copied().max().unwrap_or(0);
     let mean = counts.iter().sum::<usize>() as f64 / counts.len().max(1) as f64;
@@ -961,37 +1278,126 @@ pub fn replay_policy(
         prefill,
         decode,
         total,
-        optimistic_layer_hit_rate,
-        decode_layer_calls,
-        decode_layer_all_hits,
-        optimistic_token_hit_rate,
+        optimistic_layer_hit_rate: ratio(tally.layer_all_hits, tally.layer_calls),
+        decode_layer_calls: tally.layer_calls,
+        decode_layer_all_hits: tally.layer_all_hits,
+        optimistic_token_hit_rate: ratio(decode_tokens_all_hits, decode_tokens),
         decode_tokens,
         decode_tokens_all_hits,
+        missed_layers_mean: ratio(missed.iter().sum::<usize>() as u64, decode_tokens),
+        missed_layers_p90: if missed.is_empty() { 0 } else { p90(&missed) },
         evictions,
         layer_residency: LayerResidency { min, max, mean },
+        // Nothing evicted means the budget held the whole trace.
+        warning: (evictions > 0)
+            .then(|| slru_warning(policy, budget_entries, active_count * trace.top_k))
+            .flatten(),
         skipped: None,
     }
+}
+
+/// Mark the first `tokens` decode tokens of every layer as [`Phase::Warmup`]:
+/// they fill the cache and are counted nowhere.
+pub fn mark_warmup(trace: &mut ReplayTrace, tokens: usize) -> Result<(), String> {
+    if tokens == 0 {
+        return Ok(());
+    }
+    let mut left: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut decode: BTreeMap<usize, usize> = BTreeMap::new();
+    for pass in trace.passes.iter().filter(|p| p.phase == Phase::Decode) {
+        *decode.entry(pass.layer).or_default() += pass.tokens.len();
+        left.insert(pass.layer, tokens);
+    }
+    let shortest = decode.values().copied().min().unwrap_or(0);
+    if tokens >= shortest {
+        return Err(format!(
+            "skipping {tokens} tokens leaves nothing of {shortest} decode tokens to count"
+        ));
+    }
+    let mut passes = Vec::with_capacity(trace.passes.len());
+    for mut pass in std::mem::take(&mut trace.passes) {
+        let warm = match left.get_mut(&pass.layer) {
+            Some(left) if pass.phase == Phase::Decode => {
+                let warm = pass.tokens.len().min(*left);
+                *left -= warm;
+                warm
+            }
+            _ => 0,
+        };
+        let counted = pass.tokens.split_off(warm);
+        if !pass.tokens.is_empty() {
+            passes.push(ReplayPass {
+                phase: Phase::Warmup,
+                layer: pass.layer,
+                tokens: pass.tokens,
+            });
+        }
+        if !counted.is_empty() {
+            passes.push(ReplayPass {
+                phase: pass.phase,
+                layer: pass.layer,
+                tokens: counted,
+            });
+        }
+    }
+    trace.passes = passes;
+    Ok(())
+}
+
+/// One session of several captures, replayed in order through one cache: a
+/// server opens its cache once, so a request inherits what the last one left.
+pub fn join_session(captures: &[ReplayTrace]) -> Result<ReplayTrace, String> {
+    let first = captures.first().ok_or("a session needs a capture")?;
+    let shape = |t: &ReplayTrace| (t.num_layers, t.num_experts, t.top_k, t.active_layers());
+    for (i, t) in captures.iter().enumerate().skip(1) {
+        if shape(t) != shape(first) {
+            return Err(format!(
+                "capture {} routes {} of {} experts over {} layers, capture 1 {} of {} over {}: \
+                 a session is one model",
+                i + 1,
+                t.top_k,
+                t.num_experts,
+                t.active_layers().len(),
+                first.top_k,
+                first.num_experts,
+                first.active_layers().len()
+            ));
+        }
+    }
+    let mut session = first.clone();
+    if captures.len() > 1 {
+        let sources: Vec<&str> = captures.iter().map(|t| t.source.as_str()).collect();
+        session.source = format!("session:{}", sources.join("+"));
+        for t in &captures[1..] {
+            session.passes.extend(t.passes.iter().cloned());
+        }
+    }
+    Ok(session)
 }
 
 /// Analyze multi-token verify-block expert sharing across non-overlapping
 /// windows of each width in `widths`.
 pub fn verify_sharing(trace: &ReplayTrace, widths: &[usize]) -> Vec<VerifySharingRow> {
-    let mut per_layer_decode: BTreeMap<usize, Vec<&[usize]>> = BTreeMap::new();
-    let mut per_layer_all: BTreeMap<usize, Vec<&[usize]>> = BTreeMap::new();
-    for pass in &trace.passes {
-        for tok in &pass.tokens {
-            per_layer_all
-                .entry(pass.layer)
-                .or_default()
-                .push(tok.as_slice());
-            if pass.phase == Phase::Decode {
-                per_layer_decode
-                    .entry(pass.layer)
-                    .or_default()
-                    .push(tok.as_slice());
+    session_verify_sharing(std::slice::from_ref(trace), widths)
+}
+
+/// [`verify_sharing`] pooled over a session. A window never spans two
+/// captures: no verify block holds tokens of two requests.
+pub fn session_verify_sharing(captures: &[ReplayTrace], widths: &[usize]) -> Vec<VerifySharingRow> {
+    let mut per_layer_decode: BTreeMap<(usize, usize), Vec<&[usize]>> = BTreeMap::new();
+    let mut per_layer_all: BTreeMap<(usize, usize), Vec<&[usize]>> = BTreeMap::new();
+    for (c, trace) in captures.iter().enumerate() {
+        for pass in trace.passes.iter().filter(|p| p.phase != Phase::Warmup) {
+            for tok in &pass.tokens {
+                let key = (c, pass.layer);
+                per_layer_all.entry(key).or_default().push(tok);
+                if pass.phase == Phase::Decode {
+                    per_layer_decode.entry(key).or_default().push(tok);
+                }
             }
         }
     }
+    let top_k = captures.first().map_or(0, |t| t.top_k);
 
     let mut rows = Vec::new();
     for &width in widths {
@@ -1023,14 +1429,11 @@ pub fn verify_sharing(trace: &ReplayTrace, widths: &[usize]) -> Vec<VerifySharin
             continue;
         }
         let windows = uniques.len();
-        let slots_per_window = width * trace.top_k;
+        let slots_per_window = width * top_k;
         let unique_mean = uniques.iter().sum::<usize>() as f64 / windows as f64;
         let unique_max = uniques.iter().copied().max().unwrap_or(0);
         uniques.sort_unstable();
-        let p90_idx = ((windows as f64 * 0.9).ceil() as usize)
-            .saturating_sub(1)
-            .min(windows - 1);
-        let unique_p90 = uniques[p90_idx] as f64;
+        let unique_p90 = p90(&uniques) as f64;
         let g4_mean = groups_4way.iter().sum::<usize>() as f64 / windows as f64;
         rows.push(VerifySharingRow {
             width,
@@ -1049,23 +1452,25 @@ pub fn verify_sharing(trace: &ReplayTrace, widths: &[usize]) -> Vec<VerifySharin
 }
 
 /// Build the full replay payload object for the ledger and `--json` envelope.
+/// `captures` replay back to back as one session.
 pub fn run_replay(
-    trace: &ReplayTrace,
+    captures: &[ReplayTrace],
     budgets: &[usize],
     policies: &[CachePolicy],
     verify_widths: &[usize],
     expert_bytes_source: Option<&str>,
-) -> Value {
+) -> Result<Value, String> {
+    let trace = join_session(captures)?;
     let mut results = Vec::new();
     for &budget in budgets {
         for &policy in policies {
-            results.push(replay_policy(trace, policy, budget));
+            results.push(replay_policy(&trace, policy, budget));
         }
     }
-    let verify = verify_sharing(trace, verify_widths);
     let active = trace.active_layers();
-    json!({
+    Ok(json!({
         "source": trace.source,
+        "captures": captures.len(),
         "num_layers": trace.num_layers,
         "active_layers": active.len(),
         "num_experts": trace.num_experts,
@@ -1074,8 +1479,8 @@ pub fn run_replay(
         "expert_bytes_source": expert_bytes_source,
         "passes": trace.passes.len(),
         "results": results,
-        "verify_sharing": verify,
-    })
+        "verify_sharing": session_verify_sharing(captures, verify_widths),
+    }))
 }
 
 #[cfg(target_os = "macos")]
@@ -1087,7 +1492,9 @@ mod cmd {
 
     use serde_json::{json, Value};
 
-    use super::{parse_capture_json, run_replay, synthetic_trace, CachePolicy, ReplayTrace};
+    use super::{
+        mark_warmup, parse_capture_json, run_replay, synthetic_trace, CachePolicy, ReplayTrace,
+    };
     use crate::args::Args;
     use crate::kernel::Subject;
     use crate::ledger::Ledger;
@@ -1210,10 +1617,31 @@ mod cmd {
         Ok(out)
     }
 
+    fn load_capture(path: &Path) -> Result<ReplayTrace, String> {
+        let at = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+        let text = std::fs::read_to_string(path).map_err(|e| at(&e))?;
+        let v: Value = serde_json::from_str(&text).map_err(|e| at(&e))?;
+        parse_capture_json(&v).map_err(|e| at(&e))
+    }
+
+    /// `--skip N` for every capture, or `--skip N,N,...` one per capture.
+    fn parse_skips(s: Option<&str>, captures: usize) -> Result<Vec<usize>, String> {
+        let skips = match s {
+            None => vec![0],
+            Some(s) => parse_csv_usize(s, "--skip")?,
+        };
+        match skips.len() {
+            1 => Ok(vec![skips[0]; captures]),
+            n if n == captures => Ok(skips),
+            n => Err(format!("--skip names {n} values for {captures} captures")),
+        }
+    }
+
     /// `tslab moe-cache-replay`: offline replay of MoE cache policies,
     /// optimistic GPU-routing hit rates, and verify-block expert sharing.
     pub fn moe_cache_replay_cmd(mut args: Args) -> Result<CmdOutput, String> {
-        let capture_arg = args.take("--capture")?;
+        let capture_args = args.take_all("--capture")?;
+        let skip_arg = args.take("--skip")?;
         let from_exp = args.take("--from-experiment")?;
         let model_arg = args.take("--model")?;
         let routes_arg = args.take("--routes")?.unwrap_or_else(|| "zipf:1.1".into());
@@ -1242,12 +1670,14 @@ mod cmd {
         if !layer_skew.is_finite() || layer_skew < 0.0 {
             return Err("--layer-skew must be finite and >= 0".into());
         }
-        let sources = u8::from(capture_arg.is_some())
+        let sources = u8::from(!capture_args.is_empty())
             + u8::from(from_exp.is_some())
             + u8::from(model_arg.is_some());
         if sources != 1 {
             return Err(
-                "give exactly one of --capture PATH, --from-experiment EXP, or --model M".into(),
+                "give exactly one of --capture PATH (repeat it for a session), --from-experiment \
+                 EXP, or --model M"
+                    .into(),
             );
         }
 
@@ -1255,15 +1685,17 @@ mod cmd {
         let mut expert_bytes = expert_bytes_flag;
         let mut expert_bytes_source = expert_bytes_flag.map(|_| "flag");
 
-        let trace: ReplayTrace = if let Some(path_str) = capture_arg {
-            let path = Path::new(&path_str);
-            let text =
-                std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let v: Value =
-                serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-            let mut t = parse_capture_json(&v)?;
-            t.expert_bytes = expert_bytes;
-            t
+        let mut captures: Vec<ReplayTrace> = if !capture_args.is_empty() {
+            let mut loaded = Vec::with_capacity(capture_args.len());
+            for path in capture_args.iter().map(Path::new) {
+                let mut t = load_capture(path)?;
+                t.expert_bytes = expert_bytes;
+                if let Some(name) = path.file_name() {
+                    t.source = format!("{}:{}", t.source, name.to_string_lossy());
+                }
+                loaded.push(t);
+            }
+            loaded
         } else if let Some(exp) = from_exp {
             let (path, maybe_model) = read_capture_from_experiment(&lab, &exp)?;
             if expert_bytes.is_none() {
@@ -1277,14 +1709,10 @@ mod cmd {
                     }
                 }
             }
-            let text =
-                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let v: Value =
-                serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-            let mut t = parse_capture_json(&v)?;
+            let mut t = load_capture(&path)?;
             t.expert_bytes = expert_bytes;
             t.source = format!("experiment:{exp}:{}", path.display());
-            t
+            vec![t]
         } else {
             let model = model_arg.unwrap();
             let subject = Subject::open(&model)?;
@@ -1314,10 +1742,14 @@ mod cmd {
                 seed,
             );
             t.source = format!("{}:{}", subject.family, t.source);
-            t
+            vec![t]
         };
+        let skips = parse_skips(skip_arg.as_deref(), captures.len())?;
+        for (t, &skip) in captures.iter_mut().zip(&skips) {
+            mark_warmup(t, skip).map_err(|e| format!("{}: {e}", t.source))?;
+        }
 
-        let active_layers = trace.active_layers().len().max(1);
+        let active_layers = captures[0].active_layers().len().max(1);
         let mut budgets: Vec<usize> = Vec::new();
         if let Some(s) = slots_arg.as_deref() {
             for slots in parse_csv_usize(s, "--slots")? {
@@ -1355,13 +1787,14 @@ mod cmd {
         }
         let verify_widths = parse_csv_usize(&verify_widths_arg, "--verify-widths")?;
 
-        let payload = run_replay(
-            &trace,
+        let mut payload = run_replay(
+            &captures,
             &budgets,
             &policies,
             &verify_widths,
             expert_bytes_source,
-        );
+        )?;
+        payload["skipped_tokens"] = json!(skips);
 
         crate::say!(
             "moe-cache-replay: {} (layers {}/{}, experts {}, top-k {}, passes {})",
@@ -1380,7 +1813,7 @@ mod cmd {
             );
         }
         crate::say!(
-            "  {:<22} {:>6} {:>7} {:>8} {:>8} {:>9} {:>9} {:>9}",
+            "  {:<22} {:>6} {:>7} {:>8} {:>8} {:>9} {:>9} {:>11} {:>9}",
             "policy",
             "slots",
             "budget",
@@ -1388,6 +1821,7 @@ mod cmd {
             "decode%",
             "optLayer%",
             "optTok%",
+            "missLyr/p90",
             "resMin/Max"
         );
         for row in payload["results"].as_array().into_iter().flatten() {
@@ -1406,7 +1840,7 @@ mod cmd {
                 .map(|b| format!("{:.1}G", b as f64 / (1024.0 * 1024.0 * 1024.0)))
                 .unwrap_or_else(|| format!("{}", row["budget_entries"]));
             crate::say!(
-                "  {:<22} {:>6.1} {:>7} {:>7.1}% {:>7.1}% {:>8.1}% {:>8.1}% {:>4}/{}",
+                "  {:<22} {:>6.1} {:>7} {:>7.1}% {:>7.1}% {:>8.1}% {:>8.1}% {:>8.1}/{:<2} {:>4}/{}",
                 row["policy"].as_str().unwrap_or(""),
                 row["slots_per_layer_equiv"].as_f64().unwrap_or(0.0),
                 budget_str,
@@ -1414,9 +1848,14 @@ mod cmd {
                 100.0 * row["decode"]["hit_rate"].as_f64().unwrap_or(0.0),
                 100.0 * row["optimistic_layer_hit_rate"].as_f64().unwrap_or(0.0),
                 100.0 * row["optimistic_token_hit_rate"].as_f64().unwrap_or(0.0),
+                row["missed_layers_mean"].as_f64().unwrap_or(0.0),
+                row["missed_layers_p90"].as_u64().unwrap_or(0),
                 row["layer_residency"]["min"],
                 row["layer_residency"]["max"],
             );
+            if let Some(why) = row["warning"].as_str() {
+                crate::say!("    warning: {why}");
+            }
         }
         if let Some(vs) = payload["verify_sharing"].as_array() {
             if !vs.is_empty() {
