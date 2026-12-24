@@ -332,6 +332,10 @@ when this file gets updated relative to the version bump and the tag.
 - Audio models in a model library on another drive are checked against their
   SHA-256 each time they are opened, as models on this Mac are. Large ones take
   longer to open.
+- An audio model in a model library whose `library.json` is missing is refused
+  as not connected, also when the drive is mounted under another name or an
+  older TurboSpark dropped the library from the model's record. It opened
+  without the SHA-256 check. Models you keep elsewhere open as before.
 - ACP: a folder that contains the home folder, such as `/Users`, is refused as a
   workspace. The agent could read private files in it without asking.
 - The SVG safety check finds external links written with spaces, namespace
