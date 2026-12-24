@@ -72,11 +72,14 @@ public final class TurboSparkImageSession: @unchecked Sendable {
                 return
             }
 
+            let job = ImageJobCancellation()
             continuation.onTermination = { [weak self] reason in
-                if case .cancelled = reason { self?.cancel() }
+                if case .cancelled = reason { job.cancel { self?.cancel() } }
             }
 
             queue.async { [self] in
+                guard job.begin() else { return }
+                defer { job.end() }
                 let box = ImageStreamBox(continuation)
                 let userdata = Unmanaged.passRetained(box).toOpaque()
                 defer { Unmanaged<ImageStreamBox>.fromOpaque(userdata).release() }
@@ -139,6 +142,37 @@ public final class TurboSparkImageSession: @unchecked Sendable {
                     continuation.finish(throwing: error)
                 }
             }
+        }
+    }
+}
+
+/// Which work a cancelled stream stops. The C cancel names no job: it stops
+/// whichever one the session is running. A stream still queued behind another
+/// must therefore only skip its own turn.
+final class ImageJobCancellation: @unchecked Sendable {
+    private enum State { case queued, running, over }
+
+    private let lock = NSLock()
+    private var state = State.queued
+
+    /// False when the job was cancelled before its turn came.
+    func begin() -> Bool {
+        lock.withLock {
+            guard state == .queued else { return false }
+            state = .running
+            return true
+        }
+    }
+
+    func end() {
+        lock.withLock { state = .over }
+    }
+
+    /// Calls `stopRunning` only while this job runs. The lock is held across
+    /// the call, so the job cannot end and hand its turn to the next one first.
+    func cancel(stopRunning: () -> Void) {
+        lock.withLock {
+            if state == .running { stopRunning() } else { state = .over }
         }
     }
 }

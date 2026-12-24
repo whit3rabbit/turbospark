@@ -274,10 +274,11 @@ struct ModelProbeSheet: View {
                         .themedFont(.small)
                         .foregroundStyle(AppAttention.color)
                 }
-                // Nonzero shards is why the list may be short or empty. Say
+                // Parts of an incomplete set are why the list may be short or
+                // empty. Say
                 // so, or an empty picker reads as "no GGUF here".
                 if let listed = variants, listed.shardedSkipped > 0 {
-                    Text("Multi-part files not listed: \(listed.shardedSkipped). This port cannot walk a shard set.", bundle: .module)
+                    Text("Files not listed: \(listed.shardedSkipped). They belong to multi-part sets with missing parts.", bundle: .module)
                         .themedFont(.small)
                         .foregroundStyle(.appSecondary)
                 }

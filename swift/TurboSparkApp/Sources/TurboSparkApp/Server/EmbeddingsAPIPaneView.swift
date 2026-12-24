@@ -21,7 +21,8 @@ struct EmbeddingsAPIPaneView: View {
             selection: model.serverEmbeddingModelInput,
             probe: model.embeddingProbes[trimmedSelection],
             busy: model.serverBusy,
-            attached: model.serverEmbeddingModelIDs)
+            attached: model.serverEmbeddingModelIDs,
+            idsByArgument: model.serverEmbeddingIDsByArgument)
     }
 
     private var exampleBody: String {

@@ -428,6 +428,10 @@ public final class AppModel: ObservableObject {
     /// the API Embeddings tab. Persisted, and attached again after every
     /// server start.
     @Published public var serverEmbeddingModelInput: String = ""
+    /// The id the server gave each attached embedding argument. For a folder
+    /// that is its last path component, so the argument alone cannot tell
+    /// whether it is attached.
+    @Published var serverEmbeddingIDsByArgument: [String: String] = [:]
     /// An embedding attach is crossing the C ABI. A first Core ML load takes
     /// tens of seconds and `TurboSparkServer` holds its lock throughout, so
     /// the poll skips its ticks until it returns rather than block the main

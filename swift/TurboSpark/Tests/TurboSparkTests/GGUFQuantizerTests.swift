@@ -102,6 +102,16 @@ final class GGUFQuantizerTests: XCTestCase {
         XCTAssertEqual(report.byType["q4_k"], 2)
         XCTAssertEqual(report.notInExecutableList, ["q4_1"])
         XCTAssertNil(report.provenancePath)
+        XCTAssertNil(report.provenanceError, "an older engine sends no such field")
+
+        let unwritten = try decode(
+            GGUFQuantizer.Report.self,
+            from: """
+                {"tensors":1,"bytesIn":1,"bytesOut":1,"byType":{},"keptQuantized":[],
+                 "imatrixUsed":0,"imatrixMissing":[],"notInExecutableList":[],
+                 "provenancePath":null,"provenanceError":"disk full"}
+                """)
+        XCTAssertEqual(unwritten.provenanceError, "disk full")
 
         let rows = try decode(
             [GGUFQuantizer.InputFreshness].self,

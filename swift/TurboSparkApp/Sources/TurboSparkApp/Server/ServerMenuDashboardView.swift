@@ -233,7 +233,11 @@ struct ServerMenuDashboardView: View {
             Text("Chat", bundle: .module)
         }
         let embedding = model.serverEmbeddingModelInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        if model.server != nil, !embedding.isEmpty, !model.serverEmbeddingModelIDs.contains(embedding) {
+        if model.server != nil, !embedding.isEmpty,
+            !AppModel.embeddingIsAttached(
+                embedding, attached: model.serverEmbeddingModelIDs,
+                idsByArgument: model.serverEmbeddingIDsByArgument)
+        {
             Section {
                 Button { model.attachEmbeddingModelToServer(embedding) } label: { Text(verbatim: embedding) }
                     .disabled(model.serverBusy)

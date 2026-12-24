@@ -313,7 +313,7 @@ struct HubResultDetailView: View {
                     .labelsHidden()
                 } label: { Text("Quantization", bundle: .module) }
                 if let skipped = defaultCheck?.shardedSkipped, skipped > 0 {
-                    Text("Multi-part files not listed: \(skipped). This port cannot walk a shard set.", bundle: .module)
+                    Text("Files not listed: \(skipped). They belong to multi-part sets with missing parts.", bundle: .module)
                         .themedFont(.small)
                         .foregroundStyle(.appSecondary)
                 }

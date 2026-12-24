@@ -324,6 +324,16 @@ when this file gets updated relative to the version bump and the tag.
 - `tslab`: `confirm` no longer discards a kernel for a busy Mac, `release-gate`
   fails when the new build crashes, `workflow --step` runs steps with `needs`,
   and `xengine-kl` no longer reports another model's result.
+- App: a chat template that refuses a conversation now shows its own error. The
+  app said the conversation no longer fits and gave a meaningless token count.
+- App: an embedding model chosen by folder shows as attached once it is served,
+  instead of offering Attach again.
+- App: an audio model that needs attention can be deleted from Installed.
+- App: the note under a GGUF list says that the files left out belong to
+  multi-part sets with missing parts. It still said multi-part files were not
+  supported.
+- Swift: cancelling an image stream that waits behind another no longer stops
+  the running one, and `GGUFQuantizer.Report` has `provenanceError`.
 
 ### Security
 - The Hugging Face token is only sent when the address the download client will

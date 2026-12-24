@@ -108,9 +108,9 @@ enum AppChatInstructionPin {
     static func fitPreservingBlock(
         _ messages: [ChatMessage], injectedBlockIndex: Int?,
         pinnedBlock: ChatMessage?, maximumTokens: Int,
-        countTokens: ([ChatMessage]) async -> Int?,
-        fitWindow: ([ChatMessage], Int) async -> FitCandidate?
-    ) async -> FitOutcome {
+        countTokens: ([ChatMessage]) async throws -> Int?,
+        fitWindow: ([ChatMessage], Int) async throws -> FitCandidate?
+    ) async rethrows -> FitOutcome {
         guard maximumTokens > 0 else {
             return FitOutcome(
                 retained: messages, measuredTokens: Int.max, removedTurnCount: 0,
@@ -128,7 +128,7 @@ enum AppChatInstructionPin {
         }
 
         guard let pinnedBlock else {
-            guard let candidate = await fitWindow(fittingHistory, maximumTokens) else {
+            guard let candidate = try await fitWindow(fittingHistory, maximumTokens) else {
                 return FitOutcome(
                     retained: fittingHistory, measuredTokens: Int.max, removedTurnCount: 0,
                     hasRoomForGeneration: false)
@@ -151,12 +151,12 @@ enum AppChatInstructionPin {
         // the oldest ordinary user message. Recount the rebuilt prompt and
         // tighten the history budget if framing costs are not additive.
         for _ in 0..<max(1, messages.count + 1) {
-            guard let candidate = await fitWindow(fittingHistory, fitLimit) else {
+            guard let candidate = try await fitWindow(fittingHistory, fitLimit) else {
                 return lastOutcome
             }
             var retained = candidate.retained
             insertPinnedBlock(pinnedBlock, into: &retained)
-            guard let measured = await countTokens(retained), measured >= 0 else {
+            guard let measured = try await countTokens(retained), measured >= 0 else {
                 return FitOutcome(
                     retained: retained, measuredTokens: Int.max,
                     removedTurnCount: candidate.removedTurnCount,

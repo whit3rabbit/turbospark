@@ -84,7 +84,7 @@ final class EngineImageTranscoderTests: XCTestCase {
         XCTAssertNotEqual(out, jpg)
         XCTAssertEqual(typeOf(out), UTType.png.identifier)
         let (w, h) = try size(of: out)
-        XCTAssertEqual([w, h], [4, 10], "the engine ignores EXIF, so the pixels must be turned")
+        XCTAssertEqual([w, h], [4, 10], "the pixels are turned, not only tagged")
     }
 
     func testResultIsCachedAndStable() throws {

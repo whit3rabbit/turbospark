@@ -5,17 +5,17 @@ import UniformTypeIdentifiers
 
 /// Makes an attachment readable by the engine's image decoder.
 ///
-/// `crates/vision-io` enables the `jpeg` and `png` decoders only, and applies
-/// no EXIF orientation. The attachment picker accepts more than that (gif,
-/// heic, tiff, bmp, webp), and a phone JPEG is routinely stored sideways with
-/// an orientation tag. Handing those to the engine as-is either fails the turn
-/// with a decode error or sends the model a rotated picture, which it answers
-/// fluently and wrongly.
+/// `crates/vision-io` enables the `jpeg` and `png` decoders only. The
+/// attachment picker accepts more than that (gif, heic, tiff, bmp, webp), and
+/// handing those to the engine as-is fails the turn with a decode error.
 ///
-/// So the engine is given a PNG for anything it cannot read faithfully. The
-/// stored attachment is never modified; managed derivatives live beside the
-/// profile's decrypted attachments and are removed with their source or when
-/// that cache is purged.
+/// So the engine is given a PNG for anything it cannot read. A JPEG with an
+/// orientation tag is turned here too. The engine applies that tag itself, but
+/// the PNG has upright pixels and no tag, so nothing is turned twice.
+///
+/// The stored attachment is never modified; managed derivatives live beside
+/// the profile's decrypted attachments and are removed with their source or
+/// when that cache is purged.
 enum EngineImageTranscoder {
     /// Used only for non-managed paths when there is no unlocked profile.
     /// This process-unique temporary directory is purged on app lifecycle
@@ -137,10 +137,9 @@ enum EngineImageTranscoder {
             at: root.appendingPathComponent("EngineImageCache", isDirectory: true))
     }
 
-    /// PNG is read as-is (the engine's decoder ignores a PNG's rare
-    /// orientation chunk; transcoding would not change that). JPEG is read
-    /// as-is unless it carries a non-identity orientation. Everything else is
-    /// converted.
+    /// PNG is read as-is, and the engine applies its rare orientation chunk.
+    /// JPEG is read as-is unless it carries a non-identity orientation.
+    /// Everything else is converted.
     static func needsTranscode(type: String, orientation: Int) -> Bool {
         switch type {
         case UTType.png.identifier: return false

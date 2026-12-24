@@ -197,9 +197,9 @@ public struct RepoVariants: Decodable, Sendable, Equatable {
     public let repo: String
     public let revision: String
     public let variants: [RepoVariant]
-    /// How many `.gguf` files were shard parts, which this port cannot walk.
-    /// Nonzero is why a picker may be short or empty, and saying so is the
-    /// difference between "this port cannot walk a shard set" and the reading
-    /// a user would otherwise take, "this repository publishes no GGUF".
+    /// How many `.gguf` files are parts of an incomplete shard set. A complete
+    /// set is one variant, named by its first part. Nonzero is why a picker
+    /// may be short or empty, and saying so keeps a user from reading that as
+    /// "this repository publishes no GGUF".
     public let shardedSkipped: Int
 }

@@ -125,8 +125,12 @@ public enum GGUFQuantizer {
         /// Output types this engine's install gate would not run. The file is
         /// still a valid GGUF for llama.cpp. Show it before offering to load.
         public let notInExecutableList: [String]
-        /// The provenance file, nil when `provenance` was false.
+        /// The provenance file, nil when `provenance` was false or the file
+        /// could not be written (see `provenanceError`).
         public let provenancePath: String?
+        /// Why the provenance file could not be written, else nil. The
+        /// quantized file is complete either way.
+        public let provenanceError: String?
     }
 
     /// One progress event.

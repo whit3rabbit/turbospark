@@ -113,9 +113,11 @@ extension AppModel {
                 promptBudget: promptBudget),
             refit: { limit in
                 guard limit > 0, let bound = UInt32(exactly: limit) else { return nil }
-                let refitted = await self.fitRequestHistoryPreservingInstructionPins(
+                // Recall is optional: without a refit the turn keeps the fit it has.
+                guard let refitted = try? await self.fitRequestHistoryPreservingInstructionPins(
                     requestMessages, injectedBlockIndex: pinIndex, chatID: chatID,
                     maxTokens: bound, session: session, reasoning: reasoning, tools: tools)
+                else { return nil }
                 return ChatRecallPlanner.Fit(
                     retained: refitted.retained, measuredTokens: refitted.measuredTokens,
                     removedTurnCount: refitted.removedTurnCount,

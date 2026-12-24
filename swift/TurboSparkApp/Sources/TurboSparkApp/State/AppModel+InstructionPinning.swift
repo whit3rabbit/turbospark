@@ -106,11 +106,14 @@ extension AppModel {
             sourceRows: sourceRows)
     }
 
+    /// Throws the engine's own error when the conversation cannot be measured
+    /// (a chat template that refuses it, for one). Reported as "no room", that
+    /// told the user to shorten a conversation whose length was not the fault.
     func fitRequestHistoryPreservingInstructionPins(
         _ messages: [ChatMessage], injectedBlockIndex: Int?, chatID: UUID, maxTokens: UInt32,
         session: TurboSparkSession, reasoning: GenerateOptions.Reasoning,
         tools: [ToolSpec] = []
-    ) async -> AppChatInstructionPin.FitOutcome {
+    ) async throws -> AppChatInstructionPin.FitOutcome {
         let compaction = compactionState(chatID: chatID)
         let outcome = cachedInstructionPinningOutcome(
             chatID: chatID, boundary: compaction.boundary,
@@ -119,7 +122,7 @@ extension AppModel {
             selected.pinnedGroups.isEmpty
                 ? nil : AppChatInstructionPin.injectionBlock(selected.pinnedGroups)
         }
-        return await AppChatInstructionPin.fitPreservingBlock(
+        return try await AppChatInstructionPin.fitPreservingBlock(
             messages,
             injectedBlockIndex: injectedBlockIndex,
             pinnedBlock: pinnedBlock,
@@ -127,13 +130,12 @@ extension AppModel {
             // Both measure the offered tool definitions too (empty on the text
             // lane): they sit in the same prompt as the messages.
             countTokens: { request in
-                try? await session.countTokens(request, reasoning: reasoning, tools: tools)
+                try await session.countTokens(request, reasoning: reasoning, tools: tools)
             },
             fitWindow: { request, limit in
-                guard let limit = UInt32(exactly: limit),
-                    let fitted = try? await session.fitWindow(
-                        request, maxTokens: limit, reasoning: reasoning, tools: tools)
-                else { return nil }
+                guard let limit = UInt32(exactly: limit) else { return nil }
+                let fitted = try await session.fitWindow(
+                    request, maxTokens: limit, reasoning: reasoning, tools: tools)
                 return AppChatInstructionPin.FitCandidate(
                     retained: fitted.retained,
                     measuredTokens: fitted.measuredTokens,

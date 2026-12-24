@@ -230,8 +230,8 @@ struct AudioInstalledModelDetailView: View {
     private var canDelete: Bool {
         switch entry.group {
         case .local: return !controller.isBusy && !controller.hasRecordingActivity
-        case .installed, .needsAdoption: return profile.map(controller.canDelete) ?? false
-        case .needsAttention, .otherAudio, .available: return false
+        case .installed, .needsAdoption, .needsAttention: return profile.map(controller.canDelete) ?? false
+        case .otherAudio, .available: return false
         }
     }
 
