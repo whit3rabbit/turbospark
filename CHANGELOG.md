@@ -49,6 +49,8 @@ when this file gets updated relative to the version bump and the tag.
   Music credit.
 - Protect Profile no longer locks you out when one stored file is damaged. A
   profile already locked this way opens with its passphrase.
+- Auto mode asks before `sort`, `tree` or `awk` writes a file or runs a program
+  through a joined, shortened or quoted flag (`sort -oout.txt`).
 
 ## [0.19.0] - 2026-12-24
 

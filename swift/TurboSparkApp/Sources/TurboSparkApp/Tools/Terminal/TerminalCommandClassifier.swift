@@ -136,8 +136,12 @@ public enum TerminalCommandClassifier {
     /// not, is what makes an unrecognised string ask instead of execute.
     public static func isAutoApprovable(_ command: String) -> Bool {
         guard let head = headCommand(command) else { return false }
+        // The shell removes quotes and backslashes before the program sees its
+        // arguments, so `sort "-o" x` is `sort -o x`. The flag checks below
+        // must read the same thing the program does.
         let parts = command.trimmingCharacters(in: .whitespacesAndNewlines)
             .components(separatedBy: .whitespaces)
+            .map { $0.filter { !"\"'\\".contains($0) } }
             .filter { !$0.isEmpty }
 
         // **AN INTERPRETER HANDED CODE ON ITS COMMAND LINE IS A SHELL AGAIN.**
@@ -218,6 +222,24 @@ public enum TerminalCommandClassifier {
                 names.contains(token) || names.contains(where: { $0.hasPrefix("--") && token.hasPrefix($0 + "=") })
             }
         }
+        /// Whether a single-dash token holds one of `letters` anywhere, which
+        /// covers `-o`, `-ofile` and `-uo`. It also refuses a harmless value
+        /// that contains the letter (`-T/tmp/foo`): a refused command asks.
+        func hasShortFlag(_ letters: Set<Character>) -> Bool {
+            args.contains { arg in
+                arg.hasPrefix("-") && !arg.hasPrefix("--")
+                    && arg.dropFirst().contains(where: letters.contains)
+            }
+        }
+        /// getopt_long accepts any unambiguous prefix, so `--out=x` is
+        /// `--output=x`.
+        func hasLongFlag(_ names: [String]) -> Bool {
+            lowered.contains { token in
+                guard token.hasPrefix("--"), token.count > 2 else { return false }
+                let name = String(token.prefix { $0 != "=" })
+                return names.contains { $0.hasPrefix(name) }
+            }
+        }
         switch head {
         case "find", "locate":
             return hasFlag([
@@ -228,12 +250,19 @@ public enum TerminalCommandClassifier {
             // `-f` runs a program file that can call `system`; `-i` is gawk's
             // in-place edit. `system` anywhere is refused because a program
             // text without braces or parens can still reach it.
-            return hasFlag(["-f", "--file", "-i", "--include"])
-                || lowered.contains { $0.contains("system") }
+            //
+            // Listed by what is allowed, because awk has many flags that load
+            // code or write a file (`-fprog`, `-E`, `-l`, `-o`, `-d`, `-p`):
+            // only a field separator (`-F`) and a variable (`-v`) pass.
+            return args.contains { arg in
+                arg.hasPrefix("-") && arg != "-" && !arg.hasPrefix("-F") && !arg.hasPrefix("-v")
+            } || lowered.contains { $0.contains("system") }
         case "sort":
-            return hasFlag(["-o", "--output"])
+            // `--compress-program` runs a program.
+            return hasShortFlag(["o"]) || hasLongFlag(["--output", "--compress-program"])
         case "tree":
-            return hasFlag(["-o"])
+            // `-R` writes a 00Tree.html file into each directory.
+            return hasShortFlag(["o", "R"]) || hasLongFlag(["--output"])
         case "rg", "ag", "ack":
             // ripgrep runs `--pre` on every file; `--hostname-bin` runs a program too.
             return hasFlag(["--pre", "--hostname-bin"])
