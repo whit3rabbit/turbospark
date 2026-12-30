@@ -56,6 +56,9 @@ when this file gets updated relative to the version bump and the tag.
 - Computer use: Stop or Escape while the target app comes to the front blocks
   the input that was waiting. The helper app changed, so macOS asks for its
   Accessibility and Screen Recording access once more.
+- Recording one app includes the helper processes inside its bundle, which is
+  where browsers and Electron apps play sound. A recording stops with a message
+  when its sound output goes away, where it used to go on in silence.
 
 ## [0.19.0] - 2026-12-24
 

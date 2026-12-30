@@ -56,6 +56,13 @@ On macOS 14.2+, `AudioCapture` uses native CoreAudio HAL process taps:
 - **Permission**: Declares `NSAudioCaptureUsageDescription` in `Info.plist`.
 - **User Experience**: Captures system audio without requesting Screen Recording
   permissions and avoids the purple screen-sharing indicator.
+- **One application**: The tap holds the chosen app's process and every audio
+  process whose executable is inside its bundle, because browsers and Electron
+  apps play sound from a helper. The set is read once, when recording starts.
+  Safari's shared WebKit processes are outside its bundle and are not included.
+- **Lost output**: The recording stops with a message when the tap's engine stops
+  or the output device it is clocked by goes away. A change of default output
+  alone does not stop it.
 - **Fallback**: Automatically falls back to ScreenCaptureKit on macOS 14.0 through 14.1
   or when HAL tap initialization fails.
 

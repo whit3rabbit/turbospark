@@ -612463,6 +612463,137 @@
         }
       }
     },
+    "The sound output changed and system audio stopped. Saved audio is safe. Start a new recording.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تغير مخرج الصوت وتوقف صوت النظام. الصوت المحفوظ آمن. ابدأ تسجيلاً جديداً."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Tonausgabe wurde geändert und das Systemaudio gestoppt. Gespeichertes Audio ist sicher. Starte eine neue Aufnahme."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The sound output changed and system audio stopped. Saved audio is safe. Start a new recording."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La salida de sonido cambió y el audio del sistema se detuvo. El audio guardado está a salvo. Inicia una nueva grabación."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La sortie audio a changé et l'audio du système s'est arrêté. L'audio enregistré est préservé. Démarrez un nouvel enregistrement."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פלט הקול השתנה ושמע המערכת נעצר. השמע השמור בטוח. התחל הקלטה חדשה."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ध्वनि आउटपुट बदल गया और सिस्टम ऑडियो रुक गया। सहेजा गया ऑडियो सुरक्षित है। नई रिकॉर्डिंग शुरू करें।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keluaran suara berubah dan audio sistem berhenti. Audio tersimpan aman. Mulai rekaman baru."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L'uscita audio è cambiata e l'audio di sistema si è interrotto. L'audio salvato è al sicuro. Avvia una nuova registrazione."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サウンド出力が変更され、システム音声が停止しました。保存済みの音声は保持されています。新しい録音を開始してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사운드 출력이 변경되어 시스템 오디오가 중단되었습니다. 저장된 오디오는 안전합니다. 새 녹음을 시작하세요."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De geluidsuitvoer is gewijzigd en de systeemaudio is gestopt. Opgeslagen audio is veilig. Start een nieuwe opname."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wyjście dźwięku się zmieniło i dźwięk systemowy został zatrzymany. Zapisany dźwięk jest bezpieczny. Rozpocznij nowe nagranie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A saída de som mudou e o áudio do sistema parou. O áudio salvo está seguro. Inicie uma nova gravação."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Аудиовыход изменился, и системный звук прервался. Сохранённое аудио в безопасности. Начните новую запись."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ljudutgången har ändrats och systemljudet stoppades. Sparat ljud är säkert. Starta en ny inspelning."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ses çıkışı değişti ve sistem sesi durdu. Kaydedilmiş ses güvende. Yeni bir kayıt başlatın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Аудіовихід змінився, і системний звук перервався. Збережене аудіо в безпеці. Почніть новий запис."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đầu ra âm thanh đã thay đổi và âm thanh hệ thống đã dừng. Âm thanh đã lưu vẫn an toàn. Bắt đầu bản ghi mới."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "声音输出已更改，系统音频已停止。已保存的音频是安全的。请开始新的录音。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聲音輸出已變更，系統音訊已停止。已儲存的音訊是安全的。請開始新的錄音。"
+          }
+        }
+      }
+    },
     "The source could not be read as text.": {
       "extractionState": "manual",
       "localizations": {
