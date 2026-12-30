@@ -21,6 +21,12 @@ rows `unlimited-svg` (trunk) and `unlimited-svg-vision-tower` (tower). No
 mlx-vlm port or open PR existed when this was written, so there is no MLX
 reference run behind any number here.
 
+The pin moved on 2026-12-30, to `e6b55f74`. The publisher rewrote the
+repository's history, so the old commit (`020c7dc4`) no longer resolves, and no
+other commit there still holds a weights file. The new file is a conversion of
+the weights Baidu updated on 2026-12-14: same size and config, different values.
+An existing install keeps the old weights and still works.
+
 ## Engine changes
 
 - **Position tables are resampled once per size** (`crates/runtime/src/vision/deepseek_ocr.rs`,
@@ -90,6 +96,17 @@ is rewritten; `content` keeps the raw output.
   most text right, some characters and the ellipsized cells wrong), and a
   photo-like wallpaper (4,161 tokens, the main bands and colors, smooth
   shading flattened). All stopped at EOS with no unsafe reasons.
+
+Those runs used the first weights. On the 2026-12-30 pin, two greedy runs of
+`unlimited_svg_real.rs`, trunk and tower both freshly pulled:
+
+- A 512 px shapes image: 201 tokens, square, triangle and bar within 2 px of
+  the input at 2x, and the circle again drawn as two arcs of too large a radius
+  (144 across a 278 px chord), which renders as a doubled lobe.
+- The app icon: 4,628 tokens, a close redraw.
+
+Both stopped at EOS with no unsafe reasons. The screenshot and the wallpaper
+were not run again.
 
 ## Not verified
 

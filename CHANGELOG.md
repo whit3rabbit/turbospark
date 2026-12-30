@@ -79,6 +79,12 @@ when this file gets updated relative to the version bump and the tag.
   probe's check was out of date.
 - A catalog row for safetensors weights installs when its repository also holds
   GGUFs. The pre-install check looked at the GGUFs instead.
+- `unlimited-svg` and `unlimited-svg-vision-tower` install again. Their
+  publisher rewrote the repository's history and removed the pinned commit. The
+  rows now pin its current one, which carries Baidu's December weights. Existing
+  installs keep working with the earlier weights.
+- The download sizes shown for `dsocr` (2.45 GB, not 1.66 GB) and
+  `unlimited-svg-vision-tower` (0.80 GB, not 2.71 GB) are right.
 
 ## [0.19.0] - 2026-12-24
 

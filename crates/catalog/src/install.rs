@@ -647,6 +647,37 @@ fn clear_download_cache(dir: &Path, repo: &RepoRef, progress: &mut impl FnMut(&s
     }
 }
 
+/// The bytes an install writes as `preprocessor_config.json`, or `None` when a
+/// vision-only install skips that file. An error means the pull would fail.
+///
+/// Muse-Glimmer nests the image processor in `processor_config.json` under
+/// `image_processor`, and a combined install writes that object out as the flat
+/// file every reader looks for. A DeepSeek-VL2 repo ships a
+/// `processor_config.json` that is not such a wrapper, and its TOWER stream
+/// fetches that itself, so a vision-only pull skips the flat file. Any other
+/// repo missing the file fails with the transport's message.
+///
+/// Public so the network catalog guard asks the question a pull asks.
+pub fn fetch_preprocessor_config(
+    client: &Client,
+    sidecars: &RepoRef,
+    vision_only: bool,
+) -> Result<Option<Vec<u8>>, String> {
+    let url = sidecars.file_url("preprocessor_config.json");
+    if let Some(bytes) = client.get_optional(&url)? {
+        return Ok(Some(bytes));
+    }
+    if let Some(nested) = client.get_optional(&sidecars.file_url("processor_config.json"))? {
+        if let Some(flat) = crate::stream::flatten_processor_config(&nested) {
+            return Ok(Some(flat));
+        }
+        if vision_only {
+            return Ok(None);
+        }
+    }
+    client.get(&url).map(Some)
+}
+
 /// Fetch the tokenizer sidecars. A missing REQUIRED file is fatal here, where
 /// it costs seconds, rather than after the stream.
 fn fetch_sidecars(
@@ -670,28 +701,9 @@ fn fetch_sidecars(
         }
         let url = plan.sidecars.file_url(name);
         let bytes = if name == "preprocessor_config.json" {
-            match client.get_optional(&url)? {
+            match fetch_preprocessor_config(client, &plan.sidecars, plan.vision_only)? {
                 Some(bytes) => bytes,
-                None => {
-                    // No flat file. Muse-Glimmer nests the image processor in
-                    // `processor_config.json` under `image_processor`, and a
-                    // combined install writes that object out as the flat file
-                    // every reader looks for. A DeepSeek-VL2 repo ships the same
-                    // `processor_config.json` and its TOWER stream fetches that
-                    // itself, so a vision-only pull skips the flat file when
-                    // the nested one is not a wrapper. Any other repo missing
-                    // the file still fails here with the transport's message.
-                    let alt =
-                        client.get_optional(&plan.sidecars.file_url("processor_config.json"))?;
-                    match alt {
-                        Some(b) => match crate::stream::flatten_processor_config(&b) {
-                            Some(flat) => flat,
-                            None if plan.vision_only => continue,
-                            None => client.get(&url)?,
-                        },
-                        None => client.get(&url)?,
-                    }
-                }
+                None => continue,
             }
         } else {
             client.get(&url)?
