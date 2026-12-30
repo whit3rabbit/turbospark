@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import XCTest
 import WebKit
@@ -785,6 +786,149 @@ final class WebKitBrowserEngineTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
         return condition()
+    }
+
+    private func makeAllowingEngine() -> WebKitBrowserEngine {
+        WebKitBrowserEngine(tabStore: BrowserTabStore(), authorizeNavigation: { _ in .allow })
+    }
+
+    /// Waits for the tab to load, and reports whether it ever read as failed.
+    /// Listens instead of polling: the wrong failure lasts only until the new
+    /// load's policy check, and the agent's wait loop can still land on it.
+    private func loadsWithoutFailing(
+        _ engine: WebKitBrowserEngine, _ tabID: BrowserTabID, title: String
+    ) async -> Bool {
+        var failed = false
+        let watch = engine.$tabStates.sink { states in
+            if case .failed = states[tabID]?.loadState { failed = true }
+            if states[tabID]?.navigationError != nil { failed = true }
+        }
+        defer { watch.cancel() }
+        let loaded = await waitUntil {
+            engine.tabStates[tabID]?.loadState == .loaded && engine.tabStates[tabID]?.title == title
+        }
+        return loaded && !failed
+    }
+
+    func testABlankTargetLinkOpensATabForTheUserAndNothingForTheAgent() async throws {
+        let server = try BrowserAutomationHTTPFixtureServer()
+        for owner in [BrowserTabOwner.user, .agent] {
+            let engine = makeAllowingEngine()
+            let tabID = engine.createTab(owner: owner)
+            try engine.navigate(to: server.url("/popup-link"), in: tabID)
+            let loaded = await waitUntil { engine.tabStates[tabID]?.loadState == .loaded }
+            XCTAssertTrue(loaded)
+            let before = server.requestCount(for: "/popup-target")
+            _ = try await engine.webView(for: tabID)?.evaluateJavaScript(
+                "document.getElementById('popup').click(); 1")
+            if owner == .user {
+                let opened = await waitUntil {
+                    engine.tabStore.tabs.count == 2
+                        && engine.tabStates[engine.tabStore.tabs[1].id]?.loadState == .loaded
+                }
+                XCTAssertTrue(opened, "The link did nothing.")
+                XCTAssertEqual(engine.tabStore.tabs.last?.owner, .user)
+                XCTAssertEqual(server.requestCount(for: "/popup-target"), before + 1)
+            } else {
+                try await Task.sleep(for: .milliseconds(500))
+                XCTAssertEqual(engine.tabStore.tabs.count, 1)
+                XCTAssertEqual(server.requestCount(for: "/popup-target"), before)
+            }
+        }
+    }
+
+    func testReplacingALoadDoesNotMarkTheNewOneFailed() async throws {
+        let server = try BrowserAutomationHTTPFixtureServer()
+        let engine = makeAllowingEngine()
+
+        let other = engine.createTab(owner: .user)
+        try engine.navigate(to: server.url("/hang"), in: other)
+        let requested = await waitUntil { server.requestCount(for: "/hang") == 1 }
+        XCTAssertTrue(requested)
+        try engine.navigate(to: server.url("/slow"), in: other)
+        let replaced = await loadsWithoutFailing(engine, other, title: "Slow")
+        XCTAssertTrue(replaced, "a different address")
+
+        let same = engine.createTab(owner: .user)
+        let before = server.requestCount(for: "/slow")
+        try engine.navigate(to: server.url("/slow"), in: same)
+        let first = await waitUntil { server.requestCount(for: "/slow") == before + 1 }
+        XCTAssertTrue(first)
+        try engine.navigate(to: server.url("/slow"), in: same)
+        let reloaded = await loadsWithoutFailing(engine, same, title: "Slow")
+        XCTAssertTrue(reloaded, "the same address")
+
+        let link = engine.createTab(owner: .user)
+        try engine.navigate(to: server.url("/ok"), in: link)
+        let opened = await loadsWithoutFailing(engine, link, title: "Ok")
+        XCTAssertTrue(opened)
+        try engine.navigate(to: server.url("/hang"), in: link)
+        let hanging = await waitUntil { server.requestCount(for: "/hang") == 2 }
+        XCTAssertTrue(hanging)
+        _ = try await engine.webView(for: link)?.evaluateJavaScript("location.href = '/slow'; 1")
+        // WebKit reports this cancel before the link's load exists, so the tab
+        // may read as failed for a moment. It must not stay that way.
+        let followed = await waitUntil {
+            engine.tabStates[link]?.loadState == .loaded && engine.tabStates[link]?.title == "Slow"
+        }
+        XCTAssertTrue(followed, "a link in the page still on screen")
+        XCTAssertNil(engine.tabStates[link]?.navigationError)
+    }
+
+    func testAPageThatStopsItsOwnLoadDoesNotLoadForever() async throws {
+        let server = try BrowserAutomationHTTPFixtureServer()
+        let engine = makeAllowingEngine()
+        let tabID = engine.createTab(owner: .user)
+        try engine.navigate(to: server.url("/ok"), in: tabID)
+        let opened = await loadsWithoutFailing(engine, tabID, title: "Ok")
+        XCTAssertTrue(opened)
+        try engine.navigate(to: server.url("/hang"), in: tabID)
+        let hanging = await waitUntil { server.requestCount(for: "/hang") == 1 }
+        XCTAssertTrue(hanging)
+        _ = try await engine.webView(for: tabID)?.evaluateJavaScript("window.stop(); 1")
+        let ended = await waitUntil { engine.tabStates[tabID]?.loadState != .loading }
+        XCTAssertTrue(ended)
+    }
+
+    func testAFragmentOfTheOpenPageDoesNotStartALoad() async throws {
+        let server = try BrowserAutomationHTTPFixtureServer()
+        for owner in [BrowserTabOwner.user, .agent] {
+            let engine = makeAllowingEngine()
+            let tabID = engine.createTab(owner: owner)
+            try engine.navigate(to: server.url("/ok"), in: tabID)
+            let opened = await loadsWithoutFailing(engine, tabID, title: "Ok")
+            XCTAssertTrue(opened)
+
+            try engine.navigate(to: server.url("/ok#section"), in: tabID)
+            XCTAssertEqual(engine.tabStates[tabID]?.loadState, .loaded)
+            let moved = await waitUntil { engine.tabStates[tabID]?.address?.hasSuffix("#section") == true }
+            XCTAssertTrue(moved)
+            XCTAssertEqual(engine.tabStates[tabID]?.loadState, .loaded)
+            XCTAssertTrue(engine.tabStore.tab(id: tabID)?.address?.hasSuffix("#section") == true)
+            XCTAssertEqual(server.requestCount(for: "/ok"), owner == .user ? 1 : 2, "Nothing was reloaded.")
+
+            // A real load still works afterwards.
+            try engine.navigate(to: server.url("/landing"), in: tabID)
+            let left = await loadsWithoutFailing(engine, tabID, title: "Landing")
+            XCTAssertTrue(left)
+        }
+    }
+
+    func testANewAddressRecoversACrashedTab() async throws {
+        let server = try BrowserAutomationHTTPFixtureServer()
+        for owner in [BrowserTabOwner.user, .agent] {
+            let engine = makeAllowingEngine()
+            let tabID = engine.createTab(owner: owner)
+            try engine.navigate(to: server.url("/ok"), in: tabID)
+            let opened = await loadsWithoutFailing(engine, tabID, title: "Ok")
+            XCTAssertTrue(opened)
+            engine.webViewWebContentProcessDidTerminate(try XCTUnwrap(engine.webView(for: tabID)))
+            XCTAssertEqual(engine.tabStore.tab(id: tabID)?.loadState, .crashed)
+
+            try engine.navigate(to: server.url("/landing"), in: tabID)
+            let recovered = await loadsWithoutFailing(engine, tabID, title: "Landing")
+            XCTAssertTrue(recovered)
+        }
     }
 }
 

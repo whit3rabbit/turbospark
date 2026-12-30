@@ -112,6 +112,31 @@ final class DataIntegrityPersistenceTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "v0 content\n")
     }
 
+    func testFailedEditKeepsTheUndoBackupOfTheLastGoodEdit() async throws {
+        for rereads in [true, false] {
+            let project = AppProject(name: "undo3", rootDirectoryPath: root.path)
+            let name = "u3-\(rereads).txt"
+            let file = root.appendingPathComponent(name)
+            try "v0 content\n".write(to: file, atomically: true, encoding: .utf8)
+            _ = await runTool("read_file", ["path": name], category: .fileRead, project: project)
+            let good = await runTool(
+                "edit_file", ["path": name, "old_string": "v0", "new_string": "v1"],
+                category: .fileWrite, project: project)
+            XCTAssertFalse(good.isError, good.output)
+            let bad = await runTool(
+                "edit_file", ["path": name, "old_string": "absent", "new_string": "v2"],
+                category: .fileWrite, project: project)
+            XCTAssertTrue(bad.isError)
+            if rereads {
+                _ = await runTool("read_file", ["path": name], category: .fileRead, project: project)
+            }
+            let undo = await runTool(
+                "editor", ["path": name, "command": "undo_edit"], category: .fileWrite, project: project)
+            XCTAssertFalse(undo.isError, undo.output)
+            XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "v0 content\n")
+        }
+    }
+
     // MARK: - batch serializes mutating children
 
     func testMutationGateSerializesCriticalSections() async {

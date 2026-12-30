@@ -9,7 +9,10 @@ extension AppHookExecutionEngine {
     /// checked through `AppHookToolNameAliases` so a matcher written for
     /// Claude Code's own tool names (`Bash`, `Write`, ...) fires on this
     /// app's tool names too, and vice versa.
-    func matchesCondition(hook: AppHookCommand, toolName: String?, toolArguments: [String: String]?) -> Bool {
+    func matchesCondition(
+        hook: AppHookCommand, toolName: String?, toolArguments: [String: String]?,
+        workingDirectory: String? = nil
+    ) -> Bool {
         if let matcher = hook.matcher, !matcher.isEmpty, let toolName {
             guard AppHookMatcherEvaluator.matches(pattern: matcher, toolName: toolName) else { return false }
         }
@@ -37,14 +40,97 @@ extension AppHookExecutionEngine {
                   AppHookToolNameAliases.equivalentNames(for: toolName).contains(name)
             else { return false }
             if let pattern {
-                let cmdArg = toolArguments?["command"] ?? toolArguments?["cmd"] ?? toolArguments?["path"] ?? ""
-                if pattern != "*" && !matchesCommandGlob(pattern, against: cmdArg) {
+                let arguments = toolArguments ?? [:]
+                let command = arguments["command"] ?? arguments["cmd"] ?? ""
+                // Either one is enough: a stray `command` argument on a file
+                // tool must not hide the path from a guard.
+                if pattern != "*" && !matchesCommandGlob(pattern, against: command)
+                    && !Self.conditionPaths(toolName: toolName, arguments: arguments).contains(where: {
+                        matchesPathGlob(pattern, against: $0, workingDirectory: workingDirectory)
+                    })
+                {
                     return false
                 }
             }
         }
 
         return true
+    }
+
+    /// Every file path a call names, in any spelling the file tools accept.
+    /// Conflicting spellings are all returned, and `apply_patch` and
+    /// `multi_edit` name their files inside another argument.
+    static func conditionPaths(toolName: String, arguments: [String: String]) -> [String] {
+        var paths = ToolArgumentResolver.allPathValues(arguments)
+        paths += ["notebook_path", "notebookPath"].compactMap { arguments[$0] }
+        switch toolName.lowercased() {
+        case "apply_patch", "applypatch":
+            let call = AppToolCall(name: toolName, arguments: arguments, category: .fileWrite)
+            paths += ToolActionFusion.patchEntries(call).map(\.path)
+        case "multiedit", "multi_edit":
+            paths += ((try? MultiEditExecutor.parseEdits(from: arguments)) ?? []).map(\.filePath)
+        default:
+            break
+        }
+        return paths
+    }
+
+    /// Matches a file path against a permission-rule path pattern: `*.ts` and
+    /// `.env` match at any depth, `src/**` and `/src/**` are relative to the
+    /// project, `//etc/**` and `~/x` are absolute, and naming a directory
+    /// covers what is inside it. `/etc/**` also matches the absolute path.
+    /// Case is ignored, because the default macOS volume ignores it.
+    func matchesPathGlob(_ pattern: String, against path: String, workingDirectory: String?) -> Bool {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        // `src/../secrets/x` must match a guard on `secrets/**`.
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        var absolute: String?
+        var relative: String?
+        if expanded.hasPrefix("/") {
+            absolute = (expanded as NSString).standardizingPath
+        } else if let workingDirectory {
+            absolute = ((workingDirectory as NSString).appendingPathComponent(expanded) as NSString)
+                .standardizingPath
+        } else {
+            let anchored = ("/" + expanded as NSString).standardizingPath
+            relative = String(anchored.dropFirst())
+        }
+        if let absolute, let workingDirectory {
+            let root = (workingDirectory as NSString).standardizingPath
+            let prefix = root.hasSuffix("/") ? root : root + "/"
+            if absolute.lowercased().hasPrefix(prefix.lowercased()) {
+                relative = String(absolute.dropFirst(prefix.count))
+            }
+        }
+
+        let globs: [(glob: String, target: String?)]
+        if pattern.hasPrefix("//") {
+            globs = [(String(pattern.dropFirst()), absolute)]
+        } else if pattern.hasPrefix("~") {
+            globs = [((pattern as NSString).expandingTildeInPath, absolute)]
+        } else if pattern.hasPrefix("/") {
+            // The slash stays on both sides: `/x.ts` is the project root's
+            // file, not any `x.ts`.
+            globs = [(pattern, absolute), (pattern, relative.map { "/" + $0 })]
+        } else {
+            globs = [(pattern, relative ?? absolute)]
+        }
+        return globs.contains { entry in
+            guard let target = entry.target else { return false }
+            var glob = entry.glob
+            while glob.count > 1, glob.hasSuffix("/") { glob.removeLast() }
+            // A name with no slash floats, so its contents must float too.
+            let inside = (glob.contains("/") ? glob : "**/" + glob) + "/**"
+            return [glob, inside].contains { candidate in
+                guard let source = try? AppToolRegistry.globRegex(candidate),
+                      let regex = try? NSRegularExpression(
+                        pattern: source.pattern, options: [.caseInsensitive])
+                else { return false }
+                return regex.firstMatch(
+                    in: target, range: NSRange(target.startIndex..., in: target)) != nil
+            }
+        }
     }
 
     /// Matches `text` against a simple glob whose only wildcard is a

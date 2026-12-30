@@ -148,7 +148,6 @@ extension AppModel {
         installDownloadedBytes = nil
         installTotalBytes = nil
         installETAText = nil
-        let startedAt = Date()
 
         installTask = Task { [self] in
             // Cancel may arrive before the native worker registers its control handle.
@@ -195,7 +194,7 @@ extension AppModel {
                             self.recordModelDownloadProgress(done: progress.completedBytes, total: progress.totalBytes)
                             self.installETAText = self.isInstallPaused ? nil : Self.installETA(
                                 done: self.installDownloadedBytes ?? 0, total: progress.totalBytes,
-                                elapsed: Date().timeIntervalSince(startedAt) - self.installPausedDuration)
+                                bytesPerSecond: self.modelDownloadSpeed())
                             self.audioWorkspace.progress = self.installProgressFraction
                         }
                     }
@@ -252,8 +251,6 @@ extension AppModel {
         isDownloadManagerExpanded = true
         isInstallPaused = false
         isCancellingModelInstall = false
-        installPausedAt = nil
-        installPausedDuration = 0
         downloadTransferMeter.reset(bytes: 0, at: ProcessInfo.processInfo.systemUptime)
         persistModelDownloads()
     }
@@ -269,7 +266,6 @@ extension AppModel {
         }
         if status.isTerminal {
             activeModelDownloadID = nil
-            installPausedAt = nil
         }
         persistModelDownloads()
     }
@@ -313,7 +309,6 @@ extension AppModel {
 
     func pauseModelDownload(signal: () -> Bool = { TurboSparkCatalog.pauseInstall() }) {
         guard canPauseModelDownload, signal() else { return }
-        installPausedAt = Date()
         installETAText = nil
         isInstallPaused = true
         setModelDownloadStatus(.paused)
@@ -322,10 +317,6 @@ extension AppModel {
     func resumeModelDownload(signal: () -> Bool = { TurboSparkCatalog.resumeInstall() }) {
         guard !modelDownloadsShuttingDown, hasActiveModelDownload, isInstallPaused,
               !isCancellingModelInstall, signal() else { return }
-        if let pausedAt = installPausedAt {
-            installPausedDuration += Date().timeIntervalSince(pausedAt)
-        }
-        installPausedAt = nil
         downloadTransferMeter.reset(
             bytes: installDownloadedBytes ?? 0, at: ProcessInfo.processInfo.systemUptime)
         setModelDownloadStatus(.running)

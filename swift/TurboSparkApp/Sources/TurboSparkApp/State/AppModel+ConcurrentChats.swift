@@ -230,8 +230,10 @@ extension AppModel {
         let myEpoch = generationEpoch
         toolExecutionTask = Task {
             defer {
-                self.finishTurnTail(myEpoch: myEpoch, turnChatID: chatID, session: self.session)
+                // Before the tail: it can start the next tool task, and
+                // clearing after that left Stop with nothing to cancel.
                 self.toolExecutionTask = nil
+                self.finishTurnTail(myEpoch: myEpoch, turnChatID: chatID, session: self.session)
             }
             await self.handleExtractedToolCalls(
                 proposal.calls, fullContent: proposal.fullContent,
@@ -473,7 +475,9 @@ extension AppModel {
     /// entry and surfaces its error, same as a mid-turn steer.
     func startBackgroundTypedPrompt(chatID: UUID) -> PendingUserSubmission? {
         guard chatID != selectedChatID, canStartTurn(inChat: chatID),
-            hasModelReadyForScheduledDelivery,
+            // The user typed this one, so the chat's own remote model may
+            // answer it. Scheduled prompts still wait for a local model.
+            hasModelReadyForScheduledDelivery || remoteSelections[chatID] != nil,
             let queue = pendingUserMessages[chatID], let first = queue.first,
             !first.isScheduled, Self.startsWithoutComposer(first.text)
         else { return nil }

@@ -75,7 +75,7 @@ extension AppModel {
             executeRemoteGenerationTurn(step: step, chatID: chatID, selection: selection)
             return
         }
-        guard let session, let chatIndex = chats.firstIndex(where: { $0.id == chatID }) else { return }
+        guard let session, chats.contains(where: { $0.id == chatID }) else { return }
         clearCompactionBoundaryEvent(for: chatID)
         beginRecoveryEventHistoryForGenerationStart(step: step, chatID: chatID)
 
@@ -180,10 +180,16 @@ extension AppModel {
                 await self.prepareSemanticMemoryRecall(
                     chatID: turnChatID, project: turnProject, query: memoryTurnQuery)
                 try Task.checkCancellation()
+                // By ID, not the index captured before the awaits: a chat
+                // added or deleted meanwhile moves every row after it.
+                guard let promptChatIndex = self.chats.firstIndex(where: { $0.id == turnChatID }) else {
+                    self.finishTurnTail(myEpoch: myEpoch, turnChatID: turnChatID, session: session)
+                    return
+                }
                 let rawHistoryProjection: AppChatHistoryProjection
                 if usesSkillState {
                     let skillHistory = self.buildSkillStateHistory(
-                        chatIndex: chatIndex, project: turnProject,
+                        chatIndex: promptChatIndex, project: turnProject,
                         availableTools: turnAvailableTools,
                         mediaCapability: turnMediaCapability)
                     rawHistoryProjection = AppChatHistoryProjection(
@@ -193,7 +199,7 @@ extension AppModel {
                         sourceTranscriptRowCount: 0)
                 } else {
                     rawHistoryProjection = self.buildAppendOnlyHistoryProjection(
-                        chatIndex: chatIndex, project: turnProject,
+                        chatIndex: promptChatIndex, project: turnProject,
                         availableTools: turnAvailableTools,
                         reasoning: turnReasoning, mediaCapability: turnMediaCapability,
                         nativeToolLane: nativeLane, callPlan: callPlan)
@@ -217,7 +223,10 @@ extension AppModel {
                         reasoning: turnReasoning)
                     guard let currentChatIndex = self.chats.firstIndex(where: {
                         $0.id == turnChatID
-                    }) else { return }
+                    }) else {
+                        self.finishTurnTail(myEpoch: myEpoch, turnChatID: turnChatID, session: session)
+                        return
+                    }
                     turnHistoryProjection = self.buildAppendOnlyHistoryProjection(
                         chatIndex: currentChatIndex, project: turnProject,
                         availableTools: turnAvailableTools, reasoning: turnReasoning,
@@ -236,7 +245,10 @@ extension AppModel {
                         // By ID, not the captured index: the array can have
                         // changed while the summarizer ran.
                         guard let refreshed = self.chats.firstIndex(where: { $0.id == turnChatID })
-                        else { return }
+                        else {
+                            self.finishTurnTail(myEpoch: myEpoch, turnChatID: turnChatID, session: session)
+                            return
+                        }
                         turnHistoryProjection = self.buildAppendOnlyHistoryProjection(
                             chatIndex: refreshed, project: turnProject,
                             availableTools: turnAvailableTools, reasoning: turnReasoning,

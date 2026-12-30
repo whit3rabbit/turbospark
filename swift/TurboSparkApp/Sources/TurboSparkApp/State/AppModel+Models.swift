@@ -642,10 +642,7 @@ extension AppModel {
             // **MATCHED ON PATH ALONE** (state#14): `alias` is not unique once
             // a scanned row exists, so an `alias ||` arm unloads the session of
             // a DIFFERENT model that happens to share the name.
-            if selected?.path == model.path {
-                unloadModel()
-                selected = nil
-            }
+            releaseChatModel(deletedPath: model.path)
             // **EXCLUDED, NOT FORGOTTEN** (state#88). This dropped the row's
             // notes, tags and favorite and left the bytes alone -- and the
             // next scan walked the same directory and put the row straight
@@ -689,6 +686,26 @@ extension AppModel {
         }
     }
 
+    /// Unloads the chat model if ITS files were deleted. `selected` is only
+    /// the picker's row: it can name another model than the loaded one, so
+    /// deciding by it unloaded the wrong model or kept a deleted one loaded.
+    private func releaseChatModel(deletedPath: String) {
+        if loadedModelPath == deletedPath { unloadModel() }
+        let path = Self.selectedPathAfterDelete(
+            deletedPath: deletedPath, selectedPath: selected?.path, loadedPath: loadedModelPath)
+        guard path != selected?.path else { return }
+        selected = installed.first { $0.path == path }
+    }
+
+    /// The row to select once `deletedPath` is gone. It falls back to the
+    /// loaded model, because no selection beside a live session is the
+    /// state#43 mismatch (this also covers an unload that was refused).
+    static func selectedPathAfterDelete(
+        deletedPath: String, selectedPath: String?, loadedPath: String?
+    ) -> String? {
+        selectedPath == deletedPath ? loadedPath : selectedPath
+    }
+
     /// What follows an answer from the engine's delete.
     private func finishModelDelete(_ model: InstalledModel, outcome: Result<Void, Error>) async {
         modelsBeingChanged.remove(model.installId)
@@ -712,10 +729,7 @@ extension AppModel {
             // **MATCHED ON PATH ALONE** (state#14), and a model that cannot be
             // unloaded because a turn started during the delete stays selected:
             // `selected` nil beside a live session is the state#43 mismatch.
-            if selected?.path == model.path {
-                unloadModel()
-                if session == nil { selected = nil }
-            }
+            releaseChatModel(deletedPath: model.path)
             if modelLoadFailure?.model.path == model.path {
                 modelLoadFailure = nil
             }

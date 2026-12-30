@@ -96,7 +96,8 @@ extension AppModel {
 
         if isGhostChat(chatID) {
             let hasGate = AppHookExecutionEngine.shared.hasMatchingHook(
-                event: .preToolUse, toolName: toolName, toolArguments: toolArguments)
+                event: .preToolUse, toolName: toolName, toolArguments: toolArguments,
+                workingDirectory: projectDir)
             return hasGate
                 ? AppHookPreToolUseDecision(
                     behavior: .deny,
@@ -193,7 +194,8 @@ extension AppModel {
         rebindHookStore(to: projectDir)
         if isGhostChat(chatID) {
             let hasGate = AppHookExecutionEngine.shared.hasMatchingHook(
-                event: .permissionRequest, toolName: toolName, toolArguments: toolArguments)
+                event: .permissionRequest, toolName: toolName, toolArguments: toolArguments,
+                workingDirectory: projectDir)
             return hasGate
                 ? AppHookVerdict(
                     permissionDecision: .deny,

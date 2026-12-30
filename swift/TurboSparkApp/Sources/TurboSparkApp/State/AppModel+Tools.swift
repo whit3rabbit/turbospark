@@ -507,8 +507,10 @@ extension AppModel {
                 // Shared tail (epoch guard, flags, phase, queue drains) so
                 // this path cannot drift from executeGenerationTurn's again.
                 // state#99: the cancel flag must be cleared here too.
-                self.finishTurnTail(myEpoch: myEpoch, turnChatID: chatID, session: self.session)
+                // Before the tail: it can start the next tool task, and
+                // clearing after that left Stop with nothing to cancel.
                 self.toolExecutionTask = nil
+                self.finishTurnTail(myEpoch: myEpoch, turnChatID: chatID, session: self.session)
             }
             if alwaysAllowSession {
                 // A shell call grants its COMMAND, never the shell tool's
@@ -635,8 +637,10 @@ extension AppModel {
                 // Shared tail (epoch guard, flags, phase, queue drains) so
                 // this path cannot drift from executeGenerationTurn's again.
                 // state#99: the cancel flag must be cleared here too.
-                self.finishTurnTail(myEpoch: myEpoch, turnChatID: chatID, session: self.session)
+                // Before the tail: it can start the next tool task, and
+                // clearing after that left Stop with nothing to cancel.
                 self.toolExecutionTask = nil
+                self.finishTurnTail(myEpoch: myEpoch, turnChatID: chatID, session: self.session)
             }
             // Claude Code's `PermissionDenied` contract: configured hooks
             // hear the refusal with the tool fields, not just the prose

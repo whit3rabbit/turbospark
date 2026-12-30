@@ -504,7 +504,20 @@ extension AppModel {
         let selection = archivable.contains(where: { $0.id == selectedChatID })
             ? selectedChatID
             : (archivable.first?.id ?? selectedChatID)
-        return AppChatArchive(selectedChatID: selection, chats: archivable)
+        var archive = AppChatArchive(selectedChatID: selection, chats: archivable)
+        archive.retainedAssetIDs = unarchivedAssetIDs()
+        return archive
+    }
+
+    /// Images the user attached that no archived row references yet. Without
+    /// this the save that follows a minute later deletes them before use.
+    private func unarchivedAssetIDs() -> Set<String> {
+        let ghosts = chats.filter(\.isGhost)
+        let attachments = pendingUserMessages.values.flatMap { $0 }.flatMap(\.attachments)
+            + steerAttachmentsInFlight + ghosts.flatMap(\.draftAttachments)
+        let references = attachments.compactMap(\.sourcePath)
+            + ghosts.flatMap(\.artifacts).compactMap(\.path)
+        return Set(references.compactMap(ManagedAssetStore.assetID(from:)))
     }
 
     /// Persists all conversation threads and active selection to disk.

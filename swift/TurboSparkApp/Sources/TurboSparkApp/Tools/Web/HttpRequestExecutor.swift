@@ -242,7 +242,8 @@ public enum HttpRequestExecutor {
         maxBytes: Int = HttpRequestExecutor.maxResponseBytes
     ) async throws -> (Data, URLResponse) {
         let (bytes, response) = try await session.bytes(for: request, delegate: delegate)
-        let declared = response.expectedContentLength
+        // HEAD declares the length of a body it never sends.
+        let declared = request.httpMethod?.uppercased() == "HEAD" ? 0 : response.expectedContentLength
         if declared > Int64(maxBytes) {
             throw responseTooLarge(maxBytes)
         }

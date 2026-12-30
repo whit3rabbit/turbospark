@@ -136,6 +136,23 @@ final class AudioQwenLoadShutdownTests: XCTestCase {
         XCTAssertNil(controller.qwenModel)
     }
 
+    /// Generate during a manual load opened a second copy of the model.
+    func testNoRunStartsWhileAModelLoads() throws {
+        let (controller, model, root) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        controller.profiles = [profile]
+        controller.installedPaths = [alias: model.path]
+        controller.page = .advanced
+        controller.selectTask(AudioTask.textToSpeech.rawValue)
+        controller.recipe.modelID = alias
+        controller.recipe.text = "Hello"
+        try XCTSkipUnless(controller.canRun, "the fixture must be runnable before the load")
+        controller.opening = AudioModelOpening()
+        XCTAssertFalse(controller.canRun)
+        controller.opening = nil
+        XCTAssertTrue(controller.canRun)
+    }
+
     /// Reports whether draining `opening` hangs. A hung drain is let go from
     /// here, so a regression fails the test instead of hanging the suite.
     private func drainHangs(_ opening: AudioModelOpening) -> Bool {

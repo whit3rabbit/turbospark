@@ -137,6 +137,25 @@ final class SubagentHistoryTests: XCTestCase {
                 priorHistory: [ChatMessage(role: .user, content: "Earlier")]),
             actorTurns)
     }
+
+    func testAReportCutOffAtTheTokenLimitSaysSo() async throws {
+        let actor = try XCTUnwrap(AgentManager.shared.builtInAgents.first)
+        func report(_ reason: GenerationResult.StopReason) async -> String {
+            await SubagentGenerationPortContext.$current.withValue(
+                ScriptedSubagentGenerationPort(
+                    probe: SubagentInvocationProbe(), answer: "Half a rep", stopReason: reason))
+            {
+                await SubagentRunner.run(
+                    agent: actor, taskPrompt: "Ask", session: nil, project: nil,
+                    maxTurnsOverride: 1, priorHistory: [])
+            }.finalResponse
+        }
+        let cut = await report(.maxTokens)
+        XCTAssertTrue(cut.contains("cut off at the reply token limit"), cut)
+        XCTAssertTrue(cut.hasSuffix("Half a rep"), cut)
+        let whole = await report(.endOfTurn)
+        XCTAssertEqual(whole, "Half a rep")
+    }
 }
 
 private actor SubagentInvocationProbe {

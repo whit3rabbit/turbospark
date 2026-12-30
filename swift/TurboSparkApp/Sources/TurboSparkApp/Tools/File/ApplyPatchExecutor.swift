@@ -380,6 +380,7 @@ public enum ApplyPatchExecutor {
                 origIdx += 1
             }
 
+            var owedOldLines = oldCount
             i += 1
             while i < hunkLines.count, !hunkLines[i].hasPrefix("@@") {
                 let hLine = hunkLines[i]
@@ -392,6 +393,7 @@ public enum ApplyPatchExecutor {
                     }
                     resultLines.append(origLines[origIdx])
                     origIdx += 1
+                    owedOldLines -= 1
                 } else if hLine.hasPrefix("-") {
                     let expected = String(hLine.dropFirst())
                     guard origIdx < origLines.count, origLines[origIdx] == expected else {
@@ -400,8 +402,18 @@ public enum ApplyPatchExecutor {
                         ])
                     }
                     origIdx += 1
+                    owedOldLines -= 1
                 } else if hLine.hasPrefix("+") {
                     resultLines.append(String(hLine.dropFirst()))
+                } else if hLine.isEmpty, owedOldLines > 0,
+                    origIdx < origLines.count, origLines[origIdx].isEmpty
+                {
+                    // Blank context whose leading space was stripped. Applied
+                    // only where the file has a blank line too, because models
+                    // miscount hunks and the patch may just end in a newline.
+                    resultLines.append(origLines[origIdx])
+                    origIdx += 1
+                    owedOldLines -= 1
                 }
                 // Any other line (e.g. "\ No newline at end of file") is skipped.
                 i += 1

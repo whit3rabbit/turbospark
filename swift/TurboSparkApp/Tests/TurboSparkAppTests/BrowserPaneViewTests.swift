@@ -173,4 +173,25 @@ final class BrowserPaneViewTests: XCTestCase {
             onUserTakeover: onUserTakeover
         )
     }
+
+    func testReloadAndANewAddressRecoverACrashedTab() throws {
+        let server = try BrowserAutomationHTTPFixtureServer()
+        for usesReload in [true, false] {
+            let store = BrowserTabStore()
+            let engine = makeEngine(store)
+            let tabID = engine.createTab(owner: .user)
+            try engine.navigate(to: server.url("/ok"), in: tabID)
+            engine.webViewWebContentProcessDidTerminate(try XCTUnwrap(engine.webView(for: tabID)))
+            let pane = BrowserPaneModel(engine: engine)
+            pane.selectTab(tabID)
+
+            if usesReload {
+                pane.reload()
+            } else {
+                pane.updateAddressDraft(server.url("/landing").absoluteString)
+                XCTAssertTrue(pane.submitAddress())
+            }
+            XCTAssertEqual(store.tab(id: tabID)?.loadState, .loading, "reload: \(usesReload)")
+        }
+    }
 }

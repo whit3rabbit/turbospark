@@ -479,6 +479,37 @@ final class ResourceLeakFixesTests: XCTestCase {
         }
     }
 
+    private final class DeclaredLengthProtocol: URLProtocol, @unchecked Sendable {
+        override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "declared.invalid" }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() {
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Length": "10000000"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        override func stopLoading() {}
+    }
+
+    func testHeadIgnoresTheDeclaredLengthButGetStillRefusesIt() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [DeclaredLengthProtocol.self]
+        let session = URLSession(configuration: configuration)
+        var request = URLRequest(url: URL(string: "https://declared.invalid/x")!)
+        do {
+            _ = try await HttpRequestExecutor.boundedData(
+                for: request, session: session, delegate: nil, maxBytes: 1_024)
+            XCTFail("a GET declaring more than the cap must be refused")
+        } catch let error as NSError {
+            XCTAssertEqual(error.code, 8)
+        }
+        request.httpMethod = "HEAD"
+        let (data, _) = try await HttpRequestExecutor.boundedData(
+            for: request, session: session, delegate: nil, maxBytes: 1_024)
+        XCTAssertTrue(data.isEmpty)
+    }
+
     func testResponseBodyWithinTheCapIsReturnedWhole() async throws {
         let request = URLRequest(url: URL(string: "https://big.invalid/x")!)
         let (data, _) = try await HttpRequestExecutor.boundedData(

@@ -49,7 +49,6 @@ extension AppModel {
         installDownloadedBytes = nil
         installTotalBytes = nil
         installETAText = nil
-        let startedAt = Date()
 
         installTask = Task { [self] in
             let cancellationMonitor = Task { @MainActor in
@@ -91,7 +90,7 @@ extension AppModel {
                                 done: progress.completedBytes, total: progress.totalBytes)
                             self.installETAText = self.isInstallPaused ? nil : Self.installETA(
                                 done: self.installDownloadedBytes ?? 0, total: progress.totalBytes,
-                                elapsed: Date().timeIntervalSince(startedAt) - self.installPausedDuration)
+                                bytesPerSecond: self.modelDownloadSpeed())
                         }
                     }
                 }.value

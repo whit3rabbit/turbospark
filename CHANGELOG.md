@@ -13,6 +13,54 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Fixed
+- App chats: images in a queued prompt, in a Temporary chat draft, or in a chat
+  this build cannot decode are no longer deleted from storage. A failed open
+  export keeps the export it was replacing.
+- App agent turns: Stop during a hook or an Agent mode check keeps the tool from
+  running, and Stop reaches a tool started by the previous turn's tail. An
+  approval stays with its own chat when you switch chats, and comes back when
+  the open chat is deleted. `continue: false` from a PermissionRequest hook also
+  stops a batch of calls. A subagent report cut off at the token limit says so.
+- A turn could use another chat's prompt, or crash, when the chat list changed
+  while it started.
+- Prompts can be queued in a chat that uses a remote model with no local model
+  loaded, and a chat whose first prompt starts in the background gets a title.
+- Deleting a model unloads that model, not whichever one the picker shows.
+- App tools: `grep` works on a single file, unindexed search works in a project
+  under a folder named `target`, `node_modules` or `.build`, a failed edit keeps
+  the undo backup, `apply_patch` accepts a stripped blank context line,
+  `edit_file` no longer writes copied line numbers into the file, and
+  `http_request` HEAD is not refused for a large resource.
+- App audio: live text survives a quick second recording, speaking over the
+  persona's goodbye keeps the call open, muting during call setup no longer
+  breaks the call, a transcript edit is not overwritten by Retry, Generate during
+  a model load does not open a second model, and an emptied custom vocabulary
+  stays empty.
+- App browser: links that open a new tab work, replacing a page that is still
+  loading does not report a failure, an address with a `#fragment` of the open
+  page does not load forever, and Reload or a new address recovers a crashed tab.
+- App server: the Claude Code launch command no longer sends requests to
+  `/v1/v1/messages`, serving speech and attaching an audio model no longer freeze
+  the app, and agents are launched on a text model, never an audio one.
+- Remote replies may pause for the documented 90 s. They were cut off at 60 s.
+- The remaining time of a resumed download uses the current speed, and it and
+  the install warnings are translated. The menu bar's About panel shows the ACE
+  Music credit.
+- Protect Profile no longer locks you out when one stored file is damaged. A
+  profile already locked this way opens with its passphrase.
+- Auto mode asks before `sort`, `tree` or `awk` writes a file or runs a program
+  through a joined, shortened or quoted flag (`sort -oout.txt`), before `uniq`
+  writes an output file, and before a shortened git flag such as `--forc`.
+- A hook's `if` pattern works on file tools: `Read(*.ts)` and `Edit(src/**)` used
+  to be skipped silently. Hooks that never ran because of this start to run.
+- Computer use: Stop or Escape while the target app comes to the front blocks
+  the input that was waiting. The helper app changed, so macOS asks for its
+  Accessibility and Screen Recording access once more.
+- Recording one app includes the helper processes inside its bundle, which is
+  where browsers and Electron apps play sound. A recording stops with a message
+  when its sound output goes away, where it used to go on in silence.
+
 ## [0.19.0] - 2026-12-24
 
 ### Added

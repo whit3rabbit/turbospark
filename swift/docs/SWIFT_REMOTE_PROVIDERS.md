@@ -85,7 +85,10 @@ profiles.
   shared `HttpRequestRedirectDelegate`.
 * Caps (`RemoteLimits.standard`): request body 8 MiB (refused before send),
   response stream 32 MiB, one SSE event 1 MiB, error body 16 KiB, first-byte
-  timeout 60 s, stall timeout 90 s. No automatic retry.
+  timeout 60 s, stall timeout 90 s. No automatic retry. The
+  transport's own idle timeout is longer than both, so the stall limit is the
+  one that ends a quiet reply. The model-list probe has no watchdog and uses
+  the first-byte limit as its idle timeout.
 * The session is ephemeral: no cookie jar, no URL cache.
 * Explicit per chat: a provider is usable only with a key and an enabled
   model, and the first send per provider per chat waits for a confirmation

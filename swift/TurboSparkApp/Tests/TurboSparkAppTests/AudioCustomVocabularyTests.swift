@@ -71,6 +71,6 @@ final class AudioCustomVocabularyTests: XCTestCase {
 
         AudioCustomVocabularyStore.delete(id: testTerm.id)
         let afterDelete = AudioCustomVocabularyStore.load()
-        XCTAssertFalse(afterDelete.contains { $0.id == testTerm.id })
+        XCTAssertTrue(afterDelete.isEmpty, "deleting the last term must not bring the defaults back")
     }
 }

@@ -300,19 +300,32 @@ extension AppModel {
         }
         guard let server, !serverBusy else { return }
         serverBusy = true
+        serverAudioAttachInFlight = true
+        let attach = serverAudioAttach
         Task {
-            defer { serverBusy = false }
-            do {
-                let id = try server.attachAudioModel(path, task: task)
-                // The server reports ids only; the path is what tells the
-                // eject coordinator which drive holds this model.
-                serverAudioModelPaths[id] = path
-                refreshServerInfo()
-                showToast(AppStrings.localized("Serving \(id)"), style: .success)
-            } catch {
-                let msg = AppStrings.localized("Could not serve audio model \(path): \(error.localizedDescription)")
-                self.error = msg
-                showToast(msg, style: .error)
+            // The call opens the model, which takes seconds: off the main actor.
+            let result = await Task.detached {
+                Result(catching: { try attach(server, path, task) })
+            }.value
+            serverAudioAttachInFlight = false
+            serverBusy = false
+            if self.server === server {
+                switch result {
+                case .success(let id):
+                    // The server reports ids only; the path is what tells the
+                    // eject coordinator which drive holds this model.
+                    serverAudioModelPaths[id] = path
+                    refreshServerInfo()
+                    showToast(AppStrings.localized("Serving \(id)"), style: .success)
+                case .failure(let error):
+                    let msg = AppStrings.localized("Could not serve audio model \(path): \(error.localizedDescription)")
+                    self.error = msg
+                    showToast(msg, style: .error)
+                }
+            }
+            if serverStopAfterAttach {
+                serverStopAfterAttach = false
+                stopServer()
             }
         }
     }

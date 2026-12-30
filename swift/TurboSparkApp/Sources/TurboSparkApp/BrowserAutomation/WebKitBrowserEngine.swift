@@ -244,6 +244,14 @@ private final class ManagedBrowserTab {
     var pendingResponseOrigins = Set<String>()
     var explicitNavigationURLs: [String: Int] = [:]
     var activeNavigationURL: String?
+    /// What the last `load(_:)` returned, until that load ends or the page
+    /// navigates itself. Tells a superseded load's late callbacks apart from
+    /// the current one's when both have the same URL.
+    var requestedNavigation: WKNavigation?
+    /// The fragment address `navigate(to:in:)` is scrolling to. The policy
+    /// delegate cannot tell by itself: during a `load(_:)` the web view
+    /// already reports the new address as its current one.
+    var requestedFragmentURL: String?
     /// Frame origins whose loads passed destination authorization in this
     /// tab, tracked so a screenshot can refuse to expose frame content from
     /// any origin the agent never received a grant for. Only agent-owned
@@ -405,6 +413,26 @@ public final class WebKitBrowserEngine: NSObject, ObservableObject {
             throw BrowserTabStoreError.tabNotFound(tabID)
         }
 
+        // A fragment of the page already open scrolls without a load cycle, so
+        // nothing would ever end a `.loading` state or renew the snapshot
+        // bridge. The policy delegate still authorizes the request.
+        if tabStore.tab(id: tabID)?.loadState == .loaded, destination.url.fragment != nil,
+           Self.isSameDocumentNavigation(from: managedTab.webView.url, to: destination.url) {
+            managedTab.explicitNavigationURLs[destination.url.absoluteString, default: 0] += 1
+            managedTab.requestedFragmentURL = destination.url.absoluteString
+            guard managedTab.webView.load(URLRequest(url: destination.url)) != nil else {
+                throw BrowserControlError.navigationFailure(reason: .unknown)
+            }
+            try tabStore.updateAddress(of: tabID, to: destination.url.absoluteString)
+            return
+        }
+
+        // A new address is an explicit request to leave the crashed page, and
+        // WebKit starts a new content process for the load.
+        if tabStore.tab(id: tabID)?.loadState == .crashed {
+            try tabStore.restoreCrashedTab(tabID)
+        }
+        managedTab.requestedFragmentURL = nil
         try tabStore.startNavigation(in: tabID, to: destination.url.absoluteString)
         managedTab.screenshotRevision &+= 1
         sitePermissions.cancelPrompts(for: tabID, reason: .navigation)
@@ -429,7 +457,8 @@ public final class WebKitBrowserEngine: NSObject, ObservableObject {
                     return
                 }
                 self.installNetworkRules(rules, on: managedTab)
-                if managedTab.webView.load(URLRequest(url: destination.url)) == nil {
+                managedTab.requestedNavigation = managedTab.webView.load(URLRequest(url: destination.url))
+                if managedTab.requestedNavigation == nil {
                     self.recordNavigationFailure(
                         tabID, error: .navigationFailure(reason: .unknown),
                         message: "WebKit could not start the navigation.")
@@ -438,7 +467,8 @@ public final class WebKitBrowserEngine: NSObject, ObservableObject {
             return
         }
 
-        guard managedTab.webView.load(URLRequest(url: destination.url)) != nil else {
+        managedTab.requestedNavigation = managedTab.webView.load(URLRequest(url: destination.url))
+        guard managedTab.requestedNavigation != nil else {
             let error = BrowserControlError.navigationFailure(reason: .unknown)
             recordNavigationFailure(tabID, error: error, message: "WebKit could not start the navigation.")
             throw error
@@ -551,8 +581,12 @@ public final class WebKitBrowserEngine: NSObject, ObservableObject {
             return
         }
         guard let targetFrame = navigationAction.targetFrame else {
-            // WKUIDelegate routes targetFrame == nil through BrowserTabStore.
-            decisionHandler(.cancel)
+            // WebKit asks WKUIDelegate for the new window only after an allow
+            // here. `createWebViewWith` opens the managed tab and returns nil,
+            // so the page itself never gets a window.
+            let isUserPopup = tabStore.tab(id: tabID)?.owner == .user
+                && navigationAction.request.url.flatMap(BrowserNavigationDestination.init(url:)) != nil
+            decisionHandler(isUserPopup ? .allow : .cancel)
             return
         }
         guard targetFrame.isMainFrame else {
@@ -592,7 +626,9 @@ public final class WebKitBrowserEngine: NSObject, ObservableObject {
         let source = navigationAction.sourceFrame.request.url.flatMap(BrowserOrigin.init(url:))
         // A fragment-only change never commits or finishes, so marking the tab
         // loading (and invalidating the snapshot bridge) would leave it stuck.
-        let isSameDocument = Self.isSameDocumentNavigation(from: webView.url, to: destination.url)
+        let isSameDocument = managedTab.requestedFragmentURL == destination.url.absoluteString
+            || Self.isSameDocumentNavigation(from: webView.url, to: destination.url)
+        managedTab.requestedFragmentURL = nil
         let request = BrowserNavigationAuthorizationRequest(
             tabID: tabID,
             destination: destination.origin,
@@ -608,6 +644,8 @@ public final class WebKitBrowserEngine: NSObject, ObservableObject {
                 if shouldAllow && isSameDocument {
                     // Policy still ran; only the load bookkeeping is skipped.
                 } else if shouldAllow {
+                    // A link, form or redirect: not the navigation `load(_:)` returned.
+                    if explicitPhase == nil { managedTab.requestedNavigation = nil }
                     managedTab.pendingResponseOrigins.insert(destination.origin.canonicalString)
                     managedTab.activeNavigationURL = destination.url.absoluteString
                     self.noteAuthorizedFrameOrigin(
@@ -847,6 +885,11 @@ public final class WebKitBrowserEngine: NSObject, ObservableObject {
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard let tabID = tabID(for: webView) else { return }
+        if let requested = managedTabs[tabID]?.requestedNavigation, let navigation,
+           navigation !== requested {
+            // The page being replaced finished after its successor was requested.
+            return
+        }
         if let managedTab = managedTabs[tabID], let generation = managedTab.snapshotGeneration {
             managedTab.snapshotService?.navigationCommitted(generation: generation)
         }
@@ -860,6 +903,7 @@ public final class WebKitBrowserEngine: NSObject, ObservableObject {
         managedTabs[tabID]?.pendingResponseOrigins.removeAll()
         managedTabs[tabID]?.explicitNavigationURLs.removeAll()
         managedTabs[tabID]?.activeNavigationURL = nil
+        managedTabs[tabID]?.requestedNavigation = nil
         updateState(for: tabID) { state in
             state.address = webView.url?.absoluteString ?? state.address
             state.title = webView.title
@@ -875,7 +919,7 @@ public final class WebKitBrowserEngine: NSObject, ObservableObject {
         didFail navigation: WKNavigation!,
         withError error: Error
     ) {
-        recordWebKitFailure(error, for: webView)
+        recordWebKitFailure(error, navigation: navigation, for: webView)
     }
 
     public func webView(
@@ -883,7 +927,7 @@ public final class WebKitBrowserEngine: NSObject, ObservableObject {
         didFailProvisionalNavigation navigation: WKNavigation!,
         withError error: Error
     ) {
-        recordWebKitFailure(error, for: webView)
+        recordWebKitFailure(error, navigation: navigation, for: webView)
     }
 
     public func webView(
@@ -964,6 +1008,7 @@ public final class WebKitBrowserEngine: NSObject, ObservableObject {
         managedTab.authorizedFrameOrigins.removeAll()
         managedTab.explicitNavigationURLs.removeAll()
         managedTab.activeNavigationURL = nil
+        managedTab.requestedNavigation = nil
         managedTab.snapshotGeneration = managedTab.snapshotService?.navigationStarted()
         try? tabStore.markCrashed(tabID)
         updateState(for: tabID) { state in
@@ -1440,8 +1485,25 @@ public final class WebKitBrowserEngine: NSObject, ObservableObject {
         }
     }
 
-    private func recordWebKitFailure(_ error: Error, for webView: WKWebView) {
+    /// WebKit reports the load a newer one replaced as cancelled, after the
+    /// newer one began. That report says nothing about the current load.
+    private func isSupersededCancellation(
+        _ error: NSError, navigation: WKNavigation?, in managedTab: ManagedBrowserTab
+    ) -> Bool {
+        guard error.domain == NSURLErrorDomain, error.code == NSURLErrorCancelled else { return false }
+        if let active = managedTab.activeNavigationURL,
+           let failed = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
+           failed.absoluteString != active {
+            return true
+        }
+        guard let requested = managedTab.requestedNavigation, let navigation else { return false }
+        return navigation !== requested
+    }
+
+    private func recordWebKitFailure(_ error: Error, navigation: WKNavigation?, for webView: WKWebView) {
         guard let tabID = tabID(for: webView) else { return }
+        if let managedTab = managedTabs[tabID],
+           isSupersededCancellation(error as NSError, navigation: navigation, in: managedTab) { return }
         dismissPendingDialogs(for: tabID, resolution: .engineFailure)
         let nsError = error as NSError
         let reason: BrowserNavigationFailureReason
@@ -1471,6 +1533,7 @@ public final class WebKitBrowserEngine: NSObject, ObservableObject {
         managedTabs[tabID]?.pendingResponseOrigins.removeAll()
         managedTabs[tabID]?.explicitNavigationURLs.removeAll()
         managedTabs[tabID]?.activeNavigationURL = nil
+        managedTabs[tabID]?.requestedNavigation = nil
         updateState(for: tabID) { state in
             state.loadState = tabStore.tab(id: tabID)?.loadState ?? state.loadState
             state.progress = 0

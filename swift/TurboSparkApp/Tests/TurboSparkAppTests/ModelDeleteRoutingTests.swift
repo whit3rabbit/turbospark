@@ -425,4 +425,15 @@ final class ModelDeleteRoutingTests: LibraryStateTestCase {
         await start(model, delete: row)
         XCTAssertFalse(workspace.engineLoaded, "a successful delete releases it")
     }
+
+    func testDeletingARowDecidesTheSelectionByPath() {
+        func after(_ deleted: String, selected: String?, loaded: String?) -> String? {
+            AppModel.selectedPathAfterDelete(
+                deletedPath: deleted, selectedPath: selected, loadedPath: loaded)
+        }
+        XCTAssertEqual(after("/b", selected: "/a", loaded: "/a"), "/a")
+        XCTAssertEqual(after("/b", selected: "/b", loaded: "/a"), "/a", "Falls back to the loaded model.")
+        XCTAssertEqual(after("/b", selected: "/a", loaded: "/b"), "/a", "The picker's choice stays.")
+        XCTAssertNil(after("/b", selected: "/b", loaded: nil))
+    }
 }

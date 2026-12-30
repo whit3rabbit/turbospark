@@ -146,6 +146,29 @@ final class CoreFileToolsTests: XCTestCase {
         }
     }
 
+    func testEditFileStripsCopiedLineNumbersFromBothStrings() async throws {
+        let (project, dir) = try makeProject()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        for (index, (new, expected)) in [
+            ("  12 | let x = 2", "let x = 2\n"),
+            ("let x = 3", "let x = 3\n"),
+            ("  12 | let x = 2\nplain", "  12 | let x = 2\nplain\n"),
+        ].enumerated() {
+            // One file each: rewriting one trips the stale-read guard.
+            let file = dir.appendingPathComponent("n\(index).txt")
+            try "let x = 1\n".write(to: file, atomically: true, encoding: .utf8)
+            let result = await AppToolRegistry.execute(
+                call: AppToolCall(
+                    name: "edit_file",
+                    arguments: ["path": "n\(index).txt", "target": "  12 | let x = 1", "replacement": new],
+                    category: .fileWrite),
+                in: project)
+            XCTAssertFalse(result.isError, result.output)
+            XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), expected)
+        }
+    }
+
     func testEditFileTargetNotFound() async throws {
         let (project, dir) = try makeProject()
         defer { try? FileManager.default.removeItem(at: dir) }

@@ -79,8 +79,8 @@ extension AppModel {
                     showToast(msg, style: .error)
                 }
             }
-            if serverStopAfterEmbeddingAttach {
-                serverStopAfterEmbeddingAttach = false
+            if serverStopAfterAttach {
+                serverStopAfterAttach = false
                 stopServer()
             }
         }

@@ -350,6 +350,8 @@ public final class AppModel: ObservableObject {
     @Published public var serverSpeechAttachedModel: AudioInstalledRecord?
     @Published public var serverSpeechProgress: String = "Idle"
     var serverSpeechTasks: [UInt64: Task<Void, Never>] = [:]
+    /// The seam tests use to answer a speech request without a model.
+    var serverSpeechSynthesizer: ServerSpeechSynthesizer = AppModel.synthesizeServerSpeech
     var imageGenerationTask: Task<Void, Never>?
     var imageInstallTask: Task<Void, Never>?
     @Published public var isInstallingImageModel: Bool = false
@@ -437,10 +439,20 @@ public final class AppModel: ObservableObject {
     /// the poll skips its ticks until it returns rather than block the main
     /// thread on that lock.
     @Published public var serverEmbeddingAttachInFlight = false
-    /// A Stop pressed during an embedding attach, applied when it returns.
+    /// The same, for an audio model. Separate because the Embeddings pane
+    /// shows its own progress from the flag above.
+    @Published var serverAudioAttachInFlight = false
+    /// Either attach holds the server's lock: nothing on the main thread may
+    /// call the server until it returns.
+    var serverAttachHoldsLock: Bool { serverEmbeddingAttachInFlight || serverAudioAttachInFlight }
+    /// The seam tests use to attach without a model.
+    var serverAudioAttach: @Sendable (TurboSparkServer, String, String) throws -> String = {
+        try $0.attachAudioModel($1, task: $2)
+    }
+    /// A Stop pressed during either attach, applied when it returns.
     /// Kept apart from `serverStopRequested`, which belongs to the start
     /// path (state#53).
-    var serverStopAfterEmbeddingAttach = false
+    var serverStopAfterAttach = false
     /// Hugging Face mirror endpoint override ($HF_ENDPOINT), e.g. https://hf-mirror.com.
     @Published public var hfEndpointInput: String = ""
     /// What the running server last reported: bound host and port, attached
@@ -933,6 +945,9 @@ public final class AppModel: ObservableObject {
     /// sent from a turn tail (Claude Code's message queue). Published for
     /// the composer's queued-count pill; in-memory only, never persisted.
     @Published public var pendingUserMessages: [UUID: [QueuedUserPrompt]] = [:]
+    /// Attachments `deliverSteersAtBoundary` holds while its hook runs: they
+    /// have left the queue and the row, and no message carries them yet.
+    var steerAttachmentsInFlight: [AppPromptAttachment] = []
     /// The spawned `Task` per background agent id. Deliberately NOT a child
     /// of `runTask`: an unstructured `Task` inherits no cancellation, which
     /// is the whole point -- chat Stop must not kill an agent the model was
@@ -1362,8 +1377,6 @@ public final class AppModel: ObservableObject {
     @Published public var isInstallPaused = false
     @Published public var isCancellingModelInstall = false
     var activeModelDownloadID: UUID?
-    var installPausedAt: Date?
-    var installPausedDuration: TimeInterval = 0
     var downloadHistoryStore = ModelDownloadHistoryStore()
     var downloadHistoryWritable = false
     var downloadHistorySaveFailed = false

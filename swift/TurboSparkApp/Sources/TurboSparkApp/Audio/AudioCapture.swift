@@ -75,6 +75,13 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         }
     }
 
+    private struct SystemTap {
+        var engine: AVAudioEngine
+        var tapID: AudioObjectID
+        var aggID: AudioObjectID
+        var outputDevice: AudioObjectID
+    }
+
     private let lock = NSLock()
     private let persistence = DispatchQueue(label: "app.turbospark.audio.capture.persistence", qos: .userInitiated)
     private let events = DispatchQueue(label: "app.turbospark.audio.capture.events")
@@ -91,6 +98,7 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     private var systemEngine: AVAudioEngine?
     private var systemTapID: AudioObjectID?
     private var systemAggregateID: AudioObjectID?
+    private var systemTapMonitor: SystemAudioTapMonitor?
     private var stream: SCStream?
     private var configurationObserver: NSObjectProtocol?
     private var applicationObserver: NSObjectProtocol?
@@ -181,7 +189,7 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         guard let generation = try reserveStart() else { throw CaptureError.alreadyRecording }
         setPersistsChunks(configuration.persistsChunks)
         var newStream: SCStream?
-        var newSysTap: (engine: AVAudioEngine, tapID: AudioObjectID, aggID: AudioObjectID)? = nil
+        var newSysTap: SystemTap? = nil
         do {
             guard configuration.capturesMicrophone || configuration.systemSource != .none else { throw CaptureError.noSource }
             if configuration.systemSource != .none {
@@ -292,11 +300,14 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         self.systemTapID = nil
         let aggID = self.systemAggregateID
         self.systemAggregateID = nil
+        let tapMonitor = self.systemTapMonitor
+        self.systemTapMonitor = nil
         let observer = configurationObserver
         configurationObserver = nil
         let applicationObserver = self.applicationObserver
         self.applicationObserver = nil
         lock.unlock()
+        tapMonitor?.cancel()
         if let observer { NotificationCenter.default.removeObserver(observer) }
         if let applicationObserver { NSWorkspace.shared.notificationCenter.removeObserver(applicationObserver) }
         engine?.inputNode.removeTap(onBus: 0)
@@ -350,7 +361,7 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         generation &+= 1
         return generation
     }
-    private func activate(engine: AVAudioEngine?, systemTap: (engine: AVAudioEngine, tapID: AudioObjectID, aggID: AudioObjectID)?, stream: SCStream?, generation: UInt64, source: SystemSource) -> Bool {
+    private func activate(engine: AVAudioEngine?, systemTap: SystemTap?, stream: SCStream?, generation: UInt64, source: SystemSource) -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard starting, self.generation == generation else { return false }
         self.engine = engine
@@ -366,6 +377,13 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         if let engine {
             configurationObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
                 self?.fail(AppStrings.localized("The microphone configuration changed. Saved audio is safe. Select the input again and start a new recording."), interruption: true)
+            }
+        }
+        if let systemTap {
+            systemTapMonitor = SystemAudioTapMonitor(
+                engine: systemTap.engine, outputDevice: systemTap.outputDevice
+            ) { [weak self] in
+                self?.fail(AppStrings.localized("The sound output changed and system audio stopped. Saved audio is safe. Start a new recording."), interruption: true)
             }
         }
         if case .application(let pid) = source {
@@ -409,19 +427,19 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     }
 
     @available(macOS 14.2, *)
-    private func makeSystemAudioTap(source: SystemSource) throws -> (engine: AVAudioEngine, tapID: AudioObjectID, aggID: AudioObjectID) {
-        func halProcessObjectID(for pid: pid_t) -> AudioObjectID? {
+    private func makeSystemAudioTap(source: SystemSource) throws -> SystemTap {
+        func halProcesses() -> [(id: AudioObjectID, pid: pid_t)] {
             var address = AudioObjectPropertyAddress(
                 mSelector: kAudioHardwarePropertyProcessObjectList,
                 mScope: kAudioObjectPropertyScopeGlobal,
                 mElement: kAudioObjectPropertyElementMain
             )
             var size: UInt32 = 0
-            guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size) == noErr else { return nil }
+            guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size) == noErr else { return [] }
             let count = Int(size) / MemoryLayout<AudioObjectID>.size
             var ids = [AudioObjectID](repeating: 0, count: count)
-            guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &ids) == noErr else { return nil }
-            for id in ids {
+            guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &ids) == noErr else { return [] }
+            return ids.compactMap { id in
                 var pidAddress = AudioObjectPropertyAddress(
                     mSelector: kAudioProcessPropertyPID,
                     mScope: kAudioObjectPropertyScopeGlobal,
@@ -429,14 +447,12 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
                 )
                 var currentPID: pid_t = 0
                 var pidSize = UInt32(MemoryLayout<pid_t>.size)
-                if AudioObjectGetPropertyData(id, &pidAddress, 0, nil, &pidSize, &currentPID) == noErr, currentPID == pid {
-                    return id
-                }
+                guard AudioObjectGetPropertyData(id, &pidAddress, 0, nil, &pidSize, &currentPID) == noErr else { return nil }
+                return (id, currentPID)
             }
-            return nil
         }
 
-        func defaultOutputDeviceUID() -> String? {
+        func defaultOutputDevice() -> (id: AudioObjectID, uid: String)? {
             var address = AudioObjectPropertyAddress(
                 mSelector: kAudioHardwarePropertyDefaultOutputDevice,
                 mScope: kAudioObjectPropertyScopeGlobal,
@@ -453,10 +469,10 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
             var uid: Unmanaged<CFString>?
             size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
             guard AudioObjectGetPropertyData(deviceID, &uidAddress, 0, nil, &size, &uid) == noErr, let uid else { return nil }
-            return uid.takeUnretainedValue() as String
+            return (deviceID, uid.takeUnretainedValue() as String)
         }
 
-        guard let outputUID = defaultOutputDeviceUID() else { throw CaptureError.unavailable }
+        guard let (outputDevice, outputUID) = defaultOutputDevice() else { throw CaptureError.unavailable }
 
         let desc: CATapDescription
         switch source {
@@ -464,12 +480,17 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
             throw CaptureError.noSource
         case .all:
             let myPID = ProcessInfo.processInfo.processIdentifier
-            let halPID = halProcessObjectID(for: myPID)
-            let exclude = halPID != nil ? [halPID!] : []
+            let exclude = halProcesses().filter { $0.pid == myPID }.map(\.id)
             desc = CATapDescription(stereoGlobalTapButExcludeProcesses: exclude)
         case .application(let pid):
-            guard let targetHALID = halProcessObjectID(for: pid) else { throw CaptureError.unavailable }
-            desc = CATapDescription(stereoMixdownOfProcesses: [targetHALID])
+            let targets = ApplicationAudioProcesses.matching(
+                pid: pid,
+                bundlePath: NSRunningApplication(processIdentifier: pid)?.bundleURL?.path,
+                in: halProcesses().map {
+                    .init(id: $0.id, pid: $0.pid, executablePath: ApplicationAudioProcesses.executablePath(of: $0.pid))
+                }).map(\.id)
+            guard !targets.isEmpty else { throw CaptureError.unavailable }
+            desc = CATapDescription(stereoMixdownOfProcesses: targets)
         }
 
         var tapID = AudioObjectID(kAudioObjectUnknown)
@@ -509,7 +530,7 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
             self?.enqueue(buffer, hostTime: AVAudioTime.seconds(forHostTime: time.hostTime), source: "system")
         }
         sysEngine.prepare()
-        return (sysEngine, tapID, aggID)
+        return SystemTap(engine: sysEngine, tapID: tapID, aggID: aggID, outputDevice: outputDevice)
     }
 
     private func enqueue(_ buffer: AVAudioPCMBuffer, hostTime: Double, source: String) {

@@ -15,10 +15,7 @@ final class HelperService {
     private let snapshotter = AXSnapshotter()
     private let capturer = WindowCapturer()
     private let input = InputSynthesizer()
-    private var stopped = false
-    /// The kill switch listens only shortly after input, while the agent is
-    /// visibly driving, so the user's ordinary Escape presses do not disarm it.
-    private var lastInputAt: Date = .distantPast
+    private var stopGate = ComputerUseStopGate()
     private var keyMonitor: Any?
     var onStoppedChange: ((Bool) -> Void)?
 
@@ -28,14 +25,14 @@ final class HelperService {
             let marker = event.cgEvent?.getIntegerValueField(.eventSourceUserData) ?? 0
             guard marker != ComputerUseHelperLayout.syntheticEventMarker else { return }
             Task { @MainActor in
-                guard let self, Date().timeIntervalSince(self.lastInputAt) < 10 else { return }
+                guard let self, self.stopGate.escapeStops() else { return }
                 self.stop()
             }
         }
     }
 
     func stop() {
-        stopped = true
+        stopGate.stop()
         onStoppedChange?(true)
     }
 
@@ -60,7 +57,7 @@ final class HelperService {
             requestPermission(kind)
             return .status(status())
         case .resume:
-            stopped = false
+            stopGate.resume()
             onStoppedChange?(false)
             return .ok
         case .shutdown:
@@ -124,12 +121,11 @@ final class HelperService {
         }
 
         // Everything below posts input.
-        guard !stopped else {
-            throw HelperError(.stoppedByUser, "The user stopped agent control. Ask them before continuing.")
-        }
+        try requireNotStopped()
         try requireAccessibility()
         try await input.bringToFront(app)
-        lastInputAt = Date()
+        // Stop or Escape can arrive while the app comes forward.
+        try requireNotStopped()
 
         switch command {
         case .click(_, let target, let button, let count):
@@ -172,6 +168,12 @@ final class HelperService {
                 throw HelperError(.staleReference, "Reference \(ref) is stale. Take a new computer_snapshot.")
             }
             return CGPoint(x: frame.midX, y: frame.midY)
+        }
+    }
+
+    private func requireNotStopped() throws {
+        guard stopGate.mayPostInput() else {
+            throw HelperError(.stoppedByUser, "The user stopped agent control. Ask them before continuing.")
         }
     }
 

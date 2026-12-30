@@ -25,6 +25,11 @@ struct ACEMusicAttribution: View {
         .themedFont(.small)
     }
 
+    /// The one way to open the About panel, so every menu shows the credit.
+    static func showAboutPanel() {
+        NSApplication.shared.orderFrontStandardAboutPanel(options: [.credits: aboutCredits()])
+    }
+
     /// The same line as the About panel's credits.
     static func aboutCredits() -> NSAttributedString {
         let style = NSMutableParagraphStyle()

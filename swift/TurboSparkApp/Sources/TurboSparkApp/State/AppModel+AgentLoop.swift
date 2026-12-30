@@ -342,6 +342,13 @@ extension AppModel {
         // re-evaluates nothing. A refusal has to survive a hook that only
         // wanted confirmation.
         if hookDecision.behavior == .ask {
+            if turnWasStopped {
+                await recordDeniedCall(
+                    call, extra: extra, reason: Self.stoppedCallReason, fullContent: fullContent,
+                    reasoning: reasoning, chatID: chatID, currentStep: currentStep, project: project,
+                    continuesLoop: false)
+                return
+            }
             var pending = call
             pending.status = .pendingApproval
             let baseAssessment = call.riskAssessment ?? ToolRiskClassifier.assessRisk(
@@ -371,6 +378,7 @@ extension AppModel {
                     toolResults: extra.results
                 ))
             }
+            parkCardIfChatWasLeft(chatID: chatID, tool: pending.name)
             return
         }
 
@@ -433,6 +441,13 @@ extension AppModel {
             } else if validationPermissionUnresolved {
                 // An allow for the mutation cannot authorize its independent
                 // terminal leg. Only that leg's hook or the compound card can.
+                if turnWasStopped {
+                    await recordDeniedCall(
+                        call, extra: extra, reason: Self.stoppedCallReason, fullContent: fullContent,
+                        reasoning: reasoning, chatID: chatID, currentStep: currentStep, project: project,
+                        continuesLoop: false)
+                    return
+                }
                 var pending = call
                 pending.status = .pendingApproval
                 pending.riskAssessment = assessment
@@ -452,6 +467,7 @@ extension AppModel {
                         toolResults: extra.results
                     ))
                 }
+                parkCardIfChatWasLeft(chatID: chatID, tool: pending.name)
             } else {
                 // **AGENT MODE ROUTES HERE, BEFORE THE CARD** (see
                 // `swift/docs/SWIFT_AGENT_MODE.md`). The hook above already
@@ -477,6 +493,13 @@ extension AppModel {
                         reasoning: reasoning, chatID: chatID, currentStep: currentStep,
                         project: decisionProject)
                 case .parkCard(let notice):
+                    if turnWasStopped {
+                        await recordDeniedCall(
+                            call, extra: extra, reason: Self.stoppedCallReason, fullContent: fullContent,
+                            reasoning: reasoning, chatID: chatID, currentStep: currentStep, project: project,
+                            continuesLoop: false)
+                        return
+                    }
                     var pending = call
                     pending.status = .pendingApproval
                     pending.riskAssessment = assessment
@@ -496,6 +519,7 @@ extension AppModel {
                             toolResults: extra.results
                         ))
                     }
+                    parkCardIfChatWasLeft(chatID: chatID, tool: pending.name)
                 }
             }
 
@@ -510,11 +534,33 @@ extension AppModel {
         }
     }
 
+    static let stoppedCallReason = "The turn was stopped before this call ran."
+
+    /// Whether Stop was pressed during the current turn. Hooks and the Agent
+    /// mode check await for seconds, so it is read again after them.
+    var turnWasStopped: Bool { isCancellationPending || Task.isCancelled }
+
+    /// Moves a card that went up after the user left its chat out of the
+    /// slot, which belongs to the chat on screen (ZP-23). Raises attention
+    /// itself: the slot's own cue finds the slot empty one hop later.
+    func parkCardIfChatWasLeft(chatID: UUID, tool: String) {
+        guard shouldDeferToolProposal(chatID: chatID) else { return }
+        parkSlotApproval()
+        raiseAttention(.needsPermission, chatID: chatID, tool: tool)
+    }
+
     /// Runs an approved call, folds `PostToolUse`'s feedback/context into the
     /// result, appends the turn, and continues the loop. Shared by the
     /// ordinary `.allow` path and a `PermissionRequest` hook resolving
     /// `allow` in place of the approval card.
     private func runApprovedCall(_ call: AppToolCall, extra: (calls: [AppToolCall], results: [AppToolResult]) = ([], []), fullContent: String, reasoning: String, chatID: UUID, currentStep: Int, project: AppProject?) async {
+        if turnWasStopped {
+            await recordDeniedCall(
+                call, extra: extra, reason: Self.stoppedCallReason, fullContent: fullContent,
+                reasoning: reasoning, chatID: chatID, currentStep: currentStep, project: project,
+                continuesLoop: false)
+            return
+        }
         let root = project?.rootDirectoryURL ?? URL(fileURLWithPath: "/dev/null")
         let fingerprints = actionFusionEnabled && ToolActionFusion.validation(for: call) != nil
             ? ToolActionFusion.fingerprints(for: call, rootURL: root) : []
@@ -759,9 +805,14 @@ extension AppModel {
                 toolName: entry.call.name, toolArguments: entry.call.arguments,
                 chatID: chatID, project: project)
             if permVerdict.preventContinuation {
-                denied.append((entry.call, permVerdict.continuationStopReason
-                    ?? "A PermissionRequest hook stopped the turn.", false))
-                continue
+                let reason = permVerdict.continuationStopReason
+                    ?? "A PermissionRequest hook stopped the turn."
+                await appendBatchMessage(
+                    executed: [], executedResults: [],
+                    denied: updatedCalls.map { ($0, reason, false) },
+                    fullContent: fullContent, reasoning: reasoning, chatID: chatID)
+                showToast(AppStrings.localized("Turn stopped by hook: \(reason)"), style: .warning)
+                return
             }
             if permVerdict.permissionDecision == .deny {
                 denied.append((entry.call, permVerdict.permissionReason
@@ -802,6 +853,20 @@ extension AppModel {
                 reason: entry.reason, chatID: chatID, project: project)
         }
 
+        // The last await of the gating: nothing below may run or park a card
+        // for a turn the user stopped meanwhile.
+        if turnWasStopped {
+            let refused = Dictionary(uniqueKeysWithValues: denied.map { ($0.call.id, $0) })
+            await appendBatchMessage(
+                executed: [], executedResults: [],
+                denied: updatedCalls.map { call in
+                    refused[call.id].map { ($0.call, $0.reason, $0.fromEngine) }
+                        ?? (call, Self.stoppedCallReason, false)
+                },
+                fullContent: fullContent, reasoning: reasoning, chatID: chatID)
+            return
+        }
+
         // **THE WHOLE BATCH PARKS UNDER ONE CARD.** `pendingToolCall` stays
         // the call the card RENDERS (the one that asked); the batch is what
         // approval acts on.
@@ -832,6 +897,7 @@ extension AppModel {
                     toolResults: []
                 ))
             }
+            parkCardIfChatWasLeft(chatID: chatID, tool: pending.name)
             return
         }
 

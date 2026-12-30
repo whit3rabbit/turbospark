@@ -236,6 +236,64 @@ final class ProfileVaultKeyLifecycleTests: XCTestCase {
         }
     }
 
+    /// Damage in a later chunk passes the first-chunk probe, and a truncated
+    /// recovery copy does not parse. Neither may stop a rotation: the replay
+    /// would fail the same way at every unlock.
+    func testDamagedFilesDoNotLockTheUserOutOfAProtectedProfile() throws {
+        struct Crash: Error {}
+        for interrupted in [false, true] {
+            let id = "damaged-\(interrupted)"
+            let store = makeStore(id)
+            var seeded = try seedLocalProfile(id, store: store)
+            let damaged = seeded.assets.remove(at: 1).descriptor
+            let url = root.appendingPathComponent(
+                "\(id)/assets/\(damaged.id.prefix(2))/\(damaged.id).tsasset")
+            var bytes = try Data(contentsOf: url)
+            bytes[bytes.count - 1] ^= 0xFF
+            try bytes.write(to: url)
+            try Data([1, 2, 3]).write(to: recoveryURL(id, "broken.json"))
+
+            if interrupted {
+                store.rotationHook = { if $0 == .databaseRekeyed { throw Crash() } }
+                XCTAssertThrowsError(
+                    try store.protect(passphrase: passphrase, enableQuickUnlock: false))
+            } else {
+                try store.protect(passphrase: passphrase, enableQuickUnlock: false)
+                store.lockVault()
+            }
+
+            let reopened = makeStore(id)
+            _ = try reopened.prepareForLaunch()
+            _ = try reopened.unlock(passphrase: passphrase)
+            XCTAssertNil(try diskManifest(id).wrappedPreviousKey, id)
+            try assertFullyReadable(reopened, seeded: seeded)
+            try assertOldKeyIsUseless(id, seeded: seeded, store: reopened)
+            XCTAssertEqual(try Data(contentsOf: url), bytes, "the damaged file is left as it was")
+            let leftovers = try FileManager.default.contentsOfDirectory(
+                atPath: url.deletingLastPathComponent().path).filter { $0.hasSuffix(".rekey") }
+            XCTAssertEqual(leftovers, [])
+        }
+    }
+
+    /// The old key is dropped after a rotation, so a file that merely could
+    /// not be read must stop it, not be skipped as damaged.
+    func testAnUnreadableAssetStillStopsTheRotation() throws {
+        let store = makeStore("io")
+        let seeded = try seedLocalProfile("io", store: store)
+        let asset = seeded.assets[1].descriptor
+        let url = root.appendingPathComponent(
+            "io/assets/\(asset.id.prefix(2))/\(asset.id).tsasset")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: url.path)
+        XCTAssertThrowsError(try store.protect(passphrase: passphrase, enableQuickUnlock: false))
+        XCTAssertNotNil(try diskManifest("io").wrappedPreviousKey)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        let reopened = makeStore("io")
+        _ = try reopened.prepareForLaunch()
+        _ = try reopened.unlock(passphrase: passphrase)
+        try assertFullyReadable(reopened, seeded: seeded)
+    }
+
     func testResumeThatFailsAgainStaysResumable() throws {
         struct Crash: Error {}
         let store = makeStore("twice")

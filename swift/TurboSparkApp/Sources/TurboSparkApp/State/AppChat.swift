@@ -734,6 +734,14 @@ public struct AppChatArchive: Codable, Sendable {
     public var selectedChatID: UUID
     /// All saved chat conversations.
     public var chats: [AppChat]
+    /// Managed assets still in use by input that is not in `chats`: queued
+    /// prompts and temporary-chat drafts. Never encoded. It travels with the
+    /// snapshot because saves run later, on a writer queue.
+    var retainedAssetIDs: Set<String> = []
+
+    private enum CodingKeys: String, CodingKey {
+        case selectedChatID, chats
+    }
 
     /// Creates a chat archive.
     public init(selectedChatID: UUID, chats: [AppChat]) {

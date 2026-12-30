@@ -486,12 +486,27 @@ final class RemoteStreamRunnerTests: XCTestCase {
         XCTAssertTrue(r.error == nil || r.error == .cancelled)
     }
 
+    /// The watchdog allows a 90 s pause; the transport used to end the reply
+    /// at 60 s, as a plain network error.
+    func testTheTransportOutlastsBothWatchdogLimits() {
+        let transport = URLSessionRemoteTransport()
+        var request = RemoteHTTPRequest(url: base, method: "POST", headers: ["A": "b"], body: Data("x".utf8))
+        let sent = transport.urlRequest(for: request)
+        XCTAssertGreaterThan(sent.timeoutInterval, RemoteLimits.standard.stallTimeout)
+        XCTAssertGreaterThan(sent.timeoutInterval, RemoteLimits.standard.firstByteTimeout)
+        XCTAssertEqual(sent.httpMethod, "POST")
+        XCTAssertEqual(sent.value(forHTTPHeaderField: "A"), "b")
+        request.idleTimeout = 7
+        XCTAssertEqual(transport.urlRequest(for: request).timeoutInterval, 7)
+    }
+
     func testProbeUsesFreeModelListAndFallsBackOnlyWhenAbsent() async throws {
         let ok = ScriptedTransport { _, _ in ScriptedTransport.Reply(chunks: [Data("{}".utf8)]) }
         try await RemoteStreamRunner(transport: ok, limits: .standard)
             .probe(client: OpenAICompatClient(), baseURL: base, key: secretKey, model: "m")
         XCTAssertEqual(ok.requests.map(\.method), ["GET"])
         XCTAssertEqual(ok.requests[0].url.path, "/models")
+        XCTAssertEqual(ok.requests[0].idleTimeout, 60, "No watchdog times this call.")
 
         let done = sse([(nil, #"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#), (nil, "[DONE]")])
         let fallback = ScriptedTransport { req, _ in
@@ -500,6 +515,7 @@ final class RemoteStreamRunnerTests: XCTestCase {
         try await RemoteStreamRunner(transport: fallback, limits: .standard)
             .probe(client: OpenAICompatClient(), baseURL: base, key: secretKey, model: "m")
         XCTAssertEqual(fallback.requests.map(\.method), ["GET", "POST"])
+        XCTAssertNil(fallback.requests[1].idleTimeout, "The stream has its own watchdog.")
 
         let denied = ScriptedTransport { _, _ in ScriptedTransport.Reply(status: 401) }
         do {

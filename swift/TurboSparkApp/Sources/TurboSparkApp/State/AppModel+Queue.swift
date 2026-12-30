@@ -248,6 +248,8 @@ extension AppModel {
             // them back once the steer's own attachments are read.
             let composerAttachments =
                 chats.first(where: { $0.id == chatID })?.draftAttachments ?? []
+            steerAttachmentsInFlight = entry.attachments + composerAttachments
+            defer { steerAttachmentsInFlight = [] }
             // Restore onto the row so mention resolution and the row-based
             // read below behave exactly as they do in `run()`.
             if let rowIndex = chats.firstIndex(where: { $0.id == chatID }) {
@@ -261,6 +263,7 @@ extension AppModel {
                     into: self)
             }
             let attachments = chats.first(where: { $0.id == chatID })?.draftAttachments ?? []
+            steerAttachmentsInFlight += attachments
             if let rowIndex = chats.firstIndex(where: { $0.id == chatID }) {
                 chats[rowIndex].draftAttachments = composerAttachments
             }
@@ -329,6 +332,9 @@ extension AppModel {
                 imagePaths: promptImages.compactMap {
                     if case .path(let p) = $0 { return p } else { return nil }
                 })
+            // A background chat's first prompt arrives here, not through
+            // `run()`. The unwrapped text, or the title is "[User steer]".
+            recordTitleGenerationAttempt(chatID: chatID, firstUserMessage: contentForModel)
             mutateTurnMessages(for: chatID) { $0.append(userMessage) }
             delivered = true
             deliveredCount += 1

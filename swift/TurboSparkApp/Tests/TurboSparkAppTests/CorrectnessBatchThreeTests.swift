@@ -316,6 +316,32 @@ final class CorrectnessBatchThreeTests: XCTestCase {
         XCTAssertFalse(globbed.contains("a.swift"), globbed)
     }
 
+    func testGrepFallbackSearchesASingleFile() throws {
+        let root = try makeRoot()
+        try Data("x\nneedle\n".utf8).write(to: root.appendingPathComponent("a.txt"))
+        try Data("needle\n".utf8).write(to: root.appendingPathComponent("b.txt"))
+        try Data("needle\n".utf8).write(to: root.appendingPathComponent("server.pem"))
+
+        let hit = try AppToolRegistry.searchCode(pattern: "needle", relPath: "a.txt", rootURL: root)
+        XCTAssertTrue(hit.contains("a.txt:2: needle"), hit)
+        XCTAssertFalse(hit.contains("b.txt"), hit)
+        let secret = try AppToolRegistry.searchCode(
+            pattern: "needle", relPath: "server.pem", rootURL: root)
+        XCTAssertTrue(secret.contains("No matches"), secret)
+    }
+
+    func testGrepFallbackWorksWhenTheProjectLivesUnderAnExcludedName() throws {
+        let root = try makeRoot().appendingPathComponent("target/app")
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent("target"), withIntermediateDirectories: true)
+        try Data("needle\n".utf8).write(to: root.appendingPathComponent("a.txt"))
+        try Data("needle\n".utf8).write(to: root.appendingPathComponent("target/b.txt"))
+
+        let output = try AppToolRegistry.searchCode(pattern: "needle", relPath: ".", rootURL: root)
+        XCTAssertTrue(output.contains("a.txt:1"), output)
+        XCTAssertFalse(output.contains("b.txt"), output)
+    }
+
     func testSyntextScopeTranslatesPathIntoDirectoryPrefix() throws {
         let root = try makeRoot()
         try FileManager.default.createDirectory(

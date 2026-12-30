@@ -73,12 +73,18 @@ enum OpenProfileExport {
         guard unknown.isEmpty else {
             throw EncryptedProfileBackup.BackupError.unexpectedEntry(unknown.sorted().joined(separator: ", "))
         }
-        FileManager.default.createFile(atPath: destination.path, contents: nil)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
-        let handle = try FileHandle(forWritingTo: destination)
-        defer { try? handle.close() }
-        let zip = ProfileZipStreamWriter { try handle.write(contentsOf: $0) }
+        // Write beside the destination and swap in only after a complete
+        // export: a failure must not destroy the export being replaced.
+        let manager = FileManager.default
+        let partial = destination.deletingLastPathComponent()
+            .appendingPathComponent(".\(destination.lastPathComponent).partial-\(UUID().uuidString)")
         do {
+            guard manager.createFile(
+                atPath: partial.path, contents: nil, attributes: [.posixPermissions: 0o600])
+            else { throw CocoaError(.fileWriteUnknown) }
+            let handle = try FileHandle(forWritingTo: partial)
+            defer { try? handle.close() }
+            let zip = ProfileZipStreamWriter { try handle.write(contentsOf: $0) }
             var checksums: [ProfileZipStreamWriter.EntryDigest] = []
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
@@ -193,8 +199,16 @@ enum OpenProfileExport {
             _ = try zip.add(path: "checksums.sha256", data: Data(checksumText.utf8))
             try zip.finish()
             try handle.synchronize()
+            try handle.close()
+            if manager.fileExists(atPath: destination.path) {
+                _ = try manager.replaceItemAt(destination, withItemAt: partial)
+            } else {
+                try manager.moveItem(at: partial, to: destination)
+            }
+            // `replaceItemAt` can keep the old file's mode.
+            try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
         } catch {
-            try? FileManager.default.removeItem(at: destination)
+            try? manager.removeItem(at: partial)
             throw error
         }
     }

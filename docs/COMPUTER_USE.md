@@ -120,7 +120,8 @@ Screenshots capture only the app's front window, never the display.
 The helper shows a menu bar item while it runs, with Stop Agent Control. A
 physical Escape press within 10 seconds of agent input also stops it (the
 helper marks its own events so they do not count). After a stop every input is
-refused, the app drops all grants, and only a newly approved grant re-arms
+refused, also input already waiting for the target app to come to the front,
+the app drops all grants, and only a newly approved grant re-arms
 input.
 
 ## Testing

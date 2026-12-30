@@ -67,8 +67,10 @@ extension AppModel {
 
         toolExecutionTask = Task {
             defer {
-                self.finishTurnTail(myEpoch: myEpoch, turnChatID: chatID, session: self.session)
+                // Before the tail: it can start the next tool task, and
+                // clearing after that left Stop with nothing to cancel.
                 self.toolExecutionTask = nil
+                self.finishTurnTail(myEpoch: myEpoch, turnChatID: chatID, session: self.session)
             }
             if live.gone {
                 await self.recordEditedCallDenied(
@@ -143,7 +145,7 @@ extension AppModel {
             // **THE NO-AUTO-RUN GUARD.** The engine would run a model call
             // here (auto mode, a session grant). An edit still asks
             // (mutation-checked in ToolCallCommandEditTests).
-            parkEditedCall(call, after: originalID, assessment: fallback, notice: nil,
+            await parkEditedCall(call, after: originalID, assessment: fallback, notice: nil,
                            chatID: chatID, step: step, project: project)
             return
         case .ask(let assessment, _):
@@ -154,7 +156,7 @@ extension AppModel {
                         hook.reason ?? "A PreToolUse hook requested confirmation before this call runs."
                     ],
                     hardGated: assessment.hardGated)
-                parkEditedCall(call, after: originalID, assessment: withHook, notice: nil,
+                await parkEditedCall(call, after: originalID, assessment: withHook, notice: nil,
                                chatID: chatID, step: step, project: project)
                 return
             }
@@ -177,7 +179,7 @@ extension AppModel {
             }
             if verdict.permissionDecision == .allow {
                 // A hook allow would run a model call; an edit still asks.
-                parkEditedCall(call, after: originalID, assessment: assessment, notice: nil,
+                await parkEditedCall(call, after: originalID, assessment: assessment, notice: nil,
                                chatID: chatID, step: step, project: project)
                 return
             }
@@ -192,10 +194,10 @@ extension AppModel {
                     call, after: originalID, reason: reason, chatID: chatID, step: step, project: project)
             case .run:
                 // A fast path or classifier allow; an edit still asks.
-                parkEditedCall(call, after: originalID, assessment: assessment, notice: nil,
+                await parkEditedCall(call, after: originalID, assessment: assessment, notice: nil,
                                chatID: chatID, step: step, project: project)
             case .parkCard(let notice):
-                parkEditedCall(call, after: originalID, assessment: assessment, notice: notice,
+                await parkEditedCall(call, after: originalID, assessment: assessment, notice: notice,
                                chatID: chatID, step: step, project: project)
             }
         }
@@ -206,7 +208,13 @@ extension AppModel {
     private func parkEditedCall(
         _ call: AppToolCall, after originalID: UUID, assessment: ToolRiskAssessment,
         notice: String?, chatID: UUID, step: Int, project: AppProject?
-    ) {
+    ) async {
+        if turnWasStopped {
+            await recordEditedCallDenied(
+                call, after: originalID, reason: Self.stoppedCallReason, chatID: chatID,
+                step: step, project: project, continuesLoop: false)
+            return
+        }
         var pending = call
         pending.status = .pendingApproval
         pending.riskAssessment = assessment
@@ -217,6 +225,7 @@ extension AppModel {
         pendingValidationCall = nil
         pendingToolCallClassifierNotice = notice
         insertEditedCall(pending, after: originalID, chatID: chatID)
+        parkCardIfChatWasLeft(chatID: chatID, tool: pending.name)
     }
 
     /// Records a refused edit (with both commands in the result) and goes on
