@@ -24,6 +24,9 @@ when this file gets updated relative to the version bump and the tag.
   pick the full-precision weights of a repository that also publishes GGUFs.
 
 ### Fixed
+- Music, Text-to-Speech, Voice Cloning, Voice Design, Clean Up and Advanced keep
+  Load Model and Unload in view for an installed audio model. They were inside a
+  collapsed section.
 - App chats: images in a queued prompt, in a Temporary chat draft, or in a chat
   this build cannot decode are no longer deleted from storage. A failed open
   export keeps the export it was replacing.

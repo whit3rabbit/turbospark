@@ -110,6 +110,40 @@ final class AudioInstallManagementTests: XCTestCase {
         XCTAssertFalse(controller.canUnloadModel)
     }
 
+    func testThePanelKeepsLoadInViewForAnInstalledMusicModel() throws {
+        let (controller, root) = try controller()
+        defer { try? FileManager.default.removeItem(at: root) }
+        controller.page = .music
+        // The Music page lists only its curated models.
+        let alias = AudioWorkspaceController.flashMusicAlias
+        controller.profiles = [profile(alias: alias)]
+        controller.recipe.task = AudioTask.music.rawValue
+        controller.recipe.modelID = alias
+        XCTAssertFalse(controller.offersModelLoad, "nothing to load before the download")
+
+        controller.installedPaths[alias] = "/models/\(alias)"
+        XCTAssertTrue(controller.offersModelLoad)
+        controller.isBusy = true
+        XCTAssertFalse(controller.canLoadModel)
+        XCTAssertTrue(controller.offersModelLoad, "a running job disables the button, it does not hide it")
+        controller.isBusy = false
+        controller.loadedModelAlias = alias
+        XCTAssertTrue(controller.offersModelLoad, "Unload takes the same place")
+    }
+
+    /// The defect was placement: Load existed, but only inside the collapsed
+    /// "Manage model" disclosure.
+    func testThePanelDrawsLoadOutsideTheDisclosure() throws {
+        let file = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/TurboSparkApp/Audio/AudioWorkspaceModelPanel.swift")
+        let code = MoveStoreRetirementTests.codeWithoutComments(try String(contentsOf: file, encoding: .utf8))
+        // The modifier on the disclosure's label is the last thing inside it.
+        let label = try XCTUnwrap(code.range(of: ".themedFont(.small, weight: .medium)"))
+        XCTAssertTrue(code[label.upperBound...].contains("AudioModelLoadControls("))
+        XCTAssertFalse(code[..<label.upperBound].contains("AudioModelLoadControls("))
+    }
+
     func testQwenOrResidentModelLoadAndUnloadGating() throws {
         let (controller, root) = try controller()
         defer { try? FileManager.default.removeItem(at: root) }

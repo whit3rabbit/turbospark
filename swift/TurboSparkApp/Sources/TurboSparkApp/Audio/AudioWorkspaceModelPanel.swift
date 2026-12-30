@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Keep model setup in view when a take cannot run. An installed model
-/// takes one line and opens the same model controls when needed.
+/// takes one line, keeps Load and Unload in view, and opens the other model
+/// controls when needed.
 @MainActor
 struct AudioWorkspaceModelPanel: View {
     @ObservedObject var model: AppModel
@@ -29,6 +30,10 @@ struct AudioWorkspaceModelPanel: View {
                     }
                     .themedFont(.small, weight: .medium)
                 }
+                // Outside the disclosure: loading is a routine step, not setup.
+                if controller.offersModelLoad {
+                    AudioModelLoadControls(controller: controller, profile: profile)
+                }
             } else {
                 picker
             }
@@ -37,6 +42,7 @@ struct AudioWorkspaceModelPanel: View {
     }
 
     private var picker: some View {
-        AudioModelPickerView(model: model, controller: controller)
+        AudioModelPickerView(
+            model: model, controller: controller, showsLoadControls: !controller.offersModelLoad)
     }
 }
