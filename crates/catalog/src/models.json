@@ -857,9 +857,24 @@
       },
       "download_bytes": 2741249088,
       "install_bytes": 2880000000,
-      "status": "runs",
-      "gates": [],
-      "notes": "A Qwen3.5-4B fine-tune for short reasoning, with no added parameters. The GGUF merges qkv with the gate and beta with alpha, which the walk splits, and it declares an MTP block it does not ship, so it cannot speculate. The 24 K-quant out_proj tensors are re-encoded as Q8_0, which is why the install is larger than the file. Cross-engine KL against llama.cpp on the same bytes (Metal, 573 rows, 2026-12-30): 0.000091 mean nats at 99.5% top-1, under llama.cpp's own shape floor (0.00041) and backend floor (0.0022). No quality-gate or memory-oracle row. The publisher's soft decoding (k=8) is not implemented; this is standard decoding."
+      "status": "verified",
+      "gates": [
+        "marlin_quality_gate",
+        "marlin_memory_oracle"
+      ],
+      "measured": [
+        {
+          "chip": "Apple M4 Max",
+          "context": 4096,
+          "expert_cache_slots": 16,
+          "peak_footprint_mib": 456,
+          "decode_tok_s_min": 58.328,
+          "decode_tok_s_max": 63.923,
+          "measured_on": "2026-12-30",
+          "source": "this port, two memory-oracle readings of three protocol cases, AC"
+        }
+      ],
+      "notes": "A Qwen3.5-4B fine-tune for short reasoning, with no added parameters. The GGUF merges qkv with the gate and beta with alpha, which the walk splits, and it declares an MTP block it does not ship, so it cannot speculate. The 24 K-quant out_proj tensors are re-encoded as Q8_0, which is why the install is larger than the file. Cross-engine KL against llama.cpp on the same bytes (Metal, 573 rows, 2026-12-30): 0.000091 mean nats at 99.5% top-1, under llama.cpp's own shape floor (0.00041) and backend floor (0.0022). Prompts are read one token at a time, so prefer `marlin4b-mtp` for long ones; this row is the smaller download. The publisher's soft decoding (k=8) is not implemented; this is standard decoding."
     },
     {
       "alias": "marlin9b",
@@ -885,9 +900,122 @@
       },
       "download_bytes": 5681018016,
       "install_bytes": 5890000000,
-      "status": "runs",
-      "gates": [],
-      "notes": "A Qwen3.5-9B fine-tune for short reasoning, with no added parameters. The GGUF merges qkv with the gate and beta with alpha, which the walk splits, and it declares an MTP block it does not ship, so it cannot speculate. The 24 K-quant out_proj tensors are re-encoded as Q8_0, which is why the install is larger than the file. Cross-engine KL against llama.cpp on the same bytes (Metal, 573 rows, 2026-12-30): 0.000099 mean nats at 99.7% top-1, under llama.cpp's own shape floor (0.00027) and backend floor (0.0062). No quality-gate or memory-oracle row. The publisher's soft decoding (k=8) is not implemented; this is standard decoding."
+      "status": "verified",
+      "gates": [
+        "marlin_quality_gate",
+        "marlin_memory_oracle"
+      ],
+      "measured": [
+        {
+          "chip": "Apple M4 Max",
+          "context": 4096,
+          "expert_cache_slots": 16,
+          "peak_footprint_mib": 454,
+          "decode_tok_s_min": 37.66,
+          "decode_tok_s_max": 39.843,
+          "measured_on": "2026-12-30",
+          "source": "this port, two memory-oracle readings of three protocol cases, AC"
+        }
+      ],
+      "notes": "A Qwen3.5-9B fine-tune for short reasoning, with no added parameters. The GGUF merges qkv with the gate and beta with alpha, which the walk splits, and it declares an MTP block it does not ship, so it cannot speculate. The 24 K-quant out_proj tensors are re-encoded as Q8_0, which is why the install is larger than the file. Cross-engine KL against llama.cpp on the same bytes (Metal, 573 rows, 2026-12-30): 0.000099 mean nats at 99.7% top-1, under llama.cpp's own shape floor (0.00027) and backend floor (0.0062). Prompts are read one token at a time, so prefer `marlin9b-mtp` for long ones; this row is the smaller download. The publisher's soft decoding (k=8) is not implemented; this is standard decoding."
+    },
+    {
+      "alias": "marlin4b-mtp",
+      "released": "2026-12-29",
+      "upstream": "SimeronAI/Marlin-4B",
+      "name": "Marlin 4B (MLX INT4, group 64) + MTP head",
+      "family": "qwen35",
+      "source": {
+        "kind": "mlx",
+        "repo": "SimeronAI/Marlin-4B",
+        "revision": "92fcf688d3b65357bf94021405d896c50af8ff53",
+        "file": null
+      },
+      "sidecars": {
+        "repo": null,
+        "revision": null,
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "mtp": {
+        "repo": "Qwen/Qwen3.5-4B",
+        "revision": "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
+      },
+      "download_bytes": 8411558400,
+      "install_bytes": 2470000000,
+      "status": "verified",
+      "gates": [
+        "marlin_quality_gate",
+        "marlin_memory_oracle",
+        "mtp_generation_gate",
+        "mtp_accept_length_probe"
+      ],
+      "measured": [
+        {
+          "chip": "Apple M4 Max",
+          "context": 4096,
+          "expert_cache_slots": 16,
+          "peak_footprint_mib": 549,
+          "decode_tok_s_min": 122.484,
+          "decode_tok_s_max": 131.834,
+          "measured_on": "2026-12-30",
+          "source": "this port, turbospark-bench --shaping greedy --speculative auto (MTP block 2), two readings of three protocol cases, AC"
+        }
+      ],
+      "notes": "The recommended Marlin 4B. Quantized to INT4 group 64 while it installs from the publisher's BF16 weights, so the download is 8.4 GB for a 2.5 GB install. Marlin publishes no multi-token-prediction head, so the head comes from Qwen/Qwen3.5-4B, the model it was tuned from; the trunk verifies every draft, so the borrowed head changes speed and not output (mtp_generation_gate: lossless at blocks 2 and 4). The trunk accepts 1.66 of 2 drafts per round, and tslab measured block 2 at +10.3% over plain decode (3 clean pairs, medium-review, 256 tokens). Reads a 2,940-token prompt in 3.3 s against 36-37 s for the 4B GGUF row. KL against mlx-lm's own conversion of the same weights: 0.00062 mean nats at 98.4% top-1, under mlx-lm's own shape floor (0.0012). The publisher's soft decoding (k=8) is not implemented."
+    },
+    {
+      "alias": "marlin9b-mtp",
+      "released": "2026-12-29",
+      "upstream": "SimeronAI/Marlin-9B",
+      "name": "Marlin 9B (MLX INT4, group 64) + MTP head",
+      "family": "qwen35",
+      "source": {
+        "kind": "mlx",
+        "repo": "SimeronAI/Marlin-9B",
+        "revision": "b745e56cf44f96511c66f46f1d374840a2a1f3e8",
+        "file": null
+      },
+      "sidecars": {
+        "repo": null,
+        "revision": null,
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "mtp": {
+        "repo": "Qwen/Qwen3.5-9B",
+        "revision": "c202236235762e1c871ad0ccb60c8ee5ba337b9a"
+      },
+      "download_bytes": 17907663008,
+      "install_bytes": 5210000000,
+      "status": "verified",
+      "gates": [
+        "marlin_quality_gate",
+        "marlin_memory_oracle",
+        "mtp_generation_gate",
+        "mtp_accept_length_probe"
+      ],
+      "measured": [
+        {
+          "chip": "Apple M4 Max",
+          "context": 4096,
+          "expert_cache_slots": 16,
+          "peak_footprint_mib": 552,
+          "decode_tok_s_min": 81.934,
+          "decode_tok_s_max": 86.464,
+          "measured_on": "2026-12-30",
+          "source": "this port, turbospark-bench --shaping greedy --speculative auto (MTP block 2), two readings of three protocol cases, AC"
+        }
+      ],
+      "notes": "The recommended Marlin 9B. Quantized to INT4 group 64 while it installs from the publisher's BF16 weights, so the download is 17.9 GB for a 5.2 GB install. Marlin publishes no multi-token-prediction head, so the head comes from Qwen/Qwen3.5-9B, the model it was tuned from; the trunk verifies every draft, so the borrowed head changes speed and not output (mtp_generation_gate: lossless at blocks 2 and 4). The trunk accepts 1.77 of 2 drafts per round, and tslab measured block 2 at +24.0% over plain decode (3 clean pairs, medium-review, 256 tokens). Reads a 2,940-token prompt in 5.5-5.8 s against 65 s for the 9B GGUF row. No cross-engine KL on this row; its 4B sibling has one. The publisher's soft decoding (k=8) is not implemented."
     },
     {
       "alias": "qwen25-7b-4bit",

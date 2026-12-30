@@ -92,22 +92,38 @@ and split GGUF is not supported by the dense qwen2 walk, so the Q4_K_M row
 streams mradermacher's single-file conversion of the same base checkpoint.
 Qwen2-MoE and Qwen2-VL are different families.
 
-### SimeronAI Marlin 4B and 9B (GGUF Q4_K_M)
+### SimeronAI Marlin 4B and 9B
 
 Marlin-4B and Marlin-9B are Qwen3.5 fine-tunes and run as the `qwen35` family.
-Both rows are `runs`: installed, generated, and compared with llama.cpp on the
-same bytes, with no frozen gate row.
+Four rows, all `verified`:
+
+| Row | Format | Download | Install |
+| --- | --- | ---: | ---: |
+| `marlin4b-mtp` | INT4 group 64 + MTP head | 8.4 GB | 2.5 GB |
+| `marlin9b-mtp` | INT4 group 64 + MTP head | 17.9 GB | 5.2 GB |
+| `marlin4b` | GGUF Q4_K_M | 2.7 GB | 2.9 GB |
+| `marlin9b` | GGUF Q4_K_M | 5.7 GB | 5.9 GB |
+
+Prefer the `-mtp` rows. They decode faster and read long prompts about ten
+times faster ([numbers](BENCHMARKS.md#marlin-4b-and-9b-qwen35)). The GGUF rows
+are the smaller download. No MLX conversion of Marlin was published when these
+were added, so the `-mtp` rows quantize the publisher's BF16 weights during the
+install. Marlin ships no MTP head either: it is read from `Qwen/Qwen3.5-4B` or
+`Qwen/Qwen3.5-9B`, and the trunk checks every draft, so it affects speed only.
 
 ```sh
-turbospark-model pull marlin4b
-turbospark-model pull marlin9b
-turbospark-check --model marlin4b --messages-file p.json --reasoning medium --temperature 0
+turbospark-model pull marlin4b-mtp
+turbospark-check --model marlin4b-mtp --messages-file p.json --reasoning medium --temperature 0
 ```
 
 The publisher recommends the system prompt "Think concisely and directly inside
 <think>. Give a clear final answer." Its soft decoding (`k=8`) is not
 implemented; TurboSpark uses standard decoding. Marlin-4B-Dory is a different,
 looped architecture (`dory2`) and is refused.
+
+These repositories hold safetensors and GGUFs side by side. A `--repo` pull
+takes a GGUF unless `--file model.safetensors` asks for the full-precision
+weights.
 
 ### Swift-1.5 Qwen3.8-Flash-Next GSQ-RCO (GGUF IQ2_XS)
 

@@ -50,7 +50,7 @@ pub enum ModelFamily {
 ## 3. QwenGdnDense (`qwen35`)
 * **Format string**: `"qwen35"` *(historical on-disk compatibility string preserved)*
 * **Architecture**: Dense Gated-DeltaNet hybrid. 64 layers (48 GDN recurrent layers, 16 full-attention layers), hidden dimension 5120. Dense FFN (`mlp.gate`, `up`, `down`).
-* **Key Checkpoints**: `qwen38-27b`, `qwen38-27b-mtp` (with MTP speculative head), `bonsai27b` (1-bit), `ternary27b` (2-bit), `bonsai2` (2-bit Hadamard-folded), `ornith9b` (Q8_0), `marlin4b` and `marlin9b` (Q4_K_M).
+* **Key Checkpoints**: `qwen38-27b`, `qwen38-27b-mtp` (with MTP speculative head), `bonsai27b` (1-bit), `ternary27b` (2-bit), `bonsai2` (2-bit Hadamard-folded), `ornith9b` (Q8_0), `marlin4b-mtp` and `marlin9b-mtp` (INT4 with a borrowed MTP head), `marlin4b` and `marlin9b` (Q4_K_M).
 * **Execution**: Weights memory-mapped. Supports Steel GEMM/GEMV prefill kernels, native MTP speculative verification, and optional deepstack vision tower.
 
 ---

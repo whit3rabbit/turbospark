@@ -52,18 +52,20 @@ fn the_mtp_install_outranks_the_headless_qwen38_where_both_fit() {
 #[test]
 fn the_measured_rows_lead_on_the_machine_they_were_measured_on() {
     let out = ranked(&m4_max(), 4096);
-    let leaders: Vec<&str> = out
+    let gemma = out
         .iter()
-        .take(4)
-        .map(|r| match &r.origin {
-            Origin::Catalog(a) => a.as_str(),
-            _ => unreachable!("no discovery in this arm"),
-        })
-        .collect();
-    assert!(
-        leaders.contains(&"gemma4"),
-        "gemma4 should lead on this machine, got {leaders:?}"
-    );
+        .position(|r| matches!(&r.origin, Origin::Catalog(a) if a == "gemma4"))
+        .expect("gemma4 is ranked");
+    // Not a fixed place in the list: rows with frozen evidence order by
+    // speed, so a smaller verified model may rank above it.
+    for r in &out[..=gemma] {
+        assert_eq!(
+            (r.evidence, r.fit.counted_source),
+            (Evidence::Verified, CountedSource::Measured),
+            "{:?} ranks above gemma4 without frozen evidence",
+            r.origin
+        );
+    }
     for r in out.iter().take(4) {
         assert_eq!(r.evidence, Evidence::Verified);
         assert_eq!(r.fit.counted_source, CountedSource::Measured);

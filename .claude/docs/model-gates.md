@@ -203,6 +203,12 @@ TURBOSPARK_ORNITH9B_INSTALL_DIR=~/models/ornith9b.gturbo \
   cargo test -p turbospark-bench --test ornith9b_memory_oracle --release -- --ignored --nocapture
 TURBOSPARK_ORNITH35B_INSTALL_DIR=~/models/ornith35b.gturbo \
   cargo test -p turbospark-bench --test ornith35b_quality_gate --release -- --ignored --nocapture
+# Marlin: one target pair for four rows. Set exactly ONE of MARLIN4B, MARLIN9B,
+# MARLIN4B_MTP, MARLIN9B_MTP per process.
+TURBOSPARK_MARLIN4B_MTP_INSTALL_DIR=~/.turbospark/models/text/marlin4b-mtp.gturbo \
+  cargo test -p turbospark-bench --test marlin_quality_gate --release -- --ignored --nocapture
+TURBOSPARK_MARLIN4B_MTP_INSTALL_DIR=~/.turbospark/models/text/marlin4b-mtp.gturbo \
+  cargo test -p turbospark-bench --test marlin_memory_oracle --release -- --ignored --nocapture
 TURBOSPARK_ORNITH35B_INSTALL_DIR=~/models/ornith35b.gturbo \
   cargo test -p turbospark-bench --test ornith35b_memory_oracle --release -- --ignored --nocapture
 

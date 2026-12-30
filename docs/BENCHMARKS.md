@@ -228,6 +228,10 @@ run-to-run variation.
 | Mistral 7B, Q4_K_M | 4.1 GB | 8,192 | 1,201 - 1,203 MiB | 1,300 | 16.3 - 30.4 | no, dense |
 | LFM3-1.7B, MLX INT4 (`lfm3`) | 0.97 GB | 8,192 | 342 - 351 MiB | 420 | 67.8 - 198.1 | no, dense hybrid |
 | LFM3-1.7B, Q8_0 (`lfm3`) | 1.8 GB | 8,192 | 344 - 350 MiB | 420 | 84.1 - 94.7 | no, dense hybrid |
+| Marlin 4B, MLX INT4 + MTP head (`marlin4b-mtp`) | 2.5 GB | 4,096 | 548 - 549 MiB speculating, 451 - 460 plain | 600 | 122.5 - 131.8 speculating, 96.1 - 100.5 plain | no, dense |
+| Marlin 9B, MLX INT4 + MTP head (`marlin9b-mtp`) | 5.2 GB | 4,096 | 548 - 552 MiB speculating, 451 - 457 plain | 600 | 81.9 - 86.5 speculating, 59.5 - 63.6 plain | no, dense |
+| Marlin 4B, Q4_K_M (`marlin4b`) | 2.9 GB | 4,096 | 451 - 456 MiB | 520 | 58.3 - 63.9 | no, dense |
+| Marlin 9B, Q4_K_M (`marlin9b`) | 5.9 GB | 4,096 | 451 - 455 MiB | 520 | 37.7 - 39.8 | no, dense |
 | **Ternary-Bonsai-27B, MLX 2-bit** | 7.6 GB | 4,096 | **657.8 - 661.6 MiB** | 750 | 12.5 - 13.9 | **no, dense** |
 | Bonsai-27B, MLX 1-bit | 3.9 GB | -- | not measured | -- | ~18.3 | no, dense |
 | Qwen3.8-Flash-Next REAP-288, MLX INT4 (`qwen4_exp`) | 68 GB | **2,048** | 2,503 - 2,509 MiB | 3,000 | 6.870 - 7.530 | yes, 288 experts (top-10) |
@@ -2821,3 +2825,51 @@ unchanged (so the llama.cpp match above stands), sampled `6e5a9eb1` ->
 `e458a1a3`; two fresh processes agreed, and the old values reproduce under
 `TURBOSPARK_ATTN_DECODE_KERNEL=barrier`. Details in
 `crates/bench/tests/lfm3_q8_quality_gate.rs`.
+
+## Marlin 4B and 9B (`qwen35`)
+
+`SimeronAI/Marlin-4B` @ `92fcf688` and `SimeronAI/Marlin-9B` @ `b745e56c`,
+Apple M4 Max, AC, release, 4,096 context, 2026-12-30. The `-mtp` installs are
+INT4 group 64, quantized during the install from the BF16 weights, with the MTP
+head of `Qwen/Qwen3.5-4B` @ `851bf6e8` or `Qwen/Qwen3.5-9B` @ `c2022362`.
+
+```sh
+TURBOSPARK_MARLIN4B_MTP_INSTALL_DIR=~/.turbospark/models/text/marlin4b-mtp.gturbo \
+  cargo test -p turbospark-bench --test marlin_quality_gate --release -- --ignored --nocapture
+TURBOSPARK_MARLIN4B_MTP_INSTALL_DIR=~/.turbospark/models/text/marlin4b-mtp.gturbo \
+  cargo test -p turbospark-bench --test marlin_memory_oracle --release -- --ignored --nocapture
+```
+
+| Reading | `marlin4b-mtp` | `marlin9b-mtp` | `marlin4b` | `marlin9b` |
+| --- | ---: | ---: | ---: | ---: |
+| Reference perplexity | 10.7101 | 8.2605 | 10.1474 | 7.8321 |
+| Greedy digest | `c2a9271b` | `ea6ee934` | `99324db0` | `671c2e32` |
+| Sampled digest | `d8b3c6ed` | `8342759a` | `e6980215` | `8f3564dd` |
+| Decode, no speculation (tok/s) | 96.1 - 100.5 | 59.5 - 63.6 | 58.3 - 63.9 | 37.7 - 39.8 |
+| Decode, MTP block 2 (tok/s) | 122.5 - 131.8 | 81.9 - 86.5 | - | - |
+| 2,940-token prompt | 3.3 s | 5.5 - 5.8 s | 36.6 - 37.4 s | 65.1 - 65.4 s |
+
+- **Same bytes, other engine.** The GGUFs against llama.cpp build 13368 on
+  Metal: 0.000091 (4B) and 0.000099 (9B) mean nats at 99.5% and 99.7% top-1.
+  llama.cpp's own floors are 0.00041 and 0.00027 (shape), 0.0022 and 0.0062
+  (backend). `marlin4b-mtp` against an mlx-lm 0.32.2 conversion of the same
+  weights: 0.00062 at 98.4%, under mlx-lm's own shape floor of 0.0012. mlx-lm
+  refuses `qwen3_5_text`, so its config was wrapped as `qwen3_5` for that run.
+  The 9B MLX install has no such check.
+- **MTP depth 2 is the one to use, and `auto` picks it.** tslab against plain
+  decode (medium-review, 256 tokens, 3 clean pairs, null floor under 0.4%): 4B
+  +10.3%, -5.0%, -30.7% at depths 2, 3 and 4; 9B +24.0%, +8.7%, -18.5%. Ledger
+  sweeps `1798646526841-906-47` and `1798646829529-49875-55`. The ranges in the
+  table are not that comparison: the speculating runs are greedy and the plain
+  ones use the protocol's sampling, so they write different text.
+- **A borrowed head drafts well.** Marlin kept 1.66 (4B) and 1.77 (9B) of every
+  2 drafts from the head of the model it was tuned from, and
+  `mtp_generation_gate` is lossless at blocks 2 and 4 on both.
+- **The GGUF rows read a prompt one token at a time.** The memory oracle's own
+  prefill is sequential on every install too, so its 23 s and 39-50 s on the
+  `-mtp` rows are not what a user sees. The prompt row above is
+  `turbospark-bench` for the `-mtp` installs.
+- **The peaks exclude the mapped weights**, as on every dense install.
+- **Discarded readings.** A second pass ran beside other work (load average up to
+  26) and read 10-25% slower. Its digests and perplexities still matched, and its
+  timings were retaken.
