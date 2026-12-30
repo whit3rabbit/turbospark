@@ -133,6 +133,32 @@ final class ComputerUseHelperProtocolTests: XCTestCase {
         let resumed = await port.resumed
         XCTAssertEqual(resumed, 1)
     }
+
+    // MARK: - Stop gate
+
+    /// The helper asks before and after it waits for the target app, so a
+    /// Stop that lands in between must refuse the second ask.
+    func testStopBetweenTheTwoChecksRefusesInput() {
+        var gate = ComputerUseStopGate()
+        XCTAssertTrue(gate.mayPostInput())
+        gate.stop()
+        XCTAssertFalse(gate.mayPostInput())
+        XCTAssertTrue(gate.isStopped)
+        gate.resume()
+        XCTAssertTrue(gate.mayPostInput())
+    }
+
+    func testEscapeCountsFromTheFirstCheckAndOnlyForItsWindow() {
+        var gate = ComputerUseStopGate()
+        let start = Date(timeIntervalSince1970: 1_000)
+        XCTAssertFalse(gate.escapeStops(at: start), "the agent has not acted")
+        XCTAssertTrue(gate.mayPostInput(at: start))
+        XCTAssertTrue(gate.escapeStops(at: start.addingTimeInterval(1)))
+        XCTAssertFalse(gate.escapeStops(at: start.addingTimeInterval(10)))
+        gate.stop()
+        XCTAssertFalse(gate.mayPostInput(at: start.addingTimeInterval(20)))
+        XCTAssertFalse(gate.escapeStops(at: start.addingTimeInterval(21)), "a refusal is not activity")
+    }
 }
 
 private actor StoppedPort: ComputerUseControlPort {

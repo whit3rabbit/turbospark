@@ -53,6 +53,9 @@ when this file gets updated relative to the version bump and the tag.
   through a joined, shortened or quoted flag (`sort -oout.txt`).
 - A hook's `if` pattern works on file tools: `Read(*.ts)` and `Edit(src/**)` used
   to be skipped silently. Hooks that never ran because of this start to run.
+- Computer use: Stop or Escape while the target app comes to the front blocks
+  the input that was waiting. The helper app changed, so macOS asks for its
+  Accessibility and Screen Recording access once more.
 
 ## [0.19.0] - 2026-12-24
 
