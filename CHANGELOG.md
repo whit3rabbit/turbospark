@@ -47,6 +47,8 @@ when this file gets updated relative to the version bump and the tag.
 - The remaining time of a resumed download uses the current speed, and it and
   the install warnings are translated. The menu bar's About panel shows the ACE
   Music credit.
+- Protect Profile no longer locks you out when one stored file is damaged. A
+  profile already locked this way opens with its passphrase.
 
 ## [0.19.0] - 2026-12-24
 
