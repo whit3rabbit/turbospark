@@ -156,7 +156,7 @@
           "chat_template.json"
         ]
       },
-      "download_bytes": 1655000000,
+      "download_bytes": 2451214926,
       "install_bytes": 1672838368,
       "status": "runs",
       "gates": [
@@ -203,7 +203,7 @@
       "source": {
         "kind": "mlx",
         "repo": "Xylolabs/Unlimited-SVG-MLX-4bit",
-        "revision": "020c7dc41b7843b4e2b2a7c9ad3ac73e8aca1882",
+        "revision": "e6b55f74a3ffb26fd84a6e415e0f4906664e56fe",
         "file": null
       },
       "sidecars": {
@@ -230,7 +230,7 @@
       "source": {
         "kind": "mlx",
         "repo": "Xylolabs/Unlimited-SVG-MLX-4bit",
-        "revision": "020c7dc41b7843b4e2b2a7c9ad3ac73e8aca1882",
+        "revision": "e6b55f74a3ffb26fd84a6e415e0f4906664e56fe",
         "file": null
       },
       "sidecars": {
@@ -242,7 +242,7 @@
         ]
       },
       "vision_base_size": 2048,
-      "download_bytes": 2710778485,
+      "download_bytes": 802744320,
       "install_bytes": 801826760,
       "status": "runs",
       "gates": [],

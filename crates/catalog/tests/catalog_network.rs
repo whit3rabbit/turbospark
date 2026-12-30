@@ -196,6 +196,17 @@ fn every_row_still_names_files_that_exist_at_the_size_it_records() {
                     .files
                     .iter()
                     .filter(|want| !have.iter().any(|h| h == *want))
+                    // Some repositories nest this one in another file, which
+                    // the installer handles. Ask it instead of the listing.
+                    .filter(|want| {
+                        *want != "preprocessor_config.json"
+                            || turbospark_catalog::fetch_preprocessor_config(
+                                &client,
+                                &sidecars,
+                                entry.kind == turbospark_catalog::EntryKind::VisionTower,
+                            )
+                            .is_err()
+                    })
                     .collect();
                 eprintln!(
                     "  sidecars  {} in {sidecars}{}",
