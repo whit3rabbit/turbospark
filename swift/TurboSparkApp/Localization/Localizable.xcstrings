@@ -739940,6 +739940,792 @@
           }
         }
       }
+    },
+    "This needs up to %@ temporarily and there is %@ free. Verified download ranges are kept until the install passes verification, then removed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يحتاج هذا إلى ما يصل إلى %@ مؤقتًا، والمساحة الخالية هي %@. تُحفَظ نطاقات التنزيل التي تم التحقق منها إلى أن يجتاز التثبيت التحقق، ثم تُزال."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dafür werden vorübergehend bis zu %@ benötigt, und %@ sind frei. Geprüfte Download-Bereiche bleiben erhalten, bis die Installation die Prüfung besteht, und werden dann entfernt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This needs up to %@ temporarily and there is %@ free. Verified download ranges are kept until the install passes verification, then removed."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esto necesita hasta %@ temporalmente y hay %@ libres. Los rangos de descarga verificados se conservan hasta que la instalación supera la verificación y luego se eliminan."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cela nécessite temporairement jusqu'à %@, et %@ sont libres. Les plages de téléchargement vérifiées sont conservées jusqu'à la réussite de la vérification de l'installation, puis supprimées."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הפעולה דורשת עד %@ באופן זמני, ויש %@ פנויים. טווחי ההורדה שאומתו נשמרים עד שההתקנה עוברת אימות, ואז הם מוסרים."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इसके लिए अस्थायी रूप से %@ तक की ज़रूरत है और %@ खाली है। सत्यापित डाउनलोड रेंज तब तक रखी जाती हैं जब तक इंस्टॉलेशन सत्यापन पास नहीं कर लेता, फिर उन्हें हटा दिया जाता है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ini membutuhkan hingga %@ untuk sementara dan tersedia %@. Rentang unduhan yang telah diverifikasi disimpan hingga pemasangan lulus verifikasi, lalu dihapus."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Servono temporaneamente fino a %@ e ci sono %@ liberi. Gli intervalli di download verificati vengono conservati finché l'installazione non supera la verifica, poi vengono rimossi."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一時的に最大 %@ が必要で、空き容量は %@ です。検証済みのダウンロード範囲は、インストールが検証に合格するまで保持され、その後削除されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "일시적으로 최대 %@이(가) 필요하며 남은 공간은 %@입니다. 검증된 다운로드 범위는 설치가 검증을 통과할 때까지 보관된 후 삭제됩니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hiervoor is tijdelijk tot %@ nodig en er is %@ vrij. Geverifieerde downloadbereiken blijven bewaard totdat de installatie de verificatie doorstaat en worden dan verwijderd."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Potrzeba na to tymczasowo do %@, a wolne jest %@. Zweryfikowane zakresy pobierania są przechowywane, dopóki instalacja nie przejdzie weryfikacji, a następnie usuwane."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Isto precisa de até %@ temporariamente e há %@ livres. Os intervalos de download verificados são mantidos até a instalação passar na verificação e depois são removidos."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Временно требуется до %@, а свободно %@. Проверенные диапазоны загрузки хранятся, пока установка не пройдёт проверку, после чего удаляются."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detta behöver tillfälligt upp till %@ och %@ är ledigt. Verifierade nedladdningsintervall behålls tills installationen klarar verifieringen och tas sedan bort."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bunun için geçici olarak %@ kadar alan gerekiyor ve %@ boş alan var. Doğrulanmış indirme aralıkları, kurulum doğrulamayı geçene kadar tutulur, sonra kaldırılır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для цього тимчасово потрібно до %@, а вільно %@. Перевірені діапазони завантаження зберігаються, доки встановлення не пройде перевірку, після чого видаляються."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Việc này cần tạm thời tối đa %@ và còn trống %@. Các phạm vi tải xuống đã xác minh được giữ lại cho đến khi bản cài đặt vượt qua bước xác minh, rồi sẽ bị xóa."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这需要临时占用最多 %@，目前有 %@ 可用空间。已验证的下载片段会保留到安装通过验证，然后被移除。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這需要暫時佔用最多 %@，目前有 %@ 可用空間。已驗證的下載片段會保留到安裝通過驗證，然後被移除。"
+          }
+        }
+      }
+    },
+    "What the engine allocates for this model does not fit in memory. The KV cache and the expert streamer both allocate up front, so it would fail to load rather than run slowly.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ما يخصصه المحرك لهذا النموذج لا تتسع له الذاكرة. تُخصَّص ذاكرة KV المؤقتة وأداة بث الخبراء مسبقًا، لذا سيفشل التحميل بدلاً من أن يعمل ببطء."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Was die Engine für dieses Modell reserviert, passt nicht in den Speicher. Der KV-Cache und der Experten-Streamer reservieren beide vorab, daher würde das Laden fehlschlagen, statt langsam zu laufen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What the engine allocates for this model does not fit in memory. The KV cache and the expert streamer both allocate up front, so it would fail to load rather than run slowly."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lo que el motor asigna para este modelo no cabe en la memoria. La caché KV y el transmisor de expertos asignan memoria por adelantado, así que fallaría al cargar en lugar de funcionar con lentitud."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce que le moteur alloue pour ce modèle ne tient pas en mémoire. Le cache KV et le module de streaming des experts allouent tous deux dès le départ : le chargement échouerait au lieu d'être simplement lent."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מה שהמנוע מקצה עבור המודל הזה לא נכנס בזיכרון. מטמון ה-KV ומזרים המומחים מקצים זיכרון מראש, ולכן הטעינה תיכשל במקום שהמודל ירוץ לאט."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इंजन इस मॉडल के लिए जितनी मेमोरी आवंटित करता है, वह मेमोरी में नहीं समाती। KV कैश और एक्सपर्ट स्ट्रीमर दोनों पहले से मेमोरी आवंटित करते हैं, इसलिए यह धीमा चलने के बजाय लोड होने में विफल होगा।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memori yang dialokasikan mesin untuk model ini tidak muat. Cache KV dan streamer expert sama-sama mengalokasikan di awal, sehingga model akan gagal dimuat, bukan berjalan lambat."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ciò che il motore alloca per questo modello non entra in memoria. La cache KV e lo streamer degli esperti allocano entrambi in anticipo, quindi il caricamento fallirebbe invece di procedere lentamente."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "エンジンがこのモデルに割り当てる量はメモリに収まりません。KV キャッシュとエキスパートストリーマーはどちらも事前に割り当てるため、遅くなるのではなく読み込みに失敗します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "엔진이 이 모델에 할당하는 양이 메모리에 들어가지 않습니다. KV 캐시와 전문가 스트리머가 모두 미리 할당하므로 느리게 실행되는 것이 아니라 로드에 실패합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wat de engine voor dit model toewijst, past niet in het geheugen. De KV-cache en de expertstreamer wijzen allebei vooraf geheugen toe, dus het laden zou mislukken in plaats van traag te werken."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To, co silnik przydziela dla tego modelu, nie mieści się w pamięci. Pamięć podręczna KV i moduł strumieniowania ekspertów przydzielają pamięć z góry, więc ładowanie nie powiodłoby się, zamiast działać wolno."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O que o mecanismo aloca para este modelo não cabe na memória. O cache KV e o streamer de especialistas alocam tudo antecipadamente, então o carregamento falharia em vez de ficar lento."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "То, что движок выделяет для этой модели, не помещается в память. KV-кэш и модуль потоковой загрузки экспертов выделяют память заранее, поэтому модель не загрузится, а не будет работать медленно."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det som motorn allokerar för den här modellen får inte plats i minnet. KV-cachen och expertströmmaren allokerar båda i förväg, så inläsningen skulle misslyckas i stället för att gå långsamt."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Motorun bu model için ayırdığı alan belleğe sığmıyor. KV önbelleği ve uzman akışı belleği baştan ayırır, bu yüzden model yavaş çalışmak yerine yüklenemez."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Те, що рушій виділяє для цієї моделі, не вміщується в пам'ять. KV-кеш і модуль потокового завантаження експертів виділяють пам'ять заздалегідь, тож модель не завантажиться, а не працюватиме повільно."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phần bộ nhớ mà công cụ cấp phát cho mô hình này không vừa. Bộ nhớ đệm KV và bộ truyền phát chuyên gia đều cấp phát trước, nên mô hình sẽ không tải được thay vì chạy chậm."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "引擎为此模型分配的内存放不下。KV 缓存和专家流式加载器都会预先分配内存，因此模型会加载失败，而不是运行缓慢。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "引擎為此模型配置的記憶體放不下。KV 快取和專家串流載入器都會預先配置記憶體，因此模型會載入失敗，而不是執行緩慢。"
+          }
+        }
+      }
+    },
+    "This fits with under ten percent to spare. It will run, and anything else on this machine competes with it for memory.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يتسع هذا مع هامش يقل عن عشرة بالمائة. سيعمل، لكن أي شيء آخر على هذا الجهاز سينافسه على الذاكرة."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das passt mit weniger als zehn Prozent Reserve. Es läuft, aber alles andere auf diesem Mac konkurriert mit ihm um Speicher."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This fits with under ten percent to spare. It will run, and anything else on this machine competes with it for memory."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esto cabe con menos de un diez por ciento de margen. Funcionará, pero todo lo demás en este equipo competirá con él por la memoria."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cela tient avec moins de dix pour cent de marge. Le modèle fonctionnera, mais tout le reste sur cette machine lui disputera la mémoire."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "זה נכנס עם פחות מעשרה אחוזים של מרווח. המודל ירוץ, וכל דבר אחר במחשב הזה יתחרה בו על הזיכרון."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "यह दस प्रतिशत से कम गुंजाइश के साथ समाता है। यह चलेगा, और इस मशीन पर बाकी सब कुछ मेमोरी के लिए इससे प्रतिस्पर्धा करेगा।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ini muat dengan sisa kurang dari sepuluh persen. Model akan berjalan, dan semua hal lain di mesin ini bersaing dengannya untuk memori."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ci sta con meno del dieci per cento di margine. Funzionerà, ma tutto il resto su questo computer gli contenderà la memoria."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "余裕が 10 パーセント未満の状態で収まります。動作はしますが、このマシン上の他のすべてとメモリを奪い合います。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "여유 공간이 10퍼센트 미만인 상태로 들어갑니다. 실행은 되지만 이 컴퓨터의 다른 모든 작업과 메모리를 두고 경쟁합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dit past met minder dan tien procent speling. Het werkt, maar al het andere op deze machine concurreert ermee om geheugen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To mieści się z zapasem poniżej dziesięciu procent. Będzie działać, ale wszystko inne na tym komputerze konkuruje z nim o pamięć."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Isto cabe com menos de dez por cento de folga. Vai funcionar, mas todo o resto nesta máquina disputará memória com ele."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Помещается с запасом менее десяти процентов. Модель будет работать, но всё остальное на этом компьютере будет конкурировать с ней за память."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detta får plats med mindre än tio procents marginal. Det fungerar, men allt annat på den här datorn konkurrerar med det om minnet."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu, yüzde ondan az boşlukla sığıyor. Çalışır, ancak bu makinedeki diğer her şey bellek için onunla yarışır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Це вміщується із запасом менше десяти відсотків. Модель працюватиме, але все інше на цьому комп'ютері конкуруватиме з нею за пам'ять."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mô hình này vừa với chưa đến mười phần trăm dư ra. Nó sẽ chạy, và mọi thứ khác trên máy này sẽ tranh bộ nhớ với nó."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以容纳，但余量不足百分之十。它能运行，但这台机器上的其他程序都会与它争用内存。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以容納，但餘裕不足百分之十。它能執行，但這台機器上的其他程式都會與它爭用記憶體。"
+          }
+        }
+      }
+    },
+    "about %llds remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يتبقى نحو %lld ث"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "noch etwa %lld s"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "about %llds remaining"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "quedan unos %lld s"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "environ %lld s restantes"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "נותרו בערך %lld שנ׳"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "लगभग %lld से. शेष"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sekitar %lld dtk lagi"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "circa %lld s rimanenti"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "残り約 %lld 秒"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "약 %lld초 남음"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "nog ongeveer %lld s"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pozostało około %lld s"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cerca de %lld s restantes"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "осталось около %lld с"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cirka %lld s kvar"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "yaklaşık %lld sn kaldı"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "залишилося близько %lld с"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "còn khoảng %lld giây"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩余约 %lld 秒"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩餘約 %lld 秒"
+          }
+        }
+      }
+    },
+    "about %lldm remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يتبقى نحو %lld د"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "noch etwa %lld min"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "about %lldm remaining"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "quedan unos %lld min"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "environ %lld min restantes"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "נותרו בערך %lld דק׳"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "लगभग %lld मि. शेष"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sekitar %lld mnt lagi"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "circa %lld min rimanenti"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "残り約 %lld 分"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "약 %lld분 남음"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "nog ongeveer %lld min"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pozostało około %lld min"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cerca de %lld min restantes"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "осталось около %lld мин"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cirka %lld min kvar"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "yaklaşık %lld dk kaldı"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "залишилося близько %lld хв"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "còn khoảng %lld phút"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩余约 %lld 分钟"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩餘約 %lld 分鐘"
+          }
+        }
+      }
+    },
+    "about %lldh %lldm remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يتبقى نحو %lld س %lld د"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "noch etwa %lld h %lld min"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "about %lldh %lldm remaining"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "quedan unos %lld h %lld min"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "environ %lld h %lld min restantes"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "נותרו בערך %lld שע׳ %lld דק׳"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "लगभग %lld घं. %lld मि. शेष"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sekitar %lld j %lld mnt lagi"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "circa %lld h %lld min rimanenti"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "残り約 %lld 時間 %lld 分"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "약 %lld시간 %lld분 남음"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "nog ongeveer %lld u %lld min"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pozostało około %lld godz. %lld min"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cerca de %lld h %lld min restantes"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "осталось около %lld ч %lld мин"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cirka %lld h %lld min kvar"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "yaklaşık %lld sa %lld dk kaldı"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "залишилося близько %lld год %lld хв"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "còn khoảng %lld giờ %lld phút"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩余约 %lld 小时 %lld 分钟"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩餘約 %lld 小時 %lld 分鐘"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

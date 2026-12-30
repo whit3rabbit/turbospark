@@ -29,7 +29,7 @@ public struct ServerMenuBarView: View {
         Divider()
         Button {
             NSApp.activate(ignoringOtherApps: true)
-            NSApp.orderFrontStandardAboutPanel(nil)
+            ACEMusicAttribution.showAboutPanel()
         } label: { Text("About TurboSpark", bundle: .module) }
     }
 

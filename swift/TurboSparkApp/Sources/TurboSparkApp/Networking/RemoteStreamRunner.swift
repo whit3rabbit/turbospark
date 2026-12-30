@@ -135,10 +135,14 @@ struct RemoteStreamRunner: Sendable {
         client: any RemoteFamilyClient, baseURL: URL, key: String, model: String?
     ) async throws {
         let listURL = RemoteEndpointPolicy.endpoint(base: baseURL, family: client.family, probe: true)
+        // `stream` has the watchdog; this call has only the transport's timeout.
+        let listRequest = { (url: URL) -> RemoteHTTPRequest in
+            var request = client.buildProbeRequest(endpoint: url, key: key)
+            request.idleTimeout = limits.firstByteTimeout
+            return request
+        }
         do {
-            let response = try await open(
-                client.buildProbeRequest(endpoint: listURL, key: key),
-                rebuild: { client.buildProbeRequest(endpoint: $0, key: key) }, key: key)
+            let response = try await open(listRequest(listURL), rebuild: listRequest, key: key)
             try await requireSuccess(response, key: key)
             return
         } catch let error as RemoteProviderError {

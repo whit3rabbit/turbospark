@@ -219,4 +219,53 @@ final class HookDecisionRoutingTests: XCTestCase {
         // The tool must NOT have executed.
         XCTAssertEqual(appModel.chats.first(where: { $0.id == chat.id })?.messages.first?.toolResults, [])
     }
+
+    /// Stop pressed while a slow hook runs: its `allow` must not run the
+    /// call, and its `ask` must not put a card up for a stopped turn.
+    @MainActor
+    func testACallDoesNotRunOrAskAfterStopDuringItsHook() async throws {
+        for behavior in ["allow", "ask"] {
+            let appModel = AppModel()
+            let chat = AppChat(title: "stop chat")
+            appModel.chats = [chat]
+            appModel.selectedChatID = chat.id
+            let started = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let ran = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer {
+                try? FileManager.default.removeItem(at: started)
+                try? FileManager.default.removeItem(at: ran)
+            }
+            let store = AppHookStore.shared
+            let hook = AppHookCommand(
+                name: "Slow \(behavior)", event: .preToolUse, type: .command,
+                command: "touch '\(started.path)'; sleep 1; echo '{\"permissionDecision\":\"\(behavior)\"}'",
+                matcher: "run_command", sourceType: .custom)
+            store.addCustomHook(hook)
+            defer { store.deleteCustomHook(id: hook.id) }
+            let call = AppToolCall(
+                name: "run_command", arguments: ["command": "touch '\(ran.path)'"], category: .terminal)
+            let project = AppProject(
+                name: "p", rootDirectoryPath: "/tmp",
+                permissions: AppProjectPermissions.preset(for: .permissive))
+            let result = try makeGenerationResult()
+            appModel.generating = true
+
+            let turn = Task {
+                await appModel.handleExtractedToolCall(
+                    call, fullContent: "running", reasoning: "", result: result,
+                    currentStep: 0, chatID: chat.id, project: project)
+            }
+            for _ in 0..<200 where !FileManager.default.fileExists(atPath: started.path) {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: started.path), "Precondition: the hook runs.")
+            appModel.isCancellationPending = true
+            await turn.value
+
+            XCTAssertNil(appModel.pendingToolCall, behavior)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: ran.path), "\(behavior): the call ran")
+            XCTAssertEqual(
+                appModel.chats[0].messages.flatMap(\.toolCalls).first?.status, .denied, behavior)
+        }
+    }
 }

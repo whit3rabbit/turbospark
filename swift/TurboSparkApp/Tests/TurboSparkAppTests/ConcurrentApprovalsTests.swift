@@ -498,4 +498,116 @@ final class ConcurrentApprovalsTests: XCTestCase {
         XCTAssertFalse(AppModel.startsWithoutComposer("   "))
         XCTAssertTrue(AppModel.startsWithoutComposer("explain this"))
     }
+
+    // MARK: - Cards and tasks that outlive a chat switch
+
+    /// Holds its verdict until released, like a slow classifier model.
+    private actor HeldClassifier: ToolCallClassifying {
+        private var waiting: CheckedContinuation<Void, Never>?
+        var isWaiting: Bool { waiting != nil }
+        func release() { waiting?.resume(); waiting = nil }
+        func classify(_ request: ClassifierRequest) async -> ClassifierVerdict {
+            await withCheckedContinuation { waiting = $0 }
+            return .unavailable(reason: "no verdict")
+        }
+    }
+
+    func testACardRaisedAfterTheUserLeftItsChatParksThere() async {
+        let p = makeProject(
+            "alpha", permissions: AppProjectPermissions(mode: .agentAuto, terminal: .ask))
+        let a = makeChat("A", in: p), b = makeChat("B", in: p)
+        model.selectedProjectID = p.id
+        model.selectedChatID = a.id
+        let classifier = HeldClassifier()
+        model.agentModeClassifierOverride = classifier
+        model.generating = true
+        model.claimLane(for: a.id)
+        let call = AppToolCall(
+            name: "run_command", arguments: ["command": "./deploy.sh"], category: .terminal)
+
+        let turn = Task { await propose(call, in: a, project: p) }
+        for _ in 0..<200 {
+            if await classifier.isWaiting { break }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        model.selectChat(id: b.id)
+        await classifier.release()
+        await turn.value
+
+        XCTAssertNil(model.pendingToolCall, "B's screen must not show A's card.")
+        XCTAssertNotNil(model.parkedApprovals[a.id])
+        model.generating = false
+        model.selectChat(id: a.id)
+        XCTAssertEqual(model.pendingToolCall?.id, call.id)
+    }
+
+    func testDeletingTheOpenChatBringsBackTheNextChatsCard() async {
+        let p = makeProject("alpha")
+        let a = makeChat("A", in: p), b = makeChat("B", in: p)
+        model.chats = [a, b]
+        model.selectedProjectID = p.id
+        model.selectedChatID = a.id
+        let call = askCall()
+        await propose(call, in: a, project: p)
+        model.selectChat(id: b.id)
+        XCTAssertNotNil(model.parkedApprovals[a.id], "Precondition: A waits.")
+
+        model.deleteChat(id: b.id)
+
+        XCTAssertEqual(model.selectedChatID, a.id)
+        XCTAssertEqual(model.pendingToolCall?.id, call.id, "Nothing else would ever restore it.")
+    }
+
+    func testStopCanReachAToolTaskTheTurnTailStarted() async {
+        let p = makeProject("alpha")
+        let a = makeChat("A", in: p), b = makeChat("B", in: p)
+        model.selectedProjectID = p.id
+        // A leaves a proposal behind while the user is in B.
+        model.selectedChatID = a.id
+        model.generating = true
+        model.claimLane(for: a.id)
+        model.selectChat(id: b.id)
+        await model.handleExtractedToolCalls(
+            [askCall()], fullContent: "reply", reasoning: "", result: result(),
+            currentStep: 0, chatID: a.id, project: p)
+        XCTAssertNotNil(model.deferredToolProposals[a.id])
+        model.generating = false
+        // B's approved call runs, and the user opens A meanwhile.
+        let call = askCall()
+        await propose(call, in: b, project: p)
+        model.approvePendingToolCall(id: call.id)
+        let first = model.toolExecutionTask
+        XCTAssertNotNil(first)
+        model.selectChat(id: a.id)
+        await first?.value
+
+        XCTAssertNil(model.deferredToolProposals[a.id], "B's tail replayed A's proposal.")
+        XCTAssertEqual(
+            model.toolExecutionTask != nil, model.generating,
+            "While the replay runs, Stop needs its task.")
+        await model.toolExecutionTask?.value
+        XCTAssertNotNil(model.pendingToolCall)
+    }
+
+    func testABackgroundChatsFirstPromptStartsOnItsRemoteModelAndNamesTheChat() async {
+        let a = makeChat("A", in: nil), b = makeChat("B", in: nil)
+        let c = makeChat("New Chat", in: nil)
+        model.selectedChatID = a.id
+        model.generating = true
+        model.claimLane(for: a.id)
+        model.selectChat(id: b.id)
+        model.remoteSelections[c.id] = RemoteModelSelection(providerID: UUID(), modelID: "m")
+        model.pendingUserMessages[c.id] = [QueuedUserPrompt(text: "explain the tides")]
+        model.noteParkedWork(chatID: c.id)
+
+        model.generating = false
+        model.admitParkedWork()
+        XCTAssertTrue(model.submitting, "The chat's own remote model answers it.")
+        await model.submissionTask?.value
+
+        let row = model.chats.first { $0.id == c.id }!
+        XCTAssertTrue(row.titleGenerationAttempted)
+        XCTAssertEqual(row.title.lowercased(), "explain the tides")
+        await model.runTask?.value
+    }
 }

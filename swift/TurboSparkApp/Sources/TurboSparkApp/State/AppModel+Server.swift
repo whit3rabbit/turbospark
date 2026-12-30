@@ -333,8 +333,8 @@ extension AppModel {
         }
         // `server.stop()` would wait on the lock the attach holds, on the
         // main thread. The attach applies this when it returns.
-        if serverEmbeddingAttachInFlight {
-            serverStopAfterEmbeddingAttach = true
+        if serverAttachHoldsLock {
+            serverStopAfterAttach = true
             return
         }
         stopServerPolling()
@@ -369,9 +369,9 @@ extension AppModel {
             serverInfoErrorReported = false
             return
         }
-        // Keep the last snapshot while an embedding attach holds the
+        // Keep the last snapshot while an embedding or audio attach holds the
         // server's lock; the attach refreshes when it returns.
-        if serverEmbeddingAttachInFlight { return }
+        if serverAttachHoldsLock { return }
         do {
             serverInfo = try server.info()
             serverInfoErrorReported = false
@@ -476,9 +476,9 @@ extension AppModel {
     }
 
     private func pollServerOnce() {
-        // Every call below takes the server's lock, which an embedding
+        // Every call below takes the server's lock, which an embedding or audio
         // attach holds for as long as its model takes to load.
-        guard let server, !serverEmbeddingAttachInFlight else { return }
+        guard let server, !serverAttachHoldsLock else { return }
         handleServerImageEvents(server)
         handleServerSpeechEvents(server)
         ingestServerEvents(server.poll(max: 256))

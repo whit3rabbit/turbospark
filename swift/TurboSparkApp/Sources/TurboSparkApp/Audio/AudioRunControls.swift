@@ -38,7 +38,7 @@ struct AudioRunControls<Actions: View>: View {
     private var runBlockedReason: Text? {
         guard !controller.canRun else { return nil }
         if controller.hasRecordingActivity { return Text("Recording", bundle: .module) }
-        if controller.isBusy { return Text("Wait for the current generation or model load to finish.", bundle: .module) }
+        if controller.isBusy || (controller.isModelLoading && !controller.usesSystemVoice) { return Text("Wait for the current generation or model load to finish.", bundle: .module) }
         if controller.importTask != nil { return Text("Importing audio", bundle: .module) }
         // The system voice needs no model, so only the script can be missing.
         if controller.usesSystemVoice { return Text("Write a script to generate speech.", bundle: .module) }

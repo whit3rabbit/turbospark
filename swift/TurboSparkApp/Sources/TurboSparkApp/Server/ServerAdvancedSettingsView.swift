@@ -235,7 +235,12 @@ struct ServerAdvancedSettingsView: View {
         }
     }
 
-    /// The model argument is the first model the IN-APP server serves,
+    /// An agent needs a text model: a served speech model cannot answer it.
+    static func agentModelArgument(_ rows: [ServerModelRow]) -> String? {
+        rows.first { !$0.isAudioModel }?.displayName
+    }
+
+    /// The model argument is the first text model the IN-APP server serves,
     /// under its catalog alias when one exists; with nothing served the
     /// flag is omitted and the CLI connects to whatever the daemon is
     /// already serving (or refuses, saying so, when none runs). The pinned
@@ -244,7 +249,7 @@ struct ServerAdvancedSettingsView: View {
     /// `ServerDaemonLaunch`.
     private func launchAgent(_ agent: String) {
         guard let cli = cliURL else { return }
-        let modelArgument = model.serverModelRows.first?.displayName
+        let modelArgument = Self.agentModelArgument(model.serverModelRows)
         let command = TurboSparkAgent.cliLaunchCommand(
             for: agent,
             binaryPath: cli.path,

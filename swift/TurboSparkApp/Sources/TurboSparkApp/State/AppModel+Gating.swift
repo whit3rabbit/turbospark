@@ -116,7 +116,7 @@ extension AppModel {
             generating: generating,
             submitting: submitting,
             hasPendingCall: pendingToolCall != nil,
-            hasSession: session != nil,
+            hasSession: hasTurnModel,
             hasInput: !promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || !promptAttachments.isEmpty)
     }

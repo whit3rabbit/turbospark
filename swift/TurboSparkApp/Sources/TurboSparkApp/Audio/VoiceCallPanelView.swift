@@ -149,7 +149,8 @@ struct VoiceCallPanelView: View {
                 .appAction(.secondary, size: .small)
                 // Mute is a listening state: while a reply runs there is
                 // nothing to mute but the speaker, which has its own button.
-                .disabled(call.state != .listening && call.state != .paused && call.state != .preparing)
+                .disabled(call.isSettingUp
+                    || (call.state != .listening && call.state != .paused && call.state != .preparing))
                 if call.state == .speaking {
                     Button { call.stopSpeaking() } label: {
                         Label { Text("Stop speaking", bundle: .module) } icon: { Image(systemName: "stop.fill") }

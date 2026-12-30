@@ -84,7 +84,7 @@ struct EmbeddingsAPIPaneView: View {
                         APIServedModelRow(
                             name: id,
                             detachHelp: Text("Stop serving this and release it from memory.", bundle: .module),
-                            detachDisabled: model.serverEmbeddingAttachInFlight,
+                            detachDisabled: model.serverAttachHoldsLock,
                             detach: { model.detachModelFromServer(id: id) }
                         ) {
                             Text("Embedding model", bundle: .module)

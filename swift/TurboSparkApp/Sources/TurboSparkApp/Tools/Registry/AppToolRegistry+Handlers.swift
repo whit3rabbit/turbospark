@@ -373,13 +373,25 @@ extension AppToolRegistry {
     }
 
     /// Strips copied line prefixes (e.g. ' 12 | ' or '12: ') from model input.
+    private static let linePrefixPattern = "^\\s*\\d+\\s*[|:]\\s?(.*)$"
+
+    /// Whether every non-empty line of `str` carries a copied line number.
+    static func everyLineHasPrefix(_ str: String) -> Bool {
+        let lines = str.components(separatedBy: "\n").filter {
+            !$0.trimmingCharacters(in: .whitespaces).isEmpty
+        }
+        return !lines.isEmpty && lines.allSatisfy {
+            $0.range(of: linePrefixPattern, options: .regularExpression) != nil
+        }
+    }
+
     public static func stripLinePrefixes(_ str: String) -> String {
         let lines = str.components(separatedBy: "\n")
         var strippedLines: [String] = []
         var hadPrefixes = false
 
         for line in lines {
-            if let regex = try? NSRegularExpression(pattern: "^\\s*\\d+\\s*[|:]\\s?(.*)$", options: []) {
+            if let regex = try? NSRegularExpression(pattern: linePrefixPattern, options: []) {
                 let ns = line as NSString
                 if let match = regex.firstMatch(in: line, options: [], range: NSRange(location: 0, length: ns.length)), match.numberOfRanges > 1 {
                     let rest = ns.substring(with: match.range(at: 1))
@@ -464,8 +476,9 @@ extension AppToolRegistry {
         }
 
         let content = try AppFileReadLimits.readTextFile(at: targetURL, describing: relPath)
-        // Record backup for undo_edit capability
-        await FileSnapshotStore.shared.recordBackup(url: targetURL, content: content)
+        // The undo backup is recorded after each successful write below. Taking
+        // it here let a failed edit replace the last good edit's backup, and
+        // undo_edit then restored the file onto itself and reported success.
 
         if selectedCommand == "insert" {
             guard let target = insertLine, !target.isEmpty else {
@@ -492,6 +505,7 @@ extension AppToolRegistry {
             lines.insert(contentsOf: newLines, at: min(lines.count, max(0, insertionIdx)))
             let updated = lines.joined(separator: "\n")
             try updated.write(to: targetURL, atomically: true, encoding: .utf8)
+            await FileSnapshotStore.shared.recordBackup(url: targetURL, content: content)
             await FileSnapshotStore.shared.recordSnapshot(url: targetURL, content: updated)
             return "Successfully inserted \(newLines.count) line(s) \(insertionPos) line \(idx + 1) in \(relPath)."
         }
@@ -512,6 +526,7 @@ extension AppToolRegistry {
             }
             let updated = regex.stringByReplacingMatches(in: content, options: [], range: NSRange(location: 0, length: nsContent.length), withTemplate: newString)
             try updated.write(to: targetURL, atomically: true, encoding: .utf8)
+            await FileSnapshotStore.shared.recordBackup(url: targetURL, content: content)
             await FileSnapshotStore.shared.recordSnapshot(url: targetURL, content: updated)
             return "Successfully replaced \(matches.count) pattern match(es) in \(relPath)."
         }
@@ -520,6 +535,7 @@ extension AppToolRegistry {
 
         // 1. Exact match attempt
         var targetOld = oldString
+        var replacement = newString
         var matchedSpan: Range<String.Index>? = content.range(of: targetOld)
 
         // 2. Line prefix stripping attempt (if model accidentally copied '12 | ' from read_file)
@@ -528,6 +544,11 @@ extension AppToolRegistry {
             if strippedOld != targetOld {
                 targetOld = strippedOld
                 matchedSpan = content.range(of: targetOld)
+                // Only when BOTH sides are fully numbered: a new_string that
+                // merely contains a line like "8080: x" is real content.
+                if everyLineHasPrefix(oldString), everyLineHasPrefix(newString) {
+                    replacement = stripLinePrefixes(newString)
+                }
             }
         }
 
@@ -625,12 +646,13 @@ extension AppToolRegistry {
 
         let updatedContent: String
         if replaceAll {
-            updatedContent = content.replacingOccurrences(of: targetOld, with: newString)
+            updatedContent = content.replacingOccurrences(of: targetOld, with: replacement)
         } else {
-            updatedContent = content.replacingCharacters(in: firstRange, with: newString)
+            updatedContent = content.replacingCharacters(in: firstRange, with: replacement)
         }
 
         try updatedContent.write(to: targetURL, atomically: true, encoding: .utf8)
+        await FileSnapshotStore.shared.recordBackup(url: targetURL, content: content)
         await FileSnapshotStore.shared.recordSnapshot(url: targetURL, content: updatedContent)
         return "Successfully replaced \(replaceAll ? "\(matchCount) occurrence(s)" : "occurrence") in \(relPath)."
     }
@@ -692,22 +714,41 @@ extension AppToolRegistry {
         let extensions = Set(fileTypes.map { $0.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ". *")) }.filter { !$0.isEmpty })
         let targetURL = try resolveSecurePath(relPath: relPath, rootURL: rootURL)
         let fm = FileManager.default
-        guard let enumerator = fm.enumerator(at: targetURL, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles, .skipsPackageDescendants]) else {
+        // A file scope is searched directly: the enumerator only walks
+        // directories, and the indexed search accepts a file too.
+        var isDirectory: ObjCBool = false
+        let candidates: AnyIterator<URL>
+        if fm.fileExists(atPath: targetURL.path, isDirectory: &isDirectory), !isDirectory.boolValue {
+            candidates = AnyIterator([targetURL].makeIterator())
+        } else if let enumerator = fm.enumerator(at: targetURL, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles, .skipsPackageDescendants]) {
+            candidates = AnyIterator { enumerator.nextObject() as? URL }
+        } else {
             throw NSError(domain: "TurboSparkTool", code: 12, userInfo: [NSLocalizedDescriptionKey: "Cannot search path."])
         }
 
         var matches: [String] = []
         let lowerPattern = pattern.lowercased()
         let rootPrefix = rootURL.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+        // `resolvingSymlinksInPath` drops a leading `/private`, which the
+        // enumerator keeps, so a project under /tmp needs both spellings.
+        func projectRelative(_ path: String) -> String {
+            for prefix in [rootPrefix, "/private" + rootPrefix] where path.hasPrefix(prefix) {
+                return String(path.dropFirst(prefix.count))
+            }
+            return path
+        }
         var filesVisited = 0
         var bytesRead = 0
         var exhaustedBudget = false
 
-        for case let fileURL as URL in enumerator {
+        for fileURL in candidates {
             let path = fileURL.path
-            if path.contains("/node_modules/") || path.contains("/target/") || path.contains("/.build/")
-                || path.contains("/.git/")
-            {
+            let relForFilter = projectRelative(path)
+            // Project-relative, like `GrepPathPolicy`: a project that itself
+            // lives under a folder named `target` must stay searchable.
+            if relForFilter.split(separator: "/").dropLast().contains(where: {
+                GrepPathPolicy.excludedDirectoryNames.contains(String($0))
+            }) {
                 continue
             }
             // **SKIP SYMLINKS AND NON-REGULAR FILES.** Only the start path
@@ -723,7 +764,6 @@ extension AppToolRegistry {
             if let size, size > AppFileReadLimits.maximumBytes {
                 continue
             }
-            let relForFilter = path.hasPrefix(rootPrefix) ? String(path.dropFirst(rootPrefix.count)) : path
             // Same credential rules as the indexed search (`GrepPathPolicy`):
             // skipping hidden entries still left `server.pem`,
             // `credentials` and `secrets.json` readable through search.
@@ -760,9 +800,7 @@ extension AppToolRegistry {
                     // strips EVERY occurrence of the root prefix, so a path
                     // that repeats it (a nested checkout, a symlinked
                     // vendor directory) came out mangled.
-                    let rel =
-                        path.hasPrefix(rootPrefix) ? String(path.dropFirst(rootPrefix.count)) : path
-                    matches.append("\(rel):\(lineIdx + 1): \(line.trimmingCharacters(in: .whitespaces))")
+                    matches.append("\(relForFilter):\(lineIdx + 1): \(line.trimmingCharacters(in: .whitespaces))")
                     if matches.count >= matchLimit { break }
                 }
             }

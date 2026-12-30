@@ -65,7 +65,8 @@ final class LoadPathSourceScanTests: XCTestCase {
         "State/AppModel+ModelDiscovery.swift": (
             2, "The two places that WRITE the list: the engine's rows, then the rows merged with the scan"),
         "State/AppModel+Models.swift": (
-            1, "Finds the row of a folder the user chose; the load goes through requestLoad"),
+            2, "Finds the row of a folder the user chose; the load goes through requestLoad. After a "
+                + "delete, names the row of the model already loaded, which may be on an unplugged drive"),
         "State/AppModel+Server.swift": (2, "The names the Server pane's model table shows for attached models"),
         "State/InstalledModelDisplayList.swift": (1, "The merge that builds the manager's display list"),
         "State/LoadableModels.swift": (

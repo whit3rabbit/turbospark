@@ -118,4 +118,17 @@ final class ServerStatusRowsTests: XCTestCase {
         XCTAssertEqual(rows.authLabel, "none")
         XCTAssertTrue(rows.authIsWarning)
     }
+
+    // MARK: - Agent launch
+
+    func testAnAgentIsLaunchedOnATextModelNeverASpeechModel() {
+        func row(_ name: String, audio: Bool) -> ServerModelRow {
+            ServerModelRow(
+                id: name, displayName: name, maxContext: 0, expertCacheSlots: 0,
+                isChatSession: false, isAudioModel: audio, requestsServed: 0, steeringStatus: nil)
+        }
+        let voice = row("voice", audio: true), text = row("text", audio: false)
+        XCTAssertEqual(ServerAdvancedSettingsView.agentModelArgument([voice, text]), "text")
+        XCTAssertNil(ServerAdvancedSettingsView.agentModelArgument([voice]))
+    }
 }

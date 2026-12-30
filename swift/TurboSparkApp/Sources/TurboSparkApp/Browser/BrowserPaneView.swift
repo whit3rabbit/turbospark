@@ -152,6 +152,11 @@ final class BrowserPaneModel: ObservableObject {
     }
 
     func reload() {
+        if case .crashed? = selectedTabState?.loadState {
+            // WebKit's reload would bypass the stored crash state.
+            _ = retryOrRecover()
+            return
+        }
         performDirectUserAction { _ = $0.reload() }
     }
 

@@ -269,6 +269,31 @@ final class VoiceCallPersonaTests: XCTestCase {
         XCTAssertEqual(port.ended.count, 1)
     }
 
+    func testSpeakingOverTheGoodbyeKeepsTheCall() async {
+        let port = FakePersonaPort()
+        port.accepts = false
+        let h = personaHarness(port)
+        await h.startCall()
+        port.cues = []
+        port.accepts = true
+        for _ in 0..<2 {
+            h.silence(2.1)
+            h.chat.isTurnBusy = false
+            h.chat.emit(.turnFinished(finalReply: nil))
+            await h.settle()
+        }
+        h.silence(2.1)
+        XCTAssertEqual(port.cues.last, .giveUp)
+        h.chat.emit(.reply("Goodbye then. Take care"))
+        XCTAssertEqual(h.controller.state, .speaking)
+        h.talk(0.4, amplitude: 0.2)
+        h.chat.isTurnBusy = false
+        h.chat.emit(.turnFinished(finalReply: nil))
+        await h.settle()
+        XCTAssertNotEqual(h.controller.state, .idle)
+        XCTAssertTrue(port.ended.isEmpty)
+    }
+
     func testSpeechResetsTheLadder() async {
         let port = FakePersonaPort()
         port.accepts = false

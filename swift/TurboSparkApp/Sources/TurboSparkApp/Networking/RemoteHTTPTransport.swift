@@ -8,6 +8,8 @@ struct RemoteHTTPRequest: Sendable {
     var method: String
     var headers: [String: String]
     var body: Data
+    /// Overrides the transport's idle timeout, for a request no watchdog times.
+    var idleTimeout: TimeInterval?
 }
 
 struct RemoteHTTPResponse: Sendable {
@@ -36,10 +38,26 @@ protocol RemoteHTTPTransport: Sendable {
 /// by the shared `HttpRequestRedirectDelegate` (it answers the redirect with
 /// nil, so the 3xx surfaces here) and never followed by URLSession.
 struct URLSessionRemoteTransport: RemoteHTTPTransport {
-    let firstByteTimeout: TimeInterval
+    let idleTimeout: TimeInterval
 
-    init(firstByteTimeout: TimeInterval = RemoteLimits.standard.firstByteTimeout) {
-        self.firstByteTimeout = firstByteTimeout
+    /// URLSession counts every pause, not just the first byte, so this must
+    /// outlast both of `RemoteStreamRunner`'s limits. Those end a stream, with
+    /// the error that names what happened.
+    init(
+        idleTimeout: TimeInterval = max(
+            RemoteLimits.standard.firstByteTimeout, RemoteLimits.standard.stallTimeout) + 10
+    ) {
+        self.idleTimeout = idleTimeout
+    }
+
+    func urlRequest(for request: RemoteHTTPRequest) -> URLRequest {
+        var urlRequest = URLRequest(url: request.url)
+        // Its default is 60 s, whatever the session configuration says.
+        urlRequest.timeoutInterval = request.idleTimeout ?? idleTimeout
+        urlRequest.httpMethod = request.method
+        urlRequest.httpBody = request.body.isEmpty ? nil : request.body
+        for (name, value) in request.headers { urlRequest.setValue(value, forHTTPHeaderField: name) }
+        return urlRequest
     }
 
     func send(_ request: RemoteHTTPRequest) async throws -> RemoteHTTPResponse {
@@ -49,14 +67,10 @@ struct URLSessionRemoteTransport: RemoteHTTPTransport {
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.waitsForConnectivity = false
-        configuration.timeoutIntervalForRequest = firstByteTimeout
+        configuration.timeoutIntervalForRequest = request.idleTimeout ?? idleTimeout
         let session = URLSession(configuration: configuration)
 
-        var urlRequest = URLRequest(url: request.url)
-        urlRequest.httpMethod = request.method
-        urlRequest.httpBody = request.body.isEmpty ? nil : request.body
-        for (name, value) in request.headers { urlRequest.setValue(value, forHTTPHeaderField: name) }
-
+        let urlRequest = urlRequest(for: request)
         let redirect = HttpRequestRedirectDelegate()
         let bytes: URLSession.AsyncBytes
         let response: URLResponse

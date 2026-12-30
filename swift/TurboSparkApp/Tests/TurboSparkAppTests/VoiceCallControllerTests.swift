@@ -233,6 +233,28 @@ final class VoiceCallControllerTests: XCTestCase {
         XCTAssertNotNil(h.live)
     }
 
+    func testMuteDuringSetupIsRefusedAndTheCallStillWorks() async {
+        for inModelCheck in [true, false] {
+            let h = CallHarness()
+            var muted = false
+            let mute: @MainActor () async -> Void = { [unowned h] in
+                muted = true
+                XCTAssertTrue(h.controller.isSettingUp)
+                h.controller.mute()
+                XCTAssertEqual(h.controller.state, .preparing)
+            }
+            if inModelCheck { h.duringModelCheck = mute } else { h.speaker.duringPrepare = mute }
+            await h.startCall()
+            XCTAssertTrue(muted)
+            XCTAssertFalse(h.controller.isSettingUp)
+            XCTAssertEqual(h.controller.state, .listening)
+            await h.speakUtterance("still works")
+            XCTAssertEqual(h.chat.draft, "still works")
+            h.controller.mute()
+            XCTAssertEqual(h.controller.state, .paused, "mute works once the call is set up")
+        }
+    }
+
     func testAnApprovalPausesTheCallStopsSpeakingAndOnlyUnmuteResumes() async {
         let h = CallHarness()
         await h.reachSpeaking()

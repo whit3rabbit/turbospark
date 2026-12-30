@@ -177,8 +177,7 @@ struct TurboSparkApp: App {
                 // The stock item, plus the credit a music model's license
                 // requires on this panel.
                 Button {
-                    NSApplication.shared.orderFrontStandardAboutPanel(
-                        options: [.credits: ACEMusicAttribution.aboutCredits()])
+                    ACEMusicAttribution.showAboutPanel()
                 } label: {
                     Text("About TurboSpark", bundle: .module)
                 }

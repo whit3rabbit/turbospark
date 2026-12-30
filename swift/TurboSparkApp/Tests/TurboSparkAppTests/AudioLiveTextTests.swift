@@ -93,6 +93,8 @@ private final class FakeStream: AudioLiveStreaming, @unchecked Sendable {
     private var words = 0
     private(set) var calls: [String] = []
     var failAppend = false
+    /// Blocks `finish` until signalled: a take still flushing its backlog.
+    var finishGate: DispatchSemaphore?
 
     func append(_ pcm: [Float]) throws -> AudioStreamUpdate {
         lock.lock(); defer { lock.unlock() }
@@ -108,6 +110,7 @@ private final class FakeStream: AudioLiveStreaming, @unchecked Sendable {
         return AudioStreamUpdate(appendedText: text, closedWords: closed, receivedSeconds: Double(samples) / 16_000)
     }
     func finish() throws -> AudioStreamUpdate {
+        finishGate?.wait()
         lock.lock(); defer { lock.unlock() }
         calls.append("finish")
         return AudioStreamUpdate(appendedText: " end.", closedWords: [AudioStreamWord(text: "end.", startSeconds: 99, endSeconds: 99.5)], isFinal: true)
@@ -188,6 +191,43 @@ final class AudioLiveTranscriberTests: XCTestCase {
         live.start(pumpInterval: .seconds(3_600))
         wait { events.all.contains { if case .stopped(let reason) = $0 { return reason.contains("no model") }; return false } }
         live.stopAndDrain()
+    }
+}
+
+@MainActor
+final class AudioLiveTextHandoverTests: XCTestCase {
+    func testALateFinishLeavesTheNextTakesLiveTextRunning() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let vault = ProfileVaultStore(rootProvider: { root }, profileIDProvider: { "live-handover" }, migrateLegacyData: false)
+        _ = try vault.prepareForLaunch()
+        let controller = AudioWorkspaceController(
+            library: AudioLibraryStore(repository: ProfileRepository(store: vault)), assets: ManagedAssetStore(vault: vault))
+        defer { controller.shutdown() }
+        let first = AudioLibraryItem(title: "A", kind: .recording), second = AudioLibraryItem(title: "B", kind: .recording)
+        try controller.save(first)
+        try controller.save(second)
+
+        func transcriber(_ stream: FakeStream) -> AudioLiveTranscriber {
+            AudioLiveTranscriber(feed: AudioLiveFeed(limitSeconds: 30), open: { stream }, onEvent: { _ in })
+        }
+        let slow = FakeStream(), gate = DispatchSemaphore(value: 0)
+        slow.finishGate = gate
+        let liveA = transcriber(slow), liveB = transcriber(FakeStream())
+        controller.live.begin(itemID: first.id, transcriber: liveA)
+        liveA.start(pumpInterval: .seconds(3_600))
+        while !liveA.isOpenForTesting { try await Task.sleep(for: .milliseconds(5)) }
+        let revisionA = controller.live.revisionID
+
+        controller.queueRefinement(first.id, refine: false)
+        controller.live.begin(itemID: second.id, transcriber: liveB)
+        gate.signal()
+        for _ in 0..<400 where controller.items.first(where: { $0.id == first.id })?.transcripts.isEmpty != false {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(controller.items.first { $0.id == first.id }?.transcripts.map(\.id), [revisionA])
+        XCTAssertTrue(controller.live.transcriber === liveB)
+        XCTAssertTrue(controller.live.isStreaming)
     }
 }
 

@@ -322,4 +322,25 @@ final class GhostChatTests: XCTestCase {
             "deleting a ghost row through any path must wipe its sealed payload")
         XCTAssertNil(model.chats.first(where: { $0.id == ghostID }))
     }
+
+    func testATemporaryChatsDraftImageIsRetainedWithoutArchivingTheChat() throws {
+        let model = AppModel()
+        let ghostID = model.enterGhostChat()
+        let id = String(repeating: "a", count: 64)
+        let image = AppPromptAttachment(
+            fileName: "photo.png", formatLabel: "PNG", extractedText: "",
+            wasTruncatedDuringExtraction: false,
+            sourcePath: ManagedAssetStore.referencePrefix + id)
+        let index = try XCTUnwrap(model.chats.firstIndex { $0.id == ghostID })
+        model.chats[index].draftAttachments = [image]
+
+        let archive = model.makeChatArchive()
+        XCTAssertTrue(archive.retainedAssetIDs.contains(id))
+        XCTAssertFalse(archive.chats.contains { $0.id == ghostID })
+        let encoded = String(decoding: try JSONEncoder().encode(archive), as: UTF8.self)
+        XCTAssertFalse(encoded.contains(id), "The retained set never reaches the disk.")
+
+        model.endGhostChat()
+        XCTAssertFalse(model.makeChatArchive().retainedAssetIDs.contains(id))
+    }
 }

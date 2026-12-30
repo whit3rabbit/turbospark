@@ -135,28 +135,48 @@ final class StateCleanupTests: XCTestCase {
 
     func testTheInstallETAIsSilentUntilItHasSomethingToSay() {
         XCTAssertNil(
-            AppModel.installETA(done: 1_000, total: 1_000_000, elapsed: 0.2),
-            "A rate measured over the first instant of a multi-gigabyte stream is wrong by an "
-                + "order of magnitude and then visibly corrects itself.")
+            AppModel.installETA(done: 1_000, total: 1_000_000, bytesPerSecond: nil),
+            "The meter has no rate yet, or the download is paused.")
         XCTAssertNil(
-            AppModel.installETA(done: 0, total: 1_000_000, elapsed: 30),
+            AppModel.installETA(done: 1_000, total: 1_000_000, bytesPerSecond: 0),
+            "A stalled transfer has no end in sight.")
+        XCTAssertNil(
+            AppModel.installETA(done: 0, total: 1_000_000, bytesPerSecond: 100),
             "Nothing downloaded is no rate at all.")
         XCTAssertNil(
-            AppModel.installETA(done: 1_000_000, total: 1_000_000, elapsed: 30),
+            AppModel.installETA(done: 1_000_000, total: 1_000_000, bytesPerSecond: 100),
             "And a finished download has nothing remaining.")
 
-        // 100 MB of 1 GB in 10 s is 10 MB/s, so 900 MB left is 90 s.
         XCTAssertEqual(
-            AppModel.installETA(done: 100_000_000, total: 1_000_000_000, elapsed: 10.0),
-            "about 1m remaining")
-        // 900 of 1,000 in 10 s is 90/s, so the last 100 is just over a second.
+            AppModel.installETA(done: 100_000_000, total: 1_000_000_000, bytesPerSecond: 10_000_000),
+            AppStrings.localized("about \(1)m remaining"))
         XCTAssertEqual(
-            AppModel.installETA(done: 900, total: 1_000, elapsed: 10.0),
-            "about 1s remaining")
-        // 1 GB of 100 GB in 10 s is 100 MB/s, so 99 GB left is about 16m.
+            AppModel.installETA(done: 900, total: 1_000, bytesPerSecond: 90),
+            AppStrings.localized("about \(1)s remaining"))
+        // Resumed with 30 of 40 GB on disk: only this run's 1 MB/s counts.
         XCTAssertEqual(
-            AppModel.installETA(done: 1_000_000_000, total: 100_000_000_000, elapsed: 10.0),
-            "about 16m remaining")
+            AppModel.installETA(done: 30_000_000_000, total: 40_000_000_000, bytesPerSecond: 1_000_000),
+            AppStrings.localized("about \(2)h \(46)m remaining"))
+    }
+
+    func testTheInstallSentencesAreTranslated() {
+        for language in AppLanguage.allCases where language != .system && language != .english {
+            func isTranslated(_ key: String.LocalizationValue, line: UInt = #line) {
+                XCTAssertNotEqual(
+                    AppStrings.localized(key, language: language),
+                    AppStrings.localized(key, language: .english), "\(language)", line: line)
+            }
+            isTranslated("about \(5)s remaining")
+            isTranslated("about \(5)m remaining")
+            isTranslated("about \(5)h \(6)m remaining")
+            isTranslated("This port has no decode flow for this checkpoint.")
+            isTranslated(
+                "This needs up to \("9 GB") temporarily and there is \("8 GB") free. Verified download ranges are kept until the install passes verification, then removed.")
+            isTranslated(
+                "What the engine allocates for this model does not fit in memory. The KV cache and the expert streamer both allocate up front, so it would fail to load rather than run slowly.")
+            isTranslated(
+                "This fits with under ten percent to spare. It will run, and anything else on this machine competes with it for memory.")
+        }
     }
 
     // MARK: - state#106

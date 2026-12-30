@@ -622,4 +622,95 @@ final class ProfileVaultTests: XCTestCase {
     private func hex(_ data: Data) -> String {
         data.map { String(format: "%02x", $0) }.joined()
     }
+
+    /// Ages every asset past the 60 s window that protects fresh writes.
+    private func ageAssets(_ session: ProfileVaultSession) throws {
+        try session.database.execute("UPDATE assets SET created_at = created_at - 3600")
+    }
+
+    func testNoImageIsCollectedWhileAChatCannotBeRead() throws {
+        let store = makeStore(id: "undecodable-assets")
+        let session = try XCTUnwrap(try store.prepareForLaunch())
+        let repository = ProfileRepository(store: store)
+        let asset = try ManagedAssetStore(vault: store).store(
+            data: Data("image".utf8), fileName: "image.png", mimeType: "image/png")
+        let keep = AppChat(title: "keep", messages: [])
+        let other = AppChat(
+            title: "other",
+            messages: [AppChatMessage(role: .assistant, content: "", imagePaths: [asset.storedReference])])
+        try repository.saveChatArchive(AppChatArchive(selectedChatID: keep.id, chats: [keep, other]))
+        try ageAssets(session)
+        try session.database.execute(
+            "UPDATE chats SET payload = X'6E6F74206A736F6E' WHERE id = '\(other.id.uuidString)'")
+
+        let loaded = try XCTUnwrap(repository.loadChatArchive())
+        XCTAssertEqual(loaded.chats.map(\.id), [keep.id], "Precondition: the other chat does not decode.")
+        try repository.saveChatArchive(loaded)
+
+        XCTAssertEqual(try session.database.allAssetMetadata().map(\.id), [asset.id])
+    }
+
+    func testAnImageOnlyAQueuedPromptUsesOutlivesASaveAndAnAudioDelete() throws {
+        let store = makeStore(id: "retained-assets")
+        let session = try XCTUnwrap(try store.prepareForLaunch())
+        let repository = ProfileRepository(store: store)
+        let asset = try ManagedAssetStore(vault: store).store(
+            data: Data("queued".utf8), fileName: "queued.png", mimeType: "image/png")
+        try ageAssets(session)
+        let chat = AppChat(title: "chat", messages: [])
+        var archive = AppChatArchive(selectedChatID: chat.id, chats: [chat])
+        archive.retainedAssetIDs = [asset.id]
+
+        try repository.saveChatArchive(archive)
+        XCTAssertEqual(try session.database.allAssetMetadata().map(\.id), [asset.id])
+        try repository.collectUnusedAudioAssets()
+        XCTAssertEqual(try session.database.allAssetMetadata().map(\.id), [asset.id])
+
+        archive.retainedAssetIDs = []
+        try repository.saveChatArchive(archive)
+        XCTAssertTrue(try session.database.allAssetMetadata().isEmpty, "Unused images are still collected.")
+    }
+
+    func testAFailedOpenExportKeepsTheExportItWouldReplace() throws {
+        let store = makeStore(id: "failed-export")
+        _ = try store.prepareForLaunch()
+        let assets = ManagedAssetStore(vault: store)
+        let asset = try assets.store(
+            data: Data("image".utf8), fileName: "image.png", mimeType: "image/png")
+        try FileManager.default.removeItem(
+            at: root.appendingPathComponent("failed-export/assets/\(asset.id.prefix(2))/\(asset.id).tsasset"))
+        let snapshot = ProfileExportSnapshot(
+            profile: UserProfile(id: "open", name: "Open"),
+            exportedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            appVersion: "tests",
+            modelAlias: "model",
+            chats: [AppChat(
+                title: "chat",
+                messages: [AppChatMessage(
+                    role: .assistant, content: "", imagePaths: [asset.storedReference])],
+                artifacts: [AppArtifact(
+                    chatID: UUID(), path: asset.storedReference, title: "Image",
+                    origin: .imageGeneration)])],
+            projects: .empty(),
+            settingsFiles: [:],
+            chatFiles: [],
+            memoryFiles: [])
+        let folder = root.appendingPathComponent("exports", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let destination = folder.appendingPathComponent("backup.zip")
+        let previous = Data("the previous good export".utf8)
+        try previous.write(to: destination)
+
+        XCTAssertThrowsError(try OpenProfileExport.export(
+            snapshot: snapshot, included: ["chats", "generated-images"], destination: destination,
+            assets: assets))
+        XCTAssertEqual(try Data(contentsOf: destination), previous)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["backup.zip"])
+
+        try OpenProfileExport.export(
+            snapshot: snapshot, included: [], destination: destination, assets: assets)
+        XCTAssertNotEqual(try Data(contentsOf: destination), previous)
+        let mode = try FileManager.default.attributesOfItem(atPath: destination.path)[.posixPermissions]
+        XCTAssertEqual(mode as? Int, 0o600, "A replaced file must not keep its old mode.")
+    }
 }

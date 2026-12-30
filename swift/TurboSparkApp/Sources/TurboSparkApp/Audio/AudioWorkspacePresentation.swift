@@ -122,7 +122,7 @@ extension AudioWorkspaceController {
     }
 
     var voiceCloneRunBlocker: VoiceCloneRunBlocker? {
-        guard !isBusy, !isShutDown, !canRun else { return nil }
+        guard !isBusy, opening == nil, !isShutDown, !canRun else { return nil }
         if hasRecordingActivity { return .recording }
         if importTask != nil { return .importing }
         if isInstalling { return .installing }
