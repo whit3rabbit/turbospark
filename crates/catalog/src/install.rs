@@ -31,7 +31,7 @@ use crate::entry::{CatalogEntry, EntryKind, SourceKind};
 use crate::hf::{Client, RepoRef};
 use crate::hub::{HubGgufVariant, VariantInstallability};
 use crate::library::LocationEnv;
-use crate::probe::{probe, ProbeReport, Verdict};
+use crate::probe::{probe_as, ProbeReport, Verdict};
 use crate::quant::{group_variants, ShardSetStatus};
 use crate::store::{directory_bytes, InstalledModel, ModelModality, Store, StoreError};
 
@@ -820,11 +820,12 @@ pub fn gate(
         ));
         return Ok(vision_tower_stub_report(plan));
     }
-    let report = probe(
+    let report = probe_as(
         client,
         &plan.weights,
         plan.file.as_deref(),
         Some(&plan.sidecars),
+        Some(plan.kind),
     )?;
     match (&report.verdict, force) {
         (Verdict::Runnable, _) => Ok(report),

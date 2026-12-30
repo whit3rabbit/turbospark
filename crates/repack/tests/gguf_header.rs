@@ -453,6 +453,31 @@ fn rejects_a_zero_tensor_dimension() {
     ));
 }
 
+/// Marlin's files pad every entry to ggml's four `ne` slots. The trailing 1s
+/// go, an inner 1 stays, and a real 2-D `[n, 1]` keeps its rank.
+#[test]
+fn drops_the_padding_of_a_four_dimensional_entry_only() {
+    let (bytes, _) = GgufBuilder::new()
+        .tensor("matrix", 0, &[8, 2, 1, 1], vec![0u8; 64])
+        .tensor("vector", 0, &[8, 1, 1, 1], vec![0u8; 32])
+        .tensor("scalar", 0, &[1, 1, 1, 1], vec![0u8; 4])
+        .tensor("inner", 0, &[4, 1, 2, 1], vec![0u8; 32])
+        .tensor("full", 0, &[2, 1, 1, 4], vec![0u8; 32])
+        .tensor("one_row", 0, &[8, 1], vec![0u8; 32])
+        .tensor("one_expert", 0, &[4, 2, 1], vec![0u8; 32])
+        .build();
+    let h = parse_gguf_header(&bytes, GGUF_DEFAULT_MAX_HEADER_BYTES).expect("parse");
+    let dims = |n: &str| h.tensors[n].dims.clone();
+
+    assert_eq!(dims("matrix"), vec![8, 2]);
+    assert_eq!(dims("vector"), vec![8]);
+    assert_eq!(dims("scalar"), vec![1]);
+    assert_eq!(dims("inner"), vec![4, 1, 2]);
+    assert_eq!(dims("full"), vec![2, 1, 1, 4]);
+    assert_eq!(dims("one_row"), vec![8, 1]);
+    assert_eq!(dims("one_expert"), vec![4, 2, 1]);
+}
+
 /// Counts reads, so the growth policy can be asserted rather than assumed:
 /// the point of [`fetch_gguf_header`] is that it does NOT make one request
 /// per header field.

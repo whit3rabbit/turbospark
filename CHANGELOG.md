@@ -13,6 +13,16 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Added
+- SimeronAI's Marlin 4B and 9B in the catalog, with frozen quality and memory
+  gates. `marlin4b-mtp` and `marlin9b-mtp` (tags `marlin`, `marlin:4b`,
+  `marlin:9b`) are quantized to MLX INT4 during the install and speculate with
+  the MTP head of the Qwen3.5 model they were tuned from. `marlin4b` and
+  `marlin9b` are the Q4_K_M GGUFs, a smaller download that decodes and reads
+  prompts more slowly. The publisher's `k=8` soft decoding is not implemented.
+- `turbospark-model probe` and `pull --repo` accept `--file model.safetensors` to
+  pick the full-precision weights of a repository that also publishes GGUFs.
+
 ### Fixed
 - App chats: images in a queued prompt, in a Temporary chat draft, or in a chat
   this build cannot decode are no longer deleted from storage. A failed open
@@ -60,6 +70,15 @@ when this file gets updated relative to the version bump and the tag.
 - Recording one app includes the helper processes inside its bundle, which is
   where browsers and Electron apps play sound. A recording stops with a message
   when its sound output goes away, where it used to go on in silence.
+- GGUFs of Qwen3.5 models made with a recent llama.cpp converter are no longer
+  refused. They merge two pairs of weights per layer, and some pad every shape
+  to four dimensions. Checked on SimeronAI's Marlin-4B and Marlin-9B.
+- `turbospark-model probe` and `pull --repo` no longer refuse a Qwen3.5 or
+  Qwen 3.6 K-quant GGUF with "a 128-column V head is not a whole number of
+  256-element blocks". The installer re-encodes that tensor as Q8_0; only the
+  probe's check was out of date.
+- A catalog row for safetensors weights installs when its repository also holds
+  GGUFs. The pre-install check looked at the GGUFs instead.
 
 ## [0.19.0] - 2026-12-24
 

@@ -259,7 +259,9 @@ pub struct GgufTensorInfo {
     /// Dimensions AS STORED, which is ggml's fastest-varying-first order:
     /// a logical `[out_features, in_features]` matrix is stored here as
     /// `[in_features, out_features]`. The parser keeps the file's order and
-    /// leaves the reversal to callers that need logical shape.
+    /// leaves the reversal to callers that need logical shape. The one change
+    /// it makes is to drop the trailing 1s of an entry padded to four
+    /// dimensions, which carry no shape.
     pub dims: Vec<u64>,
     /// Offset relative to the data region start, not to the file start.
     pub offset: u64,

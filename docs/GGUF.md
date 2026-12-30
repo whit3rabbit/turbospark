@@ -240,6 +240,13 @@ writable types with `executable` and `readableByStockLlamaCpp`). See
   would not enable speculation on its own: the batched verify has a GEMM only
   for INT4-affine and the 1-/2-bit affine pair, so a Q4_K/Q6_K/Q8_0 trunk
   decodes normally with speculation off. See [MTP.md](MTP.md).
+- **Merged weights and padded shapes are read on dense `qwen35`.** Newer
+  converters write `attn_qkv` + `attn_gate` as `attn_qkv_gate` and `ssm_beta` +
+  `ssm_alpha` as `ssm_beta_alpha`, and some files pad every shape to four
+  dimensions. The walk splits the pairs back by rows, so the install is
+  byte-identical to one from an unmerged file. The row order was checked against
+  the BF16 weights of `SimeronAI/Marlin-4B`. A `qwen35moe` file with merged
+  weights is still refused: none has been checked.
 - **A GGUF with no tokenizer needs `--sidecar-repo`.** The probe reports
   RUNNABLE only with a repository that supplies `tokenizer.json` and the chat
   template (for example the matching MLX repo).
@@ -259,11 +266,11 @@ writable types with `executable` and `readableByStockLlamaCpp`). See
   `qwen35` / `qwen35moe` `ssm_out` (`linear_attn.out_proj`) tiled, and the walk
   restores them by moving column bytes. That works only when a 128-column V
   head is a whole number of blocks. Q8_0, Q4_0 and Q5_0 (32-element blocks)
-  pass. K-quants and IQ types (256-element blocks) on that tensor are refused,
+  pass. Of the 256-element types, Q3_K to Q6_K, IQ3_S and IQ4_XS are
+  re-encoded as Q8_0 (first item above); any other, such as Q2_K, is refused,
   and the probe reports the same refusal from the header
-  (`repack::gguf_v_head_block_split`). Qwen4Exp is the exception: it
-  dequantizes a Q3_K to Q6_K, IQ3_S or IQ4_XS `ssm_out`, permutes it and stores
-  BF16. That is about 3.6x the bytes of a Q4_K source and about 2.4x of a Q6_K.
+  (`repack::gguf_v_head_block_split`). Qwen4Exp dequantizes the same types,
+  permutes them and stores BF16 instead. That is about 3.6x the bytes of a Q4_K source and about 2.4x of a Q6_K.
   It is also how Gemma 3 handles Q5_0 matrices (about 2.9x).
 - **Llama 3.1/3.2/3.3 scaled RoPE is wired and NOT run against a real file.**
   `rope_freqs.weight` on a `llama` file is read by value and fitted to Llama 3

@@ -412,7 +412,13 @@ where
 pub fn probe_entry(client: &crate::Client, entry: &CatalogEntry) -> Result<ProbeReport, String> {
     let repo = crate::RepoRef::new(&entry.source.repo, &entry.source.revision);
     let sidecars = crate::RepoRef::new(entry.sidecar_repo(), entry.sidecar_revision());
-    crate::probe::probe(client, &repo, entry.source.file.as_deref(), Some(&sidecars))
+    crate::probe::probe_as(
+        client,
+        &repo,
+        entry.source.file.as_deref(),
+        Some(&sidecars),
+        Some(entry.source.kind),
+    )
 }
 
 /// The MTP head a speculative open of `entry` would build, read off the

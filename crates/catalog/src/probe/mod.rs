@@ -49,6 +49,24 @@ pub use types::*;
 use gguf::probe_gguf;
 use safetensors::probe_safetensors;
 
+/// The file to look for, and whether to ignore the repository's GGUFs.
+///
+/// Naming a published `.safetensors` file asks for the safetensors checkpoint
+/// as a whole: that walk reads every shard, so the name selects no one file.
+fn select_format<'a>(
+    files: &[String],
+    want_file: Option<&'a str>,
+    kind: Option<crate::SourceKind>,
+) -> (Option<&'a str>, bool) {
+    match want_file {
+        Some(name) if name.ends_with(".safetensors") && files.iter().any(|f| f == name) => {
+            (None, true)
+        }
+        Some(name) => (Some(name), false),
+        None => (None, kind == Some(crate::SourceKind::Mlx)),
+    }
+}
+
 /// Probe `repo`, optionally forcing which `.gguf` file to look at when the
 /// repository offers several quantizations.
 pub fn probe(
@@ -57,12 +75,27 @@ pub fn probe(
     want_file: Option<&str>,
     sidecar_repo: Option<&RepoRef>,
 ) -> Result<ProbeReport, String> {
+    probe_as(client, repo, want_file, sidecar_repo, None)
+}
+
+/// [`probe`] for a caller that already knows the source's format, such as a
+/// catalog row. A repository can publish safetensors and GGUFs side by side,
+/// and without `kind` the GGUFs win.
+pub fn probe_as(
+    client: &Client,
+    repo: &RepoRef,
+    want_file: Option<&str>,
+    sidecar_repo: Option<&RepoRef>,
+    kind: Option<crate::SourceKind>,
+) -> Result<ProbeReport, String> {
     let files = client.file_list(repo)?;
+    let (want_file, safetensors_only) = select_format(&files, want_file, kind);
     // A projector or draft head beside the model is not a candidate, but one
     // named outright is still read, and refused by its own header.
     let ggufs: Vec<&String> = files
         .iter()
         .filter(|f| f.ends_with(".gguf") && !crate::quant::is_companion_gguf(f))
+        .filter(|_| !safetensors_only)
         .collect();
     let has_safetensors = files.iter().any(|f| f.ends_with(".safetensors"));
 
@@ -415,5 +448,41 @@ mod chat_template_resolution_tests {
         assert_eq!(report.chat_template, None);
         assert_eq!(report.warnings.len(), 1);
         assert!(report.warnings[0].contains("no chat template found in either place"));
+    }
+}
+
+#[cfg(test)]
+mod select_format_tests {
+    use super::select_format;
+    use crate::SourceKind;
+
+    /// `SimeronAI/Marlin-4B` publishes both formats in one repository.
+    #[test]
+    fn a_repo_with_both_formats_follows_the_callers_choice() {
+        let files: Vec<String> = ["a-Q4_K_M.gguf", "a-IQ3_M.gguf", "model.safetensors"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(select_format(&files, None, None), (None, false));
+        assert_eq!(
+            select_format(&files, None, Some(SourceKind::Gguf)),
+            (None, false)
+        );
+        assert_eq!(
+            select_format(&files, None, Some(SourceKind::Mlx)),
+            (None, true)
+        );
+        assert_eq!(
+            select_format(&files, Some("model.safetensors"), None),
+            (None, true)
+        );
+        assert_eq!(
+            select_format(&files, Some("a-IQ3_M.gguf"), None),
+            (Some("a-IQ3_M.gguf"), false)
+        );
+        // A misspelled name still reaches the "has no file named" refusal.
+        assert_eq!(
+            select_format(&files, Some("typo.safetensors"), None),
+            (Some("typo.safetensors"), false)
+        );
     }
 }

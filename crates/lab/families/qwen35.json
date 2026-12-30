@@ -2561,6 +2561,138 @@
       },
       "conditions": "3 clean pairs per prompt; the null (strips-load-null2) read -0.29%; short_explanation decoded other text, and about 2 points of it are 90 rounds against 92",
       "note": "fails the memory gate by design: the weights become anonymous memory. Opt-in. Off, the switch changes nothing"
+    },
+    {
+      "id": "qwen35.marlin4b-mtp-block-2026-12-30",
+      "date": "2026-12-30",
+      "install": "marlin4b-mtp",
+      "machine": "Apple M4 Max 36 GB",
+      "power": "ac",
+      "rev": "cda6b7d9a plus the marlin -mtp rows",
+      "workload": "tslab sweep: protocol medium-review, 256 decode; plain against mtp:2, mtp:3 and mtp:4; 3 clean pairs each",
+      "arms": {
+        "plain": {},
+        "mtp2": {
+          "speculation": {
+            "drafter": "mtp",
+            "block": 2
+          }
+        },
+        "mtp3": {
+          "speculation": {
+            "drafter": "mtp",
+            "block": 3
+          }
+        },
+        "mtp4": {
+          "speculation": {
+            "drafter": "mtp",
+            "block": 4
+          }
+        }
+      },
+      "metric": "decode_tok_s",
+      "values": {
+        "mtp2": {
+          "median_improvement": 0.1027,
+          "ci": [
+            0.0999,
+            0.1037
+          ],
+          "verdict": "win"
+        },
+        "mtp3": {
+          "median_improvement": -0.0502,
+          "ci": [
+            -0.0504,
+            -0.0477
+          ],
+          "verdict": "loss"
+        },
+        "mtp4": {
+          "median_improvement": -0.3065,
+          "ci": [
+            -0.3075,
+            -0.3053
+          ],
+          "verdict": "loss"
+        },
+        "null_floor": 0.0035
+      },
+      "verdict": "win",
+      "provenance": {
+        "kind": "ledger",
+        "experiment": "marlin4b-mtp",
+        "record": "1798646526841-906-47"
+      },
+      "conditions": "7.5 GB swap in use throughout; only pairs that passed the host guard are counted",
+      "note": "the verdict field is mtp2's. The head is Qwen3.5-4B's, borrowed: Marlin publishes none"
+    },
+    {
+      "id": "qwen35.marlin9b-mtp-block-2026-12-30",
+      "date": "2026-12-30",
+      "install": "marlin9b-mtp",
+      "machine": "Apple M4 Max 36 GB",
+      "power": "ac",
+      "rev": "cda6b7d9a plus the marlin -mtp rows",
+      "workload": "tslab sweep: protocol medium-review, 256 decode; plain against mtp:2, mtp:3 and mtp:4; 3 clean pairs each",
+      "arms": {
+        "plain": {},
+        "mtp2": {
+          "speculation": {
+            "drafter": "mtp",
+            "block": 2
+          }
+        },
+        "mtp3": {
+          "speculation": {
+            "drafter": "mtp",
+            "block": 3
+          }
+        },
+        "mtp4": {
+          "speculation": {
+            "drafter": "mtp",
+            "block": 4
+          }
+        }
+      },
+      "metric": "decode_tok_s",
+      "values": {
+        "mtp2": {
+          "median_improvement": 0.2398,
+          "ci": [
+            0.2388,
+            0.248
+          ],
+          "verdict": "win"
+        },
+        "mtp3": {
+          "median_improvement": 0.0868,
+          "ci": [
+            0.085,
+            0.0868
+          ],
+          "verdict": "win"
+        },
+        "mtp4": {
+          "median_improvement": -0.1848,
+          "ci": [
+            -0.1854,
+            -0.1843
+          ],
+          "verdict": "loss"
+        },
+        "null_floor": 0.001
+      },
+      "verdict": "win",
+      "provenance": {
+        "kind": "ledger",
+        "experiment": "marlin9b-mtp",
+        "record": "1798646829529-49875-55"
+      },
+      "conditions": "7.5 GB swap in use throughout; only pairs that passed the host guard are counted",
+      "note": "the verdict field is mtp2's. The head is Qwen3.5-9B's, borrowed. A smaller trunk gains less from block 2 than the 27B does"
     }
   ],
   "open_questions": [
