@@ -13,6 +13,11 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Fixed
+- Music, Text-to-Speech, Voice Cloning, Voice Design, Clean Up and Advanced keep
+  Load Model and Unload in view for an installed audio model. They were inside a
+  collapsed section.
+
 ## [0.19.0] - 2026-12-24
 
 ### Added

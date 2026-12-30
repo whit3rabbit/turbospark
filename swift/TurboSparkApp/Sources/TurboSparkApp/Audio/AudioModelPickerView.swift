@@ -5,6 +5,8 @@ import TurboSpark
 struct AudioModelPickerView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var controller: AudioWorkspaceController
+    /// False where the surrounding panel already shows Load and Unload.
+    var showsLoadControls = true
 
     @State private var confirmingDelete = false
     /// A profile whose install terms are on screen awaiting acceptance.
@@ -286,37 +288,7 @@ struct AudioModelPickerView: View {
     @ViewBuilder
     private func installControls(_ profile: AudioProfile) -> some View {
         if controller.modelInstalled {
-            if controller.isModelLoading {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Loading model", bundle: .module)
-                        .themedFont(.small, weight: .medium)
-                    Spacer()
-                    Button { controller.cancel() } label: {
-                        Text("Cancel", bundle: .module)
-                    }
-                    .appAction(.quiet, size: .small)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else if controller.isProfileLoaded(profile) {
-                Button { controller.unloadModel() } label: {
-                    Label { Text("Unload", bundle: .module) } icon: { Image(systemName: "eject.fill") }
-                        .frame(maxWidth: .infinity)
-                }
-                .appAction(.secondary, size: .large)
-                .disabled(!controller.canUnloadModel)
-                .help(Text("Eject model and release unified memory", bundle: .module))
-                .accessibilityLabel(Text("Unload Model", bundle: .module))
-            } else {
-                Button { controller.loadModel() } label: {
-                    Label { Text("Load Model", bundle: .module) } icon: { Image(systemName: "bolt.fill") }
-                        .frame(maxWidth: .infinity)
-                }
-                .appAction(.secondary, size: .large)
-                .disabled(!controller.canLoadModel)
-                .help(Text("Load model into memory slot cache for inference", bundle: .module))
-                .accessibilityLabel(Text("Load Model", bundle: .module))
-            }
+            if showsLoadControls { AudioModelLoadControls(controller: controller, profile: profile) }
         } else if controller.isRefreshingModels && controller.installedPaths[profile.identity.alias] == nil {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)

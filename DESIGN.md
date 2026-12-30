@@ -317,7 +317,8 @@ Generate, and the take near its waveform and transcript.
   and the same voice, language, and speed layout. Voice Cloning keeps the
   reference and consent visible beside the script.
 - Show the model setup when the workspace needs it. Summarize an installed
-  model in a disclosure that reopens its controls. Advanced and Clean Up
+  model in a disclosure that reopens its controls, and keep Load Model or
+  Unload in view below it, never inside. Advanced and Clean Up
   lead with the operation and source. Put Advanced's decoder and model
   details below the run controls in a disclosure.
 

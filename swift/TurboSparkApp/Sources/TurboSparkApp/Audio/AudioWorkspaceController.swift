@@ -1135,6 +1135,15 @@ final class AudioWorkspaceController: ObservableObject {
             && selectedProfile.map { AudioRuntimeProvider($0) != .appleSpeech } != false
     }
 
+    /// Whether the model panel keeps Load and Unload in view: an installed model
+    /// this app can hold in memory. Unlike `canLoadModel` it stays true while a
+    /// job or a load runs, so the control is disabled instead of disappearing.
+    var offersModelLoad: Bool {
+        guard modelInstalled, let profile = selectedProfile else { return false }
+        return isProfileLoaded(profile)
+            || (selectedProfileIsRunnable && AudioRuntimeProvider(profile) != .appleSpeech)
+    }
+
     /// Whether `profile` can be loaded now, outside the page's own picker.
     /// A streaming-only model opens per take and is never held loaded.
     func canLoad(_ profile: AudioProfile) -> Bool {

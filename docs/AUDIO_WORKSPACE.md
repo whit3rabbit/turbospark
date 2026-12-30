@@ -262,6 +262,8 @@ and MiniMax Music 3 Turbo (`minimax-music3-turbo-4bit-8step`):
 - A **Music model** menu in the listening column lists all of them, downloaded
   or not. Under it, a line credits ACE Music with a link. The Flash license
   requires that line on this page, so it must not move behind a disclosure.
+- **Load Model** (or **Unload**) stays in view for an installed model. The
+  other model controls are under **Manage model**.
 - The page selects the saved pick, else an installed model (ACE-Step first),
   else ACE-Step. Only a pick in the menu, or restoring saved settings (a
   preset or a take), saves a choice.
