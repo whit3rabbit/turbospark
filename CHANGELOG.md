@@ -51,6 +51,8 @@ when this file gets updated relative to the version bump and the tag.
   profile already locked this way opens with its passphrase.
 - Auto mode asks before `sort`, `tree` or `awk` writes a file or runs a program
   through a joined, shortened or quoted flag (`sort -oout.txt`).
+- A hook's `if` pattern works on file tools: `Read(*.ts)` and `Edit(src/**)` used
+  to be skipped silently. Hooks that never ran because of this start to run.
 
 ## [0.19.0] - 2026-12-24
 

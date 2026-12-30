@@ -77,6 +77,50 @@ final class HookDecisionRoutingTests: XCTestCase {
         XCTAssertFalse(fires("Bash(git *)", tool: "BashExecutorTool"))
     }
 
+    func testIfConditionMatchesTheFileAToolCallNames() {
+        let engine = AppHookExecutionEngine.shared
+        let root = "/work/app"
+        func fires(_ cond: String, _ tool: String, _ args: [String: String]) -> Bool {
+            let hook = AppHookCommand(name: "h", event: .preToolUse, type: .command, command: "true", ifCondition: cond)
+            return engine.matchesCondition(
+                hook: hook, toolName: tool, toolArguments: args, workingDirectory: root)
+        }
+        // Every spelling the file tools accept, relative or absolute.
+        XCTAssertTrue(fires("Read(*.ts)", "read_file", ["file_path": "src/a/b.ts"]))
+        for key in ["path", "file_path", "filePath", "TargetFile", "AbsolutePath", "file"] {
+            XCTAssertTrue(fires("Edit(src/**)", "edit_file", [key: "src/a/b.ts"]), key)
+        }
+        XCTAssertTrue(fires("Edit(src/**)", "edit_file", ["file_path": "/work/app/src/a.ts"]))
+        XCTAssertTrue(fires("Edit(/src/**)", "edit_file", ["file_path": "src/a.ts"]))
+        XCTAssertTrue(fires("Edit(./src/**)", "edit_file", ["file_path": "./src/a.ts"]))
+        XCTAssertTrue(fires("Edit(src)", "edit_file", ["file_path": "src/a/b.ts"]))
+        XCTAssertTrue(fires("Edit(src/)", "edit_file", ["file_path": "src/a/b.ts"]))
+        XCTAssertTrue(fires("Write(//etc/**)", "write_file", ["file_path": "/etc/hosts"]))
+        XCTAssertTrue(fires("Write(/etc/*)", "write_file", ["path": "/etc/ssh/config"]))
+        XCTAssertTrue(fires("Read(~/.ssh/**)", "read_file", ["file_path": "~/.ssh/id"]))
+        // A guard cannot be walked around.
+        XCTAssertTrue(fires("Edit(secrets/**)", "edit_file", ["file_path": "src/../secrets/k"]))
+        XCTAssertTrue(fires("Edit(.env)", "edit_file", ["file_path": "a/.ENV"]))
+        XCTAssertTrue(fires("Edit(.env)", "edit_file", ["file_path": ".env", "command": "x"]))
+        XCTAssertTrue(fires("Edit(.env)", "edit_file", ["path": "ok.txt", "file_path": ".env"]))
+        // Tools that name their files inside another argument.
+        XCTAssertTrue(fires("Edit(*.ts)", "apply_patch", [
+            "patch_text": "*** Begin Patch\n*** Update File: ok.md\n*** Add File: src/a.ts\n*** End Patch",
+        ]))
+        XCTAssertTrue(fires("Edit(*.ts)", "multi_edit", [
+            "edits": #"[{"file_path":"src/a.ts","old_string":"a","new_string":"b"}]"#,
+        ]))
+        XCTAssertTrue(fires("NotebookEdit(*.ipynb)", "notebook_edit", ["notebook_path": "n.ipynb"]))
+
+        XCTAssertFalse(fires("Read(*.ts)", "read_file", ["file_path": "a.tsx"]))
+        XCTAssertFalse(fires("Edit(src/**)", "edit_file", ["file_path": "lib/src/a.ts"]))
+        XCTAssertFalse(fires("Edit(src/**)", "edit_file", ["file_path": "srcs/a.ts"]))
+        XCTAssertFalse(fires("Edit(/a.ts)", "edit_file", ["file_path": "src/a.ts"]))
+        XCTAssertFalse(fires("Edit(//src/**)", "edit_file", ["file_path": "src/a.ts"]))
+        XCTAssertFalse(fires("Edit(*.ts)", "edit_file", [:]))
+        XCTAssertFalse(fires("Read(*.ts)", "edit_file", ["file_path": "a.ts"]))
+    }
+
     func testCommandGlobIsAnchoredAndWhitespaceNormalized() {
         let engine = AppHookExecutionEngine.shared
         // Under-match fixed: irregular whitespace still matches a prefix pattern.
