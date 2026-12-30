@@ -550,7 +550,12 @@ mod tests {
         let mut arch = model_io::known_architecture(ModelFamily::QwenGdnDense);
         arch.linear_attention.value_head_dim = 128;
         let mut header = header(&[]);
-        for (name, ggml_type) in [("blk.0.ssm_out.weight", 12u32), ("blk.1.ssm_out.weight", 8)] {
+        // Q2_K has no re-encode path. Q4_K has one, so the install takes it.
+        for (name, ggml_type) in [
+            ("blk.0.ssm_out.weight", 10u32),
+            ("blk.1.ssm_out.weight", 8),
+            ("blk.2.ssm_out.weight", 12),
+        ] {
             header.tensors.insert(
                 name.to_string(),
                 GgufTensorInfo {
@@ -563,7 +568,7 @@ mod tests {
         let refusals = v_head_block_refusals(&header, &arch);
         assert_eq!(refusals.len(), 1, "{refusals:?}");
         assert!(
-            refusals[0].starts_with("blk.0.ssm_out.weight (Q4_K)"),
+            refusals[0].starts_with("blk.0.ssm_out.weight (Q2_K)"),
             "{refusals:?}"
         );
     }

@@ -77,6 +77,8 @@ Dense models keep all layer weights in memory-mapped address space. Plan for the
 | `qwen25-7b-4bit` | Qwen2.5 7B Instruct | MLX | INT4 (group 64) | ~4.5 GB | Standard dense full-attention | verified |
 | `qwen25-7b-q3km` | Qwen2.5 7B Instruct | GGUF | Q3_K_M | ~4.2 GB | Official single-file GGUF | verified |
 | `ornith9b` | Ornith-1.5 9B | GGUF | Q8_0 | ~10 GB | High-precision dense Qwen variant | verified |
+| `marlin4b` | Marlin 4B | GGUF | Q4_K_M | ~2.9 GB | Qwen3.5 4B fine-tune for short reasoning | runs |
+| `marlin9b` | Marlin 9B | GGUF | Q4_K_M | ~5.9 GB | Qwen3.5 9B fine-tune for short reasoning | runs |
 | `spark25` | Spark-X2.5 4B | GGUF | Q4_K_M | ~2.6 GB | Hybrid SWA, exact-erF GELU | runs |
 | `mistral7b` | Mistral 7B Instruct v0.3 | GGUF | Q4_K_M | ~4.4 GB | Standard Llama architecture | runs |
 | `tinyllama` | TinyLlama 1.1B Chat | GGUF | Q6_K | ~0.9 GB | Ultra-compact dense model | runs |

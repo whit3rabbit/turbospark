@@ -184,6 +184,16 @@ pub fn parse_header(leading_bytes: &[u8], max_bytes: u64) -> Result<GgufHeader, 
             }
             dims.push(dim);
         }
+        // Some writers store all four of ggml's `ne` slots, padding a matrix
+        // to `[in, out, 1, 1]` (SimeronAI's Marlin files). llama.cpp's own
+        // writer stores `ggml_n_dims`, which drops trailing 1s, so this gives
+        // the shape it would have written. Only a padded entry is touched: a
+        // 2-D `[n, 1]` from gguf-py keeps the rank the walk reads it at.
+        if dims.len() == 4 {
+            while dims.len() > 1 && dims.last() == Some(&1) {
+                dims.pop();
+            }
+        }
         let ggml_type = c.u32()?;
         let offset = c.u64()?;
         if tensors

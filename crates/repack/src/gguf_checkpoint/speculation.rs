@@ -83,6 +83,8 @@ pub fn gguf_speculation(header: &GgufHeader, arch: &ArchConfig) -> Option<GgufSp
         return None;
     }
     let num_layers = arch.num_layers as usize;
+    // The walk classifies the split header, and a merged name maps to nothing.
+    let header = &*super::defuse::split_merged_weights(header).ok()?;
     let plan = classify(header, arch.family, num_layers).ok()?;
     let mut has_head = false;
     // canonical -> (file name, ggml type), for the resident tensors only.

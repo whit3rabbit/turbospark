@@ -834,6 +834,62 @@
       "notes": "Q8_0 and NOT Q4_K_M, which is forced rather than preferred: this family's V-head de-interleave runs on the COLUMNS of linear_attn.out_proj, and a 128-column head is half a 256-element K-quant superblock, so the Q4_K_M file is refused by name. Nothing is given up -- the Q8_0 file is Q8_0 and F32 throughout. NO MTP head: this checkpoint publishes none, so it cannot speculate at any dtype. No cross-engine KL. Measured install 9,527,311,745 bytes, marginally UNDER the download because the walk narrows this file's 177 F32 tensors to BF16; install_bytes is declared at the download size, which the field's contract permits (generous only)."
     },
     {
+      "alias": "marlin4b",
+      "released": "2026-12-29",
+      "upstream": "SimeronAI/Marlin-4B",
+      "name": "Marlin 4B (GGUF Q4_K_M)",
+      "family": "qwen35",
+      "source": {
+        "kind": "gguf",
+        "repo": "SimeronAI/Marlin-4B",
+        "revision": "92fcf688d3b65357bf94021405d896c50af8ff53",
+        "file": "Marlin-4B-Q4_K_M.gguf"
+      },
+      "sidecars": {
+        "repo": "SimeronAI/Marlin-4B",
+        "revision": "92fcf688d3b65357bf94021405d896c50af8ff53",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 2741249088,
+      "install_bytes": 2880000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "A Qwen3.5-4B fine-tune for short reasoning, with no added parameters. The GGUF merges qkv with the gate and beta with alpha, which the walk splits, and it declares an MTP block it does not ship, so it cannot speculate. The 24 K-quant out_proj tensors are re-encoded as Q8_0, which is why the install is larger than the file. Cross-engine KL against llama.cpp on the same bytes (Metal, 573 rows, 2026-12-30): 0.000091 mean nats at 99.5% top-1, under llama.cpp's own shape floor (0.00041) and backend floor (0.0022). No quality-gate or memory-oracle row. The publisher's soft decoding (k=8) is not implemented; this is standard decoding."
+    },
+    {
+      "alias": "marlin9b",
+      "released": "2026-12-29",
+      "upstream": "SimeronAI/Marlin-9B",
+      "name": "Marlin 9B (GGUF Q4_K_M)",
+      "family": "qwen35",
+      "source": {
+        "kind": "gguf",
+        "repo": "SimeronAI/Marlin-9B",
+        "revision": "b745e56cf44f96511c66f46f1d374840a2a1f3e8",
+        "file": "Marlin-9B-Q4_K_M.gguf"
+      },
+      "sidecars": {
+        "repo": "SimeronAI/Marlin-9B",
+        "revision": "b745e56cf44f96511c66f46f1d374840a2a1f3e8",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 5681018016,
+      "install_bytes": 5890000000,
+      "status": "runs",
+      "gates": [],
+      "notes": "A Qwen3.5-9B fine-tune for short reasoning, with no added parameters. The GGUF merges qkv with the gate and beta with alpha, which the walk splits, and it declares an MTP block it does not ship, so it cannot speculate. The 24 K-quant out_proj tensors are re-encoded as Q8_0, which is why the install is larger than the file. Cross-engine KL against llama.cpp on the same bytes (Metal, 573 rows, 2026-12-30): 0.000099 mean nats at 99.7% top-1, under llama.cpp's own shape floor (0.00027) and backend floor (0.0062). No quality-gate or memory-oracle row. The publisher's soft decoding (k=8) is not implemented; this is standard decoding."
+    },
+    {
       "alias": "qwen25-7b-4bit",
       "released": "2024-09-16",
       "upstream": "Qwen/Qwen2.5-7B-Instruct",

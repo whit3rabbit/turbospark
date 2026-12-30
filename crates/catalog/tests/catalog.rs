@@ -155,9 +155,14 @@ fn every_row_names_a_family_this_port_actually_has() {
     }
 }
 
+/// GGUF rows whose weights repo also ships the HF tokenizer files. SimeronAI
+/// publishes safetensors, GGUFs and `tokenizer.json` in one repo.
+const SAME_REPO_GGUF_SIDECARS: &[&str] = &["marlin4b", "marlin9b"];
+
 /// **The rule this test exists for is the expensive one** (AGENTS.md
 /// Gotcha 47): a GGUF carries llama.cpp's tokenizer representation, not an HF
-/// `tokenizer.json`, so its sidecars MUST come from another repository. A row
+/// `tokenizer.json`, so its sidecars come from another repository unless the
+/// row is listed in `SAME_REPO_GGUF_SIDECARS`. A row
 /// that leaves `sidecars.repo` defaulted is claiming something impossible and
 /// would 404 after the stream rather than before it.
 #[test]
@@ -171,12 +176,22 @@ fn every_gguf_row_takes_its_sidecars_from_another_repo() {
             "gguf row {} must name a sidecar repo",
             entry.alias
         );
-        assert_ne!(
-            entry.sidecar_repo(),
-            entry.source.repo,
-            "gguf row {}'s sidecar repo is its own weights repo",
-            entry.alias
-        );
+        if SAME_REPO_GGUF_SIDECARS.contains(&entry.alias.as_str()) {
+            assert_eq!(
+                entry.sidecar_repo(),
+                entry.source.repo,
+                "{} is listed as shipping its own sidecars but takes them from elsewhere",
+                entry.alias
+            );
+        } else {
+            assert_ne!(
+                entry.sidecar_repo(),
+                entry.source.repo,
+                "gguf row {}'s sidecar repo is its own weights repo, which must be \
+                 listed in SAME_REPO_GGUF_SIDECARS with its reason",
+                entry.alias
+            );
+        }
         assert!(
             entry.source.file.is_some(),
             "gguf row {} must name a file",

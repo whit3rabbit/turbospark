@@ -366,9 +366,10 @@ fn block_split_detail(span: usize, ggml_type: u32) -> Option<String> {
 /// would refuse this tensor because a V head splits a quantization block.
 ///
 /// The catalog probe calls this so it cannot report RUNNABLE for a file the
-/// walk refuses (an Ornith `qwen3_5` with a Q4_K `ssm_out` did exactly that:
-/// every type had a kernel, and the probe only checked types). Qwen4Exp's
-/// dequantized types never reach the byte path, so they return `None`.
+/// walk refuses: every type can have a kernel while the block still spans two
+/// heads. The types the walk dequantizes first (Qwen4Exp's, and the K-quants
+/// `gdn_out_proj_needs_q8_0_requant` re-encodes) never reach the byte path,
+/// so they return `None`.
 pub fn gguf_v_head_block_split(
     name: &str,
     canonical: &str,
@@ -377,6 +378,7 @@ pub fn gguf_v_head_block_split(
 ) -> Option<String> {
     if arch.family == ModelFamily::Qwen4Exp
         && super::transcode::qwen4exp_tensor_is_transcoded(canonical, ggml_type)
+        || super::transcode::gdn_out_proj_needs_q8_0_requant(canonical, ggml_type, arch)
     {
         return None;
     }
@@ -476,7 +478,8 @@ pub(crate) fn apply_source_convention_bytes(
 mod tests {
     use super::*;
 
-    // ggml type ids: Q8_0 = 8, Q4_K = 12, Q6_K = 14, IQ4_XS = 23.
+    // ggml type ids: Q8_0 = 8, Q2_K = 10, Q4_K = 12, Q6_K = 14, IQ3_S = 21,
+    // IQ4_XS = 23.
     const OUT_PROJ: &str = "model.layers.0.linear_attn.out_proj.weight";
 
     #[test]
@@ -484,11 +487,16 @@ mod tests {
         for family in [ModelFamily::QwenGdnDense, ModelFamily::QwenGdnMoe] {
             let mut arch = model_io::known_architecture(family);
             arch.linear_attention.value_head_dim = 128;
-            for ggml_type in [12, 14, 23] {
-                let reason =
-                    gguf_v_head_block_split("blk.0.ssm_out.weight", OUT_PROJ, &arch, ggml_type)
-                        .unwrap_or_else(|| panic!("{family:?} type {ggml_type} splits a block"));
-                assert!(reason.contains("128-column V head"), "{reason}");
+            // Q2_K has no re-encode path, so the walk still refuses it.
+            let reason = gguf_v_head_block_split("blk.0.ssm_out.weight", OUT_PROJ, &arch, 10)
+                .unwrap_or_else(|| panic!("{family:?} Q2_K splits a block"));
+            assert!(reason.contains("128-column V head"), "{reason}");
+            for ggml_type in [12, 14, 21, 23] {
+                assert_eq!(
+                    gguf_v_head_block_split("blk.0.ssm_out.weight", OUT_PROJ, &arch, ggml_type),
+                    None,
+                    "{family:?} type {ggml_type}: the walk re-encodes it as Q8_0"
+                );
             }
             assert_eq!(
                 gguf_v_head_block_split("blk.0.ssm_out.weight", OUT_PROJ, &arch, 8),
@@ -505,17 +513,17 @@ mod tests {
         arch.linear_attention.num_k_heads = 1;
         arch.linear_attention.num_v_heads = 2;
         arch.linear_attention.value_head_dim = 128;
-        // One Q4_K row of 256 columns: one 144-byte superblock.
-        let mut bytes = vec![0u8; 144];
+        // One Q2_K row of 256 columns: one 84-byte superblock.
+        let mut bytes = vec![0u8; 84];
         let walk = apply_source_convention_bytes(
             "blk.0.ssm_out.weight",
             OUT_PROJ,
             &arch,
             (1, 256),
-            12,
+            10,
             &mut bytes,
         );
-        let probe = gguf_v_head_block_split("blk.0.ssm_out.weight", OUT_PROJ, &arch, 12);
+        let probe = gguf_v_head_block_split("blk.0.ssm_out.weight", OUT_PROJ, &arch, 10);
         match walk {
             Err(GgufRepackError::ShapeMismatch { detail, .. }) => {
                 assert_eq!(Some(detail), probe)

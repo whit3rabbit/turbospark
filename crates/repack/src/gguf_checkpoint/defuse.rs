@@ -1,4 +1,5 @@
-//! Splits `qwen4exp`'s merged GGUF weights back into their two halves.
+//! Splits the merged GGUF weights of `qwen4exp` and `qwen35` back into their
+//! two halves.
 //!
 //! llama.cpp's converter writes four pairs of matmuls that read the same
 //! input as ONE weight, so its runtime does one matmul (llama.cpp #32102 and
@@ -22,6 +23,12 @@
 //!
 //! `Qwen4-35B-A3B` (unsloth, 2026-12-03) is the first published file in this
 //! form; the Flash-Next GGUF this walk was built on ships the halves.
+//!
+//! Dense `qwen35` files converted since then carry the first two pairs (it has
+//! no hyper-connections). Row order and V-head order were read off real bytes,
+//! `SimeronAI/Marlin-4B`'s Q4_K_M against its own BF16 safetensors: every row
+//! of layer 0's four halves matches the expected source row at cosine 0.996 or
+//! better. `qwen35moe` is left out until a published file shows the same.
 
 use std::borrow::Cow;
 
@@ -34,8 +41,8 @@ struct Widths {
     qkv: u64,
     gate: u64,
     v_heads: u64,
-    hc_lowrank: u64,
-    hc_count: u64,
+    /// `(low rank, count)`, `qwen4exp` only.
+    hyper_connection: Option<(u64, u64)>,
 }
 
 fn meta_u64(header: &GgufHeader, key: &str) -> Result<u64, GgufRepackError> {
@@ -50,10 +57,11 @@ fn meta_u64(header: &GgufHeader, key: &str) -> Result<u64, GgufRepackError> {
         })
 }
 
-fn widths(header: &GgufHeader) -> Result<Widths, GgufRepackError> {
-    let state = meta_u64(header, "qwen4exp.ssm.state_size")?;
-    let groups = meta_u64(header, "qwen4exp.ssm.group_count")?;
-    let v_heads = meta_u64(header, "qwen4exp.ssm.time_step_rank")?;
+fn widths(header: &GgufHeader, arch: &str) -> Result<Widths, GgufRepackError> {
+    let meta = |key: &str| meta_u64(header, &format!("{arch}.{key}"));
+    let state = meta("ssm.state_size")?;
+    let groups = meta("ssm.group_count")?;
+    let v_heads = meta("ssm.time_step_rank")?;
     // llama.cpp's own derivation: head_k_dim == head_v_dim == ssm_d_state.
     let key_dim = state * groups;
     let value_dim = state * v_heads;
@@ -61,14 +69,20 @@ fn widths(header: &GgufHeader) -> Result<Widths, GgufRepackError> {
         qkv: 2 * key_dim + value_dim,
         gate: value_dim,
         v_heads,
-        hc_lowrank: meta_u64(header, "qwen4exp.hyper_connection.low_rank")?,
-        hc_count: meta_u64(header, "qwen4exp.hyper_connection.count")?,
+        hyper_connection: if arch == "qwen4exp" {
+            Some((
+                meta("hyper_connection.low_rank")?,
+                meta("hyper_connection.count")?,
+            ))
+        } else {
+            None
+        },
     })
 }
 
 /// `(merged suffix, first half, second half, rows of each)`.
-fn split_table(w: &Widths) -> [(&'static str, &'static str, &'static str, u64, u64); 4] {
-    [
+fn split_table(w: &Widths) -> Vec<(&'static str, &'static str, &'static str, u64, u64)> {
+    let mut table = vec![
         (
             "attn_qkv_gate.weight",
             "attn_qkv.weight",
@@ -83,32 +97,37 @@ fn split_table(w: &Widths) -> [(&'static str, &'static str, &'static str, u64, u
             w.v_heads,
             w.v_heads,
         ),
-        (
+    ];
+    if let Some((lowrank, count)) = w.hyper_connection {
+        table.push((
             "hc_attn_down_inject.weight",
             "hc_attn_down.weight",
             "hc_attn_inject.weight",
-            w.hc_lowrank,
-            w.hc_count,
-        ),
-        (
+            lowrank,
+            count,
+        ));
+        table.push((
             "hc_ffn_down_inject.weight",
             "hc_ffn_down.weight",
             "hc_ffn_inject.weight",
-            w.hc_lowrank,
-            w.hc_count,
-        ),
-    ]
+            lowrank,
+            count,
+        ));
+    }
+    table
 }
 
-/// The header with every `qwen4exp` merged weight replaced by its halves.
+/// The header with every `qwen4exp` or `qwen35` merged weight replaced by its
+/// halves.
 /// Any other architecture, or a file with no merged weight, is returned as
 /// is.
 pub(crate) fn split_merged_weights(
     header: &GgufHeader,
 ) -> Result<Cow<'_, GgufHeader>, GgufRepackError> {
-    if header.architecture() != Some("qwen4exp") {
-        return Ok(Cow::Borrowed(header));
-    }
+    let arch = match header.architecture() {
+        Some(arch @ ("qwen4exp" | "qwen35")) => arch,
+        _ => return Ok(Cow::Borrowed(header)),
+    };
     let merged_suffixes = [
         "attn_qkv_gate.weight",
         "ssm_beta_alpha.weight",
@@ -123,7 +142,7 @@ pub(crate) fn split_merged_weights(
         return Ok(Cow::Borrowed(header));
     }
 
-    let w = widths(header)?;
+    let w = widths(header, arch)?;
     let table = split_table(&w);
     let mut out = header.clone();
     for (name, info) in &header.tensors {
@@ -313,12 +332,55 @@ mod tests {
         assert!(err.to_string().contains("ssm_beta.weight"), "{err}");
     }
 
+    /// Marlin-4B's shapes. No `hyper_connection.*` metadata, which `qwen35`
+    /// does not publish and the split must not ask for.
+    #[test]
+    fn dense_qwen35_splits_its_two_pairs_without_hyper_connection_metadata() {
+        let mut h = header(&[
+            ("blk.0.attn_qkv_gate.weight", &[2560, 12_288], 1000),
+            ("blk.0.ssm_beta_alpha.weight", &[2560, 64], 50_000_000),
+        ]);
+        h.metadata = BTreeMap::from([
+            (
+                "general.architecture".into(),
+                GgufValue::String("qwen35".into()),
+            ),
+            ("qwen35.ssm.state_size".into(), GgufValue::U32(128)),
+            ("qwen35.ssm.group_count".into(), GgufValue::U32(16)),
+            ("qwen35.ssm.time_step_rank".into(), GgufValue::U32(32)),
+        ]);
+        let out = split_merged_weights(&h).expect("splits");
+        let row = 2560 / 32 * 34;
+        let got: Vec<_> = out
+            .tensors
+            .iter()
+            .map(|(n, t)| (n.as_str(), t.dims.clone(), t.offset))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (
+                    "blk.0.attn_gate.weight",
+                    vec![2560, 4096],
+                    1000 + 8192 * row
+                ),
+                ("blk.0.attn_qkv.weight", vec![2560, 8192], 1000),
+                (
+                    "blk.0.ssm_alpha.weight",
+                    vec![2560, 32],
+                    50_000_000 + 32 * row
+                ),
+                ("blk.0.ssm_beta.weight", vec![2560, 32], 50_000_000),
+            ]
+        );
+    }
+
     #[test]
     fn other_architectures_are_never_rewritten() {
         let mut h = header(&[("blk.0.attn_qkv_gate.weight", &[2048, 12_288], 0)]);
         h.metadata.insert(
             "general.architecture".into(),
-            GgufValue::String("qwen35".into()),
+            GgufValue::String("qwen35moe".into()),
         );
         assert!(matches!(
             split_merged_weights(&h).expect("ok"),

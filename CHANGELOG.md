@@ -13,6 +13,11 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Added
+- SimeronAI's Marlin 4B and 9B (GGUF Q4_K_M) in the catalog as `marlin4b` and
+  `marlin9b` (tags `marlin`, `marlin:4b`, `marlin:9b`). They run with standard
+  decoding; the publisher's `k=8` soft decoding is not implemented.
+
 ### Fixed
 - App chats: images in a queued prompt, in a Temporary chat draft, or in a chat
   this build cannot decode are no longer deleted from storage. A failed open
@@ -60,6 +65,13 @@ when this file gets updated relative to the version bump and the tag.
 - Recording one app includes the helper processes inside its bundle, which is
   where browsers and Electron apps play sound. A recording stops with a message
   when its sound output goes away, where it used to go on in silence.
+- GGUFs of Qwen3.5 models made with a recent llama.cpp converter are no longer
+  refused. They merge two pairs of weights per layer, and some pad every shape
+  to four dimensions. Checked on SimeronAI's Marlin-4B and Marlin-9B.
+- `turbospark-model probe` and `pull --repo` no longer refuse a Qwen3.5 or
+  Qwen 3.6 K-quant GGUF with "a 128-column V head is not a whole number of
+  256-element blocks". The installer re-encodes that tensor as Q8_0; only the
+  probe's check was out of date.
 
 ## [0.19.0] - 2026-12-24
 

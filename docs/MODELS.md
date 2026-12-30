@@ -92,6 +92,23 @@ and split GGUF is not supported by the dense qwen2 walk, so the Q4_K_M row
 streams mradermacher's single-file conversion of the same base checkpoint.
 Qwen2-MoE and Qwen2-VL are different families.
 
+### SimeronAI Marlin 4B and 9B (GGUF Q4_K_M)
+
+Marlin-4B and Marlin-9B are Qwen3.5 fine-tunes and run as the `qwen35` family.
+Both rows are `runs`: installed, generated, and compared with llama.cpp on the
+same bytes, with no frozen gate row.
+
+```sh
+turbospark-model pull marlin4b
+turbospark-model pull marlin9b
+turbospark-check --model marlin4b --messages-file p.json --reasoning medium --temperature 0
+```
+
+The publisher recommends the system prompt "Think concisely and directly inside
+<think>. Give a clear final answer." Its soft decoding (`k=8`) is not
+implemented; TurboSpark uses standard decoding. Marlin-4B-Dory is a different,
+looped architecture (`dory2`) and is refused.
+
 ### Swift-1.5 Qwen3.8-Flash-Next GSQ-RCO (GGUF IQ2_XS)
 
 The verified, text-only GGUF is cataloged as `qwen4exp-swift-iq2-xs`. The
