@@ -356,7 +356,9 @@ final class AudioWorkspaceController: ObservableObject {
     }
     var canRun: Bool {
         if usesSystemVoice { return canSpeakWithSystemVoice }
-        guard !isBusy, !isInstalling, !isShutDown, !hasRecordingActivity, importTask == nil, modelInstalled else { return false }
+        // A run opens its model itself, so one started during a manual load
+        // would open a second copy beside it.
+        guard !isBusy, opening == nil, !isInstalling, !isShutDown, !hasRecordingActivity, importTask == nil, modelInstalled else { return false }
         guard selectedProfileIsRunnable else { return false }
         switch task {
         case .speechToText, .enhancement, .separation, .alignment, .diarization, .speechDetection, .codec, .languageIdentification:
@@ -779,10 +781,12 @@ final class AudioWorkspaceController: ObservableObject {
     @discardableResult func saveTranscript(_ segments: [AudioLibrarySegment], for itemID: UUID) -> Bool {
         guard !isShutDown else { return false }
         do {
-            publish(try library.update(itemID) { item in
+            // Through `persistMutation`, so an earlier save of this item that
+            // failed carries the edit too and Retry cannot write over it.
+            try persistMutation(itemID) { item in
                 guard item.preferredTranscript?.segments != segments else { return }
                 item.addTranscript(segments, source: .user, language: item.preferredTranscript?.language)
-            })
+            }
             pendingTranscriptEdits.removeValue(forKey: itemID)
             transcriptSaveTasks.removeValue(forKey: itemID)?.cancel()
             return true
@@ -1197,6 +1201,8 @@ final class AudioWorkspaceController: ObservableObject {
                     self.error = error.localizedDescription
                 }
             }
+            // A final pass queued during the load waited for it.
+            self.startNextDraft()
         }
     }
 

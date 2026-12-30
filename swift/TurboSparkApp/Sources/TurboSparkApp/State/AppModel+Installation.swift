@@ -11,23 +11,22 @@ extension AppModel {
     /// `swift/CLAUDE.md` Gotcha 36's tell applied to a published property
     /// rather than to a setting: grep for the WRITER, not for the field.
     ///
-    /// Nil below a floor of elapsed time and downloaded bytes, because a rate
-    /// measured over the first instant of a multi-gigabyte stream produces a
-    /// number that is wrong by an order of magnitude and then visibly
-    /// corrects itself, which is worse than no estimate. A pure static so it
-    /// can be asserted without a download.
-    static func installETA(done: UInt64, total: UInt64, elapsed: TimeInterval) -> String? {
-        guard total > 0, done > 0, done < total, elapsed >= 2.0 else { return nil }
-        let rate = Double(done) / elapsed
-        guard rate > 0 else { return nil }
+    /// The rate is `modelDownloadSpeed()`, the transfer measured in this
+    /// run. Dividing everything on disk by this run's elapsed time counted the
+    /// bytes a resumed download already had, and promised minutes for hours.
+    /// Nil until the meter has a rate, and while the transfer is stalled. A
+    /// pure static so it can be asserted without a download.
+    static func installETA(done: UInt64, total: UInt64, bytesPerSecond: Double?) -> String? {
+        guard total > 0, done > 0, done < total,
+              let rate = bytesPerSecond, rate > 0 else { return nil }
         let remaining = Double(total - done) / rate
         guard remaining.isFinite, remaining >= 1 else { return nil }
         let seconds = Int(remaining.rounded())
-        if seconds < 60 { return "about \(seconds)s remaining" }
-        if seconds < 3600 { return "about \(seconds / 60)m remaining" }
+        if seconds < 60 { return AppStrings.localized("about \(seconds)s remaining") }
+        if seconds < 3600 { return AppStrings.localized("about \(seconds / 60)m remaining") }
         let hours = seconds / 3600
         let minutes = (seconds % 3600) / 60
-        return "about \(hours)h \(minutes)m remaining"
+        return AppStrings.localized("about \(hours)h \(minutes)m remaining")
     }
 
     /// Whether this machine will refuse to install `alias`, and why.
@@ -116,7 +115,6 @@ extension AppModel {
         error = nil
         modelLoadFailure = nil
 
-        let startedAt = Date()
         installTask = Task {
             defer {
                 if Self.modelInstallOwner === self { Self.modelInstallOwner = nil }
@@ -151,7 +149,7 @@ extension AppModel {
                         self.recordModelDownloadProgress(done: maxBytes, total: total)
                         self.installETAText = self.isInstallPaused ? nil : Self.installETA(
                             done: maxBytes, total: total,
-                            elapsed: Date().timeIntervalSince(startedAt) - self.installPausedDuration)
+                            bytesPerSecond: self.modelDownloadSpeed())
                     case .finished(let model):
                         guard self.installEpoch == myEpoch, !self.modelDownloadsShuttingDown else { return }
                         self.setModelDownloadStatus(.loading)
@@ -323,7 +321,6 @@ extension AppModel {
         error = nil
         modelLoadFailure = nil
 
-        let startedAt = Date()
         installTask = Task {
             defer {
                 if Self.modelInstallOwner === self { Self.modelInstallOwner = nil }
@@ -360,7 +357,7 @@ extension AppModel {
                         self.recordModelDownloadProgress(done: maxBytes, total: total)
                         self.installETAText = self.isInstallPaused ? nil : Self.installETA(
                             done: maxBytes, total: total,
-                            elapsed: Date().timeIntervalSince(startedAt) - self.installPausedDuration)
+                            bytesPerSecond: self.modelDownloadSpeed())
                     case .finished(let model):
                         guard self.installEpoch == myEpoch, !self.modelDownloadsShuttingDown else { return }
                         self.setModelDownloadStatus(.loading)

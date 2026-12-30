@@ -259,4 +259,27 @@ final class SubagentBatchRoutingTests: XCTestCase {
         }
         XCTAssertNil(appModel.pendingBatchCalls)
     }
+
+    func testAPermissionHookThatStopsTheTurnRefusesTheWholeBatch() async {
+        let chatID = makeChat(appModel)
+        let store = AppHookStore.shared
+        let hook = AppHookCommand(
+            name: "Stop", event: .permissionRequest, type: .command,
+            command: "echo '{\"continue\":false,\"stopReason\":\"not today\"}'",
+            matcher: "agent", sourceType: .custom)
+        store.addCustomHook(hook)
+        defer { store.deleteCustomHook(id: hook.id) }
+        let project = AppProject(
+            name: "p", rootDirectoryPath: "/tmp",
+            permissions: AppProjectPermissions(mode: .auto, automation: .ask))
+
+        await appModel.handleExtractedToolCalls(
+            [agentCall("first task"), agentCall("second task")], fullContent: "reply", reasoning: "",
+            result: generationResult(), currentStep: 0, chatID: chatID, project: project)
+
+        XCTAssertNil(appModel.pendingToolCall, "A stopped turn asks nothing more.")
+        XCTAssertNil(appModel.pendingBatchCalls)
+        XCTAssertEqual(appModel.chats[0].messages.count, 1)
+        XCTAssertEqual(lastMessage?.toolCalls.map(\.status), [.denied, .denied])
+    }
 }

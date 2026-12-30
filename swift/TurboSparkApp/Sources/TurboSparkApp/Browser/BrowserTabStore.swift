@@ -180,6 +180,13 @@ public final class BrowserTabStore: @unchecked Sendable {
         }
     }
 
+    /// Follows a same-document address change, which has no load of its own.
+    public func updateAddress(of tabID: BrowserTabID, to address: String) throws {
+        try lock.withLock {
+            tabsStorage[try indexOfTab(tabID)].address = address
+        }
+    }
+
     public func failNavigation(in tabID: BrowserTabID, reason: String) throws {
         try lock.withLock {
             let index = try indexOfTab(tabID)

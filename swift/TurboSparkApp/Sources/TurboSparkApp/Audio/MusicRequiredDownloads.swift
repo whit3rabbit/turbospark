@@ -82,7 +82,7 @@ extension AudioWorkspaceController {
         guard valid(pending.epoch) else { pendingMusicRun = nil; return }
         let waiting = pending.parts.filter { !isInstalled($0) }
         guard !waiting.isEmpty else {
-            guard !isBusy, !isInstalling, !hasRecordingActivity, importTask == nil else { return }
+            guard !isBusy, opening == nil, !isInstalling, !hasRecordingActivity, importTask == nil else { return }
             startPendingMusicRun(pending)
             return
         }

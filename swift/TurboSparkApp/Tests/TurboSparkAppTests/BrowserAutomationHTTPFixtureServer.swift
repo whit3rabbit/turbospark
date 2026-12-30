@@ -92,6 +92,13 @@ final class BrowserAutomationHTTPFixtureServer {
                 connection.cancel()
                 return
             }
+            if path == "/hang" {
+                // Never answers. Reading again keeps the connection open.
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, _, _ in
+                    connection.cancel()
+                }
+                return
+            }
 
             let response: (status: String, headers: [String], body: Data)
             switch path {
@@ -189,7 +196,7 @@ final class BrowserAutomationHTTPFixtureServer {
                 </body></html>
                 """
                 response = ("200 OK", ["Content-Type: text/html; charset=utf-8"], Data(html.utf8))
-            case "/landing", "/submitted", "/popup-target", "/ok":
+            case "/landing", "/submitted", "/popup-target", "/ok", "/slow":
                 let title = path.dropFirst().capitalized
                 let html = "<!doctype html><html><head><title>\(title)</title></head><body>\(title)</body></html>"
                 response = ("200 OK", ["Content-Type: text/html; charset=utf-8"], Data(html.utf8))
@@ -203,7 +210,9 @@ final class BrowserAutomationHTTPFixtureServer {
             let head = (["HTTP/1.1 \(response.status)"] + headers + ["", ""]).joined(separator: "\r\n")
             var bytes = Data(head.utf8)
             bytes.append(response.body)
-            connection.send(content: bytes, completion: .contentProcessed { _ in connection.cancel() })
+            self.queue.asyncAfter(deadline: .now() + (path == "/slow" ? 0.5 : 0)) {
+                connection.send(content: bytes, completion: .contentProcessed { _ in connection.cancel() })
+            }
         }
     }
 }

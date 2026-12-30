@@ -235,6 +235,28 @@ extension AudioLibraryTests {
         XCTAssertTrue(controller.pendingSaves.isEmpty)
     }
 
+    @MainActor func testTranscriptEditAfterAFailedRenameSurvivesRetry() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let vault = ProfileVaultStore(rootProvider: { root }, profileIDProvider: { "pending-edit" }, migrateLegacyData: false)
+        let session = try XCTUnwrap(try vault.prepareForLaunch())
+        let library = AudioLibraryStore(repository: ProfileRepository(store: vault))
+        let controller = AudioWorkspaceController(library: library, assets: ManagedAssetStore(vault: vault))
+        defer { controller.shutdown() }
+        var item = AudioLibraryItem(title: "Take", kind: .transcription)
+        item.addTranscript([AudioLibrarySegment(start: 0, end: 1, text: "helo")], source: .final, language: "en")
+        try controller.save(item)
+        try session.database.execute("CREATE TRIGGER audio_fail BEFORE UPDATE ON private_records BEGIN SELECT RAISE(ABORT, 'simulated full disk'); END")
+        controller.rename(item, title: "Renamed")
+        XCTAssertNotNil(controller.pendingSaves[item.id])
+        try session.database.execute("DROP TRIGGER audio_fail")
+        XCTAssertTrue(controller.saveTranscript([AudioLibrarySegment(start: 0, end: 1, text: "hello")], for: item.id))
+        controller.retryAutosave()
+        let reopened = try XCTUnwrap(library.load().first)
+        XCTAssertEqual(reopened.title, "Renamed")
+        XCTAssertEqual(reopened.preferredTranscript?.segments.map(\.text), ["hello"])
+    }
+
     func testRecentDeletedAudioIsCollectedAfterPendingWriteGrace() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

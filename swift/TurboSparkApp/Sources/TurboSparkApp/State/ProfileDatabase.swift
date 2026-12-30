@@ -52,6 +52,9 @@ final class ProfileDatabase: @unchecked Sendable {
     /// so saves must leave them alone instead of treating them as deleted.
     private let undecodableLock = NSLock()
     private var undecodableChatIDs: Set<String> = []
+    /// `AppChatArchive.retainedAssetIDs` of the last save. An audio delete
+    /// collects assets too, from an archive it re-reads from disk.
+    private var retainedAssetIDs: Set<String> = []
     private var undecodableProjectIDs: Set<String> = []
     private var workflowSchemaStatusStorage: WorkflowSchemaStatus = .uninitialized
     /// The audio search index (ProfileDatabase+AudioIndex.swift). Optional
@@ -310,6 +313,7 @@ final class ProfileDatabase: @unchecked Sendable {
             }
             undecodableLock.lock()
             let protectedIDs = undecodableChatIDs
+            retainedAssetIDs = archive.retainedAssetIDs
             undecodableLock.unlock()
             for removed in existing.subtracting(current).subtracting(protectedIDs) {
                 try deleteChat(id: removed)
@@ -508,10 +512,15 @@ final class ProfileDatabase: @unchecked Sendable {
         // Temporary (ghost) chats are never archived, so their images are
         // referenced only from memory. Without this the 60 s grace window
         // would expire and collect assets a live ghost chat still uses.
-        let pinned = ManagedAssetPins.allPinned()
+        undecodableLock.lock()
+        let pinned = ManagedAssetPins.allPinned().union(retainedAssetIDs)
+        // A chat this build cannot read may use any of these images, so
+        // nothing is collected while one exists.
+        let hasUndecodableChats = !undecodableChatIDs.isEmpty
+        undecodableLock.unlock()
         for metadata in try allAssetMetadata() {
             guard let referenceCount = counts[metadata.id], referenceCount > 0 else {
-                if pinned.contains(metadata.id) { continue }
+                if hasUndecodableChats || pinned.contains(metadata.id) { continue }
                 // File encryption and chat attachment are separate operations.
                 // A concurrent chat save must not collect a payload still on
                 // its way back from the import task to the main actor.

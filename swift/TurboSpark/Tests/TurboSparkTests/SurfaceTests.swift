@@ -1476,6 +1476,9 @@ final class SurfaceTests: XCTestCase {
         XCTAssertTrue(cmd.contains("claude --settings \"$settings_file\""))
         XCTAssertFalse(cmd.contains("claude --settings '{\"env\""))
         XCTAssertTrue(cmd.contains("--model \"claude-turbospark-gemma4.gturbo\""))
+        // Claude Code adds `/v1/messages`; every other agent wants `/v1`.
+        XCTAssertTrue(cmd.contains("\"ANTHROPIC_BASE_URL\":\"http://127.0.0.1:8080\""), cmd)
+        XCTAssertTrue(TurboSparkAgent.launchCommand(for: "opencode").contains("http://127.0.0.1:8080/v1"))
     }
 
     /// A Claude settings object is single-quoted while it is written to the

@@ -1,3 +1,5 @@
+import AVFoundation
+import CoreAudio
 import XCTest
 @testable import TurboSparkApp
 
@@ -103,5 +105,79 @@ final class AudioCaptureTests: XCTestCase {
         let timeline = AudioCaptureTimeline(start: 100)
         XCTAssertNil(timeline.offset(at: 99))
         XCTAssertNil(timeline.offset(at: .nan))
+    }
+
+    // MARK: - System audio tap
+
+    func testTapMonitorReportsOnceAndOnlyWhenTheEngineStopped() {
+        let engine = AVAudioEngine()
+        let running = LockedFlag(true)
+        let lost = expectation(description: "lost")
+        let again = expectation(description: "reported twice")
+        again.isInverted = true
+        let seen = LockedFlag(false)
+        let early = LockedFlag(true)
+        let monitor = SystemAudioTapMonitor(
+            engine: engine, outputDevice: AudioObjectID(kAudioObjectUnknown),
+            isRunning: { _ in running.value }
+        ) {
+            XCTAssertFalse(early.value, "a running engine still delivers audio")
+            if seen.value { again.fulfill() } else { seen.value = true; lost.fulfill() }
+        }
+        func post() {
+            NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)
+        }
+        post()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        early.value = false
+        running.value = false
+        post()
+        post()
+        wait(for: [lost], timeout: 5)
+        wait(for: [again], timeout: 0.1)
+        monitor.cancel()
+    }
+
+    func testCancelledTapMonitorStaysSilent() {
+        let engine = AVAudioEngine()
+        let lost = expectation(description: "lost")
+        lost.isInverted = true
+        let monitor = SystemAudioTapMonitor(
+            engine: engine, outputDevice: AudioObjectID(kAudioObjectUnknown), isRunning: { _ in false }
+        ) { lost.fulfill() }
+        monitor.cancel()
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)
+        wait(for: [lost], timeout: 0.1)
+    }
+
+    func testAnApplicationIncludesOnlyHelpersInsideItsBundle() {
+        typealias Process = ApplicationAudioProcesses.Process
+        let main = Process(id: 1, pid: 10, executablePath: "/Applications/Web.app/Contents/MacOS/Web")
+        let helper = Process(
+            id: 2, pid: 11,
+            executablePath: "/Applications/Web.app/Contents/Frameworks/Web Helper.app/Contents/MacOS/Web Helper")
+        let sibling = Process(id: 3, pid: 12, executablePath: "/Applications/Web.app Beta.app/Contents/MacOS/Web")
+        let other = Process(id: 4, pid: 13, executablePath: "/Applications/Mail.app/Contents/MacOS/Mail")
+        let unknown = Process(id: 5, pid: 14, executablePath: nil)
+        let all = [main, helper, sibling, other, unknown]
+        func ids(_ pid: pid_t, _ bundle: String?) -> [AudioObjectID] {
+            ApplicationAudioProcesses.matching(pid: pid, bundlePath: bundle, in: all).map(\.id)
+        }
+        XCTAssertEqual(ids(10, "/Applications/Web.app"), [1, 2])
+        XCTAssertEqual(ids(10, nil), [1], "no bundle: only the process itself")
+        // The main process may hold no audio object while its helper plays.
+        XCTAssertEqual(ids(99, "/Applications/Web.app"), [1, 2])
+        XCTAssertEqual(ids(99, "/Applications/None.app"), [])
+        XCTAssertNotNil(ApplicationAudioProcesses.executablePath(of: getpid()))
+    }
+}
+
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Bool
+    init(_ value: Bool) { stored = value }
+    var value: Bool {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
     }
 }

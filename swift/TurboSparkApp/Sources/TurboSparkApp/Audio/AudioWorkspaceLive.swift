@@ -148,12 +148,12 @@ extension AudioWorkspaceController {
 
     /// Saves the take's live text into its one draft revision, replacing
     /// what the last save wrote rather than adding a revision each time.
-    func persistLiveDraft(_ itemID: UUID, words: [AudioStreamWord]? = nil) {
+    func persistLiveDraft(_ itemID: UUID, words: [AudioStreamWord]? = nil, revisionID: UUID? = nil) {
         guard let words = words ?? live.transcriber?.snapshot().words else { return }
         let segments = Self.liveSegments(words)
         guard !segments.isEmpty else { return }
         live.lastSaved = Date()
-        let revisionID = live.revisionID
+        let revisionID = revisionID ?? live.revisionID
         update(itemID) { $0.upsertTranscript(id: revisionID, segments, source: .draft, language: "en") }
     }
 
@@ -166,12 +166,15 @@ extension AudioWorkspaceController {
             return
         }
         live.transcriber = nil
+        // A new take can begin while this one's backlog is flushed, and it
+        // reuses `live`: save under this take's revision, end only its text.
+        let revisionID = live.revisionID
         let token = epoch
         Task { [weak self] in
             let final = await transcriber.finishAndClose()
             guard let self, self.valid(token) else { return }
-            self.persistLiveDraft(id, words: final.words)
-            self.live.end()
+            self.persistLiveDraft(id, words: final.words, revisionID: revisionID)
+            if self.live.itemID == id { self.live.end() }
             if refine { self.pendingRefinementIDs.append(id) }
             if !self.isBusy { self.startNextDraft() }
         }

@@ -87,14 +87,13 @@ enum ModelInstallGate {
         // the same reason (catalog Gotcha 4).
         if probeRunnable == false {
             return .blocked(
-                refusedBecause ?? "This port has no decode flow for this checkpoint.")
+                refusedBecause ?? AppStrings.localized("This port has no decode flow for this checkpoint."))
         }
 
         if verdict == .refused {
             return .blocked(
-                "What the engine allocates for this model does not fit in memory. "
-                    + "The KV cache and the expert streamer both allocate up front, so it "
-                    + "would fail to load rather than run slowly.")
+                AppStrings.localized(
+                    "What the engine allocates for this model does not fit in memory. The KV cache and the expert streamer both allocate up front, so it would fail to load rather than run slowly."))
         }
 
         // An install into a library that is not there cannot start, and the
@@ -120,15 +119,14 @@ enum ModelInstallGate {
                         need: MetricFormat.storage(need), free: MetricFormat.storage(free), name: name))
             }
             return .confirm(
-                "This needs up to \(MetricFormat.storage(need)) temporarily and there is "
-                    + "\(MetricFormat.storage(free)) free. Verified download ranges are kept "
-                    + "until the install passes verification, then removed.")
+                AppStrings.localized(
+                    "This needs up to \(MetricFormat.storage(need)) temporarily and there is \(MetricFormat.storage(free)) free. Verified download ranges are kept until the install passes verification, then removed."))
         }
 
         if verdict == .tight {
             return .confirm(
-                "This fits with under ten percent to spare. It will run, and anything "
-                    + "else on this machine competes with it for memory.")
+                AppStrings.localized(
+                    "This fits with under ten percent to spare. It will run, and anything else on this machine competes with it for memory."))
         }
 
         return .allowed

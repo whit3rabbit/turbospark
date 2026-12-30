@@ -467,6 +467,7 @@ public enum SubagentRunner {
         var currentTurn = 0
         var finalContent = ""
         var lastTurnHasUnfinishedWork = false
+        var lastTurnHitTokenLimit = false
         /// How many turns `fitWindow` dropped across the whole run (state#75).
         var droppedTurns = 0
 
@@ -634,6 +635,11 @@ public enum SubagentRunner {
                 originalContent: generatedText,
                 completedAttempts: currentTurn,
                 maximumAttempts: maxTurns)
+            if case .maxTokens = finishedStopReason {
+                lastTurnHitTokenLimit = true
+            } else {
+                lastTurnHitTokenLimit = false
+            }
             lastTurnHasUnfinishedWork =
                 !dispatchGate.dispatchableCalls.isEmpty || dispatchGate.retryNudge != nil
             var parsedCalls: [AppToolCall] = []
@@ -715,10 +721,13 @@ public enum SubagentRunner {
             ? "[This run dropped \(droppedTurns) earlier "
                 + "\(droppedTurns == 1 ? "turn" : "turns") to fit the context window.]\n\n"
             : ""
+        // The parent reads this as a finished report unless told otherwise.
+        let cutOffNote = lastTurnHitTokenLimit && !exhausted
+            ? "[This report was cut off at the reply token limit and may be incomplete.]\n\n" : ""
         return SubagentRunResult(
             agentName: agent.name,
             status: exhausted ? "max_turns" : "completed",
-            finalResponse: truncationNote
+            finalResponse: truncationNote + cutOffNote
                 + (exhausted
                     ? "Subagent stopped after its \(maxTurns)-turn limit with work still in "
                         + "progress; the text below is its last turn and is not a finished "

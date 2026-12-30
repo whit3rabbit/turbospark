@@ -353,4 +353,30 @@ final class MessageQueueTests: XCTestCase {
         XCTAssertEqual(message.imagePaths, [imageURL.path])
         XCTAssertEqual(message.presentationLabel, MidTurnInputPresentation.userSteer.label)
     }
+
+    // MARK: - what the archive must keep, and remote chats
+
+    func testAQueuedImageIsRetainedByTheArchiveUntilItLeavesTheQueue() {
+        let chatID = makeChat()
+        let id = String(repeating: "a", count: 64)
+        let image = AppPromptAttachment(
+            fileName: "photo.png", formatLabel: "PNG", extractedText: "",
+            wasTruncatedDuringExtraction: false,
+            sourcePath: ManagedAssetStore.referencePrefix + id)
+        appModel.pendingUserMessages[chatID] = [QueuedUserPrompt(text: "look", attachments: [image])]
+        XCTAssertEqual(appModel.makeChatArchive().retainedAssetIDs, [id])
+
+        appModel.pendingUserMessages[chatID] = nil
+        XCTAssertTrue(appModel.makeChatArchive().retainedAssetIDs.isEmpty)
+    }
+
+    func testARemoteChatQueuesWithoutALocalModel() {
+        let chatID = makeChat()
+        appModel.remoteSelections[chatID] = RemoteModelSelection(providerID: UUID(), modelID: "m")
+        appModel.generating = true
+        appModel.promptText = "next question"
+        XCTAssertTrue(appModel.canQueue)
+        appModel.run()
+        XCTAssertEqual(appModel.queuedMessages(for: chatID).map(\.text), ["next question"])
+    }
 }

@@ -475,13 +475,22 @@ public final class ManagedAssetStore: @unchecked Sendable {
         for file in try Self.assetFiles(under: vault.assetsURL) {
             try beforeEach()
             let id = file.deletingPathExtension().lastPathComponent
-            guard let outcome = try? rewrap(file: file, id: id, from: oldKey, to: newKey) else {
-                // Unreadable under both keys (or the write failed): surface a
-                // write failure, tolerate corruption that predates rotation.
+            let outcome: RewrapOutcome
+            do {
+                outcome = try rewrap(file: file, id: id, from: oldKey, to: newKey)
+            } catch AssetError.malformed {
+                // The first chunk opens but a later one is damaged. The app
+                // already refuses to open such an asset, and failing here
+                // would fail every replay of the rotation too, which locks
+                // the user out of the whole profile. Only failed
+                // authentication lands here: a read or write error must
+                // still stop the rotation, because the old key goes away.
+                outcome = .unreadable
+            } catch {
                 throw AssetError.writeFailed
             }
             if outcome == .unreadable {
-                NSLog("Managed asset %@ opens under neither key; left unchanged", id)
+                NSLog("Managed asset %@ is damaged; left unchanged", id)
             }
         }
     }

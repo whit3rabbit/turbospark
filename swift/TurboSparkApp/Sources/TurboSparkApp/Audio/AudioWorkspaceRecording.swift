@@ -248,7 +248,7 @@ extension AudioWorkspaceController {
         if isBusy { if isDraftJob { cancel() } } else { startNextDraft() }
     }
     func startNextDraft() {
-        guard !isBusy, !isShutDown, Date() >= nextDraftAttemptAt else { return }
+        guard !isBusy, opening == nil, !isShutDown, Date() >= nextDraftAttemptAt else { return }
         if !pendingRefinementIDs.isEmpty {
             let id = pendingRefinementIDs.removeFirst()
             refineRecording(id)

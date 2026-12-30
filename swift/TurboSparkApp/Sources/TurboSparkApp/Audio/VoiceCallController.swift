@@ -79,6 +79,9 @@ final class VoiceCallController: ObservableObject {
     /// Bumped by End, so a late audio block or a finishing recognizer from
     /// an older call is ignored.
     private var epoch = 0
+    /// `start()` is still running. Mute waits for it: a mute in between
+    /// skipped the rest of the setup, and the call broke on unmute.
+    @Published private(set) var isSettingUp = false
     private var boundChatID: UUID?
 
     private enum Utterance { case none, active, ended }
@@ -186,6 +189,8 @@ final class VoiceCallController: ObservableObject {
         let mine = epoch
         // While the access sheet shows the state is idle; from here the call exists.
         setState(.preparing)
+        isSettingUp = true
+        defer { if epoch == mine { isSettingUp = false } }
         let status = await environment.speechModel()
         guard epoch == mine, state == .preparing else { return }
         if case .unavailable(let reason, let canDownload) = status {
@@ -238,6 +243,7 @@ final class VoiceCallController: ObservableObject {
     func end() {
         guard state.isActive else { refusal = nil; return }
         epoch += 1
+        isSettingUp = false
         speaker.endCall()
         endPersona()
         cancelTranscriber()
@@ -297,7 +303,7 @@ final class VoiceCallController: ObservableObject {
     /// Mute: the microphone is released, not just ignored, so the system's
     /// recording indicator goes away. Only from listening.
     func mute() {
-        guard state == .listening || state == .preparing else { return }
+        guard !isSettingUp, state == .listening || state == .preparing else { return }
         talk.clear()
         decisionToken = nil
         cancelTranscriber()
@@ -488,6 +494,10 @@ final class VoiceCallController: ObservableObject {
     /// and otherwise when the turn finishes, from the audio kept meanwhile.
     private func bargeIn() {
         speaker.stop()
+        // The caller is here: the silence ladder starts over, and a goodbye
+        // they spoke over no longer ends the call.
+        nextCue = .nextWord
+        hangUpAfterReply = false
         replySuppressed = true
         utteranceAddressed = talk.isTalking
         talk.speechOnset()

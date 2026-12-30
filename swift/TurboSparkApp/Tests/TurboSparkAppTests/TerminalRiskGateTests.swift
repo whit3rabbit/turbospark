@@ -159,6 +159,53 @@ final class TerminalRiskGateTests: XCTestCase {
 
     // MARK: - The pieces, separately
 
+    func testAttachedClusteredAndQuotedFlagsAsk() {
+        for command in [
+            "sort -o out.txt in.txt", "sort -oout.txt in.txt", "sort -uo out.txt in.txt",
+            "sort -ruoout.txt in.txt", "sort --output=out.txt in.txt", "sort --outp out.txt in.txt",
+            "sort --compress-program=./x in.txt", "sort --comp ./x in.txt",
+            "sort \"-o\" out.txt in.txt", "sort -'o' out.txt in.txt", "sort \\-o out.txt in.txt",
+            "tree -oout.txt", "tree -ao out.txt", "tree -L 2 -R", "tree --output=out.txt",
+            "awk -fprog.awk in.txt", "awk -f prog.awk in.txt", "awk --file=prog.awk in.txt",
+            "awk -iinplace 1 in.txt", "awk -E prog.awk", "awk -lext 1", "awk -oout.awk 1",
+            "awk '-f' prog.awk in.txt",
+            "find . '-delete'", "python3 '-c' x",
+        ] {
+            XCTAssertFalse(TerminalCommandClassifier.isAutoApprovable(command), command)
+        }
+        for command in [
+            "sort in.txt", "sort -u in.txt", "sort -t, -k2,2n in.txt", "sort --reverse in.txt",
+            "sort -rn in.txt", "tree", "tree -L 2 -a", "tree -I node_modules",
+            "awk -F: '/root/' in.txt", "awk -F , 'NR==1' in.txt", "awk -v n=1 'NR==n' in.txt",
+            "grep -rn 'struct' src/", "find . -name '*.swift'", "git commit -m 'msg'",
+        ] {
+            XCTAssertTrue(TerminalCommandClassifier.isAutoApprovable(command), command)
+        }
+    }
+
+    func testUniqOutputFileAndShortenedGitFlagsAsk() {
+        for command in [
+            "uniq in.txt out.txt", "uniq -c in.txt out.txt", "uniq - out.txt",
+            "uniq -f 1 in.txt out.txt", "uniq -- in.txt out.txt",
+            "git push --forc", "git push --force-with", "git push --del origin x",
+            "git push --mirr", "git fetch --upload=./x", "git diff --outp=x", "git log --ext",
+            "git branch --del x", "git branch --forc x", "git tag --del v1",
+            "git checkout --forc main", "git switch --disc main",
+            "git branch --lis x", "git tag --lis v1",
+        ] {
+            XCTAssertFalse(TerminalCommandClassifier.isAutoApprovable(command), command)
+        }
+        for command in [
+            "uniq", "uniq in.txt", "uniq -c in.txt", "uniq -f 1 in.txt", "uniq -",
+            "git push", "git push origin main", "git push --set-upstream origin main",
+            "git push --tags", "git fetch --all --prune", "git pull --rebase", "git diff --stat",
+            "git diff --cached", "git log --oneline", "git branch --list x", "git branch --merged main",
+            "git branch --contains=abc", "git branch --all", "git tag --list v1", "git switch main",
+        ] {
+            XCTAssertTrue(TerminalCommandClassifier.isAutoApprovable(command), command)
+        }
+    }
+
     /// The interpreter guard is the ONLY thing making `python3` and `node`
     /// safe to have on the build list, so it is asserted on its own rather
     /// than only through the corpus above.

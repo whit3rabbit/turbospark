@@ -56,6 +56,23 @@ final class ApplyPatchExecutorTests: XCTestCase {
         XCTAssertEqual(output.applied.filter { $0.type == "update" }.count, 1)
     }
 
+    func testStrippedBlankContextLineIsApplied() async throws {
+        for (hunk, before, after) in [
+            ("@@ -1,3 +1,4 @@\n a\n\n+x\n b", "a\n\nb", "a\n\nx\nb"),
+            ("@@ -1,2 +1,3 @@\n a\n\n+x", "a\n\nb", "a\n\nx\nb"),
+            // Overlarge count plus a trailing newline: must still apply.
+            ("@@ -1,5 +1,6 @@\n a\n+x\n", "a\nb", "a\nx\nb"),
+        ] {
+            let root = try makeWorkspace()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let file = root.appendingPathComponent("f.txt")
+            try before.write(to: file, atomically: true, encoding: .utf8)
+            _ = try await ApplyPatchExecutor.apply(
+                patchText: "--- a/f.txt\n+++ b/f.txt\n" + hunk, rootURL: root)
+            XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), after, hunk)
+        }
+    }
+
     // MARK: - T4: hunks must apply at their stated offset, not at index 0
 
     func testEditAtANonZeroOffsetAppliesAtTheCorrectLine() async throws {

@@ -138,4 +138,20 @@ final class AudioFlashMusicTests: XCTestCase {
         let link = credits.attribute(.link, at: name.location, effectiveRange: nil) as? URL
         XCTAssertEqual(link?.absoluteString, "https://acemusic.ai")
     }
+
+    /// The license asks for the credit on the About panel, whichever menu
+    /// opens it, so no other file may open the panel itself.
+    func testEveryAboutMenuShowsTheCredit() throws {
+        let sources = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/TurboSparkApp")
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+        var openers: [String] = []
+        for case let file as URL in files where file.pathExtension == "swift" {
+            if try String(contentsOf: file, encoding: .utf8).contains("orderFrontStandardAboutPanel") {
+                openers.append(file.lastPathComponent)
+            }
+        }
+        XCTAssertEqual(openers, ["ACEMusicAttribution.swift"])
+    }
 }

@@ -182,7 +182,10 @@ public struct TurboSparkAgent: Sendable {
             let modelArgument = canonicalModelID.map {
                 " --model \(shellDoubleQuoted("claude-turbospark-\($0)"))"
             } ?? ""
-            let settings = shellSingleQuoted(claudeSettingsJSON(baseURL: baseURL, apiKey: apiKey))
+            // Claude Code appends `/v1/messages` itself, so its base URL is the
+            // server root.
+            let settings = shellSingleQuoted(
+                claudeSettingsJSON(baseURL: "http://\(host):\(port)", apiKey: apiKey))
             return "(settings_file=$(mktemp \"${TMPDIR:-/tmp}/turbospark-claude.XXXXXX\")"
                 + " && chmod 600 \"$settings_file\""
                 + " && trap 'rm -f \"$settings_file\"' EXIT HUP INT TERM"

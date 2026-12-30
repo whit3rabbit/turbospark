@@ -138,6 +138,7 @@ struct AudioAPIPaneView: View {
                         badge: Text("audio", bundle: .module),
                         badgeTint: .purple,
                         detachHelp: Text("Stop serving this and release it from memory.", bundle: .module),
+                        detachDisabled: model.serverAttachHoldsLock,
                         detach: { detach() }
                     ) {
                         Text("Speech model", bundle: .module)

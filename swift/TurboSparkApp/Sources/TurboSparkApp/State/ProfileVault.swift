@@ -686,7 +686,12 @@ final class ProfileVaultStore: @unchecked Sendable {
             let logicalName = Data(fileName.dropLast(suffix.count).utf8)
             let url = recoveryURL.appendingPathComponent(fileName)
             let data = try Data(contentsOf: url)
-            let box = try AES.GCM.SealedBox(combined: data)
+            // A truncated copy must not fail the rotation: it would fail every
+            // replay as well and lock the user out.
+            guard let box = try? AES.GCM.SealedBox(combined: data) else {
+                NSLog("Recovery copy %@ is damaged; left unchanged", fileName)
+                continue
+            }
             if (try? AES.GCM.open(box, using: newSymmetric, authenticating: logicalName)) != nil {
                 continue
             }

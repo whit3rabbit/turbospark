@@ -107,7 +107,8 @@ public enum AudioCustomVocabularyStore {
     ]
 
     public static func load() -> [AudioVocabularyTerm] {
-        if let stored = AppJSONStore.load([AudioVocabularyTerm].self, from: fileURL, label: "Custom Vocabulary"), !stored.isEmpty {
+        if let stored = AppJSONStore.load([AudioVocabularyTerm].self, from: fileURL, label: "Custom Vocabulary") {
+            // An empty list is a choice: every term was deleted.
             return stored
         }
         // First load: seed with default terms

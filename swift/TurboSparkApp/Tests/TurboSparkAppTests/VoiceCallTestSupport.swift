@@ -66,6 +66,9 @@ final class FakeCallSpeaker: VoiceCallSpeaking {
     var stops = 0
     func speak(_ sentence: String) { spoken.append(sentence); isSpeaking = true }
     func stop() { stops += 1; isSpeaking = false }
+    /// Runs inside the voice load, so a test can act while a call prepares.
+    var duringPrepare: (@MainActor () async -> Void)?
+    func prepareForCall() async -> String? { await duringPrepare?(); return nil }
     /// The synthesizer drained its queue.
     func drain() { isSpeaking = false; onIdle?() }
 }
@@ -82,6 +85,8 @@ final class CallHarness {
     var microphoneAllowed = true
     var recordingActive = false
     var model: VoiceCallSpeechModelStatus = .ready
+    /// Runs inside the speech model check of `start()`.
+    var duringModelCheck: (@MainActor () async -> Void)?
     var nextText = "hello there"
     private(set) var controller: VoiceCallController!
     /// The push-to-talk switch, on a fake clock the test advances.
@@ -100,7 +105,7 @@ final class CallHarness {
         let environment = VoiceCallEnvironment(
             microphoneAllowed: { [unowned self] in self.microphoneAllowed },
             recordingActive: { [unowned self] in self.recordingActive },
-            speechModel: { [unowned self] in self.model })
+            speechModel: { [unowned self] in await self.duringModelCheck?(); return self.model })
         controller = VoiceCallController(
             chat: chat, audio: audio, speaker: speaker, environment: environment,
             makeTranscriber: { [unowned self] onEvent in

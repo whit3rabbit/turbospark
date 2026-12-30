@@ -59,6 +59,7 @@ struct ServerLoadedModelsView: View {
             detachHelp: row.isChatSession
                 ? Text("Stop serving this over HTTP. It stays loaded for the Chat pane.", bundle: .module)
                 : Text("Stop serving this and release it from memory.", bundle: .module),
+            detachDisabled: model.serverAttachHoldsLock,
             detach: { model.detachModelFromServer(id: row.id) }
         ) {
             detailLine(row)

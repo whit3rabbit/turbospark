@@ -87,10 +87,10 @@ final class EmbeddingsWorkspaceTests: XCTestCase {
         model.server = server
         model.serverEmbeddingAttachInFlight = true
         model.stopServer()
-        XCTAssertTrue(model.serverStopAfterEmbeddingAttach)
+        XCTAssertTrue(model.serverStopAfterAttach)
         XCTAssertNotNil(model.server, "the stop waits for the attach")
         model.serverEmbeddingAttachInFlight = false
-        model.serverStopAfterEmbeddingAttach = false
+        model.serverStopAfterAttach = false
         model.stopServer()
         XCTAssertNil(model.server)
     }

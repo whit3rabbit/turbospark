@@ -4,6 +4,21 @@ import MLX
 import Qwen3TTS
 import TurboSpark
 
+/// One HTTP speech request, as the synthesizer needs it.
+struct ServerSpeechJob: Sendable {
+    var directory: URL
+    var text: String
+    var voice: String?
+    /// Base64 WAV, as the client sent it.
+    var referenceAudio: String?
+    var referenceText: String?
+    var language: String
+}
+
+/// Reports 0 when synthesis starts, then the running token count.
+typealias ServerSpeechSynthesizer =
+    @Sendable (ServerSpeechJob, @escaping @Sendable (Int) -> Void) async throws -> [Float]
+
 extension AppModel {
     public func attachAudioSpeechModelToServer(_ model: AudioInstalledRecord) {
         if isMoving(path: model.path) {
@@ -86,12 +101,6 @@ extension AppModel {
             }
             let directory = URL(fileURLWithPath: model.path, isDirectory: true)
 
-            // Decode reference audio if provided (base64)
-            var referenceSamples: [Float]?
-            if let refAudioB64 = request.referenceAudio, let refData = Data(base64Encoded: refAudioB64) {
-                referenceSamples = try Self.decodeAudioDataToMono24k(refData)
-            }
-
             let voiceArg: String?
             if let instruction = request.instruction, !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 voiceArg = request.voice.isEmpty ? instruction : "\(request.voice),\(instruction)"
@@ -102,35 +111,28 @@ extension AppModel {
             }
 
             serverSpeechProgress = "Loading speech model"
-            var ttsModel: Qwen3TTSModel?
-            defer {
-                ttsModel = nil
-                MLX.Memory.clearCache()
-            }
-            ttsModel = try await Qwen3TTSModel.fromModelDirectory(directory)
-            try Task.checkCancellation()
-
-            serverSpeechProgress = "Synthesizing"
-            var tokenCount = 0
-            let lang = request.language ?? "auto"
-            let generated = try ttsModel!.synthesize(
-                text: request.text,
-                voice: voiceArg,
-                reference: referenceSamples,
-                referenceText: request.referenceText,
-                language: lang,
-                parameters: GenerateParameters(maxTokens: 2048, temperature: 0.7),
-                onToken: { _ in
-                    tokenCount += 1
-                    if tokenCount % 12 == 0 {
-                        self.serverSpeechProgress = "Synthesizing (\(tokenCount) tokens)"
+            let job = ServerSpeechJob(
+                directory: directory, text: request.text, voice: voiceArg,
+                referenceAudio: request.referenceAudio, referenceText: request.referenceText,
+                language: request.language ?? "auto")
+            let synthesize = serverSpeechSynthesizer
+            // Loading and synthesis take seconds to minutes: never on the main actor.
+            // The permit is held until the worker has returned, cancelled or not.
+            let worker = Task.detached(priority: .userInitiated) {
+                try await synthesize(job) { [weak self] tokens in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.serverSpeechTasks[id] != nil else { return }
+                        self.serverSpeechProgress = tokens == 0
+                            ? "Synthesizing" : "Synthesizing (\(tokens) tokens)"
                     }
                 }
-            )
-            try Task.checkCancellation()
-            guard !generated.isEmpty, generated.allSatisfy(\.isFinite) else {
-                throw TurboSparkError(code: .generate, message: "Synthesizer produced empty or non-finite audio")
             }
+            let generated = try await withTaskCancellationHandler {
+                try await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            try Task.checkCancellation()
 
             try server.completeAudioSpeechRequest(id: id, samples: generated, sampleRate: 24_000)
             serverSpeechProgress = "Ready"
@@ -143,7 +145,43 @@ extension AppModel {
         }
     }
 
-    private static func decodeAudioDataToMono24k(_ data: Data) throws -> [Float] {
+    /// The production synthesizer. Runs off the main actor.
+    nonisolated static func synthesizeServerSpeech(
+        _ job: ServerSpeechJob, onTokens: @escaping @Sendable (Int) -> Void
+    ) async throws -> [Float] {
+        var reference: [Float]?
+        if let encoded = job.referenceAudio, let data = Data(base64Encoded: encoded) {
+            reference = try decodeAudioDataToMono24k(data)
+        }
+        var model: Qwen3TTSModel?
+        defer {
+            model = nil
+            MLX.Memory.clearCache()
+        }
+        model = try await Qwen3TTSModel.fromModelDirectory(job.directory)
+        try Task.checkCancellation()
+
+        onTokens(0)
+        var tokenCount = 0
+        let generated = try model!.synthesize(
+            text: job.text,
+            voice: job.voice,
+            reference: reference,
+            referenceText: job.referenceText,
+            language: job.language,
+            parameters: GenerateParameters(maxTokens: 2048, temperature: 0.7),
+            onToken: { _ in
+                tokenCount += 1
+                if tokenCount % 12 == 0 { onTokens(tokenCount) }
+            }
+        )
+        guard !generated.isEmpty, generated.allSatisfy(\.isFinite) else {
+            throw TurboSparkError(code: .generate, message: "Synthesizer produced empty or non-finite audio")
+        }
+        return generated
+    }
+
+    nonisolated private static func decodeAudioDataToMono24k(_ data: Data) throws -> [Float] {
         let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
         try data.write(to: tempURL)
         defer { try? FileManager.default.removeItem(at: tempURL) }

@@ -43,7 +43,8 @@ public final class AppHookExecutionEngine: Sendable {
     func hasMatchingHook(
         event: AppHookEvent,
         toolName: String,
-        toolArguments: [String: String]
+        toolArguments: [String: String],
+        workingDirectory: String?
     ) -> Bool {
         let store = AppHookStore.shared
         return store.hooks.contains { hook in
@@ -51,7 +52,8 @@ public final class AppHookExecutionEngine: Sendable {
                 && (hook.sourceType == .custom
                     || store.trustedHashes.contains(hook.contentHash))
                 && matchesCondition(
-                    hook: hook, toolName: toolName, toolArguments: toolArguments)
+                    hook: hook, toolName: toolName, toolArguments: toolArguments,
+                    workingDirectory: workingDirectory)
         }
     }
 
@@ -94,7 +96,10 @@ public final class AppHookExecutionEngine: Sendable {
 
         for hook in candidateHooks {
             // Check matcher and if conditions
-            guard matchesCondition(hook: hook, toolName: toolName, toolArguments: toolArguments) else {
+            guard matchesCondition(
+                hook: hook, toolName: toolName, toolArguments: toolArguments,
+                workingDirectory: workingDirectory)
+            else {
                 continue
             }
 
@@ -192,7 +197,9 @@ public final class AppHookExecutionEngine: Sendable {
             let (hooks, _) = await candidates(
                 event: .preToolUse, projectBoundHookDirectory: projectBoundHookDirectory)
             let gated = hooks.contains {
-                matchesCondition(hook: $0, toolName: toolName, toolArguments: toolArguments)
+                matchesCondition(
+                    hook: $0, toolName: toolName, toolArguments: toolArguments,
+                    workingDirectory: workingDirectory)
             }
             return gated
                 ? AppHookPreToolUseDecision(

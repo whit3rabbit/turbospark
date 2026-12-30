@@ -242,6 +242,12 @@ extension AppModel {
         updateTokenEstimate()
         // A proposal this chat parked while it was in the background replays
         // now that the user is looking at it (or waits for the lane).
+        resumeParkedWork(inSelectedChat: id)
+    }
+
+    /// What a chat waited to do while it was in the background. Every path
+    /// that puts a chat on screen calls this, or its approval card is dead.
+    private func resumeParkedWork(inSelectedChat id: UUID) {
         if resumeDeferredProposalIfPossible(chatID: id) { return }
         // A card this chat parked when it was left comes back, re-validated.
         if restoreParkedApprovalIfPossible(chatID: id) { return }
@@ -311,6 +317,7 @@ extension AppModel {
         // that is going away, and after `chats.remove` there is no row left
         // to resolve its project from (state#67).
         let deletedProject = project(forChat: id)
+        let previousSelection = selectedChatID
         // A pending approval on THIS chat has no chat left to land its
         // decision in once it's gone -- Approve/Deny would silently no-op
         // against a stale ID (state#9's own reasoning, applied to deletion
@@ -379,6 +386,7 @@ extension AppModel {
         resetLiveOutputIfNoTurnRuns()
         persistChats()
         updateTokenEstimate()
+        if selectedChatID != previousSelection { resumeParkedWork(inSelectedChat: selectedChatID) }
         Task {
             // The grants belonged to a conversation that no longer exists,
             // and the ids are UUIDs, so nothing would ever collect them
