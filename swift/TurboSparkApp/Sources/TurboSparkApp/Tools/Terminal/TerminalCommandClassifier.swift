@@ -263,6 +263,18 @@ public enum TerminalCommandClassifier {
         case "tree":
             // `-R` writes a 00Tree.html file into each directory.
             return hasShortFlag(["o", "R"]) || hasLongFlag(["--output"])
+        case "uniq":
+            // `uniq IN OUT` writes OUT, with no flag to give it away. `-`
+            // is a file name here (standard input). The value of a separate
+            // `-f 1` is not a file.
+            var files = 0
+            var skipsValue = false
+            for arg in args {
+                if skipsValue { skipsValue = false; continue }
+                if ["-f", "-s", "-w"].contains(arg) { skipsValue = true; continue }
+                if arg == "-" || !arg.hasPrefix("-") { files += 1 }
+            }
+            return files > 1
         case "rg", "ag", "ack":
             // ripgrep runs `--pre` on every file; `--hostname-bin` runs a program too.
             return hasFlag(["--pre", "--hostname-bin"])
@@ -284,10 +296,19 @@ public enum TerminalCommandClassifier {
         let lowered = args.map { $0.lowercased() }
         let flags = lowered.filter { $0.hasPrefix("-") }
         let positionals = lowered.filter { !$0.hasPrefix("-") }
+        /// Git accepts any unambiguous prefix of a long flag, so `--forc` is
+        /// `--force`. For flags that refuse the command.
         func hasFlag(_ names: Set<String>) -> Bool {
             flags.contains { token in
-                names.contains(token) || names.contains(where: { $0.hasPrefix("--") && token.hasPrefix($0 + "=") })
+                guard token.hasPrefix("--"), token.count > 2 else { return false }
+                let name = String(token.prefix { $0 != "=" })
+                return names.contains { $0.hasPrefix(name) }
             }
+        }
+        /// Whole names only, for flags that make a command a harmless
+        /// listing: a shortened one must not talk the check into allowing it.
+        func hasExactFlag(_ names: Set<String>) -> Bool {
+            flags.contains { names.contains(String($0.prefix { $0 != "=" })) }
         }
         // `-c`-style program overrides on the transport commands.
         let runsProgram: Set<String> = ["--upload-pack", "--receive-pack", "--exec"]
@@ -309,7 +330,7 @@ public enum TerminalCommandClassifier {
             }
             if hasShortFlag(["d", "D", "m", "M", "c", "C", "f", "u"]) { return true }
             // A bare positional creates a branch unless a list flag is present.
-            let listing = hasFlag(["--list", "--show-current", "--contains", "--no-contains",
+            let listing = hasExactFlag(["--list", "--show-current", "--contains", "--no-contains",
                                    "--merged", "--no-merged", "--points-at"])
                 || hasShortFlag(["l"])
             return !positionals.isEmpty && !listing
@@ -318,7 +339,7 @@ public enum TerminalCommandClassifier {
                 return true
             }
             if hasShortFlag(["d", "f", "s", "a", "m", "F", "e", "u"]) { return true }
-            let listing = hasFlag(["--list", "--contains", "--no-contains", "--merged",
+            let listing = hasExactFlag(["--list", "--contains", "--no-contains", "--merged",
                                    "--no-merged", "--points-at"]) || hasShortFlag(["l"])
             return !positionals.isEmpty && !listing
         case "remote":

@@ -50,7 +50,8 @@ when this file gets updated relative to the version bump and the tag.
 - Protect Profile no longer locks you out when one stored file is damaged. A
   profile already locked this way opens with its passphrase.
 - Auto mode asks before `sort`, `tree` or `awk` writes a file or runs a program
-  through a joined, shortened or quoted flag (`sort -oout.txt`).
+  through a joined, shortened or quoted flag (`sort -oout.txt`), before `uniq`
+  writes an output file, and before a shortened git flag such as `--forc`.
 - A hook's `if` pattern works on file tools: `Read(*.ts)` and `Edit(src/**)` used
   to be skipped silently. Hooks that never ran because of this start to run.
 - Computer use: Stop or Escape while the target app comes to the front blocks

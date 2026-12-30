@@ -183,6 +183,29 @@ final class TerminalRiskGateTests: XCTestCase {
         }
     }
 
+    func testUniqOutputFileAndShortenedGitFlagsAsk() {
+        for command in [
+            "uniq in.txt out.txt", "uniq -c in.txt out.txt", "uniq - out.txt",
+            "uniq -f 1 in.txt out.txt", "uniq -- in.txt out.txt",
+            "git push --forc", "git push --force-with", "git push --del origin x",
+            "git push --mirr", "git fetch --upload=./x", "git diff --outp=x", "git log --ext",
+            "git branch --del x", "git branch --forc x", "git tag --del v1",
+            "git checkout --forc main", "git switch --disc main",
+            "git branch --lis x", "git tag --lis v1",
+        ] {
+            XCTAssertFalse(TerminalCommandClassifier.isAutoApprovable(command), command)
+        }
+        for command in [
+            "uniq", "uniq in.txt", "uniq -c in.txt", "uniq -f 1 in.txt", "uniq -",
+            "git push", "git push origin main", "git push --set-upstream origin main",
+            "git push --tags", "git fetch --all --prune", "git pull --rebase", "git diff --stat",
+            "git diff --cached", "git log --oneline", "git branch --list x", "git branch --merged main",
+            "git branch --contains=abc", "git branch --all", "git tag --list v1", "git switch main",
+        ] {
+            XCTAssertTrue(TerminalCommandClassifier.isAutoApprovable(command), command)
+        }
+    }
+
     /// The interpreter guard is the ONLY thing making `python3` and `node`
     /// safe to have on the build list, so it is asserted on its own rather
     /// than only through the corpus above.
