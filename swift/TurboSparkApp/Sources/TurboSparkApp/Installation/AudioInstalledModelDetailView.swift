@@ -60,6 +60,7 @@ struct AudioInstalledModelDetailView: View {
                         .themedFont(.tiny).foregroundStyle(.appSecondary)
                 }
             }
+            if entry.group != .local { AudioModelDescriptionText(alias: profile?.identity.alias) }
         }
     }
 

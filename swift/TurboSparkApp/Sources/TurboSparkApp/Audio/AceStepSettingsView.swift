@@ -212,6 +212,7 @@ struct AceStepVariantSettings: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let alias = controller.recipe.ace?.dit,
                    let profile = variants.first(where: { $0.identity.alias == alias }) {
+                    AudioModelDescriptionText(alias: alias)
                     if controller.installedPaths[alias] == nil {
                         AceStepAddOnDownload(model: model, controller: controller, profile: profile)
                     }

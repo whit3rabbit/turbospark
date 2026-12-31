@@ -634,6 +634,9 @@ final class LocalizationParityTests: XCTestCase {
             values.append(("AudioEngineLabel.title", label.title))
             values.append(("AudioEngineLabel.tooltip", label.tooltip))
         }
+        for description in AudioModelDescription.all.values {
+            values.append(("AudioModelDescription.summary", description.summary))
+        }
         for section in KeyboardShortcutCatalog.sections {
             values.append(("KeyboardShortcutSection.title", section.title))
             for row in section.rows {

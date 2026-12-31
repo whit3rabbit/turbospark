@@ -4588,6 +4588,25 @@ mod tests {
         assert!(catalog.pinned_plan(&profile.identity).is_ok());
     }
 
+    /// Upstream licenses OmniVoice's code Apache-2.0 and its weights CC BY-NC.
+    /// The terms once named only the first, which reads as commercial use.
+    #[test]
+    fn omnivoice_terms_state_the_noncommercial_weights() {
+        let catalog = AudioCatalog::embedded().unwrap();
+        let profiles: Vec<_> = catalog
+            .entries()
+            .filter(|p| p.family == "omnivoice")
+            .collect();
+        assert_eq!(profiles.len(), 2);
+        for profile in profiles {
+            let [terms] = profile.acknowledgments.as_slice() else {
+                panic!("one acknowledgment");
+            };
+            assert!(terms.summary.contains("CC BY-NC"), "{}", terms.summary);
+            assert!(!terms.summary.contains("Apache"), "{}", terms.summary);
+        }
+    }
+
     #[test]
     fn qwen3_tts_profiles_pin_all_native_swift_components() {
         let catalog = AudioCatalog::embedded().unwrap();

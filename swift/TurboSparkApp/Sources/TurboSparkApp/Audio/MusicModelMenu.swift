@@ -26,6 +26,10 @@ struct MusicModelMenu: View {
                 .help((controller.isBusy || controller.hasRecordingActivity)
                     ? Text("Cannot change model while audio is active or recording.", bundle: .module)
                     : Text("Music model", bundle: .module))
+            // The gate below describes every model in its own row.
+            if controller.modelGate == nil {
+                AudioModelDescriptionText(alias: controller.selectedProfile?.identity.alias)
+            }
             if controller.musicDescriptor.takesSongSettings && controller.musicMemoryAdvice.maxSupportedSeconds <= 0 {
                 Label { tooLittleMemory }
                     icon: { Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true) }

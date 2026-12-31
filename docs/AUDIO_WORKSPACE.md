@@ -208,6 +208,14 @@ An installed runnable model is chosen automatically and takes over. Voice
 Cloning and Voice Design have no system fallback: they keep their model gate,
 and cloning keeps its consent rules.
 
+Every model these pages offer, and each ACE-Step variant, has a short
+description and the month its makers released it (`AudioModelDescription`).
+The download choices show it for each model, and once one is installed it is
+shown for the selected model. The month is the original model's, not that of
+the conversion the app downloads. A model added to `curatedMusicAliases` or
+`curatedCloneAliases` needs a description: `AudioModelDescriptionTests` fails
+without one.
+
 ### The Voice Cloning page
 
 The page has two columns, and falls back to one for a narrow window or Extra
@@ -467,8 +475,9 @@ modules and internal codecs are not presented as runnable jobs.
   voice cloning at 24 kHz, with transparent portable CPU fallback. It is
   available on the Voice Cloning page (`clonesNatively`) and callable through
   the server audio API. The page sends the reference transcript when there is
-  one and never requires it. Its installs ship the Boson community-licensed Higgs
-  tokenizer, whose install terms the app shows before download.
+  one and never requires it. Its weights are CC BY-NC (non-commercial) and its
+  installs ship the Boson community-licensed Higgs tokenizer. The app shows the
+  terms of both before download.
 - Qwen3-ASR supports local checkpoints in Advanced. Packed Metal is an explicit
   experimental option; its audio encoder still runs on the CPU.
 - Qwen3-TTS runs Base, CustomVoice, and VoiceDesign MLX checkpoints in Swift.

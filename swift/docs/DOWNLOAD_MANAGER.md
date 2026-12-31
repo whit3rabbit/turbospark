@@ -98,6 +98,12 @@ removed after the completed install passes verification. Curated image source
 staging is also revision-scoped and retained on failure, then removed after a
 successful atomic publish.
 
+A retry sends the request saved on its row. The one exception is an audio
+model whose Hugging Face owner was renamed: when the current catalog pins the
+same revision and file fingerprint under another repository name, the retry
+uses the new name (`AppModel.retryRequest(for:)`), because the catalog refuses
+the old one. A changed revision or file is never adopted.
+
 This trades temporary disk usage for restart speed. During an interrupted
 install, the verified range cache can approach the source model size. A
 successful install removes it. The Swift install gate therefore budgets the

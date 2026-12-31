@@ -203,6 +203,45 @@ final class DownloadManagerTests: XCTestCase {
         XCTAssertTrue(model.modelDownloads.isEmpty)
     }
 
+    /// Hugging Face renamed ACE-Step to ACE-Music, so a failed row saved under
+    /// the old name kept an identity the catalog refuses.
+    func testAudioRetryFollowsARenamedRepositoryButNeverOtherFiles() async throws {
+        let model = makeModel()
+        defer { model.stopCronScheduler(); model.audioWorkspace.shutdown() }
+        // The first refresh reads this Mac's own installs: let it land, then
+        // clear them, so an installed ACE-Step cannot refuse the retry.
+        let refreshed = await eventually { !model.audioWorkspace.isRefreshingModels }
+        XCTAssertTrue(refreshed)
+        model.audioWorkspace.installedPaths = [:]
+        let current = try XCTUnwrap(AudioCatalog.profiles().first {
+            $0.identity.alias == AudioWorkspaceController.aceStepMusicAlias
+        }).identity
+        func saved(
+            repository: String = "ACE-Step/Ace-Step1.5", revision: String? = nil, fingerprint: String? = nil
+        ) -> ModelDownload.Request {
+            .audio(identity: AudioProfileIdentity(
+                task: current.task, alias: current.alias, repository: repository,
+                revision: revision ?? current.revision, assetFingerprint: fingerprint ?? current.assetFingerprint))
+        }
+        XCTAssertNotEqual(saved(), .audio(identity: current))
+        XCTAssertEqual(model.retryRequest(for: saved()), .audio(identity: current))
+        for other in [saved(revision: "other-revision"), saved(fingerprint: "other-files")] {
+            XCTAssertEqual(model.retryRequest(for: other), other)
+        }
+        // Before the workspace has loaded its profiles.
+        model.audioWorkspace.profiles = []
+        XCTAssertEqual(model.retryRequest(for: saved()), .audio(identity: current))
+
+        var started: [ModelDownload.Request] = []
+        model.modelDownloadStartOverride = { started.append($0) }
+        let failed = ModelDownload(request: saved(), status: .failed)
+        XCTAssertTrue(model.canRetryModelDownload(failed))
+        model.retryModelDownload(failed)
+        XCTAssertEqual(started, [.audio(identity: current)])
+        // The queued copy is under the new name, so the old row must see it.
+        XCTAssertFalse(model.canRetryModelDownload(failed))
+    }
+
     func testAudioQueueIdentityIncludesTaskAndEveryPinnedField() throws {
         func request(task: AudioTask = .speechToText, repository: String = "owner/audio",
                      revision: String = "revision-a", fingerprint: String = "assets-a") -> ModelDownload.Request {

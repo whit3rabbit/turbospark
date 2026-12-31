@@ -48,7 +48,7 @@ Controller and jobs
 
 Models and catalog
 - `AudioCatalogSnapshot`, `AudioInstallStatus`, `AudioOfflineInstalls` [AudioOfflineInstalls.swift:AudioInstallStatus]
-- `AudioEngineLabel`, `AudioEngineSummary` [AudioEngineLabel.swift:AudioEngineLabel]; `AudioModelState`, `AudioModelStateLabel` [AudioModelStatus.swift:AudioModelState]; `AudioModelLanguage` [AudioModelLanguage.swift:AudioModelLanguage]
+- `AudioEngineLabel`, `AudioEngineSummary` [AudioEngineLabel.swift:AudioEngineLabel]; `AudioModelState`, `AudioModelStateLabel` [AudioModelStatus.swift:AudioModelState]; `AudioModelLanguage` [AudioModelLanguage.swift:AudioModelLanguage]; `AudioModelDescription`, `AudioModelDescriptionText` [AudioModelDescription.swift:AudioModelDescription]
 - `AudioModelPickerView`, `AudioModelDownloadControls`, `AudioModelGateView`, `modelGate` [AudioModelPickerView.swift:AudioModelPickerView] [AudioModelDownloadControls.swift:AudioModelDownloadControls] [AudioModelGateView.swift:AudioModelGateView] [AudioWorkspaceModelGate.swift:modelGate]
 
 Speech-to-text surface

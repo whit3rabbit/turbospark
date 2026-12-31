@@ -125285,6 +125285,137 @@
         }
       }
     },
+    "Clones a voice in 10 languages, including English, Chinese, Japanese, German and Spanish. Give it the exact transcript of the reference, or choose to copy the voice alone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يستنسخ صوتًا بـ 10 لغات، منها الإنجليزية والصينية واليابانية والألمانية والإسبانية. قدّم النص الدقيق للمرجع، أو اختر نسخ الصوت وحده."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klont eine Stimme in 10 Sprachen, darunter Englisch, Chinesisch, Japanisch, Deutsch und Spanisch. Geben Sie das genaue Transkript der Referenz an oder übernehmen Sie nur die Stimme."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clones a voice in 10 languages, including English, Chinese, Japanese, German and Spanish. Give it the exact transcript of the reference, or choose to copy the voice alone."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clona una voz en 10 idiomas, entre ellos inglés, chino, japonés, alemán y español. Proporcione la transcripción exacta de la referencia o elija copiar solo la voz."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clone une voix dans 10 langues, dont l'anglais, le chinois, le japonais, l'allemand et l'espagnol. Fournissez la transcription exacte de la référence, ou choisissez de copier uniquement la voix."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "משבט קול ב-10 שפות, בהן אנגלית, סינית, יפנית, גרמנית וספרדית. יש לספק תמליל מדויק של קטע ההתייחסות, או לבחור להעתיק רק את הקול."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "अंग्रेज़ी, चीनी, जापानी, जर्मन और स्पेनिश सहित 10 भाषाओं में आवाज़ क्लोन करता है। संदर्भ की सटीक प्रतिलिपि दें, या केवल आवाज़ कॉपी करना चुनें।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mengkloning suara dalam 10 bahasa, termasuk Inggris, Mandarin, Jepang, Jerman, dan Spanyol. Berikan transkrip persis dari referensi, atau pilih untuk menyalin suaranya saja."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clona una voce in 10 lingue, tra cui inglese, cinese, giapponese, tedesco e spagnolo. Fornisci la trascrizione esatta del riferimento oppure scegli di copiare solo la voce."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "英語、中国語、日本語、ドイツ語、スペイン語など10言語で声をクローンします。参照音声の正確な文字起こしを入力するか、声だけをコピーするかを選べます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "영어, 중국어, 일본어, 독일어, 스페인어를 포함한 10개 언어로 음성을 복제합니다. 참조 음성의 정확한 전사 텍스트를 입력하거나 음성만 복사하도록 선택하세요."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kloont een stem in 10 talen, waaronder Engels, Chinees, Japans, Duits en Spaans. Geef het exacte transcript van de referentie op, of kies ervoor alleen de stem te kopiëren."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klonuje głos w 10 językach, w tym po angielsku, chińsku, japońsku, niemiecku i hiszpańsku. Podaj dokładny zapis nagrania referencyjnego albo wybierz skopiowanie samego głosu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clona uma voz em 10 idiomas, incluindo inglês, chinês, japonês, alemão e espanhol. Forneça a transcrição exata da referência ou escolha copiar apenas a voz."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Клонирует голос на 10 языках, включая английский, китайский, японский, немецкий и испанский. Укажите точную расшифровку эталона или выберите копирование только голоса."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klonar en röst på 10 språk, bland annat engelska, kinesiska, japanska, tyska och spanska. Ange den exakta utskriften av referensen, eller välj att bara kopiera rösten."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İngilizce, Çince, Japonca, Almanca ve İspanyolca dahil 10 dilde ses klonlar. Referansın tam metnini verin veya yalnızca sesi kopyalamayı seçin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Клонує голос 10 мовами, зокрема англійською, китайською, японською, німецькою та іспанською. Укажіть точну транскрипцію еталона або виберіть копіювання лише голосу."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhân bản giọng nói bằng 10 ngôn ngữ, gồm tiếng Anh, Trung, Nhật, Đức và Tây Ban Nha. Hãy cung cấp bản ghi lời chính xác của đoạn tham chiếu, hoặc chọn chỉ sao chép giọng nói."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "支持用 10 种语言克隆语音，包括英语、中文、日语、德语和西班牙语。请提供参考音频的准确转录文本，或选择仅复制音色。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "支援用 10 種語言克隆語音，包括英語、中文、日語、德語和西班牙語。請提供參考音訊的準確轉錄文字，或選擇僅複製音色。"
+          }
+        }
+      }
+    },
     "Cloning settings": {
       "localizations": {
         "ar": {
@@ -214072,6 +214203,137 @@
           "stringUnit": {
             "state": "translated",
             "value": "引擎設定..."
+          }
+        }
+      }
+    },
+    "English only. It needs no transcript of the reference, and you choose between speed and quality for each take.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الإنجليزية فقط. لا يحتاج إلى نص المرجع، وتختار بين السرعة والجودة لكل نسخة."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur Englisch. Braucht kein Transkript der Referenz, und Sie wählen für jeden Take zwischen Tempo und Qualität."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English only. It needs no transcript of the reference, and you choose between speed and quality for each take."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo inglés. No necesita transcripción de la referencia, y en cada toma se elige entre velocidad y calidad."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anglais uniquement. Aucune transcription de la référence n'est nécessaire, et vous choisissez entre vitesse et qualité pour chaque prise."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "אנגלית בלבד. אין צורך בתמליל של קטע ההתייחסות, ובכל טייק בוחרים בין מהירות לאיכות."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "केवल अंग्रेज़ी। संदर्भ की प्रतिलिपि की ज़रूरत नहीं है, और हर टेक के लिए आप गति और गुणवत्ता में से चुनते हैं।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hanya bahasa Inggris. Tidak memerlukan transkrip referensi, dan Anda memilih antara kecepatan dan kualitas untuk setiap take."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo inglese. Non serve la trascrizione del riferimento, e per ogni take si sceglie tra velocità e qualità."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "英語のみ対応です。参照音声の文字起こしは不要で、テイクごとに速度と品質のどちらを優先するか選べます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "영어만 지원합니다. 참조 음성의 전사 텍스트가 필요 없으며 테이크마다 속도와 품질 중에서 선택합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alleen Engels. Er is geen transcript van de referentie nodig, en je kiest per take tussen snelheid en kwaliteit."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tylko angielski. Nie wymaga zapisu nagrania referencyjnego, a przy każdej wersji wybierasz między szybkością a jakością."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apenas inglês. Não precisa de transcrição da referência, e você escolhe entre velocidade e qualidade em cada tomada."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Только английский. Расшифровка эталона не нужна, а для каждого дубля вы выбираете между скоростью и качеством."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Endast engelska. Den behöver ingen utskrift av referensen, och du väljer mellan snabbhet och kvalitet för varje tagning."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yalnızca İngilizce. Referansın metni gerekmez ve her çekim için hız ile kalite arasında seçim yaparsınız."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Лише англійська. Транскрипція еталона не потрібна, а для кожного дубля ви обираєте між швидкістю та якістю."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chỉ tiếng Anh. Không cần bản ghi lời của đoạn tham chiếu, và bạn chọn giữa tốc độ và chất lượng cho mỗi lượt thu."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅支持英语。不需要参考音频的转录文本，每次生成时可在速度与质量之间选择。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅支援英語。不需要參考音訊的轉錄文字，每次產生時可在速度與品質之間選擇。"
           }
         }
       }
@@ -310667,6 +310929,137 @@
         }
       }
     },
+    "Lets you describe how the voice should speak, such as its tone, emotion and pace. English and Chinese only. Cloning needs the exact transcript of the reference. For research and non-commercial use only.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يتيح لك وصف كيفية تحدث الصوت، مثل النبرة والعاطفة والإيقاع. الإنجليزية والصينية فقط. يحتاج الاستنساخ إلى النص الدقيق للمرجع. للبحث والاستخدام غير التجاري فقط."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sie beschreiben, wie die Stimme sprechen soll, etwa Ton, Emotion und Tempo. Nur Englisch und Chinesisch. Zum Klonen ist das genaue Transkript der Referenz nötig. Nur für Forschung und nicht kommerzielle Nutzung."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lets you describe how the voice should speak, such as its tone, emotion and pace. English and Chinese only. Cloning needs the exact transcript of the reference. For research and non-commercial use only."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permite describir cómo debe hablar la voz: tono, emoción y ritmo. Solo inglés y chino. Para clonar necesita la transcripción exacta de la referencia. Solo para investigación y uso no comercial."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permet de décrire comment la voix doit parler : ton, émotion et rythme. Anglais et chinois uniquement. Le clonage nécessite la transcription exacte de la référence. Réservé à la recherche et à un usage non commercial."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מאפשר לתאר איך הקול ידבר, למשל טון, רגש וקצב. אנגלית וסינית בלבד. שיבוט דורש תמליל מדויק של קטע ההתייחסות. למחקר ולשימוש לא מסחרי בלבד."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "आप बता सकते हैं कि आवाज़ कैसे बोले, जैसे लहजा, भावना और गति। केवल अंग्रेज़ी और चीनी। क्लोनिंग के लिए संदर्भ की सटीक प्रतिलिपि चाहिए। केवल शोध और गैर-व्यावसायिक उपयोग के लिए।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memungkinkan Anda menjelaskan cara suara berbicara, seperti nada, emosi, dan tempo. Hanya bahasa Inggris dan Mandarin. Kloning memerlukan transkrip persis dari referensi. Hanya untuk riset dan penggunaan nonkomersial."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permette di descrivere come deve parlare la voce: tono, emozione e ritmo. Solo inglese e cinese. Per clonare serve la trascrizione esatta del riferimento. Solo per ricerca e uso non commerciale."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "口調、感情、速さなど、声の話し方を文章で指定できます。英語と中国語のみ対応です。クローンには参照音声の正確な文字起こしが必要です。研究および非商用目的でのみ使用できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "어조, 감정, 속도 등 음성이 말하는 방식을 글로 설명할 수 있습니다. 영어와 중국어만 지원합니다. 복제하려면 참조 음성의 정확한 전사 텍스트가 필요합니다. 연구 및 비상업적 목적으로만 사용할 수 있습니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je beschrijft hoe de stem moet spreken, zoals toon, emotie en tempo. Alleen Engels en Chinees. Voor klonen is het exacte transcript van de referentie nodig. Alleen voor onderzoek en niet-commercieel gebruik."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pozwala opisać, jak głos ma mówić: ton, emocje i tempo. Tylko angielski i chiński. Klonowanie wymaga dokładnego zapisu nagrania referencyjnego. Wyłącznie do badań i użytku niekomercyjnego."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permite descrever como a voz deve falar: tom, emoção e ritmo. Apenas inglês e chinês. A clonagem precisa da transcrição exata da referência. Apenas para pesquisa e uso não comercial."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Позволяет описать, как должен говорить голос: тон, эмоции и темп. Только английский и китайский. Для клонирования нужна точная расшифровка эталона. Только для исследований и некоммерческого использования."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Låter dig beskriva hur rösten ska tala, till exempel ton, känsla och tempo. Endast engelska och kinesiska. Kloning kräver den exakta utskriften av referensen. Endast för forskning och icke-kommersiell användning."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sesin ton, duygu ve tempo gibi yönlerden nasıl konuşacağını anlatmanızı sağlar. Yalnızca İngilizce ve Çince. Klonlama için referansın tam metni gerekir. Yalnızca araştırma ve ticari olmayan kullanım içindir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дає змогу описати, як має говорити голос: тон, емоції й темп. Лише англійська та китайська. Для клонування потрібна точна транскрипція еталона. Лише для досліджень і некомерційного використання."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cho phép bạn mô tả cách giọng nói thể hiện, như tông giọng, cảm xúc và nhịp độ. Chỉ tiếng Anh và tiếng Trung. Nhân bản cần bản ghi lời chính xác của đoạn tham chiếu. Chỉ dành cho nghiên cứu và mục đích phi thương mại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以描述语音的说话方式，例如语气、情感和语速。仅支持英语和中文。克隆需要参考音频的准确转录文本。仅可用于研究和非商业用途。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以描述語音的說話方式，例如語氣、情感和語速。僅支援英語和中文。克隆需要參考音訊的準確轉錄文字。僅可用於研究和非商業用途。"
+          }
+        }
+      }
+    },
     "Level": {
       "extractionState": "manual",
       "localizations": {
@@ -328599,6 +328992,268 @@
           "stringUnit": {
             "state": "translated",
             "value": "需要 MLX"
+          }
+        }
+      }
+    },
+    "Made for expressive speech. Write cues such as [whispers] or [laughs] in the script to direct the delivery. Cloning needs a transcript of the reference. Its license limits commercial use by revenue.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "صُمم للكلام المعبّر. إشارات مثل [whispers] أو [laughs] في النص توجّه الأداء. يحتاج الاستنساخ إلى نص المرجع. يحدّ ترخيصه من الاستخدام التجاري حسب الإيرادات."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Für ausdrucksstarke Sprache gemacht. Hinweise wie [whispers] oder [laughs] im Skript steuern den Vortrag. Zum Klonen ist ein Transkript der Referenz nötig. Die Lizenz begrenzt die kommerzielle Nutzung nach Umsatz."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Made for expressive speech. Write cues such as [whispers] or [laughs] in the script to direct the delivery. Cloning needs a transcript of the reference. Its license limits commercial use by revenue."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hecho para un habla expresiva. Indicaciones como [whispers] o [laughs] en el guion dirigen la interpretación. Para clonar necesita una transcripción de la referencia. Su licencia limita el uso comercial según los ingresos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conçu pour une parole expressive. Des indications comme [whispers] ou [laughs] dans le script dirigent l'interprétation. Le clonage nécessite une transcription de la référence. Sa licence limite l'usage commercial selon le chiffre d'affaires."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "נבנה לדיבור מלא הבעה. רמזים כמו [whispers] או [laughs] בתסריט מכוונים את ההגשה. שיבוט דורש תמליל של קטע ההתייחסות. הרישיון מגביל שימוש מסחרי לפי הכנסות."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "भावपूर्ण बोली के लिए बना है। स्क्रिप्ट में [whispers] या [laughs] जैसे संकेत अदायगी को दिशा देते हैं। क्लोनिंग के लिए संदर्भ की प्रतिलिपि चाहिए। इसका लाइसेंस आय के आधार पर व्यावसायिक उपयोग सीमित करता है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dibuat untuk ucapan yang ekspresif. Isyarat seperti [whispers] atau [laughs] dalam naskah mengarahkan penyampaian. Kloning memerlukan transkrip referensi. Lisensinya membatasi penggunaan komersial berdasarkan pendapatan."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pensato per un parlato espressivo. Indicazioni come [whispers] o [laughs] nel copione guidano l'interpretazione. Per clonare serve una trascrizione del riferimento. La licenza limita l'uso commerciale in base ai ricavi."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表現豊かな話し方のためのモデルです。スクリプトに[whispers]や[laughs]などの指示を書いて話し方を調整します。クローンには参照音声の文字起こしが必要です。ライセンスにより、商用利用は売上高に応じて制限されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "표현력 있는 말하기를 위해 만들어졌습니다. 대본에 [whispers]나 [laughs] 같은 지시를 써서 전달 방식을 조절합니다. 복제하려면 참조 음성의 전사 텍스트가 필요합니다. 라이선스는 매출에 따라 상업적 사용을 제한합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemaakt voor expressieve spraak. Aanwijzingen zoals [whispers] of [laughs] in het script sturen de voordracht. Voor klonen is een transcript van de referentie nodig. De licentie beperkt commercieel gebruik op basis van omzet."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stworzony do ekspresyjnej mowy. Wskazówki takie jak [whispers] lub [laughs] w skrypcie kierują interpretacją. Klonowanie wymaga zapisu nagrania referencyjnego. Licencja ogranicza użytek komercyjny według przychodów."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Feito para fala expressiva. Indicações como [whispers] ou [laughs] no roteiro orientam a interpretação. A clonagem precisa de uma transcrição da referência. A licença limita o uso comercial conforme a receita."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Создана для выразительной речи. Пометки вроде [whispers] или [laughs] в сценарии управляют подачей. Для клонирования нужна расшифровка эталона. Лицензия ограничивает коммерческое использование по размеру выручки."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gjord för uttrycksfullt tal. Anvisningar som [whispers] eller [laughs] i manuset styr framförandet. Kloning kräver en utskrift av referensen. Licensen begränsar kommersiell användning efter omsättning."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Etkileyici konuşma için yapılmıştır. Metindeki [whispers] veya [laughs] gibi ipuçları seslendirmeyi yönlendirir. Klonlama için referansın metni gerekir. Lisansı ticari kullanımı gelire göre sınırlar."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Створена для виразного мовлення. Позначки на кшталт [whispers] або [laughs] у сценарії керують подачею. Для клонування потрібна транскрипція еталона. Ліцензія обмежує комерційне використання за розміром доходу."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Được làm cho giọng nói giàu biểu cảm. Các chỉ dẫn như [whispers] hoặc [laughs] trong kịch bản định hướng cách thể hiện. Nhân bản cần bản ghi lời của đoạn tham chiếu. Giấy phép giới hạn việc dùng thương mại theo doanh thu."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "为富有表现力的语音而设计。在脚本中写入 [whispers] 或 [laughs] 等提示来引导表达方式。克隆需要参考音频的转录文本。其许可证按收入限制商业用途。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "為富有表現力的語音而設計。在腳本中寫入 [whispers] 或 [laughs] 等提示來引導表達方式。克隆需要參考音訊的轉錄文字。其授權條款依營收限制商業用途。"
+          }
+        }
+      }
+    },
+    "Makes a new voice from a written description, with no recording to copy. Works in 10 languages.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ينشئ صوتًا جديدًا من وصف مكتوب، دون تسجيل لنسخه. يعمل بـ 10 لغات."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erstellt eine neue Stimme aus einer schriftlichen Beschreibung, ohne Aufnahme als Vorlage. Funktioniert in 10 Sprachen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Makes a new voice from a written description, with no recording to copy. Works in 10 languages."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Crea una voz nueva a partir de una descripción escrita, sin copiar ninguna grabación. Funciona en 10 idiomas."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Crée une nouvelle voix à partir d'une description écrite, sans enregistrement à copier. Fonctionne dans 10 langues."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "יוצר קול חדש מתיאור כתוב, בלי הקלטה להעתיק. פועל ב-10 שפות."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "लिखित विवरण से नई आवाज़ बनाता है, कॉपी करने के लिए रिकॉर्डिंग की ज़रूरत नहीं। 10 भाषाओं में काम करता है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Membuat suara baru dari deskripsi tertulis, tanpa rekaman untuk disalin. Berfungsi dalam 10 bahasa."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Crea una nuova voce da una descrizione scritta, senza copiare una registrazione. Funziona in 10 lingue."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "録音をコピーせず、文章の説明から新しい声を作ります。10言語に対応しています。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "복사할 녹음 없이 글로 쓴 설명에서 새 음성을 만듭니다. 10개 언어를 지원합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maakt een nieuwe stem op basis van een geschreven beschrijving, zonder opname om te kopiëren. Werkt in 10 talen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tworzy nowy głos na podstawie pisemnego opisu, bez nagrania do skopiowania. Działa w 10 językach."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cria uma nova voz a partir de uma descrição escrita, sem gravação para copiar. Funciona em 10 idiomas."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Создает новый голос по письменному описанию, без записи для копирования. Работает на 10 языках."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skapar en ny röst från en skriven beskrivning, utan någon inspelning att kopiera. Fungerar på 10 språk."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopyalanacak bir kayıt olmadan, yazılı bir açıklamadan yeni bir ses oluşturur. 10 dilde çalışır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Створює новий голос за письмовим описом, без запису для копіювання. Працює 10 мовами."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tạo giọng nói mới từ mô tả bằng văn bản, không cần bản ghi âm để sao chép. Hoạt động với 10 ngôn ngữ."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "根据文字描述创建新的语音，无需可供复制的录音。支持 10 种语言。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "根據文字描述建立新的語音，無需可供複製的錄音。支援 10 種語言。"
           }
         }
       }
@@ -390672,6 +391327,137 @@
         }
       }
     },
+    "OmniVoice's makers license the model under CC BY-NC, so it may be used only for non-commercial purposes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يرخّص مطورو OmniVoice النموذج بموجب CC BY-NC، لذا لا يجوز استخدامه إلا لأغراض غير تجارية."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Entwickler von OmniVoice lizenzieren das Modell unter CC BY-NC, es darf also nur für nicht kommerzielle Zwecke verwendet werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OmniVoice's makers license the model under CC BY-NC, so it may be used only for non-commercial purposes."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los creadores de OmniVoice licencian el modelo bajo CC BY-NC, por lo que solo puede usarse con fines no comerciales."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les créateurs d'OmniVoice publient le modèle sous licence CC BY-NC : il ne peut être utilisé qu'à des fins non commerciales."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "יוצרי OmniVoice מפיצים את המודל ברישיון CC BY-NC, ולכן מותר להשתמש בו רק למטרות לא מסחריות."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OmniVoice के निर्माता इस मॉडल का लाइसेंस CC BY-NC के तहत देते हैं, इसलिए इसका उपयोग केवल गैर-व्यावसायिक उद्देश्यों के लिए किया जा सकता है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pembuat OmniVoice melisensikan model ini di bawah CC BY-NC, jadi model hanya boleh digunakan untuk tujuan nonkomersial."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gli autori di OmniVoice concedono il modello con licenza CC BY-NC, quindi può essere usato solo per scopi non commerciali."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OmniVoiceの開発元はモデルをCC BY-NCでライセンスしているため、非商用目的でのみ使用できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OmniVoice 개발사는 CC BY-NC로 모델 사용을 허가하므로 비상업적 목적으로만 사용할 수 있습니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De makers van OmniVoice geven het model uit onder CC BY-NC, dus het mag alleen voor niet-commerciële doeleinden worden gebruikt."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Twórcy OmniVoice udostępniają model na licencji CC BY-NC, więc można go używać wyłącznie do celów niekomercyjnych."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os criadores do OmniVoice licenciam o modelo sob CC BY-NC, portanto ele só pode ser usado para fins não comerciais."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разработчики OmniVoice распространяют модель по лицензии CC BY-NC, поэтому ее можно использовать только в некоммерческих целях."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skaparna av OmniVoice licensierar modellen under CC BY-NC, så den får bara användas för icke-kommersiella ändamål."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OmniVoice'un geliştiricileri modeli CC BY-NC ile lisanslar, bu nedenle yalnızca ticari olmayan amaçlarla kullanılabilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Розробники OmniVoice поширюють модель за ліцензією CC BY-NC, тому її можна використовувати лише з некомерційною метою."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhà phát triển OmniVoice cấp phép mô hình theo CC BY-NC, vì vậy chỉ được dùng cho mục đích phi thương mại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OmniVoice 的开发者以 CC BY-NC 许可该模型，因此仅可用于非商业用途。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OmniVoice 的開發者以 CC BY-NC 授權該模型，因此僅可用於非商業用途。"
+          }
+        }
+      }
+    },
     "On": {
       "extractionState": "manual",
       "localizations": {
@@ -418290,6 +419076,137 @@
           "stringUnit": {
             "state": "translated",
             "value": "規劃與技能"
+          }
+        }
+      }
+    },
+    "Plans the song with a language model, then turns the plan into audio. Made to follow your description and lyrics closely. Despite its name, it is slower than ACE-Step 1.5 Turbo, and TurboSpark cannot edit an existing song with it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يخطط الأغنية بنموذج لغوي ثم يحوّل الخطة إلى صوت. صُمم لاتباع الوصف والكلمات بدقة. رغم اسمه، فهو أبطأ من ACE-Step 1.5 Turbo ولا يمكن لـ TurboSpark تعديل أغنية موجودة به."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plant den Song mit einem Sprachmodell und macht aus dem Plan dann Audio. Darauf ausgelegt, Beschreibung und Liedtext genau zu folgen. Trotz des Namens ist es langsamer als ACE-Step 1.5 Turbo und TurboSpark kann damit keine vorhandenen Songs bearbeiten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plans the song with a language model, then turns the plan into audio. Made to follow your description and lyrics closely. Despite its name, it is slower than ACE-Step 1.5 Turbo, and TurboSpark cannot edit an existing song with it."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planifica la canción con un modelo de lenguaje y luego convierte el plan en audio. Hecho para seguir de cerca la descripción y la letra. A pesar de su nombre, es más lento que ACE-Step 1.5 Turbo y TurboSpark no puede editar con él una canción existente."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planifie la chanson avec un modèle de langage, puis transforme ce plan en audio. Conçu pour suivre de près la description et les paroles. Malgré son nom, il est plus lent qu'ACE-Step 1.5 Turbo et TurboSpark ne peut pas modifier une chanson existante avec lui."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מתכנן את השיר עם מודל שפה ואז הופך את התוכנית לאודיו. נבנה כדי להיצמד לתיאור ולמילים. למרות שמו, הוא איטי יותר מ-ACE-Step 1.5 Turbo ו-TurboSpark אינו יכול לערוך באמצעותו שיר קיים."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "पहले भाषा मॉडल से गाने की योजना बनाता है, फिर उस योजना को ऑडियो में बदलता है। विवरण और बोल का बारीकी से पालन करने के लिए बना है। नाम के बावजूद यह ACE-Step 1.5 Turbo से धीमा है और TurboSpark इससे मौजूदा गाने को संपादित नहीं कर सकता।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merencanakan lagu dengan model bahasa, lalu mengubah rencana itu menjadi audio. Dibuat untuk mengikuti deskripsi dan lirik dengan cermat. Meski bernama Flash, model ini lebih lambat daripada ACE-Step 1.5 Turbo, dan TurboSpark tidak dapat memakainya untuk mengedit lagu yang sudah ada."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pianifica il brano con un modello linguistico, poi trasforma il piano in audio. Pensato per seguire da vicino la descrizione e il testo. Nonostante il nome, è più lento di ACE-Step 1.5 Turbo e TurboSpark non può usarlo per modificare un brano esistente."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まず言語モデルで曲の構成を立て、それを音声に変えます。説明と歌詞に忠実に従うよう作られています。名前に反してACE-Step 1.5 Turboより遅く、TurboSparkではこのモデルで既存の曲を編集できません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "언어 모델로 노래를 먼저 계획한 다음 그 계획을 오디오로 바꿉니다. 설명과 가사를 충실히 따르도록 만들어졌습니다. 이름과 달리 ACE-Step 1.5 Turbo보다 느리며 TurboSpark에서는 이 모델로 기존 노래를 편집할 수 없습니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plant het nummer met een taalmodel en zet dat plan daarna om in audio. Gemaakt om je beschrijving en songtekst nauwkeurig te volgen. Ondanks de naam is het langzamer dan ACE-Step 1.5 Turbo, en TurboSpark kan er geen bestaand nummer mee bewerken."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planuje utwór za pomocą modelu językowego, a potem zamienia plan w dźwięk. Stworzony, by dokładnie trzymać się opisu i tekstu. Mimo nazwy jest wolniejszy niż ACE-Step 1.5 Turbo, a TurboSpark nie potrafi edytować nim istniejącego utworu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planeja a música com um modelo de linguagem e depois transforma o plano em áudio. Feito para seguir de perto a descrição e a letra. Apesar do nome, é mais lento que o ACE-Step 1.5 Turbo e o TurboSpark não pode editar uma música existente com ele."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Планирует песню с помощью языковой модели, а затем превращает план в звук. Создана, чтобы точно следовать описанию и тексту. Несмотря на название, она медленнее ACE-Step 1.5 Turbo, и TurboSpark не может редактировать с ней готовую песню."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planerar låten med en språkmodell och gör sedan ljud av planen. Gjord för att följa beskrivningen och låttexten noga. Trots namnet är den långsammare än ACE-Step 1.5 Turbo, och TurboSpark kan inte redigera en befintlig låt med den."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Şarkıyı bir dil modeliyle planlar, ardından planı sese dönüştürür. Açıklamayı ve sözleri yakından izlemek için yapılmıştır. Adına rağmen ACE-Step 1.5 Turbo'dan yavaştır ve TurboSpark onunla mevcut bir şarkıyı düzenleyemez."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Планує пісню за допомогою мовної моделі, а потім перетворює план на звук. Створена, щоб точно дотримуватися опису й тексту. Попри назву, вона повільніша за ACE-Step 1.5 Turbo, і TurboSpark не може редагувати з нею наявну пісню."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lập kế hoạch bài hát bằng mô hình ngôn ngữ, rồi chuyển kế hoạch thành âm thanh. Được làm để bám sát mô tả và lời bài hát. Dù tên là Flash, mô hình này chậm hơn ACE-Step 1.5 Turbo và TurboSpark không thể dùng nó để chỉnh sửa bài hát có sẵn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先用语言模型规划歌曲，再把规划转成音频。其设计目标是紧密贴合描述和歌词。尽管名为 Flash，它比 ACE-Step 1.5 Turbo 慢，TurboSpark 也无法用它编辑已有歌曲。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先用語言模型規劃歌曲，再把規劃轉成音訊。其設計目標是緊密貼合描述和歌詞。儘管名為 Flash，它比 ACE-Step 1.5 Turbo 慢，TurboSpark 也無法用它編輯既有歌曲。"
           }
         }
       }
@@ -463587,6 +464504,137 @@
           "stringUnit": {
             "state": "translated",
             "value": "寬鬆"
+          }
+        }
+      }
+    },
+    "Released: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الإصدار: %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Veröffentlicht: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Released: %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Publicado: %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sortie : %@"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "שוחרר: %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "रिलीज़: %@"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rilis: %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rilasciato: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開日: %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공개일: %@"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uitgebracht: %@"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wydano: %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lançamento: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выпуск: %@"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Släppt: %@"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yayın: %@"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Випуск: %@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phát hành: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发布：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "發布：%@"
           }
         }
       }
@@ -584309,6 +585357,137 @@
         }
       }
     },
+    "Takes more steps and has a guidance setting. Its makers rate its quality above Base and below Turbo.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يستخدم خطوات أكثر وله إعداد للتوجيه. يصنّف مطوروه جودته أعلى من Base وأقل من Turbo."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Braucht mehr Schritte und hat eine Guidance-Einstellung. Die Entwickler stufen die Qualität über Base und unter Turbo ein."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Takes more steps and has a guidance setting. Its makers rate its quality above Base and below Turbo."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usa más pasos y tiene un ajuste de guía. Sus creadores sitúan su calidad por encima de Base y por debajo de Turbo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utilise plus d'étapes et propose un réglage de guidage. Ses créateurs situent sa qualité au-dessus de Base et en dessous de Turbo."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "משתמש ביותר צעדים ויש לו הגדרת הנחיה. היוצרים מדרגים את איכותו מעל Base ומתחת ל-Turbo."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इसमें ज़्यादा चरण लगते हैं और मार्गदर्शन की सेटिंग है। इसके निर्माता इसकी गुणवत्ता को Base से ऊपर और Turbo से नीचे आंकते हैं।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memakai lebih banyak langkah dan memiliki pengaturan panduan. Pembuatnya menilai kualitasnya di atas Base dan di bawah Turbo."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usa più passaggi e ha un'impostazione di guida. I suoi autori ne valutano la qualità sopra Base e sotto Turbo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ステップ数が多く、ガイダンスを設定できます。開発元は品質をBaseより上、Turboより下と評価しています。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "단계 수가 더 많고 가이던스 설정이 있습니다. 개발사는 품질을 Base보다 높고 Turbo보다 낮게 평가합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gebruikt meer stappen en heeft een instelling voor sturing. De makers beoordelen de kwaliteit hoger dan Base en lager dan Turbo."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wykonuje więcej kroków i ma ustawienie prowadzenia. Twórcy oceniają jego jakość wyżej niż Base i niżej niż Turbo."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usa mais etapas e tem um ajuste de orientação. Seus criadores avaliam a qualidade acima do Base e abaixo do Turbo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Делает больше шагов и имеет настройку Guidance. Разработчики оценивают качество выше, чем у Base, и ниже, чем у Turbo."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tar fler steg och har en inställning för styrning. Skaparna bedömer kvaliteten som högre än Base och lägre än Turbo."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daha fazla adım kullanır ve bir yönlendirme ayarı vardır. Geliştiricileri kalitesini Base'in üstünde, Turbo'nun altında değerlendiriyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Робить більше кроків і має налаштування Guidance. Розробники оцінюють якість вище, ніж у Base, і нижче, ніж у Turbo."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dùng nhiều bước hơn và có cài đặt hướng dẫn. Nhà phát triển đánh giá chất lượng cao hơn Base và thấp hơn Turbo."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "步数更多，并提供引导设置。开发者对其质量的评级高于 Base，低于 Turbo。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "步數更多，並提供引導設定。開發者對其品質的評級高於 Base，低於 Turbo。"
+          }
+        }
+      }
+    },
     "Talk": {
       "extractionState": "manual",
       "localizations": {
@@ -594395,6 +595574,137 @@
         }
       }
     },
+    "The 8-step version of MiniMax Music 3. Describe the vocals, the instruments and each section in one text, including key and tempo. It is slower than ACE-Step 1.5 Turbo, and TurboSpark cannot edit an existing song with it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إصدار MiniMax Music 3 ذو 8 خطوات. يوصف الغناء والآلات وكل مقطع في نص واحد، بما في ذلك المقام والسرعة. وهو أبطأ من ACE-Step 1.5 Turbo ولا يمكن لـ TurboSpark تعديل أغنية موجودة به."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die 8-Schritte-Version von MiniMax Music 3. Gesang, Instrumente und jeder Abschnitt werden in einem Text beschrieben, auch Tonart und Tempo. Es ist langsamer als ACE-Step 1.5 Turbo und TurboSpark kann damit keine vorhandenen Songs bearbeiten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The 8-step version of MiniMax Music 3. Describe the vocals, the instruments and each section in one text, including key and tempo. It is slower than ACE-Step 1.5 Turbo, and TurboSpark cannot edit an existing song with it."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La versión de 8 pasos de MiniMax Music 3. Las voces, los instrumentos y cada sección se describen en un solo texto, incluidos la tonalidad y el tempo. Es más lento que ACE-Step 1.5 Turbo y TurboSpark no puede editar con él una canción existente."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La version en 8 étapes de MiniMax Music 3. Les voix, les instruments et chaque section se décrivent dans un seul texte, tonalité et tempo compris. Il est plus lent qu'ACE-Step 1.5 Turbo et TurboSpark ne peut pas modifier une chanson existante avec lui."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הגרסה של MiniMax Music 3 עם 8 צעדים. השירה, הכלים וכל חלק מתוארים בטקסט אחד, כולל הסולם והקצב. הוא איטי יותר מ-ACE-Step 1.5 Turbo ו-TurboSpark אינו יכול לערוך באמצעותו שיר קיים."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MiniMax Music 3 का 8 चरणों वाला संस्करण। गायन, वाद्य और हर भाग का वर्णन एक ही टेक्स्ट में होता है, सुर और टेम्पो सहित। यह ACE-Step 1.5 Turbo से धीमा है और TurboSpark इससे मौजूदा गाने को संपादित नहीं कर सकता।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Versi 8 langkah dari MiniMax Music 3. Vokal, instrumen, dan setiap bagian dijelaskan dalam satu teks, termasuk nada dasar dan tempo. Model ini lebih lambat daripada ACE-Step 1.5 Turbo, dan TurboSpark tidak dapat memakainya untuk mengedit lagu yang sudah ada."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La versione a 8 passaggi di MiniMax Music 3. Voci, strumenti e ogni sezione si descrivono in un unico testo, comprese tonalità e tempo. È più lento di ACE-Step 1.5 Turbo e TurboSpark non può usarlo per modificare un brano esistente."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MiniMax Music 3の8ステップ版です。ボーカル、楽器、各セクションを、キーやテンポも含めて1つの文章で説明します。ACE-Step 1.5 Turboより遅く、TurboSparkではこのモデルで既存の曲を編集できません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MiniMax Music 3의 8단계 버전입니다. 보컬, 악기, 각 섹션을 조성과 템포까지 포함해 하나의 글로 설명합니다. ACE-Step 1.5 Turbo보다 느리며 TurboSpark에서는 이 모델로 기존 노래를 편집할 수 없습니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De versie van MiniMax Music 3 met 8 stappen. Je beschrijft de zang, de instrumenten en elk deel in één tekst, inclusief toonsoort en tempo. Het is langzamer dan ACE-Step 1.5 Turbo, en TurboSpark kan er geen bestaand nummer mee bewerken."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wersja MiniMax Music 3 z 8 krokami. Wokal, instrumenty i każdą sekcję opisuje się w jednym tekście, razem z tonacją i tempem. Jest wolniejszy niż ACE-Step 1.5 Turbo, a TurboSpark nie potrafi edytować nim istniejącego utworu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A versão de 8 etapas do MiniMax Music 3. Os vocais, os instrumentos e cada seção são descritos em um só texto, incluindo tom e andamento. É mais lento que o ACE-Step 1.5 Turbo e o TurboSpark não pode editar uma música existente com ele."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Версия MiniMax Music 3 на 8 шагов. Вокал, инструменты и каждый раздел описываются одним текстом, включая тональность и темп. Она медленнее ACE-Step 1.5 Turbo, и TurboSpark не может редактировать с ней готовую песню."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Versionen av MiniMax Music 3 med 8 steg. Sången, instrumenten och varje del beskrivs i en och samma text, även tonart och tempo. Den är långsammare än ACE-Step 1.5 Turbo, och TurboSpark kan inte redigera en befintlig låt med den."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MiniMax Music 3'ün 8 adımlı sürümü. Vokaller, enstrümanlar ve her bölüm, ton ve tempo dahil tek bir metinde anlatılır. ACE-Step 1.5 Turbo'dan yavaştır ve TurboSpark onunla mevcut bir şarkıyı düzenleyemez."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Версія MiniMax Music 3 на 8 кроків. Вокал, інструменти й кожен розділ описуються одним текстом, разом із тональністю й темпом. Вона повільніша за ACE-Step 1.5 Turbo, і TurboSpark не може редагувати з нею наявну пісню."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phiên bản 8 bước của MiniMax Music 3. Giọng hát, nhạc cụ và từng phần được mô tả trong một đoạn văn bản, gồm cả tông và nhịp độ. Mô hình này chậm hơn ACE-Step 1.5 Turbo và TurboSpark không thể dùng nó để chỉnh sửa bài hát có sẵn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MiniMax Music 3 的 8 步版本。人声、乐器和每个段落都在一段文字中描述，包括调性和速度。它比 ACE-Step 1.5 Turbo 慢，TurboSpark 也无法用它编辑已有歌曲。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MiniMax Music 3 的 8 步版本。人聲、樂器和每個段落都在一段文字中描述，包括調性和速度。它比 ACE-Step 1.5 Turbo 慢，TurboSpark 也無法用它編輯既有歌曲。"
+          }
+        }
+      }
+    },
     "The API server cannot run this model. It runs only in this app.": {
       "extractionState": "manual",
       "localizations": {
@@ -600025,6 +601335,137 @@
         }
       }
     },
+    "The fastest music model here. Turbo means it makes a song in 8 steps. In TurboSpark it is also the only one that can restyle, repaint or extend a song, make variations, and use LoRAs.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أسرع نموذج موسيقى هنا. تعني Turbo أنه يصنع الأغنية في 8 خطوات. وهو أيضًا الوحيد في TurboSpark القادر على تغيير نمط أغنية أو إعادة رسمها أو تمديدها، وإنشاء نسخ مختلفة، واستخدام LoRA."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das schnellste Musikmodell hier. Turbo bedeutet, dass ein Song in 8 Schritten entsteht. In TurboSpark kann es als einziges einen Song im Stil ändern, neu malen oder verlängern, Varianten erstellen und LoRAs verwenden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The fastest music model here. Turbo means it makes a song in 8 steps. In TurboSpark it is also the only one that can restyle, repaint or extend a song, make variations, and use LoRAs."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El modelo de música más rápido de aquí. Turbo significa que crea una canción en 8 pasos. En TurboSpark también es el único que puede cambiar el estilo de una canción, repintarla o extenderla, crear variaciones y usar LoRA."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le modèle musical le plus rapide ici. Turbo signifie qu'il crée une chanson en 8 étapes. Dans TurboSpark, c'est aussi le seul qui peut changer le style d'une chanson, la repeindre ou la prolonger, créer des variantes et utiliser des LoRA."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מודל המוזיקה המהיר ביותר כאן. Turbo פירושו שהוא יוצר שיר ב-8 צעדים. ב-TurboSpark הוא גם היחיד שיכול לשנות סגנון של שיר, לצבוע אותו מחדש או להאריך אותו, ליצור וריאציות ולהשתמש ב-LoRA."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "यहाँ का सबसे तेज़ संगीत मॉडल। Turbo का मतलब है कि यह 8 चरणों में गाना बनाता है। TurboSpark में यही अकेला मॉडल है जो गाने की शैली बदल सकता है, उसे फिर से बना या लंबा कर सकता है, वेरिएशन बना सकता है और LoRA का उपयोग कर सकता है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model musik tercepat di sini. Turbo berarti model ini membuat lagu dalam 8 langkah. Di TurboSpark, ini juga satu-satunya yang dapat mengubah gaya, melukis ulang, atau memperpanjang lagu, membuat variasi, dan menggunakan LoRA."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il modello musicale più veloce qui. Turbo significa che crea un brano in 8 passaggi. In TurboSpark è anche l'unico che può cambiare stile a un brano, ridipingerlo o estenderlo, creare variazioni e usare LoRA."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ここで最も速い音楽モデルです。Turboは8ステップで曲を作ることを表します。曲のスタイル変換、部分再生成、延長、バリエーションの作成、LoRAの使用ができるのも、TurboSparkではこのモデルだけです。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "여기서 가장 빠른 음악 모델입니다. Turbo는 8단계로 노래를 만든다는 뜻입니다. 노래의 스타일 변환, 부분 재생성, 연장, 변형 만들기, LoRA 사용이 TurboSpark에서 가능한 유일한 모델이기도 합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Het snelste muziekmodel hier. Turbo betekent dat het een nummer in 8 stappen maakt. In TurboSpark is het ook het enige dat een nummer een nieuwe stijl kan geven, kan overschilderen of verlengen, variaties kan maken en LoRA's kan gebruiken."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Najszybszy model muzyczny tutaj. Turbo oznacza, że tworzy utwór w 8 krokach. W TurboSpark jako jedyny potrafi też zmienić styl utworu, przemalować go lub wydłużyć, tworzyć wariacje i używać LoRA."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O modelo de música mais rápido daqui. Turbo significa que ele cria uma música em 8 etapas. No TurboSpark, também é o único que pode mudar o estilo de uma música, repintá-la ou estendê-la, criar variações e usar LoRAs."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Самая быстрая музыкальная модель здесь. Turbo означает, что песня создается за 8 шагов. В TurboSpark только эта модель может менять стиль песни, перерисовывать или удлинять ее, создавать вариации и использовать LoRA."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den snabbaste musikmodellen här. Turbo betyder att den gör en låt i 8 steg. I TurboSpark är den också den enda som kan ge en låt ny stil, måla om eller förlänga den, skapa varianter och använda LoRA."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buradaki en hızlı müzik modeli. Turbo, bir şarkıyı 8 adımda oluşturduğu anlamına gelir. TurboSpark'ta ayrıca bir şarkının stilini değiştirebilen, onu yeniden boyayabilen veya uzatabilen, varyasyon oluşturabilen ve LoRA kullanabilen tek modeldir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Найшвидша музична модель тут. Turbo означає, що пісня створюється за 8 кроків. У TurboSpark лише ця модель може змінювати стиль пісні, перемальовувати або подовжувати її, створювати варіації та використовувати LoRA."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mô hình âm nhạc nhanh nhất ở đây. Turbo nghĩa là tạo một bài hát trong 8 bước. Trong TurboSpark, đây cũng là mô hình duy nhất có thể đổi phong cách, vẽ lại hoặc kéo dài bài hát, tạo biến thể và dùng LoRA."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这里最快的音乐模型。Turbo 表示它只需 8 步即可生成一首歌。它也是 TurboSpark 中唯一可以对歌曲进行风格改编、局部重绘或延长、生成变体并使用 LoRA 的模型。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這裡最快的音樂模型。Turbo 表示它只需 8 步即可產生一首歌。它也是 TurboSpark 中唯一可以對歌曲進行風格改編、局部重繪或延長、產生變體並使用 LoRA 的模型。"
+          }
+        }
+      }
+    },
     "The file is larger than 2 MB, so it is not shown.": {
       "extractionState": "manual",
       "localizations": {
@@ -601593,6 +603034,268 @@
           "stringUnit": {
             "state": "translated",
             "value": "金鑰在 App 結束前一直有效，且不會儲存。"
+          }
+        }
+      }
+    },
+    "The larger version of SFT. Its makers say it gives higher audio quality.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الإصدار الأكبر من SFT. يقول مطوروه إنه يقدم جودة صوت أعلى."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die größere Version von SFT. Laut den Entwicklern liefert sie eine höhere Audioqualität."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The larger version of SFT. Its makers say it gives higher audio quality."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La versión más grande de SFT. Sus creadores dicen que ofrece mayor calidad de audio."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La version plus grande de SFT. Ses créateurs annoncent une meilleure qualité audio."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הגרסה הגדולה יותר של SFT. לדברי היוצרים, איכות השמע שלה גבוהה יותר."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SFT का बड़ा संस्करण। निर्माताओं के अनुसार इसकी ऑडियो गुणवत्ता बेहतर है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Versi SFT yang lebih besar. Pembuatnya menyatakan kualitas audionya lebih tinggi."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La versione più grande di SFT. Secondo i suoi autori offre una qualità audio superiore."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SFTの大型版です。開発元によると音質がより高くなります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SFT의 더 큰 버전입니다. 개발사에 따르면 오디오 품질이 더 높습니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De grotere versie van SFT. Volgens de makers is de audiokwaliteit hoger."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Większa wersja SFT. Według twórców daje wyższą jakość dźwięku."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A versão maior do SFT. Seus criadores dizem que ela oferece maior qualidade de áudio."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Увеличенная версия SFT. По словам разработчиков, качество звука выше."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den större versionen av SFT. Enligt skaparna ger den högre ljudkvalitet."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SFT'nin daha büyük sürümü. Geliştiricileri daha yüksek ses kalitesi sunduğunu söylüyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Більша версія SFT. За словами розробників, якість звуку вища."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phiên bản lớn hơn của SFT. Nhà phát triển cho biết chất lượng âm thanh cao hơn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SFT 的更大版本。开发者称其音质更高。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SFT 的更大版本。開發者稱其音質更高。"
+          }
+        }
+      }
+    },
+    "The larger version of Turbo, still 8 steps. Its makers say it gives higher audio quality.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الإصدار الأكبر من Turbo، وما زال بـ 8 خطوات. يقول مطوروه إنه يقدم جودة صوت أعلى."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die größere Version von Turbo, ebenfalls mit 8 Schritten. Laut den Entwicklern liefert sie eine höhere Audioqualität."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The larger version of Turbo, still 8 steps. Its makers say it gives higher audio quality."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La versión más grande de Turbo, también de 8 pasos. Sus creadores dicen que ofrece mayor calidad de audio."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La version plus grande de Turbo, toujours en 8 étapes. Ses créateurs annoncent une meilleure qualité audio."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הגרסה הגדולה יותר של Turbo, עדיין 8 צעדים. לדברי היוצרים, איכות השמע שלה גבוהה יותר."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turbo का बड़ा संस्करण, इसमें भी 8 चरण हैं। निर्माताओं के अनुसार इसकी ऑडियो गुणवत्ता बेहतर है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Versi Turbo yang lebih besar, tetap 8 langkah. Pembuatnya menyatakan kualitas audionya lebih tinggi."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La versione più grande di Turbo, sempre in 8 passaggi. Secondo i suoi autori offre una qualità audio superiore."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turboの大型版で、同じく8ステップです。開発元によると音質がより高くなります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turbo의 더 큰 버전이며 똑같이 8단계입니다. 개발사에 따르면 오디오 품질이 더 높습니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De grotere versie van Turbo, nog steeds met 8 stappen. Volgens de makers is de audiokwaliteit hoger."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Większa wersja Turbo, nadal 8 kroków. Według twórców daje wyższą jakość dźwięku."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A versão maior do Turbo, ainda com 8 etapas. Seus criadores dizem que ela oferece maior qualidade de áudio."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Увеличенная версия Turbo, тоже 8 шагов. По словам разработчиков, качество звука выше."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den större versionen av Turbo, fortfarande 8 steg. Enligt skaparna ger den högre ljudkvalitet."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turbo'nun daha büyük sürümü, yine 8 adım. Geliştiricileri daha yüksek ses kalitesi sunduğunu söylüyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Більша версія Turbo, також 8 кроків. За словами розробників, якість звуку вища."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phiên bản lớn hơn của Turbo, vẫn 8 bước. Nhà phát triển cho biết chất lượng âm thanh cao hơn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turbo 的更大版本，仍为 8 步。开发者称其音质更高。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turbo 的更大版本，仍為 8 步。開發者稱其音質更高。"
           }
         }
       }
@@ -603296,6 +604999,137 @@
           "stringUnit": {
             "state": "translated",
             "value": "鏡像端點未變更。"
+          }
+        }
+      }
+    },
+    "The model before fine-tuning. Its makers rate it highest for variety between songs and lowest for quality.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "النموذج قبل الضبط الدقيق. يصنّفه مطوروه الأعلى في التنوع بين الأغاني والأدنى في الجودة."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Modell vor dem Feintuning. Die Entwickler stufen es bei der Vielfalt zwischen Songs am höchsten und bei der Qualität am niedrigsten ein."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The model before fine-tuning. Its makers rate it highest for variety between songs and lowest for quality."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El modelo antes del ajuste fino. Sus creadores lo sitúan como el más alto en variedad entre canciones y el más bajo en calidad."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le modèle avant l'ajustement fin. Ses créateurs le classent au plus haut pour la variété entre les chansons et au plus bas pour la qualité."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "המודל לפני הכוונון העדין. היוצרים מדרגים אותו גבוה ביותר בגיוון בין שירים ונמוך ביותר באיכות."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "फ़ाइन-ट्यूनिंग से पहले का मॉडल। इसके निर्माता इसे गानों की विविधता में सबसे ऊपर और गुणवत्ता में सबसे नीचे आंकते हैं।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model sebelum penyetelan halus. Pembuatnya menilainya paling tinggi untuk keragaman antarlagu dan paling rendah untuk kualitas."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il modello prima del fine-tuning. I suoi autori lo valutano al livello più alto per varietà tra i brani e al più basso per qualità."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファインチューニング前のモデルです。開発元は、曲ごとの多様性は最も高く、品質は最も低いと評価しています。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "미세 조정 이전의 모델입니다. 개발사는 노래 간 다양성을 가장 높게, 품질을 가장 낮게 평가합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Het model vóór het finetunen. De makers beoordelen het het hoogst op variatie tussen nummers en het laagst op kwaliteit."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model sprzed dostrajania. Twórcy oceniają go najwyżej pod względem różnorodności utworów i najniżej pod względem jakości."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O modelo antes do ajuste fino. Seus criadores o avaliam como o mais alto em variedade entre músicas e o mais baixo em qualidade."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Модель до дообучения. Разработчики ставят ее на первое место по разнообразию песен и на последнее по качеству."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modellen före finjustering. Skaparna bedömer den som högst i variation mellan låtar och lägst i kvalitet."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İnce ayar öncesindeki model. Geliştiricileri onu şarkılar arası çeşitlilikte en yüksek, kalitede en düşük olarak değerlendiriyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Модель до донавчання. Розробники ставлять її на перше місце за різноманітністю пісень і на останнє за якістю."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mô hình trước khi tinh chỉnh. Nhà phát triển đánh giá cao nhất về độ đa dạng giữa các bài hát và thấp nhất về chất lượng."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "微调之前的模型。开发者对其歌曲多样性评级最高，对质量评级最低。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "微調之前的模型。開發者對其歌曲多樣性評級最高，對品質評級最低。"
           }
         }
       }
@@ -612459,6 +614293,137 @@
           "stringUnit": {
             "state": "translated",
             "value": "伺服器沒有在啟動時執行，因為它沒有 API 金鑰。請在「伺服器」面板中設定金鑰，並開啟「在鑰匙圈中記住此金鑰」。"
+          }
+        }
+      }
+    },
+    "The smallest download, and the most languages: its makers list more than 600. It works with or without a transcript of the reference. Its makers license the model for non-commercial use only.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أصغر تنزيل وأكثر اللغات: يذكر مطوروه أكثر من 600 لغة. يعمل مع نص المرجع أو بدونه. يرخّص مطوروه النموذج للاستخدام غير التجاري فقط."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der kleinste Download und die meisten Sprachen: Die Entwickler nennen mehr als 600. Funktioniert mit oder ohne Transkript der Referenz. Die Entwickler lizenzieren das Modell nur für nicht kommerzielle Nutzung."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The smallest download, and the most languages: its makers list more than 600. It works with or without a transcript of the reference. Its makers license the model for non-commercial use only."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La descarga más pequeña y la que tiene más idiomas: sus creadores indican más de 600. Funciona con o sin transcripción de la referencia. Sus creadores licencian el modelo solo para uso no comercial."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le téléchargement le plus léger et le plus grand nombre de langues : ses créateurs en annoncent plus de 600. Fonctionne avec ou sans transcription de la référence. Ses créateurs limitent la licence du modèle à un usage non commercial."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ההורדה הקטנה ביותר והכי הרבה שפות: היוצרים מציינים יותר מ-600. פועל עם תמליל של קטע ההתייחסות או בלעדיו. היוצרים מעניקים רישיון למודל לשימוש לא מסחרי בלבד."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "सबसे छोटा डाउनलोड और सबसे ज़्यादा भाषाएँ: निर्माता 600 से अधिक बताते हैं। यह संदर्भ की प्रतिलिपि के साथ या बिना काम करता है। निर्माता इस मॉडल का लाइसेंस केवल गैर-व्यावसायिक उपयोग के लिए देते हैं।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unduhan terkecil dan bahasa terbanyak: pembuatnya mencantumkan lebih dari 600. Berfungsi dengan atau tanpa transkrip referensi. Pembuatnya melisensikan model ini hanya untuk penggunaan nonkomersial."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il download più piccolo e il maggior numero di lingue: i suoi autori ne indicano più di 600. Funziona con o senza la trascrizione del riferimento. I suoi autori concedono il modello in licenza solo per uso non commerciale."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ダウンロードサイズが最も小さく、対応言語が最も多いモデルです。開発元は600以上の言語を挙げています。参照音声の文字起こしはなくても使えます。開発元は非商用利用に限ってライセンスしています。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다운로드 크기가 가장 작고 언어가 가장 많습니다. 개발사는 600개 이상을 지원한다고 밝힙니다. 참조 음성의 전사 텍스트가 있어도 없어도 작동합니다. 개발사는 비상업적 용도로만 모델 사용을 허가합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De kleinste download en de meeste talen: de makers noemen er meer dan 600. Werkt met of zonder transcript van de referentie. De makers geven het model alleen voor niet-commercieel gebruik in licentie."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Najmniejszy plik do pobrania i najwięcej języków: twórcy podają ponad 600. Działa z zapisem nagrania referencyjnego lub bez niego. Twórcy udostępniają model wyłącznie do użytku niekomercyjnego."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O menor download e o maior número de idiomas: seus criadores listam mais de 600. Funciona com ou sem a transcrição da referência. Seus criadores licenciam o modelo apenas para uso não comercial."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Самая маленькая загрузка и больше всего языков: разработчики заявляют более 600. Работает с расшифровкой эталона и без нее. Разработчики разрешают только некоммерческое использование модели."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den minsta nedladdningen och flest språk: skaparna anger fler än 600. Fungerar med eller utan utskrift av referensen. Skaparna licensierar modellen endast för icke-kommersiell användning."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En küçük indirme ve en çok dil: geliştiricileri 600'den fazla dil listeliyor. Referansın metniyle de metni olmadan da çalışır. Geliştiricileri modeli yalnızca ticari olmayan kullanım için lisanslıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Найменше завантаження і найбільше мов: розробники заявляють понад 600. Працює з транскрипцією еталона і без неї. Розробники дозволяють лише некомерційне використання моделі."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dung lượng tải xuống nhỏ nhất và nhiều ngôn ngữ nhất: nhà phát triển liệt kê hơn 600. Hoạt động dù có hay không có bản ghi lời của đoạn tham chiếu. Nhà phát triển chỉ cấp phép mô hình cho mục đích phi thương mại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下载体积最小，支持的语言最多：开发者列出 600 多种。有没有参考音频的转录文本都能使用。开发者仅许可将该模型用于非商业用途。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下載大小最小，支援的語言最多：開發者列出 600 多種。有沒有參考音訊的轉錄文字都能使用。開發者僅授權將該模型用於非商業用途。"
           }
         }
       }
