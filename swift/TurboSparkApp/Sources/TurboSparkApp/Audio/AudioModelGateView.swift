@@ -76,6 +76,7 @@ struct AudioModelGateView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(profile.displayName).themedFont(.base, weight: .medium)
                 .fixedSize(horizontal: false, vertical: true)
+            AudioModelDescriptionText(alias: profile.identity.alias)
             Text(LocalizedStringKey(AudioEngineLabel(profile).title), bundle: .module)
                 .themedFont(.small).foregroundStyle(.appSecondary)
             AudioModelFacts(profile: profile)

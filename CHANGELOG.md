@@ -13,6 +13,21 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+### Added
+- The macOS app describes each music, voice cloning and voice design model and
+  each ACE-Step variant: what sets it apart, its limits, and the month its
+  makers released it. The text is on the Music, Voice Cloning and Voice Design
+  pages and in the model's details in Installed and Discover, in all 21
+  languages.
+
+### Fixed
+- OmniVoice's install terms say its weights are for non-commercial use only
+  (CC BY-NC). They called the model Apache-2.0, which covers only its code.
+- Retry works on a failed audio download whose Hugging Face owner has since
+  been renamed, such as ACE-Step 1.5 (`ACE-Step` is now `ACE-Music`). It kept
+  sending the old name, which the catalog refuses. It follows the new name only
+  when the revision and file hashes are the same.
+
 ## [0.20.0] - 2026-12-30
 
 ### Added

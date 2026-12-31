@@ -1707,7 +1707,7 @@
         "acknowledgments": [
           {
             "id": "omnivoice_higgs_tokenizer",
-            "summary": "The bundled Higgs audio tokenizer is Boson AI's community-licensed model, not the Apache-2.0 OmniVoice backbone: it requires attribution and caps commercial use above 100,000 annual active users. Only clone voices you have the right to use."
+            "summary": "OmniVoice's makers license the pre-trained model under CC BY-NC, so it may be used only for non-commercial purposes. The bundled Higgs audio tokenizer is Boson AI's community-licensed model: it requires attribution and caps commercial use above 100,000 annual active users. Only clone voices you have the right to use."
           }
         ]
       }
@@ -1801,7 +1801,7 @@
         "acknowledgments": [
           {
             "id": "omnivoice_higgs_tokenizer",
-            "summary": "The bundled Higgs audio tokenizer is Boson AI's community-licensed model, not the Apache-2.0 OmniVoice backbone: it requires attribution and caps commercial use above 100,000 annual active users. Only clone voices you have the right to use."
+            "summary": "OmniVoice's makers license the pre-trained model under CC BY-NC, so it may be used only for non-commercial purposes. The bundled Higgs audio tokenizer is Boson AI's community-licensed model: it requires attribution and caps commercial use above 100,000 annual active users. Only clone voices you have the right to use."
           }
         ]
       }

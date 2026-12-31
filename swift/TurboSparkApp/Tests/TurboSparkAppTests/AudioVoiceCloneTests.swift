@@ -377,6 +377,7 @@ final class AudioVoiceCloneTests: XCTestCase {
         XCTAssertFalse(text.contains("catalog wording"))
         XCTAssertTrue(text.contains("community re-upload"))
         XCTAssertTrue(text.contains("community-licensed"))
+        XCTAssertTrue(text.contains("CC BY-NC"), "OmniVoice's own weights are non-commercial")
         XCTAssertTrue(text.contains("Other terms apply."))
     }
 

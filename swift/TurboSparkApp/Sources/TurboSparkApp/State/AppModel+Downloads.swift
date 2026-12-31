@@ -323,9 +323,29 @@ extension AppModel {
     }
 
     func canRetryModelDownload(_ download: ModelDownload) -> Bool {
-        download.status.canRetry
-            && canQueueModelDownload(download.request)
-            && !isModelAlreadyInstalled(download.request)
+        let request = retryRequest(for: download.request)
+        return download.status.canRetry
+            && canQueueModelDownload(request)
+            && !isModelAlreadyInstalled(request)
+    }
+
+    /// What a retry of `request` sends. When a model's owner renames their
+    /// Hugging Face account, a later app version pins the same files under the
+    /// new name and the catalog refuses the saved identity, so the row could
+    /// never be retried. Only the repository name may differ: with another
+    /// revision or other files the saved request stands, so a retry still
+    /// cannot change models.
+    func retryRequest(for request: ModelDownload.Request) -> ModelDownload.Request {
+        guard case .audio(let saved) = request else { return request }
+        // The workspace fills its profiles in the background.
+        let profiles = audioWorkspace.profiles.isEmpty
+            ? (try? AudioCatalog.profiles()) ?? [] : audioWorkspace.profiles
+        guard let current = profiles.first(where: {
+            $0.identity.task == saved.task && $0.identity.alias == saved.alias
+                && $0.identity.revision == saved.revision
+                && $0.identity.assetFingerprint == saved.assetFingerprint
+        }) else { return request }
+        return .audio(identity: current.identity)
     }
 
     /// A stale Failed row outlives a later successful install of the same
@@ -350,7 +370,7 @@ extension AppModel {
         guard canRetryModelDownload(download) else { return }
         // A retry goes where the first try was going.
         let library = download.library
-        switch download.request {
+        switch retryRequest(for: download.request) {
         case .catalog(let alias):
             installModel(alias: alias, library: library)
         case .repository(let repo, let alias, let file, let sidecarRepo):

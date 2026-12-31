@@ -257,6 +257,10 @@ struct AudioModelPickerView: View {
                 Text(profile.identity.repository).foregroundStyle(.appSecondary)
                     .textSelection(.enabled).lineLimit(2).truncationMode(.middle)
             }
+            // The Music page shows it under its model menu instead.
+            if controller.page != .music, controller.selectedLocalModelURL == nil {
+                AudioModelDescriptionText(alias: profile.identity.alias)
+            }
             AudioEngineSummary(profile: profile)
             if profile.family == "fish_drama3" {
                 // The Fish Audio Community License asks a product that uses
@@ -486,7 +490,9 @@ extension AudioModelPickerView {
             case "megatts3_community_encoder":
                 return AppStrings.localized("The voice-cloning encoder in this model is a community re-upload. Its origin and license have not been verified.")
             case "omnivoice_higgs_tokenizer":
-                return AppStrings.localized("The bundled audio tokenizer is community-licensed, not Apache-licensed: it requires attribution and caps commercial use above 100,000 annual active users.")
+                // Upstream's code is Apache-2.0, its weights are not.
+                return AppStrings.localized("OmniVoice's makers license the model under CC BY-NC, so it may be used only for non-commercial purposes.")
+                    + "\n\n" + AppStrings.localized("The bundled audio tokenizer is community-licensed, not Apache-licensed: it requires attribution and caps commercial use above 100,000 annual active users.")
             case "funasr_model_license":
                 return AppStrings.localized("Paraformer is released under Alibaba's FunASR Model Open Source License. You may use, change, and share it if you credit the source and keep the model name. Alibaba can revise the license, and it ends for anyone who disparages the model.")
             case "ace_music_flash_community_license":
