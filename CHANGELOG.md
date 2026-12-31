@@ -13,6 +13,8 @@ when this file gets updated relative to the version bump and the tag.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-30
+
 ### Added
 - SimeronAI's Marlin 4B and 9B in the catalog, with frozen quality and memory
   gates. `marlin4b-mtp` and `marlin9b-mtp` (tags `marlin`, `marlin:4b`,
