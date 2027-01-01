@@ -11,7 +11,8 @@
 //!   `encode_gemm_rows` without Steel, the kernels speculative verify already
 //!   holds equal to their GEMVs.
 //! - **Steel** (up to [`QWEN_STEEL_PREFILL_BATCH`] rows): the same layer with
-//!   the INT4 GEMMs on the matrix units. They round and reduce in another
+//!   the GEMMs on the matrix units: INT4, and the 5, 6, 8-bit and Q4_1
+//!   matrices of an OptiQ build. They round and reduce in another
 //!   order, so it is held to a distribution bound (`muse15_prefill_arm_probe`),
 //!   never to equality. `TURBOSPARK_PREFILL_STEEL=0` falls back to the exact
 //!   arm.
@@ -28,7 +29,7 @@ use super::state::{RealMuseState, POST_NORM_EPS, QK_SCALE_FACTOR, RMS_EPS};
 use crate::int4_strips::DTYPE_INT4_STRIPS;
 use crate::kv_write::{encode_attention_any, kv_write_target, KvHalf};
 use crate::real_forward::RealForwardRunner;
-use crate::real_forward_dispatch::encode_gemm_rows;
+use crate::real_forward_dispatch::{encode_gemm_rows, encode_gemm_rows_steel_any};
 use crate::real_forward_types::{
     DecodeScratch, RealForwardError, MAX_PREFILL_BATCH, QWEN_STEEL_PREFILL_BATCH,
 };
@@ -196,9 +197,10 @@ impl RealForwardRunner {
     /// knob off, no INT4 projection for Steel to serve, or a ring too tight
     /// for a batch wider than the exact arm's.
     ///
-    /// A projection of another width (OptiQ mixes them) runs its exact M-row
-    /// kernel in slices of the wider batch, which `encode_gemm_rows` does per
-    /// tensor. `muse_batched_refusal` has already required that kernel.
+    /// The other widths OptiQ mixes in take the same tile
+    /// (`encode_gemm_rows_steel_any`). A matrix it cannot serve, and a batch
+    /// under 32 rows, runs its exact M-row kernel in slices, which
+    /// `muse_batched_refusal` has already required.
     fn muse_steel_rows(&self) -> Option<usize> {
         if !self.prefill_steel {
             return None;
@@ -295,18 +297,14 @@ pub(super) fn encode_layer_batched(
                 x: (&gpu::MetalBuffer, u64),
                 y: (&gpu::MetalBuffer, u64),
                 m: usize| {
+        let name = name(suffix);
+        if batch.steel {
+            return encode_gemm_rows_steel_any(
+                context, pass, weights, index, &name, rows, cols, x, y, m,
+            );
+        }
         encode_gemm_rows(
-            context,
-            pass,
-            weights,
-            index,
-            &name(suffix),
-            rows,
-            cols,
-            x,
-            y,
-            m,
-            batch.steel,
+            context, pass, weights, index, &name, rows, cols, x, y, m, false,
         )
     };
     let norm = |suffix: &str| norm_view(weights, index, &name(suffix), hidden);

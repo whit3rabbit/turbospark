@@ -235,9 +235,9 @@ fn a_steel_batch_never_overruns_a_tight_ring() {
 /// An OptiQ install mixes INT4, INT5, INT6, INT8 and Q4_1 projections. The
 /// exact batched arm must land on the sequential bits across a ring wrap.
 /// Asking for the batched arm outright makes a projection without an M-row
-/// kernel an error instead of a silent per-token run. With Steel on, the INT4
-/// projections take it and the rest stay on their exact kernels, so the
-/// logits move but stay within the all-INT4 arm's bound.
+/// kernel an error instead of a silent per-token run. With Steel on, every
+/// width takes the tile, so the logits move but stay within the all-INT4
+/// arm's bound.
 #[test]
 fn a_mixed_width_optiq_install_prefills_batched_on_both_arms() {
     let dir = temp_dir("optiq");

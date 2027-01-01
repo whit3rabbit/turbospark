@@ -70,6 +70,8 @@ mod dequant_2bit_gemv;
 #[cfg(target_os = "macos")]
 mod dequant_affine_bits;
 #[cfg(target_os = "macos")]
+mod dequant_affine_steel;
+#[cfg(target_os = "macos")]
 mod dequant_ext_gemv;
 #[cfg(target_os = "macos")]
 mod dequant_int4_batch;
@@ -284,6 +286,10 @@ pub use dequant_2bit_gemv::{
 pub use dequant_affine_bits::{
     encode_dequant_affine_bits_resident, encode_dequant_affine_bits_resident_blocked,
     AffineBitsMatrix,
+};
+#[cfg(target_os = "macos")]
+pub use dequant_affine_steel::{
+    affine_steel_supports, encode_dequant_affine_steel, AffineSteelCodes, AffineSteelMatrix,
 };
 #[cfg(target_os = "macos")]
 pub use dequant_ext_gemv::{
