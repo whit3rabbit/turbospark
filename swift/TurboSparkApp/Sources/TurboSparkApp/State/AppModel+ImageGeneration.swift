@@ -8,7 +8,8 @@ extension AppModel {
             seed: seed,
             width: imageResolution.width,
             height: imageResolution.height,
-            steps: imageSchedulerSteps)
+            steps: imageSchedulerSteps,
+            loras: imageModelTakesLoRAs ? imageLoRAs : [])
     }
 
     public var savedImageArtifacts: [AppArtifact] {
@@ -275,6 +276,13 @@ extension AppModel {
         guard hasSupportedSelectedImageModel else {
             showToast(
                 AppStrings.localized("Select a supported MLX image model from the curated list."),
+                style: .warning)
+            return
+        }
+        // A saved image can be made again with another model selected.
+        guard options.loras.isEmpty || imageModelTakesLoRAs else {
+            showToast(
+                AppStrings.localized("This image was made with LoRAs. Select Anima Turbo to make it again."),
                 style: .warning)
             return
         }

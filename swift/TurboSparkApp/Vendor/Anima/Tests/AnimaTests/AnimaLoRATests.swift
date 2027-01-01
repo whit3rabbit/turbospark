@@ -312,4 +312,26 @@ final class AnimaLoRATests: XCTestCase {
     }
     XCTAssertThrowsError(try check(Array(repeating: AnimaLoRA(url: url), count: 9)))
   }
+
+  func testPNGNamesTheLoRAsAndNothingElse() throws {
+    let pixels = MLXArray.ones([1, 3, 16, 16])
+    func description(_ loras: [AnimaLoRA]) throws -> String? {
+      let png = try AnimaImageIO.pngData(from: pixels, note: AnimaLoRA.note(for: loras))
+      XCTAssertNil(png.range(of: Data("/Users/someone".utf8)))
+      let source = try XCTUnwrap(CGImageSourceCreateWithData(png as CFData, nil))
+      let all = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+      let text = all?[kCGImagePropertyPNGDictionary] as? [CFString: Any]
+      return text?[kCGImagePropertyPNGDescription] as? String
+    }
+    let folder = URL(fileURLWithPath: "/Users/someone/loras")
+    let flat = AnimaLoRA(url: folder.appendingPathComponent("16.5flat 1V.safetensors"), strength: 0.6)
+    let other = AnimaLoRA(url: folder.appendingPathComponent("\u{753B}.safetensors"), strength: 1)
+    let off = AnimaLoRA(url: folder.appendingPathComponent("off.safetensors"), strength: 0)
+    XCTAssertEqual(try description([flat, off, other]), "LoRA: 16.5flat 1V (0.6), \u{753B} (1.0)")
+    XCTAssertNil(try description([off]))
+    // The plain file must stay byte for byte what it was before LoRAs.
+    XCTAssertEqual(
+      try AnimaImageIO.pngData(from: pixels, note: AnimaLoRA.note(for: [off])),
+      try AnimaImageIO.pngData(from: pixels))
+  }
 }

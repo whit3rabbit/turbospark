@@ -1,6 +1,7 @@
 //! Runs image models that only MLX can draw, through the
 //! `turbospark-image-mlx` helper the macOS app ships.
 
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -15,6 +16,62 @@ use image::{ImageManifest, ImageProgress, ImageStage};
 /// Names a helper to run in place of the installed app's, for development.
 const HELPER_ENV: &str = "TURBOSPARK_IMAGE_MLX_BIN";
 const HELPER: &str = "turbospark-image-mlx";
+
+/// One `--lora`, checked as far as it can be without reading the file, which
+/// the helper does.
+#[derive(Debug)]
+pub struct Lora {
+    path: PathBuf,
+    strength: f32,
+}
+
+/// The engine's limits (`AnimaLoRA` in swift/TurboSparkApp/Vendor/Anima).
+const MAX_LORAS: usize = 8;
+const MAX_LORA_STRENGTH: f32 = 4.0;
+
+impl Lora {
+    /// Reads `PATH[:STRENGTH]`. A file name may itself hold a colon, so a
+    /// value that names a file is only a path.
+    pub fn parse(value: &str) -> Result<Self, String> {
+        let (path, strength) = match value.rsplit_once(':') {
+            Some((path, strength)) if !Path::new(value).is_file() => {
+                let strength = strength
+                    .parse()
+                    .map_err(|_| format!("--lora strength is not a number: {strength:?}"))?;
+                (path, strength)
+            }
+            _ => (value, 1.0),
+        };
+        // Written so that NaN fails too.
+        if !(-MAX_LORA_STRENGTH..=MAX_LORA_STRENGTH).contains(&strength) {
+            return Err(format!(
+                "--lora strength must be between -{MAX_LORA_STRENGTH} and {MAX_LORA_STRENGTH}, got {strength}"
+            ));
+        }
+        if !Path::new(path).is_file() {
+            return Err(format!("no LoRA file at {path}"));
+        }
+        Ok(Self {
+            path: PathBuf::from(path),
+            strength,
+        })
+    }
+
+    pub fn check_count(loras: &[Self]) -> Result<(), String> {
+        if loras.len() > MAX_LORAS {
+            return Err(format!("at most {MAX_LORAS} LoRAs can be used at once"));
+        }
+        Ok(())
+    }
+}
+
+/// What to draw. The model fixes everything else.
+pub struct Drawing<'a> {
+    pub prompt: &'a str,
+    pub size: (u32, u32),
+    pub seed: u64,
+    pub loras: &'a [Lora],
+}
 
 /// An installed model the helper can draw.
 pub struct MlxModel {
@@ -46,9 +103,7 @@ impl MlxModel {
     /// `interrupted` is set.
     pub fn generate(
         &self,
-        prompt: &str,
-        (width, height): (u32, u32),
-        seed: u64,
+        drawing: &Drawing,
         png: &Path,
         interrupted: &AtomicBool,
         on_progress: impl Fn(ImageProgress),
@@ -63,15 +118,22 @@ impl MlxModel {
                 )
             })?;
         let helper = helper_path()?;
-        let mut child = Command::new(&helper)
+        let mut command = Command::new(&helper);
+        for lora in drawing.loras {
+            // Strength first: a path can hold a colon, a number cannot.
+            let mut value = OsString::from(format!("{}:", lora.strength));
+            value.push(&lora.path);
+            command.arg("--lora").arg(value);
+        }
+        let mut child = command
             .args(["--family", &self.family.to_string()])
             .arg("--source")
             .arg(&source)
-            .args(["--prompt", prompt])
-            .args(["--width", &width.to_string()])
-            .args(["--height", &height.to_string()])
+            .args(["--prompt", drawing.prompt])
+            .args(["--width", &drawing.size.0.to_string()])
+            .args(["--height", &drawing.size.1.to_string()])
             .args(["--steps", &self.steps.to_string()])
-            .args(["--seed", &seed.to_string()])
+            .args(["--seed", &drawing.seed.to_string()])
             .arg("--output")
             .arg(png)
             .stdin(Stdio::null())

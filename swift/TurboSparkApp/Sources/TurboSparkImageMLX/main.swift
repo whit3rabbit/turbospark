@@ -34,9 +34,17 @@ if arguments == ["--self-test"] {
 }
 
 var values: [String: String] = [:]
+var loras: [AnimaLoRA] = []
 while let flag = arguments.first {
     guard arguments.count >= 2 else { fail("missing value for \(flag)") }
-    values[flag] = arguments[1]
+    if flag == "--lora" {
+        // STRENGTH:PATH, so a colon in the path cannot be misread.
+        let parts = arguments[1].split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let strength = Float(parts[0]) else { fail("bad --lora value") }
+        loras.append(AnimaLoRA(url: URL(fileURLWithPath: parts[1]), strength: strength))
+    } else {
+        values[flag] = arguments[1]
+    }
     arguments.removeFirst(2)
 }
 func text(_ flag: String) -> String {
@@ -54,7 +62,8 @@ guard family == "anima-turbo" else { fail("unsupported image model family \(fami
 let output = text("--output")
 let request = AnimaGenerationRequest(
     prompt: text("--prompt"), width: number("--width"), height: number("--height"),
-    steps: number("--steps"), seed: number("--seed"), model: text("--source"))
+    steps: number("--steps"), seed: number("--seed"), model: text("--source"),
+    loras: loras)
 if let unknown = values.keys.sorted().first { fail("unknown option \(unknown)") }
 
 do {

@@ -347,6 +347,8 @@ public struct ServerImageRequest: Decodable, Sendable {
     public let width: UInt32
     public let height: UInt32
     public let seed: UInt64
+    /// Names, never paths. Nil from a library built before LoRAs.
+    public let loras: [ImageLoRA]?
 }
 
 public enum ServerImageEvent: Decodable, Sendable {

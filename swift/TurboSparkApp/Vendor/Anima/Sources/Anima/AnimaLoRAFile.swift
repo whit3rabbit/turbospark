@@ -13,6 +13,16 @@ public struct AnimaLoRA: Sendable, Hashable {
     self.url = url
     self.strength = strength
   }
+
+  /// Names the LoRAs behind an image, for its PNG. File names only: a full
+  /// path would put the user's account name into a file they may share.
+  static func note(for loras: [AnimaLoRA]) -> String? {
+    let used = loras.filter { $0.strength != 0 }
+    guard !used.isEmpty else { return nil }
+    return "LoRA: " + used
+      .map { "\($0.url.deletingPathExtension().lastPathComponent) (\($0.strength))" }
+      .joined(separator: ", ")
+  }
 }
 
 public enum AnimaLoRAError: Error, Sendable, Equatable, LocalizedError {

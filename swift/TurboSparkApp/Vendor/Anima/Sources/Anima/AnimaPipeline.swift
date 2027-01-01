@@ -213,7 +213,7 @@ public final class AnimaPipeline: @unchecked Sendable {
 
     try Task.checkCancellation()
     report(.saving, request.steps)
-    return try AnimaImageIO.pngData(from: pixels)
+    return try AnimaImageIO.pngData(from: pixels, note: AnimaLoRA.note(for: request.loras))
   }
 
   static func validate(_ request: AnimaGenerationRequest) throws {

@@ -8,6 +8,8 @@ public struct AppImageRequest: Codable, Equatable, Sendable {
     public let width: UInt32
     public let height: UInt32
     public let steps: UInt32
+    /// Nil for a plain image, and in chats saved before LoRAs.
+    public let loras: [ImageLoRA]?
 
     public init(options: ImageGenerateOptions) {
         prompt = options.prompt
@@ -15,11 +17,13 @@ public struct AppImageRequest: Codable, Equatable, Sendable {
         width = options.width
         height = options.height
         steps = options.steps
+        loras = options.loras.isEmpty ? nil : options.loras
     }
 
     public var options: ImageGenerateOptions {
         ImageGenerateOptions(
-            prompt: prompt, seed: seed, width: width, height: height, steps: steps)
+            prompt: prompt, seed: seed, width: width, height: height, steps: steps,
+            loras: loras ?? [])
     }
 }
 

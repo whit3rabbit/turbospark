@@ -9,7 +9,10 @@ enum AnimaImageIO {
   /// Converts `[1, channels, height, width]` float32 values in `[0, 1]` to
   /// PNG data. The alpha channel is dropped: the first three channels are
   /// taken as RGB, which is what opaque prompts produce.
-  static func pngData(from image: MLXArray) throws -> Data {
+  ///
+  /// `note` goes into the PNG's Description field. Without one the file holds
+  /// no text at all.
+  static func pngData(from image: MLXArray, note: String? = nil) throws -> Data {
     precondition(image.ndim == 4, "expected [1, C, H, W]")
     let height = image.dim(2)
     let width = image.dim(3)
@@ -49,7 +52,10 @@ enum AnimaImageIO {
     ) else {
       throw AnimaPipelineError.imageEncoding("could not create PNG destination")
     }
-    CGImageDestinationAddImage(destination, cgImage, nil)
+    let properties = note.map {
+      [kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGDescription: $0]] as CFDictionary
+    }
+    CGImageDestinationAddImage(destination, cgImage, properties)
     guard CGImageDestinationFinalize(destination) else {
       throw AnimaPipelineError.imageEncoding("could not finalize PNG data")
     }
