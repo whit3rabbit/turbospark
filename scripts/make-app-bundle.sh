@@ -208,10 +208,14 @@ rm -rf "$app"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$contents/Frameworks"
 
 cp "$exe" "$contents/MacOS/TurboSparkApp"
-cp "$openkind_bin" "$contents/MacOS/openkindd"
-# MLX looks beside the daemon, and codesign expects data under Resources.
-cp "$openkind_metallib" "$contents/Resources/mlx.metallib"
-ln -s ../Resources/mlx.metallib "$contents/MacOS/mlx.metallib"
+# MLX loads `mlx.metallib` beside the running executable before anything else.
+# The daemon's comes from another MLX version than the app's, so the daemon
+# gets a folder of its own: beside the app, its kernels replaced the app's.
+# codesign expects data under Resources, hence the link.
+mkdir -p "$contents/Helpers/openkind"
+cp "$openkind_bin" "$contents/Helpers/openkind/openkindd"
+cp "$openkind_metallib" "$contents/Resources/openkind.metallib"
+ln -s ../../Resources/openkind.metallib "$contents/Helpers/openkind/mlx.metallib"
 if [ "$skip_build" -eq 0 ]; then
   printf '%s\n' "$openkind_revision" > "$contents/Resources/OpenKindRevision.txt"
   printf '%s\n' "$openkind_server_version" > "$contents/Resources/OpenKindServerVersion.txt"
@@ -252,10 +256,8 @@ for bin in "${cli_bins[@]}"; do
   cp "$src" "$contents/MacOS/$bin"
 done
 
-# `turbospark-image` runs this for models only MLX can draw. It sits outside
-# MacOS/ because MLX looks for `mlx.metallib` beside the executable first, and
-# the one in MacOS/ is the daemon's, built from another MLX version.
-mkdir -p "$contents/Helpers"
+# `turbospark-image` runs this for models only MLX can draw. The link names its
+# kernels outright, since a helper outside MacOS/ has no main bundle to search.
 cp "$build_dir/TurboSparkImageMLX" "$contents/Helpers/turbospark-image-mlx"
 ln -s ../Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib "$contents/Helpers/mlx.metallib"
 
@@ -457,9 +459,10 @@ echo "==> codesign (identity: ${identity})"
 # Inner executables first, then the bundle: a signature over the bundle seals
 # what is inside it, so signing the wrapper before its contents invalidates
 # itself. `--deep` is deprecated by Apple for exactly this reason.
-for bin in "${cli_bins[@]}" openkindd; do
+for bin in "${cli_bins[@]}"; do
   codesign --force --timestamp=none --sign "$identity" "$contents/MacOS/$bin"
 done
+codesign --force --timestamp=none --sign "$identity" "$contents/Helpers/openkind/openkindd"
 codesign --force --timestamp=none --sign "$identity" "$contents/Helpers/turbospark-image-mlx"
 
 # Sparkle's nested helpers BEFORE the framework root that seals them,

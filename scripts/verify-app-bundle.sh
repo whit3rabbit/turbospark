@@ -59,7 +59,7 @@ while IFS= read -r f; do
       || fail "$f targets macOS $minos, newer than the plist's $plist_min"
   done
   checked=$((checked + 1))
-done < <(find "$contents/MacOS" "$contents/Frameworks" "$contents/Helpers/turbospark-image-mlx" -type f 2>/dev/null)
+done < <(find "$contents/MacOS" "$contents/Frameworks" "$contents/Helpers/turbospark-image-mlx" "$contents/Helpers/openkind" -type f 2>/dev/null)
 [ "$checked" -gt 0 ] || fail "found no Mach-O with a build version to check (otool output changed?)"
 echo "==> $checked Mach-O files target macOS <= $plist_min"
 
@@ -74,6 +74,13 @@ fi
 # on the first Z-Image generation.
 mlx_metallib="$contents/Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib"
 [ -s "$mlx_metallib" ] || fail "no MLX kernels at $mlx_metallib"
+# MLX takes these two places before that bundle. The OpenKind daemon's library
+# sat in the first from v0.8.0 to v0.20.0, and the app ran on its kernels.
+for shadow in "$contents/MacOS/mlx.metallib" "$contents/MacOS/Resources/mlx.metallib"; do
+  if [ -e "$shadow" ] || [ -L "$shadow" ]; then
+    fail "$shadow would replace the app's own MLX kernels"
+  fi
+done
 echo "==> MLX kernels: $(du -h "$mlx_metallib" | cut -f1) in mlx-swift_Cmlx.bundle"
 
 # 3. CLI peers -----------------------------------------------------------------
@@ -116,8 +123,11 @@ home="$(mktemp -d)"
 log="$(mktemp)"
 trap 'rm -rf "$home" "$log"; [ -n "${pid:-}" ] && kill "$pid" 2>/dev/null || true' EXIT
 
-openkind_dir="$(cd "$contents/MacOS" && pwd)"
+openkind_dir="$contents/Helpers/openkind"
+[ -d "$openkind_dir" ] || fail "$openkind_dir is missing"
+openkind_dir="$(cd "$openkind_dir" && pwd)"
 [ -x "$openkind_dir/openkindd" ] || fail "openkindd missing from the bundle"
+grep -aq "Contents/Helpers/openkind/openkindd" "$exe" || fail "the app does not look for openkindd in $openkind_dir"
 [ -s "$openkind_dir/mlx.metallib" ] || fail "openkindd Metal library missing from the bundle"
 report="$(cd "$home" && HOME="$home" "$openkind_dir/openkindd" --diagnose-backends --json)" \
   || fail "openkindd backend diagnostics failed"

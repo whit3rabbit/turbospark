@@ -45,6 +45,10 @@ when this file gets updated relative to the version bump and the tag.
 - The image model recommendation sheet shows license terms for restricted
   models, as the model manager does. The quick download menu, which cannot show
   them, no longer lists those models.
+- The packaged app runs its MLX image and audio models on the GPU kernels they
+  were built with. Since 0.8.0 it loaded the OpenKind daemon's, from another MLX
+  version, because the two shared a folder. The same seed can now give a
+  slightly different image.
 
 ## [0.20.0] - 2026-12-30
 
