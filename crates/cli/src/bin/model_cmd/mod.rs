@@ -320,8 +320,14 @@ pub fn remove(store: &Store, alias: &str, yes: bool) -> Result<(), Error> {
                         .installed_with_availability(&env)
                         .iter()
                         .any(|entry| entry.row.alias == alias);
-                if !named && !kept.is_empty() {
-                    return remove_kept_downloads(&kept, alias, yes);
+                if !named {
+                    let images = transfer::image_folders(store, alias, &env);
+                    if !images.is_empty() {
+                        return remove_image(store, &images, alias, yes, &env);
+                    }
+                    if !kept.is_empty() {
+                        return remove_kept_downloads(&kept, alias, yes);
+                    }
                 }
                 return audio::remove_audio(store, alias, yes);
             }
@@ -361,6 +367,54 @@ pub fn remove(store: &Store, alias: &str, yes: bool) -> Result<(), Error> {
     };
     pb.finish_and_clear();
     removed?;
+    println!("removed {shown} ({})", human_bytes(bytes));
+    Ok(())
+}
+
+/// Deletes the image install `alias`, found in `images`, with the source
+/// weights kept beside it.
+fn remove_image(
+    store: &Store,
+    images: &[transfer::Found],
+    alias: &str,
+    yes: bool,
+    env: &LocationEnv,
+) -> Result<(), Error> {
+    let [image] = images else {
+        // Only a folder copied by hand repeats, and a drive's copy may be the
+        // one worth keeping.
+        let places: Vec<String> = images
+            .iter()
+            .map(|image| library::clean(&image.library_name, library::NAME_LIMIT))
+            .collect();
+        return Err(Error::Failed(format!(
+            "the image model {alias} is in more than one library ({}), nothing deleted; \
+             remove the copy you do not want by hand first",
+            places.join(", ")
+        )));
+    };
+    let folders = store
+        .image_install_folders(&image.install_id, env)
+        .map_err(destination::failure)?;
+    let bytes = folders
+        .iter()
+        .map(|folder| catalog::directory_bytes(folder))
+        .sum::<u64>();
+    let shown = library::clean_path(&folders[0]);
+    if !yes {
+        confirm_removal(
+            &format!(
+                "delete {shown} ({})? This cannot be undone and re-installing means \
+                 downloading the model again.",
+                human_bytes(bytes)
+            ),
+            alias,
+        )?;
+    }
+    let pb = progress::spinner(format!("removing {shown}..."));
+    let removed = store.delete_image_install(&image.install_id, env);
+    pb.finish_and_clear();
+    removed.map_err(destination::failure)?;
     println!("removed {shown} ({})", human_bytes(bytes));
     Ok(())
 }

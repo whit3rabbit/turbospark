@@ -2375,7 +2375,7 @@ fn an_interrupted_image_pull_is_resumed() {
 
 /// An MLX-only model runs from its source weights, so a pull keeps them under
 /// the name the app looks for, on This Mac and in a library, and does not
-/// store a second packed copy.
+/// store a second packed copy. `rm` deletes both.
 #[test]
 fn an_mlx_only_image_pull_keeps_its_source_weights() {
     let fixture = Fixture::new("image-mlx-only");
@@ -2418,9 +2418,51 @@ fn an_mlx_only_image_pull_keeps_its_source_weights() {
         assert!(!image
             .join("pic.gturbo/components/text_encoder/tensors.bin")
             .exists());
-        // An alias lives in one place, so clear it for the next one.
-        fs::remove_dir_all(image.join("pic.gturbo")).unwrap();
+
+        let listed = format!("{}", image.join("pic.gturbo").display());
+        let removed = fixture.run(&["rm", "pic", "--yes"]);
+        assert_eq!(removed.code, 0, "{}", removed.stderr);
+        assert!(removed.stdout.contains(&listed), "{}", removed.stdout);
+        assert!(names_in(&image).is_empty(), "{:?}", names_in(&image));
     }
+}
+
+/// `rm` names a place when an image alias is in two, and deletes neither. An
+/// unconfirmed `rm` deletes nothing. An audio model of the name goes first.
+#[test]
+fn rm_of_an_image_is_confirmed_and_never_guesses_between_copies() {
+    let fixture = Fixture::new("image-rm");
+    fixture.add("T7", "T7");
+    let models = fixture.home.join("models");
+    let home = models.join("image").join("pic.gturbo");
+    let drive = fixture.volume("T7").join("TurboSpark/image/pic.gturbo");
+    for folder in [&home, &drive] {
+        fs::create_dir_all(folder).unwrap();
+        fs::write(folder.join("manifest.json"), b"{}").unwrap();
+    }
+    let both = fixture.run(&["rm", "pic", "--yes"]);
+    assert_eq!(both.code, 1, "{}", both.stderr);
+    assert!(
+        both.stderr.contains("This Mac") && both.stderr.contains("T7"),
+        "{}",
+        both.stderr
+    );
+    assert!(home.is_dir() && drive.is_dir());
+
+    fs::remove_dir_all(&drive).unwrap();
+    let unconfirmed = fixture.run(&["rm", "pic"]);
+    assert_eq!(unconfirmed.code, 1, "{}", unconfirmed.stderr);
+    assert!(home.is_dir());
+
+    let audio = models.join("audio").join("pic.gturbo");
+    fs::create_dir_all(&audio).unwrap();
+    let _ = fixture.run(&["rm", "pic", "--yes"]);
+    assert!(home.is_dir(), "the image went in place of the audio model");
+    fs::remove_dir_all(&audio).ok();
+
+    let removed = fixture.run(&["rm", "pic", "--yes"]);
+    assert_eq!(removed.code, 0, "{}", removed.stderr);
+    assert!(!home.exists());
 }
 
 /// The folders older builds left when interrupted, named after the process

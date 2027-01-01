@@ -92,36 +92,60 @@ impl Store {
         }
     }
 
-    /// Deletes the image install `install_id` (`<library>:image/<alias>`) of
-    /// a library: `<root>/image/<alias>.gturbo`, and the MLX source folder the
-    /// installer keeps beside it, `.<alias>.<revision>.image-source`, which
-    /// This Mac's delete removes too. Image installs are not recorded, so
-    /// there is no row to forget.
+    /// Deletes the image install `install_id` (`<library>:image/<alias>`):
+    /// the folders [`Store::image_install_folders`] names. Image installs are
+    /// not recorded, so there is no row to forget.
     ///
-    /// Placed and removed as [`Store::delete_install`] does. A folder that is
-    /// not there, is reached through a link, or has no plain manifest is not
-    /// an image install ([`StoreError::UnknownInstall`]). The kept source is
-    /// found by the revision the manifest names, which a drive supplies, so it
-    /// must be one plain folder of the image folder to go. This Mac's image
-    /// installs are listed by their manifests and deleted by path or alias,
-    /// and an id of This Mac is refused here.
+    /// In a library they are placed and removed as [`Store::delete_install`]
+    /// does. On This Mac they are deleted where they are, the kept source
+    /// first, so a failure leaves an install that can be deleted again.
     pub fn delete_image_install(
         &self,
         install_id: &str,
         env: &LocationEnv,
     ) -> Result<(), StoreError> {
+        let (root, folders) = self.image_folders_of(install_id, env)?;
+        if !install_id.starts_with(&format!("{INTERNAL_LIBRARY_ID}:")) {
+            return delete_through_tombstone(self, &root, &folders, || Ok(()), || {});
+        }
+        for folder in folders.iter().rev() {
+            let path = root.join(folder);
+            fs::remove_dir_all(&path).map_err(|error| {
+                StoreError::Io(format!("failed to remove {}: {error}", path.display()))
+            })?;
+        }
+        Ok(())
+    }
+
+    /// What deleting the image install `install_id` removes: its folder,
+    /// `<root>/image/<alias>.gturbo`, then the MLX source folder the installer
+    /// keeps beside it, `.<alias>.<revision>.image-source`, when there is one.
+    ///
+    /// A folder that is not there, is reached through a link, or has no plain
+    /// manifest is not an image install ([`StoreError::UnknownInstall`]). The
+    /// kept source is found by the revision the manifest names, which a drive
+    /// supplies, so it must be one plain folder of the image folder.
+    pub fn image_install_folders(
+        &self,
+        install_id: &str,
+        env: &LocationEnv,
+    ) -> Result<Vec<PathBuf>, StoreError> {
+        let (root, folders) = self.image_folders_of(install_id, env)?;
+        Ok(folders.iter().map(|folder| root.join(folder)).collect())
+    }
+
+    /// [`Store::image_install_folders`], relative to the library's root.
+    fn image_folders_of(
+        &self,
+        install_id: &str,
+        env: &LocationEnv,
+    ) -> Result<(PathBuf, Vec<PathBuf>), StoreError> {
         let (library, rest) = install_id
             .split_once(':')
             .ok_or_else(|| unknown(install_id))?;
         let alias = rest
             .strip_prefix("image/")
             .ok_or_else(|| unknown(install_id))?;
-        if library == INTERNAL_LIBRARY_ID {
-            return Err(StoreError::Io(
-                "the image installs of This Mac are deleted by path or alias, not by library"
-                    .to_string(),
-            ));
-        }
         let (root, _) = self.library_for_install(Some(library), env)?;
         let own = relative_to(&root, &Store::image_install_path_in(&root, alias)?)?;
         if !matches!(install_in(&root, &own), Some((_, true))) {
@@ -132,7 +156,7 @@ impl Store {
         };
         let mut folders = vec![own];
         folders.extend(kept_source(&root, alias, &manifest));
-        delete_through_tombstone(self, &root, &folders, || Ok(()), || {})
+        Ok((root, folders))
     }
 
     fn delete_in_library(
