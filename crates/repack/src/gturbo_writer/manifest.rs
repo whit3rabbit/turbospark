@@ -308,6 +308,12 @@ pub(crate) fn build_manifest_json(
             "ml5IndexNHeads": arch.mistral5.index_n_heads,
             "ml5IndexHeadDim": arch.mistral5.index_head_dim,
             "ml5IndexTopK": arch.mistral5.index_top_k,
+            // `nemotron_h`, unconditional for the same reason.
+            "mamba2NumHeads": arch.mamba2.num_heads,
+            "mamba2HeadDim": arch.mamba2.head_dim,
+            "mamba2StateSize": arch.mamba2.state_size,
+            "mamba2NumGroups": arch.mamba2.num_groups,
+            "mamba2ConvKernelSize": arch.mamba2.conv_kernel_size,
         },
         "quant": null,
         "files": files,

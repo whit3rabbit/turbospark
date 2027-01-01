@@ -319,6 +319,7 @@ pub fn parse_mistral_large5_config(json: &str) -> Result<ArchConfig, Gemma4Error
             index_head_dim: index_dim,
             index_top_k,
         },
+        mamba2: model_io::Mamba2Config::NONE,
         ple: PleConfig::NONE,
     })
 }

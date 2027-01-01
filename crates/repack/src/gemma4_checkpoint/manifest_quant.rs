@@ -224,6 +224,17 @@ pub fn manifest_quant_for(
                 format!("{l3}.mlp.switch_mlp.w1"),
             )
         }
+        // `nemotron_h`'s layer 0 is a Mamba-2 layer, whose largest matrix is
+        // `in_proj`; layer 1 is the first MoE layer.
+        ModelFamily::NemotronH => {
+            let l1 = "language_model.model.layers.1";
+            (
+                format!("{l0}.mamba.in_proj"),
+                format!("{l1}.mlp.gate"),
+                format!("{l1}.mlp.shared_expert.up_proj"),
+                format!("{l1}.mlp.switch_mlp.up_proj"),
+            )
+        }
         ModelFamily::Flint => {
             let l2 = "language_model.model.layers.2";
             (
@@ -305,6 +316,15 @@ pub fn manifest_quant_for(
         // carries no companions and `validate_quant` would refuse the
         // install. State the width of the bytes written, as `qwen4_exp` does.
         slot(8)
+    } else if family == ModelFamily::NemotronH {
+        // Written FP32 (`is_nemotron_h_fp32_tensor`).
+        serde_json::json!({
+            "weightBits": 32,
+            "scheme": "raw",
+            "scaleType": "none",
+            "biasType": "none",
+            "groupSize": 0,
+        })
     } else {
         slot(quant.bits_for(&router))
     };

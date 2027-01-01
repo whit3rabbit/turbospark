@@ -184,6 +184,15 @@ pub fn peek_manifest_arch(model_dir: &Path) -> Result<ArchConfig, String> {
         index_head_dim: m.ml5_index_head_dim.unwrap_or(0),
         index_top_k: m.ml5_index_top_k.unwrap_or(0),
     };
+    // `nemotron_h`. The state is sized from these, so a manifest without them
+    // must not fall back to another family's.
+    arch.mamba2 = model_io::Mamba2Config {
+        num_heads: m.mamba2_num_heads.unwrap_or(0),
+        head_dim: m.mamba2_head_dim.unwrap_or(0),
+        state_size: m.mamba2_state_size.unwrap_or(0),
+        num_groups: m.mamba2_num_groups.unwrap_or(0),
+        conv_kernel_size: m.mamba2_conv_kernel_size.unwrap_or(0),
+    };
     // Multi-head latent attention (`deepseek2`) and the dense lead, resolved
     // on the same zero-fallback rule as the three blocks above.
     arch.mla = model_io::MlaConfig {

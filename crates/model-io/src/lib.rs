@@ -50,14 +50,16 @@ pub use arch_baselines::{
     gemma3_layer_mask, gemma4_12b_dense, gemma4_26b_a4b, gpt_oss_20b, inkling2_layer_mask,
     inkling2_mini, known_architecture, lfm3_1_7b, lfm3_layer_mask, minimax_m2,
     mistral5_layer_pattern, mistral5_nano_95b_a7b, mixtral_8x7b, muse_glimmer_30b,
-    muse_glimmer_layer_mask, qwen2_5_7b, qwen3_30b_a3b, qwen3_4b, qwen3_vl_4b, qwen4_exp_125b_a6b,
-    qwen_gdn_dense_27b, qwen_gdn_moe_35b_a3b, spark_layer_mask, spark_x25_4b, unlimited_ocr2_12l,
-    GEMMA2_ATTN_LOGIT_SOFTCAP, MISTRAL5_NANO_PATTERN,
+    muse_glimmer_layer_mask, nemotron_h_30b_a3b, nemotron_h_layer_mask, qwen2_5_7b, qwen3_30b_a3b,
+    qwen3_4b, qwen3_vl_4b, qwen4_exp_125b_a6b, qwen_gdn_dense_27b, qwen_gdn_moe_35b_a3b,
+    spark_layer_mask, spark_x25_4b, unlimited_ocr2_12l, GEMMA2_ATTN_LOGIT_SOFTCAP,
+    MISTRAL5_NANO_PATTERN, NEMOTRON_H_30B_PATTERN,
 };
 pub use arch_config::{
     ArchConfig, CompressedAttentionConfig, HyperConnectionConfig, LinearAttentionConfig,
-    Mistral5Config, MlaConfig, ModelFamily, PleConfig, RopeScalingConfig, VisionConfig,
-    VisionTowerKind, MAX_VISION_DEEPSTACK_MERGERS, ML5_FFN_DENSE, ML5_FFN_MOE, ML5_FFN_NONE,
+    Mamba2Config, Mistral5Config, MlaConfig, ModelFamily, PleConfig, RopeScalingConfig,
+    VisionConfig, VisionTowerKind, MAX_VISION_DEEPSTACK_MERGERS, ML5_FFN_DENSE, ML5_FFN_MOE,
+    ML5_FFN_NONE,
 };
 pub use cgroup::{
     parse_limit as parse_cgroup_limit, probe_self as probe_cgroup_memory, CgroupMemoryLimit,

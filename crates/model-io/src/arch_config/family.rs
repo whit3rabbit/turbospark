@@ -409,11 +409,21 @@ pub enum ModelFamily {
     /// into visits at open. It writes music tokens, not chat, so a chat open
     /// refuses it. Facts: `docs/audio/ace_music_flash.md`.
     AceFlashLoop,
+    /// Nemotron-H MoE (`model_type: "nemotron_h"`, GGUF `nemotron_h_moe`):
+    /// Nemotron Labs Cascade 3 30B-A3B and the Nemotron 3 Nano it tunes.
+    /// Witnessed on `mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit`.
+    ///
+    /// **ITS OWN FLOW.** One mixer per layer, `x + mixer(rms_norm(x))`, and
+    /// three mixers: Mamba-2 (mask 8), NoPE GQA (mask 1) and a MoE that is
+    /// the whole layer (mask 9). Experts have no gate projection and a plain
+    /// squared ReLU. `rope_theta` in the config is not applied by any
+    /// reference. Facts: `docs/NEMOTRON_H_PHASE0.md`.
+    NemotronH,
 }
 
 impl ModelFamily {
-    /// Exhaustive list of all 23 model families.
-    pub const ALL: [ModelFamily; 23] = [
+    /// Exhaustive list of all 24 model families.
+    pub const ALL: [ModelFamily; 24] = [
         ModelFamily::Gemma4,
         ModelFamily::QwenGdnMoe,
         ModelFamily::DeepseekV4Flash,
@@ -437,6 +447,7 @@ impl ModelFamily {
         ModelFamily::Gemma2,
         ModelFamily::MistralLarge5,
         ModelFamily::AceFlashLoop,
+        ModelFamily::NemotronH,
     ];
 
     /// Returns static string identifier for the model family.
@@ -504,6 +515,8 @@ impl ModelFamily {
             // New. Deliberately NOT the checkpoint's `model_type`, which is
             // `qwen3_5` and belongs to `QwenGdnDense`.
             ModelFamily::AceFlashLoop => "ace_flash_loop",
+            // New, and it matches the HF `model_type` ("nemotron_h").
+            ModelFamily::NemotronH => "nemotron_h",
         }
     }
 
@@ -533,6 +546,7 @@ impl ModelFamily {
             "gemma2" => Some(ModelFamily::Gemma2),
             "mistral_large5" => Some(ModelFamily::MistralLarge5),
             "ace_flash_loop" => Some(ModelFamily::AceFlashLoop),
+            "nemotron_h" => Some(ModelFamily::NemotronH),
             _ => None,
         }
     }
@@ -569,9 +583,10 @@ mod tests {
                 ModelFamily::Gemma2 => 20,
                 ModelFamily::MistralLarge5 => 21,
                 ModelFamily::AceFlashLoop => 22,
+                ModelFamily::NemotronH => 23,
             };
             assert_eq!(idx, expected_idx);
         }
-        assert_eq!(ModelFamily::ALL.len(), 23);
+        assert_eq!(ModelFamily::ALL.len(), 24);
     }
 }

@@ -138,6 +138,7 @@ pub fn kv_quant_family_refusal(family: ModelFamily) -> Option<&'static str> {
         ),
         // It has not run the two gates `--kv-bits` owes per family.
         ModelFamily::AceFlashLoop => Some("--kv-bits is not gated on ace_flash_loop"),
+        ModelFamily::NemotronH => Some("--kv-bits is not gated on nemotron_h"),
         // The sparse path past `index_top_k` reads FP16 rows by position, and
         // the family has not run the gates `--kv-bits` owes.
         ModelFamily::MistralLarge5 => {
@@ -266,10 +267,11 @@ pub fn kv_layer_strides(arch: &ArchConfig, layer: usize, quant: KvQuant) -> (u64
         .get(layer)
         .copied()
         .unwrap_or(1);
-    // Gated DeltaNet (2), `lfm3`'s short convolution (6) and gated
-    // DeltaProduct (7) keep no KV rows: their state is fixed-size, sized by
+    // Gated DeltaNet (2), `lfm3`'s short convolution (6), gated
+    // DeltaProduct (7) and Mamba-2 (8) keep no KV rows, and a layer without a
+    // mixer (9) keeps no state at all: their state is fixed-size, sized by
     // the context policy's recurrent-state terms instead.
-    if matches!(mask, 2 | 6 | 7) {
+    if matches!(mask, 2 | 6..=9) {
         return (0, 0);
     }
     // Mask 5 (MLA, `deepseek2`) reads its geometry from the `mla` block,

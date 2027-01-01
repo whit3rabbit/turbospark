@@ -118,6 +118,7 @@ pub fn qwen_gdn_dense_27b() -> ArchConfig {
         short_conv_kernel_size: 0,
         rope_freq_factors: Vec::new(),
         mistral5: crate::Mistral5Config::NONE,
+        mamba2: crate::Mamba2Config::NONE,
         ple: PleConfig::NONE,
     }
 }
@@ -180,6 +181,7 @@ pub fn qwen_gdn_moe_35b_a3b() -> ArchConfig {
         short_conv_kernel_size: 0,
         rope_freq_factors: Vec::new(),
         mistral5: crate::Mistral5Config::NONE,
+        mamba2: crate::Mamba2Config::NONE,
         ple: PleConfig::NONE,
     }
 }
@@ -256,6 +258,7 @@ pub fn qwen3_30b_a3b() -> ArchConfig {
         short_conv_kernel_size: 0,
         rope_freq_factors: Vec::new(),
         mistral5: crate::Mistral5Config::NONE,
+        mamba2: crate::Mamba2Config::NONE,
         ple: PleConfig::NONE,
     }
 }
@@ -340,6 +343,7 @@ pub fn qwen3_4b() -> ArchConfig {
         short_conv_kernel_size: 0,
         rope_freq_factors: Vec::new(),
         mistral5: crate::Mistral5Config::NONE,
+        mamba2: crate::Mamba2Config::NONE,
         ple: PleConfig::NONE,
     }
 }
@@ -398,6 +402,7 @@ pub fn qwen2_5_7b() -> ArchConfig {
         short_conv_kernel_size: 0,
         rope_freq_factors: Vec::new(),
         mistral5: crate::Mistral5Config::NONE,
+        mamba2: crate::Mamba2Config::NONE,
         ple: PleConfig::NONE,
     }
 }
@@ -542,6 +547,7 @@ pub fn qwen4_exp_125b_a6b() -> ArchConfig {
         short_conv_kernel_size: 0,
         rope_freq_factors: Vec::new(),
         mistral5: crate::Mistral5Config::NONE,
+        mamba2: crate::Mamba2Config::NONE,
         ple: PleConfig {
             ngram_size: 3,
             heads_per_ngram: 8,
@@ -645,6 +651,7 @@ pub fn qwen3_vl_4b() -> ArchConfig {
         short_conv_kernel_size: 0,
         rope_freq_factors: Vec::new(),
         mistral5: crate::Mistral5Config::NONE,
+        mamba2: crate::Mamba2Config::NONE,
         ple: PleConfig::NONE,
     }
 }

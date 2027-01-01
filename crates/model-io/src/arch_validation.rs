@@ -378,6 +378,32 @@ pub(crate) fn validate_arch(a: &ManifestArch, e: &ArchConfig) -> Result<(), Mode
         a.ml5_index_top_k.unwrap_or(0),
         e.mistral5.index_top_k
     );
+    // `nemotron_h`, same zero-fallback rule.
+    check!(
+        "mamba2NumHeads",
+        a.mamba2_num_heads.unwrap_or(0),
+        e.mamba2.num_heads
+    );
+    check!(
+        "mamba2HeadDim",
+        a.mamba2_head_dim.unwrap_or(0),
+        e.mamba2.head_dim
+    );
+    check!(
+        "mamba2StateSize",
+        a.mamba2_state_size.unwrap_or(0),
+        e.mamba2.state_size
+    );
+    check!(
+        "mamba2NumGroups",
+        a.mamba2_num_groups.unwrap_or(0),
+        e.mamba2.num_groups
+    );
+    check!(
+        "mamba2ConvKernelSize",
+        a.mamba2_conv_kernel_size.unwrap_or(0),
+        e.mamba2.conv_kernel_size
+    );
     check!(
         "numHashRoutedLayers",
         a.num_hash_routed_layers.unwrap_or(0),

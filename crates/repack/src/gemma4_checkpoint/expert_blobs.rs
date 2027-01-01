@@ -81,11 +81,14 @@ pub fn expert_stride_from_headers(
 }
 
 /// The routed projections one expert carries, in blob order. `mistral_large5`
-/// experts are gateless (`relu2` on the up projection, no `silu(gate) * up`),
+/// and `nemotron_h` experts are gateless (`relu2` on the up projection, no `silu(gate) * up`),
 /// so they have two planes; every other family has three. The order is the
 /// blob's byte order, so it is part of the install format.
 pub(crate) fn routed_roles(arch: &ArchConfig) -> &'static [&'static str] {
-    if arch.family == model_io::ModelFamily::MistralLarge5 {
+    if matches!(
+        arch.family,
+        model_io::ModelFamily::MistralLarge5 | model_io::ModelFamily::NemotronH
+    ) {
         &["up", "down"]
     } else {
         &["gate", "up", "down"]
@@ -196,9 +199,9 @@ pub fn plan_one_expert_layer(
             dtype: "mxfp4 mixed with affine across gate/up/down".to_string(),
         });
     }
-    // The affine walk below lays out three planes; a gateless expert has no
-    // affine reader (`parse_mistral_large5_quantization` refuses one too).
-    if routed_roles(arch).len() != 3 {
+    // `mistral_large5` has no affine expert reader
+    // (`parse_mistral_large5_quantization` refuses one too).
+    if arch.family == model_io::ModelFamily::MistralLarge5 {
         return Err(Gemma4Error::UnsupportedDtype {
             tensor: format!("layer {layer} routed experts"),
             dtype: "affine gateless experts (only mxfp4 is wired)".to_string(),
@@ -206,11 +209,12 @@ pub fn plan_one_expert_layer(
     }
 
     // Validate all three roles' headers before issuing any network transfer,
-    // then prefetch all nine planes (gate/up/down weight, scales, biases) in
-    // one coalesced concurrent batch.
-    let mut role_plans = Vec::with_capacity(3);
-    let mut prefetch_names = Vec::with_capacity(9);
-    for role in ["gate", "up", "down"] {
+    // then prefetch every plane (each role's weight, scales, biases) in one
+    // coalesced concurrent batch.
+    let roles = routed_roles(arch);
+    let mut role_plans = Vec::with_capacity(roles.len());
+    let mut prefetch_names = Vec::with_capacity(3 * roles.len());
+    for &role in roles {
         let name = *bundle
             .get(role)
             .ok_or_else(|| Gemma4Error::MissingTensor(format!("layer {layer} {role}_proj")))?;
@@ -242,7 +246,9 @@ pub fn plan_one_expert_layer(
         // caught here rather than read at the wrong width by the runtime.
         if matches!(
             arch.family,
-            model_io::ModelFamily::Flint | model_io::ModelFamily::Qwen4Exp
+            model_io::ModelFamily::Flint
+                | model_io::ModelFamily::Qwen4Exp
+                | model_io::ModelFamily::NemotronH
         ) {
             let want = if role == "down" {
                 arch.moe_intermediate_size

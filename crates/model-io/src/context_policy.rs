@@ -339,8 +339,9 @@ pub fn kv_bytes_for_context_with(arch: &ArchConfig, context: u32, quant: KvQuant
     bytes = bytes.saturating_add(context.saturating_mul(crate::key_angle_row_bytes(arch, quant)));
     bytes = bytes.saturating_add(crate::recent_row_bytes(arch, context, quant));
     for (layer, &mask) in arch.full_attention_layer_mask.iter().enumerate() {
-        // No KV on linear (2), short-conv (6) or gated DeltaProduct (7) layers.
-        if matches!(mask, 2 | 6 | 7) {
+        // No KV on linear (2), short-conv (6), gated DeltaProduct (7),
+        // Mamba-2 (8) or mixer-less (9) layers.
+        if matches!(mask, 2 | 6..=9) {
             continue;
         }
         let capacity = if mask == 0 {
@@ -479,7 +480,8 @@ pub fn dsa_indexer_bytes(arch: &ArchConfig, context: u64) -> u64 {
 /// Bytes `GdnStateManager::new` will allocate for one session's recurrent
 /// state, on installs that carry gated-DeltaNet linear-attention layers, plus
 /// `mistral_large5`'s gated-DeltaProduct state (mask 7), which has the same
-/// `S` and a conv tail wider by the Householder count.
+/// `S` and a conv tail wider by the Householder count, plus `nemotron_h`'s
+/// Mamba-2 state (mask 8: FP32 states, FP16 conv tail).
 ///
 /// Mirrors that constructor exactly, for `kv_bytes_for_context`'s own
 /// reason: this crate cannot depend on `crates/gpu`, so a second copy of the
@@ -504,7 +506,13 @@ pub fn gdn_state_bytes(arch: &ArchConfig) -> u64 {
     let steps = arch.mistral5.num_householder.max(0) as u64;
     let gdp_channels = la.num_v_heads as u64 * (dk + steps * (dk + dv));
     let gdp_tail = (la.conv_kernel_size.max(1) - 1) as u64 * gdp_channels * FP16_SIZE;
-    gdn.saturating_add(layers(7).saturating_mul(state_bytes.saturating_add(gdp_tail)))
+    let gdp = layers(7).saturating_mul(state_bytes.saturating_add(gdp_tail));
+    let m = &arch.mamba2;
+    let ssm = m.inner_size().max(0) as u64 * m.state_size.max(0) as u64 * FP32_SIZE;
+    let ssm_tail =
+        (m.conv_kernel_size.max(1) - 1) as u64 * m.conv_channels().max(0) as u64 * FP16_SIZE;
+    gdn.saturating_add(gdp)
+        .saturating_add(layers(8).saturating_mul(ssm.saturating_add(ssm_tail)))
 }
 
 /// Bytes one session's gated short-convolution tails cost (`lfm3`): an FP16

@@ -391,6 +391,12 @@ const SUPPORTED_HF: &[(&str, ModelFamily)] = &[
     // (`MistralLarge5ForConditionalGeneration`). Exact equality keeps the
     // `mistral` row (dense Mistral on the llama flow) apart from this one.
     ("mistral_large5", ModelFamily::MistralLarge5),
+    // Nemotron-H MoE. Read off
+    // `mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit` @
+    // 4c140920741482913ea9cc9071387fba1395e226 (`NemotronHForCausalLM`, a flat
+    // config). The dense Nemotron-H 1 models share the string and are refused
+    // by the parser, which reads the layer pattern.
+    ("nemotron_h", ModelFamily::NemotronH),
     // `mlx-community/Unlimited-OCR-2-4bit` spells `model_type` `unlimited-ocr`
     // like the row above, and is told apart by its `sparse_attention_config`
     // key. A bare model_type cannot see that key, so the split lives in

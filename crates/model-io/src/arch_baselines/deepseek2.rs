@@ -114,6 +114,7 @@ pub fn deepseek_v2_lite_16b() -> ArchConfig {
         short_conv_kernel_size: 0,
         rope_freq_factors: Vec::new(),
         mistral5: crate::Mistral5Config::NONE,
+        mamba2: crate::Mamba2Config::NONE,
         ple: PleConfig::NONE,
         // Layer 0's dense FFN: `intermediate_size` at 10944 against the
         // shared expert's 2816 above. Zero means "no dense lead".
@@ -184,6 +185,7 @@ pub fn deepseek_vl2_tiny() -> ArchConfig {
         short_conv_kernel_size: 0,
         rope_freq_factors: Vec::new(),
         mistral5: crate::Mistral5Config::NONE,
+        mamba2: crate::Mamba2Config::NONE,
         ple: PleConfig::NONE,
         dense_lead_intermediate_size: 6848,
         num_dense_leading_layers: 1,

@@ -1010,3 +1010,57 @@ impl Mistral5Config {
         !self.ffn_layer_kinds.is_empty()
     }
 }
+
+/// Mamba-2 geometry of a `nemotron_h` install, or [`Mamba2Config::NONE`].
+///
+/// SHAPES only. Behaviours the flow hardcodes (gate before the group norm,
+/// conv bias, no projection bias, unclipped time steps) are refused at parse
+/// when a checkpoint differs, as [`Mistral5Config`] does.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mamba2Config {
+    /// State-space heads (`mamba_num_heads`, 64).
+    pub num_heads: i64,
+    /// Channels per head (`mamba_head_dim`, 64).
+    pub head_dim: i64,
+    /// States per channel (`ssm_state_size`, 128).
+    pub state_size: i64,
+    /// Groups that share one B and C row (`n_groups`, 8). Also the group
+    /// count of the norm before `out_proj`.
+    pub num_groups: i64,
+    /// Causal depthwise conv taps (`conv_kernel`, 4).
+    pub conv_kernel_size: i64,
+}
+
+impl Mamba2Config {
+    /// No Mamba-2 layers, which is every other family.
+    pub const NONE: Mamba2Config = Mamba2Config {
+        num_heads: 0,
+        head_dim: 0,
+        state_size: 0,
+        num_groups: 0,
+        conv_kernel_size: 0,
+    };
+
+    /// True when this install carries Mamba-2 layers.
+    pub fn is_active(&self) -> bool {
+        self.num_heads > 0
+    }
+
+    /// Channels the state-space step runs on (`num_heads * head_dim`).
+    pub fn inner_size(&self) -> i64 {
+        self.num_heads.saturating_mul(self.head_dim)
+    }
+
+    /// Channels of the depthwise conv: X, then a B and a C row per group.
+    pub fn conv_channels(&self) -> i64 {
+        let bc = self.num_groups.saturating_mul(self.state_size);
+        self.inner_size().saturating_add(bc.saturating_mul(2))
+    }
+
+    /// Rows of `in_proj`: the gate, the conv input, one time step per head.
+    pub fn in_proj_rows(&self) -> i64 {
+        self.inner_size()
+            .saturating_add(self.conv_channels())
+            .saturating_add(self.num_heads)
+    }
+}

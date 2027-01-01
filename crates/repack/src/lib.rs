@@ -46,6 +46,7 @@ pub mod lora_merge;
 mod manifest_peek;
 mod mistral5_config;
 mod museglimmer_config;
+mod nemotron_h_config;
 pub mod npz;
 #[cfg(test)]
 mod npz_fixture;
@@ -73,6 +74,7 @@ mod synthetic_model;
 mod synthetic_muse;
 #[cfg(test)]
 mod synthetic_muse_qoi_tests;
+mod synthetic_nemotron_h;
 mod synthetic_qwen;
 mod synthetic_real;
 mod synthetic_spark;
@@ -214,6 +216,9 @@ pub use mistral5_config::{parse_mistral_large5_config, parse_mistral_large5_quan
 pub use museglimmer_config::{
     muse_glimmer_mask, parse_muse_glimmer_config, parse_muse_glimmer_scalars, MuseGlimmerScalars,
 };
+pub use nemotron_h_config::{
+    canonicalize_nemotron_h_header, parse_nemotron_h_config, parse_nemotron_h_quantization,
+};
 pub use qwen2_config::parse_qwen2_config;
 pub use qwen36_config::{
     parse_qwen4_exp_config, parse_qwen_gdn_dense_config, parse_qwen_gdn_moe_config,
@@ -291,6 +296,7 @@ pub use synthetic_muse::{
     build_synthetic_muse_glimmer_install, build_synthetic_muse_glimmer_install_with_dflash,
     build_synthetic_muse_optiq_install, tiny_muse_glimmer_arch,
 };
+pub use synthetic_nemotron_h::{build_synthetic_nemotron_h_install, tiny_nemotron_h_arch};
 pub use synthetic_qwen::{
     build_synthetic_fish_drama3_install, build_synthetic_qwen4_exp_decode_install,
     build_synthetic_qwen4_exp_decode_install_raw_router,
