@@ -1573,7 +1573,19 @@ for try await event in imageSession.generate(options) {
 }
 ```
 
-The encoded JSON contains `prompt`, `seed`, `width`, `height`, and `steps`.
+The encoded JSON contains `prompt`, `seed`, `width`, `height`, `steps`, and
+`loras`. Options saved without `loras` still decode.
+
+**LoRAs.** `ImageLoRA(name:strength:)` is the shared type, in
+`ImageGenerateOptions.loras` and `ServerImageRequest.loras`. Only Anima Turbo
+uses LoRAs, and its engine is the app's MLX package
+(`swift/TurboSparkApp/Vendor/Anima`), not this library. So
+`TurboSparkImageSession.generate` throws when `loras` is not empty, and does not
+draw a plain image instead. A host that serves images with its own engine gets
+the names and strengths from `TurboSparkServer.pollImageEvents()`. The server
+has checked the count, the strength range and that no name is a path. Finding
+the file by that name is the host's work, and it must refuse a name it does not
+know.
 The app's `Images` destination stores the PNG below the active profile's
 `AppStorageRoot` only after the job succeeds and the user saves it. The saved
 request metadata powers deterministic regeneration and the Gallery carousel.

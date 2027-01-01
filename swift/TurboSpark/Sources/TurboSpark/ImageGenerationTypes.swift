@@ -36,6 +36,30 @@ public struct ImageGenerateOptions: Codable, Sendable, Equatable {
         self.steps = steps
         self.loras = loras
     }
+
+    /// Written by hand so options saved before LoRAs still decode.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        prompt = try container.decode(String.self, forKey: .prompt)
+        seed = try container.decode(UInt64.self, forKey: .seed)
+        width = try container.decode(UInt32.self, forKey: .width)
+        height = try container.decode(UInt32.self, forKey: .height)
+        steps = try container.decode(UInt32.self, forKey: .steps)
+        loras = try container.decodeIfPresent([ImageLoRA].self, forKey: .loras) ?? []
+    }
+
+    /// The request for the in-process engine, which has no LoRA support and
+    /// skips fields it does not know: it would draw a plain image without a
+    /// word.
+    func engineJSON() throws -> String {
+        guard loras.isEmpty else {
+            throw TurboSparkError(code: .generate, message: "this image model cannot use LoRAs")
+        }
+        guard let json = String(data: try JSONEncoder().encode(self), encoding: .utf8) else {
+            throw TurboSparkError(code: .json, message: "image options were not UTF-8")
+        }
+        return json
+    }
 }
 
 /// Metadata embedded in a completed PNG and returned beside it.
