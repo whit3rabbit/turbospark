@@ -119,16 +119,22 @@ Adding missing high-demand model families, specialized Metal kernels, and archit
 - **Remaining**: Resolve repetition, pass release smokes, review/freeze quality and quiet-machine performance baselines, add exact artifact to catalog, and promote support.
 - **Deferred**: Safetensors/FP8 intake, mapped expert residency, native tool-call parsing, MTP, vision, and later MiniMax variants.
 
-#### 8. Krea 2 Turbo Native MLX Bring-up (BAA Mixed Precision)
-- **Status**: The current checkout has uncommitted catalog and intake scaffolding for `baa-ai/Krea-2-Turbo-RAM-9GB-MLX` at revision `58d4ebf1d13c3b086bde5ee45c038b299347dae9`. It validates required source files and mixed 4/5/6/8-bit assignments. The image manifest marks the native runtime gate as pending, and the app does not offer Krea for installation or generation. This is not model support.
-- **Why Open**: `MLXImageGenerationSession` still constructs `ZImagePipeline`; Krea needs its own Swift path for the Qwen3-VL text encoder, Krea transformer, Qwen-Image VAE, and BAA per-layer quantization map. Do not add a Python sidecar.
-- **Remaining**:
-  - Implement the separate Swift MLX Krea pipeline and apply every `ram_bits.json` width to its matching layer. Validate the full pinned source layout, tensor shapes, unsupported widths, and missing or unassigned layers.
-  - Connect family-aware app selection, installation, progress, and cancellation. Show the Krea 2 Community License before installation, preserve `LICENSE.pdf` and `Notice` with the installed model, and ship an output safety filter enabled by default.
-  - Display the publisher's 24 GB unified-memory guidance. Do not present the transformer's "9 GB" label as app memory or automatically recommend Krea until full-process measurements qualify it.
-  - Compare quantized layer values, transformer outputs, and seeded images against a pinned Krea reference. Exercise install, selection, progress, cancellation, safety filtering, and existing Z-Image behavior.
-  - On an M4 Max, run three fresh app generations at 1024x1024 and 8 steps. Record stage timings and peak `phys_footprint`; leave speed and memory fit unqualified until those measurements pass.
-- **Reference**: [BAA Krea 2 checkpoint](https://huggingface.co/baa-ai/Krea-2-Turbo-RAM-9GB-MLX), [Krea 2 Community License](https://github.com/krea-ai/krea-2/blob/main/docs/KREA-2-COMMUNITY-LICENSE), [Krea 2 technical report](https://www.krea.ai/blog/krea-2-technical-report).
+#### 8. Krea 2 Turbo Native MLX Bring-up (Declined: Too Slow)
+- **Status**: Declined 2027-01-01, before any port code. `turbospark pull` can download `baa-ai/Krea-2-Turbo-RAM-9GB-MLX` and checks its files and bit widths, but nothing draws with it and the app does not offer it.
+- **Evidence**: mflux 0.25.0 on an M4 Max (40 GPU cores, 36 GB), 8 steps, one run each. The limit set beforehand was 90 s per image at 1024 x 1024.
+
+  | Build | Size | Denoising | Whole run | Peak MLX memory |
+  | --- | --- | --- | --- | --- |
+  | `avlp12/Krea-2-Turbo-Alis-MLX-mixed-4-8` | 1024 x 1024 | 116 s | 126 s | 15.1 GB |
+  | `baa-ai/Krea-2-Turbo-RAM-9GB-MLX` | 1024 x 1024 | 145 s | 157 s | 13.6 GB |
+  | `avlp12/Krea-2-Turbo-Alis-MLX-mixed-4-8` | 768 x 768 | 70 s | 82 s | 12.0 GB |
+
+  Anima Turbo ran at about its usual speed before and after (16.1 and 18.2 s of denoising), so a busy host does not explain the result.
+- **If reopened**:
+  - Use the Alis transformer. It needs the text encoder and VAE from another repository.
+  - The license requires a content filter. Apple's SensitiveContentAnalysis does not fit: it runs only when the user has turned it on in System Settings, and it needs an entitlement. `Falconsai/nsfw_image_detection` is the candidate. A filter that fails to load must block the image.
+  - Show the license before download, and keep the license and `Notice` with the model.
+- **Reference**: [Krea 2 Community License](https://github.com/krea-ai/krea-2/blob/main/docs/KREA-2-COMMUNITY-LICENSE), [Krea 2 technical report](https://www.krea.ai/blog/krea-2-technical-report).
 
 ---
 
