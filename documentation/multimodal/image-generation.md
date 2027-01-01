@@ -41,34 +41,28 @@ If you store diffusion checkpoints on an external Thunderbolt/USB-C SSD:
 
 ## Generating Images via CLI
 
-The CLI offers two execution routes:
+`turbospark image` picks the engine from the model.
 
-### 1. `turbospark image` (Recommended - Swift MLX engine)
+### Anima Turbo (MLX)
 
-Uses the same fast MLX engine as the desktop app:
-
-```sh
-turbospark image z-image-turbo-mlx-8bit \
-  --prompt "A retrofuturistic cybernetic falcon soaring over neon skyscrapers" \
-  --output falcon.png \
-  --size 1024x1024 \
-  --seed 42
-```
-
-### 2. `turbospark-image` (Native Metal engine)
-
-Uses the low-level native Metal runtime (`crates/gpu`):
+Runs on the same MLX engine as the desktop app, which must be installed:
 
 ```sh
-turbospark-image \
-  --model ~/.turbospark/models/image/z-image-turbo \
-  --prompt "mountain sunrise" \
-  --output out.png
+turbospark pull anima-turbo-mlx-8bit
+turbospark image --model anima-turbo-mlx-8bit \
+  --prompt "masterpiece, best quality, score_7, safe, 1girl, witch hat, lantern" \
+  --output witch.png --width 1024 --height 1024 --seed 42
 ```
 
-*Note: The native Metal image path is currently experimental and significantly slower than the Swift MLX pipeline. Use the Swift/app pipeline for production workflows.*
+### Z-Image Turbo (native Metal)
 
----
+```sh
+turbospark image --model z-image-turbo \
+  --prompt "A retrofuturistic falcon soaring over neon skyscrapers" \
+  --output falcon.png
+```
+
+*Note: the native Metal path is experimental and much slower than the app, which runs Z-Image on MLX. Qwen-Image 2.1 Turbo runs only in the app.*
 
 ## Generating Images via Local HTTP API
 

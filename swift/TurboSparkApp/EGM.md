@@ -1,7 +1,7 @@
 # TurboSparkApp Package
 
 ## Overview
-Swift package (`swift/TurboSparkApp/Package.swift`, macOS 14+) for the macOS app. Targets: `TurboSparkAppResources`, `ComputerUseKit`, `TurboSparkComputerUse`, `TurboSparkApp`, benchmark executables `ZImageMLXBenchmark`, `QwenImageMLXBenchmark` and `AnimaMLXBenchmark`, plus fixtures and `TurboSparkAppTests`.
+Swift package (`swift/TurboSparkApp/Package.swift`, macOS 14+) for the macOS app. Targets: `TurboSparkAppResources`, `ComputerUseKit`, `TurboSparkComputerUse`, `TurboSparkApp`, `TurboSparkImageMLX` (the image helper of the CLI), benchmark executables `ZImageMLXBenchmark`, `QwenImageMLXBenchmark` and `AnimaMLXBenchmark`, plus fixtures and `TurboSparkAppTests`.
 
 ## Local Interface & Invariants
 - Depends on local `../TurboSpark`, OpenKind (sibling checkout, or pinned revision via `OPENKIND_RELEASE_REVISION` and `OPENKIND_PACKAGE_URL`), vendored ZImage, QwenImage, Anima, Qwen3TTS, SQLCipher, MarkdownUI, Syntext, Sparkle and FluidAudio [Package.swift:dependencies].

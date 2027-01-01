@@ -233,6 +233,22 @@ pub struct ImageManifestValidation {
     pub transformer_forwards: u32,
 }
 
+/// Where an install of a family without a native runtime keeps its source
+/// weights: `.<alias>.<revision>.image-source` beside it, the name the app
+/// uses. `None` when a revision read from an untrusted manifest is not one
+/// plain path component.
+pub fn retained_source_path(install: &Path, revision: &str) -> Option<std::path::PathBuf> {
+    let name = install.file_name()?.to_str()?;
+    let alias = name
+        .strip_suffix(".image.gturbo")
+        .or_else(|| name.strip_suffix(".gturbo"))
+        .unwrap_or(name);
+    if revision.is_empty() || revision.contains(['/', '\\', '\0']) {
+        return None;
+    }
+    Some(install.with_file_name(format!(".{alias}.{revision}.image-source")))
+}
+
 impl ImageManifest {
     pub fn load(root: &Path) -> Result<Self, String> {
         let path = root.join(IMAGE_MANIFEST_NAME);

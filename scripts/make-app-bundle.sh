@@ -252,6 +252,13 @@ for bin in "${cli_bins[@]}"; do
   cp "$src" "$contents/MacOS/$bin"
 done
 
+# `turbospark-image` runs this for models only MLX can draw. It sits outside
+# MacOS/ because MLX looks for `mlx.metallib` beside the executable first, and
+# the one in MacOS/ is the daemon's, built from another MLX version.
+mkdir -p "$contents/Helpers"
+cp "$build_dir/TurboSparkImageMLX" "$contents/Helpers/turbospark-image-mlx"
+ln -s ../Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib "$contents/Helpers/mlx.metallib"
+
 # Dynamic frameworks ride in as SwiftPM binary targets, and SwiftPM drops
 # each linked .framework next to the executable in .build/release. Without
 # this copy the assembled bundle is missing them entirely and dies in dyld
@@ -453,6 +460,7 @@ echo "==> codesign (identity: ${identity})"
 for bin in "${cli_bins[@]}" openkindd; do
   codesign --force --timestamp=none --sign "$identity" "$contents/MacOS/$bin"
 done
+codesign --force --timestamp=none --sign "$identity" "$contents/Helpers/turbospark-image-mlx"
 
 # Sparkle's nested helpers BEFORE the framework root that seals them,
 # innermost first. The Downloader XPC keeps its entitlements (Sparkle's own

@@ -113,6 +113,11 @@ cancelled output is not published. Image installs use their own manifest and
 image namespace; they are not text model rows and are not opened by
 `turbospark-check`. Existing legacy `.image.gturbo` installs remain readable.
 
+Anima Turbo (`anima-turbo-mlx-8bit`) is drawn on MLX by a helper inside the
+macOS app, so the app must be installed. It takes 8 steps, the default for that
+model. Qwen-Image 2.1 Turbo and Krea 2 Turbo can be pulled here and run only in
+the app. See [`docs/ANIMA.md`](ANIMA.md).
+
 ### MiniMax Music 3
 
 List and install one of the seven pinned MiniMax Music 3 profiles with

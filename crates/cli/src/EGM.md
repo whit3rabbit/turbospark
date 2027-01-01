@@ -10,6 +10,7 @@ Library-side modules of `turbospark-cli`: the `turbospark-check` generation bina
 - [agent.rs:is_agent], [agent.rs:http_health_ok]: launching external coding agents against the local server.
 - [pid_identity.rs:pid_identity]: what a recorded pid is running, shared by the daemon and the ACP model lock.
 - [out_path.rs:check], [out_path.rs:same_file], [out_path.rs:parent], [out_path.rs:with_parent]: output path checks shared by the binaries.
+- [image_mlx.rs:MlxModel]: runs the `turbospark-image-mlx` helper of the macOS app for image models only MLX can draw.
 - Children: [bin](./bin/EGM.md), [front](./front/EGM.md), [generate](./generate/EGM.md), [ui](./ui/EGM.md).
 
 ## Invariants

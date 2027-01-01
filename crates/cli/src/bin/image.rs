@@ -19,6 +19,8 @@ use image::{
 };
 use indicatif::{ProgressBar, ProgressStyle};
 
+#[path = "../image_mlx.rs"]
+mod image_mlx;
 #[path = "../out_path.rs"]
 mod out_path;
 
@@ -29,6 +31,7 @@ usage: turbospark-image generate --model MODEL --prompt TEXT --output PNG [OPTIO
 Generates one PNG using native Metal on macOS. The default is 1024x1024; sizes
 from 512 to 1024 pixels per side are supported in multiples of 16, up to
 1024x1024 total pixels. The CPU reference backend is diagnostic-only.
+Anima Turbo runs on MLX through the TurboSpark app, which must be installed.
 
 Required:
     --model PATH|ALIAS        complete image install, or its local-store alias
@@ -39,7 +42,8 @@ Options:
     --seed U64                explicit seed, generated when omitted
     --width PIXELS            output width (512..=1024, multiple of 16)
     --height PIXELS           output height (512..=1024, multiple of 16)
-    --steps 9                 only 9 scheduler steps are supported in IG2
+    --steps N                 only the model's own count is supported: 9 for
+                              Z-Image Turbo, 8 for Anima Turbo (the default)
     --backend native|reference
                               native Metal (default), or explicit CPU reference
                               (reference backend supports 1024x1024 only)
@@ -109,6 +113,13 @@ fn run_pack(args: &[String]) -> Result<(), String> {
         model_id: model_id.ok_or_else(|| "--model-id is required".to_string())?,
         model_revision: model_revision.ok_or_else(|| "--model-revision is required".to_string())?,
     };
+    // An install of one runs from the source tree only a pull keeps.
+    if !image::install::image_family_for_model_id(&spec.model_id).has_native_runtime() {
+        return Err(format!(
+            "{} cannot be packed from a folder; use `turbospark pull` with its catalog name",
+            spec.model_id
+        ));
+    }
     let report = build_image_install(&spec)?;
     println!(
         "packed {} files ({} bytes) to {}",
@@ -126,7 +137,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     let mut seed = None;
     let mut width = IMAGE_WIDTH;
     let mut height = IMAGE_HEIGHT;
-    let mut steps = IMAGE_STEPS;
+    let mut steps = None;
     let mut backend_name = "native".to_string();
     let mut index = 0;
     while index < args.len() {
@@ -144,7 +155,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             "--seed" => seed = Some(parse_u64("--seed", &value(&mut index)?)?),
             "--width" => width = parse_u32("--width", &value(&mut index)?)?,
             "--height" => height = parse_u32("--height", &value(&mut index)?)?,
-            "--steps" => steps = parse_u32("--steps", &value(&mut index)?)?,
+            "--steps" => steps = Some(parse_u32("--steps", &value(&mut index)?)?),
             "--backend" => backend_name = value(&mut index)?,
             other => return Err(format!("unknown option {other}")),
         }
@@ -173,6 +184,12 @@ fn run_generate(args: &[String]) -> Result<(), String> {
         }
     };
     let seed = seed.unwrap_or_else(random_seed);
+    if backend_name == "native" {
+        if let Some(model) = image_mlx::MlxModel::find(&model_arg) {
+            return run_mlx(&model, &prompt, &output, (width, height), steps, seed);
+        }
+    }
+    let steps = steps.unwrap_or(IMAGE_STEPS);
     // Validate the user-controlled envelope before resolving the model. A
     // malformed request should not touch a manifest or a large install.
     let preflight = ImageRequest {
@@ -208,7 +225,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     let manifest = ImageManifest::load(&model_path)?;
     if !manifest.family().has_native_runtime() {
         return Err(format!(
-            "{model_arg} ({}) runs only in the TurboSpark app and its image API, not in this command",
+            "{model_arg} ({}) cannot run on this backend; use the TurboSpark app",
             manifest.family()
         ));
     }
@@ -302,6 +319,59 @@ fn run_generate(args: &[String]) -> Result<(), String> {
         return Err(error);
     }
     progress_bar.finish(true);
+    println!("{}", output.display());
+    Ok(())
+}
+
+/// The `generate` path for a model the MLX helper draws.
+fn run_mlx(
+    model: &image_mlx::MlxModel,
+    prompt: &str,
+    output: &Path,
+    (width, height): (u32, u32),
+    steps: Option<u32>,
+    seed: u64,
+) -> Result<(), String> {
+    if prompt.trim().is_empty() {
+        return Err("image request prompt cannot be empty".to_string());
+    }
+    if !image::is_supported_image_dimensions(width, height) {
+        return Err(format!(
+            "image dimensions {width}x{height} must use sides from 512 to 1024 pixels, multiples of 16"
+        ));
+    }
+    if steps.is_some_and(|steps| steps != model.steps) {
+        return Err(format!(
+            "{} supports only {} steps",
+            model.family, model.steps
+        ));
+    }
+    if output.exists() {
+        return Err(format!(
+            "refusing to overwrite existing output {}",
+            output.display()
+        ));
+    }
+    out_path::check(output)?;
+    install_sigint_handler();
+    // Beside the output, where there is known to be a writable folder.
+    let drawn =
+        out_path::parent(output).join(format!(".turbospark-mlx-{}.png", std::process::id()));
+    let progress_bar = ImageProgressBar::new();
+    let result = model
+        .generate(
+            prompt,
+            (width, height),
+            seed,
+            &drawn,
+            &INTERRUPTED,
+            |progress| progress_bar.update(progress),
+        )
+        .and_then(|()| fs::read(&drawn).map_err(|e| format!("the MLX helper wrote no image: {e}")))
+        .and_then(|png| write_new_file(output, &png));
+    let _ = fs::remove_file(&drawn);
+    progress_bar.finish(result.is_ok());
+    result?;
     println!("{}", output.display());
     Ok(())
 }

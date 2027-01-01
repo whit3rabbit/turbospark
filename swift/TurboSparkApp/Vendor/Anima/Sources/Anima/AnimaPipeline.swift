@@ -151,7 +151,7 @@ public final class AnimaPipeline: @unchecked Sendable {
     model = loaded
     loadedPath = path
     Memory.clearCache()
-    logger.info("Loaded Anima from \(root.path)")
+    logger.debug("Loaded Anima from \(root.path)")
     return loaded
   }
 

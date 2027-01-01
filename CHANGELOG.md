@@ -17,8 +17,10 @@ when this file gets updated relative to the version bump and the tag.
 - Anima Turbo (`anima-turbo-mlx-8bit`), a 2B anime and illustration model, in
   the macOS app and its image API. A 1024 x 1024 image took 17 to 21 seconds
   with a 9.6 GiB peak on an M4 Max. The model is for non-commercial use, and
-  the images it makes may be used commercially. See `docs/ANIMA.md`. The
-  command line cannot run it yet.
+  the images it makes may be used commercially. See `docs/ANIMA.md`.
+- `turbospark image` draws with Anima Turbo through a helper in the macOS app.
+  The app must be installed. `turbospark pull` keeps the weights it needs, and
+  the app can use the same install.
 - The macOS app describes each music, voice cloning and voice design model and
   each ACE-Step variant: what sets it apart, its limits, and the month its
   makers released it. The text is on the Music, Voice Cloning and Voice Design
@@ -32,10 +34,12 @@ when this file gets updated relative to the version bump and the tag.
   been renamed, such as ACE-Step 1.5 (`ACE-Step` is now `ACE-Music`). It kept
   sending the old name, which the catalog refuses. It follows the new name only
   when the revision and file hashes are the same.
-- `turbospark-image generate` and `turbospark-model pull-image` name the image
-  models that run only in the app (Qwen-Image 2.1 Turbo, Krea 2 Turbo and Anima
-  Turbo). Generating failed on a missing tensor, and pulling downloaded
-  gigabytes that nothing could run.
+- `turbospark pull` keeps the source weights of Qwen-Image 2.1 Turbo, Krea 2
+  Turbo and Anima Turbo, so the app can run them. It deleted them, which left an
+  install nothing could open. `turbospark image` now names the first two as
+  models for the app, in place of a missing-tensor error.
+- New installs of those three models no longer store a second, packed copy of
+  the weights that nothing read. Anima Turbo takes about 4 GB, not 7.
 - The image model recommendation sheet shows license terms for restricted
   models, as the model manager does. The quick download menu, which cannot show
   them, no longer lists those models.

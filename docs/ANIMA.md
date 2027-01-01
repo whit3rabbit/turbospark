@@ -1,10 +1,9 @@
 # Anima Turbo: Swift app implementation and timings
 
-Status: ships in the Swift app on the vendored Swift + MLX package
+Status: runs in the Swift app and through `turbospark image` on the vendored Swift + MLX package
 `swift/TurboSparkApp/Vendor/Anima`. Text to image, one image at a time, no
 guidance, 512 to 1024 pixel sides in multiples of 16. The native Rust/Metal
-runtime in `crates/image` does not run it, so `turbospark-image` and
-`turbospark-model pull-image` refuse it by name.
+runtime in `crates/image` does not run it.
 
 Anima is a 2B anime and illustration model built on NVIDIA Cosmos-Predict2.
 It is not a general photo model. How steps, sampler and parity were decided is
@@ -18,12 +17,36 @@ in [ANIMA_PHASE0.md](ANIMA_PHASE0.md).
 - Catalog row `anima-turbo-mlx-8bit`, family `anima-turbo`. The family applies
   only to ids under `mflux-community/anima-turbo-mflux-`. Base and Aesthetic
   need guidance and about 30 steps, so they must not match it.
-- An install keeps the source tree the MLX runtime reads and the packed copy,
-  so it uses about 7 GB.
+- An install is about 4 GB: the source tree the MLX runtime reads, plus a small
+  `.gturbo` folder with the manifest and tensor indexes. Installs made before
+  this also hold a 3 GB packed copy that nothing reads.
 - License: CircleStone Labs Non-Commercial License. The model is for
   non-commercial use. Generated images may be used commercially. The mflux
   repository has no license file, so the app links the original at a pinned
   revision and shows "Built on NVIDIA Cosmos".
+
+## From the command line
+
+```sh
+turbospark pull anima-turbo-mlx-8bit
+turbospark image --model anima-turbo-mlx-8bit --output witch.png \
+  --prompt "masterpiece, best quality, score_7, safe, 1girl, witch hat, lantern"
+```
+
+`turbospark-image` cannot run MLX itself. For this family it starts
+`turbospark-image-mlx` (`swift/TurboSparkApp/Sources/TurboSparkImageMLX`), which
+the app ships in `Contents/Helpers`. It looks in the app the command belongs to,
+then in `/Applications/TurboSpark.app`. Without the app it says so and stops.
+`TURBOSPARK_IMAGE_MLX_BIN` names another helper, for development.
+
+The helper has its own folder because MLX loads `mlx.metallib` beside the
+executable first, and the one in `Contents/MacOS` is the OpenKind daemon's, built
+from MLX 0.32. This package uses 0.30.6. **The app itself does load the
+daemon's file.** With it, the seed 42 image differs from the one below by a mean
+of 6 levels in 255 (23 dB) with no visible loss of quality.
+
+One command took 19.9 s, model load included, and drew the same PNG as the
+benchmark. The CLI and the app share one install.
 
 ## How it differs from the other image families
 

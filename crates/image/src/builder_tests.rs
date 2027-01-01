@@ -387,6 +387,14 @@ fn builds_the_qwen_image_21_turbo_layout_through_complete_install() {
         .verify_files(&output)
         .expect("verify Qwen Turbo image install");
 
+    // Only MLX runs this family, from the source tree, so no weights are
+    // copied here.
+    for component in ["text_encoder", "transformer", "vae_decoder"] {
+        let packed = output.join("components").join(component);
+        assert!(packed.join("index.json").is_file(), "{component}");
+        assert!(!packed.join("tensors.bin").exists(), "{component}");
+    }
+
     // The 40-step base envelope must not validate against a Turbo manifest.
     let mut forged = manifest.clone();
     forged.supported.scheduler_steps = 40;
