@@ -1,3 +1,4 @@
+import ImageLoRAEngine
 import MLX
 import MLXNN
 import XCTest
@@ -20,12 +21,11 @@ final class AnimaLoRATests: XCTestCase {
   // MARK: - Names
 
   /// The written-out table is the model: every linear layer, with its size.
-  func testTargetsAreTheLinearLayersOfTheModel() {
-    let modules: [(AnimaLoRATargets.Component, Module)] = [
-      (.transformer, AnimaTransformer()), (.adapter, AnimaTextAdapter()),
-    ]
-    var real: Set<AnimaLoRATargets.Target> = []
-    for (component, module) in modules {
+  func testTheTableIsTheLinearLayersOfTheModel() {
+    var real: Set<LoRATable.Target> = []
+    for (component, module) in [
+      ("transformer", AnimaTransformer() as Module), ("adapter", AnimaTextAdapter()),
+    ] {
       for (path, leaf) in module.leafModules().flattened() {
         guard let linear = leaf as? Linear else { continue }
         real.insert(
@@ -34,10 +34,10 @@ final class AnimaLoRATests: XCTestCase {
             outputs: linear.weight.dim(0)))
       }
     }
-    let table = Set(AnimaLoRATargets.byName.values)
+    let table = Set(LoRATable.anima.byName.values.joined())
     XCTAssertEqual(table.subtracting(real), [])
     XCTAssertEqual(real.subtracting(table), [])
-    XCTAssertEqual(table.count, AnimaLoRATargets.byName.count)
+    XCTAssertEqual(table.count, LoRATable.anima.byName.count)
   }
 
   /// Checkpoint names and the table must lead to the same layer.
@@ -47,11 +47,11 @@ final class AnimaLoRATests: XCTestCase {
       "blocks.27.adaln_modulation_cross_attn.1", "blocks.3.adaln_modulation_self_attn.2",
       "blocks.3.self_attn.output_proj", "llm_adapter.blocks.5.mlp.2", "llm_adapter.out_proj",
     ] {
-      let target = AnimaLoRATargets.byName[AnimaLoRATargets.flat(name)]
+      let target = LoRATable.anima.byName[LoRATable.flat(name)]?.first
       var mapped = AnimaWeights.transformerName("\(name).weight")
       if mapped.hasPrefix(AnimaWeights.adapterPrefix) {
         mapped.removeFirst(AnimaWeights.adapterPrefix.count)
-        XCTAssertEqual(target?.component, .adapter)
+        XCTAssertEqual(target?.component, "adapter")
       }
       XCTAssertEqual(target.map { "\($0.path).weight" }, mapped)
     }
@@ -60,7 +60,7 @@ final class AnimaLoRATests: XCTestCase {
   func testKeySchemes() {
     let layer = "blocks_0_cross_attn_q_proj"
     for (key, part) in [
-      ("diffusion_model.blocks.0.cross_attn.q_proj.lora_A.weight", AnimaLoRATargets.Part.down),
+      ("diffusion_model.blocks.0.cross_attn.q_proj.lora_A.weight", LoRATable.Part.down),
       ("diffusion_model.blocks.0.cross_attn.q_proj.lora_B.weight", .up),
       ("lora_unet_blocks_0_cross_attn_q_proj.lora_down.weight", .down),
       ("lora_unet_blocks_0_cross_attn_q_proj.lora_up.weight", .up),
@@ -69,19 +69,19 @@ final class AnimaLoRATests: XCTestCase {
       ("transformer.blocks.0.cross_attn.q_proj.lora.down.weight", .down),
       ("net.blocks.0.cross_attn.q_proj.alpha", .alpha),
     ] {
-      XCTAssertEqual(AnimaLoRATargets.parse(key), .layer(name: layer, part: part), key)
+      XCTAssertEqual(LoRATable.parse(key), .layer(name: layer, part: part), key)
     }
     XCTAssertEqual(
-      AnimaLoRATargets.parse("lycoris_blocks_0_mlp_layer1.lokr_w1"), .unsupported(method: "LoKr"))
+      LoRATable.parse("lycoris_blocks_0_mlp_layer1.lokr_w1"), .unsupported(method: "LoKr"))
     XCTAssertEqual(
-      AnimaLoRATargets.parse("lora_unet_blocks_0_mlp_layer1.hada_w1_a"),
+      LoRATable.parse("lora_unet_blocks_0_mlp_layer1.hada_w1_a"),
       .unsupported(method: "LoHa"))
     XCTAssertEqual(
-      AnimaLoRATargets.parse("lora_unet_blocks_0_mlp_layer1.dora_scale"),
+      LoRATable.parse("lora_unet_blocks_0_mlp_layer1.dora_scale"),
       .unsupported(method: "DoRA"))
     XCTAssertEqual(
-      AnimaLoRATargets.parse("lora_te_layers_0_mlp_up_proj.lora_up.weight"), .textEncoder)
-    XCTAssertEqual(AnimaLoRATargets.parse("blocks.0.mlp.layer1.weight"), .unknown)
+      LoRATable.parse("lora_te_layers_0_mlp_up_proj.lora_up.weight"), .textEncoder)
+    XCTAssertEqual(LoRATable.parse("blocks.0.mlp.layer1.weight"), .unknown)
   }
 
   // MARK: - Files
@@ -108,13 +108,13 @@ final class AnimaLoRATests: XCTestCase {
 
   private func failure(_ url: URL) -> String {
     do {
-      _ = try AnimaLoRAFile(url: url).load()
+      _ = try LoRAFile(url: url, table: .anima).load()
       return "no error"
     } catch { return error.localizedDescription }
   }
 
   func testScaleComesFromAlpha() throws {
-    func scale(_ url: URL) throws -> Float? { try AnimaLoRAFile(url: url).load().first?.value.scale }
+    func scale(_ url: URL) throws -> Float? { try LoRAFile(url: url, table: .anima).load().first?.value.scale }
     XCTAssertEqual(try scale(write(pair(rank: 4))), 1)
     var tensors = pair(rank: 4)
     tensors["\(Self.query).alpha"] = MLXArray(Float(2))
@@ -127,10 +127,11 @@ final class AnimaLoRATests: XCTestCase {
 
   func testSummaryReadsTheHeader() throws {
     let tensors = pair(rank: 2).merging(pair("llm_adapter.out_proj", rank: 3, inputs: 1024, outputs: 1024)) { $1 }
-    let summary = try AnimaLoRASummary.read(write(tensors, metadata: ["title": "t"]))
+    let summary = try LoRASummary.read(
+      write(tensors, metadata: ["title": "t"]), table: .anima)
     XCTAssertEqual(summary.layerCount, 2)
     XCTAssertEqual(summary.ranks, 2...3)
-    XCTAssertTrue(summary.changesTextAdapter)
+    XCTAssertEqual(summary.components, ["transformer", "adapter"])
     XCTAssertEqual(summary.metadata["title"], "t")
   }
 
@@ -193,8 +194,8 @@ final class AnimaLoRATests: XCTestCase {
       ("zero side", try file(entry(#""dtype":"F32","shape":[0,2048],"data_offsets":[0,0]"#))),
     ]
     for (label, url) in cases {
-      XCTAssertThrowsError(try AnimaLoRAFile(url: url), label) {
-        XCTAssertTrue($0 is AnimaLoRAError, "\(label): \($0)")
+      XCTAssertThrowsError(try LoRAFile(url: url, table: .anima), label) {
+        XCTAssertTrue($0 is LoRAFileError, "\(label): \($0)")
       }
     }
     let overlap = """
@@ -216,7 +217,7 @@ final class AnimaLoRATests: XCTestCase {
   private struct Rig {
     let transformer = AnimaTransformer(blockCount: 1)
     let adapter = AnimaTextAdapter(vocabSize: 8, blockCount: 1)
-    let stack = AnimaLoRAStack()
+    let stack = LoRAStack(table: .anima)
     let inputs: [MLXArray]
     var step: AnimaPipeline.Step
 
@@ -232,7 +233,7 @@ final class AnimaLoRATests: XCTestCase {
     }
 
     mutating func draw(_ loras: [AnimaLoRA]) throws -> [Float] {
-      if try stack.apply(loras, transformer: transformer, adapter: adapter) {
+      if try stack.apply(loras, to: ["transformer": transformer, "adapter": adapter]) {
         step = AnimaPipeline.compiledStep(transformer)
       }
       return step(inputs)[0].asArray(Float.self)
@@ -289,11 +290,11 @@ final class AnimaLoRATests: XCTestCase {
     MLXRandom.seed(9)
     let base = QuantizedLinear(
       weight: MLXRandom.normal([128, 64]), bias: nil, groupSize: 64, bits: 8)
-    func factors(_ rank: Int, _ scale: Float) -> AnimaLoRAFile.Layer {
+    func factors(_ rank: Int, _ scale: Float) -> LoRAFile.Layer {
       .init(down: MLXRandom.normal([rank, 64]), up: MLXRandom.normal([128, rank]), scale: scale)
     }
     let (a, b) = (factors(2, 0.5), factors(3, 1))
-    let layer = AnimaLoRALinear(base: base, layers: [(a, strength: 0.8), (b, strength: -2)])
+    let layer = LoRASideLinear(base: base, layers: [(a, strength: 0.8), (b, strength: -2)])
     let x = MLXRandom.normal([4, 64])
     let expected = base(x) + matmul(matmul(x, a.down.T), a.up.T) * Float(0.4)
       - matmul(matmul(x, b.down.T), b.up.T) * Float(2)

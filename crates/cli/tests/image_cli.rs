@@ -274,10 +274,10 @@ fn a_lora_is_refused_for_other_models() {
         ]);
         assert_eq!(code, 1);
         #[cfg(target_os = "macos")]
-        assert!(stderr.contains("only with Anima Turbo"), "{stderr}");
+        assert!(stderr.contains("--lora needs an installed"), "{stderr}");
         #[cfg(not(target_os = "macos"))]
         assert!(
-            stderr.contains("Anima Turbo") || backend == "native",
+            stderr.contains("--lora needs") || backend == "native",
             "{stderr}"
         );
     }
@@ -386,6 +386,43 @@ fn an_mlx_only_model_is_drawn_by_the_helper() {
     assert_eq!(code, Some(1));
     assert!(stderr.contains("at most 8"), "{stderr}");
     assert!(!root.join("args").exists(), "the helper ran on a bad LoRA");
+
+    // Z-Image needs the helper only for a LoRA, and has its own fix when the
+    // install came from `turbospark pull`. Qwen-Image Turbo always needs it.
+    let become_model =
+        |id: &str| std::fs::write(install.join("manifest.json"), manifest(id)).unwrap();
+    become_model("andrevp/Z-Image-Turbo-MLX-4bit");
+    let (_, stderr) = generate(&[]);
+    assert!(
+        !root.join("args").exists(),
+        "the helper drew a plain image: {stderr}"
+    );
+    let (code, stderr) = generate(&["--lora", plain.to_str().unwrap()]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let args = std::fs::read_to_string(root.join("args")).unwrap();
+    assert!(args.contains("--family z-image --source"), "{args}");
+    assert!(args.contains("--steps 9"), "{args}");
+    std::fs::remove_file(&output).unwrap();
+    std::fs::remove_dir(&source).unwrap();
+    let (_, stderr) = generate(&["--lora", plain.to_str().unwrap()]);
+    assert!(
+        stderr.contains("install it in the TurboSpark app"),
+        "{stderr}"
+    );
+    std::fs::create_dir(&source).unwrap();
+    become_model("Sawfwair/Qwen-Image-2.1-Turbo-MLX-Mixed-4bit");
+    let (code, stderr) = generate(&["--height", "1008"]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("multiples of 32"), "{stderr}");
+    let (code, stderr) = generate(&[]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let args = std::fs::read_to_string(root.join("args")).unwrap();
+    assert!(
+        args.contains("--family qwen-image-2.1-turbo --source"),
+        "{args}"
+    );
+    std::fs::remove_file(&output).unwrap();
+    become_model("mflux-community/anima-turbo-mflux-q8");
     std::fs::write(&output, b"png").unwrap();
 
     // A helper that fails is an error, its output is shown, and nothing stays.

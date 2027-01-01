@@ -2,7 +2,7 @@ import Foundation
 import MLX
 
 /// One LoRA to draw with. Strength 0 is the same as leaving it out.
-public struct AnimaLoRA: Sendable, Hashable {
+public struct LoRAInput: Sendable, Hashable {
   public static let strengthRange: ClosedRange<Float> = -4...4
   public static let maximumCount = 8
 
@@ -16,7 +16,7 @@ public struct AnimaLoRA: Sendable, Hashable {
 
   /// Names the LoRAs behind an image, for its PNG. File names only: a full
   /// path would put the user's account name into a file they may share.
-  static func note(for loras: [AnimaLoRA]) -> String? {
+  public static func note(for loras: [LoRAInput]) -> String? {
     let used = loras.filter { $0.strength != 0 }
     guard !used.isEmpty else { return nil }
     return "LoRA: " + used
@@ -25,9 +25,12 @@ public struct AnimaLoRA: Sendable, Hashable {
   }
 }
 
-public enum AnimaLoRAError: Error, Sendable, Equatable, LocalizedError {
+public enum LoRAFileError: Error, Sendable, Equatable, LocalizedError {
   case unreadable(file: String, reason: String)
-  case wrongModel(file: String, reason: String)
+  /// Nothing in the file fits any of `models`.
+  case wrongModel(file: String, models: [String], reason: String)
+  /// Some of the file fits `model`, but not all of it.
+  case misfit(file: String, model: String, reason: String)
   case unsupported(file: String, reason: String)
   case invalidStrength(Float)
   case tooMany(Int)
@@ -36,26 +39,31 @@ public enum AnimaLoRAError: Error, Sendable, Equatable, LocalizedError {
     switch self {
     case .unreadable(let file, let reason):
       return "\(file) is not a usable LoRA file: \(reason)."
-    case .wrongModel(let file, let reason):
-      return "\(file) was made for another model, not Anima: \(reason)."
+    case .wrongModel(let file, let models, let reason):
+      let names = [models.dropLast().joined(separator: ", "), models.last ?? ""]
+        .filter { !$0.isEmpty }.joined(separator: " or ")
+      return "\(file) was made for another model, not \(names): \(reason)."
+    case .misfit(let file, let model, let reason):
+      return "\(file) was made for another model, not \(model): \(reason)."
     case .unsupported(let file, let reason):
       return "\(file) cannot be used: \(reason)."
     case .invalidStrength(let value):
-      let range = AnimaLoRA.strengthRange
+      let range = LoRAInput.strengthRange
       return "LoRA strength \(value) is outside \(range.lowerBound) to \(range.upperBound)."
     case .tooMany(let count):
-      return "\(count) LoRAs were given. At most \(AnimaLoRA.maximumCount) can be used at once."
+      return "\(count) LoRAs were given. At most \(LoRAInput.maximumCount) can be used at once."
     }
   }
 }
 
 /// What a LoRA file holds, read from its header alone. Needs no model, so a
 /// file can be checked when it is imported.
-public struct AnimaLoRASummary: Sendable, Equatable {
+public struct LoRASummary: Sendable, Equatable {
   public let layerCount: Int
   /// Smallest and largest rank in the file.
   public let ranks: ClosedRange<Int>
-  public let changesTextAdapter: Bool
+  /// The parts of the model it changes, as `LoRATable.Target.component`.
+  public let components: Set<String>
   /// Free text that the training tool wrote. Show it, never act on it.
   public let metadata: [String: String]
 }
@@ -66,16 +74,22 @@ public struct AnimaLoRASummary: Sendable, Equatable {
 /// checked here, in Swift, and the tensors are copied through the same open
 /// file. MLX's own loader never sees the file, and a file replaced between
 /// the check and the read cannot slip through.
-struct AnimaLoRAFile {
+public struct LoRAFile {
   static let maximumFileBytes = 2 << 30
   static let maximumHeaderBytes = 16 << 20
   static let maximumRank = 1024
 
   /// One changed layer: `up * (down * x) * scale`.
-  struct Layer {
-    let down: MLXArray
-    let up: MLXArray
-    let scale: Float
+  public struct Layer {
+    public let down: MLXArray
+    public let up: MLXArray
+    public let scale: Float
+
+    public init(down: MLXArray, up: MLXArray, scale: Float) {
+      self.down = down
+      self.up = up
+      self.scale = scale
+    }
   }
 
   private struct Entry {
@@ -85,14 +99,15 @@ struct AnimaLoRAFile {
   }
 
   private struct Plan {
-    let target: AnimaLoRATargets.Target
+    /// More than one for a joined layer, in row order.
+    let targets: [LoRATable.Target]
     let down: Entry
     let up: Entry
     let alpha: Entry?
     var rank: Int { down.shape[0] }
   }
 
-  let summary: AnimaLoRASummary
+  public let summary: LoRASummary
   private let name: String
   private let handle: FileHandle
   private let dataStart: Int
@@ -100,13 +115,13 @@ struct AnimaLoRAFile {
   /// `lora_alpha` from PEFT metadata, for files without alpha tensors.
   private let fileAlpha: Float?
 
-  init(url: URL) throws {
+  public init(url: URL, table: LoRATable) throws {
     let name = url.lastPathComponent
     self.name = name
-    func unreadable(_ reason: String) -> AnimaLoRAError { .unreadable(file: name, reason: reason) }
+    func unreadable(_ reason: String) -> LoRAFileError { .unreadable(file: name, reason: reason) }
 
     guard url.pathExtension.lowercased() == "safetensors" else {
-      throw AnimaLoRAError.unsupported(file: name, reason: "only .safetensors files are accepted")
+      throw LoRAFileError.unsupported(file: name, reason: "only .safetensors files are accepted")
     }
     // Checked before opening: opening a pipe would wait for a writer.
     let resolved = url.resolvingSymlinksInPath()
@@ -146,11 +161,11 @@ struct AnimaLoRAFile {
     }
 
     fileAlpha = try Self.peftAlpha(metadata, file: name)
-    plans = try Self.plan(entries, file: name)
+    plans = try Self.plan(entries, table: table, file: name)
     let ranks = plans.map(\.rank)
-    summary = AnimaLoRASummary(
+    summary = LoRASummary(
       layerCount: plans.count, ranks: ranks.min()!...ranks.max()!,
-      changesTextAdapter: plans.contains { $0.target.component == .adapter }, metadata: metadata)
+      components: Set(plans.flatMap { $0.targets.map(\.component) }), metadata: metadata)
   }
 
   private static func entry(_ value: Any, dataBytes: Int) -> Entry? {
@@ -174,61 +189,75 @@ struct AnimaLoRAFile {
 
   /// Pairs the tensors up and matches them with layers. Every tensor must
   /// have a home: a LoRA applied in part is neither the model nor the LoRA.
-  private static func plan(_ entries: [String: Entry], file: String) throws -> [Plan] {
-    var layers: [String: [AnimaLoRATargets.Part: Entry]] = [:]
+  private static func plan(
+    _ entries: [String: Entry], table: LoRATable, file: String
+  ) throws -> [Plan] {
+    var layers: [String: [LoRATable.Part: Entry]] = [:]
     var unknown: [String] = []
     var textEncoder = 0
     for (key, entry) in entries {
-      switch AnimaLoRATargets.parse(key) {
+      switch LoRATable.parse(key) {
       case .layer(let layer, let part):
         guard layers[layer, default: [:]].updateValue(entry, forKey: part) == nil else {
-          throw AnimaLoRAError.unreadable(
+          throw LoRAFileError.unreadable(
             file: file, reason: "\(quoted(key)) is there twice under different names")
         }
       case .unsupported(let method):
-        throw AnimaLoRAError.unsupported(
+        throw LoRAFileError.unsupported(
           file: file, reason: "it uses \(method), and only standard LoRA is supported")
       case .textEncoder: textEncoder += 1
       case .unknown: unknown.append(key)
       }
     }
-    let homeless = layers.keys.filter { AnimaLoRATargets.byName[$0] == nil }
+    let homeless = layers.keys.filter { table.byName[$0] == nil }
     let matched = layers.count - homeless.count
     guard matched > 0 else {
       let sample = entries.keys.min().map { ", such as \(quoted($0))" } ?? ""
-      throw AnimaLoRAError.wrongModel(
-        file: file, reason: "none of its \(entries.count) tensors fit\(sample)")
+      throw LoRAFileError.wrongModel(
+        file: file, models: [table.model], reason: "none of its \(entries.count) tensors fit\(sample)")
     }
     if textEncoder > 0 {
-      throw AnimaLoRAError.unsupported(
+      throw LoRAFileError.unsupported(
         file: file, reason: "\(textEncoder) of its tensors change the text encoder")
     }
     guard homeless.isEmpty, unknown.isEmpty else {
       let names = (homeless + unknown).sorted()
       let sample = names.prefix(3).map(quoted).joined(separator: ", ")
-      throw AnimaLoRAError.wrongModel(
-        file: file, reason: "Anima has no place for \(names.count) of its parts, such as \(sample)")
+      throw LoRAFileError.misfit(
+        file: file, model: table.model,
+        reason: "\(table.model) has no place for \(names.count) of its parts, such as \(sample)")
     }
 
+    // A joined layer and one of its own parts would both change the same
+    // weights, and nothing in the file says which one is meant.
+    var owners: [LoRATable.Target: String] = [:]
     return try layers.sorted { $0.key < $1.key }.map { layer, parts in
-      let target = AnimaLoRATargets.byName[layer]!
+      let targets = table.byName[layer]!
+      for target in targets {
+        if let other = owners.updateValue(layer, forKey: target) {
+          throw LoRAFileError.unsupported(
+            file: file, reason: "\(quoted(other)) and \(quoted(layer)) change the same layer")
+        }
+      }
       guard let down = parts[.down], let up = parts[.up] else {
-        throw AnimaLoRAError.unreadable(
+        throw LoRAFileError.unreadable(
           file: file, reason: "layer \(quoted(layer)) is incomplete")
       }
       guard down.shape.count == 2, up.shape.count == 2, down.shape[0] == up.shape[1],
         down.shape[0] <= maximumRank, parts[.alpha].map({ $0.shape.reduce(1, *) == 1 }) ?? true
       else {
-        throw AnimaLoRAError.unreadable(
+        throw LoRAFileError.unreadable(
           file: file, reason: "layer \(quoted(layer)) has the shapes \(down.shape) and \(up.shape)")
       }
-      guard down.shape[1] == target.inputs, up.shape[0] == target.outputs else {
-        throw AnimaLoRAError.wrongModel(
-          file: file,
+      let inputs = targets[0].inputs
+      let outputs = targets.reduce(0) { $0 + $1.outputs }
+      guard down.shape[1] == inputs, up.shape[0] == outputs else {
+        throw LoRAFileError.misfit(
+          file: file, model: table.model,
           reason: "layer \(quoted(layer)) is \(up.shape[0]) x \(down.shape[1]), not "
-            + "\(target.outputs) x \(target.inputs)")
+            + "\(outputs) x \(inputs)")
       }
-      return Plan(target: target, down: down, up: up, alpha: parts[.alpha])
+      return Plan(targets: targets, down: down, up: up, alpha: parts[.alpha])
     }
   }
 
@@ -236,7 +265,7 @@ struct AnimaLoRAFile {
   private static func peftAlpha(_ metadata: [String: String], file: String) throws -> Float? {
     guard let text = metadata["lora_adapter_metadata"] else { return nil }
     guard let config = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
-    else { throw AnimaLoRAError.unreadable(file: file, reason: "its adapter settings are not valid") }
+    else { throw LoRAFileError.unreadable(file: file, reason: "its adapter settings are not valid") }
     var alphas: Set<Float> = []
     for (key, value) in config {
       switch key.split(separator: ".").last {
@@ -245,12 +274,12 @@ struct AnimaLoRAFile {
         alphas.insert(Float(alpha))
       case "use_rslora" where value as? Bool == true,
         "alpha_pattern" where (value as? [String: Any])?.isEmpty == false:
-        throw AnimaLoRAError.unsupported(file: file, reason: "it scales its layers by \(key)")
+        throw LoRAFileError.unsupported(file: file, reason: "it scales its layers by \(key)")
       default: break
       }
     }
     guard alphas.count <= 1 else {
-      throw AnimaLoRAError.unsupported(file: file, reason: "it has more than one alpha")
+      throw LoRAFileError.unsupported(file: file, reason: "it has more than one alpha")
     }
     return alphas.first
   }
@@ -263,8 +292,8 @@ struct AnimaLoRAFile {
 
   /// The tensors. Alpha follows the usual rule: the change is scaled by
   /// alpha / rank, and a file without alpha means alpha = rank.
-  func load() throws -> [AnimaLoRATargets.Target: Layer] {
-    var layers: [AnimaLoRATargets.Target: Layer] = [:]
+  public func load() throws -> [LoRATable.Target: Layer] {
+    var layers: [LoRATable.Target: Layer] = [:]
     for plan in plans {
       try Task.checkCancellation()
       let down = try read(plan.down)
@@ -274,9 +303,14 @@ struct AnimaLoRAFile {
       guard alpha.isFinite,
         logicalAnd(isFinite(down).all(), isFinite(up).all()).item(Bool.self)
       else {
-        throw AnimaLoRAError.unreadable(file: name, reason: "it holds values that are not numbers")
+        throw LoRAFileError.unreadable(file: name, reason: "it holds values that are not numbers")
       }
-      layers[plan.target] = Layer(down: down, up: up, scale: alpha / Float(plan.rank))
+      var row = 0
+      for target in plan.targets {
+        let rows = plan.targets.count == 1 ? up : up[row..<(row + target.outputs)]
+        layers[target] = Layer(down: down, up: rows, scale: alpha / Float(plan.rank))
+        row += target.outputs
+      }
     }
     return layers
   }
@@ -284,14 +318,36 @@ struct AnimaLoRAFile {
   private func read(_ entry: Entry) throws -> MLXArray {
     try handle.seek(toOffset: UInt64(dataStart + entry.range.lowerBound))
     guard let data = try handle.read(upToCount: entry.range.count), data.count == entry.range.count
-    else { throw AnimaLoRAError.unreadable(file: name, reason: "it ends too early") }
+    else { throw LoRAFileError.unreadable(file: name, reason: "it ends too early") }
     return MLXArray(data, entry.shape, dtype: entry.dtype)
   }
 }
 
-extension AnimaLoRASummary {
+extension LoRASummary {
   /// Checks a file without loading its tensors.
-  public static func read(_ url: URL) throws -> AnimaLoRASummary {
-    try AnimaLoRAFile(url: url).summary
+  public static func read(_ url: URL, table: LoRATable) throws -> LoRASummary {
+    try LoRAFile(url: url, table: table).summary
+  }
+}
+
+extension LoRATable {
+  /// The place in `tables` of the model a file was made for. No two of our
+  /// models share their layer names and sizes, so the first fit is the only one.
+  public static func index(for url: URL, in tables: [LoRATable]) throws -> Int {
+    var reason = ""
+    var closest: Error?
+    for (index, table) in tables.enumerated() {
+      do {
+        _ = try LoRAFile(url: url, table: table)
+        return index
+      } catch LoRAFileError.wrongModel(_, _, let why) {
+        reason = why
+      } catch {
+        closest = closest ?? error
+      }
+    }
+    // A file that fits one model in part is best explained by that model.
+    throw closest ?? LoRAFileError.wrongModel(
+      file: url.lastPathComponent, models: tables.map(\.model), reason: reason)
   }
 }

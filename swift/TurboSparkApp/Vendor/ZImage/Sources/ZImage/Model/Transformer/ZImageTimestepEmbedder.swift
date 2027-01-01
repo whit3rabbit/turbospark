@@ -1,4 +1,5 @@
 import Foundation
+import ImageLoRAEngine
 import MLX
 import MLXNN
 
@@ -47,7 +48,7 @@ final class ZImageTimestepEmbedder: Module {
   func castFrequencyEmbeddingToMLPInputDTypeIfNeeded(_ input: MLXArray) -> MLXArray {
     let weight = mlp.0.weight
     let dtype: DType?
-    if weight.dtype == .uint32, let quantized = mlp.0 as? QuantizedLinear {
+    if weight.dtype == .uint32, let quantized = mlp.0.withoutLoRAs as? QuantizedLinear {
       // The packed plane is U32; compute in the scales precision. Only affine
       // scales are floats: mxfp4 scales are uint8, and casting the sinusoidal
       // embedding to them makes quantizedMM throw (a fatalError in mlx-swift).

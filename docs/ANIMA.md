@@ -50,29 +50,9 @@ benchmark. The CLI and the app share one install.
 
 ## LoRAs
 
-A LoRA is a small add-on file that changes the style of the images. Up to 8 can
-be used at once, each with its own strength.
-
-- **App:** on the Images page, with Anima Turbo selected, the LoRA menu beside
-  Style. Manage LoRAs adds a `.safetensors` file, and takes its trigger words
-  and source link. Each LoRA in use has a strength slider (0 to 1.5). Trigger
-  words go into the prompt only when clicked.
-- **Command line:** `turbospark image --lora PATH[:STRENGTH]`, repeatable.
-- **Image API:** `"loras": [{"name": "my-style", "strength": 0.6}]`, by the
-  name shown in the app. A path is refused. See
-  [API_WORKSPACE.md](API_WORKSPACE.md).
-
-The app copies files to `~/.turbospark/loras/anima-turbo/`. The PNG's
-Description field names the LoRAs and strengths used, and an image without
-LoRAs holds no text. Each LoRA has its own license, and Anima's applies too. A
+Anima Turbo takes up to 8 LoRAs at once. [IMAGE_LORAS.md](IMAGE_LORAS.md) says
+how to add and use them. Anima's license applies beside each LoRA's own, and a
 LoRA can make images more adult, even with `safe` in the prompt.
-
-Plain LoRA files in the kohya and PEFT (ComfyUI) key styles work. LoKr, LoHa,
-DoRA, text encoder LoRAs, and files for other models are refused with the
-reason, and so is a file with any key that has no matching layer: nothing is
-skipped silently. Files are treated as untrusted. Only `.safetensors` is read,
-by a parser with size and shape limits
-(`Vendor/Anima/Sources/Anima/AnimaLoRAFile.swift`).
 
 The LoRA runs beside the 8-bit layer and is not merged into it. Merging and
 rounding back to 8 bits loses 17 to 21 percent of the LoRA's effect. Adding,

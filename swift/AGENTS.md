@@ -43,6 +43,8 @@ make swift-lib
 make swift-test
 make swift-test-app
 make swift-test-qwenimage
+make swift-test-zimage
+make swift-test-imagelora
 make swift-test-anima
 make swift-test-voiceisolator
 make swift-test-real MODEL=/path/to/model
@@ -390,6 +392,8 @@ make swift-test
 (TurboSparkApp; relinks the staged archive with localized symbols, so run it
 after, not interleaved with, `make swift-test`) and
 `make swift-test-qwenimage` (Vendor/QwenImage),
+`make swift-test-zimage` (Vendor/ZImage),
+`make swift-test-imagelora` (Vendor/ImageLoRA),
 `make swift-test-anima` (Vendor/Anima) or
 `make swift-test-voiceisolator` (Vendor/VoiceIsolatorMLX) for app or vendor
 changes.

@@ -743740,264 +743740,264 @@
         }
       }
     },
-    "Add a .safetensors file made for Anima. TurboSpark keeps its own copy.": {
+    "Add a .safetensors file made for %@. TurboSpark keeps its own copy.": {
       "extractionState": "manual",
       "localizations": {
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "أضف ملف ‎.safetensors مخصصًا لنموذج Anima. يحتفظ TurboSpark بنسخته الخاصة."
+            "value": "أضف ملف ‎.safetensors مخصصًا لنموذج %@. يحتفظ TurboSpark بنسخته الخاصة."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Füge eine für Anima erstellte .safetensors-Datei hinzu. TurboSpark behält eine eigene Kopie."
+            "value": "Füge eine für %@ erstellte .safetensors-Datei hinzu. TurboSpark behält eine eigene Kopie."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add a .safetensors file made for Anima. TurboSpark keeps its own copy."
+            "value": "Add a .safetensors file made for %@. TurboSpark keeps its own copy."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Añade un archivo .safetensors creado para Anima. TurboSpark guarda su propia copia."
+            "value": "Añade un archivo .safetensors creado para %@. TurboSpark guarda su propia copia."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ajoutez un fichier .safetensors créé pour Anima. TurboSpark en conserve sa propre copie."
+            "value": "Ajoutez un fichier .safetensors créé pour %@. TurboSpark en conserve sa propre copie."
           }
         },
         "he": {
           "stringUnit": {
             "state": "translated",
-            "value": "הוסיפו קובץ ‎.safetensors שנוצר עבור Anima. ‏TurboSpark שומרת עותק משלה."
+            "value": "הוסיפו קובץ ‎.safetensors שנוצר עבור %@. ‏TurboSpark שומרת עותק משלה."
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Anima के लिए बनी .safetensors फ़ाइल जोड़ें। TurboSpark अपनी कॉपी रखता है।"
+            "value": "%@ के लिए बनी .safetensors फ़ाइल जोड़ें। TurboSpark अपनी कॉपी रखता है।"
           }
         },
         "id": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tambahkan file .safetensors yang dibuat untuk Anima. TurboSpark menyimpan salinannya sendiri."
+            "value": "Tambahkan file .safetensors yang dibuat untuk %@. TurboSpark menyimpan salinannya sendiri."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aggiungi un file .safetensors creato per Anima. TurboSpark ne conserva una propria copia."
+            "value": "Aggiungi un file .safetensors creato per %@. TurboSpark ne conserva una propria copia."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Anima用の.safetensorsファイルを追加してください。TurboSparkは独自のコピーを保持します。"
+            "value": "%@用の.safetensorsファイルを追加してください。TurboSparkは独自のコピーを保持します。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Anima용으로 만든 .safetensors 파일을 추가하세요. TurboSpark가 자체 사본을 보관합니다."
+            "value": "%@용으로 만든 .safetensors 파일을 추가하세요. TurboSpark가 자체 사본을 보관합니다."
           }
         },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Voeg een .safetensors-bestand toe dat voor Anima is gemaakt. TurboSpark bewaart een eigen kopie."
+            "value": "Voeg een .safetensors-bestand toe dat voor %@ is gemaakt. TurboSpark bewaart een eigen kopie."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dodaj plik .safetensors przygotowany dla modelu Anima. TurboSpark przechowuje własną kopię."
+            "value": "Dodaj plik .safetensors przygotowany dla %@. TurboSpark przechowuje własną kopię."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Adicione um arquivo .safetensors feito para o Anima. O TurboSpark guarda uma cópia própria."
+            "value": "Adicione um arquivo .safetensors feito para o %@. O TurboSpark guarda uma cópia própria."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Добавьте файл .safetensors, созданный для Anima. TurboSpark хранит собственную копию."
+            "value": "Добавьте файл .safetensors, созданный для %@. TurboSpark хранит собственную копию."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lägg till en .safetensors-fil gjord för Anima. TurboSpark behåller en egen kopia."
+            "value": "Lägg till en .safetensors-fil gjord för %@. TurboSpark behåller en egen kopia."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Anima için yapılmış bir .safetensors dosyası ekleyin. TurboSpark kendi kopyasını saklar."
+            "value": "%@ için yapılmış bir .safetensors dosyası ekleyin. TurboSpark kendi kopyasını saklar."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Додайте файл .safetensors, створений для Anima. TurboSpark зберігає власну копію."
+            "value": "Додайте файл .safetensors, створений для %@. TurboSpark зберігає власну копію."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Thêm một tệp .safetensors dành cho Anima. TurboSpark giữ bản sao riêng."
+            "value": "Thêm một tệp .safetensors dành cho %@. TurboSpark giữ bản sao riêng."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "添加为 Anima 制作的 .safetensors 文件。TurboSpark 会保留自己的副本。"
+            "value": "添加为 %@ 制作的 .safetensors 文件。TurboSpark 会保留自己的副本。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "加入為 Anima 製作的 .safetensors 檔案。TurboSpark 會保留自己的副本。"
+            "value": "加入為 %@ 製作的 .safetensors 檔案。TurboSpark 會保留自己的副本。"
           }
         }
       }
     },
-    "Each LoRA has its own license, and Anima's license applies too. A LoRA can make images more adult, even with “safe” in the prompt.": {
+    "Each LoRA has its own license, and the image model's license applies too. A LoRA can make images more adult, whatever the prompt says.": {
       "extractionState": "manual",
       "localizations": {
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لكل LoRA ترخيصه الخاص، وينطبق ترخيص Anima أيضًا. قد يجعل LoRA الصور أكثر ميلًا إلى محتوى البالغين حتى مع وجود “safe” في الوصف."
+            "value": "لكل LoRA ترخيصه الخاص، وينطبق ترخيص نموذج الصور أيضًا. قد يجعل LoRA الصور أكثر ميلًا إلى محتوى البالغين مهما كان الوصف."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jede LoRA hat eine eigene Lizenz, und die Lizenz von Anima gilt ebenfalls. Eine LoRA kann Bilder freizügiger machen, auch mit „safe“ im Prompt."
+            "value": "Jede LoRA hat eine eigene Lizenz, und die Lizenz des Bildmodells gilt ebenfalls. Eine LoRA kann Bilder freizügiger machen, egal was im Prompt steht."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Each LoRA has its own license, and Anima's license applies too. A LoRA can make images more adult, even with “safe” in the prompt."
+            "value": "Each LoRA has its own license, and the image model's license applies too. A LoRA can make images more adult, whatever the prompt says."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cada LoRA tiene su propia licencia, y también se aplica la de Anima. Un LoRA puede hacer que las imágenes sean más para adultos, incluso con «safe» en el prompt."
+            "value": "Cada LoRA tiene su propia licencia, y también se aplica la del modelo de imagen. Un LoRA puede hacer que las imágenes sean más para adultos, diga lo que diga el prompt."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chaque LoRA a sa propre licence, et celle d'Anima s'applique aussi. Un LoRA peut rendre les images plus adultes, même avec « safe » dans le prompt."
+            "value": "Chaque LoRA a sa propre licence, et celle du modèle d'image s'applique aussi. Un LoRA peut rendre les images plus adultes, quel que soit le prompt."
           }
         },
         "he": {
           "stringUnit": {
             "state": "translated",
-            "value": "לכל LoRA רישיון משלו, וגם הרישיון של Anima חל. ‏LoRA עלול להפוך תמונות למתאימות יותר למבוגרים, גם כש-“safe” מופיע בהנחיה."
+            "value": "לכל LoRA רישיון משלו, וגם הרישיון של מודל התמונות חל. ‏LoRA עלול להפוך תמונות למתאימות יותר למבוגרים, לא משנה מה כתוב בהנחיה."
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "हर LoRA का अपना लाइसेंस होता है और Anima का लाइसेंस भी लागू होता है। प्रॉम्प्ट में “safe” होने पर भी LoRA छवियों को ज़्यादा वयस्क बना सकता है।"
+            "value": "हर LoRA का अपना लाइसेंस होता है और इमेज मॉडल का लाइसेंस भी लागू होता है। प्रॉम्प्ट में कुछ भी लिखा हो, LoRA छवियों को ज़्यादा वयस्क बना सकता है।"
           }
         },
         "id": {
           "stringUnit": {
             "state": "translated",
-            "value": "Setiap LoRA memiliki lisensinya sendiri, dan lisensi Anima juga berlaku. LoRA dapat membuat gambar lebih dewasa, meskipun ada “safe” dalam prompt."
+            "value": "Setiap LoRA memiliki lisensinya sendiri, dan lisensi model gambar juga berlaku. LoRA dapat membuat gambar lebih dewasa, apa pun isi prompt."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ogni LoRA ha la propria licenza e si applica anche quella di Anima. Un LoRA può rendere le immagini più per adulti, anche con “safe” nel prompt."
+            "value": "Ogni LoRA ha la propria licenza e si applica anche quella del modello di immagini. Un LoRA può rendere le immagini più per adulti, qualunque cosa dica il prompt."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "LoRAにはそれぞれのライセンスがあり、Animaのライセンスも適用されます。プロンプトに“safe”があっても、LoRAによって画像がより成人向けになることがあります。"
+            "value": "LoRAにはそれぞれのライセンスがあり、画像モデルのライセンスも適用されます。プロンプトの内容にかかわらず、LoRAによって画像がより成人向けになることがあります。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "LoRA마다 자체 라이선스가 있으며 Anima의 라이선스도 적용됩니다. 프롬프트에 “safe”가 있어도 LoRA 때문에 이미지가 더 성인용이 될 수 있습니다."
+            "value": "LoRA마다 자체 라이선스가 있으며 이미지 모델의 라이선스도 적용됩니다. 프롬프트 내용과 관계없이 LoRA 때문에 이미지가 더 성인용이 될 수 있습니다."
           }
         },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Elke LoRA heeft een eigen licentie, en die van Anima geldt ook. Een LoRA kan afbeeldingen meer voor volwassenen maken, zelfs met ‘safe’ in de prompt."
+            "value": "Elke LoRA heeft een eigen licentie, en die van het afbeeldingsmodel geldt ook. Een LoRA kan afbeeldingen meer voor volwassenen maken, wat er ook in de prompt staat."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Każda LoRA ma własną licencję, a licencja modelu Anima także obowiązuje. LoRA może sprawić, że obrazy będą bardziej dla dorosłych, nawet z „safe” w prompcie."
+            "value": "Każda LoRA ma własną licencję, a licencja modelu obrazów także obowiązuje. LoRA może sprawić, że obrazy będą bardziej dla dorosłych, niezależnie od treści promptu."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cada LoRA tem sua própria licença, e a do Anima também se aplica. Um LoRA pode deixar as imagens mais adultas, mesmo com “safe” no prompt."
+            "value": "Cada LoRA tem sua própria licença, e a do modelo de imagem também se aplica. Um LoRA pode deixar as imagens mais adultas, não importa o que o prompt diga."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "У каждой LoRA своя лицензия, и лицензия Anima тоже действует. LoRA может сделать изображения более взрослыми, даже если в запросе есть «safe»."
+            "value": "У каждой LoRA своя лицензия, и лицензия модели изображений тоже действует. LoRA может сделать изображения более взрослыми, что бы ни было написано в запросе."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Varje LoRA har sin egen licens, och Animas licens gäller också. En LoRA kan göra bilder mer vuxna, även med ”safe” i prompten."
+            "value": "Varje LoRA har sin egen licens, och bildmodellens licens gäller också. En LoRA kan göra bilder mer vuxna, oavsett vad som står i prompten."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Her LoRA'nın kendi lisansı vardır ve Anima'nın lisansı da geçerlidir. Bir LoRA, istemde “safe” olsa bile görselleri daha yetişkinlere yönelik yapabilir."
+            "value": "Her LoRA'nın kendi lisansı vardır ve görsel modelinin lisansı da geçerlidir. Bir LoRA, istemde ne yazarsa yazsın görselleri daha yetişkinlere yönelik yapabilir."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Кожна LoRA має власну ліцензію, і ліцензія Anima також діє. LoRA може зробити зображення більш дорослими, навіть якщо в запиті є «safe»."
+            "value": "Кожна LoRA має власну ліцензію, і ліцензія моделі зображень також діє. LoRA може зробити зображення більш дорослими, що б не було написано в запиті."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mỗi LoRA có giấy phép riêng và giấy phép của Anima cũng áp dụng. LoRA có thể làm hình ảnh mang tính người lớn hơn, ngay cả khi có “safe” trong câu lệnh."
+            "value": "Mỗi LoRA có giấy phép riêng và giấy phép của mô hình hình ảnh cũng áp dụng. LoRA có thể làm hình ảnh mang tính người lớn hơn, bất kể câu lệnh viết gì."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "每个 LoRA 都有自己的许可证，Anima 的许可证也同样适用。即使提示词中有“safe”，LoRA 也可能让图像更偏成人内容。"
+            "value": "每个 LoRA 都有自己的许可证，图像模型的许可证也同样适用。无论提示词写什么，LoRA 都可能让图像更偏成人内容。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "每個 LoRA 都有自己的授權條款，Anima 的授權條款也同樣適用。即使提示詞中有「safe」，LoRA 也可能讓影像更偏成人內容。"
+            "value": "每個 LoRA 都有自己的授權條款，影像模型的授權條款也同樣適用。無論提示詞寫什麼，LoRA 都可能讓影像更偏成人內容。"
           }
         }
       }
@@ -744919,133 +744919,133 @@
         }
       }
     },
-    "This image was made with LoRAs. Select Anima Turbo to make it again.": {
+    "This image was made with LoRAs. Select %@ to make it again.": {
       "extractionState": "manual",
       "localizations": {
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "أُنشئت هذه الصورة باستخدام LoRA. اختر Anima Turbo لإنشائها مجددًا."
+            "value": "أُنشئت هذه الصورة باستخدام LoRA. اختر %@ لإنشائها مجددًا."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dieses Bild wurde mit LoRAs erstellt. Wähle Anima Turbo, um es erneut zu erstellen."
+            "value": "Dieses Bild wurde mit LoRAs erstellt. Wähle %@, um es erneut zu erstellen."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This image was made with LoRAs. Select Anima Turbo to make it again."
+            "value": "This image was made with LoRAs. Select %@ to make it again."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esta imagen se creó con LoRA. Selecciona Anima Turbo para volver a crearla."
+            "value": "Esta imagen se creó con LoRA. Selecciona %@ para volver a crearla."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cette image a été créée avec des LoRA. Sélectionnez Anima Turbo pour la recréer."
+            "value": "Cette image a été créée avec des LoRA. Sélectionnez %@ pour la recréer."
           }
         },
         "he": {
           "stringUnit": {
             "state": "translated",
-            "value": "התמונה הזו נוצרה עם LoRA. בחרו ב-Anima Turbo כדי ליצור אותה שוב."
+            "value": "התמונה הזו נוצרה עם LoRA. בחרו ב-%@ כדי ליצור אותה שוב."
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "यह छवि LoRA से बनी थी। इसे फिर से बनाने के लिए Anima Turbo चुनें।"
+            "value": "यह छवि LoRA से बनी थी। इसे फिर से बनाने के लिए %@ चुनें।"
           }
         },
         "id": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gambar ini dibuat dengan LoRA. Pilih Anima Turbo untuk membuatnya lagi."
+            "value": "Gambar ini dibuat dengan LoRA. Pilih %@ untuk membuatnya lagi."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Questa immagine è stata creata con LoRA. Seleziona Anima Turbo per ricrearla."
+            "value": "Questa immagine è stata creata con LoRA. Seleziona %@ per ricrearla."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "この画像はLoRAを使って作成されました。再作成するにはAnima Turboを選択してください。"
+            "value": "この画像はLoRAを使って作成されました。再作成するには%@を選択してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 이미지는 LoRA로 만들었습니다. 다시 만들려면 Anima Turbo를 선택하세요."
+            "value": "이 이미지는 LoRA로 만들었습니다. 다시 만들려면 %@를 선택하세요."
           }
         },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Deze afbeelding is met LoRA's gemaakt. Kies Anima Turbo om hem opnieuw te maken."
+            "value": "Deze afbeelding is met LoRA's gemaakt. Kies %@ om hem opnieuw te maken."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ten obraz powstał z użyciem LoRA. Wybierz Anima Turbo, aby utworzyć go ponownie."
+            "value": "Ten obraz powstał z użyciem LoRA. Wybierz %@, aby utworzyć go ponownie."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esta imagem foi criada com LoRAs. Selecione Anima Turbo para criá-la de novo."
+            "value": "Esta imagem foi criada com LoRAs. Selecione %@ para criá-la de novo."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Это изображение создано с LoRA. Выберите Anima Turbo, чтобы создать его снова."
+            "value": "Это изображение создано с LoRA. Выберите %@, чтобы создать его снова."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bilden skapades med LoRA. Välj Anima Turbo för att skapa den igen."
+            "value": "Bilden skapades med LoRA. Välj %@ för att skapa den igen."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu görsel LoRA'larla oluşturuldu. Yeniden oluşturmak için Anima Turbo'yu seçin."
+            "value": "Bu görsel LoRA'larla oluşturuldu. Yeniden oluşturmak için %@ modelini seçin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Це зображення створено з LoRA. Виберіть Anima Turbo, щоб створити його знову."
+            "value": "Це зображення створено з LoRA. Виберіть %@, щоб створити його знову."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hình ảnh này được tạo bằng LoRA. Chọn Anima Turbo để tạo lại."
+            "value": "Hình ảnh này được tạo bằng LoRA. Chọn %@ để tạo lại."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此图像是用 LoRA 生成的。请选择 Anima Turbo 重新生成。"
+            "value": "此图像是用 LoRA 生成的。请选择 %@ 重新生成。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "此影像是用 LoRA 生成的。請選擇 Anima Turbo 重新生成。"
+            "value": "此影像是用 LoRA 生成的。請選擇 %@ 重新生成。"
           }
         }
       }

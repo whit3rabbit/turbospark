@@ -1,4 +1,5 @@
 import Foundation
+import ImageLoRAEngine
 import Logging
 import MLX
 import MLXNN
@@ -66,7 +67,7 @@ public final class AnimaPipeline: @unchecked Sendable {
     let adapter: AnimaTextAdapter
     let transformer: AnimaTransformer
     let vae: AnimaVAEDecoder
-    let loras = AnimaLoRAStack()
+    let loras = LoRAStack(table: .anima)
     /// Compiled, so it keeps the modules it traced first.
     var step: Step
   }
@@ -168,7 +169,7 @@ public final class AnimaPipeline: @unchecked Sendable {
   func applyLoRAs(_ loras: [AnimaLoRA]) throws -> Model {
     guard var current = model else { throw AnimaPipelineError.modelNotLoaded }
     if try current.loras.apply(
-      loras, transformer: current.transformer, adapter: current.adapter)
+      loras, to: ["transformer": current.transformer, "adapter": current.adapter])
     {
       current.step = Self.compiledStep(current.transformer)
       model = current
@@ -217,7 +218,7 @@ public final class AnimaPipeline: @unchecked Sendable {
   }
 
   static func validate(_ request: AnimaGenerationRequest) throws {
-    try AnimaLoRAStack.validate(request.loras)
+    try LoRAStack.validate(request.loras)
     let multiple = AnimaModelMetadata.dimensionMultiple
     guard request.width > 0, request.height > 0,
       request.width % multiple == 0, request.height % multiple == 0

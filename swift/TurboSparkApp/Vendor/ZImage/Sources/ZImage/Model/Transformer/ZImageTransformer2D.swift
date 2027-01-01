@@ -13,7 +13,8 @@ public final class ZImageTransformer2DModel: Module {
   @ModuleInfo(key: "context_refiner") public internal(set) var contextRefiner: [ZImageTransformerBlock]
   @ModuleInfo(key: "layers") public internal(set) var layers: [ZImageTransformerBlock]
   var capEmbedNorm: RMSNorm
-  var capEmbedLinear: Linear
+  // Replaceable, for a LoRA on it.
+  @ModuleInfo var capEmbedLinear: Linear
 
   let ropeEmbedder: ZImageRopeEmbedder
   private var xPadToken: MLXArray?
@@ -43,7 +44,7 @@ public final class ZImageTransformer2DModel: Module {
     self._allFinalLayer.wrappedValue = finalLayers
 
     self.capEmbedNorm = RMSNorm(dimensions: configuration.capFeatDim, eps: configuration.normEps)
-    self.capEmbedLinear = Linear(configuration.capFeatDim, configuration.dim, bias: true)
+    self._capEmbedLinear.wrappedValue = Linear(configuration.capFeatDim, configuration.dim, bias: true)
 
     var noiseBlocks: [ZImageTransformerBlock] = []
     for layerId in 0..<configuration.nRefinerLayers {

@@ -51,7 +51,7 @@ fn full_strength() -> f32 {
     1.0
 }
 
-/// The engine's own limits (`AnimaLoRA` in the app), checked here so a bad
+/// The engine's own limits (`LoRAInput` in the app), checked here so a bad
 /// request is a 400 and never reaches the queue.
 const MAX_IMAGE_LORAS: usize = 8;
 const MAX_LORA_STRENGTH: f32 = 4.0;
