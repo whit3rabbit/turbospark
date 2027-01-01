@@ -39,11 +39,11 @@ the app ships in `Contents/Helpers`. It looks in the app the command belongs to,
 then in `/Applications/TurboSpark.app`. Without the app it says so and stops.
 `TURBOSPARK_IMAGE_MLX_BIN` names another helper, for development.
 
-The helper has its own folder because MLX loads `mlx.metallib` beside the
-executable first, and the one in `Contents/MacOS` is the OpenKind daemon's, built
-from MLX 0.32. This package uses 0.30.6. **The app itself does load the
-daemon's file.** With it, the seed 42 image differs from the one below by a mean
-of 6 levels in 255 (23 dB) with no visible loss of quality.
+MLX loads `mlx.metallib` beside the executable first, so the helper has a link
+to the app's kernels (MLX 0.30.6) there. Up to v0.20.0 the OpenKind daemon's
+file (MLX 0.32) sat beside the app, and the app's MLX models ran on it. With
+those kernels the seed 42 image differs from the one below by a mean of 6 levels
+in 255 (23 dB), with no visible loss of quality.
 
 One command took 19.9 s, model load included, and drew the same PNG as the
 benchmark. The CLI and the app share one install.

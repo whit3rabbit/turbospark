@@ -213,7 +213,9 @@ staging files changed.
   serialize generation through `ImageJobCoordinator`. Stop and detach must
   cancel queued and active served image jobs. Keep base64 PNGs out of traffic
   text previews.
-- The app bundle and mounted DMG must contain an executable `openkindd`.
+- The app bundle and mounted DMG must contain an executable `openkindd`, in
+  `Contents/Helpers/openkind` with its own `mlx.metallib`. Never put either in
+  `Contents/MacOS`: MLX would load the daemon's kernels into the app.
   Pin the OpenKind Swift package and daemon to the same published revision
   for release; a sibling package path is for development only.
   The daemon build (`openkind-server --features mlx`) needs `SDKROOT` and
