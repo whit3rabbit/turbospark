@@ -280,21 +280,23 @@ TurboSpark.app/Contents/
 |   +-- turbospark-model
 |   +-- turbospark-server
 |   +-- turbospark-image, -music, -clone, -speak, -steer, -ocr
-|   +-- turbospark-acp-agent   # peer of `turbospark acp`, so it must ship
-|   +-- openkindd              # TypeSafe loopback daemon
-|   \-- mlx.metallib           # link to the daemon's library under Resources
+|   \-- turbospark-acp-agent   # peer of `turbospark acp`, so it must ship
 +-- Helpers/
 |   +-- TurboSpark Computer Use.app
 |   +-- turbospark-image-mlx   # draws MLX-only models for turbospark-image
-|   \-- mlx.metallib           # link to the app's own MLX kernels
+|   +-- mlx.metallib           # link to the app's own MLX kernels
+|   \-- openkind/
+|       +-- openkindd          # TypeSafe loopback daemon
+|       \-- mlx.metallib       # link to the daemon's library under Resources
 \-- Resources/
     +-- TurboSparkApp_TurboSparkApp.bundle   # Bundle.module's resources
-    +-- mlx.metallib           # OpenKind daemon's Metal library
+    +-- mlx-swift_Cmlx.bundle  # the app's MLX kernels
+    +-- openkind.metallib      # OpenKind daemon's MLX kernels
     +-- OpenKindRevision.txt   # exact Swift package commit
     \-- OpenKindServerVersion.txt # crates.io daemon version
 ```
 
-Three facts about that layout that are decisions rather than defaults:
+Four facts about that layout that are decisions rather than defaults:
 
 - **Every bundle-identity fact is invented in that script**, because no
   Info.plist existed before it. `CFBundleIdentifier` is
@@ -310,6 +312,9 @@ Three facts about that layout that are decisions rather than defaults:
   app. The JSON stores under
   `~/Library/Application Support/TurboSpark/` are unaffected: those paths
   are hardcoded, not bundle-derived.
+- **No `mlx.metallib` may sit beside `TurboSparkApp`.** MLX loads that file
+  before the app's own kernel bundle, and the daemon's comes from another MLX
+  version. `verify-app-bundle.sh` fails on one.
 - **The resource bundles are copied by glob, not by name.** A dependency
   that grows resources emits a second `.bundle` next to the executable, and
   copying only ours would drop it silently. The script fails if the glob

@@ -60,7 +60,7 @@ extension AppModel {
             typeSafeError = AppStrings.localized("TypeSafe API key is required to start the daemon.")
             return
         }
-        let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/openkindd")
+        let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/openkind/openkindd")
         let override = ProcessInfo.processInfo.environment["OPENKINDD_BINARY"]
         let binary = override ?? bundled.path
         guard FileManager.default.isExecutableFile(atPath: binary) else {
