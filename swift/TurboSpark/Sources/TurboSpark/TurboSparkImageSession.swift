@@ -62,16 +62,7 @@ public final class TurboSparkImageSession: @unchecked Sendable {
         AsyncThrowingStream { continuation in
             let optionsJSON: String
             do {
-                // The engine skips fields it does not know, so it would draw
-                // a plain image without a word.
-                guard options.loras.isEmpty else {
-                    throw TurboSparkError(code: .generate, message: "this image model cannot use LoRAs")
-                }
-                let data = try JSONEncoder().encode(options)
-                guard let json = String(data: data, encoding: .utf8) else {
-                    throw TurboSparkError(code: .json, message: "image options were not UTF-8")
-                }
-                optionsJSON = json
+                optionsJSON = try options.engineJSON()
             } catch {
                 continuation.finish(throwing: error)
                 return
