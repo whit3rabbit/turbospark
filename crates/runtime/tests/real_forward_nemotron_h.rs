@@ -14,7 +14,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use half::f16;
 use model_io::ArchConfig;
-use turbospark_repack::build_synthetic_nemotron_h_install;
+use turbospark_repack::{
+    build_synthetic_nemotron_h_gguf, build_synthetic_nemotron_h_install, parse_gguf_header,
+    write_gguf_install_streamed, MemoryRangeSource, GGUF_DEFAULT_MAX_HEADER_BYTES,
+};
 use turbospark_runtime::{
     ChunkedPrefillRunner, DraftPolicies, ExpertCacheSlots, KvQuant, LogitProducer,
     RealForwardRunner, SteeringPolicy,
@@ -39,7 +42,32 @@ struct Install {
 }
 
 impl Install {
+    /// Affine 4-bit, from the MLX conversion's names.
     fn new() -> Self {
+        let mut install = Self::empty();
+        install.arch =
+            build_synthetic_nemotron_h_install(&install.dir, VOCAB as i64, "nemotron-h-toy")
+                .expect("write install");
+        install
+    }
+
+    /// Mixed Q5_0, Q8_0 and Q4_1, through the GGUF walk.
+    fn from_gguf() -> Self {
+        let mut install = Self::empty();
+        let (bytes, _) = build_synthetic_nemotron_h_gguf(VOCAB as i64);
+        let header = parse_gguf_header(&bytes, GGUF_DEFAULT_MAX_HEADER_BYTES).expect("header");
+        install.arch = write_gguf_install_streamed(
+            &install.dir,
+            &header,
+            &MemoryRangeSource::new(&bytes),
+            "nemotron-h-gguf-toy",
+            |_| {},
+        )
+        .expect("write install");
+        install
+    }
+
+    fn empty() -> Self {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
             "turbospark-nemotron-h-flow-{}-{}",
@@ -47,8 +75,7 @@ impl Install {
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        let arch = build_synthetic_nemotron_h_install(&dir, VOCAB as i64, "nemotron-h-toy")
-            .expect("write install");
+        let arch = turbospark_repack::tiny_nemotron_h_arch(VOCAB as i64);
         Self { dir, arch }
     }
 
@@ -135,7 +162,16 @@ fn rel_err(got: &[f16], want: &[f32]) -> f32 {
 /// ones run instead of a long one.
 #[test]
 fn the_flow_matches_the_reference_forward() {
-    let install = Install::new();
+    check_against_the_reference(&Install::new());
+}
+
+/// The same on GGUF blocks, whose `down` type differs between routed layers.
+#[test]
+fn the_flow_matches_the_reference_forward_on_a_gguf() {
+    check_against_the_reference(&Install::from_gguf());
+}
+
+fn check_against_the_reference(install: &Install) {
     let mut runner = install.open();
     let mut reference = Reference::load(&install.dir, &install.arch);
     let mut errs = Vec::new();
@@ -307,7 +343,15 @@ fn walk_then_decode(runner: &mut RealForwardRunner, prompt: &[i32]) -> Vec<Vec<f
 
 #[test]
 fn chunked_prefill_is_the_token_walk_bit_for_bit() {
-    let install = Install::new();
+    check_chunked_prefill(&Install::new());
+}
+
+#[test]
+fn chunked_prefill_is_the_token_walk_bit_for_bit_on_a_gguf() {
+    check_chunked_prefill(&Install::from_gguf());
+}
+
+fn check_chunked_prefill(install: &Install) {
     let runner = install.open();
     assert!(runner.supports_chunked_prefill());
     assert_eq!(runner.default_prefill_chunk(), 1024);

@@ -25,6 +25,7 @@
 mod attention;
 mod masks;
 mod meta;
+mod nemotron_h;
 
 use model_io::{ArchConfig, ModelFamily};
 
@@ -34,6 +35,7 @@ use self::masks::{
     qwen_gdn_moe_layer_mask,
 };
 use self::meta::Meta;
+use self::nemotron_h::{derive_nemotron_h_extensions, nemotron_h_moe_layer_mask};
 use crate::gguf_header::{GgufHeader, GgufValue};
 use crate::gguf_names::family_for_architecture;
 
@@ -314,6 +316,7 @@ pub fn arch_from_gguf(header: &GgufHeader) -> Result<ArchConfig, GgufConfigError
             qwen_gdn_moe_layer_mask(&m, num_layers_usize)?
         }
         ModelFamily::Qwen4Exp => qwen4_exp_layer_mask(&m, num_layers_usize, head_blocks)?,
+        ModelFamily::NemotronH => nemotron_h_moe_layer_mask(&m, num_layers_usize)?,
         // Every layer is full attention: neither a dense Llama nor a Mixtral
         // publishes `attention.sliding_window`, and Mistral 7B's window is a
         // property of that model rather than of the architecture.
@@ -359,7 +362,6 @@ pub fn arch_from_gguf(header: &GgufHeader) -> Result<ArchConfig, GgufConfigError
         // No GGUF of `mistral_large5` exists; the MLX safetensors are the
         // intake. Refuse, never invent. The same holds for `ace_flash_loop`.
         | ModelFamily::MistralLarge5
-        | ModelFamily::NemotronH
         | ModelFamily::AceFlashLoop => {
             return Err(GgufConfigError::UnsupportedArchitecture {
                 architecture: architecture.to_string(),
@@ -373,10 +375,14 @@ pub fn arch_from_gguf(header: &GgufHeader) -> Result<ArchConfig, GgufConfigError
     // The shared/dense FFN width. Qwen publishes it under its own key and
     // reuses `feed_forward_length` for something else, so prefer the
     // specific one and fall back.
-    arch.intermediate_size = m
-        .opt_i64("expert_shared_feed_forward_length")?
-        .or(m.opt_i64("feed_forward_length")?)
-        .unwrap_or(arch.intermediate_size);
+    // `feed_forward_length` is read only without it: Nemotron-H publishes
+    // both, that one as a per-layer array.
+    arch.intermediate_size = match m.opt_i64("expert_shared_feed_forward_length")? {
+        Some(width) => width,
+        None => m
+            .opt_i64("feed_forward_length")?
+            .unwrap_or(arch.intermediate_size),
+    };
 
     // A model with no sliding-window layers publishes no window.
     if let Some(window) = m.opt_i64("attention.sliding_window")? {
@@ -752,6 +758,9 @@ pub fn arch_from_gguf(header: &GgufHeader) -> Result<ArchConfig, GgufConfigError
     }
     if family == ModelFamily::Gemma2 {
         derive_gemma2_extensions(&m, &mut arch)?;
+    }
+    if family == ModelFamily::NemotronH {
+        derive_nemotron_h_extensions(&m, &mut arch)?;
     }
 
     Ok(arch)

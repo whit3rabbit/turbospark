@@ -173,6 +173,9 @@ const SUPPORTED_GGUF: &[(&str, ModelFamily)] = &[
     // `Qwen/Qwen2.5-7B-Instruct-GGUF/qwen2.5-7b-instruct-q3_k_m.gguf`
     ("qwen2", ModelFamily::Qwen2Dense),
     ("minimax-m2", ModelFamily::MiniMaxM2),
+    // Read off `bartowski/Nemotron-Labs-Cascade-3-30B-A3B-GGUF`'s Q4_K_M
+    // header. Not `nemotron_h`, the string of the dense Nemotron-H 1 models.
+    ("nemotron_h_moe", ModelFamily::NemotronH),
     // Promoted out of the planned table by the `deepseek2` MLA bring-up
     // (ROADMAP Priority 2 item 3). Read off the witness below AND
     // `mradermacher/DeepSeek-V2-Lite-Chat-GGUF`'s Q8_0 (the checkpoint this

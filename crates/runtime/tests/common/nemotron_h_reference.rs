@@ -79,6 +79,18 @@ fn int4(packed: &[u8], scales: &[u8], biases: &[u8], cols: usize) -> Matrix {
     Matrix { cols, data }
 }
 
+/// Rows of GGUF blocks, by the install's own dtype name.
+fn blocks(dtype: &str, bytes: &[u8], cols: usize) -> Matrix {
+    let (block_bytes, decode): (usize, fn(&[u8], usize) -> Vec<f32>) = match dtype {
+        "q8_0" => (34, compute::dequantize_q8_0),
+        "q5_0" => (22, compute::dequantize_q5_0),
+        "q4_1" => (20, compute::dequantize_q4_1),
+        other => panic!("the reference has no reader for {other}"),
+    };
+    let data = decode(bytes, bytes.len() / block_bytes * 32);
+    Matrix { cols, data }
+}
+
 fn load_residents(
     index: &ResidentIndex,
     file: &[u8],
@@ -93,6 +105,15 @@ fn load_residents(
                 let biases = slice(e.bias_offset, e.bias_size);
                 let m = int4(bytes, scales, biases, e.shape.1 as usize);
                 matrices.insert(name.clone(), m);
+                continue;
+            }
+            ty @ (6 | 26 | 27) => {
+                let dtype = match ty {
+                    6 => "q8_0",
+                    26 => "q5_0",
+                    _ => "q4_1",
+                };
+                matrices.insert(name.clone(), blocks(dtype, bytes, e.shape.1 as usize));
                 continue;
             }
             3 => bytes
@@ -128,6 +149,10 @@ fn load_experts(
                         &file[at..at + s.size as usize]
                     };
                     [("up", hidden), ("down", inter)].map(|(role, cols)| {
+                        let dtype = e.sub_tensors[role].dtype.as_str();
+                        if dtype != "u32" {
+                            return blocks(dtype, plane(role.to_string()), cols);
+                        }
                         int4(
                             plane(role.to_string()),
                             plane(format!("{role}_scales")),

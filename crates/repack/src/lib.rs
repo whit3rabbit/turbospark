@@ -347,6 +347,6 @@ pub use foundation::TokenId;
 
 mod gguf_set;
 pub use gguf_set::{gguf_shard_names, GgufSet};
-pub use synthetic_gguf::build_synthetic_minimax_gguf;
+pub use synthetic_gguf::{build_synthetic_minimax_gguf, build_synthetic_nemotron_h_gguf};
 
 pub use gguf_checkpoint::{minimax_gguf_sizing, MiniMaxSizing};

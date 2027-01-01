@@ -74,7 +74,14 @@ pub fn gguf_manifest_quant(header: &GgufHeader, plan: &Plan<'_>) -> serde_json::
             "groupSize": 0,
         })
     };
-    let attention = type_of(&["attn_q.weight", "attn_qkv.weight"]);
+    // Nemotron-H's resident matrices of these types are written as Q8_0
+    // (`transcode::nemotron_h_widens_to_q8_0`).
+    let nemotron_h = header.architecture() == Some("nemotron_h_moe");
+    let written = |source: &'static str| match source {
+        "Q4_0" | "Q5_0" | "IQ4_NL" if nemotron_h => "Q8_0",
+        other => other,
+    };
+    let attention = written(type_of(&["attn_q.weight", "attn_qkv.weight"]));
 
     // EVERY SLOT NAMING A COMPONENT THE MODEL DOES NOT HAVE FALLS BACK TO
     // THE ATTENTION TYPE, and this is the rule rather than three patches.
@@ -105,7 +112,7 @@ pub fn gguf_manifest_quant(header: &GgufHeader, plan: &Plan<'_>) -> serde_json::
     let or_attention = |found: &'static str| if found == "absent" { attention } else { found };
 
     let router_source = or_attention(type_of(&["ffn_gate_inp.weight"]));
-    let router = if header.architecture() == Some("minimax-m2") {
+    let router = if nemotron_h || header.architecture() == Some("minimax-m2") {
         serde_json::json!({"weightBits": 32, "scheme": "raw", "scaleType": "none", "biasType": "none", "groupSize": 0})
     } else if router_source == "F32" || (router_source == "F16" && !qwen4exp) {
         // What the walk writes for a float router. Qwen4Exp's own F16 arm
@@ -120,7 +127,11 @@ pub fn gguf_manifest_quant(header: &GgufHeader, plan: &Plan<'_>) -> serde_json::
     } else {
         slot(router_source)
     };
-    let shared = or_attention(type_of(&["ffn_gate.weight", "ffn_gate_shexp.weight"]));
+    let shared = or_attention(if nemotron_h {
+        written(type_of(&["ffn_up_shexp.weight"]))
+    } else {
+        type_of(&["ffn_gate.weight", "ffn_gate_shexp.weight"])
+    });
     let routed_types: Vec<&str> = if routed_types.is_empty() {
         vec![attention]
     } else {

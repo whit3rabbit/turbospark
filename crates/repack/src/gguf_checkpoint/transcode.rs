@@ -14,13 +14,18 @@ use crate::resident_writer::{RawTensorSpec, ResidentEntrySpec};
 
 const GGML_TYPE_F16: u32 = 1;
 const GGML_TYPE_Q4_0: u32 = 2;
+const GGML_TYPE_Q4_1: u32 = 3;
 const GGML_TYPE_Q5_0: u32 = 6;
+const GGML_TYPE_Q5_1: u32 = 7;
+const GGML_TYPE_Q8_0: u32 = 8;
 const GGML_TYPE_Q3_K: u32 = 11;
 const GGML_TYPE_Q4_K: u32 = 12;
 const GGML_TYPE_Q5_K: u32 = 13;
 const GGML_TYPE_Q6_K: u32 = 14;
+const GGML_TYPE_IQ4_NL: u32 = 20;
 const GGML_TYPE_IQ3_S: u32 = 21;
 const GGML_TYPE_IQ4_XS: u32 = 23;
+const GGML_TYPE_BF16: u32 = 30;
 const GGML_TYPE_Q2_0: u32 = 42;
 const QWEN4EXP_SIMPLE_TRANSCODE_TYPES: [u32; 4] = [
     GGML_TYPE_F16,
@@ -87,6 +92,119 @@ pub fn gdn_out_proj_needs_q8_0_requant(canonical: &str, ggml_type: u32, arch: &A
 /// the install stays inside 1.5 GiB on a 1B, and no kernel is added.
 pub fn gemma3_tensor_is_transcoded(ggml_type: u32) -> bool {
     ggml_type == GGML_TYPE_Q5_0
+}
+
+/// Tensors the install keeps at their exact F32 values.
+fn is_kept_f32(family: ModelFamily, canonical: &str) -> bool {
+    let suffixes: &[&str] = match family {
+        ModelFamily::MiniMaxM2 => &["mlp.gate.weight", "mlp.e_score_correction_bias"],
+        ModelFamily::NemotronH => &[
+            "mlp.gate.weight",
+            "mlp.e_score_correction_bias",
+            "mamba.A_log",
+            "mamba.D",
+            "mamba.dt_bias",
+        ],
+        _ => &[],
+    };
+    suffixes.iter().any(|s| canonical.ends_with(s))
+}
+
+/// Why `nemotron_h` cannot run `mapping`'s tensor at `ggml_type`, or `None`.
+/// Asked of the header, so a file with no kernel is refused before its
+/// download. `families/nemotron_h/state.rs` refuses the same types at open.
+pub(super) fn nemotron_h_type_refusal(mapping: &GgufMapping, ggml_type: u32) -> Option<String> {
+    const FLOAT: [u32; 3] = [GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_BF16];
+    let (what, runs) = match mapping {
+        GgufMapping::Routed { .. } => (
+            "a gateless expert",
+            matches!(
+                ggml_type,
+                GGML_TYPE_Q4_0
+                    | GGML_TYPE_Q4_1
+                    | GGML_TYPE_Q5_0
+                    | GGML_TYPE_Q5_1
+                    | GGML_TYPE_Q8_0
+                    | GGML_TYPE_IQ4_NL
+            ),
+        ),
+        GgufMapping::Resident(c) if is_kept_f32(ModelFamily::NemotronH, c) => {
+            ("a tensor the flow reads as F32", ggml_type == GGML_TYPE_F32)
+        }
+        GgufMapping::Resident(c) if c.ends_with("norm.weight") || c.contains(".conv1d.") => {
+            ("a norm or conv", FLOAT.contains(&ggml_type))
+        }
+        // The chunked prefill's matrix forms, and what widens to one.
+        GgufMapping::Resident(c) => (
+            "a resident matrix",
+            FLOAT.contains(&ggml_type)
+                || nemotron_h_widens_to_q8_0(c, ggml_type)
+                || matches!(
+                    ggml_type,
+                    GGML_TYPE_Q4_0
+                        | GGML_TYPE_Q4_1
+                        | GGML_TYPE_Q5_0
+                        | GGML_TYPE_Q8_0
+                        | GGML_TYPE_Q4_K
+                        | GGML_TYPE_Q5_K
+                        | GGML_TYPE_Q6_K
+                        | GGML_TYPE_IQ4_NL
+                ),
+        ),
+        _ => return None,
+    };
+    (!runs).then(|| {
+        format!(
+            "Nemotron-H has no kernel for {what} at {}",
+            super::types::ggml_scheme_name(ggml_type)
+        )
+    })
+}
+
+/// Whether the walk stores this resident as Q8_0. Q5_0 is what K-quant
+/// recipes fall back to on this family's 2688-wide rows, and neither it nor
+/// its two siblings has the multi-row kernel chunked prefill needs. The
+/// embedding is a row lookup and keeps its type.
+pub(super) fn nemotron_h_widens_to_q8_0(canonical: &str, ggml_type: u32) -> bool {
+    matches!(
+        ggml_type,
+        GGML_TYPE_Q4_0 | GGML_TYPE_Q5_0 | GGML_TYPE_IQ4_NL
+    ) && !canonical.ends_with("embed_tokens.weight")
+}
+
+/// Re-stores Q4_0, Q5_0 or IQ4_NL blocks as Q8_0, EXACTLY: all four are an
+/// FP16 scale times a small integer, so the scale is copied and the integers
+/// take 8 bits. Requantizing would pick a new scale and round.
+fn widen_to_q8_0(
+    name: &str,
+    dims: &[u64],
+    ggml_type: u32,
+    bytes: &[u8],
+) -> Result<Vec<u8>, GgufRepackError> {
+    const ELEMS: usize = compute::quant_gguf::Q8_0_BLOCK_ELEMS;
+    let (block_bytes, label, decode): (usize, &str, fn(&[u8], usize) -> Vec<f32>) = match ggml_type
+    {
+        GGML_TYPE_Q4_0 => (18, "Q4_0", compute::quant_gguf::dequantize_q4_0),
+        GGML_TYPE_Q5_0 => (22, "Q5_0", compute::quant_gguf::dequantize_q5_0),
+        GGML_TYPE_IQ4_NL => (18, "IQ4_NL", compute::quant_gguf_iq::dequantize_iq4_nl),
+        _ => unreachable!("guarded by nemotron_h_widens_to_q8_0"),
+    };
+    // At a scale of one the decoder returns the integers themselves.
+    let one = F16::from_f32(1.0).to_bits().to_le_bytes();
+    let mut unscaled = bytes.to_vec();
+    for block in unscaled.chunks_exact_mut(block_bytes) {
+        block[..2].copy_from_slice(&one);
+    }
+    let levels = block_tensor_values(name, dims, &unscaled, ELEMS, block_bytes, label, decode)?;
+    let mut out = Vec::with_capacity(levels.len() / ELEMS * compute::quant_gguf::Q8_0_BLOCK_BYTES);
+    for (block, levels) in bytes
+        .chunks_exact(block_bytes)
+        .zip(levels.chunks_exact(ELEMS))
+    {
+        out.extend_from_slice(&block[..2]);
+        out.extend(levels.iter().map(|&v| v as i8 as u8));
+    }
+    Ok(out)
 }
 
 fn int8_transcode_targets(family: ModelFamily) -> &'static [&'static str] {
@@ -162,6 +280,7 @@ fn int8_transcode_targets(family: ModelFamily) -> &'static [&'static str] {
         | ModelFamily::Inkling2Loop
         // MLX-safetensors intake only; no GGUF of it exists.
         | ModelFamily::MistralLarge5
+        // Its router keeps F32 (`is_kept_f32`).
         | ModelFamily::NemotronH
         | ModelFamily::AceFlashLoop
         // `lfm3` is DENSE like spark: no router, no shared-expert gate, and
@@ -389,21 +508,18 @@ pub fn transcode_f32(
         });
     }
     let family = arch.family;
-    if family == ModelFamily::MiniMaxM2
-        && (canonical.ends_with("mlp.gate.weight")
-            || canonical.ends_with("mlp.e_score_correction_bias"))
-    {
+    apply_source_convention(name, &canonical, arch, row_and_col(dims).1, &mut values)?;
+    if is_kept_f32(family, &canonical) {
         return Ok(Transcoded {
             spec: ResidentEntrySpec::Raw(RawTensorSpec {
                 name: canonical,
                 dtype: crate::resident_writer::DTYPE_FP32,
-                bytes: bytes.to_vec(),
+                bytes: values.iter().flat_map(|v| v.to_le_bytes()).collect(),
                 shape: logical_shape(dims),
             }),
             lossy: 0,
         });
     }
-    apply_source_convention(name, &canonical, arch, row_and_col(dims).1, &mut values)?;
 
     let wants_int8 = int8_transcode_targets(family)
         .iter()
@@ -685,6 +801,17 @@ pub fn resident_entries(
                         slot_out.push(t.spec);
                         continue;
                     }
+                }
+                if family == ModelFamily::NemotronH
+                    && nemotron_h_widens_to_q8_0(&canonical, info.ggml_type)
+                {
+                    slot_out.push(ResidentEntrySpec::Raw(RawTensorSpec {
+                        name: canonical,
+                        dtype: crate::resident_writer::DTYPE_GGUF_Q8_0,
+                        bytes: widen_to_q8_0(name, &info.dims, info.ggml_type, &bytes)?,
+                        shape: logical_shape(&info.dims),
+                    }));
+                    continue;
                 }
                 let (ggml_type, mut bytes) = widen_f16(info.ggml_type, bytes);
                 if ggml_type == GGML_TYPE_F32 {

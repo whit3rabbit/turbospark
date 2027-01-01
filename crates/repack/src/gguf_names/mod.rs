@@ -40,6 +40,7 @@ mod lfm3;
 mod llama;
 mod minimax;
 mod muse;
+mod nemotron_h;
 mod qwen;
 mod spark;
 
@@ -250,6 +251,7 @@ pub fn map_gguf_name(name: &str, family: ModelFamily) -> Result<GgufMapping, Ggu
             ModelFamily::Deepseek2 => deepseek2::map_deepseek2_layer(suffix, layer),
             ModelFamily::Lfm3 => lfm3::map_lfm3_layer(suffix, layer),
             ModelFamily::MuseGlimmer => muse::map_muse_layer(suffix, layer),
+            ModelFamily::NemotronH => nemotron_h::map_layer(suffix, layer),
             // Neither of the first two is published as a GGUF; an unmapped
             // name is the right answer rather than a neighbour's table,
             // which would map names these families do not have.
@@ -273,7 +275,6 @@ pub fn map_gguf_name(name: &str, family: ModelFamily) -> Result<GgufMapping, Ggu
             | ModelFamily::Inkling2Loop
             // No GGUF exists; MLX-safetensors intake only.
             | ModelFamily::MistralLarge5
-            | ModelFamily::NemotronH
             | ModelFamily::AceFlashLoop => None,
         }
         .ok_or_else(unmapped);
@@ -362,6 +363,10 @@ pub fn gguf_architecture(family: ModelFamily) -> Option<&'static str> {
         // Read off `Qwen/Qwen3-VL-4B-Instruct-GGUF`: llama.cpp's text-trunk
         // architecture, distinct from `qwen3vlmoe` (the MoE family's row).
         ModelFamily::Qwen3Vl => Some("qwen3vl"),
+        // Read off `bartowski/Nemotron-Labs-Cascade-3-30B-A3B-GGUF`. llama.cpp
+        // writes the dense Nemotron-H 1 models as `nemotron_h`, which stays
+        // unrecognized.
+        ModelFamily::NemotronH => Some("nemotron_h_moe"),
         // Neither of the first two is published as a GGUF. `None` is the
         // honest answer: inventing a string here would make
         // `family_for_architecture` claim to recognize a file that does not
@@ -390,7 +395,6 @@ pub fn gguf_architecture(family: ModelFamily) -> Option<&'static str> {
         | ModelFamily::Inkling2Loop
         // No GGUF conversion exists.
         | ModelFamily::MistralLarge5
-        | ModelFamily::NemotronH
         | ModelFamily::AceFlashLoop => None,
     }
 }
