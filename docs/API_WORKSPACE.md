@@ -9,7 +9,7 @@ Keychain key.
 
 ## Image request
 
-Attach one installed MLX image model in the Image tab (the app attaches only the Z-Image and Qwen-Image 2.1 Turbo models it can generate with; see `AppModel.supportsMLXImageModel`), then
+Attach one installed MLX image model in the Image tab (the app attaches only the Z-Image, Qwen-Image 2.1 Turbo, and Anima Turbo models it can generate with; see `AppModel.supportsMLXImageModel`), then
 send `POST /v1/images/generations` to the TurboSpark address:
 
 ```sh

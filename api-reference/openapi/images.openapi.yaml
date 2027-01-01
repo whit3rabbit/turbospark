@@ -151,7 +151,7 @@ components:
       properties:
         model:
           type: string
-          description: The image model alias (e.g., z-image-turbo, qwen-image-2.1-turbo).
+          description: The image model alias (e.g., z-image-turbo, qwen-image-2.1-turbo, anima-turbo-mlx-8bit).
         prompt:
           type: string
           description: Text description of the desired image.

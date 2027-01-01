@@ -70,11 +70,12 @@ step count, guidance policy, prompt bound, and latent geometry:
 | `QwenImage21` ("qwen-image-2.1") | `mlx-community/Qwen-Image-2.1` | 40 | 1.0 | 1024 | `[1, 64, 64, 64]` |
 | `QwenImage21Turbo` ("qwen-image-2.1-turbo") | `Sawfwair/Qwen-Image-2.1-Turbo` | 8 | 1.0 | 1024 | `[1, 64, 64, 64]` |
 | `Krea2Turbo` ("krea-2-turbo") | `baa-ai/Krea-2-Turbo` | 8 | 1.0 | 1024 | `[1, 16, 128, 128]` |
+| `AnimaTurbo` ("anima-turbo") | `mflux-community/anima-turbo-mflux-` | 8 | 1.0 | 512 | `[1, 16, 128, 128]` |
 
 The packer records each family's envelope and license in the manifest. The
 staged `generate` lifecycle and the CLI currently enforce the Z-Image IG2
 contract (batch 1, 9 steps, guidance 0.0), so the other families' envelopes
-are install-side records; Krea-2-Turbo and Qwen-Image-2.1-Turbo installs
+are install-side records; Krea-2-Turbo, Qwen-Image-2.1-Turbo and Anima Turbo installs
 additionally carry explicit pending-native-runtime and pending-device-measurement
 receipts. A checked install on disk is not by itself a runnable native target.
 

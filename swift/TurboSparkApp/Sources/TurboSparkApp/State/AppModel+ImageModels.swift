@@ -49,6 +49,7 @@ extension AppModel {
             "andrevp/Z-Image-Turbo-MLX-8bit",
             "deepsweet/Z-Image-Turbo-6B-MLX-Q4",
             "Sawfwair/Qwen-Image-2.1-Turbo-MLX-Mixed-4bit",
+            "mflux-community/anima-turbo-mflux-q8",
         ].contains(modelID)
     }
 
@@ -60,6 +61,7 @@ extension AppModel {
         "z-image-turbo-mlx-8bit",
         "z-image-turbo-mlx-q4",
         "qwen-image-2.1-turbo-mlx-mixed-4bit",
+        "anima-turbo-mlx-8bit",
     ]
 
     /// Returns MLX choices ranked for this machine; the first is the default.
@@ -71,7 +73,8 @@ extension AppModel {
     /// Turbo measured 11.2 GiB at 1024 x 1024 with staged residency and a
     /// bfloat16 decode; it sits in the 32 GiB tier behind the Z-Image 8-bit
     /// default, whose recorded 1024 x 1024 row in docs/BENCHMARKS.md is
-    /// faster (not a paired run).
+    /// faster (not a paired run). Anima is faster than both, but it only
+    /// draws anime and illustration, so it is listed and not recommended.
     public static func recommendedImageModelAliases(physicalMemoryBytes: UInt64) -> [String] {
         let gib = physicalMemoryBytes / (1024 * 1024 * 1024)
         if gib >= 32 {

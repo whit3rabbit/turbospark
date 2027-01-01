@@ -81,7 +81,8 @@ pub use hub_validation::{
 };
 pub use image::{
     image_family_for_model_id, materialize_image_source, normalize_mflux_source,
-    validate_krea2_ram_bits, ImageCatalog, ImageCatalogEntry, QWEN_IMAGE_21_TURBO_PREFIX,
+    validate_krea2_ram_bits, ImageCatalog, ImageCatalogEntry, ANIMA_TURBO_PREFIX,
+    QWEN_IMAGE_21_TURBO_PREFIX,
 };
 pub use inkling2_local::{
     detect_inkling2_local, inkling2_local_required_bytes, install_inkling2_local,

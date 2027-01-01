@@ -234,5 +234,25 @@
       "vae/0.safetensors",
       "vae/model.safetensors.index.json"
     ]
+  },
+  {
+    "alias": "anima-turbo-mlx-8bit",
+    "model_id": "mflux-community/anima-turbo-mflux-q8",
+    "revision": "02978337f7bd0b32d5e0ce6c189b79300fe81ff2",
+    "family": "anima-turbo",
+    "required_files": [
+      "text_encoder/0.safetensors",
+      "text_encoder/model.safetensors.index.json",
+      "tokenizer/chat_template.jinja",
+      "tokenizer/tokenizer.json",
+      "tokenizer/tokenizer_config.json",
+      "tokenizer_2/tokenizer.json",
+      "tokenizer_2/tokenizer_config.json",
+      "transformer/0.safetensors",
+      "transformer/1.safetensors",
+      "transformer/model.safetensors.index.json",
+      "vae/0.safetensors",
+      "vae/model.safetensors.index.json"
+    ]
   }
 ]

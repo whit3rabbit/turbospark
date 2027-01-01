@@ -202,7 +202,10 @@ generation only in this first cut, see
 [QWEN_IMAGE_21_MLX.md](QWEN_IMAGE_21_MLX.md)). The distilled
 `qwen-image-2.1-turbo-mlx-mixed-4bit` row (pinned `Sawfwair` mixed 4-bit and
 8-bit export, 8 steps, non-commercial Qwen Research License) installs the same
-way and is recorded in [QWEN_IMAGE_21_TURBO.md](QWEN_IMAGE_21_TURBO.md). It recognizes MLX affine U32
+way and is recorded in [QWEN_IMAGE_21_TURBO.md](QWEN_IMAGE_21_TURBO.md). The
+`anima-turbo-mlx-8bit` row (pinned `mflux-community` 8-bit export, 8 steps,
+non-commercial CircleStone Labs license) also runs only in the Swift app and is
+recorded in [ANIMA.md](ANIMA.md). The Z-Image installer recognizes MLX affine U32
 weight planes and F16 or BF16 `.scales` and `.biases` companions at 2, 3, 4,
 5, 6, and 8 bits, with group size 64, then writes the repository's separate
 image install format. The full installer gates pass for the published 2-bit,

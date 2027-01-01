@@ -395,6 +395,10 @@ public enum ImageModelFamily {
         if modelID.hasPrefix("Sawfwair/Qwen-Image-2.1-Turbo") {
             return "qwen-image-2.1-turbo"
         }
+        // Turbo only, mirroring `catalog::ANIMA_TURBO_PREFIX`.
+        if modelID.hasPrefix("mflux-community/anima-turbo-mflux-") {
+            return "anima-turbo"
+        }
         return "z-image"
     }
 }

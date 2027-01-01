@@ -12,7 +12,7 @@ Welcome to the official TurboSpark documentation. TurboSpark is a native macOS a
 * **Mixture-of-Experts (MoE) Streaming**: Routed expert weights stream directly from SSD through a bounded Metal slot cache, enabling 20B to 35B models (Gemma 4, Qwen 3.6, Swift-1.5) to run with a ~1.5 to 2.1 GiB process memory footprint.
 * **Native Desktop App**: Native SwiftUI interface with multi-session chat, reasoning controls, agent tooling, and encrypted profiles.
 * **Audio Suite**: End-to-end local sound suite: Whisper, Qwen3-ASR, and Parakeet speech-to-text with speaker naming and meeting notes, Fish Audio Drama 3, OmniVoice, and MegaTTS3 synthesis and voice cloning, and MiniMax Music 3 track generation.
-* **Image Generation**: Fast local diffusion generation with Z-Image Turbo and Qwen-Image 2.1 Turbo via Swift MLX.
+* **Image Generation**: Fast local diffusion generation with Z-Image Turbo, Qwen-Image 2.1 Turbo, and Anima Turbo via Swift MLX.
 * **Decision Models**: Typed boolean, categorical, and scoring decisions via the bundled OpenKind loopback daemon.
 * **Local HTTP API**: Drop-in OpenAI, Anthropic, and Ollama compatibility with streaming SSE support.
 
@@ -33,7 +33,7 @@ Welcome to the official TurboSpark documentation. TurboSpark is a native macOS a
 
 ### [Multimodal & Image Generation](multimodal/vision-models.md)
 * [Vision Models](multimodal/vision-models.md): Image comprehension with Qwen3-VL 4B and deepstack mergers.
-* [Image Generation](multimodal/image-generation.md): Local diffusion generation with Z-Image Turbo and Qwen-Image 2.1 Turbo.
+* [Image Generation](multimodal/image-generation.md): Local diffusion generation with Z-Image Turbo, Qwen-Image 2.1 Turbo, and Anima Turbo.
 
 ### [Audio Suite](audio/overview.md)
 * [Audio Overview](audio/overview.md): Unified sound processing workspace and encrypted profile storage.

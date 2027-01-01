@@ -9,6 +9,9 @@ enum ImageModelPresentation {
         if lowered.contains("qwen-image-2.1-turbo") {
             return "Qwen-Image 2.1 Turbo"
         }
+        if lowered.contains("/anima-turbo") {
+            return "Anima Turbo"
+        }
         if lowered.contains("z-image-turbo") || lowered.contains("z-image") {
             return "Z-Image Turbo"
         }
@@ -69,6 +72,12 @@ struct ImageModelControls: View {
         }
     }
 
+    /// The engine's name for the family this panel is showing.
+    private var engineFamily: String? {
+        (installed.first?.modelID ?? sources.first?.modelID)
+            .map(ImageModelFamily.family(for:))
+    }
+
     var body: some View {
         if model.isRunning {
             content.help(Text("Model controls are unavailable while generation is active", bundle: .module))
@@ -80,6 +89,10 @@ struct ImageModelControls: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 12) {
             controlRow
+            // Before the download, and while the model is in use.
+            if let engineFamily, ImageModelTerms.applies(to: engineFamily) {
+                ImageModelTerms(family: engineFamily)
+            }
             // Where a download goes: only when there is a choice (2.1), and only
             // while a download is on offer here.
             if !sources.isEmpty {

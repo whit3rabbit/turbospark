@@ -205,3 +205,62 @@ fn native_backend_is_refused_without_macOS_before_model_io() {
         "{stderr}"
     );
 }
+
+/// A family the Rust runtime cannot run says so, in place of a missing-tensor
+/// error from deep inside the text encoder.
+#[test]
+fn an_app_only_family_is_refused_by_name() {
+    let root = std::env::temp_dir().join(format!("image-cli-app-only-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let manifest = |model_id: &str| {
+        serde_json::json!({
+            "magic": "turbospark.image", "version": 1, "capability": "text-to-image",
+            "source": {"model_id": model_id, "model_revision": "r"},
+            "supported": {"width": 1024, "height": 1024, "batch": 1, "scheduler_steps": 8,
+                "transformer_forwards": 8, "guidance_scale": 1.0, "prompt_max_tokens": 512,
+                "latent_shape": [1, 16, 128, 128]},
+            "components": {}, "files": [], "verification": {}, "resource_envelope": {}
+        })
+        .to_string()
+    };
+    let generate = |model_id: &str| {
+        std::fs::write(root.join("manifest.json"), manifest(model_id)).unwrap();
+        let output = root.join("out.png");
+        run(&[
+            "generate",
+            "--model",
+            root.to_str().unwrap(),
+            "--prompt",
+            "a cat",
+            "--output",
+            output.to_str().unwrap(),
+            "--backend",
+            "reference",
+        ])
+    };
+    let (code, _, stderr) = generate("mflux-community/anima-turbo-mflux-q8");
+    assert_eq!(code, 1);
+    assert!(
+        stderr.contains("(anima-turbo) runs only in the TurboSpark app"),
+        "{stderr}"
+    );
+    let (_, _, stderr) = generate("Tongyi-MAI/Z-Image-Turbo");
+    assert!(!stderr.contains("runs only in"), "{stderr}");
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn pulling_an_app_only_image_model_is_refused_before_download() {
+    let home = std::env::temp_dir().join(format!("image-pull-app-only-{}", std::process::id()));
+    let output = Command::new(env!("CARGO_BIN_EXE_turbospark-model"))
+        .args(["pull-image", "--alias", "anima-turbo-mlx-8bit"])
+        .env("TURBOSPARK_HOME", &home)
+        // A refusal that came too late would try this dead proxy, not the Hub.
+        .env("HTTPS_PROXY", "http://127.0.0.1:9")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(stderr.contains("download it there"), "{stderr}");
+    let _ = std::fs::remove_dir_all(&home);
+}

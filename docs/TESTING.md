@@ -640,6 +640,9 @@ same archive with different symbol visibility:
 - `make swift-test-app`: `swift/TurboSparkApp` tests (permission gates, vault
   crypto, stream recovery, tool registry).
 - `make swift-test-qwenimage`: `swift/TurboSparkApp/Vendor/QwenImage` tests.
+- `make swift-test-anima`: `swift/TurboSparkApp/Vendor/Anima` tests. The parity
+  gate skips unless `ANIMA_TEST_MODEL` and `ANIMA_TEST_REFERENCE` are set
+  (`docs/ANIMA_PHASE0.md`).
 
 Run `swift-test-app` after, not interleaved with, `swift-test`.
 

@@ -296,8 +296,19 @@ struct ImageComposerView: View {
             .appAction(.quiet, size: .small)
             .foregroundStyle(.appAccentText)
             .padding(.top, 8)
+        } else if let selected = model.selectedImageModel,
+                  ImageModelFamily.family(for: selected.modelID) == "anima-turbo" {
+            // Shown, never added to the prompt: the tags change the image.
+            Text("Anima works best with tags. Start with: \(Self.animaPromptTags). Without \u{201C}safe\u{201D} it can create adult images.", bundle: .module)
+                .themedFont(.tiny).foregroundStyle(.appSecondary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
         }
     }
+
+    /// The model card's recommended opening. English, because it is input.
+    static let animaPromptTags = "masterpiece, best quality, score_7, safe"
 
     /// Model, quantization, size and count. Model names, sizes and
     /// quantization labels are data and stay verbatim; the words around

@@ -51,7 +51,9 @@ struct ImageModelDownloadOffer: View {
             .appAction(.primary)
             .disabled(!model.canInstallImageModel(alias: source.alias))
             AppMenu {
-                ForEach(model.imageDownloadChoices) { source in
+                // A menu cannot show license terms, so restricted models are
+                // offered only in Image settings and Models.
+                ForEach(model.imageDownloadChoices.filter { !ImageModelTerms.applies(to: $0.resolvedFamily) }) { source in
                     Button { model.installImageModel(source, library: chosenLibrary) } label: {
                         Text(verbatim: ImageModelPresentation.quantization(source.quantization) + " (" + source.alias + ")")
                     }

@@ -16,6 +16,11 @@ const EMBEDDED: &str = include_str!("image_models.json");
 /// Kept in step with `turbospark_image::install::image_family_for_model_id`.
 pub const QWEN_IMAGE_21_TURBO_PREFIX: &str = "Sawfwair/Qwen-Image-2.1-Turbo";
 
+/// Scoped to the Anima Turbo conversions, not the publisher: the Base and
+/// Aesthetic checkpoints need guidance and about 30 steps.
+/// Kept in step with `turbospark_image::install::image_family_for_model_id`.
+pub const ANIMA_TURBO_PREFIX: &str = "mflux-community/anima-turbo-mflux-";
+
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct ImageCatalogEntry {
     pub alias: String,
@@ -35,6 +40,8 @@ pub fn image_family_for_model_id(model_id: &str) -> &'static str {
         "qwen-image-2.1"
     } else if model_id.starts_with(QWEN_IMAGE_21_TURBO_PREFIX) {
         "qwen-image-2.1-turbo"
+    } else if model_id.starts_with(ANIMA_TURBO_PREFIX) {
+        "anima-turbo"
     } else {
         "z-image"
     }
@@ -172,6 +179,8 @@ pub fn materialize_image_source(
     }
     if repo.repo.starts_with("baa-ai/Krea-2-Turbo") {
         normalize_krea2_source(destination)?;
+    } else if repo.repo.starts_with(ANIMA_TURBO_PREFIX) {
+        normalize_anima_source(destination)?;
     } else {
         normalize_mflux_source(repo, destination)?;
     }
@@ -296,6 +305,31 @@ fn normalize_krea2_source(destination: &Path) -> Result<(), String> {
     write_if_absent(
         &destination.join("scheduler/scheduler_config.json"),
         r#"{"_class_name":"Krea2TurboScheduler","num_train_timesteps":1000,"sampler":"er_sde","steps":8,"guidance_scale":1.0}
+"#,
+    )
+}
+
+/// Adds the scheduler record the packed-install manifest needs to an mflux
+/// Anima tree. This is separate from `normalize_mflux_source` because that
+/// one completes any mflux tree with Z-Image component configs, which would
+/// describe a different model.
+fn normalize_anima_source(destination: &Path) -> Result<(), String> {
+    for file in [
+        "text_encoder/model.safetensors.index.json",
+        "tokenizer/tokenizer.json",
+        "tokenizer/tokenizer_config.json",
+        "tokenizer_2/tokenizer.json",
+        "tokenizer_2/tokenizer_config.json",
+        "transformer/model.safetensors.index.json",
+        "vae/model.safetensors.index.json",
+    ] {
+        if !destination.join(file).is_file() {
+            return Err(format!("Anima source is missing required file {file}"));
+        }
+    }
+    write_if_absent(
+        &destination.join("scheduler/scheduler_config.json"),
+        r#"{"_class_name":"AnimaTurboScheduler","num_train_timesteps":1000,"shift":3.0,"sampler":"euler","steps":8,"guidance_scale":1.0}
 "#,
     )
 }
@@ -508,6 +542,7 @@ fn select_files(files: &[String], model_id: &str) -> Result<Vec<String>, String>
     let mut components = [false; 3];
     let is_krea2 = model_id.starts_with("baa-ai/Krea-2-Turbo");
     let is_qwen_turbo = model_id.starts_with(QWEN_IMAGE_21_TURBO_PREFIX);
+    let is_anima = model_id.starts_with(ANIMA_TURBO_PREFIX);
     for file in files {
         let path = Path::new(file);
         if !safe_relative(path) {
@@ -528,6 +563,8 @@ fn select_files(files: &[String], model_id: &str) -> Result<Vec<String>, String>
             // Qwen-Image-2.1 snapshots name the tokenizer component
             // `processor/`; its contents are the same tokenizer assets.
             || file.starts_with("processor/")
+            // Anima tokenizes each prompt twice; this one holds the T5 ids.
+            || (is_anima && file.starts_with("tokenizer_2/"))
             || file.starts_with("tokenizer_config.")
             || file == "special_tokens_map.json";
         let component = if file.starts_with("text_encoder/") {
@@ -822,6 +859,88 @@ mod tests {
             .expect("other layout selects");
         assert!(!other.contains(&"LICENSE".to_string()));
         assert!(!other.contains(&"Notice".to_string()));
+    }
+
+    const ANIMA_LISTING: [&str; 17] = [
+        ".gitattributes",
+        "README.md",
+        "mflux_model.json",
+        "text_encoder/0.safetensors",
+        "text_encoder/model.safetensors.index.json",
+        "tokenizer/chat_template.jinja",
+        "tokenizer/tokenizer.json",
+        "tokenizer/tokenizer_config.json",
+        "tokenizer_2/tokenizer.json",
+        "tokenizer_2/tokenizer_config.json",
+        "transformer/0.safetensors",
+        "transformer/1.safetensors",
+        "transformer/model.safetensors.index.json",
+        "vae/0.safetensors",
+        "vae/model.safetensors.index.json",
+        "assets/example.png",
+        "tokenizer_3/tokenizer.json",
+    ];
+
+    #[test]
+    fn the_anima_row_selects_both_tokenizers_and_nothing_else() {
+        let catalog = ImageCatalog::embedded().expect("image catalog");
+        let row = catalog.get("anima-turbo-mlx-8bit").expect("Anima row");
+        assert_eq!(row.model_id, "mflux-community/anima-turbo-mflux-q8");
+        assert_eq!(row.revision, "02978337f7bd0b32d5e0ce6c189b79300fe81ff2");
+        assert_eq!(row.family.as_deref(), Some("anima-turbo"));
+
+        let listing = ANIMA_LISTING.map(String::from).to_vec();
+        let mut required = row.required_files.clone();
+        required.sort();
+        assert_eq!(
+            super::select_files(&listing, &row.model_id).expect("Anima layout selects"),
+            required
+        );
+        // The second tokenizer is an Anima component, not a general rule.
+        let other = super::select_files(&listing, "deepsweet/Z-Image-Turbo-6B-MLX-Q4")
+            .expect("mflux layout selects");
+        assert!(!other.iter().any(|file| file.starts_with("tokenizer_2/")));
+
+        for other in [
+            "mflux-community/anima-base-mflux-q8",
+            "mflux-community/anything",
+            "circlestone-labs/Anima",
+        ] {
+            assert_eq!(super::image_family_for_model_id(other), "z-image");
+        }
+    }
+
+    /// The generic mflux path would label this tree as Z-Image.
+    #[test]
+    fn an_anima_tree_gets_a_scheduler_record_and_no_z_image_configs() {
+        let root = std::env::temp_dir().join(format!("anima-normalize-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for file in ANIMA_LISTING {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "{}").unwrap();
+        }
+        super::normalize_anima_source(&root).expect("normalizes");
+        let scheduler = root.join("scheduler/scheduler_config.json");
+        let config: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(scheduler).unwrap()).unwrap();
+        assert_eq!(config["_class_name"], "AnimaTurboScheduler");
+        assert_eq!(config["steps"], 8);
+        for foreign in [
+            "model_index.json",
+            "quantize_config.json",
+            "quantization.json",
+            "transformer/config.json",
+            "text_encoder/config.json",
+            "vae/config.json",
+        ] {
+            assert!(!root.join(foreign).exists(), "{foreign}");
+        }
+
+        std::fs::remove_file(root.join("tokenizer_2/tokenizer.json")).unwrap();
+        let error = super::normalize_anima_source(&root).expect_err("T5 tokenizer is required");
+        assert!(error.contains("tokenizer_2/tokenizer.json"), "{error}");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

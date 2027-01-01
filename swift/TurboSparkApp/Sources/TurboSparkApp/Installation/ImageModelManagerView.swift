@@ -259,15 +259,7 @@ struct ImageModelManagerView: View {
                 Text(verbatim: "\(source.quantization)  |  \(source.modelID)")
                     .themedFont(.tiny)
                     .foregroundStyle(.appSecondary)
-                // The Qwen Research License allows research and evaluation use
-                // only and asks derivative products to say they are built with
-                // Qwen. Show it before the download, in the license's words.
-                if source.resolvedFamily.hasPrefix("qwen-image-2.1") {
-                    Text("Qwen Research License: research and evaluation use only, no commercial use. Built with Qwen.", bundle: .module)
-                        .themedFont(.tiny)
-                        .foregroundStyle(AppAttention.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                ImageModelTerms(family: source.resolvedFamily)
             }
             Spacer()
             if let installed {
@@ -390,6 +382,7 @@ struct ImageModelRecommendationSheet: View {
                     Text(verbatim: Self.detailLine(for: source))
                         .themedFont(.tiny)
                         .foregroundStyle(.appSecondary)
+                    ImageModelTerms(family: source.resolvedFamily)
                 }
                 .padding(10)
                 .background(.appSurface, in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))

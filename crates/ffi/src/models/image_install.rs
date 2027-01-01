@@ -323,6 +323,7 @@ pub(super) fn retains_mlx_source_tree(model_id: &str) -> bool {
         || model_id.starts_with("mlx-community/")
         || model_id.starts_with("baa-ai/Krea-2-Turbo")
         || model_id.starts_with(catalog::QWEN_IMAGE_21_TURBO_PREFIX)
+        || model_id.starts_with(catalog::ANIMA_TURBO_PREFIX)
 }
 
 fn quantization_label(alias: &str) -> String {
@@ -375,6 +376,12 @@ mod tests {
             "mlx-community/Qwen-Image-2.1-MLX-4bit"
         ));
         assert!(!retains_mlx_source_tree("Tongyi-MAI/Z-Image-Turbo"));
+        assert!(retains_mlx_source_tree(
+            "mflux-community/anima-turbo-mflux-q8"
+        ));
+        assert!(!retains_mlx_source_tree(
+            "mflux-community/anima-base-mflux-q8"
+        ));
     }
 }
 

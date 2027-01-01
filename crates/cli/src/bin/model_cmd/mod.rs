@@ -795,6 +795,14 @@ pub fn pull_image(
             ));
         }
         let repo = RepoRef::parse(repo_text).map_err(Error::Usage)?;
+        // This command keeps only the packed install, and these families run
+        // from the source weights, so refuse before gigabytes download.
+        let family = image::install::image_family_for_model_id(&repo.repo);
+        if !family.has_native_runtime() {
+            return Err(Error::Failed(format!(
+                "{alias} ({family}) runs only in the TurboSpark app; download it there"
+            )));
+        }
         // The revision names the staging folder below, so it has to be one.
         if repo.revision.len() != 40 || !repo.revision.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(Error::Usage(
