@@ -18,15 +18,18 @@ when this file gets updated relative to the version bump and the tag.
   the macOS app and its image API. A 1024 x 1024 image took 17 to 21 seconds
   with a 9.6 GiB peak on an M4 Max. The model is for non-commercial use, and
   the images it makes may be used commercially. See `docs/ANIMA.md`.
-- `turbospark image` draws with Anima Turbo through a helper in the macOS app.
+- `turbospark image` draws with Anima Turbo and Qwen-Image 2.1 Turbo through a
+  helper in the macOS app.
   The app must be installed. `turbospark pull` keeps the weights it needs, and
   the app can use the same install.
-- LoRAs for Anima Turbo, up to 8 at once, each with its own strength. Add them
-  from the LoRA menu on the Images page, pass `turbospark image --lora
-  PATH[:STRENGTH]`, or name them in the image API's `loras`. Changing one needs
-  no model reload, and the PNG records which were used. See `docs/ANIMA.md`.
-- Swift bindings: `TurboSparkMLXImageSession` draws with Anima Turbo and LoRA
-  files through the helper in the macOS app.
+- LoRAs for Anima Turbo, Z-Image Turbo and Qwen-Image 2.1 Turbo, up to 8 at
+  once, each with its own strength. Add them from the LoRA menu on the Images
+  page, which files each one under the model it was made for. Or pass
+  `turbospark image --lora PATH[:STRENGTH]`, or name them in the image API's
+  `loras`. Changing one needs no model reload, and the PNG records which were
+  used. See `docs/IMAGE_LORAS.md`.
+- Swift bindings: `TurboSparkMLXImageSession` draws with those three models and
+  LoRA files through the helper in the macOS app.
 - The macOS app describes each music, voice cloning and voice design model and
   each ACE-Step variant: what sets it apart, its limits, and the month its
   makers released it. The text is on the Music, Voice Cloning and Voice Design
@@ -42,8 +45,8 @@ when this file gets updated relative to the version bump and the tag.
   when the revision and file hashes are the same.
 - `turbospark pull` keeps the source weights of Qwen-Image 2.1 Turbo, Krea 2
   Turbo and Anima Turbo, so the app can run them. It deleted them, which left an
-  install nothing could open. `turbospark image` now names the first two as
-  models for the app, in place of a missing-tensor error.
+  install nothing could open. `turbospark image` says that it cannot draw with
+  Krea, in place of a missing-tensor error.
 - New installs of those three models no longer store a second, packed copy of
   the weights that nothing read. Anima Turbo takes about 4 GB, not 7.
 - `turbospark rm` deletes an installed image model, on this Mac or in a library,

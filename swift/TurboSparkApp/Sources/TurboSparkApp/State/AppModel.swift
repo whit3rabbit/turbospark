@@ -336,9 +336,9 @@ public final class AppModel: ObservableObject {
     /// `imageStyleID` once a generation consumes the draft: the menu keeps the
     /// last choice while the composer no longer carries its text.
     @Published public var appliedImageStyleID: String?
-    /// LoRAs for the next image, in menu order of choosing. Kept while another
-    /// model is selected, and sent only to one that takes them.
-    @Published var imageLoRAs: [ImageLoRA] = []
+    /// LoRAs for the next image, in order of choosing. Each model has its own,
+    /// kept while another is selected.
+    @Published var imageLoRASelections: [ImageLoRAModel: [ImageLoRA]] = [:]
     @Published public var imageBatchIndex: Int = 0
     @Published public var imageBatchCount: Int = 0
     /// The current image job is intentionally transient. A relaunch never

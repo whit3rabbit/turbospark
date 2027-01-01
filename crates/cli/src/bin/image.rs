@@ -31,7 +31,8 @@ usage: turbospark-image generate --model MODEL --prompt TEXT --output PNG [OPTIO
 Generates one PNG using native Metal on macOS. The default is 1024x1024; sizes
 from 512 to 1024 pixels per side are supported in multiples of 16, up to
 1024x1024 total pixels. The CPU reference backend is diagnostic-only.
-Anima Turbo runs on MLX through the TurboSpark app, which must be installed.
+Anima Turbo, Qwen-Image 2.1 Turbo and every --lora run on MLX through the
+TurboSpark app, which must be installed.
 
 Required:
     --model PATH|ALIAS        complete image install, or its local-store alias
@@ -43,9 +44,10 @@ Options:
     --width PIXELS            output width (512..=1024, multiple of 16)
     --height PIXELS           output height (512..=1024, multiple of 16)
     --steps N                 only the model's own count is supported: 9 for
-                              Z-Image Turbo, 8 for Anima Turbo (the default)
+                              Z-Image Turbo, 8 for the others (the default)
     --lora PATH[:STRENGTH]    draw with a LoRA, a .safetensors file made for
-                              Anima (Anima Turbo only; strength 1 when omitted;
+                              the model: Anima Turbo, Z-Image Turbo or
+                              Qwen-Image 2.1 Turbo (strength 1 when omitted;
                               repeat it for up to 8)
     --backend native|reference
                               native Metal (default), or explicit CPU reference
@@ -191,7 +193,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     image_mlx::Lora::check_count(&loras)?;
     let seed = seed.unwrap_or_else(random_seed);
     if backend_name == "native" {
-        if let Some(model) = image_mlx::MlxModel::find(&model_arg) {
+        if let Some(model) = image_mlx::MlxModel::find(&model_arg, &loras) {
             let drawing = image_mlx::Drawing {
                 prompt: &prompt,
                 size: (width, height),
@@ -203,7 +205,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     }
     if !loras.is_empty() {
         return Err(format!(
-            "--lora works only with Anima Turbo, not {model_arg}"
+            "--lora needs an installed Anima Turbo, Z-Image Turbo or Qwen-Image 2.1 Turbo and the native backend, not {model_arg} on {backend_name}"
         ));
     }
     let steps = steps.unwrap_or(IMAGE_STEPS);
@@ -354,6 +356,13 @@ fn run_mlx(
     if !image::is_supported_image_dimensions(width, height) {
         return Err(format!(
             "image dimensions {width}x{height} must use sides from 512 to 1024 pixels, multiples of 16"
+        ));
+    }
+    let multiple = model.side_multiple();
+    if width % multiple != 0 || height % multiple != 0 {
+        return Err(format!(
+            "{} needs sides that are multiples of {multiple}, not {width}x{height}",
+            model.family
         ));
     }
     if steps.is_some_and(|steps| steps != model.steps) {

@@ -9,11 +9,12 @@ struct ImageLoRAMenu: View {
     @ObservedObject private var shelf = ImageLoRAShelf.shared
     @State private var managing = false
 
+    private var entries: [ImageLoRALibrary.Entry] { shelf.entries(for: model.imageLoRAModel) }
     private var full: Bool { model.imageLoRAs.count >= AppModel.maximumImageLoRAs }
 
     var body: some View {
         AppMenu {
-            ForEach(shelf.entries) { entry in
+            ForEach(entries) { entry in
                 let isOn = model.imageLoRAs.contains { $0.name == entry.name }
                 Toggle(isOn: Binding(
                     get: { isOn },
@@ -24,7 +25,7 @@ struct ImageLoRAMenu: View {
             if full {
                 Text("Up to \(AppModel.maximumImageLoRAs) LoRAs can be used at once.", bundle: .module)
             }
-            if !shelf.entries.isEmpty { Divider() }
+            if !entries.isEmpty { Divider() }
             Button { managing = true } label: {
                 Text("Manage LoRAs...", bundle: .module)
             }
@@ -66,7 +67,7 @@ struct ImageLoRARows: View {
 
     private func row(_ lora: Binding<ImageLoRA>) -> some View {
         let name = lora.wrappedValue.name
-        let words = shelf.entries.first { $0.name == name }?.triggerWords ?? []
+        let words = shelf.entries(for: model.imageLoRAModel).first { $0.name == name }?.triggerWords ?? []
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 Text(verbatim: name)
@@ -118,6 +119,11 @@ struct ImageLoRASheet: View {
     @State private var choosing = false
     @State private var deleting: ImageLoRALibrary.Entry?
 
+    private static var models: String {
+        ImageLoRAModel.allCases.map(\.displayName)
+            .formatted(.list(type: .or).locale(AppStrings.currentLanguage.locale))
+    }
+
     private static let fileType = UTType(filenameExtension: "safetensors") ?? .data
 
     var body: some View {
@@ -147,14 +153,23 @@ struct ImageLoRASheet: View {
                 AppEmptyState(
                     systemImage: "square.3.layers.3d",
                     title: Text("No LoRAs yet", bundle: .module),
-                    message: Text("Add a .safetensors file made for Anima. TurboSpark keeps its own copy.", bundle: .module)
+                    message: Text("Add a .safetensors file made for \(Self.models). TurboSpark keeps its own copy.", bundle: .module)
                 ) {}
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    VStack(spacing: 12) {
-                        ForEach(shelf.entries) { entry in
-                            ImageLoRANotesCard(entry: entry) { deleting = entry }
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(ImageLoRAModel.allCases, id: \.self) { owner in
+                            let entries = shelf.entries(for: owner)
+                            if !entries.isEmpty {
+                                Text(verbatim: owner.displayName)
+                                    .themedFont(.small, weight: .semibold)
+                                    .foregroundStyle(.appSecondary)
+                                    .accessibilityAddTraits(.isHeader)
+                                ForEach(entries) { entry in
+                                    ImageLoRANotesCard(entry: entry) { deleting = entry }
+                                }
+                            }
                         }
                     }
                     .padding(16)
@@ -162,7 +177,7 @@ struct ImageLoRASheet: View {
             }
             Divider()
             HStack(alignment: .top, spacing: 16) {
-                Text("Each LoRA has its own license, and Anima's license applies too. A LoRA can make images more adult, even with \u{201C}safe\u{201D} in the prompt.", bundle: .module)
+                Text("Each LoRA has its own license, and the image model's license applies too. A LoRA can make images more adult, whatever the prompt says.", bundle: .module)
                     .themedFont(.tiny)
                     .foregroundStyle(.appSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -186,7 +201,9 @@ struct ImageLoRASheet: View {
             presenting: deleting
         ) { entry in
             Button(role: .destructive) {
-                if shelf.delete(entry) { model.setImageLoRA(entry.name, on: false) }
+                if shelf.delete(entry) {
+                    model.imageLoRASelections[entry.model]?.removeAll { $0.name == entry.name }
+                }
             } label: { Text("Delete", bundle: .module) }
             Button(role: .cancel) {} label: { Text("Cancel", bundle: .module) }
         } message: { entry in
@@ -259,5 +276,5 @@ private struct ImageLoRANotesCard: View {
         }
     }
 
-    private func save() { ImageLoRAShelf.shared.setNotes(draft, for: entry.name) }
+    private func save() { ImageLoRAShelf.shared.setNotes(draft, for: entry) }
 }

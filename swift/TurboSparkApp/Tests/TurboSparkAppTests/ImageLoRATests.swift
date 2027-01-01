@@ -1,5 +1,5 @@
-import Anima
 import Foundation
+import ImageLoRAEngine
 import TurboSpark
 import XCTest
 
@@ -14,25 +14,34 @@ final class ImageLoRATests: XCTestCase {
         root = FileManager.default.temporaryDirectory
             .appendingPathComponent("image-lora-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        library = ImageLoRALibrary(folder: root.appendingPathComponent("library"))
+        library = library(.anima)
     }
 
     override func tearDown() {
         try? FileManager.default.removeItem(at: root)
     }
 
+    private func library(_ model: ImageLoRAModel) -> ImageLoRALibrary {
+        ImageLoRALibrary(model: model, folder: root.appendingPathComponent("library/\(model.rawValue)"))
+    }
+
     /// The smallest file the engine accepts: one rank-1 layer.
     private func loraFile(
-        _ name: String, layer: String = "diffusion_model.blocks.0.cross_attn.k_proj"
+        _ name: String, layer: String = "diffusion_model.blocks.0.cross_attn.k_proj",
+        inputs: Int = 1024, outputs: Int = 2048
     ) throws -> URL {
+        let middle = inputs * 2
+        let end = middle + outputs * 2
         let header = """
-            {"\(layer).lora_A.weight":{"dtype":"BF16","shape":[1,1024],"data_offsets":[0,2048]},\
-            "\(layer).lora_B.weight":{"dtype":"BF16","shape":[2048,1],"data_offsets":[2048,6144]}}
+            {"\(layer).lora_A.weight":{"dtype":"BF16","shape":[1,\(inputs)],"data_offsets":[0,\(middle)]},\
+            "\(layer).lora_B.weight":{"dtype":"BF16","shape":[\(outputs),1],"data_offsets":[\(middle),\(end)]}}
             """
         var data = withUnsafeBytes(of: UInt64(header.utf8.count).littleEndian) { Data($0) }
         data.append(Data(header.utf8))
-        data.append(Data(count: 6144))
+        data.append(Data(count: end))
         let url = root.appendingPathComponent(name)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url)
         return url
     }
@@ -48,7 +57,7 @@ final class ImageLoRATests: XCTestCase {
 
         let entries = library.entries()
         XCTAssertEqual(entries.map(\.name), ["16.5flat 1V", "16.5flat 1V 2"])
-        XCTAssertNoThrow(try AnimaLoRASummary.read(entries[0].url))
+        XCTAssertNoThrow(try LoRASummary.read(entries[0].url, table: .anima))
         // Nothing half-copied stays behind.
         let files = try FileManager.default.contentsOfDirectory(atPath: library.folder.path)
         XCTAssertEqual(files.count, 2)
@@ -57,7 +66,7 @@ final class ImageLoRATests: XCTestCase {
     func testARefusedFileIsNotCopied() throws {
         let other = try loraFile("sdxl.safetensors", layer: "lora_unet_input_blocks_4_1_proj_in")
         XCTAssertThrowsError(try library.add(other)) {
-            guard case AnimaLoRAError.wrongModel = $0 else { return XCTFail("\($0)") }
+            guard case LoRAFileError.wrongModel = $0 else { return XCTFail("\($0)") }
         }
         let pickle = root.appendingPathComponent("old.pt")
         try Data("x".utf8).write(to: pickle)
@@ -71,7 +80,7 @@ final class ImageLoRATests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
         XCTAssertEqual(try library.add(link), "link")
         try FileManager.default.removeItem(at: file)
-        XCTAssertNoThrow(try AnimaLoRASummary.read(XCTUnwrap(library.entries().first).url))
+        XCTAssertNoThrow(try LoRASummary.read(XCTUnwrap(library.entries().first).url, table: .anima))
     }
 
     func testNamesAreSafeForMenusAndTheAPI() {
@@ -101,7 +110,7 @@ final class ImageLoRATests: XCTestCase {
     func testOnlyWebLinksOpen() {
         func link(_ source: String) -> URL? {
             ImageLoRALibrary.Entry(
-                name: "x", url: root, notes: .init(triggers: "", source: source)).sourceURL
+                model: .anima, name: "x", url: root, notes: .init(triggers: "", source: source)).sourceURL
         }
         XCTAssertNotNil(link(" http://example.com "))
         for bad in ["", "example", "file:///etc/passwd", "javascript:alert(1)", "https://"] {
@@ -115,7 +124,7 @@ final class ImageLoRATests: XCTestCase {
         let file = try XCTUnwrap(library.entries().first).url
         XCTAssertEqual(
             try library.resolve([ImageLoRA(name: name, strength: 0.6)]),
-            [AnimaLoRA(url: file, strength: 0.6)])
+            [LoRAInput(url: file, strength: 0.6)])
         for bad in ["missing", "../outside", outside.path, "style.safetensors", ""] {
             XCTAssertThrowsError(try library.resolve([ImageLoRA(name: bad)]), bad) {
                 XCTAssertEqual($0 as? ImageLoRAError, .notImported(bad, available: ["style"]))
@@ -124,8 +133,10 @@ final class ImageLoRATests: XCTestCase {
     }
 
     func testTheShelfReportsAFailureAndThenRecovers() async throws {
-        let library = try XCTUnwrap(library)
-        let shelf = ImageLoRAShelf(library: { library })
+        let folder = try XCTUnwrap(root)
+        let shelf = ImageLoRAShelf(library: {
+            ImageLoRALibrary(model: $0, folder: folder.appendingPathComponent($0.rawValue))
+        })
         await shelf.add(root.appendingPathComponent("missing.safetensors"))
         XCTAssertNotNil(shelf.failure)
         await shelf.add(try loraFile("style.safetensors"))
@@ -134,6 +145,39 @@ final class ImageLoRATests: XCTestCase {
         XCTAssertFalse(shelf.adding)
         XCTAssertTrue(shelf.delete(try XCTUnwrap(shelf.entries.first)))
         XCTAssertEqual(shelf.entries, [])
+    }
+
+    func testAFileGoesToTheModelItWasMadeForAndNamesMayRepeat() async throws {
+        let folder = try XCTUnwrap(root)
+        let shelf = ImageLoRAShelf(library: {
+            ImageLoRALibrary(model: $0, folder: folder.appendingPathComponent($0.rawValue))
+        })
+        let files: [(ImageLoRAModel, URL)] = [
+            (.anima, try loraFile("style.safetensors")),
+            (.qwenImage, try loraFile(
+                "b/style.safetensors", layer: "transformer.transformer_blocks.3.attn.to_q",
+                inputs: 4096, outputs: 4096)),
+            (.zImage, try loraFile(
+                "c/style.safetensors", layer: "diffusion_model.layers.3.attention.to_q",
+                inputs: 3840, outputs: 3840)),
+        ]
+        for (model, file) in files {
+            await shelf.add(file)
+            XCTAssertNil(shelf.failure)
+            XCTAssertEqual(shelf.entries(for: model).map(\.name), ["style"], "\(model)")
+        }
+        XCTAssertEqual(shelf.entries(for: nil), [])
+        XCTAssertEqual(Set(shelf.entries.map(\.id)).count, 3)
+        // Deleting or describing one leaves its namesakes alone.
+        let middle = try XCTUnwrap(shelf.entries(for: .qwenImage).first)
+        shelf.setNotes(.init(triggers: "ink"), for: middle)
+        XCTAssertEqual(shelf.entries.filter { !$0.triggerWords.isEmpty }.map(\.model), [.qwenImage])
+        XCTAssertTrue(shelf.delete(middle))
+        XCTAssertEqual(shelf.entries.map(\.model), [.anima, .zImage])
+
+        await shelf.add(try loraFile("sdxl.safetensors", layer: "lora_unet_input_blocks_4_1_proj_in"))
+        let failure = try XCTUnwrap(shelf.failure)
+        for model in ImageLoRAModel.allCases { XCTAssertTrue(failure.contains(model.displayName), failure) }
     }
 
     // MARK: - Requests
@@ -146,18 +190,29 @@ final class ImageLoRATests: XCTestCase {
             path: "/models/\(modelID).gturbo", width: 1024, height: 1024, schedulerSteps: 8)
     }
 
-    func testOnlyAnimaGetsTheChosenLoRAs() {
+    func testEachModelKeepsItsOwnChoice() {
         let model = AppModel()
-        let anima = install("mflux-community/anima-turbo-mflux-q8")
-        let zImage = install("andrevp/Z-Image-Turbo-MLX-4bit")
-        model.imageModels = [anima, zImage]
+        let installs = [
+            install("mflux-community/anima-turbo-mflux-q8"), install("andrevp/Z-Image-Turbo-MLX-4bit"),
+            install("Sawfwair/Qwen-Image-2.1-Turbo-MLX-Mixed-4bit"), install("baa-ai/Krea-2-Turbo-RAM-9GB-MLX"),
+        ]
+        model.imageModels = installs
+        XCTAssertEqual(
+            installs.map { ImageLoRAModel(modelID: $0.modelID) }, [.anima, .zImage, .qwenImage, nil])
+        model.selectImageModel(installs[0])
         model.imageLoRAs = loras
-        model.selectImageModel(anima)
+        for other in installs.dropFirst() {
+            model.selectImageModel(other)
+            XCTAssertEqual(model.imageGenerateOptions(prompt: "x", seed: 1).loras, [], other.alias)
+        }
+        // Krea takes none, so there is nothing to choose for it.
+        model.setImageLoRA("flat", on: true)
+        XCTAssertEqual(model.imageLoRAs, [])
+        model.selectImageModel(installs[1])
+        model.setImageLoRA("pixel", on: true)
+        XCTAssertEqual(model.imageGenerateOptions(prompt: "x", seed: 1).loras.map(\.name), ["pixel"])
+        model.selectImageModel(installs[0])
         XCTAssertEqual(model.imageGenerateOptions(prompt: "x", seed: 1).loras, loras)
-        // Kept for when the user comes back, but never sent.
-        model.selectImageModel(zImage)
-        XCTAssertEqual(model.imageGenerateOptions(prompt: "x", seed: 1).loras, [])
-        XCTAssertEqual(model.imageLoRAs, loras)
     }
 
     func testEveryImageOfARunAndEveryRerunKeepsTheLoRAs() throws {
@@ -190,32 +245,13 @@ final class ImageLoRATests: XCTestCase {
         XCTAssertNil(ImageResultRun.latest(in: [image(2, loras), image(1, [])]))
     }
 
-    /// Drawing a plain image instead would look like a LoRA that does nothing.
-    func testOtherModelsRefuseLoRAs() async throws {
-        let options = ImageGenerateOptions(prompt: "x", seed: 1, width: 512, height: 512, loras: loras)
-        var qwen = install("ali-vilab/Qwen-Image-2.1-Turbo")
-        qwen = ImageInstalledModel(
-            alias: qwen.alias, modelID: qwen.modelID, revision: qwen.revision, path: qwen.path,
-            width: 1024, height: 1024, schedulerSteps: 8, sourcePath: root.path)
-        let sessions: [any ImageGenerationSession] = [
-            MLXImageGenerationSession(model: install("andrevp/Z-Image-Turbo-MLX-4bit")),
-            try QwenImageGenerationSession(model: qwen),
-        ]
-        for session in sessions {
-            do {
-                for try await _ in session.generate(options) {}
-                XCTFail("\(type(of: session)) drew without the LoRAs")
-            } catch {
-                XCTAssertEqual(error as? ImageLoRAError, .modelTakesNone)
-            }
-            await session.unload()
-        }
-    }
-
     // MARK: - Choosing
 
     func testChoosingStopsAtTheEngineLimitAndNeverRepeats() {
         let model = AppModel()
+        let anima = install("mflux-community/anima-turbo-mflux-q8")
+        model.imageModels = [anima]
+        model.selectImageModel(anima)
         for index in 0..<20 { model.setImageLoRA("l\(index % 10)", on: true) }
         XCTAssertEqual(model.imageLoRAs.map(\.name), (0..<8).map { "l\($0)" })
         XCTAssertEqual(model.imageLoRAs.first?.strength, 1)

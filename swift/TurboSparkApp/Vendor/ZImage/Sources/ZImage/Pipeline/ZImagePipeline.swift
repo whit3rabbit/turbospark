@@ -1,5 +1,6 @@
 import Dispatch
 import Foundation
+import ImageLoRAEngine
 import Logging
 import MLX
 import MLXNN
@@ -21,7 +22,9 @@ public struct ZImageGenerationRequest: Sendable {
   public var weightsVariant: String?
   public var maxSequenceLength: Int
 
+  /// Upstream's single LoRA. TurboSpark uses `loras` instead: see UPSTREAM.md.
   public var lora: LoRAConfiguration?
+  public var loras: [LoRAInput]
 
   public var enhancePrompt: Bool
 
@@ -44,6 +47,7 @@ public struct ZImageGenerationRequest: Sendable {
     weightsVariant: String? = nil,
     maxSequenceLength: Int = 512,
     lora: LoRAConfiguration? = nil,
+    loras: [LoRAInput] = [],
     enhancePrompt: Bool = false,
     enhanceMaxTokens: Int = 512,
     forceTransformerOverrideOnly: Bool = false,
@@ -63,6 +67,7 @@ public struct ZImageGenerationRequest: Sendable {
     self.weightsVariant = weightsVariant
     self.maxSequenceLength = maxSequenceLength
     self.lora = lora
+    self.loras = loras
     self.enhancePrompt = enhancePrompt
     self.enhanceMaxTokens = enhanceMaxTokens
     self.forceTransformerOverrideOnly = forceTransformerOverrideOnly
@@ -102,7 +107,10 @@ public final class ZImagePipeline: @unchecked Sendable {
   private var logger: Logger
   private var tokenizer: QwenTokenizer?
   private var textEncoder: QwenTextEncoder?
-  private var transformer: ZImageTransformer2DModel?
+  private var transformer: ZImageTransformer2DModel? {
+    didSet { loras = LoRAStack(table: .zImage) }
+  }
+  private var loras = LoRAStack(table: .zImage)
   private var vae: VAEImageDecoding?
   private var modelConfigs: ZImageModelConfigs?
   private var isModelLoaded: Bool = false
@@ -155,6 +163,13 @@ public final class ZImagePipeline: @unchecked Sendable {
     currentLoRAConfig = nil
     Memory.clearCache()
     logger.info("LoRA unloaded (instant)")
+  }
+
+  /// The transformer with `loras` on it, in place of the ones it has.
+  func loadedTransformer(with loras: [LoRAInput]) throws -> ZImageTransformer2DModel {
+    guard let transformer else { throw PipelineError.transformerNotLoaded }
+    try self.loras.apply(loras, to: ["transformer": transformer])
+    return transformer
   }
 
   public func unloadTransformer() {
@@ -760,7 +775,7 @@ public final class ZImagePipeline: @unchecked Sendable {
     let decoded = try await generateCore(request, progressHandler: progressHandler)
 
     progressHandler?(GenerationProgress(stage: .saving, stepIndex: request.steps, totalSteps: request.steps))
-    let imageData = try QwenImageIO.imageData(from: decoded)
+    let imageData = try QwenImageIO.imageData(from: decoded, note: LoRAInput.note(for: request.loras))
     logger.info("Generated image data (\(imageData.count) bytes)")
 
     return imageData
@@ -779,6 +794,7 @@ public final class ZImagePipeline: @unchecked Sendable {
         "Height must be divisible by \(vaeScale) (got \(request.height)). Please adjust to a multiple of \(vaeScale).")
     }
     let residencyPolicy = request.runtimeOptions.residencyPolicy
+    try LoRAStack.validate(request.loras, table: .zImage)
     try await warm(request, progressHandler: progressHandler)
 
     let selection = try resolveModelSelection(
@@ -801,6 +817,7 @@ public final class ZImagePipeline: @unchecked Sendable {
     } else if currentLoRA != nil {
       unloadLoRA()
     }
+    _ = try loadedTransformer(with: request.loras)
     progressHandler?(GenerationProgress(stage: .encodingText, stepIndex: 0, totalSteps: request.steps))
     logger.info("Encoding prompts...")
 

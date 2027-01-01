@@ -196,7 +196,9 @@ import MLX
         throw QwenImageIOError.writeFailed
       }
     }
-    public static func imageData(from array: MLXArray) throws -> Data {
+    /// `note` goes into the PNG's Description field. Without one the file holds
+    /// no text at all.
+    public static func imageData(from array: MLXArray, note: String? = nil) throws -> Data {
       let cg = try image(from: array)
       let mutableData = NSMutableData()
       guard
@@ -209,7 +211,10 @@ import MLX
       else {
         throw QwenImageIOError.writeFailed
       }
-      CGImageDestinationAddImage(destination, cg, nil)
+      let properties = note.map {
+        [kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGDescription: $0]] as CFDictionary
+      }
+      CGImageDestinationAddImage(destination, cg, properties)
       guard CGImageDestinationFinalize(destination) else {
         throw QwenImageIOError.writeFailed
       }

@@ -9,7 +9,7 @@ extension AppModel {
             width: imageResolution.width,
             height: imageResolution.height,
             steps: imageSchedulerSteps,
-            loras: imageModelTakesLoRAs ? imageLoRAs : [])
+            loras: imageLoRAs)
     }
 
     public var savedImageArtifacts: [AppArtifact] {
@@ -280,9 +280,10 @@ extension AppModel {
             return
         }
         // A saved image can be made again with another model selected.
-        guard options.loras.isEmpty || imageModelTakesLoRAs else {
+        if let other = imageLoRAModelToSelect(for: options.loras) {
             showToast(
-                AppStrings.localized("This image was made with LoRAs. Select Anima Turbo to make it again."),
+                AppStrings.localized(
+                    "This image was made with LoRAs. Select \(other.displayName) to make it again."),
                 style: .warning)
             return
         }

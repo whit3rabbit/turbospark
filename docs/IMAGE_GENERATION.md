@@ -29,6 +29,9 @@ A fourth family, Anima Turbo (a 2B anime and illustration model, 8 steps),
 runs through its own vendored package, `swift/TurboSparkApp/Vendor/Anima`.
 See [ANIMA.md](ANIMA.md).
 
+Anima Turbo, Z-Image Turbo and Qwen-Image 2.1 Turbo draw with LoRAs in the app,
+the image API and the command line. See [IMAGE_LORAS.md](IMAGE_LORAS.md).
+
 Current size-selection status: the CLI and Swift app accept image sides from
 512 through 1024 pixels, in multiples of 16, with a maximum total area of
 1024-by-1024. The Swift menu offers square, 4:3, and 16:9 presets; the CLI
@@ -361,8 +364,7 @@ its repeated dense block scans are not MoE routing. Do not retrofit it into
 the autoregressive text runner or treat a working vision tower as a working
 diffusion model.
 
-Deferred: image editing, image-to-image, negative-prompt controls, LoRA (only
-Anima Turbo has it, see [ANIMA.md](ANIMA.md)),
+Deferred: image editing, image-to-image, negative-prompt controls,
 batch generation, agent tool invocation, PISA, approximate timestep reuse, and
 concurrent heavyweight text/image execution. (`POST /v1/images/generations` is
 no longer on this list: it exists, in `crates/server/src/images.rs`, and the
