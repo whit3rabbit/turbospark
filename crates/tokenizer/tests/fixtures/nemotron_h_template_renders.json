@@ -1,0 +1,21 @@
+{
+ "generator": "jinja2 3.1.6, ImmutableSandboxedEnvironment(trim_blocks, lstrip_blocks), tojson = json.dumps(ensure_ascii=False)",
+ "cases": [
+  {
+   "name": "system_user_off",
+   "rendered": "<|im_start|>system\nYou are terse.<|im_end|>\n<|im_start|>user\nHello there<|im_end|>\n<|im_start|>assistant\n<think></think>"
+  },
+  {
+   "name": "user_on",
+   "rendered": "<|im_start|>system\n<|im_end|>\n<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>"
+  },
+  {
+   "name": "tools",
+   "rendered": "<|im_start|>system\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n<function>\n<name>get_weather</name>\n<description>Current weather for a city, e.g. 'Oslo' & <Troms\u00f8></description>\n<parameters>\n<parameter>\n<name>city</name>\n<type>string</type>\n<description>City name</description>\n</parameter>\n<required>[\"city\"]</required>\n</parameters>\n</function>\n<function>\n<name>get_time</name>\n<description>Local time in a timezone</description>\n<parameters>\n<parameter>\n<name>tz</name>\n<type>string</type>\n</parameter>\n<required>[\"tz\"]</required>\n</parameters>\n</function>\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT><|im_end|>\n<|im_start|>user\nWeather in Troms\u00f8?<|im_end|>\n<|im_start|>assistant\n<think>"
+  },
+  {
+   "name": "tool_round_trip",
+   "rendered": "<|im_start|>system\nUse tools.\n\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n<function>\n<name>get_weather</name>\n<description>Current weather for a city, e.g. 'Oslo' & <Troms\u00f8></description>\n<parameters>\n<parameter>\n<name>city</name>\n<type>string</type>\n<description>City name</description>\n</parameter>\n<required>[\"city\"]</required>\n</parameters>\n</function>\n<function>\n<name>get_time</name>\n<description>Local time in a timezone</description>\n<parameters>\n<parameter>\n<name>tz</name>\n<type>string</type>\n</parameter>\n<required>[\"tz\"]</required>\n</parameters>\n</function>\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT><|im_end|>\n<|im_start|>user\nWeather in Oslo and the time there?<|im_end|>\n<|im_start|>assistant\n<think></think>\n<tool_call>\n<function=get_weather>\n<parameter=city>\nOslo\n</parameter>\n</function>\n</tool_call>\n<tool_call>\n<function=get_time>\n<parameter=tz>\nEurope/Oslo\n</parameter>\n</function>\n</tool_call>\n<|im_end|>\n<|im_start|>tool\n<tool_response>\n{\"temp_c\": -3}\n</tool_response>\n<tool_response>\n14:05\n</tool_response>\n<|im_end|>\n<|im_start|>assistant\n<think></think>Snowing, -3 C, at 14:05.<|im_end|>\n<|im_start|>user\nThanks.<|im_end|>\n<|im_start|>assistant\n<think></think>"
+  }
+ ]
+}
