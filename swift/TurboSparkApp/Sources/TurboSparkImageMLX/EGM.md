@@ -5,7 +5,7 @@ The `turbospark-image-mlx` helper: draws one image with a vendored Swift + MLX p
 
 ## Interface
 - `--family anima-turbo --source DIR --prompt TEXT --width N --height N --steps N --seed N --output PNG`. Every option is required.
-- `--self-test`: runs one MLX kernel and prints `ok`. `scripts/verify-app-bundle.sh` calls it.
+- `--self-test`: runs one kernel from the MLX library and prints `ok`, and the GPU on stderr. `scripts/verify-app-bundle.sh` calls it.
 - stdout: `progress <stage> <completed> <total>`, stage one of `load`, `text_encoder`, `transformer`, `vae_decoder`, `png_encode`. stderr: errors, with exit status 1.
 
 ## Invariants
